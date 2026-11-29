@@ -34,10 +34,10 @@ function fixture(t: { after(fn: () => void): void }) {
   const store = registerSqliteTransaction(registerWorkspaceSqlite({ assertInitializedBuildrWorkspace: (target: string) => { assert.equal(target, root); } }));
   const entry = connections.definitions(root).definitions[0]!, binding = { skillAssetIdentity: entry.skill.assetIdentity, sourceIdentity, definitionId: 'mysql', configVersion: 1 };
   const create = (id = 'qa-mysql') => connections.save(root, null, { id, name: 'QA MySQL', binding, config: { host: 'qa.invalid', port: 3306, defaultDatabase: 'orders' }, authentication: { intent: 'replace', values: { username: 'team_reader', password: 'fixture-team-secret' } }, expected: { teamRevision: 'absent', definitionRevision: entry.revision } }).instance;
-  const access: { username?: unknown; password?: unknown; sql?: unknown; database?: unknown }[] = [];
+  const access: { username?: unknown; password?: unknown; sql?: unknown; database?: unknown; signal?: AbortSignal }[] = [];
   const mysql: MySqlQueryClient = {
     async databases(config, credentials) { access.push({ username: config.username, password: credentials.password }); return ['orders', 'billing']; },
-    async tables(config, credentials, database) { access.push({ username: config.username, password: credentials.password, database }); return [{ name: 'order_header', type: 'BASE TABLE' }]; },
+    async tables(config, credentials, database, signal) { access.push({ username: config.username, password: credentials.password, database, signal }); return [{ name: 'order_header', type: 'BASE TABLE' }]; },
     async columns(config, credentials, database) { access.push({ username: config.username, password: credentials.password, database }); return [{ name: 'id', type: 'bigint', nullable: false, key: 'PRI', comment: '' }]; },
     async query(config, credentials, input) { access.push({ username: config.username, password: credentials.password, ...input }); return { database: input.database === undefined ? 'orders' : input.database as string | null, submittedSql: String(input.sql), executedSql: 'SELECT 1 LIMIT 100', columns: [{ name: '1', type: 'LONG' }], rows: [[1]], rowCount: 1, rowLimit: 100, elapsedMs: 1, limitReached: false }; },
   };
@@ -129,8 +129,12 @@ test('same-named organization source using the same mysql program remains outsid
 });
 test('independent query HTTP and CLI share the same selected revision and local preference application', async t => {
   const f = fixture(t), created = f.create(), http = createMySqlQueryHttp(f.application), cli = createMySqlQueryCli(f.application)[0]!; let writes = 0;
-  const request = (method: string, operation: string, query = '', input: unknown = {}) => http.handle({ request: { method }, root: f.root, suffix: `/mysql-query/connections/${created.id}/${operation}`, searchParams: new URLSearchParams(query), authorizeWrite: () => { writes++; }, readJsonBody: async () => input });
+  const { signal } = new AbortController();
+  const request = (method: string, operation: string, query = '', input: unknown = {}) => http.handle({ request: { method }, root: f.root, suffix: `/mysql-query/connections/${created.id}/${operation}`, searchParams: new URLSearchParams(query), authorizeWrite: () => { writes++; }, readJsonBody: async () => input, untilDisconnected: run => run(signal) });
   const result = await request('GET', 'databases', new URLSearchParams({ revision: created.revision }).toString()); assert.deepEqual((result!.body as { databases: string[] }).databases, ['orders', 'billing']);
+  const tables = await request('GET', 'tables', new URLSearchParams({ revision: created.revision, database: 'orders' }).toString());
+  assert.deepEqual(tables?.body, { connectionId: created.id, database: 'orders', tables: [{ name: 'order_header', type: 'BASE TABLE' }] });
+  assert.equal(f.access.at(-1)?.signal, signal);
   await assert.rejects(request('GET', 'databases', `revision=${created.revision}&revision=${created.revision}`), { code: 'mysql_query_input_invalid' });
   await assert.rejects(request('POST', 'query', '', { connectionRevision: created.revision, sql: 'SELECT 1', password: 'never-accepted' }), { code: 'connection_input_invalid' });
   assert.equal(writes, 1);

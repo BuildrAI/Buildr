@@ -5,6 +5,12 @@ import type { Connection as MySqlConnection, FieldPacket } from 'mysql2';
 export const MYSQL_QUERY_TIMEOUT_MS = 10_000;
 export const MYSQL_CHANGE_TIMEOUT_MS = 240_000;
 export const MYSQL_RESULT_BYTES = 4 * 1024 * 1024;
+const metadataSelect = `SELECT /*+ MAX_EXECUTION_TIME(${MYSQL_QUERY_TIMEOUT_MS}) */`;
+const metadataStatements = {
+  databases: { sql: `${metadataSelect} SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME LIMIT 1001`, maxRows: 1001 },
+  tables: { sql: `${metadataSelect} TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME LIMIT 1001`, maxRows: 1001 },
+  columns: { sql: `${metadataSelect} COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_COMMENT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION`, maxRows: 10_000 },
+};
 const SAFE_FUNCTIONS = new Set(`ABS ACOS ASIN ATAN ATAN2 CEIL CEILING COS COT DEGREES EXP FLOOR LN LOG LOG10 LOG2 MOD PI POW POWER RADIANS ROUND SIGN SIN SQRT TAN TRUNCATE
 ASCII BIN BIT_LENGTH CHAR CHAR_LENGTH CHARACTER_LENGTH CONCAT CONCAT_WS ELT EXPORT_SET FIELD FIND_IN_SET FORMAT FROM_BASE64 HEX INSERT INSTR LCASE LEFT LENGTH LOCATE LOWER LPAD LTRIM MAKE_SET MID OCT OCTET_LENGTH ORD POSITION QUOTE REGEXP_INSTR REGEXP_LIKE REGEXP_REPLACE REGEXP_SUBSTR REPEAT REPLACE REVERSE RIGHT RPAD RTRIM SPACE STRCMP SUBSTR SUBSTRING SUBSTRING_INDEX TO_BASE64 TRIM UCASE UNHEX UPPER
 ADDDATE ADDTIME CONVERT_TZ CURDATE CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP CURTIME DATE DATEDIFF DATE_ADD DATE_FORMAT DATE_SUB DAY DAYNAME DAYOFMONTH DAYOFWEEK DAYOFYEAR EXTRACT FROM_DAYS FROM_UNIXTIME GET_FORMAT HOUR LAST_DAY LOCALTIME LOCALTIMESTAMP MAKEDATE MAKETIME MICROSECOND MINUTE MONTH MONTHNAME NOW PERIOD_ADD PERIOD_DIFF QUARTER SEC_TO_TIME SECOND STR_TO_DATE SUBDATE SUBTIME SYSDATE TIME TIMEDIFF TIMESTAMP TIMESTAMPADD TIMESTAMPDIFF TIME_FORMAT TIME_TO_SEC TO_DAYS TO_SECONDS UNIX_TIMESTAMP UTC_DATE UTC_TIME UTC_TIMESTAMP WEEK WEEKDAY WEEKOFYEAR YEAR YEARWEEK
@@ -206,7 +212,14 @@ function mysqlError(error: unknown): Error {
   if ((error as { code?: string })?.code?.startsWith('mysql_')) return error as Error;
   const code = (error as { code?: string })?.code;
   if (['ETIMEDOUT', 'PROTOCOL_SEQUENCE_TIMEOUT', 'ER_QUERY_TIMEOUT', 'ER_QUERY_INTERRUPTED'].includes(code || '')) return mysqlFailure('mysql_query_timeout', 'MySQL 调用超过 10 秒，已关闭本次连接。', 504);
-  if (['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_TABLEACCESS_DENIED_ERROR', 'ER_COLUMNACCESS_DENIED_ERROR', 'ER_SPECIFIC_ACCESS_DENIED_ERROR'].includes(code || '')) return mysqlFailure('mysql_access_denied', 'MySQL 认证或账号权限不足，请检查本机认证与数据库权限。', 403);
+  if (code === 'ER_ACCESS_DENIED_ERROR') return Object.assign(
+    mysqlFailure('mysql_access_denied', 'MySQL 认证失败，请检查本机认证。', 403),
+    { details: { scope: 'connection' } },
+  );
+  if (['ER_DBACCESS_DENIED_ERROR', 'ER_TABLEACCESS_DENIED_ERROR', 'ER_COLUMNACCESS_DENIED_ERROR', 'ER_SPECIFIC_ACCESS_DENIED_ERROR'].includes(code || '')) return Object.assign(
+    mysqlFailure('mysql_access_denied', 'MySQL 账号权限不足，请检查该数据库或对象的访问权限。', 403),
+    { details: { scope: 'object' } },
+  );
   if (['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNRESET', 'PROTOCOL_CONNECTION_LOST'].includes(code || '')) return mysqlFailure('mysql_unreachable', '无法连接 MySQL，请检查地址、端口和网络。', 502);
   if (code === 'ER_BAD_DB_ERROR') return mysqlFailure('mysql_database_missing', '指定数据库不存在或不可访问。');
   if (code === 'ER_NO_DB_ERROR') return mysqlFailure('mysql_database_required', '请选择当前数据库，或使用 database.table 指定数据库。');
@@ -221,26 +234,46 @@ function jsonCell(value: unknown): unknown {
   if (value === undefined) return null;
   return value;
 }
+
+function metadataCancelled() { return mysqlFailure('mysql_metadata_cancelled', '已取消库表读取。', 499); }
+
 class MySqlExecutor {
-  async execute(access: MySqlAccess, sql: string, parameters: unknown[] = [], database: string | null = access.defaultDatabase, maxRows = 10_000): Promise<{ columns: { name: string; type: string }[]; rows: unknown[][]; elapsedMs: number }> {
+  async metadata(access: MySqlAccess, kind: keyof typeof metadataStatements, parameters: string[], signal?: AbortSignal): Promise<unknown[][]> {
+    const { sql, maxRows } = metadataStatements[kind];
+    return (await this.read(access, sql, parameters, { database: null, maxRows, metadata: true, signal })).rows;
+  }
+
+  async execute(access: MySqlAccess, sql: string, database: string | null = access.defaultDatabase, maxRows = 10_000) {
+    return this.read(access, sql, [], { database, maxRows });
+  }
+
+  private async read(access: MySqlAccess, sql: string, parameters: string[], { database, maxRows, metadata = false, signal }: { database: string | null; maxRows: number; metadata?: boolean; signal?: AbortSignal }): Promise<{ columns: { name: string; type: string }[]; rows: unknown[][]; elapsedMs: number }> {
+    if (signal?.aborted) throw metadataCancelled();
     const mysql = (await import('mysql2')).default;
+    if (signal?.aborted) throw metadataCancelled();
     const typeNames = new Map(Object.entries(mysql.Types).filter((entry): entry is [string, number] => typeof entry[1] === 'number').map(([name, value]) => [value, name]));
     const startedAt = Date.now();
     let connection: MySqlConnection | null = null;
     let deadline: ReturnType<typeof setTimeout> | undefined;
+    let abort: (() => void) | undefined;
     try {
       connection = mysql.createConnection(connectionOptions(access, database));
       const current = connection;
-      // A separate connection for each call prevents cancelled or mutated sessions from being reused.
+      // Fixed catalog SELECTs use server-bound parameters and their own statement timeout.
+      // The parser-mode and read-only transaction setup belongs to user SQL sessions.
       const work = async () => {
         await current.promise().connect();
-        await alignSession(current);
-        await current.promise().query('SET SESSION MAX_EXECUTION_TIME = 10000');
-        await current.promise().query('START TRANSACTION READ ONLY');
+        if (signal?.aborted) throw metadataCancelled();
+        if (!metadata) {
+          await alignSession(current);
+          await current.promise().query('SET SESSION MAX_EXECUTION_TIME = 10000');
+          await current.promise().query('START TRANSACTION READ ONLY');
+        }
         const result = await new Promise<{ columns: { name: string; type: string }[]; rows: unknown[][] }>((resolve, reject) => {
           const rows: unknown[][] = []; let columns: { name: string; type: string }[] = [], bytes = 0, ended = false;
           const fail = (error: Error) => { if (ended) return; ended = true; reject(error); current.destroy(); };
-          const command = current.query({ sql, values: parameters, timeout: MYSQL_QUERY_TIMEOUT_MS });
+          const options = { sql, values: parameters, timeout: MYSQL_QUERY_TIMEOUT_MS };
+          const command = parameters.length ? current.execute(options) : current.query(options);
           command.on('fields', (fields: FieldPacket[]) => {
             columns = fields.map(field => ({ name: field.name, type: String(field.columnType === undefined ? 'UNKNOWN' : typeNames.get(field.columnType) ?? field.columnType) }));
             bytes += Buffer.byteLength(JSON.stringify(columns));
@@ -258,12 +291,24 @@ class MySqlExecutor {
           command.on('error', error => fail(mysqlError(error)));
           command.on('end', () => { if (!ended) { ended = true; resolve({ columns, rows }); } });
         });
-        await current.promise().query('ROLLBACK');
+        if (!metadata) await current.promise().query('ROLLBACK');
         return { ...result, elapsedMs: Date.now() - startedAt };
       };
-      return await Promise.race([work(), new Promise<never>((_resolve, reject) => { deadline = setTimeout(() => { current.destroy(); reject(mysqlFailure('mysql_query_timeout', 'MySQL 调用超过 10 秒，已关闭本次连接。', 504)); }, MYSQL_QUERY_TIMEOUT_MS); })]);
+      const interrupted = new Promise<never>((_resolve, reject) => {
+        deadline = setTimeout(() => { current.destroy(); reject(mysqlFailure('mysql_query_timeout', 'MySQL 调用超过 10 秒，已关闭本次连接。', 504)); }, MYSQL_QUERY_TIMEOUT_MS);
+        if (signal) {
+          abort = () => reject(metadataCancelled());
+          signal.addEventListener('abort', abort, { once: true });
+          if (signal.aborted) abort();
+        }
+      });
+      return await Promise.race([work(), interrupted]);
     } catch (error) { throw mysqlError(error); }
-    finally { if (deadline) clearTimeout(deadline); connection?.destroy(); }
+    finally {
+      if (deadline) clearTimeout(deadline);
+      if (abort) signal?.removeEventListener('abort', abort);
+      connection?.destroy();
+    }
   }
 
   async state(access: MySqlAccess, database: string, table: string): Promise<MySqlTableState> {
@@ -342,10 +387,21 @@ export function createMySqlClient(): MySqlClient & MySqlChangeClient {
   };
   return {
     async test(config, credentials) { const result = await executor.execute(access(config, credentials), 'SELECT VERSION() AS version LIMIT 1'); return { ok: true, serverVersion: String(result.rows[0]?.[0] || ''), elapsedMs: result.elapsedMs }; },
-    async databases(config, credentials) { const result = await executor.execute(access(config, credentials), 'SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME LIMIT 1001', [], null); if (result.rows.length > 1000) throw mysqlFailure('mysql_metadata_too_large', '可访问数据库超过 1000 个，首版无法完整展示。', 413); return result.rows.map(row => String(row[0])); },
-    async tables(config, credentials, database) { const result = await executor.execute(access(config, credentials), 'SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME LIMIT 1001', [databaseName(database)], null); if (result.rows.length > 1000) throw mysqlFailure('mysql_metadata_too_large', '数据库超过 1000 张表，首版无法完整展示。', 413); return result.rows.map(row => ({ name: String(row[0]), type: String(row[1]) })); },
-    async columns(config, credentials, database, table) { const result = await executor.execute(access(config, credentials), 'SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_COMMENT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [databaseName(database), databaseName(table)], null); return result.rows.map(row => ({ name: String(row[0]), type: String(row[1]), nullable: row[2] === 'YES', key: String(row[3]), comment: String(row[4]) })); },
-    async query(config, credentials, input) { const prepared = await prepareReadOnlySql(input.sql); const database = input.database === undefined ? mysqlConfiguration(config).defaultDatabase : input.database === null || input.database === '' ? null : databaseName(input.database); const result = await executor.execute(access(config, credentials), prepared.executedSql, [], database, prepared.rowLimit); const output = { ...prepared, ...result, database, rowCount: result.rows.length, limitReached: result.rows.length === prepared.rowLimit }; if (Buffer.byteLength(JSON.stringify(output)) > MYSQL_RESULT_BYTES - 256) throw mysqlFailure('mysql_result_too_large', '查询结果超过 4 MiB，请缩小字段或查询范围。', 413); return output; },
+    async databases(config, credentials, signal) {
+      const rows = await executor.metadata(access(config, credentials), 'databases', [], signal);
+      if (rows.length > 1000) throw mysqlFailure('mysql_metadata_too_large', '可访问数据库超过 1000 个，首版无法完整展示。', 413);
+      return rows.map(row => String(row[0]));
+    },
+    async tables(config, credentials, database, signal) {
+      const rows = await executor.metadata(access(config, credentials), 'tables', [databaseName(database)], signal);
+      if (rows.length > 1000) throw mysqlFailure('mysql_metadata_too_large', '数据库超过 1000 张表，首版无法完整展示。', 413);
+      return rows.map(row => ({ name: String(row[0]), type: String(row[1]) }));
+    },
+    async columns(config, credentials, database, table, signal) {
+      const rows = await executor.metadata(access(config, credentials), 'columns', [databaseName(database), databaseName(table)], signal);
+      return rows.map(row => ({ name: String(row[0]), type: String(row[1]), nullable: row[2] === 'YES', key: String(row[3]), comment: String(row[4]) }));
+    },
+    async query(config, credentials, input) { const prepared = await prepareReadOnlySql(input.sql); const database = input.database === undefined ? mysqlConfiguration(config).defaultDatabase : input.database === null || input.database === '' ? null : databaseName(input.database); const result = await executor.execute(access(config, credentials), prepared.executedSql, database, prepared.rowLimit); const output = { ...prepared, ...result, database, rowCount: result.rows.length, limitReached: result.rows.length === prepared.rowLimit }; if (Buffer.byteLength(JSON.stringify(output)) > MYSQL_RESULT_BYTES - 256) throw mysqlFailure('mysql_result_too_large', '查询结果超过 4 MiB，请缩小字段或查询范围。', 413); return output; },
     async fingerprint(config, credentials, input) {
       const current = mysqlConfiguration(config);
       const database = input.database === undefined || input.database === null || input.database === '' ? current.defaultDatabase : databaseName(input.database);

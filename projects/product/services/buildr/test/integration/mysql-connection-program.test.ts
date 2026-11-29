@@ -80,13 +80,15 @@ function run(command: string | string[], context: MySqlProgramContext, input = '
     child.on('close', code => { clearTimeout(timeout); resolve({ code, stdout, stderr }); });
   });
 }
-test('installed MySQL program receives private IPC, uses packaged mysql2 and read-only session, and redacts remote authentication errors', async t => {
+test('installed MySQL program uses private IPC, bounded discovery, and a read-only test session', async t => {
   const f = await fixture(t);
   const tested = await run('test', f.context); assert.equal(tested.code, 0, tested.stderr + tested.stdout); assert.equal(JSON.parse(tested.stdout).status, 'success');
+  const afterTest = f.state.statements.length;
   const discovered = await run('databases', f.context); assert.equal(discovered.code, 0, discovered.stderr + discovered.stdout); assert.deepEqual(JSON.parse(discovered.stdout).options, [{ value: 'orders', label: 'orders' }, { value: 'billing', label: 'billing' }]);
   assert.deepEqual(f.state.users, ['fixture_personal', 'fixture_personal']);
-  assert.equal(f.state.statements.filter(sql => sql === 'START TRANSACTION READ ONLY').length, 2);
-  assert.equal(f.state.statements.filter(sql => sql === 'ROLLBACK').length, 2);
+  assert.deepEqual(f.state.statements.slice(afterTest), ['SELECT /*+ MAX_EXECUTION_TIME(10000) */ SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME LIMIT 1001']);
+  assert.equal(f.state.statements.filter(sql => sql === 'START TRANSACTION READ ONLY').length, 1);
+  assert.equal(f.state.statements.filter(sql => sql === 'ROLLBACK').length, 1);
   assert.ok(f.state.statements.some(sql => sql.includes("SET SESSION sql_mode = 'STRICT_TRANS_TABLES'")));
   assert.ok(f.state.statements.every(sql => !sql.includes('fixture-private-password') && !sql.includes('unused-business-input')));
   f.state.reject = true;

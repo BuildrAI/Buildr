@@ -279,6 +279,18 @@ export function createLocalWorkspaceRequestRouter({
           readBody: (allowed: any, label: any, maxBytes?: number) => readAllowedJsonBody(request, allowed, label, maxBytes),
           readJsonBody: (maxBytes?: number) => readJsonBody(request, maxBytes),
           readBinaryBody: (maxBytes: number) => readBinaryBody(request, maxBytes),
+          async untilDisconnected<T>(run: (signal: AbortSignal) => Promise<T>) {
+            const controller = new AbortController();
+            const abort = () => controller.abort();
+            request.once('aborted', abort);
+            response.once('close', abort);
+            if (request.aborted || response.destroyed) abort();
+            try { return await run(controller.signal); }
+            finally {
+              request.removeListener('aborted', abort);
+              response.removeListener('close', abort);
+            }
+          },
           submitTaskRead: (operation: any, taskId: any, input: any = {}, signal?: AbortSignal) => submitTaskRead(request, response, operation, root, taskId, input, signal),
           submitTaskWrite: (operation: any, input: any = {}) => submitTaskWrite(operation, root, input),
           respond: contributionRespond(response),

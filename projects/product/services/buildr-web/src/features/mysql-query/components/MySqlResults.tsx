@@ -1,41 +1,26 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Empty, Table } from 'antd';
-import { DrawerShell } from '../../../components/DrawerShell';
-import { CopyButton } from '../../../components/CopyButton';
+import { type ReactNode } from 'react';
+import { Empty } from 'antd';
 import type { MySqlQueryResult } from '../query-types';
-import { resultCell } from '../result-cell';
+import { MySqlResultGrid } from './MySqlResultGrid';
 
 export type DisplayResult = MySqlQueryResult & { label: string; editorSql: string };
-type Cell = { name: string; value: unknown };
 
-type Props = { result: DisplayResult | null; notices?: ReactNode; active?: boolean };
+type Props = { result: DisplayResult | null; notices?: ReactNode; active?: boolean; busy?: boolean; failed?: boolean };
 
-export function MySqlResults({ result, notices, active = true }: Props) {
-  const [cell, setCell] = useState<Cell | null>(null);
-  const [tableHeight, setTableHeight] = useState(120);
-  const tableArea = useRef<HTMLDivElement>(null);
-  useEffect(() => { setCell(null); }, [result]);
-  useEffect(() => { if (!active) setCell(null); }, [active]);
-  useEffect(() => {
-    const area = tableArea.current;
-    if (!area || !result) return;
-    const heading = area.querySelector<HTMLElement>('.ant-table-header');
-    const measure = () => setTableHeight(Math.max(1, Math.floor(area.getBoundingClientRect().height - (heading?.getBoundingClientRect().height ?? 39))));
-    measure();
-    if (typeof ResizeObserver === 'function') {
-      const observer = new ResizeObserver(measure);
-      observer.observe(area);
-      if (heading) observer.observe(heading);
-      return () => observer.disconnect();
-    }
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [result]);
-  return <section className="buildr-mysql-result" aria-label="查询结果"><div className="buildr-mysql-result-notices">{notices}</div>{result ? <>
-    <header><strong id="mysql-query-row-count">{result.rowCount} 行</strong><span>{result.label}</span><span>{result.elapsedMs} ms</span>{result.limitReached && <span>已到本次 {result.rowLimit} 行限制，可调整条件或 OFFSET 继续查询。</span>}</header>
-    <div ref={tableArea} className="buildr-mysql-result-table"><Table<unknown[]> id="mysql-query-results" size="small" rowKey={(_, index) => String(index)} tableLayout="fixed" columns={result.columns.map((column, index) => ({ title: column.name, key: String(index), dataIndex: index, width: 180, render: (value: unknown) => <button type="button" className={`buildr-mysql-cell${value === null ? ' buildr-mysql-null' : ''}`} aria-label={`查看完整值：${column.name}${value === null ? '（空值）' : ''}`} onClick={() => setCell({ name: column.name, value })}>{resultCell(value)}</button> }))} dataSource={result.rows} pagination={false} scroll={{ x: Math.max(650, result.columns.length * 180), y: tableHeight }} locale={{ emptyText: '没有匹配的数据' }} /></div>
-    <details><summary>实际执行语句</summary><p>执行时当前数据库：{result.database || '未选择'}</p><pre>{result.executedSql}</pre></details>
-  </> : <div className="buildr-mysql-result-empty"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="运行查询后查看数据" /></div>}
-  <DrawerShell open={Boolean(cell)} title="字段完整值" sub={cell ? `${cell.name}${cell.value === null ? ' · 空值（NULL）' : typeof cell.value === 'string' ? ' · 文本' : ''}` : ''} onClose={() => setCell(null)} closeAriaLabel="关闭字段完整值" rootClassName="buildr-mysql-cell-drawer" extra={<CopyButton id="copy-mysql-cell" size="middle" text={cell?resultCell(cell.value):''} failureMessage="复制失败，可选择正文手动复制。">复制完整值</CopyButton>}><pre id="mysql-cell-full-value" className="buildr-mysql-full-value" aria-label="字段完整值">{cell ? resultCell(cell.value) : ''}</pre></DrawerShell>
+export function MySqlResults({ result, notices, active = true, busy = false, failed = false }: Props) {
+  return <section className="buildr-mysql-result" aria-label="查询结果">
+    <div className="buildr-mysql-result-notices">{notices}</div>
+    {result ? <>
+      <header>
+        <strong id="mysql-query-row-count">{result.rowCount} 行</strong>
+        <span title={result.label}>{result.label}</span>
+        <span title={result.database || '未选择'}>数据库 {result.database || '未选择'}</span>
+        <span>{result.elapsedMs} ms</span>
+        {result.limitReached && <span>已达本次 {result.rowLimit} 行上限，可能还有更多。</span>}
+        {(busy || failed) && <strong role="status">{busy ? '查询运行中' : '本次查询失败'} · 正显示上次成功结果</strong>}
+      </header>
+      <MySqlResultGrid result={result} active={active} />
+      <details><summary>实际执行语句</summary><pre>{result.executedSql}</pre></details>
+    </> : <div className="buildr-mysql-result-empty" role="status"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={busy ? '正在运行查询…' : failed ? '本次查询未返回结果' : '运行查询后查看数据'} /></div>}
   </section>;
 }

@@ -37,9 +37,17 @@ export class MySqlQueryApplication {
     const revision = expectedRevision(input.expectedRevision), values = queryPreferenceValues({ enabledDatabases: input.enabledDatabases, currentDatabase: input.currentDatabase });
     return this.withAccess(root, id, input.connectionRevision, selected => this.preferences.save(selected.scope, id, selected.binding, values, revision));
   }
-  async databases(root: string, id: string, revision: unknown) { return this.withAccess(root, id, revision, async (_selected, config, credentials) => ({ connectionId: id, databases: await this.mysql.databases(config, credentials) })); }
-  async tables(root: string, id: string, revision: unknown, database: unknown) { const name = databaseName(database); return this.withAccess(root, id, revision, async (_selected, config, credentials) => ({ connectionId: id, database: name, tables: await this.mysql.tables(config, credentials, name) })); }
-  async columns(root: string, id: string, revision: unknown, database: unknown, table: unknown) { const db = databaseName(database), name = databaseName(table); return this.withAccess(root, id, revision, async (_selected, config, credentials) => ({ connectionId: id, database: db, table: name, columns: await this.mysql.columns(config, credentials, db, name) })); }
+  async databases(root: string, id: string, revision: unknown, signal?: AbortSignal) {
+    return this.withAccess(root, id, revision, async (_selected, config, credentials) => ({ connectionId: id, databases: await this.mysql.databases(config, credentials, signal) }));
+  }
+  async tables(root: string, id: string, revision: unknown, database: unknown, signal?: AbortSignal) {
+    const name = databaseName(database);
+    return this.withAccess(root, id, revision, async (_selected, config, credentials) => ({ connectionId: id, database: name, tables: await this.mysql.tables(config, credentials, name, signal) }));
+  }
+  async columns(root: string, id: string, revision: unknown, database: unknown, table: unknown, signal?: AbortSignal) {
+    const db = databaseName(database), name = databaseName(table);
+    return this.withAccess(root, id, revision, async (_selected, config, credentials) => ({ connectionId: id, database: db, table: name, columns: await this.mysql.columns(config, credentials, db, name, signal) }));
+  }
   async query(root: string, id: string, raw: unknown) {
     const input = inputObject(raw, ['connectionRevision', 'sql', 'database']);
     return this.withAccess(root, id, input.connectionRevision, async (_selected, config, credentials) => ({ connectionId: id, ...await this.mysql.query(config, credentials, { sql: input.sql, ...(Object.hasOwn(input, 'database') ? { database: input.database } : {}) }) }));

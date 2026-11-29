@@ -44,7 +44,15 @@ const binding = { skillAssetIdentity: entry.skill.assetIdentity, sourceIdentity:
 const created = connections.save(workspaceRoot, null, { name: '浏览器连接', environment: '测试', enabled: true, binding, config: { endpoint: 'https://fixture.example.test/', scope: 'scope-a' }, authentication: { intent: 'replace', values: { username: 'fixture-team-user', password: 'fixture-team-password' } }, expected: { teamRevision: 'absent', definitionRevision: entry.revision } }).instance;
 const mysqlEntry = connections.definitions(workspaceRoot).definitions.find((item: any) => item.skill.assetIdentity === 'buildr:skill:mysql-connection' && item.definition.definitionId === 'mysql');
 assert.ok(mysqlEntry, 'The builtin MySQL definition must be available for the query UI fixture.');
-const queryInstance = connections.save(workspaceRoot, null, { name: '离线查询界面夹具', environment: '测试', enabled: true, binding: { skillAssetIdentity: mysqlEntry.skill.assetIdentity, sourceIdentity: mysqlEntry.skill.sourceIdentity, definitionId: 'mysql', configVersion: 1 }, config: { host: 'offline-query.example.invalid', port: 3306 }, authentication: { intent: 'replace', values: { username: 'fixture-query-reader', password: 'fixture-query-password' } }, expected: { teamRevision: 'absent', definitionRevision: mysqlEntry.revision } }).instance;
+const offlineMySql = (name: string) => connections.save(workspaceRoot, null, {
+  name, environment: '测试', enabled: true,
+  binding: { skillAssetIdentity: mysqlEntry.skill.assetIdentity, sourceIdentity: mysqlEntry.skill.sourceIdentity, definitionId: 'mysql', configVersion: 1 },
+  config: { host: 'offline-query.example.invalid', port: 3306 },
+  authentication: { intent: 'replace', values: { username: 'fixture-query-reader', password: 'fixture-query-password' } },
+  expected: { teamRevision: 'absent', definitionRevision: mysqlEntry.revision },
+}).instance;
+offlineMySql('A 备用查询夹具');
+const queryInstance = offlineMySql('离线查询界面夹具');
 assert.equal(created.programAvailability.cli.ready, true);
 assert.equal(created.programAvailability.exporter.ready, false, 'A missing optional exporter stays a program-level diagnostic.');
 const teamFile = path.join(workspaceRoot, created.sourcePath), teamInitial = fs.readFileSync(teamFile, 'utf8');
@@ -69,7 +77,7 @@ try {
   let queryGate: Promise<void> | null = null, failNextQuery = false;
   const tableReads = new Map<string, number>();
   let preferenceVersion = 0;
-  let queryPreferences: { enabledDatabases: string[]; currentDatabase: string | null; revision: string } = { enabledDatabases: ['orders'], currentDatabase: 'orders', revision: 'fixture-query-preferences-0' };
+  let queryPreferences: { enabledDatabases: string[]; currentDatabase: string | null; revision: string } = { enabledDatabases: ['orders', 'billing'], currentDatabase: 'orders', revision: 'fixture-query-preferences-0' };
   // This fixture proves the query UI contract only; no database or real query backend is contacted.
   await page.route('**/mysql-query/connections/**', async route => {
     const request = route.request(), target = new URL(request.url()), operation = target.pathname.split('/').at(-1);
@@ -99,7 +107,14 @@ try {
       assert.equal(operation, 'query', 'The UI fixture supports database discovery, tables, preferences and a read query.');
       if (queryGate) await queryGate;
       if (failNextQuery) { failNextQuery = false; await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'fixture_query_failure', message: '模拟查询失败' } }) }); return; }
-      result = { connectionId: queryInstance.id, database: 'orders', submittedSql: body!.sql, executedSql: body!.sql, columns: [{ name: 'id', type: 'BIGINT' }, { name: 'amount', type: 'DECIMAL' }], rows: [['9007199254740993123', '123456789012345.123456789']], rowCount: 1, rowLimit: 100, elapsedMs: 1, limitReached: false };
+      const wide = String(body!.sql).includes('LIMIT 500');
+      const columns = wide
+        ? Array.from({ length: 60 }, (_, column) => ({ name: `field_${column + 1}`, type: 'VAR_STRING' }))
+        : [{ name: 'id', type: 'BIGINT' }, { name: 'amount', type: 'DECIMAL' }];
+      const rows = wide
+        ? Array.from({ length: 500 }, (_, row) => columns.map((_, column) => `r${row + 1} c${column + 1}`))
+        : [['9007199254740993123', '123456789012345.123456789']];
+      result = { connectionId: queryInstance.id, database: 'orders', submittedSql: body!.sql, executedSql: body!.sql, columns, rows, rowCount: rows.length, rowLimit: wide ? 500 : 1, elapsedMs: 1, limitReached: wide };
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(result) });
   });
@@ -132,17 +147,86 @@ try {
   await row.filter({ hasText: '浏览器连接（已更新）' }).waitFor({ state: 'visible' });
 
   journeyScene = 'mysql-query-smoke';
+  const preloadedOrders = page.waitForResponse(response => {
+    const target = new URL(response.url());
+    return target.pathname.endsWith('/tables') && target.searchParams.get('database') === 'orders';
+  });
   await page.locator('#connection-skills-table').locator(`[data-row-key="${queryInstance.id}"]`).getByRole('button', { name: '查询', exact: true }).click();
   const sqlEditor = page.locator('#mysql-query-editor .cm-content');
   await sqlEditor.waitFor({ state: 'visible' });
+  assert.equal((await preloadedOrders).status(), 200);
+  const orders = page.locator('[data-database="orders"]');
+  const orderTables = page.getByRole('list', { name: 'orders 中的表', exact: true });
+  await orders.click();
+  await orderTables.getByText('order_headers', { exact: true }).waitFor();
+  const warmExpandP95Ms = await orders.evaluate(async toggle => {
+    const button = toggle as HTMLButtonElement;
+    const list = () => document.getElementById(button.getAttribute('aria-controls') || '');
+    const painted = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const samples: number[] = [];
+    for (let attempt = 0; attempt < 12; attempt++) {
+      button.click();
+      await painted();
+      const start = performance.now();
+      button.click();
+      await painted();
+      if (!list()?.querySelector('[data-table="order_headers"]')) throw new Error('The warm catalog did not paint on reopen.');
+      samples.push(performance.now() - start);
+    }
+    samples.sort((left, right) => left - right);
+    return Math.round(samples[Math.ceil(samples.length * 0.95) - 1]);
+  });
+  assert.equal(tableReads.get('orders'), 1, 'Preload, expand and reopen reuse the same table metadata read.');
+  assert.equal(tableReads.size, 1, 'Other databases remain lazy.');
+  const refreshedOrders = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/tables'));
+  await page.getByRole('button', { name: '刷新 orders 的表', exact: true }).click();
+  assert.equal((await refreshedOrders).status(), 200);
+  await orderTables.getByText('order_headers', { exact: true }).waitFor();
+  assert.equal(tableReads.get('orders'), 2, 'The single-database refresh bypasses the catalog cache.');
   await sqlEditor.fill('SELECT id, amount FROM orders LIMIT 1;');
   await page.locator('#run-mysql-query:not([disabled])').waitFor();
   await page.locator('#run-mysql-query').click();
   await page.locator('#mysql-query-results').getByText('9007199254740993123', { exact: true }).waitFor();
   assert.equal(queryRequests.filter(request => request.path.endsWith('/query')).length, 1);
 
+  journeyScene = 'mysql-query-wide-result';
+  await sqlEditor.fill('SELECT * FROM orders LIMIT 500;');
+  let finishQuery!: () => void;
+  queryGate = new Promise(resolve => { finishQuery = resolve; });
+  await page.locator('#run-mysql-query').click();
+  const results = page.locator('#mysql-query-results');
+  try {
+    await page.getByText('查询运行中 · 正显示上次成功结果', { exact: true }).waitFor();
+    await results.getByText('9007199254740993123', { exact: true }).waitFor();
+  } finally {
+    finishQuery();
+    queryGate = null;
+  }
+  await results.getByText('r1 c1', { exact: true }).waitFor();
+  const renderedRows = await results.locator('[role="row"][aria-rowindex]:not([aria-rowindex="1"])').count();
+  assert.ok(renderedRows > 0 && renderedRows < 500, 'Only a viewport-sized subset of the wide result is mounted.');
+  await page.getByRole('textbox', { name: '搜索已返回行', exact: true }).fill('r500 c60');
+  await results.getByText('r500 c1', { exact: true }).waitFor();
+  await results.focus();
+  await results.press('Shift+ArrowRight');
+  assert.equal(await results.locator('[role="gridcell"][aria-selected="true"]').count(), 2);
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: '导出 CSV', exact: true }).click();
+  const csvPath = await (await downloaded).path();
+  assert.ok(csvPath);
+  const csv = fs.readFileSync(csvPath, 'utf8');
+  assert.equal(csv.trim().split(/\r?\n/).length, 2);
+  assert.match(csv, /"r500 c60"/u);
+  assert.equal(queryRequests.filter(request => request.path.endsWith('/query')).length, 2, 'Exploring and exporting returned rows does not run SQL.');
+
+  journeyScene = 'mysql-query-failure-preserves-previous-result';
+  failNextQuery = true;
+  await page.locator('#run-mysql-query').click();
+  await page.getByText('本次查询失败 · 正显示上次成功结果', { exact: true }).waitFor();
+  await results.getByText('r500 c1', { exact: true }).waitFor();
+
   assert.deepEqual(browserErrors, []);
-  process.stdout.write(JSON.stringify({ schemaVersion: 'buildr.workspace-smoke-scenario/v1', status: 'passed', checks: ['legacy-route-redirect', 'connection-edit-test-save', 'mysql-query-ui-smoke'], realExternalSystem: false, queryBackend: 'intercepted-ui-fixture' }) + '\n');
+  process.stdout.write(JSON.stringify({ schemaVersion: 'buildr.workspace-smoke-scenario/v1', status: 'passed', checks: ['legacy-route-redirect', 'connection-edit-test-save', 'mysql-query-ui-smoke', 'mysql-query-catalog-reuse', 'mysql-query-wide-result', 'mysql-query-failure-preserves-previous-result'], renderedRows, warmExpandP95Ms, realExternalSystem: false, queryBackend: 'intercepted-ui-fixture' }) + '\n');
 } catch (error) {
   if (page) { process.stderr.write(JSON.stringify({ body: (await page.locator('body').innerText()).slice(-5000) }) + '\n'); await page.screenshot({ animations: 'disabled', path: path.join(screenshots, 'connection-skills-failure.png') }); }
   throw error;
