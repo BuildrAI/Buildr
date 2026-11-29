@@ -66,9 +66,10 @@ Buildr MUST 将支持的 Agent runtime 视为从 Buildr 源资产、canonical sc
 
 #### Scenario: Claude Code runtime 投射
 - **WHEN** Buildr 渲染 Claude Code adapter
-- **THEN** Buildr MUST 为 discovery plan 中每个 `AGENTS.md` 写入或更新同目录 `CLAUDE.md` 引用桥
+- **THEN** 同目录已有且不是 Buildr 生成的 `CLAUDE.md` 时，Buildr MUST 保持该文件不变，不得插入管理标记，也不得因此中止其他 runtime 投射
+- **AND** 同目录没有 `CLAUDE.md` 时，Buildr MUST 只写入 `@AGENTS.md` 引用，不得加入 Buildr 管理标记
 - **AND** Buildr MUST 将适用的已渲染 Skills 安装到当前工作目录的 `.claude/skills/`
-- **AND** Buildr MUST 将 `CLAUDE.md` 和 `.claude/skills/` 视为 workspace destination 投射产物，而不是长期 Buildr 源资产
+- **AND** Buildr MUST 将 `.claude/skills/` 视为 workspace destination 投射产物，而不是长期 Buildr 源资产
 
 #### Scenario: 支持的 adapters
 - **WHEN** Buildr syncs or renders Agent runtime
@@ -626,7 +627,7 @@ Buildr MUST 在采用统一 adapter contract 后保持 `codex`、`dsh` 和 `clau
 
 #### Scenario: Claude Code parity
 - **WHEN** Buildr 使用 `claude-code` adapter render 或 check 相同 workspace 状态
-- **THEN** Buildr MUST 保持同目录 `CLAUDE.md` reference bridges、`.claude/skills/`、Skill install plans、managed marker 和 doctor 结果的既有语义
+- **THEN** Buildr MUST 保持 `.claude/skills/`、Skill install plans 和 doctor 结果的既有语义，且不得把 Buildr 管理标记插入已有的非受管 `CLAUDE.md`
 
 #### Scenario: 重复同步保持幂等
 - **WHEN** 任一 supported adapter 在源资产与目标状态不变时连续同步两次

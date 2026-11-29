@@ -47,6 +47,21 @@ test('buildRuleDiscoveryPlan excludes .buildr and @buildr-ai/buildr package reso
   }
 });
 
+test('planRulesRender leaves an existing unmanaged CLAUDE.md unchanged and does not block', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-rule-owned-claude-'));
+  try {
+    writeFile(path.join(root, 'AGENTS.md'), '# Workspace rules\n');
+    writeFile(path.join(root, 'CLAUDE.md'), '@AGENTS.md\n');
+    const plan = planRulesRender(root, root, resolveRuleScope(root, '.'));
+    assert.deepEqual(plan.conflicts, []);
+    assert.equal(plan.actions.some((action: any) => action.targetFile === path.join(root, 'CLAUDE.md')), false);
+    applyRulesRenderPlan(plan);
+    assert.equal(fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8'), '@AGENTS.md\n');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('planRulesRender never creates resources/workspace/CLAUDE.md in @buildr-ai/buildr and removes stale managed bridges without touching unmanaged files', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-rule-orphan-cleanup-'));
   try {

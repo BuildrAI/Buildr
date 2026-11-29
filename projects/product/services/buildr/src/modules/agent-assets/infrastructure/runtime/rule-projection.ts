@@ -317,16 +317,6 @@ export function hasManagedRulesMarker(content: any): any  {
   return content.includes(MANAGED_BLOCK_START_PREFIX) || firstLine.startsWith(MANAGED_PREFIX) || content.includes('此文件为 Claude Code 桥接文件。');
 }
 
-export function buildConflictMessage(targetFile: any): any  {
-  return [
-    `CLAUDE.md already exists and is not Buildr-managed: ${targetFile}`,
-    'Choose a merge plan:',
-    '1. Add a Buildr managed block to this file, then rerun this command.',
-    '2. Move long-term rules into the relevant Buildr AGENTS.md, then rerun this command.',
-    '3. Keep Claude Code-only custom content outside the Buildr managed block.',
-  ].join('\n');
-}
-
 function toPosixRelative(from: any, to: any): any  {
   const relative = path.relative(from, to) || path.basename(to);
   return relative.split(path.sep).join('/');
@@ -337,17 +327,11 @@ export function buildRulesTarget(repoRoot: any, targetRoot: any, agentFile: any)
 }
 
 export function buildClaudeManagedBlock(repoRoot: any, targetFile: any, agentFile: any): any  {
-  const lines: any[] = [
-    '<!-- BEGIN Buildr managed Claude Code rules bridge; type: reference; source: AGENTS.md -->',
-    '@AGENTS.md',
-    MANAGED_BLOCK_END,
-    '',
-  ];
-  return lines.join('\n');
+  return '@AGENTS.md\n';
 }
 
 export function buildClaudeBridge(repoRoot: any, targetFile: any, agentFile: any): any  {
-  return `# CLAUDE.md\n\n${buildClaudeManagedBlock(repoRoot, targetFile, agentFile)}`;
+  return buildClaudeManagedBlock(repoRoot, targetFile, agentFile);
 }
 
 function replaceManagedBlock(existingContent: any, managedBlock: any): any  {
@@ -394,10 +378,8 @@ export function planRulesRender(repoRoot: any, targetRoot: any, scopeInfo: any):
     let existingContent: any = null;
     if (fs.existsSync(targetFile)) {
       existingContent = fs.readFileSync(targetFile, 'utf8');
-      if (!hasManagedRulesMarker(existingContent)) {
-        conflicts.push(buildConflictMessage(targetFile));
-        continue;
-      }
+      // 已有规则文件属于仓库自己。不插入 Buildr 标记，也不因此中止刷新。
+      if (!hasManagedRulesMarker(existingContent)) continue;
     }
 
     const managedBlock = buildClaudeManagedBlock(repoRoot, targetFile, agentFile);
