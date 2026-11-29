@@ -83,7 +83,7 @@ function isSameWorkspacePeerSkillMirror(root: string, file: string, peerSkillRoo
 
 function containsManagedSkill(
   directory: string,
-  topLevelMirrorCheck?: { root: string; peerSkillRoots: string[] },
+  topLevelMirrorCheck?: { root: string; peerSkillRoots: string[]; onMirror: () => void },
 ): boolean {
   const stat = statIfPresent(directory);
   if (!stat) return false;
@@ -92,6 +92,7 @@ function containsManagedSkill(
     const file = path.join(directory, entry.name);
     if (entry.isSymbolicLink()) {
       if (topLevelMirrorCheck && isSameWorkspacePeerSkillMirror(topLevelMirrorCheck.root, file, topLevelMirrorCheck.peerSkillRoots)) {
+        topLevelMirrorCheck.onMirror();
         continue;
       }
       throw new Error(`Runtime Skill evidence must not traverse a symbolic link: ${file}`);
@@ -130,6 +131,7 @@ export function detectManagedRuntimeAdapters(targetRoot: string): string[] {
   if (!rootStat) return [];
   if (!rootStat.isDirectory()) throw new Error(`Target directory does not exist: ${root}`);
   const present = new Set<string>();
+  let hasClaudeSkillMirror = false;
   const descriptors = Object.values(RUNTIME_ADAPTERS) as any[];
   const skillRootsByAdapter = descriptors
     .filter((adapter) => adapter.id === 'agents-standard' || adapter.traits.skills.root !== '.agents')
@@ -141,7 +143,11 @@ export function detectManagedRuntimeAdapters(targetRoot: string): string[] {
       const peerSkillRoots = skillRootsByAdapter
         .filter((item) => item.adapterId !== adapter.id && item.skillsDir !== skills)
         .map((item) => item.skillsDir);
-      if (containsManagedSkill(skills, { root, peerSkillRoots })) present.add(adapter.id);
+      if (containsManagedSkill(skills, {
+        root,
+        peerSkillRoots,
+        onMirror: () => { if (adapter.id === 'claude-code') hasClaudeSkillMirror = true; },
+      })) present.add(adapter.id);
     }
     const ids = adapter.id === 'agents-standard' ? ['agents-standard', 'codex'] : [adapter.id];
     for (const id of ids) {
@@ -158,9 +164,12 @@ export function detectManagedRuntimeAdapters(targetRoot: string): string[] {
   }
   const discovery = buildRuleDiscoveryPlan(root, resolveRuleScope(root, '.'));
   const boundaries = new Set(discovery.boundaries.map((item: any) => path.resolve(root, item.path)));
+  const claudeUsesStandardSkills = hasClaudeSkillMirror && present.has('agents-standard');
   const rulesEvidence = (file: string, adapterId: string) => {
     assertEvidencePath(root, file);
-    return managedRules(file, adapterId);
+    const isManaged = managedRules(file, adapterId);
+    // The rules bridge can coexist with shared skills without owning a Claude skill projection.
+    return isManaged && !(adapterId === 'claude-code' && claudeUsesStandardSkills);
   };
   function visit(directory: string) {
     for (const adapter of descriptors) {
