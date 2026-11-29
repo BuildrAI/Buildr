@@ -11,10 +11,11 @@ test('连接查询、代码工具和工作台概览铺满功能面板，文档�
 
 test('三个入口各有默认页签，关闭全部页签时按当前入口兜底', () => {
  assert.deepEqual(tabForPath('w', '/workspaces/w/overview'), { key: 'dir:overview', kind: 'dir', title: '概览', path: '/workspaces/w/overview' });
- assert.equal(defaultTabForArea('w', 'workbench').key, 'dir:overview');
+ assert.equal(defaultTabForArea('w', 'workbench').key, 'dir:tasks');
  assert.equal(defaultTabForArea('w', 'workspace').key, 'dir:workspace-overview');
  assert.equal(defaultTabForArea('w', 'code').key, 'dir:code:source-control');
- assert.equal(defaultTabForPath('w', '/workspaces/w/tasks').key, 'dir:overview');
+ assert.equal(defaultTabForPath('w', '/workspaces/w/overview').key, 'dir:tasks');
+ assert.equal(defaultTabForPath('w', '/workspaces/w/tasks').key, 'dir:tasks');
  assert.equal(defaultTabForPath('w', '/workspaces/w/projects').key, 'dir:workspace-overview');
  assert.equal(defaultTabForPath('w', '/workspaces/w/code/explorer').key, 'dir:code:source-control');
 });

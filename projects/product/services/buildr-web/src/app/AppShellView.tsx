@@ -22,7 +22,7 @@ export function AppShellHeader({isGlobal,primaryNavigation='top',brandHref,devel
           <Link
             className="brand-link"
             to={brandHref}
-            aria-label="当前工作空间概览"
+            aria-label="当前工作空间任务"
           >
             <span className="brand-mark" aria-hidden="true">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, display: 'block' }}>

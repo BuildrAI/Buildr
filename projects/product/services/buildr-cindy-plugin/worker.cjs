@@ -101,7 +101,7 @@ async function resolveWorkspace(workdir) {
   const linked = primary && registry.find(row => contains(row.root, primary));
   const workspace = direct?.root === directory ? direct : linked ?? direct;
   if (!workspace) return { workspaceId: null, path: '/?catalog=1' };
-  return { workspaceId: workspace.id, path: '/workspaces/' + workspace.id + '/overview' };
+  return { workspaceId: workspace.id, path: '/workspaces/' + workspace.id + '/tasks' };
 }
 
 function reply(value) {

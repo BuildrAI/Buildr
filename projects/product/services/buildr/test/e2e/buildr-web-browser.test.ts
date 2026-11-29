@@ -695,12 +695,13 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     const target: any = page.locator('#workspace-grid .workspace-card').filter({ has: page.locator('h2').filter({ hasText: /^browser-e2e$/ }) });
     await unique(target, 'browser-e2e 工作空间卡片');
     await target.getByRole('link', { name: '进入工作空间' }).click();
-    await page.waitForURL(`${workspaceUrl}/overview`);
-    await page.locator('#workbench-overview').waitFor({ state: 'visible' });
+    await page.waitForURL(`${workspaceUrl}/tasks`);
+    await page.locator('#tasks-state').waitFor({ state: 'visible' });
     assert.equal((await page.locator('#shell-workspace-name').innerText()).trim(), 'browser-e2e');
     assert.equal(await page.title(), 'browser-e2e · Buildr Dev');
     await showPrimaryNavigation(page, 'workbench');
-    assert.equal(await page.getByLabel('工作台二级导航',{exact:true}).locator('[data-nav="overview"]').evaluate((item: any) => item.classList.contains('active')), true);
+    assert.equal(await page.getByLabel('工作台二级导航',{exact:true}).locator('[data-nav="tasks"]').evaluate((item: any) => item.classList.contains('active')), true);
+    assert.deepEqual(await page.getByLabel('工作台二级导航',{exact:true}).locator('[data-nav]').allTextContents(), ['任务', '概览']);
     const expectedProjectCount: any = selected('articles') ? 3 : 2;
     await page.locator('#open-agent-action').click();
     await page.locator('#action-project').waitFor({ state: 'visible' });

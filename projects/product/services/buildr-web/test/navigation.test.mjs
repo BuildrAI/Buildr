@@ -7,9 +7,9 @@ test('overview and task deep links stay within the workbench', () => {
     assert.equal(navigationState(`/workspaces/w/${path}`, '', 'w').area, 'workbench');
   }
 });
-test('articles belong to workspace and the default route is overview', () => {
+test('articles belong to workspace and the default route is tasks', () => {
   assert.equal(navigationState('/workspaces/w/articles/article', '', 'w').area, 'workspace');
-  assert.equal(navigationState('/workspaces/w/', '', 'w').resource, 'overview');
+  assert.equal(navigationState('/workspaces/w/', '', 'w').resource, 'tasks');
 });
 test('service edit deep links and service filters resolve their project', () => {
   assert.deepEqual(navigationState('/workspaces/w/services/a%20b/api/edit', '', 'w'), {

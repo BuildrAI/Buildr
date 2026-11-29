@@ -2,7 +2,7 @@
 export function navigationState(pathname: string, search: string, workspaceId: string | null) {
   const prefix = workspaceId ? `/workspaces/${workspaceId}/` : '/';
   const parts = pathname.startsWith(prefix) ? pathname.slice(prefix.length).split('/') : [];
-  const resource = parts[0] || 'overview';
+  const resource = parts[0] || 'tasks';
   const decode = (value: string | undefined) => {
     try { return value ? decodeURIComponent(value) : null; } catch { return null; }
   };

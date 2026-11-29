@@ -42,3 +42,9 @@ Cindy SHALL 保留用户在当前对话草稿中的右栏开关。选择项目 S
 
 - **WHEN** 用户在 macOS 打开 Buildr，页面连接默认开发版地址时被拒绝
 - **THEN** 插件 SHALL 复用已安装的 Buildr Dev 启动器并等待服务就绪后解析当前工作空间
+
+#### Scenario: 解析到已登记工作空间默认打开任务
+
+- **WHEN** 用户在 Cindy 桌面显式打开 Buildr，且当前会话目录匹配到已登记且就绪的工作空间
+- **THEN** 插件工作进程 SHALL 返回 `/workspaces/<workspaceId>/tasks` 作为默认打开路径
+- **AND** 同一工作空间内通过界面导航打开工作概览的能力 SHALL 保持可用

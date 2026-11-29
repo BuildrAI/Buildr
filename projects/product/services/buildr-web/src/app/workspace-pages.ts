@@ -133,7 +133,7 @@ export type WorkspaceArea = 'workbench' | 'workspace' | 'code';
 /** Each entry opens its own default page tab; the tab set itself stays shared. */
 export function defaultTabForArea(workspaceId: string, area: WorkspaceArea): WorkspacePageTab {
   const path = area === 'workbench'
-    ? `/workspaces/${workspaceId}/overview`
+    ? `/workspaces/${workspaceId}/tasks`
     : area === 'code'
       ? `/workspaces/${workspaceId}/code/source-control`
       : `/workspaces/${workspaceId}/workspace-overview`;
