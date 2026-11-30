@@ -267,12 +267,13 @@ test('完整 Skill 目录跨 adapter 投射字节、权限、回执与 stale 清
   for (const adapterId of SUPPORTED_AGENT_IDS) {
     const projection: any = buildSkillRenderPlan(root, targetRoot, [skill], adapterId);
     const relativeTargets: any = projection.writes.map((item: any) => path.relative(targetRoot, item.targetFile).split(path.sep).join('/'));
-    const runtimeRoot: any = getRuntimeAdapter(adapterId).traits.skills.root;
+    const entityAdapter = adapterId === 'claude-code' ? 'agents-standard' : adapterId;
+    const runtimeRoot: any = getRuntimeAdapter(entityAdapter).traits.skills.root;
     for (const relative of ['SKILL.md', 'agents/openai.yaml', 'assets/sample.bin', 'scripts/run.sh', 'templates/SKILL.md']) {
       const runtimePath = runtimeRoot === '.agents' ? 'complete-demo' : 'team/complete-demo';
       assert.ok(relativeTargets.includes(`${runtimeRoot}/skills/${runtimePath}/${relative}`), `${adapterId} missing ${relative}`);
     }
-    const receiptPath = skillProjectionOwnershipReceiptTarget(targetRoot, 'workspace', adapterId, runtimeRoot === '.agents' ? 'complete-demo' : 'team/complete-demo');
+    const receiptPath = skillProjectionOwnershipReceiptTarget(targetRoot, 'workspace', entityAdapter, runtimeRoot === '.agents' ? 'complete-demo' : 'team/complete-demo');
     assert.ok(relativeTargets.includes(path.relative(targetRoot, receiptPath).split(path.sep).join('/')));
   }
 

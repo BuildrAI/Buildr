@@ -58,6 +58,7 @@ function planFromTraits(context: any, traits: any): any  {
     scope: context.scope,
     writes: [...rules.writes, ...context.skills.writes],
     nativeAssets: rules.nativeAssets,
+    skillLinks: context.skills.links,
     removals: [...rules.removals, ...context.skills.removals],
     capabilityEvidence: REQUIRED_RENDER_CAPABILITIES.map((capability: any) => ({
       capability,
@@ -522,6 +523,7 @@ export function createRuntimePlan(value: any): any  {
     scope: value.scope,
     writes,
     nativeAssets: value.nativeAssets || [],
+    skillLinks: value.skillLinks || [],
     removals,
     capabilityEvidence: value.capabilityEvidence || [],
     findings: value.findings || [],

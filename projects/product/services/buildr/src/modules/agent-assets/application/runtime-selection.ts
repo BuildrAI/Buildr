@@ -149,6 +149,11 @@ export function detectManagedRuntimeAdapters(targetRoot: string): string[] {
         onMirror: () => { if (adapter.id === 'claude-code') hasClaudeSkillMirror = true; },
       })) present.add(adapter.id);
     }
+    if (adapter.id === 'claude-code') {
+      const links = path.join(root, '.buildr', 'agent-runtime', 'workspace', adapter.id, 'skill-links');
+      assertEvidencePath(root, links);
+      if (containsReceipt(links)) present.add(adapter.id);
+    }
     const ids = adapter.id === 'agents-standard' ? ['agents-standard', 'codex'] : [adapter.id];
     for (const id of ids) {
       const locations = [

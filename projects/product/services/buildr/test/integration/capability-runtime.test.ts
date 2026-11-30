@@ -102,7 +102,7 @@ test('全部 supported adapters 投射一致的 ready/degraded binding，且不�
     assert.match(requiredContent, /Consumer readiness: `ready`/);
     assert.match(requiredContent, /`example\.required@1` — mode `required`, readiness `ready`, reason `none`/);
     assert.doesNotMatch(requiredContent, /SHA-256|provenance|example\.optional/);
-    assert.match(requiredContent, new RegExp(`${getRuntimeAdapter(runtime).traits.skills.root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/skills/provider/SKILL\\.md`));
+    assert.match(requiredContent, new RegExp(`${(runtime === 'claude-code' ? '.agents' : getRuntimeAdapter(runtime).traits.skills.root).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/skills/provider/SKILL\\.md`));
     assert.match(optionalContent, /Consumer readiness: `degraded` \(reason: `missing_provider`\)/);
     assert.doesNotMatch(optionalContent, /\*\*Safety stop:\*\*/);
     assert.equal(hasManagedSkillMarker(requiredContent), true);

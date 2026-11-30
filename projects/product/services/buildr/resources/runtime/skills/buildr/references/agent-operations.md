@@ -6,7 +6,7 @@
 
 `claude-code` 执行方在界面显示为 `Claude Code`，由官方 Agent SDK 驱动 Buildr 独立管理的 Claude Code 程序。程序准备与模型账号分开；从模型页选择已有来源或配置独立 `Claude API` 密钥即可，不提供 claude.ai 订阅登录、令牌复制或订阅额度共享。准备成功不表示已验证某个真实模型组合。
 
-规则与技能使用既有 `claude-code` 文件适配：`CLAUDE.md` 引用桥及 `.claude/skills/`。需要判断加载情况时，核对准确工作目录的原文件、适配检查和真实会话，不把 `.agents/skills/` 存在冒充 Claude 原生发现。缺少投射时按已授权的组织工作方式采用 `buildr sync claude-code --target <准确工作空间>`，不直接编辑受管副本或覆盖用户文件；普通源文件仍可按权限读取。
+规则与技能使用既有 `claude-code` 文件适配：`CLAUDE.md` 引用桥、`.agents/skills/` 中的技能实体及 `.claude/skills/` 中的逐技能兼容链接。需要判断加载情况时，核对准确工作目录的原文件、适配检查和真实会话，不把 `.agents/skills/` 存在冒充 Claude 原生发现。缺少投射时按已授权的组织工作方式采用 `buildr sync claude-code --target <准确工作空间>`，不直接编辑受管副本或覆盖用户文件；普通源文件仍可按权限读取。
 
 主对话、子智能体、压缩及辅助请求都绑定所选本机模型租约，不自动切换模型或消费另一账号。非 Claude 模型属于 Buildr 维护的兼容路径，并非 Anthropic 官方支持；模型目录、工具能力、思考档位与真实执行验证是不同事实。不支持的档位或上游拒绝须如实说明，不通过移除授权约束、伪造结果或重发未知操作绕过。
 

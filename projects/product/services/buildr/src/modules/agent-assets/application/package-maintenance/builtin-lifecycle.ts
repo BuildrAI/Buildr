@@ -3,6 +3,7 @@ import {
   REQUIRED_RENDER_CAPABILITIES,
   createRuntimePlan,
 } from '../../infrastructure/runtime/adapter-contract.ts';
+import { buildSkillRenderPlan } from '../../infrastructure/runtime/skills/render-plan.ts';
 import { reconcileRuntimePlan, withRuntimeProjectionLock } from '../../infrastructure/runtime/runtime-reconciler.ts';
 import {
   skillProjectionOwnerId,
@@ -106,6 +107,19 @@ export function createBuiltinLifecycle(deps: any): any  {
       }
       changed.push(toPosixRelative(targetRoot, writeSkillsManifest(targetRoot, found.manifest)));
       const runtimePath = found.entry.runtimePath || id;
+      const claudeLinks = buildSkillRenderPlan(targetRoot, targetRoot, [], 'claude-code', { pruneClaudeLinks: id });
+      if (claudeLinks.links.length) {
+        const adapterId = 'claude-code';
+        const result = reconcileRuntimePlan(createRuntimePlan({
+          adapterId,
+          targetRoot,
+          scope: '.',
+          skillLinks: claudeLinks.links,
+          removals: claudeLinks.removals,
+          capabilityEvidence: REQUIRED_RENDER_CAPABILITIES.map((capability: any) => ({ capability, supported: true, adapterId })),
+        }), { projectionLockHeld: options.projectionLockHeld === true });
+        changed.push(...result.removed.map((file: string) => toPosixRelative(targetRoot, file)));
+      }
       const agentsByRuntimeRoot: any = new Map();
       for (const agent of SUPPORTED_AGENT_IDS) {
         for (const runtimeRoot of workspaceSkillsRoots(agent)) {

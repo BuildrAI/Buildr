@@ -29,9 +29,9 @@ Agent runtime adapter在需要时即时解析runtime source root、projection ta
 | Adapter id | Surface | Rules 接入 | Skills 接入 | 生效/刷新 | 兼容证据 |
 |---|---|---|---|---|---|
 | `agents-standard` | 宿主相关 | 原生递归 `AGENTS.md` | `.agents/skills/<skill-id>` | 宿主相关（`host-dependent`） | 标准文件约定与契约（Contract）/一致性（Parity）测试 |
-| `claude-code` | CLI | 每个 source 同目录 `CLAUDE.md` reference bridge | `.claude/skills` | 新会话 | 官方文档证明的宿主原生能力缺口与既有契约（Contract）/一致性（Parity）测试 |
+| `claude-code` | CLI | 每个 source 同目录 `CLAUDE.md` reference bridge | `.agents/skills/<skill-id>` + `.claude/skills/<skill-id>` 目录链接 | 新会话 | 官方文档证明的宿主原生能力缺口与既有契约（Contract）/一致性（Parity）测试 |
 
-`claude-code` 是当前唯一注册的专有例外（Exception）：官方文档证明它不读取 `.agents/skills/`，且原生 `AGENTS.md` 规则路径受版本门槛与既有 `CLAUDE.md`/`CLAUDE.local.md` 遮蔽条件限制，因此保留一行 `@AGENTS.md` 引用桥与 `.claude/skills/` 技能根。其他品牌没有专用适配器（Adapter）；需要接入新的专有例外时，必须先给出可审计的宿主原生能力缺口证据，见 [Agent Runtime Adapter 接入指南](../../../knowledge/docs/reference/agent-runtime-adapter-contribution.md)。
+`claude-code` 是当前唯一注册的专有例外（Exception）：官方文档证明它不读取 `.agents/skills/`，且原生 `AGENTS.md` 规则路径受版本门槛与既有 `CLAUDE.md`/`CLAUDE.local.md` 遮蔽条件限制，因此保留一行 `@AGENTS.md` 引用桥，并经 `.claude/skills/` 的逐技能链接发现与标准适配器共用的实体。Windows 使用目录 junction。Buildr 复用指向同一受管实体的链接，并只迁移能由既有回执完整证明的旧实体。其他品牌没有专用适配器（Adapter）；需要接入新的专有例外时，必须先给出可审计的宿主原生能力缺口证据，见 [Agent Runtime Adapter 接入指南](../../../knowledge/docs/reference/agent-runtime-adapter-contribution.md)。
 
 兼容证据说明 adapter 路径和机制的来源，自动 contract/parity 证明 Buildr 能按契约生成、检查和安全维护投射；它们都不表示目标 Agent 已在当前 workspace、当前版本或当前会话中真实加载文件。
 

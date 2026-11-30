@@ -142,7 +142,7 @@ export function registerApplicationRuntime(dependencies: RuntimeProjectionDepend
     const assembled = assembleRuntimeProjection({ repoRoot: targetRoot, targetRoot, scope: scopeInfo.scope, runtimeId, adapterId, selection: { productSkill: options.productSkill === true, rules: true, workspaceSkills: true }, removals });
     const plan = retirement.findings.length ? createRuntimePlan({ ...assembled.plan, findings: [...assembled.plan.findings, ...retirement.findings] }) : assembled.plan;
     reconcileRuntimePlan(plan);
-    return { targetRoot, files: [...plan.writes.map((item: any) => item.targetFile), ...plan.removals.map((item: any) => item.targetFile)], rulesActions: plan.ruleActions, warnings: plan.warnings, scope: scopeInfo.scope, runtimeSelection: selected };
+    return { targetRoot, files: [...plan.writes.map((item: any) => item.targetFile), ...plan.skillLinks.map((item: any) => item.targetFile), ...plan.removals.map((item: any) => item.targetFile)], rulesActions: plan.ruleActions, warnings: plan.warnings, scope: scopeInfo.scope, runtimeSelection: selected };
   }
 
   function renderSkillsRuntime(agent: any, args: any): any  {
@@ -205,11 +205,12 @@ export function registerApplicationRuntime(dependencies: RuntimeProjectionDepend
     const satisfactionRemovals = classifications.filter((item: any) => item.status !== 'satisfied_by_user' && fs.existsSync(satisfactionFile(item.candidate.skillId))).map((item: any) => ({ targetFile: satisfactionFile(item.candidate.skillId), expectedIntegrity: sha256Integrity(fs.readFileSync(satisfactionFile(item.candidate.skillId))), source: `workspace:${item.candidate.skillId}`, skillId: item.candidate.skillId, kind: 'skill-satisfaction-stale' }));
     plan = createRuntimePlan({
       ...plan,
+      skillLinks: plan.skillLinks.filter((item: any) => !satisfiedIds.has(item.skillId)),
       writes: [...(satisfiedIds.size ? plan.writes.filter((item: any) => !satisfiedIds.has(item.skillId)) : plan.writes), ...satisfactionWrites],
       removals: [...(satisfiedIds.size ? plan.removals.filter((item: any) => !satisfiedIds.has(item.skillId)) : plan.removals), ...satisfactionRemovals],
     });
     reconcileRuntimePlan(plan);
-    const files: any[] = [...plan.writes.map((item: any) => item.targetFile), ...plan.removals.map((item: any) => item.targetFile)];
+    const files: any[] = [...plan.writes.map((item: any) => item.targetFile), ...plan.skillLinks.map((item: any) => item.targetFile), ...plan.removals.map((item: any) => item.targetFile)];
     const remaining = destination === 'workspace' ? buildRuntimeOrphanRemovalPlan(renderCommand.targetRoot, adapterId, '.', { runtimeId }) : [];
     if (remaining.length) throw new Error(`运行时同步未完成，请重新运行 buildr skills render${runtimeCommandSelector(selected)}。`);
     return { targetRoot: runtimeTargetRoot, files, plan: plan.writes, warnings: plan.warnings, classifications, skillInventoryEvidence: { evidence: inventory.evidence, opaqueSources: inventory.opaqueSources } };

@@ -40,6 +40,7 @@ function receiptForRuntimePath({ targetRoot, destination, adapter, runtimePath, 
 }
 
 function destinationRelativeRoots(adapter: any, destination: any): any  {
+  if (adapter.id === 'claude-code') return ['.agents'];
   const descriptor = adapter.traits.skills.destinations[destination];
   if (destination !== 'workspace') return [descriptor.root];
   return descriptor.roots || [descriptor.root];
@@ -56,6 +57,11 @@ export function buildEffectiveSkillInventory({ adapterId, runtimeId, workspaceRo
       const skillsRoot = path.join(targetRoot, relativeRoot, 'skills');
       const receiptEntries = listSkillProjectionOwnershipReceipts({ targetRoot, runtimeRoot: relativeRoot, destination, adapterId: adapter.id });
       for (const directory of walkSkillDirectories(skillsRoot)) {
+        if (adapter.id === 'claude-code' && destination === 'user') {
+          const link = path.join(targetRoot, '.claude', 'skills', path.basename(directory));
+          if (!fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()
+            || path.resolve(path.dirname(link), fs.readlinkSync(link)) !== directory) continue;
+        }
         const skillFile = path.join(directory, 'SKILL.md');
         let skillId;
         try { skillId = parseSkillFrontmatterName(skillFile); } catch { continue; }
