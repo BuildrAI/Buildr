@@ -24,8 +24,15 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
       if (pathname === '/api/v1/development-workbench/focus' && request.method === 'GET') {
         authorizeRead();
         const reference = searchParams.get('reference');
-        if (searchParams.size !== 1 || !reference) throw workTaskError('需要一个工作台任务引用。');
-        return { status: 200, body: application.locate(reference) };
+        if (searchParams.size === 1 && reference) return { status: 200, body: application.locate(reference) };
+        const id = searchParams.get('id');
+        const status = searchParams.get('status');
+        const q = searchParams.get('q');
+        if (Boolean(id) === Boolean(reference) || !status || searchParams.size !== (q === null ? 2 : 3)) {
+          throw workTaskError('需要一个工作台任务标识或引用及其筛选条件。');
+        }
+        const target = reference ? { reference } : { id: id! };
+        return { status: 200, body: application.locateInList(target, { status, q: q ?? undefined }) };
       }
       if (pathname === '/api/v1/development-workbench/cindy/buddies' && request.method === 'GET') {
         authorizeRead();

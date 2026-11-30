@@ -43,6 +43,13 @@ const statuses = [
   ['open', '未结束'], ['todo', '待办'], ['active', '进行中'], ['review', '待验收'],
   ['completed', '已完成'], ['abandoned', '已取消'], ['all', '全部'],
 ] as const;
+const tabFiltersKey = 'buildr.development-workbench.filters';
+
+function readFilters(params: URLSearchParams) {
+  const status = statuses.find(([value]) => value === params.get('status'))?.[0] ?? 'open';
+  return { status, search: (params.get('q') || '').slice(0, 300) };
+}
+
 const statusLabel = (task: WorkSummary) => task.status === 'abandoned' ? '已取消' : taskStatusLabel(task.status);
 const isWaiting = (task: WorkSummary) => task.status === 'active' && task.attention?.kind === 'acceptance';
 const canEdit = (task: WorkSummary) => task.status === 'todo' || task.status === 'active';
@@ -120,20 +127,17 @@ function CindyRowActions({ task, active, onOpenSession, onAdd }: {
   </div>;
 }
 
-function WorkRows({ status, q, selected, reference, locate, taskHref, onOpen, onClear }: {
+function WorkRows({ status, q, selected, located, taskHref, onOpen, onClear }: {
   status: string;
   q: string;
   selected?: string;
-  reference?: string;
-  locate?: string;
+  located?: WorkSummary;
   taskHref(id: string): string;
   onOpen(id: string): void;
   onClear(): void;
 }) {
   const [list, setList] = useState<WorkList | null>(null);
   const [error, setError] = useState('');
-  const [located, setLocated] = useState<WorkSummary | null>(null);
-  const [locationError, setLocationError] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
   const [retry, setRetry] = useState(0);
   const request = useRef<AbortController | null>(null);
@@ -142,22 +146,8 @@ function WorkRows({ status, q, selected, reference, locate, taskHref, onOpen, on
   const [action, setAction] = useState<{ kind: 'error' | 'info'; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState<{ task: WorkSummary; buddies: CindyBuddy[] } | null>(null);
-  const pinned = located && !list?.tasks.some(task => task.id === located.id) ? located : null;
+  const pinned = located && list?.nextCursor && !list.tasks.some(task => task.id === located.id) ? located : null;
   const hasRows = Boolean(list && (pinned || list.tasks.length));
-  useEffect(() => {
-    if (!reference && locate === undefined) return;
-    if (!reference && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(locate ?? '')) {
-      setLocationError('无法定位工作台任务，任务标识无效。');
-      return;
-    }
-    const controller = new AbortController();
-    const url = reference ? '/api/v1/development-workbench/focus?' + new URLSearchParams({ reference })
-      : taskEndpoint(locate!);
-    void read<WorkSummary>(url, controller.signal)
-      .then(task => { if (!controller.signal.aborted) setLocated(task); })
-      .catch(error => { if (!controller.signal.aborted) setLocationError(errorText(error)); });
-    return () => controller.abort();
-  }, [reference, locate]);
   const locatedId = hasRows ? located?.id : undefined;
   useEffect(() => {
     if (!locatedId) return;
@@ -234,7 +224,6 @@ function WorkRows({ status, q, selected, reference, locate, taskHref, onOpen, on
     action={<Button size="small" onClick={() => setRetry(value => value + 1)}>重试</Button>} />
     : <Skeleton active title={false} paragraph={{ rows: 3 }} />;
   if (!hasRows) return <div className="empty-state">
-    {locationError && <Alert type="error" showIcon message={locationError} />}
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={q || status !== 'open' ? '没有匹配的任务' : '没有未结束的任务'}>
       {(q || status !== 'open') && <Button onClick={onClear}>清除筛选</Button>}
     </Empty>
@@ -243,7 +232,6 @@ function WorkRows({ status, q, selected, reference, locate, taskHref, onOpen, on
   const separateStatus = width >= 600;
   const separateNext = width >= 850;
   return <>
-    {locationError && <Alert type="error" showIcon message={locationError} />}
     {action && <Alert type={action.kind} showIcon closable onClose={() => setAction(null)} message={action.message} />}
     <CompactTaskTable items={pinned ? [pinned, ...list.tasks] : list.tasks} rowKey={task => task.id} activeTaskId={selected} onOpen={onOpen} rootRef={tableRoot} columns={[
       { title: '任务', key: 'task', render: (_value, task) => <div className="task-compact-copy">
@@ -400,31 +388,82 @@ export function DevelopmentWorkbenchPage() {
   const reference = params.get('focus') ?? undefined;
   const locate = params.get('embed') === 'cindy' ? params.get('locate') ?? undefined : undefined;
   const selected = params.get('task') || undefined;
-  const requestedStatus = params.get('status');
-  const status = statuses.find(([value]) => value === requestedStatus)?.[0] ?? 'open';
-  const search = (params.get('q') || '').slice(0, 300);
+  const { status, search } = readFilters(params);
   const q = search.trim();
   const [reload, setReload] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [locationError, setLocationError] = useState('');
+  const [located, setLocated] = useState<{ task: WorkSummary; status: string; q: string } | null>(null);
+  useEffect(() => {
+    if (reference === undefined && locate === undefined) {
+      try { sessionStorage.setItem(tabFiltersKey, new URLSearchParams({ status, q: search }).toString()); }
+      catch { /* The visible URL still carries the current filters. */ }
+      return;
+    }
+    setLocated(null);
+    setLocationError('');
+    if (!reference && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(locate ?? '')) {
+      setLocationError('无法定位工作台任务，任务标识无效。');
+      return;
+    }
+    const controller = new AbortController();
+    // Cindy can navigate this same tab to a task-only URL, without the current filter parameters.
+    let requested = { status, search };
+    if (!params.has('status') && !params.has('q')) {
+      try { requested = readFilters(new URLSearchParams(sessionStorage.getItem(tabFiltersKey) ?? '')); }
+      catch { /* A new or storage-restricted tab uses the default view. */ }
+    }
+    const query = new URLSearchParams(reference !== undefined ? { reference } : { id: locate! });
+    query.set('status', requested.status);
+    if (requested.search.trim()) query.set('q', requested.search.trim());
+    void read<{ task: WorkSummary; status: string; matchesSearch: boolean }>(
+      '/api/v1/development-workbench/focus?' + query, controller.signal,
+    ).then(result => {
+      if (controller.signal.aborted) return;
+      const next = new URLSearchParams(params);
+      next.delete('focus');
+      next.delete('locate');
+      if (result.status === 'open') next.delete('status');
+      else next.set('status', result.status);
+      const nextSearch = result.matchesSearch ? requested.search : '';
+      if (nextSearch) next.set('q', nextSearch);
+      else next.delete('q');
+      setLocated({ task: result.task, status: result.status, q: nextSearch.trim() });
+      setParams(next, { replace: true });
+    })
+      .catch(error => { if (!controller.signal.aborted) setLocationError(errorText(error)); });
+    return () => controller.abort();
+  }, [reference, locate, status, search, params, setParams, reload]);
+
   useEffect(() => { setBreadcrumbParts(['开发工作台']); }, [setBreadcrumbParts]);
   const taskHref = (id: string) => {
     const next = new URLSearchParams(params);
     next.set('task', id);
     return '?' + next.toString();
   };
-  const setFilter = (key: 'status' | 'q', value: string) => setParams(current => {
-    const next = new URLSearchParams(current);
+  const clearLocation = () => {
+    setLocated(null);
+    setLocationError('');
+  };
+  const setFilter = (key: 'status' | 'q', value: string) => {
+    clearLocation();
+    // Browser history advances before React finishes rendering the previous filter change.
+    const next = new URLSearchParams(window.location.search);
     next.delete('focus'); next.delete('locate');
     if (!value || (key === 'status' && value === 'open')) next.delete(key);
     else next.set(key, value);
-    return next;
-  }, { replace: true });
-  const clearFilters = () => setParams(current => {
-    const next = new URLSearchParams(current);
+    setParams(next, { replace: true });
+  };
+  const clearFilters = () => {
+    clearLocation();
+    const next = new URLSearchParams(window.location.search);
     next.delete('q'); next.delete('status'); next.delete('focus'); next.delete('locate');
-    return next;
-  }, { replace: true });
-  const refresh = () => setReload(value => value + 1);
+    setParams(next, { replace: true });
+  };
+  const refresh = () => {
+    clearLocation();
+    setReload(value => value + 1);
+  };
   return <div id="development-workbench" className="workbench-page">
     <header className="development-work-header">
       <h1>开发工作台</h1>
@@ -442,7 +481,9 @@ export function DevelopmentWorkbenchPage() {
         </div>
         <TaskStatusTabs status={status} options={statuses} onChange={value => setFilter('status', value)} />
       </div>
-      <WorkRows key={JSON.stringify([status, q, reload, reference, locate])} status={status} q={q} selected={selected} reference={reference} locate={locate}
+      {locationError && <Alert type="error" showIcon message={locationError} />}
+      <WorkRows key={JSON.stringify([status, q, reload, reference, locate])} status={status} q={q} selected={selected}
+        located={reference === undefined && locate === undefined && located?.status === status && located.q === q ? located.task : undefined}
         taskHref={taskHref} onOpen={id => setParams(new URLSearchParams(taskHref(id)))} onClear={clearFilters} />
     </section>
     {selected && <DrawerShell open title="任务详情" width={560} closeAriaLabel="关闭任务详情" onClose={() => setParams(current => {

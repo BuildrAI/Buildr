@@ -196,6 +196,15 @@ test('开发工作台行操作要求真实关联，草稿只提交标题与原�
     searchParams: new URLSearchParams({ reference }), authorizeRead: () => {},
   });
   assert.deepEqual((await locate(reference))?.body, app.locate(reference));
+  const focused = (query: Record<string, string>) => contribution.handleTopLevel({
+    request: { method: 'GET' }, pathname: '/api/v1/development-workbench/focus',
+    searchParams: new URLSearchParams(query), authorizeRead: () => {},
+  });
+  const expected = { task: app.locate(reference), status: 'todo', matchesSearch: true };
+  assert.deepEqual((await focused({ reference, status: 'completed', q: '退款' }))?.body, expected);
+  assert.deepEqual((await focused({ id: task.id, status: 'completed', q: '退款' }))?.body, expected);
+  await assert.rejects(() => focused({ id: task.id, reference, status: 'all' }), { status: 400 });
+  await assert.rejects(() => focused({ reference: createDevelopmentWorkbench(() => root + '-other').referenceFor(task.id), status: 'all' }), { status: 409 });
   await assert.rejects(() => locate(createDevelopmentWorkbench(() => root + '-other').referenceFor(task.id)), { status: 409 });
   assert.throws(() => createDevelopmentWorkbench(() => root + '-other').read(reference), { status: 409 });
   assert.equal(app.list().tasks.find(item => item.id === linked.id)?.nextStep, '核对进展');

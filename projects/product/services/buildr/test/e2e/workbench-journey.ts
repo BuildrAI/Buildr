@@ -1,6 +1,72 @@
 import assert from 'node:assert/strict';
 
 export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, otherWorkspaceRoot, workspaceUrl, otherWorkspaceUrl, capture }: any) {
+  await t.test('链接定位与可见筛选一致，手动切换和任务变动后保持当前查询', async (subtest: any) => {
+    const workbenchPage = await page.context().newPage();
+    subtest.after(() => workbenchPage.close());
+    const origin = new URL(workspaceUrl).origin;
+    const workbench = origin + '/development-workbench';
+    const endpoint = origin + '/api/v1/development-workbench/tasks';
+    await workbenchPage.goto(workbench);
+    const session = await workbenchPage.locator('meta[name="buildr-session"]').getAttribute('content');
+    const headers = { origin, 'x-buildr-session': session };
+    async function create(title: string) {
+      const response = await workbenchPage.request.post(endpoint, { headers, data: { title, status: 'active', expected: '共用线索' } });
+      assert.equal(response.status(), 201, await response.text());
+      return response.json();
+    }
+    async function end(task: { id: string; revision: number }, status: 'completed' | 'abandoned') {
+      const response = await workbenchPage.request.patch(endpoint + '/' + task.id, {
+        headers, data: { expectedRevision: task.revision, status, result: { summary: '已记录结果' } },
+      });
+      assert.equal(response.status(), 200, await response.text());
+    }
+    const done = await create('已交付');
+    await end(done, 'completed');
+    // Keep the linked task off the first page so locating it exercises both query membership and pagination.
+    for (let i = 0; i < 12; i++) await end(await create('较新的交付 ' + i), 'completed');
+    const canceled = await create('已取消工作');
+    await end(canceled, 'abandoned');
+    const active = await create('未结束工作');
+    const row = (id: string) => workbenchPage.locator(`[data-task-id="${id}"]`);
+    const locate = async (id: string, params: Record<string, string>, status: string, label: string) => {
+      await workbenchPage.goto(workbench + '?' + new URLSearchParams({ embed: 'cindy', locate: id, ...params }));
+      await workbenchPage.locator(`[data-task-id="${id}"].task-row-reference-highlight`).waitFor();
+      assert.equal(await workbenchPage.getByRole('tab', { selected: true }).getAttribute('data-task-status'), status);
+      assert.equal(await row(id).locator('.task-compact-status').innerText(), label);
+      assert.equal(new URL(workbenchPage.url()).searchParams.has('locate'), false);
+    };
+    const search = workbenchPage.getByRole('searchbox', { name: '搜索标题或预期结果' });
+    await locate(done.id, { q: '其他搜索' }, 'completed', '已完成');
+    assert.equal(await search.inputValue(), '');
+    assert.equal(await row(canceled.id).count(), 0);
+    await workbenchPage.getByRole('button', { name: '查看更多任务' }).click();
+    await workbenchPage.getByRole('button', { name: '查看更多任务' }).waitFor({ state: 'detached' });
+    assert.equal(await row(done.id).count(), 1);
+    await workbenchPage.getByRole('tab', { name: '未结束', exact: true }).click();
+    await row(active.id).waitFor();
+    assert.equal(await row(done.id).count(), 0);
+    await workbenchPage.getByRole('tab', { name: '全部', exact: true }).click();
+    await search.fill('共用线索');
+    await row(canceled.id).waitFor();
+    await locate(canceled.id, {}, 'all', '已取消');
+    assert.equal(await search.inputValue(), '共用线索');
+    await workbenchPage.goto(workbench);
+    await row(active.id).waitFor();
+    assert.equal(await workbenchPage.getByRole('tab', { selected: true }).getAttribute('data-task-status'), 'open');
+    assert.equal(await search.inputValue(), '');
+    await locate(canceled.id, { status: 'completed' }, 'abandoned', '已取消');
+    await search.fill('其他搜索');
+    await workbenchPage.getByText('没有匹配的任务', { exact: true }).waitFor();
+    assert.equal(await row(canceled.id).count(), 0);
+    await locate(active.id, { status: 'open' }, 'open', '进行中');
+    await end(active, 'completed');
+    await workbenchPage.getByRole('button', { name: '刷新开发工作台' }).click();
+    await workbenchPage.getByText('没有未结束的任务', { exact: true }).waitFor();
+    assert.equal(await workbenchPage.getByRole('tab', { selected: true }).getAttribute('data-task-status'), 'open');
+    assert.equal(await row(active.id).count(), 0);
+  });
+
   await t.test('工作概览展示活跃任务与待回应事项，提交回应后保存到工作摘要并移出待回应列表', async () => {
     const taskId = 'workbench-cross';
     runtime.createTask(workspaceRoot, {

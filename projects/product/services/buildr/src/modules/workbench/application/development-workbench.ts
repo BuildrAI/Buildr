@@ -154,6 +154,8 @@ const taskViews = {
   abandoned: "status = 'abandoned'",
 };
 
+const taskSearch = "(instr(lower(json_extract(body, '$.title')), ?) > 0 OR instr(lower(json_extract(body, '$.expected')), ?) > 0)";
+
 function listQuery(input: unknown) {
   const value = fields(input, ['status', 'q', 'limit', 'cursor']);
   const status = value.status ?? 'all';
@@ -287,11 +289,30 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     return `buildr-workbench://${storeIdentity(root)}/${id}${preview ? '?preview=' + preview : ''}`;
   }
 
-  function locate(reference: string) {
+  function localReferenceId(reference: string) {
     const id = workbenchReference.exec(reference)?.[2];
     if (!id || !workTaskId.test(id)) throw workTaskError('工作台任务引用无效。');
     if (reference !== referenceFor(id)) throw workTaskError('此链接属于另一个工作台实例。', 409);
-    return workSummary(readStored(id));
+    return id;
+  }
+
+  function locate(reference: string) {
+    return workSummary(readStored(localReferenceId(reference)));
+  }
+
+  function locateInList(target: { reference: string } | { id: string }, query: { status: string; q?: string }) {
+    const id = 'reference' in target ? localReferenceId(target.reference) : target.id;
+    if (!workTaskId.test(id)) throw workTaskError('无法定位工作台任务，任务标识无效。');
+    const { filter, q } = listQuery(query);
+    const row = useDatabase(false, db => db.prepare(`
+      SELECT body, (${taskViews[filter]}) AS matches_status, ${taskSearch} AS matches_search
+      FROM (SELECT body, json_extract(body, '$.status') AS status, json_extract(body, '$.attention.kind') AS attention
+        FROM workbench_tasks WHERE id = ?)
+    `).get(q, q, id));
+    if (!row) throw workTaskError('工作台任务不存在。', 404);
+    const task = workSummary(decode(row));
+    return { task, status: row.matches_status ? filter : task.attention?.kind === 'acceptance' ? 'review' : task.status,
+      matchesSearch: Boolean(row.matches_search) };
   }
 
   function list(input: unknown = {}) {
@@ -299,7 +320,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const clauses = [taskViews[filter]];
     const values: SQLInputValue[] = [];
     if (q) {
-      clauses.push("(instr(lower(json_extract(body, '$.title')), ?) > 0 OR instr(lower(json_extract(body, '$.expected')), ?) > 0)");
+      clauses.push(taskSearch);
       values.push(q, q);
     }
     if (after) {
@@ -385,5 +406,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     return publicTask(task);
   }
 
-  return { create, read, list, update, referenceFor, locate, related };
+  return { create, read, list, update, referenceFor, locate, locateInList, related };
 }

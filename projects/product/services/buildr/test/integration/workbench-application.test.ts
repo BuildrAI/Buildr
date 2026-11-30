@@ -501,3 +501,23 @@ test('正式任务关联共用空间与任务身份，反查、纠错及失效�
   assert.equal(removed.status, task.status);
   assert.equal(update({ removeFormalTask: a }).revision, removed.revision);
 });
+
+test('定位复用列表的状态与完整搜索条件，分页外的目标仍保留原筛选', t => {
+  const { application: app } = developmentWorkbenchFixture(t);
+  const old = app.create({ title: '需复核', expected: '字'.repeat(240) + '目标', status: 'active' });
+  const review = app.update(old.id, { expectedRevision: old.revision, attention: { kind: 'acceptance', reason: '待确认' } });
+  app.create({ title: '较新的目标', expected: '字', status: 'active' });
+  const ref = { reference: app.referenceFor(old.id) };
+  for (const [filter, applied] of [['active', 'review'], ['completed', 'review'], ['open', 'open'], ['all', 'all'], ['review', 'review']]) {
+    const result = app.locateInList(ref, { status: filter, q: '目标' });
+    assert.equal(result.task.id, old.id);
+    assert.equal(result.status, applied);
+    assert.equal(result.matchesSearch, true);
+    assert.ok(!result.task.expected.includes('目标'));
+  }
+  const current = app.update(review.id, { expectedRevision: review.revision, status: 'abandoned', result: { summary: '终止' } });
+  const canceled = app.locateInList({ id: current.id }, { status: 'open', q: '其他' });
+  assert.equal(canceled.status, 'abandoned');
+  assert.equal(canceled.matchesSearch, false);
+  assert.equal(app.read(old.id).revision, current.revision);
+});
