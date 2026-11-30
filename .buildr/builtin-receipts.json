@@ -127,6 +127,18 @@
     },
     {
       "type": "skill",
+      "id": "environment-sync",
+      "target": "skills/buildr/environment-sync",
+      "integrity": "sha256-40e265c7044e7424ad62377aa228be3ea98c355c45e8e499622ca6c84b15cf42",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "integrity": "sha256-cf23db1d589b8a23f6258ca6dc295d5d3d20e54a31aeb9d0f2849fb5df71a216"
+        }
+      ]
+    },
+    {
+      "type": "skill",
       "id": "git-operations",
       "target": "skills/buildr/git-operations",
       "integrity": "sha256-cab6d96308684afe8982b2f207ee2d356cb7c837a5081b987ab1ca7693697a88",
