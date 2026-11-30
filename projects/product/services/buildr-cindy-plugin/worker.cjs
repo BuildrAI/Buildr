@@ -93,15 +93,15 @@ async function ensureWorkspaceRegistry() {
 
 async function resolveWorkspace(workdir) {
   const [directory, registry] = await Promise.all([canonicalDirectory(workdir), ensureWorkspaceRegistry()]);
-  if (!directory) return { workspaceId: null, path: '/?catalog=1' };
+  if (!directory) return { workspaceId: null, path: '/?catalog=1&embed=cindy' };
   const direct = registry.find(row => contains(row.root, directory));
   // For a linked checkout use the repository's primary checkout as a second
   // containment candidate. A stale copied workspace manifest grants no identity.
   const primary = await getMainCheckout(directory);
   const linked = primary && registry.find(row => contains(row.root, primary));
   const workspace = direct?.root === directory ? direct : linked ?? direct;
-  if (!workspace) return { workspaceId: null, path: '/?catalog=1' };
-  return { workspaceId: workspace.id, path: '/workspaces/' + workspace.id + '/tasks' };
+  if (!workspace) return { workspaceId: null, path: '/?catalog=1&embed=cindy' };
+  return { workspaceId: workspace.id, path: '/workspaces/' + workspace.id + '/tasks?embed=cindy' };
 }
 
 function reply(value) {

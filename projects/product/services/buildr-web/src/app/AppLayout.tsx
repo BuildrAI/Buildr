@@ -3,6 +3,7 @@ import { WorkspacePreparationNotice } from '../features/workspace/components/Wor
 import { AgentConversationsProvider } from '../features/harness-ui/AgentConversationsContext';
 import { ConversationWorkspace } from '../features/harness-ui/ConversationWorkspace';
 import { DevelopmentHarnessShell } from './DevelopmentHarnessShell';
+import { useCindyEmbed } from './cindy-embed';
 import { AppPrimaryNavigation } from './AppPrimaryNavigation';
 import { AppShellHeader, AppShellFrame } from './AppShellView';
 import { WorkbenchPreferencesProvider } from '../features/workbench/hooks/useWorkbenchPreferences';
@@ -435,6 +436,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
   ];
 
   const desktopMode = isDevelopmentDesktop();
+  const cindyEmbed = useCindyEmbed();
   const desktopSidebar = useDesktopNativeSidebar();
   const desktopScope = useMemo(() => {
     if (!workspaceId) return null;
@@ -499,8 +501,8 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
       <RuntimeConfigurationOutcome workspaceId={workspaceId} />
       <WorkspaceReadCacheProvider scopeKey={workspaceId || 'global'}>
       <WorkbenchPreferencesProvider workspaceId={workspaceId}>
-      <DevelopmentHarnessShell workspaceId={workspaceId} workspaceName={workspace?.name} conversation={headerAction => <ConversationWorkspace headerAction={headerAction} defaultWorkspaceId={workspaceId} workspaces={[{id:'@default',name:'默认工作空间',rootPath:''},...registry.flatMap(entry => entry.workspace ? [{id:entry.workspace.id,name:entry.workspace.name,rootPath:entry.rootPath}] : [])]} />}
-        header={({mode, onModeChange}) => <AppShellHeader primaryNavigation="rail" modeNavigation={<nav className="development-mode-navigation" aria-label="产品模式">
+      <DevelopmentHarnessShell workspaceOnly={cindyEmbed} workspaceId={workspaceId} workspaceName={workspace?.name} conversation={headerAction => <ConversationWorkspace headerAction={headerAction} defaultWorkspaceId={workspaceId} workspaces={[{id:'@default',name:'默认工作空间',rootPath:''},...registry.flatMap(entry => entry.workspace ? [{id:entry.workspace.id,name:entry.workspace.name,rootPath:entry.rootPath}] : [])]} />}
+        header={({mode, onModeChange}) => <AppShellHeader primaryNavigation="rail" developmentTopbar modeNavigation={cindyEmbed ? undefined : <nav className="development-mode-navigation" aria-label="产品模式">
           <button type="button" aria-current={mode === 'workbench' ? 'page' : undefined} onClick={() => onModeChange('workbench')}>工作台</button>
           <button type="button" aria-current={mode === 'workspace' ? 'page' : undefined} onClick={() => onModeChange('workspace')}>工作空间</button>
         </nav>} isGlobal={isGlobal} brandHref={isGlobal ? '/' : workspaceHref('/tasks')} development={webProfile === 'development'} workspaceName={isGlobal ? '全部工作空间' : (workspace?.name || '正在读取…')} workspaceMenuItems={workspaceMenuItems} area={area} workbenchHref={workspaceHref('/tasks')} codeHref={codeEntryPath} workspaceDestination={{to:workspaceDestination.current.path,state:workspaceDestination.current.state}} actions={<>
@@ -565,7 +567,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
           action={<Button size="small" loading={quitting} onClick={() => void quit(false)}>重试退出</Button>} />}
         {restartError && <Alert id="restart-buildr-error" type="error" showIcon message="未能确认重启请求" description={restartError}
           action={<Button size="small" onClick={() => { setRestartError(''); void restart(); }}>重试重启</Button>} />}
-        <AppShellFrame isGlobal={isGlobal} compactNavigation={compactNavigation} sidebarCollapsed={sidebarCollapsed} sidebarWidth={sidebarWidth} onSidebarResize={resizeSidebar} onToggleSidebar={() => { setSidebarCollapsed(value => !value); writeOptionalPreference('buildr.sidebar-collapsed', String(!sidebarCollapsed)); }} navigation={<AppNavigation key={workspaceId} />} navigationRail={workspaceId ? <AppPrimaryNavigation sidebarWidth={sidebarWidth} onSidebarResize={resizeSidebar} workspaceId={workspaceId} area={area} /> : undefined}>{/* Business content stays in the live adapter. */}<>{workspaceId ? <WorkspaceFileEditingProvider key={workspaceId} workspaceId={workspaceId}><ArticleEditorProvider workspaceId={workspaceId}><WorkspacePages workspaceId={workspaceId} renderResource={renderResource} navigationRequest={pageNavigationRequest} /></ArticleEditorProvider></WorkspaceFileEditingProvider> : <Outlet />}</></AppShellFrame>
+        <AppShellFrame isGlobal={isGlobal} compactNavigation={compactNavigation} sidebarCollapsed={sidebarCollapsed} sidebarWidth={sidebarWidth} onSidebarResize={resizeSidebar} onToggleSidebar={() => { setSidebarCollapsed(value => !value); writeOptionalPreference('buildr.sidebar-collapsed', String(!sidebarCollapsed)); }} navigation={<AppNavigation key={workspaceId} />} navigationRail={workspaceId ? <AppPrimaryNavigation sidebarWidth={sidebarWidth} onSidebarResize={resizeSidebar} workspaceId={workspaceId} area={area} cindyEmbed={cindyEmbed} /> : undefined}>{/* Business content stays in the live adapter. */}<>{workspaceId ? <WorkspaceFileEditingProvider key={workspaceId} workspaceId={workspaceId}><ArticleEditorProvider workspaceId={workspaceId}><WorkspacePages workspaceId={workspaceId} renderResource={renderResource} navigationRequest={pageNavigationRequest} /></ArticleEditorProvider></WorkspaceFileEditingProvider> : <Outlet />}</></AppShellFrame>
       </div></WorkspaceSourceControlProvider>}
       </DevelopmentHarnessShell>
 

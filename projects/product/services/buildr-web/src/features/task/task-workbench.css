@@ -1,4 +1,4 @@
-.task-workbench-toolbar.resource-toolbar { display:flex; flex-wrap:wrap; align-items:center; padding:0; gap:14px; margin:4px 0 20px; border:0; background:#fff; }
+.task-workbench-toolbar.resource-toolbar { display:flex; flex-wrap:wrap; align-items:center; padding:0; gap:14px; margin:4px 0 20px; border:0; background:transparent; }
 .task-workbench-toolbar .task-toolbar-main { flex:1; min-width:240px; }
 .task-workbench-toolbar .task-toolbar-main .page-copy { margin:6px 0 0; }
 .task-workbench-toolbar .task-toolbar-meta { display:flex; align-items:center; gap:12px; }
@@ -106,3 +106,19 @@
 
 .task-list-table .task-compact-table .ant-table-tbody > tr > td { height:58px; padding:8px 18px; }
 .task-list-table .task-compact-table .ant-table-thead > tr > th { padding:9px 18px; }
+
+.pane-body-inner:has(.task-list-workspace) > .workspace-pane-mount,
+.workspace-pane-mount:has(.task-list-workspace) > *,
+.resource-main-content:has(.task-list-workspace),
+.task-list-workspace { flex: 1; display: flex; flex-direction: column; min-height: 0; width: 100%; }
+.workspace-page .pane-left:has(.task-list-workspace) > .pane-body { display: flex; flex-direction: column; }
+.workspace-page .pane-left:has(.task-list-workspace) > .pane-body > .pane-body-inner { flex: 1; min-height: 100%; display: flex; flex-direction: column; box-sizing: border-box; }
+.task-workbench-list { flex: 1; display: flex; flex-direction: column; min-height: 240px; }
+.task-workbench-list .empty-state:not(.hidden) { flex: 1; display: flex; align-items: center; justify-content: center; margin: 0; }
+@container (max-width: 760px) {
+  .task-workbench-toolbar .task-toolbar-main { min-width: 0; }
+  .task-workbench-filterline { flex-wrap: wrap; }
+  .task-workbench-filterline .task-search-slot { flex: 1 1 100%; max-width: none; }
+  .task-workbench-filterline .ant-select { margin-left: 0; min-width: 0; flex: 1; }
+  .task-workbench-filterline #task-group-toggle { flex: none; }
+}

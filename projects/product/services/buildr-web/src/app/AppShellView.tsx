@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom';
 import { Button, Dropdown, type MenuProps } from 'antd';
 import { CaretDownFilled, MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
-type HeaderProps = { isGlobal?:boolean; primaryNavigation?: 'top' | 'rail'; brandHref:string; development?:boolean; workspaceName:string; workspaceMenuItems:MenuProps['items']; area:'workspace'|'workbench'|'code';codeHref?:string; workbenchHref:string; workspaceDestination:{to:string;state?:unknown}; actions:ReactNode; modeNavigation?:ReactNode };
+type HeaderProps = { isGlobal?:boolean; primaryNavigation?: 'top' | 'rail'; developmentTopbar?: boolean; brandHref:string; development?:boolean; workspaceName:string; workspaceMenuItems:MenuProps['items']; area:'workspace'|'workbench'|'code';codeHref?:string; workbenchHref:string; workspaceDestination:{to:string;state?:unknown}; actions:ReactNode; modeNavigation?:ReactNode };
 /** Shared product chrome; all business effects remain in the caller. */
-export function AppShellHeader({isGlobal,primaryNavigation='top',brandHref,development,workspaceName,workspaceMenuItems,area,codeHref,workbenchHref,workspaceDestination,actions,modeNavigation}:HeaderProps) {
+export function AppShellHeader({isGlobal,primaryNavigation='top',developmentTopbar,brandHref,development,workspaceName,workspaceMenuItems,area,codeHref,workbenchHref,workspaceDestination,actions,modeNavigation}:HeaderProps) {
+  const useDevelopmentTopbar = Boolean(developmentTopbar || modeNavigation);
   const headerRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (primaryNavigation !== 'rail' || !headerRef.current) return;
@@ -56,8 +57,8 @@ export function AppShellHeader({isGlobal,primaryNavigation='top',brandHref,devel
             </Dropdown>
           </>;
   return (
-        <header className={"topbar" + (modeNavigation ? " development-topbar" : "")} ref={headerRef}>
-          {modeNavigation ? <div className="topbar-identity">{identity}</div> : identity}
+        <header className={"topbar" + (useDevelopmentTopbar ? " development-topbar" : "")} ref={headerRef}>
+          {useDevelopmentTopbar ? <div className="topbar-identity">{identity}</div> : identity}
           {!isGlobal && primaryNavigation === 'top' ? <nav className="top-nav" aria-label="主导航">
             <Link to={workbenchHref} data-area="workbench" aria-current={area === 'workbench' ? 'page' : undefined} className={area === 'workbench' ? 'active' : ''}
               >工作台</Link>

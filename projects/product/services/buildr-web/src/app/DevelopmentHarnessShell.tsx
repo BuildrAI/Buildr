@@ -16,12 +16,14 @@ type Tool = keyof typeof tools;
 type Mode = 'workbench' | 'workspace';
 type HeaderLayout = {mode: Mode; onModeChange(mode: Mode): void};
 
-export function DevelopmentHarnessShell({header, children, conversation, workspaceId, workspaceName}: {
+export function DevelopmentHarnessShell({header, children, conversation, workspaceId, workspaceName, workspaceOnly = false}: {
   header: (layout: HeaderLayout) => ReactNode;
   children: (visible: boolean) => ReactNode;
   conversation: (headerAction: ReactNode) => ReactNode;
   workspaceId: string | null;
   workspaceName?: string;
+  /** Cindy already owns the conversation, so the embedded page stays on the workspace. */
+  workspaceOnly?: boolean;
 }) {
   const context = useAgentConversations();
   const location = useLocation(), navigate = useNavigate();
@@ -35,7 +37,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   const lastWorkspace = useRef(workspaceId);
   const expectedToolRoute = useRef<string | null>(null);
   const desktopSidebar = useDesktopNativeSidebar();
-  const workbench = context.open && context.full;
+  const workbench = !workspaceOnly && context.open && context.full;
   const effectiveToolsOpen = toolsOpen && !desktopSidebar;
   const scopeId = context.conversation?.workspaceId;
   const codePath = workspaceId ? `/workspaces/${workspaceId}/code/` : '';
@@ -78,6 +80,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     navigate({pathname: entry.pathname, search: entry.search, hash: entry.hash}, {state: entry.state});
   };
   const selectMode = (mode: Mode) => {
+    if (workspaceOnly && mode === 'workbench') return;
     const next = mode === 'workbench';
     if (next === workbench) return;
     modeTransition.current = true;
@@ -119,7 +122,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
       aria-expanded={effectiveToolsOpen} aria-controls="development-conversation-workspace" icon={<WorkspacePanelIcon open={effectiveToolsOpen}/>} onClick={() => setToolsOpen(open => !open)} />) : null;
 
   return <div className={'development-work-environment-shell app-shell' + (workbench ? ' is-workbench' : ' is-workspace')
-    + (workbench && effectiveToolsOpen ? ' has-workbench-tools' : '') + (!context.open ? ' is-conversation-collapsed' : '') + (context.side === 'left' ? ' is-conversation-left' : '')}
+    + (workspaceOnly ? ' is-workspace-only' : '') + (workbench && effectiveToolsOpen ? ' has-workbench-tools' : '') + (!context.open ? ' is-conversation-collapsed' : '') + (context.side === 'left' ? ' is-conversation-left' : '')}
     style={{'--development-conversation-width': `${context.width}px`} as CSSProperties}>
     {header({mode: workbench ? 'workbench' : 'workspace', onModeChange: selectMode})}
     <div className="development-shell-body">
