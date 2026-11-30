@@ -761,9 +761,12 @@ function remoteRef(execute, workspaceRoot, remote, branch, phaseResult, id = 're
   return observed.stdout.trim().split(/\s+/)[0] || null;
 }
 
-function changedPaths(execute, workspaceRoot, phaseResult, idPrefix, { ignoredUntrackedRoots = [] } = {}) {
+function changedPaths(execute, workspaceRoot, phaseResult, idPrefix, { ignoredUntrackedRoots = [], requireEmptyIndex = false } = {}) {
   const tracked = zeroList(gitText(execute, workspaceRoot, ['diff', '--name-only', '-z'], `${idPrefix}-tracked`, phaseResult, 'self-bootstrap-closeout.git-diff-failed'));
   const staged = zeroList(gitText(execute, workspaceRoot, ['diff', '--cached', '--name-only', '-z'], `${idPrefix}-staged`, phaseResult, 'self-bootstrap-closeout.git-diff-failed'));
+  if (requireEmptyIndex && staged.length) {
+    throw closeoutError('self-bootstrap-closeout.scope-drift', '同步期间出现了由其他操作暂存的文件；请核对列出的路径后接续。', { staged });
+  }
   const untracked = zeroList(gitText(execute, workspaceRoot, ['ls-files', '--others', '--exclude-standard', '-z'], `${idPrefix}-untracked`, phaseResult, 'self-bootstrap-closeout.git-status-failed'))
     .filter((pathname) => !ignoredUntrackedRoots.some((ownedRoot) => belongsToUntrackedRoot(pathname, ownedRoot)));
   return [...new Set([...tracked, ...staged, ...untracked])].sort();
@@ -1033,7 +1036,7 @@ export function runDirectSelfBootstrapCloseout({ workspaceRoot, taskId = null, b
       start('sync'); assertHead(successor);
       requirePassed(productCommand(execute, root, nodeExecutable, ['sync', agent, '--publish-resources', '--target', root, '--json'], 'workspace-sync', active), 'self-bootstrap-closeout.sync-failed', '工作空间同步失败；保留已发生变更。');
       assertHead(successor);
-      ownedPaths = changedPaths(execute, root, active, 'after-sync');
+      ownedPaths = changedPaths(execute, root, active, 'after-sync', { requireEmptyIndex: true });
       markPassed(active, deliveredRef, successor, [{ type: 'workspace-sync', paths: ownedPaths }]);
     }
     if (ownedPaths.length) {

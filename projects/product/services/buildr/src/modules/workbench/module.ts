@@ -1,7 +1,7 @@
 import { createDevelopmentWorkbench } from './application/development-workbench.ts';
 import { developmentWorkbenchCli, developmentWorkbenchHttp } from './interfaces/development-workbench.ts';
 import { TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION } from '../task/module.ts';
-import { WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT } from '../workspace/module.ts';
+import { WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT } from '../workspace/module.ts';
 import { createPreferencesApplication } from './application/preferences-application.ts';
 import { createWorkbenchApplication } from './application/workbench-application.ts';
 import { createWorkbenchHttpContribution } from './interfaces/http/workbench-http.ts';
@@ -10,7 +10,7 @@ export const WORKBENCH_APPLICATION = 'workbench.application';
 export function createWorkbenchModule(dataRoot: () => string) {
   return Object.freeze({
     id: 'workbench',
-    requires: [TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
+    requires: [TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION, WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
     create(requires: Record<string, any>) {
       const taskQuery = requires[TASK_QUERY_APPLICATION];
       const workspace = requires[WORKSPACE_QUERY];
@@ -27,7 +27,11 @@ export function createWorkbenchModule(dataRoot: () => string) {
         tasks,
         projects: workspace.readProjectRegistryRecord,
       }) });
-      const development = createDevelopmentWorkbench(dataRoot);
+      const development = createDevelopmentWorkbench(dataRoot, ({ workspaceId, taskId }) => {
+        const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
+        const { record } = tasks.inspect(source.rootPath, taskId);
+        return { workspaceName: source.workspace.workspace.name, title: record.title, status: record.status };
+      });
       return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: application }, contributions: {
         http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development)],
         cli: [...createWorkbenchCliContributions(application), developmentWorkbenchCli(development)],

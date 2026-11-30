@@ -212,7 +212,7 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     lifecycle: 'none',
   }, {
     id: 'workbench',
-    requires: [TASK_QUERY_APPLICATION, 'task.work-context-application', WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
+    requires: [TASK_QUERY_APPLICATION, 'task.work-context-application', WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
     provides: ['workbench.application'],
     contributions: { cli: ['workbench', 'development-workbench'], http: ['workbench.http', 'development-workbench.http'], diagnostics: [] },
     lifecycle: 'none',

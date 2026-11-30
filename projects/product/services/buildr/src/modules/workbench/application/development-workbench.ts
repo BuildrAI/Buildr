@@ -3,10 +3,24 @@ import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { productDataRoot } from '../../../infrastructure/filesystem/product-data-root.ts';
-import type { TaskStatus } from '../../task/domain/task.ts';
+import { isWorkspaceId } from '../../workspace/domain/workspace.ts';
+import { isTaskRecordId, type TaskStatus } from '../../task/domain/task.ts';
 
 export type WorkLink = { label: string; href: string };
 export type WorkSession = { label: string; sessionId: string; deviceId?: string };
+export type FormalTaskKey = { workspaceId: string; taskId: string };
+type FormalTaskInfo = { workspaceName: string; title: string; status: TaskStatus };
+type FormalTask = FormalTaskKey & (FormalTaskInfo | { unavailableReason: string });
+type ResolveFormalTask = (key: FormalTaskKey) => FormalTaskInfo;
+
+function formalTaskKey(value: unknown): FormalTaskKey {
+  const { workspaceId, taskId } = fields(value, ['workspaceId', 'taskId']);
+  if (!isWorkspaceId(workspaceId) || typeof taskId !== 'string' || !isTaskRecordId(taskId)) {
+    throw workTaskError('请提供已登记工作空间的 UUID 与正式任务编码。');
+  }
+  return { workspaceId, taskId };
+}
+
 export type WorkTask = {
   id: string;
   title: string;
@@ -18,6 +32,7 @@ export type WorkTask = {
   result?: { summary: string };
   links: WorkLink[];
   executionSessions?: WorkSession[];
+  formalTasks?: FormalTask[];
   revision: number;
   updatedAt: string;
 };
@@ -114,15 +129,10 @@ function managedPreviewName(root: string) {
     && existsSync(path.join(resolved, 'preview.json')) ? name : undefined;
 }
 
-type StoredWorkTask = WorkTask & { creationFingerprint?: string };
+type StoredWorkTask = Omit<WorkTask, 'formalTasks'> & { creationFingerprint?: string; formalTaskKeys?: FormalTaskKey[] };
 
 function decode(row: Record<string, unknown>): StoredWorkTask {
   return JSON.parse(String(row.body)) as StoredWorkTask;
-}
-
-function publicTask({ creationFingerprint: _request, nextStep, attention, executionSessions, ...task }: StoredWorkTask): WorkTask {
-  return { ...task, ...(nextStep !== undefined ? { nextStep } : {}), ...(attention ? { attention } : {}),
-    ...(executionSessions?.length ? { executionSessions } : {}) };
 }
 
 function digest(...input: string[]): string {
@@ -165,7 +175,7 @@ function listQuery(input: unknown) {
   return { filter, limit, q, after };
 }
 
-function workSummary(task: WorkTask) {
+function workSummary(task: Omit<WorkTask, 'formalTasks'>) {
   const { id, title, expected, status, attention, revision, updatedAt, nextStep, executionSessions } = task;
   return { id, title, expected: expected.slice(0, 240), status,
     ...(attention ? { attention: { ...attention, reason: attention.reason.slice(0, 240) } } : {}),
@@ -191,7 +201,49 @@ function applyAttention(current: WorkTask['attention'], value: unknown, status: 
   return { kind: 'acceptance' as const, reason: text(input.reason, 10000, '验收事项') };
 }
 
-export function createDevelopmentWorkbench(dataRoot: () => string) {
+export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormalTask: ResolveFormalTask = () => {
+  throw workTaskError('无法读取正式任务来源。', 409);
+}) {
+  function publicTask({ creationFingerprint: _request, formalTaskKeys, nextStep, attention, executionSessions, ...stored }: StoredWorkTask, local = true): WorkTask {
+    const task = { ...stored, ...(nextStep !== undefined ? { nextStep } : {}),
+      ...(attention ? { attention } : {}), ...(executionSessions?.length ? { executionSessions } : {}) };
+    if (!formalTaskKeys?.length) return task;
+    const formalTasks = formalTaskKeys.map(key => {
+      try {
+        if (!local) throw workTaskError('请在原工作台实例读取正式任务。', 409);
+        return { ...key, ...resolveFormalTask(key) };
+      } catch (error) {
+        return { ...key, unavailableReason: error instanceof Error ? error.message : '无法读取正式任务来源。' };
+      }
+    });
+    return { ...task, formalTasks };
+  }
+
+  function related(input: unknown) {
+    const key = formalTaskKey(input);
+    resolveFormalTask(key);
+    const tasks = useDatabase(false, db => db.prepare(`
+      SELECT id, json_extract(body, '$.title') AS title, json_extract(body, '$.status') AS status
+      FROM workbench_tasks WHERE EXISTS (
+        SELECT 1 FROM json_each(body, '$.formalTaskKeys') AS link
+        WHERE json_extract(link.value, '$.workspaceId') = ? AND json_extract(link.value, '$.taskId') = ?
+      ) ORDER BY updated_at DESC, id
+    `).all(key.workspaceId, key.taskId)) ?? [];
+    return { tasks };
+  }
+
+  function updateFormalTasks(keys: FormalTaskKey[] | undefined, input: Record<string, unknown>) {
+    if (input.addFormalTask === undefined && input.removeFormalTask === undefined) return keys;
+    if (input.addFormalTask !== undefined && input.removeFormalTask !== undefined) throw workTaskError('请分别提交关联和解除操作。');
+    const add = input.addFormalTask !== undefined;
+    const key = formalTaskKey(add ? input.addFormalTask : input.removeFormalTask);
+    const matches = (item: FormalTaskKey) => item.workspaceId === key.workspaceId && item.taskId === key.taskId;
+    if (!add) return keys?.filter(item => !matches(item));
+    resolveFormalTask(key);
+    if (keys?.some(matches)) return keys;
+    return [...(keys ?? []), key];
+  }
+
   function useDatabase<T>(write: boolean, run: (db: DatabaseSync) => T, root = dataRoot()): T | undefined {
     const filename = path.join(root, 'development-workbench.sqlite');
     if (write) {
@@ -223,7 +275,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string) {
     if (preview) {
       const selected = path.join(previewStoreRoot(), preview);
       if (managedPreviewName(selected) && store === storeIdentity(selected)) {
-        return publicTask(readStored(taskId, selected));
+        return publicTask(readStored(taskId, selected), false);
       }
     }
     throw workTaskError('引用属于不同的工作台数据，请使用原本机应用配置。', 409);
@@ -239,7 +291,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string) {
     const id = workbenchReference.exec(reference)?.[2];
     if (!id || !workTaskId.test(id)) throw workTaskError('工作台任务引用无效。');
     if (reference !== referenceFor(id)) throw workTaskError('此链接属于另一个工作台实例。', 409);
-    return workSummary(publicTask(readStored(id)));
+    return workSummary(readStored(id));
   }
 
   function list(input: unknown = {}) {
@@ -296,7 +348,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string) {
   }
 
   function update(id: string, input: unknown): WorkTask {
-    const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'addLink', 'addExecutionSession', 'removeExecutionSession']);
+    const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'addLink', 'addExecutionSession', 'removeExecutionSession', 'addFormalTask', 'removeFormalTask']);
     if (!Number.isSafeInteger(value.expectedRevision) || Object.keys(value).length === 1) throw workTaskError('请提供已读版本和本次修改。');
     const current = readStored(id);
     if (value.expectedRevision !== current.revision) throw workTaskError('任务已变化，请重新读取。', 409);
@@ -321,6 +373,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string) {
       progress: value.progress === undefined ? current.progress : text(value.progress, 10000, '进展', true),
       nextStep: value.nextStep === undefined ? current.nextStep : text(value.nextStep, 10000, '下一步', true),
       status, attention, links, executionSessions,
+      formalTaskKeys: updateFormalTasks(current.formalTaskKeys, value),
       ...(resultSummary ? { result: { summary: resultSummary } } : {}),
     };
     if (JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
@@ -332,5 +385,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string) {
     return publicTask(task);
   }
 
-  return { create, read, list, update, referenceFor, locate };
+  return { create, read, list, update, referenceFor, locate, related };
 }

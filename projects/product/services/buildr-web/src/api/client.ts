@@ -58,6 +58,7 @@ export type WorkspaceDocument = { path?: string; name: string; exists: boolean; 
       resource === '/api/v1/workspaces'
       || resource.startsWith('/api/v1/workspaces/')
       || resource === '/api/v1/release-awareness'
+      || resource.startsWith('/api/v1/development-workbench/')
       || resource.startsWith('/api/v1/app/')
       || resource.startsWith('/api/v1/update/')
       || resource.startsWith('/api/v1/installation/')

@@ -11,6 +11,7 @@ import { TaskStatusTabs } from '../../task/components/TaskFilters';
 import { CompactTaskTable } from '../../task/components/TaskTable';
 import '../../task/task-workbench.css';
 import '../../task/task-detail.css';
+import { FormalTaskSection, type FormalTask, type FormalTaskChange } from '../components/FormalTaskSection';
 import { ExecutionSessionSection, type WorkSession } from '../components/ExecutionSessionSection';
 import '../workbench.css';
 import './development-workbench.css';
@@ -31,6 +32,7 @@ type WorkTask = WorkSummary & {
   progress: string;
   result?: { summary: string } | null;
   links: WorkLink[];
+  formalTasks?: FormalTask[];
   revision: number;
 };
 type WorkList = { tasks: WorkSummary[]; nextCursor: string | null };
@@ -118,11 +120,12 @@ function CindyRowActions({ task, active, onOpenSession, onAdd }: {
   </div>;
 }
 
-function WorkRows({ status, q, selected, reference, taskHref, onOpen, onClear }: {
+function WorkRows({ status, q, selected, reference, locate, taskHref, onOpen, onClear }: {
   status: string;
   q: string;
   selected?: string;
   reference?: string;
+  locate?: string;
   taskHref(id: string): string;
   onOpen(id: string): void;
   onClear(): void;
@@ -142,14 +145,19 @@ function WorkRows({ status, q, selected, reference, taskHref, onOpen, onClear }:
   const pinned = located && !list?.tasks.some(task => task.id === located.id) ? located : null;
   const hasRows = Boolean(list && (pinned || list.tasks.length));
   useEffect(() => {
-    if (!reference) return;
+    if (!reference && locate === undefined) return;
+    if (!reference && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(locate ?? '')) {
+      setLocationError('无法定位工作台任务，任务标识无效。');
+      return;
+    }
     const controller = new AbortController();
-    const query = new URLSearchParams({ reference });
-    void read<WorkSummary>('/api/v1/development-workbench/focus?' + query, controller.signal)
+    const url = reference ? '/api/v1/development-workbench/focus?' + new URLSearchParams({ reference })
+      : taskEndpoint(locate!);
+    void read<WorkSummary>(url, controller.signal)
       .then(task => { if (!controller.signal.aborted) setLocated(task); })
       .catch(error => { if (!controller.signal.aborted) setLocationError(errorText(error)); });
     return () => controller.abort();
-  }, [reference]);
+  }, [reference, locate]);
   const locatedId = hasRows ? located?.id : undefined;
   useEffect(() => {
     if (!locatedId) return;
@@ -341,6 +349,11 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
   }, [id, reload]);
   if (!task) return error ? <Alert type="error" showIcon message={error} /> : <Skeleton active />;
 
+  async function updateAssociation(expectedRevision: number, change: FormalTaskChange | { addExecutionSession: WorkSession } | { removeExecutionSession: Omit<WorkSession, 'label'> }) {
+    const saved = await api(taskEndpoint(id), { method: 'PATCH', body: JSON.stringify({ expectedRevision, ...change }) }) as WorkTask;
+    setTask(current => current && current.revision > saved.revision ? current : saved);
+    onSaved();
+  }
   const fields = [
     ['预期结果', task.expected],
     ['进展', task.progress],
@@ -365,11 +378,8 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
       <h3>{label}</h3>
       <p>{value}</p>
     </section>)}
-    <ExecutionSessionSection sessions={task.executionSessions} revision={task.revision} onUpdate={async (expectedRevision, change) => {
-      const saved = await api(taskEndpoint(id), { method: 'PATCH', body: JSON.stringify({ expectedRevision, ...change }) }) as WorkTask;
-      setTask(current => current && current.revision > saved.revision ? current : saved);
-      onSaved();
-    }} />
+    <FormalTaskSection tasks={task.formalTasks} revision={task.revision} onUpdate={updateAssociation} />
+    <ExecutionSessionSection sessions={task.executionSessions} revision={task.revision} onUpdate={updateAssociation} />
     {task.links.length > 0 && <section className="task-reader-section development-work-section">
       <h3>参考链接</h3>
       <ul className="development-work-references">
@@ -388,6 +398,7 @@ export function DevelopmentWorkbenchPage() {
   const { setBreadcrumbParts } = useAppShell();
   const [params, setParams] = useSearchParams();
   const reference = params.get('focus') ?? undefined;
+  const locate = params.get('embed') === 'cindy' ? params.get('locate') ?? undefined : undefined;
   const selected = params.get('task') || undefined;
   const requestedStatus = params.get('status');
   const status = statuses.find(([value]) => value === requestedStatus)?.[0] ?? 'open';
@@ -403,14 +414,14 @@ export function DevelopmentWorkbenchPage() {
   };
   const setFilter = (key: 'status' | 'q', value: string) => setParams(current => {
     const next = new URLSearchParams(current);
-    next.delete('focus');
+    next.delete('focus'); next.delete('locate');
     if (!value || (key === 'status' && value === 'open')) next.delete(key);
     else next.set(key, value);
     return next;
   }, { replace: true });
   const clearFilters = () => setParams(current => {
     const next = new URLSearchParams(current);
-    next.delete('q'); next.delete('status'); next.delete('focus');
+    next.delete('q'); next.delete('status'); next.delete('focus'); next.delete('locate');
     return next;
   }, { replace: true });
   const refresh = () => setReload(value => value + 1);
@@ -431,7 +442,7 @@ export function DevelopmentWorkbenchPage() {
         </div>
         <TaskStatusTabs status={status} options={statuses} onChange={value => setFilter('status', value)} />
       </div>
-      <WorkRows key={JSON.stringify([status, q, reload, reference])} status={status} q={q} selected={selected} reference={reference}
+      <WorkRows key={JSON.stringify([status, q, reload, reference, locate])} status={status} q={q} selected={selected} reference={reference} locate={locate}
         taskHref={taskHref} onOpen={id => setParams(new URLSearchParams(taskHref(id)))} onClear={clearFilters} />
     </section>
     {selected && <DrawerShell open title="任务详情" width={560} closeAriaLabel="关闭任务详情" onClose={() => setParams(current => {

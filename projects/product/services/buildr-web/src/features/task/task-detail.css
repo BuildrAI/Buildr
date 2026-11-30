@@ -270,3 +270,8 @@
 .task-reader-section > p,
 .task-verification-checks p,
 .task-result-row p { max-width:var(--reading-content-width,880px); }
+
+.task-workbench-relations { margin-block: 8px; }
+.task-workbench-relations ul { padding: 0; margin: 4px 0; list-style: none; }
+.task-workbench-relations li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.task-workbench-relations li span { color: var(--soft-muted); font-size: var(--font-size-meta); }

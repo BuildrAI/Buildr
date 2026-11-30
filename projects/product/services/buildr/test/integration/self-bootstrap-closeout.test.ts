@@ -134,6 +134,41 @@ for (const scenario of ['working-file', 'index-blob']) {
   });
 }
 
+for (const stagePackage of [false, true]) {
+  test(`activation ${stagePackage ? 'preserves and reports a concurrently staged' : 'excludes a generated'} Forge package`, t => {
+    const current = directFixture(t);
+    const service = 'projects/product/services/buildr-cindy-plugin';
+    const pkg = `${service}/buildr-workspace-0.1.5.cindy`;
+    fs.mkdirSync(path.join(current.root, service), { recursive: true });
+    fs.copyFileSync(new URL('../../../buildr-cindy-plugin/.gitignore', import.meta.url), path.join(current.root, service, '.gitignore'));
+    git(current.root, 'add', '--', `${service}/.gitignore`);
+    git(current.root, 'commit', '-m', 'include the plugin producer ignore');
+    git(current.root, 'push', 'origin', 'dev');
+    const deliveredRef = git(current.root, 'rev-parse', 'HEAD');
+    const perform = executor(current.root, current.options);
+    const result = runDirectSelfBootstrapCloseout({ ...current.input, deliveredRef, execute(exe: string, args: string[], context: any) {
+      const response = perform(exe, args, context);
+      if (args.includes('sync')) {
+        fs.writeFileSync(path.join(current.root, pkg), 'Forge output');
+        if (stagePackage) git(current.root, 'add', '-f', '--', pkg);
+      }
+      return response;
+    } });
+    if (stagePackage) {
+      assert.equal(result.status, 'blocked');
+      assert.equal(result.diagnostic?.code, 'self-bootstrap-closeout.scope-drift');
+      assert.deepEqual(result.diagnostic?.details.staged, [pkg]);
+      assert.equal(git(current.root, 'diff', '--cached', '--name-only'), pkg);
+      assert.equal(git(current.root, 'rev-parse', 'HEAD'), deliveredRef);
+      assert.equal(git(current.root, 'ls-remote', 'origin', 'refs/heads/dev').split(/\s+/)[0], deliveredRef);
+    } else {
+      assert.equal(result.status, 'passed');
+      assert.equal(git(current.root, 'diff', '--name-only', deliveredRef, 'HEAD'), 'skills/generated/SKILL.md');
+      assert.equal(git(current.root, 'check-ignore', '--', pkg), pkg);
+    }
+  });
+}
+
 test('direct activation uses real Git without Finish and does not repeat a successful push', (t: any) => {
   const current: any = directFixture(t);
   const calls: any[] = [];

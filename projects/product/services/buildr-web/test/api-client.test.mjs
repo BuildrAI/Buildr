@@ -200,3 +200,17 @@ test('LocalSessionAdapter refreshes from root entry and synchronizes tokens acro
   assert.equal(primary.writeHeaders()['x-buildr-session'], 'token-3');
   assert.equal(secondary.writeHeaders()['x-buildr-session'], 'token-3');
 });
+
+test('formal task backlinks keep their application endpoint inside a workspace', async t => {
+  const url = '/api/v1/development-workbench/formal-task-links?workspaceId=other&taskId=shared';
+  t.mock.method(globalThis, 'fetch', async (resource, init) => {
+    assert.equal(resource, url);
+    assert.equal(init.headers.get('x-buildr-session'), 'session');
+    return Response.json({ tasks: [] });
+  });
+  const client = createApiClient({
+    getWorkspaceId: () => 'current',
+    sessionAdapter: { writeHeaders: () => ({ 'x-buildr-session': 'session' }) },
+  });
+  assert.deepEqual(await client(url, { headers: { 'x-buildr-session': '' } }), { tasks: [] });
+});

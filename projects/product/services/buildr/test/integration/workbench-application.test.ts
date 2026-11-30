@@ -465,3 +465,39 @@ test('执行会话按设备与会话身份更正，移除释放名额且重试�
   assert.equal(current.executionSessions?.length, 12);
   assert.deepEqual(current.executionSessions?.at(-1), replacement);
 });
+
+test('正式任务关联共用空间与任务身份，反查、纠错及失效不会串联', t => {
+  const { root, application: legacy } = developmentWorkbenchFixture(t);
+  const task = legacy.create({ title: '已有工作', expected: '往返原记录' });
+  const other = legacy.create({ title: '另一项工作', expected: '只关联第二个空间' });
+  const a = { workspaceId: 'dfdb6298-621a-4215-b5f7-04173fd167aa', taskId: 'shared-id' };
+  const b = { ...a, workspaceId: 'eedfa5a6-4092-4378-a82c-5d5fdeb697b3' };
+  const sources = new Map([
+    [a.workspaceId, { workspaceName: '甲', title: '同名', status: 'active' as const }],
+    [b.workspaceId, { workspaceName: '乙', title: '同名', status: 'completed' as const }],
+  ]);
+  const app = createDevelopmentWorkbench(() => root, ({workspaceId, taskId}) => {
+    const info = sources.get(workspaceId);
+    if (!info || taskId !== a.taskId) throw new Error('来源不可访问');
+    return info;
+  });
+  assert.deepEqual(app.read(task.id), task);
+  const update = (change: object) => app.update(task.id, { expectedRevision: app.read(task.id).revision, ...change });
+  const first = update({ addFormalTask: a });
+  assert.equal(update({ addFormalTask: a }).revision, first.revision);
+  assert.throws(() => update({ addFormalTask: { ...a, taskId: 'wrong-id' } }), /来源不可访问/);
+  assert.throws(() => app.update(task.id, {expectedRevision: task.revision, removeFormalTask: a}), {status: 409});
+  const both = update({ addFormalTask: b });
+  app.update(other.id, { expectedRevision: other.revision, addFormalTask: b });
+  assert.deepEqual(both.formalTasks, [{ ...a, ...sources.get(a.workspaceId) }, { ...b, ...sources.get(b.workspaceId) }]);
+  assert.deepEqual(app.related(a).tasks.map(row => row.id), [task.id]);
+  assert.deepEqual(new Set(app.related(b).tasks.map(row => row.id)), new Set([task.id, other.id]));
+  sources.set(a.workspaceId, {workspaceName: '已改名', title: '新标题', status: 'completed'});
+  assert.deepEqual(app.read(task.id).formalTasks?.[0], { ...a, ...sources.get(a.workspaceId) });
+  sources.delete(a.workspaceId);
+  assert.deepEqual(app.read(task.id).formalTasks?.[0], { ...a, unavailableReason: '来源不可访问' });
+  const removed = update({ removeFormalTask: a });
+  assert.deepEqual(removed.formalTasks, [{ ...b, ...sources.get(b.workspaceId) }]);
+  assert.equal(removed.status, task.status);
+  assert.equal(update({ removeFormalTask: a }).revision, removed.revision);
+});

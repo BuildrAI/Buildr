@@ -16,6 +16,11 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
   return {
     id: 'development-workbench.http',
     async handleTopLevel({ request, pathname, searchParams, trustedOrigin, webProfile, authorizeRead, authorizeWrite, readJsonBody }: any) {
+      if (pathname === '/api/v1/development-workbench/formal-task-links' && request.method === 'GET') {
+        authorizeRead();
+        if (searchParams.size !== 2) throw workTaskError('请提供一个工作空间和一个正式任务编码。');
+        return { status: 200, body: application.related(Object.fromEntries(searchParams)) };
+      }
       if (pathname === '/api/v1/development-workbench/focus' && request.method === 'GET') {
         authorizeRead();
         const reference = searchParams.get('reference');
@@ -86,11 +91,13 @@ export function developmentWorkbenchCli(application: Application) {
     help: [
       'Usage: buildr development-workbench list [--input <JSON>] [--json]',
       '       buildr development-workbench read <id|工作台链接|buildr-workbench://...> [--json]',
+      '       buildr development-workbench related --input <JSON> [--json]',
       '       buildr development-workbench create --input <JSON> [--json]',
       '       buildr development-workbench update <id> --input <JSON> [--json]',
       'list: {q?, status?: "todo"|"active"|"review"|"completed"|"abandoned"|"open"|"all", limit?: 1–100, cursor?}',
       'create: {title, expected, status?: "todo"|"active", requestId?}; 默认待办，原创建请求重试沿用 requestId。',
-      'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?}, removeExecutionSession?: {sessionId, deviceId?}}',
+      'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?}, removeExecutionSession?: {sessionId, deviceId?}, addFormalTask?: {workspaceId, taskId}, removeFormalTask?: {workspaceId, taskId}}',
+      'related: {workspaceId, taskId}；按已核实的正式任务查询关联工作台。详情的 formalTasks 包含当前来源名称和状态或不可访问原因。',
       '同一设备与会话标识重加可更正显示名。removeExecutionSession 仅解除任务关联，会话历史保留。证据及历史链接使用 addLink。',
       'review 是进行中任务的待验收视图。结束须显式写入结论或取消原因。按标题或描述先定位准确任务，再读取版本。',
       '使用同一 Buildr 应用配置。预览的 CLI 可通过 BUILDR_APP_DATA_DIR 指向预览数据目录。',
@@ -103,10 +110,11 @@ export function developmentWorkbenchCli(application: Application) {
       if (action === 'list' && (!args.length || (args.length === 2 && args[0] === '--input'))) {
         result = application.list(args.length ? parseInput(args[1]) : {});
       }
+      else if (action === 'related' && args.length === 2 && args[0] === '--input') result = application.related(parseInput(args[1]));
       else if (action === 'read' && args.length === 1) result = application.read(args[0]);
       else if (action === 'create' && args.length === 2 && args[0] === '--input') result = application.create(parseInput(args[1]));
       else if (action === 'update' && args.length === 3 && args[1] === '--input') result = application.update(args[0], parseInput(args[2]));
-      else throw workTaskError('请使用 development-workbench list、read、create 或 update。');
+      else throw workTaskError('请使用 development-workbench list、read、related、create 或 update。');
       console.log(JSON.stringify(result, null, 2));
       return result;
     },
