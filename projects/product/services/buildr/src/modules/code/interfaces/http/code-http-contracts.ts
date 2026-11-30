@@ -4,6 +4,7 @@ const closed = (properties: Record<string, unknown>, required = Object.keys(prop
 const checkoutId={type:'string',pattern:'^checkout-[a-f0-9]{64}$'};
 const worktreeId=checkoutId;
 const source = closed({ repositoryId: text,checkoutId:{anyOf:[checkoutId,{type:'null'}]},worktreeGroupId:{type:['string','null']},worktreeId:{anyOf:[{type:'null'},worktreeId]}, taskId: { type: ['string','null'] }, commitHash: { type: ['string','null'] }, location: text, version: text, kind: { enum: ['default','worktree','task','commit'] } },['repositoryId','taskId','commitHash','checkoutId','worktreeGroupId','location','version','kind']);
+const explorerSource = closed({ repositoryId: text,checkoutId:{anyOf:[checkoutId,{type:'null'}]},worktreeGroupId:{type:['string','null']},worktreeId:{anyOf:[{type:'null'},worktreeId]}, taskId: { type: ['string','null'] }, commitHash: { type: ['string','null'] }, location: text, version: text, kind: { enum: ['default','worktree','task','commit','workspace'] } },['repositoryId','taskId','commitHash','checkoutId','worktreeGroupId','location','version','kind']);
 const diagnostic = closed({ code: text, message: text, repositoryId: { type: ['string','null'] },worktreeId:{anyOf:[{type:'null'},worktreeId]} },['code','message','repositoryId']);
 const entry = closed({ name: text, path: text, kind: { enum: ['directory','file','link'] }, ignored: { type: 'boolean' } });
 const schema = (title: string, properties: Record<string, unknown>) => ({ $schema: 'https://json-schema.org/draft/2020-12/schema', $id: 'https://schemas.buildr.ai/http/code/' + title, title, ...closed(properties) });
@@ -13,11 +14,12 @@ const area = {enum:['unstaged','staged','untracked','working','commit']};
 const revision = {type:'string',minLength:1,maxLength:200};
 const editorCodeSelector=closed({kind:{const:'code'},repositoryId:text,checkoutId,path:text});
 const editorProjectSelector=closed({kind:{const:'project'},projectCode:text,path:{type:'string',minLength:1,pattern:'\\.[mM][dD]$'}});
-const editorSelector={oneOf:[editorCodeSelector,editorProjectSelector]};
+const editorWorkspaceSelector=closed({kind:{const:'workspace'},path:text});
+const editorSelector={oneOf:[editorCodeSelector,editorProjectSelector,editorWorkspaceSelector]};
 const editorFileProperties={selector:editorSelector,fileId:text,absolutePath:text,rootPath:text,path:text,sourceRevision:revision,locationLabel:text,versionLabel:text,version:text,kind:{enum:['text','markdown','unsupported']},content:string,revision,sizeBytes:{type:'integer',minimum:0},editable:{type:'boolean'},readonlyReason:{type:['string','null']},readonlyReasonCode:{type:['string','null']},protectedRanges:{type:'array',items:closed({from:{type:'integer',minimum:0},to:{type:'integer',minimum:0}})},observedAt:text};
 export const CODE_HTTP_REQUESTS=Object.freeze({
   sourceControlWatch:query('CodeSourceControlWatchQuery',{cursor:{type:'string',minLength:1,maxLength:100,pattern:'^[a-f0-9-]{36}:[0-9]+$'}},[]),
-  editorFile:{...query('CodeEditorFileQuery',{kind:{enum:['code','project']},repositoryId:text,checkoutId,projectCode:text,filePath:text},['kind','filePath']),oneOf:[{properties:{kind:{const:'code'},repositoryId:text,checkoutId,projectCode:false},required:['repositoryId','checkoutId']},{properties:{kind:{const:'project'},projectCode:text,repositoryId:false,checkoutId:false},required:['projectCode']}]},
+  editorFile:{...query('CodeEditorFileQuery',{kind:{enum:['code','project','workspace']},repositoryId:text,checkoutId,projectCode:text,filePath:text},['kind','filePath']),oneOf:[{properties:{kind:{const:'code'},repositoryId:text,checkoutId,projectCode:false},required:['repositoryId','checkoutId']},{properties:{kind:{const:'project'},projectCode:text,repositoryId:false,checkoutId:false},required:['projectCode']},{properties:{kind:{const:'workspace'},repositoryId:false,checkoutId:false,projectCode:false}}]},
   saveFile:schema('CodeSaveFileRequest',{selector:editorSelector,expectedFileId:text,expectedSourceRevision:revision,expectedRevision:revision,content:string}),
   openFolder:schema('CodeOpenFolderRequest',{selector:editorSelector}),
   repositories:query('CodeRepositoriesQuery',{taskId:text,targetPath:{type:'string',minLength:1,maxLength:8192}},[]),
@@ -43,18 +45,19 @@ export const CODE_HTTP_REQUESTS=Object.freeze({
   diff:query('CodeDiffQuery',{...locationQuery,filePath:text,area,expectedRevision:revision},['repositoryId','filePath','area']),
   sourceFile:query('CodeSourceFileQuery',{...locationQuery,filePath:text,area,page:{type:'string',pattern:'^(?:0|[1-9][0-9]*)$'},line:{type:'string',pattern:'^[1-9][0-9]*$'},matchQuery:{type:'string',minLength:1,maxLength:200},expectedRevision:revision},['repositoryId','filePath']),
 });
+const fileProperties = { source, path: text, kind: {enum:['text','markdown','image','unsupported']}, content: string, mediaType: string, sizeBytes: {type:'integer'}, limitBytes: {type:'integer'}, truncated: {type:'boolean'}, digest: text, revision:text,page:{anyOf:[{type:'null'},closed({index:{type:'integer',minimum:0},total:{type:'integer',minimum:1},offset:{type:'integer',minimum:0},endOffset:{type:'integer',minimum:0},startLine:{type:'integer',minimum:1},endLine:{type:'integer',minimum:1},startsMidLine:{type:'boolean'},endsMidLine:{type:'boolean'},matchOffset:{type:'integer',minimum:0},matchEndOffset:{type:'integer',minimum:0}},['index','total','offset','endOffset','startLine','endLine','startsMidLine','endsMidLine'])]},observedAt:text, message:string };
 const CODE_FILE_SCHEMAS = Object.freeze({
   repositories: schema('CodeRepositories', {
     repositories: { type: 'array', items: closed({ id: text, code: text, name: text, location: string, available: { type:'boolean' }, gitId:{type:['string','null']} }) },
     worktrees:{type:'array',items:closed({id:checkoutId,repositoryId:text,groupId:text,path:text,branch:{type:['string','null']},kind:{enum:['main','task','worktree']},isMain:{type:'boolean'},taskId:{type:['string','null']},available:{type:'boolean'}},['id','repositoryId','groupId','path','branch','kind','taskId','available'])},
     worktreeGroups:{type:'array',items:closed({id:text,name:text,kind:{enum:['main','task','worktree']},taskId:{type:['string','null']},repositoryIds:{type:'array',items:text}})},
     selectedRepositoryIds: { type:'array',items:text },selectedWorktreeGroupIds:{type:'array',items:text},scopeReason: string, diagnostics: {type:'array',items:diagnostic} }),
-  directory: schema('CodeDirectory', { source, path: string, entries: {type:'array',items:entry}, truncated: {type:'boolean'}, limit: {type:'integer'}, observedAt: text }),
-  file: schema('CodeFile', { source, path: text, kind: {enum:['text','markdown','image','unsupported']}, content: string, mediaType: string, sizeBytes: {type:'integer'}, limitBytes: {type:'integer'}, truncated: {type:'boolean'}, digest: text, revision:text,page:{anyOf:[{type:'null'},closed({index:{type:'integer',minimum:0},total:{type:'integer',minimum:1},offset:{type:'integer',minimum:0},endOffset:{type:'integer',minimum:0},startLine:{type:'integer',minimum:1},endLine:{type:'integer',minimum:1},startsMidLine:{type:'boolean'},endsMidLine:{type:'boolean'},matchOffset:{type:'integer',minimum:0},matchEndOffset:{type:'integer',minimum:0}},['index','total','offset','endOffset','startLine','endLine','startsMidLine','endsMidLine'])]},observedAt:text, message:string }),
-  search: schema('CodeSearch', { source, matches:{type:'array',maxItems:100,items:closed({path:text,line:{type:['integer','null']},excerpt:string,occurrences:{type:'array',maxItems:200,items:closed({line:{type:'integer',minimum:1},excerpt:string})}},['path','line','excerpt'])}, scannedFiles:{type:'integer'}, truncated:{type:'boolean'}, limit:{type:'integer'}, diagnostics:{type:'array',items:diagnostic}, observedAt:text }),
+  directory: schema('CodeDirectory', { source: explorerSource, path: string, entries: {type:'array',items:entry}, truncated: {type:'boolean'}, limit: {type:'integer'}, observedAt: text }),
+  file: schema('CodeFile', { ...fileProperties, source: explorerSource }),
+  search: schema('CodeSearch', { source: explorerSource, matches:{type:'array',maxItems:100,items:closed({path:text,line:{type:['integer','null']},excerpt:string,occurrences:{type:'array',maxItems:200,items:closed({line:{type:'integer',minimum:1},excerpt:string})}},['path','line','excerpt'])}, scannedFiles:{type:'integer'}, truncated:{type:'boolean'}, limit:{type:'integer'}, diagnostics:{type:'array',items:diagnostic}, observedAt:text }),
 });
 const nullableText = {type:['string','null']}, nullableCount = {type:['integer','null'],minimum:0};
-const imageFile = closed(CODE_FILE_SCHEMAS.file.properties);
+const imageFile = closed(fileProperties);
 const readMeta = {readAt:text,observedRevision:text,coverage:closed({limit:{type:'integer',minimum:0},truncated:{type:'boolean'},nextCursor:nullableText}),diagnostics:{type:'array',items:diagnostic}};
 const change = closed({repositoryId:text,worktreeId:{anyOf:[{type:'null'},worktreeId]},area,path:text,previousPath:nullableText,kind:{enum:['tracked','untracked']},status:{enum:['modified','untracked','added','deleted','renamed','conflicted']},additions:nullableCount,deletions:nullableCount,preview:nullableText,previewTruncated:{type:'boolean'}});
 const branch = closed({name:text,hash:text,current:{type:'boolean'},upstream:nullableText});
@@ -88,7 +91,7 @@ export const CODE_HTTP_SCHEMAS=Object.freeze({...CODE_FILE_SCHEMAS,
   branchSwitch:schema('CodeBranchSwitch',{source,branch:nullableText,head:nullableText,upstream:nullableText,observedRevision:text,readAt:text,effects:closed({switched:{type:'boolean'},createdLocalBranch:nullableText})}),
   commit:schema('CodeCommit',{...readMeta,source,commit:commitValue,baseHash:nullableText,files:{type:'array',items:change}}),
   diff:{...schema('CodeDiff',{...readMeta,source,area,file:change,patch:nullableText,binary:{type:'boolean'},baseHash:nullableText,imagePreview:closed({before:{anyOf:[{type:'null'},imageFile]},after:{anyOf:[{type:'null'},imageFile]}})}),required:[...Object.keys(readMeta),'source','area','file','patch','binary','baseHash']},
-  sourceFile:schema('CodeSourceFile',{...CODE_FILE_SCHEMAS.file.properties,...readMeta}),
+  sourceFile:schema('CodeSourceFile',{...fileProperties,...readMeta}),
 });
 /** Only read operations participate in automatic CLI and read-worker routing. */
 export const CODE_HTTP_PATHS=Object.freeze({repositories:'repositories',directory:'directory',file:'file',search:'search',sourceControl:'source-control',sourceControlInventory:'source-control-inventory',discardContext:'discard-context',commitContext:'commit-context',syncContext:'sync-context',branches:'branches',authors:'authors',history:'history',commit:'commit',diff:'diff',sourceFile:'source-file'});

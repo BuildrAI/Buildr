@@ -11,6 +11,7 @@ import {CODE_LIMITS} from '../../src/modules/code/infrastructure/code-file-reade
 import {gitCheckoutReadId} from '../../src/infrastructure/git/checkout-read-identity.ts';
 import {createCodeCliContributions} from '../../src/modules/code/interfaces/cli/code-cli.ts';
 import {readCodeWorktreeCatalog} from '../../src/modules/code/infrastructure/code-worktree-catalog.ts';
+import {WORKSPACE_DIRECTORY_REPOSITORY_ID} from '../../src/modules/code/application/code-application.ts';
 function fixture(t:any,overrides:Partial<Parameters<typeof createCodeApplication>[0]>={}){
   const temporary=fs.mkdtempSync(path.join(os.tmpdir(),'buildr-code-explorer-'));t.after(()=>fs.rmSync(temporary,{recursive:true,force:true}));
   const root=path.join(temporary,'repo');fs.mkdirSync(root);const git=(...args:string[])=>execFileSync('git',['-C',root,...args],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();
@@ -376,4 +377,147 @@ test('HTTP and CLI carry explicit checkout identity and reject path-shaped locat
   const command=createCodeCliContributions(f.app).find(item=>item.key==='code file')!,write=process.stdout.write;let output='';process.stdout.write=((value:any)=>{output+=String(value);return true;}) as typeof process.stdout.write;
   try{await command.run(null,{argv:['node','buildr','code','file','--repository','one','--checkout',id,'--path','file.ts','--target',f.temporary,'--json']});}finally{process.stdout.write=write;}
   const cli=JSON.parse(output);assert.equal(cli.source.checkoutId,id);assert.equal(cli.content,response.body.content);
+});
+
+test('workspace root browsing works without registered or Git repos, hides .git, edits workspace files and validates HTTP contracts',async t=>{
+  const temporary=fs.mkdtempSync(path.join(os.tmpdir(),'buildr-code-workspace-root-'));
+  t.after(()=>fs.rmSync(temporary,{recursive:true,force:true}));
+  const plainRoot=path.join(temporary,'plain-workspace');
+  const outsideDir=path.join(temporary,'outside');
+  const openedDirs:string[]=[];
+  fs.mkdirSync(path.join(plainRoot,'.agents','skills','demo'),{recursive:true});
+  fs.mkdirSync(path.join(plainRoot,'notes'),{recursive:true});
+  fs.mkdirSync(path.join(plainRoot,'node_modules','pkg'),{recursive:true});
+  fs.mkdirSync(path.join(plainRoot,'nested','.git'),{recursive:true});
+  fs.mkdirSync(outsideDir,{recursive:true});
+  fs.writeFileSync(path.join(plainRoot,'.agents','skills','demo','SKILL.md'),'---\nname: demo\n---\n# Demo\nWorkspaceRootNeedle\n');
+  fs.writeFileSync(path.join(plainRoot,'notes','readme.md'),'# Workspace Note\nInitialText\n');
+  fs.writeFileSync(path.join(plainRoot,'node_modules','pkg','index.js'),'export const ignoredWorkspaceFile = true;\n');
+  fs.writeFileSync(path.join(plainRoot,'nested','.git','config'),'[core]\n\trepositoryformatversion = 0\n');
+  fs.writeFileSync(path.join(outsideDir,'secret.txt'),'outside secret\n');
+  fs.symlinkSync(outsideDir,path.join(plainRoot,'escape-link'),process.platform==='win32'?'junction':'dir');
+
+  const app=createCodeApplication({
+    assetCatalog:()=>({repositories:[],services:[],projects:[]}),
+    resolveSourceRoot:(_root,source)=>source.path,
+    readTaskScope:()=>({projects:[],services:[]}),
+    readGitWorktreeEvidence:()=>null,
+    openDirectory:async target=>{openedDirs.push(target);return {requested:true as const};},
+  });
+
+  const catalog=app.repositories(plainRoot);
+  assert.deepEqual(catalog.repositories,[]);
+
+  const rootDir=app.directory(plainRoot,{repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,path:'',showIgnored:false});
+  assert.equal(rootDir.source.kind,'workspace');
+  assert.equal(rootDir.source.repositoryId,WORKSPACE_DIRECTORY_REPOSITORY_ID);
+  assert.ok(rootDir.entries.some(entry=>entry.path==='.agents'&&entry.kind==='directory'));
+  assert.ok(rootDir.entries.some(entry=>entry.path==='notes'&&entry.kind==='directory'));
+  assert.equal(rootDir.entries.some(entry=>entry.path==='node_modules'),false);
+  const escapeEntry=rootDir.entries.find(entry=>entry.path==='escape-link');
+  assert.equal(escapeEntry?.kind,'link');
+
+  const withIgnored=app.directory(plainRoot,{repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,path:'',showIgnored:true});
+  assert.ok(withIgnored.entries.some(entry=>entry.path==='node_modules'));
+  const nestedWithIgnored=app.directory(plainRoot,{repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,path:'nested',showIgnored:true});
+  assert.equal(nestedWithIgnored.entries.some(entry=>entry.path==='nested/.git'),false);
+
+  const skillFile=await app.file(plainRoot,{repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,path:'.agents/skills/demo/SKILL.md'});
+  assert.equal(skillFile.source.kind,'workspace');
+  assert.match(skillFile.content,/WorkspaceRootNeedle/);
+
+  const nameSearch=app.search(plainRoot,{repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,query:'SKILL.md',mode:'name'});
+  assert.equal(nameSearch.matches.some(match=>match.path==='.agents/skills/demo/SKILL.md'),true);
+  const contentSearch=app.search(plainRoot,{repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,query:'WorkspaceRootNeedle',mode:'content'});
+  assert.equal(contentSearch.matches.some(match=>match.path==='.agents/skills/demo/SKILL.md'),true);
+  const hiddenGitSearch=app.search(plainRoot,{repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,query:'repositoryformatversion',mode:'content',showIgnored:true});
+  assert.deepEqual(hiddenGitSearch.matches,[]);
+
+  await assert.rejects(
+    app.file(plainRoot,{repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,path:'nested/.git/config'}),
+    (error:any)=>error.code==='code_path_forbidden',
+  );
+  await assert.rejects(
+    app.file(plainRoot,{repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,path:'escape-link/secret.txt'}),
+    (error:any)=>error.code==='code_path_forbidden'&&error.status===403,
+  );
+  await assert.rejects(
+    async()=>app.directory(plainRoot,{repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,checkoutId:'checkout-1',path:''}),
+    (error:any)=>error.code==='code_workspace_source_invalid'&&error.status===400,
+  );
+  await assert.rejects(
+    app.file(plainRoot,{repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,commitHash:'a'.repeat(40),path:'notes/readme.md'}),
+    (error:any)=>error.code==='code_workspace_source_invalid'&&error.status===400,
+  );
+
+  const editor=app.editorFile(plainRoot,{kind:'workspace',path:'notes/readme.md'});
+  assert.equal(editor.selector.kind,'workspace');
+  assert.equal(editor.editable,true);
+  const saved=app.saveFile(plainRoot,{
+    selector:{kind:'workspace',path:'notes/readme.md'},
+    expectedFileId:editor.fileId,
+    expectedSourceRevision:editor.sourceRevision,
+    expectedRevision:editor.revision,
+    content:'# Workspace Note\nUpdatedText\n',
+  });
+  assert.equal(saved.content,'# Workspace Note\nUpdatedText\n');
+  assert.equal(fs.readFileSync(path.join(plainRoot,'notes','readme.md'),'utf8'),'# Workspace Note\nUpdatedText\n');
+
+  const opened=await app.openFolder(plainRoot,{selector:{kind:'workspace',path:'notes/readme.md'}});
+  assert.deepEqual(opened,{requested:true});
+  assert.equal(openedDirs[0],fs.realpathSync(path.join(plainRoot,'notes')));
+
+  const http=createCodeHttpContribution(app);
+  const validateResponse=(schemaId:string,body:unknown)=>{
+    const result=CODE_HTTP_VALIDATORS.validate(schemaId,body);
+    assert.equal(result.valid,true,JSON.stringify(result.errors));
+  };
+
+  const dirRes:any=await http.handle({request:{method:'GET'},root:plainRoot,suffix:'/code/directory',searchParams:new URLSearchParams({repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,filePath:''})});
+  assert.equal(dirRes.status,200);
+  validateResponse(CODE_HTTP_SCHEMAS.directory.$id,dirRes.body);
+
+  const fileRes:any=await http.handle({request:{method:'GET'},root:plainRoot,suffix:'/code/file',searchParams:new URLSearchParams({repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,filePath:'notes/readme.md'})});
+  assert.equal(fileRes.status,200);
+  assert.equal(fileRes.body.content,'# Workspace Note\nUpdatedText\n');
+  validateResponse(CODE_HTTP_SCHEMAS.file.$id,fileRes.body);
+
+  const searchRes:any=await http.handle({request:{method:'GET'},root:plainRoot,suffix:'/code/search',searchParams:new URLSearchParams({repositoryId:WORKSPACE_DIRECTORY_REPOSITORY_ID,query:'UpdatedText',mode:'content'})});
+  assert.equal(searchRes.status,200);
+  assert.equal(searchRes.body.matches[0].path,'notes/readme.md');
+  validateResponse(CODE_HTTP_SCHEMAS.search.$id,searchRes.body);
+
+  const editorRes:any=await http.handle({request:{method:'GET'},root:plainRoot,suffix:'/code/editor-file',searchParams:new URLSearchParams({kind:'workspace',filePath:'notes/readme.md'})});
+  assert.equal(editorRes.status,200);
+  validateResponse(CODE_HTTP_SCHEMAS.editorFile.$id,editorRes.body);
+
+  let authorizedWrites=0;
+  const saveRes:any=await http.handle({
+    request:{method:'POST'},
+    root:plainRoot,
+    suffix:'/code/save-file',
+    searchParams:new URLSearchParams(),
+    authorizeWrite:()=>{authorizedWrites++;},
+    readJsonBody:async()=>({
+      selector:{kind:'workspace',path:'notes/readme.md'},
+      expectedFileId:editorRes.body.fileId,
+      expectedSourceRevision:editorRes.body.sourceRevision,
+      expectedRevision:editorRes.body.revision,
+      content:'# Workspace Note\nHttpSaved\n',
+    }),
+  });
+  assert.equal(saveRes.status,200);
+  validateResponse(CODE_HTTP_SCHEMAS.saveFile.$id,saveRes.body);
+
+  const openRes:any=await http.handle({
+    request:{method:'POST'},
+    root:plainRoot,
+    suffix:'/code/open-folder',
+    searchParams:new URLSearchParams(),
+    authorizeWrite:()=>{authorizedWrites++;},
+    readJsonBody:async()=>({selector:{kind:'workspace',path:'notes/readme.md'}}),
+  });
+  assert.equal(openRes.status,200);
+  assert.equal(authorizedWrites,2);
+  validateResponse(CODE_HTTP_SCHEMAS.openFolder.$id,openRes.body);
 });

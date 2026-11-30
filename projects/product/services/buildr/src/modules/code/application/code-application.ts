@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createCodeDiscardApplication } from './code-discard-application.ts';
-import { sameFilesystemPath } from '../../../infrastructure/filesystem/filesystem-path-identity.ts';
-import { codeFailure, codeGit, gitCommonDirectory, gitCommonDirectoryAsync, readCodeDirectory, type CodeSource } from '../infrastructure/code-file-reader.ts';
+import { sameFilesystemPath, insideFilesystemPath } from '../../../infrastructure/filesystem/filesystem-path-identity.ts';
+import { codeFailure, codeGit, gitCommonDirectory, gitCommonDirectoryAsync, readCodeDirectory, readWorkspaceDirectorySync, type CodeSource } from '../infrastructure/code-file-reader.ts';
+import { editableSourceRevision } from '../infrastructure/editable-file.ts';
 import { readCodeFile } from '../infrastructure/code-file-content.ts';
 import { searchCode } from '../infrastructure/code-search.ts';
 import { taskActionId } from '../../task/application/task-validation.ts';
@@ -23,6 +24,7 @@ type Service = {id:string;code:string;repositoryId:string;legacyRefs?:string[]};
 type Project = {id:string;code:string;serviceIds:string[]};
 type Catalog = { repositories:Repository[];services:Service[];projects:Project[] };
 type Task = {scope:{projects:string[];services:Array<{project:string;service:string}>}};
+export const WORKSPACE_DIRECTORY_REPOSITORY_ID = '@workspace';
 export type CodeInput = {repositoryId:string;checkoutId?:string;worktreeId?:string;path?:string;taskId?:string;commitHash?:string;query?:string;mode?:'name'|'content';showIgnored?:boolean;page?:number;line?:number;matchQuery?:string;expectedRevision?:string};
 export type CodeDependencies = {
   assetCatalog(root:string):Catalog;
@@ -54,6 +56,55 @@ export function createCodeApplication(dependencies:CodeDependencies) {
   // Scope observations belong to one read, never to the lifetime of this application.
   const repositoryRegistrations = new WeakMap<object, () => Repository>();
   const repositoryCommonDirectories = new WeakMap<object, string>();
+  const workspaceSourceRevisions = new WeakMap<object, string>();
+  function publicCodeSource(current: CodeSource): CodeSource {
+    const { allowNonGit: _ignored, ...rest } = current;
+    return rest;
+  }
+  function workspaceSource(root: string, input: CodeInput): CodeSource {
+    if (input.checkoutId !== undefined || input.worktreeId !== undefined || input.taskId !== undefined || input.commitHash !== undefined) {
+      throw codeFailure('code_workspace_source_invalid', '工作空间目录模式不接受工作树、任务或历史提交参数。', 400);
+    }
+    let location: string;
+    try { location = fs.realpathSync(root); }
+    catch { throw codeFailure('code_repository_unavailable', '工作空间目录当前不可读取。', 404); }
+    let stat: fs.Stats;
+    try { stat = fs.statSync(location); }
+    catch { throw codeFailure('code_repository_unavailable', '工作空间目录当前不可读取。', 404); }
+    if (!stat.isDirectory()) throw codeFailure('code_repository_unavailable', '工作空间目录不是有效目录。', 404);
+    if (location.split(path.sep).some(segment => segment.toLowerCase() === '.git')) {
+      throw codeFailure('code_path_forbidden', '不能读取 Git 管理目录。', 403);
+    }
+    for (let directory = location; ; directory = path.dirname(directory)) {
+      if (path.basename(directory).toLowerCase() === '.git') throw codeFailure('code_path_forbidden', '不能读取 Git 管理目录。', 403);
+      const has = (name: string) => {
+        try { fs.lstatSync(path.join(directory, name)); return true; }
+        catch (error) {
+          if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code || '')) return false;
+          throw error;
+        }
+      };
+      if (has('HEAD') && ((has('objects') && has('refs')) || has('commondir'))) {
+        throw codeFailure('code_path_forbidden', '不能读取 Git 管理目录。', 403);
+      }
+      if (path.dirname(directory) === directory) break;
+    }
+    const sourceRevision = editableSourceRevision(location, ['workspace']);
+    const result: CodeSource = {
+      repositoryId: WORKSPACE_DIRECTORY_REPOSITORY_ID,
+      taskId: null,
+      commitHash: null,
+      checkoutId: null,
+      worktreeId: null,
+      worktreeGroupId: null,
+      location,
+      version: '当前文件',
+      kind: 'workspace',
+      allowNonGit: true,
+    };
+    workspaceSourceRevisions.set(result, sourceRevision);
+    return result;
+  }
   function sourceVersion(location: string) {
     try { return codeGit(location, ['symbolic-ref', '--short', 'HEAD']).toString().trim() + ' · 当前文件'; }
     catch { try { return codeGit(location, ['rev-parse', '--short', 'HEAD']).toString().trim() + ' · 当前文件'; } catch { return '当前文件'; } }
@@ -225,6 +276,16 @@ export function createCodeApplication(dependencies:CodeDependencies) {
     return {repositoryId:repo.id,taskId:sourceTaskId,commitHash,checkoutId,worktreeId:checkoutId,worktreeGroupId,location,version,kind};
   }
   function assertReadSource(current:CodeSource) {
+    if (current.kind === 'workspace') {
+      let latestRoot: string;
+      try { latestRoot = fs.realpathSync(current.location); }
+      catch { throw codeFailure('code_checkout_unavailable', '读取期间工作空间目录已不存在，请重新核对。', 404); }
+      const expected = workspaceSourceRevisions.get(current);
+      if (!expected || !insideFilesystemPath(latestRoot, current.location) || editableSourceRevision(latestRoot, ['workspace']) !== expected) {
+        throw codeFailure('code_checkout_changed', '读取期间工作空间目录身份已变化，请重新选择目录。', 409);
+      }
+      return;
+    }
     if(current.commitHash)return;
     let observed:string;try{observed=gitCheckoutReadId(current.location);}catch{throw codeFailure('code_checkout_unavailable','读取期间所选检出目录已不存在，请重新核对。',404);}
     if(observed!==current.checkoutId)throw codeFailure('code_checkout_changed','读取期间检出目录身份已变化，请重新选择目录。',409);
@@ -330,9 +391,33 @@ export function createCodeApplication(dependencies:CodeDependencies) {
     syncContext: syncApplication.syncContext,
     sync: syncApplication.sync,
     repositories,
-    directory:(root:string,input:CodeInput)=>{const current=source(root,input,true),result=readCodeDirectory(current,input.path||'',Boolean(input.showIgnored));assertReadSource(current);return result;},
-    file:async(root:string,input:CodeInput)=>{const current=source(root,input,true),result=await readCodeFile(current,input.path||'',input);assertReadSource(current);return result;},
-    search:(root:string,input:CodeInput)=>{const current=source(root,input,true),result=searchCode(current,input.query||'',input.mode||'name',Boolean(input.showIgnored));assertReadSource(current);return result;},
+    directory:(root:string,input:CodeInput)=>{
+      if (input.repositoryId === WORKSPACE_DIRECTORY_REPOSITORY_ID) {
+        const current = workspaceSource(root, input);
+        const result = readWorkspaceDirectorySync(current, input.path || '', Boolean(input.showIgnored));
+        assertReadSource(current);
+        return { ...result, source: publicCodeSource(current) };
+      }
+      const current=source(root,input,true),result=readCodeDirectory(current,input.path||'',Boolean(input.showIgnored));assertReadSource(current);return result;
+    },
+    file:async(root:string,input:CodeInput)=>{
+      if (input.repositoryId === WORKSPACE_DIRECTORY_REPOSITORY_ID) {
+        const current = workspaceSource(root, input);
+        const result = await readCodeFile(current, input.path || '', input);
+        assertReadSource(current);
+        return { ...result, source: publicCodeSource(current) };
+      }
+      const current=source(root,input,true),result=await readCodeFile(current,input.path||'',input);assertReadSource(current);return result;
+    },
+    search:(root:string,input:CodeInput)=>{
+      if (input.repositoryId === WORKSPACE_DIRECTORY_REPOSITORY_ID) {
+        const current = workspaceSource(root, input);
+        const result = searchCode(current, input.query || '', input.mode || 'name', Boolean(input.showIgnored));
+        assertReadSource(current);
+        return { ...result, source: publicCodeSource(current) };
+      }
+      const current=source(root,input,true),result=searchCode(current,input.query||'',input.mode||'name',Boolean(input.showIgnored));assertReadSource(current);return result;
+    },
   });
 }
 export type CodeApplication = ReturnType<typeof createCodeApplication>;

@@ -1,9 +1,51 @@
-import type { SkillSummary } from './api/agent-assets-api';
+import type { EffectiveSkillSummary, SkillSummary } from './api/agent-assets-api';
+
+export type EffectiveSkillStateFilter = '' | 'buildr-managed' | 'external' | 'modified' | 'conflict';
 
 export function filterSkills(skills: SkillSummary[], query: string, source: string) {
   const term = query.trim().toLocaleLowerCase();
   return skills.filter((skill) => (!source || skill.sourceLabel === source)
     && [skill.id, skill.title, skill.description].join(' ').toLocaleLowerCase().includes(term));
+}
+
+export function effectiveSkillScopeLabel(scope: EffectiveSkillSummary['scope']) {
+  return scope === 'workspace' ? '当前工作空间' : '用户目录 (~)';
+}
+
+export function effectiveSkillOwnershipLabel(ownership: EffectiveSkillSummary['ownership']) {
+  return ownership === 'buildr-managed' ? 'Buildr 托管' : '外部技能';
+}
+
+export function effectiveSkillStatusLabel(status: EffectiveSkillSummary['status']) {
+  if (status === 'modified') return '本地已改';
+  if (status === 'conflict') return '同名冲突';
+  return '正常';
+}
+
+export function filterEffectiveSkills(
+  skills: EffectiveSkillSummary[],
+  query: string,
+  scope: '' | EffectiveSkillSummary['scope'],
+  stateFilter: EffectiveSkillStateFilter,
+) {
+  const term = query.trim().toLocaleLowerCase();
+  return skills.filter((skill) => {
+    if (scope && skill.scope !== scope) return false;
+    if (stateFilter === 'buildr-managed' && skill.ownership !== 'buildr-managed') return false;
+    if (stateFilter === 'external' && skill.ownership !== 'external') return false;
+    if (stateFilter === 'modified' && skill.status !== 'modified') return false;
+    if (stateFilter === 'conflict' && skill.status !== 'conflict') return false;
+    return [
+      skill.id,
+      skill.title,
+      skill.description,
+      skill.locationPath,
+      skill.runtimeRoots.join(' '),
+      effectiveSkillScopeLabel(skill.scope),
+      effectiveSkillOwnershipLabel(skill.ownership),
+      effectiveSkillStatusLabel(skill.status),
+    ].join(' ').toLocaleLowerCase().includes(term);
+  });
 }
 export function resolveSkillLink(current: string, href: string): string | null {
   let value: string;

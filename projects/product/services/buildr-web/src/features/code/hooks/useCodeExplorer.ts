@@ -8,7 +8,7 @@ import { useCodeSourceSelection } from './useCodeSourceSelection';
 import { codeSourceSelectionFilter, codeSourceTargetKey } from '../code-source-selection';
 import { useSourceControlSummary } from './useSourceControl';
 import { visibleCodeDirectoryKeys } from '../code-expanded-directories';
-import { readExplorerFile, type ExplorerCodeFile } from '../code-file-read';
+import { readExplorerFile, WORKSPACE_ROOT_REPOSITORY_ID, type ExplorerCodeFile } from '../code-file-read';
 import { planCodeDirectoryRefresh, removedCodeDirectoryPaths, type CodeDirectoryObservation } from '../code-directory-refresh';
 import { takeCodeOpen } from '../code-open-observation';
 import { resolveCodeEntryRestore, type CodeEntryRestoreReason } from '../code-entry-restore';
@@ -16,6 +16,15 @@ const failure=(error:unknown)=>error instanceof Error?error.message:'当前内�
 type CachedCodeFile=ExplorerCodeFile;
 export type CodeEntryRecoveryReason = CodeEntryRestoreReason | 'recovered';
 export type CodeEntryRecovery = { reason: CodeEntryRecoveryReason; repositoryId: string; path: string; successor: { repositoryId: string; checkoutId: string } | null };
+export type CodeExplorerBrowseMode = 'workspace' | 'repositories';
+export type CodeExplorerSource = {
+  id: string;
+  source: CodeLocation;
+  kind: 'workspace' | 'repository';
+  member?: CodeCatalog['worktrees'][number];
+  location: string;
+  available: boolean;
+};
 export function useCodeExplorer(workspaceId:string,workspaceRoot:string|null|undefined,viewActive=true,entryKey?:string,hasInitialObservation=false) {
   const sourceChoice=useCodeSourceSelection(workspaceId);
   const appliedSourceSequence=useRef(0),explicitEntry=useRef<string|undefined>(undefined);
@@ -23,6 +32,7 @@ export function useCodeExplorer(workspaceId:string,workspaceRoot:string|null|und
   explicitEntry.current=entryKey;
   const sourceControl=useSourceControlSummary(workspaceId);
   useEffect(()=>{if(viewActive)sourceControl.check();},[viewActive,sourceControl.check]);
+  const [browseMode,setBrowseMode]=useState<CodeExplorerBrowseMode>('workspace');
   const [catalog,setCatalog]=useState<CodeCatalog|null>(null);
   const [scope,setScope]=useState<string[]>([]),[worktreeScope,setWorktreeScope]=useState<string|undefined>('main');
   const [origin,setOrigin]=useState('显示全部代码库');
@@ -55,15 +65,26 @@ export function useCodeExplorer(workspaceId:string,workspaceRoot:string|null|und
     return {...catalog,repositories,worktrees:[...catalog.worktrees].sort((left,right)=>(order.get(left.repositoryId)??unranked)-(order.get(right.repositoryId)??unranked))};
   },[catalog,workspaceRoot]);
   const members=codeFilterMembers(orderedCatalog,scope,worktreeScope);
-  const sources=members.map(member=>{
+  const repositorySources:CodeExplorerSource[]=members.map(member=>{
     const observed={repositoryId:member.repositoryId,checkoutId:member.id};
     const source=locations[codeCheckoutKey(observed)]||observed;
-    return {id:codeBrowserKey(source),source,member};
+    return {id:codeBrowserKey(source),source,kind:'repository',member,location:member.path,available:member.available};
   });
+  const workspaceSource:CodeLocation={repositoryId:WORKSPACE_ROOT_REPOSITORY_ID};
+  const sources:CodeExplorerSource[]=browseMode==='workspace'
+    ?(workspaceRoot?[{id:codeBrowserKey(workspaceSource),source:workspaceSource,kind:'workspace',location:workspaceRoot,available:true}]:[])
+    :repositorySources;
   const filterOptions=codeFilterOptions(orderedCatalog,scope,worktreeScope);
   const selectedIds=[...new Set(sources.map(item=>item.source.repositoryId))];
   const selectedLocationsKey=JSON.stringify(sources.map(item=>item.id));
-  const current=useRef({directories,files,catalog,tabs,sources,scope,worktreeScope,entry,entryRecovery,activeKey,viewActive});current.current={directories,files,catalog,tabs,sources,scope,worktreeScope,entry,entryRecovery,activeKey,viewActive};
+  const current=useRef({directories,files,catalog,tabs,sources,scope,worktreeScope,browseMode,entry,entryRecovery,activeKey,viewActive});current.current={directories,files,catalog,tabs,sources,scope,worktreeScope,browseMode,entry,entryRecovery,activeKey,viewActive};
+  const previousWorkspaceId=useRef(workspaceId);
+  useEffect(()=>{
+    if(previousWorkspaceId.current!==workspaceId){
+      previousWorkspaceId.current=workspaceId;
+      setBrowseMode('workspace');
+    }
+  },[workspaceId]);
   const run=useCallback(async<T,>(operation:(signal:AbortSignal)=>Promise<T>):Promise<T>=>{
     const controller=new AbortController();controllers.current.add(controller);
     try{return await operation(controller.signal);}finally{controllers.current.delete(controller);}
@@ -91,6 +112,7 @@ export function useCodeExplorer(workspaceId:string,workspaceRoot:string|null|und
     const apply=(value:CodeCatalog)=>{
       const selected=codeSourceSelectionFilter(value,selection);
       if(selected){
+        setBrowseMode('repositories');
         setScope(selected.repositoryIds);setWorktreeScope(selected.groupId);
         // The shared pointer chooses a current checkout, while a fixed historical
         // file tab keeps its own commit identity and reading state outside this tree.
@@ -155,9 +177,11 @@ export function useCodeExplorer(workspaceId:string,workspaceRoot:string|null|und
   const open=useCallback((source:CodeLocation,path:string,line?:number,force=false,matchQuery?:string,observed?:CachedCodeFile)=>{
     ++entrySequence.current;++sourceIntentSequence.current;setEntryRecovery(null);
     source=canonicalCodeLocation(source);
-    if(source.checkoutId&&!source.commitHash)sourceChoice.select('explorer',[{repositoryId:source.repositoryId,checkoutId:source.checkoutId}],{repositoryId:source.repositoryId,checkoutId:source.checkoutId});
+    if(source.repositoryId!==WORKSPACE_ROOT_REPOSITORY_ID&&source.checkoutId&&!source.commitHash)sourceChoice.select('explorer',[{repositoryId:source.repositoryId,checkoutId:source.checkoutId}],{repositoryId:source.repositoryId,checkoutId:source.checkoutId});
     const tab={...source,path,line,matchQuery,focusRequest:line?++focusSequence.current:undefined,key:codeFileKey(source,path)};
-    setLocations(previous=>codeLocationKey(previous[codeCheckoutKey(source)]||{repositoryId:source.repositoryId,checkoutId:source.checkoutId})===codeLocationKey(source)?previous:{...previous,[codeCheckoutKey(source)]:source});
+    if(source.repositoryId!==WORKSPACE_ROOT_REPOSITORY_ID){
+      setLocations(previous=>codeLocationKey(previous[codeCheckoutKey(source)]||{repositoryId:source.repositoryId,checkoutId:source.checkoutId})===codeLocationKey(source)?previous:{...previous,[codeCheckoutKey(source)]:source});
+    }
     setTabs(previous=>{const found=previous.find(t=>t.key===tab.key);return found?previous.map(t=>t.key===tab.key?tab:t):[...previous,tab];});
     setActiveKey(tab.key);setSelectionRequest(value=>value+1);
     if(observed){
@@ -183,6 +207,7 @@ export function useCodeExplorer(workspaceId:string,workspaceRoot:string|null|und
     }
     const target={repositoryId:chosen.repositoryId,checkoutId:chosen.id};
     setEntryRecovery(null);
+    setBrowseMode('repositories');
     setScope(previous=>previous.includes(target.repositoryId)?previous:[...previous,target.repositoryId]);
     setWorktreeScope('checkout:'+target.checkoutId);
     setOrigin('使用当前工作树恢复已打开文件');
@@ -192,6 +217,12 @@ export function useCodeExplorer(workspaceId:string,workspaceRoot:string|null|und
     ++sourceIntentSequence.current;setEntry(next);setCatalogError('');setEntryRecovery(null);const version=epoch.current,sequence=++entrySequence.current,catalogRequest=++catalogSequence.current,sharedSequence=sourceChoice.getSelection()?.sequence||0;
     try{
       const observation=takeCodeOpen(workspaceId,next);
+      if(next.file?.repositoryId===WORKSPACE_ROOT_REPOSITORY_ID){
+        if(observation?.catalog&&!current.current.catalog&&catalogRequest===catalogSequence.current){latestCatalog.current=observation.catalog;setCatalog(observation.catalog);setCatalogError('');}
+        setBrowseMode('workspace');
+        open({repositoryId:WORKSPACE_ROOT_REPOSITORY_ID},next.file.path,next.file.line,true,undefined,observation?.file);
+        return;
+      }
       const value=observation?.catalog ?? await run(signal=>codeApi.repositories(workspaceId,next.taskId,signal));
       if(version!==epoch.current)return;
       // A cold entry can be superseded while its default catalog read was already
@@ -199,6 +230,7 @@ export function useCodeExplorer(workspaceId:string,workspaceRoot:string|null|und
       if(!current.current.catalog&&catalogRequest===catalogSequence.current){latestCatalog.current=value;setCatalog(value);setCatalogError('');}
       if(entrySequence.current!==sequence||(sourceChoice.getSelection()?.sequence||0)!==sharedSequence)return;
       if(catalogRequest===catalogSequence.current){latestCatalog.current=value;setCatalog(value);setCatalogError('');}
+      if(next.file||next.taskId)setBrowseMode('repositories');
       setScope(value.selectedRepositoryIds);setWorktreeScope(value.selectedWorktreeGroupIds[0]);setOrigin(value.scopeReason);
       if(!next.file)publishFilters(value,value.selectedRepositoryIds,value.selectedWorktreeGroupIds[0]);
       if(next.file){
@@ -284,16 +316,24 @@ export function useCodeExplorer(workspaceId:string,workspaceRoot:string|null|und
     if(version!==epoch.current||sequence!==entrySequence.current||catalogRequest!==catalogSequence.current)return;
     latestCatalog.current=value;setCatalog(previous=>retainCodeSelections(value,previous,current.current.worktreeScope));setCatalogError('');
   },[workspaceId,run]);
+  useEffect(()=>{
+    if(!viewActive||browseMode!=='workspace'||!workspaceId||!workspaceRoot)return;
+    const location={repositoryId:WORKSPACE_ROOT_REPOSITORY_ID};
+    void loadDirectory(codeBrowserKey(location),'',false,location);
+  },[viewActive,browseMode,workspaceRoot,workspaceId,showIgnored,loadDirectory]);
   const refresh=useCallback(async()=>{
-    if(!current.current.catalog){await refreshCatalog();return;}
+    if(current.current.browseMode!=='workspace'&&!current.current.catalog){await refreshCatalog();return;}
     const visible=new Set(expandedDirectories.current),jobs:Array<()=>Promise<void>>=[];
     const invalid=new Set<string>();
     for(const item of current.current.sources){
       const prefix=directoryKey(item.source,'');
+      const keepRoot=item.kind==='workspace'||visible.has(item.id+'::');
       for(const key of new Set([...Object.keys(current.current.directories),...directorySequence.current.keys()])){
-        if(!key.startsWith(prefix)||visible.has(item.id+'::'+key.slice(prefix.length)))continue;
+        const relative=key.slice(prefix.length);
+        if(!key.startsWith(prefix)||(relative===''&&keepRoot)||visible.has(item.id+'::'+relative))continue;
         invalid.add(key);directorySequence.current.set(key,(directorySequence.current.get(key)||0)+1);pending.current.delete(key);
       }
+      if(item.kind==='workspace'&&!visible.has(item.id+'::'))jobs.push(()=>loadDirectory(item.id,'',true,item.source));
       for(const key of visible)if(key.startsWith(item.id+'::'))jobs.push(()=>loadDirectory(item.id,key.slice(item.id.length+2),true,item.source));
     }
     const remove=<T,>(previous:Record<string,T>)=>Object.fromEntries(Object.entries(previous).filter(([key])=>!invalid.has(key)));
@@ -301,6 +341,7 @@ export function useCodeExplorer(workspaceId:string,workspaceRoot:string|null|und
     setSearchRefresh(previous=>previous+1);
     // Parent reads remove disappeared descendants before those descendants can be requested.
     for(const job of jobs)await job();
+    if(current.current.browseMode==='workspace'&&!current.current.catalog)void refreshCatalog();
   },[directoryKey,loadDirectory,refreshCatalog]);
   const refreshFile=useCallback(async()=>{const tab=current.current.tabs.find(tab=>tab.key===current.current.activeKey);if(tab)await loadFile(tab,true);},[loadFile]);
   useEffect(()=>{
@@ -339,21 +380,31 @@ export function useCodeExplorer(workspaceId:string,workspaceRoot:string|null|und
       }
     })().finally(()=>{automaticRunning.current=false;});
   },[viewActive,selectedLocationsKey,sourceControl.versions,loadDirectory,loadFile,directoryKey,directories]);
-  return {catalog:orderedCatalog,catalogError,scope,worktreeScope,origin,locations,sources,filterOptions,directories,directoryErrors,tabs,active,selectionRequest,files,fileErrors,loading,showIgnored,searchResults,searchLoading,searchErrors,entry,entryRecovery,selectedIds,sourceControl,
+  const resetToWorkspaceRoot=useCallback(()=>{
+    ++entrySequence.current;++sourceIntentSequence.current;
+    setBrowseMode('workspace');setCatalogError('');
+  },[]);
+  const enterRepositoriesMode=useCallback(()=>{
+    ++entrySequence.current;++sourceIntentSequence.current;
+    setBrowseMode('repositories');
+    if(!current.current.catalog)void refreshCatalog().catch(()=>{});
+  },[refreshCatalog]);
+  return {browseMode,catalog:orderedCatalog,catalogError,scope,worktreeScope,origin,locations,sources,filterOptions,directories,directoryErrors,tabs,active,selectionRequest,files,fileErrors,loading,showIgnored,searchResults,searchLoading,searchErrors,entry,entryRecovery,selectedIds,sourceControl,
     locationFor,directoryKey,loadDirectory,open,applyEntry,clearEntry,recoverEntry,search,setShowIgnored,refresh,refreshCatalog,refreshFile,setExpandedDirectories,readPage,
+    resetToWorkspaceRoot,enterRepositoriesMode,
     setSourceFilters:(ids:string[],id:string)=>{
       ++entrySequence.current;++sourceIntentSequence.current;
       const latest=latestCatalog.current||current.current.catalog;
       if(latest)setCatalog(observed=>selectCodeWorktreeGroup(latest,observed,current.current.worktreeScope,id));
-      setScope(ids);setWorktreeScope(id);setOrigin(ids.length?'自选 '+ids.length+' 个代码库':'显示全部代码库');publishFilters(latest,ids,id);
+      setBrowseMode('repositories');setScope(ids);setWorktreeScope(id);setOrigin(ids.length?'自选 '+ids.length+' 个代码库':'显示全部代码库');publishFilters(latest,ids,id);
     },
     setWorktreeScope:(id:string|undefined)=>{
       ++entrySequence.current;++sourceIntentSequence.current;
       const previousId=current.current.worktreeScope,latest=latestCatalog.current;
       if(latest)setCatalog(observed=>selectCodeWorktreeGroup(latest,observed,previousId,id));
-      setWorktreeScope(id);publishFilters(latest||current.current.catalog,current.current.scope,id);
+      setBrowseMode('repositories');setWorktreeScope(id);publishFilters(latest||current.current.catalog,current.current.scope,id);
     },
-    setScope:(ids:string[])=>{++entrySequence.current;++sourceIntentSequence.current;setScope(ids);setWorktreeScope('main');setOrigin(ids.length?'自选 '+ids.length+' 个代码库':'显示全部代码库');publishFilters(current.current.catalog,ids,'main');},
+    setScope:(ids:string[])=>{++entrySequence.current;++sourceIntentSequence.current;setBrowseMode('repositories');setScope(ids);setWorktreeScope('main');setOrigin(ids.length?'自选 '+ids.length+' 个代码库':'显示全部代码库');publishFilters(current.current.catalog,ids,'main');},
     activate:(tab:CodeFileTab)=>open(tab,tab.path),
     close:(key:string)=>{const remaining=tabs.filter(tab=>tab.key!==key);setTabs(remaining);setFiles(previous=>{const next={...previous};delete next[key];return next;});if(key===activeKey)setActiveKey(remaining.at(-1)?.key||'');},
   };

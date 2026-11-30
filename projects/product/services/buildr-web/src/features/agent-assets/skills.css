@@ -55,3 +55,9 @@
 .skills-prompt { font-family: inherit; font-size: var(--font-size-body); line-height: 1.8; background: #f8faf9; }
 .skills-draft-note { color: var(--soft-muted); font-size: var(--font-size-meta); margin-top: 12px; }
 .skills-copy-error { color: #a84c4c; font-size: var(--font-size-body); }
+.skills-effective-meta { display:flex; flex-direction:column; gap:2px; font-size:var(--font-size-body); }
+.skills-effective-meta small { color:var(--soft-muted); font-size:var(--font-size-meta); overflow-wrap:anywhere; }
+.skills-effective-status { display:flex; flex-direction:column; gap:4px; align-items:flex-start; }
+.skills-effective-status small { color:var(--soft-muted); font-size:var(--font-size-meta); line-height:1.4; }
+.skills-effective-notice { margin-bottom:14px; }
+.skills-readonly-note { color:var(--soft-muted); }

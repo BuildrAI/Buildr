@@ -1,1 +1,1 @@
-export { CODE_LIMITS, codeFailure, relativeCodePath, codeGit, codeGitAsync, gitCommonDirectory, gitCommonDirectoryAsync, localPath, fallbackIgnored, readCodeDirectory, type CodeSource, type DirectoryEntry } from '@buildr-ai/buildr-harness/workbench';
+export { CODE_LIMITS, codeFailure, relativeCodePath, codeGit, codeGitAsync, gitCommonDirectory, gitCommonDirectoryAsync, localPath, fallbackIgnored, readCodeDirectory, readWorkspaceDirectorySync, type CodeSource, type DirectoryEntry } from '@buildr-ai/buildr-harness/workbench';

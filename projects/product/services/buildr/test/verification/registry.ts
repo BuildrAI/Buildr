@@ -588,6 +588,7 @@ export const INTEGRATION_PRIMARY_SLICES: any = Object.freeze([
   integrationSlice('integration-knowledge', [
     'test/integration/agent-asset-source-query.test.ts',
     'test/integration/current-knowledge-capability-graph.test.ts',
+    'test/integration/effective-skills-query.test.ts',
     'test/integration/knowledge-document-quality.test.ts',
     'test/integration/knowledge-query.test.ts',
     'test/integration/knowledge-query-http.test.ts',

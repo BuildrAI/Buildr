@@ -33,7 +33,7 @@ export function createCodeHttpContribution(application:CodeApplication, observat
       for(const key of searchParams.keys())if(!allowed.includes(key)||searchParams.getAll(key).length!==1)throw codeFailure('file_query_invalid','文件编辑查询参数无效。');
       const values=Object.fromEntries(searchParams);
       if(!CODE_HTTP_VALIDATORS.validate(CODE_HTTP_REQUESTS.editorFile.$id,values).valid)throw codeFailure('file_query_invalid','文件编辑查询参数不符合契约。');
-      const selector:EditorFileSelector=values.kind==='code'?{kind:'code',repositoryId:values.repositoryId,checkoutId:values.checkoutId,path:values.filePath}:{kind:'project',projectCode:values.projectCode,path:values.filePath};
+      const selector:EditorFileSelector=values.kind==='code'?{kind:'code',repositoryId:values.repositoryId,checkoutId:values.checkoutId,path:values.filePath}:values.kind==='workspace'?{kind:'workspace',path:values.filePath}:{kind:'project',projectCode:values.projectCode,path:values.filePath};
       const body=await(submitTaskRead?submitTaskRead('code-editor-file','code-files',{input:JSON.stringify(selector)}):application.editorFile(root,selector));
       if(!CODE_HTTP_VALIDATORS.validate(CODE_HTTP_SCHEMAS.editorFile.$id,body).valid)throw codeFailure('code_response_invalid','文件编辑读取结果不符合契约。',500);
       return {status:200,body};
