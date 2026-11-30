@@ -1,0 +1,119 @@
+import { createDevelopmentWorkbench, workTaskError } from './application.ts';
+import { cindyWorkbenchAction } from './cindy-workbench.ts';
+
+type Application = ReturnType<typeof createDevelopmentWorkbench>;
+
+function readListQuery(searchParams: URLSearchParams): Record<string, string | number> {
+  const query = Object.fromEntries(searchParams);
+  if (searchParams.size !== Object.keys(query).length) throw workTaskError('工作台任务查询参数不能重复。');
+  const limit = query.limit;
+  if (limit === undefined) return query;
+  if (!/^\d+$/.test(limit)) throw workTaskError('返回数量必须是整数。');
+  return { ...query, limit: Number(limit) };
+}
+
+export function developmentWorkbenchHttp(application: Application, cindy = cindyWorkbenchAction) {
+  return {
+    id: 'development-workbench.http',
+    async handleTopLevel({ request, pathname, searchParams, trustedOrigin, webProfile, authorizeRead, authorizeWrite, readJsonBody }: any) {
+      if (pathname === '/api/v1/development-workbench/focus' && request.method === 'GET') {
+        authorizeRead();
+        const reference = searchParams.get('reference');
+        if (searchParams.size !== 1 || !reference) throw workTaskError('需要一个工作台任务引用。');
+        return { status: 200, body: application.locate(reference) };
+      }
+      if (pathname === '/api/v1/development-workbench/cindy/buddies' && request.method === 'GET') {
+        authorizeRead();
+        if (searchParams.size) throw workTaskError('伙伴入口不接受查询参数。');
+        return { status: 200, body: await cindy('buddies', undefined, webProfile) };
+      }
+      const sessionsRoute = pathname.match(/^\/api\/v1\/development-workbench\/tasks\/([a-f0-9-]{36})\/cindy\/sessions$/);
+      if (sessionsRoute && request.method === 'GET') {
+        authorizeRead();
+        if (searchParams.size) throw workTaskError('会话列表不接受查询参数。');
+        const { executionSessions } = application.read(sessionsRoute[1]);
+        if (!executionSessions?.length) return { status: 200, body: { sessions: [] } };
+        const targets = executionSessions.map(({ sessionId, deviceId }) => ({ sessionId, deviceId }));
+        return { status: 200, body: await cindy('sessions', { targets }, webProfile) };
+      }
+      const cindyRoute = pathname.match(/^\/api\/v1\/development-workbench\/tasks\/([a-f0-9-]{36})\/cindy\/(open|draft)$/);
+      if (cindyRoute && request.method === 'POST') {
+        authorizeWrite();
+        if (searchParams.size) throw workTaskError('会话操作不接受查询参数。');
+        const task = application.read(cindyRoute[1]);
+        const input = await readJsonBody(4096) as Record<string, unknown> | null;
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw workTaskError('会话参数无效。');
+        if (cindyRoute[2] === 'open') {
+          if (Object.keys(input).some(key => key !== 'sessionId' && key !== 'deviceId')) throw workTaskError('会话参数无效。');
+          const session = task.executionSessions?.find(item => item.sessionId === input.sessionId
+            && (item.deviceId ?? 'local') === (input.deviceId ?? 'local'));
+          if (!session) throw workTaskError('该会话没有关联到这项工作。', 404);
+          return { status: 200, body: await cindy('open', { sessionId: session.sessionId, deviceId: session.deviceId }, webProfile) };
+        }
+        if (Object.keys(input).length !== 1 || typeof input.buddyId !== 'string' || !/^[A-Za-z0-9_.-]{1,256}$/.test(input.buddyId)) {
+          throw workTaskError('需要选择有效的 Cindy 伙伴。');
+        }
+        const reference = application.referenceFor(task.id);
+        const link = new URL('/development-workbench', trustedOrigin);
+        link.searchParams.set('focus', reference);
+        return { status: 200, body: await cindy('draft', {
+          buddyId: input.buddyId, title: task.title.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim(),
+          reference, href: link.href,
+        }, webProfile) };
+      }
+      const route = pathname.match(/^\/api\/v1\/development-workbench\/tasks(?:\/([a-f0-9-]{36}))?$/);
+      if (!route) return null;
+      const [, id] = route;
+      if ((id || request.method !== 'GET') && searchParams.size) throw workTaskError('只有工作台任务列表接受查询参数。');
+      if (request.method === 'GET') {
+        authorizeRead();
+        return { status: 200, body: id ? application.read(id) : application.list(readListQuery(searchParams)) };
+      }
+      if ((!id && request.method === 'POST') || (id && request.method === 'PATCH')) {
+        authorizeWrite();
+        const input: unknown = await readJsonBody(131072);
+        return id ? { status: 200, body: application.update(id, input) } : { status: 201, body: application.create(input) };
+      }
+      return null;
+    },
+  };
+}
+
+export function developmentWorkbenchCli(application: Application) {
+  return {
+    key: 'development-workbench', surface: 'agent-machine',
+    summary: '读取或维护本机开发工作台用户任务，与网页共用记录。',
+    help: [
+      'Usage: buildr development-workbench list [--input <JSON>] [--json]',
+      '       buildr development-workbench read <id|工作台链接|buildr-workbench://...> [--json]',
+      '       buildr development-workbench create --input <JSON> [--json]',
+      '       buildr development-workbench update <id> --input <JSON> [--json]',
+      'list: {q?, status?: "todo"|"active"|"review"|"completed"|"abandoned"|"open"|"all", limit?: 1–100, cursor?}',
+      'create: {title, expected, status?: "todo"|"active", requestId?}; 默认待办，原创建请求重试沿用 requestId。',
+      'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?}}',
+      '执行会话关联应使用实际 Cindy 会话标识，证据及历史链接使用 addLink。',
+      'review 是进行中任务的待验收视图。结束须显式写入结论或取消原因。按标题或描述先定位准确任务，再读取版本。',
+      '使用同一 Buildr 应用配置。预览的 CLI 可通过 BUILDR_APP_DATA_DIR 指向预览数据目录。',
+    ],
+    match: ({ domain }: { domain: string }) => domain === 'development-workbench',
+    run(_runtime: unknown, context: { argv: string[] }) {
+      const [action = 'list', ...args] = context.argv.slice(3);
+      if (args.at(-1) === '--json') args.pop();
+      let result;
+      if (action === 'list' && (!args.length || (args.length === 2 && args[0] === '--input'))) {
+        result = application.list(args.length ? parseInput(args[1]) : {});
+      }
+      else if (action === 'read' && args.length === 1) result = application.read(args[0]);
+      else if (action === 'create' && args.length === 2 && args[0] === '--input') result = application.create(parseInput(args[1]));
+      else if (action === 'update' && args.length === 3 && args[1] === '--input') result = application.update(args[0], parseInput(args[2]));
+      else throw workTaskError('请使用 development-workbench list、read、create 或 update。');
+      console.log(JSON.stringify(result, null, 2));
+      return result;
+    },
+  };
+}
+
+function parseInput(value: string): unknown {
+  try { return JSON.parse(value); }
+  catch { throw workTaskError('--input 必须为有效 JSON。'); }
+}

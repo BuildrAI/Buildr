@@ -10,7 +10,7 @@ import { workspaceHref } from '../../../lib/labels';
 import { TaskTable, taskProjectGroup } from '../components/TaskTable';
 import { isIndexedTaskQuery } from '../task-search';
 import { useTaskListContexts } from '../hooks/useTaskListContexts';
-import { TaskFilters } from '../components/TaskFilters';
+import { TaskFilters, TaskStatusTabs } from '../components/TaskFilters';
 import { useWorkbenchPreferences } from '../../workbench/hooks/useWorkbenchPreferences';
 import { captureTaskListPosition, loadTaskListPosition, taskListScrollHost } from '../taskNavigation';
 
@@ -306,9 +306,9 @@ export function TasksPage() {
               }} />
           </div>
         </div>
-        <div className="task-state-tabs" role="tablist" aria-label="任务状态">
-          {([['open', '未结束'], ['active', '进行中'], ['todo', '待办'], ['completed', '已完成'], ['all', '全部']] as const).map(([value, label]) => <Button key={value} role="tab" aria-selected={status === value} type="text" className={status === value ? 'active' : ''} data-task-status={value} onClick={() => updateFilters({ status: value })}>{label}</Button>)}
-        </div>
+        <TaskStatusTabs status={status}
+          options={([['open', '未结束'], ['active', '进行中'], ['todo', '待办'], ['completed', '已完成'], ['all', '全部']] as const)}
+          onChange={value => updateFilters({ status: value })} />
         <div className="task-workbench-filterline">
         <Input
           id="task-filter-q"

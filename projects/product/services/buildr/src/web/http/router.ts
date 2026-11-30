@@ -95,7 +95,7 @@ export function createLocalWorkspaceRequestRouter({
       if(await serveDistAsset(response,pathname.slice('/harness'.length),harnessWebRoot(),request))return;
       jsonResponse(response,404,{error:{code:'harness_asset_missing',message:'Harness 网页资源不存在。'}});return;
     }
-    if (request.method === 'GET' && (pathname === '/' || workspaceAppRoute.test(pathname))) {
+    if (request.method === 'GET' && (pathname === '/' || pathname === '/development-workbench' || workspaceAppRoute.test(pathname))) {
       response.setHeader('set-cookie', [imageSessionCookie(sessionToken), conversationFileCookie(sessionToken), `buildr-frame=${sessionToken}; Path=/harness/; HttpOnly; SameSite=Strict`]);
       if (developmentWebs()) { await developmentWebs().web.handle(request, response, {document: true}); return; }
       textResponse(response, 200, injectedIndexHtml(sessionToken, previewIdentity, webProfile, staticRoot), 'text/html; charset=utf-8');
@@ -185,6 +185,8 @@ export function createLocalWorkspaceRequestRouter({
         request,
         pathname,
         searchParams: requestUrl.searchParams,
+        trustedOrigin,
+        webProfile,
         authorizeRead: () => assertReadRequest(request, trustedOrigin, sessionToken),
         authorizeWrite: () => assertWriteRequest(request, trustedOrigin, sessionToken),
         readJsonBody: (maxBytes?: number) => readJsonBody(request, maxBytes),

@@ -1,0 +1,49 @@
+.development-work-header {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+  padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid var(--soft-line);
+}
+.development-work-header h1 { margin: 0; font-size: var(--font-size-title); }
+.development-work-list { min-width: 0; }
+.development-row-actions { display: flex; flex-wrap: wrap; gap: 2px 6px; }
+.development-row-actions .ant-btn { padding-inline: 4px; }
+.development-session-option {
+  display: grid;
+  gap: 2px;
+  max-width: min(320px, calc(100vw - 32px));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.development-session-option small { color: var(--muted); }
+.development-work-list .task-row-heading .task-compact-status { flex: none; }
+.development-work-list .task-workbench-toolbar { gap: 6px; margin: 0 0 12px; }
+.development-work-list .task-workbench-filterline .task-search-slot { max-width: none; }
+.development-work-list .task-state-tabs { gap: 0 12px; flex-wrap: wrap; }
+.development-work-list .task-state-tabs .ant-btn { height: 36px; flex: none; }
+.development-work-list .task-compact-table .ant-table-cell:last-child { padding-right: 10px; }
+.development-work-list .task-row-reference-highlight > .ant-table-cell {
+  background: color-mix(in srgb, var(--soft-primary) 15%, transparent);
+  animation: development-task-highlight 2s ease-out both;
+}
+@keyframes development-task-highlight {
+  70%, 100% { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .development-work-list .task-row-reference-highlight > .ant-table-cell { animation: none; }
+}
+.task-detail-page.development-work-reading { overflow: visible; scrollbar-gutter: auto; }
+.development-work-reading .detail-page-header h2 {
+  margin: 0; font-size: var(--font-size-title); line-height: 1.45; overflow-wrap: anywhere;
+}
+.development-work-reading .task-summary-attention { margin: 14px 0 18px; }
+.development-work-reading .task-summary-attention p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.development-work-section { margin-block: 16px; }
+.development-work-section h3 { margin: 0 0 5px; font-size: var(--font-size-body); font-weight: 600; }
+.development-work-section p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; }
+.development-work-references { margin: 6px 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.development-work-form { display: grid; gap: 12px; margin-top: 14px; }
+.development-work-form label { display: grid; gap: 4px; }
+.development-work-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.development-work-form .development-work-actions { justify-content: flex-end; }
+@container workbench (max-width: 720px) {
+  .development-work-reading .task-header-actions { margin-left: 0; order: 0; gap: 8px; }
+}

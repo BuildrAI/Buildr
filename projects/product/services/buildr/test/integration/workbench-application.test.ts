@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import test, { after } from 'node:test';
+import test, { after, type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createRuntime } from '../helpers/runtime-harness.ts';
 import { createPreferencesApplication } from '../../src/modules/workbench/application/preferences-application.ts';
+import { createDevelopmentWorkbench } from '../../src/modules/workbench/development/application.ts';
 import { taskRecordFixture, runBuildrJson } from '../helpers/task-record-system-fixture.ts';
 import { cleanupLocalTaskLifecycleSystemContext } from '../helpers/task-lifecycle-system-context.ts';
 import { applyWorkspaceSqliteMigration, loadWorkspaceSqliteMigrations } from '../../src/infrastructure/sqlite/workspace-sqlite.ts';
@@ -290,4 +292,140 @@ test('批量工作摘要保留顺序、空值、去重、任务存在性和损�
   try { db.prepare('UPDATE task_work_context_current SET context_json = ? WHERE task_id = ?').run('{}', 'batch-first'); }
   finally { db.close(); }
   assert.throws(() => runtime.inspectTaskWorkContexts(root, ['batch-first']), (error: any) => error.code === 'task_work_context_invalid');
+});
+
+function developmentWorkbenchFixture(t: TestContext) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-development-workbench-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return { root, application: createDevelopmentWorkbench(() => root) };
+}
+
+test('开发工作台兼容旧 SQLite 的独立身份、版本、状态和证据', (t) => {
+  const { root, application } = developmentWorkbenchFixture(t);
+  const file = path.join(root, 'development-workbench.sqlite');
+  const legacyActive = {
+    id: '9c22d2aa-220a-4080-8606-abee46554bd1',
+    title: '既有开发检查', expected: '核对旧预览的数据',
+    progress: '已记录检查过程', status: 'active', revision: 4,
+    links: [{ label: '原开发任务', href: '/workspaces/first/tasks/previous' }],
+    updatedAt: '2026-11-30T10:00:00.000Z',
+  };
+  const legacyCompleted = {
+    ...legacyActive, id: '76e75d92-d3b8-41b2-b17f-d88603845d75',
+    title: '既有已完成检查', status: 'completed', revision: 7,
+    updatedAt: '2026-11-30T10:10:00.000Z',
+  };
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('CREATE TABLE workbench_tasks (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, updated_at TEXT NOT NULL, body TEXT NOT NULL)');
+    const insert = db.prepare('INSERT INTO workbench_tasks (id, revision, updated_at, body) VALUES (?, ?, ?, ?)');
+    for (const task of [legacyActive, legacyCompleted]) insert.run(task.id, task.revision, task.updatedAt, JSON.stringify(task));
+  } finally { db.close(); }
+
+  const before = fs.readFileSync(file);
+  for (const legacy of [legacyActive, legacyCompleted]) {
+    const read = application.read(legacy.id);
+    for (const key of ['id', 'title', 'expected', 'progress', 'status', 'revision', 'links', 'updatedAt'] as const) {
+      assert.deepEqual(read[key], legacy[key], key);
+    }
+  }
+  assert.deepEqual(application.list({ status: 'completed' }).tasks.map(task => task.id), [legacyCompleted.id]);
+  assert.deepEqual(fs.readFileSync(file), before);
+  const updated = application.update(legacyActive.id, {
+    expectedRevision: legacyActive.revision, nextStep: '继续核对验收',
+  });
+  assert.equal(updated.revision, legacyActive.revision + 1);
+  assert.deepEqual(updated.links, legacyActive.links);
+  assert.equal(updated.progress, legacyActive.progress);
+  const reopened = createDevelopmentWorkbench(() => root);
+  assert.deepEqual(reopened.read(legacyActive.id), JSON.parse(JSON.stringify(updated)));
+  assert.equal(reopened.read(legacyCompleted.id).revision, legacyCompleted.revision);
+});
+
+test('开发工作台按名称和描述有界查找，重试创建不覆盖同名工作', (t) => {
+  const { application } = developmentWorkbenchFixture(t);
+  const input = {
+    title: '发布检查', expected: '对照内部试用说明',
+    requestId: '1d78a90d-fab7-46a7-b59b-687e00bc152c',
+  };
+  const first = application.create(input);
+  assert.equal(first.status, 'todo');
+  assert.deepEqual(first.links, []);
+  assert.equal(application.create(input).id, first.id);
+  assert.throws(() => application.create({ ...input, expected: '另一项检查' }), { code: 'development_workbench_conflict' });
+  const second = application.create({ title: input.title, expected: '检查发布材料签收' });
+  assert.notEqual(second.id, first.id);
+
+  const byTitle = application.list({ q: '发布检查', status: 'todo', limit: 1 });
+  assert.equal(byTitle.tasks.length, 1);
+  assert.ok(byTitle.nextCursor);
+  const next = application.list({ q: '发布检查', status: 'todo', limit: 1, cursor: byTitle.nextCursor });
+  assert.equal(next.tasks.length, 1);
+  assert.deepEqual(new Set([...byTitle.tasks, ...next.tasks].map(task => task.id)), new Set([first.id, second.id]));
+  assert.ok(!next.nextCursor);
+  assert.throws(() => application.list({ status: 'active', cursor: byTitle.nextCursor }), { code: 'development_workbench_input_invalid' });
+  assert.throws(() => application.list({ limit: 101 }), { code: 'development_workbench_input_invalid' });
+  assert.deepEqual(application.list({ q: '试用说明' }).tasks.map(task => task.id), [first.id]);
+  assert.deepEqual(application.list({ q: '材料签收' }).tasks.map(task => task.id), [second.id]);
+  assert.deepEqual(application.list({ status: 'active' }).tasks, []);
+  assert.equal(application.read(first.id).revision, first.revision);
+});
+
+test('开发工作台的验收和终态独立于执行证据，过期版本不可覆盖', (t) => {
+  const { root, application } = developmentWorkbenchFixture(t);
+  const todo = application.create({ title: '验收跨空间改动', expected: '验证真实工作成果' });
+  const active = application.update(todo.id, {
+    expectedRevision: todo.revision, status: 'active',
+    progress: '开始核对两个空间', nextStep: '读取交付依据',
+  });
+  assert.equal(active.status, 'active');
+  assert.throws(() => application.update(todo.id, { expectedRevision: todo.revision, progress: '另一会话的旧进展' }), { code: 'development_workbench_conflict' });
+  assert.deepEqual(application.read(active.id), JSON.parse(JSON.stringify(active)));
+  assert.deepEqual(application.list({ status: 'active' }).tasks.map(task => task.id), [active.id]);
+  const reviewing = application.update(active.id, {
+    expectedRevision: active.revision, progress: '执行会话已结束，仍需判断成果',
+    nextStep: '确认两个空间的检查报告',
+    attention: { kind: 'acceptance', reason: '核对交付范围' },
+  });
+  assert.equal(reviewing.status, 'active');
+  assert.equal(reviewing.attention?.kind, 'acceptance');
+  assert.equal(reviewing.attention?.reason, '核对交付范围');
+  assert.equal(reviewing.nextStep, '确认两个空间的检查报告');
+  const reviewQueue = application.list({ status: 'review' }).tasks;
+  assert.deepEqual(reviewQueue.map(task => task.id), [reviewing.id]);
+  assert.equal(reviewQueue[0].attention?.reason, '核对交付范围');
+  assert.equal(Object.hasOwn(reviewQueue[0], 'links'), false);
+  assert.deepEqual(application.list({ status: 'active' }).tasks, []);
+  assert.deepEqual(application.list({ status: 'open' }).tasks.map(task => task.id), [active.id]);
+  const links = [
+    { label: '已完成的空间任务', href: '/workspaces/first/tasks/complete' },
+    { label: '另一空间的验证', href: '/workspaces/second/tasks/check' },
+    { label: '已结束的执行会话', href: 'cindy://session/completed-run' },
+  ];
+  let current = reviewing;
+  for (const link of links) current = application.update(current.id, { expectedRevision: current.revision, addLink: link });
+  assert.equal(current.status, 'active');
+  assert.deepEqual(current.links, links);
+  assert.deepEqual(application.update(current.id, { expectedRevision: current.revision, addLink: links[0] }), current);
+  assert.equal(application.read(current.id).attention?.reason, '核对交付范围');
+  assert.throws(() => application.update(current.id, { expectedRevision: current.revision, status: 'completed' }), { code: 'development_workbench_input_invalid' });
+  assert.deepEqual(application.read(current.id), current);
+  const completed = application.update(current.id, {
+    expectedRevision: current.revision, status: 'completed', result: { summary: '两个空间的交付成果均已核验' },
+  });
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.result?.summary, '两个空间的交付成果均已核验');
+  assert.deepEqual(completed.links, links);
+  assert.throws(() => application.update(completed.id, { expectedRevision: completed.revision, status: 'active' }), { code: 'development_workbench_conflict' });
+
+  const canceledTodo = application.create({ title: '另一个待办', expected: '保留取消记录' });
+  const canceled = application.update(canceledTodo.id, {
+    expectedRevision: canceledTodo.revision, status: 'abandoned', result: { summary: '范围变更，取消这项工作' },
+  });
+  const reopened = createDevelopmentWorkbench(() => root);
+  assert.equal(reopened.read(canceled.id).result?.summary, '范围变更，取消这项工作');
+  assert.deepEqual(reopened.list({ status: 'abandoned' }).tasks.map(task => task.id), [canceled.id]);
+  assert.deepEqual(reopened.list({ status: 'completed' }).tasks.map(task => task.id), [completed.id]);
+  assert.deepEqual(reopened.list({ status: 'review' }).tasks, []);
+  assert.deepEqual(reopened.list({ status: 'active' }).tasks, []);
 });

@@ -15,7 +15,7 @@ import { WorkspacePages } from './WorkspacePages';
 import type { WorkspacePageNavigationRequest } from './WorkspacePaneHost';
 import { runtimeSystemApi } from './api/runtime-system-api';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Button, Dropdown, Drawer, Tooltip, Typography } from 'antd';
 import { AppstoreOutlined, CheckOutlined, CloseCircleOutlined, EllipsisOutlined, InfoCircleOutlined, MenuOutlined, PlusOutlined, PoweroffOutlined, SettingOutlined, SyncOutlined } from '@ant-design/icons';
 import { setWorkspaceId } from '../api';
@@ -506,6 +506,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
           <button type="button" aria-current={mode === 'workbench' ? 'page' : undefined} onClick={() => onModeChange('workbench')}>工作台</button>
           <button type="button" aria-current={mode === 'workspace' ? 'page' : undefined} onClick={() => onModeChange('workspace')}>工作空间</button>
         </nav>} isGlobal={isGlobal} brandHref={isGlobal ? '/' : workspaceHref('/tasks')} development={webProfile === 'development'} workspaceName={isGlobal ? '全部工作空间' : (workspace?.name || '正在读取…')} workspaceMenuItems={workspaceMenuItems} area={area} workbenchHref={workspaceHref('/tasks')} codeHref={codeEntryPath} workspaceDestination={{to:workspaceDestination.current.path,state:workspaceDestination.current.state}} actions={<>
+            <Link to="/development-workbench" aria-current={location.pathname === '/development-workbench' ? 'page' : undefined}>开发工作台</Link>
             {!isGlobal ? <WorkbenchSearch key={workspaceId} /> : null}
             {!isGlobal ? <Button className="shell-menu-toggle" aria-label="打开导航菜单" icon={<MenuOutlined />} onClick={() => setNavigationOpen(true)} /> : null}
             {desktopMode && desktopSidebar && mode === 'workspace' ? <Button type="text" className="harness-workspace-toggle" title="切换 DSH 工作区侧栏" aria-label="切换 DSH 工作区侧栏" icon={<WorkspacePanelIcon open={false} />} onClick={toggleDesktopRightSidebar} /> : null}

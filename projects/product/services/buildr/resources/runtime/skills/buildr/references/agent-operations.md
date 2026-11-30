@@ -2,6 +2,16 @@
 
 内部对话与单次生成共用智能体（Agent）和模型（Model）配置。外部桌面会话（Session）关联已退役，不再建立或保留这些关系。
 
+## 开发工作台任务
+
+用户在私聊登记、查找或推进独立工作时，通过 `buildr help development-workbench` 发现公开 CLI，核对本机入口和应用配置。使用托管预览时，以已核验实例的实际数据目录设置该命令的 `BUILDR_APP_DATA_DIR`。应用配置隔离各自数据。路径、任务 ID、观察版本和命令属于 Agent 的调用参数，正常对话只需用户说清工作和动作。
+
+- **登记**用 `development-workbench create --input '<JSON>' --json`，输入标题 `title`、预期 `expected`。先记为待办；用户明确现在开始时可指定 `status: "active"`。创建前取得可重用的 `requestId`（例如本次用户请求的稳定身份加单次动作编号），结果未知时沿用同一身份和内容核对。
+- **查看和定位**用 `list --input '<JSON>' --json`，按 `q` 匹配标题或预期，按 `status` 取 `todo`（待办）、`active`（进行中）、`review`（待验收）、`completed`（已完成）、`abandoned`（已取消）、`open` 或 `all`。按返回的 `nextCursor` 接续同样的查询。多个候选有歧义时用标题、预期及状态请用户区分，确认后以 `read <id> --json` 读详情。
+- **推进**用 `update <id> --input '<JSON>' --json`，带刚读到的 `expectedRevision`。开始用 `status: "active"`，记录 `progress`、`nextStep`，用 `addLink: {label, href}` 保留已有验证报告、工作空间任务或会话链接。变更后核对真实回执；冲突时回读已保存任务和用户意图，再决定后续动作。
+- **接续 Cindy 引用**取任务名称的完整链接，用 `development-workbench read '<链接>' --json` 回读。该入口也接受原有 `buildr-workbench://…` 引用，并校验数据身份。托管预览名称可定位原本机任务库，其他独立配置沿用已核对的数据目录。显式执行关联使用 `addExecutionSession: {label, sessionId, deviceId?}`，只记录经宿主查到的准确会话。参考历史、验证报告和工作空间任务仍使用 `addLink`。
+- **验收和结束**用 `attention: {kind: "acceptance", reason}` 提醒验收，用 `attention: null` 清除已处理事项。由 Cindy 根据用户目标决定需要什么证据、谁验证及何时完成，执行会话结束和参考任务完成只提供线索。完成进行中的任务写 `status: "completed"` 和 `result: {summary}`。明确取消时写 `status: "abandoned"` 和包含取消原因的 `result: {summary}`。通过已有验证入口核实证据，工作台保存引用即可。
+
 ## Claude 原生执行与模型选择
 
 `claude-code` 执行方在界面显示为 `Claude Code`，由官方 Agent SDK 驱动 Buildr 独立管理的 Claude Code 程序。程序准备与模型账号分开；从模型页选择已有来源或配置独立 `Claude API` 密钥即可，不提供 claude.ai 订阅登录、令牌复制或订阅额度共享。准备成功不表示已验证某个真实模型组合。

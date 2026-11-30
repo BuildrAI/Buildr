@@ -8,6 +8,7 @@ import { CurrentWorkspaceRoute } from './app/workspace-routes';
 import { ArticleDetailPage } from './features/publication/pages/ArticleDetailPage';
 import { TaskLinkedDocument } from './features/task/components/TaskLinkedDocument';
 import { TaskDetailPage } from './features/task/pages/TaskDetailPage';
+import { DevelopmentWorkbenchPage } from './features/workbench/pages/DevelopmentWorkbenchPage';
 import { WorkspacesPage } from './features/workspace/pages/WorkspacesPage';
 
 function renderResource(item: ResourcePreview) {
@@ -23,6 +24,7 @@ const routes: RouteObject[] = [
   {
     path: '/', element: <AppLayout renderResource={renderResource} />, children: [
       { index: true, element: <WorkspacesPage /> },
+      { path: 'development-workbench', element: <DevelopmentWorkbenchPage /> },
     ],
   },
   {

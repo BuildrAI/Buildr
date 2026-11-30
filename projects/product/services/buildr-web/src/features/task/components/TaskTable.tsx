@@ -1,6 +1,6 @@
 import { taskListScrollHost } from '../taskNavigation';
 import { TaskTypeBadge } from '../../../components/TaskTypeBadge';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Table, Tooltip } from 'antd';
 import { PushpinFilled, PushpinOutlined } from '@ant-design/icons';
@@ -10,6 +10,33 @@ import type { TaskWorkContextResponse } from '../../../../build/generated/workbe
 import type { TaskListItem } from '../hooks/useTaskList';
 
 const TableBody = (props: React.HTMLAttributes<HTMLTableSectionElement>) => <tbody id="task-table-body" {...props} />;
+
+export function CompactTaskTable<T extends object>({ items, columns, rowKey, activeTaskId, prefetchTaskId, onOpen, rootRef, bodyId }: {
+  items: T[];
+  columns: ColumnsType<T>;
+  rowKey(item: T): string;
+  activeTaskId?: string;
+  prefetchTaskId?: string;
+  onOpen(id: string): void;
+  rootRef?: Ref<HTMLDivElement>;
+  bodyId?: 'task-table-body';
+}) {
+  return <div ref={rootRef} className="resource-directory-table task-list-table">
+    <Table className="task-compact-table" rowKey={rowKey} pagination={false} showHeader tableLayout="fixed"
+      dataSource={items} columns={columns}
+      rowClassName={item => rowKey(item) === activeTaskId ? 'task-row-current' : ''}
+      onRow={item => {
+        const id = rowKey(item);
+        return {
+          onClick: () => onOpen(id),
+          'data-task-id': id,
+          'aria-current': id === activeTaskId ? true : undefined,
+          ...(id === prefetchTaskId ? { 'data-task-prefetch': 'true' } : {}),
+        };
+      }}
+      components={bodyId ? { body: { wrapper: TableBody } } : undefined} />
+  </div>;
+}
 
 export function taskProjectGroup(item: TaskListItem, projectNames: Record<string, string>) {
   const projects = item.record.scope.projects;
@@ -75,5 +102,6 @@ export function TaskTable({ activeTaskId, tasks, prefetchTaskId, projectNames, c
     } }] : []),
     { title: '', key: 'pin', width: 54, align: 'right', render: (_value, item) => <Tooltip title={isPinned(item.record.taskId) ? '取消置顶' : '置顶这项工作'}><Button type="text" size="small" loading={pending === item.record.taskId} aria-label={`${isPinned(item.record.taskId) ? '取消置顶' : '置顶'}：${item.record.title}`} icon={isPinned(item.record.taskId) ? <PushpinFilled /> : <PushpinOutlined />} onClick={event => { event.stopPropagation(); onPin(item.record.taskId); }} /></Tooltip> },
   ];
-  return <div ref={root} className="resource-directory-table task-list-table"><Table className="task-compact-table" rowKey={(item) => item.record.taskId} pagination={false} rowClassName={item => item.record.taskId === activeTaskId ? 'task-row-current' : ''} showHeader tableLayout="fixed" dataSource={tasks} columns={columns} onRow={(item) => ({ onClick: () => onOpen(item.record.taskId), 'data-task-id': item.record.taskId, 'aria-current': item.record.taskId === activeTaskId ? true : undefined, ...(item.record.taskId === prefetchTaskId ? { 'data-task-prefetch': 'true' } : {}) })} components={{ body: { wrapper: TableBody } }} /></div>;
+  return <CompactTaskTable rootRef={root} items={tasks} columns={columns} rowKey={item => item.record.taskId}
+    activeTaskId={activeTaskId} prefetchTaskId={prefetchTaskId} onOpen={onOpen} bodyId="task-table-body" />;
 }

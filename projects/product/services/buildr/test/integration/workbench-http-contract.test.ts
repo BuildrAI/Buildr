@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import os from 'node:os';
 import fs from 'node:fs';
 import test, { after } from 'node:test';
 import { createRuntime } from '../helpers/runtime-harness.ts';
@@ -8,6 +9,8 @@ import { cleanupLocalTaskLifecycleSystemContext } from '../helpers/task-lifecycl
 import { taskRecordFixture } from '../helpers/task-record-system-fixture.ts';
 import { WORKBENCH_HTTP_SCHEMAS, WORKBENCH_HTTP_VALIDATORS } from '../../src/modules/workbench/interfaces/http/workbench-http-schema.ts';
 import { checkWorkbenchDto } from '../../tools/codegen/contracts/workbench-dto.ts';
+import { createDevelopmentWorkbench } from '../../src/modules/workbench/development/application.ts';
+import { developmentWorkbenchHttp } from '../../src/modules/workbench/development/entrypoints.ts';
 
 after(() => cleanupLocalTaskLifecycleSystemContext());
 function schema(name: string, input: unknown) { const result = WORKBENCH_HTTP_VALIDATORS.validate(WORKBENCH_HTTP_SCHEMAS[name].$id, input); assert.equal(result.valid, true, JSON.stringify(result.errors)); }
@@ -75,4 +78,125 @@ test('工作台HTTP真实读写共享CLI事实并保护会话、输入、事项�
   assert.equal((await get('/workbench?date=2026-02-30')).status, 400); // date 不再被接受
   assert.equal((await get('/workbench?project=demo&project=other')).status, 400);
   assert.deepEqual(await checkWorkbenchDto(), []);
+});
+
+test('开发工作台的网页列表在服务端叠加搜索和状态，分页保留同名任务', async (t) => {
+  const { base, root } = taskRecordFixture(t, 'development-workbench-http');
+  const previous = process.env.BUILDR_APP_DATA_DIR;
+  process.env.BUILDR_APP_DATA_DIR = path.join(base, 'http-app-data');
+  t.after(() => { if (previous === undefined) delete process.env.BUILDR_APP_DATA_DIR; else process.env.BUILDR_APP_DATA_DIR = previous; });
+  const instance = createLocalWorkspaceServer(createRuntime(), { targetRoot: root });
+  t.after(() => new Promise<void>((resolve) => instance.server.close(() => resolve())));
+  const { url, sessionToken } = await instance.ready;
+  const endpoint = `${url}/api/v1/development-workbench/tasks`;
+  const headers = { origin: url, 'x-buildr-session': sessionToken, 'content-type': 'application/json' };
+  const request = (suffix = '', method = 'GET', body?: unknown) => fetch(endpoint + suffix, {
+    method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  async function create(title: string, expected: string, awaitingReview = false): Promise<string> {
+    const response = await request('', 'POST', { title, expected, status: 'active' });
+    assert.equal(response.status, 201);
+    const { id, revision } = await response.json();
+    if (awaitingReview) {
+      const result = await request('/' + id, 'PATCH', {
+        expectedRevision: revision,
+        attention: { kind: 'acceptance', reason: '确认材料' },
+      });
+      assert.equal(result.status, 200);
+    }
+    return id;
+  }
+  const buildr = await create('核对退款', 'Buildr 验证入口', true);
+  const retail = await create('核对退款', '集鲜正式回执', true);
+  const progress = await create('核对退款', '仍在收集材料');
+  await create('核对订单', '订单材料', true);
+
+  const combined = new URLSearchParams({ q: '退款', status: 'review', limit: '1' });
+  const first = await request('?' + combined);
+  assert.equal(first.status, 200);
+  const firstPage = await first.json();
+  assert.equal(firstPage.tasks.length, 1);
+  assert.ok(firstPage.nextCursor);
+  combined.set('cursor', firstPage.nextCursor);
+  const second = await request('?' + combined);
+  assert.equal(second.status, 200);
+  const secondPage = await second.json();
+  const rows = [...firstPage.tasks, ...secondPage.tasks];
+  assert.equal(secondPage.tasks.length, 1);
+  assert.deepEqual(new Set(rows.map((task) => task.id)), new Set([buildr, retail]));
+  assert.deepEqual(new Set(rows.map((task) => task.expected)), new Set(['Buildr 验证入口', '集鲜正式回执']));
+  assert.equal(secondPage.nextCursor, null);
+  combined.set('status', 'active');
+  assert.equal((await request('?' + combined)).status, 400);
+  const byExpected = await request('?' + new URLSearchParams({ q: '集鲜', status: 'review' }));
+  assert.equal(byExpected.status, 200);
+  assert.deepEqual((await byExpected.json()).tasks.map((task: { id: string }) => task.id), [retail]);
+  assert.equal((await request('/' + progress)).status, 200);
+  for (const suffix of ['?status=bogus', '?status=active&status=review', '?limit=0x10', '?limit=0', '?limit=101', '?limit=', '?unknown=1', '/' + progress + '?q=退款']) {
+    assert.equal((await request(suffix)).status, 400, suffix);
+  }
+  assert.equal((await request('?status=review', 'POST', { title: '拒绝创建', expected: '应保留原任务' })).status, 400);
+  assert.equal((await request('/' + progress + '?limit=1', 'PATCH', { expectedRevision: 1, title: '拒绝更新' })).status, 400);
+  const last = await request();
+  assert.equal(last.status, 200);
+  assert.equal((await last.json()).tasks.length, 4);
+  assert.equal((await (await request('/' + progress)).json()).title, '核对退款');
+});
+
+test('开发工作台行操作要求真实关联，草稿只提交标题与原数据引用', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-cindy-actions-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const app = createDevelopmentWorkbench(() => root);
+  const task = app.create({ title: '核对退款', expected: '内部证据摘要不能泄漏到草稿' });
+  const linked = app.update(task.id, {
+    expectedRevision: task.revision, nextStep: '核对进展',
+    addExecutionSession: { label: '执行核对', sessionId: 'real-session', deviceId: 'local' },
+    addLink: { label: '过往参考', href: 'cindy://session/old-session' },
+  });
+  const calls: Array<[string, unknown]> = [];
+  const contribution = developmentWorkbenchHttp(app, async (action, payload) => {
+    calls.push([action, payload]);
+    if (action === 'sessions') return { sessions: [{ sessionId: 'real-session', deviceId: 'local', available: true,
+      workspaceName: 'Buildr 自举' }] };
+    return action === 'open' ? { navigationRequested: true } : { draftReady: true };
+  });
+  const invoke = (name: 'open' | 'draft', data: object, authorize = () => {}) => contribution.handleTopLevel({
+    request: { method: 'POST' }, pathname: `/api/v1/development-workbench/tasks/${task.id}/cindy/${name}`,
+    trustedOrigin: 'http://127.0.0.1:45678',
+    searchParams: new URLSearchParams(), authorizeWrite: authorize, readJsonBody: async () => data,
+  });
+  await assert.rejects(() => invoke('open', { sessionId: 'old-session' }), { status: 404 });
+  await assert.rejects(() => invoke('open', { sessionId: 'real-session', deviceId: 'other' }), { status: 404 });
+  await assert.rejects(() => invoke('draft', { buddyId: 'cindy-default', text: '伪造输入' }), { status: 400 });
+  await assert.rejects(() => invoke('draft', { buddyId: 'cindy-default' }, () => { throw new Error('forbidden'); }), /forbidden/);
+  assert.deepEqual(calls, []);
+  const describe = (id: string, query = '', authorizeRead = () => {}) => contribution.handleTopLevel({
+    request: { method: 'GET' }, pathname: `/api/v1/development-workbench/tasks/${id}/cindy/sessions`,
+    searchParams: new URLSearchParams(query), authorizeRead,
+  });
+  await assert.rejects(() => describe(task.id, 'id=old-session'), { status: 400 });
+  await assert.rejects(() => describe(task.id, '', () => { throw new Error('forbidden'); }), /forbidden/);
+  const unlinked = app.create({ title: '仅参考', expected: '没有执行会话' });
+  assert.deepEqual(await describe(unlinked.id), { status: 200, body: { sessions: [] } });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await describe(task.id), { status: 200, body: { sessions: [
+    { sessionId: 'real-session', deviceId: 'local', available: true, workspaceName: 'Buildr 自举' },
+  ] } });
+  assert.deepEqual(await invoke('open', { sessionId: 'real-session' }), { status: 200, body: { navigationRequested: true } });
+  assert.deepEqual(await invoke('draft', { buddyId: 'cindy-default' }), { status: 200, body: { draftReady: true } });
+  const reference = app.referenceFor(task.id);
+  const href = 'http://127.0.0.1:45678/development-workbench?' + new URLSearchParams({ focus: reference });
+  assert.deepEqual(calls, [['sessions', { targets: [{ sessionId: 'real-session', deviceId: 'local' }] }],
+    ['open', { sessionId: 'real-session', deviceId: 'local' }],
+    ['draft', { buddyId: 'cindy-default', title: task.title, reference, href }]]);
+  assert.deepEqual(app.read(reference), linked);
+  assert.deepEqual(app.read(href), linked);
+  const locate = (reference: string) => contribution.handleTopLevel({
+    request: { method: 'GET' }, pathname: '/api/v1/development-workbench/focus',
+    searchParams: new URLSearchParams({ reference }), authorizeRead: () => {},
+  });
+  assert.equal((await locate(reference))?.body.id, linked.id);
+  await assert.rejects(() => locate(createDevelopmentWorkbench(() => root + '-other').referenceFor(task.id)), { status: 409 });
+  assert.throws(() => createDevelopmentWorkbench(() => root + '-other').read(reference), { status: 409 });
+  assert.equal(app.list().tasks.find(item => item.id === linked.id)?.nextStep, '核对进展');
 });

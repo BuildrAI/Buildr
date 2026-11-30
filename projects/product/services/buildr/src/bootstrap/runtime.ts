@@ -6,7 +6,7 @@ import { SERVICE_RUNTIME_MODULE } from '../modules/service-runtime/module.ts';
 import { createMySqlQueryModule } from '../modules/mysql-query/module.ts';
 import { createCodeModule, CODE_GENERATION_APPLICATION, CODE_SOURCE_CONTROL_OBSERVATIONS } from '../modules/code/module.ts';
 import { AGENT_SERVICE_APPLICATION, createAgentServiceModule } from '../modules/agent-service/module.ts';
-import { WORKBENCH_MODULE } from '../modules/workbench/module.ts';
+import { createWorkbenchModule } from '../modules/workbench/module.ts';
 import { createKnowledgeModule } from '../modules/knowledge/module.ts';
 import { createRuntimeInfrastructure } from './runtime-infrastructure.ts';
 import { createDevelopmentCliModule } from './cli/dev.ts';
@@ -71,7 +71,7 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
   registry.install(createKnowledgeModule());
   registry.install(createOpenSpecModule(runtime));
   registry.install(TASK_MODULE);
-  registry.install(WORKBENCH_MODULE);
+  registry.install(createWorkbenchModule(() => webProfileContract.resolveWebProfile(readProfileProductIdentity()).dataRoot));
   registry.install(createWorktreeProviderModule(runtime));
   registry.install(TASK_COMMITS_MODULE);
   registry.install(TASK_CHANGED_FILES_MODULE);

@@ -1,0 +1,322 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { productDataRoot } from '../../../infrastructure/filesystem/product-data-root.ts';
+import type { TaskStatus } from '../../task/domain/task.ts';
+
+export type WorkLink = { label: string; href: string };
+export type WorkSession = { label: string; sessionId: string; deviceId?: string };
+export type WorkTask = {
+  id: string;
+  title: string;
+  expected: string;
+  progress: string;
+  status: TaskStatus;
+  nextStep?: string;
+  attention?: { kind: 'acceptance'; reason: string };
+  result?: { summary: string };
+  links: WorkLink[];
+  executionSessions?: WorkSession[];
+  revision: number;
+  updatedAt: string;
+};
+
+export const workTaskId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+export function workTaskError(message: string, status = 400) {
+  const code = status === 404 ? 'development_workbench_task_missing'
+    : status === 409 ? 'development_workbench_conflict' : 'development_workbench_input_invalid';
+  return Object.assign(new Error(message), { code, status });
+}
+
+function fields(value: unknown, allowed: string[]): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !allowed.includes(key))) {
+    throw workTaskError('工作台任务字段无效。');
+  }
+  return value as Record<string, unknown>;
+}
+
+function text(value: unknown, limit: number, label: string, optional = false): string {
+  if (typeof value !== 'string' || value.length > limit || (!optional && !value.trim())) {
+    throw workTaskError(label + '无效。');
+  }
+  return value.trim();
+}
+
+function reference(value: unknown): WorkLink {
+  const input = fields(value, ['label', 'href']);
+  const label = text(input.label, 160, '链接名称');
+  const href = text(input.href, 4096, '链接');
+  if (/[\\\s\u0000-\u001f\u007f]/u.test(href)) throw workTaskError('链接包含无效字符。');
+  if (/^\/(?!\/)/u.test(href)) return { label, href };
+  const url = URL.parse(href);
+  if (!url || !['https:', 'http:', 'cindy:'].includes(url.protocol) || !url.hostname || url.username || url.password) {
+    throw workTaskError('请使用 Buildr 内部路径、HTTP(S) 或 Cindy 会话链接。');
+  }
+  return { label, href };
+}
+
+const cindyIdentity = /^[A-Za-z0-9_.-]{1,256}$/;
+const previewName = /^[a-z0-9][a-z0-9-]{0,47}$/;
+const workbenchReference = /^buildr-workbench:\/\/([a-f0-9]{32})\/([a-f0-9-]{36})(?:\?preview=([a-z0-9][a-z0-9-]{0,47}))?$/;
+
+function referenceFromLink(value: string) {
+  const url = URL.parse(value);
+  if (url?.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password
+    || url.pathname !== '/development-workbench') return value;
+  return url.searchParams.get('focus') ?? value;
+}
+
+function executionSession(value: unknown): WorkSession {
+  const input = fields(value, ['label', 'sessionId', 'deviceId']);
+  const { sessionId, deviceId } = input;
+  if (typeof sessionId !== 'string' || !cindyIdentity.test(sessionId)
+    || (deviceId !== undefined && (typeof deviceId !== 'string' || !cindyIdentity.test(deviceId)))) {
+    throw workTaskError('执行会话或设备标识无效。');
+  }
+  return { label: text(input.label, 160, '会话名称'), sessionId, ...(deviceId ? { deviceId } : {}) };
+}
+
+function previewStoreRoot() {
+  return path.join(productDataRoot({ respectOverride: false }), 'previews');
+}
+
+function storeIdentity(root: string) {
+  return digest('development-workbench.store', path.resolve(root)).slice(0, 32);
+}
+
+function managedPreviewName(root: string) {
+  const resolved = path.resolve(root);
+  const name = path.basename(resolved);
+  return path.dirname(resolved) === previewStoreRoot() && previewName.test(name)
+    && existsSync(path.join(resolved, 'preview.json')) ? name : undefined;
+}
+
+type StoredWorkTask = WorkTask & { creationFingerprint?: string };
+
+function decode(row: Record<string, unknown>): StoredWorkTask {
+  return JSON.parse(String(row.body)) as StoredWorkTask;
+}
+
+function publicTask({ creationFingerprint: _request, nextStep, attention, executionSessions, ...task }: StoredWorkTask): WorkTask {
+  return { ...task, ...(nextStep !== undefined ? { nextStep } : {}), ...(attention ? { attention } : {}),
+    ...(executionSessions?.length ? { executionSessions } : {}) };
+}
+
+function digest(...input: string[]): string {
+  return createHash('sha256').update(JSON.stringify(input)).digest('hex');
+}
+
+function requestTaskId(requestId: string): string {
+  const key = digest('development-workbench.create', requestId);
+  return `${key.slice(0, 8)}-${key.slice(8, 12)}-8${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`;
+}
+
+const taskViews = {
+  all: '1',
+  open: "status IN ('todo','active')",
+  todo: "status = 'todo'",
+  active: "status = 'active' AND attention IS NULL",
+  review: "status = 'active' AND attention = 'acceptance'",
+  completed: "status = 'completed'",
+  abandoned: "status = 'abandoned'",
+};
+
+function listQuery(input: unknown) {
+  const value = fields(input, ['status', 'q', 'limit', 'cursor']);
+  const status = value.status ?? 'all';
+  const limit = value.limit ?? 20;
+  const q = value.q === undefined ? '' : text(value.q, 300, '搜索词', true).toLowerCase();
+  if (typeof status !== 'string' || !Object.hasOwn(taskViews, status) || typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw workTaskError('状态筛选或返回数量无效。');
+  }
+  const filter = status as keyof typeof taskViews;
+  let after: { updatedAt: string; id: string } | undefined;
+  if (value.cursor !== undefined) {
+    try {
+      const token = text(value.cursor, 512, '分页位置');
+      const [shape, updatedAt, id] = JSON.parse(Buffer.from(token, 'base64url').toString());
+      if (shape !== digest(filter, q) || typeof updatedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(updatedAt) || typeof id !== 'string' || !workTaskId.test(id)) throw new Error();
+      after = { updatedAt, id };
+    } catch { throw workTaskError('分页位置与当前查询不匹配。'); }
+  }
+  return { filter, limit, q, after };
+}
+
+function workSummary(task: WorkTask) {
+  const { id, title, expected, status, attention, revision, updatedAt, nextStep, executionSessions } = task;
+  return { id, title, expected: expected.slice(0, 240), status,
+    ...(attention ? { attention: { ...attention, reason: attention.reason.slice(0, 240) } } : {}),
+    ...(nextStep ? { nextStep: nextStep.slice(0, 240) } : {}),
+    ...(executionSessions?.length ? { executionSessions } : {}),
+    revision, updatedAt };
+}
+
+function applyTransition(current: TaskStatus, next: unknown): TaskStatus {
+  if (next === undefined) return current;
+  if (next !== 'active' && next !== 'completed' && next !== 'abandoned') throw workTaskError('任务状态变更无效。');
+  if ((next === 'active' && (current === 'todo' || current === 'active')) ||
+      (next === 'completed' && current === 'active') ||
+      (next === 'abandoned' && (current === 'todo' || current === 'active'))) return next;
+  throw workTaskError('当前状态不允许该操作，请重新读取任务。', 409);
+}
+
+function applyAttention(current: WorkTask['attention'], value: unknown, status: TaskStatus) {
+  if (value === undefined) return status === 'active' ? current : undefined;
+  if (value === null) return undefined;
+  const input = fields(value, ['kind', 'reason']);
+  if (status !== 'active' || input.kind !== 'acceptance') throw workTaskError('只有进行中的任务可登记验收事项。');
+  return { kind: 'acceptance' as const, reason: text(input.reason, 10000, '验收事项') };
+}
+
+export function createDevelopmentWorkbench(dataRoot: () => string) {
+  function useDatabase<T>(write: boolean, run: (db: DatabaseSync) => T, root = dataRoot()): T | undefined {
+    const filename = path.join(root, 'development-workbench.sqlite');
+    if (write) {
+      mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
+      closeSync(openSync(filename, 'a', 0o600));
+    } else if (!existsSync(filename)) return undefined;
+    const db = new DatabaseSync(filename, { readOnly: !write });
+    try {
+      db.exec('PRAGMA busy_timeout=5000');
+      if (!write && !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'workbench_tasks'").get()) return undefined;
+      if (write) db.exec('CREATE TABLE IF NOT EXISTS workbench_tasks (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, updated_at TEXT NOT NULL, body TEXT NOT NULL)');
+      return run(db);
+    } finally { db.close(); }
+  }
+
+  function readStored(id: string, root = dataRoot()): StoredWorkTask {
+    if (!workTaskId.test(id)) throw workTaskError('工作台任务身份无效。');
+    const row = useDatabase(false, db => db.prepare('SELECT body FROM workbench_tasks WHERE id = ?').get(id), root);
+    if (!row) throw workTaskError('工作台任务不存在。', 404);
+    return decode(row);
+  }
+
+  function read(id: string): WorkTask {
+    const reference = workbenchReference.exec(referenceFromLink(id));
+    if (!reference) return publicTask(readStored(id));
+    const [, store, taskId, preview] = reference;
+    const root = dataRoot();
+    if (store === storeIdentity(root)) return publicTask(readStored(taskId, root));
+    if (preview) {
+      const selected = path.join(previewStoreRoot(), preview);
+      if (managedPreviewName(selected) && store === storeIdentity(selected)) {
+        return publicTask(readStored(taskId, selected));
+      }
+    }
+    throw workTaskError('引用属于不同的工作台数据，请使用原本机应用配置。', 409);
+  }
+
+  function referenceFor(id: string) {
+    const root = dataRoot();
+    const preview = managedPreviewName(root);
+    return `buildr-workbench://${storeIdentity(root)}/${id}${preview ? '?preview=' + preview : ''}`;
+  }
+
+  function locate(reference: string) {
+    const id = workbenchReference.exec(reference)?.[2];
+    if (!id || !workTaskId.test(id)) throw workTaskError('工作台任务引用无效。');
+    if (reference !== referenceFor(id)) throw workTaskError('此链接属于另一个工作台实例。', 409);
+    return workSummary(publicTask(readStored(id)));
+  }
+
+  function list(input: unknown = {}) {
+    const { filter, limit, q, after } = listQuery(input);
+    const clauses = [taskViews[filter]];
+    const values: SQLInputValue[] = [];
+    if (q) {
+      clauses.push("(instr(lower(json_extract(body, '$.title')), ?) > 0 OR instr(lower(json_extract(body, '$.expected')), ?) > 0)");
+      values.push(q, q);
+    }
+    if (after) {
+      clauses.push('(updated_at < ? OR (updated_at = ? AND id > ?))');
+      values.push(after.updatedAt, after.updatedAt, after.id);
+    }
+    const rows = useDatabase(false, db => db.prepare(`
+      SELECT body FROM (
+        SELECT id, updated_at, body, json_extract(body, '$.status') AS status,
+          json_extract(body, '$.attention.kind') AS attention
+        FROM workbench_tasks
+      ) WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC, id LIMIT ?
+    `).all(...values, limit + 1).map(decode)) ?? [];
+    const tasks = rows.slice(0, limit).map(workSummary);
+    const last = tasks.at(-1);
+    const nextCursor = last && rows.length > limit
+      ? Buffer.from(JSON.stringify([digest(filter, q), last.updatedAt, last.id])).toString('base64url')
+      : null;
+    return { tasks, nextCursor };
+  }
+
+  function create(input: unknown): WorkTask {
+    const value = fields(input, ['title', 'expected', 'status', 'requestId']);
+    const title = text(value.title, 160, '标题');
+    const expected = text(value.expected, 10000, '预期结果');
+    const status = value.status ?? 'todo';
+    if (status !== 'todo' && status !== 'active') throw workTaskError('新任务状态只能是待办或进行中。');
+    const requestId = value.requestId === undefined ? undefined : text(value.requestId, 200, '创建请求身份');
+    const task: StoredWorkTask = {
+      id: requestId ? requestTaskId(requestId) : randomUUID(), title, expected, status,
+      progress: '', links: [], revision: 1, updatedAt: new Date().toISOString(),
+      ...(requestId ? { creationFingerprint: digest(requestId, title, expected, status) } : {}),
+    };
+    const result = useDatabase(true, db => db.prepare(`
+      INSERT INTO workbench_tasks (id, revision, updated_at, body) VALUES (?, ?, ?, ?)
+      ON CONFLICT(id) DO NOTHING
+    `).run(task.id, task.revision, task.updatedAt, JSON.stringify(task)));
+    if (!result?.changes) {
+      const prior = readStored(task.id);
+      if (!requestId || prior.creationFingerprint !== task.creationFingerprint) {
+        throw workTaskError('创建请求身份已被使用且内容不同。', 409);
+      }
+      return publicTask(prior);
+    }
+    return publicTask(task);
+  }
+
+  function update(id: string, input: unknown): WorkTask {
+    const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'addLink', 'addExecutionSession']);
+    if (!Number.isSafeInteger(value.expectedRevision) || Object.keys(value).length === 1) throw workTaskError('请提供已读版本和本次修改。');
+    const current = readStored(id);
+    if (value.expectedRevision !== current.revision) throw workTaskError('任务已变化，请重新读取。', 409);
+    const status = applyTransition(current.status, value.status);
+    const closing = value.status === 'completed' || value.status === 'abandoned';
+    if (!closing && value.result !== undefined) throw workTaskError('只有完成或取消时可记录结论。');
+    const resultSummary = closing ? text(fields(value.result, ['summary']).summary, 10000, '完成结论或取消原因') : undefined;
+    const attention = applyAttention(current.attention, value.attention, status);
+    let links = current.links;
+    if (value.addLink !== undefined) {
+      const link = reference(value.addLink);
+      if (!links.some(item => item.href === link.href && item.label === link.label)) {
+        if (links.length >= 100) throw workTaskError('每项工作最多保留 100 个参考链接。');
+        links = [...links, link];
+      }
+    }
+    let executionSessions = current.executionSessions;
+    if (value.addExecutionSession !== undefined) {
+      const session = executionSession(value.addExecutionSession);
+      if (!executionSessions?.some(item => item.sessionId === session.sessionId
+        && (item.deviceId ?? 'local') === (session.deviceId ?? 'local'))) {
+        if ((executionSessions?.length ?? 0) >= 12) throw workTaskError('每项工作最多关联 12 个执行会话。');
+        executionSessions = [...(executionSessions ?? []), session];
+      }
+    }
+    const task: StoredWorkTask = {
+      ...current,
+      title: value.title === undefined ? current.title : text(value.title, 160, '标题'),
+      expected: value.expected === undefined ? current.expected : text(value.expected, 10000, '预期结果'),
+      progress: value.progress === undefined ? current.progress : text(value.progress, 10000, '进展', true),
+      nextStep: value.nextStep === undefined ? current.nextStep : text(value.nextStep, 10000, '下一步', true),
+      status, attention, links, executionSessions,
+      ...(resultSummary ? { result: { summary: resultSummary } } : {}),
+    };
+    if (JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
+    task.revision += 1;
+    task.updatedAt = new Date().toISOString();
+    const result = useDatabase(true, db => db.prepare('UPDATE workbench_tasks SET revision = ?, updated_at = ?, body = ? WHERE id = ? AND revision = ?')
+      .run(task.revision, task.updatedAt, JSON.stringify(task), id, current.revision));
+    if (!result?.changes) throw workTaskError('任务已变化，请重新读取。', 409);
+    return publicTask(task);
+  }
+
+  return { create, read, list, update, referenceFor, locate };
+}
