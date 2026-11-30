@@ -50,6 +50,7 @@ globalThis.__explorerSummary = { data: null, versions: {}, check: () => {} };
 
 const { useCodeExplorer } = await import('../src/features/code/hooks/useCodeExplorer.ts');
 const { WORKSPACE_ROOT_REPOSITORY_ID } = await import('../src/features/code/code-file-read.ts');
+const { codeExplorerNoticesForMode } = await import('../src/features/code/code-explorer-notices.ts');
 
 function mount(viewActive = true) {
   const slots = [];
@@ -200,4 +201,22 @@ test('source-control selection switches explorer out of workspace mode into repo
   } finally {
     h.dispose();
   }
+});
+
+test('workspace browse mode keeps only directory and search notices out of the tree while repositories mode preserves all notices', () => {
+  const diagnostics = {
+    updateDiagnostics: ['update failed'],
+    readDiagnostics: ['status failed'],
+    sourceDiagnostics: ['任务 release-0.1.0-rc.68 的目录已不存在'],
+    searchDiagnostics: ['search partial'],
+    directoryDiagnostics: ['dir failed'],
+  };
+  const workspaceNotices = codeExplorerNoticesForMode('workspace', diagnostics);
+  assert.deepEqual(workspaceNotices.map((item) => item.kind), ['search', 'directories']);
+  assert.deepEqual(workspaceNotices[0].details, ['search partial']);
+  assert.deepEqual(workspaceNotices[1].details, ['dir failed']);
+
+  const repoNotices = codeExplorerNoticesForMode('repositories', diagnostics);
+  assert.deepEqual(repoNotices.map((item) => item.kind), ['updates', 'status', 'sources', 'search', 'directories']);
+  assert.deepEqual(repoNotices[2].details, ['任务 release-0.1.0-rc.68 的目录已不存在']);
 });

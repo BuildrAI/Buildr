@@ -9,6 +9,7 @@ import { tabElementId } from '../../../lib/tab-navigation';
 import { RepositoryFileBrowser, type RepositoryPreviewFile, type RepositoryTreeScope } from '../../workspace/components/RepositoryFileBrowser';
 import { CodeTreePane } from '../components/CodeTreePane';
 import { CodeExplorerNotices } from '../components/CodeExplorerNotices';
+import { codeExplorerNoticesForMode } from '../code-explorer-notices';
 import { useCodeExplorer, type CodeEntryRecoveryReason } from '../hooks/useCodeExplorer';
 import { codeEntryRestoreCandidates } from '../code-entry-restore';
 import { codeApi } from '../api/code-api';
@@ -265,6 +266,7 @@ export function CodeExplorerPage() {
       </div>
     </div>
     {sourcePickerOpen&&<div className="directory-browse-source-fields">
+      {state.browseMode==='workspace'&&state.catalogError&&<Alert type="warning" showIcon message={state.catalogError} action={<Button size="small" onClick={()=>void state.refreshCatalog().catch(error=>message.error(String(error)))}>重试</Button>} />}
       <label>
         <span>代码库</span>
         <Select mode="multiple" size="small" optionFilterProp="title" allowClear maxTagCount={1} classNames={{popup:{root:'code-source-picker-popup'}}} aria-label="筛选代码库" placeholder={repositoryOptions.length?'全部代码库':'暂无已登记代码库'} disabled={!repositoryOptions.length} value={state.browseMode==='repositories'?state.scope:[]} onChange={state.setScope} options={repositoryOptions} popupRender={selectPopupGuard} />
@@ -312,13 +314,13 @@ export function CodeExplorerPage() {
           {state.browseMode==='workspace'&&Boolean(workspace?.rootPath)&&!workspaceRootDirectory&&!workspaceRootError&&<div className="repository-tree-status"><Spin size="small" /><span>正在读取目录…</span></div>}
           {state.browseMode==='workspace'&&workspaceRootDirectory?.entries.length===0&&<div className="repository-tree-status"><span>当前工作空间目录为空</span></div>}
           {(searchPartial||partial)&&<div className="code-tree-coverage" role="status"><InfoCircleOutlined /><span>{searchPartial?'搜索未完整返回。每个工作树最多 100 个文件、200 条匹配行，请缩小关键词或范围。':'目录达到读取上限，显示部分文件。'}</span></div>}
-          <CodeExplorerNotices notices={[
-            {kind:'updates',title:'自动更新暂时中断',details:state.sourceControl.updateDiagnostics},
-            {kind:'status',title:'代码状态暂未更新',details:state.sourceControl.readDiagnostics},
-            {kind:'sources',title:'部分来源信息未能确认',details:[...(state.browseMode==='workspace'&&state.catalogError?[state.catalogError]:[]),...(state.catalog?.diagnostics.map(d=>d.message)||[])]},
-            {kind:'search',title:'部分搜索范围未完整读取',details:[...state.searchErrors,...state.searchResults.flatMap(result=>result.diagnostics.map(d=>d.message))]},
-            {kind:'directories',title:'部分目录暂不可读取',details:directoryFailures},
-          ]} onRetry={kind=>{
+          <CodeExplorerNotices notices={codeExplorerNoticesForMode(state.browseMode, {
+            updateDiagnostics: state.sourceControl.updateDiagnostics,
+            readDiagnostics: state.sourceControl.readDiagnostics,
+            sourceDiagnostics: state.catalog?.diagnostics.map(d=>d.message)||[],
+            searchDiagnostics: [...state.searchErrors,...state.searchResults.flatMap(result=>result.diagnostics.map(d=>d.message))],
+            directoryDiagnostics: directoryFailures,
+          })} onRetry={kind=>{
             if(kind==='updates'||kind==='status')state.sourceControl.retry();
             else if(kind==='sources')void state.refreshCatalog().catch(error=>message.error(String(error)));
             else void state.refresh().catch(error=>message.error(String(error)));
