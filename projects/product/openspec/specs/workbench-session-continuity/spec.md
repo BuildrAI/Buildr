@@ -1,7 +1,7 @@
 # workbench-session-continuity Specification
 
 ## Purpose
-TBD - created by archiving change workbench-session-continuity. Update Purpose after archive.
+规定独立工作台任务如何接续 Cindy 会话和未发送的伙伴草稿，以及伙伴与普通项目会话各自的默认入口。
 
 ## Requirements
 
