@@ -11,11 +11,11 @@ import { TaskStatusTabs } from '../../task/components/TaskFilters';
 import { CompactTaskTable } from '../../task/components/TaskTable';
 import '../../task/task-workbench.css';
 import '../../task/task-detail.css';
+import { ExecutionSessionSection, type WorkSession } from '../components/ExecutionSessionSection';
 import '../workbench.css';
 import './development-workbench.css';
 
 type WorkLink = { label: string; href: string };
-type WorkSession = { label: string; sessionId: string; deviceId?: string };
 type WorkSessionPlacement = Omit<WorkSession, 'label'> & { available: boolean; workspaceName: string | null };
 type CindyBuddy = { id: string; title: string };
 type WorkSummary = {
@@ -365,6 +365,11 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
       <h3>{label}</h3>
       <p>{value}</p>
     </section>)}
+    <ExecutionSessionSection sessions={task.executionSessions} revision={task.revision} onUpdate={async (expectedRevision, change) => {
+      const saved = await api(taskEndpoint(id), { method: 'PATCH', body: JSON.stringify({ expectedRevision, ...change }) }) as WorkTask;
+      setTask(current => current && current.revision > saved.revision ? current : saved);
+      onSaved();
+    }} />
     {task.links.length > 0 && <section className="task-reader-section development-work-section">
       <h3>参考链接</h3>
       <ul className="development-work-references">

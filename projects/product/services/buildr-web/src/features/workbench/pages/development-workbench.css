@@ -40,6 +40,11 @@
 .development-work-section h3 { margin: 0 0 5px; font-size: var(--font-size-body); font-weight: 600; }
 .development-work-section p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; }
 .development-work-references { margin: 6px 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.development-linked-session {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 4px 12px; margin-block: 8px; overflow-wrap: anywhere;
+}
+.development-linked-session small { display: block; color: var(--muted); }
 .development-work-form { display: grid; gap: 12px; margin-top: 14px; }
 .development-work-form label { display: grid; gap: 4px; }
 .development-work-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

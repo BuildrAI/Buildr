@@ -67,14 +67,36 @@ function referenceFromLink(value: string) {
   return url.searchParams.get('focus') ?? value;
 }
 
-function executionSession(value: unknown): WorkSession {
-  const input = fields(value, ['label', 'sessionId', 'deviceId']);
+type SessionTarget = Pick<WorkSession, 'sessionId' | 'deviceId'>;
+
+function sessionTarget(input: Record<string, unknown>): SessionTarget {
   const { sessionId, deviceId } = input;
   if (typeof sessionId !== 'string' || !cindyIdentity.test(sessionId)
     || (deviceId !== undefined && (typeof deviceId !== 'string' || !cindyIdentity.test(deviceId)))) {
     throw workTaskError('执行会话或设备标识无效。');
   }
-  return { label: text(input.label, 160, '会话名称'), sessionId, ...(deviceId ? { deviceId } : {}) };
+  return { sessionId, ...(deviceId ? { deviceId } : {}) };
+}
+
+function sameSessionTarget(left: SessionTarget, right: SessionTarget): boolean {
+  return left.sessionId === right.sessionId && (left.deviceId ?? 'local') === (right.deviceId ?? 'local');
+}
+
+function updateExecutionSessions(current: WorkSession[] | undefined, input: Record<string, unknown>) {
+  if (input.removeExecutionSession !== undefined) {
+    if (input.addExecutionSession !== undefined) throw workTaskError('请分别提交关联和移除操作。');
+    const target = sessionTarget(fields(input.removeExecutionSession, ['sessionId', 'deviceId']));
+    return current?.filter(item => !sameSessionTarget(item, target));
+  }
+  if (input.addExecutionSession === undefined) return current;
+  const value = fields(input.addExecutionSession, ['label', 'sessionId', 'deviceId']);
+  const target = sessionTarget(value);
+  const label = text(value.label, 160, '会话名称');
+  if (current?.some(item => sameSessionTarget(item, target))) {
+    return current.map(item => sameSessionTarget(item, target) ? { ...item, label } : item);
+  }
+  if ((current?.length ?? 0) >= 12) throw workTaskError('每项工作最多关联 12 个执行会话。');
+  return [...(current ?? []), { ...target, label }];
 }
 
 function previewStoreRoot() {
@@ -274,7 +296,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string) {
   }
 
   function update(id: string, input: unknown): WorkTask {
-    const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'addLink', 'addExecutionSession']);
+    const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'addLink', 'addExecutionSession', 'removeExecutionSession']);
     if (!Number.isSafeInteger(value.expectedRevision) || Object.keys(value).length === 1) throw workTaskError('请提供已读版本和本次修改。');
     const current = readStored(id);
     if (value.expectedRevision !== current.revision) throw workTaskError('任务已变化，请重新读取。', 409);
@@ -291,15 +313,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string) {
         links = [...links, link];
       }
     }
-    let executionSessions = current.executionSessions;
-    if (value.addExecutionSession !== undefined) {
-      const session = executionSession(value.addExecutionSession);
-      if (!executionSessions?.some(item => item.sessionId === session.sessionId
-        && (item.deviceId ?? 'local') === (session.deviceId ?? 'local'))) {
-        if ((executionSessions?.length ?? 0) >= 12) throw workTaskError('每项工作最多关联 12 个执行会话。');
-        executionSessions = [...(executionSessions ?? []), session];
-      }
-    }
+    const executionSessions = updateExecutionSessions(current.executionSessions, value);
     const task: StoredWorkTask = {
       ...current,
       title: value.title === undefined ? current.title : text(value.title, 160, '标题'),

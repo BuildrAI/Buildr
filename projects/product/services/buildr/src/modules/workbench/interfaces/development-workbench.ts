@@ -1,5 +1,5 @@
-import { createDevelopmentWorkbench, workTaskError } from './application.ts';
-import { cindyWorkbenchAction } from './cindy-workbench.ts';
+import { createDevelopmentWorkbench, workTaskError } from '../application/development-workbench.ts';
+import { cindyWorkbenchAction } from '../infrastructure/cindy-workbench.ts';
 
 type Application = ReturnType<typeof createDevelopmentWorkbench>;
 
@@ -40,9 +40,9 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
       if (cindyRoute && request.method === 'POST') {
         authorizeWrite();
         if (searchParams.size) throw workTaskError('会话操作不接受查询参数。');
-        const task = application.read(cindyRoute[1]);
         const input = await readJsonBody(4096) as Record<string, unknown> | null;
         if (!input || typeof input !== 'object' || Array.isArray(input)) throw workTaskError('会话参数无效。');
+        const task = application.read(cindyRoute[1]);
         if (cindyRoute[2] === 'open') {
           if (Object.keys(input).some(key => key !== 'sessionId' && key !== 'deviceId')) throw workTaskError('会话参数无效。');
           const session = task.executionSessions?.find(item => item.sessionId === input.sessionId
@@ -90,8 +90,8 @@ export function developmentWorkbenchCli(application: Application) {
       '       buildr development-workbench update <id> --input <JSON> [--json]',
       'list: {q?, status?: "todo"|"active"|"review"|"completed"|"abandoned"|"open"|"all", limit?: 1–100, cursor?}',
       'create: {title, expected, status?: "todo"|"active", requestId?}; 默认待办，原创建请求重试沿用 requestId。',
-      'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?}}',
-      '执行会话关联应使用实际 Cindy 会话标识，证据及历史链接使用 addLink。',
+      'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?}, removeExecutionSession?: {sessionId, deviceId?}}',
+      '同一设备与会话标识重加可更正显示名。removeExecutionSession 仅解除任务关联，会话历史保留。证据及历史链接使用 addLink。',
       'review 是进行中任务的待验收视图。结束须显式写入结论或取消原因。按标题或描述先定位准确任务，再读取版本。',
       '使用同一 Buildr 应用配置。预览的 CLI 可通过 BUILDR_APP_DATA_DIR 指向预览数据目录。',
     ],

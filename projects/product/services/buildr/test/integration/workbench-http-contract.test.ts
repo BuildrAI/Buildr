@@ -9,8 +9,8 @@ import { cleanupLocalTaskLifecycleSystemContext } from '../helpers/task-lifecycl
 import { taskRecordFixture } from '../helpers/task-record-system-fixture.ts';
 import { WORKBENCH_HTTP_SCHEMAS, WORKBENCH_HTTP_VALIDATORS } from '../../src/modules/workbench/interfaces/http/workbench-http-schema.ts';
 import { checkWorkbenchDto } from '../../tools/codegen/contracts/workbench-dto.ts';
-import { createDevelopmentWorkbench } from '../../src/modules/workbench/development/application.ts';
-import { developmentWorkbenchHttp } from '../../src/modules/workbench/development/entrypoints.ts';
+import { createDevelopmentWorkbench } from '../../src/modules/workbench/application/development-workbench.ts';
+import { developmentWorkbenchHttp } from '../../src/modules/workbench/interfaces/development-workbench.ts';
 
 after(() => cleanupLocalTaskLifecycleSystemContext());
 function schema(name: string, input: unknown) { const result = WORKBENCH_HTTP_VALIDATORS.validate(WORKBENCH_HTTP_SCHEMAS[name].$id, input); assert.equal(result.valid, true, JSON.stringify(result.errors)); }
@@ -195,8 +195,44 @@ test('开发工作台行操作要求真实关联，草稿只提交标题与原�
     request: { method: 'GET' }, pathname: '/api/v1/development-workbench/focus',
     searchParams: new URLSearchParams({ reference }), authorizeRead: () => {},
   });
-  assert.equal((await locate(reference))?.body.id, linked.id);
+  assert.deepEqual((await locate(reference))?.body, app.locate(reference));
   await assert.rejects(() => locate(createDevelopmentWorkbench(() => root + '-other').referenceFor(task.id)), { status: 409 });
   assert.throws(() => createDevelopmentWorkbench(() => root + '-other').read(reference), { status: 409 });
   assert.equal(app.list().tasks.find(item => item.id === linked.id)?.nextStep, '核对进展');
+  const callCount = calls.length;
+  const patch = async (input: object) => {
+    const response = await contribution.handleTopLevel({
+      request: { method: 'PATCH' }, pathname: `/api/v1/development-workbench/tasks/${task.id}`,
+      searchParams: new URLSearchParams(), authorizeWrite() {}, readJsonBody: async () => input,
+    });
+    const stored = app.read(task.id);
+    assert.deepEqual(response, { status: 200, body: stored });
+    return stored;
+  };
+  const renamed = await patch({ expectedRevision: linked.revision, addExecutionSession: { sessionId: 'real-session', label: '更正名称' } });
+  assert.deepEqual(renamed.executionSessions, [{ sessionId: 'real-session', deviceId: 'local', label: '更正名称' }]);
+  const remove = { removeExecutionSession: { sessionId: 'real-session' } };
+  await assert.rejects(() => patch({ expectedRevision: linked.revision, ...remove }), { status: 409 });
+  const removed = await patch({ expectedRevision: renamed.revision, ...remove });
+  assert.equal(removed.executionSessions, undefined);
+  assert.deepEqual(removed.links, linked.links);
+  assert.deepEqual(await describe(task.id), { status: 200, body: { sessions: [] } });
+  await assert.rejects(() => invoke('open', { sessionId: 'real-session' }), { status: 404 });
+  assert.equal(calls.length, callCount, '更正与解除只操作 Buildr 关联');
+  // Read the authoritative label after the request body arrives. A concurrent rename
+  // must refresh the same reference, even if this request used a different port.
+  const origin = 'http://127.0.0.1:4458';
+  const updatedTitle = '核对退款与到账';
+  const refreshed = await contribution.handleTopLevel({
+    request: { method: 'POST' }, pathname: `/api/v1/development-workbench/tasks/${task.id}/cindy/draft`,
+    trustedOrigin: origin, searchParams: new URLSearchParams(), authorizeWrite: () => {},
+    readJsonBody: async () => {
+      app.update(task.id, { expectedRevision: removed.revision, title: updatedTitle });
+      return { buddyId: 'cindy-default' };
+    },
+  });
+  assert.deepEqual(refreshed?.body, { draftReady: true });
+  const refreshedHref = origin + '/development-workbench?' + new URLSearchParams({ focus: reference });
+  assert.deepEqual(calls.at(-1), ['draft', { buddyId: 'cindy-default', title: updatedTitle, reference, href: refreshedHref }]);
+  assert.equal(app.read(refreshedHref).id, task.id);
 });

@@ -1,5 +1,5 @@
-import { createDevelopmentWorkbench } from './development/application.ts';
-import { developmentWorkbenchCli, developmentWorkbenchHttp } from './development/entrypoints.ts';
+import { createDevelopmentWorkbench } from './application/development-workbench.ts';
+import { developmentWorkbenchCli, developmentWorkbenchHttp } from './interfaces/development-workbench.ts';
 import { TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION } from '../task/module.ts';
 import { WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT } from '../workspace/module.ts';
 import { createPreferencesApplication } from './application/preferences-application.ts';
