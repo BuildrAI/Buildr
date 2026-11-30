@@ -588,6 +588,97 @@ function inspectReleaseBranchActivity(repo: string, branch: string, repository: 
   return { pullRequests: activePullRequests.map(pr => pr.number), runs: activeRuns.map(item => item.id) };
 }
 
+function cleanupRemovedReleaseWorktreeEvidence(
+  repo: string,
+  removedWorktrees: Array<{ path: string; branch: string }>,
+  dependencies: any,
+  effects: any[],
+): void {
+  if (!removedWorktrees.length) return;
+  const rawCommon = git(repo, ['rev-parse', '--git-common-dir'], dependencies, { allowFailure: true });
+  const trimmedCommon = rawCommon.status === 0 ? rawCommon.stdout.trim() : '';
+  if (!trimmedCommon) return;
+  const commonDir = path.resolve(repo, trimmedCommon);
+  const evidenceDir = path.join(commonDir, 'buildr', 'task-worktrees');
+  const dirStat = fs.lstatSync(evidenceDir, { throwIfNoEntry: false });
+  if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return;
+
+  const commonCache = new Map<string, string | null>();
+  const worktreeCache = new Map<string, Array<{ path: string; branch: string | null }> | null>();
+  const readCommon = (location: string): string | null => {
+    const key = path.resolve(location);
+    if (!commonCache.has(key)) {
+      if (!fs.lstatSync(location, { throwIfNoEntry: false })) {
+        commonCache.set(key, null);
+      } else {
+        const result = git(location, ['rev-parse', '--git-common-dir'], dependencies, { allowFailure: true });
+        commonCache.set(key, result.status === 0 && result.stdout.trim() ? path.resolve(location, result.stdout.trim()) : null);
+      }
+    }
+    return commonCache.get(key) ?? null;
+  };
+  const listedWorktreesFor = (location: string): Array<{ path: string; branch: string | null }> | null => {
+    const key = path.resolve(location);
+    if (!worktreeCache.has(key)) {
+      const result = git(location, ['worktree', 'list', '--porcelain'], dependencies, { allowFailure: true });
+      if (result.status !== 0) {
+        worktreeCache.set(key, null);
+      } else {
+        const blocks = result.stdout.trim().split(/\r?\n\r?\n/u).filter(Boolean);
+        worktreeCache.set(key, blocks.map((block: string) => {
+          const entry = Object.fromEntries(block.split(/\r?\n/u).map((line: string) => {
+            const separator = line.indexOf(' ');
+            return separator === -1 ? [line, true] : [line.slice(0, separator), line.slice(separator + 1)];
+          }));
+          return {
+            path: String(entry.worktree ?? ''),
+            branch: typeof entry.branch === 'string' ? entry.branch.replace(/^refs\/heads\//u, '') : null,
+          };
+        }));
+      }
+    }
+    return worktreeCache.get(key) ?? null;
+  };
+
+  for (const dirent of fs.readdirSync(evidenceDir, { withFileTypes: true })) {
+    if (dirent.isSymbolicLink() || !dirent.isFile() || !/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?\.json$/u.test(dirent.name)) continue;
+    const evidenceFile = path.join(evidenceDir, dirent.name);
+    const fileStat = fs.lstatSync(evidenceFile, { throwIfNoEntry: false });
+    if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) continue;
+    const expectedTaskId = dirent.name.slice(0, -5);
+    let parsed: any;
+    try { parsed = JSON.parse(fs.readFileSync(evidenceFile, 'utf8')); } catch { continue; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+        || parsed.schemaVersion !== 'buildr.git-worktree-evidence/v1'
+        || parsed.taskId !== expectedTaskId
+        || !Array.isArray(parsed.repositories) || parsed.repositories.length === 0) continue;
+    if (parsed.repositories.some((entry: any) => !entry || typeof entry !== 'object'
+        || typeof entry.sourceRepository !== 'string' || !entry.sourceRepository
+        || typeof entry.checkoutPath !== 'string' || !entry.checkoutPath
+        || typeof entry.branch !== 'string' || !entry.branch)) continue;
+
+    const matchesRemoved = parsed.repositories.some((entry: any) => {
+      if (!removedWorktrees.some((removed) => sameFilesystemPath(entry.checkoutPath, removed.path) && entry.branch === removed.branch)) return false;
+      const entryCommon = readCommon(entry.sourceRepository);
+      return Boolean(entryCommon && sameFilesystemPath(entryCommon, commonDir));
+    });
+    if (!matchesRemoved) continue;
+
+    const allAbsent = parsed.repositories.every((entry: any) => {
+      if (fs.lstatSync(entry.checkoutPath, { throwIfNoEntry: false }) !== undefined) return false;
+      if (!fs.lstatSync(entry.sourceRepository, { throwIfNoEntry: false })) return false;
+      const listed = listedWorktreesFor(entry.sourceRepository);
+      if (!listed || listed.some((item) => item.path && sameFilesystemPath(item.path, entry.checkoutPath))) return false;
+      const branchCheck = git(entry.sourceRepository, ['show-ref', '--verify', '--quiet', `refs/heads/${entry.branch}`], dependencies, { allowFailure: true });
+      return branchCheck.status === 1;
+    });
+    if (!allAbsent) continue;
+
+    fs.rmSync(evidenceFile, { force: true });
+    effects.push({ type: 'release-worktree-evidence-removed', taskId: parsed.taskId, path: evidenceFile, state: 'confirmed' });
+  }
+}
+
 function closeoutPublishedReleaseBranches(options: any, dependencies: any, evidence: any): any {
   const operation = 'closeout';
   const effects: any[] = [];
@@ -622,6 +713,7 @@ function closeoutPublishedReleaseBranches(options: any, dependencies: any, evide
     }).filter(([branch]: [string, string]) => branch === formalBranch || (allGenerations ? branch.startsWith(prefix) : branch === currentCarrier)));
     const names = [...new Set([formalBranch, releaseCarrierBranchFor(version, generation), ...remoteRefs.keys(), ...localRefs.keys()])].sort();
     const ownedWorktrees = releaseOwnedWorktrees(repo, names, dependencies);
+    const removedWorktrees: Array<{ path: string; branch: string }> = [];
     const repository = releaseActivityRepository(options, evidence, repo, remote, dependencies);
     const localReleaseTag = evidence.release.tag ? localTag(repo, evidence.release.tag, dependencies) : null;
     if (localReleaseTag && (localReleaseTag.object !== preservation.tag?.object || localReleaseTag.target !== preservation.tag?.target)) {
@@ -681,6 +773,7 @@ function closeoutPublishedReleaseBranches(options: any, dependencies: any, evide
           effects.push(effect);
           git(repo, ['worktree', 'remove', worktree.worktree], dependencies);
           effect.state = 'confirmed';
+          removedWorktrees.push({ path: worktree.worktree, branch });
         }
         if (local && branch !== formalBranch) {
           git(repo, ['update-ref', '-d', item.ref, expected], dependencies);
@@ -692,12 +785,14 @@ function closeoutPublishedReleaseBranches(options: any, dependencies: any, evide
         findings.push({ code: 'release-branch-retained', ref: item.ref, expectedCommit: expected, observedCommit: actual, message: error.message });
       }
     }
+    cleanupRemovedReleaseWorktreeEvidence(repo, removedWorktrees, dependencies, effects);
     const formal = branches.find(item => item.ref === `refs/heads/${formalBranch}`);
     const formalReleaseRef = { ref: formal.ref, commit: expectedCommit, observedCommit: formal.observedCommit, disposition: formal.remote === 'absent' ? 'cleaned-and-verified' : formal.disposition === 'retained-by-policy' ? 'retained-and-verified' : 'retained' };
     if (findings.length) return blocked(operation, 'release-cleanup-partial', 'Some release resources were retained; independently safe resources were cleaned.', { version, generation, expectedCommit, formalReleaseRef, branches, findings, effects });
     const selectionCleanup = cleanupReleaseSelection({ ...options, repo, confirm: true, publicationEvidence: evidence }, dependencies);
     effects.push(...selectionCleanup.effects);
     if (selectionCleanup.status !== 'passed') return blocked(operation, 'release-selection-cleanup-blocked', selectionCleanup.diagnostic?.message ?? 'Local selection cleanup failed.', { version, branches, effects, selectionCleanup });
+    cleanupRemovedReleaseWorktreeEvidence(repo, removedWorktrees, dependencies, effects);
     if (localReleaseTag) {
       git(repo, ['update-ref', '-d', localReleaseTag.ref, localReleaseTag.object], dependencies);
       effects.push({ type: 'local-release-tag-deleted', ref: localReleaseTag.ref, object: localReleaseTag.object, target: localReleaseTag.target });

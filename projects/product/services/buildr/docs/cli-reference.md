@@ -162,7 +162,7 @@ buildr help assets
 | `buildr project create <code>` | 创建或登记 Project；`--name`/`--description` 设置 metadata，`--repo`、`--remote`、`--integration-branch` 声明独立 Git source，并补齐空 `commands.yml` requirement context。 |
 | `buildr assets create service --input <json-file>` | 当前全局服务（Service）登记入口，输入包含当前 `revision` 和明确的服务（Service）、目录及代码库选择；通过 `assets associate` 维护项目（Project）引用。 |
 | `buildr service create <project>/<service> <repo-ref>` | 仅保留给未迁移的旧工作空间（Workspace）。存在全局 `services/manifest.yml` 时会要求使用 `assets create service`，不能作为新用户接入入口。 |
-| `buildr worktree create\|inspect\|cleanup <task-id>` | 窄Git worktree provider。`create`接受branch/start point与显式Project/Service selectors；`inspect`复核checkout/branch/HEAD/clean/registration；`cleanup`要求每仓成对提供expected source与delivered完整提交。它不判断Task完成，也不准备Runtime、CLI、依赖、projection或动态资源。 |
+| `buildr worktree create\|inspect\|cleanup\|prune [<task-id>]` | 窄Git worktree provider。`create`接受branch/start point与显式Project/Service selectors；`inspect`复核checkout/branch/HEAD/clean/registration；`cleanup`要求每仓成对提供expected source与delivered完整提交；`prune [--task <task-id>] [--dry-run]`仅在锁内复核全部成员目录不存在、Git worktree 未登记且对应本地分支不存在后清理孤立 provider evidence。它不判断Task完成，也不准备Runtime、CLI、依赖、projection或动态资源。 |
 | `buildr project verification inspect\|validate\|update` | 读取、校验或按expected identity更新Project测试地图。候选由Agent从真实测试、构建脚本、CI和说明形成，Application不生成内容。 |
 | `buildr task verification record\|inspect` | 保存或读取开发完成后的Task验证报告。Agent直接调用项目测试工具；Buildr不生成计划或代跑测试。 |
 | `buildr task create\|inspect\|update\|activate\|complete\|abandon` | 在主工作空间（Canonical Workspace）的 SQLite 中维护 Task Record v4，`create\|update --brief-file <utf8-file>` 保存任务说明，`update --clear-brief` 显式清空。除`create`外的写动作都必须提交刚观察到的`--expected-record <digest>`。完成只保存真实结果摘要，不保存`noChange`、Git、验证、环境或发布事实。终态Task可通过`update`登记固定本机复盘文档或显式更正业务事实。 |
@@ -224,7 +224,7 @@ Project根可选`preparation.yml`，长期说明Project-wide或Service-scoped真
 
 项目与服务登记后如存在声明差异，直接按职责处理：`project-testing` 负责测试及 `verification.yml`，`buildr` 准备指引负责 `preparation.yml`，`project-verification` 负责选择、实际执行与证据。登记事务与只读读取不自动写入声明；已有授权内的普通维护直接完成，只有授权缺失、外部效果或业务取舍反馈用户决定，不另设声明接入技能。
 
-Git provider evidence使用`buildr.git-worktree-evidence/v1`，保存在Git common-dir的`buildr/task-worktrees/<task-id>.json`。它只包含repository selector、source/checkout、branch/start point、HEAD、clean、registration、remote和Git effects。成果交付后，Agent把已核对的逐仓source与delivered完整提交直接交给provider；provider复核source版本、dirty、registration和retained ref后才删除。provider不删除远端分支，也不执行交付或验证判断。
+Git provider evidence使用`buildr.git-worktree-evidence/v1`，保存在Git common-dir的`buildr/task-worktrees/<task-id>.json`。它只包含repository selector、source/checkout、branch/start point、HEAD、clean、registration、remote和Git effects。成果交付后，Agent把已核对的逐仓source与delivered完整提交直接交给provider；provider复核source版本、dirty、registration和retained ref后才删除。provider不删除远端分支，也不执行交付或验证判断。若因手工命令或历史失败仅残留证据文件，`buildr doctor` 会分别指出可清理的孤立证据（`worktree.orphan_evidence`，可使用 `buildr worktree prune` 预览或清理）与仍关联本地分支/登记的悬空证据（`worktree.dangling_evidence`，需先 `worktree inspect` 核对）。
 
 历史登记缺失时，`worktree inspect` 和 `worktree cleanup` 可使用 `--observed-checkouts <json-file>`。JSON 为数组，每项包含 `selector`、`sourceRepository`、`checkoutPath`、`branch`；路径使用规范绝对路径，完整列出根及独立嵌套代码库（Repository）。当前来源、Git 公共目录（Common Directory）、真实登记与占用必须核验一致；不能用观察输入覆盖已有证据冲突。调用方先确认任务归属、完整交付、正在进行的工作和需要保留的忽略内容。清理仍需全部源与交付提交（Commit），观察只在本次使用，不补造创建记录；返回 `evidenceSource: observed`，未知 `startPoint` 为 `null`。示例和输入格式见[工作树管理方法](../resources/workspace/skills/buildr/task-worktree/SKILL.md#缺少历史登记时接续)。
 

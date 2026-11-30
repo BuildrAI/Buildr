@@ -671,3 +671,119 @@ test('旧 Git 根的有效组记录可独立读取，坏子仓只阻止相关身
   fs.renameSync(heldMetadata, originalMetadata);
   assert.equal(provider.cleanupGitWorktrees(input).status, 'cleaned');
 });
+
+test('doctor 发现孤立与悬空工作树证据且 worktree prune 仅清理确认孤立记录', (t) => {
+  const root = createGitWorkspace(t, { viaCli: true });
+  const appDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-worktree-prune-app-'));
+  t.after(() => fs.rmSync(appDataDir, { recursive: true, force: true }));
+  const env: NodeJS.ProcessEnv = { ...process.env, BUILDR_APP_DATA_DIR: appDataDir };
+  command(productRoot, process.execPath, [cli, 'project', 'create', 'demo', '--name', 'Demo', '--description', 'Worktree prune test project', '--target', root], 0, env);
+  command(productRoot, process.execPath, [cli, 'sync', 'codex', '--target', root], 0, env);
+
+  const orphanTask = 'e2e-orphan-task';
+  const branchRetainedTask = 'e2e-dangling-branch';
+  const activeTask = 'e2e-active-task';
+  for (const taskId of [orphanTask, branchRetainedTask, activeTask]) {
+    assert.equal(buildr(createArgs(root, taskId), 0, env).status, 'ready');
+  }
+
+  // External manual cleanup of orphanTask leaves only .git/buildr/task-worktrees/e2e-orphan-task.json.
+  git(root, ['worktree', 'remove', path.join(root, '.worktrees', orphanTask)]);
+  git(root, ['branch', '-D', `codex/${orphanTask}`]);
+
+  // Partial manual removal of branchRetainedTask removes directory but leaves local branch behind.
+  git(root, ['worktree', 'remove', path.join(root, '.worktrees', branchRetainedTask)]);
+
+  const orphanEvidence = path.join(root, '.git', 'buildr', 'task-worktrees', `${orphanTask}.json`);
+  const danglingEvidence = path.join(root, '.git', 'buildr', 'task-worktrees', `${branchRetainedTask}.json`);
+  const activeEvidence = path.join(root, '.git', 'buildr', 'task-worktrees', `${activeTask}.json`);
+
+  const readDoctor = () => JSON.parse(command(
+    productRoot,
+    process.execPath,
+    [cli, 'doctor', '--agent', 'codex', '--target', root, '--json'],
+    0,
+    env,
+  ).stdout);
+
+  const doctorBefore = readDoctor();
+  const orphanFinding = doctorBefore.findings.find((item: JsonObject) => item.code === 'worktree.orphan_evidence' && item.taskId === orphanTask);
+  const danglingFinding = doctorBefore.findings.find((item: JsonObject) => item.code === 'worktree.dangling_evidence' && item.taskId === branchRetainedTask);
+  assert.ok(orphanFinding, JSON.stringify(doctorBefore.findings));
+  assert.ok(danglingFinding, JSON.stringify(doctorBefore.findings));
+  assert.equal(doctorBefore.findings.some((item: JsonObject) => item.taskId === activeTask), false);
+  assert.ok(doctorBefore.repairPlan.some((step: JsonObject) => Array.isArray(step.commands) && step.commands.some((cmd: string) => cmd.includes('worktree prune'))));
+  assert.ok(doctorBefore.repairPlan.some((step: JsonObject) => Array.isArray(step.commands) && step.commands.some((cmd: string) => cmd.includes(`worktree inspect ${branchRetainedTask}`))));
+  assert.equal(fs.existsSync(orphanEvidence), true);
+  assert.equal(fs.existsSync(danglingEvidence), true);
+  assert.equal(fs.existsSync(activeEvidence), true);
+
+  const dryRun = JSON.parse(command(
+    productRoot,
+    process.execPath,
+    [cli, 'worktree', 'prune', '--dry-run', '--target', root, '--json'],
+    0,
+    env,
+  ).stdout);
+  assert.equal(dryRun.schemaVersion, 'buildr.git-worktree-result/v1');
+  assert.equal(dryRun.operation, 'prune');
+  assert.equal(dryRun.status, 'ready');
+  assert.equal(dryRun.dryRun, true);
+  assert.deepEqual(dryRun.candidates.map((item: JsonObject) => item.taskId), [orphanTask]);
+  assert.deepEqual(dryRun.removed, []);
+  assert.deepEqual(dryRun.effects, []);
+  assert.equal(fs.existsSync(orphanEvidence), true);
+
+  const blockedDangling = JSON.parse(command(
+    productRoot,
+    process.execPath,
+    [cli, 'worktree', 'prune', '--task', branchRetainedTask, '--target', root, '--json'],
+    1,
+    env,
+  ).stdout);
+  assert.equal(blockedDangling.status, 'blocked');
+  assert.equal(fs.existsSync(danglingEvidence), true);
+
+  const blockedActive = JSON.parse(command(
+    productRoot,
+    process.execPath,
+    [cli, 'worktree', 'prune', '--task', activeTask, '--target', root, '--json'],
+    1,
+    env,
+  ).stdout);
+  assert.equal(blockedActive.status, 'blocked');
+  assert.equal(fs.existsSync(activeEvidence), true);
+
+  const pruned = JSON.parse(command(
+    productRoot,
+    process.execPath,
+    [cli, 'worktree', 'prune', '--target', root, '--json'],
+    0,
+    env,
+  ).stdout);
+  assert.equal(pruned.schemaVersion, 'buildr.git-worktree-result/v1');
+  assert.equal(pruned.status, 'cleaned');
+  assert.deepEqual(pruned.removed.map((item: JsonObject) => item.taskId), [orphanTask]);
+  assert.ok(pruned.retained.some((item: JsonObject) => item.taskId === branchRetainedTask));
+  assert.ok(pruned.effects.some((effect: JsonObject) => effect.type === 'orphan-provider-evidence-removed' && effect.taskId === orphanTask));
+  assert.equal(fs.existsSync(orphanEvidence), false);
+  assert.equal(fs.existsSync(danglingEvidence), true);
+  assert.equal(fs.existsSync(activeEvidence), true);
+
+  git(root, ['branch', '-D', `codex/${branchRetainedTask}`]);
+  const prunedRemaining = JSON.parse(command(
+    productRoot,
+    process.execPath,
+    [cli, 'worktree', 'prune', '--task', branchRetainedTask, '--target', root, '--json'],
+    0,
+    env,
+  ).stdout);
+  assert.equal(prunedRemaining.status, 'cleaned');
+  assert.deepEqual(prunedRemaining.removed.map((item: JsonObject) => item.taskId), [branchRetainedTask]);
+  assert.equal(fs.existsSync(danglingEvidence), false);
+  assert.equal(fs.existsSync(activeEvidence), true);
+
+  const doctorAfter = readDoctor();
+  assert.equal(doctorAfter.findings.some((item: JsonObject) => String(item.code).startsWith('worktree.')), false);
+  assert.equal(doctorAfter.health.ready, true, JSON.stringify(doctorAfter));
+});

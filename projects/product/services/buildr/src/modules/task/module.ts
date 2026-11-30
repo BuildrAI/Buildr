@@ -143,6 +143,8 @@ export function createWorktreeProviderModule(runtime: GitWorktreeRuntime) {
         'writeGitWorktreeEvidence',
         'listGitWorktreeEvidence',
         'probeGitWorktreeCheckoutFs',
+        'inspectOrphanGitWorktreeEvidence',
+        'pruneOrphanGitWorktreeEvidence',
         'planGitWorktrees',
         'prepareGitWorktrees',
         'inspectGitWorktrees',
@@ -152,7 +154,15 @@ export function createWorktreeProviderModule(runtime: GitWorktreeRuntime) {
         provides: {
           [TASK_WORKTREE_PROVIDER]: application,
         },
-        contributions: { cli: createGitWorktreeCliContributions(application as GitWorktreeCliRuntime) },
+        contributions: {
+          cli: createGitWorktreeCliContributions(application as GitWorktreeCliRuntime),
+          diagnostics: [Object.freeze({
+            id: 'task-worktree.diagnostics',
+            readModel: Object.freeze({
+              inspectOrphanGitWorktreeEvidence: application.inspectOrphanGitWorktreeEvidence,
+            }),
+          })],
+        },
       });
     },
   });
@@ -223,6 +233,19 @@ export function createGitWorktreeCliContributions(application: GitWorktreeCliRun
       ],
       match: ({ domain, action }: CliMatch) => domain === 'worktree' && action === 'inspect',
       run: (runtime: GitWorktreeCliRuntime, context: CliContext) => gitWorktreeCommand(application || runtime, 'inspect', context.argv.slice(4)),
+    },
+    {
+      key: 'worktree prune',
+      surface: 'agent-machine',
+      summary: '安全清理已确认工作树目录、Git worktree登记与对应本地任务分支均不存在的孤立provider evidence文件。',
+      help: [
+        'Usage: buildr worktree prune [--task <task-id>] [--dry-run] [--target <canonical-workspace>] [--json]',
+        '',
+        '在任务锁内复核全部成员目录不存在、Git worktree 未登记且对应本地分支不存在后，仅删除确认孤立的 .git/buildr/task-worktrees/<task-id>.json。',
+        '它绝不删除真实存在的工作树目录、已登记 worktree 或任何本地分支；存在残留分支、登记或损坏冲突时保留现场。',
+      ],
+      match: ({ domain, action }: CliMatch) => domain === 'worktree' && action === 'prune',
+      run: (runtime: GitWorktreeCliRuntime, context: CliContext) => gitWorktreeCommand(application || runtime, 'prune', context.argv.slice(4)),
     },
   ].map(Object.freeze));
 }

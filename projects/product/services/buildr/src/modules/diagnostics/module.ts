@@ -38,6 +38,9 @@ export function createSystemDoctorModule(runtime: any, {
       copy(installationApplication, ['buildInstallationInventory', 'releaseAwareness']);
       copy(workspaceApplication, ['diagnoseWorkspaceMetadata']);
       registerApplicationDoctor(composition);
+      const diagnostics = Object.freeze([...diagnosticContributions]);
+      const worktreeDiagnostics = diagnostics.find((item: any) => item?.id === 'task-worktree.diagnostics');
+      const inspectOrphanGitWorktreeEvidence = worktreeDiagnostics?.readModel?.inspectOrphanGitWorktreeEvidence ?? null;
       const doctorApplication = registerSystemDoctorApplication({
         discoverDoctorScopes: composition.discoverDoctorScopes,
         diagnoseProjectRegistry: composition.diagnoseProjectRegistry,
@@ -53,6 +56,7 @@ export function createSystemDoctorModule(runtime: any, {
         diagnoseSkillCapabilities: composition.diagnoseSkillCapabilities,
         diagnoseProjectVerification: composition.diagnoseProjectVerification,
         inspectPackageBuiltins: composition.inspectPackageBuiltins,
+        inspectOrphanGitWorktreeEvidence,
         finalizeDoctorResult: composition.finalizeDoctorResult,
         releaseAwareness: composition.releaseAwareness,
         assertAgentId: composition.assertAgentId,
@@ -66,7 +70,6 @@ export function createSystemDoctorModule(runtime: any, {
         SUPPORTED_AGENT_IDS: composition.SUPPORTED_AGENT_IDS,
         isSupportedAgent: composition.isSupportedAgent,
       });
-      const diagnostics = Object.freeze([...diagnosticContributions]);
       const application = Object.freeze({
         doctor: (input: import('./application/doctor-application.ts').DoctorInput) => doctorApplication.doctor(input),
         diagnoseWorkspaceStructuredStore: doctorApplication.diagnoseWorkspaceStructuredStore,

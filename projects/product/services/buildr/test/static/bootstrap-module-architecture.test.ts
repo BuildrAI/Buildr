@@ -220,7 +220,7 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     id: 'task-worktree-provider',
     requires: [TASK_QUERY_APPLICATION, WORKSPACE_QUERY],
     provides: [TASK_WORKTREE_PROVIDER],
-    contributions: { cli: ['worktree create', 'worktree cleanup', 'worktree inspect'], http: [], diagnostics: [] },
+    contributions: { cli: ['worktree create', 'worktree cleanup', 'worktree inspect', 'worktree prune'], http: [], diagnostics: ['task-worktree.diagnostics'] },
     lifecycle: 'none',
   }, {
     id: 'task-commits',
@@ -373,7 +373,7 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     'task create', 'task inspect', 'task list', 'task update', 'task activate', 'task complete', 'task abandon',
     'task work-context inspect', 'task work-context record', 'task work-context respond',
     'workbench',
-    'worktree create', 'worktree cleanup', 'worktree inspect',
+    'worktree create', 'worktree cleanup', 'worktree inspect', 'worktree prune',
     'task commits', 'task changed-files',
     'task materials inspect', 'task materials record', 'task materials write', 'task brief migrate',
     'agent-assets source inspect',
@@ -446,6 +446,11 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
   const webLifecycle: any = runtimeProvide(runtime, WEB_INSTANCE_LIFECYCLE);
   assert.equal(typeof webLifecycle.startBuildrWeb, 'function');
   assert.equal(typeof webLifecycle.manageBuildrWebPreview, 'function');
+
+  const worktreeDiagnostics: any = runtimeContributions(runtime, 'diagnostics').find((item: any) => item.id === 'task-worktree.diagnostics');
+  assert.equal(typeof worktreeDiagnostics?.readModel?.inspectOrphanGitWorktreeEvidence, 'function');
+  assert.equal(worktreeDiagnostics?.readModel?.pruneOrphanGitWorktreeEvidence, undefined);
+  assert.equal(worktreeDiagnostics?.readModel?.cleanupGitWorktrees, undefined);
 });
 
 test('System Installation module owns installation identity, update and npm Launcher boundaries', () => {

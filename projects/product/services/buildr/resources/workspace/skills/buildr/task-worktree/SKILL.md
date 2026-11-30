@@ -15,6 +15,7 @@ description: 按任务分流的默认隔离策略或用户要求，为任务创�
 buildr worktree create <task-id> --target <canonical-workspace> --branch <branch> --start-point <ref> [--include <selector>] --json
 buildr worktree inspect <task-id> --target <canonical-workspace> [--observed-checkouts <json-file>] --json
 buildr worktree cleanup <task-id> --target <canonical-workspace> --expected-source <selector>=<full-commit> --delivered-ref <selector>=<full-commit> [...] [--observed-checkouts <json-file>] --json
+buildr worktree prune [--task <task-id>] [--dry-run] --target <canonical-workspace> --json
 ```
 
 新建 root 固定为 `<workspace-root>/.worktrees/<task-id>`；独立 Project/Service repository 放在其 canonical nested source path。不得静默回退到 `/tmp`。
@@ -43,7 +44,7 @@ buildr worktree create <task-id> --target <canonical-workspace> --branch <existi
 
 创建、检查与清理按当前有效能力绑定（Capability Binding）交给已选提供者（Provider）。接手智能体（Agent）须核对任务授权、实际归属及当前 Git 身份；更换智能体（Agent）或缺少历史登记不能成为放弃接续的理由。已有证据冲突时保留现场；仅缺少证据时使用下方当前对象输入重新核验，不另建同任务副本、迁移或补造创建历史。绑定变化本身不转移资源归属，也不授权混用不兼容入口。
 
-创建前完整预检全部repository，部分创建失败保留完整成员与已完成效果，再次调用补齐未完成部分。预检发现已登记来源缺少真实代码时，只报告该代码库缺口并提醒用户是否按声明来源准备，不阻断其他健康来源的隔离。清理前Agent先核验完整交付，再成对提供全部受管repository的source与delivered完整提交；provider复核source版本、dirty、registration和delivered提交仍由非任务retained ref持有。
+创建前完整预检全部repository，部分创建失败保留完整成员与已完成效果，再次调用补齐未完成部分。预检发现已登记来源缺少真实代码时，只报告该代码库缺口并提醒用户是否按声明来源准备，不阻断其他健康来源的隔离。清理前Agent先核验完整交付，再成对提供全部受管repository的source与delivered完整提交；provider复核source版本、dirty、registration和delivered提交仍由非任务retained ref持有。`worktree prune` 只在工作树锁内复核全部成员目录不存在、Git worktree 未登记且对应本地任务分支不存在后才删除孤立 `.json` 证据文件，绝不删除任何活跃工作树、本地分支或损坏/冲突证据。
 
 本Skill不判断 Task 是否 ready、完成或业务成果是否等价，不准备 Runtime、CLI、依赖或 projection，不记录 Agent session，不管理Preview、容器或其他资源。验证交给`project-verification`，已选定Git Operation的写入安全交给`git-operations`，其他资源交给各自owner。
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 
 import { publishedPackageSha256, releaseCarrierBranchFor } from '../../../../../../../skills/buildr-release/scripts/release-git-convergence.ts';
@@ -265,4 +266,92 @@ test('formal branch deletion requires live Tag and retained source history, not 
     assert.deepEqual(result.effects, []);
     assert.equal(git(data.work, 'ls-remote', 'origin', 'refs/heads/release-0.1.0-rc.5'), before);
   }
+});
+
+test('closeout removes matching worktree evidence only after checkout and branch are gone while preserving active or retained evidence', (t: any) => {
+  const data: any = convergenceFixture();
+  t.after(() => fs.rmSync(data.root, { recursive: true, force: true }));
+  const version = '0.1.0-rc.5';
+  const carrier: any = releaseCarrierBranchFor(version, data.frozen.generation);
+  git(data.controller, 'branch', carrier, data.releaseCommit);
+  git(data.controller, 'push', 'origin', `${carrier}:${carrier}`);
+
+  const commonDir = path.resolve(data.controller, git(data.controller, 'rev-parse', '--git-common-dir'));
+  const evidenceDir = path.join(commonDir, 'buildr', 'task-worktrees');
+  fs.mkdirSync(evidenceDir, { recursive: true });
+  const writeEvidence = (taskId: string, checkoutPath: string, branch: string) => {
+    const file = path.join(evidenceDir, `${taskId}.json`);
+    fs.writeFileSync(file, JSON.stringify({
+      schemaVersion: 'buildr.git-worktree-evidence/v1',
+      taskId,
+      workspaceRoot: fs.realpathSync(data.controller),
+      branch,
+      planDigest: digest(taskId),
+      status: 'ready',
+      repositories: [{
+        selector: 'workspace',
+        entityType: 'workspace',
+        sourcePath: '.',
+        sourceRepository: fs.realpathSync(data.controller),
+        checkoutPath,
+        branch,
+        startPoint: data.releaseCommit,
+        head: data.releaseCommit,
+        clean: true,
+        registered: true,
+        remote: 'origin',
+        remoteUrl: null,
+        state: 'ready',
+        diagnostic: null,
+      }],
+      effects: [],
+      updatedAt: new Date().toISOString(),
+    }));
+    return file;
+  };
+
+  const releaseWorktree = path.join(data.root, 'wt-release-carrier');
+  git(data.controller, 'worktree', 'add', releaseWorktree, carrier);
+  const carrierEvidence = writeEvidence('release-carrier-task', fs.realpathSync(releaseWorktree), carrier);
+
+  const unrelatedWorktree = path.join(data.root, 'wt-unrelated-active');
+  git(data.controller, 'worktree', 'add', '-b', 'codex/unrelated-active', unrelatedWorktree, data.devCommit);
+  const activeEvidence = writeEvidence('unrelated-active', fs.realpathSync(unrelatedWorktree), 'codex/unrelated-active');
+
+  const retainedBranchWorktree = path.join(data.root, 'wt-retained-branch');
+  git(data.controller, 'worktree', 'add', '-b', 'codex/retained-branch-task', retainedBranchWorktree, data.devCommit);
+  const retainedEvidence = writeEvidence('retained-branch-task', fs.realpathSync(retainedBranchWorktree), 'codex/retained-branch-task');
+  git(data.controller, 'worktree', 'remove', retainedBranchWorktree);
+
+  const closed: any = closeoutReleaseGitResources({
+    repo: data.controller,
+    version,
+    generation: data.frozen.generation,
+    expectedCommit: data.releaseCommit,
+    authorizeCarrierCleanup: true,
+    authorizeLocalSelectionCleanup: true,
+    publicationEvidence: data.publicationEvidence,
+  });
+  assert.equal(closed.status, 'passed', JSON.stringify(closed));
+  assert.equal(fs.existsSync(releaseWorktree), false);
+  assert.equal(fs.existsSync(carrierEvidence), false);
+  assert.ok(closed.effects.some((item: any) => item.type === 'release-worktree-evidence-removed' && item.taskId === 'release-carrier-task'));
+  assert.equal(fs.existsSync(activeEvidence), true);
+  assert.equal(fs.existsSync(retainedEvidence), true);
+
+  const audit = fs.readFileSync(closed.auditFile, 'utf8').trim().split('\n').map((line: string) => JSON.parse(line));
+  assert.ok(audit.flatMap((entry: any) => entry.effects ?? []).some((item: any) => item.type === 'release-worktree-evidence-removed' && item.taskId === 'release-carrier-task'));
+
+  const repeated: any = closeoutReleaseGitResources({
+    repo: data.controller,
+    version,
+    generation: data.frozen.generation,
+    expectedCommit: data.releaseCommit,
+    authorizeCarrierCleanup: true,
+    authorizeLocalSelectionCleanup: true,
+    publicationEvidence: data.publicationEvidence,
+  });
+  assert.equal(repeated.status, 'passed', JSON.stringify(repeated));
+  assert.equal(repeated.action, 'already-cleaned');
+  assert.equal(repeated.identity, closed.identity);
 });

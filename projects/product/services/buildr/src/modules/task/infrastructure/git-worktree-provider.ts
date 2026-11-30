@@ -52,6 +52,8 @@ export type GitWorktreeProviderRuntime = GitWorktreeRuntime & {
   writeGitWorktreeEvidence: typeof writeGitWorktreeEvidencePlaceholder;
   listGitWorktreeEvidence(workspaceRoot: string): Array<{ file: string; evidence: GitWorktreeEvidence }>;
   probeGitWorktreeCheckoutFs(record: { sourceRepository: string; checkoutPath: string; branch: string }): boolean;
+  inspectOrphanGitWorktreeEvidence(workspaceRoot: string): OrphanWorktreeEvidenceInspection;
+  pruneOrphanGitWorktreeEvidence(input: PruneInput): WorktreePruneResult;
   planGitWorktrees: typeof planGitWorktreesPlaceholder;
   prepareGitWorktrees: typeof prepareGitWorktreesPlaceholder;
   inspectGitWorktrees: typeof inspectGitWorktreesPlaceholder;
@@ -86,6 +88,7 @@ type PersistedEffect =
   | { type: 'legacy-provider-evidence-migrated'; taskId: string };
 type WorktreeEffect = {
   type: string;
+  taskId?: string;
   selector?: string;
   checkoutPath?: string;
   branch?: string;
@@ -139,6 +142,51 @@ type CleanupCheck = RepositoryEvidence & WorktreeIdentity & {
   reviewedDelivery: GitWorktreeReviewedDelivery | null;
   integratedRef: string | null;
   checkoutExists: boolean;
+};
+type OrphanWorktreeRepositoryCheck = {
+  selector: string;
+  sourceRepository: string;
+  checkoutPath: string;
+  branch: string;
+  checkoutExists: boolean;
+  registered: boolean | null;
+  branchExists: boolean | null;
+};
+type OrphanWorktreeEvidenceItem = {
+  taskId: string;
+  file: string;
+  relativePath: string;
+  branch: string;
+  disposition: 'cleanable' | 'retained';
+  reasons: string[];
+  repositories: OrphanWorktreeRepositoryCheck[];
+};
+type OrphanWorktreeEvidenceDiagnostic = {
+  code: 'worktree.evidence_invalid' | 'worktree.evidence_conflict';
+  message: string;
+  path: string | null;
+  relativePath: string | null;
+  taskId: string | null;
+};
+type OrphanWorktreeEvidenceInspection = {
+  items: OrphanWorktreeEvidenceItem[];
+  diagnostics: OrphanWorktreeEvidenceDiagnostic[];
+};
+type PruneInput = {
+  workspaceRoot: string;
+  taskId?: string | null;
+  dryRun?: boolean;
+};
+type WorktreePruneEntry = {
+  taskId: string;
+  path: string;
+  reasons?: string[];
+};
+type WorktreePruneResult = WorktreeResult & {
+  dryRun: boolean;
+  candidates: WorktreePruneEntry[];
+  removed: WorktreePruneEntry[];
+  retained: WorktreePruneEntry[];
 };
 
 const TASK_ID_PATTERN = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/;
@@ -566,9 +614,7 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
     return resolved;
   }
 
-  /** Filesystem evidence enumeration for readers; proof still belongs to inspect/prepare/cleanup. */
-  function listGitWorktreeEvidence(workspaceRoot: string): Array<{ file: string; evidence: GitWorktreeEvidence }> {
-    const root = canonicalEvidenceWorkspaceRootFs(workspaceRoot);
+  function collectFsEvidenceDirectories(root: string, { tolerant = false }: { tolerant?: boolean } = {}): string[] {
     const directories: string[] = [];
     const addRepository = (repository: string | null) => {
       if (!repository) return;
@@ -588,7 +634,8 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
     addLocation('.');
     // Mirrors discoverEvidenceDirectories: an unreadable registry is tolerated only
     // while the workspace root itself is a Git repository that can anchor evidence.
-    const rootIsGit = fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false }) && !fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })!.isSymbolicLink();
+    const rootMarker = fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false });
+    const rootIsGit = Boolean(rootMarker && !rootMarker.isSymbolicLink());
     try {
       const projects = runtime.readProjectRegistryRecord(root);
       if (projects.registry.migrationRequired) throw new Error('Project registry migration is required.');
@@ -599,8 +646,15 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
         } catch { /* Unreadable service registry only narrows discovery for that project. */ }
       }
     } catch (error) {
-      if (!rootIsGit) throw Object.assign(new Error(`工作树证据来源发现尚未完整：${errorMessage(error)}`), { code: 'git_worktree_evidence_discovery_incomplete' });
+      if (!rootIsGit && !tolerant) throw Object.assign(new Error(`工作树证据来源发现尚未完整：${errorMessage(error)}`), { code: 'git_worktree_evidence_discovery_incomplete' });
     }
+    return directories;
+  }
+
+  /** Filesystem evidence enumeration for readers; proof still belongs to inspect/prepare/cleanup. */
+  function listGitWorktreeEvidence(workspaceRoot: string): Array<{ file: string; evidence: GitWorktreeEvidence }> {
+    const root = canonicalEvidenceWorkspaceRootFs(workspaceRoot);
+    const directories = collectFsEvidenceDirectories(root);
     const found = new Map<string, { file: string; evidence: GitWorktreeEvidence }>();
     const scanned = new Set<string>();
     const scan = (directory: string) => {
@@ -629,6 +683,178 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
       }
     }
     return [...found.values()];
+  }
+
+  function evidenceRelativePath(root: string, filePath: string): string {
+    const relative = path.relative(root, filePath).split(path.sep).join('/');
+    return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? relative : filePath;
+  }
+
+  function inspectOrphanGitWorktreeEvidence(workspaceRoot: string): OrphanWorktreeEvidenceInspection {
+    const root = canonicalEvidenceWorkspaceRootFs(workspaceRoot);
+    const pendingDirectories = collectFsEvidenceDirectories(root, { tolerant: true });
+    const scannedDirectories: string[] = [];
+    const found = new Map<string, { file: string; evidence: GitWorktreeEvidence }>();
+    const excludedTasks = new Set<string>();
+    const diagnostics: OrphanWorktreeEvidenceDiagnostic[] = [];
+    const recordDiagnostic = (entry: Omit<OrphanWorktreeEvidenceDiagnostic, 'relativePath'>) => {
+      if (entry.taskId) {
+        excludedTasks.add(entry.taskId);
+        found.delete(entry.taskId);
+      }
+      diagnostics.push({
+        ...entry,
+        relativePath: entry.path ? evidenceRelativePath(root, entry.path) : null,
+      });
+    };
+    const enqueueDirectory = (directory: string) => {
+      if (!scannedDirectories.some((candidate) => sameFilesystemPath(candidate, directory))
+          && !pendingDirectories.some((candidate) => sameFilesystemPath(candidate, directory))) {
+        pendingDirectories.push(directory);
+      }
+    };
+
+    while (pendingDirectories.length > 0) {
+      const directory = pendingDirectories.shift()!;
+      if (scannedDirectories.some((candidate) => sameFilesystemPath(candidate, directory))) continue;
+      scannedDirectories.push(directory);
+      const stat = fs.lstatSync(directory, { throwIfNoEntry: false });
+      if (!stat) continue;
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        recordDiagnostic({
+          code: 'worktree.evidence_invalid',
+          message: `工作树证据目录必须是普通目录：${evidenceRelativePath(root, directory)}`,
+          path: directory,
+          taskId: null,
+        });
+        continue;
+      }
+      const entries = fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name));
+      for (const entry of entries) {
+        if (!entry.name.endsWith('.json') || !TASK_ID_PATTERN.test(entry.name.slice(0, -5))) continue;
+        const taskId = entry.name.slice(0, -5);
+        const file = path.join(directory, entry.name);
+        if (entry.isSymbolicLink() || !entry.isFile()) {
+          recordDiagnostic({
+            code: 'worktree.evidence_invalid',
+            message: `任务 ${taskId} 的工作树证据不是正规文件，已保留现场。`,
+            path: file,
+            taskId,
+          });
+          continue;
+        }
+        if (excludedTasks.has(taskId)) continue;
+        if (found.has(taskId)) {
+          recordDiagnostic({
+            code: 'worktree.evidence_conflict',
+            message: `任务 ${taskId} 存在多份工作树证据，请手工核对，不能自动清理。`,
+            path: file,
+            taskId,
+          });
+          continue;
+        }
+        try {
+          const parsed = readEvidenceFile(file, root, taskId);
+          found.set(taskId, parsed);
+          for (const repository of parsed.evidence.repositories) {
+            try {
+              const common = fsCommonDirectory(repository.sourceRepository);
+              if (common) enqueueDirectory(path.join(common, 'buildr', 'task-worktrees'));
+            } catch { /* Source repositories that no longer resolve stay local to their record. */ }
+          }
+        } catch (error) {
+          recordDiagnostic({
+            code: 'worktree.evidence_invalid',
+            message: `任务 ${taskId} 的工作树证据损坏或身份不匹配：${errorMessage(error)}`,
+            path: file,
+            taskId,
+          });
+        }
+      }
+    }
+
+    const listedCache = new Map<string, WorktreeListEntry[] | null>();
+    const branchCache = new Map<string, boolean | null>();
+    const readListed = (sourceRepository: string): WorktreeListEntry[] | null => {
+      const key = path.resolve(sourceRepository);
+      if (!listedCache.has(key)) {
+        if (!fs.lstatSync(sourceRepository, { throwIfNoEntry: false })?.isDirectory()) {
+          listedCache.set(key, null);
+        } else {
+          const listed = git(sourceRepository, ['worktree', 'list', '--porcelain']);
+          listedCache.set(key, listed.status === 0 ? parseGitWorktreeList(listed.stdout) : null);
+        }
+      }
+      return listedCache.get(key) ?? null;
+    };
+    const readBranchExists = (sourceRepository: string, branch: string): boolean | null => {
+      const key = `${path.resolve(sourceRepository)}\0${branch}`;
+      if (!branchCache.has(key)) {
+        if (!fs.lstatSync(sourceRepository, { throwIfNoEntry: false })?.isDirectory()) {
+          branchCache.set(key, null);
+        } else {
+          const branchCheck = git(sourceRepository, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]);
+          branchCache.set(key, branchCheck.status === 0 ? true : branchCheck.status === 1 ? false : null);
+        }
+      }
+      return branchCache.get(key) ?? null;
+    };
+
+    const items: OrphanWorktreeEvidenceItem[] = [];
+    for (const [taskId, { file, evidence }] of [...found.entries()].sort((left, right) => left[0].localeCompare(right[0]))) {
+      const fsStates = evidence.repositories.map((record) => ({
+        record,
+        checkoutExists: fs.lstatSync(record.checkoutPath, { throwIfNoEntry: false }) !== undefined,
+      }));
+      // Healthy active worktrees skip all Git subprocesses.
+      if (fsStates.every((entry) => entry.checkoutExists)) continue;
+
+      const reasons: string[] = [];
+      const repositories: OrphanWorktreeRepositoryCheck[] = [];
+      for (const { record, checkoutExists } of fsStates) {
+        if (checkoutExists) {
+          reasons.push('checkout-still-exists');
+          repositories.push({
+            selector: record.selector,
+            sourceRepository: record.sourceRepository,
+            checkoutPath: record.checkoutPath,
+            branch: record.branch,
+            checkoutExists: true,
+            registered: null,
+            branchExists: null,
+          });
+          continue;
+        }
+        const listed = readListed(record.sourceRepository);
+        const registered = listed === null ? null : listed.some((item) => sameFilesystemPath(item.path, record.checkoutPath));
+        if (listed === null) reasons.push('source-repository-unavailable');
+        else if (registered) reasons.push('worktree-still-registered');
+        const branchExists = readBranchExists(record.sourceRepository, record.branch);
+        if (branchExists === true) reasons.push('local-branch-retained');
+        else if (branchExists === null) reasons.push('branch-status-unknown');
+        repositories.push({
+          selector: record.selector,
+          sourceRepository: record.sourceRepository,
+          checkoutPath: record.checkoutPath,
+          branch: record.branch,
+          checkoutExists: false,
+          registered,
+          branchExists,
+        });
+      }
+      const uniqueReasons = [...new Set(reasons)];
+      items.push({
+        taskId,
+        file,
+        relativePath: evidenceRelativePath(root, file),
+        branch: evidence.branch,
+        disposition: uniqueReasons.length === 0 ? 'cleanable' : 'retained',
+        reasons: uniqueReasons,
+        repositories,
+      });
+    }
+
+    return { items, diagnostics };
   }
 
   /**
@@ -1057,6 +1283,160 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
     }
   }
 
+  function pruneResult(
+    status: OperationStatus,
+    taskId: string,
+    dryRun: boolean,
+    candidates: WorktreePruneEntry[],
+    removed: WorktreePruneEntry[],
+    retained: WorktreePruneEntry[],
+    effects: WorktreeEffect[] = [],
+    diagnostic: WorktreeDiagnostic | null = null,
+    nextActions: string[] = [],
+  ): WorktreePruneResult {
+    return withJsonSchema(PUBLIC_JSON_SCHEMAS.gitWorktreeResult, {
+      operation: 'prune',
+      status,
+      taskId,
+      evidencePath: null,
+      repositories: [],
+      dryRun,
+      candidates,
+      removed,
+      retained,
+      effects,
+      diagnostic,
+      nextActions,
+    });
+  }
+
+  function pruneOrphanGitWorktreeEvidence({ workspaceRoot, taskId = null, dryRun = false }: PruneInput): WorktreePruneResult {
+    const requestedTask = taskId ?? '*';
+    const isDryRun = dryRun === true;
+    const effects: WorktreeEffect[] = [];
+    const removed: WorktreePruneEntry[] = [];
+    const retained: WorktreePruneEntry[] = [];
+    try {
+      const root = canonicalEvidenceWorkspaceRoot(runtime.assertCanonicalTaskWorkspace(workspaceRoot));
+      if (taskId !== null && taskId !== undefined && !TASK_ID_PATTERN.test(taskId)) {
+        return pruneResult('blocked', requestedTask, isDryRun, [], [], [], [], { code: 'git_worktree_invalid_task_id', message: `Invalid task id: ${taskId}` }, ['请提供合法的 Task ID 后重试。']);
+      }
+      const inspection = inspectOrphanGitWorktreeEvidence(root);
+      if (taskId) {
+        const diagnostic = inspection.diagnostics.find((entry) => entry.taskId === taskId);
+        if (diagnostic) {
+          retained.push({ taskId, path: diagnostic.path ?? '', reasons: [diagnostic.code] });
+          return pruneResult('blocked', taskId, isDryRun, [], [], retained, [], { code: 'git_worktree_orphan_not_confirmed', message: diagnostic.message }, ['请保留现场并手工核对重复或损坏的工作树证据文件，不能自动清理。']);
+        }
+        const matched = inspection.items.find((entry) => entry.taskId === taskId);
+        if (matched && matched.disposition === 'retained') {
+          retained.push({ taskId, path: matched.file, reasons: matched.reasons });
+          return pruneResult(
+            'blocked',
+            taskId,
+            isDryRun,
+            [],
+            [],
+            retained,
+            [],
+            { code: 'git_worktree_orphan_not_confirmed', message: `任务 ${taskId} 仍保留目录、Git 登记或本地分支（${matched.reasons.join(', ')}），不能作为孤立证据清理。` },
+            [`请运行 buildr worktree inspect ${taskId} --target ${root} --json 核对分支与登记状态。`],
+          );
+        }
+        if (!matched) {
+          const active = readGitWorktreeEvidence(root, taskId, { optional: true });
+          if (active) {
+            retained.push({ taskId, path: active.file, reasons: ['checkout-still-exists'] });
+            return pruneResult(
+              'blocked',
+              taskId,
+              isDryRun,
+              [],
+              [],
+              retained,
+              [],
+              { code: 'git_worktree_orphan_not_confirmed', message: `任务 ${taskId} 的工作树目录仍存在，不能作为孤立证据清理。` },
+              [`请运行 buildr worktree inspect ${taskId} --target ${root} --json 查看活跃工作树状态。`],
+            );
+          }
+          return pruneResult(isDryRun ? 'ready' : 'cleaned', taskId, isDryRun, [], [], [], []);
+        }
+      }
+
+      if (!taskId) {
+        for (const item of inspection.items) {
+          if (item.disposition === 'retained') retained.push({ taskId: item.taskId, path: item.file, reasons: item.reasons });
+        }
+      }
+      const cleanable = inspection.items.filter((item) => item.disposition === 'cleanable' && (!taskId || item.taskId === taskId));
+      const candidates: WorktreePruneEntry[] = cleanable.map((item) => ({ taskId: item.taskId, path: item.file }));
+      if (isDryRun) return pruneResult('ready', requestedTask, true, candidates, [], retained, []);
+
+      for (const item of cleanable) {
+        withTaskWorktreeLock(workspaceRoot, item.taskId, () => {
+          const stat = fs.lstatSync(item.file, { throwIfNoEntry: false });
+          if (!stat) return;
+          if (stat.isSymbolicLink() || !stat.isFile()) {
+            retained.push({ taskId: item.taskId, path: item.file, reasons: ['evidence-invalid-after-lock'] });
+            return;
+          }
+          let latest: { file: string; evidence: GitWorktreeEvidence };
+          try {
+            latest = readEvidenceFile(item.file, root, item.taskId);
+          } catch {
+            retained.push({ taskId: item.taskId, path: item.file, reasons: ['evidence-invalid-after-lock'] });
+            return;
+          }
+          const lockReasons: string[] = [];
+          for (const record of latest.evidence.repositories) {
+            if (fs.lstatSync(record.checkoutPath, { throwIfNoEntry: false }) !== undefined) {
+              lockReasons.push('checkout-still-exists');
+              continue;
+            }
+            if (!fs.lstatSync(record.sourceRepository, { throwIfNoEntry: false })?.isDirectory()) {
+              lockReasons.push('source-repository-unavailable');
+              continue;
+            }
+            const listed = git(record.sourceRepository, ['worktree', 'list', '--porcelain']);
+            if (listed.status !== 0) lockReasons.push('source-repository-unavailable');
+            else if (parseGitWorktreeList(listed.stdout).some((entry) => sameFilesystemPath(entry.path, record.checkoutPath))) {
+              lockReasons.push('worktree-still-registered');
+            }
+            const branchCheck = git(record.sourceRepository, ['show-ref', '--verify', '--quiet', `refs/heads/${record.branch}`]);
+            if (branchCheck.status === 0) lockReasons.push('local-branch-retained');
+            else if (branchCheck.status !== 1) lockReasons.push('branch-status-unknown');
+          }
+          if (lockReasons.length > 0) {
+            retained.push({ taskId: item.taskId, path: item.file, reasons: [...new Set(lockReasons)] });
+            return;
+          }
+          runtime.removePath(item.file);
+          removed.push({ taskId: item.taskId, path: item.file });
+          effects.push({ type: 'orphan-provider-evidence-removed', taskId: item.taskId, path: item.file });
+        });
+      }
+
+      if (taskId && retained.length > 0) {
+        const entry = retained.find((item) => item.taskId === taskId)!;
+        return pruneResult(
+          'blocked',
+          taskId,
+          false,
+          candidates,
+          removed,
+          retained,
+          effects,
+          { code: 'git_worktree_orphan_not_confirmed', message: `任务 ${taskId} 在锁定复核时已不满足孤立条件（${(entry.reasons || []).join(', ')}），已保留现场。` },
+          [`请运行 buildr worktree inspect ${taskId} --target ${root} --json 核对最新状态。`],
+        );
+      }
+      return pruneResult('cleaned', requestedTask, false, candidates, removed, retained, effects);
+    } catch (error) {
+      const code = error instanceof Error && typeof Reflect.get(error, 'code') === 'string' ? String(Reflect.get(error, 'code')) : 'git_worktree_prune_failed';
+      return pruneResult('blocked', requestedTask, isDryRun, [], removed, retained, effects, { code, message: errorMessage(error) }, ['核对工作空间身份与工作树证据后重试。']);
+    }
+  }
+
   return Object.assign(runtime, {
     gitWorktreeEvidenceDirectories,
     createGitWorktreeEvidenceReader,
@@ -1065,6 +1445,8 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
     writeGitWorktreeEvidence,
     listGitWorktreeEvidence,
     probeGitWorktreeCheckoutFs,
+    inspectOrphanGitWorktreeEvidence,
+    pruneOrphanGitWorktreeEvidence,
     planGitWorktrees,
     prepareGitWorktrees,
     inspectGitWorktrees,
