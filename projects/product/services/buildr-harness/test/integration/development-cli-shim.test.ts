@@ -21,6 +21,28 @@ function runGit(root: string, args: string[]): string {
   return result.stdout.trim();
 }
 
+function shimPath(...directories: string[]): string {
+  const git = process.platform === 'win32' ? 'git.exe' : 'git';
+  const gitDirectory = (process.env.PATH ?? '').split(path.delimiter)
+    .find(directory => path.isAbsolute(directory) && fs.existsSync(path.join(directory, git)));
+  assert.ok(gitDirectory, 'the source fixture needs Git on its isolated PATH');
+  return [...directories, path.dirname(process.execPath), gitDirectory].join(path.delimiter);
+}
+
+function runShim(command: string, args: readonly string[], cwd: string, environment: NodeJS.ProcessEnv) {
+  if (process.platform !== 'win32') {
+    return spawnSync(command, args, { cwd, env: environment, encoding: 'utf8' });
+  }
+  const cmd = process.env.ComSpec ?? 'cmd.exe';
+  const line = [command, ...args].map(value => `"${value}"`).join(' ');
+  return spawnSync(cmd, ['/d', '/s', '/c', `"${line}"`], {
+    cwd,
+    env: { SystemRoot: process.env.SystemRoot, ComSpec: cmd, ...environment },
+    encoding: 'utf8',
+    windowsVerbatimArguments: true,
+  });
+}
+
 function initGit(root: string): void {
   runGit(root, ['init', '-q']);
   runGit(root, ['config', 'user.name', 'Buildr Fixture']);
@@ -174,7 +196,7 @@ test('ExecutorStorage injects dev-cli-bin only for registered development profil
 });
 
 test('development session shim bypasses broken/absent global npm for development workspaces and delegates global or released commands cleanly', (t) => {
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-dev-shim-routing-')));
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'buildr dev-shim-routing-')));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
 
   const devDataRoot = path.join(base, 'dev-data');
@@ -197,13 +219,13 @@ test('development session shim bypasses broken/absent global npm for development
     configRoot: path.join(storageRoot, 'connections', 'codex'),
     environment: {
       HOME: base,
-      PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter),
+      PATH: shimPath(),
       BUILDR_NPM_ENTRY_PATH: '/stale/npm/bin/buildr.mjs',
     },
   }).environment;
   const shimCommand = path.join(storageRoot, 'toolchains', 'dev-cli-bin', process.platform === 'win32' ? 'buildr.cmd' : 'buildr');
 
-  const devRun = spawnSync(shimCommand, ['future-cmd', '中文 参数'], { cwd: devWorkspace, env: noGlobalEnv, encoding: 'utf8' });
+  const devRun = runShim(shimCommand, ['future-cmd', '中文 参数'], devWorkspace, noGlobalEnv);
   assert.equal(devRun.status, 0, devRun.stderr);
   const devOutput = JSON.parse(devRun.stdout);
   assert.equal(devOutput.source, 'development');
@@ -215,17 +237,12 @@ test('development session shim bypasses broken/absent global npm for development
 
   // Bare `buildr` lookup via PATH resolves to dev-cli-bin first without needing an absolute shim path.
   const bareCommand = process.platform === 'win32' ? 'buildr.cmd' : 'buildr';
-  const bareRun = spawnSync(bareCommand, ['bare-cmd'], {
-    cwd: devWorkspace,
-    env: noGlobalEnv,
-    encoding: 'utf8',
-    shell: process.platform === 'win32',
-  });
+  const bareRun = runShim(bareCommand, ['bare-cmd'], devWorkspace, noGlobalEnv);
   assert.equal(bareRun.status, 0, bareRun.stderr);
   assert.equal(JSON.parse(bareRun.stdout).source, 'development');
   assert.deepEqual(JSON.parse(bareRun.stdout).argv, ['bare-cmd']);
 
-  const unregRun = spawnSync(shimCommand, ['init', '--name', 'fresh'], { cwd: unregisteredDir, env: noGlobalEnv, encoding: 'utf8' });
+  const unregRun = runShim(shimCommand, ['init', '--name', 'fresh'], unregisteredDir, noGlobalEnv);
   assert.equal(unregRun.status, 0, unregRun.stderr);
   assert.equal(JSON.parse(unregRun.stdout).source, 'development');
 
@@ -249,12 +266,12 @@ test('development session shim bypasses broken/absent global npm for development
     environment: {
       HOME: base,
       BUILDR_APP_DATA_DIR: devDataRoot,
-      PATH: [downstreamBin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter),
+      PATH: shimPath(downstreamBin),
     },
   }).environment;
 
   // Even with a broken/different global buildr on PATH, dev workspace still goes directly to local dev checkout!
-  const devStillDirect = spawnSync(shimCommand, ['task', 'list', '--json'], { cwd: devWorkspace, env: withGlobalEnv, encoding: 'utf8' });
+  const devStillDirect = runShim(shimCommand, ['task', 'list', '--json'], devWorkspace, withGlobalEnv);
   assert.equal(devStillDirect.status, 0, devStillDirect.stderr);
   assert.equal(JSON.parse(devStillDirect.stdout).source, 'development');
 
@@ -267,7 +284,7 @@ test('development session shim bypasses broken/absent global npm for development
     [['task', 'list', '--json'], releasedWorkspace],
     [['web', '--target', releasedWorkspace], devWorkspace],
   ] as const) {
-    const delegated = spawnSync(shimCommand, [...args], { cwd, env: withGlobalEnv, encoding: 'utf8' });
+    const delegated = runShim(shimCommand, args, cwd, withGlobalEnv);
     assert.equal(delegated.status, 0, `${args.join(' ')}: ${delegated.stderr}`);
     const payload = JSON.parse(delegated.stdout);
     assert.equal(payload.source, 'downstream');
@@ -283,7 +300,7 @@ test('development session shim bypasses broken/absent global npm for development
     roots: [releasedWorkspace, devWorkspace],
     lastOpenedRoot: devWorkspace,
   });
-  const conflictRun = spawnSync(shimCommand, ['task', 'list'], { cwd: devWorkspace, env: withGlobalEnv, encoding: 'utf8' });
+  const conflictRun = runShim(shimCommand, ['task', 'list'], devWorkspace, withGlobalEnv);
   assert.notEqual(conflictRun.status, 0);
   assert.match(conflictRun.stderr, /workspace_cli\.management_conflict/);
 
@@ -293,14 +310,14 @@ test('development session shim bypasses broken/absent global npm for development
     lastOpenedRoot: releasedWorkspace,
   });
   fs.writeFileSync(dev.sourceFile, '{broken');
-  const corruptRun = spawnSync(shimCommand, ['task', 'list'], { cwd: devWorkspace, env: withGlobalEnv, encoding: 'utf8' });
+  const corruptRun = runShim(shimCommand, ['task', 'list'], devWorkspace, withGlobalEnv);
   assert.notEqual(corruptRun.status, 0);
   assert.match(corruptRun.stderr, /workspace_cli\.development_unavailable/);
 });
 
 test('compiled development-cli-environment emits executable .js shim wrapper', async (t) => {
   const { prepareDevelopmentCliEnvironment: prepareCompiled } = await import('../../build/storage/development-cli-environment.js');
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-dev-shim-compiled-')));
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-dev-shim-compiled-')));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
 
   const devDataRoot = path.join(base, 'dev-data');
@@ -311,7 +328,7 @@ test('compiled development-cli-environment emits executable .js shim wrapper', a
 
   const compiledEnv = prepareCompiled(storageRoot, 'development', {
     HOME: base,
-    PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter),
+    PATH: shimPath(),
   });
   const shimDir = path.join(storageRoot, 'toolchains', 'dev-cli-bin');
   const wrapper = path.join(shimDir, process.platform === 'win32' ? 'buildr.cmd' : 'buildr');
@@ -319,7 +336,7 @@ test('compiled development-cli-environment emits executable .js shim wrapper', a
   assert.match(wrapperText, /build[\\/]process[\\/]development-cli-shim\.js/);
   assert.equal(compiledEnv.PATH?.split(path.delimiter)[0], shimDir);
 
-  const run = spawnSync(wrapper, ['compiled-check'], { cwd: devWorkspace, env: compiledEnv, encoding: 'utf8' });
+  const run = runShim(wrapper, ['compiled-check'], devWorkspace, compiledEnv);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(JSON.parse(run.stdout).source, 'development');
   assert.deepEqual(JSON.parse(run.stdout).argv, ['compiled-check']);

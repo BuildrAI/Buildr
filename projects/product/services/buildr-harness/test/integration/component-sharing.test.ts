@@ -11,6 +11,7 @@ import { ConversationRepository } from '../../src/persistence/conversation-repos
 import { migrateToolCache } from '../../src/storage/cache-migration.ts';
 import { StorageMaintenance } from '../../src/process/storage-maintenance.ts';
 import { discoverHomeStorage } from '../../src/storage/home-discovery.ts';
+import { cloneFile } from '../../src/storage/clone-file.ts';
 import { maintainComponentSharing, npmComponentFiles, shareComponentFile, type ComponentSharingState } from '../../src/storage/component-sharing.ts';
 import { runtimeObjectCandidates } from '../../src/storage/runtime-objects.ts';
 import { verifiedYarnCacheEntry } from '../../src/storage/tool-cache.ts';
@@ -20,6 +21,45 @@ import { storageCandidate, removeCacheBatch } from '../../src/storage/files.ts';
 const unused={complete:true,paths:[]};
 const write=(file:string,body:string|Buffer)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,body);};
 function fixture(t:test.TestContext){const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'component-sharing-')));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));return root;}
+
+function cloneUnavailable(error: unknown): boolean {
+  return error instanceof Error && (error.message === 'component_clone_unavailable' ||
+    ['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'ENOTTY'].includes((error as NodeJS.ErrnoException).code ?? ''));
+}
+
+function supportsForcedClone(root: string): boolean {
+  const source = path.join(root, 'clone-probe-source'), target = path.join(root, 'clone-probe-target');
+  fs.writeFileSync(source, 'clone fixture');
+  try {
+    cloneFile(source, target);
+    return true;
+  } catch (error) {
+    if (!cloneUnavailable(error)) throw error;
+    return false;
+  } finally {
+    fs.rmSync(target, { force: true });
+    fs.rmSync(source);
+  }
+}
+
+function policyFixture(t: test.TestContext): string {
+  const root = fixture(t);
+  if (supportsForcedClone(root) || process.platform === 'darwin') return root;
+  // An independent fixture inode exercises publication and rechecks on filesystems
+  // without a forced clone. The native test below exercises the actual clone boundary.
+  const copy = fs.copyFileSync;
+  t.mock.method(fs, 'copyFileSync', (source, target, flags = 0) => {
+    if (!(flags & fs.constants.COPYFILE_FICLONE_FORCE)) return copy(source, target, flags);
+    for (const file of [source, target]) {
+      assert.equal(typeof file, 'string');
+      const relative = path.relative(root, file as string);
+      assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative));
+    }
+    assert.ok(flags & fs.constants.COPYFILE_EXCL);
+    copy(source, target, flags & ~fs.constants.COPYFILE_FICLONE_FORCE);
+  });
+  return root;
+}
 function archive(entries:Record<string,string>){
   const chunks:Buffer[]=[];
   for(const [name,body]of Object.entries(entries)){
@@ -63,19 +103,26 @@ test('large HOME resumes within a directory and eventually discovers later insta
   assert.ok(found,'a small per-pass budget must progress beyond the same first files');
 });
 
-test('writable clone views preserve mode, bytes, path and isolate modifications',t=>{
-  if(process.platform!=='darwin'&&process.platform!=='linux'){t.skip('filesystem clone required');return;}
+test('native clone support isolates writable views or retains the original file',t=>{
   const root=fixture(t),first=install(root,'codex'),second=install(root,'dsh');
   const original=fs.readFileSync(first.file);fs.chmodSync(first.file,0o755);
+  const mode=fs.statSync(first.file).mode&0o777;
+  if(!supportsForcedClone(root)){
+    assert.throws(()=>shareComponentFile(root,first.file,first.owner,()=>unused),cloneUnavailable);
+    assert.deepEqual(fs.readFileSync(first.file),original);
+    assert.equal(fs.statSync(first.file).mode&0o777,mode);
+    assert.equal(fs.existsSync(path.join(root,'toolchains/component-views')),false);
+    return;
+  }
   assert.equal(shareComponentFile(root,first.file,first.owner,()=>unused),true);
   assert.equal(shareComponentFile(root,second.file,second.owner,()=>unused),true);
   assert.notEqual(fs.statSync(first.file).ino,fs.statSync(second.file).ino);
-  assert.equal(fs.statSync(first.file).mode&0o777,0o755);assert.deepEqual(fs.readFileSync(first.file),original);
+  assert.equal(fs.statSync(first.file).mode&0o777,mode);assert.deepEqual(fs.readFileSync(first.file),original);
   write(first.file,'private mutation');assert.deepEqual(fs.readFileSync(second.file),original);
 });
 
 test('active components retry automatically and bounded file progress reaches unchanged reuse',t=>{
-  const root=fixture(t),item=install(root,'qoder');let active=true;let state:ComponentSharingState|undefined;
+  const root=policyFixture(t),item=install(root,'qoder');let active=true;let state:ComponentSharingState|undefined;
   const observe=()=>active?{complete:true,paths:[item.file]}:unused;
   let result=maintainComponentSharing(root,[item.lock],[],state,{observe,budgetMs:10000,maximumFiles:1});state=result.state;
   assert.equal(result.reusedFiles,0);assert.match(result.observations[0]!.reason,/in_use/);active=false;
@@ -85,25 +132,27 @@ test('active components retry automatically and bounded file progress reaches un
 });
 
 test('known cache sharing resumes, reuses completed views and never follows external symlinks',t=>{
-  const root=fixture(t),owner=path.join(root,'connections/dsh'),cache=path.join(owner,'cache/node-compile');
+  const root=policyFixture(t),owner=path.join(root,'connections/dsh'),cache=path.join(owner,'cache/node-compile');
   for(let i=0;i<4;i++)write(path.join(cache,String(i)),'same body '+i);
   fs.chmodSync(path.join(cache,'0'),0o755);
+  const mode=fs.statSync(path.join(cache,'0')).mode&0o777;
   const item=storageCandidate(root,'cache',cache,owner,unused,Infinity);let state:ComponentSharingState|undefined;let count=0;
   for(let i=0;i<6;i++){const result=maintainComponentSharing(root,[],[item],state,{observe:()=>unused,budgetMs:10000,maximumFiles:1});state=result.state;count+=result.reusedFiles;}
-  assert.equal(count,4);assert.equal(fs.statSync(path.join(root,'toolchains/cache/node-compile/0')).mode&0o777,0o755);
-  const secret=path.join(fixture(t),'secret');write(secret,'secret');fs.symlinkSync(secret,path.join(cache,'z-link'));
+  assert.equal(count,4);assert.equal(fs.statSync(path.join(root,'toolchains/cache/node-compile/0')).mode&0o777,mode);
+  const outside=fixture(t),secret=path.join(outside,'secret');write(secret,'secret');
+  fs.symlinkSync(outside,path.join(cache,'z-link'),process.platform==='win32'?'junction':'dir');
   const result=maintainComponentSharing(root,[],[item],state,{observe:()=>unused,budgetMs:10000});assert.ok(result.observations.some(x=>x.reason==='component_cache_link_retained'));assert.equal(fs.readFileSync(secret,'utf8'),'secret');
 });
 
 test('a source changed at deletion recheck is retained with its new bytes',t=>{
-  const root=fixture(t),item=install(root,'codex');let observations=0;
+  const root=policyFixture(t),item=install(root,'codex');let observations=0;
   const observe=()=>{if(++observations===2)write(item.file,'new user bytes');return unused;};
   assert.equal(shareComponentFile(root,item.file,item.owner,observe),false);assert.equal(fs.readFileSync(item.file,'utf8'),'new user bytes');
   assert.ok(!fs.readdirSync(path.dirname(item.file)).some(name=>name.startsWith('.component-')));
 });
 
 test('clone views keep content objects referenced and release only after view content changes',t=>{
-  const root=fixture(t),item=install(root,'codex');
+  const root=policyFixture(t),item=install(root,'codex');
   assert.equal(shareComponentFile(root,item.file,path.dirname(item.lock),()=>unused),true);
   const future=Date.now()+31*24*60*60_000;
   assert.equal(runtimeObjectCandidates(root,unused,future).length,0,'referenced clone body survives 30-day collection');
@@ -112,7 +161,7 @@ test('clone views keep content objects referenced and release only after view co
 });
 
 test('an unrelated task in the same account does not block sharing an idle installation',t=>{
-  const root=fixture(t),item=install(root,'codex');
+  const root=policyFixture(t),item=install(root,'codex');
   const result=maintainComponentSharing(root,[item.lock],[],undefined,{observe:()=>({complete:true,paths:[path.join(item.owner,'home/unrelated-task.log')]}),budgetMs:10000});
   assert.equal(result.reusedFiles,3);assert.ok(result.observations.some(item=>item.status==='shared'));
 });
@@ -157,7 +206,7 @@ test('periodic maintenance retires idle bytecode and preserves reusable download
 });
 
 test('one conflicting cache entry is retained without starving later valid entries',t=>{
-  const root=fixture(t),owner=path.join(root,'connections/codex'),cache=path.join(owner,'cache/node-compile');
+  const root=policyFixture(t),owner=path.join(root,'connections/codex'),cache=path.join(owner,'cache/node-compile');
   write(path.join(cache,'a-conflict'),'private variant');write(path.join(cache,'z-reusable'),'share me');
   write(path.join(root,'toolchains/cache/node-compile/a-conflict'),'public variant');
   const item=storageCandidate(root,'cache',cache,owner,unused,Infinity);
@@ -194,7 +243,7 @@ test('small cache deletion batches observations and restores sources when an ins
 });
 
 test('an unsupported dependency rotates without starving later verified packages',t=>{
-  const root=fixture(t),item=install(root,'codex'),manifest=JSON.parse(fs.readFileSync(item.lock,'utf8'));
+  const root=policyFixture(t),item=install(root,'codex'),manifest=JSON.parse(fs.readFileSync(item.lock,'utf8'));
   manifest.packages={'node_modules/local-only':{link:true},...manifest.packages};write(item.lock,JSON.stringify(manifest));
   let state:ComponentSharingState|undefined,total=0;
   for(let i=0;i<4;i++){const result=maintainComponentSharing(root,[item.lock],[],state,{observe:()=>unused,budgetMs:10000});state=result.state;total+=result.reusedFiles;}
@@ -202,7 +251,7 @@ test('an unsupported dependency rotates without starving later verified packages
 });
 
 test('atomic clone publication keeps both versions when writers race on the original inode',t=>{
-  const root=fixture(t),item=install(root,'codex');let calls=0;
+  const root=policyFixture(t),item=install(root,'codex');let calls=0;
   const observe=()=>{calls++;if(calls===4){const retired=fs.readdirSync(path.dirname(item.file)).find(n=>n.startsWith('.component-retired-'))!;write(path.join(path.dirname(item.file),retired),'old-inode-write');write(item.file,'new-path-write');}return unused;};
   assert.equal(shareComponentFile(root,item.file,item.owner,observe),false);
   assert.equal(fs.readFileSync(item.file,'utf8'),'new-path-write');

@@ -81,8 +81,9 @@ function curatedIdentity(checkout: string, visited: Set<string>): string | undef
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
     Object.assign(env, {GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:devNull,GIT_CONFIG_SYSTEM:devNull,GIT_TERMINAL_PROMPT:'0'});
+    const longPaths = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
     const git = (args: string[]) => {
-      const result = spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', checkout, ...args], { env, encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+      const result = spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...longPaths, '-C', checkout, ...args], { env, encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
       if (result.error || result.status !== 0 || result.stderr.trim()) throw new Error('plugin_checkout_unknown');
       return result.stdout.trim();
     };
@@ -103,7 +104,11 @@ function curatedIdentity(checkout: string, visited: Set<string>): string | undef
         // a local URL alone never grants deletion authority.
         const marker = path.sep + 'connections' + path.sep + 'codex' + path.sep;
         const index = checkout.lastIndexOf(marker);
-        if (index < 0 || !lines.some(line => / of \//.test(line))) return;
+        const localSource = lines.some(line => {
+          const sourceIndex = line.indexOf(' of ');
+          return sourceIndex >= 0 && path.isAbsolute(line.slice(sourceIndex + 4));
+        });
+        if (index < 0 || !localSource) return;
         const connection = checkout.slice(0, index + marker.length - 1);
         const seed = path.join(connection, 'cache/curated-plugins');
         if (seed === checkout || !safeStoragePath(connection, checkout) || !safeStoragePath(connection, seed) || curatedIdentity(seed, visited) !== head) return;

@@ -37,8 +37,9 @@ export function sharedToolchainEnvironment(root: string, input: Readonly<Record<
   // Reuse the host repository; never copy ~/.m2/settings.xml into a private HOME.
   const repository = prepareHostToolDirectory(hostHome,'.m2/repository',root) ?? path.join(cacheRoot, 'maven');
   environment.BUILDR_MAVEN_REPOSITORY = repository;
-  // The JVM parses quoted JAVA_TOOL_OPTIONS itself, including paths with spaces.
-  environment.JAVA_TOOL_OPTIONS = '-Dmaven.repo.local="' + repository.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  // HotSpot preserves backslashes inside quoted options. A literal double
+  // quote belongs in a single-quoted segment of the same option.
+  environment.JAVA_TOOL_OPTIONS = `-Dmaven.repo.local="${repository.replaceAll('"', `"'"'"`)}"`;
   for (const [key, relative] of [['NVM_DIR', '.nvm'], ['VOLTA_HOME', '.volta'], ['ASDF_DATA_DIR', '.asdf'], ['MISE_DATA_DIR', '.local/share/mise'], ['SDKMAN_DIR', '.sdkman']] as const) {
     const configured=existing(input[key]);
     environment[key] = configured&&!configured.startsWith(root+path.sep)?configured:hostHome&&path.isAbsolute(hostHome)?path.join(hostHome,relative):path.join(tools,'runtimes',key.toLowerCase());

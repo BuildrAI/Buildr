@@ -6,8 +6,16 @@ import test, { type TestContext } from 'node:test';
 import { createAgentService } from '../../src/index.ts';
 import type { AgentExecutor, AgentProgramManager, AgentRuntime, LoginObservation, ProgramCatalog } from '../../src/contracts.ts';
 import { NativeProgramManager } from '../../src/executors/program-manager.ts';
-import { isCompatibleProgram, nativeProgramPolicy } from '../../src/executors/program-policy.ts';
+import { isCompatibleProgram, nativeProgramPolicies, nativeProgramPolicy } from '../../src/executors/program-policy.ts';
 import { safeDiagnostic } from '../../src/domain/agent-state.ts';
+
+function npmFixturePolicy(provider: string) {
+  const policy = nativeProgramPolicy(provider);
+  assert.equal(policy.distribution.kind, 'npm');
+  // Windows CreateProcess cannot run fixture JavaScript with an .exe suffix.
+  const entry = process.platform === 'win32' ? policy.entry.replace(/\.exe$/i, '.js') : policy.entry;
+  return { ...policy, entry, distribution: { ...policy.distribution, entry } };
+}
 
 function fixture(t: TestContext) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'buildr-preparation-test-'));
@@ -149,7 +157,7 @@ test('a prepared managed program remains discoverable when the official latest l
   const manager=new NativeProgramManager(profile,{PATH:process.env.PATH??'',HOME:root},async()=>{throw new Error('agent_release_unavailable');}),signal=new AbortController().signal;
   const catalog=await manager.discover({provider:'codex',signal});
   assert.equal(catalog.installation.canInstall,false);
-  assert.equal(catalog.candidates[0]?.executable,fs.realpathSync(executable));
+  assert.equal(catalog.candidates[0]?.executable,fs.realpathSync.native(executable));
   assert.equal(catalog.candidates[0]?.version,version);
   assert.equal(catalog.candidates[0]?.compatible,true);
 });
@@ -210,8 +218,10 @@ test('cancelling a real installer reaps its owned process group and removes only
 test('exact releases install side by side; Qoder verifies package and program versions separately',async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'buildr-program-releases-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const bin=path.join(root,'bin');fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin,'npm-cli.js'),`const fs=require('node:fs'),path=require('node:path');const args=process.argv.slice(2),prefix=args[args.indexOf('--prefix')+1],specs=args.filter((value,index)=>!value.startsWith('-')&&args[index-1]!=='--prefix'&&value!=='install');const entries={'@openai/codex':'bin/codex.js','@deepseek-ai/dsh':'lib/bin.js','@qoder-ai/qoder-agent-sdk':'dist/_bundled/qodercli'};for(const spec of specs){const split=spec.lastIndexOf('@'),name=spec.slice(0,split),version=spec.slice(split+1),dir=path.join(prefix,'node_modules',name);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name,version}));if(entries[name]){const file=path.join(dir,entries[name]);fs.mkdirSync(path.dirname(file),{recursive:true});const actual=name==='@qoder-ai/qoder-agent-sdk'?'1.1.76':version==='0.166.0'?'0.165.0':version;fs.writeFileSync(file,(name==='@qoder-ai/qoder-agent-sdk'?'#!/usr/bin/env node\\n':'')+"console.log('program "+actual+"');");fs.chmodSync(file,0o755);}}if(!specs.some(spec=>entries[spec.slice(0,spec.lastIndexOf('@'))]))process.exit(3);`);
-  const profile=path.join(root,'profile'),manager=new NativeProgramManager(profile,{PATH:bin+path.delimiter+path.dirname(process.execPath),HOME:root}),signal=new AbortController().signal;
+  const qoderPolicy = npmFixturePolicy('qoder');
+  const qoderEntry = qoderPolicy.entry.slice('node_modules/@qoder-ai/qoder-agent-sdk/'.length);
+  fs.writeFileSync(path.join(bin,'npm-cli.js'),`const fs=require('node:fs'),path=require('node:path');const args=process.argv.slice(2),prefix=args[args.indexOf('--prefix')+1],specs=args.filter((value,index)=>!value.startsWith('-')&&args[index-1]!=='--prefix'&&value!=='install');const entries={'@openai/codex':'bin/codex.js','@deepseek-ai/dsh':'lib/bin.js','@qoder-ai/qoder-agent-sdk':${JSON.stringify(qoderEntry)}};for(const spec of specs){const split=spec.lastIndexOf('@'),name=spec.slice(0,split),version=spec.slice(split+1),dir=path.join(prefix,'node_modules',name);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name,version}));if(entries[name]){const file=path.join(dir,entries[name]);fs.mkdirSync(path.dirname(file),{recursive:true});const actual=name==='@qoder-ai/qoder-agent-sdk'?'1.1.76':version==='0.166.0'?'0.165.0':version;fs.writeFileSync(file,(name==='@qoder-ai/qoder-agent-sdk'?'#!/usr/bin/env node\\n':'')+"console.log('program "+actual+"');");fs.chmodSync(file,0o755);}}if(!specs.some(spec=>entries[spec.slice(0,spec.lastIndexOf('@'))]))process.exit(3);`);
+  const profile=path.join(root,'profile'),manager=new NativeProgramManager(profile,{PATH:bin+path.delimiter+path.dirname(process.execPath),HOME:root},undefined,{policies:{...nativeProgramPolicies,qoder:qoderPolicy}}),signal=new AbortController().signal;
   const install=(provider:string,version:string)=>manager.install({provider,version,signal,progress:()=>{}});
   const first=await install('codex','0.164.0'),next=await install('codex','0.165.0');assert.notEqual(first,next);assert.ok(fs.existsSync(first));assert.equal(await install('codex','0.164.0'),first);
   const dsh=await install('dsh','0.2.1-rc.3');assert.ok(fs.existsSync(dsh));
@@ -227,10 +237,14 @@ test('on-demand companion SDKs install with --omit=optional and incomplete manag
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const bin = path.join(root, 'bin'); fs.mkdirSync(bin);
   const invocations: string[][] = [];
-  const claudePkg = `@anthropic-ai/claude-code-${process.platform}-${process.arch}`;
-  fs.writeFileSync(path.join(bin, 'npm-cli.js'), `const fs=require('node:fs'),path=require('node:path');const args=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(path.join(root, 'npm.jsonl'))},JSON.stringify(args)+'\\n');const prefix=args[args.indexOf('--prefix')+1],specs=args.filter((value,index)=>!value.startsWith('-')&&args[index-1]!=='--prefix'&&value!=='install');for(const spec of specs){const split=spec.lastIndexOf('@'),name=spec.slice(0,split),version=spec.slice(split+1),dir=path.join(prefix,'node_modules',name);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name,version}));if(name===${JSON.stringify(claudePkg)}){const exe=path.join(dir,process.platform==='win32'?'claude.exe':'claude');fs.writeFileSync(exe,"#!/usr/bin/env node\\nconsole.log('claude 2.1.322');");fs.chmodSync(exe,0o755);}}`);
+  const claudePolicy = npmFixturePolicy('claude-code');
+  const claudePkg = claudePolicy.package.slice(0, claudePolicy.package.lastIndexOf('@'));
+  const claudeEntry = path.basename(claudePolicy.entry);
+  fs.writeFileSync(path.join(bin, 'npm-cli.js'), `const fs=require('node:fs'),path=require('node:path');const args=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(path.join(root, 'npm.jsonl'))},JSON.stringify(args)+'\\n');const prefix=args[args.indexOf('--prefix')+1],specs=args.filter((value,index)=>!value.startsWith('-')&&args[index-1]!=='--prefix'&&value!=='install');for(const spec of specs){const split=spec.lastIndexOf('@'),name=spec.slice(0,split),version=spec.slice(split+1),dir=path.join(prefix,'node_modules',name);fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name,version}));if(name===${JSON.stringify(claudePkg)}){const exe=path.join(dir,${JSON.stringify(claudeEntry)});fs.writeFileSync(exe,"#!/usr/bin/env node\\nconsole.log('claude 2.1.322');");fs.chmodSync(exe,0o755);}}`);
   const profile = path.join(root, 'profile');
-  const manager = new NativeProgramManager(profile, { PATH: bin + path.delimiter + path.dirname(process.execPath), HOME: root });
+  const manager = new NativeProgramManager(profile, { PATH: bin + path.delimiter + path.dirname(process.execPath), HOME: root }, undefined, {
+    policies: { ...nativeProgramPolicies, 'claude-code': claudePolicy },
+  });
   const signal = new AbortController().signal;
   const executable = await manager.install({ provider: 'claude-code', version: '2.1.322', signal, progress: () => {} });
   assert.ok(fs.existsSync(executable));

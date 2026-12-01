@@ -6,7 +6,7 @@ import { assertNoExternalCheckoutFilters } from '../workbench/code-branch-switch
 import { readGitWorktreeRecords } from '../workbench/git-worktree-list.ts';
 import { localGitIdentity, observeLocalGit } from '../workbench/local-git.ts';
 import { assertCodeRevision, codeRevision } from '../workbench/source-control-git-reader.ts';
-import { normalizeFilesystemPath, sameFilesystemPath } from '../workbench/filesystem-path-identity.ts';
+import { insideFilesystemPath, normalizeFilesystemPath, sameFilesystemPath } from '../workbench/filesystem-path-identity.ts';
 import { runCodeGitMutation } from '../workbench/code-git-mutation-runner.ts';
 
 const unavailable=(message:string)=>codeFailure('code_worktree_action_unavailable',message,409);
@@ -20,10 +20,10 @@ export function directoryWorktreeActions(resolve:()=>{source:CodeSource;reposito
     const state=fs.lstatSync(manager,{throwIfNoEntry:false});
     const managerReady=!state||(state.isDirectory()&&!state.isSymbolicLink()&&normalizeFilesystemPath(fs.realpathSync(manager))===normalizeFilesystemPath(manager));
     const ignoredStatus=gitText(source,['status','--porcelain=v1','--ignored','--untracked-files=all','-z']);
-    const removeReason=git.isMain||sameFilesystemPath(repositoryRoot,source.location)?'不能移除主工作树或当前仓库的入口目录。':!status.branchRef?'游离提交没有本地分支保全，不能移除。':status.unsupported|| (ignoredStatus?'工作树包含改动、未跟踪或忽略文件，不能移除。':null);
+    const removeReason=git.isMain||insideFilesystemPath(source.location,repositoryRoot)?'不能移除主工作树或当前仓库的入口目录。':!status.branchRef?'游离提交没有本地分支保全，不能移除。':status.unsupported|| (ignoredStatus?'工作树包含改动、未跟踪或忽略文件，不能移除。':null);
     const createReason=status.unsupported||(!status.state.head?'当前没有可用的起点提交。':null)||(managerReady?null:'工作树父目录不是可核对的真实目录。');
     const revision=codeRevision([source.worktreeId,repositoryRoot,status.revision,listing,ignoredStatus,managerReady,state?.ino,state?.dev]);
-    return {source,manager,revision,head:status.state.head,branch:status.state.branch,createReason,removeReason};
+    return {source,repositoryRoot,manager,revision,head:status.state.head,branch:status.state.branch,createReason,removeReason};
   }
   return {
     context(){const {source,manager,revision,head,branch,createReason,removeReason}=observe();return {location:source.location,manager,revision,head,branch,createReason,removeReason};},
@@ -50,7 +50,8 @@ export function directoryWorktreeActions(resolve:()=>{source:CodeSource;reposito
         }
         if(name!==undefined||before.removeReason)throw unavailable(before.removeReason??'移除不接受新的工作树名。');
         assertCodeRevision(observe().revision,revision);
-        const result=await runCodeGitMutation(source,['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','worktree','remove','--',source.location]);
+        // Git must start outside the target, which Windows cannot remove while it is Git's cwd.
+        const result=await runCodeGitMutation({...source,location:before.repositoryRoot},['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','worktree','remove','--',source.location]);
         if(!result.ok||fs.lstatSync(source.location,{throwIfNoEntry:false}))throw unavailable('未确认工作树移除结果，请刷新清单核对；没有删除分支。');
         return {status:'succeeded',message:'已移除工作树目录，本地分支保留。',checkoutId:null};
       }finally{release();}

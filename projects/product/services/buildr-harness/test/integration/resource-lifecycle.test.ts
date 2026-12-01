@@ -793,7 +793,7 @@ test('antigravity continuation limit pauses cleanly, releases idle resources wit
   scenario: 'late-command-result',
   autoAllow: true,
   backgroundContinuationRepeats: 3,
-  backgroundExitDelay: 40,
+  gateBackgroundExit: true,
  }, null, 2) + '\n');
  fs.writeFileSync(keyringFile, JSON.stringify({
   authenticated: true,
@@ -828,12 +828,31 @@ test('antigravity continuation limit pauses cleanly, releases idle resources wit
 
  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
+ const executor = createAntigravityExecutor({ maxBackgroundContinuations: 1 });
  const service = createAgentService({
   dataRoot,
   environment,
   programManager,
   autoContinueInterrupted: true,
-  executors: [createAntigravityExecutor({ maxBackgroundContinuations: 1 })],
+  executors: [{
+   ...executor,
+   async open(options) {
+    const runtime = await executor.open(options);
+    const send = runtime.send.bind(runtime);
+    runtime.send = input => send({
+     ...input,
+     onEvent(event) {
+      input.onEvent(event);
+      // Let the ACP fixture finish only after the runtime has observed the
+      // command as background work, even if pipe reads are delayed or batched.
+      if (event.type !== 'observation' || !event.observation.backgroundWork) return;
+      const command = event.observation.tools.find(tool => tool.label === 'command' && tool.status === 'running');
+      if (command) fs.writeFileSync(path.join(cliDir, `fixture-background-exit-${command.id}`), '');
+     },
+    });
+    return runtime;
+   },
+  }],
   resolveWorkspace: () => ({ rootPath: workspaceRoot }),
   assertTask() {},
  });
@@ -864,6 +883,7 @@ test('antigravity continuation limit pauses cleanly, releases idle resources wit
   assert.equal(paused.run?.diagnostic, BACKGROUND_CONTINUATION_LIMIT_DIAGNOSTIC);
   assert.notEqual(paused.run?.interrupted, true);
   assert.ok(paused.run!.tools.length >= 2 && paused.run!.tools.every(tool => tool.status === 'completed'));
+  assert.equal(paused.run!.tools.filter(tool => tool.label === 'command').length, 2);
 
   // Give microtasks/timers a moment and ensure autoContinueInterrupted never auto-restarts it.
   await new Promise(resolve => setTimeout(resolve, 150));

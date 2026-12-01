@@ -162,7 +162,7 @@ test('directory discovery finds real nested repositories and linked checkouts wi
   }
   git(first,'worktree','add','-qb','linked',peer);
   fs.writeFileSync(path.join(peer,'same.txt'),'linked checkout\n');
-  if(process.platform!=='win32')fs.symlinkSync(peer,path.join(directory,'must-not-follow'));
+  fs.symlinkSync(peer,path.join(directory,'must-not-follow'),process.platform==='win32'?'junction':'dir');
   const host=new HarnessDirectoryHost(path.join(root,'profile'));
   const scope=host.register(directory);
   let opened:string|undefined;
@@ -182,7 +182,7 @@ test('directory discovery finds real nested repositories and linked checkouts wi
   assert.equal(opened,fs.realpathSync(peer));
   await assert.rejects(call('file',{...selected,repositoryPath:'second',path:'same.txt'}),{code:'code_worktree_identity_changed'});
   await assert.rejects(call('file',{...selected,repositoryPath:'../linked',path:'same.txt'}),{code:'code_path_forbidden'});
-  if(process.platform!=='win32')await assert.rejects(call('file',{...selected,repositoryPath:'must-not-follow',path:'same.txt'}),{code:'code_worktree_identity_changed'});
+  await assert.rejects(call('file',{...selected,repositoryPath:'must-not-follow',path:'same.txt'}),{code:'code_worktree_identity_changed'});
   const branch=await call('branches',main);
   const occupied=branch.branches.find((item:{name:string})=>item.name==='linked');
   await assert.rejects(call('branch-switch',{...main,targetRef:occupied.ref,expectedTargetHash:occupied.hash,expectedRevision:branch.observedRevision}),{code:'code_branch_occupied'});

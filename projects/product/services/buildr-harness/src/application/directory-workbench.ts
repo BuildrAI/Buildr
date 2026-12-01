@@ -29,7 +29,7 @@ import { codeFailure, codeGit, codeGitAsync, gitCommonDirectory, gitCommonDirect
 import { isCodeImagePath, readCodeFile } from '../workbench/code-file-content.ts';
 import { searchCode } from '../workbench/code-search.ts';
 import { editableSourceRevision, readEditableFile, saveObservedEditableFile } from '../workbench/editable-file.ts';
-import { insideFilesystemPath } from '../workbench/filesystem-path-identity.ts';
+import { insideFilesystemPath, normalizeFilesystemPath } from '../workbench/filesystem-path-identity.ts';
 import { createWorkbenchGitReads } from '../workbench/source-control-reads.ts';
 import type { CodeSourceControlInput } from '../workbench/source-control-read-types.ts';
 import { parseGitWorktreeRecord } from '../workbench/git-worktree-list.ts';
@@ -133,10 +133,10 @@ function topologyMatchesInventory(
 ): boolean {
   if (!expected) return false;
   const records = trees.toString('utf8').split('\0\0').filter(Boolean).map(parseGitWorktreeRecord);
-  const byPath = new Map(records.map(record => [record.declared, record]));
+  const byPath = new Map(records.map(record => [normalizeFilesystemPath(record.declared), record]));
   return (!expected.diagnostic && !expected.truncated && records.length !== expected.members.length)
     || expected.members.some(member => {
-      const record = byPath.get(member.location);
+      const record = byPath.get(normalizeFilesystemPath(member.location));
       return !record || record.branch !== member.branch || record.head !== member.head;
     });
 }

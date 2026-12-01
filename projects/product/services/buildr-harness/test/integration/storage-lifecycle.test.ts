@@ -40,8 +40,12 @@ function fixture(t: test.TestContext) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true })); return root;
 }
 function file(name: string, contents = 'data') { fs.mkdirSync(path.dirname(name), { recursive: true }); fs.writeFileSync(name, contents); }
+function fixtureGit(directory: string, ...args: string[]): string {
+  const longPaths = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+  return execFileSync('git', [...longPaths, '-C', directory, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
+}
 function cleanPluginCheckout(directory: string) {
-  for (const args of [['init', '-q'], ['remote', 'add', 'origin', 'https://github.com/openai/plugins.git'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture']]) execFileSync('git', ['-C', directory, ...args], {stdio:'pipe'});
+  for (const args of [['init', '-q'], ['remote', 'add', 'origin', 'https://github.com/openai/plugins.git'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', 'commit', '-qm', 'fixture']]) fixtureGit(directory, ...args);
 }
 function age(root: string, timestamp = Date.now() - 3 * day) {
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
@@ -84,13 +88,13 @@ test('adapter-declared cache cleanup preserves accounts and sessions, and reject
   const session = path.join(config, 'codex-home/sessions/transcript.jsonl'), account = path.join(config, 'codex-home/auth.json');
   file(session, 'history'); file(account, 'private-test-credential');
   const executor = createNativeExecutors().find(x => x.descriptor.id === 'codex')!;
-  execFileSync('git',['-C',cache,'remote','remove','origin']);
-  const pinned=execFileSync('git',['-C',cache,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
+  fixtureGit(cache, 'remote', 'remove', 'origin');
+  const pinned=fixtureGit(cache, 'rev-parse', 'HEAD');
   file(path.join(cache,'.git/FETCH_HEAD'),pinned+"\t\t'"+pinned+"' of https://github.com/openai/plugins\n");
   assert.equal(executorCacheCandidates(root,executor,config,unused,Infinity)[0]?.eligible,true,'Codex pinned init/fetch checkout has exact public source provenance');
-  execFileSync('git',['-C',cache,'config','http.extraheader','Authorization: fixture-private-header']);
+  fixtureGit(cache, 'config', 'http.extraheader', 'Authorization: fixture-private-header');
   assert.equal(executorCacheCandidates(root,executor,config,unused,Infinity)[0]?.reason,'cache_contents_retained','credential-bearing Git config never becomes a shared seed');
-  execFileSync('git',['-C',cache,'config','--unset','http.extraheader']);
+  fixtureGit(cache, 'config', '--unset', 'http.extraheader');
   const [initial] = executorCacheCandidates(root, executor, config, unused, Infinity);
   assert.ok(initial?.eligible);
   file(path.join(cache, 'new-plugin.js'));
@@ -266,15 +270,20 @@ test('storage claim retries when the holder releases during conflict evaluation'
   const dataRoot = fixture(t);
   const held = claim(dataRoot, 'storage');
   const lockPath = path.join(controlRoot(dataRoot), 'storage.lock');
-  const originalExistsSync = fs.existsSync;
+  const rename = fs.renameSync;
   let triggered = false;
-  // Deterministically reproduce the production race: the holder releases the lock
-  // between the failed publish rename and the existence check that evaluates it.
-  const patched = t.mock.method(fs, 'existsSync', ((target: fs.PathLike) => {
-    if (!triggered && target === lockPath) { triggered = true; held.release(); }
-    return originalExistsSync(target);
-  }) as typeof fs.existsSync);
-  t.after(() => patched.mock.restore());
+  // Release the lock after the operating system reports contention and before
+  // claim examines the destination. Keep the native error code for this OS.
+  const patched = t.mock.method(fs, 'renameSync', (source: fs.PathLike, destination: fs.PathLike) => {
+    try { rename(source, destination); }
+    catch (error) {
+      if (destination === lockPath && !triggered) {
+        triggered = true;
+        held.release();
+      }
+      throw error;
+    }
+  });
   try {
     const acquired = claim(dataRoot, 'storage');
     assert.equal(readLock(dataRoot, 'storage')?.pid, process.pid, 'the retry acquires the released lock');
@@ -282,6 +291,22 @@ test('storage claim retries when the holder releases during conflict evaluation'
   } finally { patched.mock.restore(); }
   assert.equal(triggered, true, 'the release window was actually exercised');
   assert.equal(readLock(dataRoot, 'storage'), undefined, 'no lock remains after release');
+});
+
+test('storage claim preserves a permission error when no existing lock disappeared', t => {
+  const dataRoot = fixture(t), lockPath = path.join(controlRoot(dataRoot), 'storage.lock');
+  const rename = fs.renameSync;
+  const denied = Object.assign(new Error('fixture permission denied'), { code: 'EPERM' });
+  let attempts = 0;
+  t.mock.method(fs, 'renameSync', (source: fs.PathLike, destination: fs.PathLike) => {
+    if (destination !== lockPath) return rename(source, destination);
+    attempts++;
+    throw denied;
+  });
+
+  assert.throws(() => claim(dataRoot, 'storage'), error => error === denied);
+  assert.equal(attempts, 1);
+  assert.deepEqual(fs.readdirSync(controlRoot(dataRoot)), []);
 });
 
 test('legacy download classes retain reuse value without package publication or manual approvals', t => {
@@ -436,7 +461,7 @@ test('ended legacy runtime views migrate to identical objects and unreferenced o
 
 test('shared Java and Maven use existing public installations and repository without sharing account settings', async t => {
   const { sharedToolchainEnvironment }=await import('../../src/storage/toolchain-environment.ts');
-  const dataRoot=fixture(t),root=path.join(dataRoot,'agent-service'),host=path.join(dataRoot,'host');fs.mkdirSync(root);
+  const dataRoot=fixture(t),root=path.join(dataRoot,'agent-service'),host=path.join(dataRoot,'host with spaces');fs.mkdirSync(root);
   const java=path.join(host,'jdk'),maven=path.join(host,'maven'),repository=path.join(host,'.m2/repository');
   fs.mkdirSync(java,{recursive:true});fs.mkdirSync(maven,{recursive:true});fs.mkdirSync(repository,{recursive:true});
   file(path.join(host,'.m2/settings.xml'),'private settings');
@@ -444,7 +469,7 @@ test('shared Java and Maven use existing public installations and repository wit
   for(const id of ['codex','dsh','qoder','future-agent']){
     const config=path.join(root,'connections',id),env=isolatedEnvironment(shared.environment,config,path.join(config,'tmp'),{},shared.cacheRoot);
     assert.equal(env.JAVA_HOME,java);assert.equal(env.MAVEN_HOME,maven);assert.equal(env.BUILDR_MAVEN_REPOSITORY,repository);
-    assert.ok(env.JAVA_TOOL_OPTIONS?.includes(repository));assert.notEqual(env.HOME,host);
+    assert.equal(env.JAVA_TOOL_OPTIONS, `-Dmaven.repo.local="${repository}"`);assert.notEqual(env.HOME,host);
     assert.equal(fs.existsSync(path.join(env.HOME!,'.m2/settings.xml')),false);
     assert.equal(env.PIP_CACHE_DIR,path.join(host,process.platform==='darwin'?'Library/Caches/pip':'.cache/pip'));
   }
@@ -501,9 +526,10 @@ test('cache retention follows purpose and real observations without a capacity b
   file(path.join(root,'toolchains/cache/npm/_npx/work/index.js'),'installed tool');
   file(path.join(root,'toolchains/cache/maven/private-result'),'repository');
   assert.ok(sharedCacheCandidates(root,unused,dependencies).every(x=>!x.path.includes('_npx')&&!x.path.includes('maven')));
-  fs.mkdirSync(path.join(root,'toolchains/cache/yarn/v6'),{recursive:true});age(path.join(root,'toolchains/cache/yarn/v6'),Date.now()-40*day);
+  const yarnCache = path.join(root, 'toolchains/cache/yarn/v6');
+  fs.mkdirSync(yarnCache, { recursive: true }); age(yarnCache, Date.now() - 40 * day);
   age(usage,Date.now()-40*day);
-  const mixed=sharedCacheCandidates(root,unused,dependencies).find(x=>x.path.endsWith('/yarn/v6'))!;
+  const mixed=sharedCacheCandidates(root,unused,dependencies).find(x=>x.path===yarnCache)!;
   assert.equal(mixed.eligible,false,'cache also used as installed dependency source needs independent reference proof');
 });
 
@@ -663,9 +689,10 @@ test('local curated-sync copies require the same clean official managed seed', t
  const root=path.join(fixture(t),'agent-service'),config=path.join(root,'connections/codex/model-bindings','d'.repeat(64));
  const seed=path.join(root,'connections/codex/cache/curated-plugins');file(path.join(seed,'plugin.js'));cleanPluginCheckout(seed);
  const checkout=path.join(config,'codex-home/.tmp/plugins');fs.mkdirSync(path.dirname(checkout),{recursive:true});fs.cpSync(seed,checkout,{recursive:true});
- execFileSync('git',['-C',checkout,'remote','remove','origin']);
- const head=execFileSync('git',['-C',seed,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
- file(path.join(checkout,'.git/FETCH_HEAD'),head+"\t\t'refs/codex/curated-sync' of /retired/local/checkout\n");
+ fixtureGit(checkout, 'remote', 'remove', 'origin');
+ const curatedRef = 'refs/codex/curated-sync';
+ fixtureGit(seed, 'update-ref', curatedRef, 'HEAD');
+ fixtureGit(checkout, 'fetch', '--no-tags', seed, curatedRef);
  const executor=createNativeExecutors().find(x=>x.descriptor.id==='codex')!;
  assert.equal(executor.storage!.canReclaim!(config,'codex-home/.tmp/plugins'),true);
  file(path.join(checkout,'local-work'),'keep');assert.equal(executor.storage!.canReclaim!(config,'codex-home/.tmp/plugins'),false);

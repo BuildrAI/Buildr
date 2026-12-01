@@ -22,7 +22,7 @@ export interface StorageCandidate {
   /** Whole legacy lease home reclaimable only after a complete no-reference proof. */
   nativeHome?: { provider: 'codex' | 'dsh' | 'claude-code' };
 }
-export interface StorageVersion { identity: string; sizeBytes: number; modified: number; rootChanged: number }
+export interface StorageVersion { identity: string; sizeBytes: number; logicalBytes: number; modified: number; rootChanged: number }
 export const storageUseRoot=(item:StorageCandidate)=>item.kind==='cache'&&item.useRoot===item.path?item.path:item.ownerRoot;
 
 /** No file bodies, process environments or command arguments enter the maintenance result. */
@@ -120,20 +120,75 @@ export function safeStorageResource(
   try { return walk(target, true); } catch { return false; }
 }
 
-export function storageVersion(directory: string, renamedRootChanged?: number): StorageVersion {
-  const hash = createHash('sha256'); let sizeBytes = 0, modified = 0;
-  const rootChanged = fs.lstatSync(directory).ctimeMs;
-  const walk = (file: string) => {
-    const stat = fs.lstatSync(file);
+export const diagnosticVersionByteLimit = 64 * 1024 * 1024;
+
+function sameDiagnosticMetadata(expected: fs.Stats, observed: fs.Stats): boolean {
+  return expected.dev === observed.dev && expected.ino === observed.ino &&
+    expected.uid === observed.uid && expected.mode === observed.mode && expected.nlink === observed.nlink &&
+    expected.size === observed.size && expected.mtimeMs === observed.mtimeMs && expected.ctimeMs === observed.ctimeMs;
+}
+
+/** Read only the bounded bytes of an already observed, ordinary diagnostic file. */
+function diagnosticFileDigest(file: string, stat: fs.Stats): Buffer {
+  if (!stat.isFile() || stat.nlink !== 1 || process.getuid && stat.uid !== process.getuid()) throw new Error('storage_observation_failed');
+  const flags = process.platform === 'win32' ? fs.constants.O_RDONLY
+    : fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
+  const fd = fs.openSync(file, flags);
+  try {
+    if (!sameDiagnosticMetadata(stat, fs.fstatSync(fd))) throw new Error('storage_observation_failed');
+    const hash = createHash('sha256');
+    const buffer = Buffer.allocUnsafe(Math.min(stat.size + 1, 64 * 1024));
+    let remaining = stat.size;
+    while (remaining > 0) {
+      const read = fs.readSync(fd, buffer, 0, Math.min(remaining, buffer.length), null);
+      if (!read) throw new Error('storage_observation_failed');
+      hash.update(buffer.subarray(0, read));
+      remaining -= read;
+    }
+    if (fs.readSync(fd, buffer, 0, 1, null) || !sameDiagnosticMetadata(stat, fs.fstatSync(fd)) ||
+        !sameDiagnosticMetadata(stat, fs.lstatSync(file))) throw new Error('storage_observation_failed');
+    return hash.digest();
+  } finally { fs.closeSync(fd); }
+}
+
+function versionStorage(directory: string, renamedRootChanged?: number, budget?: { remainingBytes: number }): StorageVersion {
+  const hash = createHash('sha256'); let sizeBytes = 0, modified = 0, logicalBytes = 0;
+  const root = fs.lstatSync(directory);
+  const walk = (file: string, stat: fs.Stats) => {
     // Only the collector's own rename may normalize root ctime; previews include it to detect rewrites.
     // Child read-only files (immutable object views) omit inode ctime so unlinking peer hard-links does not invalidate sibling candidates.
     const entryChanged = file === directory ? renamedRootChanged ?? stat.ctimeMs : stat.isFile() && (stat.mode & 0o222) === 0 ? 0 : stat.ctimeMs;
     hash.update(JSON.stringify([path.relative(directory, file), stat.dev, stat.ino, stat.uid, stat.mode, stat.size, stat.mtimeMs, entryChanged]));
     modified = Math.max(modified, stat.mtimeMs);
-    if (stat.isDirectory()) for (const name of fs.readdirSync(file).sort()) walk(path.join(file, name));
-    else sizeBytes += stat.blocks * 512;
+    if (stat.isDirectory()) {
+      if (budget && process.getuid && stat.uid !== process.getuid()) throw new Error('storage_observation_failed');
+      for (const name of fs.readdirSync(file).sort()) {
+        const child = path.join(file, name);
+        walk(child, fs.lstatSync(child));
+      }
+      if (budget && !sameDiagnosticMetadata(stat, fs.lstatSync(file))) throw new Error('storage_observation_failed');
+    } else {
+      sizeBytes += stat.blocks * 512;
+      logicalBytes += stat.size;
+      if (budget) {
+        if (logicalBytes > diagnosticVersionByteLimit || stat.size > budget.remainingBytes) throw new Error('diagnostic_version_budget_exceeded');
+        budget.remainingBytes -= stat.size;
+        hash.update(diagnosticFileDigest(file, stat));
+      }
+    }
   };
-  walk(directory); return { identity: hash.digest('hex'), sizeBytes, modified, rootChanged };
+  walk(directory, root);
+  return { identity: hash.digest('hex'), sizeBytes, logicalBytes, modified, rootChanged: root.ctimeMs };
+}
+
+export function storageVersion(directory: string, renamedRootChanged?: number): StorageVersion {
+  return versionStorage(directory, renamedRootChanged);
+}
+
+/** ctime can alias a same-size rewrite even when the mtime is restored.
+ * Keep content proof local to diagnostics, with no plaintext in the identity. */
+export function diagnosticStorageVersion(directory: string, renamedRootChanged?: number, budget = { remainingBytes: diagnosticVersionByteLimit }): StorageVersion {
+  return versionStorage(directory, renamedRootChanged, budget);
 }
 
 export function storageCandidate(root: string, kind: StorageCandidate['kind'], directory: string, ownerRoot: string, use: StorageUse, cutoff: number, sharedInodes?: ReadonlySet<string>): StorageCandidate {
@@ -156,13 +211,14 @@ export function removeStorageCandidate(root: string, item: StorageCandidate, obs
       ? safeStorageResource(boundary, item.path, Infinity, { allowNestedSymlinks: true })
       : safeStoragePath(boundary, item.path);
   if (!item.eligible || !item.identity || !safe() || !unreferenced(item.path) || storageInUse(storageUseRoot(item), observe(), sharedInodes?.())) return false;
-  if (storageVersion(item.path).identity !== item.identity) return false;
+  const versionOf = item.kind === 'diagnostic' ? diagnosticStorageVersion : storageVersion;
+  if (versionOf(item.path).identity !== item.identity) return false;
   const retired = path.join(path.dirname(item.path), '.reclaim-' + randomUUID());
   fs.renameSync(item.path, retired);
   try {
     const renamedRootChanged = fs.lstatSync(retired).ctimeMs;
     const use = observe(), shared = sharedInodes?.();
-    const permitted = unreferenced(retired), version = storageVersion(retired, item.rootChanged);
+    const permitted = unreferenced(retired), version = versionOf(retired, item.rootChanged);
     if (!permitted || !use.complete || storageInUse(storageUseRoot(item), use, shared) || storageInUse(retired, use, shared) ||
         version.identity !== item.identity || version.rootChanged !== renamedRootChanged) {
       if (!fs.existsSync(item.path)) fs.renameSync(retired, item.path);
@@ -185,8 +241,11 @@ export function removeDiagnosticFileBatch(root: string, items: StorageCandidate[
 export function removeDiagnosticDatabaseFamily(root:string,items:StorageCandidate[],unreferenced:(item:StorageCandidate)=>boolean,
   observe=observeStorageUse,deadline=Date.now()+3000):string[]{
   const database=items[0]?.diagnostic?.database,config=items[0]?.diagnostic?.config;
-  if(!database||!config||!items.length||items.length>3||items.some(item=>item.ownerRoot!==config||item.diagnostic?.database!==database||!['','-wal','-shm'].some(suffix=>item.path===database+suffix)))return [];
-  return removeSmallResourceBatch(root,[...items].sort((a,b)=>Number(a.path===database)-Number(b.path===database)),unreferenced,observe,deadline,'diagnostic',true);
+  const paths = new Set(items.map(item => item.path));
+  if (!database || !config || !paths.has(database) || paths.size !== items.length || items.length > 3 ||
+      items.some(item => item.ownerRoot !== config || item.diagnostic?.database !== database ||
+        !['', '-wal', '-shm'].some(suffix => item.path === database + suffix))) return [];
+  return removeSmallResourceBatch(root,[...items].sort((a,b)=>Number(a.path===database)-Number(b.path===database)),unreferenced,observe,deadline,'diagnostic',database);
 }
 
 /** Caller has verified and published each regenerable cache entry. The same
@@ -273,12 +332,16 @@ export function removeRuntimeObjectBatch(
 }
 
 function removeSmallResourceBatch(root:string,items:StorageCandidate[],unreferenced:(item:StorageCandidate)=>boolean,
-  observe:typeof observeStorageUse,deadline:number,kind:'diagnostic'|'cache'|'native-session',database=false):string[]{
+  observe:typeof observeStorageUse,deadline:number,kind:'diagnostic'|'cache'|'native-session',database?:string):string[]{
   const remaining=Math.max(0,deadline-Date.now());if(!remaining)return [];
   // System observation has its own subprocess timeout. Charge the file-work
   // budget after it completes, so a slow lsof cannot starve every small batch.
   const before=observe(), renameDeadline=Date.now()+remaining;
   const maxNodes=kind==='cache'?5000:kind==='native-session'?50000:64;
+  const beforeBudget = { remainingBytes: diagnosticVersionByteLimit };
+  const afterBudget = { remainingBytes: diagnosticVersionByteLimit };
+  const versionOf = (file: string, renamedRootChanged?: number, budget = beforeBudget) =>
+    kind === 'diagnostic' ? diagnosticStorageVersion(file, renamedRootChanged, budget) : storageVersion(file, renamedRootChanged);
   const renamed:Array<{item:StorageCandidate;retired:string;changed:number}>=[],removed:string[]=[];
   const restore=(item:StorageCandidate,retired:string)=>{if(fs.existsSync(retired)&&!fs.existsSync(item.path))fs.renameSync(retired,item.path);};
   const restoreGroup=(group:string|undefined)=>{if(!group)return;for(const entry of renamed)if(entry.item.nativeSession?.group===group)try{restore(entry.item,entry.retired);}catch{}};
@@ -300,7 +363,7 @@ function removeSmallResourceBatch(root:string,items:StorageCandidate[],unreferen
       if(group&&blockedGroups.has(group))continue;
       try {
         if(item.kind!==kind||!item.eligible||!item.identity||!safeStorageResource(root,item.path,maxNodes)||storageInUse(item.ownerRoot,before)||!unreferenced(item)){if(group){blockedGroups.add(group);restoreGroup(group);}continue;}
-        const info=fs.lstatSync(item.path),version=storageVersion(item.path);
+        const info=fs.lstatSync(item.path),version=versionOf(item.path);
         if(kind==='native-session'?!info.isFile()&&!info.isDirectory():database?!info.isFile():!info.isFile()&&!info.isDirectory()){if(group){blockedGroups.add(group);restoreGroup(group);}continue;}
         if(!database&&kind!=='native-session'&&version.sizeBytes>256*1024)continue;
         if(version.identity!==item.identity){if(group){blockedGroups.add(group);restoreGroup(group);}continue;}
@@ -311,10 +374,12 @@ function removeSmallResourceBatch(root:string,items:StorageCandidate[],unreferen
     const activeRenamed=renamed.filter(entry=>!entry.item.nativeSession?.group||!blockedGroups.has(entry.item.nativeSession.group));
     if(!activeRenamed.length||database&&activeRenamed.length!==items.length)return removed;
     const after=observe();
-    if(database&&!activeRenamed.every(({item,retired,changed})=>{
-      const version=storageVersion(retired,item.rootChanged);
-      return !storageInUse(item.ownerRoot,after)&&!storageInUse(retired,after)&&unreferenced(item)&&version.identity===item.identity&&version.rootChanged===changed;
-    }))return removed;
+    if (database && (
+      !activeRenamed.every(({item,retired,changed})=>{
+        const version=versionOf(retired,item.rootChanged,afterBudget);
+        return !storageInUse(item.ownerRoot,after)&&!storageInUse(retired,after)&&unreferenced(item)&&version.identity===item.identity&&version.rootChanged===changed;
+      }) || ['', '-wal', '-shm'].some(suffix => fs.lstatSync(database + suffix, { throwIfNoEntry: false }))
+    )) return removed;
     const verifiedGroups=new Map<string,Array<{item:StorageCandidate;retired:string;changed:number}>>();
     for(const entry of activeRenamed){
       const group=entry.item.nativeSession?.group;
@@ -325,7 +390,7 @@ function removeSmallResourceBatch(root:string,items:StorageCandidate[],unreferen
     for(const [group,entries] of verifiedGroups){
       const ok=entries.length===expectedGroupCounts.get(group)&&entries.every(({item,retired,changed})=>{
         try {
-          const version=storageVersion(retired,item.rootChanged);
+          const version=versionOf(retired,item.rootChanged,afterBudget);
           return !storageInUse(item.ownerRoot,after)&&!storageInUse(retired,after)&&unreferenced(item)&&version.identity===item.identity&&version.rootChanged===changed;
         }catch{return false;}
       });
@@ -335,12 +400,15 @@ function removeSmallResourceBatch(root:string,items:StorageCandidate[],unreferen
       const group=item.nativeSession?.group;
       if(group&&failedGroups.has(group))continue;
       try {
-        if(!group){
-          const version=storageVersion(retired,item.rootChanged);
+        if(!database&&!group){
+          const version=versionOf(retired,item.rootChanged,afterBudget);
           if(storageInUse(item.ownerRoot,after)||storageInUse(retired,after)||!unreferenced(item)||version.identity!==item.identity||version.rootChanged!==changed){restore(item,retired);continue;}
         }
         fs.rmSync(retired,{recursive:true});removed.push(item.path);
-      }catch{restore(item,retired);}
+      }catch{
+        if(database)break;
+        restore(item,retired);
+      }
     }
   }finally{for(const{item,retired}of renamed)try{restore(item,retired);}catch{/* Keep the renamed file rather than overwrite a replacement. */}}
   return removed;

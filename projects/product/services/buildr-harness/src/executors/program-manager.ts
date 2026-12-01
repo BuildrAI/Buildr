@@ -194,8 +194,8 @@ export class NativeProgramManager implements AgentProgramManager {
 
   private managedPackageRoot(provider: string, executable: string): { root: string; version?: string } | undefined {
     try {
-      const providerRoot = realpathSync(path.join(this.root, 'programs', provider));
-      const actual = realpathSync(executable);
+      const providerRoot = realpathSync.native(path.join(this.root, 'programs', provider));
+      const actual = realpathSync.native(executable);
       const relative = path.relative(providerRoot, actual);
       if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return undefined;
       const top = relative.split(path.sep)[0];
@@ -257,9 +257,11 @@ export class NativeProgramManager implements AgentProgramManager {
   isManaged(provider: string, executable: string): boolean {
     let root = path.resolve(this.root);
     let actual = path.resolve(executable);
-    try { root = realpathSync(root); } catch { /* A new private root has not been created yet. */ }
+    // Use the native resolver here and in managedPackageRoot, matching fs.promises.realpath
+    // during install and discovery even when Windows supplies 8.3 aliases.
+    try { root = realpathSync.native(root); } catch { /* A new private root has not been created yet. */ }
     try {
-      actual = realpathSync(actual);
+      actual = realpathSync.native(actual);
     } catch {
       const relative = path.relative(path.resolve(this.root), actual);
       if (!relative.startsWith('..') && !path.isAbsolute(relative)) actual = path.join(root, relative);

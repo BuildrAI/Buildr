@@ -97,7 +97,7 @@ function isConfirmedMissingPath(value: string): boolean {
 
 function sameFilesystemPath(left: string, right: string): boolean {
   const canonical = (value: string) => {
-    try { return fs.realpathSync(path.resolve(value)); }
+    try { return fs.realpathSync.native(path.resolve(value)); }
     catch { return path.resolve(value); }
   };
   return canonical(left) === canonical(right);

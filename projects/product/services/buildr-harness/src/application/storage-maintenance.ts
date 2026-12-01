@@ -14,7 +14,7 @@ import { cloneViewReferences } from '../storage/clone-views.ts';
 import { runtimeObjectCandidates, runtimeObjectUnreferenced, type RuntimeObjectScanOptions } from '../storage/runtime-objects.ts';
 import { runtimeSharingCandidates, shareRetainedRuntime } from '../process/runtime-sharing.ts';
 import { reanchorProtectedRuntimeInodes, retainedRuntimeCandidates, retainedRuntimeNodeCandidates, retireRuntimeRecords, runtimeNodeUnreferenced, runtimeUnreferenced } from '../process/cleanup.ts';
-import { observeStorageUse, orphanReclaimCandidates, ownStorageDirectory, probeTempCandidates, removeStorageCandidate, removeDiagnosticFileBatch, removeDiagnosticDatabaseFamily, removeNativeSessionBatch, removeRuntimeObjectBatch, safeStoragePath, safeStorageResource, type StorageCandidate } from '../storage/files.ts';
+import { diagnosticVersionByteLimit, observeStorageUse, orphanReclaimCandidates, ownStorageDirectory, probeTempCandidates, removeStorageCandidate, removeDiagnosticFileBatch, removeDiagnosticDatabaseFamily, removeNativeSessionBatch, removeRuntimeObjectBatch, safeStoragePath, safeStorageResource, type StorageCandidate } from '../storage/files.ts';
 import { defaultHostTempRoots, hostTempArtifactCandidates, testArtifactCandidates, testArtifactUnreferenced } from '../storage/test-artifacts.ts';
 import { harnessWebBundleCandidates, harnessWebBundleUnreferenced } from '../storage/web-bundles.ts';
 import type { HomeDiscoveryCursor } from '../storage/home-discovery.ts';
@@ -28,6 +28,13 @@ export interface AgentStoragePlan {
   homeStorage?: ReturnType<typeof discoverHomeStorage>; sharedCachePolicy?: typeof sharedCachePolicy;
   tempRoots?: string[];
   observationComplete: boolean; items: StorageCandidate[]; diagnostics: string[];
+}
+interface AgentStorageInventoryInput {
+  dataRoot: string; homeCursor?: HomeDiscoveryCursor; scanHomes?: boolean; nativeSessions?: boolean;
+  tempRoots?: string[]; runtimeObjectBudget?: RuntimeObjectScanOptions; now?: number;
+}
+interface AgentStorageCollectionOptions {
+  budgetMs?: number; confirmNativeSessions?: boolean; now?: number; cancelled?: () => boolean;
 }
 
 /** Batch migration of the known old npm cache class. The worker and direct
@@ -76,14 +83,24 @@ export function collectReleasedExecutorStorage(dataRoot: string, provider: strin
   } finally { lock.release(); }
 }
 
-/** Read-only, local profile maintenance. Native sessions only appear when the
- * caller explicitly opts in; they are never part of the automatic worker. */
-export function inspectAgentStorage(input: { dataRoot: string; homeCursor?: HomeDiscoveryCursor; scanHomes?: boolean; nativeSessions?: boolean; tempRoots?: string[]; runtimeObjectBudget?: RuntimeObjectScanOptions; now?: number }): AgentStoragePlan {
-  return inventoryAgentStorage(input);
+/** Keep inventory and all collection rechecks on the same occupancy observer.
+ * Only the production observer is used by the package entry point. */
+export function createAgentStorageMaintenance(observe: typeof observeStorageUse) {
+  return {
+    inspectAgentStorage(input: AgentStorageInventoryInput): AgentStoragePlan {
+      return inventoryAgentStorage(input, observe);
+    },
+    collectAgentStorage(plan: AgentStoragePlan, maximumItems = 128, options: AgentStorageCollectionOptions = {}) {
+      return collectObservedStorage(plan, maximumItems, options, observe);
+    },
+  };
 }
 
+export const { inspectAgentStorage, collectAgentStorage } = createAgentStorageMaintenance(observeStorageUse);
+
 function inventoryAgentStorage(
-  input: Parameters<typeof inspectAgentStorage>[0],
+  input: AgentStorageInventoryInput,
+  observe: typeof observeStorageUse,
   targets?: StorageCandidate[],
 ): AgentStoragePlan {
   const kinds = targets && new Set(targets.map(item => item.kind));
@@ -94,7 +111,7 @@ function inventoryAgentStorage(
   const rootSafe = safeStoragePath(dataRoot, root);
   const protectedInodes = rootSafe ? reanchorProtectedRuntimeInodes(dataRoot) : new Set<string>();
   if (rootSafe) reanchorProtectedProgramInodes(root);
-  const use = observeStorageUse();
+  const use = observe();
   const result: AgentStoragePlan = { schemaVersion: 1, dataRoot, generatedAt: new Date().toISOString(), tempRoots, observationComplete: use.complete, items: [], diagnostics: use.diagnostic ? [use.diagnostic] : [] };
   if (!rootSafe) { result.diagnostics.push('storage_root_unsafe'); return result; }
   const now = input.now ?? Date.now();
@@ -113,6 +130,7 @@ function inventoryAgentStorage(
     configKinds.add(item.kind);
     configTargets.set(config, configKinds);
   }
+  const diagnosticVersionBudget = { remainingBytes: diagnosticVersionByteLimit };
   for (const executor of createNativeExecutors()) {
     const account = path.join(root, 'connections', executor.descriptor.id);
     if (!safeStoragePath(root, account)) continue;
@@ -135,7 +153,7 @@ function inventoryAgentStorage(
       if (needsConfig('runtime') || needsConfig('runtime-share')) result.items.push(...nestedStoppedRuntimeCandidates(root, config, use));
       // Include the entire diagnostic family, even if a member was absent from the old plan.
       if (needsConfig('diagnostic')) {
-        try { result.items.push(...diagnosticCandidates(root, executor, config, use, dependencies, Date.now(),references(config))); }
+        try { result.items.push(...diagnosticCandidates(root, executor, config, use, dependencies, Date.now(), references(config), diagnosticVersionBudget)); }
         catch { result.diagnostics.push('diagnostic_inventory_unknown:' + executor.descriptor.id); }
       }
     }
@@ -185,7 +203,12 @@ function inventoryAgentStorage(
 
 /** Execute only objects still present, eligible and unchanged in a fresh inventory.
  * Native sessions additionally require this caller's explicit confirmation. */
-export function collectAgentStorage(plan: AgentStoragePlan, maximumItems = 128, options:{budgetMs?:number;confirmNativeSessions?:boolean;now?:number;cancelled?:()=>boolean}={}) {
+function collectObservedStorage(
+  plan: AgentStoragePlan,
+  maximumItems: number,
+  options: AgentStorageCollectionOptions,
+  observe: typeof observeStorageUse,
+) {
   if (plan.schemaVersion !== 1 || !path.isAbsolute(plan.dataRoot) || !Array.isArray(plan.items)) throw new Error('agent_storage_plan_invalid');
   const root = path.join(plan.dataRoot, 'agent-service');
   if (!safeStoragePath(plan.dataRoot, root)) throw new Error('agent_storage_root_unsafe');
@@ -202,6 +225,7 @@ export function collectAgentStorage(plan: AgentStoragePlan, maximumItems = 128, 
   const allowedBoundaries = new Set([path.resolve(plan.dataRoot), realDataRoot, ...validTempBoundaries]);
   const current = inventoryAgentStorage(
     { dataRoot: plan.dataRoot, scanHomes: false, nativeSessions: nativeConfirmed && nativePlanned.length > 0, tempRoots: validTempBoundaries, now: options.now },
+    observe,
     targets,
   );
   const candidates = new Map(current.items.map(item => [item.kind + ":" + item.path, item]));
@@ -238,7 +262,7 @@ export function collectAgentStorage(plan: AgentStoragePlan, maximumItems = 128, 
       const references = nativeSessionReferences(root, repository);
       proof = references; current.diagnostics.push(...references.diagnostics);
       const sessions = native.filter(value => value.item.kind === 'native-session').map(value => value.item);
-      if (sessions.length) for (const file of removeNativeSessionBatch(root, sessions, item => !nativeSessionRetainedReason(item, references), observeStorageUse, deadline)) removed.add(file);
+      if (sessions.length) for (const file of removeNativeSessionBatch(root, sessions, item => !nativeSessionRetainedReason(item, references), observe, deadline)) removed.add(file);
       // Whole homes use the directory-safe rename/re-observe/delete primitive;
       // the logical proof pins the original path while the session walk follows
       // the actual (possibly renamed) directory.
@@ -246,7 +270,7 @@ export function collectAgentStorage(plan: AgentStoragePlan, maximumItems = 128, 
         if (Date.now() > deadline) break;
         const provider = item.nativeHome!.provider;
         const unreferenced = (directory: string) => !nativeHomeRetainedReason(item, references) && !nativeHomeSessionReferenced(directory, provider, references);
-        try { if (removeStorageCandidate(root, item, observeStorageUse, unreferenced)) removed.add(item.path); } catch { /* A changed or busy home is retained. */ }
+        try { if (removeStorageCandidate(root, item, observe, unreferenced)) removed.add(item.path); } catch { /* A changed or busy home is retained. */ }
       }
     } catch { /* Lock or reference failure only defers this batch. */ }
     finally { lock?.release(); }
@@ -267,35 +291,37 @@ export function collectAgentStorage(plan: AgentStoragePlan, maximumItems = 128, 
     if (options.cancelled?.()) break;
     if(handled.has(expected.path))continue;
     const item = candidates.get(expected.kind + ":" + expected.path);
-    let reason = !item ? 'storage_no_longer_candidate' : item.kind !== expected.kind || item.identity !== expected.identity ? 'storage_changed' : item.reason;
+    let reason = !item ? 'storage_no_longer_candidate'
+      : item.kind === 'diagnostic' && !item.identity ? item.reason
+      : item.kind !== expected.kind || item.identity !== expected.identity ? 'storage_changed' : item.reason;
     let removed = false, lock: ReturnType<typeof claim> | undefined, nestedLock: ReturnType<typeof claim> | undefined;
     if (attempted >= limit || Date.now()>deadline) {
       results.push({ path: expected.path, status: 'retained', reason: 'storage_batch_deferred', sizeBytes: item?.sizeBytes ?? expected.sizeBytes }); continue;
     }
     if (item?.eligible && item.kind === expected.kind && item.identity === expected.identity) {
-      if(item.kind==='diagnostic'&&(item.sizeBytes<=256*1024||item.diagnostic?.database)&&safeStorageResource(root,item.path,64)) {
+      if (item.kind === 'diagnostic' && (item.diagnostic?.database || item.sizeBytes <= 256 * 1024 && safeStorageResource(root, item.path, 64))) {
         const group:Array<{expected:StorageCandidate;item:StorageCandidate}>=[];
         const database=item.diagnostic?.database;
         const members=database?current.items.filter(value=>value.diagnostic?.database===database):[];
-        const expectedItems=new Map(plan.items.map(value=>[value.path,value]));
-        if(database&&(members.length>limit-attempted||members.some(value=>!value.eligible||expectedItems.get(value.path)?.identity!==value.identity))){
-          for(const value of pending.filter(value=>value.diagnostic?.database===database)){
-            handled.add(value.path);results.push({path:value.path,status:'retained',reason:'diagnostic_family_retained',sizeBytes:value.sizeBytes});
-          }
-          continue;
-        }
-        for(const value of database?members:pending){
+        const planned = database ? pending.filter(candidate => candidate.diagnostic?.database === database) : pending;
+        for(const value of planned){
           if(group.length>=Math.min(256,limit-attempted))break;
           if(handled.has(value.path))continue;
           const candidate=candidates.get(value.kind + ":" + value.path);
           if(candidate?.eligible&&candidate.kind==='diagnostic'&&value.kind===candidate.kind&&candidate.identity===value.identity&&
             (database?candidate.diagnostic?.database===database:!candidate.diagnostic?.database&&candidate.sizeBytes<=256*1024)&&safeStorageResource(root,candidate.path,64))group.push({expected:value,item:candidate});
         }
+        if(database&&(group.length!==planned.length||group.length!==members.length||!members.some(value=>value.path===database))){
+          for(const value of pending.filter(value=>value.diagnostic?.database===database)){
+            handled.add(value.path);results.push({path:value.path,status:'retained',reason:'diagnostic_family_retained',sizeBytes:value.sizeBytes});
+          }
+          continue;
+        }
         let groupLock:ReturnType<typeof claim>|undefined;let removed=new Set<string>();
         try {
           groupLock=claim(plan.dataRoot,'storage');
           const collect=database?removeDiagnosticDatabaseFamily:removeDiagnosticFileBatch;
-          removed=new Set(collect(root,group.map(value=>value.item),value=>diagnosticUnreferenced(value,diagnosticReferences(value)),observeStorageUse,deadline));
+          removed=new Set(collect(root,group.map(value=>value.item),value=>diagnosticUnreferenced(value,diagnosticReferences(value)),observe,deadline));
         }catch{/* Lock or observation failure only defers this group. */}finally{groupLock?.release();}
         for(const value of group){handled.add(value.item.path);results.push({path:value.item.path,status:removed.has(value.item.path)?'removed':'retained',reason:removed.has(value.item.path)?'unused_diagnostic':Date.now()>deadline?'storage_batch_deferred':'storage_recheck_retained',sizeBytes:value.item.sizeBytes});}
         attempted+=group.length;continue;
@@ -317,7 +343,7 @@ export function collectAgentStorage(plan: AgentStoragePlan, maximumItems = 128, 
             root,
             group,
             (candidate, directory) => runtimeObjectUnreferenced(directory, path.basename(candidate.path), currentReferences),
-            observeStorageUse,
+            observe,
             deadline,
             () => {
               currentReferences = cloneViewReferences(root);
@@ -352,10 +378,10 @@ export function collectAgentStorage(plan: AgentStoragePlan, maximumItems = 128, 
           const needsSharedReanchor = item.kind === 'runtime' || item.kind === 'runtime-share' || item.kind === 'program-package' || Boolean(item.orphanReclaim);
           const sharedInodes = needsSharedReanchor ? () => reanchorProtectedRuntimeInodes(runtimeDataRoot) : undefined;
           const observeCandidate = needsSharedReanchor
-            ? () => { sharedInodes?.(); if (runtimeDataRoot === plan.dataRoot) reanchorProtectedProgramInodes(root); return observeStorageUse(); }
-            : observeStorageUse;
+            ? () => { sharedInodes?.(); if (runtimeDataRoot === plan.dataRoot) reanchorProtectedProgramInodes(root); return observe(); }
+            : observe;
           removed = item.kind === 'runtime-share' ? shareRetainedRuntime(root, item, deadline, observeCandidate) : removeStorageCandidate(root, item, observeCandidate, directory => item.orphanReclaim ? true : item.retire ? cacheUnreferenced(item) : item.kind === 'runtime'
-            ? runtimeUnreferenced(runtimeDataRoot, item.path) : item.kind === 'runtime-node' ? runtimeNodeUnreferenced(runtimeDataRoot, item.path) : item.kind === 'shared-cache' ? sharedCacheReclaimable(root,item,observeStorageUse(),cacheStorageDependencies(root,repository)) : item.kind === 'program-package' ? programPackageUnreferenced(root, item.path) : item.kind === 'runtime-object' ? runtimeObjectUnreferenced(directory, path.basename(item.path)) : item.kind === 'web-bundle' ? harnessWebBundleUnreferenced(plan.dataRoot, directory, item.path, options.now) : item.kind === 'test-artifact' ? testArtifactUnreferenced(directory, item.path) : item.kind !== 'diagnostic' || diagnosticUnreferenced(item, diagnosticReferences(item)), allowedBoundaries, sharedInodes);
+            ? runtimeUnreferenced(runtimeDataRoot, item.path) : item.kind === 'runtime-node' ? runtimeNodeUnreferenced(runtimeDataRoot, item.path) : item.kind === 'shared-cache' ? sharedCacheReclaimable(root,item,observe(),cacheStorageDependencies(root,repository)) : item.kind === 'program-package' ? programPackageUnreferenced(root, item.path) : item.kind === 'runtime-object' ? runtimeObjectUnreferenced(directory, path.basename(item.path)) : item.kind === 'web-bundle' ? harnessWebBundleUnreferenced(plan.dataRoot, directory, item.path, options.now) : item.kind === 'test-artifact' ? testArtifactUnreferenced(directory, item.path) : item.kind !== 'diagnostic' || diagnosticUnreferenced(item, diagnosticReferences(item)), allowedBoundaries, sharedInodes);
           if (removed && item.kind === 'runtime') {
             try { retireRuntimeRecords(runtimeDataRoot, item.path); } catch { current.diagnostics.push('runtime_metadata_retained:' + item.path); }
           }

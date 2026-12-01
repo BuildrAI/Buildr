@@ -39,6 +39,17 @@ function appendLog(name, payload) {
 const control = () => readJson(controlFile) ?? {};
 const scenario = () => String(process.env.BUILDR_TEST_AGY_SCENARIO || control().scenario || '');
 
+function scheduleBackgroundToolExit(toolId, delayMs, finish) {
+  if (!control().gateBackgroundExit) return setTimeout(finish, delayMs);
+  const gate = join(cliRoot, `fixture-background-exit-${toolId}`);
+  const poll = setInterval(() => {
+    if (!existsSync(gate)) return;
+    clearInterval(poll);
+    finish();
+  }, 10);
+  return poll;
+}
+
 if (args.includes('--version')) {
   const version = String(process.env.BUILDR_TEST_AGY_VERSION || control().version || '1.5.8');
   process.stdout.write(`antigravity ${version}\n`);
@@ -442,7 +453,7 @@ async function runPrompt(id, params) {
         userMessageId,
         stopReason: 'end_turn',
       });
-      setTimeout(() => {
+      scheduleBackgroundToolExit(bgToolId, delayMs, () => {
         notify('session/update', {
           sessionId,
           update: {
@@ -463,7 +474,7 @@ async function runPrompt(id, params) {
           exitCode: 0,
           output: `background step ${cycle} exited with code 0`,
         });
-      }, delayMs).unref();
+      }).unref();
       return;
     }
     const finalText = '后台结果已读取，继续处理完成。';
@@ -965,7 +976,7 @@ async function runPrompt(id, params) {
     setTimeout(() => { writeRow(exitRow(second), Date.now()); writeRow(exitRow(first), Date.now()); }, 250);
   }
   if (activeScenario === 'late-command-result' || activeScenario === 'continuation-fails') {
-    setTimeout(() => {
+    scheduleBackgroundToolExit(tool2Id, control().backgroundExitDelay ?? 250, () => {
       notify('session/update', {
         sessionId,
         update: { sessionUpdate: 'tool_call_update', toolCallId: tool2Id, status: 'completed',
@@ -980,7 +991,7 @@ async function runPrompt(id, params) {
         status: 'completed',
         output: 'original command exited with code 0',
       });
-    }, control().backgroundExitDelay ?? 250);
+    });
   }
   if (activeScenario === 'schedule-acp-complete') {
     setTimeout(() => {
