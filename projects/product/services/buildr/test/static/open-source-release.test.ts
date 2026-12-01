@@ -483,8 +483,10 @@ test('CI and publish workflows use the supported Node runtime', async () => {
     assert.ok(preparation >= 0, id + ' prepares the private agent before the product postinstall');
     assert.equal(job.steps.some((step: {name?: string; run?: string}) => step.name === 'Install product dependencies' && step.run === 'npm ci'), false);
   }
-  const sourceCheck = explicitWindows.steps.find((step: {run?: string}) => step.run === 'npm run test:related -- --check integration-windows-native');
-  assert.ok(sourceCheck, 'the explicit request always executes the complete Windows-native owner');
+  const sourceCheck = explicitWindows.steps.find((step: {run?: string}) =>
+    step.run === 'npm run test:related -- --check integration-windows-native --check agent-integration-storage-runtime');
+  assert.ok(sourceCheck, 'the explicit request executes the Windows-native and Harness storage/runtime owners');
+  assert.equal(sourceCheck.env.BUILDR_VERIFICATION_BASE, 'HEAD');
   assert.notEqual(sourceCheck['continue-on-error'], true);
   assert.ok(explicitWindows.steps.some((step: {if?: string; uses?: string}) => step.if === 'always()' && step.uses?.startsWith('actions/upload-artifact@')));
 
