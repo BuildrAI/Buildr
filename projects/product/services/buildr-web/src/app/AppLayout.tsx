@@ -10,6 +10,11 @@ import { WorkbenchPreferencesProvider } from '../features/workbench/hooks/useWor
 import { WorkspaceReadCacheProvider } from '../components/WorkspaceReadCache';
 import { RuntimeConfigurationOutcome } from '../features/service-runtime/components/RuntimeConfigurationOutcome';
 import { WorkbenchSearch } from '../features/workbench/components/WorkbenchSearch';
+import {
+  buildWorkbenchWorkspaceSearch,
+  normalizeWorkbenchWorkspaceFilter,
+  resolveWorkbenchWorkspaceLabel,
+} from '../features/workbench/development-workbench-workspace-filter';
 import type { ResourcePreview } from './resource-preview';
 import { WorkspacePages } from './WorkspacePages';
 import type { WorkspacePageNavigationRequest } from './WorkspacePaneHost';
@@ -17,7 +22,7 @@ import { runtimeSystemApi } from './api/runtime-system-api';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Button, Dropdown, Drawer, Tooltip, Typography } from 'antd';
-import { AppstoreOutlined, CheckOutlined, CloseCircleOutlined, EllipsisOutlined, InfoCircleOutlined, MenuOutlined, PlusOutlined, PoweroffOutlined, SettingOutlined, SyncOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, CheckOutlined, CloseCircleOutlined, EllipsisOutlined, ExportOutlined, InfoCircleOutlined, MenuOutlined, PlusOutlined, PoweroffOutlined, SettingOutlined, SyncOutlined } from '@ant-design/icons';
 import { setWorkspaceId } from '../api';
 import { AppShellContext, type WorkspaceShellInfo } from './AppShellContext';
 import { AppNavigation } from './AppNavigation';
@@ -168,6 +173,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
   const [navigationRevision, setNavigationRevision] = useState(0);
   const refreshNavigation = useCallback(() => setNavigationRevision((value) => value + 1), []);
   const [registry, setRegistry] = useState<WorkspaceEntry[]>([]);
+  const [registryLoaded, setRegistryLoaded] = useState(false);
   const [workspaceRegistryRevision, setWorkspaceRegistryRevision] = useState(0);
   const [settingsWorkspaceId, setSettingsWorkspaceId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -248,9 +254,15 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     void (async () => {
       try {
         const data = await workspaceApi.listRegistered({ signal: controller.signal });
-        if (!controller.signal.aborted) setRegistry((data.workspaces || []).map(entry=>({...entry,workspace:entry.workspace??undefined})));
+        if (!controller.signal.aborted) {
+          setRegistry((data.workspaces || []).map(entry=>({...entry,workspace:entry.workspace??undefined})));
+          setRegistryLoaded(true);
+        }
       } catch {
-        if (!controller.signal.aborted) setRegistry([]);
+        if (!controller.signal.aborted) {
+          setRegistry([]);
+          setRegistryLoaded(true);
+        }
       }
     })();
     return () => controller.abort();
@@ -435,6 +447,70 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     },
   ];
 
+  const isDevelopmentWorkbench = isGlobal && location.pathname === '/development-workbench';
+  const workbenchWorkspaceFilter = normalizeWorkbenchWorkspaceFilter(new URLSearchParams(location.search).get('workspace'));
+  const workbenchFilterableWorkspaces = registry.filter(
+    (entry): entry is WorkspaceEntry & { workspace: { id: string; name: string } } =>
+      Boolean(entry.workspace?.id && entry.status !== 'identity_conflict'),
+  );
+  const selectedWorkbenchWorkspaceEntry = workbenchWorkspaceFilter !== 'all' && workbenchWorkspaceFilter !== 'unassigned'
+    ? workbenchFilterableWorkspaces.find(entry => entry.workspace.id.toLowerCase() === workbenchWorkspaceFilter)
+    : undefined;
+  const workbenchWorkspaceLabel = resolveWorkbenchWorkspaceLabel(workbenchWorkspaceFilter, registry, registryLoaded);
+  const selectWorkbenchWorkspace = (nextWorkspace: string) => {
+    navigate({
+      pathname: '/development-workbench',
+      search: buildWorkbenchWorkspaceSearch(window.location.search, nextWorkspace),
+    }, { replace: true });
+  };
+  const workbenchWorkspaceMenuItems = [
+    {
+      key: 'workbench-filter:all',
+      className: workbenchWorkspaceFilter === 'all' ? 'workspace-switcher-current' : undefined,
+      label: <span className="workspace-switcher-option" data-workbench-workspace-option="all" aria-current={workbenchWorkspaceFilter === 'all' ? 'true' : undefined}>
+        <span className="workspace-switcher-option-name" title="全部工作空间">全部工作空间</span>
+        <span className="workspace-switcher-option-check" aria-hidden="true">{workbenchWorkspaceFilter === 'all' ? <CheckOutlined /> : null}</span>
+      </span>,
+      onClick: () => selectWorkbenchWorkspace('all'),
+    },
+    ...workbenchFilterableWorkspaces.map((entry) => {
+      const normalizedId = entry.workspace.id.toLowerCase();
+      const name = entry.workspace.name || entry.workspace.id;
+      const selectedOption = workbenchWorkspaceFilter === normalizedId;
+      return {
+        key: `workbench-filter:${normalizedId}`,
+        className: selectedOption ? 'workspace-switcher-current' : undefined,
+        label: <span className="workspace-switcher-option" data-workbench-workspace-option={normalizedId} aria-current={selectedOption ? 'true' : undefined}>
+          <span className="workspace-switcher-option-name" title={name}>{name}</span>
+          <span className="workspace-switcher-option-check" aria-hidden="true">{selectedOption ? <CheckOutlined /> : null}</span>
+        </span>,
+        onClick: () => selectWorkbenchWorkspace(normalizedId),
+      };
+    }),
+    {
+      key: 'workbench-filter:unassigned',
+      className: workbenchWorkspaceFilter === 'unassigned' ? 'workspace-switcher-current' : undefined,
+      label: <span className="workspace-switcher-option" data-workbench-workspace-option="unassigned" aria-current={workbenchWorkspaceFilter === 'unassigned' ? 'true' : undefined}>
+        <span className="workspace-switcher-option-name" title="未关联">未关联</span>
+        <span className="workspace-switcher-option-check" aria-hidden="true">{workbenchWorkspaceFilter === 'unassigned' ? <CheckOutlined /> : null}</span>
+      </span>,
+      onClick: () => selectWorkbenchWorkspace('unassigned'),
+    },
+    { type: 'divider' as const },
+    ...(selectedWorkbenchWorkspaceEntry?.status === 'ready' ? [{
+      key: 'open-workspace-tasks',
+      icon: <ExportOutlined />,
+      label: <span data-action="open-workspace-tasks">进入「{selectedWorkbenchWorkspaceEntry.workspace.name}」工作空间</span>,
+      onClick: () => switchWorkspace(selectedWorkbenchWorkspaceEntry.workspace.id),
+    }] : []),
+    {
+      key: 'open-workspace-catalog',
+      icon: <AppstoreOutlined />,
+      label: <span data-action="open-workspace-catalog">打开工作空间总览</span>,
+      onClick: () => switchWorkspace(null),
+    },
+  ];
+
   const desktopMode = isDevelopmentDesktop();
   const cindyEmbed = useCindyEmbed();
   const desktopSidebar = useDesktopNativeSidebar();
@@ -505,7 +581,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
         header={({mode, onModeChange}) => <AppShellHeader primaryNavigation="rail" developmentTopbar modeNavigation={cindyEmbed ? undefined : <nav className="development-mode-navigation" aria-label="产品模式">
           <button type="button" aria-current={mode === 'workbench' ? 'page' : undefined} onClick={() => onModeChange('workbench')}>工作台</button>
           <button type="button" aria-current={mode === 'workspace' ? 'page' : undefined} onClick={() => onModeChange('workspace')}>工作空间</button>
-        </nav>} isGlobal={isGlobal} brandHref={isGlobal ? '/' : workspaceHref('/tasks')} development={webProfile === 'development'} workspaceName={isGlobal ? '全部工作空间' : (workspace?.name || '正在读取…')} workspaceMenuItems={workspaceMenuItems} area={area} workbenchHref={workspaceHref('/tasks')} codeHref={codeEntryPath} workspaceDestination={{to:workspaceDestination.current.path,state:workspaceDestination.current.state}} actions={<>
+        </nav>} isGlobal={isGlobal} brandHref={isGlobal ? '/' : workspaceHref('/tasks')} development={webProfile === 'development'} workspaceName={isDevelopmentWorkbench ? workbenchWorkspaceLabel : isGlobal ? '全部工作空间' : (workspace?.name || '正在读取…')} workspaceMenuItems={isDevelopmentWorkbench ? workbenchWorkspaceMenuItems : workspaceMenuItems} area={area} workbenchHref={workspaceHref('/tasks')} codeHref={codeEntryPath} workspaceDestination={{to:workspaceDestination.current.path,state:workspaceDestination.current.state}} actions={<>
             <Link to="/development-workbench" aria-current={location.pathname === '/development-workbench' ? 'page' : undefined}>开发工作台</Link>
             {!isGlobal ? <WorkbenchSearch key={workspaceId} /> : null}
             {!isGlobal ? <Button className="shell-menu-toggle" aria-label="打开导航菜单" icon={<MenuOutlined />} onClick={() => setNavigationOpen(true)} /> : null}

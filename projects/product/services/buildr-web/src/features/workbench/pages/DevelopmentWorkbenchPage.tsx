@@ -18,6 +18,7 @@ import { ExecutionSessionSection, type WorkSession } from '../components/Executi
 import { WorkMaterialsSection, type WorkLink, type WorkMaterial, type WorkMaterialChange } from '../components/WorkMaterialsSection';
 import '../workbench.css';
 import { WorkDetailMenu } from '../components/WorkDetailMenu';
+import { normalizeWorkbenchWorkspaceFilter } from '../development-workbench-workspace-filter';
 import './development-workbench.css';
 
 type WorkSessionPlacement = Omit<WorkSession, 'label'> & { available: boolean; workspaceName: string | null };
@@ -66,19 +67,12 @@ const statuses = [
   ['completed', '已完成'], ['abandoned', '已取消'], ['all', '全部'],
 ] as const;
 const statusSet = new Set<StatusFilter>(statuses.map(([value]) => value));
-const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const tabFiltersKey = 'buildr.development-workbench.filters';
-
-function normalizeWorkspaceFilter(raw: string | null): string {
-  if (!raw || raw === 'all') return 'all';
-  if (raw === 'unassigned') return 'unassigned';
-  return uuidPattern.test(raw) ? raw.toLowerCase() : 'all';
-}
 
 function readFilters(params: URLSearchParams): { workspace: string; status: StatusFilter; search: string } {
   const rawStatus = params.get('status');
   return {
-    workspace: normalizeWorkspaceFilter(params.get('workspace')),
+    workspace: normalizeWorkbenchWorkspaceFilter(params.get('workspace')),
     status: rawStatus && statusSet.has(rawStatus as StatusFilter) ? rawStatus as StatusFilter : 'open',
     search: (params.get('q') || '').slice(0, 300),
   };
@@ -125,9 +119,12 @@ function WorkspaceFilterBar({ workspace, registered, facets, onChange }: {
 
   const options: { id: string; label: string; count?: number }[] = [
     { id: 'all', label: '全部', count: facets?.all },
-    ...registered.map(item => ({ id: item.id, label: item.name, count: facets ? (facets.workspaces[item.id] ?? 0) : undefined })),
+    ...registered.map(item => {
+      const id = item.id.toLowerCase();
+      return { id, label: item.name, count: facets ? (facets.workspaces[item.id] ?? facets.workspaces[id] ?? 0) : undefined };
+    }),
   ];
-  if (workspace !== 'all' && workspace !== 'unassigned' && !registered.some(item => item.id === workspace)) {
+  if (workspace !== 'all' && workspace !== 'unassigned' && !registered.some(item => item.id.toLowerCase() === workspace)) {
     options.push({ id: workspace, label: workspace.slice(0, 8), count: facets ? (facets.workspaces[workspace] ?? 0) : undefined });
   }
   options.push({ id: 'unassigned', label: '未关联', count: facets?.unassigned });
@@ -814,7 +811,7 @@ export function DevelopmentWorkbenchPage() {
       const next = new URLSearchParams(params);
       next.delete('focus');
       next.delete('locate');
-      const nextWorkspace = normalizeWorkspaceFilter(result.workspace);
+      const nextWorkspace = normalizeWorkbenchWorkspaceFilter(result.workspace);
       if (nextWorkspace === 'all') next.delete('workspace');
       else next.set('workspace', nextWorkspace);
       if (result.status === 'open') next.delete('status');
@@ -830,6 +827,15 @@ export function DevelopmentWorkbenchPage() {
       .catch(cause => { if (!controller.signal.aborted) setLocationError(errorText(cause)); });
     return () => controller.abort();
   }, [reference, locate, workspace, status, search, params, setParams, reload]);
+
+  useEffect(() => {
+    if (reference !== undefined || locate !== undefined) return;
+    setLocationError('');
+    if (located && (located.workspace !== workspace || located.status !== status || located.q !== q)) {
+      setLocated(null);
+      setRestoreFilters(null);
+    }
+  }, [reference, locate, workspace, status, q, located]);
 
   useEffect(() => { setBreadcrumbParts(['开发工作台']); }, [setBreadcrumbParts]);
   const taskHref = (id: string) => {
