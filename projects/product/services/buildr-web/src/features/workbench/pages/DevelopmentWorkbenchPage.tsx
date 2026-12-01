@@ -369,7 +369,7 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
       <div className="detail-title-row">
         <div className="detail-title-copy"><div className="task-title-heading"><h2>{task.title}</h2><WorkStatus task={task} /></div></div>
         <div className="task-header-actions">
-          <Button type="text" icon={<CopyOutlined />} onClick={() => void copyTaskLink()}>复制任务链接</Button>
+          <Button type="text" icon={<CopyOutlined aria-hidden />} onClick={() => void copyTaskLink()}>复制任务链接</Button>
           <Button type="text" icon={<PlusOutlined />} onClick={() => setDialog({ mode: 'link', task })}>添加链接</Button>
           {canEdit(task) && <Button icon={<EditOutlined />} onClick={() => setDialog({ mode: 'edit', task })}>编辑</Button>}
         </div>
