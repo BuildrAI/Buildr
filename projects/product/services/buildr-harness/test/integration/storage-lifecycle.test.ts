@@ -407,7 +407,8 @@ test('retained runtime versions use one Node object and identical dependency ino
   assert.equal(left.ino, right.ino); assert.equal(left.dev, right.dev);
   assert.equal(left.mode & 0o222, 0, 'shared dependencies cannot be modified through a normal view');
   const manifestFile = path.join(first.directory, 'runtime.json'), manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  fs.unlinkSync(first.node); fs.copyFileSync(node, path.join(first.directory, 'node')); manifest.node = path.join(first.directory, 'node');
+  const legacyNode = path.join(first.directory, path.basename(first.node));
+  fs.unlinkSync(first.node); fs.copyFileSync(node, legacyNode); manifest.node = legacyNode;
   writePrivate(manifestFile, manifest);
   file(path.join(pkg, 'build/entry.js'), 'export const version = 1;');
   assert.equal(prepareAgentRuntime({ dataRoot, packageRoot: pkg, entry: 'build/entry.js', node }).node, manifest.node, 'old self-contained Node stays valid until safe migration');

@@ -5,7 +5,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { AGENT_EXECUTION_CONTRACTS } from '../../src/index.ts';
-import { prepareAgentRuntime, validateAgentRuntime } from '../../src/process/runtime-unit.ts';
+import { computeAgentRuntimeDigest, prepareAgentRuntime, validateAgentRuntime } from '../../src/process/runtime-unit.ts';
+import { materializeRuntimeObject, runtimeObjectUnreferenced } from '../../src/storage/runtime-objects.ts';
 import { shareFixtureNode, withImmutableProcessInputs } from '../support/immutable-process-inputs.ts';
 import { acquirePreparedProcessFixture, withPreparedProcessFixture } from '../support/prepared-process-fixture.ts';
 
@@ -72,10 +73,27 @@ test('bounded runtime hashing preserves the complete legacy digest and detects c
   fs.writeFileSync(node,Buffer.alloc(9,23));
   fs.writeFileSync(path.join(packageRoot,'build/large'),'source was changed');
   assert.doesNotThrow(()=>validateAgentRuntime(dataRoot,runtime),'copy-on-write preserves independent retained bytes');
-  if (process.getuid?.()!==0) assert.throws(()=>fs.writeFileSync(runtime.node,'blocked'),{code:'EACCES'});
+  if (process.getuid?.()!==0) assert.throws(()=>fs.writeFileSync(runtime.node,'blocked'),{code:process.platform==='win32'?'EPERM':'EACCES'});
   fs.chmodSync(runtime.node,0o700);fs.writeFileSync(runtime.node,'tampered');assert.throws(()=>validateAgentRuntime(dataRoot,runtime),{code:'agent_runtime_changed'});
   fs.writeFileSync(runtime.node,Buffer.alloc(8*1024*1024+17,19));
   fs.chmodSync(path.join(runtime.directory,'build/entry.js'),0o600);fs.writeFileSync(path.join(runtime.directory,'build/entry.js'),'tampered');assert.throws(()=>validateAgentRuntime(dataRoot,runtime),{code:'agent_runtime_changed'});
+});
+
+test('platform-native runtime entry paths use the same canonical digest',t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'agent-runtime-entry-path-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const packageRoot=packageInput(root),node=path.join(root,'node'),dataRoot=path.join(root,'profile');fs.writeFileSync(node,'test node');
+  const portable=computeAgentRuntimeDigest({packageRoot,node,entry:'build/entry.js'});
+  const native=computeAgentRuntimeDigest({packageRoot,node,entry:path.join('build','entry.js')});
+  assert.equal(native,portable);
+  const runtime=prepareAgentRuntime({dataRoot,packageRoot,node,entry:path.join('build','entry.js')});
+  assert.doesNotThrow(()=>validateAgentRuntime(dataRoot,runtime));
+});
+
+test('Windows runtime object verification ignores nonrepresentable executable mode bits',{skip:process.platform!=='win32'},t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'agent-runtime-object-mode-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const serviceRoot=path.join(root,'agent-service'),source=path.join(root,'node');fs.mkdirSync(serviceRoot,{recursive:true});fs.writeFileSync(source,'test node');
+  const target=materializeRuntimeObject(serviceRoot,source,0o100),directory=path.dirname(target),identity=path.basename(directory);
+  assert.equal(runtimeObjectUnreferenced(directory,identity,{complete:true,objects:new Set()}),true);
 });
 
 test('test Node sharing keeps private paths, rejects mutation, survives peer cleanup and never links the installed executable', {skip:process.platform==='win32'}, ()=>{

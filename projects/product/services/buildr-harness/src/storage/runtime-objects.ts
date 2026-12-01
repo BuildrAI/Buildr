@@ -23,7 +23,7 @@ export function materializeRuntimeObject(root: string, source: string, mode?: nu
   const target = path.join(directory, process.platform === 'win32' ? 'payload.exe' : 'payload');
   const verify = () => {
     const stat = fs.lstatSync(target);
-    if (!stat.isFile() || stat.isSymbolicLink() || process.getuid && stat.uid !== process.getuid() || stat.mode & 0o222 || (stat.mode & 0o111) !== executable || runtimeFileHash(target) !== digest) throw new Error('agent_runtime_object_changed');
+    if (!stat.isFile() || stat.isSymbolicLink() || process.getuid && stat.uid !== process.getuid() || stat.mode & 0o222 || (process.platform !== 'win32' && (stat.mode & 0o111) !== executable) || runtimeFileHash(target) !== digest) throw new Error('agent_runtime_object_changed');
   };
   const current = fs.statSync(source);
   if (before.dev !== current.dev || before.ino !== current.ino || before.size !== current.size || before.mtimeMs !== current.mtimeMs || before.ctimeMs !== current.ctimeMs) throw new Error('agent_runtime_source_changed');
@@ -54,7 +54,7 @@ export function runtimeObjectUnreferenced(
     if (!match || names.length !== 1 || names[0] !== (process.platform === 'win32' ? 'payload.exe' : 'payload')) return false;
     const file = path.join(directory, names[0]!), stat = fs.lstatSync(file);
     return stat.isFile() && !stat.isSymbolicLink() && (!process.getuid || stat.uid === process.getuid()) && stat.nlink === 1 && !(stat.mode & 0o222) &&
-      (stat.mode & 0o111) === parseInt(match[2]!, 8) && runtimeFileHash(file) === match[1];
+      (process.platform === 'win32' || (stat.mode & 0o111) === parseInt(match[2]!, 8)) && runtimeFileHash(file) === match[1];
   } catch { return false; }
 }
 const RUNTIME_OBJECT_GRACE_MS = 24 * 60 * 60_000;
