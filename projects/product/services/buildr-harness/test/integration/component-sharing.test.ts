@@ -48,11 +48,11 @@ function policyFixture(t: test.TestContext): string {
   // An independent fixture inode exercises publication and rechecks on filesystems
   // without a forced clone. The native test below exercises the actual clone boundary.
   const copy = fs.copyFileSync;
-  t.mock.method(fs, 'copyFileSync', (source, target, flags = 0) => {
+  t.mock.method(fs, 'copyFileSync', (source: fs.PathLike, target: fs.PathLike, flags = 0) => {
     if (!(flags & fs.constants.COPYFILE_FICLONE_FORCE)) return copy(source, target, flags);
     for (const file of [source, target]) {
-      assert.equal(typeof file, 'string');
-      const relative = path.relative(root, file as string);
+      assert.ok(typeof file === 'string');
+      const relative = path.relative(root, file);
       assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative));
     }
     assert.ok(flags & fs.constants.COPYFILE_EXCL);
