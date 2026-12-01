@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { acquireExclusiveFileLock, releaseExclusiveFileLock } from '../../infrastructure/filesystem/index.ts';
 
 import { readCurrentProductIdentity, validateNpmLauncherBinding } from '../../modules/installation/module.ts';
-import { resolveWebProfile } from '../../modules/installation/contracts/web-profile.ts';
+import { resolveWebProfile, sameWebProfile } from '../../modules/installation/contracts/web-profile.ts';
 
 export const INSTANCE_SCHEMA = 'buildr.local-app-instance/v2';
 const LEGACY_INSTANCE_SCHEMA = 'buildr.local-app-instance/v1';
@@ -25,11 +25,16 @@ export function sameNpmProductIdentity(left: any, right: any): boolean {
     && left.runtime.identity === right.runtime.identity;
 }
 
+function isLocalInstanceAddress(address: URL, instance: any): boolean {
+  return address.protocol === 'http:' && address.hostname === '127.0.0.1' && Boolean(address.port)
+    && !address.username && !address.password && address.pathname === '/' && !address.search && !address.hash
+    && Number.isInteger(instance.pid) && instance.pid > 0 && typeof instance.secret === 'string' && Boolean(instance.secret);
+}
+
 export function assertUpdateHandoffInstanceAddress(instance: any): URL {
-  let address;
-  try { address = new URL(instance?.url); } catch { throw new Error('更新交接实例地址无法核实。'); }
-  if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1' || !address.port || address.username || address.password || address.pathname !== '/' || address.search || address.hash
-      || !Number.isInteger(instance?.pid) || instance.pid <= 0 || typeof instance?.secret !== 'string' || !instance.secret) throw new Error('更新交接只接受具有准确身份的本机回环实例。');
+  const address = URL.parse(instance?.url);
+  if (!address) throw new Error('更新交接实例地址无法核实。');
+  if (!isLocalInstanceAddress(address, instance)) throw new Error('更新交接只接受具有准确身份的本机回环实例。');
   return address;
 }
 
@@ -114,6 +119,7 @@ export async function healthyBuildrWebInstance(instance: any = readBuildrWebInst
   try {
     const response = await fetch(`${instance.url}/api/v1/health`, {
       headers: { 'x-buildr-instance': instance.secret },
+      redirect: 'error',
       signal: AbortSignal.timeout(1000),
     });
     if (!response.ok) return null;
@@ -131,6 +137,17 @@ export async function healthyBuildrWebInstance(instance: any = readBuildrWebInst
   } catch {
     return null;
   }
+}
+
+export async function verifiedBuildrWebOrigin(profile: ReturnType<typeof resolveWebProfile>): Promise<string | null> {
+  const instance = readBuildrWebInstance(profile);
+  if (!instance || !sameWebProfile(profile, instance.webProfile) || instance.webProfile.dataRoot !== profile.dataRoot) return null;
+  const address = URL.parse(instance.url);
+  if (!address || !isLocalInstanceAddress(address, instance)) return null;
+
+  const healthy = await healthyBuildrWebInstance({ ...instance, url: address.origin }, { strictIdentity: true });
+  return healthy && sameWebProfile(profile, healthy.webProfile) && healthy.webProfile.dataRoot === profile.dataRoot
+    ? address.origin : null;
 }
 
 function npmProductMatchesBinding(productIdentity: any, binding: any) {

@@ -328,6 +328,9 @@ test('开发工作台兼容旧 SQLite 的独立身份、版本、状态和证据
     for (const key of ['id', 'title', 'expected', 'progress', 'status', 'revision', 'links', 'updatedAt'] as const) {
       assert.deepEqual(read[key], legacy[key], key);
     }
+    const reference = application.readReference(legacy.id);
+    assert.equal(reference.id, legacy.id);
+    assert.deepEqual(application.read(reference.reference), read);
   }
   assert.deepEqual(application.list({ status: 'completed' }).tasks.map(task => task.id), [legacyCompleted.id]);
   assert.deepEqual(fs.readFileSync(file), before);

@@ -283,10 +283,15 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     throw workTaskError('引用属于不同的工作台数据，请使用原本机应用配置。', 409);
   }
 
-  function referenceFor(id: string) {
-    const root = dataRoot();
+  function referenceFor(id: string, root = dataRoot()) {
     const preview = managedPreviewName(root);
     return `buildr-workbench://${storeIdentity(root)}/${id}${preview ? '?preview=' + preview : ''}`;
+  }
+
+  function readReference(id: string) {
+    const root = dataRoot();
+    if (readStored(id, root).id !== id) throw workTaskError('工作台任务记录与所请求的身份不一致。', 409);
+    return { id, reference: referenceFor(id, root) };
   }
 
   function localReferenceId(reference: string) {
@@ -406,5 +411,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     return publicTask(task);
   }
 
-  return { create, read, list, update, referenceFor, locate, locateInList, related };
+  return { create, read, list, update, referenceFor, readReference, locate, locateInList, related };
 }

@@ -7,7 +7,7 @@ import { createWorkbenchApplication } from './application/workbench-application.
 import { createWorkbenchHttpContribution } from './interfaces/http/workbench-http.ts';
 import { createWorkbenchCliContributions } from './interfaces/cli/workbench-cli.ts';
 export const WORKBENCH_APPLICATION = 'workbench.application';
-export function createWorkbenchModule(dataRoot: () => string) {
+export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: () => Promise<string | null>) {
   return Object.freeze({
     id: 'workbench',
     requires: [TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION, WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
@@ -34,7 +34,7 @@ export function createWorkbenchModule(dataRoot: () => string) {
       });
       return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: application }, contributions: {
         http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development)],
-        cli: [...createWorkbenchCliContributions(application), developmentWorkbenchCli(development)],
+        cli: [...createWorkbenchCliContributions(application), developmentWorkbenchCli(development, verifyWebOrigin)],
       } });
     },
   });

@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import test, { after } from 'node:test';
 import { createRuntime } from '../helpers/runtime-harness.ts';
+import { runCliInProcess, runCliJsonInProcess } from '../helpers/in-process-cli.ts';
 import { createLocalWorkspaceServer } from '../../src/web/http/server.ts';
+import { INSTANCE_SCHEMA } from '../../src/web/infrastructure/instance-runtime.ts';
+import { resolveWebProfile } from '../../src/modules/installation/contracts/web-profile.ts';
+import { readCurrentProductIdentity } from '../../src/modules/installation/module.ts';
 import { cleanupLocalTaskLifecycleSystemContext } from '../helpers/task-lifecycle-system-context.ts';
 import { taskRecordFixture } from '../helpers/task-record-system-fixture.ts';
 import { WORKBENCH_HTTP_SCHEMAS, WORKBENCH_HTTP_VALIDATORS } from '../../src/modules/workbench/interfaces/http/workbench-http-schema.ts';
@@ -14,6 +20,108 @@ import { developmentWorkbenchHttp } from '../../src/modules/workbench/interfaces
 
 after(() => cleanupLocalTaskLifecycleSystemContext());
 function schema(name: string, input: unknown) { const result = WORKBENCH_HTTP_VALIDATORS.validate(WORKBENCH_HTTP_SCHEMAS[name].$id, input); assert.equal(result.valid, true, JSON.stringify(result.errors)); }
+
+test('工作台 CLI 只读取得同实例引用和 focus 链接，并拒绝错误任务或服务来源', async (t) => {
+  const { base, root } = taskRecordFixture(t, 'development-workbench-reference');
+  const defaultData = path.join(base, 'default-app-data');
+  const isolatedData = path.join(base, 'isolated-app-data');
+  const command = 'development-workbench';
+  const options = (dataRoot: string) => ({ env: { BUILDR_APP_DATA_DIR: dataRoot } });
+  const cli = (dataRoot: string, ...args: string[]) => runCliJsonInProcess([command, ...args], 0, options(dataRoot));
+  async function rejected(dataRoot: string, code: string, ...args: string[]) {
+    const failure = await runCliInProcess([command, ...args, '--json'], 1, options(dataRoot));
+    assert.equal(failure.stdout, '');
+    assert.ok(failure.stderr.startsWith(`[${code}]`), failure.stderr);
+  }
+  const help = await runCliInProcess(['help', command], 0, options(defaultData));
+  assert.match(help.stdout, /reference <id> \[--link\]/);
+  const expected = '本实例的工作';
+  const defaultApp = createDevelopmentWorkbench(() => defaultData);
+  const isolatedApp = createDevelopmentWorkbench(() => isolatedData);
+  const first = defaultApp.create({ title: '默认实例同号', expected, requestId: 'shared-task' });
+  const second = isolatedApp.create({ title: '隔离实例同号', expected, requestId: 'shared-task' });
+  const exclusive = isolatedApp.create({ title: '仅在隔离实例', expected });
+  assert.equal(first.id, second.id);
+  const snapshot = [defaultData, isolatedData].map(dir => [dir, fs.readFileSync(path.join(dir, 'development-workbench.sqlite'))] as const);
+
+  const ref = await cli(defaultData, 'reference', first.id);
+  assert.deepEqual(ref, { id: first.id, reference: defaultApp.referenceFor(first.id) });
+  assert.deepEqual(await cli(defaultData, 'read', first.id), first);
+  assert.deepEqual(await cli(defaultData, 'read', ref.reference), first);
+  await rejected(defaultData, 'development_workbench_instance_unavailable', 'reference', first.id, '--link');
+  await rejected(defaultData, 'development_workbench_task_missing', 'reference', exclusive.id);
+  await rejected(defaultData, 'development_workbench_task_missing', 'reference', exclusive.id, '--link');
+  await rejected(defaultData, 'development_workbench_input_invalid', 'reference', 'not-a-task-id');
+  await rejected(defaultData, 'development_workbench_input_invalid', 'reference', first.id, '--origin', 'https://example.invalid');
+  await rejected(defaultData, 'development_workbench_input_invalid', 'read', 'buildr-workbench://invalid');
+
+  const productIdentity = readCurrentProductIdentity({ includeRuntimeIdentity: false });
+  const runtime = createRuntime();
+  async function start(dataRoot: string, application: typeof defaultApp) {
+    const webProfile = resolveWebProfile(productIdentity, { dataRoot });
+    const secret = randomUUID();
+    const httpContributions = runtime.__bootstrapContributions('http').map((route: { id: string }) =>
+      route.id === 'development-workbench.http' ? developmentWorkbenchHttp(application) : route);
+    const server = createLocalWorkspaceServer(runtime, { targetRoot: root, httpContributions, webProfile, productIdentity, instanceSecret: secret });
+    t.after(server.shutdown);
+    const { url, sessionToken } = await server.ready;
+    const record = { schemaVersion: INSTANCE_SCHEMA, pid: process.pid, url, secret, webProfile };
+    const recordFile = path.join(dataRoot, 'instance.json');
+    fs.writeFileSync(recordFile, JSON.stringify(record));
+    const focus = (reference: string) => fetch(url + '/api/v1/development-workbench/focus?' + new URLSearchParams({ reference }), {
+      headers: { origin: url, 'x-buildr-session': sessionToken },
+    });
+    return { record, recordFile, focus };
+  }
+
+  const defaultWeb = await start(defaultData, defaultApp);
+  const isolatedWeb = await start(isolatedData, isolatedApp);
+  const defaultLink = await cli(defaultData, 'reference', first.id, '--link');
+  const isolatedLink = await cli(isolatedData, 'reference', second.id, '--link');
+  assert.equal(defaultLink.reference, ref.reference);
+  assert.notEqual(defaultLink.reference, isolatedLink.reference);
+  for (const [web, link, task, dataRoot] of [
+    [defaultWeb, defaultLink, first, defaultData],
+    [isolatedWeb, isolatedLink, second, isolatedData],
+  ] as const) {
+    const href = new URL(link.href);
+    assert.equal(href.origin, web.record.url);
+    assert.equal(href.pathname, '/development-workbench');
+    assert.deepEqual([...href.searchParams], [['focus', link.reference]]);
+    assert.equal(link.id, task.id);
+    assert.deepEqual(await cli(dataRoot, 'read', href.href), task);
+    const response = await web.focus(href.searchParams.get('focus')!);
+    assert.equal(response.status, 200);
+    const located = await response.json();
+    assert.equal(located.id, task.id);
+    assert.equal(located.title, task.title);
+  }
+  assert.equal((await cli(isolatedData, 'reference', exclusive.id, '--link')).id, exclusive.id);
+  assert.equal((await defaultWeb.focus(isolatedLink.reference)).status, 409);
+  assert.equal((await isolatedWeb.focus(defaultLink.reference)).status, 409);
+  await rejected(defaultData, 'development_workbench_conflict', 'read', isolatedLink.href);
+  await rejected(isolatedData, 'development_workbench_conflict', 'read', defaultLink.reference);
+
+  const rejectInstance = async (record: object) => {
+    fs.writeFileSync(defaultWeb.recordFile, JSON.stringify(record));
+    await rejected(defaultData, 'development_workbench_instance_unavailable', 'reference', first.id, '--link');
+  };
+  await rejectInstance(isolatedWeb.record);
+  await rejectInstance({ ...isolatedWeb.record, webProfile: defaultWeb.record.webProfile });
+  await rejectInstance({ ...defaultWeb.record, secret: randomUUID() });
+  await rejectInstance({ ...defaultWeb.record, url: 'https://example.invalid' });
+
+  const redirect = createServer((_request, response) => {
+    response.writeHead(307, { location: defaultWeb.record.url + '/api/v1/health' }).end();
+  });
+  t.after(() => new Promise<void>(resolve => redirect.close(() => resolve())));
+  await new Promise<void>(resolve => redirect.listen(0, '127.0.0.1', () => resolve()));
+  const address = redirect.address();
+  assert.ok(address && typeof address !== 'string');
+  await rejectInstance({ ...defaultWeb.record, url: `http://127.0.0.1:${address.port}` });
+  assert.deepEqual(await cli(defaultData, 'reference', first.id), ref);
+  for (const [dir, before] of snapshot) assert.deepEqual(fs.readFileSync(path.join(dir, 'development-workbench.sqlite')), before);
+});
 
 test('工作台HTTP真实读写共享CLI事实并保护会话、输入、事项身份与观察版本', async (t) => {
   const { base, root } = taskRecordFixture(t, 'workbench-http');

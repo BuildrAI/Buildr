@@ -10,7 +10,8 @@
 - **查看和定位**用 `list --input '<JSON>' --json`，按 `q` 匹配标题或预期，按 `status` 取 `todo`（待办）、`active`（进行中）、`review`（待验收）、`completed`（已完成）、`abandoned`（已取消）、`open` 或 `all`。按返回的 `nextCursor` 接续同样的查询。多个候选有歧义时用标题、预期及状态请用户区分，确认后以 `read <id> --json` 读详情。
 - **推进**用 `update <id> --input '<JSON>' --json`，带刚读到的 `expectedRevision`。开始用 `status: "active"`，记录 `progress`、`nextStep`，用 `addLink: {label, href}` 保留已有验证报告、提交或历史链接。变更后核对真实回执；冲突时回读已保存任务和用户意图，再决定后续动作。
 - **关联正式实施任务**时，从所属工作空间的登记与正式任务详情核实稳定的 `workspaceId` 和 `taskId`。建好工作台任务或续办后，按刚读到的版本使用 `update` 的 `addFormalTask: {workspaceId, taskId}` 逐条登记。用 `read` 核对 `formalTasks` 的空间、名称与当前状态，再用 `development-workbench related --input '{"workspaceId":"…","taskId":"…"}' --json` 回查工作台。误绑或失效时用 `removeFormalTask` 传同一对标识，只解除关联。遇到版本冲突先回读。不同空间的同号任务分别核实，已有普通链接仍按原义保留。
-- **接续 Cindy 引用**取任务名称的完整链接，用 `development-workbench read '<链接>' --json` 回读。该入口也接受原有 `buildr-workbench://…` 引用，并校验数据身份。托管预览名称可定位原本机任务库，其他独立配置沿用已核对的数据目录。显式执行关联使用 `addExecutionSession: {label, sessionId, deviceId?}`，只记录经宿主查到的准确会话。同一会话和设备再次关联会更新显示名。误绑或失效时，按已读版本用 `removeExecutionSession: {sessionId, deviceId?}` 摘除关系，原 Cindy 会话仍可访问。需要接续时再关联正确会话；冲突先回读。参考历史与验证报告仍使用 `addLink`。
+- **取得 Cindy 活动链接**用 `development-workbench reference <id> --link --json`。返回的 `href` 可直接作为活动的 `workbench_url`，地址取自当前应用配置下已通过认证核对的运行实例。省略 `--link` 可在网页离线时只取 `id` 和稳定的 `reference`。拿到链接后用 `development-workbench read '<href>' --json` 核对任务 ID。原有裸引用同样可用。托管预览名称可定位原本机任务库，其他独立配置沿用已核对的数据目录。
+- **关联执行会话**用 `addExecutionSession: {label, sessionId, deviceId?}` 记录经宿主查到的准确会话。同一会话和设备再次关联会更新显示名。误绑或失效时，按已读版本用 `removeExecutionSession: {sessionId, deviceId?}` 摘除关系，原 Cindy 会话仍可访问。需要接续时再关联正确会话；冲突先回读。参考历史与验证报告仍使用 `addLink`。
 - **验收和结束**用 `attention: {kind: "acceptance", reason}` 提醒验收，用 `attention: null` 清除已处理事项。由 Cindy 根据用户目标决定需要什么证据、谁验证及何时完成，执行会话结束和参考任务完成只提供线索。完成进行中的任务写 `status: "completed"` 和 `result: {summary}`。明确取消时写 `status: "abandoned"` 和包含取消原因的 `result: {summary}`。通过已有验证入口核实证据，工作台保存引用即可。
 
 ## Claude 原生执行与模型选择

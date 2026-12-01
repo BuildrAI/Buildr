@@ -33,7 +33,7 @@ import {
   createParentCoordinationModule,
 } from '../modules/task/module.ts';
 import { createModuleRegistry } from './module-registry.ts';
-import { createWebModule, WEB_INSTANCE_LIFECYCLE, readLocalBuildrWebInstance } from '../web/module.ts';
+import { createWebModule, WEB_INSTANCE_LIFECYCLE, readLocalBuildrWebInstance, verifiedBuildrWebOrigin } from '../web/module.ts';
 import { createWorkspaceModule, WORKSPACE_AGENT_ASSETS_BINDER, WORKSPACE_APPLICATION, WORKSPACE_QUERY } from '../modules/workspace/module.ts';
 import { createSystemInstallationModule, readCurrentProductIdentity, SYSTEM_INSTALLATION_APPLICATION, SYSTEM_INSTALLATION_WEB_BINDER } from '../modules/installation/module.ts';
 import { createSystemDoctorModule, SYSTEM_DOCTOR_APPLICATION } from '../modules/diagnostics/module.ts';
@@ -71,7 +71,8 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
   registry.install(createKnowledgeModule());
   registry.install(createOpenSpecModule(runtime));
   registry.install(TASK_MODULE);
-  registry.install(createWorkbenchModule(() => webProfileContract.resolveWebProfile(readProfileProductIdentity()).dataRoot));
+  const workbenchProfile = () => webProfileContract.resolveWebProfile(readProfileProductIdentity());
+  registry.install(createWorkbenchModule(() => workbenchProfile().dataRoot, () => verifiedBuildrWebOrigin(workbenchProfile())));
   registry.install(createWorktreeProviderModule(runtime));
   registry.install(TASK_COMMITS_MODULE);
   registry.install(TASK_CHANGED_FILES_MODULE);

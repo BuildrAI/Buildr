@@ -3,6 +3,12 @@ import { cindyWorkbenchAction } from '../infrastructure/cindy-workbench.ts';
 
 type Application = ReturnType<typeof createDevelopmentWorkbench>;
 
+function workbenchFocusHref(origin: string, reference: string): string {
+  const url = new URL('/development-workbench', origin);
+  url.searchParams.set('focus', reference);
+  return url.href;
+}
+
 function readListQuery(searchParams: URLSearchParams): Record<string, string | number> {
   const query = Object.fromEntries(searchParams);
   if (searchParams.size !== Object.keys(query).length) throw workTaskError('工作台任务查询参数不能重复。');
@@ -66,11 +72,9 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           throw workTaskError('需要选择有效的 Cindy 伙伴。');
         }
         const reference = application.referenceFor(task.id);
-        const link = new URL('/development-workbench', trustedOrigin);
-        link.searchParams.set('focus', reference);
         return { status: 200, body: await cindy('draft', {
           buddyId: input.buddyId, title: task.title.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim(),
-          reference, href: link.href,
+          reference, href: workbenchFocusHref(trustedOrigin, reference),
         }, webProfile) };
       }
       const route = pathname.match(/^\/api\/v1\/development-workbench\/tasks(?:\/([a-f0-9-]{36}))?$/);
@@ -91,17 +95,19 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
   };
 }
 
-export function developmentWorkbenchCli(application: Application) {
+export function developmentWorkbenchCli(application: Application, verifyWebOrigin: () => Promise<string | null>) {
   return {
     key: 'development-workbench', surface: 'agent-machine',
     summary: '读取或维护本机开发工作台用户任务，与网页共用记录。',
     help: [
       'Usage: buildr development-workbench list [--input <JSON>] [--json]',
       '       buildr development-workbench read <id|工作台链接|buildr-workbench://...> [--json]',
+      '       buildr development-workbench reference <id> [--link] [--json]',
       '       buildr development-workbench related --input <JSON> [--json]',
       '       buildr development-workbench create --input <JSON> [--json]',
       '       buildr development-workbench update <id> --input <JSON> [--json]',
       'list: {q?, status?: "todo"|"active"|"review"|"completed"|"abandoned"|"open"|"all", limit?: 1–100, cursor?}',
+      'reference: 只读返回已有任务的 {id, reference}。--link 核对当前配置的运行实例，并返回可供 Cindy 使用的 href。',
       'create: {title, expected, status?: "todo"|"active", requestId?}; 默认待办，原创建请求重试沿用 requestId。',
       'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?}, removeExecutionSession?: {sessionId, deviceId?}, addFormalTask?: {workspaceId, taskId}, removeFormalTask?: {workspaceId, taskId}}',
       'related: {workspaceId, taskId}；按已核实的正式任务查询关联工作台。详情的 formalTasks 包含当前来源名称和状态或不可访问原因。',
@@ -110,7 +116,7 @@ export function developmentWorkbenchCli(application: Application) {
       '使用同一 Buildr 应用配置。预览的 CLI 可通过 BUILDR_APP_DATA_DIR 指向预览数据目录。',
     ],
     match: ({ domain }: { domain: string }) => domain === 'development-workbench',
-    run(_runtime: unknown, context: { argv: string[] }) {
+    async run(_runtime: unknown, context: { argv: string[] }) {
       const [action = 'list', ...args] = context.argv.slice(3);
       if (args.at(-1) === '--json') args.pop();
       let result;
@@ -119,9 +125,23 @@ export function developmentWorkbenchCli(application: Application) {
       }
       else if (action === 'related' && args.length === 2 && args[0] === '--input') result = application.related(parseInput(args[1]));
       else if (action === 'read' && args.length === 1) result = application.read(args[0]);
+      else if (action === 'reference' && (args.length === 1 || (args.length === 2 && args[1] === '--link'))) {
+        const task = application.readReference(args[0]);
+        if (args[1] === '--link') {
+          const origin = await verifyWebOrigin();
+          if (!origin) {
+            throw Object.assign(new Error('无法核实当前配置的 Buildr Web 实例。请核对运行实例和应用数据目录，或单独请求任务引用。'), {
+              code: 'development_workbench_instance_unavailable',
+            });
+          }
+          result = { ...task, href: workbenchFocusHref(origin, task.reference) };
+        } else {
+          result = task;
+        }
+      }
       else if (action === 'create' && args.length === 2 && args[0] === '--input') result = application.create(parseInput(args[1]));
       else if (action === 'update' && args.length === 3 && args[1] === '--input') result = application.update(args[0], parseInput(args[2]));
-      else throw workTaskError('请使用 development-workbench list、read、related、create 或 update。');
+      else throw workTaskError('请使用 buildr help development-workbench 查看工作台命令和参数。');
       console.log(JSON.stringify(result, null, 2));
       return result;
     },
