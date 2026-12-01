@@ -120,10 +120,11 @@ function runtimeFileNames(packageRoot: string): string[] {
   names.push('package.json');
   return names.sort();
 }
+function runtimeEntryPath(entry: string): string { return entry.split(path.sep).join('/'); }
 /** Pure content digest of an already prepared private package; no materialization or contract validation. */
 export function computeAgentRuntimeDigest(input: { packageRoot: string; entry?: string; node?: string }): string {
   const packageRoot = fs.realpathSync(input.packageRoot);
-  const entry = input.entry ?? 'build/process/entry.js';
+  const entry = runtimeEntryPath(input.entry ?? 'build/process/entry.js');
   const node = fs.realpathSync(input.node ?? process.execPath);
   if (!entry.startsWith('build/') || entry.includes('..') || !fs.statSync(path.join(packageRoot, entry), { throwIfNoEntry: false })?.isFile()) throw new AgentServiceError('agent_runtime_entry_missing', '执行运行单元尚未构建。', 409);
   return digestTree(packageRoot, runtimeFileNames(packageRoot), node, entry);
@@ -397,11 +398,27 @@ export function ensureStableRuntimeNode(dataRoot: string, runtime: AgentRuntimeU
   return materializeSharedRuntimeNode(dataRoot, runtime.node, nodeDigest);
 }
 
+const runtimeDirectoryRenameRetries = [20, 50, 100, 200] as const;
+const runtimeDirectoryRenameSleeper = new Int32Array(new SharedArrayBuffer(4));
+function publishRuntimeDirectory(stage: string, directory: string, checkCancelled: () => void): void {
+  for (let retry = 0; ; retry++) {
+    checkCancelled();
+    try { fs.renameSync(stage, directory); return; }
+    catch (error) {
+      if (fs.existsSync(directory)) return;
+      const code = (error as NodeJS.ErrnoException).code;
+      const delay = process.platform === 'win32' && ['EPERM', 'EBUSY'].includes(code ?? '') ? runtimeDirectoryRenameRetries[retry] : undefined;
+      if (delay === undefined) throw error;
+      Atomics.wait(runtimeDirectoryRenameSleeper, 0, 0, delay);
+    }
+  }
+}
+
 /** Materialize the already prepared private package; no source or global installation fallback. */
 export function prepareAgentRuntime(input: { dataRoot: string; packageRoot?: string; entry?: string; node?: string }, checkCancelled: () => void = () => {}): AgentRuntimeUnit {
   checkCancelled();
   const packageRoot = fs.realpathSync(input.packageRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'));
-  const entry = input.entry ?? 'build/process/entry.js';
+  const entry = runtimeEntryPath(input.entry ?? 'build/process/entry.js');
   const node = fs.realpathSync(input.node ?? process.execPath);
   const names = runtimeFileNames(packageRoot);
   const digest = computeAgentRuntimeDigest({ packageRoot, entry, node });
@@ -417,12 +434,13 @@ export function prepareAgentRuntime(input: { dataRoot: string; packageRoot?: str
   if (fs.existsSync(directory)) { validateAgentRuntime(input.dataRoot, descriptor); checkCancelled(); const now = new Date(); fs.utimesSync(directory, now, now); materializeSharedRuntimeNode(input.dataRoot, descriptor.node, computeNodeDigest(descriptor.node)); return descriptor; }
   const stage = path.join(units, '.stage-' + randomUUID()); privateDirectory(stage);
   try {
-    for (const name of names) { checkCancelled(); const target = path.join(stage, name); fs.mkdirSync(path.dirname(target), { recursive: true }); if (name === 'build/runtime-contracts.json') fs.copyFileSync(path.join(packageRoot, name), target);
+    const runtimeContractsName = path.join('build', 'runtime-contracts.json');
+    for (const name of names) { checkCancelled(); const target = path.join(stage, name); fs.mkdirSync(path.dirname(target), { recursive: true }); if (name === runtimeContractsName) fs.copyFileSync(path.join(packageRoot, name), target);
       else fs.linkSync(materializeRuntimeObject(path.join(input.dataRoot, 'agent-service'), path.join(packageRoot, name)), target); }
     fs.linkSync(materializeRuntimeObject(path.join(input.dataRoot, 'agent-service'), node, 0o100), path.join(stage, path.basename(descriptor.node)));
     checkCancelled();
     writePrivate(path.join(stage, 'runtime.json'), { ...descriptor, files: names });
-    try { fs.renameSync(stage, directory); } catch (error) { if (!fs.existsSync(directory)) throw error; }
+    publishRuntimeDirectory(stage, directory, checkCancelled);
     validateAgentRuntime(input.dataRoot, descriptor);
     checkCancelled();
     materializeSharedRuntimeNode(input.dataRoot, descriptor.node, computeNodeDigest(descriptor.node));
@@ -446,7 +464,7 @@ export function validateRuntimeContents(dataRoot: string, runtime: AgentRuntimeU
   if (manifest.node !== runtime.node) throw new AgentServiceError('agent_runtime_identity_invalid', '运行单元的Node来源与清单不一致。', 409);
   const expectedFiles = [...manifest.files, path.basename(runtime.node), 'runtime.json'].sort();
   if (JSON.stringify(files(expected).sort()) !== JSON.stringify(expectedFiles)) throw new AgentServiceError('agent_runtime_changed', '执行运行单元含未登记文件，已保留。', 409);
-  if (digestTree(expected, manifest.files, runtime.node, path.relative(expected, runtime.entry)) !== runtime.digest) throw new AgentServiceError('agent_runtime_changed', '执行运行单元内容已变化。', 409);
+  if (digestTree(expected, manifest.files, runtime.node, runtimeEntryPath(path.relative(expected, runtime.entry))) !== runtime.digest) throw new AgentServiceError('agent_runtime_changed', '执行运行单元内容已变化。', 409);
 }
 export function validateAgentRuntime(dataRoot: string, runtime: AgentRuntimeUnit): void {
   validateRuntimeContents(dataRoot, runtime);
