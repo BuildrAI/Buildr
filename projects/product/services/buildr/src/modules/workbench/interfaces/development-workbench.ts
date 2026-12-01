@@ -45,6 +45,12 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
         if (searchParams.size) throw workTaskError('伙伴入口不接受查询参数。');
         return { status: 200, body: await cindy('buddies', undefined, webProfile) };
       }
+      const materialRoute = pathname.match(/^\/api\/v1\/development-workbench\/tasks\/([a-f0-9-]{36})\/materials\/([a-f0-9-]{36})$/);
+      if (materialRoute && request.method === 'GET') {
+        authorizeRead();
+        if (searchParams.size) throw workTaskError('资料预览不接受查询参数。');
+        return { status: 200, body: application.readMaterial(materialRoute[1], materialRoute[2]) };
+      }
       const sessionsRoute = pathname.match(/^\/api\/v1\/development-workbench\/tasks\/([a-f0-9-]{36})\/cindy\/sessions$/);
       if (sessionsRoute && request.method === 'GET') {
         authorizeRead();
@@ -112,6 +118,8 @@ export function developmentWorkbenchCli(application: Application, verifyWebOrigi
       'reference: 只读返回已有任务的 {id, reference}。--link 核对当前配置的运行实例，并返回可供 Cindy 使用的 href。',
       'create: {title, expected, status?: "todo"|"active", requestId?}; 默认待办，原创建请求重试沿用 requestId。',
       'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?}, removeExecutionSession?: {sessionId, deviceId?}, addFormalTask?: {workspaceId, taskId}, removeFormalTask?: {workspaceId, taskId}}',
+      '任务资料：update 使用当前 expectedRevision，逐项提交 addMaterial: {workspaceId, path, label, description?}、editMaterial: {id, label, description?} 或 removeMaterial: <material-id>。',
+      '资料来源须为已登记工作空间 .buildr/local/artifacts/ 下的相对路径，支持 Markdown、SQL、.txt。read 返回 materials 的关联 ID，解除关联保留原文件。',
       'related: {workspaceId, taskId}；按已核实的正式任务查询关联工作台。详情的 formalTasks 包含当前来源名称和状态或不可访问原因。',
       '同一设备与会话标识重加可更正显示名。removeExecutionSession 仅解除任务关联，会话历史保留。证据及历史链接使用 addLink。',
       'review 是进行中任务的待验收视图。结束须显式写入结论或取消原因。按标题或描述先定位准确任务，再读取版本。',

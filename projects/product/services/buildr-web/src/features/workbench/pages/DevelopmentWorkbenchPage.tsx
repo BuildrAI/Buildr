@@ -14,10 +14,10 @@ import '../../task/task-workbench.css';
 import '../../task/task-detail.css';
 import { FormalTaskSection, type FormalTask, type FormalTaskChange } from '../components/FormalTaskSection';
 import { ExecutionSessionSection, type WorkSession } from '../components/ExecutionSessionSection';
+import { WorkMaterialsSection, type WorkLink, type WorkMaterial, type WorkMaterialChange } from '../components/WorkMaterialsSection';
 import '../workbench.css';
 import './development-workbench.css';
 
-type WorkLink = { label: string; href: string };
 type WorkSessionPlacement = Omit<WorkSession, 'label'> & { available: boolean; workspaceName: string | null };
 type CindyBuddy = { id: string; title: string };
 type WorkSummary = {
@@ -33,11 +33,12 @@ type WorkTask = WorkSummary & {
   progress: string;
   result?: { summary: string } | null;
   links: WorkLink[];
+  materials?: WorkMaterial[];
   formalTasks?: FormalTask[];
   revision: number;
 };
 type WorkList = { tasks: WorkSummary[]; nextCursor: string | null };
-type FormMode = 'create' | 'edit' | 'link';
+type FormMode = 'create' | 'edit';
 
 const endpoint = '/api/v1/development-workbench/tasks';
 const statuses = [
@@ -277,19 +278,17 @@ function WorkForm({ mode, task, onSaved, onClose }: {
   const [expected, setExpected] = useState(task?.expected ?? '');
   const [progress, setProgress] = useState(task?.progress ?? '');
   const [nextStep, setNextStep] = useState(task?.nextStep ?? '');
-  const [label, setLabel] = useState('');
-  const [href, setHref] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [requestId] = useState(() => globalThis.crypto.randomUUID());
-  const canSave = mode === 'link' ? label.trim() && href.trim() : title.trim() && expected.trim();
+  const canSave = title.trim() && expected.trim();
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!canSave || saving) return;
     setSaving(true);
     setError('');
     try {
-      const fields = mode === 'link' ? { addLink: { label, href } } : { title, expected, ...(mode === 'edit' ? { progress, nextStep } : {}) };
+      const fields = { title, expected, ...(mode === 'edit' ? { progress, nextStep } : {}) };
       const input = task ? { expectedRevision: task.revision, ...fields } : { requestId, ...fields };
       const saved = await api(task ? taskEndpoint(task.id) : endpoint, {
         method: task ? 'PATCH' : 'POST', body: JSON.stringify(input),
@@ -301,20 +300,15 @@ function WorkForm({ mode, task, onSaved, onClose }: {
       setSaving(false);
     }
   };
-  const heading = mode === 'link' ? '添加参考链接' : mode === 'create' ? '新建任务' : '编辑任务';
+  const heading = mode === 'create' ? '新建任务' : '编辑任务';
   return <Modal open title={heading} onCancel={onClose} closable={!saving} maskClosable={false} keyboard={!saving} footer={null}>
     <form className="development-work-form" onSubmit={event => void submit(event)}>
       {error && <Alert type="error" showIcon message={error} />}
-      {mode === 'link' ? <>
-        <label>链接名称<Input autoFocus required maxLength={160} value={label} onChange={event => setLabel(event.target.value)} /></label>
-        <label>链接地址<Input required maxLength={4096} value={href} onChange={event => setHref(event.target.value)} /></label>
-      </> : <>
-        <label>标题<Input autoFocus required maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></label>
-        <label>预期结果<Input.TextArea required maxLength={10000} rows={3} value={expected} onChange={event => setExpected(event.target.value)} /></label>
-        {mode === 'edit' && <>
-          <label>进展<Input.TextArea maxLength={10000} rows={3} value={progress} onChange={event => setProgress(event.target.value)} /></label>
-          <label>下一步<Input.TextArea maxLength={10000} rows={2} value={nextStep} onChange={event => setNextStep(event.target.value)} /></label>
-        </>}
+      <label>标题<Input autoFocus required maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></label>
+      <label>预期结果<Input.TextArea required maxLength={10000} rows={3} value={expected} onChange={event => setExpected(event.target.value)} /></label>
+      {mode === 'edit' && <>
+        <label>进展<Input.TextArea maxLength={10000} rows={3} placeholder="已完成的工作和当前情况" value={progress} onChange={event => setProgress(event.target.value)} /></label>
+        <label>下一步<Input.TextArea maxLength={10000} rows={2} placeholder="还要做的事和接手方" value={nextStep} onChange={event => setNextStep(event.target.value)} /></label>
       </>}
       <div className="development-work-actions">
         <Button disabled={saving} onClick={onClose}>取消</Button>
@@ -329,7 +323,7 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
   const [task, setTask] = useState<WorkTask | null>(null);
   const [taskLink, setTaskLink] = useState<string>();
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState<{ mode: 'edit' | 'link'; task: WorkTask } | null>(null);
+  const [editing, setEditing] = useState<WorkTask | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     setError('');
@@ -352,7 +346,7 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
     else void message.error('未能复制任务链接，请重试。');
   }
 
-  async function updateAssociation(expectedRevision: number, change: FormalTaskChange | { addExecutionSession: WorkSession } | { removeExecutionSession: Omit<WorkSession, 'label'> }) {
+  async function updateAssociation(expectedRevision: number, change: FormalTaskChange | WorkMaterialChange | { addExecutionSession: WorkSession } | { removeExecutionSession: Omit<WorkSession, 'label'> }) {
     const saved = await api(taskEndpoint(id), { method: 'PATCH', body: JSON.stringify({ expectedRevision, ...change }) }) as WorkTask;
     setTask(current => current && current.revision > saved.revision ? current : saved);
     onSaved();
@@ -361,7 +355,6 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
     ['预期结果', task.expected],
     ['进展', task.progress],
     ['下一步', task.nextStep],
-    [task.status === 'abandoned' ? '取消原因' : '结论', task.result?.summary],
   ];
   return <article className="task-detail-page development-work-reading" aria-label="任务详情">
     {error && <Alert type="error" showIcon message={error} />}
@@ -370,8 +363,7 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
         <div className="detail-title-copy"><div className="task-title-heading"><h2>{task.title}</h2><WorkStatus task={task} /></div></div>
         <div className="task-header-actions">
           <Button type="text" icon={<CopyOutlined aria-hidden />} onClick={() => void copyTaskLink()}>复制任务链接</Button>
-          <Button type="text" icon={<PlusOutlined />} onClick={() => setDialog({ mode: 'link', task })}>添加链接</Button>
-          {canEdit(task) && <Button icon={<EditOutlined />} onClick={() => setDialog({ mode: 'edit', task })}>编辑</Button>}
+          {canEdit(task) && <Button icon={<EditOutlined />} onClick={() => setEditing(task)}>编辑</Button>}
         </div>
       </div>
     </header>
@@ -382,17 +374,16 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
       <h3>{label}</h3>
       <p>{value}</p>
     </section>)}
+    <WorkMaterialsSection taskUrl={taskEndpoint(id)} links={task.links} materials={task.materials} revision={task.revision} onUpdate={updateAssociation} />
+    {task.result?.summary.trim() && <section className="task-reader-section development-work-section">
+      <h3>{task.status === 'abandoned' ? '取消原因' : '结论'}</h3>
+      <p>{task.result.summary}</p>
+    </section>}
     <FormalTaskSection tasks={task.formalTasks} revision={task.revision} onUpdate={updateAssociation} />
     <ExecutionSessionSection sessions={task.executionSessions} revision={task.revision} onUpdate={updateAssociation} />
-    {task.links.length > 0 && <section className="task-reader-section development-work-section">
-      <h3>参考链接</h3>
-      <ul className="development-work-references">
-        {task.links.map(link => <li key={JSON.stringify(link)}><a href={link.href} target="_blank" rel="noreferrer">{link.label}</a></li>)}
-      </ul>
-    </section>}
-    {dialog && <WorkForm mode={dialog.mode} task={dialog.task} onClose={() => setDialog(null)} onSaved={saved => {
+    {editing && <WorkForm mode="edit" task={editing} onClose={() => setEditing(null)} onSaved={saved => {
       setTask(current => current && current.revision > saved.revision ? current : saved);
-      setDialog(null);
+      setEditing(null);
       onSaved();
     }} />}
   </article>;

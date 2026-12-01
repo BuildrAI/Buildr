@@ -1,3 +1,5 @@
+import { lstatSync, realpathSync } from 'node:fs';
+import { materialError } from './application/development-workbench-material.ts';
 import { createDevelopmentWorkbench } from './application/development-workbench.ts';
 import { developmentWorkbenchCli, developmentWorkbenchHttp } from './interfaces/development-workbench.ts';
 import { TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION } from '../task/module.ts';
@@ -31,6 +33,19 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
         const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
         const { record } = tasks.inspect(source.rootPath, taskId);
         return { workspaceName: source.workspace.workspace.name, title: record.title, status: record.status };
+      }, workspaceId => {
+        const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
+        try {
+          if (!lstatSync(source.rootPath).isDirectory()) throw new Error();
+          const canonicalRoot = realpathSync.native(source.rootPath);
+          // A registered root can be below a host alias such as /var on macOS.
+          // Confirm its identity again at that real root before reading any material.
+          if (canonicalRoot !== source.rootPath
+            && workspace.getWorkspace(canonicalRoot, { requireRootProof: true }).workspace.id !== workspaceId) throw new Error();
+          return canonicalRoot;
+        } catch {
+          throw materialError('workspace_unavailable', '资料工作空间的真实目录当前无法核实。', 409);
+        }
       });
       return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: application }, contributions: {
         http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development)],

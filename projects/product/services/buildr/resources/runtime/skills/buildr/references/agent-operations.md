@@ -8,11 +8,21 @@
 
 - **登记**用 `development-workbench create --input '<JSON>' --json`，输入标题 `title`、预期 `expected`。先记为待办；用户明确现在开始时可指定 `status: "active"`。创建前取得可重用的 `requestId`（例如本次用户请求的稳定身份加单次动作编号），结果未知时沿用同一身份和内容核对。
 - **查看和定位**用 `list --input '<JSON>' --json`，按 `q` 匹配标题或预期，按 `status` 取 `todo`（待办）、`active`（进行中）、`review`（待验收）、`completed`（已完成）、`abandoned`（已取消）、`open` 或 `all`。按返回的 `nextCursor` 接续同样的查询。多个候选有歧义时用标题、预期及状态请用户区分，确认后以 `read <id> --json` 读详情。
-- **推进**用 `update <id> --input '<JSON>' --json`，带刚读到的 `expectedRevision`。开始用 `status: "active"`，记录 `progress`、`nextStep`，用 `addLink: {label, href}` 保留已有验证报告、提交或历史链接。变更后核对真实回执；冲突时回读已保存任务和用户意图，再决定后续动作。
+- **推进**用 `update <id> --input '<JSON>' --json`，带刚读到的 `expectedRevision`。开始用 `status: "active"`，在 `progress` 写已完成和已核实的结果，在 `nextStep` 写待办、接手方和可直接继续的动作。变更后核对真实回执；冲突时回读已保存任务和用户意图，再决定后续动作。
 - **关联正式实施任务**时，从所属工作空间的登记与正式任务详情核实稳定的 `workspaceId` 和 `taskId`。建好工作台任务或续办后，按刚读到的版本使用 `update` 的 `addFormalTask: {workspaceId, taskId}` 逐条登记。用 `read` 核对 `formalTasks` 的空间、名称与当前状态，再用 `development-workbench related --input '{"workspaceId":"…","taskId":"…"}' --json` 回查工作台。误绑或失效时用 `removeFormalTask` 传同一对标识，只解除关联。遇到版本冲突先回读。不同空间的同号任务分别核实，已有普通链接仍按原义保留。
 - **取得 Cindy 活动链接**用 `development-workbench reference <id> --link --json`。返回的 `href` 可直接作为活动的 `workbench_url`，地址取自当前应用配置下已通过认证核对的运行实例。省略 `--link` 可在网页离线时只取 `id` 和稳定的 `reference`。拿到链接后用 `development-workbench read '<href>' --json` 核对任务 ID。原有裸引用同样可用。托管预览名称可定位原本机任务库，其他独立配置沿用已核对的数据目录。
 - **关联执行会话**用 `addExecutionSession: {label, sessionId, deviceId?}` 记录经宿主查到的准确会话。同一会话和设备再次关联会更新显示名。误绑或失效时，按已读版本用 `removeExecutionSession: {sessionId, deviceId?}` 摘除关系，原 Cindy 会话仍可访问。需要接续时再关联正确会话；冲突先回读。参考历史与验证报告仍使用 `addLink`。
 - **验收和结束**用 `attention: {kind: "acceptance", reason}` 提醒验收，用 `attention: null` 清除已处理事项。由 Cindy 根据用户目标决定需要什么证据、谁验证及何时完成，执行会话结束和参考任务完成只提供线索。完成进行中的任务写 `status: "completed"` 和 `result: {summary}`。明确取消时写 `status: "abandoned"` 和包含取消原因的 `result: {summary}`。通过已有验证入口核实证据，工作台保存引用即可。
+
+### 挂载任务资料
+
+- **接手时**关联原始需求、约束和已确认的方案。已有飞书等外部原文沿用 `addLink: {label, href}`。标题写原文名称。
+- **准备好时**关联接手人实际使用的 SQL、部署或操作清单，给一行用途，指出可直接从哪一步继续。文件已经在工作空间资料目录时引用原文件。
+- **收尾时**关联实际验收结果、验证报告与需要保留的交付记录。在「任务资料」回读名称、用途和正文或外部入口，更新进展及下一步后再按已获授权结束任务。
+
+在详情的「任务资料」中可以添加、改名或解除本地关联。Agent 先用 `read <id> --json` 读取当前任务及 `revision`，核实原文件所属的已登记工作空间，再用 `update` 提交 `expectedRevision` 和 `addMaterial: {workspaceId, path, label, description?}`。`path` 是工作空间 `.buildr/local/artifacts/` 里的相对路径，例如 `.buildr/local/artifacts/deployment/qa-checklist.md`。支持 512 KiB 以内的 UTF-8 Markdown、SQL 和 `.txt` 普通文件。按 `materials` 返回的 ID 用 `editMaterial: {id, label, description?}` 更新显示名称和用途，或用 `removeMaterial: <material-id>` 解除关联。原文件仍保留。冲突时回读再判断。
+
+同一资料保留一条原文关联。Buildr 工作台网页与 Cindy 中的 Buildr 插件使用同一任务详情和预览。分享给伙伴时优先使用已核实的工作台任务链接；确需在同一设备的 Cindy 对话内直接查看具体原文时，可用 Cindy 原生 Markdown 本机文件链接，如 `[部署清单](</实际工作空间/资料/清单.md>)`。这条预览由 Cindy 按当前对话和设备权限处理；Buildr 的任务资料仍通过工作台详情关联，外部渠道可使用已获授权的网页任务链接。
 
 ## Claude 原生执行与模型选择
 

@@ -5,6 +5,10 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { productDataRoot } from '../../../infrastructure/filesystem/product-data-root.ts';
 import { isWorkspaceId } from '../../workspace/domain/workspace.ts';
 import { isTaskRecordId, type TaskStatus } from '../../task/domain/task.ts';
+import {
+  materialError, materialMetadata, materialPath, readWorkMaterial, workbenchMaterialId,
+  type ResolveMaterialWorkspace, type StoredWorkMaterial, type WorkMaterial,
+} from './development-workbench-material.ts';
 
 export type WorkLink = { label: string; href: string };
 export type WorkSession = { label: string; sessionId: string; deviceId?: string };
@@ -31,6 +35,7 @@ export type WorkTask = {
   attention?: { kind: 'acceptance'; reason: string };
   result?: { summary: string };
   links: WorkLink[];
+  materials?: WorkMaterial[];
   executionSessions?: WorkSession[];
   formalTasks?: FormalTask[];
   revision: number;
@@ -129,7 +134,11 @@ function managedPreviewName(root: string) {
     && existsSync(path.join(resolved, 'preview.json')) ? name : undefined;
 }
 
-type StoredWorkTask = Omit<WorkTask, 'formalTasks'> & { creationFingerprint?: string; formalTaskKeys?: FormalTaskKey[] };
+type StoredWorkTask = Omit<WorkTask, 'formalTasks' | 'materials'> & {
+  creationFingerprint?: string;
+  formalTaskKeys?: FormalTaskKey[];
+  materials?: StoredWorkMaterial[];
+};
 
 function decode(row: Record<string, unknown>): StoredWorkTask {
   return JSON.parse(String(row.body)) as StoredWorkTask;
@@ -205,10 +214,13 @@ function applyAttention(current: WorkTask['attention'], value: unknown, status: 
 
 export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormalTask: ResolveFormalTask = () => {
   throw workTaskError('无法读取正式任务来源。', 409);
+}, resolveMaterialWorkspace: ResolveMaterialWorkspace = () => {
+  throw materialError('workspace_unavailable', '资料工作空间当前未登记或不可用。', 404);
 }) {
-  function publicTask({ creationFingerprint: _request, formalTaskKeys, nextStep, attention, executionSessions, ...stored }: StoredWorkTask, local = true): WorkTask {
+  function publicTask({ creationFingerprint: _request, formalTaskKeys, materials, nextStep, attention, executionSessions, ...stored }: StoredWorkTask, local = true): WorkTask {
     const task = { ...stored, ...(nextStep !== undefined ? { nextStep } : {}),
-      ...(attention ? { attention } : {}), ...(executionSessions?.length ? { executionSessions } : {}) };
+      ...(attention ? { attention } : {}), ...(executionSessions?.length ? { executionSessions } : {}),
+      ...(local && materials?.length ? { materials: materials.map(materialMetadata) } : {}) };
     if (!formalTaskKeys?.length) return task;
     const formalTasks = formalTaskKeys.map(key => {
       try {
@@ -281,6 +293,53 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       }
     }
     throw workTaskError('引用属于不同的工作台数据，请使用原本机应用配置。', 409);
+  }
+
+  function readMaterial(taskId: string, materialId: string) {
+    if (!workbenchMaterialId.test(materialId)) throw materialError('id_invalid', '工作台资料标识无效。');
+    const task = readStored(taskId);
+    if (task.id !== taskId) throw workTaskError('工作台任务记录与所请求的身份不一致。', 409);
+    const material = task.materials?.find(item => item.id === materialId);
+    if (!material) throw materialError('missing', '这项任务没有关联该资料。', 404);
+    return readWorkMaterial(material, resolveMaterialWorkspace);
+  }
+
+  function materialDisplay(label: unknown, description: unknown) {
+    const purpose = description === undefined ? '' : text(description, 240, '资料用途', true);
+    return { label: text(label, 160, '资料名称'), ...(purpose ? { description: purpose } : {}) };
+  }
+
+  function requireMaterialId(value: unknown): string {
+    if (typeof value !== 'string' || !workbenchMaterialId.test(value)) throw materialError('id_invalid', '工作台资料标识无效。');
+    return value;
+  }
+
+  function updateMaterials(current: StoredWorkMaterial[] | undefined, input: Record<string, unknown>) {
+    const operations = [input.addMaterial, input.editMaterial, input.removeMaterial];
+    if (operations.filter(value => value !== undefined).length > 1) throw workTaskError('请分别提交资料的关联、编辑和解除。');
+    if (input.removeMaterial !== undefined) {
+      const id = requireMaterialId(input.removeMaterial);
+      return current?.filter(item => item.id !== id);
+    }
+    if (input.editMaterial !== undefined) {
+      const { id, label, description } = fields(input.editMaterial, ['id', 'label', 'description']);
+      requireMaterialId(id);
+      if (!current?.some(item => item.id === id)) throw materialError('missing', '这项任务没有关联该资料。', 404);
+      const display = materialDisplay(label, description);
+      return current.map(item => item.id === id ? { ...item, label: display.label, description: display.description } : item);
+    }
+    if (input.addMaterial === undefined) return current;
+    const source = fields(input.addMaterial, ['workspaceId', 'path', 'label', 'description']);
+    const { workspaceId, label, description } = source;
+    if (!isWorkspaceId(workspaceId)) throw materialError('workspace_invalid', '请提供已登记工作空间的 UUID。');
+    const { path, format } = materialPath(source.path);
+    const existing = current?.find(item => item.workspaceId === workspaceId && item.path === path);
+    if (!existing && (current?.length ?? 0) >= 100) throw workTaskError('每项工作最多关联 100 份本地资料。');
+    const next = {
+      id: existing?.id ?? randomUUID(), workspaceId, path, ...materialDisplay(label, description), format,
+    };
+    readWorkMaterial(next, resolveMaterialWorkspace);
+    return existing ? current?.map(item => item.id === existing.id ? next : item) : [...(current ?? []), next];
   }
 
   function referenceFor(id: string, root = dataRoot()) {
@@ -374,7 +433,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   }
 
   function update(id: string, input: unknown): WorkTask {
-    const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'addLink', 'addExecutionSession', 'removeExecutionSession', 'addFormalTask', 'removeFormalTask']);
+    const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'addLink', 'addExecutionSession', 'removeExecutionSession', 'addFormalTask', 'removeFormalTask', 'addMaterial', 'editMaterial', 'removeMaterial']);
     if (!Number.isSafeInteger(value.expectedRevision) || Object.keys(value).length === 1) throw workTaskError('请提供已读版本和本次修改。');
     const current = readStored(id);
     if (value.expectedRevision !== current.revision) throw workTaskError('任务已变化，请重新读取。', 409);
@@ -400,6 +459,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       nextStep: value.nextStep === undefined ? current.nextStep : text(value.nextStep, 10000, '下一步', true),
       status, attention, links, executionSessions,
       formalTaskKeys: updateFormalTasks(current.formalTaskKeys, value),
+      materials: updateMaterials(current.materials, value),
       ...(resultSummary ? { result: { summary: resultSummary } } : {}),
     };
     if (JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
@@ -411,5 +471,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     return publicTask(task);
   }
 
-  return { create, read, list, update, referenceFor, readReference, locate, locateInList, related };
+  return { create, read, readMaterial, list, update, referenceFor, readReference, locate, locateInList, related };
 }

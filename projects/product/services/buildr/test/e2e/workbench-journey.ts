@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, otherWorkspaceRoot, workspaceUrl, otherWorkspaceUrl, capture }: any) {
   await t.test('链接定位与可见筛选一致，手动切换和任务变动后保持当前查询', async (subtest: any) => {
@@ -65,6 +67,63 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     await workbenchPage.getByText('没有未结束的任务', { exact: true }).waitFor();
     assert.equal(await workbenchPage.getByRole('tab', { selected: true }).getAttribute('data-task-status'), 'open');
     assert.equal(await row(active.id).count(), 0);
+  });
+
+  await t.test('工作台详情打开已关联原文并保留外部资料', async (subtest: any) => {
+    const workbenchPage = await page.context().newPage();
+    subtest.after(() => workbenchPage.close());
+    const origin = new URL(workspaceUrl).origin;
+    const workspaceId = new URL(workspaceUrl).pathname.split('/')[2];
+    const endpoint = origin + '/api/v1/development-workbench/tasks';
+    const relativePath = '.buildr/local/artifacts/qa-checklist.md';
+    const documentPath = path.join(workspaceRoot, relativePath);
+    fs.mkdirSync(path.dirname(documentPath), { recursive: true });
+    fs.writeFileSync(documentPath, '# 隔离部署清单\n\n- 核对候选版本\n');
+    await workbenchPage.goto(origin + '/development-workbench');
+    const session = await workbenchPage.locator('meta[name="buildr-session"]').getAttribute('content');
+    const headers = { origin, 'x-buildr-session': session };
+    const created = await workbenchPage.request.post(endpoint, {
+      headers, data: { title: '部署清单接手任务', status: 'active', expected: '复核部署准备' },
+    });
+    assert.equal(created.status(), 201, await created.text());
+    const task = await created.json();
+    const legacy = await workbenchPage.request.patch(endpoint + '/' + task.id, {
+      headers, data: { expectedRevision: task.revision, nextStep: '复核人确认清单', addLink: { label: '原始需求', href: 'https://example.com/requirement' } },
+    });
+    assert.equal(legacy.status(), 200, await legacy.text());
+    const linked = await workbenchPage.request.patch(endpoint + '/' + task.id, {
+      headers, data: {
+        expectedRevision: (await legacy.json()).revision,
+        addMaterial: { workspaceId, path: relativePath, label: '部署清单', description: '接手前查看' },
+      },
+    });
+    assert.equal(linked.status(), 200, await linked.text());
+    await workbenchPage.goto(origin + '/development-workbench?task=' + task.id);
+    const legacyLink = workbenchPage.getByRole('link', { name: '原始需求', exact: true });
+    await legacyLink.waitFor();
+    assert.equal(await legacyLink.getAttribute('href'), 'https://example.com/requirement');
+    assert.equal(await legacyLink.getAttribute('target'), '_blank');
+    const headings = await workbenchPage.getByRole('dialog').getByRole('heading').allTextContents();
+    assert.ok(headings.indexOf('下一步') >= 0 && headings.indexOf('下一步') < headings.indexOf('任务资料'));
+    assert.ok(headings.indexOf('任务资料') < headings.indexOf('执行会话'));
+    const material = workbenchPage.getByRole('button', { name: '部署清单', exact: true });
+    await material.click();
+    await workbenchPage.getByRole('heading', { name: '隔离部署清单', exact: true }).waitFor();
+    await workbenchPage.getByText('核对候选版本', { exact: true }).waitFor();
+    assert.equal(new URL(workbenchPage.url()).searchParams.get('task'), task.id);
+    await capture(workbenchPage, 'workbench-task-material-preview.png');
+
+    await material.click();
+    fs.writeFileSync(documentPath, '# 更新后的隔离部署清单\n');
+    await material.click();
+    await workbenchPage.getByRole('heading', { name: '更新后的隔离部署清单', exact: true }).waitFor();
+
+    await workbenchPage.getByRole('button', { name: '编辑资料 部署清单', exact: true }).click();
+    const editor = workbenchPage.getByRole('dialog', { name: '编辑资料', exact: true });
+    await editor.getByRole('textbox', { name: '资料名称', exact: true }).fill('修订清单关联');
+    await editor.getByRole('button', { name: /^保\s*存$/ }).click({ timeout: 5000 });
+    await workbenchPage.getByRole('button', { name: '修订清单关联', exact: true }).waitFor();
+    assert.equal(fs.readFileSync(documentPath, 'utf8'), '# 更新后的隔离部署清单\n');
   });
 
   await t.test('工作概览展示活跃任务与待回应事项，提交回应后保存到工作摘要并移出待回应列表', async () => {

@@ -15,6 +15,8 @@
 
 派发已有工作台任务时，执行 `buildr development-workbench reference <id> --link --json`，将返回的 `href` 作为活动的 `workbench_url`。链接绑定到已核对的运行实例和该实例中的任务。复核时用 `buildr development-workbench read '<href>' --json` 比对任务 ID。网页离线时可以省略 `--link` 取得稳定引用。
 
+工作台详情的「任务资料」保留原需求、准备好的 SQL 或操作清单以及实际验收结果的引用。「进展」写已完成和已核实的结果，「下一步」写待办、接手方及接续动作。普通浏览器和 Cindy 的 Buildr 插件在同一详情内阅读关联的本地原文。需要在 Cindy 对话内单独打开文件时，沿用 Cindy 的本机文件链接。挂载时机与关联操作见[工作台操作说明](../../../services/buildr/resources/runtime/skills/buildr/references/agent-operations.md#挂载任务资料)。
+
 ## 从讨论接到可复核的结果
 
 1. **定范围。** 简单问答由 Bot 直接处理。收到实施授权时，Bot 从最近对话取出约束、原始使用入口和预期结果，写入同一条工作台任务。对话帮助理解“刚才”，工作记录让下一段会话读到已经决定和实际完成的事。

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -523,4 +524,99 @@ test('定位复用列表的状态与完整搜索条件，分页外的目标仍�
   assert.equal(canceled.status, 'abandoned');
   assert.equal(canceled.matchesSearch, false);
   assert.equal(app.read(old.id).revision, current.revision);
+});
+test('开发工作台只按当前任务和已登记工作空间关联读取有界资料', t => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-material-'));
+  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const directory = fs.realpathSync(temporary);
+  const root = path.join(directory, 'workspace');
+  const otherRoot = path.join(directory, 'other-workspace');
+  const workspaceId = randomUUID();
+  const otherWorkspaceId = randomUUID();
+  const roots = new Map<string, string>([[workspaceId, root], [otherWorkspaceId, otherRoot]]);
+  const app = createDevelopmentWorkbench(() => path.join(directory, 'app'), undefined, id => {
+    const resolved = roots.get(id);
+    assert.ok(resolved, 'only an explicitly registered workspace can be resolved');
+    return resolved;
+  });
+  const relative = '.buildr/local/artifacts/review/notes.md';
+  for (const [workspace, content] of [[root, '# 原始清单'], [otherRoot, '# 另一工作空间']]) {
+    fs.mkdirSync(path.dirname(path.join(workspace, relative)), { recursive: true });
+    fs.writeFileSync(path.join(workspace, relative), content);
+  }
+  const task = app.create({ title: '部署检查', expected: '确认部署', status: 'active' });
+  const otherTask = app.create({ title: '其他任务', expected: '其他工作空间的检查' });
+  const legacy = app.update(task.id, { expectedRevision: task.revision, addLink: { href: 'https://example.org/requirements', label: '原始需求' } });
+  assert.equal(legacy.materials, undefined);
+  const attachment = { workspaceId, path: relative, label: '部署清单', description: '核对部署步骤' };
+  const attached = app.update(task.id, { expectedRevision: legacy.revision, addMaterial: attachment });
+  const material = attached.materials![0]!;
+  assert.deepEqual(material, { id: material.id, workspaceId, label: attachment.label, description: attachment.description, format: 'markdown' });
+  assert.deepEqual(app.readMaterial(task.id, material.id), { ...material, content: '# 原始清单' });
+  assert.deepEqual(app.read(task.id).links, legacy.links);
+  assert.equal(attached.status, legacy.status);
+  assert.ok(app.list().tasks.every(item => !('materials' in item)));
+  assert.deepEqual(app.update(task.id, { expectedRevision: attached.revision, addMaterial: attachment }), attached);
+  assert.throws(() => app.update(task.id, { expectedRevision: legacy.revision, removeMaterial: material.id }), { code: 'development_workbench_conflict' });
+
+  const other = app.update(otherTask.id, { expectedRevision: otherTask.revision, addMaterial: { ...attachment, workspaceId: otherWorkspaceId } });
+  const otherMaterial = other.materials![0]!;
+  assert.equal(app.readMaterial(other.id, otherMaterial.id).content, '# 另一工作空间');
+  assert.throws(() => app.readMaterial(otherTask.id, material.id), { code: 'development_workbench_material_missing' });
+  assert.throws(() => app.readMaterial(task.id, otherMaterial.id), { code: 'development_workbench_material_missing' });
+
+  const createMaterial = (materialPath: string) => app.update(task.id, { expectedRevision: attached.revision, addMaterial: { ...attachment, path: materialPath } });
+  const original = path.join(root, relative);
+  for (const invalid of [
+    original, 'file://' + original, '.buildr/local/artifacts/../../workspace.yml',
+    '.buildr/local/artifacts/review/../review/notes.md',
+    'docs/notes.md', '.buildr/local/artifacts/.hidden/notes.md',
+  ]) {
+    assert.throws(() => createMaterial(invalid), { code: 'development_workbench_material_path_forbidden' });
+  }
+  assert.throws(() => createMaterial('.buildr/local/artifacts/index.html'), { code: 'development_workbench_material_type_forbidden' });
+  assert.throws(() => app.update(task.id, { expectedRevision: attached.revision, addLink: { label: '原始文件', href: 'file://' + original } }), { code: 'development_workbench_input_invalid' });
+
+  const artifactRoot = path.join(root, '.buildr/local/artifacts');
+  fs.symlinkSync(path.dirname(path.join(otherRoot, relative)), path.join(artifactRoot, 'other'), 'dir');
+  assert.throws(() => createMaterial('.buildr/local/artifacts/other/notes.md'), { code: 'development_workbench_material_unreadable' });
+  fs.symlinkSync(path.join(otherRoot, relative), path.join(artifactRoot, 'linked.md'), 'file');
+  assert.throws(() => createMaterial('.buildr/local/artifacts/linked.md'), { code: 'development_workbench_material_unreadable' });
+  fs.writeFileSync(path.join(artifactRoot, 'large.sql'), Buffer.alloc(512 * 1024 + 1));
+  fs.writeFileSync(path.join(artifactRoot, 'binary.txt'), Buffer.from([0xff]));
+  assert.throws(() => createMaterial('.buildr/local/artifacts/large.sql'), { code: 'development_workbench_material_unreadable' });
+  assert.throws(() => createMaterial('.buildr/local/artifacts/binary.txt'), { code: 'development_workbench_material_unreadable' });
+  assert.deepEqual(app.read(task.id), attached);
+
+  fs.writeFileSync(original, '# 清单已更新');
+  assert.equal(app.readMaterial(task.id, material.id).content, '# 清单已更新');
+  fs.unlinkSync(original);
+  fs.symlinkSync(path.join(otherRoot, relative), original, 'file');
+  assert.throws(() => app.readMaterial(task.id, material.id), { code: 'development_workbench_material_unreadable' });
+  fs.unlinkSync(original);
+  assert.throws(() => app.readMaterial(task.id, material.id), { code: 'development_workbench_material_missing' });
+  assert.deepEqual(app.read(task.id).materials, [material]);
+  const edited = app.update(task.id, { expectedRevision: attached.revision, editMaterial: { id: material.id, label: '原始部署清单' } });
+  assert.deepEqual(edited.materials, [{ id: material.id, workspaceId, label: '原始部署清单', format: 'markdown' }]);
+  fs.writeFileSync(original, '# 原始文件重新就绪');
+  const detached = app.update(task.id, { expectedRevision: edited.revision, removeMaterial: material.id });
+  assert.equal(detached.materials, undefined);
+  assert.deepEqual(detached.links, legacy.links);
+  assert.equal(fs.readFileSync(original, 'utf8'), '# 原始文件重新就绪');
+
+  let revision = detached.revision;
+  for (const [name, format, content] of [
+    ['check.sql', 'sql', 'SELECT 1;'],
+    ['handoff.txt', 'text', '等待复核'],
+  ]) {
+    fs.writeFileSync(path.join(artifactRoot, name), content);
+    const result = app.update(task.id, {
+      expectedRevision: revision,
+      addMaterial: { workspaceId, path: '.buildr/local/artifacts/' + name, label: name },
+    });
+    const association = result.materials!.find(item => item.label === name)!;
+    assert.equal(association.format, format);
+    assert.equal(app.readMaterial(task.id, association.id).content, content);
+    revision = result.revision;
+  }
 });
