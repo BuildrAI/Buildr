@@ -19,7 +19,12 @@ on:
         required: false
         default: none
         type: choice
-        options: [none, development-windows, harness-runtime-windows, harness-storage-runtime-windows, core-project-task-macos, nested-git-isolation-windows, runtime-windows, failed-windows, package-consumer-windows, nested-lifecycle-windows, app-process-windows, readonly-files-windows, task-lifecycle-windows, preview-lifecycle-windows, publication-effects-windows, package-pair-publisher]
+        options: [none, development-windows, harness-runtime-windows, harness-storage-runtime-windows, harness-storage-windows, harness-host-git-windows, harness-host-process-windows, harness-scale-windows, core-project-task-macos, nested-git-isolation-windows, runtime-windows, failed-windows, package-consumer-windows, nested-lifecycle-windows, app-process-windows, readonly-files-windows, task-lifecycle-windows, preview-lifecycle-windows, publication-effects-windows, package-pair-publisher]
+      windows_npm_cache:
+        description: Allow npm cache in explicit Windows source diagnostics (uncheck for cold runs)
+        required: false
+        default: true
+        type: boolean
       diagnostic_candidate_run_id:
         description: Original Candidate run whose immutable package is consumed only by an independent diagnosis
         required: false
@@ -295,8 +300,8 @@ jobs:
 
   development-windows:
     name: Explicit Windows source integration
-    if: github.event_name == 'workflow_dispatch' && (inputs.diagnostic_scope == 'development-windows' || inputs.diagnostic_scope == 'harness-runtime-windows' || inputs.diagnostic_scope == 'harness-storage-runtime-windows')
-    runs-on: windows-latest
+    if: github.event_name == 'workflow_dispatch' && (inputs.diagnostic_scope == 'development-windows' || inputs.diagnostic_scope == 'harness-runtime-windows' || inputs.diagnostic_scope == 'harness-storage-runtime-windows' || inputs.diagnostic_scope == 'harness-storage-windows' || inputs.diagnostic_scope == 'harness-host-git-windows' || inputs.diagnostic_scope == 'harness-host-process-windows' || inputs.diagnostic_scope == 'harness-scale-windows')
+    runs-on: windows-2025
     timeout-minutes: 30
     defaults:
       run:
@@ -306,10 +311,36 @@ jobs:
         with:
           ref: ${{ env.CANDIDATE_SOURCE_SHA }}
       - uses: actions/setup-node@v6
+        id: windows-node
         with:
-          node-version: '24.x'
-          cache: npm
+          node-version: '24.22.3'
+          package-manager-cache: false
+          cache: ${{ inputs.windows_npm_cache && 'npm' || '' }}
           cache-dependency-path: projects/product/services/buildr/package-lock.json
+      - name: Record Windows source environment
+        shell: pwsh
+        env:
+          WINDOWS_SOURCE_SCOPE: ${{ inputs.diagnostic_scope }}
+          WINDOWS_NPM_CACHE: ${{ inputs.windows_npm_cache }}
+          WINDOWS_NPM_CACHE_HIT: ${{ steps.windows-node.outputs.cache-hit }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function volumeType($location) {
+            $drive = [System.IO.Path]::GetPathRoot($location).Substring(0, 1)
+            try { (Get-Volume -DriveLetter $drive -ErrorAction Stop).FileSystem }
+            catch { "unavailable" }
+          }
+          $evidence = [ordered]@{
+            source = (git rev-parse HEAD); scope = $env:WINDOWS_SOURCE_SCOPE
+            os = $env:RUNNER_OS; image = $env:ImageOS; imageVersion = $env:ImageVersion
+            architecture = $env:RUNNER_ARCH; logicalProcessors = [Environment]::ProcessorCount
+            node = (node --version); npm = (npm --version); git = (git --version)
+            workspaceFilesystem = (volumeType $env:GITHUB_WORKSPACE)
+            runnerTempFilesystem = (volumeType $env:RUNNER_TEMP)
+            testTempFilesystem = (volumeType (node -p "require('node:os').tmpdir()"))
+            npmCacheEnabled = $env:WINDOWS_NPM_CACHE; npmCacheHit = $env:WINDOWS_NPM_CACHE_HIT
+          } | ConvertTo-Json -Depth 3
+          $evidence | Tee-Object -FilePath "$env:RUNNER_TEMP/windows-source-environment.json"
       - name: Prepare product source dependencies
         run: node tools/verification/candidate-environment.ts prepare --profile base
       - name: Run selected Windows source checks
@@ -324,7 +355,11 @@ jobs:
           case "$WINDOWS_SOURCE_SCOPE" in
             development-windows) checks=(--check integration-windows-native) ;;
             harness-runtime-windows) checks=(--check agent-integration-runtime-unit) ;;
-            harness-storage-runtime-windows) checks=(--check agent-integration-runtime-unit --check agent-integration-storage-runtime) ;;
+            harness-storage-windows) checks=(--check agent-integration-storage-runtime) ;;
+            harness-host-git-windows) checks=(--check agent-integration-host-git) ;;
+            harness-host-process-windows) checks=(--check agent-integration-host-process) ;;
+            harness-scale-windows) checks=(--check agent-integration-git-scale --check agent-integration-sqlite-benchmark) ;;
+            harness-storage-runtime-windows) checks=(--check agent-integration-runtime-unit --check agent-integration-storage-runtime --check agent-integration-host-git --check agent-integration-host-process --check agent-integration-git-scale --check agent-integration-sqlite-benchmark) ;;
             *) echo "Unexpected Windows source scope" >&2; exit 2 ;;
           esac
           npm run test:related -- "${checks[@]}"
@@ -334,6 +369,7 @@ jobs:
         with:
           name: windows-source-evidence
           path: |
+            ${{ runner.temp }}/windows-source-environment.json
             ${{ runner.temp }}/windows-source-timing.json
             ${{ runner.temp }}/windows-source-diagnostics
           retention-days: 14

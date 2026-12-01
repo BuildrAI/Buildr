@@ -1,42 +1,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 import { ConversationEntryStore } from '../../src/persistence/conversation-entry-store.ts';
-import { ConversationRepository, CONVERSATION_SCHEMA_VERSION } from '../../src/persistence/conversation-repository.ts';
-import type { StoredConversation } from '../../src/domain/agent-state.ts';
+import { CONVERSATION_SCHEMA_VERSION } from '../../src/persistence/conversation-repository.ts';
 import { controlRoot, writePrivate } from '../../src/process/ownership.ts';
 import { writeLegacyConversationDatabase } from '../support/legacy-conversation-database.ts';
 
-function fixture(t: TestContext) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-conversation-storage-'));
-  const directory = path.join(root, 'agent-service'), repo = new ConversationRepository(directory);
-  const cleanups: (() => void | Promise<void>)[] = [];
-  const beforeRemove = (cleanup: () => void | Promise<void>) => { cleanups.push(cleanup); };
-  t.after(async () => {
-    try {
-      // Windows cannot remove the fixture while a SQLite handle is open.
-      for (const cleanup of cleanups.reverse()) await cleanup();
-    } finally {
-      repo.stopReadModels();
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  });
-  return { root, directory, repo, beforeRemove };
-}
-function record(id = 'chat'): StoredConversation {
-  return { view: { id, workspaceId: 'ws', revision: 'r1', cwd: '/workspace', title: '历史', updatedAt: '2026-11-02T00:00:00Z', hidden: false,
-    entries: [], participants: [], requests: [] }, participants: [], sources: {}, requests: {}, attempts: [], attachments: {} };
-}
-function tool(id: string, status: 'completed' | 'running' = 'completed') {
-  return { id, sequence: 1, kind: 'tool' as const, role: 'system' as const, status, text: ('真实日志 ' + id + '\n').repeat(5000), input: 'command '.repeat(4000), createdAt: 'now' };
-}
-function backups(directory: string) { return fs.readdirSync(directory).filter(name => name.startsWith(`conversations.pre-v${CONVERSATION_SCHEMA_VERSION}-`)); }
+import { fixture, record, tool, backups } from '../support/conversation-storage-fixture.ts';
 
 test('entry revisions are stored once across main/inherited positions, small previews reuse bodies and late repairs remain exact', t => {
   const { repo, beforeRemove } = fixture(t), r = record();
@@ -141,22 +116,6 @@ test('backup failure leaves legacy database untouched, and missing positions can
   db.prepare('DELETE FROM conversation_read_entries WHERE conversation_id=?').run(r.view.id);
   assert.throws(() => repo.readConversation(r.view.id), { code: 'agent_entry_corrupt' });
   assert.throws(() => repo.readPage(r.view.id), { code: 'agent_entry_corrupt' });
-});
-
-test('same-content benchmark reports smaller active storage separately from retained backup and WAL', t => {
-  const { repo, directory } = fixture(t), r = record();
-  r.view.entries = Array.from({ length: 300 }, (_, i) => ({ ...tool('operation-' + i), sequence: i + 1 }));
-  writeLegacyConversationDatabase(repo.filename, [r], true);
-  const legacyBytes = fs.statSync(repo.filename).size;
-  const migrationStart = performance.now(); repo.startReadModels(); const migrationMs = performance.now() - migrationStart;
-  const readStart = performance.now(); const restored = repo.readConversation(r.view.id)!; const readMs = performance.now() - readStart;
-  assert.deepEqual(restored.view.entries, r.view.entries);
-  const activeBytes = fs.statSync(repo.filename).size;
-  const backupBytes = backups(directory).reduce((n, name) => n + fs.statSync(path.join(directory, name)).size, 0);
-  const walBytes = fs.statSync(repo.filename + '-wal', { throwIfNoEntry: false })?.size ?? 0;
-  assert.ok(activeBytes < legacyBytes / 2, 'duplicate removal and compression reduce this synthetic active database');
-  assert.equal(backupBytes, 0, 'verified migration deletes its recovery point');
-  t.diagnostic(JSON.stringify({ fixture: '300 repetitive completed tool records; synthetic, not whole-machine savings', legacyBytes, activeBytes, backupBytes, walBytes, totalRetainedBytes: activeBytes + backupBytes + walBytes, migrationMs, fullReadMs: readMs }));
 });
 
 for (const failure of ['validation', 'deletion'] as const) {

@@ -12,25 +12,35 @@ const harnessProductFiles = ['harness-product.test.ts', 'harness-protocol.test.t
 const storageRuntimeFiles = integrationTests(
   'component-sharing.test.ts',
   'conversation-storage.test.ts',
-  'development-cli-shim.test.ts',
   'diagnostic-storage.test.ts',
-  'directory-host.test.ts',
-  'directory-workbench.test.ts',
-  'host-contract.test.ts',
   'native-session-storage.test.ts',
   'native-state-storage.test.ts',
   'npm-cache-migration.test.ts',
   'participation-storage.test.ts',
-  'preparation.test.ts',
   'programmatic-credentials.test.ts',
+  'qoder-cache-storage.test.ts',
+  'storage-lifecycle.test.ts',
+);
+const hostGitFiles = integrationTests(
+  'directory-host.test.ts',
+  'directory-workbench.test.ts',
+  'host-contract.test.ts',
+);
+const hostProcessFiles = integrationTests(
+  'development-cli-shim.test.ts',
+  'preparation.test.ts',
   'process-contract-errors.test.ts',
   'process-transport.test.ts',
   'program-release.test.ts',
   'program-upgrades.test.ts',
-  'qoder-cache-storage.test.ts',
   'resource-lifecycle.test.ts',
-  'storage-lifecycle.test.ts',
   'source-continuation-policy.test.ts',
+);
+const gitScaleFiles = integrationTests(
+  'directory-workbench-scale.test.ts',
+);
+const sqliteBenchmarkFiles = integrationTests(
+  'conversation-storage-benchmark.test.ts',
 );
 const runtimeUnitFiles = integrationTests('runtime-materialization.test.ts', 'runtime-preparation.test.ts');
 const modelsAccountsFiles = integrationTests(
@@ -57,7 +67,7 @@ const conversationFiles = integrationTests(
   'conversations-history-titles.test.ts',
   'conversations-recovery.test.ts',
 );
-const excludedRootTests = new Set([...conversationFiles, ...storageRuntimeFiles, ...runtimeUnitFiles, ...modelsAccountsFiles, ...harnessProductFiles]);
+const excludedRootTests = new Set([...conversationFiles, ...storageRuntimeFiles, ...hostGitFiles, ...hostProcessFiles, ...gitScaleFiles, ...sqliteBenchmarkFiles, ...runtimeUnitFiles, ...modelsAccountsFiles, ...harnessProductFiles]);
 const rootTests = fs.globSync('test/integration/*.test.ts', { cwd: root }).filter(file => !excludedRootTests.has(file)).sort();
 const nativeRuntimeFiles = executorTests(
   'antigravity.test.ts',
@@ -80,9 +90,21 @@ const nativeTests = fs.globSync('test/integration/executors/**/*.test.ts', { cwd
 const runner = path.resolve(root, 'tools/testing/run-tests.ts');
 /** Each integration file has one primary owner. The public full entry consumes this catalogue. */
 export const agentIntegrationChecks = [
-  { id: 'agent-integration-storage-runtime', name: 'Agent storage, preparation and host-runtime contracts',
-    testFiles: storageRuntimeFiles, schedulingCostMs: 45000, timeoutMs: 180000,
+  { id: 'agent-integration-storage-runtime', name: 'Agent storage and state ownership',
+    testFiles: storageRuntimeFiles, schedulingCostMs: 60000, timeoutMs: 120000,
     resourceDemand: { workers: 2, processes: 2, workspaceIo: 2 } },
+  { id: 'agent-integration-host-git', name: 'Agent Git, directory and host contracts',
+    testFiles: hostGitFiles, schedulingCostMs: 65000, timeoutMs: 150000,
+    resourceDemand: { workers: 2, processes: 2, workspaceIo: 2 } },
+  { id: 'agent-integration-host-process', name: 'Agent program installation, process and lease lifecycles',
+    testFiles: hostProcessFiles, schedulingCostMs: 70000, timeoutMs: 150000,
+    resourceDemand: { workers: 2, processes: 2, workspaceIo: 2 } },
+  { id: 'agent-integration-git-scale', name: 'Agent Git large catalog regression',
+    testFiles: gitScaleFiles, schedulingCostMs: 90000, timeoutMs: 180000,
+    resourceDemand: { workers: 1, processes: 1, workspaceIo: 1 } },
+  { id: 'agent-integration-sqlite-benchmark', name: 'Agent SQLite synthetic storage benchmark',
+    testFiles: sqliteBenchmarkFiles, schedulingCostMs: 25000, timeoutMs: 90000,
+    resourceDemand: { workers: 1, processes: 1, workspaceIo: 1 } },
   { id: 'agent-integration-runtime-unit', name: 'Agent runtime materialization and preparation',
     testFiles: runtimeUnitFiles, schedulingCostMs: 15000, timeoutMs: 60000,
     resourceDemand: { workers: 2, processes: 2, workspaceIo: 2 } },
