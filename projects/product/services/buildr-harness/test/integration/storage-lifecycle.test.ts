@@ -53,6 +53,9 @@ function fixtureGit(directory: string, ...args: string[]): string {
   const longPaths = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
   return execFileSync('git', [...longPaths, '-C', directory, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
 }
+function pluginFixtureConfigKeys(directory: string) {
+  return fixtureGit(directory, 'config', '--local', '--name-only', '--list').split(/\r?\n/);
+}
 function cleanPluginCheckout(directory: string) {
   for (const args of [['init', '-q'], ['remote', 'add', 'origin', 'https://github.com/openai/plugins.git'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', 'commit', '-qm', 'fixture']]) fixtureGit(directory, ...args);
 }
@@ -100,7 +103,17 @@ test('adapter-declared cache cleanup preserves accounts and sessions, and reject
   fixtureGit(cache, 'remote', 'remove', 'origin');
   const pinned=fixtureGit(cache, 'rev-parse', 'HEAD');
   file(path.join(cache,'.git/FETCH_HEAD'),pinned+"\t\t'"+pinned+"' of https://github.com/openai/plugins\n");
-  assert.equal(executorCacheCandidates(root,executor,config,unused,Infinity)[0]?.eligible,true,'Codex pinned init/fetch checkout has exact public source provenance');
+  const pinnedCandidate = executorCacheCandidates(root, executor, config, unused, Infinity)[0];
+  if (!pinnedCandidate?.eligible) t.diagnostic(JSON.stringify({ reason: pinnedCandidate?.reason, configKeys: pluginFixtureConfigKeys(cache) }));
+  assert.equal(pinnedCandidate?.eligible, true, 'Codex pinned init/fetch checkout has exact public source provenance');
+  fixtureGit(cache, 'config', '--replace-all', 'core.symlinks', 'false');
+  assert.equal(executorCacheCandidates(root, executor, config, unused, Infinity)[0]?.eligible, true, 'Git init may record unsupported symlinks');
+  fixtureGit(cache, 'config', 'core.symlinks', 'true');
+  assert.equal(executorCacheCandidates(root, executor, config, unused, Infinity)[0]?.reason, 'cache_contents_retained');
+  fixtureGit(cache, 'config', 'core.symlinks', 'false');
+  fixtureGit(cache, 'config', '--add', 'core.symlinks', 'false');
+  assert.equal(executorCacheCandidates(root, executor, config, unused, Infinity)[0]?.reason, 'cache_contents_retained');
+  fixtureGit(cache, 'config', '--replace-all', 'core.symlinks', 'false');
   fixtureGit(cache, 'config', 'http.extraheader', 'Authorization: fixture-private-header');
   assert.equal(executorCacheCandidates(root,executor,config,unused,Infinity)[0]?.reason,'cache_contents_retained','credential-bearing Git config never becomes a shared seed');
   fixtureGit(cache, 'config', '--unset', 'http.extraheader');
@@ -709,7 +722,9 @@ test('local curated-sync copies require the same clean official managed seed', t
  fixtureGit(seed, 'update-ref', curatedRef, 'HEAD');
  fixtureGit(checkout, 'fetch', '--no-tags', seed, curatedRef);
  const executor=createNativeExecutors().find(x=>x.descriptor.id==='codex')!;
- assert.equal(executor.storage!.canReclaim!(config,'codex-home/.tmp/plugins'),true);
+ const reclaimable = executor.storage!.canReclaim!(config, 'codex-home/.tmp/plugins');
+ if (!reclaimable) t.diagnostic(JSON.stringify({ seedConfigKeys: pluginFixtureConfigKeys(seed), checkoutConfigKeys: pluginFixtureConfigKeys(checkout) }));
+ assert.equal(reclaimable, true);
  file(path.join(checkout,'local-work'),'keep');assert.equal(executor.storage!.canReclaim!(config,'codex-home/.tmp/plugins'),false);
  fs.unlinkSync(path.join(checkout,'local-work'));fs.rmSync(seed,{recursive:true});
  assert.equal(executor.storage!.canReclaim!(config,'codex-home/.tmp/plugins'),false,'local URL alone grants no deletion authority');

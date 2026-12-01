@@ -198,7 +198,12 @@ test('directory discovery finds real nested repositories and linked checkouts wi
   assert.equal((await call('file',{...selected,path:'large.txt',page:1,expectedRevision:start.revision})).page.index,1);
   fs.appendFileSync(large,'changed');
   await assert.rejects(call('file',{...selected,path:'large.txt',page:1,expectedRevision:start.revision}),{code:'code_file_changed'});
-  fs.unlinkSync(large);fs.writeFileSync(path.join(peer,'same.txt'),'first\n');git(first,'worktree','remove',peer);
+  fs.unlinkSync(large);
+  const canonicalPeer=fs.realpathSync.native(peer);
+  git(canonicalPeer,'restore','--worktree','--','same.txt');
+  assert.equal(git(canonicalPeer,'status','--porcelain','--untracked-files=all'),'');
+  git(fs.realpathSync.native(first),'worktree','remove',canonicalPeer);
+  assert.equal(fs.existsSync(canonicalPeer),false);
   await assert.rejects(call('file',{...selected,path:'same.txt'}),{code:'code_worktree_identity_changed'});
   assert.equal((await call('file',{...main,path:'same.txt'})).content,'first\n');
 });

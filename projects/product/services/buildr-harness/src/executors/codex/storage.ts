@@ -87,8 +87,10 @@ function curatedIdentity(checkout: string, visited: Set<string>): string | undef
       if (result.error || result.status !== 0 || result.stderr.trim()) throw new Error('plugin_checkout_unknown');
       return result.stdout.trim();
     };
-    const keys = git(['config', '--local', '--name-only', '--list']).split('\n');
-    if (keys.some(key => !/^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode)|remote\.origin\.(?:url|fetch|promisor|partialclonefilter)|branch\..+\.(?:remote|merge)|extensions\.(?:objectformat|partialclone))$/.test(key))) return;
+    const keys = git(['config', '--local', '--name-only', '--list']).split(/\r?\n/);
+    if (keys.some(key => !/^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)|remote\.origin\.(?:url|fetch|promisor|partialclonefilter)|branch\..+\.(?:remote|merge)|extensions\.(?:objectformat|partialclone))$/.test(key))) return;
+    // Git init records this exact value when its filesystem symlink probe fails.
+    if (keys.includes('core.symlinks') && git(['config', '--local', '--get-all', 'core.symlinks']) !== 'false') return;
     const head = git(['rev-parse', 'HEAD']); if (!/^[a-f0-9]{40,64}$/.test(head)) return;
     if (git(['remote'])) {
       if (git(['remote', 'get-url', 'origin']) !== 'https://github.com/openai/plugins.git') return;
