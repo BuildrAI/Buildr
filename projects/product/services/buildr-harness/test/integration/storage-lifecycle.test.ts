@@ -17,6 +17,7 @@ import { claim, controlRoot, readLock, writePrivate } from '../../src/process/ow
 import { AGENT_EXECUTION_CONTRACTS } from '../../src/execution-contracts.ts';
 import { inspectAgentStorage, collectAgentStorage } from '../../src/application/storage-maintenance.ts';
 import type { AgentRuntime } from '../../src/contracts.ts';
+import { createManagedTestTempDir } from '../support/managed-temp.ts';
 
 const unused = { complete: true, paths: [] };
 const day = 24 * 60 * 60_000;
@@ -38,6 +39,14 @@ async function waitForStorageHolder(child: ChildProcess, label: string) {
 function fixture(t: test.TestContext) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-storage-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true })); return root;
+}
+function gitStorageFixture(t: test.TestContext) {
+  // Git for Windows can discover the repository before core.longpaths takes
+  // effect. Keep the real binding layout below the runner's short temp root.
+  const runnerTemp = process.platform === 'win32' && process.env.GITHUB_ACTIONS === 'true' ? process.env.RUNNER_TEMP : undefined;
+  const scope = createManagedTestTempDir(runnerTemp && path.isAbsolute(runnerTemp) ? runnerTemp : undefined);
+  t.after(scope.cleanup);
+  return scope.root;
 }
 function file(name: string, contents = 'data') { fs.mkdirSync(path.dirname(name), { recursive: true }); fs.writeFileSync(name, contents); }
 function fixtureGit(directory: string, ...args: string[]): string {
@@ -83,7 +92,7 @@ test('all native and future executors share one tool cache while native homes an
 });
 
 test('adapter-declared cache cleanup preserves accounts and sessions, and rejects plan drift, active and unknown resources', t => {
-  const root = path.join(fixture(t), 'agent-service'), config = path.join(root, 'connections/codex/model-bindings', 'a'.repeat(64));
+  const root = path.join(gitStorageFixture(t), 'agent-service'), config = path.join(root, 'connections/codex/model-bindings', 'a'.repeat(64));
   const cache = path.join(config, 'codex-home/.tmp/plugins'); file(path.join(cache, 'plugin.js')); cleanPluginCheckout(cache);
   const session = path.join(config, 'codex-home/sessions/transcript.jsonl'), account = path.join(config, 'codex-home/auth.json');
   file(session, 'history'); file(account, 'private-test-credential');
@@ -466,13 +475,19 @@ test('shared Java and Maven use existing public installations and repository wit
   fs.mkdirSync(java,{recursive:true});fs.mkdirSync(maven,{recursive:true});fs.mkdirSync(repository,{recursive:true});
   file(path.join(host,'.m2/settings.xml'),'private settings');
   const shared=sharedToolchainEnvironment(root,{HOME:host,PATH:'/usr/bin',JAVA_HOME:java,MAVEN_HOME:maven});
+  const javaOptions = `-Dmaven.repo.local="${repository}"`;
+  assert.equal(shared.environment.JAVA_TOOL_OPTIONS, javaOptions);
   for(const id of ['codex','dsh','qoder','future-agent']){
-    const config=path.join(root,'connections',id),env=isolatedEnvironment(shared.environment,config,path.join(config,'tmp'),{},shared.cacheRoot);
+    const config=path.join(root,'connections',id),env=isolatedEnvironment(
+      { ...shared.environment, JAVA_TOOL_OPTIONS: '-Dunrelated=source-environment' }, config, path.join(config,'tmp'), {}, shared.cacheRoot);
     assert.equal(env.JAVA_HOME,java);assert.equal(env.MAVEN_HOME,maven);assert.equal(env.BUILDR_MAVEN_REPOSITORY,repository);
-    assert.equal(env.JAVA_TOOL_OPTIONS, `-Dmaven.repo.local="${repository}"`);assert.notEqual(env.HOME,host);
+    assert.equal(env.JAVA_TOOL_OPTIONS, javaOptions);assert.notEqual(env.HOME,host);
     assert.equal(fs.existsSync(path.join(env.HOME!,'.m2/settings.xml')),false);
     assert.equal(env.PIP_CACHE_DIR,path.join(host,process.platform==='darwin'?'Library/Caches/pip':'.cache/pip'));
   }
+  const windowsRepository = String.raw`C:\host with spaces\.m2\repository`;
+  const windowsEnvironment = isolatedEnvironment({ BUILDR_MAVEN_REPOSITORY: windowsRepository }, host, path.join(host, 'tmp'));
+  assert.equal(windowsEnvironment.JAVA_TOOL_OPTIONS, `-Dmaven.repo.local="${windowsRepository}"`);
 });
 
 
@@ -686,7 +701,7 @@ test('unaccepted stale work requires whole-config quiescence while new pending w
 
 
 test('local curated-sync copies require the same clean official managed seed', t => {
- const root=path.join(fixture(t),'agent-service'),config=path.join(root,'connections/codex/model-bindings','d'.repeat(64));
+ const root=path.join(gitStorageFixture(t),'agent-service'),config=path.join(root,'connections/codex/model-bindings','d'.repeat(64));
  const seed=path.join(root,'connections/codex/cache/curated-plugins');file(path.join(seed,'plugin.js'));cleanPluginCheckout(seed);
  const checkout=path.join(config,'codex-home/.tmp/plugins');fs.mkdirSync(path.dirname(checkout),{recursive:true});fs.cpSync(seed,checkout,{recursive:true});
  fixtureGit(checkout, 'remote', 'remove', 'origin');

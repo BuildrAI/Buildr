@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {createAgentService} from '../../src/index.ts';
 import {AgentServiceError,BACKGROUND_CONTINUATION_LIMIT_DIAGNOSTIC,RETIRED_EXECUTION_DIAGNOSTIC} from '../../src/domain/agent-state.ts';
 import {createAntigravityExecutor} from '../../src/executors/antigravity/index.ts';
-import {ExecutorInputRejected,type AgentExecutor,type AgentProgramManager,type AgentRuntime,type ExecutorObservation,type AgentServiceOptions} from '../../src/contracts.ts';
+import {ExecutorInputRejected,type AgentExecutor,type AgentProgramManager,type AgentRuntime,type ExecutorObservation,type AgentServiceOptions,type ConversationView} from '../../src/contracts.ts';
 import type {ModelProvider} from '../../src/model-access/contracts.ts';
 import {ConversationRepository} from '../../src/persistence/conversation-repository.ts';
 import {PendingSendRepository} from '../../src/persistence/pending-send-repository.ts';
@@ -773,7 +773,7 @@ test('retired execution automatically continues on dead previous generation when
  }finally{await f.close();}
 });
 
-test('antigravity continuation limit pauses cleanly, releases idle resources without auto-recovery, survives retirement, and continues manually', { timeout: 25_000 }, async t => {
+test('Antigravity limit pause blocks automatic recovery and requires physical release before manual continuation', { timeout: 25_000 }, async t => {
  const fixtureSource = fileURLToPath(new URL('./executors/fixtures/antigravity-acp.mjs', import.meta.url));
  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-agy-limit-lifecycle-')));
  const dataRoot = path.join(root, 'profile');
@@ -874,16 +874,32 @@ test('antigravity continuation limit pauses cleanly, releases idle resources wit
   const preview = service.conversations.prepareSend('workspace', created.id, draft);
   service.conversations.send('workspace', created.id, { ...draft, previewToken: preview.token, clientRequestId: randomUUID() });
 
+  const supportsGroupProof = process.platform !== 'win32';
   const paused = await wait(
    () => service.conversations.read('workspace', created.id),
-   view => view.run?.status === 'unknown' && view.run?.resourcesReleased === true,
-   'limit-paused released run',
+   view => view.run?.status === 'unknown' && view.run.diagnostic === BACKGROUND_CONTINUATION_LIMIT_DIAGNOSTIC
+    && (!supportsGroupProof || view.run.resourcesReleased === true),
+   'limit-paused run with supported release proof',
   );
   const originalRunId = paused.run!.id;
   assert.equal(paused.run?.diagnostic, BACKGROUND_CONTINUATION_LIMIT_DIAGNOSTIC);
   assert.notEqual(paused.run?.interrupted, true);
   assert.ok(paused.run!.tools.length >= 2 && paused.run!.tools.every(tool => tool.status === 'completed'));
   assert.equal(paused.run!.tools.filter(tool => tool.label === 'command').length, 2);
+  const fixturePrompts = () => fs.readFileSync(path.join(cliDir, 'fixture-prompts.jsonl'), 'utf8')
+   .trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as { text: string });
+  const continuation = (view: ConversationView) => ({
+   expectedRevision: view.revision,
+   connectionId: 'antigravity',
+   continueRunId: originalRunId,
+   text: '',
+   modelAccountId: view.run!.modelAccountId,
+   modelAccountIdentity: view.run!.modelAccountIdentity,
+   model: view.run!.model,
+   serviceTier: view.run!.serviceTier,
+   reasoningEffort: view.run!.reasoningEffort,
+   permissionMode: view.run!.permissionMode,
+  });
 
   // Give microtasks/timers a moment and ensure autoContinueInterrupted never auto-restarts it.
   await new Promise(resolve => setTimeout(resolve, 150));
@@ -893,12 +909,23 @@ test('antigravity continuation limit pauses cleanly, releases idle resources wit
   assert.equal(afterRecover.run?.diagnostic, BACKGROUND_CONTINUATION_LIMIT_DIAGNOSTIC);
   assert.notEqual(afterRecover.run?.interrupted, true);
   assert.equal(afterRecover.retainedRuns?.length ?? 0, 0);
+  assert.equal(fixturePrompts().filter(prompt => prompt.text.includes('[[buildr:background-continuation]]')).length, 1);
 
   const repo = new ConversationRepository(path.join(dataRoot, 'agent-service'));
   try {
    assert.equal(repo.readConversation(created.id)?.interruption, undefined);
   } finally {
    repo.stopReadModels();
+  }
+
+  if (!supportsGroupProof) {
+   // The native child may exit, but Windows cannot prove the original control group is idle.
+   assert.equal(afterRecover.run?.executionState, 'unknown');
+   assert.notEqual(afterRecover.run?.resourcesReleased, true);
+   assert.equal(afterRecover.run?.canContinue, false);
+   assert.throws(() => service.conversations.prepareSend('workspace', created.id, continuation(afterRecover)),
+    { code: 'agent_continue_unavailable' });
+   return;
   }
 
   await service.close();
@@ -935,18 +962,7 @@ test('antigravity continuation limit pauses cleanly, releases idle resources wit
    assert.equal(crossObserved.run?.diagnostic, BACKGROUND_CONTINUATION_LIMIT_DIAGNOSTIC);
    assert.notEqual(crossObserved.run?.interrupted, true);
 
-   const continueDraft = {
-    expectedRevision: crossObserved.revision,
-    connectionId: 'antigravity',
-    continueRunId: originalRunId,
-    text: '',
-    modelAccountId: crossObserved.run!.modelAccountId,
-    modelAccountIdentity: crossObserved.run!.modelAccountIdentity,
-    model: crossObserved.run!.model,
-    serviceTier: crossObserved.run!.serviceTier,
-    reasoningEffort: crossObserved.run!.reasoningEffort,
-    permissionMode: crossObserved.run!.permissionMode,
-   };
+   const continueDraft = continuation(crossObserved);
    const continuePreview = successor.conversations.prepareSend('workspace', created.id, continueDraft);
    assert.equal(continuePreview.fits, true);
    successor.conversations.send('workspace', created.id, {
@@ -961,9 +977,7 @@ test('antigravity continuation limit pauses cleanly, releases idle resources wit
     'manual continuation completion',
    );
    assert.equal(finished.run?.continuedFrom?.runId, originalRunId);
-   const prompts = fs.readFileSync(path.join(cliDir, 'fixture-prompts.jsonl'), 'utf8')
-    .trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as { text: string });
-   assert.match(prompts.at(-1)!.text, /后台自动续行次数达到上限[\s\S]*不要重复执行已经完成的命令/);
+   assert.match(fixturePrompts().at(-1)!.text, /后台自动续行次数达到上限[\s\S]*不要重复执行已经完成的命令/);
   } finally {
    await successor.close();
   }

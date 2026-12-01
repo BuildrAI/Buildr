@@ -3,6 +3,12 @@ import path from 'node:path';
 import { selectHostToolCaches, prepareHostToolDirectory } from './toolchain-locations.ts';
 import { ensureStorageDirectory } from './files.ts';
 
+/** HotSpot copies backslashes verbatim inside quoted options. Put a literal
+ * double quote inside a single-quoted segment of the same option. */
+export function mavenRepositoryJavaOptions(repository: string): string {
+  return `-Dmaven.repo.local="${repository.replaceAll('"', `"'"'"`)}"`;
+}
+
 /** One local tool environment for every executor. Account configuration and
  * native HOME/session files are deliberately absent from this declaration. */
 export function sharedToolchainEnvironment(root: string, input: Readonly<Record<string, string>>): { cacheRoot: string; environment: Record<string, string> } {
@@ -37,9 +43,7 @@ export function sharedToolchainEnvironment(root: string, input: Readonly<Record<
   // Reuse the host repository; never copy ~/.m2/settings.xml into a private HOME.
   const repository = prepareHostToolDirectory(hostHome,'.m2/repository',root) ?? path.join(cacheRoot, 'maven');
   environment.BUILDR_MAVEN_REPOSITORY = repository;
-  // HotSpot preserves backslashes inside quoted options. A literal double
-  // quote belongs in a single-quoted segment of the same option.
-  environment.JAVA_TOOL_OPTIONS = `-Dmaven.repo.local="${repository.replaceAll('"', `"'"'"`)}"`;
+  environment.JAVA_TOOL_OPTIONS = mavenRepositoryJavaOptions(repository);
   for (const [key, relative] of [['NVM_DIR', '.nvm'], ['VOLTA_HOME', '.volta'], ['ASDF_DATA_DIR', '.asdf'], ['MISE_DATA_DIR', '.local/share/mise'], ['SDKMAN_DIR', '.sdkman']] as const) {
     const configured=existing(input[key]);
     environment[key] = configured&&!configured.startsWith(root+path.sep)?configured:hostHome&&path.isAbsolute(hostHome)?path.join(hostHome,relative):path.join(tools,'runtimes',key.toLowerCase());

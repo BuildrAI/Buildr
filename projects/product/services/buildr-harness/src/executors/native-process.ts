@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { realpath, stat, lstat, mkdir, chmod } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { diagnosticCode } from '../storage/execution-log.ts';
+import { mavenRepositoryJavaOptions } from '../storage/toolchain-environment.ts';
 import type { ExecutionDiagnosticSink } from '../contracts.ts';
 import type { ExecutionRef } from '../contracts.ts';
 import { StringDecoder } from 'node:string_decoder';
@@ -38,7 +39,7 @@ export function isolatedEnvironment(
       if (typeof input[key] === 'string' && input[key]!.length > 0) result[key] = input[key];
     }
   }
-  if (input.BUILDR_MAVEN_REPOSITORY) result.JAVA_TOOL_OPTIONS = '-Dmaven.repo.local="' + input.BUILDR_MAVEN_REPOSITORY.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  if (input.BUILDR_MAVEN_REPOSITORY) result.JAVA_TOOL_OPTIONS = mavenRepositoryJavaOptions(input.BUILDR_MAVEN_REPOSITORY);
   return { ...result, ...toolEnvironment(input), ...(cacheRoot ? { npm_config_cache: input.npm_config_cache || input.NPM_CONFIG_CACHE || join(cacheRoot, 'npm'), NPM_CONFIG_CACHE: input.npm_config_cache || input.NPM_CONFIG_CACHE || join(cacheRoot, 'npm'), NODE_COMPILE_CACHE: input.NODE_COMPILE_CACHE || join(cacheRoot, 'node-compile'), YARN_CACHE_FOLDER: input.YARN_CACHE_FOLDER || join(cacheRoot, 'yarn') } : {}), GIT_TERMINAL_PROMPT: input.GIT_TERMINAL_PROMPT ?? '0', npm_config_yes: input.npm_config_yes ?? 'false', HOME: home, USERPROFILE: home, TMPDIR: temporary, TMP: temporary, TEMP: temporary, ...extra };
 }
 export async function privateDirectories(...directories: string[]): Promise<void> {

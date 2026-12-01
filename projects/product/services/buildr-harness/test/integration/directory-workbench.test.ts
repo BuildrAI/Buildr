@@ -179,7 +179,8 @@ test('directory discovery finds real nested repositories and linked checkouts wi
   assert.equal((await call('file',{...selected,path:'same.txt'})).content,'linked checkout\n');
   assert.match((await call('diff',{...selected,...identity,path:'same.txt',area:'unstaged'})).patch,/\+linked checkout/);
   await call('open-folder',{...selected,path:'same.txt'});
-  assert.equal(opened,fs.realpathSync(peer));
+  assert.ok(opened);
+  assert.equal(fs.realpathSync.native(opened),fs.realpathSync.native(peer));
   await assert.rejects(call('file',{...selected,repositoryPath:'second',path:'same.txt'}),{code:'code_worktree_identity_changed'});
   await assert.rejects(call('file',{...selected,repositoryPath:'../linked',path:'same.txt'}),{code:'code_path_forbidden'});
   await assert.rejects(call('file',{...selected,repositoryPath:'must-not-follow',path:'same.txt'}),{code:'code_worktree_identity_changed'});
