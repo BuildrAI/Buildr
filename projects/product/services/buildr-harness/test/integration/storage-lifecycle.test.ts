@@ -622,13 +622,19 @@ test('cache-only consumers release stale history without weakening native eviden
   const config=path.join(root,'connections/dsh');
   const run={status:'unknown',executionState:'unknown',resourcesReleased:true,tools:[]} as any;
   const consumer={run,pending:false,executionRef:{id:'old',data:{resourceGroup:2_000_000_000}}};
-  const inspect=()=>legacyCacheReferences(root,{storageDependencies(visitor){visitor?.(record,participant,undefined,consumer);return {complete:true,contexts:['dsh:history']};}});
+  const dead = new Set<number>(), live = new Set([consumer.executionRef.data.resourceGroup]);
+  const inspect=(observeGroups: () => ReadonlySet<number> | undefined = () => dead)=>legacyCacheReferences(
+    root, {storageDependencies(visitor){visitor?.(record,participant,undefined,consumer);return {complete:true,contexts:['dsh:history']};}},
+    observeGroups,
+  );
   let references=inspect();
   assert.deepEqual(references(config).contexts,[]);
   assert.deepEqual(references.dependencies.contexts,['dsh:history'],'native recovery dependency is unchanged');
   consumer.pending=true;assert.ok(inspect()(config).contexts.length);
   consumer.pending=false;run.resourcesReleased=false;assert.ok(inspect()(config).contexts.length,'unknown unreleased work is protected');
   run.status='completed';run.executionState='ended';assert.deepEqual(inspect()(config).contexts,[],'terminal dead resource no longer pins downloads');
+  assert.ok(inspect(() => live)(config).contexts.length,'a live process group keeps the cache protected');
+  assert.ok(inspect(() => undefined)(config).contexts.length,'missing platform process evidence keeps the cache protected');
   consumer.executionRef.data.resourceGroup=1;assert.ok(inspect()(config).contexts.length,'invalid ownership proof is retained');
   assert.equal(run.resourcesReleased,false,'cache inspection never repairs business state');
 });

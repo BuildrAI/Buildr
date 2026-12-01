@@ -385,19 +385,25 @@ function nestedStoppedRuntimeCandidates(root: string, config: string, use: impor
   });
 }
 
-/** Resolve authoritative references to their actual private configuration. One
- * busy binding must not pin unrelated legacy HOMEs. Unresolvable or replaced
- * binding identities retain that provider's caches conservatively. */
-export function legacyCacheReferences(root: string, repository: Pick<ConversationRepository, 'storageDependencies'>) {
-  const configs = new Set<string>(), unknown = new Set<string>(), observed = new Set<string>(), consumers = new Set<string>(), quiescent = new Set<string>();
-  // This observation is cache-only; native diagnostic/recovery dependencies below
-  // retain the original strict evidence set. Failure retains ambiguous consumers.
-  let liveGroups: Set<number> | undefined;
+// Cache-only observation: unknown must not release a retained consumer.
+function observeLegacyCacheProcessGroups(): ReadonlySet<number> | undefined {
   try {
     const result = spawnSync('/bin/ps', ['-axo', 'pgid='], {encoding:'utf8',timeout:1000,maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe']});
     const lines = result.stdout?.trim().split(/\s+/) ?? [];
-    if (!result.error && result.status === 0 && !result.stderr.trim() && lines.length && lines.every(value => /^\d+$/.test(value))) liveGroups = new Set(lines.map(Number));
+    if (!result.error && result.status === 0 && !result.stderr.trim() && lines.length && lines.every(value => /^\d+$/.test(value))) return new Set(lines.map(Number));
   } catch { /* Incomplete process observation retains old consumers. */ }
+}
+
+/** Resolve authoritative references to their actual private configuration. One
+ * busy binding must not pin unrelated legacy HOMEs. Unresolvable or replaced
+ * binding identities retain that provider's caches conservatively. */
+export function legacyCacheReferences(
+  root: string, repository: Pick<ConversationRepository, 'storageDependencies'>,
+  observeProcessGroups: () => ReadonlySet<number> | undefined = observeLegacyCacheProcessGroups,
+) {
+  const configs = new Set<string>(), unknown = new Set<string>(), observed = new Set<string>(), consumers = new Set<string>(), quiescent = new Set<string>();
+  // Native diagnostic/recovery dependencies retain their original evidence.
+  const liveGroups = observeProcessGroups();
   const dependencies = repository.storageDependencies((record, participant, bindingIdentity, consumer) => {
     observed.add(participant.provider);
     let requiresQuiescence = false;
