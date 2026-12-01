@@ -68,10 +68,10 @@ test('工作台 CLI 只读取得同实例引用和 focus 链接，并拒绝错�
     const record = { schemaVersion: INSTANCE_SCHEMA, pid: process.pid, url, secret, webProfile };
     const recordFile = path.join(dataRoot, 'instance.json');
     fs.writeFileSync(recordFile, JSON.stringify(record));
-    const focus = (reference: string) => fetch(url + '/api/v1/development-workbench/focus?' + new URLSearchParams({ reference }), {
-      headers: { origin: url, 'x-buildr-session': sessionToken },
-    });
-    return { record, recordFile, focus };
+    const get = (suffix: string, headers: Record<string, string> = { origin: url, 'x-buildr-session': sessionToken }) =>
+      fetch(url + '/api/v1/development-workbench' + suffix, { headers });
+    const focus = (reference: string) => get('/focus?' + new URLSearchParams({ reference }));
+    return { record, recordFile, focus, get };
   }
 
   const defaultWeb = await start(defaultData, defaultApp);
@@ -90,12 +90,17 @@ test('工作台 CLI 只读取得同实例引用和 focus 链接，并拒绝错�
     assert.deepEqual([...href.searchParams], [['focus', link.reference]]);
     assert.equal(link.id, task.id);
     assert.deepEqual(await cli(dataRoot, 'read', href.href), task);
+    const detail = await web.get('/tasks/' + task.id);
+    assert.equal(detail.status, 200);
+    assert.deepEqual(await detail.json(), { ...task, href: link.href });
+    assert.equal((await web.get('/tasks/' + task.id, {})).status, 403);
     const response = await web.focus(href.searchParams.get('focus')!);
     assert.equal(response.status, 200);
     const located = await response.json();
     assert.equal(located.id, task.id);
     assert.equal(located.title, task.title);
   }
+  assert.equal((await defaultWeb.get('/tasks/' + exclusive.id)).status, 404);
   assert.equal((await cli(isolatedData, 'reference', exclusive.id, '--link')).id, exclusive.id);
   assert.equal((await defaultWeb.focus(isolatedLink.reference)).status, 409);
   assert.equal((await isolatedWeb.focus(defaultLink.reference)).status, 409);

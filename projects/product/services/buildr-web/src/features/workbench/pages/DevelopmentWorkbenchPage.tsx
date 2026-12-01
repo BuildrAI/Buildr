@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Alert, Button, Dropdown, Empty, Input, Modal, Skeleton } from 'antd';
-import { DownOutlined, EditOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Dropdown, Empty, Input, Modal, Skeleton } from 'antd';
+import { CopyOutlined, DownOutlined, EditOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../../api';
 import { useAppShell } from '../../../app/AppShellContext';
 import { DrawerShell } from '../../../components/DrawerShell';
 import { RefreshButton } from '../../../components/RefreshButton';
+import { copyText } from '../../../lib/copyText';
 import { taskStatusLabel } from '../../../lib/taskLabels';
 import { TaskStatusTabs } from '../../task/components/TaskFilters';
 import { CompactTaskTable } from '../../task/components/TaskTable';
@@ -324,18 +325,32 @@ function WorkForm({ mode, task, onSaved, onClose }: {
 }
 
 function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSaved(): void }) {
+  const { message } = App.useApp();
   const [task, setTask] = useState<WorkTask | null>(null);
+  const [taskLink, setTaskLink] = useState<string>();
   const [error, setError] = useState('');
   const [dialog, setDialog] = useState<{ mode: 'edit' | 'link'; task: WorkTask } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     setError('');
-    void read<WorkTask>(taskEndpoint(id), controller.signal).then(observed => {
-      if (!controller.signal.aborted) setTask(current => current && current.revision > observed.revision ? current : observed);
+    void read<WorkTask & { href?: string }>(taskEndpoint(id), controller.signal).then(({ href, ...observed }) => {
+      if (controller.signal.aborted) return;
+      setTask(current => current && current.revision > observed.revision ? current : observed);
+      setTaskLink(href);
     }).catch(error => { if (!controller.signal.aborted) setError(errorText(error)); });
     return () => controller.abort();
   }, [id, reload]);
   if (!task) return error ? <Alert type="error" showIcon message={error} /> : <Skeleton active />;
+
+  async function copyTaskLink() {
+    if (!taskLink) {
+      void message.error('无法取得任务链接，请刷新后重试。');
+      return;
+    }
+    const copied = await copyText(taskLink).catch(() => false);
+    if (copied) void message.success('任务链接已复制。');
+    else void message.error('未能复制任务链接，请重试。');
+  }
 
   async function updateAssociation(expectedRevision: number, change: FormalTaskChange | { addExecutionSession: WorkSession } | { removeExecutionSession: Omit<WorkSession, 'label'> }) {
     const saved = await api(taskEndpoint(id), { method: 'PATCH', body: JSON.stringify({ expectedRevision, ...change }) }) as WorkTask;
@@ -354,6 +369,7 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
       <div className="detail-title-row">
         <div className="detail-title-copy"><div className="task-title-heading"><h2>{task.title}</h2><WorkStatus task={task} /></div></div>
         <div className="task-header-actions">
+          <Button type="text" icon={<CopyOutlined />} onClick={() => void copyTaskLink()}>复制任务链接</Button>
           <Button type="text" icon={<PlusOutlined />} onClick={() => setDialog({ mode: 'link', task })}>添加链接</Button>
           {canEdit(task) && <Button icon={<EditOutlined />} onClick={() => setDialog({ mode: 'edit', task })}>编辑</Button>}
         </div>

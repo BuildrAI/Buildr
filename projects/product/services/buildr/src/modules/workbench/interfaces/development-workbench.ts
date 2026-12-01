@@ -83,7 +83,9 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
       if ((id || request.method !== 'GET') && searchParams.size) throw workTaskError('只有工作台任务列表接受查询参数。');
       if (request.method === 'GET') {
         authorizeRead();
-        return { status: 200, body: id ? application.read(id) : application.list(readListQuery(searchParams)) };
+        if (!id) return { status: 200, body: application.list(readListQuery(searchParams)) };
+        const task = application.read(id);
+        return { status: 200, body: { ...task, href: workbenchFocusHref(trustedOrigin, application.referenceFor(task.id)) } };
       }
       if ((!id && request.method === 'POST') || (id && request.method === 'PATCH')) {
         authorizeWrite();
