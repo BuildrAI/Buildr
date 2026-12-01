@@ -391,29 +391,6 @@ test('nested confirmed shutdowns use their own references and storage lock witho
   assert.equal(fs.readFileSync(path.join(ended, 'agent-service/unique-result'), 'utf8'), 'preserve profile data');
 });
 
-test('retained runtime versions use one Node object and identical dependency inodes, retaining legacy manifests', t => {
-  const dataRoot = fixture(t), pkg = path.join(dataRoot, 'package');
-  file(path.join(pkg, 'package.json'), '{"type":"module"}');
-  file(path.join(pkg, 'build/runtime-contracts.json'), JSON.stringify({ contracts: AGENT_EXECUTION_CONTRACTS, storageVersion: 1 }));
-  file(path.join(pkg, 'node_modules/example/index.js'), 'export const dependency = 1;');
-  const node = path.join(dataRoot, 'fixture-node'); file(node, 'node-fixture'); fs.chmodSync(node, 0o700);
-  file(path.join(pkg, 'build/entry.js'), 'export const version = 1;');
-  const first = prepareAgentRuntime({ dataRoot, packageRoot: pkg, entry: 'build/entry.js', node });
-  file(path.join(pkg, 'build/entry.js'), 'export const version = 2;');
-  const second = prepareAgentRuntime({ dataRoot, packageRoot: pkg, entry: 'build/entry.js', node });
-  assert.notEqual(first.node, second.node, 'legacy-compatible paths remain per version');
-  assert.equal(fs.statSync(first.node).ino, fs.statSync(second.node).ino, 'Node paths share one physical inode');
-  const left = fs.statSync(path.join(first.directory, 'node_modules/example/index.js')), right = fs.statSync(path.join(second.directory, 'node_modules/example/index.js'));
-  assert.equal(left.ino, right.ino); assert.equal(left.dev, right.dev);
-  assert.equal(left.mode & 0o222, 0, 'shared dependencies cannot be modified through a normal view');
-  const manifestFile = path.join(first.directory, 'runtime.json'), manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  const legacyNode = path.join(first.directory, path.basename(first.node));
-  fs.unlinkSync(first.node); fs.copyFileSync(node, legacyNode); manifest.node = legacyNode;
-  writePrivate(manifestFile, manifest);
-  file(path.join(pkg, 'build/entry.js'), 'export const version = 1;');
-  assert.equal(prepareAgentRuntime({ dataRoot, packageRoot: pkg, entry: 'build/entry.js', node }).node, manifest.node, 'old self-contained Node stays valid until safe migration');
-});
-
 test('legacy cache migration keeps reusable entries, never overwrites shared entries, and defers changed or occupied owners', async t => {
   const { migrateToolCache } = await import('../../src/storage/cache-migration.ts');
   const dataRoot = fixture(t), root = path.join(dataRoot,'agent-service'), owner = path.join(root,'connections/dsh');

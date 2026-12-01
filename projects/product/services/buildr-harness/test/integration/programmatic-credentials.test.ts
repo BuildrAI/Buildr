@@ -9,10 +9,10 @@ import {ProgrammaticCredentials} from '../../src/persistence/programmatic-creden
 
 test('credential takeover preserves the old ID, digest and token path, rejects old writers and retains invisible source scopes', t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'harness-credentials-'));
-  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  let legacyDb: DatabaseSync | undefined;
+  t.after(()=>{try { legacyDb?.close(); } finally { fs.rmSync(root,{recursive:true,force:true}); }});
   const directory=path.join(root,'programmatic-access');fs.mkdirSync(directory,{mode:0o700});
-  const file=path.join(directory,'credentials.sqlite'),old=new DatabaseSync(file);
-  t.after(()=>old.close());
+  const file=path.join(directory,'credentials.sqlite'),old=legacyDb=new DatabaseSync(file);
   old.exec('CREATE TABLE credentials(id TEXT PRIMARY KEY,digest TEXT UNIQUE NOT NULL,metadata TEXT NOT NULL)');
   const token='brp_'+'a'.repeat(43),digest=createHash('sha256').update(token).digest('hex');
   const tokenFile=path.join(directory,'old.token');fs.writeFileSync(tokenFile,token+'\n',{mode:0o600});
@@ -34,7 +34,10 @@ test('credential takeover preserves the old ID, digest and token path, rejects o
   assert.deepEqual(old.prepare('SELECT * FROM credentials').all(),before);
   const regenerated=store.regenerate(original.id,legacy.revision);
   assert.equal(regenerated.credential.id,original.id);assert.notEqual(regenerated.token,token);
-  assert.equal(fs.statSync(regenerated.credential.tokenFilePath!).mode&0o777,0o600);
+  const regeneratedFile=regenerated.credential.tokenFilePath!,stat=fs.lstatSync(regeneratedFile);
+  assert.ok(stat.isFile(), 'regenerated token is stored in a regular file');
+  if (process.platform !== 'win32') assert.equal(stat.mode&0o777,0o600);
+  assert.equal(fs.readFileSync(regeneratedFile,'utf8'),regenerated.token+'\n');
   assert.equal(fs.readFileSync(tokenFile,'utf8'),token+'\n','prior secret files are not overwritten');
   assert.throws(()=>store.authenticate('Bearer '+token),{code:'programmatic_unauthorized'});
   assert.equal(store.authenticate('Bearer '+regenerated.token).id,original.id);

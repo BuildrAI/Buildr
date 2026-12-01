@@ -310,7 +310,7 @@ test('execution metadata log rotates privately, drops unapproved fields and surv
   const log=executionLog(root,'test-generation',650);
   for(let i=0;i<100;i++)log({event:'stop-request',runId:'run-'+i,text:'PRIVATE_PROMPT',token:'PRIVATE_TOKEN',code:'PRIVATE ERROR WITH SECRET',args:['PRIVATE_COMMAND']});
   const directory=path.join(root,'diagnostics'),names=fs.readdirSync(directory);assert.equal(names.length,3);
-  for(const name of names){const file=path.join(directory,name),stat=fs.statSync(file),text=fs.readFileSync(file,'utf8');assert.ok(stat.size<=650);assert.equal(stat.mode&0o777,0o600);assert.ok(!text.includes('PRIVATE'));for(const line of text.trim().split('\n'))assert.ok(JSON.parse(line).time);}
+  for(const name of names){const file=path.join(directory,name),stat=fs.lstatSync(file),text=fs.readFileSync(file,'utf8');assert.ok(stat.isFile());assert.ok(stat.size<=650);if(process.platform!=='win32')assert.equal(stat.mode&0o777,0o600);assert.ok(!text.includes('PRIVATE'));for(const line of text.trim().split('\n'))assert.ok(JSON.parse(line).time);}
   const outside=path.join(root,'outside');fs.writeFileSync(outside,'keep');const file=path.join(directory,names.find(name=>name.endsWith('.jsonl'))!);fs.unlinkSync(file);fs.symlinkSync(outside,file);
   assert.doesNotThrow(()=>log({event:'service-start'}));assert.equal(fs.readFileSync(outside,'utf8'),'keep');
  }finally{fs.rmSync(root,{recursive:true,force:true});}

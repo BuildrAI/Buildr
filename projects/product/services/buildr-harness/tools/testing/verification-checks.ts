@@ -29,11 +29,10 @@ const storageRuntimeFiles = integrationTests(
   'program-upgrades.test.ts',
   'qoder-cache-storage.test.ts',
   'resource-lifecycle.test.ts',
-  'runtime-materialization.test.ts',
-  'runtime-preparation.test.ts',
   'storage-lifecycle.test.ts',
   'source-continuation-policy.test.ts',
 );
+const runtimeUnitFiles = integrationTests('runtime-materialization.test.ts', 'runtime-preparation.test.ts');
 const modelsAccountsFiles = integrationTests(
   'account-environment.test.ts',
   'anthropic-api.test.ts',
@@ -58,7 +57,7 @@ const conversationFiles = integrationTests(
   'conversations-history-titles.test.ts',
   'conversations-recovery.test.ts',
 );
-const excludedRootTests = new Set([...conversationFiles, ...storageRuntimeFiles, ...modelsAccountsFiles, ...harnessProductFiles]);
+const excludedRootTests = new Set([...conversationFiles, ...storageRuntimeFiles, ...runtimeUnitFiles, ...modelsAccountsFiles, ...harnessProductFiles]);
 const rootTests = fs.globSync('test/integration/*.test.ts', { cwd: root }).filter(file => !excludedRootTests.has(file)).sort();
 const nativeRuntimeFiles = executorTests(
   'antigravity.test.ts',
@@ -83,6 +82,9 @@ const runner = path.resolve(root, 'tools/testing/run-tests.ts');
 export const agentIntegrationChecks = [
   { id: 'agent-integration-storage-runtime', name: 'Agent storage, preparation and host-runtime contracts',
     testFiles: storageRuntimeFiles, schedulingCostMs: 45000, timeoutMs: 180000,
+    resourceDemand: { workers: 2, processes: 2, workspaceIo: 2 } },
+  { id: 'agent-integration-runtime-unit', name: 'Agent runtime materialization and preparation',
+    testFiles: runtimeUnitFiles, schedulingCostMs: 15000, timeoutMs: 60000,
     resourceDemand: { workers: 2, processes: 2, workspaceIo: 2 } },
   { id: 'agent-integration-models-accounts', name: 'Agent model catalogs, accounts and provider access contracts',
     testFiles: modelsAccountsFiles, schedulingCostMs: 40000, timeoutMs: 180000,

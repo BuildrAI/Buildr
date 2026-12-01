@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { AGENT_EXECUTION_CONTRACTS } from '../../src/index.ts';
 import { computeAgentRuntimeDigest, prepareAgentRuntime, validateAgentRuntime } from '../../src/process/runtime-unit.ts';
+import { writePrivate } from '../../src/process/ownership.ts';
 import { materializeRuntimeObject, runtimeObjectUnreferenced } from '../../src/storage/runtime-objects.ts';
 import { shareFixtureNode, withImmutableProcessInputs } from '../support/immutable-process-inputs.ts';
 import { acquirePreparedProcessFixture, withPreparedProcessFixture } from '../support/prepared-process-fixture.ts';
@@ -134,4 +135,30 @@ test('npm generated bin shims are not runtime inputs, while dependency and build
   const runtime=prepareAgentRuntime({dataRoot,packageRoot:pkg,node,entry:'build/entry.js'});assert.equal(fs.existsSync(path.join(runtime.directory,'node_modules/.bin')),false);assert.doesNotThrow(()=>validateAgentRuntime(dataRoot,runtime));
   fs.symlinkSync('cli.js',path.join(pkg,'node_modules/dependency/unsafe.js'));assert.throws(()=>prepareAgentRuntime({dataRoot,packageRoot:pkg,node,entry:'build/entry.js'}),{code:'agent_runtime_symlink'});fs.unlinkSync(path.join(pkg,'node_modules/dependency/unsafe.js'));
   fs.symlinkSync('../node_modules/.bin',path.join(pkg,'build/.bin'));assert.throws(()=>prepareAgentRuntime({dataRoot,packageRoot:pkg,node,entry:'build/entry.js'}),{code:'agent_runtime_symlink'});
+});
+
+test('retained runtime versions use one Node object and identical dependency inodes, retaining legacy manifests', t => {
+  const dataRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-retained-runtime-')));
+  t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
+  const pkg = path.join(dataRoot, 'package');
+  const file = (name: string, content: string) => { fs.mkdirSync(path.dirname(name), { recursive: true }); fs.writeFileSync(name, content); };
+  file(path.join(pkg, 'package.json'), '{"type":"module"}');
+  file(path.join(pkg, 'build/runtime-contracts.json'), JSON.stringify({ contracts: AGENT_EXECUTION_CONTRACTS, storageVersion: 1 }));
+  file(path.join(pkg, 'node_modules/example/index.js'), 'export const dependency = 1;');
+  const node = path.join(dataRoot, 'fixture-node'); file(node, 'node-fixture'); fs.chmodSync(node, 0o700);
+  file(path.join(pkg, 'build/entry.js'), 'export const version = 1;');
+  const first = prepareAgentRuntime({ dataRoot, packageRoot: pkg, entry: 'build/entry.js', node });
+  file(path.join(pkg, 'build/entry.js'), 'export const version = 2;');
+  const second = prepareAgentRuntime({ dataRoot, packageRoot: pkg, entry: 'build/entry.js', node });
+  assert.notEqual(first.node, second.node, 'legacy-compatible paths remain per version');
+  assert.equal(fs.statSync(first.node).ino, fs.statSync(second.node).ino, 'Node paths share one physical inode');
+  const left = fs.statSync(path.join(first.directory, 'node_modules/example/index.js')), right = fs.statSync(path.join(second.directory, 'node_modules/example/index.js'));
+  assert.equal(left.ino, right.ino); assert.equal(left.dev, right.dev);
+  assert.equal(left.mode & 0o222, 0, 'shared dependencies cannot be modified through a normal view');
+  const manifestFile = path.join(first.directory, 'runtime.json'), manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  const legacyNode = path.join(first.directory, path.basename(first.node));
+  fs.unlinkSync(first.node); fs.copyFileSync(node, legacyNode); manifest.node = legacyNode;
+  writePrivate(manifestFile, manifest);
+  file(path.join(pkg, 'build/entry.js'), 'export const version = 1;');
+  assert.equal(prepareAgentRuntime({ dataRoot, packageRoot: pkg, entry: 'build/entry.js', node }).node, manifest.node, 'old self-contained Node stays valid until safe migration');
 });

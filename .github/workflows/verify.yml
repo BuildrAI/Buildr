@@ -19,7 +19,7 @@ on:
         required: false
         default: none
         type: choice
-        options: [none, development-windows, core-project-task-macos, nested-git-isolation-windows, runtime-windows, failed-windows, package-consumer-windows, nested-lifecycle-windows, app-process-windows, readonly-files-windows, task-lifecycle-windows, preview-lifecycle-windows, publication-effects-windows, package-pair-publisher]
+        options: [none, development-windows, harness-runtime-windows, harness-storage-runtime-windows, core-project-task-macos, nested-git-isolation-windows, runtime-windows, failed-windows, package-consumer-windows, nested-lifecycle-windows, app-process-windows, readonly-files-windows, task-lifecycle-windows, preview-lifecycle-windows, publication-effects-windows, package-pair-publisher]
       diagnostic_candidate_run_id:
         description: Original Candidate run whose immutable package is consumed only by an independent diagnosis
         required: false
@@ -295,7 +295,7 @@ jobs:
 
   development-windows:
     name: Explicit Windows source integration
-    if: github.event_name == 'workflow_dispatch' && inputs.diagnostic_scope == 'development-windows'
+    if: github.event_name == 'workflow_dispatch' && (inputs.diagnostic_scope == 'development-windows' || inputs.diagnostic_scope == 'harness-runtime-windows' || inputs.diagnostic_scope == 'harness-storage-runtime-windows')
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -312,14 +312,22 @@ jobs:
           cache-dependency-path: projects/product/services/buildr/package-lock.json
       - name: Prepare product source dependencies
         run: node tools/verification/candidate-environment.ts prepare --profile base
-      - name: Run Windows-native and Harness storage/runtime checks
+      - name: Run selected Windows source checks
         env:
           BUILDR_VERIFICATION_BASE: HEAD
           BUILDR_TIMING_OUTPUT: ${{ runner.temp }}/windows-source-timing.json
           BUILDR_DIAGNOSTICS_OUTPUT: ${{ runner.temp }}/windows-source-diagnostics
           BUILDR_VERIFICATION_PROFILE: ci-workspace-limited
+          WINDOWS_SOURCE_SCOPE: ${{ inputs.diagnostic_scope }}
         shell: bash
-        run: npm run test:related -- --check integration-windows-native --check agent-integration-storage-runtime
+        run: |
+          case "$WINDOWS_SOURCE_SCOPE" in
+            development-windows) checks=(--check integration-windows-native) ;;
+            harness-runtime-windows) checks=(--check agent-integration-runtime-unit) ;;
+            harness-storage-runtime-windows) checks=(--check agent-integration-runtime-unit --check agent-integration-storage-runtime) ;;
+            *) echo "Unexpected Windows source scope" >&2; exit 2 ;;
+          esac
+          npm run test:related -- "${checks[@]}"
       - name: Upload Windows source evidence
         if: always()
         uses: actions/upload-artifact@v7

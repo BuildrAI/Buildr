@@ -470,11 +470,11 @@ test('CI and publish workflows use the supported Node runtime', async () => {
   assert.equal(verifyDocument.jobs['dev-feedback-windows']['runs-on'], 'windows-latest');
   assert.equal(verifyDocument.jobs['candidate-plan'].if, "inputs.purpose != 'local-package' && (!inputs.diagnostic_scope || inputs.diagnostic_scope == 'none') && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev'))");
   assert.deepEqual(verifyDocument.on.workflow_dispatch.inputs.purpose.options, ['candidate', 'release-rehearsal', 'local-package']);
-  assert.deepEqual(verifyDocument.on.workflow_dispatch.inputs.diagnostic_scope.options, ['none', 'development-windows', 'core-project-task-macos', 'nested-git-isolation-windows', 'runtime-windows', 'failed-windows', 'package-consumer-windows', 'nested-lifecycle-windows', 'app-process-windows', 'readonly-files-windows', 'task-lifecycle-windows', 'preview-lifecycle-windows', 'publication-effects-windows', 'package-pair-publisher']);
+  assert.deepEqual(verifyDocument.on.workflow_dispatch.inputs.diagnostic_scope.options, ['none', 'development-windows', 'harness-runtime-windows', 'harness-storage-runtime-windows', 'core-project-task-macos', 'nested-git-isolation-windows', 'runtime-windows', 'failed-windows', 'package-consumer-windows', 'nested-lifecycle-windows', 'app-process-windows', 'readonly-files-windows', 'task-lifecycle-windows', 'preview-lifecycle-windows', 'publication-effects-windows', 'package-pair-publisher']);
   assert.equal(verifyDocument.on.workflow_dispatch.inputs.diagnostic_scope.default, 'none');
 
   const explicitWindows = verifyDocument.jobs['development-windows'];
-  assert.equal(explicitWindows.if, "github.event_name == 'workflow_dispatch' && inputs.diagnostic_scope == 'development-windows'");
+  assert.equal(explicitWindows.if, "github.event_name == 'workflow_dispatch' && (inputs.diagnostic_scope == 'development-windows' || inputs.diagnostic_scope == 'harness-runtime-windows' || inputs.diagnostic_scope == 'harness-storage-runtime-windows')");
   assert.equal(explicitWindows['runs-on'], 'windows-latest');
   assert.equal(explicitWindows.needs, undefined, 'explicit Windows source checks do not need a release candidate');
   for (const id of ['dev-feedback-macos', 'dev-feedback-windows', 'development-windows']) {
@@ -483,9 +483,13 @@ test('CI and publish workflows use the supported Node runtime', async () => {
     assert.ok(preparation >= 0, id + ' prepares the private agent before the product postinstall');
     assert.equal(job.steps.some((step: {name?: string; run?: string}) => step.name === 'Install product dependencies' && step.run === 'npm ci'), false);
   }
-  const sourceCheck = explicitWindows.steps.find((step: {run?: string}) =>
-    step.run === 'npm run test:related -- --check integration-windows-native --check agent-integration-storage-runtime');
-  assert.ok(sourceCheck, 'the explicit request executes the Windows-native and Harness storage/runtime owners');
+  const sourceCheck = explicitWindows.steps.find((step: {name?: string}) => step.name === 'Run selected Windows source checks');
+  assert.ok(sourceCheck);
+  assert.equal(sourceCheck.env.WINDOWS_SOURCE_SCOPE, '${{ inputs.diagnostic_scope }}');
+  assert.match(sourceCheck.run, /^  development-windows\) checks=\(--check integration-windows-native\) ;;/m);
+  assert.match(sourceCheck.run, /^  harness-runtime-windows\) checks=\(--check agent-integration-runtime-unit\) ;;/m);
+  assert.match(sourceCheck.run, /^  harness-storage-runtime-windows\) checks=\(--check agent-integration-runtime-unit --check agent-integration-storage-runtime\) ;;/m);
+  assert.match(sourceCheck.run, /npm run test:related -- "\$\{checks\[@\]\}"/);
   assert.equal(sourceCheck.env.BUILDR_VERIFICATION_BASE, 'HEAD');
   assert.notEqual(sourceCheck['continue-on-error'], true);
   assert.ok(explicitWindows.steps.some((step: {if?: string; uses?: string}) => step.if === 'always()' && step.uses?.startsWith('actions/upload-artifact@')));
