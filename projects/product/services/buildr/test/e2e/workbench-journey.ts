@@ -104,14 +104,22 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     assert.equal(await legacyLink.getAttribute('href'), 'https://example.com/requirement');
     assert.equal(await legacyLink.getAttribute('target'), '_blank');
     const headings = await workbenchPage.getByRole('dialog').getByRole('heading').allTextContents();
-    assert.ok(headings.indexOf('下一步') >= 0 && headings.indexOf('下一步') < headings.indexOf('任务资料'));
-    assert.ok(headings.indexOf('任务资料') < headings.indexOf('执行会话'));
+    assert.ok(headings.indexOf('任务资料') >= 0 && headings.indexOf('任务资料') < headings.indexOf('下一步'));
+    assert.ok(headings.indexOf('下一步') < headings.indexOf('执行会话'));
     const material = workbenchPage.getByRole('button', { name: '部署清单', exact: true });
     await material.click();
     await workbenchPage.getByRole('heading', { name: '隔离部署清单', exact: true }).waitFor();
     await workbenchPage.getByText('核对候选版本', { exact: true }).waitFor();
     assert.equal(new URL(workbenchPage.url()).searchParams.get('task'), task.id);
     await capture(workbenchPage, 'workbench-task-material-preview.png');
+
+    await workbenchPage.getByRole('button', { name: '放大阅读' }).click();
+    const enlarged = workbenchPage.getByRole('dialog').last();
+    await enlarged.getByRole('heading', { name: '隔离部署清单', exact: true }).waitFor();
+    await enlarged.getByRole('button', { name: 'Close' }).click().catch(async () => {
+      await workbenchPage.keyboard.press('Escape');
+    });
+    await workbenchPage.keyboard.press('Escape').catch(() => {});
 
     await material.click();
     fs.writeFileSync(documentPath, '# 更新后的隔离部署清单\n');
@@ -134,6 +142,56 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     await editor.getByRole('button', { name: /^保\s*存$/ }).click({ timeout: 5000 });
     await workbenchPage.getByRole('button', { name: '修订清单关联', exact: true }).waitFor();
     assert.equal(fs.readFileSync(documentPath, 'utf8'), '# 更新后的隔离部署清单\n');
+  });
+
+  await t.test('工作空间筛选兼容资料派生归属、需我处理支持决策且深链接可返回原筛选', async (subtest: any) => {
+    const workbenchPage = await page.context().newPage();
+    subtest.after(() => workbenchPage.close());
+    const origin = new URL(workspaceUrl).origin;
+    const workspaceId = new URL(workspaceUrl).pathname.split('/')[2];
+    const endpoint = origin + '/api/v1/development-workbench/tasks';
+    await workbenchPage.goto(origin + '/development-workbench');
+    const session = await workbenchPage.locator('meta[name="buildr-session"]').getAttribute('content');
+    const headers = { origin, 'x-buildr-session': session };
+
+    const unassignedTask = await (await workbenchPage.request.post(endpoint, {
+      headers, data: { title: '无空间普通任务', status: 'active', expected: '不显示确认动作' },
+    })).json();
+    assert.equal(unassignedTask.workspaceIds, undefined);
+    const decisionTask = await (await workbenchPage.request.post(endpoint, {
+      headers, data: { title: '需决策技术方案', status: 'active', expected: '选择落地方式', workspaceIds: [workspaceId] },
+    })).json();
+    await workbenchPage.request.patch(endpoint + '/' + decisionTask.id, {
+      headers, data: { expectedRevision: decisionTask.revision, attention: { kind: 'decision', reason: '请选择方案 A 或 B' } },
+    });
+
+    await workbenchPage.reload();
+    await workbenchPage.locator(`[data-workspace-filter="${workspaceId}"]`).click();
+    await workbenchPage.locator(`[data-workspace-filter="${workspaceId}"][aria-pressed="true"]`).waitFor();
+    await workbenchPage.getByRole('link', { name: '无空间普通任务', exact: true }).waitFor({ state: 'detached' });
+    await workbenchPage.getByRole('link', { name: '部署清单接手任务', exact: true }).waitFor();
+    await workbenchPage.getByRole('link', { name: '需决策技术方案', exact: true }).waitFor();
+
+    await workbenchPage.getByRole('tab', { name: '需我处理', exact: true }).click();
+    await workbenchPage.getByRole('link', { name: '需决策技术方案', exact: true }).click();
+    await workbenchPage.getByRole('button', { name: '提交决策并继续', exact: true }).click();
+    await workbenchPage.getByRole('dialog').getByRole('textbox').first().fill('选用方案 A');
+    await workbenchPage.getByRole('button', { name: '确认决策', exact: true }).click();
+    await workbenchPage.getByRole('dialog').locator('article').getByText('选用方案 A').waitFor();
+    await workbenchPage.getByRole('button', { name: '关闭任务详情', exact: true }).click();
+    await workbenchPage.getByRole('link', { name: '需决策技术方案', exact: true }).waitFor({ state: 'detached' });
+
+    await workbenchPage.locator('[data-workspace-filter="unassigned"]').click();
+    await workbenchPage.getByRole('tab', { name: '未结束', exact: true }).click();
+    await workbenchPage.getByRole('link', { name: '无空间普通任务', exact: true }).click();
+    await workbenchPage.getByRole('dialog').getByRole('heading', { name: '无空间普通任务', exact: true }).waitFor();
+    assert.equal(await workbenchPage.getByRole('button', { name: '确认通过并完成' }).count(), 0);
+    await workbenchPage.getByRole('button', { name: '关闭任务详情', exact: true }).click();
+
+    await workbenchPage.goto(origin + '/development-workbench?' + new URLSearchParams({ embed: 'cindy', locate: decisionTask.id }));
+    await workbenchPage.getByRole('button', { name: '返回原筛选', exact: true }).click();
+    await workbenchPage.locator('[data-workspace-filter="unassigned"][aria-pressed="true"]').waitFor();
+    assert.equal(new URL(workbenchPage.url()).searchParams.get('workspace'), 'unassigned');
   });
 
   await t.test('工作概览展示活跃任务与待回应事项，提交回应后保存到工作摘要并移出待回应列表', async () => {

@@ -620,3 +620,136 @@ test('开发工作台只按当前任务和已登记工作空间关联读取有�
     revision = result.revision;
   }
 });
+
+test('工作台多空间归属、老任务严格可证明推导与决策分级筛选分页', (t) => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-spaces-'));
+  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const root = fs.realpathSync(temporary);
+  const wsBuildr = 'f2f40b71-2382-5906-82bd-76a7927b59f3';
+  const wsJixian = '8f91eb98-37a8-5c00-9328-52d97d50ba12';
+  const wsCindy = '5caa9bcf-7548-422d-ae36-509e29ddaf6a';
+  const unknownWs = '11111111-1111-4111-8111-111111111111';
+  const jixianRoot = path.join(root, 'jixian');
+  fs.mkdirSync(path.join(jixianRoot, '.buildr/local/artifacts'), { recursive: true });
+  fs.writeFileSync(path.join(jixianRoot, '.buildr/local/artifacts/qa.md'), '# QA 清单');
+
+  const app = createDevelopmentWorkbench(
+    () => path.join(root, 'app'),
+    ({ workspaceId, taskId }) => ({ workspaceName: workspaceId === wsCindy ? 'Cindy' : 'Buildr', title: taskId, status: 'active' }),
+    id => {
+      assert.equal(id, wsJixian);
+      return jixianRoot;
+    },
+    () => [
+      { id: wsBuildr, name: 'Buildr' },
+      { id: wsJixian, name: '集鲜' },
+      { id: wsCindy, name: 'Cindy' },
+    ],
+  );
+
+  // 1. 显式多空间、重复去重与未登记拒绝
+  const multi = app.create({
+    title: '跨空间联调',
+    expected: '验证 Buildr 与 Cindy 联动',
+    status: 'active',
+    workspaceIds: [wsBuildr, wsCindy, wsBuildr],
+    requestId: 'multi-req-1',
+  });
+  assert.deepEqual(multi.workspaceIds, [wsBuildr, wsCindy]);
+  assert.deepEqual(multi.workspaces, [
+    { id: wsBuildr, name: 'Buildr', source: 'explicit' },
+    { id: wsCindy, name: 'Cindy', source: 'explicit' },
+  ]);
+  assert.equal(app.create({
+    title: '跨空间联调',
+    expected: '验证 Buildr 与 Cindy 联动',
+    status: 'active',
+    workspaceIds: [wsBuildr, wsCindy, wsBuildr],
+    requestId: 'multi-req-1',
+  }).id, multi.id);
+  assert.throws(() => app.create({ title: '无效空间', expected: '应拒绝', workspaceIds: [unknownWs] }), { code: 'development_workbench_input_invalid' });
+
+  // 2. 老任务不存 workspaceIds 时，只从正式任务与资料推导，绝不猜标题或混用执行会话
+  const dbPath = path.join(root, 'app', 'development-workbench.sqlite');
+  const legacyMaterialOnlyId = '496c9fc4-e1ee-89dc-88a0-244d85c68dcc';
+  const legacyUnprovableId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const db = new DatabaseSync(dbPath);
+  try {
+    const insert = db.prepare('INSERT INTO workbench_tasks (id, revision, updated_at, body) VALUES (?, ?, ?, ?)');
+    insert.run(legacyMaterialOnlyId, 1, '2026-12-01T08:00:00.000Z', JSON.stringify({
+      id: legacyMaterialOnlyId,
+      title: 'Cindy 与 Buildr 字样混淆的集鲜 QA 验收',
+      expected: '标题提到其他空间也不得误判',
+      progress: '',
+      status: 'active',
+      attention: { kind: 'acceptance', reason: '确认 QA 清单' },
+      links: [{ label: 'Buildr 链接', href: `/workspaces/${wsBuildr}/tasks/t1` }],
+      executionSessions: [{ label: 'Cindy 会话', sessionId: 'cindy-sess-1' }],
+      materials: [{ id: randomUUID(), workspaceId: wsJixian, path: '.buildr/local/artifacts/qa.md', label: 'QA 清单', format: 'markdown' }],
+      revision: 1,
+      updatedAt: '2026-12-01T08:00:00.000Z',
+    }));
+    insert.run(legacyUnprovableId, 1, '2026-12-01T09:00:00.000Z', JSON.stringify({
+      id: legacyUnprovableId,
+      title: 'Buildr 名字在标题中但无实体关联',
+      expected: '只能落入未关联',
+      progress: '',
+      status: 'todo',
+      links: [],
+      executionSessions: [{ label: '运行会话', sessionId: 'cindy-sess-2' }],
+      revision: 1,
+      updatedAt: '2026-12-01T09:00:00.000Z',
+    }));
+  } finally { db.close(); }
+
+  const qaTask = app.read(legacyMaterialOnlyId);
+  assert.deepEqual(qaTask.workspaceIds, [wsJixian]);
+  assert.deepEqual(qaTask.workspaces, [{ id: wsJixian, name: '集鲜', source: 'derived' }]);
+  assert.deepEqual(app.list({ workspace: wsJixian }).tasks.map(item => item.id), [legacyMaterialOnlyId]);
+  assert.deepEqual(app.list({ workspace: wsBuildr }).tasks.map(item => item.id), [multi.id]);
+  assert.deepEqual(app.list({ workspace: wsCindy }).tasks.map(item => item.id), [multi.id]);
+  assert.deepEqual(app.list({ workspace: 'unassigned' }).tasks.map(item => item.id), [legacyUnprovableId]);
+  const allList = app.list({ workspace: 'all', status: 'open' });
+  assert.equal(allList.tasks.length, 3);
+  assert.equal(allList.facets.all, 3);
+  assert.equal(allList.facets.unassigned, 1);
+  assert.equal(allList.facets.workspaces[wsBuildr], 1);
+  assert.equal(allList.facets.workspaces[wsCindy], 1);
+  assert.equal(allList.facets.workspaces[wsJixian], 1);
+  assert.equal(allList.facets.attention, 1);
+
+  // 3. 决策事项进入需我处理，open 视图置顶且游标分页稳定，普通任务不可误用决策清空
+  const deciding = app.update(multi.id, {
+    expectedRevision: multi.revision,
+    attention: { kind: 'decision', reason: '选择默认缓存策略' },
+  });
+  assert.equal(deciding.attention?.kind, 'decision');
+  assert.equal(app.list({ status: 'review' }).tasks.length, 2);
+  const page1 = app.list({ status: 'open', limit: 2 });
+  assert.equal(page1.tasks.length, 2);
+  assert.ok(page1.tasks.every(item => item.attention));
+  assert.ok(page1.nextCursor);
+  const page2 = app.list({ status: 'open', limit: 2, cursor: page1.nextCursor! });
+  assert.deepEqual(page2.tasks.map(item => item.id), [legacyUnprovableId]);
+  assert.equal(page2.nextCursor, null);
+
+  // 提交决策后回到正常进行中并移出需我处理
+  const resumed = app.update(deciding.id, { expectedRevision: deciding.revision, attention: null, progress: '已决定使用本地缓存' });
+  assert.equal(resumed.status, 'active');
+  assert.equal(resumed.attention, undefined);
+  assert.deepEqual(app.list({ status: 'review' }).tasks.map(item => item.id), [legacyMaterialOnlyId]);
+
+  // 4. 显式清空 workspaceIds 优先于资料/正式任务推导
+  const explicitlyCleared = app.update(legacyMaterialOnlyId, { expectedRevision: qaTask.revision, workspaceIds: [] });
+  assert.deepEqual(explicitlyCleared.workspaceIds, []);
+  assert.equal(explicitlyCleared.workspaces, undefined);
+  assert.deepEqual(app.list({ workspace: 'unassigned' }).tasks.map(item => item.id).sort(), [legacyMaterialOnlyId, legacyUnprovableId].sort());
+
+  // 5. locateInList 带 workspace 返回扩展定位，不带则保持旧字段集
+  const legacyShape = app.locateInList({ id: multi.id }, { status: 'completed', q: '联动' });
+  assert.equal('workspace' in legacyShape, false);
+  const withWorkspace = app.locateInList({ id: multi.id }, { workspace: wsJixian, status: 'completed', q: '联动' });
+  assert.equal(withWorkspace.workspace, wsBuildr);
+  assert.equal(withWorkspace.matchesWorkspace, false);
+  assert.equal(withWorkspace.status, 'active');
+});

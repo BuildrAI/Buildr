@@ -358,3 +358,56 @@ test('开发工作台行操作要求真实关联，草稿只提交标题与原�
   assert.deepEqual(calls.at(-1), ['draft', { buddyId: 'cindy-default', title: updatedTitle, reference, href: refreshedHref }]);
   assert.equal(app.read(refreshedHref).id, task.id);
 });
+
+test('开发工作台 HTTP 接口支持工作空间筛选、决策类型与带空间参数定位', async (t) => {
+  const { base, root } = taskRecordFixture(t, 'development-workbench-http-workspaces');
+  const previous = process.env.BUILDR_APP_DATA_DIR;
+  process.env.BUILDR_APP_DATA_DIR = path.join(base, 'http-ws-app-data');
+  t.after(() => { if (previous === undefined) delete process.env.BUILDR_APP_DATA_DIR; else process.env.BUILDR_APP_DATA_DIR = previous; });
+  const wsInfo = JSON.parse(JSON.stringify(createRuntime().inspectWorkspace?.(root) ?? null));
+  void wsInfo;
+  const instance = createLocalWorkspaceServer(createRuntime(), { targetRoot: root });
+  t.after(() => new Promise<void>((resolve) => instance.server.close(() => resolve())));
+  const { url, sessionToken } = await instance.ready;
+  const endpoint = `${url}/api/v1/development-workbench/tasks`;
+  const headers = { origin: url, 'x-buildr-session': sessionToken, 'content-type': 'application/json' };
+  const spacesRes = await fetch(`${url}/api/v1/workspaces`, { headers });
+  assert.equal(spacesRes.status, 200);
+  const wsId = (await spacesRes.json()).workspaces[0].workspace.id as string;
+
+  const created = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ title: '决策路由验证', expected: '验证 HTTP decision 与 workspace', status: 'active', workspaceIds: [wsId] }),
+  });
+  assert.equal(created.status, 201);
+  const task = await created.json();
+  assert.deepEqual(task.workspaceIds, [wsId]);
+
+  const decided = await fetch(`${endpoint}/${task.id}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ expectedRevision: task.revision, attention: { kind: 'decision', reason: '选择发布时机' } }),
+  });
+  assert.equal(decided.status, 200);
+  const decisionTask = await decided.json();
+  assert.equal(decisionTask.attention.kind, 'decision');
+
+  const listRes = await fetch(`${endpoint}?` + new URLSearchParams({ workspace: wsId, status: 'review' }), { headers });
+  assert.equal(listRes.status, 200);
+  const listBody = await listRes.json();
+  assert.deepEqual(listBody.tasks.map((item: { id: string }) => item.id), [task.id]);
+  assert.equal(listBody.facets.attention, 1);
+  assert.equal(listBody.facets.workspaces[wsId], 1);
+
+  assert.equal((await fetch(`${endpoint}?workspace=not-a-uuid`, { headers })).status, 400);
+
+  const focusRes = await fetch(`${url}/api/v1/development-workbench/focus?` + new URLSearchParams({
+    id: task.id, workspace: 'unassigned', status: 'completed',
+  }), { headers });
+  assert.equal(focusRes.status, 200);
+  const focusBody = await focusRes.json();
+  assert.equal(focusBody.workspace, wsId);
+  assert.equal(focusBody.matchesWorkspace, false);
+  assert.equal(focusBody.status, 'review');
+});

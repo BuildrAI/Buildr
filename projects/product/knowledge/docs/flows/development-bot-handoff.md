@@ -15,7 +15,7 @@
 
 派发已有工作台任务时，执行 `buildr development-workbench reference <id> --link --json`，将返回的 `href` 作为活动的 `workbench_url`。链接绑定到已核对的运行实例和该实例中的任务。复核时用 `buildr development-workbench read '<href>' --json` 比对任务 ID。网页离线时可以省略 `--link` 取得稳定引用。
 
-工作台详情的「任务资料」保留原需求、准备好的 SQL 或操作清单以及实际验收结果的引用。「进展」写已完成和已核实的结果，「下一步」写待办、接手方及接续动作。普通浏览器和 Cindy 的 Buildr 插件在同一详情内阅读关联的本地原文。需要在 Cindy 对话内单独打开文件时，沿用 Cindy 的本机文件链接。挂载时机与关联操作见[工作台操作说明](../../../services/buildr/resources/runtime/skills/buildr/references/agent-operations.md#挂载任务资料)。
+工作台页面支持按已登记工作空间与「需我处理 / 未结束 / 进行中 / 待办 / 已完成 / 已取消」组合筛选，列表优先突出标题、所属工作空间、状态与需人处理提醒，并在从深链接跳转后提供「返回原筛选」恢复原组合条件。任务详情优先展示待验收/需决策单主动作或终态结论及「任务资料」（带源工作空间标注与放大阅读），再呈现「进展」与「下一步」及关联正式任务和执行会话。「进展」写已完成和已核实的结果，「下一步」写待办、接手方及接续动作。普通浏览器和 Cindy 的 Buildr 插件在同一详情内阅读关联的本地原文。需要在 Cindy 对话内单独打开文件时，沿用 Cindy 的本机文件链接。挂载时机与关联操作见[工作台操作说明](../../../services/buildr/resources/runtime/skills/buildr/references/agent-operations.md#挂载任务资料)。
 
 ## 从讨论接到可复核的结果
 

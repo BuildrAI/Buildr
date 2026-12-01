@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { productDataRoot } from '../../../infrastructure/filesystem/product-data-root.ts';
 import { isWorkspaceId } from '../../workspace/domain/workspace.ts';
 import { isTaskRecordId, type TaskStatus } from '../../task/domain/task.ts';
@@ -16,6 +16,11 @@ export type FormalTaskKey = { workspaceId: string; taskId: string };
 type FormalTaskInfo = { workspaceName: string; title: string; status: TaskStatus };
 type FormalTask = FormalTaskKey & (FormalTaskInfo | { unavailableReason: string });
 type ResolveFormalTask = (key: FormalTaskKey) => FormalTaskInfo;
+export type WorkAttentionKind = 'acceptance' | 'decision';
+export type WorkAttention = { kind: WorkAttentionKind; reason: string };
+export type WorkTaskWorkspace = { id: string; name: string; source: 'explicit' | 'derived' };
+export type WorkspaceDescriptor = { id: string; name: string };
+export type ListWorkspaces = () => WorkspaceDescriptor[];
 
 function formalTaskKey(value: unknown): FormalTaskKey {
   const { workspaceId, taskId } = fields(value, ['workspaceId', 'taskId']);
@@ -32,12 +37,14 @@ export type WorkTask = {
   progress: string;
   status: TaskStatus;
   nextStep?: string;
-  attention?: { kind: 'acceptance'; reason: string };
+  attention?: WorkAttention;
   result?: { summary: string };
   links: WorkLink[];
   materials?: WorkMaterial[];
   executionSessions?: WorkSession[];
   formalTasks?: FormalTask[];
+  workspaceIds?: string[];
+  workspaces?: WorkTaskWorkspace[];
   revision: number;
   updatedAt: string;
 };
@@ -134,10 +141,11 @@ function managedPreviewName(root: string) {
     && existsSync(path.join(resolved, 'preview.json')) ? name : undefined;
 }
 
-type StoredWorkTask = Omit<WorkTask, 'formalTasks' | 'materials'> & {
+type StoredWorkTask = Omit<WorkTask, 'formalTasks' | 'materials' | 'workspaces'> & {
   creationFingerprint?: string;
   formalTaskKeys?: FormalTaskKey[];
   materials?: StoredWorkMaterial[];
+  workspaceIds?: string[];
 };
 
 function decode(row: Record<string, unknown>): StoredWorkTask {
@@ -153,46 +161,130 @@ function requestTaskId(requestId: string): string {
   return `${key.slice(0, 8)}-${key.slice(8, 12)}-8${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`;
 }
 
-const taskViews = {
-  all: '1',
-  open: "status IN ('todo','active')",
-  todo: "status = 'todo'",
-  active: "status = 'active' AND attention IS NULL",
-  review: "status = 'active' AND attention = 'acceptance'",
-  completed: "status = 'completed'",
-  abandoned: "status = 'abandoned'",
+type TaskView = 'all' | 'open' | 'todo' | 'active' | 'review' | 'completed' | 'abandoned';
+const taskViews: Record<TaskView, true> = {
+  all: true,
+  open: true,
+  todo: true,
+  active: true,
+  review: true,
+  completed: true,
+  abandoned: true,
 };
 
-const taskSearch = "(instr(lower(json_extract(body, '$.title')), ?) > 0 OR instr(lower(json_extract(body, '$.expected')), ?) > 0)";
+function matchesStatusView(task: StoredWorkTask, view: TaskView): boolean {
+  switch (view) {
+    case 'all': return true;
+    case 'open': return task.status === 'todo' || task.status === 'active';
+    case 'todo': return task.status === 'todo';
+    case 'active': return task.status === 'active' && !task.attention;
+    case 'review': return task.status === 'active' && (task.attention?.kind === 'acceptance' || task.attention?.kind === 'decision');
+    case 'completed': return task.status === 'completed';
+    case 'abandoned': return task.status === 'abandoned';
+  }
+}
+
+function matchesSearchQuery(task: StoredWorkTask, q: string): boolean {
+  if (!q) return true;
+  return task.title.toLowerCase().includes(q) || task.expected.toLowerCase().includes(q);
+}
+
+function matchesWorkspaceFilter(effectiveIds: string[], workspace: string): boolean {
+  if (workspace === 'all') return true;
+  if (workspace === 'unassigned') return effectiveIds.length === 0;
+  return effectiveIds.includes(workspace);
+}
+
+function priorityRank(task: StoredWorkTask, filter: TaskView): number {
+  return filter === 'open' && task.attention ? 0 : 1;
+}
+
+function compareTaskRows(a: { rank: number; task: StoredWorkTask }, b: { rank: number; task: StoredWorkTask }): number {
+  if (a.rank !== b.rank) return a.rank - b.rank;
+  if (a.task.updatedAt !== b.task.updatedAt) return a.task.updatedAt > b.task.updatedAt ? -1 : 1;
+  return a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0;
+}
 
 function listQuery(input: unknown) {
-  const value = fields(input, ['status', 'q', 'limit', 'cursor']);
+  const value = fields(input, ['workspace', 'status', 'q', 'limit', 'cursor']);
+  const workspace = value.workspace ?? 'all';
   const status = value.status ?? 'all';
   const limit = value.limit ?? 20;
   const q = value.q === undefined ? '' : text(value.q, 300, '搜索词', true).toLowerCase();
+  if (typeof workspace !== 'string' || (workspace !== 'all' && workspace !== 'unassigned' && !isWorkspaceId(workspace))) {
+    throw workTaskError('工作空间筛选无效。');
+  }
   if (typeof status !== 'string' || !Object.hasOwn(taskViews, status) || typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
     throw workTaskError('状态筛选或返回数量无效。');
   }
-  const filter = status as keyof typeof taskViews;
-  let after: { updatedAt: string; id: string } | undefined;
+  const filter = status as TaskView;
+  let after: { rank: number; updatedAt: string; id: string } | undefined;
   if (value.cursor !== undefined) {
     try {
       const token = text(value.cursor, 512, '分页位置');
-      const [shape, updatedAt, id] = JSON.parse(Buffer.from(token, 'base64url').toString());
-      if (shape !== digest(filter, q) || typeof updatedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(updatedAt) || typeof id !== 'string' || !workTaskId.test(id)) throw new Error();
-      after = { updatedAt, id };
+      const [shape, rank, updatedAt, id] = JSON.parse(Buffer.from(token, 'base64url').toString());
+      if (shape !== digest(filter, workspace, q)
+        || (rank !== 0 && rank !== 1)
+        || typeof updatedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(updatedAt)
+        || typeof id !== 'string' || !workTaskId.test(id)) throw new Error();
+      after = { rank, updatedAt, id };
     } catch { throw workTaskError('分页位置与当前查询不匹配。'); }
   }
-  return { filter, limit, q, after };
+  return { workspace, filter, limit, q, after };
 }
 
-function workSummary(task: Omit<WorkTask, 'formalTasks'>) {
-  const { id, title, expected, status, attention, revision, updatedAt, nextStep, executionSessions } = task;
-  return { id, title, expected: expected.slice(0, 240), status,
+function deriveProvenWorkspaceIds(stored: StoredWorkTask): { ids: string[]; explicit: boolean } {
+  if (Array.isArray(stored.workspaceIds)) {
+    const unique: string[] = [];
+    for (const id of stored.workspaceIds) {
+      if (isWorkspaceId(id) && !unique.includes(id)) unique.push(id);
+    }
+    return { ids: unique, explicit: true };
+  }
+  // Legacy tasks without stored workspaceIds derive ownership strictly from persistent
+  // formal task keys and material workspace links, never from title text or execution sessions.
+  const unique: string[] = [];
+  for (const link of stored.formalTaskKeys ?? []) {
+    if (isWorkspaceId(link.workspaceId) && !unique.includes(link.workspaceId)) unique.push(link.workspaceId);
+  }
+  for (const material of stored.materials ?? []) {
+    if (isWorkspaceId(material.workspaceId) && !unique.includes(material.workspaceId)) unique.push(material.workspaceId);
+  }
+  return { ids: unique, explicit: false };
+}
+
+function buildWorkspacesProjection(
+  stored: StoredWorkTask,
+  knownNames: Map<string, string>,
+  formalTasks?: FormalTask[],
+): { workspaceIds: string[]; explicit: boolean; workspaces: WorkTaskWorkspace[] } {
+  const { ids, explicit } = deriveProvenWorkspaceIds(stored);
+  const source: WorkTaskWorkspace['source'] = explicit ? 'explicit' : 'derived';
+  const workspaces = ids.map(id => {
+    const formalMatch = formalTasks?.find(item => item.workspaceId === id && 'workspaceName' in item);
+    const formalName = formalMatch && 'workspaceName' in formalMatch ? formalMatch.workspaceName : undefined;
+    return { id, name: knownNames.get(id) ?? formalName ?? id.slice(0, 8), source };
+  });
+  return { workspaceIds: ids, explicit, workspaces };
+}
+
+function workSummary(task: StoredWorkTask, knownNames: Map<string, string>) {
+  const { id, title, expected, status, attention, revision, updatedAt, nextStep, executionSessions, materials } = task;
+  const { workspaceIds, explicit, workspaces } = buildWorkspacesProjection(task, knownNames);
+  return {
+    id,
+    title,
+    expected: expected.slice(0, 240),
+    status,
     ...(attention ? { attention: { ...attention, reason: attention.reason.slice(0, 240) } } : {}),
     ...(nextStep ? { nextStep: nextStep.slice(0, 240) } : {}),
     ...(executionSessions?.length ? { executionSessions } : {}),
-    revision, updatedAt };
+    ...(materials?.length ? { materialCount: materials.length } : {}),
+    ...(explicit || workspaceIds.length > 0 ? { workspaceIds } : {}),
+    ...(workspaces.length > 0 ? { workspaces } : {}),
+    revision,
+    updatedAt,
+  };
 }
 
 function applyTransition(current: TaskStatus, next: unknown): TaskStatus {
@@ -208,29 +300,64 @@ function applyAttention(current: WorkTask['attention'], value: unknown, status: 
   if (value === undefined) return status === 'active' ? current : undefined;
   if (value === null) return undefined;
   const input = fields(value, ['kind', 'reason']);
-  if (status !== 'active' || input.kind !== 'acceptance') throw workTaskError('只有进行中的任务可登记验收事项。');
-  return { kind: 'acceptance' as const, reason: text(input.reason, 10000, '验收事项') };
+  if (status !== 'active' || (input.kind !== 'acceptance' && input.kind !== 'decision')) {
+    throw workTaskError('只有进行中的任务可登记待验收或需决策事项。');
+  }
+  const label = input.kind === 'decision' ? '需决策事项' : '验收事项';
+  return { kind: input.kind as WorkAttentionKind, reason: text(input.reason, 10000, label) };
 }
 
 export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormalTask: ResolveFormalTask = () => {
   throw workTaskError('无法读取正式任务来源。', 409);
 }, resolveMaterialWorkspace: ResolveMaterialWorkspace = () => {
   throw materialError('workspace_unavailable', '资料工作空间当前未登记或不可用。', 404);
-}) {
-  function publicTask({ creationFingerprint: _request, formalTaskKeys, materials, nextStep, attention, executionSessions, ...stored }: StoredWorkTask, local = true): WorkTask {
-    const task = { ...stored, ...(nextStep !== undefined ? { nextStep } : {}),
-      ...(attention ? { attention } : {}), ...(executionSessions?.length ? { executionSessions } : {}),
-      ...(local && materials?.length ? { materials: materials.map(materialMetadata) } : {}) };
-    if (!formalTaskKeys?.length) return task;
-    const formalTasks = formalTaskKeys.map(key => {
-      try {
-        if (!local) throw workTaskError('请在原工作台实例读取正式任务。', 409);
-        return { ...key, ...resolveFormalTask(key) };
-      } catch (error) {
-        return { ...key, unavailableReason: error instanceof Error ? error.message : '无法读取正式任务来源。' };
+}, listWorkspaces?: ListWorkspaces) {
+  function workspaceCatalog() {
+    const names = new Map<string, string>();
+    for (const entry of listWorkspaces?.() ?? []) {
+      if (isWorkspaceId(entry.id) && typeof entry.name === 'string' && entry.name.trim() && !names.has(entry.id)) {
+        names.set(entry.id, entry.name.trim());
       }
-    });
-    return { ...task, formalTasks };
+    }
+    return { names, enforceRegistered: listWorkspaces !== undefined };
+  }
+
+  function normalizeWorkspaceIds(raw: unknown): string[] {
+    if (!Array.isArray(raw) || raw.length > 20) throw workTaskError('工作空间关联列表无效。');
+    const { names, enforceRegistered } = workspaceCatalog();
+    const unique: string[] = [];
+    for (const item of raw) {
+      if (!isWorkspaceId(item)) throw workTaskError('请提供已登记工作空间的 UUID。');
+      if (enforceRegistered && !names.has(item)) throw workTaskError('所选工作空间当前未登记。');
+      if (!unique.includes(item)) unique.push(item);
+    }
+    return unique;
+  }
+
+  function publicTask(rawStored: StoredWorkTask, local = true): WorkTask {
+    const { creationFingerprint: _request, formalTaskKeys, materials, nextStep, attention, executionSessions, workspaceIds: _wsIds, ...stored } = rawStored;
+    const { names } = workspaceCatalog();
+    const formalTasks = formalTaskKeys?.length
+      ? formalTaskKeys.map(key => {
+        try {
+          if (!local) throw workTaskError('请在原工作台实例读取正式任务。', 409);
+          return { ...key, ...resolveFormalTask(key) };
+        } catch (error) {
+          return { ...key, unavailableReason: error instanceof Error ? error.message : '无法读取正式任务来源。' };
+        }
+      })
+      : undefined;
+    const { workspaceIds, explicit, workspaces } = buildWorkspacesProjection(rawStored, names, formalTasks);
+    return {
+      ...stored,
+      ...(nextStep !== undefined ? { nextStep } : {}),
+      ...(attention ? { attention } : {}),
+      ...(executionSessions?.length ? { executionSessions } : {}),
+      ...(local && materials?.length ? { materials: materials.map(materialMetadata) } : {}),
+      ...(formalTasks?.length ? { formalTasks } : {}),
+      ...(explicit || workspaceIds.length > 0 ? { workspaceIds } : {}),
+      ...(workspaces.length > 0 ? { workspaces } : {}),
+    };
   }
 
   function related(input: unknown) {
@@ -361,62 +488,102 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   }
 
   function locate(reference: string) {
-    return workSummary(readStored(localReferenceId(reference)));
+    const { names } = workspaceCatalog();
+    return workSummary(readStored(localReferenceId(reference)), names);
   }
 
-  function locateInList(target: { reference: string } | { id: string }, query: { status: string; q?: string }) {
+  function locateInList(target: { reference: string } | { id: string }, query: { status: string; q?: string; workspace?: string }) {
     const id = 'reference' in target ? localReferenceId(target.reference) : target.id;
     if (!workTaskId.test(id)) throw workTaskError('无法定位工作台任务，任务标识无效。');
-    const { filter, q } = listQuery(query);
-    const row = useDatabase(false, db => db.prepare(`
-      SELECT body, (${taskViews[filter]}) AS matches_status, ${taskSearch} AS matches_search
-      FROM (SELECT body, json_extract(body, '$.status') AS status, json_extract(body, '$.attention.kind') AS attention
-        FROM workbench_tasks WHERE id = ?)
-    `).get(q, q, id));
+    const { filter, workspace, q } = listQuery(query);
+    const row = useDatabase(false, db => db.prepare('SELECT body FROM workbench_tasks WHERE id = ?').get(id));
     if (!row) throw workTaskError('工作台任务不存在。', 404);
-    const task = workSummary(decode(row));
-    return { task, status: row.matches_status ? filter : task.attention?.kind === 'acceptance' ? 'review' : task.status,
-      matchesSearch: Boolean(row.matches_search) };
+    const raw = decode(row);
+    const { names } = workspaceCatalog();
+    const task = workSummary(raw, names);
+    const { ids } = deriveProvenWorkspaceIds(raw);
+    const matchesStatus = matchesStatusView(raw, filter);
+    const matchesSearch = matchesSearchQuery(raw, q);
+    const matchesWorkspace = matchesWorkspaceFilter(ids, workspace);
+    const resolvedStatus = matchesStatus ? filter : task.attention ? 'review' : task.status;
+    if (query.workspace === undefined) {
+      return { task, status: resolvedStatus, matchesSearch };
+    }
+    return {
+      task,
+      status: resolvedStatus,
+      matchesSearch,
+      workspace: matchesWorkspace ? workspace : (ids[0] ?? 'unassigned'),
+      matchesWorkspace,
+    };
   }
 
   function list(input: unknown = {}) {
-    const { filter, limit, q, after } = listQuery(input);
-    const clauses = [taskViews[filter]];
-    const values: SQLInputValue[] = [];
-    if (q) {
-      clauses.push(taskSearch);
-      values.push(q, q);
+    const { workspace, filter, limit, q, after } = listQuery(input);
+    const { names } = workspaceCatalog();
+    const allRows = useDatabase(false, db => db.prepare('SELECT body FROM workbench_tasks').all().map(decode)) ?? [];
+    const facets = {
+      all: 0,
+      unassigned: 0,
+      workspaces: {} as Record<string, number>,
+      attention: 0,
+      statuses: { open: 0, review: 0, active: 0, todo: 0, completed: 0, abandoned: 0, all: 0 },
+    };
+    const matched: { rank: number; task: StoredWorkTask }[] = [];
+    for (const row of allRows) {
+      if (!matchesSearchQuery(row, q)) continue;
+      const { ids } = deriveProvenWorkspaceIds(row);
+      const statusOk = matchesStatusView(row, filter);
+      const workspaceOk = matchesWorkspaceFilter(ids, workspace);
+      if (statusOk) {
+        facets.all += 1;
+        if (ids.length === 0) {
+          facets.unassigned += 1;
+        } else {
+          for (const wsId of ids) facets.workspaces[wsId] = (facets.workspaces[wsId] ?? 0) + 1;
+        }
+      }
+      if (workspaceOk) {
+        facets.statuses.all += 1;
+        if (matchesStatusView(row, 'open')) facets.statuses.open += 1;
+        if (matchesStatusView(row, 'todo')) facets.statuses.todo += 1;
+        if (matchesStatusView(row, 'active')) facets.statuses.active += 1;
+        if (matchesStatusView(row, 'review')) facets.statuses.review += 1;
+        if (matchesStatusView(row, 'completed')) facets.statuses.completed += 1;
+        if (matchesStatusView(row, 'abandoned')) facets.statuses.abandoned += 1;
+      }
+      if (statusOk && workspaceOk) {
+        const rank = priorityRank(row, filter);
+        if (after && !(rank > after.rank || (rank === after.rank && (row.updatedAt < after.updatedAt || (row.updatedAt === after.updatedAt && row.id > after.id))))) {
+          continue;
+        }
+        matched.push({ rank, task: row });
+      }
     }
-    if (after) {
-      clauses.push('(updated_at < ? OR (updated_at = ? AND id > ?))');
-      values.push(after.updatedAt, after.updatedAt, after.id);
-    }
-    const rows = useDatabase(false, db => db.prepare(`
-      SELECT body FROM (
-        SELECT id, updated_at, body, json_extract(body, '$.status') AS status,
-          json_extract(body, '$.attention.kind') AS attention
-        FROM workbench_tasks
-      ) WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC, id LIMIT ?
-    `).all(...values, limit + 1).map(decode)) ?? [];
-    const tasks = rows.slice(0, limit).map(workSummary);
-    const last = tasks.at(-1);
-    const nextCursor = last && rows.length > limit
-      ? Buffer.from(JSON.stringify([digest(filter, q), last.updatedAt, last.id])).toString('base64url')
+    facets.attention = facets.statuses.review;
+    matched.sort(compareTaskRows);
+    const page = matched.slice(0, limit);
+    const tasks = page.map(item => workSummary(item.task, names));
+    const last = page.at(-1);
+    const nextCursor = last && matched.length > limit
+      ? Buffer.from(JSON.stringify([digest(filter, workspace, q), last.rank, last.task.updatedAt, last.task.id])).toString('base64url')
       : null;
-    return { tasks, nextCursor };
+    return { tasks, nextCursor, facets };
   }
 
   function create(input: unknown): WorkTask {
-    const value = fields(input, ['title', 'expected', 'status', 'requestId']);
+    const value = fields(input, ['title', 'expected', 'status', 'requestId', 'workspaceIds']);
     const title = text(value.title, 160, '标题');
     const expected = text(value.expected, 10000, '预期结果');
     const status = value.status ?? 'todo';
     if (status !== 'todo' && status !== 'active') throw workTaskError('新任务状态只能是待办或进行中。');
+    const workspaceIds = value.workspaceIds === undefined ? undefined : normalizeWorkspaceIds(value.workspaceIds);
     const requestId = value.requestId === undefined ? undefined : text(value.requestId, 200, '创建请求身份');
     const task: StoredWorkTask = {
       id: requestId ? requestTaskId(requestId) : randomUUID(), title, expected, status,
       progress: '', links: [], revision: 1, updatedAt: new Date().toISOString(),
-      ...(requestId ? { creationFingerprint: digest(requestId, title, expected, status) } : {}),
+      ...(workspaceIds !== undefined ? { workspaceIds } : {}),
+      ...(requestId ? { creationFingerprint: digest(requestId, title, expected, status, ...(workspaceIds !== undefined ? [JSON.stringify(workspaceIds)] : [])) } : {}),
     };
     const result = useDatabase(true, db => db.prepare(`
       INSERT INTO workbench_tasks (id, revision, updated_at, body) VALUES (?, ?, ?, ?)
@@ -433,7 +600,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   }
 
   function update(id: string, input: unknown): WorkTask {
-    const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'addLink', 'addExecutionSession', 'removeExecutionSession', 'addFormalTask', 'removeFormalTask', 'addMaterial', 'editMaterial', 'removeMaterial']);
+    const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'workspaceIds', 'addLink', 'addExecutionSession', 'removeExecutionSession', 'addFormalTask', 'removeFormalTask', 'addMaterial', 'editMaterial', 'removeMaterial']);
     if (!Number.isSafeInteger(value.expectedRevision) || Object.keys(value).length === 1) throw workTaskError('请提供已读版本和本次修改。');
     const current = readStored(id);
     if (value.expectedRevision !== current.revision) throw workTaskError('任务已变化，请重新读取。', 409);
@@ -442,6 +609,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     if (!closing && value.result !== undefined) throw workTaskError('只有完成或取消时可记录结论。');
     const resultSummary = closing ? text(fields(value.result, ['summary']).summary, 10000, '完成结论或取消原因') : undefined;
     const attention = applyAttention(current.attention, value.attention, status);
+    const workspaceIds = value.workspaceIds !== undefined ? normalizeWorkspaceIds(value.workspaceIds) : current.workspaceIds;
     let links = current.links;
     if (value.addLink !== undefined) {
       const link = reference(value.addLink);
@@ -458,6 +626,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       progress: value.progress === undefined ? current.progress : text(value.progress, 10000, '进展', true),
       nextStep: value.nextStep === undefined ? current.nextStep : text(value.nextStep, 10000, '下一步', true),
       status, attention, links, executionSessions,
+      ...(workspaceIds !== undefined ? { workspaceIds } : {}),
       formalTaskKeys: updateFormalTasks(current.formalTaskKeys, value),
       materials: updateMaterials(current.materials, value),
       ...(resultSummary ? { result: { summary: resultSummary } } : {}),

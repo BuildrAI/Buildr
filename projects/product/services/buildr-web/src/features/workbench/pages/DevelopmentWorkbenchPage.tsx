@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Alert, App, Button, Dropdown, Empty, Input, Modal, Skeleton } from 'antd';
-import { CopyOutlined, DownOutlined, EditOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Alert, App, Button, Dropdown, Empty, Input, Modal, Radio, Select, Skeleton } from 'antd';
+import { CloseOutlined, CopyOutlined, DownOutlined, EditOutlined, PlusOutlined, RollbackOutlined, SearchOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../../api';
 import { useAppShell } from '../../../app/AppShellContext';
@@ -8,6 +8,7 @@ import { DrawerShell } from '../../../components/DrawerShell';
 import { RefreshButton } from '../../../components/RefreshButton';
 import { copyText } from '../../../lib/copyText';
 import { taskStatusLabel } from '../../../lib/taskLabels';
+import { associationWorkspaces, type AssociationWorkspace } from '../../harness-ui/conversation-association-client';
 import { TaskStatusTabs } from '../../task/components/TaskFilters';
 import { CompactTaskTable } from '../../task/components/TaskTable';
 import '../../task/task-workbench.css';
@@ -21,14 +22,22 @@ import './development-workbench.css';
 
 type WorkSessionPlacement = Omit<WorkSession, 'label'> & { available: boolean; workspaceName: string | null };
 type CindyBuddy = { id: string; title: string };
+type WorkAttentionKind = 'acceptance' | 'decision';
+type WorkAttention = { kind: WorkAttentionKind; reason: string };
+type WorkTaskWorkspace = { id: string; name: string; source: 'explicit' | 'derived' };
 type WorkSummary = {
   id: string;
   title: string;
   expected: string;
   nextStep?: string;
   executionSessions?: WorkSession[];
+  materialCount?: number;
+  workspaceIds?: string[];
+  workspaces?: WorkTaskWorkspace[];
   status: 'todo' | 'active' | 'completed' | 'abandoned';
-  attention?: { kind: 'acceptance'; reason: string } | null;
+  attention?: WorkAttention | null;
+  revision: number;
+  updatedAt: string;
 };
 type WorkTask = WorkSummary & {
   progress: string;
@@ -36,44 +45,131 @@ type WorkTask = WorkSummary & {
   links: WorkLink[];
   materials?: WorkMaterial[];
   formalTasks?: FormalTask[];
-  revision: number;
 };
-type WorkList = { tasks: WorkSummary[]; nextCursor: string | null };
+type StatusFilter = 'open' | 'review' | 'active' | 'todo' | 'completed' | 'abandoned' | 'all';
+type WorkFacets = {
+  all: number;
+  unassigned: number;
+  workspaces: Record<string, number>;
+  attention: number;
+  statuses: Record<StatusFilter, number>;
+};
+type WorkList = { tasks: WorkSummary[]; nextCursor: string | null; facets?: WorkFacets };
 type FormMode = 'create' | 'edit';
+type RestorableFilters = { workspace: string; status: StatusFilter; search: string; targetTitle: string };
+type AttentionModalState = { kind: WorkAttentionKind; reason: string } | null;
+type OutcomeModalState = { status: 'completed' | 'abandoned'; summary: string } | null;
 
 const endpoint = '/api/v1/development-workbench/tasks';
 const statuses = [
-  ['open', '未结束'], ['todo', '待办'], ['active', '进行中'], ['review', '待验收'],
+  ['open', '未结束'], ['review', '需我处理'], ['active', '进行中'], ['todo', '待办'],
   ['completed', '已完成'], ['abandoned', '已取消'], ['all', '全部'],
 ] as const;
+const statusSet = new Set<StatusFilter>(statuses.map(([value]) => value));
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const tabFiltersKey = 'buildr.development-workbench.filters';
 
-function readFilters(params: URLSearchParams) {
-  const status = statuses.find(([value]) => value === params.get('status'))?.[0] ?? 'open';
-  return { status, search: (params.get('q') || '').slice(0, 300) };
+function normalizeWorkspaceFilter(raw: string | null): string {
+  if (!raw || raw === 'all') return 'all';
+  if (raw === 'unassigned') return 'unassigned';
+  return uuidPattern.test(raw) ? raw.toLowerCase() : 'all';
 }
 
-const statusLabel = (task: WorkSummary) => task.status === 'abandoned' ? '已取消' : taskStatusLabel(task.status);
-const isWaiting = (task: WorkSummary) => task.status === 'active' && task.attention?.kind === 'acceptance';
-const canEdit = (task: WorkSummary) => task.status === 'todo' || task.status === 'active';
+function readFilters(params: URLSearchParams): { workspace: string; status: StatusFilter; search: string } {
+  const rawStatus = params.get('status');
+  return {
+    workspace: normalizeWorkspaceFilter(params.get('workspace')),
+    status: rawStatus && statusSet.has(rawStatus as StatusFilter) ? rawStatus as StatusFilter : 'open',
+    search: (params.get('q') || '').slice(0, 300),
+  };
+}
+
+const statusLabel = (task: Pick<WorkSummary, 'status' | 'attention'>) => {
+  if (task.status === 'abandoned') return '已取消';
+  if (task.status === 'active' && task.attention?.kind === 'decision') return '需决策';
+  if (task.status === 'active' && task.attention?.kind === 'acceptance') return '待验收';
+  return taskStatusLabel(task.status);
+};
+const isWaiting = (task: Pick<WorkSummary, 'status' | 'attention'>) =>
+  task.status === 'active' && (task.attention?.kind === 'acceptance' || task.attention?.kind === 'decision');
+const canEdit = (task: Pick<WorkSummary, 'status'>) => task.status === 'todo' || task.status === 'active';
 const errorText = (error: unknown) => error instanceof Error ? error.message : '工作台请求失败。';
 const taskEndpoint = (id: string) => endpoint + '/' + encodeURIComponent(id);
 const read = <T,>(url: string, signal: AbortSignal) =>
   api(url, { signal, headers: { 'x-buildr-session': '' } }) as Promise<T>;
 
-function listUrl(status: string, q: string, cursor?: string) {
-  const query = new URLSearchParams({ status, limit: '12' });
+function listUrl(workspace: string, status: StatusFilter, q: string, cursor?: string) {
+  const query = new URLSearchParams({ workspace, status, limit: '12' });
   if (q) query.set('q', q);
   if (cursor) query.set('cursor', cursor);
   return endpoint + '?' + query;
 }
 
+function WorkspaceFilterBar({ workspace, registered, facets, onChange }: {
+  workspace: string;
+  registered: AssociationWorkspace[];
+  facets?: WorkFacets;
+  onChange(workspace: string): void;
+}) {
+  const barRef = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < 640));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const options: { id: string; label: string; count?: number }[] = [
+    { id: 'all', label: '全部', count: facets?.all },
+    ...registered.map(item => ({ id: item.id, label: item.name, count: facets ? (facets.workspaces[item.id] ?? 0) : undefined })),
+  ];
+  if (workspace !== 'all' && workspace !== 'unassigned' && !registered.some(item => item.id === workspace)) {
+    options.push({ id: workspace, label: workspace.slice(0, 8), count: facets ? (facets.workspaces[workspace] ?? 0) : undefined });
+  }
+  options.push({ id: 'unassigned', label: '未关联', count: facets?.unassigned });
+
+  const collapsible = narrow && options.length > 5;
+  return <div ref={barRef} className="development-workspace-filter-wrap">
+    <div className={'development-workspace-chips' + (expanded || !narrow ? ' is-wrapped' : ' is-scrollable')}
+      role="group" aria-label="按工作空间筛选">
+      {options.map(item => {
+        const selected = workspace === item.id;
+        return <button key={item.id} type="button" data-workspace-filter={item.id} aria-pressed={selected}
+          className={'development-workspace-chip' + (selected ? ' is-selected' : '')}
+          onClick={() => onChange(item.id)}>
+          <span>{item.label}</span>
+          {item.count !== undefined && <span className="development-workspace-chip-count" aria-hidden="true">{item.count}</span>}
+        </button>;
+      })}
+    </div>
+    {collapsible && <Button type="link" size="small" className="development-workspace-toggle"
+      aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+      {expanded ? '收起空间' : '展开全部'}
+    </Button>}
+  </div>;
+}
+
 function WorkStatus({ task }: { task: WorkSummary }) {
   return <div className="task-compact-status">
     {isWaiting(task)
-      ? <span className="workbench-attention-label acceptance"><i />待验收</span>
+      ? <span className={'workbench-attention-label ' + task.attention!.kind}><i />{statusLabel(task)}</span>
       : <span className={'lifecycle-badge ' + task.status}>{statusLabel(task)}</span>}
   </div>;
+}
+
+function WorkspaceBadges({ task }: { task: WorkSummary }) {
+  const list = task.workspaces ?? [];
+  if (!list.length) return <span className="development-workspace-tag unassigned">未关联</span>;
+  const shown = list.slice(0, 2);
+  const rest = list.length - shown.length;
+  return <span className="development-workspace-tags">
+    {shown.map(item => <span key={item.id} className="development-workspace-tag">{item.name}</span>)}
+    {rest > 0 && <span className="development-workspace-tag muted">+{rest}</span>}
+  </span>;
 }
 
 function CindyRowActions({ task, active, onOpenSession, onAdd }: {
@@ -130,12 +226,22 @@ function CindyRowActions({ task, active, onOpenSession, onAdd }: {
   </div>;
 }
 
-function WorkRows({ status, q, selected, located, taskHref, onOpen, onClear }: {
-  status: string;
+function emptyDetailHint(workspace: string, status: StatusFilter, q: string) {
+  if (q) return `未找到包含「${q}」的任务。`;
+  if (status === 'review') return workspace === 'all' ? '当前没有待验收或需决策事项。' : '所选工作空间下暂无待验收或需决策事项。';
+  if (workspace === 'unassigned') return '当前筛选状态下没有未关联工作空间的任务。';
+  if (workspace !== 'all') return '所选工作空间下没有符合该状态的任务。';
+  return undefined;
+}
+
+function WorkRows({ workspace, status, q, selected, located, taskHref, onFacets, onOpen, onClear }: {
+  workspace: string;
+  status: StatusFilter;
   q: string;
   selected?: string;
   located?: WorkSummary;
   taskHref(id: string): string;
+  onFacets(facets: WorkFacets | undefined): void;
   onOpen(id: string): void;
   onClear(): void;
 }) {
@@ -183,7 +289,7 @@ function WorkRows({ status, q, selected, located, taskHref, onOpen, onClear }: {
     setBusy(true);
     setAction(null);
     try { await operation(); }
-    catch (error) { setAction({ kind: 'error', message: errorText(error) }); }
+    catch (cause) { setAction({ kind: 'error', message: errorText(cause) }); }
     finally { setBusy(false); }
   };
   const pickBuddy = (task: WorkSummary) => runAction(async () => {
@@ -201,24 +307,29 @@ function WorkRows({ status, q, selected, located, taskHref, onOpen, onClear }: {
     request.current = controller;
     setError('');
     const delay = window.setTimeout(() => {
-      void read<WorkList>(listUrl(status, q), controller.signal)
-        .then(result => { if (!controller.signal.aborted) setList(result); })
-        .catch(error => { if (!controller.signal.aborted) setError(errorText(error)); });
+      void read<WorkList>(listUrl(workspace, status, q), controller.signal)
+        .then(result => {
+          if (controller.signal.aborted) return;
+          setList(result);
+          onFacets(result.facets);
+        })
+        .catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
     }, q ? 180 : 0);
     return () => { window.clearTimeout(delay); controller.abort(); };
-  }, [status, q, retry]);
+  }, [workspace, status, q, retry, onFacets]);
   const loadMore = async () => {
     const signal = request.current?.signal;
     if (!signal || signal.aborted || !list?.nextCursor || loadingMore) return;
     setLoadingMore(true);
     setError('');
     try {
-      const next = await read<WorkList>(listUrl(status, q, list.nextCursor), signal);
+      const next = await read<WorkList>(listUrl(workspace, status, q, list.nextCursor), signal);
       if (signal.aborted) return;
       const prior = new Set(list.tasks.map(task => task.id));
       setList({ ...next, tasks: [...list.tasks, ...next.tasks.filter(task => !prior.has(task.id))] });
-    } catch (error) {
-      if (!signal.aborted) setError(errorText(error));
+      onFacets(next.facets);
+    } catch (cause) {
+      if (!signal.aborted) setError(errorText(cause));
     } finally {
       if (!signal.aborted) setLoadingMore(false);
     }
@@ -226,29 +337,39 @@ function WorkRows({ status, q, selected, located, taskHref, onOpen, onClear }: {
   if (!list) return error ? <Alert type="error" showIcon message={error}
     action={<Button size="small" onClick={() => setRetry(value => value + 1)}>重试</Button>} />
     : <Skeleton active title={false} paragraph={{ rows: 3 }} />;
-  if (!hasRows) return <div className="empty-state">
-    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={q || status !== 'open' ? '没有匹配的任务' : '没有未结束的任务'}>
-      {(q || status !== 'open') && <Button onClick={onClear}>清除筛选</Button>}
-    </Empty>
-  </div>;
+  const filtered = Boolean(q || status !== 'open' || workspace !== 'all');
+  if (!hasRows) {
+    const detailHint = emptyDetailHint(workspace, status, q);
+    return <div className="empty-state">
+      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<div className="development-empty-copy">
+        <span>{filtered ? '没有匹配的任务' : '没有未结束的任务'}</span>
+        {detailHint && <small>{detailHint}</small>}
+      </div>}>
+        {filtered && <Button onClick={onClear}>清除筛选</Button>}
+      </Empty>
+    </div>;
+  }
 
-  const separateStatus = width >= 600;
-  const separateNext = width >= 850;
+  const items = pinned ? [pinned, ...list.tasks] : list.tasks;
+  const separateWorkspace = width >= 640;
+  const separateStatus = width >= 560;
   return <>
     {action && <Alert type={action.kind} showIcon closable onClose={() => setAction(null)} message={action.message} />}
-    <CompactTaskTable items={pinned ? [pinned, ...list.tasks] : list.tasks} rowKey={task => task.id} activeTaskId={selected} onOpen={onOpen} rootRef={tableRoot} columns={[
+    <CompactTaskTable items={items} rowKey={task => task.id} activeTaskId={selected} onOpen={onOpen} rootRef={tableRoot} columns={[
       { title: '任务', key: 'task', render: (_value, task) => <div className="task-compact-copy">
         <div className="task-row-heading"><Link className="task-row-main" to={taskHref(task.id)}
           onClick={event => event.stopPropagation()} aria-current={task.id === selected ? 'page' : undefined}>
           <strong>{task.title}</strong>
         </Link>{!separateStatus && <WorkStatus task={task} />}</div>
         <p className="task-row-summary" title={task.expected}>{task.expected}</p>
-        {task.id === pinned?.id && <p className="task-row-summary">从对话定位的任务</p>}
-        {!separateNext && task.nextStep && <p className="task-row-summary" title={task.nextStep}>下一步：{task.nextStep}</p>}
+        {(!separateWorkspace || (task.materialCount ?? 0) > 0 || task.id === pinned?.id) && <div className="development-row-submeta">
+          {!separateWorkspace && <WorkspaceBadges task={task} />}
+          {(task.materialCount ?? 0) > 0 && <span className="development-row-material-count">{task.materialCount} 份资料</span>}
+          {task.id === pinned?.id && <span className="development-row-material-count">从对话定位的任务</span>}
+        </div>}
       </div> },
-      ...(separateStatus ? [{ title: '状态', key: 'status', width: 100, render: (_value: unknown, task: WorkSummary) => <WorkStatus task={task} /> }] : []),
-      ...(separateNext ? [{ title: '下一步', key: 'next', width: '26%', render: (_value: unknown, task: WorkSummary) =>
-        task.nextStep && <p className="task-row-summary" title={task.nextStep}>{task.nextStep}</p> }] : []),
+      ...(separateWorkspace ? [{ title: '工作空间', key: 'workspace', width: 170, render: (_value: unknown, task: WorkSummary) => <WorkspaceBadges task={task} /> }] : []),
+      ...(separateStatus ? [{ title: '状态', key: 'status', width: 108, render: (_value: unknown, task: WorkSummary) => <WorkStatus task={task} /> }] : []),
       { title: '操作', key: 'actions', width: separateStatus ? 188 : 94, render: (_value, task) => <CindyRowActions task={task}
         active={busy} onAdd={() => void pickBuddy(task)} onOpenSession={session => void runAction(() => sendAction(task, 'open', {
           sessionId: session.sessionId, deviceId: session.deviceId,
@@ -269,34 +390,51 @@ function WorkRows({ status, q, selected, located, taskHref, onOpen, onClear }: {
   </>;
 }
 
-function WorkForm({ mode, task, onSaved, onClose }: {
+function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose }: {
   mode: FormMode;
   task?: WorkTask;
+  registeredWorkspaces: AssociationWorkspace[];
   onSaved(task: WorkTask): void;
   onClose(): void;
 }) {
   const [title, setTitle] = useState(task?.title ?? '');
   const [expected, setExpected] = useState(task?.expected ?? '');
+  const [workspaceIds, setWorkspaceIds] = useState<string[]>(task?.workspaceIds ?? []);
   const [progress, setProgress] = useState(task?.progress ?? '');
   const [nextStep, setNextStep] = useState(task?.nextStep ?? '');
+  const [attentionMode, setAttentionMode] = useState<'none' | WorkAttentionKind>(task?.attention?.kind ?? 'none');
+  const [attentionReason, setAttentionReason] = useState(task?.attention?.reason ?? '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [requestId] = useState(() => globalThis.crypto.randomUUID());
-  const canSave = title.trim() && expected.trim();
+
+  const needsReason = mode === 'edit' && task?.status === 'active' && attentionMode !== 'none';
+  const canSave = title.trim() && expected.trim() && (!needsReason || attentionReason.trim());
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!canSave || saving) return;
     setSaving(true);
     setError('');
     try {
-      const fields = { title, expected, ...(mode === 'edit' ? { progress, nextStep } : {}) };
-      const input = task ? { expectedRevision: task.revision, ...fields } : { requestId, ...fields };
+      const workspaceField = mode === 'create'
+        ? (workspaceIds.length > 0 ? { workspaceIds } : {})
+        : { workspaceIds };
+      const attentionField = mode === 'edit' && task?.status === 'active'
+        ? { attention: attentionMode === 'none' ? null : { kind: attentionMode, reason: attentionReason.trim() } }
+        : {};
+      const payload = {
+        title,
+        expected,
+        ...workspaceField,
+        ...(mode === 'edit' ? { progress, nextStep, ...attentionField } : {}),
+      };
+      const input = task ? { expectedRevision: task.revision, ...payload } : { requestId, ...payload };
       const saved = await api(task ? taskEndpoint(task.id) : endpoint, {
         method: task ? 'PATCH' : 'POST', body: JSON.stringify(input),
       }) as WorkTask;
       onSaved(saved);
-    } catch (error) {
-      setError(errorText(error));
+    } catch (cause) {
+      setError(errorText(cause));
     } finally {
       setSaving(false);
     }
@@ -307,9 +445,28 @@ function WorkForm({ mode, task, onSaved, onClose }: {
       {error && <Alert type="error" showIcon message={error} />}
       <label>标题<Input autoFocus required maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></label>
       <label>预期结果<Input.TextArea required maxLength={10000} rows={3} value={expected} onChange={event => setExpected(event.target.value)} /></label>
+      <label>所属工作空间（可多选，留空为未关联）
+        <Select mode="multiple" allowClear placeholder="选择关联的工作空间" value={workspaceIds}
+          options={registeredWorkspaces.map(({ id, name }) => ({ value: id, label: name }))}
+          onChange={values => setWorkspaceIds(values)} />
+      </label>
       {mode === 'edit' && <>
         <label>进展<Input.TextArea maxLength={10000} rows={3} placeholder="已完成的工作和当前情况" value={progress} onChange={event => setProgress(event.target.value)} /></label>
         <label>下一步<Input.TextArea maxLength={10000} rows={2} placeholder="还要做的事和接手方" value={nextStep} onChange={event => setNextStep(event.target.value)} /></label>
+        {task?.status === 'active' && <>
+          <label>需人处理状态
+            <Radio.Group value={attentionMode} onChange={event => setAttentionMode(event.target.value)}>
+              <Radio value="none">无（正常进行中）</Radio>
+              <Radio value="acceptance">待验收</Radio>
+              <Radio value="decision">需决策</Radio>
+            </Radio.Group>
+          </label>
+          {attentionMode !== 'none' && <label>{attentionMode === 'decision' ? '决策问题说明' : '验收说明'}
+            <Input.TextArea required maxLength={10000} rows={2}
+              placeholder={attentionMode === 'decision' ? '说明需要用户决定的问题或备选方案' : '说明已完成的内容与验收要点'}
+              value={attentionReason} onChange={event => setAttentionReason(event.target.value)} />
+          </label>}
+        </>}
       </>}
       <div className="development-work-actions">
         <Button disabled={saving} onClick={onClose}>取消</Button>
@@ -319,12 +476,116 @@ function WorkForm({ mode, task, onSaved, onClose }: {
   </Modal>;
 }
 
-function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSaved(): void }) {
+function appendNote(existing: string, prefix: string, note: string) {
+  const clean = note.trim();
+  if (!clean) return undefined;
+  const line = `${prefix}${clean}`;
+  return existing.trim() ? `${existing.trim()}\n${line}` : line;
+}
+
+function DetailAttentionCard({ task, onCommit }: {
+  task: WorkTask;
+  onCommit(patch: Record<string, unknown>): Promise<void>;
+}) {
+  const attention = task.attention!;
+  const isDecision = attention.kind === 'decision';
+  const [intent, setIntent] = useState<'primary' | 'reject' | null>(null);
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setIntent(null);
+    setNote('');
+    setError('');
+  }, [task.id, task.revision]);
+
+  function openPrimary() {
+    setError('');
+    setNote(isDecision ? '' : '验收通过。');
+    setIntent('primary');
+  }
+
+  function openReject() {
+    setError('');
+    setNote('');
+    setIntent('reject');
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (saving || !intent) return;
+    const summary = note.trim();
+    if (intent === 'primary' && !summary) {
+      setError(isDecision ? '请填写你的决策结论后再继续。' : '请填写验收结论后再完成。');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      if (intent === 'primary' && !isDecision) {
+        await onCommit({ expectedRevision: task.revision, status: 'completed', result: { summary } });
+      } else if (intent === 'primary' && isDecision) {
+        await onCommit({
+          expectedRevision: task.revision,
+          attention: null,
+          progress: appendNote(task.progress, '[已决策] ', summary) ?? task.progress,
+        });
+      } else {
+        const nextProgress = appendNote(task.progress, isDecision ? '[退回补充] ' : '[验收退回] ', summary);
+        await onCommit({
+          expectedRevision: task.revision,
+          attention: null,
+          ...(nextProgress !== undefined ? { progress: nextProgress } : {}),
+        });
+      }
+      setIntent(null);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section className={'development-action-card ' + attention.kind} aria-label={isDecision ? '等待你决策' : '等待你验收确认'}>
+    <div className="development-action-copy">
+      <strong>{isDecision ? '等待你决策' : '等待你验收确认'}</strong>
+      <p>{attention.reason}</p>
+    </div>
+    {error && <Alert type="error" showIcon message={error} />}
+    {intent === null ? <div className="development-action-buttons">
+      <Button type="primary" onClick={openPrimary}>{isDecision ? '提交决策并继续' : '确认通过并完成'}</Button>
+      <Button type="default" onClick={openReject}>{isDecision ? '退回补充方案' : '退回继续处理'}</Button>
+    </div> : <form className="development-action-reply" onSubmit={event => void submit(event)}>
+      <Input.TextArea autoFocus rows={2} maxLength={10000}
+        placeholder={intent === 'primary' ? (isDecision ? '记录你的决策结论与后续要求' : '填写验收结论') : '可选：说明退回原因或补充要求'}
+        value={note} onChange={event => setNote(event.target.value)} />
+      <div className="development-work-actions">
+        <Button size="small" disabled={saving} onClick={() => setIntent(null)}>取消</Button>
+        <Button size="small" type="primary" htmlType="submit" loading={saving}
+          disabled={intent === 'primary' && !note.trim()}>
+          {intent === 'primary' ? (isDecision ? '确认决策' : '确认完成') : '确认退回'}
+        </Button>
+      </div>
+    </form>}
+  </section>;
+}
+
+function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
+  id: string;
+  reload: number;
+  registeredWorkspaces: AssociationWorkspace[];
+  onSaved(): void;
+}) {
   const { message } = App.useApp();
   const [task, setTask] = useState<WorkTask | null>(null);
   const [taskLink, setTaskLink] = useState<string>();
   const [error, setError] = useState('');
+  const [savingAction, setSavingAction] = useState(false);
   const [editing, setEditing] = useState<WorkTask | null>(null);
+  const [attentionModal, setAttentionModal] = useState<AttentionModalState>(null);
+  const [outcomeModal, setOutcomeModal] = useState<OutcomeModalState>(null);
+
   useEffect(() => {
     const controller = new AbortController();
     setError('');
@@ -332,9 +593,17 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
       if (controller.signal.aborted) return;
       setTask(current => current && current.revision > observed.revision ? current : observed);
       setTaskLink(href);
-    }).catch(error => { if (!controller.signal.aborted) setError(errorText(error)); });
+    }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
     return () => controller.abort();
   }, [id, reload]);
+
+  const workspaceNames = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const item of registeredWorkspaces) map[item.id] = item.name;
+    for (const item of task?.workspaces ?? []) map[item.id] ??= item.name;
+    return map;
+  }, [registeredWorkspaces, task?.workspaces]);
+
   if (!task) return error ? <Alert type="error" showIcon message={error} /> : <Skeleton active />;
 
   async function copyTaskLink() {
@@ -347,34 +616,84 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
     else void message.error('未能复制任务链接，请重试。');
   }
 
-  async function updateAssociation(expectedRevision: number, change: FormalTaskChange | WorkMaterialChange | { addExecutionSession: WorkSession } | { removeExecutionSession: Omit<WorkSession, 'label'> }) {
-    const saved = await api(taskEndpoint(id), { method: 'PATCH', body: JSON.stringify({ expectedRevision, ...change }) }) as WorkTask;
+  async function patchTask(payload: Record<string, unknown>) {
+    const saved = await api(taskEndpoint(id), { method: 'PATCH', body: JSON.stringify(payload) }) as WorkTask;
     setTask(current => current && current.revision > saved.revision ? current : saved);
     onSaved();
   }
+
+  async function runQuickPatch(payload: Record<string, unknown>) {
+    if (savingAction) return;
+    setSavingAction(true);
+    setError('');
+    try { await patchTask(payload); }
+    catch (cause) { setError(errorText(cause)); }
+    finally { setSavingAction(false); }
+  }
+
+  async function updateAssociation(expectedRevision: number, change: FormalTaskChange | WorkMaterialChange | { addExecutionSession: WorkSession } | { removeExecutionSession: Omit<WorkSession, 'label'> }) {
+    await patchTask({ expectedRevision, ...change });
+  }
+
+  async function openDetailSession(session: WorkSession) {
+    try {
+      const response = await api(`${taskEndpoint(id)}/cindy/open`, {
+        method: 'POST',
+        body: JSON.stringify(session.deviceId ? { sessionId: session.sessionId, deviceId: session.deviceId } : { sessionId: session.sessionId }),
+      }) as { navigationRequested?: boolean };
+      if (response.navigationRequested !== true) throw new Error('Cindy 没有确认打开会话。');
+      void message.success('已请 Cindy 打开关联会话。');
+    } catch (cause) {
+      void message.error(errorText(cause));
+    }
+  }
+
+  const waiting = isWaiting(task);
+  const menuItems = [
+    ...(canEdit(task) ? [{ key: 'edit', icon: <EditOutlined aria-hidden />, label: '编辑任务' }] : []),
+    ...(task.status === 'active' && !task.attention ? [
+      { key: 'mark-acceptance', label: '标记待验收' },
+      { key: 'mark-decision', label: '标记需决策' },
+      { type: 'divider' as const },
+      { key: 'complete', label: '完成任务' },
+    ] : []),
+    ...(canEdit(task) ? [{ key: 'abandon', label: '取消任务', danger: true }] : []),
+    { type: 'divider' as const },
+    { key: 'copy', icon: <CopyOutlined aria-hidden />, label: '复制任务链接' },
+  ];
+
   return <article className="task-detail-page development-work-reading" aria-label="任务详情">
     {error && <Alert type="error" showIcon message={error} />}
     <header className="development-detail-header">
       <div className="development-detail-title">
         <h2>{task.title}</h2>
-        <WorkStatus task={task} />
+        <div className="development-detail-meta">
+          {waiting ? <span className="development-detail-state-text">进行中</span>
+            : <span className={'lifecycle-badge ' + task.status}>{statusLabel(task)}</span>}
+          <WorkspaceBadges task={task} />
+        </div>
       </div>
-      <WorkDetailMenu label="任务操作" menu={{ items: [
-        { key: 'copy', icon: <CopyOutlined aria-hidden />, label: '复制任务链接' },
-        ...(canEdit(task) ? [{ key: 'edit', icon: <EditOutlined aria-hidden />, label: '编辑任务' }] : []),
-      ], onClick: ({ key }) => {
-        if (key === 'copy') void copyTaskLink();
-        if (key === 'edit') setEditing(task);
-      } }} />
+      <div className="development-detail-tools-group">
+        {task.status === 'todo' && <Button size="small" loading={savingAction}
+          onClick={() => void runQuickPatch({ expectedRevision: task.revision, status: 'active' })}>开始处理</Button>}
+        <WorkDetailMenu label="任务操作" menu={{ items: menuItems, onClick: ({ key }) => {
+          if (key === 'copy') void copyTaskLink();
+          else if (key === 'edit') setEditing(task);
+          else if (key === 'mark-acceptance') setAttentionModal({ kind: 'acceptance', reason: '' });
+          else if (key === 'mark-decision') setAttentionModal({ kind: 'decision', reason: '' });
+          else if (key === 'complete') setOutcomeModal({ status: 'completed', summary: '' });
+          else if (key === 'abandon') setOutcomeModal({ status: 'abandoned', summary: '' });
+        } }} />
+      </div>
     </header>
-    {isWaiting(task) && <div className="task-summary-attention">
-      <div><strong>等待你确认成果</strong><p>{task.attention?.reason}</p></div>
-    </div>}
+    {waiting && <DetailAttentionCard task={task} onCommit={patchTask} />}
+    {task.result?.summary.trim() && <section className="development-detail-result">
+      <h3>{task.status === 'abandoned' ? '取消原因' : '完成结论'}</h3>
+      <p>{task.result.summary}</p>
+    </section>}
+    <WorkMaterialsSection taskUrl={taskEndpoint(id)} links={task.links} materials={task.materials}
+      workspaceNames={workspaceNames} revision={task.revision} onUpdate={updateAssociation} />
     <div className="development-detail-summary">
-      {task.expected.trim() && <section className="development-detail-field development-detail-expected">
-        <h3>预期结果</h3>
-        <p>{task.expected}</p>
-      </section>}
       {task.progress?.trim() && <section className="development-detail-field">
         <h3>进展</h3>
         <p>{task.progress}</p>
@@ -383,19 +702,61 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
         <h3>下一步</h3>
         <p>{task.nextStep}</p>
       </section>}
+      {task.expected.trim() && <section className="development-detail-field development-detail-expected">
+        <h3>预期结果</h3>
+        <p>{task.expected}</p>
+      </section>}
     </div>
-    <WorkMaterialsSection taskUrl={taskEndpoint(id)} links={task.links} materials={task.materials} revision={task.revision} onUpdate={updateAssociation} />
-    {task.result?.summary.trim() && <section className="task-reader-section development-work-section">
-      <h3>{task.status === 'abandoned' ? '取消原因' : '结论'}</h3>
-      <p>{task.result.summary}</p>
-    </section>}
+    <ExecutionSessionSection sessions={task.executionSessions} revision={task.revision}
+      onUpdate={updateAssociation} onOpenSession={openDetailSession} />
     <FormalTaskSection tasks={task.formalTasks} revision={task.revision} onUpdate={updateAssociation} />
-    <ExecutionSessionSection sessions={task.executionSessions} revision={task.revision} onUpdate={updateAssociation} />
-    {editing && <WorkForm mode="edit" task={editing} onClose={() => setEditing(null)} onSaved={saved => {
-      setTask(current => current && current.revision > saved.revision ? current : saved);
-      setEditing(null);
-      onSaved();
-    }} />}
+    {editing && <WorkForm mode="edit" task={editing} registeredWorkspaces={registeredWorkspaces}
+      onClose={() => setEditing(null)} onSaved={saved => {
+        setTask(current => current && current.revision > saved.revision ? current : saved);
+        setEditing(null);
+        onSaved();
+      }} />}
+    {attentionModal && <Modal open footer={null} onCancel={() => setAttentionModal(null)}
+      title={attentionModal.kind === 'decision' ? '登记需决策事项' : '登记待验收事项'}
+      closable={!savingAction} keyboard={!savingAction} maskClosable={false}>
+      <form className="development-work-form" onSubmit={event => {
+        event.preventDefault();
+        if (!attentionModal.reason.trim()) return;
+        void runQuickPatch({ expectedRevision: task.revision, attention: { kind: attentionModal.kind, reason: attentionModal.reason.trim() } })
+          .then(() => setAttentionModal(null));
+      }}>
+        <label>{attentionModal.kind === 'decision' ? '决策说明' : '验收说明'}
+          <Input.TextArea autoFocus required rows={3} maxLength={10000}
+            value={attentionModal.reason} onChange={event => setAttentionModal({ ...attentionModal, reason: event.target.value })} />
+        </label>
+        <div className="development-work-actions">
+          <Button disabled={savingAction} onClick={() => setAttentionModal(null)}>取消</Button>
+          <Button type="primary" htmlType="submit" loading={savingAction} disabled={!attentionModal.reason.trim()}>保存</Button>
+        </div>
+      </form>
+    </Modal>}
+    {outcomeModal && <Modal open footer={null} onCancel={() => setOutcomeModal(null)}
+      title={outcomeModal.status === 'completed' ? '完成任务' : '取消任务'}
+      closable={!savingAction} keyboard={!savingAction} maskClosable={false}>
+      <form className="development-work-form" onSubmit={event => {
+        event.preventDefault();
+        if (!outcomeModal.summary.trim()) return;
+        void runQuickPatch({ expectedRevision: task.revision, status: outcomeModal.status, result: { summary: outcomeModal.summary.trim() } })
+          .then(() => setOutcomeModal(null));
+      }}>
+        <label>{outcomeModal.status === 'completed' ? '完成结论' : '取消原因'}
+          <Input.TextArea autoFocus required rows={3} maxLength={10000}
+            value={outcomeModal.summary} onChange={event => setOutcomeModal({ ...outcomeModal, summary: event.target.value })} />
+        </label>
+        <div className="development-work-actions">
+          <Button disabled={savingAction} onClick={() => setOutcomeModal(null)}>取消</Button>
+          <Button type="primary" danger={outcomeModal.status === 'abandoned'} htmlType="submit"
+            loading={savingAction} disabled={!outcomeModal.summary.trim()}>
+            {outcomeModal.status === 'completed' ? '确认完成' : '确认取消'}
+          </Button>
+        </div>
+      </form>
+    </Modal>}
   </article>;
 }
 
@@ -405,15 +766,27 @@ export function DevelopmentWorkbenchPage() {
   const reference = params.get('focus') ?? undefined;
   const locate = params.get('embed') === 'cindy' ? params.get('locate') ?? undefined : undefined;
   const selected = params.get('task') || undefined;
-  const { status, search } = readFilters(params);
+  const { workspace, status, search } = readFilters(params);
   const q = search.trim();
   const [reload, setReload] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [registeredWorkspaces, setRegisteredWorkspaces] = useState<AssociationWorkspace[]>([]);
+  const [facets, setFacets] = useState<WorkFacets | undefined>();
   const [locationError, setLocationError] = useState('');
-  const [located, setLocated] = useState<{ task: WorkSummary; status: string; q: string } | null>(null);
+  const [located, setLocated] = useState<{ task: WorkSummary; workspace: string; status: string; q: string } | null>(null);
+  const [restoreFilters, setRestoreFilters] = useState<RestorableFilters | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void associationWorkspaces(controller.signal)
+      .then(items => { if (!controller.signal.aborted) setRegisteredWorkspaces(items); })
+      .catch(() => { /* Registered workspaces remain optional if the registry endpoint fails transiently. */ });
+    return () => controller.abort();
+  }, [reload]);
+
   useEffect(() => {
     if (reference === undefined && locate === undefined) {
-      try { sessionStorage.setItem(tabFiltersKey, new URLSearchParams({ status, q: search }).toString()); }
+      try { sessionStorage.setItem(tabFiltersKey, new URLSearchParams({ workspace, status, q: search }).toString()); }
       catch { /* The visible URL still carries the current filters. */ }
       return;
     }
@@ -425,32 +798,38 @@ export function DevelopmentWorkbenchPage() {
     }
     const controller = new AbortController();
     // Cindy can navigate this same tab to a task-only URL, without the current filter parameters.
-    let requested = { status, search };
-    if (!params.has('status') && !params.has('q')) {
+    let requested = { workspace, status, search };
+    if (!params.has('workspace') && !params.has('status') && !params.has('q')) {
       try { requested = readFilters(new URLSearchParams(sessionStorage.getItem(tabFiltersKey) ?? '')); }
       catch { /* A new or storage-restricted tab uses the default view. */ }
     }
     const query = new URLSearchParams(reference !== undefined ? { reference } : { id: locate! });
+    query.set('workspace', requested.workspace);
     query.set('status', requested.status);
     if (requested.search.trim()) query.set('q', requested.search.trim());
-    void read<{ task: WorkSummary; status: string; matchesSearch: boolean }>(
+    void read<{ task: WorkSummary; status: StatusFilter; matchesSearch: boolean; workspace: string; matchesWorkspace: boolean }>(
       '/api/v1/development-workbench/focus?' + query, controller.signal,
     ).then(result => {
       if (controller.signal.aborted) return;
       const next = new URLSearchParams(params);
       next.delete('focus');
       next.delete('locate');
+      const nextWorkspace = normalizeWorkspaceFilter(result.workspace);
+      if (nextWorkspace === 'all') next.delete('workspace');
+      else next.set('workspace', nextWorkspace);
       if (result.status === 'open') next.delete('status');
       else next.set('status', result.status);
       const nextSearch = result.matchesSearch ? requested.search : '';
       if (nextSearch) next.set('q', nextSearch);
       else next.delete('q');
-      setLocated({ task: result.task, status: result.status, q: nextSearch.trim() });
+      const adjusted = nextWorkspace !== requested.workspace || result.status !== requested.status || nextSearch !== requested.search;
+      setRestoreFilters(adjusted ? { ...requested, targetTitle: result.task.title } : null);
+      setLocated({ task: result.task, workspace: nextWorkspace, status: result.status, q: nextSearch.trim() });
       setParams(next, { replace: true });
     })
-      .catch(error => { if (!controller.signal.aborted) setLocationError(errorText(error)); });
+      .catch(cause => { if (!controller.signal.aborted) setLocationError(errorText(cause)); });
     return () => controller.abort();
-  }, [reference, locate, status, search, params, setParams, reload]);
+  }, [reference, locate, workspace, status, search, params, setParams, reload]);
 
   useEffect(() => { setBreadcrumbParts(['开发工作台']); }, [setBreadcrumbParts]);
   const taskHref = (id: string) => {
@@ -461,56 +840,86 @@ export function DevelopmentWorkbenchPage() {
   const clearLocation = () => {
     setLocated(null);
     setLocationError('');
+    setRestoreFilters(null);
   };
-  const setFilter = (key: 'status' | 'q', value: string) => {
+  const applyFilters = (nextValues: Partial<{ workspace: string; status: StatusFilter; q: string }>) => {
     clearLocation();
     // Browser history advances before React finishes rendering the previous filter change.
     const next = new URLSearchParams(window.location.search);
+    const current = readFilters(next);
     next.delete('focus'); next.delete('locate');
-    if (!value || (key === 'status' && value === 'open')) next.delete(key);
-    else next.set(key, value);
+    const resolvedWorkspace = nextValues.workspace ?? current.workspace;
+    const resolvedStatus = nextValues.status ?? current.status;
+    const resolvedQ = nextValues.q ?? current.search;
+    if (!resolvedWorkspace || resolvedWorkspace === 'all') next.delete('workspace');
+    else next.set('workspace', resolvedWorkspace);
+    if (!resolvedStatus || resolvedStatus === 'open') next.delete('status');
+    else next.set('status', resolvedStatus);
+    if (!resolvedQ) next.delete('q');
+    else next.set('q', resolvedQ);
     setParams(next, { replace: true });
   };
   const clearFilters = () => {
     clearLocation();
     const next = new URLSearchParams(window.location.search);
-    next.delete('q'); next.delete('status'); next.delete('focus'); next.delete('locate');
+    next.delete('workspace'); next.delete('q'); next.delete('status'); next.delete('focus'); next.delete('locate');
     setParams(next, { replace: true });
+  };
+  const handleRestoreFilters = () => {
+    if (!restoreFilters) return;
+    applyFilters({ workspace: restoreFilters.workspace, status: restoreFilters.status, q: restoreFilters.search });
   };
   const refresh = () => {
     clearLocation();
     setReload(value => value + 1);
   };
+  const handleFacets = useCallback((nextFacets: WorkFacets | undefined) => {
+    setFacets(nextFacets);
+  }, []);
+  const computedStatusOptions = useMemo(() => statuses.map(([value, label]) => (
+    value === 'review' && facets ? [value, label, facets.attention] as const : [value, label] as const
+  )), [facets]);
+
   return <div id="development-workbench" className="workbench-page">
     <header className="development-work-header">
       <h1>开发工作台</h1>
       <div className="development-work-actions">
         <RefreshButton label="刷新开发工作台" onClick={refresh} />
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>新建任务</Button>
+        <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => setCreating(true)}>新建任务</Button>
       </div>
     </header>
     <section className="development-work-list" aria-label="工作台任务">
+      <WorkspaceFilterBar workspace={workspace} registered={registeredWorkspaces} facets={facets}
+        onChange={value => applyFilters({ workspace: value })} />
       <div className="resource-toolbar task-workbench-toolbar">
         <div className="task-workbench-filterline">
-          <Input className="task-search-slot" type="search" prefix={<SearchOutlined />} allowClear autoComplete="off"
+          <Input className="task-search-slot" type="search" prefix={<SearchOutlined aria-hidden />} allowClear autoComplete="off"
             aria-label="搜索标题或预期结果" placeholder="搜索标题或预期结果" maxLength={300}
-            value={search} onChange={event => setFilter('q', event.target.value)} />
+            value={search} onChange={event => applyFilters({ q: event.target.value })} />
         </div>
-        <TaskStatusTabs status={status} options={statuses} onChange={value => setFilter('status', value)} />
+        <TaskStatusTabs status={status} options={computedStatusOptions} onChange={value => applyFilters({ status: value })} />
       </div>
+      {restoreFilters && <div className="development-focus-restore" role="status">
+        <span>已自动调整筛选以定位「{restoreFilters.targetTitle}」</span>
+        <div className="development-work-actions">
+          <Button type="link" size="small" icon={<RollbackOutlined aria-hidden />} onClick={handleRestoreFilters}>返回原筛选</Button>
+          <Button type="text" size="small" aria-label="关闭返回提示" icon={<CloseOutlined aria-hidden />} onClick={() => setRestoreFilters(null)} />
+        </div>
+      </div>}
       {locationError && <Alert type="error" showIcon message={locationError} />}
-      <WorkRows key={JSON.stringify([status, q, reload, reference, locate])} status={status} q={q} selected={selected}
-        located={reference === undefined && locate === undefined && located?.status === status && located.q === q ? located.task : undefined}
-        taskHref={taskHref} onOpen={id => setParams(new URLSearchParams(taskHref(id)))} onClear={clearFilters} />
+      <WorkRows key={JSON.stringify([workspace, status, q, reload, reference, locate])}
+        workspace={workspace} status={status} q={q} selected={selected}
+        located={reference === undefined && locate === undefined && located?.workspace === workspace && located?.status === status && located.q === q ? located.task : undefined}
+        taskHref={taskHref} onFacets={handleFacets} onOpen={id => setParams(new URLSearchParams(taskHref(id)))} onClear={clearFilters} />
     </section>
     {selected && <DrawerShell open title="任务详情" width={560} closeAriaLabel="关闭任务详情" onClose={() => setParams(current => {
       const next = new URLSearchParams(current);
       next.delete('task');
       return next;
     })}>
-      <WorkDetail key={selected} id={selected} reload={reload} onSaved={refresh} />
+      <WorkDetail key={selected} id={selected} reload={reload} registeredWorkspaces={registeredWorkspaces} onSaved={refresh} />
     </DrawerShell>}
-    {creating && <WorkForm mode="create" onClose={() => setCreating(false)} onSaved={task => {
+    {creating && <WorkForm mode="create" registeredWorkspaces={registeredWorkspaces} onClose={() => setCreating(false)} onSaved={task => {
       setCreating(false);
       setParams({ task: task.id });
       refresh();

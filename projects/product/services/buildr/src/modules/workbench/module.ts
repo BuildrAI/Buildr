@@ -46,6 +46,16 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
         } catch {
           throw materialError('workspace_unavailable', '资料工作空间的真实目录当前无法核实。', 409);
         }
+      }, () => {
+        const seen = new Map<string, string>();
+        for (const entry of requires[WORKSPACE_APPLICATION].listRegisteredWorkspaces().workspaces ?? []) {
+          const id = entry.workspace?.id;
+          const name = entry.workspace?.name;
+          if (typeof id === 'string' && typeof name === 'string' && !seen.has(id)) {
+            seen.set(id, name);
+          }
+        }
+        return Array.from(seen, ([id, name]) => ({ id, name }));
       });
       return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: application }, contributions: {
         http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development)],

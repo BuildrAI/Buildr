@@ -1,14 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { Alert, Button, Input, Modal } from 'antd';
+import { WorkDetailMenu } from './WorkDetailMenu';
 
 export type WorkSession = { label: string; sessionId: string; deviceId?: string };
 type SessionChange = { addExecutionSession: WorkSession } | { removeExecutionSession: Omit<WorkSession, 'label'> };
 type SessionForm = { revision: number; editing: boolean; label: string; sessionId: string; deviceId: string };
 
-export function ExecutionSessionSection({ sessions = [], revision, onUpdate }: {
+export function ExecutionSessionSection({ sessions = [], revision, onUpdate, onOpenSession }: {
   sessions?: WorkSession[];
   revision: number;
   onUpdate(observed: number, change: SessionChange): Promise<void>;
+  onOpenSession?(session: WorkSession): void | Promise<void>;
 }) {
   const [form, setForm] = useState<SessionForm | null>(null);
   const [error, setError] = useState('');
@@ -48,8 +50,17 @@ export function ExecutionSessionSection({ sessions = [], revision, onUpdate }: {
       {sessions.map(({ label, sessionId, deviceId }) => <li className="development-association-row" key={JSON.stringify([deviceId ?? 'local', sessionId])}>
         <div className="development-association-copy"><strong>{label}</strong><small>{deviceId ?? '本机'} · {sessionId}</small></div>
         <div className="development-work-actions">
-          <Button type="text" disabled={saving} onClick={() => edit({ label, sessionId, deviceId })}>改显示名</Button>
-          <Button type="text" disabled={saving} onClick={() => void update(revision, { removeExecutionSession: { sessionId, deviceId } })}>解除关联</Button>
+          {onOpenSession && <Button type="link" size="small" disabled={saving} onClick={() => void onOpenSession({ label, sessionId, deviceId })}>打开会话</Button>}
+          <WorkDetailMenu label={`会话操作 ${label}`} disabled={saving} menu={{
+            items: [
+              { key: 'rename', label: '改显示名' },
+              { key: 'remove', label: '解除关联', danger: true },
+            ],
+            onClick: ({ key }) => {
+              if (key === 'rename') edit({ label, sessionId, deviceId });
+              else if (key === 'remove') void update(revision, { removeExecutionSession: { sessionId, deviceId } });
+            },
+          }} />
         </div>
       </li>)}
     </ul> : <p className="development-material-meta">暂无关联会话</p>}
