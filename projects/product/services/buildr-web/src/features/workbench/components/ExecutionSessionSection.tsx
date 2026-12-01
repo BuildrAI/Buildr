@@ -39,18 +39,20 @@ export function ExecutionSessionSection({ sessions = [], revision, onUpdate }: {
     } });
   }
   return <section className="task-reader-section development-work-section">
-    <div className="development-work-actions">
+    <div className="development-section-heading">
       <h3>执行会话</h3>
       <Button type="link" size="small" disabled={saving || sessions.length >= 12} onClick={() => edit()}>关联会话</Button>
     </div>
     {!form && error && <Alert type="error" showIcon message={error} />}
-    {sessions.map(({ label, sessionId, deviceId }) => <div className="development-linked-session" key={JSON.stringify([deviceId ?? 'local', sessionId])}>
-      <div><strong>{label}</strong><small>{deviceId ?? '本机'} · {sessionId}</small></div>
-      <div className="development-work-actions">
-        <Button type="link" size="small" disabled={saving} onClick={() => edit({ label, sessionId, deviceId })}>改显示名</Button>
-        <Button type="text" size="small" disabled={saving} onClick={() => void update(revision, { removeExecutionSession: { sessionId, deviceId } })}>解除关联</Button>
-      </div>
-    </div>)}
+    {sessions.length > 0 ? <ul className="development-associations">
+      {sessions.map(({ label, sessionId, deviceId }) => <li className="development-association-row" key={JSON.stringify([deviceId ?? 'local', sessionId])}>
+        <div className="development-association-copy"><strong>{label}</strong><small>{deviceId ?? '本机'} · {sessionId}</small></div>
+        <div className="development-work-actions">
+          <Button type="text" disabled={saving} onClick={() => edit({ label, sessionId, deviceId })}>改显示名</Button>
+          <Button type="text" disabled={saving} onClick={() => void update(revision, { removeExecutionSession: { sessionId, deviceId } })}>解除关联</Button>
+        </div>
+      </li>)}
+    </ul> : <p className="development-material-meta">暂无关联会话</p>}
     {form && <Modal open title={form.editing ? '更改会话显示名' : '关联执行会话'} onCancel={() => setForm(null)}
       closable={!saving} keyboard={!saving} maskClosable={false} footer={null}>
       <form className="development-work-form" onSubmit={submit}>

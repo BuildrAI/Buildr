@@ -16,6 +16,7 @@ import { FormalTaskSection, type FormalTask, type FormalTaskChange } from '../co
 import { ExecutionSessionSection, type WorkSession } from '../components/ExecutionSessionSection';
 import { WorkMaterialsSection, type WorkLink, type WorkMaterial, type WorkMaterialChange } from '../components/WorkMaterialsSection';
 import '../workbench.css';
+import { WorkDetailMenu } from '../components/WorkDetailMenu';
 import './development-workbench.css';
 
 type WorkSessionPlacement = Omit<WorkSession, 'label'> & { available: boolean; workspaceName: string | null };
@@ -351,29 +352,38 @@ function WorkDetail({ id, reload, onSaved }: { id: string; reload: number; onSav
     setTask(current => current && current.revision > saved.revision ? current : saved);
     onSaved();
   }
-  const fields = [
-    ['预期结果', task.expected],
-    ['进展', task.progress],
-    ['下一步', task.nextStep],
-  ];
   return <article className="task-detail-page development-work-reading" aria-label="任务详情">
     {error && <Alert type="error" showIcon message={error} />}
-    <header className="detail-page-header">
-      <div className="detail-title-row">
-        <div className="detail-title-copy"><div className="task-title-heading"><h2>{task.title}</h2><WorkStatus task={task} /></div></div>
-        <div className="task-header-actions">
-          <Button type="text" icon={<CopyOutlined aria-hidden />} onClick={() => void copyTaskLink()}>复制任务链接</Button>
-          {canEdit(task) && <Button icon={<EditOutlined />} onClick={() => setEditing(task)}>编辑</Button>}
-        </div>
+    <header className="development-detail-header">
+      <div className="development-detail-title">
+        <h2>{task.title}</h2>
+        <WorkStatus task={task} />
       </div>
+      <WorkDetailMenu label="任务操作" menu={{ items: [
+        { key: 'copy', icon: <CopyOutlined aria-hidden />, label: '复制任务链接' },
+        ...(canEdit(task) ? [{ key: 'edit', icon: <EditOutlined aria-hidden />, label: '编辑任务' }] : []),
+      ], onClick: ({ key }) => {
+        if (key === 'copy') void copyTaskLink();
+        if (key === 'edit') setEditing(task);
+      } }} />
     </header>
     {isWaiting(task) && <div className="task-summary-attention">
       <div><strong>等待你确认成果</strong><p>{task.attention?.reason}</p></div>
     </div>}
-    {fields.map(([label, value]) => value?.trim() && <section key={label} className="task-reader-section development-work-section">
-      <h3>{label}</h3>
-      <p>{value}</p>
-    </section>)}
+    <div className="development-detail-summary">
+      {task.expected.trim() && <section className="development-detail-field development-detail-expected">
+        <h3>预期结果</h3>
+        <p>{task.expected}</p>
+      </section>}
+      {task.progress?.trim() && <section className="development-detail-field">
+        <h3>进展</h3>
+        <p>{task.progress}</p>
+      </section>}
+      {task.nextStep?.trim() && <section className="development-detail-field development-detail-next">
+        <h3>下一步</h3>
+        <p>{task.nextStep}</p>
+      </section>}
+    </div>
     <WorkMaterialsSection taskUrl={taskEndpoint(id)} links={task.links} materials={task.materials} revision={task.revision} onUpdate={updateAssociation} />
     {task.result?.summary.trim() && <section className="task-reader-section development-work-section">
       <h3>{task.status === 'abandoned' ? '取消原因' : '结论'}</h3>

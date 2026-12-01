@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Alert, Button, Input, Modal, Popconfirm, Select } from 'antd';
-import { FileTextOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons';
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { Alert, App, Button, Input, Modal, Select } from 'antd';
+import { DownOutlined, ExportOutlined, FileTextOutlined, LinkOutlined, PlusOutlined, UpOutlined } from '@ant-design/icons';
 import { api } from '../../../api';
 import { MarkdownReader } from '../../../components/MarkdownReader';
 import { ResourceDocumentPane, type ResourceDocument } from '../../../components/ResourceDocumentPane';
 import { associationWorkspaces, type AssociationWorkspace } from '../../harness-ui/conversation-association-client';
+
+import { WorkDetailMenu } from './WorkDetailMenu';
 
 export type WorkLink = { label: string; href: string };
 type MaterialSource = { workspaceId: string; path: string };
@@ -35,6 +37,65 @@ function legacyLinkHref(href: string): string | undefined {
   } catch { /* A malformed legacy link can still be shown as text. */ }
 }
 
+const materialFormats = { markdown: 'Markdown', sql: 'SQL', text: '文本' };
+
+function WorkLinkRow({ link }: { link: WorkLink }) {
+  const titleId = useId();
+  const metaId = useId();
+  const href = legacyLinkHref(link.href);
+  const source = href && /^https?:/iu.test(href) ? new URL(href).hostname : undefined;
+  const copy = <>
+    <LinkOutlined aria-hidden />
+    <span className="development-material-copy">
+      <span id={titleId} className="development-material-title">{link.label}</span>
+      <span id={metaId} className="development-material-meta">
+        {href ? (source ? `外链 · ${source}` : '链接') : '链接不可用'}
+      </span>
+    </span>
+  </>;
+  return <li className="development-material-row">
+    {href ? <a className="development-material-target" href={href} target="_blank" rel="noreferrer"
+      aria-labelledby={titleId} aria-describedby={metaId}>
+      {copy}<ExportOutlined className="development-material-indicator" aria-hidden />
+    </a> : <div className="development-material-target">{copy}</div>}
+  </li>;
+}
+
+function LocalMaterialRow({ taskUrl, material, expanded, saving, onToggle, onEdit, onRemove }: {
+  taskUrl: string;
+  material: WorkMaterial;
+  expanded: boolean;
+  saving: boolean;
+  onToggle(): void;
+  onEdit(): void;
+  onRemove(): void;
+}) {
+  const titleId = useId();
+  const metaId = useId();
+  const descriptionId = useId();
+  return <li data-work-material={material.id}>
+    <div className="development-material-row">
+      <button type="button" className="development-material-target" aria-expanded={expanded}
+        aria-controls={expanded ? `work-material-${material.id}` : undefined}
+        aria-labelledby={titleId} aria-describedby={material.description ? `${metaId} ${descriptionId}` : metaId} onClick={onToggle}>
+        <FileTextOutlined aria-hidden />
+        <span className="development-material-copy">
+          <span id={titleId} className="development-material-title">{material.label}</span>
+          <span id={metaId} className="development-material-meta">本地 · {materialFormats[material.format]}</span>
+          {material.description && <span id={descriptionId} className="development-material-description">{material.description}</span>}
+        </span>
+        {expanded ? <UpOutlined className="development-material-indicator" aria-hidden />
+          : <DownOutlined className="development-material-indicator" aria-hidden />}
+      </button>
+      <WorkDetailMenu label={`资料操作 ${material.label}`} disabled={saving} menu={{
+        items: [{ key: 'edit', label: '编辑资料' }, { key: 'remove', label: '移除关联', danger: true }],
+        onClick: ({ key }) => { if (key === 'edit') onEdit(); else onRemove(); },
+      }} />
+    </div>
+    {expanded && <WorkMaterialPreview taskUrl={taskUrl} material={material} />}
+  </li>;
+}
+
 function WorkMaterialPreview({ taskUrl, material }: { taskUrl: string; material: WorkMaterial }) {
   const { id, label } = material;
   const load = useCallback(async (_file: string, signal?: AbortSignal): Promise<ResourceDocument> => {
@@ -56,6 +117,7 @@ export function WorkMaterialsSection({ taskUrl, links = [], materials = [], revi
   revision: number;
   onUpdate(observed: number, change: WorkMaterialChange): Promise<void>;
 }) {
+  const { modal } = App.useApp();
   const [selected, setSelected] = useState<string>();
   const [form, setForm] = useState<MaterialForm | null>(null);
   const [workspaces, setWorkspaces] = useState<AssociationWorkspace[]>([]);
@@ -119,39 +181,23 @@ export function WorkMaterialsSection({ taskUrl, links = [], materials = [], revi
   }
 
   return <section className="task-reader-section development-work-section" aria-labelledby="work-materials-heading">
-    <div className="development-work-actions">
+    <div className="development-section-heading">
       <h3 id="work-materials-heading">任务资料</h3>
       <Button type="link" size="small" icon={<PlusOutlined />} disabled={saving} onClick={() => edit()}>添加资料</Button>
     </div>
     {!form && error && <Alert type="error" showIcon message={error} />}
     {!links.length && !materials.length ? <p className="development-material-meta">暂无关联资料</p> : <ul className="development-materials">
-      {links.map(link => {
-        const href = legacyLinkHref(link.href);
-        return <li key={JSON.stringify([link.label, link.href])} className="development-material-row">
-          <LinkOutlined aria-hidden />
-          {href ? <a href={href} target="_blank" rel="noreferrer">{link.label}</a> : <span>{link.label} · 链接不可用</span>}
-        </li>;
-      })}
-      {materials.map(material => {
-        const expanded = selected === material.id;
-        return <li key={material.id} data-work-material={material.id}>
-          <div className="development-material-row">
-            <FileTextOutlined aria-hidden />
-            <div className="development-material-copy">
-              <Button type="link" className="development-material-open" aria-expanded={expanded} aria-controls={expanded ? `work-material-${material.id}` : undefined}
-                onClick={() => setSelected(expanded ? undefined : material.id)}>{material.label}</Button>
-              {material.description && <p className="development-material-meta">{material.description}</p>}
-            </div>
-            <div className="development-work-actions">
-              <Button size="small" type="text" disabled={saving} aria-label={`编辑资料 ${material.label}`} onClick={() => edit(material)}>编辑</Button>
-              <Popconfirm title="移除这项关联？" description="原文件将保留。" okText="移除" cancelText="取消" onConfirm={() => update(revision, { removeMaterial: material.id })}>
-                <Button size="small" type="text" disabled={saving} aria-label={`移除资料 ${material.label}`}>移除</Button>
-              </Popconfirm>
-            </div>
-          </div>
-          {expanded && <WorkMaterialPreview taskUrl={taskUrl} material={material} />}
-        </li>;
-      })}
+      {links.map(link => <WorkLinkRow key={JSON.stringify([link.label, link.href])} link={link} />)}
+      {materials.map(material => <LocalMaterialRow key={material.id} taskUrl={taskUrl} material={material}
+        expanded={selected === material.id} saving={saving}
+        onToggle={() => setSelected(selected === material.id ? undefined : material.id)}
+        onEdit={() => edit(material)}
+        onRemove={() => {
+          modal.confirm({
+            title: '移除这项关联？', content: '原文件将保留。', okText: '移除', cancelText: '取消',
+            okButtonProps: { danger: true }, onOk: () => update(revision, { removeMaterial: material.id }),
+          });
+        }} />)}
     </ul>}
     {form && <Modal open title={form.materialId ? '编辑资料' : '添加资料'} onCancel={() => setForm(null)}
       closable={!saving} keyboard={!saving} maskClosable={false} footer={null}>

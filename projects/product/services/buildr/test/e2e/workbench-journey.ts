@@ -118,7 +118,17 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     await material.click();
     await workbenchPage.getByRole('heading', { name: '更新后的隔离部署清单', exact: true }).waitFor();
 
-    await workbenchPage.getByRole('button', { name: '编辑资料 部署清单', exact: true }).click();
+    const materialMenu = workbenchPage.getByRole('button', { name: '资料操作 部署清单', exact: true });
+    await materialMenu.press('Enter');
+    const editMaterial = workbenchPage.getByRole('menuitem', { name: '编辑资料', exact: true });
+    await editMaterial.waitFor();
+    await editMaterial.press('Escape');
+    await editMaterial.waitFor({ state: 'hidden' });
+    assert.equal(await materialMenu.evaluate((button: HTMLElement) => button === document.activeElement), true);
+    assert.equal(await material.isVisible(), true);
+
+    await materialMenu.click();
+    await editMaterial.click();
     const editor = workbenchPage.getByRole('dialog', { name: '编辑资料', exact: true });
     await editor.getByRole('textbox', { name: '资料名称', exact: true }).fill('修订清单关联');
     await editor.getByRole('button', { name: /^保\s*存$/ }).click({ timeout: 5000 });

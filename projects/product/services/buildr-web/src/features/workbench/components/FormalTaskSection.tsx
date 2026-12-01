@@ -43,22 +43,22 @@ export function FormalTaskSection({ tasks = [], revision, onUpdate }: {
     }
   }
   return <section className="task-reader-section development-work-section" aria-label="关联的空间任务">
-    <div className="development-work-actions">
+    <div className="development-section-heading">
       <h3>关联的空间任务</h3>
       <Button type="link" size="small" disabled={saving} onClick={() => setEditing(!editing)}>{editing ? '收起搜索' : '关联空间任务'}</Button>
     </div>
     {error && <Alert type="error" message={error} />}
-    {tasks.length > 0 && <ul className="development-work-references">
+    {tasks.length > 0 ? <ul className="development-associations">
       {tasks.map(({ workspaceId, taskId, workspaceName, title, status, unavailableReason }) =>
-        <li key={taskLinkKey({ workspaceId, taskId })} data-formal-workspace={workspaceId} data-formal-task={taskId}>
-          <span>{workspaceName ?? workspaceId} · </span>
-          {unavailableReason ? <span>{taskId} · {unavailableReason}</span> : <>
-            <Link to={workspaceHref(workspaceId, '/tasks/' + encodeURIComponent(taskId))}>{title}</Link>
-            {status && <span> · {taskStatusLabel(status)}</span>}
-          </>}
-          <Button size="small" type="link" disabled={saving} onClick={() => void update({ removeFormalTask: { workspaceId, taskId } })}>解除关联</Button>
+        <li className="development-association-row" key={taskLinkKey({ workspaceId, taskId })} data-formal-workspace={workspaceId} data-formal-task={taskId}>
+          <div className="development-association-copy">
+            {unavailableReason ? <strong>{title || taskId}</strong> :
+              <Link to={workspaceHref(workspaceId, '/tasks/' + encodeURIComponent(taskId))}>{title || taskId}</Link>}
+            <small>{workspaceName ?? workspaceId}{unavailableReason ? ` · ${unavailableReason}` : status && ` · ${taskStatusLabel(status)}`}</small>
+          </div>
+          <Button type="text" disabled={saving} onClick={() => void update({ removeFormalTask: { workspaceId, taskId } })}>解除关联</Button>
         </li>)}
-    </ul>}
+    </ul> : !editing && <p className="development-material-meta">暂无关联任务</p>}
     {editing && <AssociationSearch kind="task" names={names} selected={new Set(tasks.map(taskLinkKey))}
       search={search} saving={saving} onAdd={item => void update({ addFormalTask: { workspaceId: item.workspaceId, taskId: item.id } })} />}
   </section>;
