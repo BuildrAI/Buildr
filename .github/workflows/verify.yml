@@ -312,13 +312,14 @@ jobs:
           cache-dependency-path: projects/product/services/buildr/package-lock.json
       - name: Prepare product source dependencies
         run: node tools/verification/candidate-environment.ts prepare --profile base
-      - name: Run all Windows-native source checks
+      - name: Run Windows-native and Harness storage/runtime checks
         env:
+          BUILDR_VERIFICATION_BASE: HEAD
           BUILDR_TIMING_OUTPUT: ${{ runner.temp }}/windows-source-timing.json
           BUILDR_DIAGNOSTICS_OUTPUT: ${{ runner.temp }}/windows-source-diagnostics
           BUILDR_VERIFICATION_PROFILE: ci-workspace-limited
         shell: bash
-        run: npm run test:related -- --check integration-windows-native
+        run: npm run test:related -- --check integration-windows-native --check agent-integration-storage-runtime
       - name: Upload Windows source evidence
         if: always()
         uses: actions/upload-artifact@v7
