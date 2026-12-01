@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { devNull, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { safeStoragePath } from '../../storage/files.ts';
@@ -80,7 +80,8 @@ function curatedIdentity(checkout: string, visited: Set<string>): string | undef
     if (fs.lstatSync(path.join(checkout, '.git/config')).isSymbolicLink()) return;
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
-    Object.assign(env, {GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:devNull,GIT_CONFIG_SYSTEM:devNull,GIT_TERMINAL_PROMPT:'0'});
+    // Git for Windows recognizes Git's literal /dev/null in its config reader.
+    Object.assign(env, {GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_SYSTEM:'/dev/null',GIT_TERMINAL_PROMPT:'0'});
     const longPaths = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
     const git = (args: string[]) => {
       const result = spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...longPaths, '-C', checkout, ...args], { env, encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
