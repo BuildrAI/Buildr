@@ -3,6 +3,7 @@ import { Alert } from 'antd';
 import { Link } from 'react-router-dom';
 import { api } from '../../../api';
 import { WorkspaceViewActiveContext } from '../../../app/pageTabs';
+import { useCindyEmbed, withCindyEmbed } from '../../../app/cindy-embed';
 import { taskStatusLabel } from '../../../lib/taskLabels';
 
 type WorkbenchTask = { id: string; title: string; status: string };
@@ -11,6 +12,7 @@ export function RelatedWorkbenchTasks({ workspaceId, taskId, refreshToken }: {
   workspaceId: string; taskId: string; refreshToken: number;
 }) {
   const active = useContext(WorkspaceViewActiveContext);
+  const embedded = useCindyEmbed();
   const [tasks, setTasks] = useState<WorkbenchTask[]>([]);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -34,7 +36,7 @@ export function RelatedWorkbenchTasks({ workspaceId, taskId, refreshToken }: {
   return <section className="task-workbench-relations" aria-label="关联工作台任务">
     <strong>关联工作台任务</strong>
     <ul>{tasks.map(task => <li key={task.id}>
-      <Link to={'/development-workbench?task=' + encodeURIComponent(task.id)}>{task.title}</Link>
+      <Link to={withCindyEmbed('/development-workbench?task=' + encodeURIComponent(task.id), embedded)}>{task.title}</Link>
       <span>{task.status === 'abandoned' ? '已取消' : taskStatusLabel(task.status)}</span>
     </li>)}</ul>
   </section>;

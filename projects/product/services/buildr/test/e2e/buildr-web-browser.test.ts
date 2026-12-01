@@ -489,7 +489,7 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
   const instance: any = createLocalWorkspaceServer(webRuntime, {
     ...workspacePorts,
     targetRoot: workspaceRoot,
-    webProfile: { profile: 'development' },
+    webProfile: { profile: 'development', dataRoot: process.env.BUILDR_APP_DATA_DIR },
     staticRoot: BROWSER_WEB_DIST_ROOT,
   });
   serverInstance = instance;
@@ -499,6 +499,7 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     ...workspacePorts,
     targetRoot: workspaceRoot,
     staticRoot: BROWSER_WEB_DIST_ROOT,
+    webProfile: { profile: 'development', dataRoot: path.join(base, 'preview-app-data') },
     previewIdentity: {
       schemaVersion: 'buildr.local-app-preview/v1', instance: 'browser-preview', worktree: workspaceRoot,
       repository: workspaceRoot, branch: 'preview-branch', head: '0123456789abcdef', dirty: true,
@@ -814,16 +815,45 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     await page.locator('#skills-list').waitFor({ state: 'visible' });
     assert.deepEqual(await tabOrder(), order, '刷新保留用户排序，不因激活而自动置首');
     assert.equal(await page.locator('.workspace-tabstrip [aria-selected="true"] .pane-tab-text').innerText(), activeTitle);
+    async function persistedPinAction(action: () => Promise<unknown>) {
+      const [response] = await Promise.all([
+        page.waitForResponse((response: any) => response.url().endsWith('/workbench/page-pins') && response.request().method() === 'PUT'),
+        action(),
+      ]);
+      assert.equal(response.status(), 200, await response.text());
+      return response.json();
+    }
     const pin = async (title: string) => {
       await page.getByRole('tab', { name: title, exact: true }).hover();
       await page.getByRole('button', { name: `固定 ${title}`, exact: true }).click();
       assert.equal(await page.getByRole('button', { name: `取消固定 ${title}`, exact: true }).getAttribute('aria-pressed'), 'true');
     };
-    await pin('技能目录');
-    await pin('演示项目');
+    const preferenceRoute = '**/workbench/page-pins';
+    const releaseFirstWrite = Promise.withResolvers<void>();
+    const delayFirstWrite = async (route: any) => {
+      if (route.request().method() === 'PUT' && route.request().postDataJSON().items.length === 1) await releaseFirstWrite.promise;
+      await route.continue();
+    };
+    await page.route(preferenceRoute, delayFirstWrite);
+    try {
+      const savedBoth = page.waitForResponse((response: any) => response.url().endsWith('/workbench/page-pins')
+        && response.request().method() === 'PUT' && response.request().postDataJSON().items.length === 2);
+      // If an earlier assertion throws, the request observer still owns its rejection.
+      void savedBoth.catch(() => {});
+      await pin('技能目录');
+      await page.getByText('正在保存固定标签…', { exact: true }).waitFor();
+      await pin('演示项目');
+      assert.equal(await page.getByText('正在保存固定标签…', { exact: true }).isVisible(), true, '第二次操作排队时继续显示保存状态');
+      releaseFirstWrite.resolve();
+      assert.equal((await savedBoth).status(), 200);
+      await page.getByText('正在保存固定标签…', { exact: true }).waitFor({ state: 'hidden' });
+    } finally {
+      releaseFirstWrite.resolve();
+      await page.unroute(preferenceRoute, delayFirstWrite);
+    }
     assert.deepEqual(await pins(), ['技能目录', '演示项目']);
     assert.equal(page.url(), `${workspaceUrl}/skills`, '固定操作不切换当前页面');
-    await page.getByRole('tab', { name: '演示项目', exact: true }).press('Alt+ArrowLeft');
+    await persistedPinAction(() => page.getByRole('tab', { name: '演示项目', exact: true }).press('Alt+ArrowLeft'));
     assert.deepEqual(await pins(), ['演示项目', '技能目录'], '固定区内可以调整个人顺序');
     // Drag an ordinary page across the fixed boundary: it moves within its own region.
     const ordinary = page.getByRole('tab', { name: '服务目录', exact: true });
@@ -838,25 +868,36 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     assert.deepEqual((await tabOrder()).slice(0, 3), ['演示项目', '技能目录', '服务目录']);
     assert.equal(page.url(), `${workspaceUrl}/skills`, '拖动不误激活被拖页面');
     const ordinaryOrder = (await tabOrder()).slice(2);
-    await page.getByRole('button', { name: '关闭 演示项目', exact: true }).click();
+    const closedPins = await persistedPinAction(() => page.getByRole('button', { name: '关闭 演示项目', exact: true }).click());
+    assert.deepEqual(closedPins.items.map(({ route, open }: { route: string; open: boolean }) => ({ route, open })), [
+      { route: 'projects/demo', open: false }, { route: 'skills', open: true },
+    ]);
     assert.equal(await page.getByRole('tab', { name: '演示项目', exact: true }).count(), 0);
     await page.reload();
-    await page.locator('#skills-list').waitFor();
+    await page.getByRole('button', { name: '取消固定 技能目录', exact: true }).waitFor();
     assert.equal(await page.getByRole('tab', { name: '演示项目', exact: true }).count(), 0, '关闭固定页面后刷新不强行重开');
     assert.deepEqual(await pins(), ['技能目录']);
-    assert.deepEqual(await page.evaluate((id: string) => JSON.parse(localStorage.getItem(`buildr.web.pinned-page-tabs.${id}`) || '[]').map((tab: { title: string }) => tab.title), initialWorkspaceId), ['演示项目', '技能目录']);
+    const fresh = await newBrowserPage();
+    try {
+      await fresh.goto(`${workspaceUrl}/workspace-overview`);
+      await fresh.locator('.workspace-tabstrip [data-pinned="true"][data-page-tab="dir:skills"]').waitFor();
+      assert.equal(await fresh.locator('.workspace-tabstrip [data-page-tab="proj:demo"]').count(), 0, '新浏览上下文保留固定关闭状态');
+      assert.equal(await fresh.locator('.workspace-tabstrip [data-page-tab="dir:services"]').count(), 0, '不恢复其他窗口的普通标签');
+    } finally {
+      await fresh.context().close();
+    }
     await showPrimaryNavigation(page, 'workspace');
     await page.locator('.primary-secondary-navigation:visible [data-nav="projects"]').click();
-    await page.locator('#project-table-body tr').filter({ hasText: '演示项目' }).click();
+    await persistedPinAction(() => page.locator('#project-table-body tr').filter({ hasText: '演示项目' }).click());
     await page.waitForURL(`${workspaceUrl}/projects/demo`);
     await page.getByRole('tab', { name: '演示项目', exact: true }).waitFor({ state: 'visible' });
     assert.deepEqual(await pins(), ['演示项目', '技能目录'], '重新打开恢复保存的固定位置');
     assert.deepEqual((await tabOrder()).slice(2), ordinaryOrder, '打开和激活保留普通区的用户顺序');
     await page.getByRole('tab', { name: '技能目录', exact: true }).click();
-    await page.getByRole('button', { name: '取消固定 演示项目', exact: true }).click();
+    await persistedPinAction(() => page.getByRole('button', { name: '取消固定 演示项目', exact: true }).click());
     assert.deepEqual((await tabOrder()).slice(0, 2), ['技能目录', '演示项目']);
     assert.equal(page.url(), `${workspaceUrl}/skills`, '取消固定不改变当前页面');
-    await page.getByRole('button', { name: '取消固定 技能目录', exact: true }).click();
+    await persistedPinAction(() => page.getByRole('button', { name: '取消固定 技能目录', exact: true }).click());
     assert.deepEqual(await pins(), []);
     const unpinnedOrder = await tabOrder();
     await page.reload();

@@ -41,6 +41,7 @@ registerHooks({
 });
 
 const { AppShellHeader } = await import('../src/app/AppShellView.tsx');
+const { withCindyEmbed } = await import('../src/app/cindy-embed.ts');
 
 test('resolvePrimaryNavigationLayout keeps compact mode below 560px in Cindy embed and wide everywhere else', () => {
   assert.equal(resolvePrimaryNavigationLayout(360, true), 'compact');
@@ -57,7 +58,7 @@ test('resolvePrimaryNavigationLayout keeps compact mode below 560px in Cindy emb
   }
 });
 
-test('AppShellHeader keeps development-topbar chrome when Cindy embed omits modeNavigation', () => {
+test('AppShellHeader keeps development-topbar chrome with Cindy workbench and standalone mode entries', () => {
   const baseProps = {
     primaryNavigation: 'rail',
     developmentTopbar: true,
@@ -71,10 +72,15 @@ test('AppShellHeader keeps development-topbar chrome when Cindy embed omits mode
     actions: React.createElement('button', { type: 'button' }, '提出新目标'),
   };
 
-  const embeddedHtml = renderToStaticMarkup(React.createElement(AppShellHeader, baseProps));
+  const embeddedHtml = renderToStaticMarkup(React.createElement(AppShellHeader, {
+    ...baseProps,
+    modeNavigation: React.createElement('nav', { 'aria-label': '主导航' },
+      React.createElement('a', { href: '/development-workbench?embed=cindy' }, '工作台')),
+  }));
   assert.match(embeddedHtml, /class="topbar development-topbar"/);
   assert.match(embeddedHtml, /class="topbar-identity"/);
-  assert.doesNotMatch(embeddedHtml, /development-mode-navigation/);
+  assert.match(embeddedHtml, /<a href="\/development-workbench\?embed=cindy">工作台<\/a>/);
+  assert.doesNotMatch(embeddedHtml, />Agent</);
   assert.doesNotMatch(embeddedHtml, /产品模式/);
 
   const standaloneHtml = renderToStaticMarkup(React.createElement(AppShellHeader, {
@@ -82,13 +88,23 @@ test('AppShellHeader keeps development-topbar chrome when Cindy embed omits mode
     modeNavigation: React.createElement(
       'nav',
       { className: 'development-mode-navigation', 'aria-label': '产品模式' },
-      React.createElement('button', { type: 'button' }, '工作台'),
+      React.createElement('button', { type: 'button' }, 'Agent'),
+      React.createElement('a', { href: '/development-workbench' }, '工作台'),
       React.createElement('button', { type: 'button', 'aria-current': 'page' }, '工作空间'),
     ),
   }));
   assert.match(standaloneHtml, /class="topbar development-topbar"/);
   assert.match(standaloneHtml, /class="topbar-identity"/);
   assert.match(standaloneHtml, /development-mode-navigation/);
+  assert.match(standaloneHtml, />Agent</);
   assert.match(standaloneHtml, /工作台/);
   assert.match(standaloneHtml, /工作空间/);
+});
+
+test('explicit Cindy navigation retains query and fragment without changing ordinary browser links', () => {
+  assert.equal(withCindyEmbed('/workspaces/ws-1/tasks', true), '/workspaces/ws-1/tasks?embed=cindy');
+  assert.equal(withCindyEmbed('/?catalog=1', true), '/?catalog=1&embed=cindy');
+  assert.equal(withCindyEmbed('/development-workbench?status=review#tasks', true), '/development-workbench?status=review&embed=cindy#tasks');
+  assert.equal(withCindyEmbed('/development-workbench?task=abc&embed=cindy', true), '/development-workbench?task=abc&embed=cindy');
+  assert.equal(withCindyEmbed('/development-workbench?status=review', false), '/development-workbench?status=review');
 });

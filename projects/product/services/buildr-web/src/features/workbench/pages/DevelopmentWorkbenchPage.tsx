@@ -18,7 +18,7 @@ import { ExecutionSessionSection, type WorkSession } from '../components/Executi
 import { WorkMaterialsSection, type WorkLink, type WorkMaterial, type WorkMaterialChange } from '../components/WorkMaterialsSection';
 import '../workbench.css';
 import { WorkDetailMenu } from '../components/WorkDetailMenu';
-import { normalizeWorkbenchWorkspaceFilter } from '../development-workbench-workspace-filter';
+import { normalizeWorkbenchWorkspaceFilter, readWorkbenchTabFilters, rememberWorkbenchTabFilters } from '../development-workbench-workspace-filter';
 import './development-workbench.css';
 
 type WorkSessionPlacement = Omit<WorkSession, 'label'> & { available: boolean; workspaceName: string | null };
@@ -67,7 +67,6 @@ const statuses = [
   ['completed', '已完成'], ['abandoned', '已取消'], ['all', '全部'],
 ] as const;
 const statusSet = new Set<StatusFilter>(statuses.map(([value]) => value));
-const tabFiltersKey = 'buildr.development-workbench.filters';
 
 function readFilters(params: URLSearchParams): { workspace: string; status: StatusFilter; search: string } {
   const rawStatus = params.get('status');
@@ -783,8 +782,7 @@ export function DevelopmentWorkbenchPage() {
 
   useEffect(() => {
     if (reference === undefined && locate === undefined) {
-      try { sessionStorage.setItem(tabFiltersKey, new URLSearchParams({ workspace, status, q: search }).toString()); }
-      catch { /* The visible URL still carries the current filters. */ }
+      rememberWorkbenchTabFilters({ workspace, status, q: search });
       return;
     }
     setLocated(null);
@@ -797,8 +795,7 @@ export function DevelopmentWorkbenchPage() {
     // Cindy can navigate this same tab to a task-only URL, without the current filter parameters.
     let requested = { workspace, status, search };
     if (!params.has('workspace') && !params.has('status') && !params.has('q')) {
-      try { requested = readFilters(new URLSearchParams(sessionStorage.getItem(tabFiltersKey) ?? '')); }
-      catch { /* A new or storage-restricted tab uses the default view. */ }
+      requested = readFilters(new URLSearchParams(readWorkbenchTabFilters()));
     }
     const query = new URLSearchParams(reference !== undefined ? { reference } : { id: locate! });
     query.set('workspace', requested.workspace);
@@ -837,7 +834,7 @@ export function DevelopmentWorkbenchPage() {
     }
   }, [reference, locate, workspace, status, q, located]);
 
-  useEffect(() => { setBreadcrumbParts(['开发工作台']); }, [setBreadcrumbParts]);
+  useEffect(() => { setBreadcrumbParts(['工作台']); }, [setBreadcrumbParts]);
   const taskHref = (id: string) => {
     const next = new URLSearchParams(params);
     next.set('task', id);
@@ -888,9 +885,9 @@ export function DevelopmentWorkbenchPage() {
 
   return <div id="development-workbench" className="workbench-page">
     <header className="development-work-header">
-      <h1>开发工作台</h1>
+      <h1>工作台</h1>
       <div className="development-work-actions">
-        <RefreshButton label="刷新开发工作台" onClick={refresh} />
+        <RefreshButton label="刷新工作台" onClick={refresh} />
         <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={() => setCreating(true)}>新建任务</Button>
       </div>
     </header>
@@ -927,7 +924,11 @@ export function DevelopmentWorkbenchPage() {
     </DrawerShell>}
     {creating && <WorkForm mode="create" registeredWorkspaces={registeredWorkspaces} onClose={() => setCreating(false)} onSaved={task => {
       setCreating(false);
-      setParams({ task: task.id });
+      setParams(current => {
+        const next = new URLSearchParams(current);
+        next.set('task', task.id);
+        return next;
+      });
       refresh();
     }} />}
   </div>;

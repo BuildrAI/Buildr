@@ -275,6 +275,7 @@ export function createLocalWorkspaceRequestRouter({
           searchParams: requestUrl.searchParams,
           root,
           workspaceId,
+          webProfile,
           authorizeRead: () => assertReadRequest(request, trustedOrigin, sessionToken),
           authorizeMutation: () => assertMutationRequest(request, trustedOrigin, sessionToken),
           authorizeWrite: () => assertWriteRequest(request, trustedOrigin, sessionToken),

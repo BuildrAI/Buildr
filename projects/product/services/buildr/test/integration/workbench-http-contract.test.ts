@@ -411,3 +411,67 @@ test('开发工作台 HTTP 接口支持工作空间筛选、决策类型与带�
   assert.equal(focusBody.matchesWorkspace, false);
   assert.equal(focusBody.status, 'review');
 });
+
+
+test('页面固定偏好在本机配置内跨端口恢复，拒绝旧窗口覆盖及取消后回流', async (t) => {
+  const { base, root } = taskRecordFixture(t, 'workbench-page-pins');
+  const runtime = createRuntime();
+  const dataRoot = path.join(base, 'pins-app-data');
+  const development = { profile: 'development', dataRoot };
+  async function start(profile = development) {
+    const server = createLocalWorkspaceServer(runtime, { targetRoot: root, webProfile: profile });
+    t.after(server.shutdown);
+    const { url, sessionToken, initialWorkspaceId } = await server.ready;
+    const endpoint = (workspaceId: string) => `${url}/api/v1/workspaces/${workspaceId}/workbench/page-pins`;
+    const request = async (input?: unknown, options: { noSession?: boolean; workspaceId?: string } = {}) => {
+      const response = await fetch(endpoint(options.workspaceId ?? initialWorkspaceId), {
+        method: input === undefined ? 'GET' : 'PUT',
+        headers: options.noSession ? {} : { origin: url, 'x-buildr-session': sessionToken, 'content-type': 'application/json' },
+        ...(input === undefined ? {} : { body: JSON.stringify(input) }),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    return { server, url, request };
+  }
+  const first = await start();
+  const missing = await first.request();
+  assert.equal(missing.status, 200);
+  schema('WorkbenchPagePinsResponse', missing.body);
+  assert.deepEqual(missing.body.items, []);
+  assert.equal(missing.body.revision, null);
+  assert.equal((await first.request(undefined, { noSession: true })).status, 403);
+  const legacy = { expectedRevision: null, items: [{ route: 'services', open: true }, { route: 'projects/demo', open: false, title: '示例' }] };
+  assert.equal((await first.request(legacy, { noSession: true })).status, 403);
+  for (const items of [
+    [{ route: 'https://example.invalid', open: true }],
+    [{ route: 'tasks?q=private', open: true }],
+    [{ route: 'skills', open: true, search: '?private=true' }],
+    [{ route: 'projects/demo', open: true }, { route: 'knowledge/project/demo', open: false }],
+  ]) {
+    assert.equal((await first.request({ expectedRevision: null, items })).status, 400);
+  }
+  const initialized = await Promise.all([first.request(legacy), first.request(legacy)]);
+  assert.deepEqual(initialized.map(result => result.status).sort(), [200, 409]);
+  const saved = (await first.request()).body;
+  assert.deepEqual(saved.items, legacy.items);
+  const reordered = await first.request({ expectedRevision: saved.revision, items: legacy.items.toReversed() });
+  assert.equal(reordered.status, 200);
+  assert.deepEqual(reordered.body.items, legacy.items.toReversed());
+  await first.server.shutdown();
+
+  const restarted = await start();
+  assert.notEqual(restarted.url, first.url);
+  assert.deepEqual((await restarted.request()).body, reordered.body);
+  const cleared = await restarted.request({ expectedRevision: reordered.body.revision, items: [] });
+  assert.equal(cleared.status, 200);
+  assert.ok(cleared.body.revision);
+  assert.equal((await restarted.request(legacy)).status, 409);
+  assert.equal((await restarted.request({ expectedRevision: saved.revision, items: legacy.items })).status, 409);
+  assert.deepEqual((await restarted.request()).body, cleared.body);
+  assert.equal((await restarted.request(undefined, { workspaceId: randomUUID() })).status, 404);
+
+  const isolated = await start({ profile: 'development', dataRoot: path.join(base, 'isolated-pins-app-data') });
+  const released = await start({ profile: 'released', dataRoot });
+  assert.deepEqual((await isolated.request()).body, missing.body);
+  assert.deepEqual((await released.request()).body, missing.body);
+});

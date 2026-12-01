@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { tabForPath, defaultTabForArea, defaultTabForPath, parseTabs, paneDimensions, readRatio, moveTab, orderPageTabs, togglePageTabPin, reorderPageTabs, reorderPinnedTabs, pinnedTabsStorageKey, ratioStorageKey, resourcePreview, previewOwnerPath, previewOwnerSearch, workspacePageLayout } from '../src/app/workspace-pages.ts';
+import { tabForPath, defaultTabForArea, defaultTabForPath, parseTabs, paneDimensions, readRatio, moveTab, orderPageTabs, togglePageTabPin, reorderPageTabs, reorderPinnedTabs, pinnedTabsStorageKey, ratioStorageKey, resourcePreview, previewOwnerPath, previewOwnerSearch, workspacePageLayout, serializePagePins, restorePagePins } from '../src/app/workspace-pages.ts';
 
 test('连接查询、代码工具和工作台概览铺满功能面板，文档与跨工作空间路径保持阅读宽度', () => {
  for (const path of ['/connection-skills', '/connections', '/code/explorer', '/code/source-control', '/overview']) assert.equal(workspacePageLayout('w', '/workspaces/w' + path), 'functional');
@@ -192,4 +192,36 @@ test('工作树文章深链接在副屏保留来源，编辑入口指向来源�
   assert.equal(editing.edit, true);
   assert.equal(editing.sourceTaskId, 'first');
   assert.equal(resourcePreview('w', '/workspaces/w/articles/product/same?task=../escape'), null);
+});
+
+
+test('持久化固定项只保存页面身份和开关，新上下文恢复打开的固定项', () => {
+  const project = { ...tabForPath('w', '/workspaces/w/projects/product'), title: 'Buildr 产品', search: '?q=临时检索' };
+  const tasks = { ...tabForPath('w', '/workspaces/w/tasks'), search: '?status=todo' };
+  const skills = tabForPath('w', '/workspaces/w/skills');
+  const pins = serializePagePins('w', [project, tasks], [skills, project]);
+  assert.deepEqual(pins, [
+    { route: 'projects/product', title: 'Buildr 产品', open: true },
+    { route: 'tasks', open: false },
+  ]);
+  const fresh = restorePagePins('w', [], pins, null);
+  assert.deepEqual(fresh.tabs.map(({ key, search, pinned }) => [key, search, pinned]), [['proj:product', undefined, true]]);
+  assert.deepEqual(fresh.pinnedTabs.map(tab => tab.key), ['proj:product', 'dir:tasks']);
+  const opened = restorePagePins('w', [tasks, skills], pins, tasks);
+  assert.deepEqual(opened.tabs.map(tab => tab.key), ['proj:product', 'dir:tasks', 'dir:skills']);
+  assert.equal(opened.tabs[1].search, '?status=todo', '同 guest 的页签保留自己的临时筛选');
+});
+
+
+test('多窗口冲突后活动页可操作，回读保留另一窗口关闭的固定偏好', () => {
+  const skills = { ...tabForPath('w', '/workspaces/w/skills'), search: '?q=当前窗口' };
+  const services = tabForPath('w', '/workspaces/w/services');
+  const items = [{ route: 'skills', open: false }, { route: 'services', open: true }];
+  const recovered = restorePagePins('w', [skills, services], items, skills, true);
+  assert.equal(recovered.tabs[0].key, skills.key, '活动页留在实际打开列表');
+  assert.equal(recovered.tabs[0].search, '?q=当前窗口');
+  assert.equal(recovered.locallyOpenPin, skills.key);
+  assert.deepEqual(serializePagePins('w', recovered.pinnedTabs, recovered.tabs, recovered.locallyOpenPin), items);
+  const unpinned = togglePageTabPin(recovered.tabs, recovered.pinnedTabs, skills.key);
+  assert.deepEqual(serializePagePins('w', unpinned.pinnedTabs, unpinned.tabs), [items[1]]);
 });

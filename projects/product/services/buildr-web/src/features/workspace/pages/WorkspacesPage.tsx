@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { App, Button, Space, Tag } from 'antd';
 import { useAppShell } from '../../../app/AppShellContext';
+import { useCindyEmbed, withCindyEmbed } from '../../../app/cindy-embed';
 import { confirmModal } from '../../../lib/confirm';
 import { workspaceHomePath } from '../../../lib/labels';
 import { WorkspacesCatalogView, type WorkspaceEntry } from '../components/WorkspacesCatalogView';
@@ -18,11 +19,12 @@ export function WorkspacesPage() {
   const [addOpen,setAddOpen]=useState(false),[preparation,setPreparation]=useState<WorkspacePreparation|null>(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const cindyEmbed = useCindyEmbed();
   const stayOnCatalog = searchParams.get('catalog') === '1';
   const { openAgentAction, setBreadcrumbParts, openWorkspaceSettings, workspaceRegistryRevision, refreshWorkspaceRegistry } = useAppShell();
   const onOpenWorkspace = useCallback((workspaceId: string, replace: boolean) => {
-    navigate(workspaceHomePath(workspaceId), { replace });
-  }, [navigate]);
+    navigate(withCindyEmbed(workspaceHomePath(workspaceId), cindyEmbed), { replace });
+  }, [navigate, cindyEmbed]);
   const onRecoveryPrompt = useCallback((prompt: string) => {
     openAgentAction('workspace-recovery', { prompt });
   }, [openAgentAction]);

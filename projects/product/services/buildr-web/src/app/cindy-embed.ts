@@ -41,3 +41,10 @@ export function useCindyEmbed(): boolean {
   }, [embedded]);
   return embedded;
 }
+
+export function withCindyEmbed(path: string, embedded: boolean): string {
+  if (!embedded) return path;
+  const url = new URL(path, 'http://buildr.local');
+  url.searchParams.set('embed', 'cindy');
+  return url.pathname + url.search + url.hash;
+}

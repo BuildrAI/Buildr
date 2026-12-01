@@ -63,7 +63,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     assert.equal(await row(canceled.id).count(), 0);
     await locate(active.id, { status: 'open' }, 'open', '进行中');
     await end(active, 'completed');
-    await workbenchPage.getByRole('button', { name: '刷新开发工作台' }).click();
+    await workbenchPage.getByRole('button', { name: '刷新工作台' }).click();
     await workbenchPage.getByText('没有未结束的任务', { exact: true }).waitFor();
     assert.equal(await workbenchPage.getByRole('tab', { selected: true }).getAttribute('data-task-status'), 'open');
     assert.equal(await row(active.id).count(), 0);
@@ -144,7 +144,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     assert.equal(fs.readFileSync(documentPath, 'utf8'), '# 更新后的隔离部署清单\n');
   });
 
-  await t.test('工作空间筛选兼容资料派生归属、需我处理支持决策且深链接可返回原筛选', async (subtest: any) => {
+  await t.test('顶栏进入工作空间与目录，工作台筛选支持资料归属、决策和深链返回', async (subtest: any) => {
     const workbenchPage = await page.context().newPage();
     subtest.after(() => workbenchPage.close());
     const origin = new URL(workspaceUrl).origin;
@@ -171,7 +171,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     const workspaceFilterId = workspaceId.toLowerCase();
     await workbenchPage.locator(`[data-workspace-filter="${workspaceFilterId}"]`).click();
     await workbenchPage.locator(`[data-workspace-filter="${workspaceFilterId}"][aria-pressed="true"]`).waitFor();
-    assert.equal((await shellWorkspaceName.innerText()).trim(), 'browser-e2e');
+    assert.equal((await shellWorkspaceName.innerText()).trim(), '全部工作空间');
     await workbenchPage.getByRole('link', { name: '无空间普通任务', exact: true }).waitFor({ state: 'detached' });
     await workbenchPage.getByRole('link', { name: '部署清单接手任务', exact: true }).waitFor();
     await workbenchPage.getByRole('link', { name: '需决策技术方案', exact: true }).waitFor();
@@ -187,37 +187,34 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
 
     await workbenchPage.locator('[data-workspace-filter="unassigned"]').click();
     await workbenchPage.locator('[data-workspace-filter="unassigned"][aria-pressed="true"]').waitFor();
-    assert.equal((await shellWorkspaceName.innerText()).trim(), '未关联');
+    assert.equal((await shellWorkspaceName.innerText()).trim(), '全部工作空间');
     await workbenchPage.getByRole('tab', { name: '全部', exact: true }).click();
     await workbenchPage.getByRole('searchbox', { name: '搜索标题或预期结果' }).fill('部署清单');
 
-    const switcherTrigger = workbenchPage.locator('.workspace-switcher');
+    const switcherTrigger = workbenchPage.getByRole('button', { name: '切换工作空间' });
     const switcherPopup = workbenchPage.locator('.workspace-switcher-popup:not(.ant-dropdown-hidden)');
-    await switcherTrigger.click();
-    await switcherPopup.waitFor({ state: 'visible' });
-    assert.equal(await switcherPopup.locator('[data-action="open-workspace-tasks"]').count(), 0);
-    await switcherPopup.locator('[data-action="open-workspace-catalog"]').waitFor({ state: 'visible' });
-    await switcherPopup.locator(`[data-workbench-workspace-option="${workspaceFilterId}"]`).click();
-    await workbenchPage.locator(`[data-workspace-filter="${workspaceFilterId}"][aria-pressed="true"]`).waitFor();
-    const afterTopbarSelect = new URL(workbenchPage.url());
-    assert.equal(afterTopbarSelect.pathname, '/development-workbench');
-    assert.equal(afterTopbarSelect.searchParams.get('workspace'), workspaceFilterId);
-    assert.equal(afterTopbarSelect.searchParams.get('status'), 'all');
-    assert.equal(afterTopbarSelect.searchParams.get('q'), '部署清单');
-    assert.equal((await shellWorkspaceName.innerText()).trim(), 'browser-e2e');
-    await workbenchPage.getByRole('link', { name: '部署清单接手任务', exact: true }).waitFor();
-
-    await switcherTrigger.click();
-    await switcherPopup.waitFor({ state: 'visible' });
-    await switcherPopup.locator('[data-action="open-workspace-tasks"]').waitFor({ state: 'visible' });
-    await switcherPopup.locator('[data-workbench-workspace-option="all"]').click();
-    await workbenchPage.locator('[data-workspace-filter="all"][aria-pressed="true"]').waitFor();
-    const afterTopbarAll = new URL(workbenchPage.url());
-    assert.equal(afterTopbarAll.pathname, '/development-workbench');
-    assert.equal(afterTopbarAll.searchParams.has('workspace'), false);
-    assert.equal(afterTopbarAll.searchParams.get('status'), 'all');
-    assert.equal(afterTopbarAll.searchParams.get('q'), '部署清单');
+    const topWorkbench = workbenchPage.locator('.development-mode-navigation').getByRole('link', { name: '工作台', exact: true });
+    const chooseWorkspace = async (id: string) => {
+      await switcherTrigger.click();
+      await switcherPopup.locator(`[data-workspace-navigation="${id}"]`).click();
+    };
+    await chooseWorkspace(workspaceId);
+    await workbenchPage.waitForURL(`${origin}/workspaces/${workspaceId}/tasks`);
+    await workbenchPage.getByText('browser-e2e', { exact: true }).and(shellWorkspaceName).waitFor();
+    await topWorkbench.click();
+    await workbenchPage.locator('[data-workspace-filter="unassigned"][aria-pressed="true"]').waitFor();
+    const afterReturn = new URL(workbenchPage.url());
+    assert.equal(afterReturn.pathname, '/development-workbench');
+    assert.equal(afterReturn.searchParams.get('workspace'), 'unassigned');
+    assert.equal(afterReturn.searchParams.get('status'), 'all');
+    assert.equal(afterReturn.searchParams.get('q'), '部署清单');
     assert.equal((await shellWorkspaceName.innerText()).trim(), '全部工作空间');
+
+    await chooseWorkspace('all');
+    await workbenchPage.waitForURL(`${origin}/?catalog=1`);
+    await workbenchPage.getByRole('button', { name: '添加工作空间', exact: true }).waitFor();
+    await topWorkbench.click();
+    await workbenchPage.locator('[data-workspace-filter="unassigned"][aria-pressed="true"]').waitFor();
 
     await workbenchPage.getByRole('searchbox', { name: '搜索标题或预期结果' }).fill('');
     await workbenchPage.locator('[data-workspace-filter="unassigned"]').click();
@@ -229,23 +226,25 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
 
     await workbenchPage.goto(origin + '/development-workbench?' + new URLSearchParams({ embed: 'cindy', locate: decisionTask.id }));
     await workbenchPage.locator(`[data-workspace-filter="${workspaceFilterId}"][aria-pressed="true"]`).waitFor();
-    assert.equal((await shellWorkspaceName.innerText()).trim(), 'browser-e2e');
+    assert.equal((await shellWorkspaceName.innerText()).trim(), '全部工作空间');
     await workbenchPage.getByRole('button', { name: '返回原筛选', exact: true }).click();
     await workbenchPage.locator('[data-workspace-filter="unassigned"][aria-pressed="true"]').waitFor();
     assert.equal(new URL(workbenchPage.url()).searchParams.get('workspace'), 'unassigned');
-    assert.equal((await shellWorkspaceName.innerText()).trim(), '未关联');
+    assert.equal((await shellWorkspaceName.innerText()).trim(), '全部工作空间');
 
     await workbenchPage.locator(`[data-workspace-filter="${workspaceFilterId}"]`).click();
     await workbenchPage.locator(`[data-workspace-filter="${workspaceFilterId}"][aria-pressed="true"]`).waitFor();
-    await switcherTrigger.click();
-    await switcherPopup.waitFor({ state: 'visible' });
-    await switcherPopup.locator('[data-action="open-workspace-tasks"]').click();
-    await workbenchPage.waitForURL(`${origin}/workspaces/${workspaceId}/tasks`);
-    assert.equal((await shellWorkspaceName.innerText()).trim(), 'browser-e2e');
-    await switcherTrigger.click();
-    await switcherPopup.waitFor({ state: 'visible' });
-    await switcherPopup.locator('.ant-dropdown-menu-item').filter({ hasText: '全部工作空间' }).click();
-    await workbenchPage.waitForURL(`${origin}/?catalog=1`);
+    const topbar = workbenchPage.locator('.development-topbar');
+    assert.equal(await topbar.getByRole('button', { name: 'Agent', exact: true }).count(), 0);
+    assert.equal(await topbar.getByRole('button', { name: '工作空间', exact: true }).count(), 0);
+    await chooseWorkspace(workspaceId);
+    await workbenchPage.waitForURL(`${origin}/workspaces/${workspaceId}/tasks?embed=cindy`);
+    await workbenchPage.getByText('browser-e2e', { exact: true }).and(shellWorkspaceName).waitFor();
+    await chooseWorkspace('all');
+    await workbenchPage.waitForURL(`${origin}/?catalog=1&embed=cindy`);
+    await topWorkbench.click();
+    await workbenchPage.locator(`[data-workspace-filter="${workspaceFilterId}"][aria-pressed="true"]`).waitFor();
+    assert.equal(new URL(workbenchPage.url()).searchParams.get('embed'), 'cindy');
   });
 
   await t.test('工作概览展示活跃任务与待回应事项，提交回应后保存到工作摘要并移出待回应列表', async () => {

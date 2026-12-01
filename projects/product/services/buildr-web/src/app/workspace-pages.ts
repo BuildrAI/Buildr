@@ -1,3 +1,4 @@
+import type { WorkbenchPagePin } from '../../build/generated/workbench-dto';
 import { navigationState } from './navigation.ts';
 
 export type PageTabKind = "dir" | "proj" | "svc";
@@ -101,11 +102,11 @@ export function tabForPath(
       services: "服务目录",
       repositories: "代码库目录",
       "connection-skills": "连接",
-      skills: "技能",
+      skills: "技能目录",
       articles: "文章",
       tasks: "任务",
     };
-    if (parts.length === 1 && names[area])
+    if (parts.length === 1 && Object.hasOwn(names, area))
       return { key: `dir:${area}`, kind: "dir", title: names[area], path };
     if (
       area === "knowledge" &&
@@ -174,6 +175,32 @@ export function parseTabs(id: string, raw: string | null): WorkspacePageTab[] {
   } catch {
     return [];
   }
+}
+
+/** Only fixed page identities and their open state cross guest or origin lifetimes. */
+export function serializePagePins(id: string, pinnedTabs: WorkspacePageTab[], tabs: WorkspacePageTab[], locallyOpenPin: string | null = null): WorkbenchPagePin[] {
+  const prefix = `/workspaces/${id}/`;
+  const openKeys = new Set(tabs.map(tab => tab.key));
+  return pinnedTabs.flatMap(tab => {
+    const route = tab.path.slice(prefix.length).split('/').map(decodeURIComponent).join('/');
+    if (route.length > 256 || (tab.kind === 'proj' && !/^(?:projects|knowledge\/project)\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(route))) return [];
+    return [{ route, open: openKeys.has(tab.key) && tab.key !== locallyOpenPin, ...(tab.kind === 'proj' && tab.title.trim() ? { title: tab.title.slice(0, 200) } : {}) }];
+  });
+}
+
+export function restorePagePins(id: string, tabs: WorkspacePageTab[], items: WorkbenchPagePin[], current: WorkspacePageTab | null, keepActiveLocally = false) {
+  const saved = items.flatMap(item => {
+    const tab = tabForPath(id, `/workspaces/${id}/${item.route}`);
+    return tab ? [{ tab: { ...tab, title: item.title || tab.title }, open: item.open }] : [];
+  });
+  const locallyOpenPin = keepActiveLocally && current && saved.some(item => !item.open && item.tab.key === current.key) ? current.key : null;
+  const visible = saved.filter(item => item.open || item.tab.key === current?.key);
+  const closedKeys = new Set(saved.filter(item => !item.open && item.tab.key !== current?.key).map(item => item.tab.key));
+  const open = tabs.filter(tab => !closedKeys.has(tab.key));
+  const openKeys = new Set(open.map(tab => tab.key));
+  const reopened = visible.filter(item => !openKeys.has(item.tab.key)).map(item => current?.key === item.tab.key ? { ...current, title: item.tab.title } : item.tab);
+  const pinnedTabs = saved.map(item => item.tab);
+  return { tabs: orderPageTabs([...open, ...reopened], pinnedTabs), pinnedTabs, locallyOpenPin };
 }
 
 export function moveTab<T extends { key: string }>(

@@ -13,7 +13,7 @@ const tools = {
   'source-control': {title: '源代码管理', icon: <ApartmentOutlined />},
 };
 type Tool = keyof typeof tools;
-type Mode = 'workbench' | 'workspace';
+type Mode = 'agent' | 'workbench' | 'workspace';
 type HeaderLayout = {mode: Mode; onModeChange(mode: Mode): void};
 
 export function DevelopmentHarnessShell({header, children, conversation, workspaceId, workspaceName, workspaceOnly = false}: {
@@ -33,11 +33,13 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   const [tool, setTool] = useState<Tool>();
   const management = useRef<Location | null>(null), toolLocations = useRef<Partial<Record<Tool, Location>>>({});
   const previous = useRef(location);
+  const workspaceLocation = useRef<Location | null>(null);
   const modeTransition = useRef(false);
   const lastWorkspace = useRef(workspaceId);
   const expectedToolRoute = useRef<string | null>(null);
   const desktopSidebar = useDesktopNativeSidebar();
   const workbench = !workspaceOnly && context.open && context.full;
+  const workbenchRoute = location.pathname === '/development-workbench';
   const effectiveToolsOpen = toolsOpen && !desktopSidebar;
   const scopeId = context.conversation?.workspaceId;
   const codePath = workspaceId ? `/workspaces/${workspaceId}/code/` : '';
@@ -52,6 +54,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     previous.current = location;
     const fromMode = modeTransition.current;
     modeTransition.current = false;
+    if (!workbench && !workbenchRoute) workspaceLocation.current = location;
     if (changedWorkspace) {
       lastWorkspace.current = workspaceId;
       management.current = null;
@@ -73,26 +76,36 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
       setTool(routeTool);
       setTabs(old => old.includes(routeTool) ? old : [...old, routeTool]);
     }
-  }, [location, workspaceId, workbench, toolsOpen, launcher, routeTool, context.setFull]);
+  }, [location, workspaceId, workbench, workbenchRoute, toolsOpen, launcher, routeTool, context.setFull]);
 
   const go = (entry: Location) => {
     expectedToolRoute.current = entry.pathname;
     navigate({pathname: entry.pathname, search: entry.search, hash: entry.hash}, {state: entry.state});
   };
   const selectMode = (mode: Mode) => {
-    if (workspaceOnly && mode === 'workbench') return;
-    const next = mode === 'workbench';
-    if (next === workbench) return;
-    modeTransition.current = true;
-    if (next) {
+    if (mode === 'workbench') {
+      if (workbench) context.setFull(false);
+      return;
+    }
+    if (workspaceOnly) return;
+    if (mode === 'agent') {
+      if (workbench) return;
+      modeTransition.current = true;
       management.current = location;
       context.setFull(true);
       const entry = tool && toolLocations.current[tool];
       if (toolsOpen && !launcher && fileScopeReady && entry && entry.key !== location.key) go(entry);
-    } else {
-      context.setFull(false);
-      const entry = management.current;
-      if (entry && entry.key !== location.key) go(entry);
+      return;
+    }
+    if (!workbench && !workbenchRoute) return;
+    modeTransition.current = true;
+    if (workbench) context.setFull(false);
+    const entry = workbench ? management.current : location;
+    if (entry?.pathname === '/development-workbench') {
+      if (workspaceLocation.current) go(workspaceLocation.current);
+      else navigate('/?catalog=1');
+    } else if (entry && entry.key !== location.key) {
+      go(entry);
     }
   };
   const activateTool = (id: Tool) => {
@@ -124,9 +137,9 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   return <div className={'development-work-environment-shell app-shell' + (workbench ? ' is-workbench' : ' is-workspace')
     + (workspaceOnly ? ' is-workspace-only' : '') + (workbench && effectiveToolsOpen ? ' has-workbench-tools' : '') + (!context.open ? ' is-conversation-collapsed' : '') + (context.side === 'left' ? ' is-conversation-left' : '')}
     style={{'--development-conversation-width': `${context.width}px`} as CSSProperties}>
-    {header({mode: workbench ? 'workbench' : 'workspace', onModeChange: selectMode})}
+    {header({mode: workbench ? 'agent' : workbenchRoute ? 'workbench' : 'workspace', onModeChange: selectMode})}
     <div className="development-shell-body">
-      <div className="development-conversation-slot">{conversation(headerAction)}</div>
+      <div className="development-conversation-slot" hidden={workspaceOnly || (workbenchRoute && !workbench)}>{conversation(headerAction)}</div>
       <section className="development-engineering-region" id="development-conversation-workspace" aria-label={workbench ? '对话工作区' : '工作空间管理'} hidden={workbench && !effectiveToolsOpen}>
         {workbench && effectiveToolsOpen && <><header className="harness-workspace-bar">
           {tabs.length ? <div className="harness-workspace-tabs" aria-label="已打开的工作区模块">{tabs.map(id => <div key={id} className={'harness-workspace-tab' + (!launcher && id === tool ? ' is-active' : '')}>
