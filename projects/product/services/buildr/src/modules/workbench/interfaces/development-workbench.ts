@@ -91,6 +91,12 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           reference, href: workbenchFocusHref(trustedOrigin, reference),
         }, webProfile) };
       }
+      const statusRoute = pathname.match(/^\/api\/v1\/development-workbench\/tasks\/([a-f0-9-]{36})\/status$/);
+      if (statusRoute && request.method === 'PATCH') {
+        authorizeWrite();
+        if (searchParams.size) throw workTaskError('只有工作台任务列表接受查询参数。');
+        return { status: 200, body: application.changeStatus(statusRoute[1], await readJsonBody(131072)) };
+      }
       const route = pathname.match(/^\/api\/v1\/development-workbench\/tasks(?:\/([a-f0-9-]{36}))?$/);
       if (!route) return null;
       const [, id] = route;
@@ -122,11 +128,13 @@ export function developmentWorkbenchCli(application: Application, verifyWebOrigi
       '       buildr development-workbench related --input <JSON> [--json]',
       '       buildr development-workbench create --input <JSON> [--json]',
       '       buildr development-workbench update <id> --input <JSON> [--json]',
+      '       buildr development-workbench change-status <id> --input <JSON> [--json]',
       'list: {workspace?: "all"|"unassigned"|<workspaceId>, q?, status?: "todo"|"active"|"review"|"completed"|"abandoned"|"open"|"all", limit?: 1–100, cursor?}',
       'reference: 只读返回已有任务的 {id, reference}。--link 核对当前配置的运行实例，并返回可供 Cindy 使用的 href。',
       'create: {title, expected, status?: "todo"|"active", workspaceIds?: [<workspaceId>, ...], requestId?}; 默认待办，原创建请求重试沿用 requestId。',
       'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance"|"decision", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, workspaceIds?: [<workspaceId>, ...], addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?}, removeExecutionSession?: {sessionId, deviceId?}, addFormalTask?: {workspaceId, taskId}, removeFormalTask?: {workspaceId, taskId}}',
       '任务资料：update 使用当前 expectedRevision，逐项提交 addMaterial: {workspaceId, path, label, description?}、editMaterial: {id, label, description?} 或 removeMaterial: <material-id>。',
+      'change-status: 显式手动修改状态，输入 {expectedRevision, status: "todo"|"active"|"acceptance"|"decision"|"completed"|"abandoned", reason?}。待验收、需决策、完成和取消须提供对应说明；任务重新打开时保留已有结论。',
       '资料来源须为已登记工作空间 .buildr/local/artifacts/ 下的相对路径，支持 Markdown、SQL、.txt。read 返回 materials 的关联 ID，解除关联保留原文件。',
       'related: {workspaceId, taskId}；按已核实的正式任务查询关联工作台。详情的 formalTasks 包含当前来源名称和状态或不可访问原因。',
       '同一设备与会话标识重加可更正显示名。removeExecutionSession 仅解除任务关联，会话历史保留。证据及历史链接使用 addLink。',
@@ -159,6 +167,7 @@ export function developmentWorkbenchCli(application: Application, verifyWebOrigi
       }
       else if (action === 'create' && args.length === 2 && args[0] === '--input') result = application.create(parseInput(args[1]));
       else if (action === 'update' && args.length === 3 && args[1] === '--input') result = application.update(args[0], parseInput(args[2]));
+      else if (action === 'change-status' && args.length === 3 && args[1] === '--input') result = application.changeStatus(args[0], parseInput(args[2]));
       else throw workTaskError('请使用 buildr help development-workbench 查看工作台命令和参数。');
       console.log(JSON.stringify(result, null, 2));
       return result;

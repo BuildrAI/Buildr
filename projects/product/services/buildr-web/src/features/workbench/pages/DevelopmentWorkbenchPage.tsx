@@ -2,12 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Alert, App, Button, Dropdown, Empty, Input, Modal, Radio, Select, Skeleton } from 'antd';
 import { CloseOutlined, CopyOutlined, DownOutlined, EditOutlined, PlusOutlined, RollbackOutlined, SearchOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api } from '../../../api';
+import { api, type ApiError } from '../../../api';
 import { useAppShell } from '../../../app/AppShellContext';
 import { DrawerShell } from '../../../components/DrawerShell';
 import { RefreshButton } from '../../../components/RefreshButton';
 import { copyText } from '../../../lib/copyText';
-import { taskStatusLabel } from '../../../lib/taskLabels';
 import { associationWorkspaces, type AssociationWorkspace } from '../../harness-ui/conversation-association-client';
 import { TaskStatusTabs } from '../../task/components/TaskFilters';
 import { CompactTaskTable } from '../../task/components/TaskTable';
@@ -61,6 +60,17 @@ type FormMode = 'create' | 'edit';
 type RestorableFilters = { workspace: string; status: StatusFilter; search: string; targetTitle: string };
 type AttentionModalState = { kind: WorkAttentionKind; reason: string } | null;
 type OutcomeModalState = { status: 'completed' | 'abandoned'; summary: string } | null;
+type ManualStatus = WorkSummary['status'] | WorkAttentionKind;
+type StatusChange = { expectedRevision: number; status: ManualStatus; reason?: string };
+
+const manualStatuses: { value: ManualStatus; label: string; reasonLabel?: string }[] = [
+  { value: 'todo', label: '待办' },
+  { value: 'active', label: '进行中' },
+  { value: 'acceptance', label: '待验收', reasonLabel: '验收说明' },
+  { value: 'decision', label: '需决策', reasonLabel: '决策说明' },
+  { value: 'completed', label: '已完成', reasonLabel: '完成结论' },
+  { value: 'abandoned', label: '已取消', reasonLabel: '取消原因' },
+];
 
 const endpoint = '/api/v1/development-workbench/tasks';
 const statuses = [
@@ -78,14 +88,12 @@ function readFilters(params: URLSearchParams): { workspace: string; status: Stat
   };
 }
 
-const statusLabel = (task: Pick<WorkSummary, 'status' | 'attention'>) => {
-  if (task.status === 'abandoned') return '已取消';
-  if (task.status === 'active' && task.attention?.kind === 'decision') return '需决策';
-  if (task.status === 'active' && task.attention?.kind === 'acceptance') return '待验收';
-  return taskStatusLabel(task.status);
-};
 const isWaiting = (task: Pick<WorkSummary, 'status' | 'attention'>) =>
   task.status === 'active' && (task.attention?.kind === 'acceptance' || task.attention?.kind === 'decision');
+const taskStatus = (task: Pick<WorkSummary, 'status' | 'attention'>): ManualStatus =>
+  task.status === 'active' && task.attention ? task.attention.kind : task.status;
+const statusLabel = (task: Pick<WorkSummary, 'status' | 'attention'>) =>
+  manualStatuses.find(({ value }) => value === taskStatus(task))?.label ?? task.status;
 const canEdit = (task: Pick<WorkSummary, 'status'>) => task.status === 'todo' || task.status === 'active';
 const errorText = (error: unknown) => error instanceof Error ? error.message : '工作台请求失败。';
 const taskEndpoint = (id: string) => endpoint + '/' + encodeURIComponent(id);
@@ -568,6 +576,68 @@ function DetailAttentionCard({ task, onCommit }: {
   </section>;
 }
 
+function WorkStatusForm({ task, onSave, onClose, onRefresh }: {
+  task: WorkSummary;
+  onSave(change: StatusChange): Promise<void>;
+  onClose(): void;
+  onRefresh(): void;
+}) {
+  const [status, setStatus] = useState<ManualStatus>();
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [error, setError] = useState('');
+  const currentStatus = taskStatus(task);
+  const reasonLabel = manualStatuses.find(option => option.value === status)?.reasonLabel;
+  const canSave = status && status !== currentStatus && (!reasonLabel || reason.trim()) && !conflict;
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!canSave || !status || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onSave({
+        expectedRevision: task.revision,
+        status,
+        ...(reasonLabel ? { reason: reason.trim() } : {}),
+      });
+    } catch (cause) {
+      setConflict((cause as ApiError | undefined)?.status === 409);
+      setError(errorText(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <Modal open title="修改状态" width={420} footer={null} onCancel={onClose}
+    closable={!saving} keyboard={!saving} maskClosable={false}>
+    <form className="development-work-form" onSubmit={event => void submit(event)}>
+      <div>当前状态 <strong>{statusLabel(task)}</strong></div>
+      <label>目标状态
+        <Select<ManualStatus> aria-label="目标状态" value={status} placeholder="选择状态"
+          options={manualStatuses.map(({ value, label }) => ({ value, label, disabled: currentStatus === value }))}
+          disabled={saving || conflict} onChange={next => {
+            setStatus(next);
+            setReason('');
+            setError('');
+          }} />
+      </label>
+      {reasonLabel && <label>{reasonLabel}
+        <Input.TextArea required rows={3} maxLength={10000} disabled={saving || conflict}
+          value={reason} onChange={event => setReason(event.target.value)} />
+      </label>}
+      {error && <Alert type="error" showIcon message={error} />}
+      <div className="development-work-actions">
+        <Button disabled={saving} onClick={onClose}>取消</Button>
+        {conflict ? <Button type="primary" onClick={onRefresh}>返回并刷新</Button>
+          : <Button type="primary" danger={status === 'abandoned'} htmlType="submit"
+            loading={saving} disabled={!canSave}>保存</Button>}
+      </div>
+    </form>
+  </Modal>;
+}
+
 function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
   id: string;
   reload: number;
@@ -581,6 +651,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
   const [error, setError] = useState('');
   const [savingAction, setSavingAction] = useState(false);
   const [editing, setEditing] = useState<WorkTask | null>(null);
+  const [statusEditing, setStatusEditing] = useState<WorkSummary | null>(null);
   const [attentionModal, setAttentionModal] = useState<AttentionModalState>(null);
   const [outcomeModal, setOutcomeModal] = useState<OutcomeModalState>(null);
 
@@ -627,8 +698,8 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
     else void message.error('未能复制任务链接，请重试。');
   }
 
-  async function patchTask(payload: Record<string, unknown>) {
-    const saved = await api(taskEndpoint(id), { method: 'PATCH', body: JSON.stringify(payload) }) as WorkTask;
+  async function patchTask(payload: Record<string, unknown>, path = taskEndpoint(id)) {
+    const saved = await api(path, { method: 'PATCH', body: JSON.stringify(payload) }) as WorkTask;
     setTask(current => current && current.revision > saved.revision ? current : saved);
     onSaved();
   }
@@ -662,6 +733,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
   const waiting = isWaiting(task);
   const menuItems = [
     ...(canEdit(task) ? [{ key: 'edit', icon: <EditOutlined aria-hidden />, label: '编辑任务' }] : []),
+    { key: 'change-status', label: '修改状态' },
     ...(task.status === 'active' && !task.attention ? [
       { key: 'mark-acceptance', label: '标记待验收' },
       { key: 'mark-decision', label: '标记需决策' },
@@ -679,8 +751,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
       <div className="development-detail-title">
         <h2>{task.title}</h2>
         <div className="development-detail-meta">
-          {waiting ? <span className="development-detail-state-text">进行中</span>
-            : <span className={'lifecycle-badge ' + task.status}>{statusLabel(task)}</span>}
+          <WorkStatus task={task} />
           <WorkspaceBadges task={task} />
         </div>
       </div>
@@ -690,6 +761,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
         <WorkDetailMenu label="任务操作" menu={{ items: menuItems, onClick: ({ key }) => {
           if (key === 'copy') void copyTaskLink();
           else if (key === 'edit') setEditing(task);
+          else if (key === 'change-status') setStatusEditing(task);
           else if (key === 'mark-acceptance') setAttentionModal({ kind: 'acceptance', reason: '' });
           else if (key === 'mark-decision') setAttentionModal({ kind: 'decision', reason: '' });
           else if (key === 'complete') setOutcomeModal({ status: 'completed', summary: '' });
@@ -699,7 +771,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
     </header>
     {waiting && <DetailAttentionCard task={task} onCommit={patchTask} />}
     {task.result?.summary.trim() && <section className="development-detail-result">
-      <h3>{task.status === 'abandoned' ? '取消原因' : '完成结论'}</h3>
+      <h3>{canEdit(task) ? '此前结论' : task.status === 'abandoned' ? '取消原因' : '完成结论'}</h3>
       <p>{task.result.summary}</p>
     </section>}
     <WorkMaterialsSection taskUrl={taskEndpoint(id)} links={task.links} materials={task.materials}
@@ -725,6 +797,16 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
       onClose={() => setEditing(null)} onSaved={saved => {
         setTask(current => current && current.revision > saved.revision ? current : saved);
         setEditing(null);
+        onSaved();
+      }} />}
+    {statusEditing && <WorkStatusForm task={statusEditing}
+      onClose={() => setStatusEditing(null)}
+      onSave={async change => {
+        await patchTask(change, taskEndpoint(id) + '/status');
+        setStatusEditing(null);
+      }}
+      onRefresh={() => {
+        setStatusEditing(null);
         onSaved();
       }} />}
     {attentionModal && <Modal open footer={null} onCancel={() => setAttentionModal(null)}

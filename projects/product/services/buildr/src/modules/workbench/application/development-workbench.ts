@@ -599,11 +599,27 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     return publicTask(task);
   }
 
+  function readForUpdate(id: string, expectedRevision: unknown): StoredWorkTask {
+    if (!Number.isSafeInteger(expectedRevision)) throw workTaskError('请提供已读版本和本次修改。');
+    const current = readStored(id);
+    if (expectedRevision !== current.revision) throw workTaskError('任务已变化，请重新读取。', 409);
+    return current;
+  }
+
+  function saveUpdate(current: StoredWorkTask, task: StoredWorkTask): WorkTask {
+    if (JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
+    task.revision += 1;
+    task.updatedAt = new Date().toISOString();
+    const result = useDatabase(true, db => db.prepare('UPDATE workbench_tasks SET revision = ?, updated_at = ?, body = ? WHERE id = ? AND revision = ?')
+      .run(task.revision, task.updatedAt, JSON.stringify(task), current.id, current.revision));
+    if (!result?.changes) throw workTaskError('任务已变化，请重新读取。', 409);
+    return publicTask(task);
+  }
+
   function update(id: string, input: unknown): WorkTask {
     const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'workspaceIds', 'addLink', 'addExecutionSession', 'removeExecutionSession', 'addFormalTask', 'removeFormalTask', 'addMaterial', 'editMaterial', 'removeMaterial']);
-    if (!Number.isSafeInteger(value.expectedRevision) || Object.keys(value).length === 1) throw workTaskError('请提供已读版本和本次修改。');
-    const current = readStored(id);
-    if (value.expectedRevision !== current.revision) throw workTaskError('任务已变化，请重新读取。', 409);
+    if (Object.keys(value).length === 1) throw workTaskError('请提供已读版本和本次修改。');
+    const current = readForUpdate(id, value.expectedRevision);
     const status = applyTransition(current.status, value.status);
     const closing = value.status === 'completed' || value.status === 'abandoned';
     if (!closing && value.result !== undefined) throw workTaskError('只有完成或取消时可记录结论。');
@@ -631,14 +647,37 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       materials: updateMaterials(current.materials, value),
       ...(resultSummary ? { result: { summary: resultSummary } } : {}),
     };
-    if (JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
-    task.revision += 1;
-    task.updatedAt = new Date().toISOString();
-    const result = useDatabase(true, db => db.prepare('UPDATE workbench_tasks SET revision = ?, updated_at = ?, body = ? WHERE id = ? AND revision = ?')
-      .run(task.revision, task.updatedAt, JSON.stringify(task), id, current.revision));
-    if (!result?.changes) throw workTaskError('任务已变化，请重新读取。', 409);
-    return publicTask(task);
+    return saveUpdate(current, task);
   }
 
-  return { create, read, readMaterial, list, update, referenceFor, readReference, locate, locateInList, related };
+  function changeStatus(id: string, input: unknown): WorkTask {
+    const value = fields(input, ['expectedRevision', 'status', 'reason']);
+    const current = readForUpdate(id, value.expectedRevision);
+    const { status, reason } = value;
+    switch (status) {
+      case 'acceptance':
+      case 'decision':
+        return saveUpdate(current, {
+          ...current,
+          status: 'active',
+          attention: applyAttention(undefined, { kind: status, reason }, 'active'),
+        });
+      case 'completed':
+      case 'abandoned':
+        return saveUpdate(current, {
+          ...current,
+          status,
+          attention: undefined,
+          result: { summary: text(reason, 10000, status === 'completed' ? '完成结论' : '取消原因') },
+        });
+      case 'todo':
+      case 'active':
+        if (reason !== undefined) throw workTaskError('待办和进行中无需填写说明。');
+        return saveUpdate(current, { ...current, status, attention: undefined });
+      default:
+        throw workTaskError('任务状态变更无效。');
+    }
+  }
+
+  return { create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

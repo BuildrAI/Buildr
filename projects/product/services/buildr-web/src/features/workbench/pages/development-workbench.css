@@ -154,7 +154,6 @@
   overflow-wrap: anywhere;
 }
 .development-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-.development-detail-state-text { font-size: var(--font-size-meta); color: var(--soft-muted); }
 .development-work-reading .development-detail-title .lifecycle-badge { color: var(--soft-ink); }
 .development-detail-tools-group { display: flex; align-items: center; gap: 4px; flex: none; }
 .development-detail-tools { flex: none; }

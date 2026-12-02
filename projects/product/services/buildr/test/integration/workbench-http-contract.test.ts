@@ -413,6 +413,107 @@ test('开发工作台 HTTP 接口支持工作空间筛选、决策类型与带�
 });
 
 
+test('工作台手动改状态通过 HTTP 与 CLI 共用版本和记录，重开后保留原交付依据', async (t) => {
+  const { base, root } = taskRecordFixture(t, 'development-workbench-manual-status');
+  const dataRoot = path.join(base, 'manual-status-app-data');
+  const previous = process.env.BUILDR_APP_DATA_DIR;
+  process.env.BUILDR_APP_DATA_DIR = dataRoot;
+  t.after(() => { if (previous === undefined) delete process.env.BUILDR_APP_DATA_DIR; else process.env.BUILDR_APP_DATA_DIR = previous; });
+  const runtime = createRuntime();
+  const instance = createLocalWorkspaceServer(runtime, { targetRoot: root });
+  t.after(instance.shutdown);
+  const { url, sessionToken, initialWorkspaceId: workspaceId } = await instance.ready;
+  const endpoint = `${url}/api/v1/development-workbench/tasks`;
+  const headers = { origin: url, 'x-buildr-session': sessionToken, 'content-type': 'application/json' };
+  const request = (suffix = '', method = 'GET', input?: unknown) => fetch(endpoint + suffix, {
+    method, headers, ...(input === undefined ? {} : { body: JSON.stringify(input) }),
+  });
+  const formalTask = runtime.createTask(root, {
+    taskId: 'deployment-check', title: '正式部署检查', intent: '记录开发交付',
+    status: 'active', projects: ['demo'], services: [], changes: [],
+  });
+  const materialPath = '.buildr/local/artifacts/deployment.md';
+  const documentPath = path.join(root, materialPath);
+  const document = '# 隔离部署清单\n';
+  fs.mkdirSync(path.dirname(documentPath), { recursive: true });
+  fs.writeFileSync(documentPath, document);
+
+  const created = await request('', 'POST', { title: '开发交付', expected: '择时部署并核对', status: 'active', workspaceIds: [workspaceId] });
+  assert.equal(created.status, 201);
+  const task = await created.json();
+  const taskPath = '/' + task.id;
+  const statusPath = taskPath + '/status';
+  const changeStatus = (expectedRevision: number, status: string, reason?: string) =>
+    request(statusPath, 'PATCH', { expectedRevision, status, reason });
+  const readyForReview = { expectedRevision: task.revision, status: 'acceptance', reason: '请核对候选成果' };
+  const unauthorized = await fetch(endpoint + statusPath, { method: 'PATCH', headers: { origin: url, 'content-type': 'application/json' }, body: JSON.stringify(readyForReview) });
+  assert.equal(unauthorized.status, 403);
+  assert.equal((await changeStatus(task.revision, 'acceptance')).status, 400);
+  assert.equal((await changeStatus(task.revision, 'awaiting-deployment')).status, 400);
+  assert.equal((await request(statusPath, 'PATCH', { status: 'acceptance', reason: '缺少版本' })).status, 400);
+  assert.equal((await request(statusPath, 'PATCH', { ...readyForReview, title: '越过状态操作范围' })).status, 400);
+  const reviewing = await request(statusPath, 'PATCH', readyForReview);
+  assert.equal(reviewing.status, 200);
+  const review = await reviewing.json();
+  assert.equal(review.revision, task.revision + 1);
+  assert.equal(review.status, 'active');
+  assert.deepEqual(review.attention, { kind: 'acceptance', reason: readyForReview.reason });
+  const attached = await request(taskPath, 'PATCH', {
+    expectedRevision: review.revision,
+    addLink: { href: 'https://example.invalid/qa-revision', label: '候选提交' },
+    addMaterial: { workspaceId, path: materialPath, label: '部署清单' },
+    addExecutionSession: { sessionId: 'completed-execution', label: '原执行会话' },
+    addFormalTask: { workspaceId, taskId: 'deployment-check' },
+    progress: '开发完成',
+    nextStep: '等待部署窗口',
+  });
+  assert.equal(attached.status, 200, '普通更新继续维护原任务');
+  const closed = await request(taskPath, 'PATCH', {
+    expectedRevision: (await attached.json()).revision, status: 'completed', result: { summary: '开发已交付' },
+  });
+  assert.equal(closed.status, 200, '普通流转仍可完成任务');
+  const completed = await closed.json();
+  assert.equal(completed.attention, undefined);
+  assert.equal((await request(taskPath, 'PATCH', { expectedRevision: completed.revision, status: 'active' })).status, 409);
+  assert.equal((await changeStatus(review.revision, 'acceptance', '旧页面的验收要求')).status, 409);
+
+  const reason = '开发已交付，择时部署后按任务资料验收';
+  const cli = (...args: string[]) => runCliJsonInProcess(['development-workbench', ...args], 0, { env: { BUILDR_APP_DATA_DIR: dataRoot } });
+  const reopened = await cli('change-status', task.id, '--input', JSON.stringify({ expectedRevision: completed.revision, status: 'acceptance', reason }));
+  const { revision, updatedAt, ...details } = reopened;
+  const { revision: completedRevision, updatedAt: _priorUpdate, ...completedDetails } = completed;
+  assert.equal(revision, completedRevision + 1);
+  assert.ok(updatedAt);
+  assert.deepEqual(details, { ...completedDetails, status: 'active', attention: { kind: 'acceptance', reason } });
+  assert.equal(reopened.result.summary, '开发已交付');
+  assert.equal(reopened.materials.length, 1);
+  assert.equal(reopened.executionSessions.length, 1);
+  assert.equal(reopened.formalTasks[0].taskId, 'deployment-check');
+  assert.equal(runtime.inspectTask(root, 'deployment-check').recordDigest, formalTask.recordDigest);
+  assert.equal(fs.readFileSync(documentPath, 'utf8'), document);
+
+  const detail = await request(taskPath);
+  assert.equal(detail.status, 200);
+  const { href, ...read } = await detail.json();
+  assert.ok(href);
+  assert.deepEqual(read, reopened);
+  assert.deepEqual(await cli('read', task.id), reopened);
+  for (const [status, found] of [['review', true], ['open', true], ['completed', false], ['active', false]] as const) {
+    const response = await request('?' + new URLSearchParams({ status, workspace: workspaceId }));
+    assert.equal(response.status, 200);
+    const { tasks } = await response.json();
+    assert.equal(tasks.length, found ? 1 : 0, status);
+    if (found) {
+      assert.equal(tasks[0].id, task.id);
+      assert.equal(tasks[0].revision, reopened.revision);
+      assert.deepEqual(tasks[0].attention, reopened.attention);
+    }
+  }
+  const stale = await changeStatus(completed.revision, 'abandoned', '不能覆盖新版');
+  assert.equal(stale.status, 409);
+  assert.deepEqual(await cli('read', task.id), reopened);
+});
+
 test('页面固定偏好在本机配置内跨端口恢复，拒绝旧窗口覆盖及取消后回流', async (t) => {
   const { base, root } = taskRecordFixture(t, 'workbench-page-pins');
   const runtime = createRuntime();
