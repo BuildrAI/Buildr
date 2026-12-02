@@ -16,6 +16,7 @@ import { taskRecordFixture } from '../helpers/task-record-system-fixture.ts';
 import { WORKBENCH_HTTP_SCHEMAS, WORKBENCH_HTTP_VALIDATORS } from '../../src/modules/workbench/interfaces/http/workbench-http-schema.ts';
 import { checkWorkbenchDto } from '../../tools/codegen/contracts/workbench-dto.ts';
 import { createDevelopmentWorkbench } from '../../src/modules/workbench/application/development-workbench.ts';
+import { taskDraftUnsupported } from '../../src/modules/workbench/infrastructure/cindy-workbench.ts';
 import { developmentWorkbenchHttp } from '../../src/modules/workbench/interfaces/development-workbench.ts';
 
 after(() => cleanupLocalTaskLifecycleSystemContext());
@@ -260,7 +261,11 @@ test('开发工作台行操作要求真实关联，草稿只提交标题与原�
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-cindy-actions-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const app = createDevelopmentWorkbench(() => root);
-  const task = app.create({ title: '核对退款', expected: '内部证据摘要不能泄漏到草稿' });
+  const registeredFrom = { sessionId: 'registrar', deviceId: 'desk' };
+  const source = { title: '核对退款', expected: '内部证据摘要不能泄漏到草稿', registeredFrom, requestId: 'create-refund' };
+  const task = app.create(source);
+  assert.deepEqual(app.create(source), task);
+  assert.throws(() => app.create({ ...source, registeredFrom: { sessionId: 'different' } }), { status: 409 });
   const linked = app.update(task.id, {
     expectedRevision: task.revision, nextStep: '核对进展',
     addExecutionSession: { label: '执行核对', sessionId: 'real-session', deviceId: 'local' },
@@ -296,12 +301,12 @@ test('开发工作台行操作要求真实关联，草稿只提交标题与原�
     { sessionId: 'real-session', deviceId: 'local', available: true, workspaceName: 'Buildr 自举' },
   ] } });
   assert.deepEqual(await invoke('open', { sessionId: 'real-session' }), { status: 200, body: { navigationRequested: true } });
-  assert.deepEqual(await invoke('draft', { buddyId: 'cindy-default' }), { status: 200, body: { draftReady: true } });
+  assert.deepEqual(await invoke('draft', {}), { status: 200, body: { draftReady: true } });
   const reference = app.referenceFor(task.id);
   const href = 'http://127.0.0.1:45678/development-workbench?' + new URLSearchParams({ focus: reference });
   assert.deepEqual(calls, [['sessions', { targets: [{ sessionId: 'real-session', deviceId: 'local' }] }],
     ['open', { sessionId: 'real-session', deviceId: 'local' }],
-    ['draft', { buddyId: 'cindy-default', title: task.title, reference, href }]]);
+    ['task-draft', { title: task.title, reference, href, registeredFrom }]]);
   assert.deepEqual(app.read(reference), linked);
   assert.deepEqual(app.read(href), linked);
   const locate = (reference: string) => contribution.handleTopLevel({
@@ -355,8 +360,37 @@ test('开发工作台行操作要求真实关联，草稿只提交标题与原�
   });
   assert.deepEqual(refreshed?.body, { draftReady: true });
   const refreshedHref = origin + '/development-workbench?' + new URLSearchParams({ focus: reference });
-  assert.deepEqual(calls.at(-1), ['draft', { buddyId: 'cindy-default', title: updatedTitle, reference, href: refreshedHref }]);
+  assert.deepEqual(calls.at(-1), ['task-draft', { buddyId: 'cindy-default', title: updatedTitle, reference, href: refreshedHref, registeredFrom }]);
   assert.equal(app.read(refreshedHref).id, task.id);
+});
+
+test('旧 Cindy 桥接只允许为来源未知的旧任务显式选择，已登记的伙伴不会被替换', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-legacy-draft-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const app = createDevelopmentWorkbench(() => root);
+  const historical = app.create({ title: '旧任务', expected: '没有登记者' });
+  const known = app.create({ title: '新任务', expected: '有登记者', registeredFrom: { sessionId: 'original' } });
+  const buddies = [{ id: 'visible-bot', title: '其他伙伴' }];
+  const draftTargets: unknown[] = [];
+  const contribution = developmentWorkbenchHttp(app, async (action, input) => {
+    if (action === 'task-draft') throw Object.assign(new Error('旧桥接'), { code: taskDraftUnsupported });
+    if (action === 'buddies') return { buddies };
+    if (action === 'draft') {
+      draftTargets.push((input as { buddyId: string }).buddyId);
+      return { draftReady: true };
+    }
+    throw new Error('unexpected');
+  });
+  const invoke = (id: string, input: object = {}) => contribution.handleTopLevel({
+    request: { method: 'POST' }, pathname: `/api/v1/development-workbench/tasks/${id}/cindy/draft`,
+    trustedOrigin: 'http://127.0.0.1:45678', searchParams: new URLSearchParams(),
+    authorizeWrite() {}, readJsonBody: async () => input,
+  });
+  await assert.rejects(() => invoke(known.id), { code: taskDraftUnsupported });
+  assert.deepEqual((await invoke(historical.id))?.body, { requiresBuddySelection: true, buddies });
+  assert.deepEqual(draftTargets, []);
+  assert.deepEqual((await invoke(historical.id, { buddyId: 'visible-bot' }))?.body, { draftReady: true });
+  assert.deepEqual(draftTargets, ['visible-bot']);
 });
 
 test('开发工作台 HTTP 接口支持工作空间筛选、决策类型与带空间参数定位', async (t) => {

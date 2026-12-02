@@ -177,6 +177,62 @@ function WorkspaceBadges({ task }: { task: WorkSummary }) {
   </span>;
 }
 
+function useCindyWorkbenchActions() {
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const [error, setError] = useState('');
+  const [picker, setPicker] = useState<{ taskId: string; buddies: CindyBuddy[] } | null>(null);
+
+  async function run(operation: () => Promise<void>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    try { await operation(); }
+    catch (cause) { setError(errorText(cause)); }
+    finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  const open = (taskId: string, { sessionId, deviceId }: WorkSession) => run(async () => {
+    const result = await api(`${taskEndpoint(taskId)}/cindy/open`, {
+      method: 'POST', body: JSON.stringify({ sessionId, deviceId }),
+    }) as { navigationRequested?: boolean };
+    if (result.navigationRequested !== true) throw new Error('Cindy 没有确认打开会话。');
+  });
+
+  const add = (taskId: string, buddyId?: string) => run(async () => {
+    setPicker(null);
+    const result = await api(`${taskEndpoint(taskId)}/cindy/draft`, {
+      method: 'POST', body: JSON.stringify({ buddyId }),
+    }) as { draftReady?: boolean; requiresBuddySelection?: boolean; buddies?: CindyBuddy[] };
+    if (result.draftReady === true) return;
+    if (!buddyId && result.requiresBuddySelection === true && Array.isArray(result.buddies)) {
+      if (!result.buddies.length) throw new Error('当前 Cindy 实例没有可用的本机伙伴。');
+      setPicker({ taskId, buddies: result.buddies });
+      return;
+    }
+    throw new Error('Cindy 没有确认添加草稿。');
+  });
+
+  return { open, add, busy, error, picker, dismissError: () => setError(''), dismissPicker: () => setPicker(null) };
+}
+
+function CindyActionFeedback({ actions }: { actions: ReturnType<typeof useCindyWorkbenchActions> }) {
+  const { picker } = actions;
+  return <>
+    {actions.error && <Alert type="error" showIcon closable onClose={actions.dismissError} message={actions.error} />}
+    {picker && <Modal open title="加到哪个 Cindy 伙伴的草稿？" footer={null} onCancel={actions.dismissPicker}>
+      <div className="development-work-actions">
+        {picker.buddies.map(buddy => <Button key={buddy.id}
+          onClick={() => void actions.add(picker.taskId, buddy.id)}>{buddy.title}</Button>)}
+      </div>
+    </Modal>}
+  </>;
+}
+
 function CindyRowActions({ task, active, onOpenSession, onAdd }: {
   task: WorkSummary;
   active: boolean;
@@ -257,9 +313,7 @@ function WorkRows({ workspace, status, q, selected, located, taskHref, onFacets,
   const request = useRef<AbortController | null>(null);
   const tableRoot = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const [action, setAction] = useState<{ kind: 'error' | 'info'; message: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [picker, setPicker] = useState<{ task: WorkSummary; buddies: CindyBuddy[] } | null>(null);
+  const cindy = useCindyWorkbenchActions();
   const pinned = located && list?.nextCursor && !list.tasks.some(task => task.id === located.id) ? located : null;
   const hasRows = Boolean(list && (pinned || list.tasks.length));
   const locatedId = hasRows ? located?.id : undefined;
@@ -279,33 +333,6 @@ function WorkRows({ workspace, status, q, selected, located, taskHref, onFacets,
     observer.observe(tableRoot.current);
     return () => observer.disconnect();
   }, [hasRows]);
-
-  const sendAction = async (task: WorkSummary, kind: 'open' | 'draft', input: object) => {
-    const response = await api(`${taskEndpoint(task.id)}/cindy/${kind}`, {
-      method: 'POST', body: JSON.stringify(input),
-    }) as { navigationRequested?: boolean; draftReady?: boolean };
-    if (kind === 'draft' && response.draftReady !== true || kind === 'open' && response.navigationRequested !== true) {
-      throw new Error('Cindy 没有确认操作。');
-    }
-    setAction({ kind: 'info', message: kind === 'draft' ? '任务引用已加入 Cindy 草稿。' : '已请 Cindy 打开关联会话。' });
-  };
-  const runAction = async (operation: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    setAction(null);
-    try { await operation(); }
-    catch (cause) { setAction({ kind: 'error', message: errorText(cause) }); }
-    finally { setBusy(false); }
-  };
-  const pickBuddy = (task: WorkSummary) => runAction(async () => {
-    const result = await api(endpoint.replace(/\/tasks$/, '/cindy/buddies'), { headers: { 'x-buildr-session': '' } }) as { buddies: CindyBuddy[] };
-    if (!result.buddies.length) throw new Error('当前 Cindy 实例没有可用的本机伙伴。');
-    if (result.buddies.length === 1) {
-      await sendAction(task, 'draft', { buddyId: result.buddies[0].id });
-    } else {
-      setPicker({ task, buddies: result.buddies });
-    }
-  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -359,7 +386,7 @@ function WorkRows({ workspace, status, q, selected, located, taskHref, onFacets,
   const separateWorkspace = width >= 640;
   const separateStatus = width >= 560;
   return <>
-    {action && <Alert type={action.kind} showIcon closable onClose={() => setAction(null)} message={action.message} />}
+    <CindyActionFeedback actions={cindy} />
     <CompactTaskTable items={items} rowKey={task => task.id} activeTaskId={selected} onOpen={onOpen} rootRef={tableRoot} columns={[
       { title: '任务', key: 'task', render: (_value, task) => <div className="task-compact-copy">
         <div className="task-row-heading"><Link className="task-row-main" to={taskHref(task.id)}
@@ -376,18 +403,8 @@ function WorkRows({ workspace, status, q, selected, located, taskHref, onFacets,
       ...(separateWorkspace ? [{ title: '工作空间', key: 'workspace', width: 170, render: (_value: unknown, task: WorkSummary) => <WorkspaceBadges task={task} /> }] : []),
       ...(separateStatus ? [{ title: '状态', key: 'status', width: 108, render: (_value: unknown, task: WorkSummary) => <WorkStatus task={task} /> }] : []),
       { title: '操作', key: 'actions', width: separateStatus ? 188 : 94, render: (_value, task) => <CindyRowActions task={task}
-        active={busy} onAdd={() => void pickBuddy(task)} onOpenSession={session => void runAction(() => sendAction(task, 'open', {
-          sessionId: session.sessionId, deviceId: session.deviceId,
-        }))} /> },
+        active={cindy.busy} onAdd={() => void cindy.add(task.id)} onOpenSession={session => void cindy.open(task.id, session)} /> },
     ]} />
-    {picker && <Modal open title="加到哪个 Cindy 伙伴的草稿？" footer={null} onCancel={() => setPicker(null)}>
-      <div className="development-work-actions">
-        {picker.buddies.map((buddy, index) => <Button key={buddy.id} type={index === 0 ? 'primary' : 'default'} onClick={() => {
-          setPicker(null);
-          void runAction(() => sendAction(picker.task, 'draft', { buddyId: buddy.id }));
-        }}>{buddy.title}</Button>)}
-      </div>
-    </Modal>}
     {error && <Alert type="error" showIcon message={error} />}
     {list.nextCursor && <div className="task-load-more-state">
       <Button loading={loadingMore} onClick={() => void loadMore()}>查看更多任务</Button>
@@ -645,6 +662,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
   onSaved(): void;
 }) {
   const { message } = App.useApp();
+  const cindy = useCindyWorkbenchActions();
   const [task, setTask] = useState<WorkTask | null>(null);
   const [taskLink, setTaskLink] = useState<string>();
   const [pullRequests, setPullRequests] = useState<ReturnType<typeof executionSessionPullRequests>>();
@@ -717,19 +735,6 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
     await patchTask({ expectedRevision, ...change });
   }
 
-  async function openDetailSession(session: WorkSession) {
-    try {
-      const response = await api(`${taskEndpoint(id)}/cindy/open`, {
-        method: 'POST',
-        body: JSON.stringify(session.deviceId ? { sessionId: session.sessionId, deviceId: session.deviceId } : { sessionId: session.sessionId }),
-      }) as { navigationRequested?: boolean };
-      if (response.navigationRequested !== true) throw new Error('Cindy 没有确认打开会话。');
-      void message.success('已请 Cindy 打开关联会话。');
-    } catch (cause) {
-      void message.error(errorText(cause));
-    }
-  }
-
   const waiting = isWaiting(task);
   const menuItems = [
     ...(canEdit(task) ? [{ key: 'edit', icon: <EditOutlined aria-hidden />, label: '编辑任务' }] : []),
@@ -746,6 +751,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
   ];
 
   return <article className="task-detail-page development-work-reading" aria-label="任务详情">
+    <CindyActionFeedback actions={cindy} />
     {error && <Alert type="error" showIcon message={error} />}
     <header className="development-detail-header">
       <div className="development-detail-title">
@@ -756,6 +762,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
         </div>
       </div>
       <div className="development-detail-tools-group">
+        <Button size="small" disabled={cindy.busy} onClick={() => void cindy.add(id)}>加到对话</Button>
         {task.status === 'todo' && <Button size="small" loading={savingAction}
           onClick={() => void runQuickPatch({ expectedRevision: task.revision, status: 'active' })}>开始处理</Button>}
         <WorkDetailMenu label="任务操作" menu={{ items: menuItems, onClick: ({ key }) => {
@@ -791,7 +798,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
       </section>}
     </div>
     <ExecutionSessionSection sessions={task.executionSessions} pullRequests={pullRequests} revision={task.revision}
-      onUpdate={updateAssociation} onOpenSession={openDetailSession} />
+      onUpdate={updateAssociation} opening={cindy.busy} onOpenSession={session => cindy.open(id, session)} />
     <FormalTaskSection tasks={task.formalTasks} revision={task.revision} onUpdate={updateAssociation} />
     {editing && <WorkForm mode="edit" task={editing} registeredWorkspaces={registeredWorkspaces}
       onClose={() => setEditing(null)} onSaved={saved => {

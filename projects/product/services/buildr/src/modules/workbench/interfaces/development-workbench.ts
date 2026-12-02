@@ -1,5 +1,5 @@
 import { createDevelopmentWorkbench, workTaskError } from '../application/development-workbench.ts';
-import { cindyWorkbenchAction } from '../infrastructure/cindy-workbench.ts';
+import { cindyWorkbenchAction, taskDraftUnsupported } from '../infrastructure/cindy-workbench.ts';
 
 type Application = ReturnType<typeof createDevelopmentWorkbench>;
 
@@ -82,14 +82,28 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           if (!session) throw workTaskError('该会话没有关联到这项工作。', 404);
           return { status: 200, body: await cindy('open', { sessionId: session.sessionId, deviceId: session.deviceId }, webProfile) };
         }
-        if (Object.keys(input).length !== 1 || typeof input.buddyId !== 'string' || !/^[A-Za-z0-9_.-]{1,256}$/.test(input.buddyId)) {
+        const { buddyId } = input;
+        if (Object.keys(input).some(key => key !== 'buddyId')
+          || (Object.hasOwn(input, 'buddyId') && (typeof buddyId !== 'string' || !/^[A-Za-z0-9_.-]{1,256}$/.test(buddyId)))) {
           throw workTaskError('需要选择有效的 Cindy 伙伴。');
         }
         const reference = application.referenceFor(task.id);
-        return { status: 200, body: await cindy('draft', {
-          buddyId: input.buddyId, title: task.title.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim(),
+        const draft = {
+          title: task.title.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim(),
           reference, href: workbenchFocusHref(trustedOrigin, reference),
-        }, webProfile) };
+          ...(typeof buddyId === 'string' ? { buddyId } : {}),
+        };
+        try {
+          return { status: 200, body: await cindy('task-draft', {
+            ...draft, ...(task.registeredFrom ? { registeredFrom: task.registeredFrom } : {}),
+          }, webProfile) };
+        } catch (cause) {
+          if (task.registeredFrom || (cause as { code?: string } | null)?.code !== taskDraftUnsupported) throw cause;
+        }
+        // The old bridge accepts only an explicit user-selected recipient.
+        if (typeof buddyId === 'string') return { status: 200, body: await cindy('draft', draft, webProfile) };
+        const list = await cindy('buddies', undefined, webProfile) as { buddies: unknown };
+        return { status: 200, body: { requiresBuddySelection: true, buddies: list.buddies } };
       }
       const statusRoute = pathname.match(/^\/api\/v1\/development-workbench\/tasks\/([a-f0-9-]{36})\/status$/);
       if (statusRoute && request.method === 'PATCH') {
@@ -131,7 +145,7 @@ export function developmentWorkbenchCli(application: Application, verifyWebOrigi
       '       buildr development-workbench change-status <id> --input <JSON> [--json]',
       'list: {workspace?: "all"|"unassigned"|<workspaceId>, q?, status?: "todo"|"active"|"review"|"completed"|"abandoned"|"open"|"all", limit?: 1–100, cursor?}',
       'reference: 只读返回已有任务的 {id, reference}。--link 核对当前配置的运行实例，并返回可供 Cindy 使用的 href。',
-      'create: {title, expected, status?: "todo"|"active", workspaceIds?: [<workspaceId>, ...], requestId?}; 默认待办，原创建请求重试沿用 requestId。',
+      'create: {title, expected, status?: "todo"|"active", workspaceIds?: [<workspaceId>, ...], registeredFrom?: {sessionId, deviceId?}, requestId?}; registeredFrom 仅登记创建者已核实的 Cindy 伙伴会话。默认待办，原创建请求重试沿用 requestId。',
       'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance"|"decision", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, workspaceIds?: [<workspaceId>, ...], addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?}, removeExecutionSession?: {sessionId, deviceId?}, addFormalTask?: {workspaceId, taskId}, removeFormalTask?: {workspaceId, taskId}}',
       '任务资料：update 使用当前 expectedRevision，逐项提交 addMaterial: {workspaceId, path, label, description?}、editMaterial: {id, label, description?} 或 removeMaterial: <material-id>。',
       'change-status: 显式手动修改状态，输入 {expectedRevision, status: "todo"|"active"|"acceptance"|"decision"|"completed"|"abandoned", reason?}。待验收、需决策、完成和取消须提供对应说明；任务重新打开时保留已有结论。',

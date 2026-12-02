@@ -32,14 +32,17 @@ function descriptorPath(webProfile?: WorkbenchWebProfile) {
   return descriptor;
 }
 
+export const taskDraftUnsupported = 'cindy_workbench_task_draft_unsupported';
+
 function descriptor(webProfile?: WorkbenchWebProfile) {
-  const { version, port, token } = readPrivateObject(descriptorPath(webProfile));
+  const { version, port, token, taskDraft } = readPrivateObject(descriptorPath(webProfile));
   if (version !== 1 || typeof port !== 'number' || !Number.isInteger(port) || port < 1024 || port > 65535
     || typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) throw unavailable();
-  return { port, token };
+  return { port, token, taskDraft: taskDraft === true };
 }
 
 const failureMessages: Record<string, string> = {
+  WORKBENCH_REGISTRAR_CHANGED: '任务已有可核实的登记伙伴，请重新点击「加到对话」。',
   TARGET_UNAVAILABLE: '该 Cindy 会话或伙伴不再可用。',
   REMOTE_UNAVAILABLE: '无法核对目标设备上的会话。',
   PERMISSION_DENIED: 'Cindy 未授权此操作，或当前账号已切换。',
@@ -48,8 +51,13 @@ const failureMessages: Record<string, string> = {
   MCP_APP_ACTION_CANCELLED: 'Cindy 未确认草稿结果。请先核对输入框。',
 };
 
-export async function cindyWorkbenchAction(action: 'buddies' | 'open' | 'draft' | 'sessions', input?: object, webProfile?: WorkbenchWebProfile): Promise<unknown> {
-  const { port, token } = descriptor(webProfile);
+export async function cindyWorkbenchAction(action: 'buddies' | 'open' | 'draft' | 'sessions' | 'task-draft', input?: object, webProfile?: WorkbenchWebProfile): Promise<unknown> {
+  const { port, token, taskDraft } = descriptor(webProfile);
+  if (action === 'task-draft' && !taskDraft) {
+    throw Object.assign(new Error('配对的 Cindy Dev 尚未支持任务登记人，请更新后重试。'), {
+      code: taskDraftUnsupported, status: 409,
+    }) satisfies CindyError;
+  }
   let response: Response;
   let result: unknown;
   try {

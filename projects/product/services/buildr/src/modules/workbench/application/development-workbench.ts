@@ -11,7 +11,8 @@ import {
 } from './development-workbench-material.ts';
 
 export type WorkLink = { label: string; href: string };
-export type WorkSession = { label: string; sessionId: string; deviceId?: string };
+export type WorkSessionTarget = { sessionId: string; deviceId?: string };
+export type WorkSession = WorkSessionTarget & { label: string };
 export type FormalTaskKey = { workspaceId: string; taskId: string };
 type FormalTaskInfo = { workspaceName: string; title: string; status: TaskStatus };
 type FormalTask = FormalTaskKey & (FormalTaskInfo | { unavailableReason: string });
@@ -42,6 +43,7 @@ export type WorkTask = {
   links: WorkLink[];
   materials?: WorkMaterial[];
   executionSessions?: WorkSession[];
+  registeredFrom?: WorkSessionTarget;
   formalTasks?: FormalTask[];
   workspaceIds?: string[];
   workspaces?: WorkTaskWorkspace[];
@@ -84,6 +86,15 @@ function reference(value: unknown): WorkLink {
 }
 
 const cindyIdentity = /^[A-Za-z0-9_.-]{1,256}$/;
+function workbenchRegistrar(value: unknown): WorkSessionTarget {
+  const { sessionId, deviceId } = fields(value, ['sessionId', 'deviceId']);
+  if (typeof sessionId !== 'string' || !cindyIdentity.test(sessionId)
+    || (deviceId !== undefined && (typeof deviceId !== 'string' || !cindyIdentity.test(deviceId)))) {
+    throw workTaskError('请提供登记任务的 Cindy 伙伴会话身份。');
+  }
+  return { sessionId, ...(typeof deviceId === 'string' ? { deviceId } : {}) };
+}
+
 const previewName = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const workbenchReference = /^buildr-workbench:\/\/([a-f0-9]{32})\/([a-f0-9-]{36})(?:\?preview=([a-z0-9][a-z0-9-]{0,47}))?$/;
 
@@ -572,18 +583,22 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   }
 
   function create(input: unknown): WorkTask {
-    const value = fields(input, ['title', 'expected', 'status', 'requestId', 'workspaceIds']);
+    const value = fields(input, ['title', 'expected', 'status', 'requestId', 'workspaceIds', 'registeredFrom']);
     const title = text(value.title, 160, '标题');
     const expected = text(value.expected, 10000, '预期结果');
     const status = value.status ?? 'todo';
     if (status !== 'todo' && status !== 'active') throw workTaskError('新任务状态只能是待办或进行中。');
     const workspaceIds = value.workspaceIds === undefined ? undefined : normalizeWorkspaceIds(value.workspaceIds);
+    const registeredFrom = value.registeredFrom === undefined ? undefined : workbenchRegistrar(value.registeredFrom);
     const requestId = value.requestId === undefined ? undefined : text(value.requestId, 200, '创建请求身份');
     const task: StoredWorkTask = {
       id: requestId ? requestTaskId(requestId) : randomUUID(), title, expected, status,
       progress: '', links: [], revision: 1, updatedAt: new Date().toISOString(),
       ...(workspaceIds !== undefined ? { workspaceIds } : {}),
-      ...(requestId ? { creationFingerprint: digest(requestId, title, expected, status, ...(workspaceIds !== undefined ? [JSON.stringify(workspaceIds)] : [])) } : {}),
+      ...(registeredFrom ? { registeredFrom } : {}),
+      ...(requestId ? { creationFingerprint: digest(requestId, title, expected, status,
+        ...(workspaceIds !== undefined ? [JSON.stringify(workspaceIds)] : []),
+        ...(registeredFrom ? [JSON.stringify(registeredFrom)] : [])) } : {}),
     };
     const result = useDatabase(true, db => db.prepare(`
       INSERT INTO workbench_tasks (id, revision, updated_at, body) VALUES (?, ?, ?, ?)

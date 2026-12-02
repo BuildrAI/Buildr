@@ -7,10 +7,11 @@ export type WorkSession = { label: string; sessionId: string; deviceId?: string 
 type SessionChange = { addExecutionSession: WorkSession } | { removeExecutionSession: Omit<WorkSession, 'label'> };
 type SessionForm = { revision: number; editing: boolean; label: string; sessionId: string; deviceId: string };
 
-export function ExecutionSessionSection({ sessions = [], pullRequests, revision, onUpdate, onOpenSession }: {
+export function ExecutionSessionSection({ sessions = [], pullRequests, revision, onUpdate, onOpenSession, opening }: {
   sessions?: WorkSession[];
   pullRequests?: ReadonlyMap<string, readonly WorkbenchPullRequest[]>;
   revision: number;
+  opening?: boolean;
   onUpdate(observed: number, change: SessionChange): Promise<void>;
   onOpenSession?(session: WorkSession): void | Promise<void>;
 }) {
@@ -63,7 +64,7 @@ export function ExecutionSessionSection({ sessions = [], pullRequests, revision,
             </ul>}
           </div>
           <div className="development-work-actions">
-            {onOpenSession && <Button type="link" size="small" disabled={saving} onClick={() => void onOpenSession({ label, sessionId, deviceId })}>打开会话</Button>}
+            {onOpenSession && <Button type="link" size="small" disabled={saving || opening} onClick={() => void onOpenSession({ label, sessionId, deviceId })}>打开会话</Button>}
             <WorkDetailMenu label={`会话操作 ${label}`} disabled={saving} menu={{
               items: [
                 { key: 'rename', label: '改显示名' },
