@@ -11,6 +11,7 @@ import { createGitCommitReader } from '../../task/commits/infrastructure/git-com
 import { gitCheckoutReadId, observeGitCheckoutReadIdentityAsync } from '../../../infrastructure/git/checkout-read-identity.ts';
 import { readCodeWorktreeCatalog, readSourceControlTaskAssociations, type WorktreeCatalogDependencies } from '../infrastructure/code-worktree-catalog.ts';
 import type { CodeRepositoryCloneStatus } from './source-control-model.ts';
+import { readWorkspaceGitAttention } from './workspace-git-attention.ts';
 import { createSourceControlApplication } from './source-control-application.ts';
 import { createCodeBranchApplication } from './code-branch-application.ts';
 import { createCodeCommitApplication } from './code-commit-application.ts';
@@ -368,6 +369,7 @@ export function createCodeApplication(dependencies:CodeDependencies) {
     // catalogs, but must not be rediscovered around each complete file read.
     ...createFileEditingApplication({codeSource:(root,input)=>source(root,{repositoryId:input.repositoryId,worktreeId:input.checkoutId}),projectSource:dependencies.projectDetail,builtinManagedFiles:dependencies.builtinManagedFiles,projectDocumentImageContext:dependencies.projectDocumentImageContext,openDirectory:dependencies.openDirectory}),
     ...sourceControlApplication,
+    gitAttention: (root: string) => readWorkspaceGitAttention(sourceControlApplication.sourceControlInventory(root).repositories),
     ...createCodeDiscardApplication({ source: (root, input) => source(root, input as CodeInput) }),
     ...createCodeBranchApplication({ source: (root, input) => source(root, input as CodeInput), observation: (root,input) => {
       if(!input.repositoryId||!input.worktreeId||!/^checkout-[a-f0-9]{64}$/.test(input.worktreeId||'')||input.taskId||input.commitHash||input.checkoutId!==undefined)return undefined;

@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 export type RegistryAssets = {
+  canWrite?(file: string): boolean;
   repairProjectBaseline(targetRoot: string, projectCode: string, changed: string[]): void;
   convergeSkillsManifestSchema(targetRoot: string, scopeRoot: string, changed: string[]): void;
 };
@@ -196,6 +197,7 @@ export function createRegistryMaintenance(runtime: RegistryMaintenanceDependenci
     }
 
     for (const projectName of projectNames) {
+      if (assets.canWrite && !assets.canWrite(path.join(targetRoot, 'projects', projectName, 'AGENTS.md'))) continue;
       assets.repairProjectBaseline(targetRoot, projectName, changed);
       const servicesFile = servicesManifestPath(path.join(targetRoot, 'projects', projectName));
       if (!existsFile(servicesFile) && !existsFile(path.join(targetRoot, 'projects', projectName, 'services.yml'))) {
@@ -216,7 +218,7 @@ export function createRegistryMaintenance(runtime: RegistryMaintenanceDependenci
         boundaryItems.push({ type: 'service', project: projectName, service: serviceName, assetRoot: path.join(servicesRoot, serviceName) });
       }
     }
-    changed.push(...ensureGitBoundaries(targetRoot, boundaryItems));
+    changed.push(...ensureGitBoundaries(targetRoot, boundaryItems, assets.canWrite));
     return [...new Set(changed)];
   }
 

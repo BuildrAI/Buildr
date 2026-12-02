@@ -358,6 +358,9 @@ export function createAgentAssetsModule(infrastructure: AgentAssetsInfrastructur
         workspaceStructuredStorePath: infrastructure.workspaceStructuredStorePath,
         projectMigrationPlan: workspace.projectMigrationPlan,
         migrateProjectRegistry: workspace.migrateProjectRegistry,
+        mutationPathFingerprint: infrastructure.mutationPathFingerprint,
+        planProjectCapabilityCleanup: workspace.planProjectCapabilityCleanup,
+        cleanupProjectCapabilities: workspace.cleanupProjectCapabilities,
         currentProductInvocation: infrastructure.currentProductInvocation,
       });
       const httpQuery: ReturnType<typeof registerAgentAssetsHttpQuery> = registerAgentAssetsHttpQuery({

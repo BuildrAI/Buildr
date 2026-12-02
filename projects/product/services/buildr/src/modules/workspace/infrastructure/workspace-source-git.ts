@@ -105,13 +105,15 @@ export function gitBoundaryFor(runtime: Pick<WorkspaceSourceGitRuntime, 'existsD
   return null;
 }
 
-export function ensureGitBoundaries(runtime: WorkspaceSourceGitRuntime, targetRoot: string, items: any[]) {
+export function ensureGitBoundaries(runtime: WorkspaceSourceGitRuntime, targetRoot: string, items: any[], canWrite?: (file: string) => boolean) {
   const changed: string[] = [];
   for (const item of items) {
     const boundary = gitBoundaryFor(runtime, targetRoot, item);
     if (!boundary) continue;
-    if (runtime.appendGitignoreEntries(path.join(boundary.repoRoot, '.gitignore'), [boundary.pattern])) {
-      changed.push(runtime.toPosixRelative(targetRoot, path.join(boundary.repoRoot, '.gitignore')));
+    const file = path.join(boundary.repoRoot, '.gitignore');
+    if (canWrite && !canWrite(file)) continue;
+    if (runtime.appendGitignoreEntries(file, [boundary.pattern])) {
+      changed.push(runtime.toPosixRelative(targetRoot, file));
     }
   }
   return [...new Set(changed)];
@@ -131,7 +133,7 @@ export function registerWorkspaceSourceGit(runtime: WorkspaceSourceGitRuntime) {
     inferRepoKind,
     inspectAttachedGitRoot: (rawPath: string, targetRoot: string, remote: string, integrationBranch: string | null, label: string) => inspectAttachedGitRoot(runtime, rawPath, targetRoot, remote, integrationBranch, label),
     gitBoundaryFor: (targetRoot: string, item: any) => gitBoundaryFor(runtime, targetRoot, item),
-    ensureGitBoundaries: (targetRoot: string, items: any[]) => ensureGitBoundaries(runtime, targetRoot, items),
+    ensureGitBoundaries: (targetRoot: string, items: any[], canWrite?: (file: string) => boolean) => ensureGitBoundaries(runtime, targetRoot, items, canWrite),
     gitBoundaryIgnored: (boundary: { repoRoot: string; pattern: string } | null) => gitBoundaryIgnored(runtime, boundary),
   });
 }

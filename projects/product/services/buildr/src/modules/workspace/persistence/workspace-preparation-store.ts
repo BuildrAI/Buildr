@@ -15,6 +15,8 @@ export type WorkspacePreparation = {
   status: 'selected' | 'preparing' | 'ready' | 'failed';
   error: string | null;
   details?: string;
+  gitNotice?: string;
+  snapshotPendingGit?: boolean;
   customizations?: Array<{id:string;integrity:string}>;
   updatedAt: string;
   resourceSet?: string;

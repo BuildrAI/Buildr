@@ -1,9 +1,11 @@
-import { adoptPackageResources, prepareWorkspaceResourceAdoption, publishPackageResources, readSharedResourceSet } from '../../../infrastructure/product-resources/shared-resources.ts';
+import { adoptPackageResources, ensurePackageResources, prepareWorkspaceResourceAdoption, publishPackageResources } from '../../../infrastructure/product-resources/shared-resources.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import process from 'node:process';
 import { consumeRuntimeAdapterOption, runtimeCommandSelector, selectWorkspaceRuntime, validateRuntimeOperationArgs } from './runtime-selection.ts';
+import { syncGitSummary } from '../../../infrastructure/git/workspace-git-observation.ts';
+import { createSyncGitState } from './sync-git-state.ts';
 import { runFinalDoctor } from '../../../infrastructure/final-doctor-process.ts';
 
 export function blockingSyncSourceIssues(plan: any): any  {
@@ -46,6 +48,9 @@ export interface RuntimeProjectionDependencies {
   projectMigrationPlan: import('../../workspace/module.ts').WorkspaceAssetSupport['projectMigrationPlan'];
   migrateProjectRegistry: import('../../workspace/module.ts').WorkspaceAssetSupport['migrateProjectRegistry'];
 
+  mutationPathFingerprint(file: string): string | null;
+  planProjectCapabilityCleanup: import('../../workspace/module.ts').WorkspaceAssetSupport['planProjectCapabilityCleanup'];
+  cleanupProjectCapabilities: import('../../workspace/module.ts').WorkspaceAssetSupport['cleanupProjectCapabilities'];
   currentProductInvocation: typeof import('../../../infrastructure/product-invocation/index.ts').currentProductInvocation;
 }
 
@@ -141,8 +146,17 @@ export function registerApplicationRuntime(dependencies: RuntimeProjectionDepend
     ].filter((item: any, index: any, items: any) => items.findIndex((candidate: any) => candidate.targetFile === item.targetFile) === index);
     const assembled = assembleRuntimeProjection({ repoRoot: targetRoot, targetRoot, scope: scopeInfo.scope, runtimeId, adapterId, selection: { productSkill: options.productSkill === true, rules: true, workspaceSkills: true }, removals });
     const plan = retirement.findings.length ? createRuntimePlan({ ...assembled.plan, findings: [...assembled.plan.findings, ...retirement.findings] }) : assembled.plan;
-    reconcileRuntimePlan(plan);
-    return { targetRoot, files: [...plan.writes.map((item: any) => item.targetFile), ...plan.skillLinks.map((item: any) => item.targetFile), ...plan.removals.map((item: any) => item.targetFile)], rulesActions: plan.ruleActions, warnings: plan.warnings, scope: scopeInfo.scope, runtimeSelection: selected };
+    const guarded = options.guardWorkspaceGit ? createSyncGitState(dependencies.mutationPathFingerprint) : null;
+    if (guarded) {
+      const targets = [...plan.writes, ...plan.skillLinks, ...plan.removals].map((item: any) => item.targetFile);
+      if (!guarded.allows(targets)) {
+        return { targetRoot, files: [], rulesActions: [], warnings: [], scope: scopeInfo.scope, runtimeSelection: selected, gitBlocked: true };
+      }
+      guarded.verify(targets);
+    }
+    const filtered = options.filterPlan ? options.filterPlan(plan) : plan;
+    reconcileRuntimePlan(filtered);
+    return { targetRoot, files: [...filtered.writes.map((item: any) => item.targetFile), ...filtered.skillLinks.map((item: any) => item.targetFile), ...filtered.removals.map((item: any) => item.targetFile)], rulesActions: filtered.ruleActions, warnings: filtered.warnings, scope: scopeInfo.scope, runtimeSelection: selected };
   }
 
   function renderSkillsRuntime(agent: any, args: any): any  {
@@ -320,32 +334,112 @@ export function registerApplicationRuntime(dependencies: RuntimeProjectionDepend
     }
     assertInitializedBuildrWorkspace(targetRoot);
     if (publishResources) publishPackageResources();
-    prepareWorkspaceResourceAdoption(targetRoot);
-    const resourceSet = readSharedResourceSet().id;
-    const preflight = buildSyncSourcePlan(targetRoot, adapterId);
-    assertSyncSourcePlanReady(preflight);
-    const structuredStoreMigration = migrateWorkspaceStructuredStore(targetRoot);
-    let lockedPlan: any = null;
-    const updated = withWorkspaceMutation(targetRoot, `buildr.sync:${agent}`, preflight.affectedPaths, () => {
-      const workspaceMigration = migrateWorkspaceMetadata(targetRoot);
-      const projectMigration = migrateProjectRegistry(targetRoot);
-      const sourceUpdate = syncPackageBuiltins(targetRoot, { projectCapabilityCleanup: lockedPlan.builtins.projectCapabilityCleanup });
-      const components = syncPackageComponents(targetRoot, { plans: lockedPlan.components.plans, preparedFindings: lockedPlan.components.findings, strictPreparedPlans: true });
-      const requiredErrors = components.errors.filter((item: any) => item.required === true);
-      if (requiredErrors.length) throw new Error(`sync 暂停：required Component 源资产存在冲突。\n- ${requiredErrors.map((item: any) => item.error).join('\n- ')}`);
-      sourceUpdate.changed.push(...components.changed);
-      sourceUpdate.findings.push(...components.findings.filter((item: any) => item.status === 'blocked').map((item: any) => ({ type: 'component', ...item, ownershipUnit: `component:${item.id}` })));
-      sourceUpdate.changed.unshift(...workspaceMigration.changed);
-      sourceUpdate.changed.unshift(...projectMigration.changed);
-      return sourceUpdate;
-    }, {
-      preSnapshot(): any  {
-        lockedPlan = buildSyncSourcePlan(targetRoot, adapterId);
-        assertSyncSourcePlanReady(lockedPlan);
-        if (lockedPlan.signature !== preflight.signature) throw new Error('sync source plan changed after preflight; rerun sync against the current workspace state.');
+    const git = createSyncGitState(dependencies.mutationPathFingerprint);
+    const rootProbe = path.join(targetRoot, '.buildr', 'builtin-receipts.json');
+    const primaryCheckout = git.owner(rootProbe);
+    const rootAvailable = git.allows([rootProbe]);
+    const resourceSet = rootAvailable ? ensurePackageResources().id : undefined;
+    const preflight = rootAvailable ? buildSyncSourcePlan(targetRoot, adapterId) : null;
+    let candidates: ReturnType<RuntimeProjectionDependencies['planProjectCapabilityCleanup']> = [];
+    if (preflight) candidates = preflight.builtins.projectCapabilityCleanup;
+    else {
+      try { candidates = dependencies.planProjectCapabilityCleanup(targetRoot); }
+      catch { /* A conflicted registration cannot prove any independent cleanup target. */ }
+    }
+    const cleanupPaths = candidates.map(item => path.join(targetRoot, item.path));
+    const affectedPaths: string[] = preflight?.affectedPaths ?? cleanupPaths;
+    git.observePaths(affectedPaths);
+    const groups = new Map<string | null, string[]>();
+    for (const file of affectedPaths) {
+      const owner = git.owner(file);
+      const group = groups.get(owner) || [];
+      group.push(file);
+      groups.set(owner, group);
+    }
+    const writable = new Map([...groups].map(([owner, files]) => [owner, git.allows(files)]));
+    const sourceReady = !!preflight && writable.get(primaryCheckout) !== false
+      && (preflight.affectedPaths as string[]).every(file => {
+        const relative = path.relative(targetRoot, file);
+        return relative.startsWith('projects' + path.sep) ||
+          cleanupPaths.includes(file) || writable.get(git.owner(file)) !== false;
+      });
+    const canWrite = (file: string) => writable.get(git.owner(file)) !== false;
+    const cleanup = candidates.filter((_item, index) => canWrite(cleanupPaths[index]) && (sourceReady || git.owner(cleanupPaths[index]) !== primaryCheckout));
+
+    let structuredStoreMigration: { migrations: Array<{ version: number }> } = { migrations: [] };
+    let updated: { changed: string[]; findings: any[] } = { changed: [], findings: [] };
+    if (sourceReady) {
+      assertSyncSourcePlanReady(preflight);
+      structuredStoreMigration = migrateWorkspaceStructuredStore(targetRoot);
+      let lockedPlan: any;
+      const writablePaths = affectedPaths.filter(canWrite);
+      updated = withWorkspaceMutation(targetRoot, `buildr.sync:${agent}`, writablePaths, () => {
+        prepareWorkspaceResourceAdoption(targetRoot);
+        const workspaceMigration = migrateWorkspaceMetadata(targetRoot);
+        const projectMigration = migrateProjectRegistry(targetRoot);
+        const sourceUpdate = syncPackageBuiltins(targetRoot, { projectCapabilityCleanup: cleanup, canWrite });
+        const components = syncPackageComponents(targetRoot, { plans: lockedPlan.components.plans, preparedFindings: lockedPlan.components.findings, strictPreparedPlans: true });
+        const requiredErrors = components.errors.filter((item: any) => item.required === true);
+        if (requiredErrors.length) throw new Error(`sync 暂停：required Component 源资产存在冲突。\n- ${requiredErrors.map((item: any) => item.error).join('\n- ')}`);
+        sourceUpdate.changed.push(...components.changed);
+        sourceUpdate.findings.push(...components.findings.filter((item: any) => item.status === 'blocked').map((item: any) => ({ type: 'component', ...item, ownershipUnit: `component:${item.id}` })));
+        sourceUpdate.changed.unshift(...workspaceMigration.changed, ...projectMigration.changed);
+        git.noteWrites(sourceUpdate.changed.map((file: string) => path.resolve(targetRoot, file)));
+        return sourceUpdate;
+      }, {
+        preSnapshot() {
+          lockedPlan = buildSyncSourcePlan(targetRoot, adapterId);
+          assertSyncSourcePlanReady(lockedPlan);
+          if (lockedPlan.signature !== preflight.signature) throw new Error('sync source plan changed after preflight; rerun sync against the current workspace state.');
+          git.verify(writablePaths);
+        },
+      });
+    } else if (cleanup.length) {
+      const files = cleanup.map(item => path.join(targetRoot, item.path));
+      updated.changed = withWorkspaceMutation(targetRoot, `buildr.sync:${agent}`, files, () => {
+        const changed = dependencies.cleanupProjectCapabilities(targetRoot, cleanup);
+        git.noteWrites(changed.map(file => path.join(targetRoot, file)));
+        return changed;
+      }, { preSnapshot: () => git.verify(files) });
+    }
+
+    const rendered = sourceReady ? renderRuntime(runtimeId, syncArgs, {
+      productSkill: true, runtimeSelection: selected,
+      filterPlan: (plan: any) => {
+        const allowed = ({ targetFile }: { targetFile: string }) => canWrite(targetFile) && git.allows([targetFile]);
+        return createRuntimePlan({ ...plan, writes: plan.writes.filter(allowed), skillLinks: plan.skillLinks.filter(allowed), removals: plan.removals.filter(allowed),
+          ruleActions: plan.ruleActions.filter(({ targetFile }: { targetFile: string }) => canWrite(targetFile)) });
       },
-    });
-    const rendered = renderRuntime(runtimeId, syncArgs, { productSkill: true, runtimeSelection: selected });
+    }) : { files: [], rulesActions: [], warnings: [] };
+    git.noteWrites(rendered.files);
+    const repositories = git.finish();
+    const skipped = !sourceReady || repositories.some(repo => repo.skipped.length);
+    const gitPending = repositories.some(repo => repo.generated.length || repo.previous.length || repo.changed || repo.unclassified.length
+      || !repo.after || repo.after.operations.length || repo.after.conflicts.length || (repo.after.ahead ?? 0) > 0 || (repo.after.behind ?? 0) > 0);
+    const assetStatus = skipped ? (updated.changed.length ? 'partial' : 'skipped') : 'updated';
+    const closeoutCandidates = repositories.filter(repo => repo.generated.length && !repo.changed && !repo.unclassified.length
+      && !repo.skipped.length && repo.after?.branch && !repo.after.operations.length && !repo.after.conflicts.length);
+    const nextActions = closeoutCandidates.length ? [
+      'Agent 如已有当前仓库和目标的 Git 交付授权，立即按 task-finish 接续。回读工作树、分支、提交、上游和本次生成路径，只纳入已核实的本次资产，继续已授权的集成与回读。',
+      '已有改动、归属待核对文件及跳过路径须保留。缺少对应 Git 写入授权或需要取舍时，报告具体仓库和待决定事项。',
+    ] : [];
+    const report = { schemaVersion: 'buildr.workspace-sync/v1', targetRoot, assets: assetStatus, changed: [...new Set(updated.changed)],
+      git: gitPending ? 'pending' : 'current', repositories, closeoutCandidates: closeoutCandidates.map(repo => ({
+        worktreeId: repo.worktreeId, location: repo.location, branch: repo.after!.branch, head: repo.after!.head,
+        upstream: repo.after!.upstream, upstreamHead: repo.after!.upstreamHead, paths: repo.generated,
+      })), nextActions };
+    const json = syncArgs.includes('--json');
+    const log = json ? console.error : console.log;
+    const reportResult = () => {
+      if (json) console.log(JSON.stringify(report));
+      else {
+        log((assetStatus === 'updated' ? '资产已更新' : assetStatus === 'partial' ? '资产部分更新' : '资产更新已跳过') + (gitPending ? '，仓库待处理。' : '。'));
+        for (const repository of repositories) log(syncGitSummary(repository));
+        for (const action of nextActions) log(action);
+      }
+      return report;
+    };
+    if (skipped) return reportResult();
     const productInvocation = dependencies.currentProductInvocation();
     const finalDoctor = (runFinalDoctor as any)({
       invocation: productInvocation,
@@ -354,31 +448,34 @@ export function registerApplicationRuntime(dependencies: RuntimeProjectionDepend
       targetRoot,
       cwd: productRoot(),
     });
-    console.log(`已同步 Buildr 到 ${runtimeId ?? adapterId}：${targetRoot}`);
-    if (structuredStoreMigration.migrations.length > 0) console.log(`Workspace structured store：已确认 migration 0000-${String(structuredStoreMigration.migrations.at(-1).version).padStart(4, '0')}。`);
+    log(`已同步 Buildr 到 ${runtimeId ?? adapterId}：${targetRoot}`);
+    const latestMigration = structuredStoreMigration.migrations.at(-1);
+    if (latestMigration) log(`Workspace structured store：已确认 migration 0000-${String(latestMigration.version).padStart(4, '0')}。`);
     if (updated.changed.length > 0) {
-      console.log('产品能力变更：');
-      for (const file of updated.changed) console.log(`  ${file}`);
+      log('产品能力变更：');
+      for (const file of updated.changed) log(`  ${file}`);
     }
     for (const finding of updated.findings.filter((item: any) => item.required !== true && ['blocked', 'modified', 'missing'].includes(item.status))) {
       console.error(`Warning: optional ownership unit ${finding.ownershipUnit || `${finding.type}:${finding.id}`} 保持原样：${finding.error || finding.status}`);
     }
     if (rendered.files.length > 0) {
-      console.log('runtime 渲染：');
+      log('runtime 渲染：');
       const ruleTargets: any = new Set(rendered.rulesActions.map((item: any) => item.targetFile));
-      for (const item of rendered.rulesActions) console.log(`  [${item.action}] ${toPosixRelative(targetRoot, item.targetFile)}`);
+      for (const item of rendered.rulesActions) log(`  [${item.action}] ${toPosixRelative(targetRoot, item.targetFile)}`);
       for (const file of rendered.files) {
-        if (!ruleTargets.has(file)) console.log(`  ${toPosixRelative(targetRoot, file)}`);
+        if (!ruleTargets.has(file)) log(`  ${toPosixRelative(targetRoot, file)}`);
       }
     }
     for (const warning of rendered.warnings) console.error(`Warning: ${warning}`);
     if (!['passed', 'skipped'].includes(finalDoctor.classification.status)) {
       const detail = finalDoctor.classification.diagnostic ? `\n${finalDoctor.classification.diagnostic}` : '';
+      reportResult();
       throw new Error(`${runtimeId ?? adapterId} sync 未完成：${finalDoctor.classification.message}${detail}`);
     }
     const hasPending = updated.findings.some((item:any)=>['modified','missing','blocked'].includes(item.status)&&!item.converge);
     adoptPackageResources(targetRoot, !hasPending, resourceSet);
-    console.log(finalDoctor.classification.status === 'skipped' ? 'doctor 由验证检查覆盖。' : 'doctor 通过。');
+    log(finalDoctor.classification.status === 'skipped' ? 'doctor 由验证检查覆盖。' : 'doctor 通过。');
+    return reportResult();
   }
 
   return Object.freeze({

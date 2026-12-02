@@ -33,7 +33,7 @@ export function createWorkspaceHttpContribution(application: any) {
     if (!item) throw new Error(`Workspace HTTP operation is missing: ${id}`);
     return validateWorkspaceHttp(item.successSchemaId, value, id, 'response');
   }
-  const publicPreparation = ({ directoryIdentity: _directory, ownerPid: _pid, ...value }: any) => value;
+  const publicPreparation = ({ directoryIdentity: _directory, ownerPid: _pid, snapshotPendingGit: _pending, ...value }: any) => value;
   const respond = (id: any, value: any) => ({ status: 200, body: validateResponse(id, value) });
   return Object.freeze({
     id: 'workspace-core.http',

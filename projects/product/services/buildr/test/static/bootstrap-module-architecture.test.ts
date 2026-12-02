@@ -268,7 +268,7 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     id: 'code',
     requires: [WORKSPACE_APPLICATION, WORKSPACE_QUERY, TASK_QUERY_APPLICATION, TASK_WORKTREE_PROVIDER, AGENT_ASSETS_SOURCE_READ],
     provides: [CODE_APPLICATION, CODE_GENERATION_APPLICATION, CODE_SOURCE_CONTROL_OBSERVATIONS],
-    contributions: {cli:['code repositories','code directory','code file','code search','code source-control','code source-control-inventory','code discard-context','code commit-context','code sync-context','code branches','code authors','code history','code commit','code diff','code source-file'],http:['code.files.http', 'code.generation.http'],diagnostics:[]},
+    contributions: {cli:['code repositories','code directory','code file','code search','code source-control','code source-control-inventory','code git-attention','code discard-context','code commit-context','code sync-context','code branches','code authors','code history','code commit','code diff','code source-file'],http:['code.files.http', 'code.generation.http'],diagnostics:[]},
     lifecycle: 'managed',
   }, {
     id: 'connection-skills',
@@ -378,7 +378,7 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     'task materials inspect', 'task materials record', 'task materials write', 'task brief migrate',
     'agent-assets source inspect',
     'agent send', 'agent read', 'agent stop', 'agent list', 'agent reply', 'agent continue', 'agent supplement',
-    'code repositories', 'code directory', 'code file', 'code search', 'code source-control','code source-control-inventory', 'code discard-context', 'code commit-context', 'code sync-context', 'code branches', 'code authors', 'code history', 'code commit', 'code diff', 'code source-file',
+    'code repositories', 'code directory', 'code file', 'code search', 'code source-control','code source-control-inventory', 'code git-attention', 'code discard-context', 'code commit-context', 'code sync-context', 'code branches', 'code authors', 'code history', 'code commit', 'code diff', 'code source-file',
     'connection-skill', 'service-runtime', 'mysql-query',
     'project verification inspect', 'project verification validate', 'project verification update',
     'task review inspect', 'task review record',

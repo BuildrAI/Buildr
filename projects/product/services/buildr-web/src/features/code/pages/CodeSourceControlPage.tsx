@@ -32,6 +32,18 @@ export function CodeSourceControlPage() {
   const observation = useSourceControl(workspaceId || '', entry?.taskId, viewActive);
   const repositories = useMemo(() => orderCodeRepositories(observation.repositories, workspace?.rootPath, sourceControlRepositoryHasChanges), [observation.repositories, workspace?.rootPath]);
   const currentSource = useCodeSourceSelection(workspaceId);
+  const query = new URLSearchParams(location.search);
+  const repositoryId = query.get('repositoryId'), worktreeId = query.get('worktreeId');
+  const destination = !entry && repositoryId && worktreeId && /^checkout-[a-f0-9]{64}$/.test(worktreeId)
+    ? {repositoryId, worktreeId} : null;
+  useEffect(() => {
+    if (viewActive && destination) observation.prioritize(destination.repositoryId);
+  }, [viewActive, workspaceId, repositoryId, worktreeId]);
+  const destinationKey = destination ? workspaceId + ':' + location.key : undefined;
+  const arrived = destination && observation.repositories.some(repo => repo.id === repositoryId
+    && repo.worktrees.some(worktree => worktree.worktreeId === worktreeId));
+  const destinationSelection = destination && (arrived || !observation.observation.loading && observation.observation.readAt)
+    ? { key: destinationKey!, repositoryIds:[destination.repositoryId], worktrees:[destination], reason:'从工作空间总览定位' } : undefined;
   const actions = useSourceControlActions(workspaceId || '', observation.refresh);
   const discard = useSourceControlDiscard(workspaceId || '', observation.refresh, viewActive);
   const fetchActions = useSourceControlFetch(workspaceId || '');
@@ -53,7 +65,7 @@ export function CodeSourceControlPage() {
   };
   return <div className="code-source-control-page">
     <SourceControlOperationNotices workspaceId={workspaceId || ''} repositories={observation.repositories} fetchResults={fetchActions.feedback} syncResults={syncActions.results} onViewChanges={(repositoryId, worktreeId) => branches.viewChanges?.(repositoryId, worktreeId)} />
-    <SourceControlWorkbench sourceEntryKey={entry ? workspaceId+':'+(entry.nonce||location.key) : undefined} currentSourceSelection={currentSource.selection ? {key:workspaceId+':'+currentSource.selection.sequence,targets:currentSource.selection.targets,preferredTarget:currentSource.selection.preferredTarget} : undefined} onPrioritizeRepository={observation.prioritize} onCurrentSourceSelect={(target:CodeSourceTarget)=>currentSource.select('source-control',[target],target)} active={viewActive} repositories={repositories} defaultRepositories={observation.repositories} reader={observation.reader} readKey={observation.readKey}
+    <SourceControlWorkbench sourceEntryKey={entry ? workspaceId+':'+(entry.nonce||location.key) : destinationKey} currentSourceSelection={currentSource.selection ? {key:workspaceId+':'+currentSource.selection.sequence,targets:currentSource.selection.targets,preferredTarget:currentSource.selection.preferredTarget} : undefined} onPrioritizeRepository={observation.prioritize} onCurrentSourceSelect={(target:CodeSourceTarget)=>currentSource.select('source-control',[target],target)} active={viewActive} repositories={repositories} defaultRepositories={observation.repositories} reader={observation.reader} readKey={observation.readKey}
       onDiscard={(repository, worktree, file) => void discard.run(repository, worktree, file)} discardPending={discard.pending}
       liveReadsSuspended={(repository, worktree) => !!actions.state({workspaceId:workspaceId || '', repositoryId:repository.id, worktreeId:worktree.worktreeId, branch:worktree.branch}).gitPending}
       editableWorkspaceId={workspaceId || undefined}
@@ -68,7 +80,8 @@ export function CodeSourceControlPage() {
       ], onClick:({key}) => {setCatalogMenuOpen(false); if (key === 'sync') void syncActions.runAll(observation.repositories); else void fetchActions.run(observation.repositories);}}}><Button type="text" size="small" icon={<MoreOutlined rotate={90} />} loading={fetching || syncing} aria-label="源代码管理操作菜单" title="源代码管理操作菜单" aria-expanded={catalogMenuOpen} aria-haspopup="menu" /></Dropdown>}
       scene={scene} onScene={setScene} onOpenTask={openTask}
       task={entry ? {id: entry.taskId, title: entry.taskTitle || entry.taskId} : undefined}
-      scopeSelection={entry && observation.selection ? {...observation.selection, key: workspaceId + ':' + (entry.nonce || location.key)} : undefined}
+      suspendSelection={!!destination && !destinationSelection}
+      scopeSelection={entry && observation.selection ? {...observation.selection, key: workspaceId + ':' + (entry.nonce || location.key)} : destinationSelection}
       renderChangeActions={(repository, worktree, active) => workspaceId ? <SourceControlCommitPanel active={active} workspaceId={workspaceId} repository={repository} worktree={worktree} actions={actions} version={repository.readVersion || ''} /> : null}
       onViewCurrent={openCurrent} branchExtension={branches} layoutStorageKey={'buildr:source-control:' + workspaceId} />
   </div>;

@@ -12,6 +12,7 @@ import type { SourceControlObservations } from '../../application/source-control
 import type { CodeSourceControlResponse } from '../../application/source-control-model.ts';
 type WatchRequest = { method?: string; once?(event: string, listener: () => void): unknown; removeListener?(event: string, listener: () => void): unknown; socket?: { once(event: string, listener: () => void): unknown; removeListener(event: string, listener: () => void): unknown } };
 export function createCodeHttpContribution(application:CodeApplication, observations?:SourceControlObservations) {
+  const attentionReads = new Map<string, ReturnType<CodeApplication['gitAttention']>>();
   async function write<T>(root: string, ids: string[] | undefined, action: () => T | Promise<T>): Promise<T> {
     observations?.invalidateReads(root,ids);
     try { return await action(); } finally { observations?.invalidateReads(root,ids); }
@@ -127,6 +128,17 @@ export function createCodeHttpContribution(application:CodeApplication, observat
     for(const key of searchParams.keys())if(!allowed.includes(key)||searchParams.getAll(key).length!==1)throw codeFailure('code_query_invalid','代码读取查询参数无效。');
     const values=Object.fromEntries(searchParams);
     if(!CODE_HTTP_VALIDATORS.validate(CODE_HTTP_REQUESTS[operation].$id,values).valid)throw codeFailure('code_query_invalid','代码读取查询参数不符合契约。');
+    if (operation === 'gitAttention') {
+      let pending = attentionReads.get(root);
+      if (!pending) {
+        if (attentionReads.size >= 4) return {status:200,body:{items:[],incomplete:true}};
+        pending = application.gitAttention(root).finally(() => attentionReads.delete(root));
+        attentionReads.set(root, pending);
+      }
+      const body = await pending;
+      if (!CODE_HTTP_VALIDATORS.validate(CODE_HTTP_SCHEMAS.gitAttention.$id,body).valid) throw codeFailure('code_response_invalid','Git 待处理状态不符合契约。',500);
+      return {status:200,body};
+    }
     if(operation!=='repositories'&&operation!=='sourceControl'&&operation!=='sourceControlInventory'&&!values.repositoryId)throw codeFailure('code_query_invalid','必须选择代码库。');
     if(values.showIgnored&&!['true','false'].includes(values.showIgnored))throw codeFailure('code_query_invalid','忽略文件选项无效。');
     if(values.mode&&!['name','content'].includes(values.mode))throw codeFailure('code_query_invalid','搜索模式无效。');

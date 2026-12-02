@@ -27,6 +27,7 @@ export const CODE_HTTP_REQUESTS=Object.freeze({
   file:query('CodeFileQuery',{...locationQuery,filePath:text,page:{type:'string',pattern:'^(?:0|[1-9][0-9]*)$'},line:{type:'string',pattern:'^[1-9][0-9]*$'},matchQuery:{type:'string',minLength:1,maxLength:200},expectedRevision:{type:'string',minLength:1,maxLength:200}},['repositoryId','filePath']),
   search:query('CodeSearchQuery',{...locationQuery,query:{type:'string',minLength:1,maxLength:200},mode:{enum:['name','content']},showIgnored:{enum:['true','false']}},['repositoryId','query']),
   sourceControl:query('CodeSourceControlQuery',{taskId:text,repositoryId:text,observation:{enum:['shared']}},[]),
+  gitAttention:query('CodeGitAttentionQuery',{},[]),
   sourceControlInventory:query('CodeSourceControlInventoryQuery',{taskId:text},[]),
   syncContext:query('CodeSyncContextQuery',{repositoryId:text,worktreeId},['repositoryId','worktreeId']),
   sync:schema('CodeSyncRequest',{repositoryId:text,worktreeId,expectedRevision:revision}),
@@ -84,6 +85,12 @@ export const CODE_HTTP_SCHEMAS=Object.freeze({...CODE_FILE_SCHEMAS,
   push:schema('CodePushResult',gitMutation),
   fetch:schema('CodeFetch',{readAt:text,repositories:{type:'array',items:closed({repositoryId:text,gitId:nullableText,status:{enum:['succeeded','failed','unavailable','unknown']},message:string,remotes:{type:'array',items:closed({name:text,status:{enum:['succeeded','failed','unavailable','unknown']},message:string})}})}}),
   sourceControl:sourceControlSchema,
+  gitAttention:schema('CodeGitAttention',{
+    incomplete:{type:'boolean'},
+    items:{type:'array',items:closed({repositoryId:text,repositoryName:text,worktreeId,location:text,branch:nullableText,head:nullableText,
+      upstream:nullableText,ahead:nullableCount,behind:nullableCount,operations:{type:'array',items:text},conflicts:{type:'array',items:text},
+      conflictCount:{type:'integer',minimum:0},kind:{enum:['operation','diverged','ahead','no-upstream','unknown']}})},
+  }),
   sourceControlInventory:{...sourceControlSchema, $id:'https://schemas.buildr.ai/http/code/CodeSourceControlInventory', title:'CodeSourceControlInventory'},
   history:schema('CodeHistory',{...readMeta,source,branches:{type:'array',items:branch},commits:{type:'array',items:commitValue}}),
   branches:schema('CodeBranches',{...readMeta,source,branches:{type:'array',items:branchEntry}}),
@@ -94,7 +101,7 @@ export const CODE_HTTP_SCHEMAS=Object.freeze({...CODE_FILE_SCHEMAS,
   sourceFile:schema('CodeSourceFile',{...fileProperties,...readMeta}),
 });
 /** Only read operations participate in automatic CLI and read-worker routing. */
-export const CODE_HTTP_PATHS=Object.freeze({repositories:'repositories',directory:'directory',file:'file',search:'search',sourceControl:'source-control',sourceControlInventory:'source-control-inventory',discardContext:'discard-context',commitContext:'commit-context',syncContext:'sync-context',branches:'branches',authors:'authors',history:'history',commit:'commit',diff:'diff',sourceFile:'source-file'});
+export const CODE_HTTP_PATHS=Object.freeze({repositories:'repositories',directory:'directory',file:'file',search:'search',sourceControl:'source-control',sourceControlInventory:'source-control-inventory',gitAttention:'git-attention',discardContext:'discard-context',commitContext:'commit-context',syncContext:'sync-context',branches:'branches',authors:'authors',history:'history',commit:'commit',diff:'diff',sourceFile:'source-file'});
 const CODE_EDITOR_OPERATIONS=([{name:'editorFile',method:'GET',path:'editor-file'},{name:'saveFile',method:'POST',path:'save-file'},{name:'openFolder',method:'POST',path:'open-folder'},{name:'sourceControlWatch',method:'GET',path:'source-control-watch'}] as const).map(({name,method,path})=>({id:'code.'+name,owner:'code',method,path:'/code/'+path,disposition:'migrated-json',responseKind:'json',requestSchemaId:CODE_HTTP_REQUESTS[name].$id,successSchemaId:CODE_HTTP_SCHEMAS[name].$id,errorSchemaId:'https://schemas.buildr.ai/http/local-app/error/response/v1'}));
 export const CODE_HTTP_OPERATIONS=Object.freeze([...CODE_EDITOR_OPERATIONS,...Object.entries(CODE_HTTP_PATHS).map(([name,operationPath])=>({id:'code.'+name,owner:'code',method:'GET',path:'/code/'+operationPath,disposition:'migrated-json',responseKind:'json',requestSchemaId:CODE_HTTP_REQUESTS[name as keyof typeof CODE_HTTP_PATHS].$id,successSchemaId:CODE_HTTP_SCHEMAS[name as keyof typeof CODE_HTTP_PATHS].$id,errorSchemaId:'https://schemas.buildr.ai/http/local-app/error/response/v1'})),...([{name:'discardChanges',path:'discard-changes'},{name:'branchSwitch',path:'branch-switch'},{name:'commitChanges',path:'commit-changes'},{name:'push',path:'push'},{name:'fetch',path:'fetch'},{name:'sync',path:'sync'},{name:'repositoryClone',path:'repository-clone'}] as const).map(({name,path})=>({id:'code.'+name,owner:'code',method:'POST',path:'/code/'+path,disposition:'migrated-json',responseKind:'json',requestSchemaId:CODE_HTTP_REQUESTS[name].$id,successSchemaId:CODE_HTTP_SCHEMAS[name].$id,errorSchemaId:'https://schemas.buildr.ai/http/local-app/error/response/v1'}))]);
 export const CODE_HTTP_VALIDATORS = compileJsonSchemaCatalog([...Object.values(CODE_HTTP_SCHEMAS),...Object.values(CODE_HTTP_REQUESTS)]);
