@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>委托、执行与查看入口</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --surface: #fff;
+      --ink: #162438;
+      --detail: #40536b;
+      --edge: #495b71;
+      --run: #eef5ff;
+      --run-border: #5f85b8;
+      --record: #ecf8f4;
+      --record-border: #4d887a;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --surface: #141c28;
+        --ink: #f0f5ff;
+        --detail: #c3d0e3;
+        --edge: #b1c2d8;
+        --run: #1c314d;
+        --run-border: #7fa6d8;
+        --record: #153832;
+        --record-border: #74b7a6;
+      }
+    }
+    body { margin: 0; padding: 8px; background: var(--surface); }
+    svg { width: 100%; height: auto; display: block; margin: 0 auto; max-width: 780px; font-family: system-ui, sans-serif; }
+    .node { fill: var(--run); stroke: var(--run-border); stroke-width: 1.3; }
+    .record { fill: var(--record); stroke: var(--record-border); }
+    .label { fill: var(--ink); font-size: 21px; font-weight: 680; }
+    .detail { fill: var(--detail); font-size: 17px; }
+    .link { fill: none; stroke: var(--edge); stroke-width: 1.7; marker-end: url(#arrow); }
+    .return { marker-start: url(#arrow); }
+    .associate { stroke-dasharray: 4 3; }
+    .note { fill: var(--detail); font-size: 17px; paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round; }
+  </style>
+</head>
+<body>
+<svg viewBox="0 0 520 368" role="img" aria-labelledby="archify-diagram-title handoff-description">
+  <title id="archify-diagram-title">委托、执行与查看入口</title>
+  <desc id="handoff-description">用户在 Cindy 原对话交代目标并收到结论。Bot 理解目标、委托并独立复核。Cindy 宿主派发任务、向支持的引擎插话，并把执行回报交给 Bot。Harness 运行目标项目的执行会话与工具。用户另可打开 Buildr 工作台看进展、资料和待办，沿关联查看项目正式任务记录或打开原执行会话。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="var(--edge)"/>
+    </marker>
+  </defs>
+  <g text-anchor="middle">
+    <rect class="node" x="8" y="5" width="217" height="44" rx="8"/>
+    <text class="label" x="116.5" y="34">用户 · Cindy 原对话</text>
+
+    <rect class="node" x="8" y="82" width="217" height="48" rx="8"/>
+    <text class="label" x="116.5" y="103">Bot</text>
+    <text class="detail" x="116.5" y="122">理解目标 · 派发 · 复核</text>
+
+    <rect class="node" x="8" y="164" width="217" height="45" rx="8"/>
+    <text class="label" x="116.5" y="183">Cindy 宿主</text>
+    <text class="detail" x="116.5" y="201">派发 · 插话 · 回报</text>
+
+    <rect class="node" x="8" y="243" width="217" height="45" rx="8"/>
+    <text class="label" x="116.5" y="262">Harness</text>
+    <text class="detail" x="116.5" y="280">运行会话与工具</text>
+
+    <rect class="node" x="8" y="322" width="217" height="44" rx="8"/>
+    <text class="label" x="116.5" y="341">原执行会话</text>
+    <text class="detail" x="116.5" y="359">在项目实施 · 交成果与证据</text>
+
+    <rect class="node record" x="308" y="82" width="204" height="48" rx="8"/>
+    <text class="label" x="410" y="103">Buildr 开发工作台</text>
+    <text class="detail" x="410" y="122">看进展 · 资料 · 待办</text>
+
+    <rect class="node record" x="308" y="164" width="204" height="45" rx="8"/>
+    <text class="label" x="410" y="183">项目正式任务</text>
+    <text class="detail" x="410" y="201">目标 · 范围 · 状态 · 结果</text>
+  </g>
+  <g>
+    <path class="link" d="M29 49 V82"/>
+    <path class="link" d="M204 82 V49"/>
+    <text class="note" x="41" y="71">说明目标</text>
+    <text class="note" x="191" y="71" text-anchor="end">回原对话</text>
+
+    <path class="link" d="M29 130 V164"/>
+    <path class="link" d="M204 164 V130"/>
+    <text class="note" x="41" y="153">请求派发</text>
+    <text class="note" x="191" y="153" text-anchor="end">转交回报</text>
+
+    <path class="link" d="M29 209 V243"/>
+    <text class="note" x="41" y="232">投递或插话</text>
+
+    <path class="link" d="M29 288 V322"/>
+    <text class="note" x="41" y="311">运行会话</text>
+
+    <path class="link" d="M225 344 H246 V187 H225"/>
+    <text class="note" x="236" y="310" text-anchor="end">回报结果</text>
+
+    <path class="link" d="M225 27 H410 V82"/>
+    <text class="note" x="326" y="51">打开工作台</text>
+
+    <path class="link return associate" d="M410 130 V164"/>
+    <text class="note" x="424" y="153">关联互访</text>
+
+    <path class="link associate" d="M308 106 H281 V326 H225"/>
+    <text class="note" x="294" y="305">打开原执行会话</text>
+  </g>
+</svg>
+</body>
+</html>
