@@ -373,11 +373,11 @@
       "type": "skill",
       "id": "task-finish",
       "target": "skills/buildr/task-finish",
-      "integrity": "sha256-7a8d4ee8a1116226dd8e5f0ffa451e62b15d1d641172687c932367d72bcd1602",
+      "integrity": "sha256-e7871dc33cfe02004a2eee510c75abfadce37f808df7d2cf75d4c7e982995d6c",
       "files": [
         {
           "path": "SKILL.md",
-          "integrity": "sha256-fc998a318860f33f7ce35776ea82da017b57875a46069d20928c7dad9d89c6fc"
+          "integrity": "sha256-d0c397bdb0e915c7d60e47bb2ed12c8a08aa98cdc53cf0b71f287df6a5c3a30e"
         }
       ]
     },
