@@ -1899,7 +1899,12 @@ details summary { cursor: pointer; color: var(--soft-ink); font-size: var(--font
 
 /* ===== 双栏组页签工作台（workspace pane framework） ===== */
 .app-sidebar { background: var(--cindy-workspace-sidebar, #fff); }
-.app-shell:has(.workspace-page:not([hidden]) .pane-stage) { height: 100vh; overflow: hidden; }
+/* The nested workspace shell fills the space below the development top bar. */
+.app-shell:not(:where(.app-shell *)):has(.workspace-page:not([hidden]) .pane-stage),
+.app-shell:not(:where(.app-shell *)):has(.workspace-pages:not([hidden])) {
+  height: 100vh;
+  overflow: hidden;
+}
 #app-view:has(.workspace-page:not([hidden]) .pane-stage) { padding: 0; overflow: hidden; }
 
 .pane-stage { display: flex; flex: 1; min-width: 0; min-height: 0; height: 100%; background: var(--cindy-workspace-canvas, #fff); }
@@ -1996,7 +2001,6 @@ details summary { cursor: pointer; color: var(--soft-ink); font-size: var(--font
 .workspace-pages { display:flex; flex-direction:column; height:100%; min-height:0; background:linear-gradient(to bottom,var(--cindy-workspace-sidebar, #f4f6f7) 0 42px,var(--soft-line) 42px 43px,var(--cindy-workspace-canvas, #fff) 43px); }
 .workspace-pages[hidden], .workspace-page[hidden] { display:none !important; }
 #app-view:has(> .workspace-pages:not([hidden])) { padding:0; overflow:hidden; }
-.app-shell:has(.workspace-pages:not([hidden])) { height:100vh; overflow:hidden; }
 #app-view > .workspace-pages { animation:none; }
 .workspace-page-stack { flex:1; min-height:0; position:relative; }
 .workspace-page { height:100%; overflow:auto; }
