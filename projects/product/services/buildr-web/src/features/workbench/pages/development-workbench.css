@@ -294,6 +294,10 @@ a.development-material-target:hover, button.development-material-target:hover, .
 }
 .development-association-copy { flex: 1 1 12em; }
 .development-association-copy a, .development-association-copy strong { font-weight: 600; }
+.development-session-prs { margin: 3px 0 0; padding: 0; list-style: none; }
+.development-session-prs > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; overflow-wrap: anywhere; }
+.development-session-prs > li > a { font-weight: 400; }
+
 .development-association-row .ant-btn { color: var(--soft-muted); padding-inline: 6px; }
 @container task-detail (max-width: 360px) {
   .development-detail-field { grid-template-columns: minmax(0, 1fr); }

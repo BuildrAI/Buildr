@@ -15,6 +15,7 @@ import '../../task/task-workbench.css';
 import '../../task/task-detail.css';
 import { FormalTaskSection, type FormalTask, type FormalTaskChange } from '../components/FormalTaskSection';
 import { ExecutionSessionSection, type WorkSession } from '../components/ExecutionSessionSection';
+import { executionSessionPullRequests } from '../execution-session-pull-requests';
 import { WorkMaterialsSection, type WorkLink, type WorkMaterial, type WorkMaterialChange } from '../components/WorkMaterialsSection';
 import '../workbench.css';
 import { WorkDetailMenu } from '../components/WorkDetailMenu';
@@ -576,6 +577,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
   const { message } = App.useApp();
   const [task, setTask] = useState<WorkTask | null>(null);
   const [taskLink, setTaskLink] = useState<string>();
+  const [pullRequests, setPullRequests] = useState<ReturnType<typeof executionSessionPullRequests>>();
   const [error, setError] = useState('');
   const [savingAction, setSavingAction] = useState(false);
   const [editing, setEditing] = useState<WorkTask | null>(null);
@@ -592,6 +594,19 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
     }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
     return () => controller.abort();
   }, [id, reload]);
+
+  const executionSessions = task?.executionSessions;
+  useEffect(() => {
+    setPullRequests(undefined);
+    if (!executionSessions?.length) return;
+    const controller = new AbortController();
+    void read<unknown>(taskEndpoint(id) + '/cindy/sessions', controller.signal).then(reply => {
+      if (!controller.signal.aborted) setPullRequests(executionSessionPullRequests(reply));
+    }).catch(() => {
+      // The host may be offline or older. Opening the existing session still verifies its target.
+    });
+    return () => controller.abort();
+  }, [id, executionSessions]);
 
   const workspaceNames = useMemo(() => {
     const map: Record<string, string> = {};
@@ -703,7 +718,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
         <p>{task.expected}</p>
       </section>}
     </div>
-    <ExecutionSessionSection sessions={task.executionSessions} revision={task.revision}
+    <ExecutionSessionSection sessions={task.executionSessions} pullRequests={pullRequests} revision={task.revision}
       onUpdate={updateAssociation} onOpenSession={openDetailSession} />
     <FormalTaskSection tasks={task.formalTasks} revision={task.revision} onUpdate={updateAssociation} />
     {editing && <WorkForm mode="edit" task={editing} registeredWorkspaces={registeredWorkspaces}

@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -293,5 +297,90 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     await page.locator('#workbench-attention').waitFor({ state: 'visible' });
     assert.equal(await page.locator('[data-attention-task], [data-workbench-task]').count(), 0);
     assert.doesNotMatch(await page.locator('#workbench-resources').innerText(), /收藏的演示项目|跨项目协同任务/);
+  });
+
+  await t.test('工作台按原设备展示 PR 跟进并分别打开会话', async (subtest: any) => {
+    const view = await page.context().newPage();
+    subtest.after(() => view.close());
+    const origin = new URL(workspaceUrl).origin;
+    const endpoint = origin + '/api/v1/development-workbench/tasks';
+    const requests: Array<{ sessionId: string; deviceId?: string }> = [];
+    const token = randomBytes(32).toString('hex');
+    let legacy = false;
+    const cindy = createServer(async (request, response) => {
+      if (request.headers.authorization !== 'Bearer ' + token) {
+        response.writeHead(403).end('{}');
+        return;
+      }
+      let json = '';
+      for await (const chunk of request) json += chunk.toString();
+      const payload = JSON.parse(json);
+      response.setHeader('Content-Type', 'application/json');
+      if (request.url?.endsWith('/sessions')) {
+        response.end(JSON.stringify({
+          sessions: payload.targets.map((target: { deviceId?: string }) => ({
+            ...target, available: true, workspaceName: null,
+            ...(!legacy && { pullRequests: [{
+              url: 'https://github.com/synthetic/example/pull/' + (target.deviceId === 'desk' ? '42' : '41'),
+              followUpStatus: target.deviceId === 'desk' ? 'active' : 'paused',
+            }] }),
+          })),
+        }));
+      } else if (request.url?.endsWith('/open')) {
+        requests.push(payload);
+        response.end(JSON.stringify({ navigationRequested: true }));
+      } else response.writeHead(404).end('{}');
+    });
+    const binding = fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-test-cindy-'));
+    const previous = process.env.BUILDR_CINDY_WORKBENCH_BINDING;
+    subtest.after(async () => {
+      if (previous === undefined) delete process.env.BUILDR_CINDY_WORKBENCH_BINDING;
+      else process.env.BUILDR_CINDY_WORKBENCH_BINDING = previous;
+      await new Promise<void>(resolve => cindy.close(() => resolve()));
+      fs.rmSync(binding, { recursive: true, force: true });
+    });
+    cindy.listen(0, '127.0.0.1');
+    await once(cindy, 'listening');
+    const address = cindy.address();
+    assert(address && typeof address !== 'string');
+    const descriptor = path.join(binding, 'paired.json');
+    fs.writeFileSync(descriptor, JSON.stringify({ version: 1, port: address.port, token }), { mode: 0o600 });
+    process.env.BUILDR_CINDY_WORKBENCH_BINDING = descriptor;
+
+    const workbench = origin + '/development-workbench';
+    await view.goto(workbench);
+    const session = await view.locator('meta[name="buildr-session"]').getAttribute('content');
+    const headers = { origin, 'x-buildr-session': session };
+    const created = await view.request.post(endpoint, { headers, data: { title: 'PR 跟进验收任务', expected: '查看原有绑定' } });
+    assert.equal(created.status(), 201);
+    let task = await created.json();
+    for (const target of [{ sessionId: 'same-id', label: '本机执行' }, { sessionId: 'same-id', deviceId: 'desk', label: '远程执行' }]) {
+      const linked = await view.request.patch(endpoint + '/' + task.id, {
+        headers, data: { expectedRevision: task.revision, addExecutionSession: target },
+      });
+      assert.equal(linked.status(), 200);
+      task = await linked.json();
+    }
+    await view.goto(workbench + '?task=' + task.id);
+    const remoteRow = view.locator('li.development-association-row').filter({ hasText: '远程执行' });
+    const localRow = view.locator('li.development-association-row').filter({ hasText: '本机执行' });
+    const pr = remoteRow.getByRole('link', { name: 'synthetic/example #42' });
+    await pr.waitFor();
+    assert.equal(await pr.getAttribute('href'), 'https://github.com/synthetic/example/pull/42');
+    assert.equal(await pr.getAttribute('target'), '_blank');
+    await remoteRow.getByText('跟进中', { exact: true }).waitFor();
+    await localRow.getByText('跟进已暂停', { exact: true }).waitFor();
+    await remoteRow.getByRole('button', { name: '打开会话', exact: true }).click();
+    await view.getByText('已请 Cindy 打开关联会话。', { exact: true }).waitFor();
+    assert.deepEqual(requests, [{ sessionId: 'same-id', deviceId: 'desk' }]);
+    await capture(view, 'workbench-pr-follow-up.png');
+    legacy = true;
+    const describe = view.waitForResponse((response: any) => response.url().endsWith('/cindy/sessions') && response.ok());
+    await view.reload();
+    await describe;
+    assert.equal(await remoteRow.getByRole('link', { name: 'synthetic/example #42' }).count(), 0);
+    await remoteRow.getByRole('button', { name: '打开会话', exact: true }).click();
+    await view.getByText('已请 Cindy 打开关联会话。', { exact: true }).waitFor();
+    assert.deepEqual(requests, [{ sessionId: 'same-id', deviceId: 'desk' }, { sessionId: 'same-id', deviceId: 'desk' }]);
   });
 }

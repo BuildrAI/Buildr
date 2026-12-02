@@ -1,13 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { Alert, Button, Input, Modal } from 'antd';
 import { WorkDetailMenu } from './WorkDetailMenu';
+import { executionSessionKey, type WorkbenchPullRequest } from '../execution-session-pull-requests';
 
 export type WorkSession = { label: string; sessionId: string; deviceId?: string };
 type SessionChange = { addExecutionSession: WorkSession } | { removeExecutionSession: Omit<WorkSession, 'label'> };
 type SessionForm = { revision: number; editing: boolean; label: string; sessionId: string; deviceId: string };
 
-export function ExecutionSessionSection({ sessions = [], revision, onUpdate, onOpenSession }: {
+export function ExecutionSessionSection({ sessions = [], pullRequests, revision, onUpdate, onOpenSession }: {
   sessions?: WorkSession[];
+  pullRequests?: ReadonlyMap<string, readonly WorkbenchPullRequest[]>;
   revision: number;
   onUpdate(observed: number, change: SessionChange): Promise<void>;
   onOpenSession?(session: WorkSession): void | Promise<void>;
@@ -47,22 +49,34 @@ export function ExecutionSessionSection({ sessions = [], revision, onUpdate, onO
     </div>
     {!form && error && <Alert type="error" showIcon message={error} />}
     {sessions.length > 0 ? <ul className="development-associations">
-      {sessions.map(({ label, sessionId, deviceId }) => <li className="development-association-row" key={JSON.stringify([deviceId ?? 'local', sessionId])}>
-        <div className="development-association-copy"><strong>{label}</strong><small>{deviceId ?? '本机'} · {sessionId}</small></div>
-        <div className="development-work-actions">
-          {onOpenSession && <Button type="link" size="small" disabled={saving} onClick={() => void onOpenSession({ label, sessionId, deviceId })}>打开会话</Button>}
-          <WorkDetailMenu label={`会话操作 ${label}`} disabled={saving} menu={{
-            items: [
-              { key: 'rename', label: '改显示名' },
-              { key: 'remove', label: '解除关联', danger: true },
-            ],
-            onClick: ({ key }) => {
-              if (key === 'rename') edit({ label, sessionId, deviceId });
-              else if (key === 'remove') void update(revision, { removeExecutionSession: { sessionId, deviceId } });
-            },
-          }} />
-        </div>
-      </li>)}
+      {sessions.map(({ label, sessionId, deviceId }) => {
+        const key = executionSessionKey({ sessionId, deviceId });
+        const requests = pullRequests?.get(key);
+        return <li className="development-association-row" key={key}>
+          <div className="development-association-copy">
+            <strong>{label}</strong><small>{deviceId ?? '本机'} · {sessionId}</small>
+            {requests && requests.length > 0 && <ul className="development-session-prs" aria-label="关联 PR">
+              {requests.map(pr => <li key={pr.url}>
+                <a href={pr.url} target="_blank" rel="noopener noreferrer">{pr.label}</a>
+                <small>{pr.statusLabel}</small>
+              </li>)}
+            </ul>}
+          </div>
+          <div className="development-work-actions">
+            {onOpenSession && <Button type="link" size="small" disabled={saving} onClick={() => void onOpenSession({ label, sessionId, deviceId })}>打开会话</Button>}
+            <WorkDetailMenu label={`会话操作 ${label}`} disabled={saving} menu={{
+              items: [
+                { key: 'rename', label: '改显示名' },
+                { key: 'remove', label: '解除关联', danger: true },
+              ],
+              onClick: ({ key }) => {
+                if (key === 'rename') edit({ label, sessionId, deviceId });
+                else if (key === 'remove') void update(revision, { removeExecutionSession: { sessionId, deviceId } });
+              },
+            }} />
+          </div>
+        </li>;
+      })}
     </ul> : <p className="development-material-meta">暂无关联会话</p>}
     {form && <Modal open title={form.editing ? '更改会话显示名' : '关联执行会话'} onCancel={() => setForm(null)}
       closable={!saving} keyboard={!saving} maskClosable={false} footer={null}>
