@@ -1,7 +1,7 @@
 export type UpdateStep = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
 export type UpdateStage = 'idle' | 'download' | 'ready' | 'install' | 'launcher' | 'restart' | 'verify' | 'workspaces' | 'completed';
 export type UpdateError = { code: string; message: string; details?:string };
-export type WorkspaceUpdate = { rootPath: string; workspaceId: string | null; name: string; status: UpdateStep; error: string | null; details?:string; gitNotice?:string; customizations?: Array<{id:string;integrity:string}> };
+export type WorkspaceUpdate = { rootPath: string; workspaceId: string | null; name: string; status: UpdateStep; error: string | null; details?:string; gitNotice?:string; gitHandoff?:unknown; customizations?: Array<{id:string;integrity:string}> };
 export type UpdateRecord = {
   autoApply?: boolean;
   resources?: UpdateStep;

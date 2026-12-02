@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { SyncGitHandoff } from '../../../infrastructure/git/workspace-git-observation.ts';
 import {createHash} from 'node:crypto';
 import {atomicWriteJson} from '../../../infrastructure/filesystem/atomic-files.ts';
 import {acquireExclusiveFileLock, releaseExclusiveFileLock, withExclusiveFileLock} from '../../../infrastructure/filesystem/exclusive-file-lock.ts';
@@ -16,6 +17,7 @@ export type WorkspacePreparation = {
   error: string | null;
   details?: string;
   gitNotice?: string;
+  gitHandoff?: SyncGitHandoff;
   snapshotPendingGit?: boolean;
   customizations?: Array<{id:string;integrity:string}>;
   updatedAt: string;

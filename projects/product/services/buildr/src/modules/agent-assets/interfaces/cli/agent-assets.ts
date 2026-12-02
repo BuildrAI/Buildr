@@ -385,9 +385,11 @@ export function createAgentAssetsCliContributions(): any  {
     route({
       key: 'sync',
       summary: '同步 Buildr 产品能力，安装产品入口 Buildr Skill，并准备当前 Agent 的 workspace 入口 runtime。不是 Project scope 同步工具。',
-      usage: 'Usage: buildr sync [<agent>] --target <dir> [--scope <scope>] [--publish-resources] [--json]',
+      usage: ['Usage: buildr sync [<agent>] --target <dir> [--scope <scope>] [--publish-resources] [--json]',
+        '       buildr sync review --target <dir> --input <sync-result.json> [--json]'],
       match: ({ domain }: any) => domain === 'sync',
       run: (runtime: any, context: any) => {
+        if (context.argv[3] === 'review') return runtime.reviewRuntimeSync(context.argv.slice(4));
         // 与 parseRuntimeCommandArgs 同一规则：省略运行时身份时，紧随其后的选项不得被当成身份吞掉。
         const parsed = parseRuntimeCommandArgs(context.argv.slice(3));
         const result = runtime.syncRuntime(parsed.runtimeId, parsed.args);

@@ -137,9 +137,18 @@ npm 更新会自动将同一安装槽位（Installation Slot）中正在运行�
 
 ## 工作空间更新与检出变化
 
-用户要求“更新 workspace”或“同步 workspace”时，先判断根目录是否受 Git 管理：是则解析 `buildr.git-operations/v1`，向所选提供者（Provider）提供明确 workspace、upstream 和 update operation，安全更新后运行 `buildr sync <agent> --target <dir>`；不是 Git workspace，直接运行 sync。该目标不先更新 CLI；已包含同步授权，不重复询问 sync。
+用户要求“更新 workspace”或“同步 workspace”时，核对真实工作空间、宿主与 Git 目标。确需从上游更新代码时，按 `buildr.git-operations/v1` 核对对应授权和真实上游。有分叉或未结束操作时保留现场，处理得到安全证据和原有授权的部分。已有同一范围授权时继续资产同步，不重复询问同步。
 
-遇到本地改动、分叉、冲突、缺少 upstream 或需要用户选择的策略时停止对应更新，不自动 stash、reset、rebase、merge、覆盖，也不继续 sync。能力不可用只停止相关分支，不手写替代路由。
+### 当前 Agent 接续 Git 交付
+
+本轮更新由你执行且已有本次资产 Git 交付授权时，按以下顺序连续执行，取得 Git 回读后再报告。同步命令退出非零时也读取完整 JSON，局部跳过不否定已成立的独立结果。
+
+1. 在当前任务已核对的资料目录保存一次 `buildr sync <agent> --target <workspace> --json` 的标准输出。读取 `handoff.workspace`、`source`、`updateId` 和 `actions`。将同一次结果保留在任务内，任务恢复、重开工作空间或结果未知时优先读取原结果。没有旧结果时使用 `buildr code git-attention --target <workspace> --json` 从实际现场查找未结束操作和待核对提交。
+2. 对原结果执行 `buildr sync review --target <workspace> --input <原同步结果文件> --json`。核对实体为当前目标。由复核命令解释文件内容凭据。`digest` 使用 Buildr 的路径指纹格式。对 `ready-for-closeout` 直接沿现有 `task-finish` 或项目已选 Git 交付入口接续，重验目标、授权、身份及待推范围，仅提交列出的本次路径。已有暂存和草稿从实际 Git 回读并保留。验收远端时读取真实目标引用，不能用「同步成功」代替。
+3. 对 `blocked-operation` 读取该工作树的准确操作、冲突路径、待应用提交和上游。只有本次授权明确且可证明安全才用项目已选入口接续。内容归属改变、旧结果对应的 Git 引用已变化或结果未知时，先回读是否已交付，不重复提交或推送。只就真正需要授权或取舍的对象请示。独立且已获授权的对象继续。
+4. 同一动作以 `actionId` 对账并使用当前观察。小心保留已完成的效果，避免两轮执行同一提交。所有可执行工作完成后分别说明资产和已回读的 Git 状态。
+
+普通网页更新、启动后台准备，以及缺 Git 写入授权的更新只返回结构化事实。会话接续和任务投递本身不传递 Git 写入授权。不得从操作结果、已登录账号、提醒或本机权限推断仓库写入授权。
 
 任一提供者（Provider）返回 `treeChanged: true` 后，对相关工作空间（Workspace）执行当前智能体（Agent）的 Doctor。协作者的 upstream 提交属于普通更新；本地没有协作者任务是正常事实，不能按作者、HEAD、脏目录或投射漂移补造任务或交付记录。
 

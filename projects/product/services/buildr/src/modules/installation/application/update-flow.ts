@@ -227,13 +227,13 @@ export function createWebUpdateFlow(dependencies: {
       const entries = [...(job.workspaces || [])];
       for (const entry of entries) {
         if (['done','skipped'].includes(entry.status) || (onlyRoot && entry.rootPath !== onlyRoot)) continue;
-        const patch = (status: WorkspaceUpdate['status'], error: string | null, gitNotice?: string, details?: string) => record({
-          workspaces: job!.workspaces!.map(item => item.rootPath === entry.rootPath ? { ...item, status, error, gitNotice, details } : item),
+        const patch = (status: WorkspaceUpdate['status'], error: string | null, gitNotice?: string, details?: string, gitHandoff?: WorkspaceUpdate['gitHandoff']) => record({
+          workspaces: job!.workspaces!.map(item => item.rootPath === entry.rootPath ? { ...item, status, error, gitNotice, details, gitHandoff } : item),
         });
         patch('running', null);
         try {
           const result: any = await dependencies.workspaces.prepare(entry, keepCustomizations ? {keepCustomizations:entry.customizations || []} : {});
-          patch(result?.status === 'removed' ? 'skipped' : result?.pendingGit ? 'failed' : 'done', null, result?.gitNotice, result?.details);
+          patch(result?.status === 'removed' ? 'skipped' : result?.pendingGit ? 'failed' : 'done', null, result?.gitNotice, result?.details, result?.gitHandoff);
         }
         catch (error: any) { patch('failed', error.message || '工作空间准备未完成。'); if(error.diagnostic) record({workspaces:job!.workspaces!.map(item=>item.rootPath===entry.rootPath?{...item,details:error.diagnostic}:item)}); if(error.customizations) record({workspaces:job!.workspaces!.map(item=>item.rootPath===entry.rootPath?{...item,customizations:error.customizations}:item)}); }
       }

@@ -44,6 +44,11 @@ test('workspace sync preserves previous changes and reports real checkout state 
   git(root, ['add', '.']);
   git(root, ['commit', '-m', 'Workspace baseline']);
 
+  const receiptFile = path.join(smoke, 'sync-handoff.json');
+  const review = (report: unknown) => {
+    fs.writeFileSync(receiptFile, JSON.stringify(report));
+    return JSON.parse(buildr(['sync','review','--target',root,'--input',receiptFile,'--json']));
+  };
   const sync = (expected = 0) => JSON.parse(buildr(['sync','--adapter','agents-standard','--target',root,'--json'], expected));
   const clean = JSON.parse(buildr(['sync','--adapter','agents-standard','--target',root,'--json'], 0,
     {BUILDR_PRODUCT_DATA_DIR:path.join(smoke,'fresh-product-data')}));
@@ -54,6 +59,18 @@ test('workspace sync preserves previous changes and reports real checkout state 
   assert.deepEqual(clean.closeoutCandidates[0].paths, ['.gitignore']);
   assert.equal(clean.closeoutCandidates[0].head, git(root, ['rev-parse','HEAD']));
   assert.match(clean.nextActions[0], /task-finish/u);
+  assert.ok(clean.handoff.workspace.id);
+  assert.equal(clean.handoff.source.entry,'cli');
+  const cleanAction = clean.handoff.actions[0];
+  assert.equal(cleanAction.kind,'closeout');
+  assert.match(cleanAction.files[0].digest,/^[a-f0-9]{64}$/u);
+  const cleanReview = review(clean);
+  assert.equal(cleanReview.actions[0].state,'ready-for-closeout');
+  assert.deepEqual(cleanReview.actions[0].paths,['.gitignore']);
+  const generated = fs.readFileSync(path.join(root,'.gitignore'),'utf8');
+  write(root,'.gitignore',generated+'# concurrent change\n');
+  assert.equal(review(clean).actions[0].state,'review-current');
+  write(root,'.gitignore',generated);
   git(root, ['add', '.gitignore']);
   git(root, ['commit', '-m', 'Record generated ignore rules']);
 
@@ -68,6 +85,9 @@ test('workspace sync preserves previous changes and reports real checkout state 
   assert.ok(preserved.repositories[0].generated.includes('.gitignore'));
   assert.deepEqual(preserved.repositories[0].previous.sort(), ['user-tracked.txt', 'user-untracked.txt']);
   assert.deepEqual(preserved.closeoutCandidates[0].paths, ['.gitignore']);
+  const preservedReview = review(preserved).actions[0];
+  assert.equal(preservedReview.state,'ready-for-closeout');
+  assert.deepEqual(preservedReview.paths,['.gitignore']);
   assert.equal(fs.readFileSync(path.join(root, 'user-tracked.txt'), 'utf8'), 'work in progress\n');
   assert.equal(git(root, ['show', ':user-tracked.txt']), 'staged by user');
   assert.equal(fs.readFileSync(path.join(root, 'user-untracked.txt'), 'utf8'), 'user draft\n');
@@ -77,8 +97,9 @@ test('workspace sync preserves previous changes and reports real checkout state 
   // The authorized caller rechecks the observed identity and uses the existing
   // Git closeout path. An exact path commit preserves the user's other staging.
   assert.equal(git(root, ['rev-parse','HEAD']), preserved.closeoutCandidates[0].head);
-  git(root, ['commit','--only','-m','Record generated asset update','--',...preserved.closeoutCandidates[0].paths]);
+  git(root, ['commit','--only','-m','Record generated asset update','--',...preservedReview.paths]);
   assert.equal(git(root, ['diff-tree','--no-commit-id','--name-only','-r','HEAD']), '.gitignore');
+  assert.equal(review(preserved).actions[0].state,'review-current');
   assert.equal(git(root, ['show', ':user-tracked.txt']), 'staged by user');
   git(root, ['add', 'user-tracked.txt', 'user-untracked.txt']);
   git(root, ['commit', '-m', 'Save fixture work']);
@@ -116,6 +137,9 @@ test('workspace sync preserves previous changes and reports real checkout state 
   assert.equal(skipped.assets, 'skipped');
   assert.equal(skipped.git, 'pending');
   assert.deepEqual(skipped.repositories[0].after.conflicts, [receipt]);
+  assert.equal(skipped.handoff.actions[0].kind,'resolve-operation');
+  assert.deepEqual(skipped.handoff.actions[0].conflicts,[receipt]);
+  assert.equal(review(skipped).actions[0].state,'blocked-operation');
   assert.equal(fs.readFileSync(path.join(root, receipt), 'utf8'), conflicted);
   assert.equal(git(root, ['status','--porcelain']), status);
 
@@ -127,6 +151,7 @@ test('workspace sync preserves previous changes and reports real checkout state 
   }
   // Keep the upstream receipt and finish the isolated rebase.
   git(root, ['rebase','--skip']);
+  assert.equal(review(skipped).actions[0].state,'review-current');
   const resolved = await readWorkspaceGitAttention(repositories);
   assert.deepEqual(resolved, {items:[],incomplete:false});
   git(root, ['worktree','remove',taskWorktree]);

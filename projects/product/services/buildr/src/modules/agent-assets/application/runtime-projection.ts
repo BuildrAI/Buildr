@@ -5,6 +5,7 @@ import os from 'node:os';
 import process from 'node:process';
 import { consumeRuntimeAdapterOption, runtimeCommandSelector, selectWorkspaceRuntime, validateRuntimeOperationArgs } from './runtime-selection.ts';
 import { syncGitSummary } from '../../../infrastructure/git/workspace-git-observation.ts';
+import { createSyncGitHandoff, readSyncGitHandoffFile, reviewSyncGitHandoff } from './sync-git-handoff.ts';
 import { createSyncGitState } from './sync-git-state.ts';
 import { runFinalDoctor } from '../../../infrastructure/final-doctor-process.ts';
 
@@ -49,6 +50,7 @@ export interface RuntimeProjectionDependencies {
   migrateProjectRegistry: import('../../workspace/module.ts').WorkspaceAssetSupport['migrateProjectRegistry'];
 
   mutationPathFingerprint(file: string): string | null;
+  readWorkspaceRecord: import('../../workspace/module.ts').WorkspaceAssetSupport['readWorkspaceRecord'];
   planProjectCapabilityCleanup: import('../../workspace/module.ts').WorkspaceAssetSupport['planProjectCapabilityCleanup'];
   cleanupProjectCapabilities: import('../../workspace/module.ts').WorkspaceAssetSupport['cleanupProjectCapabilities'];
   currentProductInvocation: typeof import('../../../infrastructure/product-invocation/index.ts').currentProductInvocation;
@@ -310,11 +312,31 @@ export function registerApplicationRuntime(dependencies: RuntimeProjectionDepend
     }
   }
 
+  function workspaceIdentity(rootPath: string) {
+    let id: string | null = null;
+    try { id = dependencies.readWorkspaceRecord(rootPath).workspace.id ?? null; }
+    catch { /* A workspace identity conflicted in Git cannot authorize closeout. */ }
+    return { id, rootPath };
+  }
+
+  function reviewRuntimeSync(args: string[]) {
+    validateRuntimeOperationArgs(args, ['--target', '--input', '--json'], ['--json']);
+    const target = fs.realpathSync(path.resolve(optionValue(args, '--target', process.cwd())));
+    assertInitializedBuildrWorkspace(target);
+    const input = optionValue(args, '--input', null);
+    if (!input) throw new Error('请通过 --input 提供此前同一工作空间的同步 JSON 结果。');
+    const review = reviewSyncGitHandoff(workspaceIdentity(target), readSyncGitHandoffFile(input), dependencies.mutationPathFingerprint);
+    console.log(JSON.stringify(review));
+    return review;
+  }
+
   function syncRuntime(agent: any, args: any): any  {
     const parsed = consumeRuntimeAdapterOption(args);
-    validateRuntimeOperationArgs(parsed.args, ['--target', '--scope', '--json', '--publish-resources'], ['--json', '--publish-resources']);
+    validateRuntimeOperationArgs(parsed.args, ['--target', '--scope', '--json', '--publish-resources', '--origin'], ['--json', '--publish-resources']);
     const publishResources = parsed.args.includes('--publish-resources');
-    const syncArgs: any[] = parsed.args.filter((arg: string) => arg !== '--publish-resources');
+    const origin = optionValue(parsed.args, '--origin', 'cli');
+    if (origin !== 'cli' && origin !== 'workspace-preparation') throw new Error('Unknown workspace sync origin.');
+    const syncArgs = parsed.args.filter((arg, index) => arg !== '--publish-resources' && arg !== '--origin' && parsed.args[index - 1] !== '--origin');
     if (!syncArgs.includes('--scope')) syncArgs.push('--scope', '.');
     const targetRoot = path.resolve(optionValue(syncArgs, '--target', process.cwd()));
     const selected = selectWorkspaceRuntime(targetRoot, { runtimeId: agent ?? null, adapterId: parsed.adapterId });
@@ -417,17 +439,15 @@ export function registerApplicationRuntime(dependencies: RuntimeProjectionDepend
     const gitPending = repositories.some(repo => repo.generated.length || repo.previous.length || repo.changed || repo.unclassified.length
       || !repo.after || repo.after.operations.length || repo.after.conflicts.length || (repo.after.ahead ?? 0) > 0 || (repo.after.behind ?? 0) > 0);
     const assetStatus = skipped ? (updated.changed.length ? 'partial' : 'skipped') : 'updated';
-    const closeoutCandidates = repositories.filter(repo => repo.generated.length && !repo.changed && !repo.unclassified.length
-      && !repo.skipped.length && repo.after?.branch && !repo.after.operations.length && !repo.after.conflicts.length);
+    const handoff = createSyncGitHandoff(workspaceIdentity(fs.realpathSync(targetRoot)),
+      {entry:origin, productRoot:productRoot(), resourceSet:resourceSet ?? null}, repositories);
+    const closeoutCandidates = handoff.workspace.id ? handoff.actions.filter(action => action.kind === 'closeout') : [];
     const nextActions = closeoutCandidates.length ? [
       'Agent 如已有当前仓库和目标的 Git 交付授权，立即按 task-finish 接续。回读工作树、分支、提交、上游和本次生成路径，只纳入已核实的本次资产，继续已授权的集成与回读。',
       '已有改动、归属待核对文件及跳过路径须保留。缺少对应 Git 写入授权或需要取舍时，报告具体仓库和待决定事项。',
     ] : [];
     const report = { schemaVersion: 'buildr.workspace-sync/v1', targetRoot, assets: assetStatus, changed: [...new Set(updated.changed)],
-      git: gitPending ? 'pending' : 'current', repositories, closeoutCandidates: closeoutCandidates.map(repo => ({
-        worktreeId: repo.worktreeId, location: repo.location, branch: repo.after!.branch, head: repo.after!.head,
-        upstream: repo.after!.upstream, upstreamHead: repo.after!.upstreamHead, paths: repo.generated,
-      })), nextActions };
+      git: gitPending ? 'pending' : 'current', repositories, handoff, closeoutCandidates, nextActions };
     const json = syncArgs.includes('--json');
     const log = json ? console.error : console.log;
     const reportResult = () => {
@@ -485,5 +505,6 @@ export function registerApplicationRuntime(dependencies: RuntimeProjectionDepend
     renderSkillsRuntime,
     renderRulesRuntime,
     syncRuntime,
+    reviewRuntimeSync,
   });
 }

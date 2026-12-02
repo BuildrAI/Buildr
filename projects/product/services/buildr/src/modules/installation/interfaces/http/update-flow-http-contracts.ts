@@ -1,3 +1,4 @@
+import { syncGitHandoffSchema } from '../../../../infrastructure/contracts/workspace-sync-handoff.ts';
 import { compileJsonSchemaCatalog } from '../../../../infrastructure/contracts/json-schema-validator.ts';
 
 const DRAFT = 'https://json-schema.org/draft/2020-12/schema';
@@ -12,7 +13,7 @@ const jobSnapshot = closed({
   id: nullableText,
   revision: { type: 'integer', minimum: 0 },
   stage: { enum: ['idle', 'download', 'ready', 'install', 'launcher', 'restart', 'verify', 'workspaces', 'completed'] },
-  workspaces: { type: 'array', items: closed({ rootPath: text, workspaceId: nullableText, name: text, status: { enum: ['pending','running','done','failed','skipped'] }, error: nullableText, details:{type:'string'}, gitNotice:text, customizations: {type:'array',items:closed({id:text,integrity:text},['id','integrity'])} }, ['rootPath','workspaceId','name','status','error']) },
+  workspaces: { type: 'array', items: closed({ rootPath: text, workspaceId: nullableText, name: text, status: { enum: ['pending','running','done','failed','skipped'] }, error: nullableText, details:{type:'string'}, gitNotice:text, gitHandoff:syncGitHandoffSchema, customizations: {type:'array',items:closed({id:text,integrity:text},['id','integrity'])} }, ['rootPath','workspaceId','name','status','error']) },
   runningVersion: nullableText,
   installedVersion: nullableText,
   simulated: { type: 'boolean' },

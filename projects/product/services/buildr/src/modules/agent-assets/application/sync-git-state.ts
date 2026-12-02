@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { codeGit } from '@buildr-ai/buildr-harness/workbench';
 import { inspectGitCheckoutReadIdentity } from '../../../infrastructure/git/checkout-read-identity.ts';
 import { checkoutOperations, parseTracking, readTrackingArgs, type SyncGitRepository } from '../../../infrastructure/git/workspace-git-observation.ts';
@@ -24,7 +25,7 @@ export function syncCheckoutFor(file: string) {
   }
 }
 
-function observe(location: string, fingerprint: Fingerprint) {
+export function observeSyncGit(location: string, fingerprint: Fingerprint) {
   const result = inspectGitCheckoutReadIdentity(location);
   if (!result.ok) throw new Error('Git 工作树身份无法读取');
   const identity = result.identity;
@@ -57,8 +58,11 @@ function observe(location: string, fingerprint: Fingerprint) {
   return { identity, tracking, operations, conflicts, files, index: fingerprint(path.join(identity.gitDirectory, 'index')) };
 }
 
+export const syncGitFileDigest = (fingerprint: string | null) => createHash('sha256').update(JSON.stringify(fingerprint)).digest('hex');
+export const syncGitFileState = (status: string) => status.startsWith('? ') ? '??' : status.split(' ')[1];
+
 type Fingerprint = (file: string) => string | null;
-type Observation = ReturnType<typeof observe>;
+type Observation = ReturnType<typeof observeSyncGit>;
 type Entry = { before: Observation | null; blocked: Set<string>; written: Map<string, string | null> };
 
 export function createSyncGitState(fingerprint: Fingerprint) {
@@ -69,7 +73,7 @@ export function createSyncGitState(fingerprint: Fingerprint) {
     return owners.get(file) ?? null;
   }
   function read(location: string) {
-    try { return observe(location, fingerprint); } catch { return null; }
+    try { return observeSyncGit(location, fingerprint); } catch { return null; }
   }
   function entryFor(location: string) {
     let entry = entries.get(location);
@@ -127,7 +131,7 @@ export function createSyncGitState(fingerprint: Fingerprint) {
       const after = read(location);
       const stable = !!(before && after && signature(before) === signature(after));
       const previous = [...(before?.files.keys() || [])];
-      const generated: string[] = [], unclassified: string[] = [];
+      const generatedProof: SyncGitRepository['generatedProof'] = [], unclassified: string[] = [];
       for (const [relative, status] of after?.files || []) {
         if (before?.files.get(relative) === status) continue;
         const file = path.resolve(location, relative);
@@ -135,7 +139,9 @@ export function createSyncGitState(fingerprint: Fingerprint) {
           const absolute = path.resolve(location, target);
           return inside(absolute, file) && (target === relative || expected === null) && expected === fingerprint(absolute);
         });
-        (stable && !before?.files.has(relative) && covers ? generated : unclassified).push(relative);
+        if (stable && !before?.files.has(relative) && covers) {
+          generatedProof.push({ path:relative, state:syncGitFileState(status), digest:syncGitFileDigest(fingerprint(file)) });
+        } else unclassified.push(relative);
       }
       const changed = !stable || previous.some(relative => !after?.files.has(relative));
       const current = after || before;
@@ -143,9 +149,9 @@ export function createSyncGitState(fingerprint: Fingerprint) {
         location, worktreeId: current?.identity.id ?? null,
         before: before ? { ...before.tracking, operations: before.operations, conflicts: before.conflicts } : null,
         after: after ? { ...after.tracking, operations: after.operations, conflicts: after.conflicts } : null,
-        skipped: [...blocked], previous, generated, unclassified, changed,
+        skipped: [...blocked], previous, generated: generatedProof.map(file => file.path), generatedProof, unclassified, changed,
         previousStatus: [...(before?.files || [])].map(([file, status]) => ({
-          path: file, state: status.startsWith('? ') ? '??' : status.split(' ')[1],
+          path: file, state: syncGitFileState(status),
         })),
       };
     });

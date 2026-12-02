@@ -109,7 +109,7 @@ npm 更新后的网页交接由新版独立进程执行，复用认证退出、�
 
 `buildr sync` 同步当前本地工作空间（Workspace）的产品源能力，安装产品入口技能（Skill），投射当前智能体运行时（Agent Runtime）并执行最终诊断（Doctor）；它不隐式更新 Git 或 Buildr 产品安装。
 
-更新或同步由已获 Git 交付授权的 Agent 执行时，使用 `buildr sync <agent> --target <workspace> --json`，读取 `assets`、`git` 和逐工作树结果。即使部分仓库跳过，仍可核对各独立仓库的已成立结果。把 `closeoutCandidates` 的候选路径交给当前项目的 `task-finish`，由原 Git 入口重验身份、分支、提交、上游、文件归属和授权，随后完成获准的提交、集成及回读。已有修改、未知归属和冲突保留在现场。普通更新入口报告资产及 Git 状态，可在工作空间总览定位未结束操作并在源代码管理核对。
+更新或同步由已获 Git 交付授权的 Agent 执行时，运行 `buildr sync <agent> --target <workspace> --json` 并在同一轮消费 `handoff`。每个动作包含工作树、分支、提交、上游、既有变更、操作和文件内容凭据。用 `buildr sync review --target <workspace> --input <同次结果文件> --json` 重验现场，把 `ready-for-closeout` 的精确路径交给原项目收尾。状态或内容漂移时先核对是否已经交付，避免重放。网页更新可读同格式的有界回执，自动派发需要可绑定的执行会话和明确 Git 写入授权。
 
 ### 入口不可用与恢复
 
