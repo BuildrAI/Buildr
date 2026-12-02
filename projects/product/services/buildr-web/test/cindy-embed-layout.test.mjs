@@ -74,12 +74,14 @@ test('AppShellHeader keeps development-topbar chrome with Cindy workbench and st
 
   const embeddedHtml = renderToStaticMarkup(React.createElement(AppShellHeader, {
     ...baseProps,
-    modeNavigation: React.createElement('nav', { 'aria-label': '主导航' },
-      React.createElement('a', { href: '/development-workbench?embed=cindy' }, '工作台')),
+    modeNavigation: React.createElement('nav', { className: 'development-mode-navigation', 'aria-label': '主导航' },
+      React.createElement('a', { href: '/development-workbench?embed=cindy' }, '工作台'),
+      React.createElement('button', { type: 'button', 'aria-current': 'page' }, '工作空间')),
   }));
   assert.match(embeddedHtml, /class="topbar development-topbar"/);
   assert.match(embeddedHtml, /class="topbar-identity"/);
   assert.match(embeddedHtml, /<a href="\/development-workbench\?embed=cindy">工作台<\/a>/);
+  assert.match(embeddedHtml, /<button type="button" aria-current="page">工作空间<\/button>/);
   assert.doesNotMatch(embeddedHtml, />Agent</);
   assert.doesNotMatch(embeddedHtml, /产品模式/);
 

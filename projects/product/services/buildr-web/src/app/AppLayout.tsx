@@ -522,8 +522,8 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
                   onModeChange('workbench');
                 }
               }}>工作台</Link>
-            {!cindyEmbed && <button type="button" aria-current={mode === 'workspace' ? 'page' : undefined}
-              onClick={() => onModeChange('workspace')}>工作空间</button>}
+            <button type="button" aria-current={mode === 'workspace' ? 'page' : undefined}
+              onClick={() => onModeChange('workspace')}>工作空间</button>
           </nav>
         } isGlobal={isGlobal} brandHref={embedPath(isGlobal ? '/' : workspaceHref('/tasks'))} development={webProfile === 'development'}
           workspaceName={isGlobal ? '全部工作空间' : (workspace?.name || '正在读取…')} workspaceMenuItems={workspaceMenuItems}

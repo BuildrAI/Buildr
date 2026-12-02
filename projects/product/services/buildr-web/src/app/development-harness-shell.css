@@ -51,7 +51,7 @@
 @media (min-width: 560px) and (max-width: 899px) {
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar { gap: 8px; padding: 0 12px; }
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .workspace-switcher { max-width: 180px; }
-  /* Override styles.css @media (max-width: 700px) hiding action label; without mode tabs there is ample room down to 560px. */
+  /* Keep the workspace action label on wider plugin panels. */
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar #open-agent-action > span:not(.ant-btn-icon) { display: inline; }
 }
 
@@ -60,7 +60,8 @@
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .topbar-identity,
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .topbar-actions { gap: 4px; }
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .development-environment-badge { display: none; }
-  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .development-mode-navigation > a { padding-inline: 6px; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .development-mode-navigation > :is(a, button) { padding-inline: 6px; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .workbench-search-trigger-label { display: none; }
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .workspace-switcher { min-width: 0; max-width: 100%; padding-inline: 6px; }
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .workspace-switcher strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar #open-agent-action { padding-inline: 8px; }

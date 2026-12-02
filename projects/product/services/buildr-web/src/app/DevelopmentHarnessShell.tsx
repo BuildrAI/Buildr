@@ -4,6 +4,7 @@ import {Button} from 'antd';
 import {ApartmentOutlined, CloseOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
 import {WorkspacePanelIcon} from '../../../buildr-harness-web/src/shell';
 import {useAgentConversations} from '../features/harness-ui/AgentConversationsContext';
+import {withCindyEmbed} from './cindy-embed';
 import {WorkEnvironmentVisibleContext} from './work-environment-visibility';
 import {toggleDesktopRightSidebar, useDesktopNativeSidebar} from './dsh-desktop';
 import './development-harness-shell.css';
@@ -22,7 +23,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   conversation: (headerAction: ReactNode) => ReactNode;
   workspaceId: string | null;
   workspaceName?: string;
-  /** Cindy already owns the conversation, so the embedded page stays on the workspace. */
+  /** Cindy owns the conversation; the embedded shell exposes workbench and workspace modes. */
   workspaceOnly?: boolean;
 }) {
   const context = useAgentConversations();
@@ -80,16 +81,15 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
 
   const go = (entry: Location) => {
     expectedToolRoute.current = entry.pathname;
-    navigate({pathname: entry.pathname, search: entry.search, hash: entry.hash}, {state: entry.state});
+    navigate(withCindyEmbed(entry.pathname + entry.search + entry.hash, workspaceOnly), {state: entry.state});
   };
   const selectMode = (mode: Mode) => {
     if (mode === 'workbench') {
       if (workbench) context.setFull(false);
       return;
     }
-    if (workspaceOnly) return;
     if (mode === 'agent') {
-      if (workbench) return;
+      if (workspaceOnly || workbench) return;
       modeTransition.current = true;
       management.current = location;
       context.setFull(true);
@@ -103,7 +103,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     const entry = workbench ? management.current : location;
     if (entry?.pathname === '/development-workbench') {
       if (workspaceLocation.current) go(workspaceLocation.current);
-      else navigate('/?catalog=1');
+      else navigate(withCindyEmbed('/?catalog=1', workspaceOnly));
     } else if (entry && entry.key !== location.key) {
       go(entry);
     }
