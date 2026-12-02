@@ -75,8 +75,8 @@ documentSections:
         summary: "区分目标、进展、设计和实际成果，理解人的参与与任务收尾。"
       - location: scope
         path: knowledge/docs/flows/development-bot-handoff.md
-        title: "开发 Bot 如何从一句指令交付"
-        summary: "用最近讨论派发实施，从原入口独立验收，把失败交回原任务，并将做法迁移到另一环境。"
+        title: "Bot 开发模式"
+        summary: "从最近讨论接续实施、独立审查、真实入口验收和项目收尾。"
       - location: scope
         path: knowledge/docs/architecture/knowledge-maintenance.md
         title: "怎样建设和维护项目知识"
@@ -281,6 +281,9 @@ objects:
   - id: task-system
     title: 从需求讨论到任务收尾
     summary: 关键过程、人的决定、实际成果与完成记录的区别，以及普通完成和显式组合结束的边界。
+  - id: bot-development-mode
+    title: Bot 开发模式
+    summary: 开发伙伴如何接续沟通、复核结果并交付。
   - id: data-design
     title: 数据全景与领域设计
     summary: 从业务含义、身份、关联、存储和修改约束理解全部数据领域，不把本机事实误当缓存。
@@ -902,10 +905,10 @@ artifacts:
       - parent-completion-json
       - task-file-task-system-md-d14898
   - id: development-bot-handoff
-    title: 开发 Bot 如何从一句指令交付
+    title: 派发、审查、验收与收尾
     kind: document
     path: knowledge/docs/flows/development-bot-handoff.md
-    objects: [task-system]
+    objects: [bot-development-mode]
     sources: [workbench-session-continuity-spec, development-workbench-application, task-source-skill-7b8bb2, task-source-skill-0ea6ac]
   - id: task-system-flow
     title: 完整过程与角色职责
