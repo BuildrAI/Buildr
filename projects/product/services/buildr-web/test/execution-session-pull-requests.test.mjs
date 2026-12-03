@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executionSessionKey, executionSessionPullRequests } from '../src/features/workbench/execution-session-pull-requests.ts';
+import { executionSessionKey, executionSessionLabel, executionSessionPullRequests, parseCindyTaskLink } from '../src/features/workbench/execution-session-pull-requests.ts';
 
 const url = 'https://github.com/synthetic/example/pull/42';
 const row = (deviceId, pullRequests, available = true) => ({ sessionId: 'same-id', deviceId, available, pullRequests });
@@ -41,4 +41,24 @@ test('omits legacy or invalid links and gives missing or unrecognized observatio
     [url, '跟进状态暂不可核实'],
     ['https://github.com/synthetic/example/pull/43', '跟进状态暂不可核实'],
   ]);
+});
+
+
+test('uses an exact legacy association title and preserves explicitly named or offline rows', () => {
+  const session = { sessionId: 'same-id', deviceId: 'desk', label: '历史关联名' };
+  const placement = { ...session, available: true, title: '远端 Cindy 任务', workspaceName: null };
+  assert.equal(executionSessionLabel(session, placement), '远端 Cindy 任务');
+  assert.equal(executionSessionLabel(session, { ...placement, deviceId: undefined }), '历史关联名');
+  assert.equal(executionSessionLabel(session, { ...placement, available: false }), '历史关联名');
+  assert.equal(executionSessionLabel({ ...session, customLabel: true }, placement), '历史关联名');
+});
+
+test('uses the task link identity without treating a malformed device as local', () => {
+  assert.deepEqual(parseCindyTaskLink('cindy://session/same-id'), { sessionId: 'same-id' });
+  assert.deepEqual(parseCindyTaskLink('xdt-maker://session/same-id?message=msg&device=desk'), {
+    sessionId: 'same-id', deviceId: 'desk',
+  });
+  assert.equal(parseCindyTaskLink('cindy://session/same-id?device=%ZZ'), null);
+  assert.equal(parseCindyTaskLink('cindy://session/same-id?device=desk&device=other'), null);
+  assert.equal(parseCindyTaskLink('https://example.test/session/same-id'), null);
 });

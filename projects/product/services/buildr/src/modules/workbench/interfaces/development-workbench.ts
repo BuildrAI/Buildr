@@ -1,4 +1,4 @@
-import { createDevelopmentWorkbench, workTaskError } from '../application/development-workbench.ts';
+import { createDevelopmentWorkbench, sessionTarget, workTaskError } from '../application/development-workbench.ts';
 import { cindyWorkbenchAction, taskDraftUnsupported } from '../infrastructure/cindy-workbench.ts';
 
 type Application = ReturnType<typeof createDevelopmentWorkbench>;
@@ -123,8 +123,31 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
       }
       if ((!id && request.method === 'POST') || (id && request.method === 'PATCH')) {
         authorizeWrite();
-        const input: unknown = await readJsonBody(131072);
-        return id ? { status: 200, body: application.update(id, input) } : { status: 201, body: application.create(input) };
+        const input = await readJsonBody(131072);
+        if (!id) return { status: 201, body: application.create(input) };
+        const association = input?.addExecutionSession;
+        if (association && typeof association === 'object' && !Array.isArray(association) && !Object.hasOwn(association, 'label')) {
+          if (Object.keys(association).some(key => key !== 'sessionId' && key !== 'deviceId') || input.removeExecutionSession !== undefined) {
+            throw workTaskError('执行会话参数无效。');
+          }
+          const task = application.read(id);
+          if (task.revision !== input.expectedRevision) throw workTaskError('任务已变化，请重新读取。', 409);
+          const target = sessionTarget(association);
+          const existing = task.executionSessions?.find(item =>
+            item.sessionId === target.sessionId && (item.deviceId ?? 'local') === (target.deviceId ?? 'local'));
+          if (existing?.customLabel) {
+            return { status: 200, body: application.update(id, { ...input, addExecutionSession: existing }) };
+          }
+          const reply = await cindy('sessions', { targets: [target], titleOnly: true }, webProfile).catch(() => undefined) as {
+            sessions?: Array<{ sessionId?: string; deviceId?: string; available?: boolean; title?: string }>;
+          } | undefined;
+          const observed = Array.isArray(reply?.sessions) && reply.sessions.length === 1 ? reply.sessions[0] : undefined;
+          const title = observed?.available === true && observed.sessionId === target.sessionId && observed.deviceId === target.deviceId
+            && typeof observed.title === 'string' ? observed.title.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 160) : '';
+          if (!title) throw workTaskError('未能读取 Cindy 会话标题，请填写显示名后保存。', 409);
+          return { status: 200, body: application.update(id, { ...input, addExecutionSession: { ...target, label: title } }) };
+        }
+        return { status: 200, body: application.update(id, input) };
       }
       return null;
     },
@@ -146,12 +169,12 @@ export function developmentWorkbenchCli(application: Application, verifyWebOrigi
       'list: {workspace?: "all"|"unassigned"|<workspaceId>, q?, status?: "todo"|"active"|"review"|"completed"|"abandoned"|"open"|"all", limit?: 1–100, cursor?}',
       'reference: 只读返回已有任务的 {id, reference}。--link 核对当前配置的运行实例，并返回可供 Cindy 使用的 href。',
       'create: {title, expected, status?: "todo"|"active", workspaceIds?: [<workspaceId>, ...], registeredFrom?: {sessionId, deviceId?}, requestId?}; registeredFrom 仅登记创建者已核实的 Cindy 伙伴会话。默认待办，原创建请求重试沿用 requestId。',
-      'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance"|"decision", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, workspaceIds?: [<workspaceId>, ...], addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?}, removeExecutionSession?: {sessionId, deviceId?}, addFormalTask?: {workspaceId, taskId}, removeFormalTask?: {workspaceId, taskId}}',
+      'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance"|"decision", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, workspaceIds?: [<workspaceId>, ...], addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?, customLabel?}, removeExecutionSession?: {sessionId, deviceId?}, addFormalTask?: {workspaceId, taskId}, removeFormalTask?: {workspaceId, taskId}}',
       '任务资料：update 使用当前 expectedRevision，逐项提交 addMaterial: {workspaceId, path, label, description?}、editMaterial: {id, label, description?} 或 removeMaterial: <material-id>。',
       'change-status: 显式手动修改状态，输入 {expectedRevision, status: "todo"|"active"|"acceptance"|"decision"|"completed"|"abandoned", reason?}。待验收、需决策、完成和取消须提供对应说明；任务重新打开时保留已有结论。',
       '资料来源须为已登记工作空间 .buildr/local/artifacts/ 下的相对路径，支持 Markdown、SQL、.txt。read 返回 materials 的关联 ID，解除关联保留原文件。',
       'related: {workspaceId, taskId}；按已核实的正式任务查询关联工作台。详情的 formalTasks 包含当前来源名称和状态或不可访问原因。',
-      '同一设备与会话标识重加可更正显示名。removeExecutionSession 仅解除任务关联，会话历史保留。证据及历史链接使用 addLink。',
+      '同一设备与会话标识重加可更新离线备用名称，customLabel: true 设为显式显示名，false 恢复默认。removeExecutionSession 仅解除任务关联，会话历史保留。证据及历史链接使用 addLink。',
       'review 是进行中任务的待处理视图（含待验收 acceptance 与需决策 decision）。结束须显式写入结论或取消原因。按标题或描述先定位准确任务，再读取版本。',
       '使用同一 Buildr 应用配置。预览的 CLI 可通过 BUILDR_APP_DATA_DIR 指向预览数据目录。',
     ],

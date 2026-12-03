@@ -311,7 +311,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     assert.doesNotMatch(await page.locator('#workbench-resources').innerText(), /收藏的演示项目|跨项目协同任务/);
   });
 
-  await t.test('工作台按原设备展示 PR 跟进并分别打开会话', async (subtest: any) => {
+  await t.test('工作台按原设备关联会话、显示标题和 PR 跟进', async (subtest: any) => {
     const view = await page.context().newPage();
     subtest.after(() => view.close());
     const origin = new URL(workspaceUrl).origin;
@@ -332,7 +332,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
         response.end(JSON.stringify({
           sessions: payload.targets.map((target: { deviceId?: string }) => ({
             ...target, available: true, workspaceName: null,
-            ...(!legacy && { pullRequests: [{
+            ...(!legacy && { title: target.deviceId === 'desk' ? '远程原会话' : '修正方案三全系列客户运费确认', pullRequests: [{
               url: 'https://github.com/synthetic/example/pull/' + (target.deviceId === 'desk' ? '42' : '41'),
               followUpStatus: target.deviceId === 'desk' ? 'active' : 'paused',
             }] }),
@@ -366,7 +366,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     const created = await view.request.post(endpoint, { headers, data: { title: 'PR 跟进验收任务', expected: '查看原有绑定' } });
     assert.equal(created.status(), 201);
     let task = await created.json();
-    for (const target of [{ sessionId: 'same-id', label: '本机执行' }, { sessionId: 'same-id', deviceId: 'desk', label: '远程执行' }]) {
+    for (const target of [{ sessionId: 'same-id', label: '方案三全系列运费修正' }, { sessionId: 'same-id', deviceId: 'desk', label: '远程执行' }]) {
       const linked = await view.request.patch(endpoint + '/' + task.id, {
         headers, data: { expectedRevision: task.revision, addExecutionSession: target },
       });
@@ -374,25 +374,58 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
       task = await linked.json();
     }
     await view.goto(workbench + '?task=' + task.id);
-    const remoteRow = view.locator('li.development-association-row').filter({ hasText: '远程执行' });
-    const localRow = view.locator('li.development-association-row').filter({ hasText: '本机执行' });
+    const rows = view.locator('li.development-association-row');
+    const remoteRow = rows.filter({ hasText: 'desk · same-id' });
+    const localRow = rows.filter({ hasText: '本机 · same-id' });
+    await remoteRow.getByText('远程原会话', { exact: true }).waitFor();
+    await localRow.getByText('修正方案三全系列客户运费确认', { exact: true }).waitFor();
+    await view.getByRole('button', { name: '关联会话', exact: true }).click();
+    const association = view.getByRole('dialog', { name: '关联执行会话' });
+    await association.getByLabel('Cindy 会话 ID').fill('cindy://session/new-id?device=desk');
+    assert.equal(await association.getByLabel('Cindy 会话 ID').inputValue(), 'new-id');
+    assert.equal(await association.getByLabel('设备 ID').inputValue(), 'desk');
+    await capture(view, 'workbench-session-association.png');
+    await association.getByRole('button', { name: /^保\s*存$/ }).click({ timeout: 5000 });
+    await association.waitFor({ state: 'hidden' });
+    const newRow = rows.filter({ hasText: 'desk · new-id' });
+    await newRow.getByText('远程原会话', { exact: true }).waitFor();
+    await newRow.getByRole('button', { name: '会话操作 远程原会话' }).click();
+    await view.getByRole('menuitem', { name: '改显示名' }).click();
+    const rename = view.getByRole('dialog', { name: '更改会话显示名' });
+    await rename.getByLabel('显示名').fill('显式改名');
+    await rename.getByRole('button', { name: /^保\s*存$/ }).click({ timeout: 5000 });
+    await newRow.getByText('显式改名', { exact: true }).waitFor();
     const pr = remoteRow.getByRole('link', { name: 'synthetic/example #42' });
     await pr.waitFor();
     assert.equal(await pr.getAttribute('href'), 'https://github.com/synthetic/example/pull/42');
     assert.equal(await pr.getAttribute('target'), '_blank');
     await remoteRow.getByText('跟进中', { exact: true }).waitFor();
     await localRow.getByText('跟进已暂停', { exact: true }).waitFor();
-    await remoteRow.getByRole('button', { name: '打开会话', exact: true }).click();
-    await view.getByText('已请 Cindy 打开关联会话。', { exact: true }).waitFor();
+    await Promise.all([
+      view.waitForResponse((response: any) => response.url().endsWith('/cindy/open') && response.ok()),
+      remoteRow.getByRole('button', { name: '打开会话', exact: true }).click(),
+    ]);
     assert.deepEqual(requests, [{ sessionId: 'same-id', deviceId: 'desk' }]);
     await capture(view, 'workbench-pr-follow-up.png');
     legacy = true;
     const describe = view.waitForResponse((response: any) => response.url().endsWith('/cindy/sessions') && response.ok());
     await view.reload();
     await describe;
+    await remoteRow.getByText('远程执行', { exact: true }).waitFor();
+    await localRow.getByText('方案三全系列运费修正', { exact: true }).waitFor();
+    await newRow.getByText('显式改名', { exact: true }).waitFor();
+    await view.getByRole('button', { name: '关联会话', exact: true }).click();
+    await association.getByLabel('Cindy 会话 ID').fill('offline-id');
+    await association.getByRole('button', { name: /^保\s*存$/ }).click({ timeout: 5000 });
+    await association.getByText('未能读取 Cindy 会话标题，请填写显示名后保存。', { exact: true }).waitFor();
+    await association.getByLabel('显示名').fill('离线备用名称');
+    await association.getByRole('button', { name: /^保\s*存$/ }).click({ timeout: 5000 });
+    await rows.filter({ hasText: '本机 · offline-id' }).getByText('离线备用名称', { exact: true }).waitFor();
     assert.equal(await remoteRow.getByRole('link', { name: 'synthetic/example #42' }).count(), 0);
-    await remoteRow.getByRole('button', { name: '打开会话', exact: true }).click();
-    await view.getByText('已请 Cindy 打开关联会话。', { exact: true }).waitFor();
+    await Promise.all([
+      view.waitForResponse((response: any) => response.url().endsWith('/cindy/open') && response.ok()),
+      remoteRow.getByRole('button', { name: '打开会话', exact: true }).click(),
+    ]);
     assert.deepEqual(requests, [{ sessionId: 'same-id', deviceId: 'desk' }, { sessionId: 'same-id', deviceId: 'desk' }]);
   });
 }

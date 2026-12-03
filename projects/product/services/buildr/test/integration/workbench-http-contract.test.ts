@@ -257,6 +257,42 @@ test('开发工作台的网页列表在服务端叠加搜索和状态，分页�
   assert.equal((await (await request('/' + progress)).json()).title, '核对退款');
 });
 
+test('工作台默认关联使用准确设备的真实标题，离线可手填且显式更名保留', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-session-identity-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const app = createDevelopmentWorkbench(() => root);
+  const task = app.create({ title: '核对关联', expected: '显示真实任务标题' });
+  const remote = { sessionId: 'same-id', deviceId: 'desk' };
+  let mode = 'online';
+  const contribution = developmentWorkbenchHttp(app, async (action, payload) => {
+    assert.equal(action, 'sessions');
+    assert.deepEqual(payload, { targets: [remote], titleOnly: true });
+    if (mode === 'offline') throw new Error('offline');
+    return { sessions: [{ ...remote, deviceId: mode === 'mismatch' ? 'other' : 'desk', available: true, title: '远端真实标题' }] };
+  });
+  const save = (association: object, authorizeWrite = () => {}) => contribution.handleTopLevel({
+    request: { method: 'PATCH' }, pathname: '/api/v1/development-workbench/tasks/' + task.id,
+    searchParams: new URLSearchParams(), authorizeWrite,
+    readJsonBody: async () => ({ expectedRevision: app.read(task.id).revision, addExecutionSession: association }),
+  });
+  await assert.rejects(() => save(remote, () => { throw new Error('forbidden'); }), /forbidden/);
+  mode = 'mismatch';
+  await assert.rejects(() => save(remote), { status: 409 });
+  assert.equal(app.read(task.id).revision, task.revision);
+  mode = 'offline';
+  await assert.rejects(() => save(remote), { status: 409 });
+  await save({ ...remote, label: '离线备用名称' });
+  assert.deepEqual(app.read(task.id).executionSessions, [{ ...remote, label: '离线备用名称' }]);
+  mode = 'online';
+  await save(remote);
+  assert.deepEqual(app.read(task.id).executionSessions, [{ ...remote, label: '远端真实标题' }]);
+  await save({ ...remote, label: '显式名称', customLabel: true });
+  await save(remote);
+  assert.deepEqual(app.read(task.id).executionSessions, [{ ...remote, label: '显式名称', customLabel: true }]);
+  await save({ ...remote, label: '离线备用名称', customLabel: false });
+  assert.deepEqual(app.read(task.id).executionSessions, [{ ...remote, label: '离线备用名称' }]);
+});
+
 test('开发工作台行操作要求真实关联，草稿只提交标题与原数据引用', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-cindy-actions-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

@@ -12,7 +12,7 @@ import {
 
 export type WorkLink = { label: string; href: string };
 export type WorkSessionTarget = { sessionId: string; deviceId?: string };
-export type WorkSession = WorkSessionTarget & { label: string };
+export type WorkSession = WorkSessionTarget & { label: string; customLabel?: true };
 export type FormalTaskKey = { workspaceId: string; taskId: string };
 type FormalTaskInfo = { workspaceName: string; title: string; status: TaskStatus };
 type FormalTask = FormalTaskKey & (FormalTaskInfo | { unavailableReason: string });
@@ -107,7 +107,7 @@ function referenceFromLink(value: string) {
 
 type SessionTarget = Pick<WorkSession, 'sessionId' | 'deviceId'>;
 
-function sessionTarget(input: Record<string, unknown>): SessionTarget {
+export function sessionTarget(input: Record<string, unknown>): SessionTarget {
   const { sessionId, deviceId } = input;
   if (typeof sessionId !== 'string' || !cindyIdentity.test(sessionId)
     || (deviceId !== undefined && (typeof deviceId !== 'string' || !cindyIdentity.test(deviceId)))) {
@@ -127,14 +127,21 @@ function updateExecutionSessions(current: WorkSession[] | undefined, input: Reco
     return current?.filter(item => !sameSessionTarget(item, target));
   }
   if (input.addExecutionSession === undefined) return current;
-  const value = fields(input.addExecutionSession, ['label', 'sessionId', 'deviceId']);
+  const value = fields(input.addExecutionSession, ['label', 'sessionId', 'deviceId', 'customLabel']);
   const target = sessionTarget(value);
   const label = text(value.label, 160, '会话名称');
-  if (current?.some(item => sameSessionTarget(item, target))) {
-    return current.map(item => sameSessionTarget(item, target) ? { ...item, label } : item);
+  if (value.customLabel !== undefined && typeof value.customLabel !== 'boolean') throw workTaskError('显示名设置无效。');
+  const existing = current?.find(item => sameSessionTarget(item, target));
+  // Old CLI callers can still rename the link without changing its naming mode.
+  const customLabel = value.customLabel ?? existing?.customLabel;
+  if (current && existing) {
+    const link = { ...existing, label };
+    if (customLabel) link.customLabel = true;
+    else delete link.customLabel;
+    return current.map(item => item === existing ? link : item);
   }
   if ((current?.length ?? 0) >= 12) throw workTaskError('每项工作最多关联 12 个执行会话。');
-  return [...(current ?? []), { ...target, label }];
+  return [...(current ?? []), { ...target, label, ...(customLabel ? { customLabel: true as const } : {}) }];
 }
 
 function previewStoreRoot() {

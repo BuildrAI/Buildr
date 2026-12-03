@@ -13,15 +13,17 @@ import { CompactTaskTable } from '../../task/components/TaskTable';
 import '../../task/task-workbench.css';
 import '../../task/task-detail.css';
 import { FormalTaskSection, type FormalTask, type FormalTaskChange } from '../components/FormalTaskSection';
-import { ExecutionSessionSection, type WorkSession } from '../components/ExecutionSessionSection';
-import { executionSessionPullRequests } from '../execution-session-pull-requests';
+import { ExecutionSessionSection } from '../components/ExecutionSessionSection';
+import {
+  executionSessionKey, executionSessionLabel, executionSessionPullRequests,
+  type SessionChange, type WorkSession, type WorkSessionPlacement,
+} from '../execution-session-pull-requests';
 import { WorkMaterialsSection, type WorkLink, type WorkMaterial, type WorkMaterialChange } from '../components/WorkMaterialsSection';
 import '../workbench.css';
 import { WorkDetailMenu } from '../components/WorkDetailMenu';
 import { normalizeWorkbenchWorkspaceFilter, readWorkbenchTabFilters, rememberWorkbenchTabFilters } from '../development-workbench-workspace-filter';
 import './development-workbench.css';
 
-type WorkSessionPlacement = Omit<WorkSession, 'label'> & { available: boolean; workspaceName: string | null };
 type CindyBuddy = { id: string; title: string };
 type WorkAttentionKind = 'acceptance' | 'decision';
 type WorkAttention = { kind: WorkAttentionKind; reason: string };
@@ -256,18 +258,18 @@ function CindyRowActions({ task, active, onOpenSession, onAdd }: {
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [open, task.id]);
-  const entries = sessions.map((session, index) => ({
-    session, index, placement: placements?.find(item =>
-      item.sessionId === session.sessionId && (item.deviceId ?? 'local') === (session.deviceId ?? 'local')),
-  }));
-  const menuItems = placements ? entries.map(({ session, index, placement }) => {
+  const entries = sessions.map((session, index) => {
+    const placement = placements?.find(item => executionSessionKey(item) === executionSessionKey(session));
+    return { session, index, placement, label: executionSessionLabel(session, placement) };
+  });
+  const menuItems = placements ? entries.map(({ session, index, placement, label }) => {
     const workspace = placement?.available ? placement.workspaceName ?? '未关联工作空间' : '会话当前不可用';
-    const collision = entries.some(item => item.index !== index && item.session.label === session.label
+    const collision = entries.some(item => item.index !== index && item.label === label
       && item.placement?.workspaceName === placement?.workspaceName);
     return {
       key: String(index), disabled: !placement?.available,
       label: <span className="development-session-option">
-        <span>{session.label}</span>
+        <span>{label}</span>
         <small>{workspace}{collision ? ` · ${session.deviceId ?? '本机'} · ${session.sessionId.slice(-8)}` : ''}</small>
       </span>,
     };
@@ -665,7 +667,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
   const cindy = useCindyWorkbenchActions();
   const [task, setTask] = useState<WorkTask | null>(null);
   const [taskLink, setTaskLink] = useState<string>();
-  const [pullRequests, setPullRequests] = useState<ReturnType<typeof executionSessionPullRequests>>();
+  const [sessionInfo, setSessionInfo] = useState<{ sessions: WorkSessionPlacement[] }>();
   const [error, setError] = useState('');
   const [savingAction, setSavingAction] = useState(false);
   const [editing, setEditing] = useState<WorkTask | null>(null);
@@ -686,16 +688,20 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
 
   const executionSessions = task?.executionSessions;
   useEffect(() => {
-    setPullRequests(undefined);
+    setSessionInfo(undefined);
     if (!executionSessions?.length) return;
     const controller = new AbortController();
-    void read<unknown>(taskEndpoint(id) + '/cindy/sessions', controller.signal).then(reply => {
-      if (!controller.signal.aborted) setPullRequests(executionSessionPullRequests(reply));
+    void read<{ sessions: WorkSessionPlacement[] }>(taskEndpoint(id) + '/cindy/sessions', controller.signal).then(reply => {
+      if (!controller.signal.aborted && Array.isArray(reply.sessions)) setSessionInfo(reply);
     }).catch(() => {
       // The host may be offline or older. Opening the existing session still verifies its target.
     });
     return () => controller.abort();
   }, [id, executionSessions]);
+
+  const placements = useMemo(() =>
+    new Map(sessionInfo?.sessions.map(item => [executionSessionKey(item), item])), [sessionInfo]);
+  const pullRequests = useMemo(() => executionSessionPullRequests(sessionInfo), [sessionInfo]);
 
   const workspaceNames = useMemo(() => {
     const map: Record<string, string> = {};
@@ -731,7 +737,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
     finally { setSavingAction(false); }
   }
 
-  async function updateAssociation(expectedRevision: number, change: FormalTaskChange | WorkMaterialChange | { addExecutionSession: WorkSession } | { removeExecutionSession: Omit<WorkSession, 'label'> }) {
+  async function updateAssociation(expectedRevision: number, change: FormalTaskChange | WorkMaterialChange | SessionChange) {
     await patchTask({ expectedRevision, ...change });
   }
 
@@ -797,7 +803,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
         <p>{task.expected}</p>
       </section>}
     </div>
-    <ExecutionSessionSection sessions={task.executionSessions} pullRequests={pullRequests} revision={task.revision}
+    <ExecutionSessionSection sessions={task.executionSessions} placements={placements} pullRequests={pullRequests} revision={task.revision}
       onUpdate={updateAssociation} opening={cindy.busy} onOpenSession={session => cindy.open(id, session)} />
     <FormalTaskSection tasks={task.formalTasks} revision={task.revision} onUpdate={updateAssociation} />
     {editing && <WorkForm mode="edit" task={editing} registeredWorkspaces={registeredWorkspaces}

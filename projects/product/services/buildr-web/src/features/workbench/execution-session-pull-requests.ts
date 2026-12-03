@@ -1,4 +1,35 @@
 type SessionTarget = { sessionId: string; deviceId?: string };
+export type WorkSession = SessionTarget & { label: string; customLabel?: true };
+export type WorkSessionPlacement = SessionTarget & { title?: string; available: boolean; workspaceName: string | null };
+export type SessionChange = {
+  addExecutionSession: SessionTarget & { label?: string; customLabel?: boolean };
+} | { removeExecutionSession: SessionTarget };
+
+export function executionSessionLabel(session: WorkSession, placement?: WorkSessionPlacement): string {
+  if (!session.customLabel && placement?.available === true && executionSessionKey(placement) === executionSessionKey(session)
+    && typeof placement.title === 'string') {
+    const title = placement.title.trim();
+    if (title) return title;
+  }
+  return session.label;
+}
+
+// Parse the two Cindy task-link schemes. Never drop an invalid device and fall back to local.
+export function parseCindyTaskLink(value: string): SessionTarget | null {
+  const match = /^(?:cindy|xdt-maker):\/\/session\/([^/?#]+)\/?(?:\?([^#]*))?(?:#.*)?$/i.exec(value.trim());
+  if (!match || /[\s\\\u0000-\u001f\u007f]/u.test(match[0])) return null;
+  const identifier = /^[A-Za-z0-9_.-]{1,256}$/;
+  try {
+    const sessionId = decodeURIComponent(match[1]);
+    const devices = new URLSearchParams(match[2]).getAll('device');
+    if (!identifier.test(sessionId) || devices.length > 1) return null;
+    const [deviceId] = devices;
+    if (deviceId !== undefined && !identifier.test(deviceId)) return null;
+    return { sessionId, ...(deviceId ? { deviceId } : {}) };
+  } catch {
+    return null;
+  }
+}
 
 const followUpLabels = {
   active: '跟进中',

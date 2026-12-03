@@ -1,14 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { Alert, Button, Input, Modal } from 'antd';
 import { WorkDetailMenu } from './WorkDetailMenu';
-import { executionSessionKey, type WorkbenchPullRequest } from '../execution-session-pull-requests';
+import {
+  executionSessionKey, executionSessionLabel, parseCindyTaskLink,
+  type SessionChange, type WorkSession, type WorkSessionPlacement, type WorkbenchPullRequest,
+} from '../execution-session-pull-requests';
 
-export type WorkSession = { label: string; sessionId: string; deviceId?: string };
-type SessionChange = { addExecutionSession: WorkSession } | { removeExecutionSession: Omit<WorkSession, 'label'> };
-type SessionForm = { revision: number; editing: boolean; label: string; sessionId: string; deviceId: string };
+type SessionForm = { revision: number; existing?: WorkSession; label: string; sessionId: string; deviceId: string };
 
-export function ExecutionSessionSection({ sessions = [], pullRequests, revision, onUpdate, onOpenSession, opening }: {
+export function ExecutionSessionSection({ sessions = [], placements, pullRequests, revision, onUpdate, onOpenSession, opening }: {
   sessions?: WorkSession[];
+  placements?: ReadonlyMap<string, WorkSessionPlacement>;
   pullRequests?: ReadonlyMap<string, readonly WorkbenchPullRequest[]>;
   revision: number;
   opening?: boolean;
@@ -20,7 +22,10 @@ export function ExecutionSessionSection({ sessions = [], pullRequests, revision,
   const [saving, setSaving] = useState(false);
   function edit(session?: WorkSession) {
     setError('');
-    setForm({ revision, editing: Boolean(session), label: session?.label ?? '', sessionId: session?.sessionId ?? '', deviceId: session?.deviceId ?? '' });
+    setForm({
+      revision, existing: session, label: session?.customLabel ? session.label : '',
+      sessionId: session?.sessionId ?? '', deviceId: session?.deviceId ?? '',
+    });
   }
   async function update(observed: number, change: SessionChange) {
     if (saving) return;
@@ -39,9 +44,20 @@ export function ExecutionSessionSection({ sessions = [], pullRequests, revision,
     event.preventDefault();
     if (!form) return;
     const deviceId = form.deviceId.trim();
-    void update(form.revision, { addExecutionSession: {
-      label: form.label.trim(), sessionId: form.sessionId.trim(), ...(deviceId ? { deviceId } : {}),
-    } });
+    const label = form.label.trim();
+    const target = { sessionId: form.sessionId.trim(), ...(deviceId ? { deviceId } : {}) };
+    if (form.existing) {
+      void update(form.revision, { addExecutionSession: {
+        ...target, label: label || form.existing.label, customLabel: Boolean(label),
+      } });
+    } else {
+      void update(form.revision, { addExecutionSession: { ...target, ...(label ? { label, customLabel: true } : {}) } });
+    }
+  }
+  function changeSessionId(value: string) {
+    if (!form) return;
+    const link = parseCindyTaskLink(value);
+    setForm(link ? { ...form, sessionId: link.sessionId, deviceId: link.deviceId ?? '' } : { ...form, sessionId: value });
   }
   return <section className="task-reader-section development-work-section">
     <div className="development-section-heading">
@@ -50,8 +66,10 @@ export function ExecutionSessionSection({ sessions = [], pullRequests, revision,
     </div>
     {!form && error && <Alert type="error" showIcon message={error} />}
     {sessions.length > 0 ? <ul className="development-associations">
-      {sessions.map(({ label, sessionId, deviceId }) => {
-        const key = executionSessionKey({ sessionId, deviceId });
+      {sessions.map(session => {
+        const { sessionId, deviceId } = session;
+        const key = executionSessionKey(session);
+        const label = executionSessionLabel(session, placements?.get(key));
         const requests = pullRequests?.get(key);
         return <li className="development-association-row" key={key}>
           <div className="development-association-copy">
@@ -64,14 +82,14 @@ export function ExecutionSessionSection({ sessions = [], pullRequests, revision,
             </ul>}
           </div>
           <div className="development-work-actions">
-            {onOpenSession && <Button type="link" size="small" disabled={saving || opening} onClick={() => void onOpenSession({ label, sessionId, deviceId })}>打开会话</Button>}
+            {onOpenSession && <Button type="link" size="small" disabled={saving || opening} onClick={() => void onOpenSession(session)}>打开会话</Button>}
             <WorkDetailMenu label={`会话操作 ${label}`} disabled={saving} menu={{
               items: [
                 { key: 'rename', label: '改显示名' },
                 { key: 'remove', label: '解除关联', danger: true },
               ],
               onClick: ({ key }) => {
-                if (key === 'rename') edit({ label, sessionId, deviceId });
+                if (key === 'rename') edit(session);
                 else if (key === 'remove') void update(revision, { removeExecutionSession: { sessionId, deviceId } });
               },
             }} />
@@ -79,16 +97,19 @@ export function ExecutionSessionSection({ sessions = [], pullRequests, revision,
         </li>;
       })}
     </ul> : <p className="development-material-meta">暂无关联会话</p>}
-    {form && <Modal open title={form.editing ? '更改会话显示名' : '关联执行会话'} onCancel={() => setForm(null)}
+    {form && <Modal open title={form.existing ? '更改会话显示名' : '关联执行会话'} onCancel={() => { if (!saving) setForm(null); }}
       closable={!saving} keyboard={!saving} maskClosable={false} footer={null}>
       <form className="development-work-form" onSubmit={submit}>
         {error && <Alert type="error" showIcon message={error} />}
-        <label>显示名<Input autoFocus required maxLength={160} value={form.label} onChange={event => setForm({ ...form, label: event.target.value })} /></label>
-        <label>Cindy 会话 ID<Input required maxLength={256} readOnly={form.editing} value={form.sessionId} onChange={event => setForm({ ...form, sessionId: event.target.value })} /></label>
-        <label>设备 ID<Input maxLength={256} readOnly={form.editing} placeholder="留空使用本机" value={form.deviceId} onChange={event => setForm({ ...form, deviceId: event.target.value })} /></label>
+        <label>Cindy 会话 ID<Input autoFocus={!form.existing} required maxLength={1024} readOnly={Boolean(form.existing)}
+          placeholder="粘贴 Cindy 任务链接或填写 ID" value={form.sessionId} onChange={event => changeSessionId(event.target.value)} /></label>
+        <label>设备 ID<Input maxLength={256} readOnly={Boolean(form.existing)} placeholder="留空使用本机"
+          value={form.deviceId} onChange={event => setForm({ ...form, deviceId: event.target.value })} /></label>
+        <label>显示名<Input autoFocus={Boolean(form.existing)} maxLength={160} value={form.label}
+          placeholder="留空使用 Cindy 会话标题" onChange={event => setForm({ ...form, label: event.target.value })} /></label>
         <div className="development-work-actions">
           <Button disabled={saving} onClick={() => setForm(null)}>取消</Button>
-          <Button type="primary" htmlType="submit" loading={saving} disabled={!form.label.trim() || !form.sessionId.trim()}>保存</Button>
+          <Button type="primary" htmlType="submit" loading={saving} disabled={!form.sessionId.trim()}>保存</Button>
         </div>
       </form>
     </Modal>}
