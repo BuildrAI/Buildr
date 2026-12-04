@@ -129,11 +129,11 @@
       "type": "skill",
       "id": "environment-sync",
       "target": "skills/buildr/environment-sync",
-      "integrity": "sha256-40e265c7044e7424ad62377aa228be3ea98c355c45e8e499622ca6c84b15cf42",
+      "integrity": "sha256-5d0ee73f7cd8ce7bd311eceb144ab967db2bc3c65fe655489aaafe5f60072d98",
       "files": [
         {
           "path": "SKILL.md",
-          "integrity": "sha256-cf23db1d589b8a23f6258ca6dc295d5d3d20e54a31aeb9d0f2849fb5df71a216"
+          "integrity": "sha256-a0d6ee146eb26b44d98f4c8bccd0e6b51a4c693be525867207a65957ac85395a"
         }
       ]
     },
