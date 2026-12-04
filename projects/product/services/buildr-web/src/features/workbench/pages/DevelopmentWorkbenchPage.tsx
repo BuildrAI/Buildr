@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Alert, App, Button, Dropdown, Empty, Input, Modal, Radio, Select, Skeleton } from 'antd';
-import { CloseOutlined, CopyOutlined, DownOutlined, EditOutlined, PlusOutlined, RollbackOutlined, SearchOutlined } from '@ant-design/icons';
+import { CloseOutlined, CopyOutlined, DownOutlined, PlusOutlined, RightOutlined, RollbackOutlined, SearchOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, type ApiError } from '../../../api';
 import { useAppShell } from '../../../app/AppShellContext';
@@ -16,11 +16,17 @@ import { FormalTaskSection, type FormalTask, type FormalTaskChange } from '../co
 import { ExecutionSessionSection } from '../components/ExecutionSessionSection';
 import {
   executionSessionKey, executionSessionLabel, executionSessionPullRequests,
-  type SessionChange, type WorkSession, type WorkSessionPlacement,
+  type SessionChange, type WorkSession, type WorkSessionPlacement, type WorkbenchPullRequest,
 } from '../execution-session-pull-requests';
 import { WorkMaterialsSection, type WorkLink, type WorkMaterial, type WorkMaterialChange } from '../components/WorkMaterialsSection';
 import '../workbench.css';
 import { WorkDetailMenu } from '../components/WorkDetailMenu';
+import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
+import {
+  orderExecutionSessions,
+  shouldCollapseExpectedByDefault,
+  shouldShowNextStep,
+} from '../development-workbench-presentation';
 import { normalizeWorkbenchWorkspaceFilter, readWorkbenchTabFilters, rememberWorkbenchTabFilters } from '../development-workbench-workspace-filter';
 import './development-workbench.css';
 
@@ -390,21 +396,21 @@ function WorkRows({ workspace, status, q, selected, located, taskHref, onFacets,
   return <>
     <CindyActionFeedback actions={cindy} />
     <CompactTaskTable items={items} rowKey={task => task.id} activeTaskId={selected} onOpen={onOpen} rootRef={tableRoot} columns={[
-      { title: '任务', key: 'task', render: (_value, task) => <div className="task-compact-copy">
-        <div className="task-row-heading"><Link className="task-row-main" to={taskHref(task.id)}
-          onClick={event => event.stopPropagation()} aria-current={task.id === selected ? 'page' : undefined}>
-          <strong>{task.title}</strong>
-        </Link>{!separateStatus && <WorkStatus task={task} />}</div>
-        <p className="task-row-summary" title={task.expected}>{task.expected}</p>
-        {(!separateWorkspace || (task.materialCount ?? 0) > 0 || task.id === pinned?.id) && <div className="development-row-submeta">
-          {!separateWorkspace && <WorkspaceBadges task={task} />}
-          {(task.materialCount ?? 0) > 0 && <span className="development-row-material-count">{task.materialCount} 份资料</span>}
-          {task.id === pinned?.id && <span className="development-row-material-count">从对话定位的任务</span>}
-        </div>}
-      </div> },
+      { title: '任务', key: 'task', render: (_value, task) => {
+        return <div className="task-compact-copy">
+          <div className="task-row-heading"><Link className="task-row-main" to={taskHref(task.id)}
+            onClick={event => event.stopPropagation()} aria-current={task.id === selected ? 'page' : undefined}>
+            <strong>{task.title}</strong>
+          </Link>{!separateStatus && <WorkStatus task={task} />}</div>
+          {(!separateWorkspace || task.id === pinned?.id) && <div className="development-row-submeta">
+            {!separateWorkspace && <WorkspaceBadges task={task} />}
+            {task.id === pinned?.id && <span className="development-row-material-count">从对话定位的任务</span>}
+          </div>}
+        </div>;
+      } },
       ...(separateWorkspace ? [{ title: '工作空间', key: 'workspace', width: 170, render: (_value: unknown, task: WorkSummary) => <WorkspaceBadges task={task} /> }] : []),
       ...(separateStatus ? [{ title: '状态', key: 'status', width: 108, render: (_value: unknown, task: WorkSummary) => <WorkStatus task={task} /> }] : []),
-      { title: '操作', key: 'actions', width: separateStatus ? 188 : 94, render: (_value, task) => <CindyRowActions task={task}
+      { title: '操作', key: 'actions', width: separateStatus ? 184 : 102, render: (_value, task) => <CindyRowActions task={task}
         active={cindy.busy} onAdd={() => void cindy.add(task.id)} onOpenSession={session => void cindy.open(task.id, session)} /> },
     ]} />
     {error && <Alert type="error" showIcon message={error} />}
@@ -468,15 +474,15 @@ function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose }: {
     <form className="development-work-form" onSubmit={event => void submit(event)}>
       {error && <Alert type="error" showIcon message={error} />}
       <label>标题<Input autoFocus required maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></label>
-      <label>预期结果<Input.TextArea required maxLength={10000} rows={3} value={expected} onChange={event => setExpected(event.target.value)} /></label>
+      <label>预期结果<Input.TextArea required maxLength={10000} rows={3} placeholder="写清用户目标与验收口径（支持 Markdown 列表）" value={expected} onChange={event => setExpected(event.target.value)} /></label>
       <label>所属工作空间（可多选，留空为未关联）
         <Select mode="multiple" allowClear placeholder="选择关联的工作空间" value={workspaceIds}
           options={registeredWorkspaces.map(({ id, name }) => ({ value: id, label: name }))}
           onChange={values => setWorkspaceIds(values)} />
       </label>
       {mode === 'edit' && <>
-        <label>进展<Input.TextArea maxLength={10000} rows={3} placeholder="已完成的工作和当前情况" value={progress} onChange={event => setProgress(event.target.value)} /></label>
-        <label>下一步<Input.TextArea maxLength={10000} rows={2} placeholder="还要做的事和接手方" value={nextStep} onChange={event => setNextStep(event.target.value)} /></label>
+        <label>进展<Input.TextArea maxLength={10000} rows={3} placeholder="概括当前现状与主要变化，支持 Markdown 要点，直接覆写收敛" value={progress} onChange={event => setProgress(event.target.value)} /></label>
+        <label>下一步<Input.TextArea maxLength={10000} rows={2} placeholder="当前待办与下一步动作（与验收/决策说明相同可留空）" value={nextStep} onChange={event => setNextStep(event.target.value)} /></label>
         {task?.status === 'active' && <>
           <label>需人处理状态
             <Radio.Group value={attentionMode} onChange={event => setAttentionMode(event.target.value)}>
@@ -574,7 +580,7 @@ function DetailAttentionCard({ task, onCommit }: {
   return <section className={'development-action-card ' + attention.kind} aria-label={isDecision ? '等待你决策' : '等待你验收确认'}>
     <div className="development-action-copy">
       <strong>{isDecision ? '等待你决策' : '等待你验收确认'}</strong>
-      <p>{attention.reason}</p>
+      <WorkbenchMarkdown text={attention.reason} />
     </div>
     {error && <Alert type="error" showIcon message={error} />}
     {intent === null ? <div className="development-action-buttons">
@@ -657,6 +663,59 @@ function WorkStatusForm({ task, onSave, onClose, onRefresh }: {
   </Modal>;
 }
 
+function DetailOpenSessionAction({
+  sessions,
+  placements,
+  pullRequests,
+  busy,
+  onOpenSession,
+}: {
+  sessions: WorkSession[];
+  placements: ReadonlyMap<string, WorkSessionPlacement>;
+  pullRequests: ReadonlyMap<string, readonly WorkbenchPullRequest[]>;
+  busy: boolean;
+  onOpenSession(session: WorkSession): void;
+}) {
+  const ordered = useMemo(
+    () => orderExecutionSessions(sessions, pullRequests),
+    [sessions, pullRequests],
+  );
+  if (!ordered.length) return null;
+  if (ordered.length === 1) {
+    const sole = ordered[0];
+    const placement = placements.get(executionSessionKey(sole));
+    const disabled = busy || Boolean(placement && !placement.available);
+    return <Button size="small" disabled={disabled} onClick={() => onOpenSession(sole)}>打开会话</Button>;
+  }
+  const items = ordered.map((session, index) => {
+    const key = executionSessionKey(session);
+    const placement = placements.get(key);
+    const label = executionSessionLabel(session, placement);
+    const prs = pullRequests.get(key);
+    const activePr = prs?.some(pr => pr.statusLabel === '跟进中');
+    const spaceText = placement
+      ? (placement.available ? (placement.workspaceName ?? session.deviceId ?? '本机') : '会话当前不可用')
+      : (session.deviceId ?? '本机');
+    return {
+      key: String(index),
+      disabled: Boolean(placement && !placement.available),
+      label: <span className="development-session-option">
+        <span>{label}</span>
+        <small>{spaceText}{activePr ? ' · PR 跟进中' : ''}</small>
+      </span>,
+    };
+  });
+  return <Dropdown trigger={['click']} disabled={busy} menu={{
+    items,
+    onClick: ({ key }) => {
+      const target = ordered[Number(key)];
+      if (target) onOpenSession(target);
+    },
+  }}>
+    <Button size="small">打开会话 <DownOutlined /></Button>
+  </Dropdown>;
+}
+
 function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
   id: string;
   reload: number;
@@ -670,6 +729,7 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
   const [sessionInfo, setSessionInfo] = useState<{ sessions: WorkSessionPlacement[] }>();
   const [error, setError] = useState('');
   const [savingAction, setSavingAction] = useState(false);
+  const [expectedExpanded, setExpectedExpanded] = useState(false);
   const [editing, setEditing] = useState<WorkTask | null>(null);
   const [statusEditing, setStatusEditing] = useState<WorkSummary | null>(null);
   const [attentionModal, setAttentionModal] = useState<AttentionModalState>(null);
@@ -742,8 +802,10 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
   }
 
   const waiting = isWaiting(task);
+  const showNext = shouldShowNextStep(task);
+  const collapseExpected = shouldCollapseExpectedByDefault(task);
+  const hasPrimaryBody = Boolean(task.progress?.trim() || showNext || task.expected.trim());
   const menuItems = [
-    ...(canEdit(task) ? [{ key: 'edit', icon: <EditOutlined aria-hidden />, label: '编辑任务' }] : []),
     { key: 'change-status', label: '修改状态' },
     ...(task.status === 'active' && !task.attention ? [
       { key: 'mark-acceptance', label: '标记待验收' },
@@ -769,11 +831,20 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
       </div>
       <div className="development-detail-tools-group">
         <Button size="small" disabled={cindy.busy} onClick={() => void cindy.add(id)}>加到对话</Button>
+        <DetailOpenSessionAction
+          sessions={task.executionSessions ?? []}
+          placements={placements}
+          pullRequests={pullRequests}
+          busy={cindy.busy}
+          onOpenSession={session => void cindy.open(id, session)}
+        />
+        {canEdit(task) && <Button size="small" onClick={() => setEditing(task)}>编辑</Button>}
         {task.status === 'todo' && <Button size="small" loading={savingAction}
           onClick={() => void runQuickPatch({ expectedRevision: task.revision, status: 'active' })}>开始处理</Button>}
+        {task.status === 'active' && !waiting && <Button size="small"
+          onClick={() => setOutcomeModal({ status: 'completed', summary: '' })}>完成</Button>}
         <WorkDetailMenu label="任务操作" menu={{ items: menuItems, onClick: ({ key }) => {
           if (key === 'copy') void copyTaskLink();
-          else if (key === 'edit') setEditing(task);
           else if (key === 'change-status') setStatusEditing(task);
           else if (key === 'mark-acceptance') setAttentionModal({ kind: 'acceptance', reason: '' });
           else if (key === 'mark-decision') setAttentionModal({ kind: 'decision', reason: '' });
@@ -785,27 +856,41 @@ function WorkDetail({ id, reload, registeredWorkspaces, onSaved }: {
     {waiting && <DetailAttentionCard task={task} onCommit={patchTask} />}
     {task.result?.summary.trim() && <section className="development-detail-result">
       <h3>{canEdit(task) ? '此前结论' : task.status === 'abandoned' ? '取消原因' : '完成结论'}</h3>
-      <p>{task.result.summary}</p>
+      <WorkbenchMarkdown text={task.result.summary} />
     </section>}
-    <WorkMaterialsSection taskUrl={taskEndpoint(id)} links={task.links} materials={task.materials}
-      workspaceNames={workspaceNames} revision={task.revision} onUpdate={updateAssociation} />
-    <div className="development-detail-summary">
-      {task.progress?.trim() && <section className="development-detail-field">
+    {hasPrimaryBody && <div className="development-detail-body">
+      {task.progress?.trim() && <section className="development-body-block">
         <h3>进展</h3>
-        <p>{task.progress}</p>
+        <WorkbenchMarkdown text={task.progress} maxHeight={260} expandLabel="展开完整进展" collapseLabel="收起进展" />
       </section>}
-      {task.nextStep?.trim() && <section className="development-detail-field development-detail-next">
+      {showNext && <section className="development-body-block development-body-next">
         <h3>下一步</h3>
-        <p>{task.nextStep}</p>
+        <WorkbenchMarkdown text={task.nextStep!} />
       </section>}
-      {task.expected.trim() && <section className="development-detail-field development-detail-expected">
-        <h3>预期结果</h3>
-        <p>{task.expected}</p>
+      {task.expected.trim() && <section className="development-body-block development-body-expected">
+        {collapseExpected ? <>
+          <h3 className="development-dock-title">
+            <button type="button" className="development-disclosure-row" aria-expanded={expectedExpanded}
+              onClick={() => setExpectedExpanded(value => !value)}>
+              {expectedExpanded ? <DownOutlined aria-hidden /> : <RightOutlined aria-hidden />}
+              <span>预期结果</span>
+              <span className="development-section-muted">{expectedExpanded ? '收起' : '展开查看'}</span>
+            </button>
+          </h3>
+          {expectedExpanded && <WorkbenchMarkdown text={task.expected} />}
+        </> : <>
+          <h3>预期结果</h3>
+          <WorkbenchMarkdown text={task.expected} />
+        </>}
       </section>}
+    </div>}
+    <div className="development-detail-dock">
+      <ExecutionSessionSection sessions={task.executionSessions} placements={placements} pullRequests={pullRequests} revision={task.revision}
+        onUpdate={updateAssociation} opening={cindy.busy} onOpenSession={session => cindy.open(id, session)} />
+      <FormalTaskSection tasks={task.formalTasks} revision={task.revision} onUpdate={updateAssociation} />
+      <WorkMaterialsSection taskUrl={taskEndpoint(id)} links={task.links} materials={task.materials}
+        taskWorkspaceIds={task.workspaceIds} workspaceNames={workspaceNames} revision={task.revision} onUpdate={updateAssociation} />
     </div>
-    <ExecutionSessionSection sessions={task.executionSessions} placements={placements} pullRequests={pullRequests} revision={task.revision}
-      onUpdate={updateAssociation} opening={cindy.busy} onOpenSession={session => cindy.open(id, session)} />
-    <FormalTaskSection tasks={task.formalTasks} revision={task.revision} onUpdate={updateAssociation} />
     {editing && <WorkForm mode="edit" task={editing} registeredWorkspaces={registeredWorkspaces}
       onClose={() => setEditing(null)} onSaved={saved => {
         setTask(current => current && current.revision > saved.revision ? current : saved);
@@ -1025,7 +1110,7 @@ export function DevelopmentWorkbenchPage() {
         located={reference === undefined && locate === undefined && located?.workspace === workspace && located?.status === status && located.q === q ? located.task : undefined}
         taskHref={taskHref} onFacets={handleFacets} onOpen={id => setParams(new URLSearchParams(taskHref(id)))} onClear={clearFilters} />
     </section>
-    {selected && <DrawerShell open title="任务详情" width={560} closeAriaLabel="关闭任务详情" onClose={() => setParams(current => {
+    {selected && <DrawerShell open title="任务详情" width={560} rootClassName="development-detail-drawer" closeAriaLabel="关闭任务详情" onClose={() => setParams(current => {
       const next = new URLSearchParams(current);
       next.delete('task');
       return next;

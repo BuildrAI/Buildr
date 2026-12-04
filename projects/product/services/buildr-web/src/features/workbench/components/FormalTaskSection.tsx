@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Alert, Button } from 'antd';
+import { DownOutlined, RightOutlined } from '@ant-design/icons';
 import { Link } from 'react-router-dom';
 import { taskStatusLabel } from '../../../lib/taskLabels';
 import { workspaceHref } from '../../../lib/labels';
@@ -22,6 +23,7 @@ export function FormalTaskSection({ tasks = [], revision, onUpdate }: {
   revision: number;
   onUpdate(observed: number, change: FormalTaskChange): Promise<void>;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -31,11 +33,13 @@ export function FormalTaskSection({ tasks = [], revision, onUpdate }: {
     if (!signal.aborted) setNames(Object.fromEntries(spaces.map(space => [space.id, space.name])));
     return searchTaskAssociations(spaces, query, signal);
   }, []);
+
   async function update(change: FormalTaskChange) {
     setSaving(true);
     setError('');
     try {
       await onUpdate(revision, change);
+      if ('addFormalTask' in change) setExpanded(true);
       setEditing(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '任务关联保存失败。');
@@ -43,13 +47,26 @@ export function FormalTaskSection({ tasks = [], revision, onUpdate }: {
       setSaving(false);
     }
   }
-  return <section className="task-reader-section development-work-section" aria-label="关联的空间任务">
+
+  return <section className="development-dock-section" aria-label="关联空间任务">
     <div className="development-section-heading">
-      <h3>关联的空间任务</h3>
-      <Button type="link" size="small" disabled={saving} onClick={() => setEditing(!editing)}>{editing ? '收起搜索' : '关联空间任务'}</Button>
+      <h3 className="development-dock-title">
+        <button type="button" className="development-disclosure-row" aria-expanded={expanded}
+          onClick={() => setExpanded(value => !value)}>
+          {expanded ? <DownOutlined aria-hidden /> : <RightOutlined aria-hidden />}
+          <span>关联空间任务</span>
+          {tasks.length > 0
+            ? <span className="development-section-count">{tasks.length}</span>
+            : <span className="development-section-muted">暂无</span>}
+        </button>
+      </h3>
+      <Button type="link" size="small" disabled={saving} onClick={() => {
+        if (!editing) setExpanded(true);
+        setEditing(value => !value);
+      }}>{editing ? '收起搜索' : '关联空间任务'}</Button>
     </div>
     {error && <Alert type="error" message={error} />}
-    {tasks.length > 0 ? <ul className="development-associations">
+    {expanded && (tasks.length > 0 ? <ul className="development-associations">
       {tasks.map(({ workspaceId, taskId, workspaceName, title, status, unavailableReason }) =>
         <li className="development-association-row" key={taskLinkKey({ workspaceId, taskId })} data-formal-workspace={workspaceId} data-formal-task={taskId}>
           <div className="development-association-copy">
@@ -64,7 +81,7 @@ export function FormalTaskSection({ tasks = [], revision, onUpdate }: {
             },
           }} />
         </li>)}
-    </ul> : !editing && <p className="development-material-meta">暂无关联任务</p>}
+    </ul> : !editing && <p className="development-material-meta">暂无关联空间任务</p>)}
     {editing && <AssociationSearch kind="task" names={names} selected={new Set(tasks.map(taskLinkKey))}
       search={search} saving={saving} onAdd={item => void update({ addFormalTask: { workspaceId: item.workspaceId, taskId: item.id } })} />}
   </section>;

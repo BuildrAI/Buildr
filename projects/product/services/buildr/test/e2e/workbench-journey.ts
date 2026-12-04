@@ -104,12 +104,17 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     assert.equal(linked.status(), 200, await linked.text());
     await workbenchPage.goto(origin + '/development-workbench?task=' + task.id);
     const legacyLink = workbenchPage.getByRole('link', { name: '原始需求', exact: true });
+    await workbenchPage.getByRole('dialog').getByRole('heading', { name: '下一步', exact: true }).waitFor();
+    const headings = await workbenchPage.getByRole('dialog').getByRole('heading').allTextContents();
+    const indexOfHeading = (label: string) => headings.findIndex((text: string) => text.includes(label));
+    assert.ok(indexOfHeading('下一步') >= 0 && indexOfHeading('下一步') < indexOfHeading('预期结果'));
+    assert.ok(indexOfHeading('预期结果') < indexOfHeading('执行会话'));
+    assert.ok(indexOfHeading('执行会话') < indexOfHeading('关联空间任务'));
+    assert.ok(indexOfHeading('关联空间任务') < indexOfHeading('任务资料'));
+    await workbenchPage.getByRole('button', { name: /任务资料/ }).click();
     await legacyLink.waitFor();
     assert.equal(await legacyLink.getAttribute('href'), 'https://example.com/requirement');
     assert.equal(await legacyLink.getAttribute('target'), '_blank');
-    const headings = await workbenchPage.getByRole('dialog').getByRole('heading').allTextContents();
-    assert.ok(headings.indexOf('任务资料') >= 0 && headings.indexOf('任务资料') < headings.indexOf('下一步'));
-    assert.ok(headings.indexOf('下一步') < headings.indexOf('执行会话'));
     const material = workbenchPage.getByRole('button', { name: '部署清单', exact: true });
     await material.click();
     await workbenchPage.getByRole('heading', { name: '隔离部署清单', exact: true }).waitFor();
@@ -374,6 +379,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
       task = await linked.json();
     }
     await view.goto(workbench + '?task=' + task.id);
+    await view.getByRole('button', { name: /执行会话/ }).click();
     const rows = view.locator('li.development-association-row');
     const remoteRow = rows.filter({ hasText: 'desk · same-id' });
     const localRow = rows.filter({ hasText: '本机 · same-id' });
@@ -411,6 +417,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     const describe = view.waitForResponse((response: any) => response.url().endsWith('/cindy/sessions') && response.ok());
     await view.reload();
     await describe;
+    await view.getByRole('button', { name: /执行会话/ }).click();
     await remoteRow.getByText('远程执行', { exact: true }).waitFor();
     await localRow.getByText('方案三全系列运费修正', { exact: true }).waitFor();
     await newRow.getByText('显式改名', { exact: true }).waitFor();

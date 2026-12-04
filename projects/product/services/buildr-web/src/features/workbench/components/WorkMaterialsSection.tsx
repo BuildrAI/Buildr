@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { Alert, App, Button, Input, Modal, Select } from 'antd';
-import { DownOutlined, ExportOutlined, FileTextOutlined, FullscreenOutlined, LinkOutlined, PlusOutlined, UpOutlined } from '@ant-design/icons';
+import { DownOutlined, ExportOutlined, FileTextOutlined, FullscreenOutlined, LinkOutlined, PlusOutlined, RightOutlined, UpOutlined } from '@ant-design/icons';
 import { api } from '../../../api';
 import { MarkdownReader } from '../../../components/MarkdownReader';
 import { ResourceDocumentPane, type ResourceDocument } from '../../../components/ResourceDocumentPane';
 import { associationWorkspaces, type AssociationWorkspace } from '../../harness-ui/conversation-association-client';
-
+import { DEFAULT_VISIBLE_MATERIALS, formatLocalMaterialMeta, partitionWorkMaterials } from '../development-workbench-presentation';
 import { WorkDetailMenu } from './WorkDetailMenu';
 
 export type WorkLink = { label: string; href: string };
@@ -47,9 +47,11 @@ function WorkLinkRow({ link }: { link: WorkLink }) {
   const copy = <>
     <LinkOutlined aria-hidden />
     <span className="development-material-copy">
-      <span id={titleId} className="development-material-title">{link.label}</span>
-      <span id={metaId} className="development-material-meta">
-        {href ? (source ? `外链 · ${source}` : '链接') : '链接不可用'}
+      <span className="development-material-head">
+        <span id={titleId} className="development-material-title">{link.label}</span>
+        <span id={metaId} className="development-material-meta">
+          {href ? (source ?? '链接') : '链接不可用'}
+        </span>
       </span>
     </span>
   </>;
@@ -61,10 +63,11 @@ function WorkLinkRow({ link }: { link: WorkLink }) {
   </li>;
 }
 
-function LocalMaterialRow({ taskUrl, material, workspaceName, expanded, saving, onToggle, onExpand, onEdit, onRemove }: {
+function LocalMaterialRow({ taskUrl, material, taskWorkspaceIds, workspaceNames, expanded, saving, onToggle, onExpand, onEdit, onRemove }: {
   taskUrl: string;
   material: WorkMaterial;
-  workspaceName?: string;
+  taskWorkspaceIds: readonly string[];
+  workspaceNames: Record<string, string>;
   expanded: boolean;
   saving: boolean;
   onToggle(): void;
@@ -75,16 +78,24 @@ function LocalMaterialRow({ taskUrl, material, workspaceName, expanded, saving, 
   const titleId = useId();
   const metaId = useId();
   const descriptionId = useId();
+  const metaText = formatLocalMaterialMeta(material, taskWorkspaceIds, workspaceNames);
+  const describedBy = [metaText ? metaId : undefined, material.description ? descriptionId : undefined]
+    .filter(Boolean)
+    .join(' ') || undefined;
   return <li data-work-material={material.id}>
     <div className="development-material-row">
       <button type="button" className="development-material-target" aria-expanded={expanded}
         aria-controls={expanded ? `work-material-${material.id}` : undefined}
-        aria-labelledby={titleId} aria-describedby={material.description ? `${metaId} ${descriptionId}` : metaId} onClick={onToggle}>
+        aria-labelledby={titleId} aria-describedby={describedBy} onClick={onToggle}>
         <FileTextOutlined aria-hidden />
         <span className="development-material-copy">
-          <span id={titleId} className="development-material-title">{material.label}</span>
-          <span id={metaId} className="development-material-meta">本地{workspaceName ? ` · ${workspaceName}` : ''} · {materialFormats[material.format]}</span>
-          {material.description && <span id={descriptionId} className="development-material-description">{material.description}</span>}
+          <span className="development-material-head">
+            <span id={titleId} className="development-material-title">{material.label}</span>
+            {metaText && <span id={metaId} className="development-material-meta">{metaText}</span>}
+          </span>
+          {material.description && <span id={descriptionId}
+            className={'development-material-description' + (expanded ? '' : ' is-compact')}
+            title={!expanded ? material.description : undefined}>{material.description}</span>}
         </span>
         {expanded ? <UpOutlined className="development-material-indicator" aria-hidden />
           : <DownOutlined className="development-material-indicator" aria-hidden />}
@@ -123,16 +134,19 @@ function WorkMaterialPreview({ taskUrl, material, onExpand }: { taskUrl: string;
   </div>;
 }
 
-export function WorkMaterialsSection({ taskUrl, links = [], materials = [], workspaceNames = {}, revision, onUpdate }: {
+export function WorkMaterialsSection({ taskUrl, links = [], materials = [], taskWorkspaceIds = [], workspaceNames = {}, revision, onUpdate }: {
   taskUrl: string;
   links?: WorkLink[];
   materials?: WorkMaterial[];
+  taskWorkspaceIds?: string[];
   workspaceNames?: Record<string, string>;
   revision: number;
   onUpdate(observed: number, change: WorkMaterialChange): Promise<void>;
 }) {
   const { modal } = App.useApp();
+  const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<string>();
+  const [showAll, setShowAll] = useState(false);
   const [expandedModal, setExpandedModal] = useState<WorkMaterial | null>(null);
   const [form, setForm] = useState<MaterialForm | null>(null);
   const [workspaces, setWorkspaces] = useState<AssociationWorkspace[]>([]);
@@ -167,6 +181,8 @@ export function WorkMaterialsSection({ taskUrl, links = [], materials = [], work
     try {
       await onUpdate(observed, change);
       if ('removeMaterial' in change && change.removeMaterial === selected) setSelected(undefined);
+      if ('addMaterial' in change || 'addLink' in change) setExpanded(true);
+      if ('addLink' in change) setShowAll(true);
       setForm(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '任务资料更新失败。');
@@ -195,28 +211,54 @@ export function WorkMaterialsSection({ taskUrl, links = [], materials = [], work
     }
   }
 
-  return <section className="task-reader-section development-work-section" aria-labelledby="work-materials-heading">
+  const { visible, hidden, total } = partitionWorkMaterials(materials, links, DEFAULT_VISIBLE_MATERIALS);
+  const displayed = showAll ? [...visible, ...hidden] : visible;
+
+  return <section className="development-dock-section" aria-label="任务资料">
     <div className="development-section-heading">
-      <h3 id="work-materials-heading">任务资料</h3>
+      <h3 className="development-dock-title">
+        <button type="button" className="development-disclosure-row" aria-expanded={expanded}
+          onClick={() => setExpanded(value => !value)}>
+          {expanded ? <DownOutlined aria-hidden /> : <RightOutlined aria-hidden />}
+          <span>任务资料</span>
+          {total > 0
+            ? <span className="development-section-count">{total}</span>
+            : <span className="development-section-muted">暂无</span>}
+        </button>
+      </h3>
       <Button type="link" size="small" icon={<PlusOutlined />} disabled={saving} onClick={() => edit()}>添加资料</Button>
     </div>
     {!form && error && <Alert type="error" showIcon message={error} />}
-    {!links.length && !materials.length ? <p className="development-material-meta">暂无关联资料</p> : <ul className="development-materials">
-      {links.map(link => <WorkLinkRow key={JSON.stringify([link.label, link.href])} link={link} />)}
-      {materials.map(material => <LocalMaterialRow key={material.id} taskUrl={taskUrl} material={material}
-        workspaceName={workspaceNames[material.workspaceId]}
-        expanded={selected === material.id} saving={saving}
-        onToggle={() => setSelected(selected === material.id ? undefined : material.id)}
-        onExpand={() => setExpandedModal(material)}
-        onEdit={() => edit(material)}
-        onRemove={() => {
-          if (expandedModal?.id === material.id) setExpandedModal(null);
-          modal.confirm({
-            title: '移除这项关联？', content: '原文件将保留。', okText: '移除', cancelText: '取消',
-            okButtonProps: { danger: true }, onOk: () => update(revision, { removeMaterial: material.id }),
-          });
-        }} />)}
-    </ul>}
+    {expanded && (total === 0 ? <p className="development-material-meta">暂无关联资料</p> : <>
+      <ul className="development-materials">
+        {displayed.map(entry => entry.kind === 'link'
+          ? <WorkLinkRow key={`link:${entry.item.label}:${entry.item.href}`} link={entry.item} />
+          : <LocalMaterialRow key={entry.item.id} taskUrl={taskUrl} material={entry.item}
+            taskWorkspaceIds={taskWorkspaceIds} workspaceNames={workspaceNames}
+            expanded={selected === entry.item.id} saving={saving}
+            onToggle={() => setSelected(selected === entry.item.id ? undefined : entry.item.id)}
+            onExpand={() => setExpandedModal(entry.item)}
+            onEdit={() => edit(entry.item)}
+            onRemove={() => {
+              if (expandedModal?.id === entry.item.id) setExpandedModal(null);
+              modal.confirm({
+                title: '移除这项关联？', content: '原文件将保留。', okText: '移除', cancelText: '取消',
+                okButtonProps: { danger: true }, onOk: () => update(revision, { removeMaterial: entry.item.id }),
+              });
+            }} />)}
+      </ul>
+      {hidden.length > 0 && (
+        <Button type="link" size="small" className="development-section-toggle" aria-expanded={showAll}
+          onClick={() => {
+            if (showAll && selected && hidden.some(entry => entry.kind === 'material' && entry.item.id === selected)) {
+              setSelected(undefined);
+            }
+            setShowAll(value => !value);
+          }}>
+          {showAll ? '收起历史资料' : `展开其余 ${hidden.length} 份历史资料`}
+        </Button>
+      )}
+    </>)}
     {expandedModal && <Modal open width={920} footer={null} onCancel={() => setExpandedModal(null)}
       title={<div className="development-material-modal-title">
         <span>{expandedModal.label}</span>
