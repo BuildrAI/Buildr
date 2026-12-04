@@ -151,3 +151,30 @@ test('untracked ignored content, external filters, rewritten upstream and local 
     const result = await f.app.sync(f.root, f.request()); assert.equal(result.rebase.status, 'unavailable'); assert.ok(result.rebase.message.includes('合并提交')); assert.equal(f.git('rev-parse', 'HEAD'), localHead);
   }
 });
+
+test('stale REBASE_HEAD allows sync while active rebase markers keep sync blocked', async t => {
+  const f = fixture(t);
+  const remoteHead = f.peerCommit();
+  const gitDir = f.git('rev-parse', '--absolute-git-dir');
+  fs.writeFileSync(path.join(gitDir, 'REBASE_HEAD'), f.initial + '\n');
+
+  for (const [marker, isDir] of [['rebase-merge', true], ['rebase-apply', true], ['MERGE_HEAD', false]] as const) {
+    const markerPath = path.join(gitDir, marker);
+    if (isDir) fs.mkdirSync(markerPath); else fs.writeFileSync(markerPath, f.initial + '\n');
+    try {
+      const blocked = f.app.syncContext(f.root, f.input());
+      assert.equal(blocked.available, false, marker);
+      assert.match(blocked.reason || '', /尚未结束的 Git 操作或冲突/);
+    } finally {
+      fs.rmSync(markerPath, { recursive: true, force: true });
+    }
+  }
+
+  const ready = f.app.syncContext(f.root, f.input());
+  assert.equal(ready.available, true);
+  assert.equal(ready.reason, null);
+  const result = await f.app.sync(f.root, { ...f.input(), expectedRevision: ready.revision });
+  assert.equal(result.status, 'succeeded');
+  assert.equal(result.rebase.status, 'succeeded');
+  assert.equal(result.head, remoteHead);
+});

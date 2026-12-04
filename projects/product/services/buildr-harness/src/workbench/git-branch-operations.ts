@@ -1,10 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { codeFailure, codeGit, type CodeSource } from './code-file-reader.ts';
 import { acquireCodeGitOperation } from './code-git-operation-lock.ts';
 import { assertCodeRevision, codeRevision, observeSourceControl } from './source-control-git-reader.ts';
 import { readCodeBranchRefs, type CodeBranchSourceObservation } from './code-branch-reader.ts';
 import { assertNoExternalCheckoutFilters, readCodeCheckoutFilterConfig, switchCodeBranch } from './code-branch-switch.ts';
+import { readGitInProgressMarkers } from './git-in-progress-operations.ts';
 import type { CodeReadMeta, CodeSourceControlInput } from './source-control-read-types.ts';
 import type { CodeBranchEntry, CodeLocalBranch, CodeBranchSwitchEffects } from './source-control-types.ts';
 
@@ -18,7 +17,6 @@ export type GitBranchDependencies = {
   worktrees(source:CodeSource):CodeBranchSourceObservation['worktrees'];
   observation?(root: string, input: CodeSourceControlInput): CodeBranchSourceObservation | undefined;
 };
-const progressFiles = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer', 'BISECT_START'];
 
 export function createGitBranchOperations(dependencies: GitBranchDependencies) {
   function observe(root: string, input: CodeSourceControlInput) {
@@ -35,7 +33,7 @@ export function createGitBranchOperations(dependencies: GitBranchDependencies) {
     }
     verifyIdentity();
     const gitDirectory = codeGit(source.location, ['rev-parse', '--absolute-git-dir']).toString().trim();
-    const progress = progressFiles.filter(name => fs.existsSync(path.join(gitDirectory, name)));
+    const progress = readGitInProgressMarkers(gitDirectory);
     const occupants = new Map(worktrees.worktrees.filter(worktree => worktree.branch).map(worktree => [worktree.branch, worktree]));
     const locals: CodeLocalBranch[] = refs.rows.filter(row => row[0].startsWith('refs/heads/') && row[3] === 'commit').map(row => {
       const name = row[0].slice(11), used = occupants.get(name);

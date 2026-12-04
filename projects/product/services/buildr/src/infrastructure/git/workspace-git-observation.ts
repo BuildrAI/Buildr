@@ -1,18 +1,8 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import { readGitInProgressOperationLabels } from '@buildr-ai/buildr-harness/workbench';
 import type { GitCheckoutReadIdentity } from './checkout-read-identity.ts';
 
-const gitOperations = [
-  // REBASE_HEAD can survive a successful --skip. The state directories
-  // distinguish an active rebase or am session from that leftover pseudo-ref.
-  ['rebase-merge', '变基'], ['rebase-apply', '变基或应用补丁'],
-  ['MERGE_HEAD', '合并'], ['CHERRY_PICK_HEAD', '拣选'], ['REVERT_HEAD', '还原'],
-  ['sequencer', '提交序列'], ['BISECT_START', '二分查找'],
-] as const;
-
 export function checkoutOperations(identity: GitCheckoutReadIdentity) {
-  const exists = (name: string) => !!fs.lstatSync(path.join(identity.gitDirectory, name), { throwIfNoEntry: false });
-  return [...new Set(gitOperations.filter(([name]) => exists(name)).map(([, label]) => label))];
+  return readGitInProgressOperationLabels(identity.gitDirectory);
 }
 
 export type GitTracking = {

@@ -41,3 +41,4 @@ export * from './workbench/code-commit-application.ts';
 export * from './workbench/code-commit-guidance-model.ts';
 export * from './workbench/code-commit-material.ts';
 export * from './workbench/code-commit-message-application.ts';
+export * from './workbench/git-in-progress-operations.ts';

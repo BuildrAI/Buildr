@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { codeFailure, codeGit, localPath, relativeCodePath, type CodeSource } from './code-file-reader.ts';
 import { assertCodeRevision, codeRevision, observeSourceControl } from './source-control-git-reader.ts';
+import { hasGitInProgressOperation } from './git-in-progress-operations.ts';
 
 export const COMMIT_SNAPSHOT_LIMITS = Object.freeze({ files: 1000, bytes: 16 * 1024 * 1024, diffBytes: 8 * 1024 * 1024, commits: 10_000 });
 export type CodeCommitSnapshotFile = { path: string; kind: 'text' | 'binary' | 'symlink' | 'deleted'; digest: string; mode: number | null; bytes: number; content?: string; untracked?: boolean; change?: 'added' | 'modified' | 'deleted' | 'type-changed'; previousBytes?: number; previousMode?: string; binaryDiff?: boolean };
@@ -21,8 +22,7 @@ export function readCommitSnapshot(source: CodeSource, options: CodeCommitSnapsh
   if (status.truncated) throw codeFailure('code_commit_observation_incomplete', '变更超过完整读取上限，无法核对全部提交内容。', 409);
   const [gitDirectory, indexPath] = gitText(source, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-path', 'index']).split('\n');
   if (!gitDirectory || !indexPath) throw codeFailure('code_git_unavailable', '无法核对 Git 管理目录和索引位置。', 404);
-  const progress = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer', 'BISECT_START'];
-  if (progress.some(name => fs.existsSync(path.join(gitDirectory, name))) || status.files.some(file => file.status === 'conflicted')) throw codeFailure('code_commit_operation_in_progress', '当前位置有未结束的 Git 操作或冲突，请处理后提交。', 409);
+  if (hasGitInProgressOperation(gitDirectory) || status.files.some(file => file.status === 'conflicted')) throw codeFailure('code_commit_operation_in_progress', '当前位置有未结束的 Git 操作或冲突，请处理后提交。', 409);
   const indexEntries = codeGit(source.location, ['ls-files', '--stage', '-v', '-z']);
   if (indexEntries.toString().split('\0').some(entry => /^[a-zS] /.test(entry))) throw codeFailure('code_commit_index_flags_unsupported', '索引包含稀疏或忽略变化标记，无法核对全部当前内容；请在对应 Git 工具中处理。', 409);
   const indexRevision = digest(indexEntries), configDigest = digest(codeGit(source.location, ['config', '--null', '--list']));

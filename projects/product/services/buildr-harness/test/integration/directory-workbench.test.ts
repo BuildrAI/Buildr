@@ -378,3 +378,83 @@ test('async git identity, discovery artifact filtering, single-repo topologyRevi
   const shownIgnored = await call('directory', { repositoryPath: 'services/java-svc', checkoutId: svcRepo.checkouts.defaultId, path: '', showIgnored: true });
   assert.equal(shownIgnored.entries.some((e: any) => e.path === 'target'), true);
 });
+
+test('directory workbench ignores leftover REBASE_HEAD after rebase --skip while blocking active operations', async t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-workbench-rebase-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', repo, ...args], { env: codeGitEnvironment(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('-c', 'init.templateDir=', 'init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Workbench Rebase');
+  git('config', 'user.email', 'rebase@example.invalid');
+  git('config', 'commit.gpgSign', 'false');
+  fs.writeFileSync(path.join(repo, 'conflict.txt'), 'base\n');
+  git('add', 'conflict.txt');
+  git('-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'base');
+  git('switch', '-c', 'upstream');
+  fs.writeFileSync(path.join(repo, 'conflict.txt'), 'upstream\n');
+  git('-c', 'core.hooksPath=/dev/null', 'commit', '-am', 'upstream');
+  git('switch', 'main');
+  fs.writeFileSync(path.join(repo, 'conflict.txt'), 'local\n');
+  const localCommit = (() => {
+    git('-c', 'core.hooksPath=/dev/null', 'commit', '-am', 'local');
+    return git('rev-parse', 'HEAD');
+  })();
+
+  const host = new HarnessDirectoryHost(path.join(root, 'profile'));
+  const scope = host.register(repo);
+  const run = createDirectoryWorkbench(host);
+  const call = (operation: string, input: object = {}) =>
+    run(operation, { scopeId: scope.ref.id, scopeRevision: scope.revision, ...input }) as Promise<any>;
+
+  // During an active rebase conflict, status and git-write must reject.
+  assert.throws(() => git('rebase', 'upstream'));
+  const activeStatus = await call('status');
+  assert.equal(activeStatus.writeUnavailable, '当前位置有未结束的 Git 操作或冲突。');
+  await assert.rejects(
+    call('git-write', { worktreeId: activeStatus.worktreeId, action: 'stage', path: 'conflict.txt', expectedRevision: activeStatus.writeRevision }),
+    { code: 'code_local_git_unavailable' },
+  );
+
+  // Finish with rebase --skip and ensure stale REBASE_HEAD does not block writes.
+  git('rebase', '--skip');
+  const gitDir = git('rev-parse', '--absolute-git-dir');
+  fs.writeFileSync(path.join(gitDir, 'REBASE_HEAD'), localCommit + '\n');
+  fs.writeFileSync(path.join(repo, 'after.txt'), 'after skip\n');
+
+  const readyStatus = await call('status');
+  assert.equal(readyStatus.writeUnavailable, null);
+  await call('git-write', { worktreeId: readyStatus.worktreeId, action: 'stage', path: 'after.txt', expectedRevision: readyStatus.writeRevision });
+  const commitStatus = await call('status');
+  assert.equal(commitStatus.writeUnavailable, null);
+  const committed = await call('git-write', { worktreeId: commitStatus.worktreeId, action: 'commit', message: 'commit with stale REBASE_HEAD', expectedRevision: commitStatus.writeRevision });
+  assert.equal(committed.hash, git('rev-parse', 'HEAD'));
+
+  fs.unlinkSync(path.join(gitDir, 'REBASE_HEAD'));
+  fs.writeFileSync(path.join(repo, 'blocked.txt'), 'blocked\n');
+  for (const [marker, isDir] of [
+    ['rebase-merge', true],
+    ['rebase-apply', true],
+    ['MERGE_HEAD', false],
+    ['CHERRY_PICK_HEAD', false],
+    ['REVERT_HEAD', false],
+    ['sequencer', true],
+    ['BISECT_START', false],
+  ] as const) {
+    const markerPath = path.join(gitDir, marker);
+    if (isDir) fs.mkdirSync(markerPath);
+    else fs.writeFileSync(markerPath, localCommit + '\n');
+    try {
+      const blocked = await call('status');
+      assert.equal(blocked.writeUnavailable, '当前位置有未结束的 Git 操作或冲突。', marker);
+      await assert.rejects(
+        call('git-write', { worktreeId: blocked.worktreeId, action: 'stage', path: 'blocked.txt', expectedRevision: blocked.writeRevision }),
+        { code: 'code_local_git_unavailable' },
+      );
+    } finally {
+      fs.rmSync(markerPath, { recursive: true, force: true });
+    }
+  }
+});
