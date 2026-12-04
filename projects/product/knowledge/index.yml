@@ -76,7 +76,7 @@ documentSections:
       - location: scope
         path: knowledge/docs/flows/development-bot-handoff.md
         title: "Bot 产品模式"
-        summary: "理解 Bot 如何通过 handoff 协调项目中的 session，并在工作台留下进展和证据。"
+        summary: "理清 Bot 产品侧与 Buildr 侧职责边界，区分交接规则与委托跟踪，说明接续、并行与三段状态核对。"
       - location: scope
         path: knowledge/docs/architecture/knowledge-maintenance.md
         title: "怎样建设和维护项目知识"
@@ -283,7 +283,7 @@ objects:
     summary: 关键过程、人的决定、实际成果与完成记录的区别，以及普通完成和显式组合结束的边界。
   - id: bot-development-mode
     title: Bot 产品模式
-    summary: 了解 Bot 与 Session（对话）产品模式、模块职责和交付接续。
+    summary: 对比 Bot 与 Session 产品模式，拆清交接规则与委托跟踪，并界定 Bot 产品侧与 Buildr 侧边界。
   - id: data-design
     title: 数据全景与领域设计
     summary: 从业务含义、身份、关联、存储和修改约束理解全部数据领域，不把本机事实误当缓存。

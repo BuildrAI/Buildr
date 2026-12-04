@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Bot 产品模式的职责与关系",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "output": "projects/product/knowledge/archify/flows/development-bot-handoff.html",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "external": { "label": "用户" },
+        "frontend": { "label": "Bot 主聊入口" },
+        "security": { "label": "交接与复核规则" },
+        "messagebus": { "label": "宿主委托跟踪" },
+        "backend": { "label": "项目执行现场" },
+        "database": { "label": "Buildr 工作台" },
+        "cloud": { "label": "Buildr 工程资产" }
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "user",
+      "type": "external",
+      "icon": "person",
+      "label": "用户",
+      "sublabel": "交代目标 · 决策与验收",
+      "pos": [40, 185],
+      "size": [140, 68]
+    },
+    {
+      "id": "handoff_rules",
+      "type": "security",
+      "label": "交接规则（Handoff）",
+      "sublabel": "委托时机、接续与复核约定",
+      "pos": [300, 48],
+      "size": [206, 66]
+    },
+    {
+      "id": "bot_chat",
+      "type": "frontend",
+      "label": "Bot 长期主聊",
+      "sublabel": "推进共识 · 复核成果 · 回报",
+      "pos": [305, 185],
+      "size": [196, 68]
+    },
+    {
+      "id": "delegation_tracker",
+      "type": "messagebus",
+      "label": "委托跟踪（宿主记录）",
+      "sublabel": "已受理 · 进展 · 已验收 · 已送达",
+      "pos": [644, 185],
+      "size": [216, 68]
+    },
+    {
+      "id": "exec_session",
+      "type": "backend",
+      "label": "项目执行会话",
+      "sublabel": "项目内执行 · 交回成果与证据",
+      "pos": [988, 185],
+      "size": [204, 68]
+    },
+    {
+      "id": "workbench",
+      "type": "database",
+      "label": "Buildr 开发工作台",
+      "sublabel": "目标、进展、待处理与证据入口",
+      "pos": [305, 376],
+      "size": [232, 68]
+    },
+    {
+      "id": "workspace_assets",
+      "type": "cloud",
+      "label": "Buildr 工作空间与项目资产",
+      "sublabel": "规则、知识、技能与正式任务",
+      "pos": [934, 376],
+      "size": [258, 68]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Bot 产品 / 宿主侧（实现随产品而异）",
+      "wraps": ["handoff_rules", "bot_chat", "delegation_tracker", "exec_session"]
+    },
+    {
+      "kind": "region",
+      "label": "Buildr 侧（跨 Bot 共享工程基础设施）",
+      "wraps": ["workbench", "workspace_assets"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "user-to-bot",
+      "from": "user",
+      "to": "bot_chat",
+      "label": "交代目标与确认",
+      "variant": "emphasis"
+    },
+    {
+      "id": "bot-to-user",
+      "from": "bot_chat",
+      "to": "user",
+      "label": "送达结论与入口"
+    },
+    {
+      "id": "bot-uses-handoff",
+      "from": "bot_chat",
+      "to": "handoff_rules",
+      "label": "遵循交接与复核规则",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "bot-to-tracker",
+      "from": "bot_chat",
+      "to": "delegation_tracker",
+      "label": "发起委托 / 接续",
+      "variant": "emphasis"
+    },
+    {
+      "id": "tracker-to-bot",
+      "from": "delegation_tracker",
+      "to": "bot_chat",
+      "label": "回传证据 / 送达"
+    },
+    {
+      "id": "tracker-to-exec",
+      "from": "delegation_tracker",
+      "to": "exec_session",
+      "label": "路由新建或续办",
+      "variant": "emphasis"
+    },
+    {
+      "id": "exec-to-tracker",
+      "from": "exec_session",
+      "to": "delegation_tracker",
+      "label": "上报进展与证据"
+    },
+    {
+      "id": "bot-to-workbench",
+      "from": "bot_chat",
+      "to": "workbench",
+      "label": "更新进展与验收",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "exec-to-workspace",
+      "from": "exec_session",
+      "to": "workspace_assets",
+      "label": "按规则执行与留证",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "workbench-to-workspace",
+      "from": "workbench",
+      "to": "workspace_assets",
+      "label": "关联工作空间与正式任务"
+    },
+    {
+      "id": "user-to-workbench",
+      "from": "user",
+      "to": "workbench",
+      "label": "直查进展与证据",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "left"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Bot 侧与 Buildr 侧边界",
+      "items": [
+        "Bot / 宿主侧负责对话入口、交接规则、委托记录、并发队列与主聊送达，不同产品可自由实现。",
+        "Buildr 侧提供跨 Bot 共享的工作空间、工作台、项目规则、知识与正式任务，不同 Bot 都能接入协同干活。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "三个可分别核对的状态",
+      "items": [
+        "已受理：查宿主委托跟踪，确认请求已接单并路由到项目执行会话。",
+        "已验收：查 Buildr 工作台、正式任务与验证证据，确认结果达标。",
+        "已送达：查宿主回执状态；执行完成不自动等于主聊已收到回报。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "参考实现映射（以 Cindy 为例）",
+      "items": [
+        "长期主聊 ↔ 伙伴长期主聊；交接规则 ↔ handoff Skill。",
+        "委托跟踪 ↔ 宿主保存的伙伴活动；执行会话 ↔ 项目执行会话（其他 Bot 可按自身机制替换）。"
+      ]
+    }
+  ]
+}

@@ -3066,7 +3066,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       body { background: #ffffff !important; padding: 0; }
       .container { max-width: none; }
       .toolbar, .diagram-nav, .focus-chip, .archify-toast, .no-print { display: none !important; }
-
+      
       .diagram-container, .card { box-shadow: none; border-color: #e2e8f0; }
       .diagram-container { --archify-nav-reserve: 0px !important; }
       html[data-preset="signal-flow"] .diagram-container,
@@ -3998,24 +3998,24 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       .route-journey-controls button { min-height: 2.75rem; }
       .route-probe-status { padding: 0.05rem 0.48rem 0.38rem; }
       .route-probe-node { max-width: 7.5rem; }
-
-
-
-
-
-
-
-
-
-
-
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
+      
       html[data-embed="true"][data-share-playback="true"] .diagram-container {
         padding-top: 4.25rem;
       }
       html[data-embed="true"][data-share-moment="true"] .diagram-container {
         padding-top: 4.25rem;
       }
-
+      
       .cards {
         grid-template-columns: 1fr;
         margin-top: 1rem;
@@ -4058,7 +4058,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-
+      
       html[data-present="true"]:not([data-embed="true"]) .diagram-container { padding: 0.5rem 0.5rem 3.75rem; }
       html[data-present="true"]:not([data-embed="true"]) .diagram-container[data-wide-diagram="true"] > svg {
         width: 720px;
@@ -5015,7 +5015,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       .semantic-lens,
       .diagram-guide,
       .overview-map-live { animation: none !important; }
-
+      
       .intent-trace-flow {
         animation: none !important;
         stroke-dasharray: none;
@@ -5159,7 +5159,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <!-- Main Diagram -->
     <div class="diagram-container" data-detail-level="read"
          data-preset-badge-editorial-plate="ARCHIFY / 图版 04">
-      <svg viewBox="0 0 1010 544" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14">
+      <svg viewBox="0 0 1262 532" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14">
         <title id="archify-diagram-title">Bot 产品模式的职责与关系</title>
         <desc id="archify-diagram-description">由 Archify 生成的架构图。</desc>
         <!-- Definitions -->
@@ -5206,174 +5206,229 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Boundaries (behind everything) -->
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="Bot 产品 / 宿主侧（实现随产品而异）" x="270" y="18" width="952" height="255" rx="12" class="c-region" stroke-width="1"/>
 
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="1" data-composition-frame-label="Buildr 侧（跨 Bot 共享工程基础设施）" x="275" y="346" width="947" height="118" rx="12" class="c-region" stroke-width="1"/>
 
         <!-- Connection paths (before components for correct z-order) -->
         <g data-graph-role="automatic-crossover" style="--step:0">
-          <path data-graph-role="automatic-crossover-underlay" d="M 240 67.95 L 360 67.95" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="user" data-edge-to="bot" data-edge-label="商定目标" data-edge-key="0" data-edge-id="agree" data-composition-points="240,67.95;360,67.95" data-composition-crossover="halo" data-composition-independent="true" d="M 240 67.95 L 360 67.95" class="a-emphasis" data-animate="edge" style="--step:0" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 180 227.05 L 305 227.05" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="user" data-edge-to="bot_chat" data-edge-label="交代目标与确认" data-edge-key="0" data-edge-id="user-to-bot" data-composition-points="180,227.05;305,227.05" data-composition-crossover="halo" data-composition-independent="true" d="M 180 227.05 L 305 227.05" class="a-emphasis" data-animate="edge" style="--step:0" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:1">
-          <path data-graph-role="automatic-crossover-underlay" d="M 360 83 L 240 83" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="bot" data-edge-to="user" data-edge-label="回报结论" data-edge-key="1" data-edge-id="deliver" data-composition-points="360,83;240,83" data-composition-crossover="halo" data-composition-independent="true" d="M 360 83 L 240 83" class="a-dashed" data-animate="edge" style="--step:1" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 389 185 L 389 169 Q 389 161 381 161 L 118 161 Q 110 161 110 169 L 110 185" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="bot_chat" data-edge-to="user" data-edge-label="送达结论与入口" data-edge-key="1" data-edge-id="bot-to-user" data-composition-points="389,185;389,161;110,161;110,185" data-composition-crossover="halo" data-composition-independent="true" d="M 389 185 L 389 169 Q 389 161 381 161 L 118 161 Q 110 161 110 169 L 110 185" class="a-default" data-animate="edge" style="--step:1" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:2">
-          <path data-graph-role="automatic-crossover-underlay" d="M 456.95 112 L 456.95 222" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="bot" data-edge-to="handoff" data-edge-label="委托执行" data-edge-key="2" data-edge-id="delegate" data-composition-points="456.95,112;456.95,222" data-composition-crossover="halo" data-composition-independent="true" d="M 456.95 112 L 456.95 222" class="a-emphasis" data-animate="edge" style="--step:2" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 403 185 L 403 114" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="bot_chat" data-edge-to="handoff_rules" data-edge-label="遵循交接与复核规则" data-edge-key="2" data-edge-id="bot-uses-handoff" data-composition-points="403,185;403,114" data-composition-crossover="halo" data-composition-independent="true" d="M 403 185 L 403 114" class="a-default" data-animate="edge" style="--step:2" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:3">
-          <path data-graph-role="automatic-crossover-underlay" d="M 472 222 L 472 112" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="handoff" data-edge-to="bot" data-edge-label="按回执接续" data-edge-key="3" data-edge-id="resume" data-composition-points="472,222;472,112" data-composition-crossover="halo" data-composition-independent="true" d="M 472 222 L 472 112" class="a-dashed" data-animate="edge" style="--step:3" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 501 210.95 L 644 210.95" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="bot_chat" data-edge-to="delegation_tracker" data-edge-label="发起委托 / 接续" data-edge-key="3" data-edge-id="bot-to-tracker" data-composition-points="501,210.95;644,210.95" data-composition-crossover="halo" data-composition-independent="true" d="M 501 210.95 L 644 210.95" class="a-emphasis" data-animate="edge" style="--step:3" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:4">
-          <path data-graph-role="automatic-crossover-underlay" d="M 570 249.95 L 750 249.95" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="handoff" data-edge-to="session" data-edge-label="投递委托或追加" data-edge-key="4" data-edge-id="dispatch" data-composition-points="570,249.95;750,249.95" data-composition-crossover="halo" data-composition-independent="true" d="M 570 249.95 L 750 249.95" class="a-emphasis" data-animate="edge" style="--step:4" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 644 226 L 501 226" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="delegation_tracker" data-edge-to="bot_chat" data-edge-label="回传证据 / 送达" data-edge-key="4" data-edge-id="tracker-to-bot" data-composition-points="644,226;501,226" data-composition-crossover="halo" data-composition-independent="true" d="M 644 226 L 501 226" class="a-default" data-animate="edge" style="--step:4" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:5">
-          <path data-graph-role="automatic-crossover-underlay" d="M 750 265 L 570 265" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="session" data-edge-to="handoff" data-edge-label="回传成果与证据" data-edge-key="5" data-edge-id="return" data-composition-points="750,265;570,265" data-composition-crossover="halo" data-composition-independent="true" d="M 750 265 L 570 265" class="a-dashed" data-animate="edge" style="--step:5" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 860 227.05 L 988 227.05" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="delegation_tracker" data-edge-to="exec_session" data-edge-label="路由新建或续办" data-edge-key="5" data-edge-id="tracker-to-exec" data-composition-points="860,227.05;988,227.05" data-composition-crossover="halo" data-composition-independent="true" d="M 860 227.05 L 988 227.05" class="a-emphasis" data-animate="edge" style="--step:5" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:6">
-          <path data-graph-role="automatic-crossover-underlay" d="M 860 112 L 860 222" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="project" data-edge-to="session" data-edge-label="提供执行环境" data-edge-key="6" data-edge-id="project-context" data-composition-points="860,112;860,222" data-composition-crossover="halo" data-composition-independent="true" d="M 860 112 L 860 222" class="a-default" data-animate="edge" style="--step:6" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 1090 185 L 1090 169 Q 1090 161 1082 161 L 760 161 Q 752 161 752 169 L 752 185" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="exec_session" data-edge-to="delegation_tracker" data-edge-label="上报进展与证据" data-edge-key="6" data-edge-id="exec-to-tracker" data-composition-points="1090,185;1090,161;752,161;752,185" data-composition-crossover="halo" data-composition-independent="true" d="M 1090 185 L 1090 169 Q 1090 161 1082 161 L 760 161 Q 752 161 752 169 L 752 185" class="a-default" data-animate="edge" style="--step:6" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:7">
-          <path data-graph-role="automatic-crossover-underlay" d="M 860 404 L 860 294" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="workbench" data-edge-to="session" data-edge-label="按任务接续或关联多个 session" data-edge-key="7" data-edge-id="task-sessions" data-composition-points="860,404;860,294" data-composition-crossover="halo" data-composition-independent="true" d="M 860 404 L 860 294" class="a-default" data-animate="edge" style="--step:7" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 403 253 L 403 376" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="bot_chat" data-edge-to="workbench" data-edge-label="更新进展与验收" data-edge-key="7" data-edge-id="bot-to-workbench" data-composition-points="403,253;403,376" data-composition-crossover="halo" data-composition-independent="true" d="M 403 253 L 403 376" class="a-default" data-animate="edge" style="--step:7" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:8">
+          <path data-graph-role="automatic-crossover-underlay" d="M 1090 253 L 1090 376" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="exec_session" data-edge-to="workspace_assets" data-edge-label="按规则执行与留证" data-edge-key="8" data-edge-id="exec-to-workspace" data-composition-points="1090,253;1090,376" data-composition-crossover="halo" data-composition-independent="true" d="M 1090 253 L 1090 376" class="a-default" data-animate="edge" style="--step:8" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:9">
+          <path data-graph-role="automatic-crossover-underlay" d="M 537 410 L 934 410" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="workbench" data-edge-to="workspace_assets" data-edge-label="关联工作空间与正式任务" data-edge-key="9" data-edge-id="workbench-to-workspace" data-composition-points="537,410;934,410" data-composition-crossover="halo" data-composition-independent="true" d="M 537 410 L 934 410" class="a-default" data-animate="edge" style="--step:9" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:10">
+          <path data-graph-role="automatic-crossover-underlay" d="M 110 253 L 110 402 Q 110 410 118 410 L 305 410" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="user" data-edge-to="workbench" data-edge-label="直查进展与证据" data-edge-key="10" data-edge-id="user-to-workbench" data-composition-points="110,253;110,410;305,410" data-composition-crossover="halo" data-composition-independent="true" d="M 110 253 L 110 402 Q 110 410 118 410 L 305 410" class="a-dashed" data-animate="edge" style="--step:10" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
 
         <!-- Components -->
-        <g id="node-user" data-node-id="user" data-node-label="用户" tabindex="0" role="button" aria-label="聚焦用户，提出目标 · 确认范围与验收条件, 架构组件" aria-pressed="false" data-node-kind="external" data-node-sublabel="提出目标 · 确认范围与验收条件" data-node-context="架构组件">
-          <title>用户 · 提出目标 · 确认范围与验收条件 · 架构组件</title>
-          <rect x="40" y="40" width="200" height="72" rx="8" class="c-mask"/>
-          <rect x="40" y="40" width="200" height="72" rx="8" class="c-external" data-animate="node" style="--step:0" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(46 46) scale(0.6875)">
-            <rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
-            <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+        <g id="node-user" data-node-id="user" data-node-label="用户" tabindex="0" role="button" aria-label="聚焦用户，交代目标 · 决策与验收, 架构组件" aria-pressed="false" data-node-kind="external" data-node-sublabel="交代目标 · 决策与验收" data-node-context="架构组件">
+          <title>用户 · 交代目标 · 决策与验收 · 架构组件</title>
+          <rect x="40" y="185" width="140" height="68" rx="8" class="c-mask"/>
+          <rect x="40" y="185" width="140" height="68" rx="8" class="c-external" data-animate="node" style="--step:0" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="person" class="semantic-sigil s-external" transform="translate(46 191) scale(0.6875)">
+            <circle cx="8" cy="4.5" r="2.5"/><path d="M3 14v-2a5 5 0 0 1 10 0v2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="140" y="74" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">用户</text>
-        <text data-detail="context" x="140" y="90" class="t-muted" font-size="9" text-anchor="middle">提出目标 · 确认范围与验收条件</text>
+          <text data-node-label="" data-detail-anchor="" x="110" y="217" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">用户</text>
+        <text data-detail="context" x="110" y="233" class="t-muted" font-size="9" text-anchor="middle">交代目标 · 决策与验收</text>
         </g>
 
-        <g id="node-bot" data-node-id="bot" data-node-label="Bot" tabindex="0" role="button" aria-label="聚焦Bot，达成共识 · 决定委托 · 复核交付, 架构组件" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="达成共识 · 决定委托 · 复核交付" data-node-context="架构组件">
-          <title>Bot · 达成共识 · 决定委托 · 复核交付 · 架构组件</title>
-          <rect x="360" y="40" width="210" height="72" rx="8" class="c-mask"/>
-          <rect x="360" y="40" width="210" height="72" rx="8" class="c-frontend" data-animate="node" style="--step:1" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(366 46) scale(0.6875)">
+        <g id="node-handoff_rules" data-node-id="handoff_rules" data-node-label="交接规则（Handoff）" tabindex="0" role="button" aria-label="聚焦交接规则（Handoff），委托时机、接续与复核约定, Bot 产品 / 宿主侧（实现随产品而异）" aria-pressed="false" data-node-kind="security" data-node-sublabel="委托时机、接续与复核约定" data-node-context="Bot 产品 / 宿主侧（实现随产品而异）">
+          <title>交接规则（Handoff） · 委托时机、接续与复核约定 · Bot 产品 / 宿主侧（实现随产品而异）</title>
+          <rect x="300" y="48" width="206" height="66" rx="8" class="c-mask"/>
+          <rect x="300" y="48" width="206" height="66" rx="8" class="c-security" data-animate="node" style="--step:3" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(306 54) scale(0.6875)">
+            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
+            <path d="m5.8 8 1.5 1.5 3-3"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="403" y="79" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">交接规则（Handoff）</text>
+        <text data-detail="context" x="403" y="95" class="t-muted" font-size="9" text-anchor="middle">委托时机、接续与复核约定</text>
+        </g>
+
+        <g id="node-bot_chat" data-node-id="bot_chat" data-node-label="Bot 长期主聊" tabindex="0" role="button" aria-label="聚焦Bot 长期主聊，推进共识 · 复核成果 · 回报, Bot 产品 / 宿主侧（实现随产品而异）" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="推进共识 · 复核成果 · 回报" data-node-context="Bot 产品 / 宿主侧（实现随产品而异）">
+          <title>Bot 长期主聊 · 推进共识 · 复核成果 · 回报 · Bot 产品 / 宿主侧（实现随产品而异）</title>
+          <rect x="305" y="185" width="196" height="68" rx="8" class="c-mask"/>
+          <rect x="305" y="185" width="196" height="68" rx="8" class="c-frontend" data-animate="node" style="--step:1" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(311 191) scale(0.6875)">
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
             <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="465" y="74" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Bot</text>
-        <text data-detail="context" x="465" y="90" class="t-muted" font-size="9" text-anchor="middle">达成共识 · 决定委托 · 复核交付</text>
+          <text data-node-label="" data-detail-anchor="" x="403" y="217" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Bot 长期主聊</text>
+        <text data-detail="context" x="403" y="233" class="t-muted" font-size="9" text-anchor="middle">推进共识 · 复核成果 · 回报</text>
         </g>
 
-        <g id="node-handoff" data-node-id="handoff" data-node-label="handoff（调度）" tabindex="0" role="button" aria-label="聚焦handoff（调度），保存受理记录 · 选择项目和原 session, 架构组件" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="保存受理记录 · 选择项目和原 session" data-node-context="架构组件">
-          <title>handoff（调度） · 保存受理记录 · 选择项目和原 session · 架构组件</title>
-          <rect x="360" y="222" width="210" height="72" rx="8" class="c-mask"/>
-          <rect x="360" y="222" width="210" height="72" rx="8" class="c-messagebus" data-animate="node" style="--step:3" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(366 228) scale(0.6875)">
+        <g id="node-delegation_tracker" data-node-id="delegation_tracker" data-node-label="委托跟踪（宿主记录）" tabindex="0" role="button" aria-label="聚焦委托跟踪（宿主记录），已受理 · 进展 · 已验收 · 已送达, Bot 产品 / 宿主侧（实现随产品而异）" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="已受理 · 进展 · 已验收 · 已送达" data-node-context="Bot 产品 / 宿主侧（实现随产品而异）">
+          <title>委托跟踪（宿主记录） · 已受理 · 进展 · 已验收 · 已送达 · Bot 产品 / 宿主侧（实现随产品而异）</title>
+          <rect x="644" y="185" width="216" height="68" rx="8" class="c-mask"/>
+          <rect x="644" y="185" width="216" height="68" rx="8" class="c-messagebus" data-animate="node" style="--step:4" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(650 191) scale(0.6875)">
             <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>
             <circle cx="5" cy="4.5" r="1" class="sigil-fill"/>
             <circle cx="10.5" cy="8" r="1" class="sigil-fill"/>
             <circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="465" y="256" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">handoff（调度）</text>
-        <text data-detail="context" x="465" y="272" class="t-muted" font-size="9" text-anchor="middle">保存受理记录 · 选择项目和原 session</text>
+          <text data-node-label="" data-detail-anchor="" x="752" y="217" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">委托跟踪（宿主记录）</text>
+        <text data-detail="context" x="752" y="233" class="t-muted" font-size="9" text-anchor="middle">已受理 · 进展 · 已验收 · 已送达</text>
         </g>
 
-        <g id="node-workbench" data-node-id="workbench" data-node-label="工作台（目标、任务）" tabindex="0" role="button" aria-label="聚焦工作台（目标、任务），持续记录进展、待谁处理及证据入口, 架构组件" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="持续记录进展、待谁处理及证据入口" data-node-context="架构组件">
-          <title>工作台（目标、任务） · 持续记录进展、待谁处理及证据入口 · 架构组件</title>
-          <rect x="750" y="404" width="220" height="72" rx="8" class="c-mask"/>
-          <rect x="750" y="404" width="220" height="72" rx="8" class="c-frontend" data-animate="node" style="--step:7" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(756 410) scale(0.6875)">
-            <rect x="2" y="3" width="12" height="10" rx="2"/>
-            <path d="M2 6.5h12"/>
-            <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
-            <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="860" y="438" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">工作台（目标、任务）</text>
-        <text data-detail="context" x="860" y="454" class="t-muted" font-size="9" text-anchor="middle">持续记录进展、待谁处理及证据入口</text>
-        </g>
-
-        <g id="node-project" data-node-id="project" data-node-label="项目" tabindex="0" role="button" aria-label="聚焦项目，提供规则、代码和交付环境, 架构组件" aria-pressed="false" data-node-kind="backend" data-node-sublabel="提供规则、代码和交付环境" data-node-context="架构组件">
-          <title>项目 · 提供规则、代码和交付环境 · 架构组件</title>
-          <rect x="750" y="40" width="220" height="72" rx="8" class="c-mask"/>
-          <rect x="750" y="40" width="220" height="72" rx="8" class="c-backend" data-animate="node" style="--step:6" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(756 46) scale(0.6875)">
+        <g id="node-exec_session" data-node-id="exec_session" data-node-label="项目执行会话" tabindex="0" role="button" aria-label="聚焦项目执行会话，项目内执行 · 交回成果与证据, Bot 产品 / 宿主侧（实现随产品而异）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="项目内执行 · 交回成果与证据" data-node-context="Bot 产品 / 宿主侧（实现随产品而异）">
+          <title>项目执行会话 · 项目内执行 · 交回成果与证据 · Bot 产品 / 宿主侧（实现随产品而异）</title>
+          <rect x="988" y="185" width="204" height="68" rx="8" class="c-mask"/>
+          <rect x="988" y="185" width="204" height="68" rx="8" class="c-backend" data-animate="node" style="--step:6" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(994 191) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="860" y="74" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">项目</text>
-        <text data-detail="context" x="860" y="90" class="t-muted" font-size="9" text-anchor="middle">提供规则、代码和交付环境</text>
+          <text data-node-label="" data-detail-anchor="" x="1090" y="217" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">项目执行会话</text>
+        <text data-detail="context" x="1090" y="233" class="t-muted" font-size="9" text-anchor="middle">项目内执行 · 交回成果与证据</text>
         </g>
 
-        <g id="node-session" data-node-id="session" data-node-label="session（Agent 执行）" tabindex="0" role="button" aria-label="聚焦session（Agent 执行），一次执行现场 · 提交成果与验证证据, 架构组件" aria-pressed="false" data-node-kind="backend" data-node-sublabel="一次执行现场 · 提交成果与验证证据" data-node-context="架构组件">
-          <title>session（Agent 执行） · 一次执行现场 · 提交成果与验证证据 · 架构组件</title>
-          <rect x="750" y="222" width="220" height="72" rx="8" class="c-mask"/>
-          <rect x="750" y="222" width="220" height="72" rx="8" class="c-backend" data-animate="node" style="--step:5" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(756 228) scale(0.6875)">
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+        <g id="node-workbench" data-node-id="workbench" data-node-label="Buildr 开发工作台" tabindex="0" role="button" aria-label="聚焦Buildr 开发工作台，目标、进展、待处理与证据入口, Buildr 侧（跨 Bot 共享工程基础设施）" aria-pressed="false" data-node-kind="database" data-node-sublabel="目标、进展、待处理与证据入口" data-node-context="Buildr 侧（跨 Bot 共享工程基础设施）">
+          <title>Buildr 开发工作台 · 目标、进展、待处理与证据入口 · Buildr 侧（跨 Bot 共享工程基础设施）</title>
+          <rect x="305" y="376" width="232" height="68" rx="8" class="c-mask"/>
+          <rect x="305" y="376" width="232" height="68" rx="8" class="c-database" data-animate="node" style="--step:8" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(311 382) scale(0.6875)">
+            <ellipse cx="8" cy="4" rx="5" ry="2"/>
+            <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="860" y="256" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">session（Agent 执行）</text>
-        <text data-detail="context" x="860" y="272" class="t-muted" font-size="9" text-anchor="middle">一次执行现场 · 提交成果与验证证据</text>
+          <text data-node-label="" data-detail-anchor="" x="421" y="408" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Buildr 开发工作台</text>
+        <text data-detail="context" x="421" y="424" class="t-muted" font-size="9" text-anchor="middle">目标、进展、待处理与证据入口</text>
+        </g>
+
+        <g id="node-workspace_assets" data-node-id="workspace_assets" data-node-label="Buildr 工作空间与项目资产" tabindex="0" role="button" aria-label="聚焦Buildr 工作空间与项目资产，规则、知识、技能与正式任务, Buildr 侧（跨 Bot 共享工程基础设施）" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="规则、知识、技能与正式任务" data-node-context="Buildr 侧（跨 Bot 共享工程基础设施）">
+          <title>Buildr 工作空间与项目资产 · 规则、知识、技能与正式任务 · Buildr 侧（跨 Bot 共享工程基础设施）</title>
+          <rect x="934" y="376" width="258" height="68" rx="8" class="c-mask"/>
+          <rect x="934" y="376" width="258" height="68" rx="8" class="c-cloud" data-animate="node" style="--step:9" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(940 382) scale(0.6875)">
+            <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="1063" y="408" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Buildr 工作空间与项目资产</text>
+        <text data-detail="context" x="1063" y="424" class="t-muted" font-size="9" text-anchor="middle">规则、知识、技能与正式任务</text>
         </g>
 
         <!-- Connection labels -->
-        <g data-detail="context" data-edge-from="user" data-edge-to="bot" data-edge-label="商定目标" data-edge-key="0" data-edge-id="agree">
-          <rect x="275.8" y="47.95" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="300" y="57.95" class="t-edge-emphasis" font-size="8" text-anchor="middle">商定目标</text>
+        <g data-detail="context" data-edge-from="user" data-edge-to="bot_chat" data-edge-label="交代目标与确认" data-edge-key="0" data-edge-id="user-to-bot">
+          <rect x="203.9" y="207.05" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="242.5" y="217.05" class="t-edge-emphasis" font-size="8" text-anchor="middle">交代目标与确认</text>
         </g>
-        <g data-detail="context" data-edge-from="bot" data-edge-to="user" data-edge-label="回报结论" data-edge-key="1" data-edge-id="deliver">
-          <rect x="275.8" y="93" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="300" y="103" class="t-edge-dashed" font-size="8" text-anchor="middle">回报结论</text>
+        <g data-detail="context" data-edge-from="bot_chat" data-edge-to="user" data-edge-label="送达结论与入口" data-edge-key="1" data-edge-id="bot-to-user">
+          <rect x="210.9" y="141" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="249.5" y="151" class="t-edge-default" font-size="8" text-anchor="middle">送达结论与入口</text>
         </g>
-        <g data-detail="context" data-edge-from="bot" data-edge-to="handoff" data-edge-label="委托执行" data-edge-key="2" data-edge-id="delegate">
-          <rect x="402.55" y="160" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="426.75" y="170" class="t-edge-emphasis" font-size="8" text-anchor="middle">委托执行</text>
+        <g data-detail="context" data-edge-from="bot_chat" data-edge-to="handoff_rules" data-edge-label="遵循交接与复核规则" data-edge-key="2" data-edge-id="bot-uses-handoff">
+          <rect x="300.6" y="142.5" width="96.39999999999999" height="14" rx="3" class="c-mask"/>
+          <text x="348.8" y="152.5" class="t-edge-default" font-size="8" text-anchor="middle">遵循交接与复核规则</text>
         </g>
-        <g data-detail="context" data-edge-from="handoff" data-edge-to="bot" data-edge-label="按回执接续" data-edge-key="3" data-edge-id="resume">
-          <rect x="478" y="160" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="507" y="170" class="t-edge-dashed" font-size="8" text-anchor="middle">按回执接续</text>
+        <g data-detail="context" data-edge-from="bot_chat" data-edge-to="delegation_tracker" data-edge-label="发起委托 / 接续" data-edge-key="3" data-edge-id="bot-to-tracker">
+          <rect x="531.5" y="190.95" width="82" height="14" rx="3" class="c-mask"/>
+          <text x="572.5" y="200.95" class="t-edge-emphasis" font-size="8" text-anchor="middle">发起委托 / 接续</text>
         </g>
-        <g data-detail="context" data-edge-from="handoff" data-edge-to="session" data-edge-label="投递委托或追加" data-edge-key="4" data-edge-id="dispatch">
-          <rect x="621.4" y="229.95" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="660" y="239.95" class="t-edge-emphasis" font-size="8" text-anchor="middle">投递委托或追加</text>
+        <g data-detail="context" data-edge-from="delegation_tracker" data-edge-to="bot_chat" data-edge-label="回传证据 / 送达" data-edge-key="4" data-edge-id="tracker-to-bot">
+          <rect x="531.5" y="236" width="82" height="14" rx="3" class="c-mask"/>
+          <text x="572.5" y="246" class="t-edge-default" font-size="8" text-anchor="middle">回传证据 / 送达</text>
         </g>
-        <g data-detail="context" data-edge-from="session" data-edge-to="handoff" data-edge-label="回传成果与证据" data-edge-key="5" data-edge-id="return">
-          <rect x="621.4" y="275" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="660" y="285" class="t-edge-dashed" font-size="8" text-anchor="middle">回传成果与证据</text>
+        <g data-detail="context" data-edge-from="delegation_tracker" data-edge-to="exec_session" data-edge-label="路由新建或续办" data-edge-key="5" data-edge-id="tracker-to-exec">
+          <rect x="885.4" y="207.05" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="924" y="217.05" class="t-edge-emphasis" font-size="8" text-anchor="middle">路由新建或续办</text>
         </g>
-        <g data-detail="context" data-edge-from="project" data-edge-to="session" data-edge-label="提供执行环境" data-edge-key="6" data-edge-id="project-context">
-          <rect x="786.4000000000001" y="160" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="820.2" y="170" class="t-edge-default" font-size="8" text-anchor="middle">提供执行环境</text>
+        <g data-detail="context" data-edge-from="exec_session" data-edge-to="delegation_tracker" data-edge-label="上报进展与证据" data-edge-key="6" data-edge-id="exec-to-tracker">
+          <rect x="882.4" y="141" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="921" y="151" class="t-edge-default" font-size="8" text-anchor="middle">上报进展与证据</text>
         </g>
-        <g data-detail="context" data-edge-from="workbench" data-edge-to="session" data-edge-label="按任务接续或关联多个 session" data-edge-key="7" data-edge-id="task-sessions">
-          <rect x="787.8" y="384" width="144.4" height="14" rx="3" class="c-mask"/>
-          <text x="860" y="394" class="t-edge-default" font-size="8" text-anchor="middle">按任务接续或关联多个 session</text>
+        <g data-detail="context" data-edge-from="bot_chat" data-edge-to="workbench" data-edge-label="更新进展与验收" data-edge-key="7" data-edge-id="bot-to-workbench">
+          <rect x="319.79999999999995" y="307.5" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="358.4" y="317.5" class="t-edge-default" font-size="8" text-anchor="middle">更新进展与验收</text>
+        </g>
+        <g data-detail="context" data-edge-from="exec_session" data-edge-to="workspace_assets" data-edge-label="按规则执行与留证" data-edge-key="8" data-edge-id="exec-to-workspace">
+          <rect x="997.1999999999999" y="307.5" width="86.8" height="14" rx="3" class="c-mask"/>
+          <text x="1040.6" y="317.5" class="t-edge-default" font-size="8" text-anchor="middle">按规则执行与留证</text>
+        </g>
+        <g data-detail="context" data-edge-from="workbench" data-edge-to="workspace_assets" data-edge-label="关联工作空间与正式任务" data-edge-key="9" data-edge-id="workbench-to-workspace">
+          <rect x="677.7" y="390" width="115.6" height="14" rx="3" class="c-mask"/>
+          <text x="735.5" y="400" class="t-edge-default" font-size="8" text-anchor="middle">关联工作空间与正式任务</text>
+        </g>
+        <g data-detail="context" data-edge-from="user" data-edge-to="workbench" data-edge-label="直查进展与证据" data-edge-key="10" data-edge-id="user-to-workbench">
+          <rect x="168.9" y="390" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="207.5" y="400" class="t-edge-dashed" font-size="8" text-anchor="middle">直查进展与证据</text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="Bot 产品 / 宿主侧（实现随产品而异）">
+          <rect data-graph-role="structural-frame-label-mask" x="274" y="28" width="199" height="16" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="278" y="41" class="t-cloud" font-size="9" font-weight="600">Bot 产品 / 宿主侧（实现随产品而异）</text>
+        </g>
 
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="region" data-composition-frame-label="Buildr 侧（跨 Bot 共享工程基础设施）">
+          <rect data-graph-role="structural-frame-label-mask" x="411" y="356" width="204.4" height="16" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="415" y="369" class="t-cloud" font-size="9" font-weight="600">Buildr 侧（跨 Bot 共享工程基础设施）</text>
+        </g>
 
         <!-- Legend -->
         <g data-legend="" data-legend-bridge="">
-          <text x="40" y="508" class="t-primary" font-size="12" font-weight="650">图例</text>
-          <g data-legend-semantic-kind="frontend" data-legend-kind="frontend" data-legend-label="交互与记录入口" data-legend-x="40" data-legend-baseline="528" data-legend-width="130">
-            <rect x="40" y="519" width="16" height="10" rx="2.5" class="c-frontend" stroke-width="1"/>
-            <text x="62" y="528" class="t-muted" font-size="10" font-weight="500">交互与记录入口</text>
+          <text x="40" y="496" class="t-primary" font-size="12" font-weight="650">图例</text>
+          <g data-legend-semantic-kind="frontend" data-legend-kind="frontend" data-legend-label="Bot 主聊入口" data-legend-x="40" data-legend-baseline="516" data-legend-width="118">
+            <rect x="40" y="507" width="16" height="10" rx="2.5" class="c-frontend" stroke-width="1"/>
+            <text x="62" y="516" class="t-muted" font-size="10" font-weight="500">Bot 主聊入口</text>
           </g>
-          <g data-legend-semantic-kind="backend" data-legend-kind="backend" data-legend-label="项目与执行职责" data-legend-x="192" data-legend-baseline="528" data-legend-width="130">
-            <rect x="192" y="519" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
-            <text x="214" y="528" class="t-muted" font-size="10" font-weight="500">项目与执行职责</text>
+          <g data-legend-semantic-kind="backend" data-legend-kind="backend" data-legend-label="项目执行现场" data-legend-x="180" data-legend-baseline="516" data-legend-width="118">
+            <rect x="180" y="507" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
+            <text x="202" y="516" class="t-muted" font-size="10" font-weight="500">项目执行现场</text>
           </g>
-          <g data-legend-semantic-kind="messagebus" data-legend-kind="messagebus" data-legend-label="调度职责" data-legend-x="344" data-legend-baseline="528" data-legend-width="93">
-            <rect x="344" y="519" width="16" height="10" rx="2.5" class="c-messagebus" stroke-width="1"/>
-            <text x="366" y="528" class="t-muted" font-size="10" font-weight="500">调度职责</text>
+          <g data-legend-semantic-kind="database" data-legend-kind="database" data-legend-label="Buildr 工作台" data-legend-x="320" data-legend-baseline="516" data-legend-width="124">
+            <rect x="320" y="507" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
+            <text x="342" y="516" class="t-muted" font-size="10" font-weight="500">Buildr 工作台</text>
           </g>
-          <g data-legend-semantic-kind="external" data-legend-kind="external" data-legend-label="用户" data-legend-x="459" data-legend-baseline="528" data-legend-width="68">
-            <rect x="459" y="519" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
-            <text x="481" y="528" class="t-muted" font-size="10" font-weight="500">用户</text>
+          <g data-legend-semantic-kind="cloud" data-legend-kind="cloud" data-legend-label="Buildr 工程资产" data-legend-x="466" data-legend-baseline="516" data-legend-width="136">
+            <rect x="466" y="507" width="16" height="10" rx="2.5" class="c-cloud" stroke-width="1"/>
+            <text x="488" y="516" class="t-muted" font-size="10" font-weight="500">Buildr 工程资产</text>
+          </g>
+          <g data-legend-semantic-kind="security" data-legend-kind="security" data-legend-label="交接与复核规则" data-legend-x="624" data-legend-baseline="516" data-legend-width="130">
+            <rect x="624" y="507" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
+            <text x="646" y="516" class="t-muted" font-size="10" font-weight="500">交接与复核规则</text>
+          </g>
+          <g data-legend-semantic-kind="messagebus" data-legend-kind="messagebus" data-legend-label="宿主委托跟踪" data-legend-x="776" data-legend-baseline="516" data-legend-width="118">
+            <rect x="776" y="507" width="16" height="10" rx="2.5" class="c-messagebus" stroke-width="1"/>
+            <text x="798" y="516" class="t-muted" font-size="10" font-weight="500">宿主委托跟踪</text>
+          </g>
+          <g data-legend-semantic-kind="external" data-legend-kind="external" data-legend-label="用户" data-legend-x="916" data-legend-baseline="516" data-legend-width="68">
+            <rect x="916" y="507" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
+            <text x="938" y="516" class="t-muted" font-size="10" font-weight="500">用户</text>
           </g>
         </g>
       </svg>
@@ -5553,7 +5608,39 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     </div>
     <!-- Info Cards -->
     <div class="cards">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot cyan"></div>
+          <h3>Bot 侧与 Buildr 侧边界</h3>
+        </div>
+        <ul>
+          <li>Bot / 宿主侧负责对话入口、交接规则、委托记录、并发队列与主聊送达，不同产品可自由实现。</li>
+          <li>Buildr 侧提供跨 Bot 共享的工作空间、工作台、项目规则、知识与正式任务，不同 Bot 都能接入协同干活。</li>
+        </ul>
+      </div>
 
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot amber"></div>
+          <h3>三个可分别核对的状态</h3>
+        </div>
+        <ul>
+          <li>已受理：查宿主委托跟踪，确认请求已接单并路由到项目执行会话。</li>
+          <li>已验收：查 Buildr 工作台、正式任务与验证证据，确认结果达标。</li>
+          <li>已送达：查宿主回执状态；执行完成不自动等于主聊已收到回报。</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot emerald"></div>
+          <h3>参考实现映射（以 Cindy 为例）</h3>
+        </div>
+        <ul>
+          <li>长期主聊 ↔ 伙伴长期主聊；交接规则 ↔ handoff Skill。</li>
+          <li>委托跟踪 ↔ 宿主保存的伙伴活动；执行会话 ↔ 项目执行会话（其他 Bot 可按自身机制替换）。</li>
+        </ul>
+      </div>
     </div>
     <nav class="node-outline no-print" id="node-outline" hidden aria-labelledby="node-outline-title">
       <div class="node-outline-head">
