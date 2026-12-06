@@ -20,7 +20,7 @@
     "entities": "7.0.0",
     "marked": "16.4.2",
     "mermaid": "12.2.0",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.1",
     "@codemirror/commands": "6.11.1",
     "@codemirror/lang-css": "6.3.1",
     "@codemirror/lang-html": "6.4.12",
