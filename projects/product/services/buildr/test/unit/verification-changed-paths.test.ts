@@ -116,7 +116,7 @@ test('frontend and plugin paths select their real Service test entrypoints', () 
     assert.equal(frontend.service, 'buildr-web');
     assert.equal(frontend.executor.type, 'command');
     assert.equal(frontend.executor.file, process.execPath);
-    assert.ok(frontend.executor.args[0].endsWith('/buildr-web/tools/run-logic-tests.mjs'));
+    assert.ok(frontend.executor.args[0].replaceAll('\\', '/').endsWith('/buildr-web/tools/run-logic-tests.mjs'));
     assert.ok(frontend.testFiles.includes('test/*.test.mjs'));
     assert.equal(ids(plan).includes('service-branch-contract'), false);
   }

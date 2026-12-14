@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Context } from '@deepseek-ai/cordis';
 import {
   applyPresetChanges, PRESET_PRODUCERS, PresetAdapterError, rawConfigDigest,
@@ -24,7 +24,7 @@ function fixture() {
       { name: '@deepseek-ai/dsh-tool-unrelated', config: { value: 'keep me' } },
     ] };
   const entry = { id: 'include:preset-standard', options: { id: 'preset-standard', name: '@deepseek-ai/dsh-agent-preset', config: cfg },
-    ctx: { baseUrl: 'file:///official/composition/' }, fiber: { state: 2 } };
+    ctx: { baseUrl: pathToFileURL('/official/composition/').href }, fiber: { state: 2 } };
   let entries = [entry], edits = 0, broken = false;
   let onEdit: ((count: number) => void) | undefined;
   let beforeChange: (() => void) | undefined;
@@ -51,7 +51,7 @@ function fixture() {
     return { presetId: owner.presetId, ownerEntryId: owner.ownerEntryId, optionsId: owner.optionsId,
       module: owner.module, baseURL: owner.baseURL, fullRawConfigDigest: owner.fullRawConfigDigest,
       changes: owner.selected.map((row, index) => ({ path: row.path, beforeName: row.name, beforeRowDigest: row.rawRowDigest,
-        afterURL: `file:///task-owned/graph/producer-${index}.js`, afterFileSha256: 'd'.repeat(64) })) };
+        afterURL: pathToFileURL(`/task-owned/graph/producer-${index}.js`).href, afterFileSha256: 'd'.repeat(64) })) };
   }
   return { ctx, entry, plan, get edits() { return edits; }, raw: () => entry.options.config,
     setEntries: (next: typeof entries) => { entries = next; },
@@ -133,11 +133,11 @@ test('apply rejects stale selected row digest and duplicate or missing change re
   await rejects(applyPresetChanges(f.ctx, alias), 'invalid-change-producer'); assert.equal(f.edits, 0);
 });
 test('owner identity and inactive declaration are not replaced with a standing or guessed owner', async () => {
-  const f = fixture(), plan = f.plan(); f.entry.ctx.baseUrl = 'file:///changed/';
+  const f = fixture(), plan = f.plan(); f.entry.ctx.baseUrl = pathToFileURL('/changed/').href;
   await rejects(applyPresetChanges(f.ctx, plan), 'owner-identity-conflict');
   f.entry.fiber.state = 0; assert.equal(snapshotPresetOwners(f.ctx).refused[0]!.code, 'owner-inactive');
   const g = fixture(), p = g.plan(); g.setEntries([]); await rejects(applyPresetChanges(g.ctx, p), 'owner-unavailable');
-  const h = fixture(), hp = h.plan(); h.beforeChange(() => { h.entry.ctx.baseUrl = 'file:///changed-after-reconcile/'; });
+  const h = fixture(), hp = h.plan(); h.beforeChange(() => { h.entry.ctx.baseUrl = pathToFileURL('/changed-after-reconcile/').href; });
   await rejects(applyPresetChanges(h.ctx, hp), 'owner-identity-conflict'); assert.equal(h.edits, 0);
 });
 test('broken post-edit preset is compensated through public edit and returns only a metadata receipt', async () => {

@@ -49,7 +49,7 @@ test('显式Web Root把对侧Profile限制在同一隔离命名空间', () => {
   const current: any = resolveWebProfile(developmentIdentity, { env: { BUILDR_APP_DATA_DIR: '/tmp/buildr-web' } });
   const peer: any = oppositeWebProfile(current, developmentIdentity, { env: { BUILDR_APP_DATA_DIR: '/tmp/buildr-web' } });
   assert.equal(peer.profile, 'released');
-  assert.equal(peer.dataRoot, path.join('/tmp/buildr-web', '.peer', 'released'));
+  assert.equal(peer.dataRoot, path.resolve('/tmp/buildr-web', '.peer', 'released'));
 });
 
 test('Launcher identity必须与Web profile的channel和runtime role一致', () => {

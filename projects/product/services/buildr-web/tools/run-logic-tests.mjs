@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const serviceRoot = path.resolve(import.meta.dirname, '..');
 
@@ -17,7 +17,7 @@ export function logicTestWorkerBudget(value = process.env.BUILDR_VERIFICATION_WO
 export function logicTestArguments(root = serviceRoot, budget = logicTestWorkerBudget()) {
   const files = fs.readdirSync(path.join(root, 'test')).filter(file => file.endsWith('.test.mjs')).sort();
   if (files.length === 0) throw new Error('Buildr Web logic test suite is empty.');
-  return ['--import', path.join(root, 'tools/testing/shared-ui-test-dependencies.mjs'), '--test', `--test-concurrency=${budget}`, ...files.map(file => path.join(root, 'test', file))];
+  return ['--import', pathToFileURL(path.join(root, 'tools/testing/shared-ui-test-dependencies.mjs')).href, '--test', `--test-concurrency=${budget}`, ...files.map(file => path.join(root, 'test', file))];
 }
 
 let invokedAsMain = false;

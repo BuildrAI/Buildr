@@ -42,6 +42,7 @@ test('无 IPC 通道时通过 BUILDR_WEB_HANDOFF_FAILURE_FILE 原子写入交接
     else process.env[WEB_HANDOFF_FAILURE_FILE_ENV] = previousEnv;
     fs.rmSync(dir, { recursive: true, force: true });
   });
+  const writes = t.mock.method(fs, 'writeFileSync');
   const failureFile = path.join(dir, 'nested', 'handoff-failure.json');
   process.env[WEB_HANDOFF_FAILURE_FILE_ENV] = failureFile;
   const argv = ['node', 'buildr.mjs', 'web', '--update-handoff', 'sha256-' + 'd'.repeat(64), '--no-open', '--port', '4458'];
@@ -54,5 +55,10 @@ test('无 IPC 通道时通过 BUILDR_WEB_HANDOFF_FAILURE_FILE 原子写入交接
     message: 'port conflict',
   });
   const mode = fs.statSync(failureFile).mode & 0o777;
-  assert.equal(mode, 0o600);
+  if (process.platform === 'win32') {
+    const write = writes.mock.calls.find(call => String(call.arguments[0]).includes('.handoff-failure.json.'));
+    const options = write?.arguments[2];
+    assert.ok(options && typeof options === 'object' && options.mode === 0o600);
+    fs.accessSync(failureFile, fs.constants.R_OK | fs.constants.W_OK);
+  } else assert.equal(mode, 0o600);
 });

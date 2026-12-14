@@ -220,12 +220,12 @@ export function sharedRuntimeNodeRoot(options: Pick<SharedRuntimeNodeOptions, 'f
         : path.join(path.resolve(options.fallbackDataRoot), 'runtime');
     }
     const testHome = env.HOME?.trim() || os.homedir();
-    if (platform === 'darwin') return path.join(testHome, 'Library', 'Application Support', 'Buildr', 'runtime');
+    if (platform === 'darwin') return path.posix.join(testHome, 'Library', 'Application Support', 'Buildr', 'runtime');
     if (platform === 'win32') return path.win32.join(env.LOCALAPPDATA || path.win32.join(testHome, 'AppData', 'Local'), 'Buildr', 'runtime');
     return path.posix.join(env.XDG_STATE_HOME || path.posix.join(testHome, '.local', 'state'), 'buildr', 'runtime');
   }
   const hostHome = env.BUILDR_HOST_HOME?.trim() || os.homedir();
-  if (platform === 'darwin') return path.join(hostHome, 'Library', 'Application Support', 'Buildr', 'runtime');
+  if (platform === 'darwin') return path.posix.join(hostHome, 'Library', 'Application Support', 'Buildr', 'runtime');
   if (platform === 'win32') return path.win32.join(env.LOCALAPPDATA || path.win32.join(hostHome, 'AppData', 'Local'), 'Buildr', 'runtime');
   return path.posix.join(env.XDG_STATE_HOME || path.posix.join(hostHome, '.local', 'state'), 'buildr', 'runtime');
 }
@@ -235,7 +235,7 @@ export function sharedRuntimeNodePath(options: Pick<SharedRuntimeNodeOptions, 'f
   const platform = options.platform ?? process.platform;
   const root = sharedRuntimeNodeRoot(options);
   const name = runtimeNodeName(platform);
-  return platform === 'win32' ? path.win32.join(root, name) : path.join(root, name);
+  return platform === 'win32' ? path.win32.join(root, name) : path.posix.join(root, name);
 }
 
 /** Materialize or atomically upgrade the machine-wide fixed Node binary and fail closed on tampering. */

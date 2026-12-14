@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PRESET_PRODUCERS } from '../../tools/capture-preset-adapter.ts';
@@ -6,9 +7,9 @@ import type { PresetChangePlan, PresetChangeReceipt } from '../../tools/capture-
 
 function plan(): PresetChangePlan {
   return { presetId: 'standard', ownerEntryId: 'include:preset-standard', optionsId: 'preset-standard',
-    module: '@deepseek-ai/dsh-agent-preset', baseURL: 'file:///official/composition/', fullRawConfigDigest: 'a'.repeat(64),
+    module: '@deepseek-ai/dsh-agent-preset', baseURL: pathToFileURL('/official/composition/').href, fullRawConfigDigest: 'a'.repeat(64),
     allowedGraphRoot: '/task-owned/graph', changes: PRESET_PRODUCERS.map((beforeName, index) => ({ path: [index],
-      beforeName, beforeRowDigest: 'b'.repeat(64), afterURL: `file:///task-owned/graph/producer-${index}.js`, afterFileSha256: 'c'.repeat(64) })) };
+      beforeName, beforeRowDigest: 'b'.repeat(64), afterURL: pathToFileURL(`/task-owned/graph/producer-${index}.js`).href, afterFileSha256: 'c'.repeat(64) })) };
 }
 function receipt(): PresetChangeReceipt {
   const input = plan();

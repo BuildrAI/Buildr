@@ -18,8 +18,10 @@ test('shared hard-link inodes do not block removing another alias', t => {
   fs.linkSync(protectedFile, alias);
   const unique = path.join(candidate, 'unique');
   fs.writeFileSync(unique, 'owned');
-  const protectedInodes = reanchorSharedDentries(live);
-  assert.deepEqual([...protectedInodes], [inodeIdentity(fs.lstatSync(protectedFile))]);
+  const observed = reanchorSharedDentries(live);
+  const protectedInodes = new Set([inodeIdentity(fs.lstatSync(protectedFile))]);
+  // Only macOS exposes the dentry reanchoring operation. Test attribution on every OS.
+  assert.deepEqual(observed, process.platform === 'darwin' ? protectedInodes : new Set());
 
   const aliasUse: StorageUse = { complete: true, paths: [alias] };
   assert.equal(storageInUse(candidate, aliasUse, protectedInodes), false);

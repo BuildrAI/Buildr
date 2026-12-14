@@ -47,41 +47,51 @@ test('facet 选择按依赖排序、去重并拒绝未知来源或 facet', () =>
 });
 
 test('来源解析拒绝缺失与不可读路径，并遵循平台数据根环境', (t) => {
+  const platform = process.platform === 'win32' ? 'win32' : 'darwin';
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-reuse-source-'));
-  t.after(() => { try { fs.chmodSync(path.join(home, 'Library', 'Application Support', 'Buildr Dev'), 0o700); } catch {} fs.rmSync(home, { recursive: true, force: true }); });
-  assert.throws(() => resolvePreviewReuseSource('development', { platform: 'darwin', home, env: {} }), (error) => coded(error, 'preview_reuse_source_unavailable'));
-  const development = path.join(home, 'Library', 'Application Support', 'Buildr Dev');
+  t.after(() => { try { fs.chmodSync(path.join(home, platform === 'win32' ? 'AppData/Local' : 'Library/Application Support', 'Buildr Dev'), 0o700); } catch {} fs.rmSync(home, { recursive: true, force: true }); });
+  assert.throws(() => resolvePreviewReuseSource('development', { platform, home, env: {} }), (error) => coded(error, 'preview_reuse_source_unavailable'));
+  const development = path.join(home, platform === 'win32' ? 'AppData/Local' : 'Library/Application Support', 'Buildr Dev');
   fs.mkdirSync(development, { recursive: true });
-  assert.equal(resolvePreviewReuseSource('development', { platform: 'darwin', home, env: {} }).root, development);
-  fs.chmodSync(development, 0o000);
-  assert.throws(() => resolvePreviewReuseSource('development', { platform: 'darwin', home, env: {} }), (error) => coded(error, 'preview_reuse_source_unavailable'));
-  fs.chmodSync(development, 0o700);
+  assert.equal(resolvePreviewReuseSource('development', { platform, home, env: {} }).root, development);
+  // Windows chmod only toggles the read-only flag. Exercise an unreadable source via accessSync.
+  if (process.platform === 'win32') {
+    const access = t.mock.method(fs, 'accessSync', () => { throw Object.assign(new Error('Access denied'), { code: 'EACCES' }); });
+    try {
+      assert.throws(() => resolvePreviewReuseSource('development', { platform, home, env: {} }), (error) => coded(error, 'preview_reuse_source_unavailable'));
+    } finally { access.mock.restore(); }
+  } else {
+    fs.chmodSync(development, 0o000);
+    assert.throws(() => resolvePreviewReuseSource('development', { platform, home, env: {} }), (error) => coded(error, 'preview_reuse_source_unavailable'));
+    fs.chmodSync(development, 0o700);
+  }
 
   const state = path.join(home, 'state');
-  fs.mkdirSync(path.join(state, 'buildr-dev'), { recursive: true });
+  fs.mkdirSync(path.posix.join(state, 'buildr-dev'), { recursive: true });
   assert.equal(resolvePreviewReuseSource('development', { platform: 'linux', home, env: { XDG_STATE_HOME: state } }).root, path.join(state, 'buildr-dev'));
 });
 
 test('真实隔离 HOME 环境按 BUILDR_HOST_HOME 解析开发版来源，测试隔离边界严格忽略该提示', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-reuse-host-home-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const platform = process.platform === 'win32' ? 'win32' : 'darwin';
   const hostHome = path.join(root, 'host-home');
   const isolatedHome = path.join(root, 'isolated-home');
-  const hostDev = path.join(hostHome, 'Library', 'Application Support', 'Buildr Dev');
+  const hostDev = path.join(hostHome, platform === 'win32' ? 'AppData/Local' : 'Library/Application Support', 'Buildr Dev');
   fs.mkdirSync(hostDev, { recursive: true });
   fs.mkdirSync(isolatedHome, { recursive: true });
 
   // 非测试环境下（未传入测试隔离标记），未显式指定 options.home 时优先使用绝对路径 BUILDR_HOST_HOME。
   assert.equal(
     previewReuseSourceRoot('development', {
-      platform: 'darwin',
+      platform,
       env: { HOME: isolatedHome, BUILDR_HOST_HOME: hostHome },
     }),
     hostDev,
   );
   assert.equal(
     resolvePreviewReuseSource('development', {
-      platform: 'darwin',
+      platform,
       env: { HOME: isolatedHome, BUILDR_HOST_HOME: hostHome },
     }).root,
     hostDev,
@@ -104,18 +114,18 @@ test('真实隔离 HOME 环境按 BUILDR_HOST_HOME 解析开发版来源，测�
   // 显式 options.home 优先于 BUILDR_HOST_HOME；相对或空白 BUILDR_HOST_HOME 被忽略并回退到 env.HOME。
   assert.equal(
     previewReuseSourceRoot('development', {
-      platform: 'darwin',
+      platform,
       home: isolatedHome,
       env: { HOME: isolatedHome, BUILDR_HOST_HOME: hostHome },
     }),
-    path.join(isolatedHome, 'Library', 'Application Support', 'Buildr Dev'),
+    path.join(isolatedHome, platform === 'win32' ? 'AppData/Local' : 'Library/Application Support', 'Buildr Dev'),
   );
   assert.equal(
     previewReuseSourceRoot('development', {
-      platform: 'darwin',
+      platform,
       env: { HOME: isolatedHome, BUILDR_HOST_HOME: 'relative/host-home' },
     }),
-    path.join(isolatedHome, 'Library', 'Application Support', 'Buildr Dev'),
+    path.join(isolatedHome, platform === 'win32' ? 'AppData/Local' : 'Library/Application Support', 'Buildr Dev'),
   );
 
   // 测试隔离环境下严格忽略 BUILDR_HOST_HOME，避免误读宿主开发版数据根。
@@ -126,11 +136,11 @@ test('真实隔离 HOME 环境按 BUILDR_HOST_HOME 解析开发版来源，测�
   ]) {
     const env = { HOME: isolatedHome, BUILDR_HOST_HOME: hostHome, ...isolationEnv };
     assert.equal(
-      previewReuseSourceRoot('development', { platform: 'darwin', env }),
-      path.join(isolatedHome, 'Library', 'Application Support', 'Buildr Dev'),
+      previewReuseSourceRoot('development', { platform, env }),
+      path.join(isolatedHome, platform === 'win32' ? 'AppData/Local' : 'Library/Application Support', 'Buildr Dev'),
     );
     assert.throws(
-      () => resolvePreviewReuseSource('development', { platform: 'darwin', env }),
+      () => resolvePreviewReuseSource('development', { platform, env }),
       (error) => coded(error, 'preview_reuse_source_unavailable'),
     );
   }
@@ -177,12 +187,22 @@ test('model-catalog 首次播种、复用、刷新与失败保留旧副本', asy
   const selection = parsePreviewReuseSelection('development:model-catalog', registry);
   const target = path.join(previewRoot, 'agent-service', 'model-access');
 
+  const permissions = t.mock.method(fs, 'chmodSync');
   const seeded = await applyPreviewReuse({ selection, sourceRoot, previewRoot, registry, now: () => new Date('2026-10-27T01:00:00.000Z') });
   assert.equal(seeded.results[0].status, 'seeded');
   assert.equal(fs.readFileSync(path.join(target, 'accounts.json'), 'utf8'), fs.readFileSync(path.join(source, 'accounts.json'), 'utf8'));
-  assert.equal(fs.statSync(path.join(previewRoot, 'agent-service')).mode & 0o777, 0o700);
-  assert.equal(fs.statSync(target).mode & 0o777, 0o700);
-  assert.equal(fs.statSync(path.join(target, 'accounts.json')).mode & 0o777, 0o600);
+  if (process.platform === 'win32') {
+    // Windows does not expose POSIX mode bits. Check the requested modes on the actual copy.
+    const calls = permissions.mock.calls.map(call => call.arguments);
+    assert.ok(calls.some(([file, mode]) => file === path.dirname(target) && mode === 0o700));
+    assert.ok(calls.some(([file, mode]) => path.basename(String(file)).startsWith('.model-access.staging-') && mode === 0o700));
+    assert.ok(calls.some(([file, mode]) => path.basename(String(file)) === 'accounts.json' && mode === 0o600));
+    fs.accessSync(path.join(target, 'accounts.json'), fs.constants.R_OK | fs.constants.W_OK);
+  } else {
+    assert.equal(fs.statSync(path.join(previewRoot, 'agent-service')).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(target).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(path.join(target, 'accounts.json')).mode & 0o777, 0o600);
+  }
   assert.equal(fs.readFileSync(path.join(source, 'accounts.json'), 'utf8'), '{"version":1,"preferences":{"executionModel":"m"},"accounts":[]}\n');
 
   fs.writeFileSync(path.join(source, 'accounts.json'), '{"version":1,"preferences":{"executionModel":"changed"},"accounts":[]}\n');
@@ -204,7 +224,7 @@ test('model-catalog 首次播种、复用、刷新与失败保留旧副本', asy
   // A partial copy must never publish; the previous copy and its parent stay clean.
   fs.mkdirSync(source, { recursive: true });
   fs.writeFileSync(path.join(source, 'accounts.json'), '{"version":1,"accounts":[]}\n');
-  fs.symlinkSync(source, path.join(source, 'loop'));
+  fs.symlinkSync(source, path.join(source, 'loop'), process.platform === 'win32' ? 'junction' : 'dir');
   const partial = await applyPreviewReuse({ selection, sourceRoot, previewRoot, registry, refresh: true, previous: failed });
   assert.equal(partial.results[0].status, 'failed');
   assert.equal(fs.readFileSync(path.join(target, 'accounts.json'), 'utf8'), '{"version":1,"preferences":{"executionModel":"changed"},"accounts":[]}\n');

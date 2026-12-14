@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import process from 'node:process';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const processTests = (group: string, omit: string) => fs.globSync(`test/integration/process/${group}/*.test.ts`, { cwd: root }).filter(file => path.basename(file) !== omit).sort();
+const processTests = (group: string, omit: string) => fs.globSync(`test/integration/process/${group}/*.test.ts`, { cwd: root }).map(file => file.split(path.sep).join('/')).filter(file => path.basename(file) !== omit).sort();
 const handoffTests = (...names: string[]) => names.map(name => `test/integration/process/handoff/${name}`);
 const recoveryTests = (...names: string[]) => names.map(name => `test/integration/process/recovery/${name}`);
 const integrationTests = (...names: string[]) => names.map(name => `test/integration/${name}`);
@@ -59,7 +59,7 @@ const conversationFiles = integrationTests(
   'conversations-recovery.test.ts',
 );
 const excludedRootTests = new Set([...conversationFiles, ...storageRuntimeFiles, ...modelsAccountsFiles, ...harnessProductFiles]);
-const rootTests = fs.globSync('test/integration/*.test.ts', { cwd: root }).filter(file => !excludedRootTests.has(file)).sort();
+const rootTests = fs.globSync('test/integration/*.test.ts', { cwd: root }).map(file => file.split(path.sep).join('/')).filter(file => !excludedRootTests.has(file)).sort();
 const nativeRuntimeFiles = executorTests(
   'antigravity.test.ts',
   'antigravity-continuations-and-recovery.test.ts',
@@ -77,7 +77,7 @@ const nativeRuntimeFiles = executorTests(
   'native-rpc-fairness.test.ts',
 );
 const nativeRuntimeSet = new Set(nativeRuntimeFiles);
-const nativeTests = fs.globSync('test/integration/executors/**/*.test.ts', { cwd: root }).filter(file => !nativeRuntimeSet.has(file)).sort();
+const nativeTests = fs.globSync('test/integration/executors/**/*.test.ts', { cwd: root }).map(file => file.split(path.sep).join('/')).filter(file => !nativeRuntimeSet.has(file)).sort();
 const runner = path.resolve(root, 'tools/testing/run-tests.ts');
 /** Each integration file has one primary owner. The public full entry consumes this catalogue. */
 export const agentIntegrationChecks = [

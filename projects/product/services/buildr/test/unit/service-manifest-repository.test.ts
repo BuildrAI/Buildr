@@ -1,3 +1,4 @@
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -17,9 +18,9 @@ test('canonical Service manifest v2 round trip 使用封闭 schema', () => {
 });
 
 test('canonical Service manifest round trip保留Attached Root', () => {
-  const content: any = renderServicesDomainManifest(PROJECT_ID, { api: { id: ID, workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, projectCode: 'product', code: 'api', name: 'API', description: '接口服务', type: 'backend', source: { type: 'git', root: 'attached', path: '/repos/api', git: { url: 'https://example.com/api.git', remote: 'origin', integrationBranch: 'dev' } } } }, 'product');
+  const content: any = renderServicesDomainManifest(PROJECT_ID, { api: { id: ID, workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, projectCode: 'product', code: 'api', name: 'API', description: '接口服务', type: 'backend', source: { type: 'git', root: 'attached', path: path.resolve('/repos/api'), git: { url: 'https://example.com/api.git', remote: 'origin', integrationBranch: 'dev' } } } }, 'product');
   assert.match(content, /root: attached/);
-  assert.equal(parseServicesManifest(content, { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, projectCode: 'product' }).entities.api.source.path, '/repos/api');
+  assert.equal(parseServicesManifest(content, { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, projectCode: 'product' }).entities.api.source.path, path.resolve('/repos/api'));
 });
 
 test('v1 Service manifest compatibility 优先迁移 branch intent', () => {

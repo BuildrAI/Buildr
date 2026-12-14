@@ -10,6 +10,15 @@ import { executableIdentity, isolatedEnvironment } from '../../src/executors/nat
 import { NativeProgramManager } from '../../src/executors/program-manager.ts';
 import { isCompatibleProgram, nativeProgramPolicies, resolveManifestPlatform } from '../../src/executors/program-policy.ts';
 
+// The archive fixture contains JavaScript. Windows needs an explicit Node entry instead of a shebang.
+function fixturePolicies() {
+  if (process.platform !== 'win32') return nativeProgramPolicies;
+  const policy = antigravityProgramPolicy;
+  if (policy.distribution.kind !== 'manifest') throw new Error('Expected manifest policy');
+  const entry = 'antigravity.mjs';
+  return { ...nativeProgramPolicies, antigravity: { ...policy, entry, distribution: { ...policy.distribution, entry } } };
+}
+
 function makeTempDir(t: TestContext): string {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-prog-env-test-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -114,7 +123,7 @@ test('Task 2.1: Antigravity manifest program policy, autoUpdate:false private se
 
   const manager = new NativeProgramManager(root, { PATH: process.env.PATH ?? '' }, undefined, {
     fetchImpl,
-    platform: 'darwin',
+    policies: fixturePolicies(), platform: 'darwin',
     arch: 'arm64',
   });
 
@@ -189,7 +198,7 @@ test('Task 2.2: recovery reinstall replaces only the managed destination; normal
     throw new Error(`unexpected host ${url.hostname}`);
   };
   const manager = new NativeProgramManager(root, { PATH: process.env.PATH ?? '' }, undefined, {
-    fetchImpl, platform: 'darwin', arch: 'arm64',
+    fetchImpl, policies: fixturePolicies(), platform: 'darwin', arch: 'arm64',
   });
   const installed = await manager.install({ provider: 'antigravity', attemptId: 'agy-recover-install-01', signal, progress: () => {} });
   const preparedDigest = await executableIdentity(installed);
@@ -247,7 +256,7 @@ test('Task 2.3: recovery install to a not-yet-created release directory complete
     throw new Error(`unexpected host ${url.hostname}`);
   };
   const manager = new NativeProgramManager(root, { PATH: process.env.PATH ?? '' }, undefined, {
-    fetchImpl, platform: 'darwin', arch: 'arm64',
+    fetchImpl, policies: fixturePolicies(), platform: 'darwin', arch: 'arm64',
   });
   const installed = await manager.install({ provider: 'antigravity', attemptId: 'agy-newer-install-01', signal, progress: () => {} });
   assert.match(installed, /package-1\.5\.8-darwin-arm64/);

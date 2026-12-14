@@ -21,14 +21,14 @@ test('development Web preparation generates DTOs before building the ignored dis
       return outputRoot;
     },
   });
-  assert.deepEqual(events, ['prepare-agent', 'generate-dtos', 'build:/tmp/buildr-development-web-output']);
+  assert.deepEqual(events, ['prepare-agent', 'generate-dtos', 'build:' + path.resolve('/tmp/buildr-development-web-output')]);
   assert.deepEqual(result.timings.stages.map(stage => [stage.id, stage.status]), [['prepare-agent', 'passed'], ['generate-dtos', 'passed'], ['build-web', 'passed']]);
   assert.ok(result.timings.durationMs >= 0);
   const { timings, ...payload } = result;
   assert.deepEqual(payload, {
     schemaVersion: 'buildr.development-web-preparation/v1',
     status: 'passed',
-    root: '/tmp/buildr-development-web-output',
+    root: path.resolve('/tmp/buildr-development-web-output'),
     generatedDtos: ['/generated/dto.ts'],
   });
 });

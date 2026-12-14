@@ -1,3 +1,4 @@
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -47,10 +48,10 @@ test('Candidate environment profiles are closed and select the minimum preparati
 test('source-runtime uses locked installs and the single development web preparation owner', () => {
   const plan = candidateEnvironmentPlan('source-runtime', roots);
   assert.deepEqual(plan, [
-    { id: 'buildr-harness-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: '/product/buildr-harness' },
-    { id: 'harness-web-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: '/product/buildr-harness-web' },
-    { id: 'harness-web-build', executable: 'node', args: ['tools/build.ts'], cwd: '/product/buildr-harness-web' },
-    { id: 'buildr-harness-build', executable: 'node', args: ['tools/build.ts'], cwd: '/product/buildr-harness' },
+    { id: 'buildr-harness-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: path.resolve('/product/buildr-harness') },
+    { id: 'harness-web-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: path.resolve('/product/buildr-harness-web') },
+    { id: 'harness-web-build', executable: 'node', args: ['tools/build.ts'], cwd: path.resolve('/product/buildr-harness-web') },
+    { id: 'buildr-harness-build', executable: 'node', args: ['tools/build.ts'], cwd: path.resolve('/product/buildr-harness') },
     { id: 'buildr-dependencies', executable: 'npm', args: ['ci', '--install-links'], cwd: roots.serviceRoot },
     { id: 'buildr-web-dependencies', executable: 'npm', args: ['ci'], cwd: roots.webRoot },
     { id: 'generated-contracts-and-test-context', executable: 'npm', args: ['run', 'artifacts:prepare'], cwd: roots.serviceRoot },
@@ -75,10 +76,10 @@ test('artifact consumers install only locked production dependencies and do not 
 
 test('frontend source shard installs its own locked toolchain and generated inputs without building Development Web', () => {
   assert.deepEqual(candidateEnvironmentPlan('frontend', roots), [
-    { id: 'buildr-harness-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: '/product/buildr-harness' },
-    { id: 'harness-web-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: '/product/buildr-harness-web' },
-    { id: 'harness-web-build', executable: 'node', args: ['tools/build.ts'], cwd: '/product/buildr-harness-web' },
-    { id: 'buildr-harness-build', executable: 'node', args: ['tools/build.ts'], cwd: '/product/buildr-harness' },
+    { id: 'buildr-harness-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: path.resolve('/product/buildr-harness') },
+    { id: 'harness-web-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: path.resolve('/product/buildr-harness-web') },
+    { id: 'harness-web-build', executable: 'node', args: ['tools/build.ts'], cwd: path.resolve('/product/buildr-harness-web') },
+    { id: 'buildr-harness-build', executable: 'node', args: ['tools/build.ts'], cwd: path.resolve('/product/buildr-harness') },
     { id: 'buildr-dependencies', executable: 'npm', args: ['ci', '--install-links'], cwd: roots.serviceRoot },
     { id: 'buildr-web-dependencies', executable: 'npm', args: ['ci'], cwd: roots.webRoot },
     { id: 'generated-contracts-and-test-context', executable: 'npm', args: ['run', 'artifacts:prepare'], cwd: roots.serviceRoot },
@@ -87,10 +88,10 @@ test('frontend source shard installs its own locked toolchain and generated inpu
 
 test('Candidate artifact Browser explicitly prepares Chromium and source harness inputs without Development Web build dependencies', () => {
   assert.deepEqual(candidateEnvironmentPlan('browser-artifact', roots), [
-    { id: 'buildr-harness-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: '/product/buildr-harness' },
-    { id: 'harness-web-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: '/product/buildr-harness-web' },
-    { id: 'harness-web-build', executable: 'node', args: ['tools/build.ts'], cwd: '/product/buildr-harness-web' },
-    { id: 'buildr-harness-build', executable: 'node', args: ['tools/build.ts'], cwd: '/product/buildr-harness' },
+    { id: 'buildr-harness-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: path.resolve('/product/buildr-harness') },
+    { id: 'harness-web-dependencies', executable: 'npm', args: ['ci', '--ignore-scripts'], cwd: path.resolve('/product/buildr-harness-web') },
+    { id: 'harness-web-build', executable: 'node', args: ['tools/build.ts'], cwd: path.resolve('/product/buildr-harness-web') },
+    { id: 'buildr-harness-build', executable: 'node', args: ['tools/build.ts'], cwd: path.resolve('/product/buildr-harness') },
     { id: 'buildr-dependencies', executable: 'npm', args: ['ci', '--install-links'], cwd: roots.serviceRoot },
     { id: 'generated-contracts-and-test-context', executable: 'npm', args: ['run', 'artifacts:prepare'], cwd: roots.serviceRoot },
     { id: 'browser-chromium', executable: 'npm', args: ['run', 'browser:prepare'], cwd: roots.serviceRoot },

@@ -369,12 +369,14 @@ test('characterization: native tool detail reading across all 5 providers, path 
     assert.throws(() => nativeContentPath(root, bad[0], bad[1]), (err: any) => err?.code === 'agent_native_content_unavailable');
   }
   const symlinkPath = path.join(root, 'connections/codex/codex-home/sessions/2026/11/link.jsonl');
-  fs.symlinkSync(claudeFile, symlinkPath);
+  if (process.platform === 'win32') fs.symlinkSync(path.dirname(claudeFile), symlinkPath, 'junction');
+  else fs.symlinkSync(claudeFile, symlinkPath);
   assert.throws(
     () => nativeContentPath(root, 'codex', 'connections/codex/codex-home/sessions/2026/11/link.jsonl'),
     (err: any) => err?.code === 'agent_native_content_unavailable',
   );
-  fs.unlinkSync(symlinkPath);
+  if (process.platform === 'win32') fs.rmdirSync(symlinkPath);
+  else fs.unlinkSync(symlinkPath);
 
   // Legacy v2 reference read via NativeContentReader
   const claudeBytes = fs.readFileSync(claudeFile);

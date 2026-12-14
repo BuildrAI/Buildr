@@ -54,7 +54,7 @@ test('sharedRuntimeNodeRoot 在测试隔离环境忽略 BUILDR_HOST_HOME，在�
       env: { BUILDR_HOST_HOME: '/fixture/macos-host', BUILDR_TEST_STATE_REQUIRED: '1', HOME: '/tmp/test-home' },
       platform: 'darwin',
     }),
-    path.join('/tmp/test-home', 'Library', 'Application Support', 'Buildr', 'runtime'),
+    path.posix.join('/tmp/test-home', 'Library', 'Application Support', 'Buildr', 'runtime'),
   );
   assert.equal(
     sharedRuntimeNodeRoot({

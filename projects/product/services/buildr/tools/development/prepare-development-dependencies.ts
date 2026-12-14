@@ -71,12 +71,16 @@ function readied(entry: PreparationEntry, root: string): boolean {
 
 export function prepareDevelopmentDependencies({
   root = projectRoot,
-  execute = (executable: string, args: string[], cwd: string) => spawnSync(executable, args, {
-    cwd, stdio: 'inherit',
-    // Preparation entries invoke the development npm wrapper, which runs the
-    // same readiness probe; skipping it there prevents recursion.
-    env: { ...process.env, BUILDR_DEVELOPMENT_PREPARE_SKIP: '1' },
-  }),
+  execute = (executable: string, args: string[], cwd: string) => {
+    // Windows cannot spawn the extensionless shell wrapper. Use its Node entry with the same npm and arguments.
+    const nodeWrapper = process.platform === 'win32' && path.basename(executable) === 'run-development-npm';
+    return spawnSync(nodeWrapper ? process.execPath : executable, nodeWrapper ? [executable + '.ts', ...args] : args, {
+      cwd, stdio: 'inherit',
+      // Preparation entries invoke the development npm wrapper, which runs the
+      // same readiness probe; skipping it there prevents recursion.
+      env: { ...process.env, BUILDR_DEVELOPMENT_PREPARE_SKIP: '1' },
+    });
+  },
   entryFilter = (entry: PreparationEntry) => !entry.id.includes('browser-chromium'),
   log = (message: string) => process.stderr.write(`${message}\n`),
 }: { root?: string; execute?: (executable: string, args: string[], cwd: string) => { status: number | null; error?: Error | null }; entryFilter?: (entry: PreparationEntry) => boolean; log?: (message: string) => void } = {}): { executed: string[]; reused: string[] } {

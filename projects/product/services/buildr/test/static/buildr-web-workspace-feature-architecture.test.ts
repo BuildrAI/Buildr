@@ -59,7 +59,7 @@ test('领域Feature不形成相互反向依赖', () => {
       for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
         const file = path.join(directory, entry.name);
         if (entry.isDirectory()) visit(file);
-        else if (/\.tsx?$/.test(entry.name) && !file.includes('/api/')) files.push(file);
+        else if (/\.tsx?$/.test(entry.name) && !path.relative(root, file).split(path.sep).includes('api')) files.push(file);
       }
     };
     visit(root);

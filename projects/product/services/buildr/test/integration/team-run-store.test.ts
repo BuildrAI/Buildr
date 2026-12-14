@@ -22,14 +22,24 @@ const request = {
 };
 const result = { status: 'completed', candidateCommit: 'b'.repeat(40), summary: '验证通过' } as const;
 
+function temporaryDirectory(t: TestContext, prefix: string) {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const handles: { close(): void }[] = [];
+  // Windows cannot delete an open SQLite file. Close all connections before removing the directory.
+  t.after(() => {
+    for (const handle of handles.reverse()) handle.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  return { directory, handles };
+}
+
 function fixture(t: TestContext) {
-  const directory = mkdtempSync(join(tmpdir(), 'buildr-team-run-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  return join(directory, 'team.sqlite');
+  const { directory, handles } = temporaryDirectory(t, 'buildr-team-run-');
+  return { file: join(directory, 'team.sqlite'), handles };
 }
 
 test('an accepted run survives the submitter process and publishes a result to another reader', (t) => {
-  const file = fixture(t);
+  const { file } = fixture(t);
   const moduleUrl = new URL('../../src/modules/task/persistence/team-run-store.ts', import.meta.url);
   const execute = (source: string) => {
     execFileSync(process.execPath, ['--input-type=module', '-e', `
@@ -63,7 +73,7 @@ test('an accepted run survives the submitter process and publishes a result to a
 });
 
 test('enqueue is idempotent and permits only one outstanding run for the same task', (t) => {
-  const store = openTeamRunStore(fixture(t));
+  const store = openTeamRunStore(fixture(t).file);
   try {
     const accepted = store.enqueue(request);
     assert.equal(accepted.status, 'accepted');
@@ -79,7 +89,7 @@ test('enqueue is idempotent and permits only one outstanding run for the same ta
 
 test('lost lease needs explicit recovery and fences late reports from an older attempt', (t) => {
   let time = 0;
-  const store = openTeamRunStore(fixture(t), { now: () => time, leaseMs: 100 });
+  const store = openTeamRunStore(fixture(t).file, { now: () => time, leaseMs: 100 });
   try {
     store.enqueue(request);
     const initial = store.claimNext(request);
@@ -113,8 +123,9 @@ test('lost lease needs explicit recovery and fences late reports from an older a
 });
 
 test('members can inspect, while only the current owner can start or recover', async (t) => {
-  const store = openTeamRunStore(fixture(t));
-  t.after(() => store.close());
+  const { file, handles } = fixture(t);
+  const store = openTeamRunStore(file);
+  handles.push(store);
   const member = 'colleague';
   let taskRevision = request.taskRevision;
   let repositoryAvailable = false;
@@ -151,10 +162,10 @@ test('members can inspect, while only the current owner can start or recover', a
 });
 
 test('pilot account passwords are verified and server sessions expire or can be revoked', async (t) => {
-  const file = fixture(t);
+  const { file, handles } = fixture(t);
   let time = 1_000;
   const accounts = openPilotAccounts(file, () => time);
-  t.after(() => accounts.close());
+  handles.push(accounts);
   const password = 'test-fixture-credential';
   assert.equal(await accounts.login('reviewer', password), undefined);
   const account = await accounts.provision('Reviewer', password);
@@ -173,10 +184,10 @@ test('pilot account passwords are verified and server sessions expire or can be 
   const session = await accounts.login('REVIEWER', password);
   assert.ok(session);
   const anotherHost = openPilotAccounts(file, () => time);
-  t.after(() => anotherHost.close());
+  handles.push(anotherHost);
   assert.deepEqual(anotherHost.authenticate(session.token), account);
   const runs = openTeamRunStore(join(file, '..', 'runs.sqlite'));
-  t.after(() => runs.close());
+  handles.push(runs);
   const app = createTeamRunApplication(runs, anotherHost, {
     async taskRevision() { return request.taskRevision; },
     async allowedRepositoryCommit() { return true; },
@@ -203,8 +214,9 @@ test('pilot account passwords are verified and server sessions expire or can be 
 
 test('the worker does not accept a result confirmed after expiry or re-run it without its owner', async (t) => {
   let time = 0;
-  const store = openTeamRunStore(fixture(t), { now: () => time, leaseMs: 10 });
-  t.after(() => store.close());
+  const { file, handles } = fixture(t);
+  const store = openTeamRunStore(file, { now: () => time, leaseMs: 10 });
+  handles.push(store);
   store.enqueue(request);
   const first = await executeNextTeamRun(store, request, async () => {
     time = 11;
@@ -217,12 +229,11 @@ test('the worker does not accept a result confirmed after expiry or re-run it wi
 });
 
 test('the opt-in task route issues a scoped cookie and admits only the authenticated owner', async (t) => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'buildr-team-http-')));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { directory: dir, handles } = temporaryDirectory(t, 'buildr-team-http-');
   const filename = join(dir, 'config.json');
   writeFileSync(filename, JSON.stringify({ ...request, root: dir }), { mode: 0o600 });
   const accounts = openPilotAccounts(join(dir, 'accounts.sqlite'));
-  t.after(() => accounts.close());
+  handles.push(accounts);
   const password = 'test-fixture-credential';
   const owner = await accounts.provision('test-owner', password);
   assert.ok(owner);

@@ -23,7 +23,7 @@ const basePolicy: NativeProgramPolicy = {
   compatibility: '1.x.x',
   version: '1.0.0',
   package: 'manifest-fixture',
-  entry: 'fixture-cli',
+  entry: process.platform === 'win32' ? 'fixture-cli.cjs' : 'fixture-cli',
   names: ['fixture-cli'],
   url: 'https://docs.example.com/install',
   label: 'Fixture 独立程序',
@@ -38,7 +38,7 @@ const basePolicy: NativeProgramPolicy = {
       'tar.gz': { member: 'fixture-cli' },
       binary: true,
     },
-    entry: 'fixture-cli',
+    entry: process.platform === 'win32' ? 'fixture-cli.cjs' : 'fixture-cli',
   },
   versionDisplay: 'program',
 };
@@ -130,6 +130,7 @@ function buildTarGz(entries: TarEntrySpec[], options: { eofBlocks?: number; trai
 }
 
 function makeCliScript(reportedVersion: string): Buffer {
+  if (process.platform === 'win32') return Buffer.from(`console.log('fixture-cli ${reportedVersion}');\n`);
   return Buffer.from(`#!/bin/sh\necho "fixture-cli ${reportedVersion}"\n`, 'utf8');
 }
 
@@ -361,6 +362,7 @@ test('Task 5.3: manifest archive installation succeeds for valid single-member t
 
   const manager = new NativeProgramManager(root, { PATH: process.env.PATH ?? '' }, undefined, {
     policies: testPolicies,
+    platform: 'darwin', arch: 'arm64', // Exercise tar.gz even on Windows, which otherwise selects the raw binary.
     fetchImpl,
     limits: { maxDownloadBytes: 64 * 1024, maxExtractedBytes: 128 * 1024, maxTarMembers: 16 },
   });
@@ -578,6 +580,7 @@ test('Task 5.4: interruptions (mid-download, mid-extract, pre-switch) and concur
 
   const manager = new NativeProgramManager(root, { PATH: process.env.PATH ?? '' }, undefined, {
     policies: testPolicies,
+    platform: 'darwin', arch: 'arm64', // Exercise tar.gz even on Windows, which otherwise selects the raw binary.
     fetchImpl,
     beforeAtomicSwitch: async ctx => {
       observedStagingNames.push(path.basename(ctx.staging));
