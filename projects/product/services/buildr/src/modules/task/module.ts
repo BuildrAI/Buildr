@@ -1,3 +1,4 @@
+import { createCloudPilotHttp } from './interfaces/http/cloud-pilot-http.ts';
 import { createTaskWorkContextApplication } from './work-context/application/work-context-application.ts';
 import { createWorkContextHttpContribution } from './work-context/interfaces/http/work-context-http.ts';
 import { createWorkContextCliContributions } from './work-context/interfaces/cli/work-context-cli.ts';
@@ -367,7 +368,7 @@ function createTaskModule(requires: TaskModuleRequires) {
     },
     contributions: {
       cli: [...createTaskCliContributions(interfaceRuntime as TaskCommandRuntime), ...createWorkContextCliContributions(workContext)],
-      http: [createWorkContextHttpContribution(workContext), Object.freeze({
+      http: [createWorkContextHttpContribution(workContext), createCloudPilotHttp(queryRuntime.inspectTaskSummaryView), Object.freeze({
         id: 'task.http',
         taskIdSource: TASK_ID_SOURCE,
         handle: (input: Omit<TaskHttpInput, 'runtime'>) => handleTaskHttpRequest({ ...input, runtime: interfaceRuntime as TaskHttpInput['runtime'] }),

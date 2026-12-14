@@ -24,6 +24,7 @@ function workspaceApiMatch(pathname: any) {
 
 function contributionRespond(response: any) {
   return Object.freeze({
+    setCookie: (value: string) => response.appendHeader('Set-Cookie', value),
     binary: (content: any, contentType: any, options?: { disposition: 'inline' | 'attachment'; filename: string }) => binaryResponse(response, 200, content, contentType, options),
     diagramHtml: (content: any) => diagramHtmlResponse(response, content),
     uiPrototypeHtml: (content: any) => uiPrototypeHtmlResponse(response, content),

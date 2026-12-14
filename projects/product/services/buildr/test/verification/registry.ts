@@ -81,7 +81,7 @@ export const VERIFICATION_STEP_TESTING: any = Object.freeze({
   'integration-data-store': testing(SERVICE_OWNER, 'Development', 'Integration', 'Workspace SQLite authority, migration, and checkout isolation remain coherent.', TEST_ENVIRONMENTS.repeatedFilesystem),
   'integration-self-bootstrap': testing(SERVICE_OWNER, 'Development', 'Integration', 'The single self-bootstrap closeout lifecycle preserves retained checkout and runtime synchronization boundaries.', TEST_ENVIRONMENTS.workspaceLifecycle),
   'integration-task-read-models': testing(SERVICE_OWNER, 'Development', 'Integration', 'Task entry and read-model applications preserve their SQLite and Application boundaries.', TEST_ENVIRONMENTS.repeatedFilesystem),
-  'integration-task-coordination': testing(SERVICE_OWNER, 'Development', 'Integration', 'Parent coordination and publication applications preserve their real repository boundaries.', TEST_ENVIRONMENTS.repeatedGitCli),
+  'integration-task-coordination': testing(SERVICE_OWNER, 'Development', 'Integration', 'Parent coordination, publication, and team execution preserve their real repository and storage boundaries.', TEST_ENVIRONMENTS.repeatedGitCli),
   'integration-macos-native': testing(PROJECT_OWNER, 'Development', 'Integration', 'Existing macOS descriptor proofs and POSIX development entries preserve their native contracts.', TEST_ENVIRONMENTS.repeatedFilesystem),
   'integration-windows-native': testing(PROJECT_OWNER, 'Development', 'Integration', 'Native Windows command shims, path aliases, locks and process cleanup preserve their OS contracts.', TEST_ENVIRONMENTS.workspaceLifecycle),
   'integration-web-http': testing(PROJECT_OWNER, 'Development', 'Integration', 'Buildr Web Runtime HTTP routes preserve read, error, session and cleanup boundaries.', TEST_ENVIRONMENTS.workspaceLifecycle),
@@ -314,8 +314,8 @@ export const VERIFICATION_STEP_EVIDENCE: any = Object.freeze({
     'real Task entry and read-model SQLite/Application boundaries',
   ),
   'integration-task-coordination': primaryEvidence(
-    'A parent coordination or publication application that crosses its real repository boundary must fail.',
-    'real repository boundaries for coordination and publication applications',
+    'A coordination or publication application that crosses its repository or team execution boundary must fail.',
+    'real repository and storage boundaries for task coordination and publication',
   ),
   'service-branch-contract': primaryEvidence(
     'A Service branch configuration that misprojects its repository, ref or ownership in an isolated repository must fail.',
@@ -764,6 +764,7 @@ export const INTEGRATION_PRIMARY_SLICES: any = Object.freeze([
     'test/integration/parent-coordination-repository.test.ts',
     'test/integration/publication-application.test.ts',
     'test/integration/publication-worktree.test.ts',
+    'test/integration/team-run-store.test.ts',
   ], { schedulingCostMs: 14000, executorType: 'node-context-test', concurrencyClass: 'cpu-heavy', args: ['--test-concurrency=2'] }),
 ]);
 

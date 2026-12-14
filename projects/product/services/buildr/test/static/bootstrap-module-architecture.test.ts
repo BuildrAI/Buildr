@@ -206,7 +206,7 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     provides: ['task.work-context-application', TASK_QUERY_APPLICATION, TASK_BRIEF_QUERY, TASK_COMMAND_APPLICATION, TASK_RUNTIME_PORT, TASK_CHANGE_BINDER],
     contributions: {
       cli: ['task create', 'task inspect', 'task list', 'task update', 'task activate', 'task complete', 'task abandon', 'task work-context inspect', 'task work-context record', 'task work-context respond'],
-      http: ['task-work-context.http', 'task.http'],
+      http: ['task-work-context.http', 'task.cloud-team-pilot', 'task.http'],
       diagnostics: ['task.diagnostics'],
     },
     lifecycle: 'none',
@@ -391,7 +391,7 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     'doctor',
   ]);
   assert.deepEqual(runtimeContributions(runtime, 'http').map((item: any) => item.id), [
-    'workspace-core.http', 'agent-assets.http', 'knowledge.http', 'task-work-context.http', 'task.http', 'workbench.http', 'task.commits.http', 'task.changed-files.http', 'task.materials.http', 'publication.http', 'change.http', 'agent-service.http', 'programmatic-access.http', 'code.files.http', 'code.generation.http',
+    'workspace-core.http', 'agent-assets.http', 'knowledge.http', 'task-work-context.http', 'task.cloud-team-pilot', 'task.http', 'workbench.http', 'task.commits.http', 'task.changed-files.http', 'task.materials.http', 'publication.http', 'change.http', 'agent-service.http', 'programmatic-access.http', 'code.files.http', 'code.generation.http',
     'connection-skills.http', 'service-runtime.http', 'mysql-query.http',
     'task-review.http', 'task-verification.http',
     'task-parent-coordination.http', 'system-installation.release-awareness.http',

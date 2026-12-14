@@ -327,8 +327,15 @@ export default {
       "test/integration/parent-coordination-application.test.ts",
       "test/integration/parent-coordination-repository.test.ts",
       "test/integration/publication-application.test.ts",
+      "test/integration/team-run-store.test.ts",
       "src/modules/task/application/parent-coordination-application.ts",
       "src/modules/task/domain/parent-coordination.ts",
+      "src/modules/task/infrastructure/cloud-pilot-config.ts",
+      "src/modules/task/interfaces/http/cloud-pilot-http.ts",
+      "src/modules/task/persistence/pilot-accounts.ts",
+      "src/modules/task/application/team-run-application.ts",
+      "src/modules/task/persistence/team-run-store.ts",
+      "src/modules/task/application/team-run-worker.ts",
       "src/modules/publication/**"
     ],
     "inputExclusions": []
