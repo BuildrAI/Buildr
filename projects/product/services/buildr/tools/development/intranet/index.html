@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Buildr · 团队工作台</title><link rel="stylesheet" href="/app.css">
+<header><strong><b>B</b> Buildr</strong>团队工作台<span id="identity"></span><button id="logout" hidden>退出登录</button></header>
+<main>
+<form id="login" class="panel" hidden>
+<small id="entry"></small><h1>登录团队工作台</h1>
+<label>用户名<input name="username" required autocomplete="username"></label>
+<label>密码<input name="password" type="password" required autocomplete="current-password"></label>
+<button class="primary">登录</button></form>
+<div id="error" role="alert"></div>
+<nav id="tabs"></nav><div id="view"></div>
+</main><script type="module" src="/app.js"></script></html>
