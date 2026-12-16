@@ -32,9 +32,13 @@ const definition = {
 };
 fs.writeFileSync(path.join(skillRoot, 'assets/connection.yml'), YAML.stringify(definition));
 fs.writeFileSync(path.join(skillRoot, 'assets/alternative.yml'), YAML.stringify({ ...definition, definitionId: 'browser-alternative', presentation: { ...definition.presentation, methodLabel: '夹具另一接入' } }));
+fs.writeFileSync(path.join(skillRoot, 'assets/personal.yml'), YAML.stringify({
+  ...definition, definitionId: 'browser-personal', systemId: 'browser-personal', name: '个人账号夹具',
+  authentication: { ...definition.authentication, allowedSources: ['personal'], targetFields: ['endpoint', 'apiMode'] },
+}));
 fs.writeFileSync(path.join(skillRoot, 'scripts/client.mjs'), `process.once('message', ({context}) => { const auth=context.connections.primary.authentication; const fail=auth.values.password==='fixture-wrong'; const result=process.argv[2]==='scopes'?{status:'success',options:[{value:'scope-a',label:'测试空间'},{value:'scope-b',label:'另一个空间'}]}:{status:fail?'failure':'success',checks:fail?[]:['登录及范围读取通过','账号：'+auth.values.username],diagnostics:fail?['模拟账号拒绝']:[],limitations:['离线夹具不证明真实接入']}; console.log(JSON.stringify(result)); process.disconnect(); process.exitCode=fail?1:0; });`);
 const manifestPath = path.join(workspaceRoot, 'skills/manifest.yml'), manifest = YAML.parse(fs.readFileSync(manifestPath, 'utf8'));
-manifest.skills.push({ id: 'browser-connection', path: 'connections/browser-connection', enabled: true, assetIdentity: 'workspace:browser-connection', sourceIdentity: 'workspace:browser-fixture', connectionDefinitions: ['assets/connection.yml', 'assets/alternative.yml'] });
+manifest.skills.push({ id: 'browser-connection', path: 'connections/browser-connection', enabled: true, assetIdentity: 'workspace:browser-connection', sourceIdentity: 'workspace:browser-fixture', connectionDefinitions: ['assets/connection.yml', 'assets/alternative.yml', 'assets/personal.yml'] });
 fs.writeFileSync(manifestPath, YAML.stringify(manifest));
 
 const runtime = createRuntime(), workspace: any = runtimeProvide(runtime, WORKSPACE_APPLICATION), connections: any = runtimeProvide(runtime, CONNECTION_SKILLS_APPLICATION);
@@ -42,6 +46,27 @@ const entry = connections.definitions(workspaceRoot).definitions.find((item: any
 assert.ok(entry, 'Fixture definition must be discoverable.');
 const binding = { skillAssetIdentity: entry.skill.assetIdentity, sourceIdentity: entry.skill.sourceIdentity, definitionId: entry.definition.definitionId, configVersion: 1 };
 const created = connections.save(workspaceRoot, null, { name: '浏览器连接', environment: '测试', enabled: true, binding, config: { endpoint: 'https://fixture.example.test/', scope: 'scope-a' }, authentication: { intent: 'replace', values: { username: 'fixture-team-user', password: 'fixture-team-password' } }, expected: { teamRevision: 'absent', definitionRevision: entry.revision } }).instance;
+const personalEntry = connections.definitions(workspaceRoot).definitions.find((item: any) => item.definition.definitionId === 'browser-personal');
+const personalAccount = { username: 'fixture-personal-user', password: 'fixture-personal-password' };
+const personalConfig = { endpoint: 'https://personal.example.invalid/', scope: 'scope-a', apiMode: 'auto' };
+const personalBinding = { ...binding, definitionId: 'browser-personal' };
+const personalCreated = connections.save(workspaceRoot, null, {
+  name: '个人账号保存夹具', binding: personalBinding, config: personalConfig, authentication: { intent: 'remove' },
+  expected: { teamRevision: 'absent', definitionRevision: personalEntry.revision },
+}).instance;
+const readPersonal = () => connections.get(workspaceRoot, personalCreated.id).instance;
+const patchPersonal = (config: typeof personalConfig, name = personalCreated.name) => {
+  const current = readPersonal();
+  return connections.save(workspaceRoot, current.id, {
+    name, binding: personalBinding, config, authentication: { intent: 'remove' },
+    expected: { teamRevision: current.teamRevision, definitionRevision: current.definitionRevision },
+  }).instance;
+};
+connections.saveAuth(workspaceRoot, personalCreated.id, {
+  intent: 'replace', values: personalAccount, expected: {
+    teamRevision: personalCreated.teamRevision, definitionRevision: personalCreated.definitionRevision, localRevision: personalCreated.localRevision,
+  },
+});
 const mysqlEntry = connections.definitions(workspaceRoot).definitions.find((item: any) => item.skill.assetIdentity === 'buildr:skill:mysql-connection' && item.definition.definitionId === 'mysql');
 assert.ok(mysqlEntry, 'The builtin MySQL definition must be available for the query UI fixture.');
 const offlineMySql = (name: string) => connections.save(workspaceRoot, null, {
@@ -145,6 +170,91 @@ try {
   await page.locator('#save-connection-skill-team').click();
   await page.locator('#connection-skill-editor').waitFor({ state: 'hidden' });
   await row.filter({ hasText: '浏览器连接（已更新）' }).waitFor({ state: 'visible' });
+
+  journeyScene = 'personal-connection-save';
+  const personalRow = page.locator(`[data-row-key="${personalCreated.id}"]`);
+  const openPersonal = async () => {
+    await personalRow.getByRole('button', { name: '编辑', exact: true }).click();
+    await page!.locator('#connection-skill-editor').waitFor();
+  };
+  const personalSave = page.locator('#save-connection-skill-team');
+  const personalNotice = page.locator('#connection-skill-save-notice');
+  const accountPassword = page.locator('#connection-skill-editor input[type=password]');
+  const fillPersonal = async () => {
+    await page!.getByRole('textbox', { name: '用户名', exact: true }).fill(personalAccount.username);
+    await accountPassword.fill(personalAccount.password);
+  };
+  let interference: 'after-patch' | 'before-put' | 'lose-read' | undefined;
+  await page.route(new RegExp(`/connection-skills/instances/${personalCreated.id}(?:/auth)?$`), async route => {
+    const method = route.request().method();
+    if (interference === 'after-patch' && method === 'PATCH') {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      patchPersonal({ ...personalConfig, apiMode: 'v1' });
+      await route.fulfill({ response });
+    } else if (interference === 'before-put' && method === 'PUT') {
+      patchPersonal(readPersonal().config, '个人账号保存夹具（并发）');
+      await route.continue();
+    } else if (interference === 'lose-read' && method === 'GET') {
+      await route.abort();
+    } else await route.continue();
+  });
+  const initialLocal = readPersonal().localRevision;
+  await openPersonal();
+  await personalSave.click();
+  await page.getByText('连接已保存，已确认沿用本机个人账号。外部登录未验证。').waitFor();
+  await page.locator('#connection-skill-editor').waitFor({ state: 'hidden' });
+  assert.equal(readPersonal().localRevision, initialLocal);
+  await openPersonal();
+  interference = 'after-patch';
+  await personalSave.click();
+  await personalNotice.getByText('连接配置已保存；个人账号结果无法确认，请重新读取后核对。').waitFor();
+  assert.equal(readPersonal().authentication.personal.configured, false);
+  assert.equal(readPersonal().localRevision, initialLocal);
+  interference = undefined;
+  await page.locator('#reread-connection-skill').click();
+  await personalNotice.getByText('已读取最新配置', { exact: false }).waitFor();
+  await fillPersonal();
+  interference = 'before-put';
+  await personalSave.click();
+  await personalNotice.getByText('连接配置已保存；个人账号尚未保存，请核对后重试。').waitFor();
+  assert.equal(await accountPassword.inputValue(), personalAccount.password);
+  assert.equal(readPersonal().localRevision, initialLocal);
+  interference = undefined;
+  await page.locator('#reread-connection-skill').click();
+  await personalNotice.getByText('已读取最新配置', { exact: false }).waitFor();
+  await personalSave.click();
+  await page.getByText('连接和本机个人账号已保存。外部登录未验证。').waitFor();
+  await page.locator('#connection-skill-editor').waitFor({ state: 'hidden' });
+  assert.equal(readPersonal().authentication.personal.configured, true);
+  assert.notEqual(readPersonal().localRevision, initialLocal);
+
+  await openPersonal();
+  const prior = readPersonal().localRevision;
+  await page.getByRole('button', { name: '更换账号' }).click();
+  await fillPersonal();
+  interference = 'lose-read';
+  await personalSave.click();
+  await personalNotice.getByText('连接配置已保存；个人账号结果无法确认，请重新读取后核对。').waitFor();
+  assert.notEqual(readPersonal().localRevision, prior, 'The write landed despite the failed confirmation read.');
+  assert.equal(readPersonal().authentication.personal.configured, true);
+  assert.equal(await personalSave.isDisabled(), true);
+  interference = undefined;
+  await page.locator('#close-connection-skill-editor').click();
+  await page.locator('#connection-skill-editor').waitFor({ state: 'hidden' });
+  await returnToConnectionList();
+  await openPersonal();
+  const oldPageLocal = readPersonal().localRevision;
+  patchPersonal({ ...readPersonal().config, endpoint: 'https://changed.example.invalid/' });
+  await personalSave.click();
+  await page.locator('#connection-skill-error').waitFor();
+  await page.locator('#reread-connection-skill').waitFor();
+  assert.equal(await personalNotice.count(), 0);
+  assert.equal(readPersonal().localRevision, oldPageLocal);
+  assert.equal(readPersonal().authentication.personal.configured, false);
+  await page.locator('#close-connection-skill-editor').click();
+  await page.locator('#connection-skill-editor').waitFor({ state: 'hidden' });
+  await returnToConnectionList();
 
   journeyScene = 'mysql-query-smoke';
   const preloadedOrders = page.waitForResponse(response => {

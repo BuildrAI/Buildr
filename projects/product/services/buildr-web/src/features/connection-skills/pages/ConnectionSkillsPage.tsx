@@ -91,5 +91,5 @@ export function ConnectionSkillsPage() {
         <Button type="text" onClick={() => setEditing(instance)}>编辑</Button>
         <Dropdown trigger={['click']} menu={{ items: [{ key: 'delete', label: '删除实例', danger: true, disabled: removing === instance.id }], onClick: () => modal.confirm({ title: '删除这个连接实例？', content: '删除团队实例文件，不操作外部系统。', okText: '删除', cancelText: '取消', onOk: () => remove(instance) }) }}><Button type="text" loading={removing === instance.id} aria-label={`更多操作：${instance.name}`} icon={<MoreOutlined />} /></Dropdown>
       </>} />
-  </WorkspaceStage>{editing !== undefined && <ConnectionSkillEditDrawer key={`${workspaceId}:${editing?.id || 'new'}`} instance={editing || undefined} definitions={definitions} client={client} onClose={() => setEditing(undefined)} onSaved={saved} />}</>;
+  </WorkspaceStage>{editing !== undefined && <ConnectionSkillEditDrawer key={`${workspaceId}:${editing?.id || 'new'}`} instance={editing || undefined} definitions={definitions} client={client} onClose={() => setEditing(undefined)} onTeamSaved={notice => { if (notice) message.success(notice); setEditing(undefined); }} onSaved={saved} />}</>;
 }
