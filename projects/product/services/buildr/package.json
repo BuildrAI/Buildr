@@ -102,7 +102,7 @@
   "dependencies": {
     "@buildr-ai/buildr-harness": "file:../buildr-harness",
     "ajv": "8.18.0",
-    "mysql2": "3.24.5",
+    "mysql2": "3.25.0",
     "node-sql-parser": "5.4.0",
     "yaml": "^2.9.0"
   },
