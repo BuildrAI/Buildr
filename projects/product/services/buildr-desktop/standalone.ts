@@ -11,6 +11,14 @@ const home = path.join(os.homedir(), 'Library', 'Application Support', 'Buildr D
 const data = path.join(os.homedir(), 'Library', 'Application Support', 'Buildr Candidate');
 const source = path.join(process.resourcesPath, 'product');
 const target = { source, data, desktopId: DESKTOP_ID };
+const downloadPreference = path.join(home, 'download-source');
+function preferredSource() {
+  try {
+    return fs.readFileSync(downloadPreference, 'utf8').trim();
+  } catch {
+    return 'auto';
+  }
+}
 const log = path.join(home, 'desktop.log');
 app.setPath('userData', home);
 let win: BrowserWindow,
@@ -23,6 +31,7 @@ function start() {
   for (const key of ['HOME', 'USER', 'TMPDIR', 'LANG', 'PATH', 'LOGNAME', 'SHELL']) env[key] = process.env[key];
   env.BUILDR_APP_DATA_DIR = data;
   env.BUILDR_SHARED_NODE_ROOT = path.join(data, 'runtime');
+  env.BUILDR_DESKTOP_DOWNLOAD_FILE = downloadPreference;
   env.BUILDR_DESKTOP_RESOURCES = process.resourcesPath;
   env.BUILDR_DESKTOP_CLI_FILE = path.join(home, 'selected-cli.json');
   env.PATH = [process.resourcesPath, env.PATH || '/usr/bin:/bin:/usr/sbin:/sbin'].join(path.delimiter);
@@ -174,6 +183,28 @@ else {
         {
           label: '智能体',
           submenu: [
+            {
+              label: '下载源（下次安装生效）',
+              submenu: [
+                ['auto', '自动选择'],
+                ['mirror', '国内镜像优先 · npmmirror'],
+                ['official', '仅 npm 官方源'],
+              ].map(([mode, label]) => ({
+                type: 'radio' as const,
+                label,
+                checked: preferredSource() === mode,
+                click: () => {
+                  try {
+                    const temp = downloadPreference + '.' + process.pid;
+                    fs.writeFileSync(temp, mode, { mode: 0o600, flag: 'wx' });
+                    fs.renameSync(temp, downloadPreference);
+                  } catch {
+                    dialog.showErrorBox('未保存下载源', '请检查应用数据目录的写入权限。');
+                  }
+                },
+              })),
+            },
+            { type: 'separator' },
             {
               label: '指定本机命令行程序…',
               click: async () => {

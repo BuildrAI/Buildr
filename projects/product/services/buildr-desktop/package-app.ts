@@ -71,6 +71,15 @@ try {
     bundle: true,
     footer: { js: 'module.exports.observeDownloads();' },
   });
+  buildSync({
+    entryPoints: [path.join(root, 'npm-mirror.ts')],
+    outfile: path.join(assets, 'npm-mirror.cjs'),
+    platform: 'node',
+    bundle: true,
+    footer: {
+      js: 'module.exports.install().catch(()=>{console.error("Buildr npm installer failed"); process.exitCode=1;});',
+    },
+  });
   const npmCli = path.join(npmDest, 'bin/npm-cli.js');
   if (
     run(node, [npmCli, '--version'], { cwd: stage, env: { HOME: stage, PATH: '' }, encoding: 'utf8' }).trim() !==

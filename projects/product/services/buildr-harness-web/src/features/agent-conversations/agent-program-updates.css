@@ -38,3 +38,11 @@
   .ac-program-update-facts { grid-template-columns: 1fr; gap: 3px; }
   .ac-program-update-facts dd { margin-bottom: 8px; }
 }
+.ac-download{flex:1;min-width:0;font-variant-numeric:tabular-nums;line-height:1.5}
+.ac-download>div{display:flex;justify-content:space-between;flex-wrap:wrap;gap:3px 12px;color:var(--text-secondary,#65717b);font-size:var(--font-size-body)}
+.ac-download strong{overflow-wrap:anywhere;color:var(--text-primary,#283632);font-size:var(--font-size-body)}
+.ac-download progress{display:block;width:100%;height:8px;margin:9px 0;accent-color:var(--color-primary,#287c70);border:0;border-radius:5px;overflow:hidden}
+.ac-download progress::-webkit-progress-bar{background:rgba(115,140,140,.17)}
+.ac-download progress::-webkit-progress-value{background:var(--color-primary,#287c70);border-radius:5px}
+.ac-download small{display:block;margin-top:5px;font-size:var(--font-size-meta);color:var(--text-secondary,#65717b)}
+.ac-download-hint{color:var(--text-secondary,#65717b);font-size:var(--font-size-meta);line-height:1.6;margin-top:8px}

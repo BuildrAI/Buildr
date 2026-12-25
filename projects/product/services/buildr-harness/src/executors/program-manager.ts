@@ -913,11 +913,14 @@ export class NativeProgramManager implements AgentProgramManager {
 
       progress(`正在下载并准备 ${packageSpec}，首次准备可能需要几分钟。`);
       try { recordSharedCacheUse(this.root, Date.now(), ['npm-download']); } catch { /* Optional cache observation. */ }
+      const preferenceFile = this.environment.BUILDR_DESKTOP_DOWNLOAD_FILE;
+      const preference = resources && preferenceFile ? (await fs.readFile(preferenceFile, 'utf8').catch(()=> '')).trim() : '';
+      const mode = preference === 'mirror' || preference === 'official' ? preference : 'auto';
       await installPackage(npm, [
         'install', '--prefix', staging, '--no-audit', '--no-fund', '--save-exact',
         ...(distribution.omitOptionalDependencies ? ['--omit=optional'] : []),
         '--registry=https://registry.npmjs.org/', ...companionSpecs, packageSpec,
-      ], installEnv, signal, progress, resources);
+      ], installEnv, signal, progress, resources, mode);
       try { recordSharedCacheUse(this.root, Date.now(), ['npm-download']); } catch { /* Optional cache observation. */ }
 
       progress('下载完成，正在检查程序与兼容版本。');
@@ -985,21 +988,57 @@ export function downloadMessage(file: string, received: number, total: number) {
   return `${prefix} / ${format(total)} ${unit}（${Math.floor(received * 100 / total)}%）`;
 }
 
-async function installPackage(executable: string, args: string[], env: NodeJS.ProcessEnv, signal: AbortSignal, progress:(message:string)=>void, resources?:string): Promise<void> {
+export function describeTransfer(clock=()=>performance.now()) {
+  const samples=new Map<string,{time:number;received:number;rate:number}>();
+  return (file:string, received:number, total:number, mirror:boolean, fallback:boolean)=>{
+    const base=downloadMessage(file,received,total);
+    if(!base)return;
+    const source=mirror?'国内镜像 npmmirror':fallback?'npm 官方源（镜像回退）':'npm 官方源';
+    const key=source+file, now=clock(), previous=samples.get(key);
+    let rate=0;
+    if(previous && received>=previous.received){
+      rate=previous.rate;
+      const elapsed=now-previous.time;
+      if(elapsed>0 && received>previous.received){
+        const instant=(received-previous.received)*1000/elapsed;
+        rate=rate?rate*0.7+instant*0.3:instant;
+      }
+    }
+    samples.set(key,{time:now,received,rate});
+    const speed=rate>=1_000_000?`${(rate/1_000_000).toFixed(1)} MB/s`:`${(rate/1000).toFixed(1)} KB/s`;
+    const seconds=Math.ceil((total-received)/rate);
+    const eta=seconds>=60?`${Math.ceil(seconds/60)} 分钟`:`${seconds} 秒`;
+    return [base,source,...(rate>0?[speed]:[]),...(rate>0&&Number.isSafeInteger(total)&&seconds>0?[`约剩 ${eta}`]:[])].join(' · ');
+  };
+}
+
+async function installPackage(executable: string, args: string[], env: NodeJS.ProcessEnv, signal: AbortSignal, progress:(message:string)=>void, resources?:string, mode='auto'): Promise<void> {
   signal.throwIfAborted();
   const command = nativeCommand(executable);
   const diagnostics = new ProgramInstallDiagnostics(env);
-  const preload = resources ? ['--require',path.join(resources,'npm-progress.cjs')] : [];
-  const child = spawn(command.command, [...preload, ...command.prefix, ...args], { env, stdio: ['ignore', 'pipe', 'pipe', resources?'pipe':'ignore'], windowsHide: true, detached: process.platform !== 'win32' });
+  const launch = resources ? [path.join(resources,'npm-mirror.cjs'), executable, mode] : command.prefix;
+  const child = spawn(command.command, [...launch, ...args], { env, stdio: ['ignore', 'pipe', 'pipe', resources?'pipe':'ignore'], windowsHide: true, detached: process.platform !== 'win32' });
   const channel = child.stdio[3];
-  let measured = false;
+  const stages = new Map([
+    ['resolve','正在从 npm 官方源核对版本和文件摘要…'], ['probe','正在比较 npm 官方源和国内镜像的速度…'],
+    ['mirror','正在连接国内镜像 npmmirror…'], ['official','已选择 npm 官方源。'],
+    ['fallback','镜像不可用或文件校验未通过，正在改用 npm 官方源…'], ['verify','正在校验依赖并安装…'],
+  ]);
+  const describe = describeTransfer();
+  let measured = false, fallback = false;
   if (channel && 'readable' in channel) {
     const lines = createInterface({input:channel});
     lines.on('line', line=>{
       if (signal.aborted || line.length > 512) return;
       try {
-        const {file,received,total} = JSON.parse(line);
-        const message = downloadMessage(file,received,total);
+        const {file,received,total,mirror,stage} = JSON.parse(line);
+        if (stage === 'fallback') fallback = true;
+        if (stages.has(stage)) {
+          measured = true;
+          if (!(fallback && stage === 'verify')) progress(stages.get(stage)!);
+          return;
+        }
+        const message = describe(file,received,total,mirror===true,fallback);
         if (message) { measured=true; lastChange=performance.now(); progress(message); }
       } catch { /* Ignore malformed optional telemetry. */ }
     });

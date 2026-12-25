@@ -1,3 +1,4 @@
+import {DownloadStatus} from './DownloadStatus.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Select, Spin } from 'antd';
 import { useAgentConversations } from './AgentConversationsContext.tsx';
@@ -51,6 +52,7 @@ export function AgentProgramPreparation({connection,onPending,autoStart=false}:{
     catch(failure){if(mounted.current)setError(failure instanceof Error?failure.message:'取消未完成。');}
     finally{if(mounted.current)setBusy(false);}
   };
+  const desktopNpm=connection.id!=='antigravity'&&typeof document!=='undefined'&&document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content')==='desktop';
   const localChoice=attempt?.state==='selection-required'&&catalog?.candidates.some(item=>item.source==='path'&&!item.version&&!item.compatible);
   const needsAction=attempt&&['selection-required','installation-required','failed','cancelled'].includes(attempt.state);
   if(connection.enabled&&connection.configPath&&!pending&&!busy&&!needsAction)return error
@@ -59,7 +61,8 @@ export function AgentProgramPreparation({connection,onPending,autoStart=false}:{
   return <div className="ac-program-preparation" data-testid="agent-program-preparation">
     <div className="ac-prepare-steps" aria-label="接入准备流程"><span>检查程序</span><span>准备连接</span><span>程序就绪</span></div>
     {error&&<Alert type="warning" showIcon message={error}/>}
-    {attempt&&<div className="ac-preparation-status" role="status" data-state={attempt.state}>{pending&&<Spin size="small"/>}<span>{attempt.message}</span></div>}
+    {attempt&&<div className="ac-preparation-status" role="status" data-state={attempt.state}>{pending&&<Spin size="small"/>}<DownloadStatus message={attempt.message}/></div>}
+    {desktopNpm&&attempt&&['installation-required','installing','failed','cancelled','selection-required'].includes(attempt.state)&&<div className="ac-download-hint">在顶部菜单“智能体 → 下载源”切换来源。{pending?'切换后请取消本次准备，再重新安装。':'下次安装生效。'}</div>}
     {localChoice&&<Button type="primary" disabled={busy||(!catalog?.installation.canInstall&&!catalog?.candidates.some(item=>item.compatible))} onClick={()=>void prepare(true)}>由 Buildr 独立管理（推荐）</Button>}
     {localChoice&&catalog?.installation.diagnostic&&<p>{catalog.installation.diagnostic}</p>}
     {catalog&&catalog.candidates.length>0&&<div className="ac-program-choices"><label htmlFor={`agent-program-selection-${connection.id}`}>程序来源</label><Select id={`agent-program-selection-${connection.id}`} aria-label="选择接入程序" value={path||undefined} placeholder={connection.executable||'选择发现的兼容程序'} disabled={pending||busy||Boolean(connection.executable)} onChange={setPath} options={catalog.candidates.map(item=>({value:item.executable,label:`${item.label}${item.version?' · '+item.version:''}${item.source==='path'&&!item.version?' · '+item.executable:item.compatible?'':'（不可用）'}`,disabled:!item.compatible&&!(item.source==='path'&&!item.version&&!item.diagnostic)}))}/>{catalog.candidates.map(item=><div className="ac-program-detail" key={item.executable}><strong>{item.label}{item.version?' · '+item.version:''}</strong><code>{item.executable}</code>{item.diagnostic&&<p>{item.diagnostic}</p>}</div>)}</div>}

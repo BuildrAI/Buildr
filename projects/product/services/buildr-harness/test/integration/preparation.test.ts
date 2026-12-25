@@ -5,7 +5,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { createAgentService } from '../../src/index.ts';
 import type { AgentExecutor, AgentProgramManager, AgentRuntime, LoginObservation, ProgramCatalog } from '../../src/contracts.ts';
-import { NativeProgramManager, downloadMessage, installationExpired } from '../../src/executors/program-manager.ts';
+import { NativeProgramManager, describeTransfer, downloadMessage, installationExpired } from '../../src/executors/program-manager.ts';
 import { isCompatibleProgram, nativeProgramPolicies, nativeProgramPolicy } from '../../src/executors/program-policy.ts';
 import { safeDiagnostic } from '../../src/domain/agent-state.ts';
 
@@ -326,4 +326,12 @@ test('download percentage uses one tarball and never invents totals',()=>{
   assert.equal(downloadMessage('codex.tgz',1000000,1),'正在下载 codex · 1.0 MB');
   assert.equal(downloadMessage('codex.tgz',147801583,147801584)?.endsWith('（99%）'),true);
   assert.equal(downloadMessage('codex.tgz?token',1,2),undefined);
+});
+
+test('transfer speed and ETA belong to the current source and package',()=>{
+  let now=0;const transfer=describeTransfer(()=>now);
+  assert.doesNotMatch(transfer('one.tgz',1_000_000,3_000_000,true,false)!,/剩/);
+  now=1000;assert.match(transfer('one.tgz',2_000_000,3_000_000,true,false)!,/国内镜像 npmmirror · 1.0 MB\/s · 约剩 1 秒/);
+  assert.doesNotMatch(transfer('one.tgz',100,0,false,true)!,/剩|%/);
+  assert.doesNotMatch(transfer('two.tgz',100,300,true,false)!,/剩/);
 });

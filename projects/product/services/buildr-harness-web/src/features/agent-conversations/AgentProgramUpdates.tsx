@@ -1,3 +1,4 @@
+import {DownloadStatus} from './DownloadStatus.tsx';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, App, Button, Tag } from 'antd';
 import { RobotOutlined, SyncOutlined } from '@ant-design/icons';
@@ -70,7 +71,7 @@ export function AgentProgramUpdates({ active, checkRequest = 0, scope = 'setting
         </div>
         <details className="ac-program-update-details" open={onDetails?preparationId===program.connectionId:undefined}><summary onClick={onDetails?event=>{event.preventDefault();onDetails(program.connectionId,preparationId!==program.connectionId);}:undefined}>程序详情</summary>
           <div className="ac-program-update-detail-body">
-          {job&&(pending||failure)&&<p role="status">{job.message}</p>}{program.diagnostic&&<Alert type="warning" showIcon message={program.diagnostic}/>}
+          {job&&(pending||failure)&&<div role="status"><DownloadStatus message={job.message}/></div>}{program.diagnostic&&<Alert type="warning" showIcon message={program.diagnostic}/>}
           <dl className="ac-program-update-facts">
             {program.executable&&<><dt>程序来源</dt><dd>{program.managed?'Buildr 独立安装 · 由 Buildr 管理':'本机程序 · 由用户维护'}</dd><dt>程序位置</dt><dd><code className="ac-program-update-path">{program.executable}</code></dd></>}
             {program.versionKind==='package'&&<><dt>配套包</dt><dd>{program.packageName}{program.currentReleaseVersion&&<> · {program.currentReleaseVersion}</>}{program.latestVersion&&program.latestVersion!==program.currentReleaseVersion&&<> → {program.latestVersion}</>}</dd></>}
