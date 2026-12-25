@@ -59,3 +59,11 @@ test('独立应用只复用同一安装，拒绝异源记录和换代后的错�
   assert.equal((await probe('expected')).pid,123);
   await assert.rejects(probe('other'), /身份/);
 });
+
+import {rangeSize} from '../npm-progress.ts';
+test('只接受单字节探测返回的有效总量',()=>{
+  assert.equal(rangeSize(206,'bytes 0-0/147801584'),147801584);
+  assert.equal(rangeSize(200,'bytes 0-0/100'),0);
+  assert.equal(rangeSize(206,'bytes 0-0/*'),0);
+  assert.equal(rangeSize(206,null),0);
+});

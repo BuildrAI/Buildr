@@ -5,7 +5,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { createAgentService } from '../../src/index.ts';
 import type { AgentExecutor, AgentProgramManager, AgentRuntime, LoginObservation, ProgramCatalog } from '../../src/contracts.ts';
-import { NativeProgramManager } from '../../src/executors/program-manager.ts';
+import { NativeProgramManager, downloadMessage, installationExpired } from '../../src/executors/program-manager.ts';
 import { isCompatibleProgram, nativeProgramPolicies, nativeProgramPolicy } from '../../src/executors/program-policy.ts';
 import { safeDiagnostic } from '../../src/domain/agent-state.ts';
 
@@ -279,4 +279,51 @@ test('program installer isolates both npm_config_cache and NPM_CONFIG_CACHE per 
   const normalizeVar = (p: string) => p.replace(/^\/private(?=\/var\/)/, '');
   assert.ok(normalizeVar(observed.lower).startsWith(path.join(normalizeVar(profile), 'programs/codex/.prepare-')), observed.lower);
   assert.equal(path.basename(observed.lower), 'npm');
+});
+
+test('desktop CLI discovery is passive and only an explicit current selection can run', {skip:process.platform!=='darwin'}, async t=>{
+  const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'buildr-cli-')));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const bin=path.join(home,'.local/bin'),cli=path.join(bin,'codex'),marker=path.join(home,'executed');
+  fs.mkdirSync(bin,{recursive:true});
+  const actual=path.join(home,'codex.js');
+  fs.writeFileSync(actual,`require('node:fs').writeFileSync(${JSON.stringify(marker)},'yes');console.log('codex-cli 0.163.0')`);
+  fs.symlinkSync(actual,cli);
+  const manager=new NativeProgramManager(path.join(home,'private'),{HOME:home,PATH:'',BUILDR_DESKTOP_RESOURCES:home},async()=>({latestVersion:'0.167.0',source:'fixture'}));
+  const signal=new AbortController().signal;
+  const result=await manager.discover({provider:'codex',signal});
+  assert.equal(result.candidates.find(item=>item.executable===actual)?.compatible,false);
+  assert.equal(fs.existsSync(marker),false);
+  const selected=await manager.discover({provider:'codex',signal,executable:actual});
+  assert.equal(selected.candidates[0]?.compatible,true);
+  assert.equal(fs.existsSync(marker),true);
+  fs.unlinkSync(cli);
+  await assert.rejects(manager.discover({provider:'codex',signal,executable:actual}),{code:'agent_program_not_managed'});
+  await assert.rejects(manager.discover({provider:'antigravity',signal,executable:actual}),{code:'agent_program_not_managed'});
+});
+
+test('desktop never falls back to a PATH installer when bundled npm is missing',async t=>{
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'buildr-desktop-npm-')));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const marker=path.join(root,'ran');
+  fs.writeFileSync(path.join(root,'npm-cli.js'),`require('node:fs').writeFileSync(${JSON.stringify(marker)},'yes')`,{mode:0o755});
+  const manager=new NativeProgramManager(path.join(root,'private'),{HOME:root,PATH:root,BUILDR_DESKTOP_RESOURCES:root});
+  await assert.rejects(manager.install({provider:'codex',version:'0.165.0',signal:new AbortController().signal,progress:()=>{}}),{code:'agent_install_npm_missing'});
+  assert.equal(fs.existsSync(marker),false);
+});
+
+test('active slow downloads may exceed ten minutes, stalled or unbounded downloads stop',()=>{
+  assert.equal(installationExpired(11*60_000,5000),false);
+  assert.equal(installationExpired(11*60_000,10*60_000),true);
+  assert.equal(installationExpired(30*60_000,1000),true);
+});
+
+test('download percentage uses one tarball and never invents totals',()=>{
+  assert.equal(downloadMessage('small.tgz',3730,3730),'正在下载 small · 3.7 / 3.7 KB（100%）');
+  assert.equal(downloadMessage('small.tgz',4,10),'正在下载 small · 4 / 10 B（40%）');
+  assert.equal(downloadMessage('codex.tgz',74000000,147801584),'正在下载 codex · 74.0 / 147.8 MB（50%）');
+  assert.equal(downloadMessage('codex.tgz',1000000,0),'正在下载 codex · 1.0 MB');
+  assert.equal(downloadMessage('codex.tgz',1000000,1),'正在下载 codex · 1.0 MB');
+  assert.equal(downloadMessage('codex.tgz',147801583,147801584)?.endsWith('（99%）'),true);
+  assert.equal(downloadMessage('codex.tgz?token',1,2),undefined);
 });

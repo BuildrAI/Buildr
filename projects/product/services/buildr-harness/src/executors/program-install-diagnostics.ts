@@ -46,7 +46,7 @@ export class ProgramInstallDiagnostics {
       stream.pending = '';
     }
     const exit = signal ? `信号 ${signal}` : `退出码 ${status ?? '未知'}`;
-    const heading = timedOut ? `程序准备超时（10 分钟，${exit}）` : `程序准备失败（${exit}）`;
+    const heading = timedOut ? `程序准备超时（10 分钟无下载进展或累计 30 分钟，${exit}）` : `程序准备失败（${exit}）`;
     const stage = this.stage ? `最近准备阶段：${this.stage}。` : '';
     const destination = this.destination ? `下载来源：${this.destination}。` : '';
     return `${heading}。${stage}${destination}${this.details.length ? `安装器错误：${this.details.join('；')}` : '安装器未返回可用的错误详情，无法确定底层原因。'}`;

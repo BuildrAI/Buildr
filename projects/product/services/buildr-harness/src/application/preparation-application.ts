@@ -76,6 +76,9 @@ export class PreparationApplication {
     expected(this.connections.get(id).revision, input.expectedRevision);
     const candidates = attempt.view.catalog.candidates.filter(candidate => candidate.compatible);
     let executable: string | undefined;
+    if (!input.install && !input.executable && !original.executable && attempt.view.catalog.candidates.some(item => item.source === 'path' && !item.version && !item.compatible)) {
+      this.update(attempt, 'selection-required', '可由 Buildr 独立管理，或选择可信的本机程序。不会导入原有账号。'); return;
+    }
     if (candidates.length > 1 && !input.executable && !original.executable) {
       this.update(attempt, 'selection-required', '发现多个兼容程序，请选择本次接入使用的来源。'); return;
     }

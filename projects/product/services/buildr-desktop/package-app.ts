@@ -48,7 +48,35 @@ try {
     applicationPayloadDigest: 'sha256-' + createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
   });
   fs.writeFileSync(path.join(product, 'installation-origin.json'), JSON.stringify(receipt));
-  fs.copyFileSync(process.execPath, path.join(assets, 'node'));
+  const node = path.join(assets, 'node');
+  fs.copyFileSync(process.execPath, node);
+  const npmRoot = path.join(root, 'node_modules/npm');
+  const npmDest = path.join(assets, 'node_modules/npm');
+  const npmVersion = '11.19.0';
+  if (JSON.parse(fs.readFileSync(path.join(npmRoot, 'package.json'), 'utf8')).version !== npmVersion)
+    throw Error(`构建需要 Node 配套的 npm ${npmVersion}`);
+  fs.cpSync(npmRoot, npmDest, {
+    recursive: true,
+    filter(file) {
+      if (path.basename(file) === '.bin') return false;
+      if (fs.lstatSync(file).isSymbolicLink() || ['.npmrc', '.env', '.git'].includes(path.basename(file)))
+        throw Error(`npm 目录包含非分发文件：${path.relative(npmRoot, file)}`);
+      return true;
+    },
+  });
+  buildSync({
+    entryPoints: [path.join(root, 'npm-progress.ts')],
+    outfile: path.join(assets, 'npm-progress.cjs'),
+    platform: 'node',
+    bundle: true,
+    footer: { js: 'module.exports.observeDownloads();' },
+  });
+  const npmCli = path.join(npmDest, 'bin/npm-cli.js');
+  if (
+    run(node, [npmCli, '--version'], { cwd: stage, env: { HOME: stage, PATH: '' }, encoding: 'utf8' }).trim() !==
+    npmVersion
+  )
+    throw Error('包内 npm 验证失败');
   fs.copyFileSync(
     path.join(product, 'resources/installation/launcher/Buildr.icns'),
     path.join(assets, 'electron.icns'),

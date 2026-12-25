@@ -15,6 +15,7 @@
     "@types/node": "24.13.3",
     "electron": "42.11.16",
     "esbuild": "0.28.2",
+    "npm": "11.19.0",
     "typescript": "7.0.2"
   }
 }

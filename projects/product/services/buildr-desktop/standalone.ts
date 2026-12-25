@@ -22,6 +22,10 @@ function start() {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ['HOME', 'USER', 'TMPDIR', 'LANG', 'PATH', 'LOGNAME', 'SHELL']) env[key] = process.env[key];
   env.BUILDR_APP_DATA_DIR = data;
+  env.BUILDR_SHARED_NODE_ROOT = path.join(data, 'runtime');
+  env.BUILDR_DESKTOP_RESOURCES = process.resourcesPath;
+  env.BUILDR_DESKTOP_CLI_FILE = path.join(home, 'selected-cli.json');
+  env.PATH = [process.resourcesPath, env.PATH || '/usr/bin:/bin:/usr/sbin:/sbin'].join(path.delimiter);
   env.BUILDR_PRODUCT_DATA_DIR = path.join(data, 'product-state');
   const fd = fs.openSync(log, 'a', 0o600);
   try {
@@ -167,6 +171,37 @@ else {
       Menu.buildFromTemplate([
         { role: 'appMenu' },
         { role: 'editMenu' },
+        {
+          label: '智能体',
+          submenu: [
+            {
+              label: '指定本机命令行程序…',
+              click: async () => {
+                const choice = await dialog.showOpenDialog(win, {
+                  properties: ['openFile'],
+                  title: '选择可信的智能体 CLI（不导入账号）',
+                });
+                if (choice.canceled || !choice.filePaths[0]) return;
+                try {
+                  const file = choice.filePaths[0];
+                  const actual = fs.realpathSync(file);
+                  if (!fs.statSync(actual).isFile() || actual.includes('.app/Contents/'))
+                    throw Error('请选择独立的命令行程序');
+                  const selected = path.join(home, 'selected-cli.json');
+                  const temp = selected + '.' + process.pid;
+                  fs.writeFileSync(temp, JSON.stringify({ file, actual }), { mode: 0o600, flag: 'wx' });
+                  fs.renameSync(temp, selected);
+                  dialog.showMessageBoxSync(win, {
+                    message: '已指定候选程序',
+                    detail: '请在设置 → 智能体中点击接入，选择对应的本机程序。文件名须为该智能体的命令名。',
+                  });
+                } catch {
+                  dialog.showErrorBox('无法指定程序', '请选择可访问的独立命令行程序。');
+                }
+              },
+            },
+          ],
+        },
         {
           label: '窗口',
           submenu: [
