@@ -1,0 +1,19 @@
+{
+  "name": "@buildr-ai/buildr-desktop",
+  "productName": "Buildr Desktop Dev",
+  "private": true,
+  "type": "module",
+  "version": "0.0.1",
+  "scripts": {
+    "build": "node build.ts",
+    "dev": "node build.ts --open",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "electron": "42.11.16",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

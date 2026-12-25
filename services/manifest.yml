@@ -88,3 +88,14 @@ services:
     modulePath: projects/product/services/buildr-cindy-plugin
     legacyRefs:
       - product/buildr-cindy-plugin
+  buildr-desktop:
+    id: 8cacec15-c621-4b73-bcd7-7c491c9835d7
+    workspaceId: f2f40b71-2382-5906-82bd-76a7927b59f3
+    code: buildr-desktop
+    name: Buildr Desktop
+    description: Electron 开发版桌面应用、窗口与本地开发服务连接。
+    type: application
+    repositoryId: 40394b3d-d44d-5bb2-a59b-932a0dd6a597
+    modulePath: projects/product/services/buildr-desktop
+    legacyRefs:
+      - product/buildr-desktop

@@ -1,0 +1,43 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {address, verify} from '../runtime.ts';
+
+test('只允许目标端口的本机 HTTP 根地址', () => {
+  assert.equal(address('http://127.0.0.1:4468/', 4468), 'http://127.0.0.1:4468');
+  for (const value of ['file:///tmp', 'https://example.org', 'http://127.0.0.1:4458',
+    'http://guest@127.0.0.1:4468', 'http://127.0.0.1:4468/other', 'http://127.0.0.1:4468/?redirect=x']) {
+    assert.throws(() => address(value, 4468));
+  }
+});
+
+test('核验实际回执，不能仅凭本地记录复用旧实例', async context => {
+  const data = await mkdtemp(path.join(tmpdir(), 'buildr-desktop-'));
+  context.after(() => rm(data, {recursive: true}));
+  const target = {source: '/checkout/buildr', data, port: 4468};
+  const instance = {
+    url: 'http://127.0.0.1:4468', pid: 23, secret: 'test-only',
+    webProfile: {profile: 'development', dataRoot: data},
+    productIdentity: {sourceRoot: target.source, channel: 'development', runtime: {role: 'development'}},
+  };
+  await writeFile(path.join(data, 'instance.json'), JSON.stringify(instance));
+  const probe = (changes: object) => verify(target, async (url, options) => {
+    assert.equal(url, instance.url + '/api/v1/health');
+    assert.equal(options?.redirect, 'error');
+    assert.equal(new Headers(options?.headers).get('x-buildr-instance'), instance.secret);
+    return Response.json({schemaVersion: 'buildr.local-app-health/v1', status: 'ready', ...instance, ...changes});
+  });
+  assert.deepEqual(await probe({}), {origin: instance.url, pid: instance.pid, idle: false});
+  assert.equal((await probe({agentRuntime: {busy: false, accepting: true}})).idle, true);
+  assert.equal((await probe({agentRuntime: {busy: true, accepting: true}})).idle, false);
+  for (const changes of [{pid: 24}, {status: 'starting'}, {restartInProgress: true},
+    {webProfile: {...instance.webProfile, dataRoot: '/other'}},
+    {productIdentity: {...instance.productIdentity, sourceRoot: '/other'}}]) {
+    await assert.rejects(probe(changes), /身份或状态/);
+  }
+  await assert.rejects(verify({...target, source: '/other'}, async () => {
+    assert.fail('不得向错误实例发送凭据');
+  }), /其他检出/);
+});

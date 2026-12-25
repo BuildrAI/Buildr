@@ -1,0 +1,58 @@
+import {buildSync} from 'esbuild';
+import {execFileSync} from 'node:child_process';
+import {createRequire} from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = import.meta.dirname;
+const requirePackage = createRequire(import.meta.url);
+const name = requirePackage('./package.json').productName;
+const output = path.join(root, '.dev');
+const entry = path.join(output, 'desktop.cjs');
+fs.mkdirSync(output, {recursive: true});
+const result = buildSync({
+  entryPoints: [path.join(root, 'main.ts')], bundle: true, platform: 'node',
+  format: 'cjs', external: ['electron'], write: false, target: 'node24',
+});
+const temp = entry + '.' + process.pid;
+fs.writeFileSync(temp, result.outputFiles[0].contents);
+fs.renameSync(temp, entry);
+if (process.argv.includes('--compile')) process.exit(0);
+
+if (process.platform !== 'darwin') throw new Error('Dev.app 目前只支持 macOS');
+const destination = path.join(output, name + '.app');
+const canonical = path.dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {cwd: root, encoding: 'utf8'}).trim());
+const config = {root, node: process.execPath, canonical, electron: requirePackage('electron/package.json').version};
+const manifest = JSON.stringify(config);
+const resources = 'Contents/Resources';
+if (!fs.existsSync(destination)) {
+  const stage = fs.mkdtempSync(path.join(output, 'stage-'));
+  const bundle = path.join(stage, name + '.app');
+  try {
+    execFileSync('ditto', [path.resolve(requirePackage('electron'), '../../..'), bundle]);
+    const info = path.join(bundle, 'Contents/Info.plist');
+    const assets = path.join(bundle, resources);
+    for (const [key, value] of Object.entries({
+      CFBundleName: name, CFBundleDisplayName: name, CFBundleExecutable: name,
+      CFBundleIdentifier: 'ai.buildr.desktop.dev',
+    })) execFileSync('plutil', ['-replace', key, '-string', value, info]);
+    execFileSync('plutil', ['-remove', 'ElectronAsarIntegrity', info]);
+    fs.renameSync(path.join(bundle, 'Contents/MacOS/Electron'), path.join(bundle, 'Contents/MacOS', name));
+    fs.copyFileSync(path.resolve(root, '../buildr/resources/installation/launcher/Buildr.icns'), path.join(assets, 'electron.icns'));
+    fs.unlinkSync(path.join(assets, 'default_app.asar'));
+    const app = path.join(assets, 'app');
+    fs.mkdirSync(app);
+    fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({name: 'buildr-desktop-dev', productName: name, main: 'index.cjs', version: '0.0.1'}));
+    fs.writeFileSync(path.join(app, 'dev.json'), manifest);
+    fs.writeFileSync(path.join(app, 'index.cjs'), 'require(' + JSON.stringify(entry) + ')');
+    execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle]);
+    execFileSync('codesign', ['--verify', '--deep', '--strict', bundle]);
+    fs.renameSync(bundle, destination);
+  } finally {
+    fs.rmSync(stage, {recursive: true});
+  }
+} else if (fs.readFileSync(path.join(destination, resources, 'app/dev.json'), 'utf8') !== manifest) {
+  throw new Error('开发路径或运行时已变更，请先移走旧的 .dev 应用再重新构建');
+}
+console.log(destination);
+if (process.argv.includes('--open')) execFileSync('open', [destination]);

@@ -14,15 +14,16 @@
 
 ## 产品工程
 
-本项目维护产品知识、规则（Rule）、规范（Specification）和三个服务（Service）的实现：
+桌面应用是当前优先体验入口。[Buildr Desktop Dev 开发指南](services/buildr-desktop/README.md)说明 macOS 本地构建、热更新和外壳重启。先沿用现有 Buildr 页面，暂不单独整合 Harness Web；CLI、浏览器和 Launcher 保留兼容。
 
 | 实现位置 | 职责 |
 | --- | --- |
 | [`services/buildr/`](services/buildr/) | 安装包、命令行接口（CLI）、本机业务能力、网页托管与 npm 分发 |
 | [`services/buildr-web/`](services/buildr-web/) | React 页面、交互与正式前端构建 |
+| [`services/buildr-desktop/`](services/buildr-desktop/) | Electron 开发版外壳、窗口与本地开发服务连接 |
 | [`services/dsh-plugin/`](services/dsh-plugin/) | DSH 桌面插件，独立维护版本、构建、验证与发布边界 |
 
-三个服务（Service）在工作空间（Workspace）根部的 `services/manifest.yml` 登记，通过 `repositoryId` 引用同一个代码库实例（Repository Instance），以 `modulePath` 定位各自目录；本项目在 `projects/manifest.yml` 通过 `serviceIds` 引用它们。代码来源由根部 `repositories/manifest.yml` 登记，不因服务目录分开就成为独立的 Git 仓库。[技术架构](knowledge/docs/architecture/technical.md)解释组成与边界；[正式规范](openspec/specs/)保存行为约定，实际实现仍需按改动核对。
+服务在工作空间根部的 `services/manifest.yml` 登记，通过 `repositoryId` 引用代码库实例，以 `modulePath` 定位各自目录；本项目在 `projects/manifest.yml` 通过 `serviceIds` 引用它们。代码来源由根部 `repositories/manifest.yml` 登记。[技术架构](knowledge/docs/architecture/technical.md)解释组成与边界；[正式规范](openspec/specs/)保存行为约定，实际实现仍需按改动核对。
 
 [阅读目录](knowledge/docs/README.md)帮助理解系统、任务（Task）、数据和测试之间的关系；[技术图（Technical Diagram）](knowledge/code-map/README.md#按问题找图)用于按需深入。网页与仓库链接指向同一份正文。
 
