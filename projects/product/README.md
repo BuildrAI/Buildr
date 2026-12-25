@@ -14,7 +14,7 @@
 
 ## 产品工程
 
-桌面应用是当前优先体验入口。[Buildr Desktop Dev 开发指南](services/buildr-desktop/README.md)说明 macOS 本地构建、热更新和外壳重启。先沿用现有 Buildr 页面，暂不单独整合 Harness Web；CLI、浏览器和 Launcher 保留兼容。
+桌面应用是当前优先体验入口。[Buildr Dev 开发指南](services/buildr-desktop/README.md)说明 macOS 本地构建、热更新和外壳重启。先沿用现有 Buildr 页面，暂不单独整合 Harness Web；CLI、浏览器和 Launcher 保留兼容。
 
 | 实现位置 | 职责 |
 | --- | --- |

@@ -1,6 +1,6 @@
 {
   "name": "@buildr-ai/buildr-desktop",
-  "productName": "Buildr Desktop Dev",
+  "productName": "Buildr Dev",
   "private": true,
   "type": "module",
   "version": "0.1.1",

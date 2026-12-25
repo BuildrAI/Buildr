@@ -164,7 +164,9 @@ function classifications(changedPaths, workspaceRoot) {
       `${SERVICE_ROOT}/tools/development/run-development-cli`,
       `${SERVICE_ROOT}/scripts/uninstall-buildr-cli`,
     ], [`${SERVICE_ROOT}/bin/`, `${SERVICE_ROOT}/src/`])) cli.push(pathname);
-    if (isDevelopmentRuntimeInput(pathname)) buildrWeb.push(pathname);
+    const shell = process.platform === 'darwin' && ['main.ts', 'build.ts', 'runtime.ts', 'package.json', 'package-lock.json']
+      .some(file => pathname === `${PRODUCT_ROOT}/services/buildr-desktop/${file}`);
+    if (shell || isDevelopmentRuntimeInput(pathname)) buildrWeb.push(pathname);
   }
   return {
     'sync-retained-workspace': [...new Set(sync)].sort(),
@@ -303,7 +305,7 @@ function validateDevelopmentLauncherResult(payload, root, nodeExecutable, succes
     || !sameFilesystemPath(identity.developmentRuntime?.executable, nodeExecutable)
     || identity.checkout?.head !== successor
     || identity.webPort !== DEFAULT_DEVELOPMENT_WEB_PORT) {
-    throw closeoutError('self-bootstrap-closeout.local-app-identity-mismatch', 'Development Launcher没有绑定当前retained checkout与retained Node。', {
+    throw closeoutError('self-bootstrap-closeout.local-app-identity-mismatch', '开发应用没有绑定当前retained checkout与retained Node。', {
       expected: { sourceRoot: expectedSourceRoot, nodeExecutable, checkoutHead: successor, webPort: DEFAULT_DEVELOPMENT_WEB_PORT },
       actual: identity || null,
     });
@@ -1071,7 +1073,7 @@ export function runDirectSelfBootstrapCloseout({ workspaceRoot, taskId = null, b
       if (restartDevelopmentWeb && continuity.status !== 'healthy-development') throw closeoutError('self-bootstrap-closeout.restart-instance-unavailable', '显式重启要求存在可核验的健康开发实例，未停止或替换其他实例。');
       if (continuity.status === 'different-owner' && developmentWebRecovery) throw closeoutError('self-bootstrap-closeout.development-web-recovery-owner-mismatch', '待恢复的开发应用数据目录已有其他实例，未执行替换。');
       if (continuity.status === 'healthy-development') developmentWebRecovery = rememberDevelopmentWebRecovery(root, nodeExecutable, continuity, environment);
-      const installed = command(execute, nodeExecutable, [path.join(root, SERVICE_ROOT, 'tools/build/launcher/manage.ts'), 'install', '--channel', 'development', '--no-stop-instance'], root, 'install-development-buildr-web', active);
+      const installed = command(execute, nodeExecutable, [path.join(root, SERVICE_ROOT, 'tools/build/launcher/manage.ts'), 'install', '--channel', 'development', '--no-stop-instance', ...(process.platform === 'darwin' ? ['--desktop'] : [])], root, 'install-development-buildr-web', active);
       requirePassed(installed, 'self-bootstrap-closeout.local-app-install-failed', '开发应用更新失败。', { dataRoot: developmentWebDataRoot(environment), nodeExecutable });
       const launcher = validateDevelopmentLauncherResult(parseJson(installed, 'self-bootstrap-closeout.local-app-result-invalid', '安装结果无效。'), root, nodeExecutable, successor);
       assertHead(successor);

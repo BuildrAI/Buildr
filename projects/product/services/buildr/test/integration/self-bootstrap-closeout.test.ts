@@ -506,7 +506,7 @@ for (const [role, sourcePath] of [
     const doctorIndex = calls.findIndex((call) => call.executable === bridge && call.args[0] === 'doctor');
     assert.ok(inspectIndex >= 0 && inspectIndex < installIndex && installIndex < restartIndex && restartIndex < entryIndex && entryIndex < doctorIndex, JSON.stringify(calls));
     for (const index of [inspectIndex, installIndex, restartIndex]) assert.equal(calls[index].executable, process.execPath);
-    assert.deepEqual(calls[installIndex].args.slice(1), ['install', '--channel', 'development', '--no-stop-instance']);
+    assert.deepEqual(calls[installIndex].args.slice(1), ['install', '--channel', 'development', '--no-stop-instance', ...(process.platform === 'darwin' ? ['--desktop'] : [])]);
     const restart = calls[restartIndex].args;
     assert.equal(restart[restart.indexOf('--previous-pid') + 1], '71173');
     assert.equal(restart[restart.indexOf('--port') + 1], String(DEFAULT_DEVELOPMENT_WEB_PORT));
@@ -594,7 +594,7 @@ for (const relative of ['projects/product/services/buildr-web/test/runtime.test.
   });
 }
 
-for (const relative of ['projects/product/services/buildr-harness/src/index.ts', 'projects/product/services/buildr-harness/package-lock.json', 'projects/product/services/buildr/package-lock.json', 'projects/product/services/buildr-web/vite.config.ts', 'projects/product/services/buildr-web/tsconfig.app.json', 'projects/product/services/buildr-harness-web/src/HarnessApp.tsx', 'projects/product/services/buildr-harness-web/vite.config.ts', 'projects/product/services/buildr-harness-web/tools/build.ts', 'projects/product/services/buildr/tools/development/prepare-development-web.ts']) {
+for (const relative of [...(process.platform === 'darwin' ? ['projects/product/services/buildr-desktop/main.ts'] : []), 'projects/product/services/buildr-harness/src/index.ts', 'projects/product/services/buildr-harness/package-lock.json', 'projects/product/services/buildr/package-lock.json', 'projects/product/services/buildr-web/vite.config.ts', 'projects/product/services/buildr-web/tsconfig.app.json', 'projects/product/services/buildr-harness-web/src/HarnessApp.tsx', 'projects/product/services/buildr-harness-web/vite.config.ts', 'projects/product/services/buildr-harness-web/tools/build.ts', 'projects/product/services/buildr/tools/development/prepare-development-web.ts']) {
   test(`shared runtime policy restarts for ${relative}`, t => {
     const f = fixture(t), file = path.join(f.root, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'runtime input changed\n');

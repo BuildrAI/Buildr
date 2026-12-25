@@ -1,4 +1,4 @@
-# Buildr Desktop Dev
+# Buildr Dev
 
 macOS 自用开发入口。以 Desktop 为先，复用 buildr-web 当前完整页面及已有的 Harness 组件。暂不另开 Harness Web 窗口、不调整业务模型，不删除原有 Web、CLI 或 Launcher。此版本依赖本机开发检出和 Node，不能作为独立安装包分发。
 
@@ -13,7 +13,7 @@ npm test
 npm run dev
 ```
 
-首次构建会准备 Electron、生成 .dev/Buildr Desktop Dev.app、使用本地临时签名并打开。首次启动还要准备开发服务。已有同名应用时先核对其绑定目录，勿覆盖。可将生成的 .app 复制到“应用程序”。它仍从原检出的 .dev/desktop.cjs 启动，不能删除工作树、依赖或移动 Node。若移动开发目录、升级 Electron 或更换 Node，退出外壳，移走原 .dev 应用，重新构建并替换自己的副本。不要把开发副本发给别人。
+首次构建会准备 Electron、生成 .dev/Buildr Dev.app、使用本地临时签名并打开。首次启动还要准备开发服务。已有同名应用时先核对其绑定目录，勿覆盖。开发工作空间由自举执行器在“应用程序”安装带来源登记的 Buildr Dev.app，不能用本地临时构建覆盖。旧的 Buildr Desktop Dev 用户目录继续存放窗口信息。它仍从原检出的 .dev/desktop.cjs 启动，不能删除工作树、依赖或移动 Node。若移动开发目录、升级 Electron 或更换 Node，退出外壳，移走原 .dev 应用，重新构建并替换自己的副本。不要把开发副本发给别人。
 
 ## 在应用中开发自己
 

@@ -20,13 +20,15 @@ fs.renameSync(temp, entry);
 if (process.argv.includes('--compile')) process.exit(0);
 
 if (process.platform !== 'darwin') throw new Error('Dev.app 目前只支持 macOS');
-const destination = path.join(output, name + '.app');
+const install = process.argv[2] === '--stage';
+const destination = path.join(install ? process.argv[3] : output, name + '.app');
 const canonical = path.dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {cwd: root, encoding: 'utf8'}).trim());
 const config = {root, node: process.execPath, canonical, electron: requirePackage('electron/package.json').version};
 const manifest = JSON.stringify(config);
 const resources = 'Contents/Resources';
+if (install && fs.existsSync(destination)) throw Error('安装暂存路径已被占用');
 if (!fs.existsSync(destination)) {
-  const stage = fs.mkdtempSync(path.join(output, 'stage-'));
+  const stage = fs.mkdtempSync(path.join(path.dirname(destination), 'stage-'));
   const bundle = path.join(stage, name + '.app');
   try {
     execFileSync('ditto', [path.resolve(requirePackage('electron'), '../../..'), bundle]);
@@ -45,6 +47,12 @@ if (!fs.existsSync(destination)) {
     fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({name: 'buildr-desktop-dev', productName: name, main: 'index.cjs', version: '0.0.1'}));
     fs.writeFileSync(path.join(app, 'dev.json'), manifest);
     fs.writeFileSync(path.join(app, 'index.cjs'), 'require(' + JSON.stringify(entry) + ')');
+    if (install) {
+      const identity = JSON.parse(fs.readFileSync(0, 'utf8'));
+      if (identity.channel !== 'development' || identity.sourceRoot !== path.resolve(root, '../buildr') ||
+          identity.developmentRuntime?.executable !== process.execPath) throw Error('开发来源不匹配');
+      fs.writeFileSync(path.join(assets, 'launcher-identity.json'), JSON.stringify(identity));
+    }
     execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle]);
     execFileSync('codesign', ['--verify', '--deep', '--strict', bundle]);
     fs.renameSync(bundle, destination);

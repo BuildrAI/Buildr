@@ -218,7 +218,7 @@ if (!app.requestSingleInstanceLock()) {
     main = createWindow();
     installMenu();
     monitorLive();
-    const loading = '<meta charset="utf-8"><style>body{font:15px system-ui;display:grid;place-items:center;background:#f7f8fa;color:#525969}b{font-size:24px;color:#172231}div{text-align:center}p{margin:12px}</style><div><b>Buildr Desktop Dev</b><p>正在连接本地开发服务…</p><small>正在使用 Buildr Dev 的数据与配置</small></div>';
+    const loading = '<meta charset="utf-8"><style>body{font:15px system-ui;display:grid;place-items:center;background:#f7f8fa;color:#525969}b{font-size:24px;color:#172231}div{text-align:center}p{margin:12px}</style><div><b>Buildr Dev</b><p>正在连接本地开发服务…</p><small>正在使用 Buildr Dev 的数据与配置</small></div>';
     void main.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(loading)).catch(() => {});
     main.show();
     void connect();

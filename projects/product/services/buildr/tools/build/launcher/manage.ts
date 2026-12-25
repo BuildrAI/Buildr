@@ -370,7 +370,7 @@ export function launcherStatus({ platform = process.platform, channel = 'develop
     runningInstance: instance ? { url: instance.url, pid: instance.pid, launcherIdentity: instance.launcherIdentity ?? null } : null,
   };
 }
-export async function installLauncher({ platform = process.platform, channel = 'development', installRoot, dataRoot, releasedDataRoot, runtime = process.execPath, stopInstance = true }: any = {}): Promise<any>  {
+export async function installLauncher({ platform = process.platform, channel = 'development', installRoot, dataRoot, releasedDataRoot, runtime = process.execPath, desktop = false, stopInstance = true }: any = {}): Promise<any>  {
   assertDevelopmentChannel(channel);
   if (!['darwin', 'win32'].includes(platform)) throw new Error(`Unsupported launcher platform: ${platform}`);
   const resolvedDataRoot = dataRoot ? path.resolve(dataRoot) : appDataRoot(platform);
@@ -388,6 +388,14 @@ export async function installLauncher({ platform = process.platform, channel = '
   }));
   if (currentBefore.present && !currentBefore.owned) throw new Error(`Refusing to replace launcher without matching Buildr ownership: ${target}`);
   if (backupBefore.present && !backupBefore.owned) throw new Error(`Refusing to replace launcher backup without matching Buildr ownership: ${backup}`);
+  if (desktop) {
+    if (platform !== 'darwin' || process.platform !== 'darwin') throw Error('Desktop Dev requires macOS');
+    for (const item of [currentBefore, backupBefore, ...legacyEntries.flatMap(entry => [entry.current, entry.previous])]) {
+      if (!item.present || !item.owned) continue;
+      const bundleId = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', path.join(item.target, 'Contents/Info.plist')], {encoding:'utf8'}).trim();
+      if (fs.lstatSync(item.target).isSymbolicLink() || item.identity.sourceRoot !== PRODUCT_ROOT || !['ai.buildr.web.dev', 'ai.buildr.desktop.dev'].includes(bundleId)) throw Error(`拒绝替换异源开发应用：${item.target}`);
+    }
+  }
   const currentShortcutBefore: any = platform === 'win32' ? inspectWindowsShortcut(appName(channel), target) : null;
   const legacyShortcutsBefore: any[] = platform === 'win32'
     ? legacyEntries.map((entry) => entry.current.owned
@@ -397,7 +405,13 @@ export async function installLauncher({ platform = process.platform, channel = '
   const staging: any = fs.mkdtempSync(path.join(path.dirname(target), `.buildr-${channel}-staging-`));
   let stagedBundle: any;
   try {
-    stagedBundle = buildLauncher({ platform, output: staging, runtime, identity });
+    if (desktop) {
+      const script = path.resolve(PRODUCT_ROOT, '../buildr-desktop/build.ts');
+      execFileSync(process.execPath, [script, '--stage', staging], {input: JSON.stringify(identity), stdio: ['pipe','pipe','inherit']});
+      stagedBundle = targetPath(platform, channel, staging);
+      const config = JSON.parse(fs.readFileSync(path.join(stagedBundle,'Contents/Resources/app/dev.json'),'utf8'));
+      if (config.root !== path.dirname(script) || config.node !== identity.developmentRuntime.executable) throw Error('桌面绑定不匹配');
+    } else stagedBundle = buildLauncher({ platform, output: staging, runtime, identity });
     validateBundle(stagedBundle, platform, identity);
     if (stopInstance) await stopOwnedInstance({ channel, failOnUnknown: currentBefore.owned || legacyEntries.some((entry) => entry.current.owned) });
     fs.rmSync(backup, { recursive: true, force: true });
@@ -472,6 +486,8 @@ async function runManagement(args: any): Promise<any>  {
   const action: any = args[0] || 'status';
   const value: any = (name: any, fallback: any) => { const i: any = args.indexOf(name); return i === -1 ? fallback : args[i + 1]; };
   const options: any = { platform: value('--platform', process.platform), channel: value('--channel', 'development'), installRoot: value('--target', undefined), stopInstance: !args.includes('--no-stop-instance') };
+  options.desktop = process.platform === 'darwin' && options.platform === 'darwin' &&
+    (args.includes('--desktop') || (!options.installRoot && !process.env.BUILDR_LAUNCHER_INSTALL_DIR));
   const preparation = action === 'install' ? await prepareDevelopmentWeb() : null;
   const result: any = action === 'install' ? await installLauncher(options) : action === 'uninstall' ? await uninstallLauncher(options) : action === 'status' ? launcherStatus(options) : (() => { throw new Error(`Unknown launcher action: ${action}`); })();
   if (action === 'install') {
