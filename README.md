@@ -48,9 +48,15 @@ Buildr 当前支持 Codex、DSH 的接入与原生会话（Session）关联，�
 
 ## 开始使用
 
-官方包名为 `@buildr-ai/buildr`，当前支持 macOS 和 Windows，可通过启动器（Launcher）或浏览器使用。普通使用无需克隆本仓库，也无需先学习命令。
+### macOS · Apple Silicon（推荐）
 
-### 1. 安装 Buildr
+从 [GitHub Releases](https://github.com/BuildrAI/Buildr/releases) 选择桌面预发布的 `Buildr-版本-arm64.dmg`（没有 DMG 的版本不含桌面安装包）。打开磁盘映像，将 Buildr 拖到 Applications，推出磁盘映像，从“应用程序”打开。无需全局 Node 或 npm。在设置中接入智能体，首次下载和登录需要联网。
+
+试用包仅有临时签名，未经 Apple 公证。请确认来源并对照 SHA256SUMS。若系统提示无法验证开发者，仅在信任此包时按 [Apple 说明](https://support.apple.com/zh-cn/102445) 单独允许打开。提示损坏或被管理策略阻止时请停止安装。
+
+更新前保存输入、结束任务，选择 **Buildr → 退出并准备更新**，确认退出后再拖入替换。普通 ⌘Q 会保留后台。旧版没有该菜单时请先完成工作，重启 Mac（不重新打开窗口），打开 Buildr 前替换。保留已有独立版数据，不导入开发版或 CLI 账号。
+
+### 可选：CLI 与启动器（macOS / Windows）
 
 在能操作本机文件和执行命令的智能体（Agent）工具中，例如 Codex、DSH，把下面这段话交给它：
 

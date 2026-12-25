@@ -8,11 +8,17 @@ import { buildSync } from 'esbuild';
 const root = import.meta.dirname;
 const service = path.resolve(root, '../buildr');
 const output = path.resolve(root, '.dev');
-const dest = path.join(output, 'Buildr.app');
+const dmg = process.argv[2] === '--dmg';
+const version = createRequire(import.meta.url)('./package.json').version;
+if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('桌面版本须为 x.y.z');
+const dest = path.join(output, dmg ? `desktop-${version}` : 'Buildr.app');
 if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.versions.node !== '24.21.0')
   throw Error('需要 Apple Silicon macOS 和 Node 24.21.0');
 if (fs.existsSync(dest)) throw Error('请先移走旧的候选应用');
 fs.mkdirSync(output, { recursive: true });
+const git = (...args: string[]) => run('git', args, { cwd: root, encoding: 'utf8' }).trim();
+const commit =
+  dmg && !git('status', '--porcelain', '--untracked-files=normal') ? git('rev-parse', 'HEAD') : null;
 const stage = fs.mkdtempSync(path.join(output, 'candidate-'));
 try {
   const bundle = path.join(stage, 'Buildr.app');
@@ -82,8 +88,11 @@ try {
   });
   const npmCli = path.join(npmDest, 'bin/npm-cli.js');
   if (
-    run(node, [npmCli, '--version'], { cwd: stage, env: { HOME: stage, PATH: '' }, encoding: 'utf8' }).trim() !==
-    npmVersion
+    run(node, [npmCli, '--version'], {
+      cwd: stage,
+      env: { HOME: stage, PATH: '' },
+      encoding: 'utf8',
+    }).trim() !== npmVersion
   )
     throw Error('包内 npm 验证失败');
   fs.copyFileSync(
@@ -95,7 +104,8 @@ try {
     CFBundleDisplayName: 'Buildr',
     CFBundleIdentifier: id,
     CFBundleExecutable: 'Buildr',
-    CFBundleShortVersionString: metadata.version,
+    CFBundleShortVersionString: version,
+    CFBundleVersion: version,
   }))
     run('plutil', ['-replace', key, '-string', value, info]);
   run('plutil', ['-remove', 'ElectronAsarIntegrity', info]);
@@ -108,7 +118,7 @@ try {
       name: 'buildr-candidate',
       productName: 'Buildr',
       main: 'index.cjs',
-      version: metadata.version,
+      version,
     }),
   );
   buildSync({
@@ -125,9 +135,61 @@ try {
     platform: 'node',
     bundle: true,
   });
+  const licenses = path.join(assets, 'Licenses');
+  fs.mkdirSync(licenses);
+  const dist = path.join(root, 'node_modules/electron/dist');
+  for (const [from, name] of [
+    [path.resolve(process.execPath, '../../LICENSE'), 'Node.txt'],
+    [path.join(dist, 'LICENSE'), 'Electron.txt'],
+    [path.join(dist, 'LICENSES.chromium.html'), 'Chromium.html'],
+    [path.join(npmRoot, 'LICENSE'), 'npm.txt'],
+    [path.resolve(root, '../../../../LICENSE'), 'Buildr.txt'],
+  ])
+    fs.copyFileSync(from, path.join(licenses, name));
+  for (const entry of fs.readdirSync(assets, { recursive: true, encoding: 'utf8' })) {
+    if (
+      /^(?:\.npmrc|\.git|\.env(?:\..+)?|instance\.json|desktop\.log|id_rsa|.*\.(?:p12|key))$/.test(
+        path.basename(entry),
+      )
+    )
+      throw Error('非分发文件：' + entry);
+  }
   run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
   run('codesign', ['--verify', '--deep', '--strict', bundle]);
-  fs.renameSync(bundle, dest);
+  if (dmg) {
+    const volume = path.join(stage, 'volume');
+    const release = path.join(stage, 'release');
+    fs.mkdirSync(volume);
+    fs.mkdirSync(release);
+    fs.renameSync(bundle, path.join(volume, 'Buildr.app'));
+    fs.symlinkSync('/Applications', path.join(volume, 'Applications'));
+    const name = `Buildr-${version}-arm64.dmg`;
+    const image = path.join(release, name);
+    run('hdiutil', [
+      'create',
+      '-volname',
+      'Buildr Installer',
+      '-srcfolder',
+      volume,
+      '-fs',
+      'HFS+',
+      '-format',
+      'UDZO',
+      image,
+    ]);
+    run('hdiutil', ['verify', image]);
+    const digest = run('shasum', ['-a', '256', name], { cwd: release, encoding: 'utf8' });
+    fs.writeFileSync(path.join(release, 'SHA256SUMS'), digest);
+    const clean =
+      commit &&
+      commit === git('rev-parse', 'HEAD') &&
+      !git('status', '--porcelain', '--untracked-files=normal');
+    fs.writeFileSync(
+      path.join(release, 'source.json'),
+      JSON.stringify({ commit: clean ? commit : null, version, sha256: digest.split(' ')[0] }),
+    );
+    fs.renameSync(release, dest);
+  } else fs.renameSync(bundle, dest);
   console.log(dest);
 } finally {
   fs.rmSync(stage, { recursive: true, force: true });

@@ -1,3 +1,4 @@
+import { prepareUpdate } from './update.ts';
 import { app, BrowserWindow, dialog, Menu, shell, protocol } from 'electron';
 import { execFile, spawn, fork } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -13,6 +14,40 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
   },
 ]);
+let updating = false;
+async function exitForUpdate() {
+  if (updating || connecting || quitting || !backend || !loaded) {
+    dialog.showErrorBox('请勿替换应用', '尚未确认后台状态。请等待连接完成或保存工作后重启 Mac。');
+    return;
+  }
+  if (
+    dialog.showMessageBoxSync(win, {
+      message: '退出并准备更新？',
+      detail: '请先保存输入并结束任务。将关闭浏览器访问并尝试退出空闲后台。',
+      buttons: ['取消', '继续'],
+      cancelId: 0,
+    }) !== 1
+  )
+    return;
+  updating = true;
+  stopBrowser();
+  try {
+    await prepareUpdate(target, backend);
+    dialog.showMessageBoxSync(win, {
+      message: '后台已退出',
+      detail: '点击确定，等 Buildr 退出后再拖入新版替换。',
+    });
+    quitting = true;
+    app.quit();
+  } catch {
+    dialog.showErrorBox(
+      '请勿替换应用',
+      '后台忙碌、连接变化或尚未确认退出。请刷新检查任务状态；必要时保存工作并重启 Mac 后再替换。',
+    );
+  } finally {
+    updating = false;
+  }
+}
 let backend: Backend | undefined;
 declare const DESKTOP_ID: string;
 const home = path.join(os.homedir(), 'Library', 'Application Support', 'Buildr Desktop Candidate');
@@ -40,7 +75,7 @@ function stopBrowser() {
   if (child?.connected) child.disconnect();
 }
 function openBrowser() {
-  if (!loaded || !backend) return;
+  if (updating || !loaded || !backend) return;
   if (!browser) {
     const child = fork(path.join(__dirname, 'browser.cjs'), [], {
       execPath: path.join(process.resourcesPath, 'node'),
@@ -70,7 +105,8 @@ function openBrowser() {
 app.on('will-quit', stopBrowser);
 function start() {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ['HOME', 'USER', 'TMPDIR', 'LANG', 'PATH', 'LOGNAME', 'SHELL']) env[key] = process.env[key];
+  for (const key of ['HOME', 'USER', 'TMPDIR', 'LANG', 'PATH', 'LOGNAME', 'SHELL'])
+    env[key] = process.env[key];
   env.BUILDR_APP_DATA_DIR = data;
   env.BUILDR_SHARED_NODE_ROOT = path.join(data, 'runtime');
   env.BUILDR_DESKTOP_DOWNLOAD_FILE = downloadPreference;
@@ -94,7 +130,7 @@ function start() {
 }
 let lastRecovery = 0;
 function recover() {
-  if (connecting || quitting || !loaded) return;
+  if (updating || connecting || quitting || !loaded) return;
   loaded = false;
   stopBrowser();
   if (Date.now() - lastRecovery < 60000) {
@@ -108,7 +144,7 @@ function recover() {
   void connect();
 }
 async function connect() {
-  if (connecting || quitting) return;
+  if (updating || connecting || quitting) return;
   connecting = true;
   try {
     await promisify(execFile)('/usr/bin/codesign', [
@@ -174,6 +210,10 @@ else {
   app.on('activate', activate);
   app.on('before-quit', (event) => {
     if (!win || quitting) return;
+    if (updating) {
+      event.preventDefault();
+      return;
+    }
     if (
       dialog.showMessageBoxSync(win, {
         message: '退出 Buildr？',
@@ -186,6 +226,14 @@ else {
     else quitting = true;
   });
   void app.whenReady().then(() => {
+    if (
+      process.resourcesPath.startsWith('/Volumes/Buildr Installer') ||
+      process.resourcesPath.includes('/AppTranslocation/')
+    ) {
+      dialog.showErrorBox('请先安装 Buildr', '请将 Buildr 拖入“应用程序”，然后从那里打开。');
+      app.quit();
+      return;
+    }
     if (fs.existsSync(data) && fs.realpathSync(data) !== data) {
       dialog.showErrorBox('数据目录异常', '不能使用重定向的候选数据目录');
       app.quit();
@@ -222,7 +270,19 @@ else {
     });
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([
-        { role: 'appMenu' },
+        {
+          role: 'appMenu',
+          submenu: [
+            { role: 'about' },
+            { type: 'separator' },
+            { role: 'hide' },
+            { role: 'hideOthers' },
+            { role: 'unhide' },
+            { type: 'separator' },
+            { label: '退出并准备更新…', click: () => void exitForUpdate() },
+            { role: 'quit' },
+          ],
+        },
         { role: 'editMenu' },
         {
           label: '智能体',
@@ -298,7 +358,7 @@ else {
         const marker = path.join(home, 'introduced');
         if (!fs.existsSync(marker)) {
           dialog.showMessageBoxSync(win, {
-            message: 'Buildr 独立测试版',
+            message: '欢迎使用 Buildr',
             detail:
               '使用独立数据，不会自动带入开发版或 npm 版的账号和历史。缺少 Git、外部 Agent 或账号时，请安装对应工具或在账号页登录。',
           });
@@ -308,10 +368,10 @@ else {
       });
     page.on('render-process-gone', recover);
     setInterval(() => {
-      if (loaded && !connecting && !quitting)
+      if (!updating && loaded && !connecting && !quitting)
         void verify(target)
           .then((state) => {
-            if (loaded && !connecting && !quitting && backend?.token !== state.backend?.token) {
+            if (!updating && loaded && !connecting && !quitting && backend?.token !== state.backend?.token) {
               backend = state.backend;
               browser?.send({ backend, open: false });
             }

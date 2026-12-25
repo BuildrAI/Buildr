@@ -68,7 +68,20 @@ export async function verify(target: Target, request = fetch) {
   if (target.desktopId && !/^[a-f0-9]{64}$/.test(health.desktopSession || ''))
     throw Error('后台不支持桌面本地页面，请先安全退出旧后台');
   return {
-    ...(target.desktopId ? { backend: { origin, token: health.desktopSession as string } } : {}),
+    ...(target.desktopId
+      ? {
+          quitForUpdate: async () => {
+            const result = await request(origin + '/api/v1/app/quit-instance', {
+              method: 'POST',
+              headers: { 'x-buildr-instance': instance.secret },
+              redirect: 'error',
+              signal: AbortSignal.timeout(3000),
+            });
+            if (result.status !== 202) throw Error('后台拒绝退出');
+          },
+          backend: { origin, token: health.desktopSession as string },
+        }
+      : {}),
     origin,
     pid: instance.pid as number,
     idle: health.agentRuntime?.busy === false && health.agentRuntime.accepting === true,

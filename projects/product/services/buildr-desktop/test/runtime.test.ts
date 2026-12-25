@@ -68,3 +68,17 @@ test('只接受单字节探测返回的有效总量',()=>{
   assert.equal(rangeSize(206,'bytes 0-0/*'),0);
   assert.equal(rangeSize(206,null),0);
 });
+import {requestExit} from '../update.ts';
+test('更新只退出当前已核验、明确空闲的桌面实例', async t=>{
+ const data=await mkdtemp(path.join(tmpdir(),'desktop-update-'));t.after(()=>rm(data,{recursive:true}));
+ const target={source:'/product',data,desktopId:'id'};
+ const current={origin:'http://127.0.0.1:51515',token:'a'.repeat(64)};
+ const record={url:current.origin,pid:52,secret:'private',webProfile:{profile:'desktop',dataRoot:data},productIdentity:{installationIdentity:'id',channel:'desktop',runtime:{role:'desktop'},sourceRoot:target.source}};
+ await writeFile(path.join(data,'instance.json'),JSON.stringify(record));
+ let calls=0;
+ const attempt=(busy?:boolean,token=current.token)=>requestExit(target,current,async(url,opts)=>{
+ if(opts?.method==='POST'){calls++;assert.equal(url,current.origin+'/api/v1/app/quit-instance');assert.equal(new Headers(opts.headers).get('x-buildr-instance'),'private');return new Response(null,{status:202});}
+ return Response.json({...record,schemaVersion:'buildr.local-app-health/v1',status:'ready',desktopSession:token,agentRuntime:{busy,accepting:true}});
+ });
+ await assert.rejects(attempt());await assert.rejects(attempt(true));await assert.rejects(attempt(false,'b'.repeat(64)));assert.equal(calls,0);assert.equal(await attempt(false),52);assert.equal(calls,1);
+});

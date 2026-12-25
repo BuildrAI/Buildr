@@ -1,26 +1,30 @@
 ---
 name: buildr-release
-description: 准备、检查、发布或恢复 Buildr Development 主包版本时使用，默认候选版指公开 RC；也承接明确指定的 Harness、DSH 插件或联合发布，核对准确原包、授权与恢复事实。
+description: 准备、检查、发布或恢复 Buildr。默认仅将桌面 DMG 发布到 GitHub Releases；仅明确指定时发布 npm CLI、Harness、DSH 插件或联合包。
 ---
 
 # Buildr 发布
 
 本技能只用于 Buildr 自举工作空间，不随 npm 包分发。先读唯一发布流程正文 `projects/product/knowledge/docs/flows/open-source-release.md`。人决定发布目标、验证范围及公开授权；智能体按现场事实推进。
 
-## 先区分用户意图
+## 默认：桌面应用
+
+“发布 Buildr”、候选版、RC 均只走桌面预发布。按发布流程的桌面章节执行，准备不公开，发布需要明确授权。使用 `scripts/desktop-release.ts` 检查与回读，不调用 npm 发布流程。桌面受阻不得回退到 CLI。
+
+## 仅明确要求 npm 时使用以下流程
 
 - **检查**：只读核对具体版本、来源、原包和运行，不写入。
 - **准备、验包、不公开**：验收并保全候选，不采用主线、不公开；明确只到验包时用 `prepare --stop-after candidate`。
 - **发布 RC 或新候选版**：默认目标是公开发布 RC，不把内部候选准备报成完成。新的公开写入必须有准确目标、版本、内容及授权，并满足平台审批与原包分发证据。
 - **恢复**：核对现存选择与已发生效果，沿用范围未变的授权，只补缺失阶段。上传结果未知只回读，不重发、不重制包。
 
-默认是 **Buildr Development**（`@buildr-ai/buildr`，目标 `buildr`），主包包含所需 Harness，不等于独立发布 Harness。仅在明确指定时处理 DSH 插件或联合发布；独立 Harness 与其 DSH 插件必须显式选择专属目标，不沿用旧插件选择。分发许可和支持平台以准确原包证据为准，不以替身、源码声明或另一平台结果代替。
+显式 CLI 目标是 **Buildr Development**（`@buildr-ai/buildr`，目标 `buildr`），主包包含所需 Harness，不等于独立发布 Harness。仅在明确指定时处理 DSH 插件或联合发布；独立 Harness 与其 DSH 插件必须显式选择专属目标，不沿用旧插件选择。分发许可和支持平台以准确原包证据为准，不以替身、源码声明或另一平台结果代替。
 
 ## 独立 Harness 与 DSH 插件首发及更新
 
 独立目标为 `harness`（`@buildr-ai/buildr-harness`）、`dsh-buildr-harness`（`@buildr-ai/dsh-buildr-harness`）和 `dsh-buildr`（`@buildr-ai/dsh-buildr`）。从规范检出的仓库根以项目 Node 运行 `node skills/buildr-release/scripts/harness-release.ts --help` 或统一编排入口 `node skills/buildr-release/scripts/harness-release-runner.ts --help`（支持 `preflight|prepare|handoff|admit|preserve|publish|readback|cleanup`），按[独立目标流程](../../projects/product/knowledge/docs/flows/open-source-release.md#独立-harness-与-dsh-插件)准备/读取原包、验包、交接和受保护公开。Harness 与 `dsh-buildr-harness` 联合桌面验收使用 `projects/product/services/buildr-harness-dsh-plugin/tools/verify-desktop-pair.ts`。未提交实现的本机 `--rehearsal` 永不进入公开。各个独立目标分别验收和记录，不要求 Development 跟发。`publish-harness.yml` 已拆开受保护上传（`publish`，`npm-production`）与无审批回读收口（`finalize`）；`readback` 不发起 npm 上传且不需要二次 `npm-production` 审批。
 
-## 日常执行顺序
+## npm 执行顺序
 
 1. **只读发布前预检与固定候选**：创建工作树前可运行 `node skills/buildr-release/scripts/release-preflight.ts --targets ...` 只读核对版本、变更日志、平台支持与第三方许可闭环。再以冻结检出为准，核对包、版本、分支、提交、比较基线和准确对端；不跟随移动中的 `dev`，也不消费外部活跃检出的验证规则。冻结后源码变化须重新核对身份和证明，不能覆盖原证据。
 2. **本机检查、制包、验包**：新主包用 `buildr.local-package/v1`。采用同轮仍适用的源码证明，独立失败收齐后再修复；补失败、未执行或实际失效项。不在验证中改源码。只制一份原包，做通用及本机系统验收；本机验包用实际 Node `24.15.0`。插件或联合候选由插件入口在本机准备准确 SDK 并验收。缓存不能代替检查。

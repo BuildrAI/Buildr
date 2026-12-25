@@ -48,9 +48,15 @@ Buildr currently supports Codex and DSH integration and native session linking. 
 
 ## Get started
 
-The official package is `@buildr-ai/buildr`, currently supported on macOS and Windows. You can use it through the launcher or a browser. Regular use does not require cloning this repository or learning commands first.
+### macOS · Apple Silicon (recommended)
 
-### 1. Install Buildr
+Download `Buildr-<version>-arm64.dmg` from a desktop pre-release on [GitHub Releases](https://github.com/BuildrAI/Buildr/releases) when available. Drag Buildr to Applications, eject the image and launch from Applications. No global Node or npm required. Connect an agent in Settings; downloads and sign-in require internet access.
+
+These builds are ad hoc signed, not notarized. Check the source and SHA256SUMS. If macOS cannot verify the developer, use [Apple’s per-app approval](https://support.apple.com/en-us/102445) only if you trust the download. Stop if the app is reported damaged or blocked by policy.
+
+Save your work and finish tasks before updating. Choose **Buildr → 退出并准备更新** and wait for confirmed exit before replacing the app. Normal ⌘Q leaves services running. For older builds without this menu, restart the Mac without reopening windows and replace before launching. Existing standalone data is retained separately from Dev and CLI accounts.
+
+### Optional: CLI and launcher (macOS / Windows)
 
 In an agent tool that can work with local files and run commands, such as Codex or DSH, give it the following request:
 
