@@ -1,0 +1,202 @@
+import { app, BrowserWindow, dialog, Menu, shell } from 'electron';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
+import { verify } from './runtime.ts';
+declare const DESKTOP_ID: string;
+const home = path.join(os.homedir(), 'Library', 'Application Support', 'Buildr Desktop Candidate');
+const data = path.join(os.homedir(), 'Library', 'Application Support', 'Buildr Candidate');
+const source = path.join(process.resourcesPath, 'product');
+const target = { source, data, desktopId: DESKTOP_ID };
+const log = path.join(home, 'desktop.log');
+app.setPath('userData', home);
+let win: BrowserWindow,
+  origin = '',
+  connecting = false,
+  quitting = false,
+  loaded = false;
+function start() {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of ['HOME', 'USER', 'TMPDIR', 'LANG', 'PATH', 'LOGNAME', 'SHELL']) env[key] = process.env[key];
+  env.BUILDR_APP_DATA_DIR = data;
+  env.BUILDR_PRODUCT_DATA_DIR = path.join(data, 'product-state');
+  const fd = fs.openSync(log, 'a', 0o600);
+  try {
+    const child = spawn(
+      path.join(process.resourcesPath, 'node'),
+      [path.join(source, 'bin/buildr.mjs'), 'web', '--no-open', '--port', '0'],
+      { env, cwd: home, detached: true, stdio: ['ignore', fd, fd] },
+    );
+    child.on('error', (e) => fs.appendFileSync(log, e.message + '\n'));
+    child.unref();
+    return child;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+let lastRecovery = 0;
+function recover() {
+  if (connecting || quitting || !loaded) return;
+  loaded = false;
+  if (Date.now() - lastRecovery < 60000) {
+    dialog.showMessageBoxSync(win, {
+      message: '连接反复中断',
+      detail: '自动恢复已暂停。请从窗口菜单查看日志，或按 ⌘R 重试。',
+    });
+    return;
+  }
+  lastRecovery = Date.now();
+  void connect();
+}
+async function connect() {
+  if (connecting || quitting) return;
+  connecting = true;
+  try {
+    await promisify(execFile)('/usr/bin/codesign', [
+      '--verify',
+      '--deep',
+      '--strict',
+      path.resolve(process.resourcesPath, '../..'),
+    ]);
+    let child: ReturnType<typeof start> | undefined;
+    try {
+      await verify(target);
+    } catch (e) {
+      if (
+        fs.existsSync(path.join(data, 'instance.json')) &&
+        (e as { cause?: NodeJS.ErrnoException }).cause?.code !== 'ECONNREFUSED'
+      )
+        throw e;
+      child = start();
+    }
+    const until = Date.now() + 60000;
+    while (!quitting) {
+      const state = await verify(target).catch((e) => {
+        if (Date.now() > until || child?.exitCode) throw Error('后台未就绪：' + e.message);
+        return null;
+      });
+      if (!state) {
+        await delay(400);
+        continue;
+      }
+      const previous = win.webContents.getURL();
+      origin = state.origin;
+      await win.loadURL(URL.parse(previous)?.origin === origin ? previous : origin);
+      loaded = true;
+      break;
+    }
+  } catch (e) {
+    loaded = false;
+    if (!quitting) {
+      const message = e instanceof Error ? e.message : '连接中断';
+      fs.appendFileSync(log, message + '\n', { mode: 0o600 });
+      const choice = dialog.showMessageBoxSync(win, {
+        message: '无法连接 Buildr',
+        detail: message,
+        buttons: ['重试', '显示日志', '稍后'],
+        cancelId: 2,
+      });
+      if (choice === 0) setTimeout(connect, 100);
+      if (choice === 1) shell.showItemInFolder(log);
+    }
+  } finally {
+    connecting = false;
+  }
+}
+function activate() {
+  if (win) {
+    win.show();
+    win.focus();
+  }
+}
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', activate);
+  app.on('activate', activate);
+  app.on('before-quit', (event) => {
+    if (!win || quitting) return;
+    if (
+      dialog.showMessageBoxSync(win, {
+        message: '退出 Buildr？',
+        detail: '未保存的输入可能丢失。仅退出桌面窗口，后台和运行中的任务会保留。',
+        buttons: ['取消', '退出'],
+        cancelId: 0,
+      }) !== 1
+    )
+      event.preventDefault();
+    else quitting = true;
+  });
+  void app.whenReady().then(() => {
+    if (fs.existsSync(data) && fs.realpathSync(data) !== data) {
+      dialog.showErrorBox('数据目录异常', '不能使用重定向的候选数据目录');
+      app.quit();
+      return;
+    }
+    fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+    win = new BrowserWindow({
+      width: 1440,
+      height: 920,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        partition: 'persist:candidate',
+      },
+    });
+    const page = win.webContents;
+    page.session.setPermissionRequestHandler((_w, _p, done) => done(false));
+    page.setWindowOpenHandler(({ url }) => {
+      if (URL.parse(url)?.protocol === 'https:') void shell.openExternal(url);
+      return { action: 'deny' };
+    });
+    const guard = (e: Electron.Event, url: string) => {
+      if (!origin || URL.parse(url)?.origin !== origin) e.preventDefault();
+    };
+    page.on('will-navigate', guard);
+    page.on('will-redirect', guard);
+    win.on('close', (e) => {
+      if (!quitting) {
+        e.preventDefault();
+        win.hide();
+      }
+    });
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        { role: 'appMenu' },
+        { role: 'editMenu' },
+        {
+          label: '窗口',
+          submenu: [
+            { role: 'close' },
+            { label: '刷新或重试', accelerator: 'Cmd+R', click: () => void connect() },
+            { label: '显示日志', click: () => shell.showItemInFolder(log) },
+          ],
+        },
+      ]),
+    );
+    void win
+      .loadURL(
+        'data:text/html;charset=utf-8,' +
+          encodeURIComponent('<main style="font:18px system-ui;margin:15%">正在连接 Buildr…</main>'),
+      )
+      .then(() => {
+        const marker = path.join(home, 'introduced');
+        if (!fs.existsSync(marker)) {
+          dialog.showMessageBoxSync(win, {
+            message: 'Buildr 独立测试版',
+            detail:
+              '使用独立数据，不会自动带入开发版或 npm 版的账号和历史。缺少 Git、外部 Agent 或账号时，请安装对应工具或在账号页登录。',
+          });
+          fs.writeFileSync(marker, '1');
+        }
+        void connect();
+      });
+    page.on('render-process-gone', recover);
+    setInterval(() => {
+      if (loaded && !connecting && !quitting) void verify(target).catch(recover);
+    }, 5000).unref();
+  });
+}

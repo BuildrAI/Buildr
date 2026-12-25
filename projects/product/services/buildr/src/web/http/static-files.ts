@@ -49,7 +49,7 @@ export function injectedIndexHtml(sessionToken: any, previewIdentity: any, webPr
     error.status = 503;
     throw error;
   }
-  const profile = ['released', 'development'].includes(webProfile?.profile) ? webProfile.profile : '';
+  const profile = ['released', 'development', 'desktop'].includes(webProfile?.profile) ? webProfile.profile : '';
   return fs.readFileSync(indexPath, 'utf8')
     .replace('__BUILDR_SESSION_TOKEN__', sessionToken)
     .replace('__BUILDR_PREVIEW_IDENTITY__', previewIdentity ? encodeURIComponent(JSON.stringify(previewIdentity)) : '')

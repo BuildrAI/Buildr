@@ -12,10 +12,10 @@ export const pagePinRoutePattern = '^(?:overview|workspace-overview|projects|ser
 const pagePinRoute = new RegExp(pagePinRoutePattern);
 const savedRevision = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-type Profile = { profile: 'development' | 'released'; dataRoot: string };
+type Profile = { profile: 'development' | 'released' | 'desktop'; dataRoot: string };
 
 function fileFor(profile: Profile | null, workspaceId: string): string {
-  if (!profile || !['development', 'released'].includes(profile.profile) || typeof profile.dataRoot !== 'string' || !path.isAbsolute(profile.dataRoot) || !isWorkspaceId(workspaceId)) {
+  if (!profile || !['development', 'released', 'desktop'].includes(profile.profile) || typeof profile.dataRoot !== 'string' || !path.isAbsolute(profile.dataRoot) || !isWorkspaceId(workspaceId)) {
     throw Object.assign(new Error('当前 Buildr 本机配置无法保存页面固定偏好。'), { code: 'page_pins_profile_unavailable', status: 409 });
   }
   return path.join(profile.dataRoot, 'page-pins', profile.profile, workspaceId.toLowerCase() + '.json');

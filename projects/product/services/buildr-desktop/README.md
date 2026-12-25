@@ -29,3 +29,11 @@ npm run dev
 用户目录为 ~/Library/Application Support/Buildr Desktop Dev，dev.log 记录从此应用拉起的服务输出。~/Library/Application Support/Buildr Dev/development-live.json 可检查准备、切换与失败状态。instance.json 含秘密，请勿粘贴或提交。端口占用时核对服务归属；不强杀其他实例。正式验收应另用主程序实际托管的构建产物，热更新不能替代正式验包。
 
 手工回归：双击启动 → 启用热更新 → 编辑主题样式确认 HMR → 修改并撤销后端代码确认两次恢复 → 再验 HMR → 快速重启外壳核对后台 PID 不变 → 核对仍连接 4458。勿在有未保存输入或关键任务时执行切换实验。
+
+## 本地独立测试版（P0b）
+
+Apple Silicon macOS，构建机使用 Node 24.21.0。按 preparation.yml 准备 Harness 和 Buildr 前后端后，在本目录执行 `npm ci`，确认 Electron 42.11.16 已安装（如 npm 跳过下载，运行 `node node_modules/electron/install.js`），再执行 `npm run package:app`。输出 `.dev/Buildr.app`，不会覆盖旧包。仅作本地测试，临时签名不证明发布者身份。可在首次启动前移到用户应用程序目录。
+
+双击打开；使用 Application Support 下独立的 Buildr Candidate 和 Buildr Desktop Candidate。未配置外部工具或账号时在设置中补齐。不要向测试版导入正在使用的工作空间。关窗隐藏，⌘R 重新核验并刷新，⌘Q 提示后只退出外壳；未发送草稿为会话级，完整退出前请自行保存。后台保留，不能在它仍使用包内文件时移动、替换或删除该应用。窗口菜单可重试或定位日志。不支持 npm 覆盖更新。
+
+验收：用隔离主目录及仅系统 PATH 启动移出检出的应用，验证单实例、取消退出、恢复窗口和持久化。用隔离的空对话和设置检验后台重启后回读，不发送真实指令。另在全新 macOS 用户下验证 Finder 首启；隔离目录不能替代该项。真实供应商登录和公开分发不在此验证范围内。

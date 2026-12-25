@@ -127,6 +127,6 @@ export function readCurrentProductIdentity(options: { includeRuntimeIdentity?: b
     installationIdentity: origin.ownershipIdentity,
     sourceCommit: origin.channel === 'development' || formal ? origin.sourceCommit : payload?.sourceCommit || origin.sourceCommit,
     ...(origin.channel === 'development' && includeRuntimeIdentity ? { developmentRuntimeIdentity: origin.developmentRuntimeIdentity } : {}),
-    ...(origin.channel === 'development' ? { sourceRoot: origin.sourceRoot || origin.installUnit } : {}),
+    ...(['desktop', 'development'].includes(origin.channel) ? { sourceRoot: origin.sourceRoot || origin.installUnit } : {}),
   });
 }

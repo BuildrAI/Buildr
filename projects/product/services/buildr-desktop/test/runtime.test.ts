@@ -41,3 +41,21 @@ test('核验实际回执，不能仅凭本地记录复用旧实例', async conte
     assert.fail('不得向错误实例发送凭据');
   }), /其他检出/);
 });
+
+test('独立应用只复用同一安装，拒绝异源记录和换代后的错误回执', async context => {
+  const data = await mkdtemp(path.join(tmpdir(), 'buildr-candidate-'));
+  context.after(() => rm(data, {recursive: true}));
+  const target = {source: '/bundle/product', data, desktopId: 'expected'};
+  const record = {
+    url: 'http://127.0.0.1:51515', pid: 123, secret: 'fixture',
+    webProfile: {profile: 'desktop', dataRoot: data},
+    productIdentity: {sourceRoot: target.source, channel: 'desktop', runtime: {role: 'desktop'}, installationIdentity: target.desktopId},
+  };
+  await writeFile(path.join(data, 'instance.json'), JSON.stringify(record));
+  await assert.rejects(verify({...target,desktopId:'other'},async()=>assert.fail('不得发送凭据')), /来源/);
+  const probe = (installationIdentity:string) => verify(target,async()=>Response.json({
+    ...record, schemaVersion:'buildr.local-app-health/v1',status:'ready',productIdentity:{...record.productIdentity,installationIdentity},
+  }));
+  assert.equal((await probe('expected')).pid,123);
+  await assert.rejects(probe('other'), /身份/);
+});

@@ -6,7 +6,7 @@ import path from 'node:path';
 import process from 'node:process';
 
 export const WEB_PROFILE_SCHEMA = 'buildr.web-profile/v1';
-export const WEB_PROFILE_NAMES = Object.freeze(['released', 'development']);
+export const WEB_PROFILE_NAMES = Object.freeze(['released', 'development', 'desktop']);
 export const DEVELOPMENT_SOURCE_SCHEMA = 'buildr.development-source/v1';
 export const DEVELOPMENT_SOURCE_FILENAME = 'development-source.json';
 
@@ -39,6 +39,7 @@ function sameFilesystemPath(left: any, right: any) {
 export function webProfileName(productIdentity: any) {
   const channel = productIdentity?.channel || 'unknown';
   const role = runtimeRole(productIdentity);
+  if (channel === 'desktop' && role === 'desktop') return 'desktop';
   if (channel === 'npm' && role === 'host') return 'released';
   if (channel === 'development' && role === 'development') return 'development';
   const error: Error & Record<string, any> = new Error(`Buildr Web product identity不受支持：channel=${channel}, runtimeRole=${role}。`);
@@ -50,6 +51,7 @@ export function webProfileName(productIdentity: any) {
 
 export function defaultWebDataRoot(profile: any, options: any = {}) {
   if (!WEB_PROFILE_NAMES.includes(profile)) throw new Error(`Unsupported Buildr Web profile: ${profile}.`);
+  if (profile === 'desktop') return path.join(options.home || os.homedir(), 'Library', 'Application Support', 'Buildr Candidate');
   return defaultHarnessDataRoot(profile,options);
 }
 
@@ -62,6 +64,7 @@ export function resolveWebProfile(productIdentity: any, options: any = {}) {
     : env.BUILDR_APP_DATA_DIR
       ? resolvePath(env.BUILDR_APP_DATA_DIR, platform)
       : defaultWebDataRoot(profile, options);
+  if (profile === 'desktop' && dataRoot !== defaultWebDataRoot(profile, options)) throw new Error('桌面数据目录不匹配');
   const channel = productIdentity.channel;
   const role = runtimeRole(productIdentity);
   const rootIdentity = sha256(resolvePath(dataRoot, platform));
@@ -79,11 +82,11 @@ export function resolveWebProfile(productIdentity: any, options: any = {}) {
 }
 
 export function oppositeWebProfile(profile: any, productIdentity: any, options: any = {}) {
-  const opposite = profile.profile === 'released' ? 'development' : 'released';
+  const opposite = profile.profile === 'released' || (profile.profile === 'desktop' && options.desktopPeer === 'development') ? 'development' : 'released';
   const channel = opposite === 'released' ? 'npm' : 'development';
   const role = opposite === 'released' ? 'host' : 'development';
   const env = options.env || process.env;
-  const isolatedPeerRoot = env.BUILDR_APP_DATA_DIR
+  const isolatedPeerRoot = profile.profile !== 'desktop' && env.BUILDR_APP_DATA_DIR
     ? path.join(resolvePath(env.BUILDR_APP_DATA_DIR, options.platform || process.platform), '.peer', opposite)
     : null;
   return resolveWebProfile({ ...productIdentity, channel, runtime: { ...(productIdentity?.runtime || {}), role } }, {

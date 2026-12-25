@@ -57,7 +57,7 @@ type PreviewIdentity = {
   reuse?: { source: string; facets: string[] };
 };
 
-type WebProfile = 'released' | 'development';
+type WebProfile = 'released' | 'development' | 'desktop';
 
 type WorkspaceEntry = {
   status: string;
@@ -77,7 +77,7 @@ function readPreviewIdentity(): PreviewIdentity | null {
 
 function readWebProfile(): WebProfile | null {
   const profile = document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content');
-  return profile === 'released' || profile === 'development' ? profile : null;
+  return profile === 'released' || profile === 'development' || profile === 'desktop' ? profile : null;
 }
 
 function productTitle(webProfile: WebProfile | null): string {
@@ -533,15 +533,17 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
             {!isGlobal ? <Button className="shell-menu-toggle" aria-label="打开导航菜单" icon={<MenuOutlined />} onClick={() => setNavigationOpen(true)} /> : null}
             {desktopMode && desktopSidebar && mode === 'workspace' ? <Button type="text" className="harness-workspace-toggle" title="切换 DSH 工作区侧栏" aria-label="切换 DSH 工作区侧栏" icon={<WorkspacePanelIcon open={false} />} onClick={toggleDesktopRightSidebar} /> : null}
             <InstallationInfoDialog open={installationInfoOpen} onClose={() => setInstallationInfoOpen(false)} />
-            <UpdateEntry ref={updateEntryRef} enabled checkOnly={Boolean(preview)} openAgentAction={openAgentAction} onCompleted={webProfile === 'development' ? devUpdateCompleted : undefined} />
+            <UpdateEntry ref={updateEntryRef} enabled={webProfile !== 'desktop'} checkOnly={Boolean(preview)} openAgentAction={openAgentAction} onCompleted={webProfile === 'development' ? devUpdateCompleted : undefined} />
             <Dropdown
               menu={{ items: [
                 ...(desktopMode ? [{ key: 'return-dsh', label: <span id="return-buildr-dsh">返回 DSH</span>, onClick: () => desktopReturnToHost()?.() }, { type: 'divider' as const }] : []),
                 { key: 'installation-info', icon: <InfoCircleOutlined />, label: '安装信息', onClick: () => setInstallationInfoOpen(true) },
+                ...(webProfile === 'desktop' ? [{ key: 'desktop-info', disabled: true, label: '独立测试版 · 通过桌面应用更新和退出' }] : [
                 { key: 'check-update', icon: <SyncOutlined />, label: <span id="check-buildr-update">检查更新…</span>, onClick: () => updateEntryRef.current?.check() },
                 { key: 'restart', icon: <PoweroffOutlined />, disabled: Boolean(preview), title: preview ? '托管预览由开发工具重新启动' : undefined, label: <span id="restart-buildr">重启 Buildr</span>, onClick: () => { void restart(); } },
                 { key: 'restart-agent', icon: <SyncOutlined />, disabled: Boolean(preview) || agentRestarting, label: <span id="restart-buildr-harness">重启 Agent 执行服务</span>, onClick: () => { void restartAgent(); } },
                 { key: 'quit', danger: true, icon: <CloseCircleOutlined />, label: <span id="quit-buildr">退出 Buildr</span>, onClick: () => { void quit(); } },
+                ]),
               ] }}
               trigger={['hover']} placement="bottomRight"
             >

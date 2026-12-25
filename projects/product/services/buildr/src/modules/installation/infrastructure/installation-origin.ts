@@ -13,8 +13,8 @@ import {
 } from '../../../infrastructure/product-resources/index.ts';
 
 export const INSTALLATION_ORIGIN_SCHEMA = 'buildr.installation-origin/v2';
-export const INSTALLATION_CHANNELS = Object.freeze(['npm', 'development', 'unknown']);
-export const RUNTIME_ROLES = Object.freeze(['host', 'workspace', 'development', 'unknown']);
+export const INSTALLATION_CHANNELS = Object.freeze(['npm', 'development', 'desktop', 'unknown']);
+export const RUNTIME_ROLES = Object.freeze(['host', 'workspace', 'development', 'desktop', 'unknown']);
 export const BUILDR_PROTOCOL_IDENTITY = 'buildr.web-protocol/v1';
 
 const RECEIPT_KEYS = Object.freeze([
@@ -75,6 +75,7 @@ export function validateInstallationOrigin(value: any) {
   if (!RUNTIME_ROLES.slice(0, -1).includes(value.runtimeRole)) throw new Error(`Unsupported runtime role: ${value.runtimeRole}.`);
   if ((value.channel === 'npm') !== (value.runtimeRole === 'host')) throw new Error('npm installation origin must use the host runtime role.');
   if ((value.channel === 'development') !== (value.runtimeRole === 'development')) throw new Error('Development installation origin must use the development runtime role.');
+  if ((value.channel === 'desktop') !== (value.runtimeRole === 'desktop')) throw new Error('Desktop runtime role mismatch.');
   for (const field of ['package', 'version', 'protocolIdentity', 'installUnit', 'ownershipIdentity']) text(value[field], field);
   for (const field of ['applicationPayloadDigest', 'sourceCommit', 'sourceTag']) text(value[field], field, { nullable: true });
   if (value.package !== '@buildr-ai/buildr') throw new Error(`Unexpected installation package: ${value.package}.`);
@@ -184,12 +185,27 @@ export function readCurrentInstallationOrigin(productRoot: any, options: any = {
   let metadata;
   try { metadata = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')); } catch { metadata = null; }
   if (metadata?.name !== '@buildr-ai/buildr' || !metadata?.version) return unknownOrigin(metadata, ['当前 product root 没有有效的 @buildr-ai/buildr package identity。']);
+  if (root.endsWith('.app/Contents/Resources/product')) {
+    try {
+      const file = path.join(root, 'installation-origin.json');
+      const value = validateInstallationOrigin(readJson(file));
+      if (value.channel !== 'desktop' || value.installUnit !== 'ai.buildr.desktop.candidate'
+          || !value.applicationPayloadDigest || value.version !== metadata.version
+          || fs.realpathSync(root) !== root || fs.realpathSync(file) !== file
+          || process.execPath !== path.resolve(root, '../node') || fs.realpathSync(process.execPath) !== process.execPath
+          || process.argv[1] !== path.join(root, 'bin/buildr.mjs') || process.env.BUILDR_INSTALLATION_IDENTITY) {
+        throw new Error('桌面安装来源不匹配');
+      }
+      return Object.freeze({...value, sourceRoot: root, receipt: {authority: 'desktop', file}});
+    } catch (error: any) { return unknownOrigin(metadata, [error.message]); }
+  }
   const invalid: any[] = [];
   for (const candidate of receiptCandidates(root, options)) {
     const raw = readJson(candidate.file);
     if (!raw) continue;
     try {
       const value = validateInstallationOrigin(raw);
+      if (value.channel === 'desktop') throw new Error('Desktop origin outside bundle.');
       if (value.channel === 'npm') {
         const payloadManifest = options.payloadManifest
           ? validateApplicationPayloadManifest(options.payloadManifest)

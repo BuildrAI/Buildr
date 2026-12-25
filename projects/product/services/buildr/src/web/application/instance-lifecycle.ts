@@ -217,6 +217,8 @@ export function registerWebInstanceLifecycle(runtime: WebRuntime, options: WebLi
       if (!profilesMatch(observedProfile, webProfile)) {
         throw codedError(`当前Data Root中的健康Buildr Web属于另一产品身份；请先通过旧实例公开退出动作停止，再启动${webProfile.profile}实例。`, 'web_instance_profile_conflict', 409, { expected: webProfile, actual: observedProfile });
       }
+      if (webProfile.profile === 'desktop' && (!productIdentity.installationIdentity || healthy.productIdentity?.installationIdentity !== productIdentity.installationIdentity
+          || healthy.productIdentity?.sourceRoot !== productIdentity.sourceRoot)) throw codedError('桌面实例不属于当前安装。', 'desktop_instance_conflict');
       const healthyProtocol = healthy.productIdentity?.protocolIdentity
         || healthy.launcherIdentity?.protocolIdentity
         || (healthy.launcherIdentity?.protocolVersion ? `buildr.web-protocol/v${healthy.launcherIdentity.protocolVersion}` : null);

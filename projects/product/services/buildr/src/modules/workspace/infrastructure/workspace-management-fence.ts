@@ -11,7 +11,7 @@ const OWNER_SCHEMA = 'buildr.workspace-web-management-owner/v1';
 const PREVIEW_SCHEMA = 'buildr.local-app-preview/v1';
 
 type WebProfile = {
-  profile: 'released' | 'development';
+  profile: 'released' | 'development' | 'desktop';
   channel: string;
   runtimeRole: string;
   identity: string;
@@ -75,7 +75,8 @@ function validateOwner(value: any) {
   const fields = ['channel', 'profile', 'profileIdentity', 'runtimeRole', 'schemaVersion'];
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== fields.sort().join(',')) throw new Error('management owner fields are invalid');
   if (value.schemaVersion !== OWNER_SCHEMA) throw new Error('management owner schema is unsupported');
-  if (!['released', 'development'].includes(value.profile)) throw new Error('management owner profile is unsupported');
+  if (!['released', 'development', 'desktop'].includes(value.profile)) throw new Error('management owner profile is unsupported');
+  if ((value.profile === 'desktop') !== (value.channel === 'desktop' && value.runtimeRole === 'desktop')) throw new Error('management owner desktop identity is inconsistent');
   if ((value.profile === 'released') !== (value.channel === 'npm' && value.runtimeRole === 'host')) throw new Error('management owner released identity is inconsistent');
   if ((value.profile === 'development') !== (value.channel === 'development' && value.runtimeRole === 'development')) throw new Error('management owner development identity is inconsistent');
   if (typeof value.profileIdentity !== 'string' || !/^sha256-[a-f0-9]{64}$/.test(value.profileIdentity)) throw new Error('management owner profile identity is invalid');
@@ -127,10 +128,10 @@ export function registerWorkspaceManagementFence(runtime: WorkspaceManagementFen
     return path.join(canonicalRoot(targetRoot), '.buildr', 'local', 'web-management.json');
   }
 
-  function peerRegistry(profile: any) {
-    const peerName = profile.profile === 'released' ? 'development' : 'released';
+  function peerRegistry(profile: WebProfile, checkDevelopment = false) {
+    const peerName = checkDevelopment || profile.profile === 'released' ? 'development' : 'released';
     const peer = options.peerProfiles?.[peerName]
-      || resolveOppositeWebProfile(profile, runtime.currentProductIdentity(), options.webProfileOptions);
+      || resolveOppositeWebProfile(profile, runtime.currentProductIdentity(), checkDevelopment ? {...options.webProfileOptions, desktopPeer: peerName} : options.webProfileOptions);
     const file = path.join(peer.dataRoot, 'workspace-registry.json');
     return { profile: peer, observation: runtime.readWorkspaceRegistryFile(file) };
   }
@@ -142,7 +143,11 @@ export function registerWorkspaceManagementFence(runtime: WorkspaceManagementFen
   }
 
   function assertNoPeerRegistration(identity: any, profile: any, claimed = false) {
-    const peer = peerRegistry(profile);
+    if (profile.profile === 'desktop') checkPeer(identity, profile, claimed, peerRegistry(profile, true));
+    return checkPeer(identity, profile, claimed, peerRegistry(profile));
+  }
+
+  function checkPeer(identity: any, profile: WebProfile, claimed: boolean, peer: ReturnType<typeof peerRegistry>) {
     if (peer.observation.status === 'invalid') {
       if (claimed) return peer;
       throw managementError('workspace_management_peer_registry_invalid', '对侧Workspace registry损坏，当前操作保持fail closed。', {
