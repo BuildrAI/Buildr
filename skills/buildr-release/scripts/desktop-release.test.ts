@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { release } from './desktop-release.ts';
 test('默认本地检查；仅指定原包可预发布，冲突不写、回读不重传', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-release-'));
@@ -16,7 +16,23 @@ test('默认本地检查；仅指定原包可预发布，冲突不写、回读�
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '1.2.3' }));
   fs.writeFileSync(path.join(dir, name), 'test');
   fs.writeFileSync(path.join(dir, 'SHA256SUMS'), `${sha}  ${name}\n`);
-  fs.writeFileSync(path.join(dir, 'source.json'), JSON.stringify({ commit, version: '1.2.3', sha256: sha }));
+  const pair = generateKeyPairSync('ed25519'),
+    publicKey = pair.publicKey.export({ format: 'pem', type: 'spki' });
+  const item = {
+    repo: 'BuildrAI/Buildr',
+    platform: 'darwin-arm64',
+    version: '1.2.3',
+    asset: 'Buildr-1.2.3-arm64.zip',
+    sha256: sha,
+    size: 4,
+  };
+  const signature = sign(null, Buffer.from(JSON.stringify(item)), pair.privateKey).toString('base64');
+  fs.writeFileSync(path.join(dir, item.asset), 'test');
+  fs.writeFileSync(path.join(dir, 'desktop-update.json'), JSON.stringify({ ...item, signature }));
+  fs.writeFileSync(
+    path.join(dir, 'source.json'),
+    JSON.stringify({ commit, publicKey, zipSha256: sha, version: '1.2.3', sha256: sha }),
+  );
   let writes = 0,
     corrupt = false;
   const run = (cmd: string, a: string[]) => {
@@ -32,12 +48,15 @@ test('默认本地检查；仅指定原包可预发布，冲突不写、回读�
     assert.equal(a[2], 'desktop-v1.2.3');
     if (a[1] === 'create') {
       assert.ok(a.includes('--prerelease') && a.includes('--latest=false'));
+      for (const file of [name, 'SHA256SUMS', item.asset, 'desktop-update.json'])
+        assert.ok(a.includes(path.join(dir, file)));
       writes++;
     } else if (a[1] === 'view') return JSON.stringify({ tagName: a[2], isDraft: false, isPrerelease: true });
     else {
       assert.equal(a[1], 'download');
       const temp = a[a.indexOf('--dir') + 1];
-      for (const file of [name, 'SHA256SUMS']) fs.copyFileSync(path.join(dir, file), path.join(temp, file));
+      for (const file of [name, 'SHA256SUMS', item.asset, 'desktop-update.json'])
+        fs.copyFileSync(path.join(dir, file), path.join(temp, file));
       if (corrupt) fs.writeFileSync(path.join(temp, name), 'bad');
     }
     return '';

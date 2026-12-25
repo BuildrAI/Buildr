@@ -3,7 +3,7 @@
   "productName": "Buildr Desktop Dev",
   "private": true,
   "type": "module",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "scripts": {
     "build": "node build.ts",
     "package:dmg": "npm --prefix ../buildr run build:web && node package-app.ts --dmg",

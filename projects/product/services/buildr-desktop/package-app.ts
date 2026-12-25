@@ -1,6 +1,7 @@
+import { zipName } from './feed.ts';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey } from 'node:crypto';
 import { execFileSync as run } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { buildSync } from 'esbuild';
@@ -11,6 +12,11 @@ const output = path.resolve(root, '.dev');
 const dmg = process.argv[2] === '--dmg';
 const version = createRequire(import.meta.url)('./package.json').version;
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('桌面版本须为 x.y.z');
+const publicPath = process.env.BUILDR_DESKTOP_PUBLIC_KEY;
+if (dmg && !publicPath) throw Error('请先指定 BUILDR_DESKTOP_PUBLIC_KEY（Ed25519 公钥文件）');
+const key = publicPath ? createPublicKey(fs.readFileSync(publicPath)) : null;
+if (key && key.asymmetricKeyType !== 'ed25519') throw Error('需要 Ed25519 公钥');
+const publicKey = key?.export({ type: 'spki', format: 'pem' });
 const dest = path.join(output, dmg ? `desktop-${version}` : 'Buildr.app');
 if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.versions.node !== '24.21.0')
   throw Error('需要 Apple Silicon macOS 和 Node 24.21.0');
@@ -154,6 +160,22 @@ try {
     )
       throw Error('非分发文件：' + entry);
   }
+  if (publicKey) {
+    fs.writeFileSync(path.join(assets, 'update-public.pem'), publicKey);
+    const helper = path.join(assets, 'install-update');
+    run('/usr/bin/clang', [
+      '-fobjc-arc',
+      '-arch',
+      'arm64',
+      '-mmacosx-version-min=12.0',
+      '-framework',
+      'AppKit',
+      path.join(root, 'install.m'),
+      '-o',
+      helper,
+    ]);
+    run('codesign', ['--force', '--sign', '-', helper]);
+  }
   run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
   run('codesign', ['--verify', '--deep', '--strict', bundle]);
   if (dmg) {
@@ -162,6 +184,9 @@ try {
     fs.mkdirSync(volume);
     fs.mkdirSync(release);
     fs.renameSync(bundle, path.join(volume, 'Buildr.app'));
+    const zip = path.join(release, zipName(version));
+    run('/usr/bin/ditto', ['-c', '-k', '--keepParent', path.join(volume, 'Buildr.app'), zip]);
+    const zipSha256 = run('shasum', ['-a', '256', zip], { encoding: 'utf8' }).split(' ')[0];
     fs.symlinkSync('/Applications', path.join(volume, 'Applications'));
     const name = `Buildr-${version}-arm64.dmg`;
     const image = path.join(release, name);
@@ -186,7 +211,13 @@ try {
       !git('status', '--porcelain', '--untracked-files=normal');
     fs.writeFileSync(
       path.join(release, 'source.json'),
-      JSON.stringify({ commit: clean ? commit : null, version, sha256: digest.split(' ')[0] }),
+      JSON.stringify({
+        commit: clean ? commit : null,
+        publicKey,
+        zipSha256,
+        version,
+        sha256: digest.split(' ')[0],
+      }),
     );
     fs.renameSync(release, dest);
   } else fs.renameSync(bundle, dest);

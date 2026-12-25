@@ -1,0 +1,118 @@
+import { createHash, createPublicKey, verify } from 'node:crypto';
+import fs from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+
+const repo = 'BuildrAI/Buildr';
+const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+export function newer(a: string, b: string) {
+  if (!versionPattern.test(a) || !versionPattern.test(b)) throw Error('无效桌面版本');
+  const right = b.split('.').map(Number);
+  return (
+    (a
+      .split('.')
+      .map((x, i) => Number(x) - right[i])
+      .find((n) => n !== 0) ?? 0) > 0
+  );
+}
+export const zipName = (version: string) => `Buildr-${version}-arm64.zip`;
+export function manifest(version: string, sha256: string, size: number) {
+  if (
+    !versionPattern.test(version) ||
+    !/^[a-f0-9]{64}$/.test(sha256) ||
+    !Number.isSafeInteger(size) ||
+    size < 1 ||
+    size > 1024 ** 3
+  )
+    throw Error('更新信息不合法');
+  return { repo, platform: 'darwin-arm64', version, asset: zipName(version), sha256, size };
+}
+export function authenticate(text: string, version: string, key: string) {
+  const pub = createPublicKey(key);
+  const { sha256, size, signature, ...rest } = JSON.parse(text);
+  const expected = manifest(version, sha256, size);
+  if (
+    pub.asymmetricKeyType !== 'ed25519' ||
+    typeof signature !== 'string' ||
+    Object.keys(rest).length !== 4 ||
+    !Object.entries(rest).every(
+      ([k, v]) => Object.hasOwn(expected, k) && expected[k as keyof typeof expected] === v,
+    ) ||
+    !verify(null, Buffer.from(JSON.stringify(expected)), pub, Buffer.from(signature, 'base64'))
+  )
+    throw Error('更新签名或来源无效');
+  return expected;
+}
+async function get(url: string, ms: number, request: typeof fetch) {
+  const response = await request(url, {
+    signal: AbortSignal.timeout(ms),
+    headers: { 'User-Agent': 'Buildr-Desktop' },
+  });
+  if (!response.ok || !response.body) throw Error(`GitHub 请求失败 (${response.status})`);
+  if (response.url) {
+    const dest = new URL(response.url);
+    if (
+      dest.protocol !== 'https:' ||
+      ![
+        'api.github.com',
+        'github.com',
+        'release-assets.githubusercontent.com',
+        'objects.githubusercontent.com',
+      ].includes(dest.hostname)
+    )
+      throw Error('非 GitHub 下载地址');
+  }
+  return response.body;
+}
+async function text(url: string, limit: number, request: typeof fetch) {
+  const parts: Buffer[] = [];
+  for await (const chunk of await get(url, 20000, request)) {
+    limit -= chunk.length;
+    if (limit < 0) throw Error('更新信息过大');
+    parts.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(parts).toString('utf8');
+}
+const base = (version: string) => `https://github.com/${repo}/releases/download/desktop-v${version}/`;
+export async function check(current: string, key: string, request = fetch) {
+  const releases = JSON.parse(
+    await text(`https://api.github.com/repos/${repo}/releases?per_page=100`, 8 * 1024 ** 2, request),
+  );
+  let version = current,
+    notes = '';
+  for (const r of releases) {
+    if (r.draft || !r.tag_name?.startsWith('desktop-v')) continue;
+    const v = r.tag_name.slice(9);
+    if (!versionPattern.test(v) || !newer(v, version)) continue;
+    version = v;
+    notes = String(r.body ?? '').slice(0, 500);
+  }
+  if (version === current) return null;
+  const item = authenticate(await text(base(version) + 'desktop-update.json', 8192, request), version, key);
+  return { ...item, notes };
+}
+export async function download(
+  item: ReturnType<typeof manifest>,
+  file: string,
+  progress: (fraction: number) => void,
+  request = fetch,
+) {
+  const body = await get(base(item.version) + zipName(item.version), 900000, request);
+  const hash = createHash('sha256');
+  let total = 0;
+  await pipeline(
+    Readable.from(
+      (async function* () {
+        for await (const chunk of body) {
+          total += chunk.length;
+          if (total > item.size) throw Error('更新包超过声明大小');
+          hash.update(chunk);
+          progress(total / item.size);
+          yield chunk;
+        }
+      })(),
+    ),
+    fs.createWriteStream(file, { flags: 'wx', mode: 0o600 }),
+  );
+  if (total !== item.size || hash.digest('hex') !== item.sha256) throw Error('更新包不完整或已损坏');
+}

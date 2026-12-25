@@ -1,0 +1,108 @@
+import { app, BrowserWindow, dialog, net } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { once } from 'node:events';
+import { check, download } from './feed.ts';
+const exec = promisify(execFile);
+let running = false;
+export async function performUpdate(
+  win: BrowserWindow,
+  record: string,
+  shutdown: () => Promise<void>,
+  silent: boolean,
+) {
+  if (running) return;
+  running = true;
+  let stage = '',
+    handedOff = false,
+    installing = false;
+  try {
+    const current = app.getVersion();
+    const root = path.resolve(process.resourcesPath, '../..');
+    if (!fs.existsSync(path.join(process.resourcesPath, 'update-public.pem')))
+      throw Error('本机构建未配置更新公钥，请使用发行版');
+    const key = fs.readFileSync(path.join(process.resourcesPath, 'update-public.pem'), 'utf8');
+    const request: typeof fetch = (url, opts) =>
+      net.fetch(url as string, { ...opts, credentials: 'omit', cache: 'no-store' });
+    const update = await check(current, key, request);
+    if (!update) {
+      if (!silent) await dialog.showMessageBox(win, { message: `Buildr ${current} 已是最新版本` });
+      return;
+    }
+    if (
+      (
+        await dialog.showMessageBox(win, {
+          message: `更新 Buildr ${current} → ${update.version}？`,
+          detail: `${update.notes}\n\n${Math.ceil(update.size / 1024 ** 2)} MB。请先保存输入。下载完成后若后台空闲，将退出并重启。`,
+          buttons: ['稍后', '立即更新'],
+          cancelId: 0,
+          defaultId: 1,
+        })
+      ).response !== 1
+    )
+      return;
+    installing = true;
+    if (path.basename(root) !== 'Buildr.app' || fs.realpathSync(root) !== root)
+      throw Error('请先将 Buildr.app 安装至可写的应用程序目录');
+    const original = fs.statSync(root, { bigint: true }).ino.toString();
+    stage = fs.mkdtempSync(path.join(path.dirname(root), '.buildr-update-'));
+    const zip = path.join(stage, 'update.zip'),
+      next = path.join(stage, 'Buildr.app');
+    let percent = -1;
+    await download(
+      update,
+      zip,
+      (f) => {
+        if (Math.floor(f * 100) !== percent) {
+          percent = Math.floor(f * 100);
+          win.setProgressBar(f);
+          win.setTitle(`正在下载 Buildr ${update.version} · ${percent}%`);
+        }
+      },
+      request,
+    );
+    win.setTitle('正在验证更新…');
+    await exec('/usr/bin/ditto', ['-x', '-k', zip, stage]);
+    fs.unlinkSync(zip);
+    if (fs.realpathSync(next) !== next) throw Error('更新路径不匹配');
+    const replacement = fs.statSync(next, { bigint: true }).ino.toString();
+    const plist = path.join(next, 'Contents/Info.plist');
+    for (const [field, value] of [
+      ['CFBundleIdentifier', 'ai.buildr.desktop.candidate'],
+      ['CFBundleShortVersionString', update.version],
+      ['CFBundleExecutable', 'Buildr'],
+    ]) {
+      const { stdout } = await exec('/usr/bin/plutil', ['-extract', field, 'raw', plist]);
+      if (stdout.trim() !== value) throw Error('更新应用身份或版本不匹配');
+    }
+    if (fs.readFileSync(path.join(next, 'Contents/Resources/update-public.pem'), 'utf8') !== key)
+      throw Error('更新密钥不匹配');
+    for (const bundle of [root, next])
+      await exec('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
+    await shutdown();
+    const helper = spawn(
+      path.join(process.resourcesPath, 'install-update'),
+      [String(process.pid), root, stage, record, original, replacement],
+      { detached: true, stdio: 'ignore', cwd: '/', env: { HOME: process.env.HOME, PATH: '/usr/bin:/bin' } },
+    );
+    await once(helper, 'spawn');
+    helper.unref();
+    handedOff = true;
+  } catch (error) {
+    if (!silent || installing)
+      dialog.showErrorBox(
+        '未完成更新',
+        `${error instanceof Error ? error.message : '请检查网络'}\n当前应用未替换。请检查任务或刷新后再试。`,
+      );
+  } finally {
+    running = false;
+    if (stage && !handedOff) fs.rmSync(stage, { force: true, recursive: true });
+    if (!win.isDestroyed()) {
+      win.setProgressBar(-1);
+      win.setTitle('Buildr');
+    }
+  }
+  return handedOff;
+}

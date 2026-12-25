@@ -54,7 +54,9 @@ Download `Buildr-<version>-arm64.dmg` from a desktop pre-release on [GitHub Rele
 
 These builds are ad hoc signed, not notarized. Check the source and SHA256SUMS. If macOS cannot verify the developer, use [Apple’s per-app approval](https://support.apple.com/en-us/102445) only if you trust the download. Stop if the app is reported damaged or blocked by policy.
 
-Save your work and finish tasks before updating. Choose **Buildr → 退出并准备更新** and wait for confirmed exit before replacing the app. Normal ⌘Q leaves services running. For older builds without this menu, restart the Mac without reopening windows and replace before launching. Existing standalone data is retained separately from Dev and CLI accounts.
+On builds with in-app updates, choose **Buildr → 检查更新…** or wait for the startup check. Save your work and finish tasks, then choose 立即更新 to download, verify and restart. macOS may still ask for approval. ZIP files are for the updater only.
+
+For 0.1.0 or manual upgrades, save your work and finish tasks first. Choose **Buildr → 退出并准备更新** and wait for confirmed exit before replacing the app. Normal ⌘Q leaves services running. For older builds without this menu, restart the Mac without reopening windows and replace before launching. Existing standalone data is retained separately from Dev and CLI accounts.
 
 ### Optional: CLI and launcher (macOS / Windows)
 

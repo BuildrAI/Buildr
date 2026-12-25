@@ -1,3 +1,4 @@
+import { authenticate, zipName } from '../../../projects/product/services/buildr-desktop/feed.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -24,17 +25,32 @@ export function release(args: string[], base = desktop, invoke = run) {
   const receipt = json(path.join(dir, 'source.json'));
   const gh = (...parameters: string[]) =>
     invoke('gh', ['release', ...parameters, '--repo', `github.com/${repo}`]);
-  function verify(directory: string) {
+  function digestOf(file: string) {
     const digest = createHash('sha256');
     const chunk = Buffer.alloc(1024 * 1024);
-    const fd = fs.openSync(path.join(directory, name), 'r');
+    const fd = fs.openSync(file, 'r');
     try {
       let n;
       while ((n = fs.readSync(fd, chunk))) digest.update(chunk.subarray(0, n));
     } finally {
       fs.closeSync(fd);
     }
-    const sha = digest.digest('hex');
+    return digest.digest('hex');
+  }
+  const archive = zipName(version),
+    update = 'desktop-update.json';
+  function verify(directory: string) {
+    const sha = digestOf(path.join(directory, name));
+    const text = fs.readFileSync(path.join(directory, update), 'utf8');
+    const item = authenticate(text, version, receipt.publicKey);
+    const zip = path.join(directory, archive);
+    if (
+      text !== fs.readFileSync(path.join(dir, update), 'utf8') ||
+      item.sha256 !== receipt.zipSha256 ||
+      item.size !== fs.statSync(zip).size ||
+      digestOf(zip) !== item.sha256
+    )
+      throw Error('更新包摘要不匹配');
     if (
       receipt.version !== version ||
       receipt.sha256 !== sha ||
@@ -70,6 +86,8 @@ export function release(args: string[], base = desktop, invoke = run) {
       tag,
       path.join(dir, name),
       path.join(dir, 'SHA256SUMS'),
+      path.join(dir, archive),
+      path.join(dir, update),
       '--target',
       commit,
       '--prerelease',
@@ -77,7 +95,7 @@ export function release(args: string[], base = desktop, invoke = run) {
       '--title',
       `Buildr ${version} · macOS arm64`,
       '--notes',
-      `${changes}\n\nApple Silicon：下载 DMG，核对 SHA256SUMS，将 Buildr 拖入应用程序。更新前选择「退出并准备更新」。临时签名，未经 Apple 公证；仅在信任来源时按 https://support.apple.com/zh-cn/102445 单独允许打开。`,
+      `${changes}\n\nApple Silicon：下载 DMG，核对 SHA256SUMS，将 Buildr 拖入应用程序。首次安装用 DMG，ZIP 仅供更新器使用。支持一键更新的版本请选「检查更新」。临时签名，未经 Apple 公证；仅在信任来源时按 https://support.apple.com/zh-cn/102445 单独允许打开。`,
     );
   }
   const info = JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease'));
@@ -90,7 +108,20 @@ export function release(args: string[], base = desktop, invoke = run) {
     throw Error('远端标签或发布状态不符');
   const temp = fs.mkdtempSync(path.join(dir, 'readback-'));
   try {
-    gh('download', tag, '--pattern', name, '--pattern', 'SHA256SUMS', '--dir', temp);
+    gh(
+      'download',
+      tag,
+      '--pattern',
+      name,
+      '--pattern',
+      'SHA256SUMS',
+      '--pattern',
+      archive,
+      '--pattern',
+      update,
+      '--dir',
+      temp,
+    );
     verify(temp);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });

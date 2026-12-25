@@ -1,3 +1,4 @@
+import { performUpdate } from './desktop-updater.ts';
 import { prepareUpdate } from './update.ts';
 import { app, BrowserWindow, dialog, Menu, shell, protocol } from 'electron';
 import { execFile, spawn, fork } from 'node:child_process';
@@ -15,8 +16,37 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 let updating = false;
+let checking = false;
+let checked = false;
+async function checkForUpdates(silent = false) {
+  if (updating || checking || quitting) return;
+  checking = true;
+  try {
+    const restart = await performUpdate(
+      win,
+      path.join(data, 'instance.json'),
+      async () => {
+        if (!loaded || !backend || connecting || quitting || updating) throw Error('请等待后台就绪');
+        updating = true;
+        stopBrowser();
+        win.setEnabled(false);
+        await prepareUpdate(target, backend);
+      },
+      silent,
+    );
+    if (restart) {
+      quitting = true;
+      app.quit();
+    }
+  } finally {
+    checking = false;
+    updating = false;
+    if (!quitting && !win.isDestroyed()) win.setEnabled(true);
+  }
+}
+
 async function exitForUpdate() {
-  if (updating || connecting || quitting || !backend || !loaded) {
+  if (checking || updating || connecting || quitting || !backend || !loaded) {
     dialog.showErrorBox('请勿替换应用', '尚未确认后台状态。请等待连接完成或保存工作后重启 Mac。');
     return;
   }
@@ -178,6 +208,10 @@ async function connect() {
       backend = state.backend;
       await win.loadURL(localPage(previous) ? previous : pageRoot + '/');
       loaded = true;
+      if (!checked && fs.existsSync(path.join(process.resourcesPath, 'update-public.pem'))) {
+        checked = true;
+        setTimeout(() => void checkForUpdates(true), 10000).unref();
+      }
       break;
     }
   } catch (e) {
@@ -274,6 +308,7 @@ else {
           role: 'appMenu',
           submenu: [
             { role: 'about' },
+            { label: '检查更新…', click: () => void checkForUpdates() },
             { type: 'separator' },
             { role: 'hide' },
             { role: 'hideOthers' },

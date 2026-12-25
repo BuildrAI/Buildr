@@ -1,0 +1,17 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createPrivateKey, sign, createHash } from 'node:crypto';
+import { manifest, authenticate, zipName } from './feed.ts';
+const version = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'package.json'), 'utf8')).version;
+const dir = path.join(import.meta.dirname, '.dev', 'desktop-' + version);
+const receipt = JSON.parse(fs.readFileSync(path.join(dir, 'source.json'), 'utf8'));
+const file = path.join(dir, zipName(version));
+const hash = createHash('sha256');
+for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+const item = manifest(version, hash.digest('hex'), fs.statSync(file).size);
+if (item.sha256 !== receipt.zipSha256 || version !== receipt.version) throw Error('ZIP 与制包记录不一致');
+const key = createPrivateKey(fs.readFileSync(0));
+const signature = sign(null, Buffer.from(JSON.stringify(item)), key).toString('base64');
+const text = JSON.stringify({ ...item, signature });
+authenticate(text, version, receipt.publicKey);
+fs.writeFileSync(path.join(dir, 'desktop-update.json'), text, { flag: 'wx' });
