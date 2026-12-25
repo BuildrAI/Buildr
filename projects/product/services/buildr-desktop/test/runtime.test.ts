@@ -53,9 +53,10 @@ test('独立应用只复用同一安装，拒绝异源记录和换代后的错�
   };
   await writeFile(path.join(data, 'instance.json'), JSON.stringify(record));
   await assert.rejects(verify({...target,desktopId:'other'},async()=>assert.fail('不得发送凭据')), /来源/);
-  const probe = (installationIdentity:string) => verify(target,async()=>Response.json({
-    ...record, schemaVersion:'buildr.local-app-health/v1',status:'ready',productIdentity:{...record.productIdentity,installationIdentity},
+  const probe = (installationIdentity:string,desktopSession='a'.repeat(64)) => verify(target,async()=>Response.json({
+    ...record, desktopSession, schemaVersion:'buildr.local-app-health/v1',status:'ready',productIdentity:{...record.productIdentity,installationIdentity},
   }));
+  await assert.rejects(probe('expected',''), /不支持/);
   assert.equal((await probe('expected')).pid,123);
   await assert.rejects(probe('other'), /身份/);
 });

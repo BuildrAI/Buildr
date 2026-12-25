@@ -119,6 +119,12 @@ try {
     external: ['electron'],
     define: { DESKTOP_ID: JSON.stringify(receipt.ownershipIdentity) },
   });
+  buildSync({
+    entryPoints: [path.join(root, 'browser-child.ts')],
+    outfile: path.join(app, 'browser.cjs'),
+    platform: 'node',
+    bundle: true,
+  });
   run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
   run('codesign', ['--verify', '--deep', '--strict', bundle]);
   fs.renameSync(bundle, dest);

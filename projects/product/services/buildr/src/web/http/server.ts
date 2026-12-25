@@ -31,6 +31,7 @@ export function createLocalWorkspaceServer(runtime: any, {
   ensureRegisteredTarget = runtime.ensureRegisteredTarget,
   resolveRegisteredWorkspace = runtime.resolveRegisteredWorkspace,
   staticRoot = null,
+  apiChild = null,
 }: any = {}) {
   if (typeof ensureRegisteredTarget !== 'function') throw new TypeError('Buildr Web Host requires the Workspace registration port.');
   if (typeof resolveRegisteredWorkspace !== 'function') throw new TypeError('Buildr Web Host requires the Workspace resolution port.');
@@ -47,7 +48,7 @@ export function createLocalWorkspaceServer(runtime: any, {
   const taskReadExecutor = readExecutor || createBoundedBuildrWebReadExecutor({ warm: 1 });
   const ownsWriteExecutor = !writeExecutor;
   const taskWriteExecutor = writeExecutor || createBoundedBuildrWebWriteExecutor();
-  const sessionToken = crypto.randomBytes(32).toString('hex');
+  const sessionToken = apiChild?.sessionToken ?? crypto.randomBytes(32).toString('hex');
   const healthSecret = instanceSecret || crypto.randomBytes(32).toString('hex');
   let origin: any = null;
   let closing = false;
@@ -55,11 +56,13 @@ export function createLocalWorkspaceServer(runtime: any, {
   let routeRequest: any = null;
   let shutdownPromise: Promise<void> | null = null;
   let resourceShutdown: Promise<void> | null = null;
+  let generations:any;
   let developmentWebs: any = null;
 
   function closeResources(): Promise<void> {
     restartControl.dispose();
     resourceShutdown ||= Promise.resolve().then(async () => {
+      generations?.close();
       await developmentWebs?.close();
       await beforeShutdown?.();
     });
@@ -111,7 +114,13 @@ export function createLocalWorkspaceServer(runtime: any, {
   }
 
   const server = http.createServer((request: any, response: any) => {
-    Promise.resolve().then(() => routeRequest(request, response)).catch((error: any) => apiError(response, error, request));
+    Promise.resolve().then(() => {
+      const pathname=new URL(request.url,'http://localhost').pathname;
+      const business=pathname.startsWith('/api/')&&!['/api/v1/health','/api/v1/development/status','/api/v1/app/quit','/api/v1/app/quit-instance','/api/v1/app/restart','/api/v1/app/restart-status'].includes(pathname);
+      if(apiChild&&(!business||request.headers['x-buildr-gate']!==apiChild.gate)){response.writeHead(403).end();return;}
+      if(generations&&business&&!closing)return generations.forward(request,response,origin);
+      return routeRequest(request,response);
+    }).catch((error: any) => apiError(response, error, request));
   });
   routeRequest = createLocalWorkspaceRequestRouter({
     resolveRegisteredWorkspace,
@@ -166,6 +175,7 @@ export function createLocalWorkspaceServer(runtime: any, {
     submitTaskWrite,
     staticRoot,
     developmentWebs: () => developmentWebs,
+    apiGeneration: () => generations,
   });
   let hostWasListening = false;
   server.once('listening', () => { hostWasListening = true; });
@@ -181,6 +191,10 @@ export function createLocalWorkspaceServer(runtime: any, {
         && productIdentity?.channel === 'development' && webProfile?.profile === 'development') {
         const serviceRoot = path.resolve(import.meta.dirname, '../../..');
         const {createDevelopmentWebs} = await import(pathToFileURL(path.join(serviceRoot, 'tools/development/dev-web.ts')).href);
+        if(process.send&&process.env.BUILDR_DEV_SNAPSHOT_ID){
+          const {apiGenerations}=await import(pathToFileURL(path.join(serviceRoot,'tools/development/api-generations.ts')).href);
+          generations=await apiGenerations({productIdentity,webProfile,sessionToken});
+        }
         developmentWebs = await createDevelopmentWebs({server, sessionToken, origin: () => origin, serviceRoot});
       }
       await onReady?.();

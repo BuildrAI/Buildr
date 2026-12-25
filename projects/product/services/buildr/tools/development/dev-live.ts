@@ -115,8 +115,13 @@ export async function runDevelopmentLive(args: string[] = []) {
     if (stopping) throw new Error('Development startup stopped.');
     if (!await free(opts.port)) throw new Error(`Port ${opts.port} is occupied; refusing to take over an unowned process.`);
     expectedExit = false;
-    child = spawn(process.execPath, ['--import', path.join(snapshot.root, 'loader.mjs'), path.join(serviceRoot, 'bin/buildr.mjs'), 'web', '--target', opts.target, '--port', String(opts.port), '--no-open'], {cwd: serviceRoot, env: snapshotEnv(snapshot), stdio: 'inherit'});
+    child = spawn(process.execPath, ['--import', path.join(snapshot.root, 'loader.mjs'), path.join(serviceRoot, 'bin/buildr.mjs'), 'web', '--target', opts.target, '--port', String(opts.port), '--no-open'], {cwd: serviceRoot, env: snapshotEnv(snapshot), stdio: ['inherit','inherit','inherit','ipc']});
     const started = child;
+    started.on('message',(message:any)=>{
+      if(message?.kind!=='api-exit'||child!==started||stopping||expectedExit)return;
+      if(message.uncertain)publish('failed','development_api_result_unknown');
+      else queue?.request('api-exit');
+    });
     let starting = true;
     let startupError: Error | undefined;
     started.once('error', error => {startupError = error;});
@@ -141,7 +146,7 @@ export async function runDevelopmentLive(args: string[] = []) {
     if (fs.existsSync(paths.activation)) {paused = true; publish('suspended'); return;}
     await withDevelopmentUpdate(serviceRoot, async () => {
       if (stopping || !current()) return;
-      if (changes.has('host-exit')) {
+      if (changes.has('host-exit')||changes.has('api-exit')) {
         if (++crashRestarts > 2) {publish('failed', 'development_host_restart_limit; fix the source to retry'); return;}
       } else crashRestarts = 0;
       publish('preparing');
@@ -152,10 +157,23 @@ export async function runDevelopmentLive(args: string[] = []) {
       }
       const candidate = createDevelopmentSnapshot(serviceRoot);
       status.target = candidate.id;
-      if (previous?.id === candidate.id && owned && alive(owned.pid) && !changes.has('host-exit') && !changes.has('resume')) {publish('ready'); return;}
+      if (previous?.id === candidate.id && owned && alive(owned.pid) && !changes.has('host-exit') && !changes.has('api-exit') && !changes.has('resume')) {publish('ready'); return;}
       await check(candidate);
       if (!current() || stopping) return;
       publish('switching');
+      if(previous&&child?.connected&&owned&&!changes.has('host-exit')&&!changes.has('resume')){
+        await observe(owned);
+        const host=child;
+        await new Promise<void>((resolve,reject)=>{
+          const finish=(ok:boolean)=>{clearTimeout(timer);host.off('message',receive);host.off('exit',exit);if(ok)resolve();else reject(Error('development_api_switch_unconfirmed'));};
+          const receive=(message:any)=>{if(message?.kind==='api-result'&&message.id===candidate.id)finish(message.ok);};
+          const exit=()=>finish(false);
+          const timer=setTimeout(exit,40000);
+          host.on('message',receive);host.once('exit',exit);
+          host.send({kind:'replace-api',id:candidate.id},error=>{if(error)exit();});
+        });
+        status.current=candidate.id;previous=candidate;publish('ready');return;
+      }
       const lastGood = previous?.id;
       previous = await replaceDevelopmentHost(candidate, previous, {check: async () => {}, stop: stopHost, start, report: (error, restored) => publish(restored ? 'restored' : 'recovery-failed', String((error as Error).message))});
       pruneDevelopmentSnapshots(serviceRoot, new Set([previous.id, ...(lastGood ? [lastGood] : [])]));

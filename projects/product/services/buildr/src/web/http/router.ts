@@ -53,6 +53,7 @@ export function createLocalWorkspaceRequestRouter({
   submitTaskWrite,
   staticRoot,
   developmentWebs = () => null,
+  apiGeneration = () => null,
 }: any) {
   const validateRequest = (id: any, value: any) => validateBuildrWebHttp(buildrWebOperation(id).requestSchemaId, value, id);
   const workspaceAppRoute = new RegExp(`^/workspaces/${WORKSPACE_ID}(?:/codex|/code(?:/(?:explorer|source-control))?|/overview|/workspace-overview|/connections|/connection-skills|/settings|/knowledge/(?:project|service)/[A-Za-z0-9][A-Za-z0-9._-]*|/skills(?:/[A-Za-z0-9%][A-Za-z0-9%._-]*)?|/repositories(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?|/articles(?:/[A-Za-z0-9][A-Za-z0-9._-]*(?:/${taskIdPattern})?(?:/edit)?)?|/tasks(?:/${taskIdPattern}(?:/prototypes|/document|/changes/[A-Za-z0-9][A-Za-z0-9._-]*/${taskIdPattern})?)?|/projects(?:/[A-Za-z0-9][A-Za-z0-9._-]*(?:/edit)?)?|/services(?:/[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*(?:/edit)?)?)?)?/?$`);
@@ -75,6 +76,9 @@ export function createLocalWorkspaceRequestRouter({
     if (isClosing() && pathname !== '/api/v1/health') {
       jsonResponse(response, 503, { error: { code: 'app_shutting_down', message: 'Buildr 正在退出。' } });
       return;
+    }
+    if(webProfile?.profile==='desktop'&&!pathname.startsWith('/api/')){
+      jsonResponse(response,404,{error:{code:'desktop_api_only'}});return;
     }
     if(request.method==='GET'&&pathname.startsWith('/harness/')){
       const cookie=String(request.headers.cookie||'').split(';').map((value:string)=>value.trim()).find((value:string)=>value.startsWith('buildr-frame='));
@@ -112,7 +116,7 @@ export function createLocalWorkspaceRequestRouter({
       if (process.env.BUILDR_DEV_STATUS_FILE) {
         try { update = JSON.parse(await readFile(process.env.BUILDR_DEV_STATUS_FILE, 'utf8')); } catch { /* observation may race the next atomic status publish */ }
       }
-      jsonResponse(response, 200, {mode: 'live', pid: process.pid, hostSnapshot: process.env.BUILDR_DEV_SNAPSHOT_ID ?? null, update}); return;
+      jsonResponse(response, 200, {mode: 'live', pid: process.pid, hostSnapshot: apiGeneration()?.id ?? process.env.BUILDR_DEV_SNAPSHOT_ID ?? null, update}); return;
     }
     if (request.method === 'GET' && pathname === '/api/v1/health') {
       if (request.headers['x-buildr-instance'] !== healthSecret) {
@@ -122,7 +126,8 @@ export function createLocalWorkspaceRequestRouter({
       validateRequest('local-app.health', {});
       jsonResponse(response, 200, {
         schemaVersion: 'buildr.local-app-health/v1',
-        status: isClosing() ? 'stopping' : 'ready',
+        ...(webProfile?.profile==='desktop'&&request.headers['x-buildr-desktop']==='session'?{desktopSession:sessionToken}:{}),
+        status: isClosing() ? 'stopping' : apiGeneration()?.available===false ? 'unavailable' : 'ready',
         pid: process.pid,
         launcherIdentity,
         productIdentity,

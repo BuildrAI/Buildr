@@ -1,11 +1,19 @@
-import { app, BrowserWindow, dialog, Menu, shell } from 'electron';
-import { execFile, spawn } from 'node:child_process';
+import { app, BrowserWindow, dialog, Menu, shell, protocol } from 'electron';
+import { execFile, spawn, fork } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { verify } from './runtime.ts';
+import { localPage, localResponse, pageRoot, type Backend } from './local-page.ts';
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'buildr',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
+  },
+]);
+let backend: Backend | undefined;
 declare const DESKTOP_ID: string;
 const home = path.join(os.homedir(), 'Library', 'Application Support', 'Buildr Desktop Candidate');
 const data = path.join(os.homedir(), 'Library', 'Application Support', 'Buildr Candidate');
@@ -22,10 +30,44 @@ function preferredSource() {
 const log = path.join(home, 'desktop.log');
 app.setPath('userData', home);
 let win: BrowserWindow,
-  origin = '',
   connecting = false,
   quitting = false,
   loaded = false;
+let browser: ReturnType<typeof fork> | undefined;
+function stopBrowser() {
+  const child = browser;
+  browser = undefined;
+  if (child?.connected) child.disconnect();
+}
+function openBrowser() {
+  if (!loaded || !backend) return;
+  if (!browser) {
+    const child = fork(path.join(__dirname, 'browser.cjs'), [], {
+      execPath: path.join(process.resourcesPath, 'node'),
+      execArgv: [],
+      env: { HOME: home, PATH: '/usr/bin:/bin' },
+    });
+    browser = child;
+    child.on('message', (url) => {
+      if (
+        browser === child &&
+        typeof url === 'string' &&
+        /^http:\/\/127\.0\.0\.1:\d+\/open\/[a-f0-9-]{36}$/.test(url)
+      )
+        void shell.openExternal(url);
+    });
+    const lost = () => {
+      if (browser === child) {
+        browser = undefined;
+        dialog.showErrorBox('浏览器访问已停止', '请重新从窗口菜单打开');
+      }
+    };
+    child.on('exit', lost);
+    child.on('error', lost);
+  }
+  browser.send({ backend, open: true });
+}
+app.on('will-quit', stopBrowser);
 function start() {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ['HOME', 'USER', 'TMPDIR', 'LANG', 'PATH', 'LOGNAME', 'SHELL']) env[key] = process.env[key];
@@ -54,6 +96,7 @@ let lastRecovery = 0;
 function recover() {
   if (connecting || quitting || !loaded) return;
   loaded = false;
+  stopBrowser();
   if (Date.now() - lastRecovery < 60000) {
     dialog.showMessageBoxSync(win, {
       message: '连接反复中断',
@@ -96,8 +139,8 @@ async function connect() {
         continue;
       }
       const previous = win.webContents.getURL();
-      origin = state.origin;
-      await win.loadURL(URL.parse(previous)?.origin === origin ? previous : origin);
+      backend = state.backend;
+      await win.loadURL(localPage(previous) ? previous : pageRoot + '/');
       loaded = true;
       break;
     }
@@ -160,13 +203,14 @@ else {
       },
     });
     const page = win.webContents;
+    page.session.protocol.handle('buildr', (req) => localResponse(source, backend, req));
     page.session.setPermissionRequestHandler((_w, _p, done) => done(false));
     page.setWindowOpenHandler(({ url }) => {
       if (URL.parse(url)?.protocol === 'https:') void shell.openExternal(url);
       return { action: 'deny' };
     });
     const guard = (e: Electron.Event, url: string) => {
-      if (!origin || URL.parse(url)?.origin !== origin) e.preventDefault();
+      if (!backend || !localPage(url)) e.preventDefault();
     };
     page.on('will-navigate', guard);
     page.on('will-redirect', guard);
@@ -237,6 +281,8 @@ else {
           label: '窗口',
           submenu: [
             { role: 'close' },
+            { label: '在浏览器打开', click: openBrowser },
+            { label: '停止浏览器访问', click: stopBrowser },
             { label: '刷新或重试', accelerator: 'Cmd+R', click: () => void connect() },
             { label: '显示日志', click: () => shell.showItemInFolder(log) },
           ],
@@ -262,7 +308,15 @@ else {
       });
     page.on('render-process-gone', recover);
     setInterval(() => {
-      if (loaded && !connecting && !quitting) void verify(target).catch(recover);
+      if (loaded && !connecting && !quitting)
+        void verify(target)
+          .then((state) => {
+            if (loaded && !connecting && !quitting && backend?.token !== state.backend?.token) {
+              backend = state.backend;
+              browser?.send({ backend, open: false });
+            }
+          })
+          .catch(recover);
     }, 5000).unref();
   });
 }
