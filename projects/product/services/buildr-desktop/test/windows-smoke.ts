@@ -42,31 +42,59 @@ assert.equal(
   }).trim(),
   '11.19.0',
 );
+function diagnose() {
+  const log = path.join(home, 'desktop.log');
+  const text = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
+  const errors = text.match(/ERR_[A-Z_]+|EACCES|EPERM|ENOENT|EADDRINUSE|Error: [^\n]{1,160}/g) || [];
+  console.error('Probe status', {
+    instance: fs.existsSync(path.join(data, 'instance.json')),
+    logBytes: text.length,
+    errors: errors.slice(-4).map((m) => m.replace(/[a-z0-9_-]{25,}/gi, '...')),
+  });
+}
+const deadline = setTimeout(() => {
+  diagnose();
+  process.exit(1);
+}, 130000);
+deadline.unref();
 let original: number | undefined;
 for (const restart of [false, true]) {
-  console.log(restart ? "Reopen" : "First launch");
+  console.log(restart ? 'Reopen' : 'First launch');
   const desktop = await _electron.launch({ executablePath, env, timeout: 30000 });
   try {
+    console.log('Electron launched');
     const page = await desktop.firstWindow({ timeout: 30000 });
+    console.log('Window created');
     await page.waitForURL('buildr://desktop/**', { timeout: 75000 });
+    console.log('Local URL loaded');
     await page
       .locator('body')
       .filter({ hasText: /工作空间|对话|Workspace|Conversation/i })
       .waitFor({ timeout: 20000 });
     const state = await verify(target);
-    console.log("Workbench and backend verified", {idle:state.idle});
+    console.log('Workbench and backend verified', { idle: state.idle });
     assert.ok(state.backend);
     if (!restart) {
       original = state.pid;
-      execFileSync(executablePath, [], { env, timeout: 15000 });
+      execFileSync(executablePath, [], { env, timeout: 15000, stdio: 'ignore' });
+      console.log('Second instance returned');
       assert.equal(desktop.windows().length, 1);
     } else {
       assert.equal(state.pid, original);
       await prepareUpdate(target, state.backend);
+      console.log('Idle shutdown verified');
     }
+  } catch (error) {
+    diagnose();
+    console.error(String(error).slice(0, 250));
+    throw error;
   } finally {
-    await desktop.evaluate(({ app }: any) => app.exit(0)).catch(() => {});
-    await desktop.close().catch(() => {});
+    console.log('Closing test window');
+    await desktop.evaluate(({ dialog }: any) => {
+      dialog.showMessageBoxSync = () => 1;
+    });
+    await desktop.close();
+    console.log('Window closed');
   }
 }
 fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
