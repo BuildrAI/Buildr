@@ -1,3 +1,4 @@
+import { useConversationHost } from '../../integration/ConversationHost';
 import { settleConversationDraftIds, shouldShowConversationDraft, workspaceConversationDraftIds } from './conversation-draft-presence.ts';
 import { applyConfirmedSeenActivity, executionStatsSignature } from './conversation-seen-hold.ts';
 import { useConversationDraftPresenceDetail, useConversationDraftSubmittedIds } from './useConversationDraftPresence.ts';
@@ -133,6 +134,7 @@ function ConversationHistoryRowTooltip({
 
 export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWorkspaceId,keepHistoryOpen=false,hiddenBySettings=false,headerAction}:{workspaces:ConversationWorkspace[];defaultWorkspaceId:string|null;keepHistoryOpen?:boolean;hiddenBySettings?:boolean;headerAction?:import('react').ReactNode}) {
   const context=useAgentConversations();
+  const surface=useConversationHost().workSurface;
   const keyboardNavRef = useRef(false);
   const [tooltipDismissNonce, setTooltipDismissNonce] = useState(0);
   const dismissRowTooltips = useCallback(() => {
@@ -233,9 +235,10 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   const modelName=(id:string)=>conversationModelLabel(id,context.connections,context.modelCatalog);
   const workspaceName=(id:string)=>id===DEFAULT_HISTORY_GROUP?'默认':workspaces.find(item=>item.id===id)?.name||id;
   const renderRow=(row:ConversationSummary,depth:number,branch?:ConversationHistoryBranch,toggle?:()=>void)=>{
+    if (surface?.separate(row.workspaceId,row.id) && !searchQuery && !hidden && !filter) return null;
     const meta=conversationMetadata(row,undefined,row.run?.model?conversationModelLabel(row.run.model,context.connections,context.modelCatalog,{modelAccountId:row.run.modelAccountId}):undefined);
     const openRow=()=>{dismissRowTooltips();context.setSettings(false);void context.openConversation(row.workspaceId,row.id,{preserveVisibility:true,preserveHistoryView:keepHistoryOpen});};
-    return <div key={row.workspaceId+':'+row.id} style={conversationChildIndent(depth)} className={'ac-history-row'+(depth?' ac-conversation-child-row':'')+(context.scope?.workspaceId===row.workspaceId&&context.scope.conversationId===row.id?' is-selected':'')}>
+    return <div key={row.workspaceId+':'+row.id} style={conversationChildIndent(depth)} className={'ac-history-row'+(depth?' ac-conversation-child-row':'')+(!surface?.active&&context.scope?.workspaceId===row.workspaceId&&context.scope.conversationId===row.id?' is-selected':'')}>
       <ConversationHistoryRowTooltip rowId={row.id} meta={meta} hidden={hiddenBySettings} dismissNonce={tooltipDismissNonce} keyboardNavRef={keyboardNavRef} onOpenRow={openRow}>
         <span className="ac-history-row-title">
           <span className="ac-history-row-heading">
@@ -296,6 +299,11 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
       <ConversationExecutionSummary stats={stats} stale={!!error} filter={filter} onFilter={setFilter} sourceLabel={id=>conversationModelSourceLabel(id,context.modelCatalog)} modelLabel={(id,accountId)=>conversationModelLabel(id,context.connections,context.modelCatalog,{modelAccountId:accountId})}/>
       {filter&&<div className="ac-execution-filter"><span>执行中 · {filter.kind==='model'?modelName(filter.value):filter.value}</span><Button type="link" size="small" onClick={()=>setFilter(null)}>清除筛选</Button></div>}
       {error&&<Alert type="warning" showIcon message={error} action={<Button size="small" onClick={retry}>重试</Button>}/>}
+      {surface && <button type="button" className="ac-pinned-surface" aria-pressed={surface.active} onClick={() => {
+        context.setSettings(false);
+        if (!keepHistoryOpen) context.setView('conversation');
+        surface.open();
+      }}>{surface.entry}</button>}
       <div className="ac-history-groups-heading"><strong>对话</strong><Button type="text" size="small" onClick={()=>setHidden(value=>!value)}>{hidden?'返回最近':'查看隐藏'}</Button></div>
       {preferenceError&&<Alert type="warning" showIcon message={preferenceError}/>}
       {visibleGroups.map(sortGroup)}

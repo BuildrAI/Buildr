@@ -27,6 +27,8 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
         const action = pathname.slice('/api/v1/development-workbench/assistant/'.length);
         if (request.method === 'GET') {
           authorizeRead();
+          if (action === 'bindings') return { status:200, body:assistant.bindings() };
+          if (action === 'sources') return { status:200, body:assistant.sources(searchParams.get('id') ?? '') };
           if (action === 'choices') return { status:200, body:await assistant.choices() };
           if (action === 'state') {
             const before = searchParams.has('before') ? Number(searchParams.get('before')) : undefined;

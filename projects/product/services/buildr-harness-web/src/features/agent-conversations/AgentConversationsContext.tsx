@@ -1,3 +1,4 @@
+import { useConversationHost } from '../../integration/ConversationHost';
 import { createStreamingSeenScheduler, findDisplayedUnseenConversation, refreshSeenActivity, resolveSeenRefreshTarget } from './seen-activity-refresh.ts';
 import { recordSeenActivity, type SeenActivityMap } from './conversation-seen-hold.ts';
 import { createVisiblePoller } from '../../lib/visible-poller.ts';
@@ -304,8 +305,13 @@ export function AgentConversationsProvider({children, client = agentConversation
     window.addEventListener('focus',metadata);document.addEventListener('visibilitychange',metadata);
     return()=>{activityPoller.current=null;poller.dispose();activityRead.current=null;window.removeEventListener('focus',metadata);document.removeEventListener('visibilitychange',metadata);++activityGeneration.current;};
   },[refreshConnections,refreshPending,refreshModelCatalog]);
+  const surface = useConversationHost().workSurface;
+  const surfaceRef = useRef(surface);
+  surfaceRef.current = surface;
   const openConversation = useCallback(async (workspaceId: string, conversationId: string,options:VisibilityOptions={}) => {
     const request = advanceSelection();
+    const target = surfaceRef.current?.thread;
+    if (target?.workspaceId !== workspaceId || target.conversationId !== conversationId) surfaceRef.current?.dismiss();
     const nextScope = {workspaceId, conversationId};
     const previous = conversationRef.current;
     const sameConversation = previous?.workspaceId === workspaceId && previous.id === conversationId;
@@ -481,7 +487,7 @@ export function AgentConversationsProvider({children, client = agentConversation
     };
     void recover();return()=>{active=false;if(timer)clearTimeout(timer);setRecovering(false);};
   },[client,scope?.workspaceId,scope?.conversationId,conversation?.run?.id,conversation?.run?.generation,conversation?.run?.participantId,conversation?.run?.status,apply,getSelection,isSelectionCurrent]);
-  const newConversation = useCallback((options:VisibilityOptions&{scope?:DraftScope|null}={}) => { advanceSelection(); eventCursor.current=undefined; scopeRef.current = null; setScope(null); setDraftScope(options.scope??null); conversationRef.current=null; setConversation(null); setError(''); setStreamError(''); const keepHistory = options.preserveHistoryView ?? currentFocusSplitPreservesHistory(fullRef.current, viewRef.current); if(!keepHistory)setView('conversation'); if(!options.preserveVisibility)setVisibility(true); setLoading(false); savePanel(visibility.current.open,null,fullRef.current,viewRef.current); }, [advanceSelection,setVisibility,setView]);
+  const newConversation = useCallback((options:VisibilityOptions&{scope?:DraftScope|null}={}) => { surfaceRef.current?.dismiss(); advanceSelection(); eventCursor.current=undefined; scopeRef.current = null; setScope(null); setDraftScope(options.scope??null); conversationRef.current=null; setConversation(null); setError(''); setStreamError(''); const keepHistory = options.preserveHistoryView ?? currentFocusSplitPreservesHistory(fullRef.current, viewRef.current); if(!keepHistory)setView('conversation'); if(!options.preserveVisibility)setVisibility(true); setLoading(false); savePanel(visibility.current.open,null,fullRef.current,viewRef.current); }, [advanceSelection,setVisibility,setView]);
   const startTextConversation = useCallback(async (input: TextConversationActionInput): Promise<TextConversationActionResult> => {
     if(productActionBusy.current)return {status:'busy',message:'已有一项操作正在提交，请先等待原操作完成。'};
     productActionBusy.current=true;setProductActionPending(true);setProductActionError('');

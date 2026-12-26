@@ -516,12 +516,12 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
           <nav className="development-mode-navigation" aria-label={cindyEmbed ? '主导航' : '产品模式'}>
             {!cindyEmbed && <button type="button" aria-current={mode === 'agent' ? 'page' : undefined}
               onClick={() => onModeChange('agent')}>Agent</button>}
-            <Link to={workbenchDestination} aria-current={mode === 'workbench' ? 'page' : undefined}
+            {cindyEmbed && <Link to={workbenchDestination} aria-current={mode === 'workbench' ? 'page' : undefined}
               onClick={event => {
                 if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
                   onModeChange('workbench');
                 }
-              }}>工作台</Link>
+              }}>工作台</Link>}
             <button type="button" aria-current={mode === 'workspace' ? 'page' : undefined}
               onClick={() => onModeChange('workspace')}>工作空间</button>
           </nav>

@@ -210,7 +210,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     await chooseWorkspace(workspaceId);
     await workbenchPage.waitForURL(`${origin}/workspaces/${workspaceId}/tasks`);
     await workbenchPage.getByText('browser-e2e', { exact: true }).and(shellWorkspaceName).waitFor();
-    await topWorkbench.click();
+    await workbenchPage.goBack();
     await workbenchPage.locator('[data-workspace-filter="unassigned"][aria-pressed="true"]').waitFor();
     const afterReturn = new URL(workbenchPage.url());
     assert.equal(afterReturn.pathname, '/development-workbench');
@@ -222,7 +222,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     await chooseWorkspace('all');
     await workbenchPage.waitForURL(`${origin}/?catalog=1`);
     await workbenchPage.getByRole('button', { name: '添加工作空间', exact: true }).waitFor();
-    await topWorkbench.click();
+    await workbenchPage.goBack();
     await workbenchPage.locator('[data-workspace-filter="unassigned"][aria-pressed="true"]').waitFor();
 
     await workbenchPage.getByRole('searchbox', { name: '搜索标题或预期结果' }).fill('');

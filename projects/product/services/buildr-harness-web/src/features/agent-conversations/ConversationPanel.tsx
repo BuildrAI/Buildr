@@ -316,7 +316,10 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   useEffect(()=>()=>fileOpenRequest.current?.abort(),[context.selectionGeneration,context.scope?.workspaceId,context.scope?.conversationId]);
   useEffect(()=>{setMoreOpen(false);setLocationOpen(false);},[context.selectionGeneration,context.open,context.side,context.full,context.view,context.settings]);
   useEffect(()=>{earlier.followLayout();setAtBottom(bottom.current);},[chat?.id,chat?.entries.length,chat?.entries.at(-1)?.text,chat?.requests.length,chat?.run?.status,chat?.pendingSend?.id]);
-  const conversationVisible=!showFocusSettings&&isConversationViewVisible(context.open,context.view,focusSplit);
+  const workSurface = embedded ? undefined : composition.workSurface;
+  const showSurface = workSurface?.active && context.full && !showFocusSettings && (context.view !== 'history' || focusSplit);
+  const showThread = showSurface && workSurface?.thread && chat?.workspaceId === workSurface.thread.workspaceId && chat?.id === workSurface.thread.conversationId;
+  const conversationVisible=(!showSurface || !!showThread)&&!showFocusSettings&&isConversationViewVisible(context.open,context.view,focusSplit);
   useLayoutEffect(()=>{const node=stream.current;if(!node?.getClientRects().length)return;if(bottom.current)earlier.followLayout();else{node.scrollTop=readPosition.current;earlier.remember();}setAtBottom(bottom.current);},[portalTarget,context.view,focusSplit,context.open]);
   const hasMessageList=Boolean(chat?.entries.length)&&!context.loading;
   useEffect(()=>{
@@ -953,7 +956,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   };
   const fileError=fileLinkFailure&&context.isSelectionCurrent(fileLinkFailure.selection)&&<Alert type="warning" message={fileLinkFailure.message} description={<code>{fileLinkFailure.reference}</code>} closable onClose={()=>setFileLinkFailure(null)} action={<CopyButton type="text" text={fileLinkFailure.reference} ariaLabel="复制来源路径" failureMessage="复制失败，请手动复制来源路径。"/>}/>;
   const threadHeader=<header className={"ac-thread-header"+(standalone?" ac-thread-header-in-stream":"")} data-run-status={run&&['running','completed'].includes(run.status)?run.status:undefined}>
-        {!embedded&&!context.open&&<Button type="text" icon={<UnorderedListOutlined/>} aria-label="查看对话列表" title="对话列表" onClick={()=>context.openHistory(null,{preserveVisibility:true})}/>}
+        {!embedded&&(!context.open||workSurface&&viewportWidth<=HARNESS_MOBILE_BREAKPOINT)&&<Button type="text" icon={<UnorderedListOutlined/>} aria-label="查看对话列表" title="对话列表" onClick={()=>context.openHistory(null,{preserveVisibility:true})}/>}
         <div className="ac-thread-heading">
         {chat?<button type="button" className="ac-thread-title" aria-label="重命名对话" title={chat.title} onClick={()=>{setTitle(chat.title);setRename(true);}}>{chat.title}</button>:<strong className="ac-thread-title ac-thread-title-static">{context.loading?'正在读取对话…':context.scope?'对话':'新对话'}</strong>}
         </div>
@@ -1023,7 +1026,12 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
         onDoubleClick={()=>{if(threePaneWorkspaceOpen)threePane!.onResizeHistory(effectiveHistoryDefaultWidth,true);else commitHistoryWidth(effectiveHistoryDefaultWidth);}}/>}
     </>}
     {ownsSettings&&<AgentConnectionSettings inMain={focusSettings}/>}
-    <div className="ac-conversation-split" hidden={showFocusSettings||context.view==='history'&&!focusSplit}>
+    {workSurface && <div className="ac-host-work-surface" hidden={!showSurface}
+      style={showThread ? {flex:`0 0 ${workSurface.thread!.primaryWidth}%`} : undefined}>
+      {workSurface.content}
+      {showSurface && workSurface.thread && !showThread && <div role="status">{context.error || '正在打开执行对话…'}</div>}
+    </div>}
+    <div className="ac-conversation-split" hidden={!!showSurface&&!showThread||showFocusSettings||context.view==='history'&&!focusSplit}>
     <div className="ac-conversation-view">
       {!standalone&&threadHeader}
       {chat?.childOf&&<div className="ac-child-origin"><span title={chat.childOf.title}>背景来自「{chat.childOf.title}」 · {new Date(chat.childOf.createdAt).toLocaleString()}</span><span>仅继承创建时背景；后续按你的新要求独立处理。</span></div>}

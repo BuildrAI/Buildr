@@ -103,6 +103,8 @@ export function createAssistant(root: () => string, goals: Goals, scopes: () => 
     } catch (error) { problem(error); }
   }
   return { view,choices,accept,control,
+    bindings: () => store.jobs().flatMap(job => job.conversation ? [{ scope:job.scope, conversation:job.conversation, waiting:!job.archived && job.requests.length > 0 }] : []),
+    sources: (id: string) => store.events(store.get(id).sources).map(({id,text,at}) => ({id,text,at})),
     start() { if (!timer) { stopped = false; timer = setInterval(tick,2000); timer.unref(); tick(); } },
     stop() { stopped = true; clearInterval(timer); timer = undefined; },
     async step() { tick(); await Promise.all([planning,...polling.values()]); },

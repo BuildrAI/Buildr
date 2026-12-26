@@ -16,6 +16,12 @@ export type HarnessThreePaneHost = {
 /** Trusted first-party composition, not a plugin permission boundary. */
 export type HarnessConversationHost = {
   diagramRendererPath?: string;
+  /** A host-owned pinned workspace may display the existing live thread alongside it. */
+  workSurface?: {
+    entry: ReactNode; content: ReactNode; active: boolean; open(): void; dismiss(): void;
+    separate(workspaceId: string, conversationId: string): boolean;
+    thread?: { workspaceId: string; conversationId: string; primaryWidth: number };
+  };
   /** Optional work context, owned by the environment; no reserved task-sized space. */
   renderContext?(conversation: ConversationView, apply: (value: ConversationView, observedRevision?: string) => void): ReactNode;
   /** The assembled host interprets its own objects; ordinary files use HarnessDirectoryFiles. */

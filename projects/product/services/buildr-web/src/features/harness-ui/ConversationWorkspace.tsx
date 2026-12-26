@@ -1,3 +1,4 @@
+import {useAssistantSurface} from '../workbench/assistant/AssistantSurface';
 import {useCallback, useMemo, useRef, useState, type ReactNode} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
 import {HarnessConversationSurface, LocalFilePreviewModal, conversationFileLink, type HarnessConversationHost, type HarnessDirectoryFiles, type HarnessFileContent, type ConversationFilePreview} from '../../../../buildr-harness-web/src/conversation';
@@ -104,7 +105,9 @@ export function ConversationWorkspace({defaultWorkspaceId, workspaces, headerAct
       }
     },
   }), []);
+  const workSurface = useAssistantSurface(workspaces,defaultWorkspaceId,context);
   const host: HarnessConversationHost = {
+    workSurface,
     modeSwitchInHost: true,
     diagramRendererPath: '/mermaid-renderer.html',
     requestLayout(action, full) {
