@@ -1377,3 +1377,82 @@ test('目标复核可以新建独立只读检查，汇合两份证据只交付�
   assert.equal(goals.read(primary.goal).attention?.kind, 'acceptance');
   assert.equal(app.view().messages.filter((m) => m.text === controls.summary).length, 1);
 });
+
+test('历史截图不决定当前归属：答复、决策和目标复核保留时间、来源和待验收事实', async (t) => {
+  const { app, input, steps, views, scope, other, controls, prompts, open, root, goals } = fixture(t);
+  controls.names = { [scope]: 'Buildr', [other]: 'Cindy' };
+  const first = { ...input('核对页面', []), routing: 'task' as const };
+  app.accept(first);
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.finals = { [j.run!]: '执行工作已完成，无待办' };
+  await steps(5);
+  const r = assistantStore(() => root).receipts([j.id])[0],
+    parse = (p: string) => JSON.parse(p.split('\n').at(-1)!);
+  const review = parse(prompts.at(-1)!);
+  assert.equal(review.goalId, j.goal);
+  assert.equal(review.status, 'active');
+  assert.equal(review.tasks[0].receipt.receivedAt, r.receivedAt);
+  assert.ok(Date.parse(r.receivedAt!));
+  assert.equal(review.original[0].id, first.id);
+  assert.match(prompts.at(-1)!, /不宣布目标状态/);
+  const goal = goals.read(j.goal);
+  assert.equal(goal.attention?.kind, 'acceptance');
+  assert.equal(goal.status, 'active');
+  const next = open();
+  controls.images = true;
+  controls.actions = [];
+  const follow = {
+    ...input('图里怎么派到了 Cindy？', []),
+    routing: 'task' as const,
+    files: [
+      { name: 'old.png', mimeType: 'image/png', data: Buffer.from('89504e470d0a1a0a', 'hex').toString('base64') },
+    ],
+  };
+  next.accept(follow);
+  await next.step();
+  for (const p of prompts.slice(-2)) {
+    const data = parse(p);
+    const recent = p
+      .split('\n')
+      .filter((line) => line.startsWith('{"recent":'))
+      .flatMap((line) => JSON.parse(line).recent);
+    assert.match(p, /不是附件拍摄时间/);
+    assert.match(p, /已交付待用户验收/);
+    assert.equal(data.receipts[0].workspace, 'Buildr');
+    assert.equal(data.receipts[0].scope, scope);
+    assert.equal(data.receipts[0].receivedAt, r.receivedAt);
+    assert.deepEqual(data.receipts[0].sources, [first.id]);
+    assert.equal(data.tasks[0].run, j.run);
+    assert.equal(data.goals[0].attention, 'acceptance');
+    assert.equal(data.goals[0].updatedAt, goal.updatedAt);
+    assert.ok(
+      recent.some((m: any) => m.id === first.id && m.goal === j.goal && m.recordedAt === review.original[0].recordedAt),
+    );
+    assert.ok(recent.some((m: any) => m.task === j.id && m.goal === j.goal));
+    assert.equal(data.current[0].id, follow.id);
+    assert.ok(Date.parse(data.current[0].recordedAt));
+    assert.equal(data.current[0].files[0].name, 'old.png');
+  }
+  assert.equal(next.view().jobs.length, 1);
+
+  const store = assistantStore(() => root);
+  const old = { ...r, run: randomUUID(), status: 'historical', final: '旧回报' };
+  delete old.receivedAt;
+  delete old.workspaceName;
+  assert.ok(store.collect(store.jobs()[0], old));
+  const resumed = open();
+  resumed.accept({ ...input('核对两轮回报', []), routing: 'task' as const });
+  await resumed.step();
+  for (const p of prompts.slice(-2)) {
+    const data = parse(p);
+    const legacy = data.receipts.find((item: any) => item.run === old.run);
+    assert.equal(legacy.scope, scope);
+    assert.equal(legacy.receivedAt, undefined);
+    assert.equal(legacy.workspace, undefined);
+    assert.equal(data.tasks[0].run, j.run);
+  }
+});

@@ -39,6 +39,9 @@ export type Event = {
   answered?: boolean;
 };
 export type ExecutionReceipt = {
+  // Observation time, not the time the model produced the answer. Absent on older receipts.
+  receivedAt?: string;
+  workspaceName?: string;
   task: string;
   goal: string;
   scope: string;

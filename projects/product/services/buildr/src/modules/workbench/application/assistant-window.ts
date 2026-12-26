@@ -1,6 +1,16 @@
 import type { Event } from '../domain/assistant.ts';
 
-type Row = { goal?: string; task?: string; role: Event['role']; text: string; id: string; seq: number; size: number };
+export function messageFacts(event: Event) {
+  return {
+    role: event.role,
+    text: event.text,
+    id: event.id,
+    recordedAt: Number.isFinite(event.at) ? (new Date(event.at).toJSON() ?? undefined) : undefined,
+    goal: event.goal,
+    task: event.task,
+  };
+}
+type Row = { message: ReturnType<typeof messageFacts>; seq: number; size: number };
 type Window = { identity: string; through: number; rows: Row[]; start: number; limited: boolean };
 export type Role = 'answer' | 'decision' | 'check';
 const counters = () => ({
@@ -59,7 +69,7 @@ export function assistantWindows() {
       space: number,
       read: (before: number, after: number) => Event[],
       eligible: (event: Event) => boolean,
-    ): Array<Pick<Event, 'role' | 'text' | 'id'>> {
+    ): ReturnType<typeof messageFacts>[] {
       const s = stats[role],
         previous = windows.get(role);
       const prior = previous?.identity === identity && previous.through <= before ? previous : undefined;
@@ -84,8 +94,8 @@ export function assistantWindows() {
         const page = read(cursor, after);
         for (const event of page) {
           if (!eligible(event)) continue;
-          const row = { role: event.role, text: event.text, id: event.id, goal: event.goal, task: event.task };
-          if (!add({ ...row, seq: event.seq!, size: Buffer.byteLength(JSON.stringify(row)) + 1 })) break pages;
+          const row = messageFacts(event);
+          if (!add({ message: row, seq: event.seq!, size: Buffer.byteLength(JSON.stringify(row)) + 1 })) break pages;
         }
         if (page.length < 100) break;
         cursor = page.at(-1)!.seq!;
@@ -104,7 +114,7 @@ export function assistantWindows() {
       return rows
         .slice()
         .reverse()
-        .map(({ role, text, id }) => ({ role, text, id }));
+        .map(({ message }) => message);
     },
   };
 }

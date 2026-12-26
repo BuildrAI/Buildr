@@ -32,6 +32,8 @@ export async function collect(host: Host, job: Job, view: ConversationView, runI
   }
   const request = prior ? (job.priorRequest ?? job.request) : job.request;
   return store.collect(job, {
+    receivedAt: new Date().toISOString(),
+    workspaceName: job.workspaceName,
     task: job.id,
     goal: job.goal,
     scope: job.scope,

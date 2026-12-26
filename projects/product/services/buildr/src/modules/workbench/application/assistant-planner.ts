@@ -1,5 +1,5 @@
 import { semanticRules } from './assistant-routing.ts';
-import { assistantWindows } from './assistant-window.ts';
+import { assistantWindows, messageFacts } from './assistant-window.ts';
 import { revisionOf } from '../domain/assistant.ts';
 import { randomUUID } from 'node:crypto';
 import type { CatalogModel } from '@buildr-ai/buildr-harness';
@@ -162,8 +162,7 @@ function context(
     selectedTask: input.task,
     onlyContinue: input.previousTasks,
     current: batch.map((e) => ({
-      id: e.id,
-      text: e.text,
+      ...messageFacts(e),
       file: e.input?.file?.name,
       files: e.input?.files?.map(({ name, mimeType }, i) => ({ number: i + 1, name, mimeType, reading: reading[i] })),
       material: e.input?.material,
@@ -174,7 +173,7 @@ function context(
           (e.goal === input.goal && same(e.input?.scopes, input.scopes)) ||
           (!input.goal && input.routing && e.input?.routing && !e.input.scopes.length && !e.input.goal),
       )
-      .map((e) => e.text),
+      .map(messageFacts),
     receipts: [] as unknown[],
     goals: [] as unknown[],
     tasks: [] as unknown[],
@@ -221,6 +220,7 @@ function context(
             attention: item.attention?.kind,
           }
         : {}),
+      updatedAt: item.updatedAt,
       status: item.status,
       spaces: item.workspaceIds,
     };
@@ -241,6 +241,9 @@ function context(
       title: task.title,
       scope: task.scope,
       state: task.phase,
+      updatedAt: new Date(task.updated).toISOString(),
+      run: task.run,
+      workspace: task.workspaceName,
       ...(task.goal === focus || shared
         ? {
             last: task.detail?.slice(-900),
@@ -266,6 +269,9 @@ function context(
   for (const receipt of store.receipts([...evidenceIds])) {
     const row = {
       task: receipt.task,
+      receivedAt: receipt.receivedAt,
+      workspace: receipt.workspaceName,
+      sources: receipt.sources,
       goal: receipt.goal,
       run: receipt.run,
       scope: receipt.scope,
