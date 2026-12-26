@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Input, Modal, Popconfirm, Select } from 'antd';
 import { ArrowUpOutlined, CloseOutlined, PaperClipOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
-import { Link } from 'react-router-dom';
+import { EngineeringEvidence } from './EngineeringEvidence';
 import { HarnessRequestCard, type HarnessConversationHost } from '../../../../../buildr-harness-web/src/conversation';
-import { workspaceHref } from '../../../lib/labels';
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
 import type { useAgentConversations } from '../../harness-ui/AgentConversationsContext';
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
@@ -85,11 +84,12 @@ function Assistant({exit,active,current,workspaces,state,error,threadId,open,ref
   const [busy,lock]=useState(false),[issue,fail]=useState(''),[modelIssue,modelFail]=useState(''),[archive,history]=useState(false);
   const [older,prepend]=useState<Message[]>([]),[end,atStart]=useState(false),[source,readSource]=useState<{text:string;id:string}[]>();
   const scroll=useRef<HTMLDivElement>(null),follow=useRef(true),attempt=useRef<{key:string;id:string}|undefined>(undefined),root=useRef<HTMLDivElement>(null);
-  const job=state.jobs.find(j=>j.id===selected), names=Object.fromEntries(workspaces.map(w=>[w.id,w.name]));
+  const [continuing,resume]=useState<string>();
+  const job=state.jobs.find(j=>j.id===continuing), names=Object.fromEntries(workspaces.map(w=>[w.id,w.name]));
   const assistant=models.find(m=>m.chat&&m.id===options.assistant?.model&&m.identity===options.assistant.identity);
   const executor=models.find(m=>m.id===options.executor?.model&&m.identity===options.executor.identity&&m.executors.some(e=>e.id===options.executor?.connection));
   const events=[...older.filter(e=>e.seq<(state.messages[0]?.seq??Infinity)),...state.messages];
-  const select=(item?:Goal)=>{if(item?.id!==goal?.id){pick(undefined);refer(undefined);}choose(item);};
+  const select=(item?:Goal)=>{if(item?.id!==goal?.id){pick(undefined);resume(undefined);refer(undefined);}choose(item);};
   const focus=(item:Job)=>{pick(item.id);switchTo('tasks');history(!!item.archived);open();};
   const panel=(value:typeof tab)=>{open();switchTo(value);};
   useEffect(()=>{
@@ -107,6 +107,7 @@ function Assistant({exit,active,current,workspaces,state,error,threadId,open,ref
   };
   const submit=()=>perform(async()=>{
     if(!text.trim())return;
+    if (job && mode==='auto' && (job.cancelled || job.archived || job.paused)) throw Error('原任务已暂停或结束，请重新选择。');
     if(!assistant||mode!=='chat'&&!executor){showSettings(true);throw Error('请先选定可用的模型组合。');}
     if(mode!=='chat'&&!scopes.length)throw Error('请指定允许执行的工作空间。');
     const body={text,mode,scopes,goal:goal?.id,goalRevision:goal?.revision,material,...options,
@@ -128,7 +129,7 @@ function Assistant({exit,active,current,workspaces,state,error,threadId,open,ref
   const split=(delta:number)=>resize(Math.min(68,Math.max(32,delta)));
   const area=tab!=='closed'&&!threadId;
   const chooseJob=async(item:Job)=>{
-    const target=await get<Goal>('tasks/'+item.goal);select(target);scope([item.scope]);pick(item.id);change('auto');
+    const target=await get<Goal>('tasks/'+item.goal);select(target);scope([item.scope]);pick(item.id);resume(item.id);change('auto');
   };
   return <div className={'bot-work'+(threadId?' with-thread':'')+(area?' with-panel':'')} ref={root} aria-label="助手模式">
     <section className="bot-main" style={area?{flexBasis:`${width}%`}:undefined}>
@@ -156,7 +157,7 @@ function Assistant({exit,active,current,workspaces,state,error,threadId,open,ref
         {(file||material)&&<button className="bot-source" onClick={()=>{refer(undefined);attach(undefined);}}>{file?.name||goal?.materials?.find(m=>m.id===material)?.label} ×</button>}
         <Input.TextArea aria-label="给助手发消息" variant="borderless" autoSize={{minRows:2,maxRows:9}} value={text} disabled={busy} onChange={e=>draft(e.target.value)} placeholder="告诉助手你的要求…"
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void submit();}}}/>
-        {mode!=='chat'&&<Select aria-label="执行工作空间" placeholder="仅在这些工作空间执行" mode="multiple" maxTagCount="responsive" value={scopes} onChange={v=>{scope(v);refer(undefined);}} options={workspaces.map(w=>({value:w.id,label:w.name}))}/>}
+        {mode!=='chat'&&<Select aria-label="执行工作空间" placeholder="仅在这些工作空间执行" mode="multiple" maxTagCount="responsive" value={scopes} onChange={v=>{scope(v);resume(undefined);refer(undefined);}} options={workspaces.map(w=>({value:w.id,label:w.name}))}/>}
         <div className="bot-line bot-actions"><Select aria-label="助手工作方式" value={mode} variant="borderless" onChange={v=>{change(v);if(v==='chat'){refer(undefined);attach(undefined);}}} options={[{value:'chat',label:'只讨论'},{value:'auto',label:'允许执行'},{value:'review',label:'独立复核'}]}/>
           <Button type="text" icon={<SettingOutlined/>} aria-label="助手模型设置" title="选择助手与执行模型" onClick={()=>showSettings(true)}>{assistant?.label||'选择模型'}</Button>
           {mode!=='chat'&&<label title="转交附件" className="bot-file"><PaperClipOutlined/><input type="file" aria-label="转交附件" accept="image/jpeg,image/png,image/webp,.md,.txt,.pdf,.csv,.json" onChange={e=>{attach(e.target.files?.[0]);e.target.value='';}}/></label>}
@@ -189,7 +190,7 @@ function Assistant({exit,active,current,workspaces,state,error,threadId,open,ref
               </>}
               {!item.archived&&['blocked','cancelled','delivered'].includes(item.phase)&&<Button onClick={()=>void control(item,'archive')}>归档记录</Button>}
             </div>
-            {item.links.map(link=><Link key={link.workspaceId+link.taskId} to={workspaceHref(link.workspaceId,'/tasks/'+encodeURIComponent(link.taskId))}>空间任务 · {names[link.workspaceId]||link.workspaceId} / {link.taskId} ↗</Link>)}
+            {item.links.map(link=><EngineeringEvidence key={link.workspaceId+':'+link.taskId} {...link} name={names[link.workspaceId]||link.workspaceId}/>)}
             {item.result&&<details><summary>执行方原始答复</summary><WorkbenchMarkdown text={item.result}/></details>}
           </div>}
         </div>)}

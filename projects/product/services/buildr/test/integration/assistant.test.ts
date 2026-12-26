@@ -142,3 +142,46 @@ test('独立复核使用另一条对话；后续切换主聊不会改写原执�
   const [a,b]=app.view().jobs;
   assert.equal(a.conversation,first.conversation); assert.notEqual(a.conversation,b.conversation); assert.equal(b.review,true);
 });
+test('暂停不停止原对话，取消只请求一次，必须观察原轮结束后才能归档', async t => {
+  const {app,input,steps,calls,views,goals}=fixture(t);
+  app.accept(input()); await steps(2);
+  const control = (action:'pause'|'resume'|'cancel'|'archive')=>{
+    const {id,version}=app.view().jobs[0]; return app.control({action,id,version});
+  };
+  await control('pause'); await steps(2); assert.equal(calls.length,1);
+  await control('resume'); await steps(1);
+  await assert.rejects(control('archive'),/在途/); await control('cancel');
+  await assert.rejects(control('cancel'),/待核对/); await steps(2);
+  assert.equal(calls.length,2);assert.ok(app.view().jobs[0].stopping);
+  const v=[...views.values()][0]; v.run.status='stopped';v.revision=randomUUID();
+  await steps(1); await control('archive');
+  const job=app.view().jobs[0]; assert.ok(job.cancelled&&job.archived&&job.conversation);
+  assert.equal(goals.read(job.goal).status,'active');
+});
+test('静置仅提示非变更任务复核，不以执行结束代替验收，已存在的工作不清理', async t => {
+  const {app,input,steps,views,goals}=fixture(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  app.accept(input());await steps(2);
+  const view=[...views.values()][0];view.run.status='completed';view.revision=randomUUID();
+  await steps(4);const job=app.view().jobs[0];
+  assert.equal(goals.read(job.goal).attention?.kind,'acceptance');
+  assert.equal(goals.read(job.goal).status,'active');
+  t.mock.timers.tick(86400001);await steps(2);
+  assert.ok(app.view().jobs[0].idleReview);assert.equal(views.size,1);
+  assert.equal(app.view().messages.filter(m=>m.text.includes('静置')).length,1);
+});
+test('直接介入要求回流，正式任务绑定与工具变化阻止静置归档提示', async t => {
+  const {app,input,steps,views,prompts,scope}=fixture(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});app.accept(input());await steps(2);
+  const v=[...views.values()][0];v.entries.push({kind:'message',role:'user',text:'保留历史',sequence:2},{kind:'tool',sequence:3});
+  v.taskLinks=[{workspaceId:scope,taskId:'proof'}];v.revision=randomUUID();v.run.status='completed';
+  await steps(4); assert.match(prompts.at(-1)!,/保留历史/);assert.deepEqual(app.view().jobs[0].links,v.taskLinks);
+  t.mock.timers.tick(86400001);await steps(1);assert.ok(!app.view().jobs[0].idleReview);
+});
+test('自动收尾三次失败后停止，不能重复送达或冲掉目标状态', async t=>{
+  const {app,input,steps,views,goals}=fixture(t); app.accept(input());await steps(2);
+  const v=[...views.values()][0];v.run.status='completed';v.revision=randomUUID();
+  let count=0;goals.update=()=>{count++;throw Error('write failed');};
+  await steps(9);assert.equal(count,3);assert.match(app.view().messages.at(-1)!.text,/三次收尾/);
+  assert.equal(app.view().jobs[0].phase,'delivered');
+});

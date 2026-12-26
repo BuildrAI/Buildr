@@ -40,3 +40,7 @@
 .bot-goals .development-dock-section{margin-block:15px}
 @container host-work (max-width:680px){.bot-work.with-panel .bot-main,.bot-work.with-panel .bot-resize{display:none}.bot-work.with-thread .bot-actions .ant-btn:not(.ant-btn-circle){max-width:30%}}
 @media(max-width:760px){.ac-host-work-surface:has(.bot-work.with-thread){flex-basis:46px!important}.bot-work.with-thread .bot-main>*:not(header),.bot-work.with-thread .bot-bar>b,.bot-work.with-thread .bot-resize{display:none}.bot-work.with-thread .bot-bar,.bot-work.with-thread .bot-line{flex-direction:column;padding:5px 0}}
+.bot-evidence{border-top:1px solid var(--bot-line);padding:12px 0}
+.bot-evidence dl>div{display:grid;grid-template-columns:5em 1fr;line-height:1.65;gap:6px;margin:4px 0}
+.bot-evidence dt{color:#5c6b64}.bot-evidence dd{margin:0;white-space:pre-wrap}
+.bot-evidence .bot-line{justify-content:space-between}

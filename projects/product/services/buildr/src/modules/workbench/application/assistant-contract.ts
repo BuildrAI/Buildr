@@ -25,6 +25,7 @@ export type Job = {
   conversation?: string; run?: string; revision?: string; goalRevision: number; detail?: string;
   requests: PendingRequestView[]; links: NonNullable<ConversationView['taskLinks']>;
   attempts: number; closings: number; failures: number; updated: number; lastSequence: number;
+  closeout?: 'recorded'|'manual'; closedRevision?: number; changedFiles?: boolean;
   stopping?: string; paused?: boolean; archived?: boolean; cancelled?: boolean; idleReview?: boolean;
   fileSource?: string; result?: string; checkedRun?: string; direct?: string; supplement?: boolean;
 };

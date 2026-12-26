@@ -20,9 +20,12 @@ function observe(job: Job, view: ConversationView) {
   job.run = view.run?.id;
   job.requests = view.requests;
   job.links = view.taskLinks ?? [];
+  // A tool can mutate external state even if it did not report a file change.
+  job.changedFiles ||= view.entries.some(e => e.kind === 'tool' || e.presentedFiles?.length) || !!view.nextEntryCursor;
+
   const direct = view.entries.filter(e => e.sequence > job.lastSequence && e.role === 'user' && e.kind === 'message' && !e.subagent && e.text !== job.prompt);
   job.lastSequence = view.entries.at(-1)?.sequence ?? job.lastSequence;
-  if (direct.length) job.direct = direct.map(e => e.text).join('\n');
+  if (direct.length) job.direct = [job.direct,...direct.map(e => e.text)].filter(Boolean).join('\n');
   return direct.length > 0;
 }
 function receipt(store: AssistantStore, job: Job, view: ConversationView) {
@@ -145,6 +148,43 @@ async function check(host: Host, job: Job, view: ConversationView) {
     job.phase = 'checking'; store.save(job);
   }
 }
+/** Completion is a user decision. Only project a pending acceptance if every
+ * sibling has delivered and the original target has not been edited. */
+function closeout(host: Host, job: Job, view: ConversationView) {
+  const {goals,store} = host;
+  if (job.phase !== 'delivered' || job.closeout === 'manual') return;
+  const siblings = store.jobs().filter(item => item.goal === job.goal && !item.archived);
+  if (!siblings.every(item => item.phase === 'delivered' && !item.paused && !item.stopping) || store.inbox().events.length) return;
+  const goal = goals.read(job.goal);
+  if (job.closeout === 'recorded') {
+    if (job.idleReview || Date.now() - job.updated < 86400000 || job.changedFiles || job.links.length || goal.formalTasks?.length ||
+        job.closedRevision !== goal.revision || goal.status !== 'active' || view.run?.status !== 'completed' || view.retainedRuns?.length) return;
+    job.idleReview = true;
+    store.save(job,'非变更执行已交付并静置满 24 小时，请复核是否归档。未清理任何资源。');
+    return;
+  }
+  const reason = '相关执行任务已交付，请核对证据后验收。';
+  const prior = siblings.find(s=>s.closedRevision === goal.revision && s.closeout === 'recorded');
+  if (goal.status !== 'active' || !prior && (goal.revision !== job.goalRevision || goal.attention)) {
+    job.closeout = 'manual';
+    store.save(job, '目标已变化或已有待处理事项，保留原记录，请核对本次交付。');
+    return;
+  }
+  try {
+    const saved = prior ? goal : goals.update(goal.id,{
+      expectedRevision:goal.revision,attention:{kind:'acceptance',reason},
+      ...(!goal.progress ? { progress:siblings.map(s=>`${s.title}：${s.detail ?? '已交付'}`).join('\n').slice(0,9000) } : {}),
+    });
+    job.closeout = 'recorded'; job.closedRevision = saved.revision;
+    store.save(job,prior ? undefined : reason);
+  } catch (error) {
+    job.closings++;
+    if (job.closings >= 3) {
+      job.closeout = 'manual';
+      store.save(job,`三次收尾登记未完成，交付仍可查，未代替验收。${diagnostic(error)}`);
+    } else store.save(job);
+  }
+}
 export async function advance(host: Host, job: Job) {
   const { store,port } = host;
   try {
@@ -157,6 +197,9 @@ export async function advance(host: Host, job: Job) {
     if (!run) return;
     const changed = view.revision !== job.revision;
     const direct = observe(job,view);
+    if (direct || run.id !== job.checkedRun) {
+      job.closeout = undefined; job.closedRevision = undefined; job.idleReview = false;
+    }
     if (job.stopping) {
       if (!active(view) && !view.requests.length && !view.pendingSend) {
         job.stopping = undefined; job.cancelled = true; job.phase = 'cancelled';
@@ -179,11 +222,12 @@ export async function advance(host: Host, job: Job) {
     }
     if (job.checkedRun === run.id && !direct) {
       if (changed) { job.idleReview = false; store.save(job); }
+      else closeout(host,job,view);
       return;
     }
     if (run.status === 'stopped') return report(store,job,'原执行已停止，未自动继续。');
     if (direct || job.phase !== 'checking' || changed) {
-      job.phase = 'checking'; job.detail = '正在核对实际结果';
+      job.phase = 'checking'; job.detail = '正在核对实际结果'; job.checkedRun = undefined;
       store.save(job,direct ? `执行对话有新要求：${job.direct}` : undefined);
       return;
     }
