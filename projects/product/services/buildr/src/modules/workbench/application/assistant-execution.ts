@@ -141,7 +141,6 @@ async function send(host: Host, job: Job) {
     connectionId: job.selection.connection,
     text: job.prompt,
     clientRequestId: job.request,
-    permissionMode: 'default' as const,
   };
   let submitted = false;
   try {
@@ -170,6 +169,7 @@ async function send(host: Host, job: Job) {
     if (!current) {
       const result = await c.startDraft(job.scope, job.id, {
         ...input,
+        permissionMode: 'full-access',
         expectedDraftRevision: staged!.revision,
         attachmentIds: staged!.images.map((i) => i.id),
       });
@@ -194,6 +194,7 @@ async function send(host: Host, job: Job) {
     } else {
       const result = await c.send(job.scope, current.id, {
         ...input,
+        permissionMode: current.run?.permissionMode ?? 'default',
         expectedRevision: revision!,
         attachmentIds,
       });

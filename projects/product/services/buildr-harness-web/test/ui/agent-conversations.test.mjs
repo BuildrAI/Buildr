@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createApiClient } from '../../src/api/client.ts';
 import { conversationRecoveryAction, conversationContinuationText, appendDraftAttachment, canGenerateConversationTitle, canStopConversationTool, conversationConflictNeedsRefresh, conversationTurnBinding, createdConversationVisibility, executionLocked, participantAgentIds, shouldSendOnKey, draftKey, readDraft, removeSubmittedAttachments, transferDraftText, writeDraft, applyConversationEvent, isCurrentConversationEvent, mergeConversationView, prependConversationEntries, parseEventFrame, sameConversationSelection, latestConversationParticipant,groupConversationStream } from '../../src/features/agent-conversations/conversation-state.ts';
-import {conversationPermissionKey,conversationPermissionStorageKey,conversationReasoningOptions,conversationRunIdentity,readConversationPermission,reasoningEffortLabel,selectedConversationModel,selectedConversationPermission,supportsConversationPermission,writeConversationPermission} from '../../src/features/agent-conversations/conversation-options.ts';
+import {conversationPermissionKey,conversationPermissionStorageKey,conversationReasoningOptions,conversationRunIdentity,readConversationPermission,reasoningEffortLabel,selectedConversationModel,selectedConversationPermission,runningPermissionNotice,supportsConversationPermission,writeConversationPermission} from '../../src/features/agent-conversations/conversation-options.ts';
 import {conversationImageSource,conversationImageLinkSource} from '../../src/features/agent-conversations/conversation-markdown-images.ts';
 registerHooks({resolve(specifier,context,next){
     const sourceSpecifier=specifier.replace(/\.(?:tsx?|jsx?)$/,'').replace(/\/index$/,'');
@@ -358,6 +358,19 @@ test('切离再返回后的旧发送回执仅移除已提交图片，后来新�
   const latest=[{id:'already-sent',name:'first.png'},{id:'added-after-return',name:'next.png'}];
   assert.deepEqual(removeSubmittedAttachments(latest,submitted),[{id:'added-after-return',name:'next.png'}]);
   assert.deepEqual(removeSubmittedAttachments(latest,[]),latest);
+});
+
+test('运行和等待授权时，本轮权限取自执行记录，预选只影响下轮',()=>{
+  for(const status of ['running','waiting-approval','waiting-question','stopping']){
+    const run={...conversation.run,status,permissionMode:'default'};
+    assert.ok(executionLocked(run));
+    assert.match(runningPermissionNotice(run,'full-access'),/^本轮：默认权限。完全访问将在下轮发送时生效.*待授权请求不变/);
+    assert.equal(runningPermissionNotice({...run,permissionMode:undefined},'default'),'本轮：默认权限');
+    assert.match(runningPermissionNotice({...run,permissionMode:'full-access'},'default'),/^本轮：完全访问。默认权限将在下轮/);
+    const stopped={...run,status:'stopped'};
+    assert.equal(executionLocked(stopped),false);
+    assert.equal(selectedConversationPermission('full-access',stopped),'full-access');
+  }
 });
 
 test('权限模式按准确对话隔离，新草稿权限按工作空间共享，旧轮次缺失模式仍按原生默认解释',()=>{

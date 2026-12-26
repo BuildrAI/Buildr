@@ -102,6 +102,11 @@ export function writeConversationPermission(key:string|null,value:PermissionMode
 export function selectedConversationPermission(selected:PermissionMode|undefined,run:ConversationRun|undefined,connection?:ConnectionView):PermissionMode {
   return selected??(run ? run.permissionMode??'default' : connection&&!supportsConversationPermission(connection,'full-access')?'default':'full-access');
 }
+export function runningPermissionNotice(run:ConversationRun,next:PermissionMode):string {
+  const current=run.permissionMode??'default';
+  const label=`本轮：${permissionModeLabels[current]}`;
+  return current===next ? label : `${label}。${permissionModeLabels[next]}将在下轮发送时生效，本轮追加和待授权请求不变。`;
+}
 export function supportsConversationPermission(connection:ConnectionView|undefined,mode:PermissionMode):boolean {
   return (connection?.capabilities.permissionModes||['default']).includes(mode);
 }

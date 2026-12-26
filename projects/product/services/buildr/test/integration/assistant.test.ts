@@ -58,7 +58,7 @@ function fixture(t: TestContext) {
         revision: randomUUID(),
         requests: [],
         entries: [{ sequence: 1, role: 'user', kind: 'message', text: body.text }],
-        run: { id: randomUUID(), participantId: 'p', generation: 'g', tools: [], status: 'running', accepted: true },
+        run: { id: randomUUID(), permissionMode: body.permissionMode, participantId: 'p', generation: 'g', tools: [], status: 'running', accepted: true },
       };
       views.set(id, conversation);
       if (controls.lost) throw new Error('connection lost');
@@ -162,12 +162,13 @@ test('同一目标跨空间：稳定收件、独立对话、直接续办和原�
   assert.equal(a.goal, b.goal);
   assert.notEqual(a.conversation, b.conversation);
   assert.deepEqual(goals.read(a.goal).workspaceIds, [scope, other]);
-  assert.equal(calls[0].permissionMode, 'default');
+  assert.equal(calls[0].permissionMode, 'full-access');
   assert.match(calls[0].text, /分别检查/);
   controls.actions = [{ ...action(), kind: 'continue', goal: a.goal, task: a.id }];
   app.accept({ ...input('补充要求'), goal: a.goal, goalRevision: goals.read(a.goal).revision, task: a.id });
   await steps(2);
   assert.equal(app.view().jobs.length, 2);
+  assert.equal(calls[2]?.permissionMode, undefined);
   assert.equal(calls[2]?.sameRunOnly, true, JSON.stringify(app.view()));
   assert.equal(app.view().jobs[0].conversation, a.conversation);
 });
@@ -244,10 +245,26 @@ test('目标跟进最多自动补办两次，用户验收状态不由交付推�
   await steps(14);
   const job = app.view().jobs[0];
   assert.equal(calls.length, 3);
+  assert.deepEqual(calls.map(call => call.permissionMode), ['full-access', 'full-access', 'full-access']);
   assert.equal(job.attempts, 2);
   assert.equal(goals.read(job.goal).status, 'active');
   assert.match(job.detail!, /两次自动补办/);
 });
+for (const mode of ['default', undefined]) {
+  test(`已有任务续办不提升权限：${mode ?? '旧记录'}`, async (t) => {
+    const { app, input, steps, calls, controls, views } = fixture(t);
+    controls.verdict = 'follow';
+    app.accept(input());
+    await steps(2);
+    const view = [...views.values()][0];
+    view.run.permissionMode = mode;
+    view.run.status = 'completed';
+    view.revision = randomUUID();
+    await steps(14);
+    assert.deepEqual(calls.map(call => call.permissionMode), ['full-access', 'default', 'default']);
+  });
+}
+
 test('独占模型不能退回带工具的主聊；HTTP 写权限与普通阅读分离', async (t) => {
   const { app, input, steps, goals, controls, calls, prompts } = fixture(t);
   controls.inference = 'none';
@@ -409,6 +426,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
     scope = randomUUID(),
     roles = new Set<string>();
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC';
+  Object.assign(ex.executor.descriptor.capabilities, { permissionModes: ['default', 'full-access'] });
   let receivedImages = 0;
   const multiRoles: string[] = [];
   const service = createAgentService({
@@ -535,6 +553,8 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
   assert.doesNotMatch(JSON.stringify(diag), /检查说明|ATTACHMENT/);
   assert.equal(ex.sends.length, 1);
   const original = service.conversations.read(scope, state.jobs[0].conversation!);
+  assert.equal(ex.sends[0].permissionMode, 'full-access');
+  assert.equal(original.run?.permissionMode, 'full-access');
   assert.ok(original.entries.find((e) => e.role === 'user')?.attachments?.length);
   assert.equal(app.bindings()[0].conversation, original.id);
   app.accept({
