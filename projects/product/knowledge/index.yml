@@ -75,8 +75,8 @@ documentSections:
         summary: "区分目标、进展、设计和实际成果，理解人的参与与任务收尾。"
       - location: scope
         path: knowledge/docs/flows/development-bot-handoff.md
-        title: "Bot 产品模式"
-        summary: "理清 Bot 产品侧与 Buildr 侧职责边界，区分交接规则与委托跟踪，说明接续、并行与三段状态核对。"
+        title: "Buildr Agent Bot：一个助手，多个目标"
+        summary: "看助手如何跨空间分工，区分主聊模型和执行器，了解现有限制、领域化目标工作台与后验式工作方法。"
       - location: scope
         path: knowledge/docs/architecture/knowledge-maintenance.md
         title: "怎样建设和维护项目知识"
@@ -282,8 +282,8 @@ objects:
     title: 从需求讨论到任务收尾
     summary: 关键过程、人的决定、实际成果与完成记录的区别，以及普通完成和显式组合结束的边界。
   - id: bot-development-mode
-    title: Bot 产品模式
-    summary: 从主聊追到目标和执行对话，核对工程证据、验收与外部 Bot 协作边界。
+    title: Buildr Agent Bot
+    summary: 从主聊到执行对话，理解助手、目标工作台和 Harness 的分工，以及后续探索方向。
   - id: data-design
     title: 数据全景与领域设计
     summary: 从业务含义、身份、关联、存储和修改约束理解全部数据领域，不把本机事实误当缓存。
@@ -905,17 +905,17 @@ artifacts:
       - parent-completion-json
       - task-file-task-system-md-d14898
   - id: development-bot-handoff
-    title: Bot 产品模式
+    title: Buildr Agent Bot：一个助手，多个目标
     kind: document
     path: knowledge/docs/flows/development-bot-handoff.md
     objects: [bot-development-mode]
-    sources: [workbench-session-continuity-spec, development-workbench-application, assistant-coordination, assistant-surface, bot-handoff-delivery-spec]
+    sources: [assistant-product-spec, assistant-planning, assistant-model-selection, model-single-generation-source, antigravity-model-source, assistant-window-input, workbench-session-continuity-spec, development-workbench-application, assistant-coordination, assistant-surface, bot-handoff-delivery-spec]
   - id: development-bot-handoff-architecture
-    title: Bot 产品模式的职责与关系
+    title: Buildr Agent Bot：从主聊到执行
     kind: diagram
     path: knowledge/archify/flows/development-bot-handoff.html
     objects: [bot-development-mode]
-    sources: [workbench-session-continuity-spec, development-workbench-application, assistant-coordination, assistant-surface, scope-rules]
+    sources: [assistant-product-spec, assistant-planning, model-single-generation-source, workbench-session-continuity-spec, development-workbench-application, assistant-coordination, assistant-surface, scope-rules]
   - id: task-system-flow
     title: 完整过程与角色职责
     kind: diagram
@@ -1631,6 +1631,26 @@ sources:
     kind: spec
     path: openspec/specs/workbench-session-continuity/spec.md
     summary: 说明正式任务和工作台如何凭稳定身份双向关联，以及从插件定位的条件。
+  - id: assistant-product-spec
+    title: 助手与目标工作台
+    kind: spec
+    path: openspec/specs/agent-bot/spec.md
+    summary: 目标与执行任务的关系、授权范围、跟进及交付边界。
+  - id: assistant-planning
+    title: 主聊答复与分工决策
+    kind: code
+    path: services/buildr/src/modules/workbench/application/assistant-planner.ts
+    summary: 核对消息分批、上下文预算、答复与派发的区别及失败上限。
+  - id: assistant-model-selection
+    title: 助手模型与附件条件
+    kind: code
+    path: services/buildr/src/modules/workbench/application/assistant-contract.ts
+    summary: 区分网关生成和执行器专用模型，核实附件转交范围。
+  - id: assistant-window-input
+    title: 上下文窗口的输入单位
+    kind: code
+    path: services/buildr-harness-web/src/features/agent-conversations/context-window.ts
+    summary: 纯数字按 token 计，带 K 后缀时乘以一千。
   - id: assistant-coordination
     title: 助手的执行和对账
     kind: code
@@ -4319,6 +4339,7 @@ relations:
   - { from: skill-system-explanation, to: skill-projection, kind: contains }
   - { from: task-system-article, to: task-system-flow, kind: contains }
   - { from: development-bot-handoff, to: development-bot-handoff-architecture, kind: contains }
+  - { from: development-bot-handoff, to: harness-products-map, kind: guides }
   - { from: data-design-explanation, to: data-domain-diagram, kind: contains }
   - { from: verification-overview, to: verification-lifecycle, kind: contains }
   - { from: explanation, to: responsibility, kind: contains }

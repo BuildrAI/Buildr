@@ -2,198 +2,398 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Bot 产品模式的职责与关系",
+    "title": "Buildr Agent Bot：从主聊到执行",
     "locale": "zh-CN",
     "quality_profile": "showcase",
     "output": "projects/product/knowledge/archify/flows/development-bot-handoff.html",
     "legend": {
       "mode": "auto",
       "entries": {
-        "external": { "label": "用户" },
-        "frontend": { "label": "助手主聊入口" },
-        "security": { "label": "交接与复核规则" },
-        "messagebus": { "label": "执行任务跟踪" },
-        "backend": { "label": "工作空间执行现场" },
-        "database": { "label": "目标工作台" },
-        "cloud": { "label": "Buildr 工程资产" }
+        "external": {
+          "label": "用户"
+        },
+        "frontend": {
+          "label": "沟通入口"
+        },
+        "security": {
+          "label": "无工具生成"
+        },
+        "messagebus": {
+          "label": "任务调度"
+        },
+        "backend": {
+          "label": "实际执行"
+        },
+        "database": {
+          "label": "工作记录"
+        },
+        "cloud": {
+          "label": "工作空间"
+        }
       }
+    },
+    "repository": {
+      "url": "https://github.com/BuildrAI/Buildr.git",
+      "revision": "e1a95c7b8bc2c1c9404944cc602b36d99c01b617"
     }
   },
   "components": [
     {
       "id": "user",
       "type": "external",
-      "icon": "person",
       "label": "用户",
-      "sublabel": "交代目标 · 决策与验收",
-      "pos": [40, 185],
-      "size": [140, 68]
-    },
-    {
-      "id": "handoff_rules",
-      "type": "security",
-      "label": "交接规则（Handoff）",
-      "sublabel": "委托时机、接续与复核约定",
-      "pos": [300, 48],
-      "size": [206, 66]
+      "sublabel": "定目标、授权、验收",
+      "pos": [
+        38,
+        192
+      ],
+      "size": [
+        154,
+        72
+      ],
+      "sources": [
+        {
+          "path": "projects/product/openspec/specs/agent-bot/spec.md",
+          "line": 7,
+          "end_line": 12
+        },
+        {
+          "path": "projects/product/openspec/specs/agent-bot/spec.md",
+          "line": 23,
+          "end_line": 34
+        },
+        {
+          "path": "projects/product/services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx",
+          "line": 504,
+          "end_line": 545
+        }
+      ],
+      "icon": "person"
     },
     {
       "id": "bot_chat",
       "type": "frontend",
       "label": "助手主聊",
-      "sublabel": "推进共识 · 复核成果 · 回报",
-      "pos": [305, 185],
-      "size": [196, 68]
+      "sublabel": "接收要求，呈现进展与结果",
+      "pos": [
+        314,
+        192
+      ],
+      "size": [
+        200,
+        72
+      ],
+      "sources": [
+        {
+          "path": "projects/product/services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx",
+          "line": 488,
+          "end_line": 545
+        },
+        {
+          "path": "projects/product/services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx",
+          "line": 612,
+          "end_line": 622
+        },
+        {
+          "path": "projects/product/services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx",
+          "line": 725,
+          "end_line": 753
+        }
+      ]
     },
     {
-      "id": "delegation_tracker",
+      "id": "dispatch",
       "type": "messagebus",
-      "label": "执行任务（宿主记录）",
-      "sublabel": "收件 · 调度 · 回执 · 交付",
-      "pos": [644, 185],
-      "size": [216, 68]
+      "label": "调度程序",
+      "sublabel": "核对范围、任务与最新要求",
+      "pos": [
+        646,
+        192
+      ],
+      "size": [
+        210,
+        72
+      ],
+      "sources": [
+        {
+          "path": "projects/product/services/buildr/src/modules/workbench/application/assistant-planner.ts",
+          "line": 289,
+          "end_line": 350
+        },
+        {
+          "path": "projects/product/services/buildr/src/modules/workbench/application/assistant-execution.ts",
+          "line": 64,
+          "end_line": 110
+        },
+        {
+          "path": "projects/product/services/buildr/src/modules/workbench/application/assistant-execution.ts",
+          "line": 172,
+          "end_line": 235
+        }
+      ]
     },
     {
       "id": "exec_session",
       "type": "backend",
-      "label": "执行对话",
-      "sublabel": "空间内执行 · 交回成果与证据",
-      "pos": [988, 185],
-      "size": [204, 68]
+      "label": "Harness 执行对话",
+      "sublabel": "在任务所属空间按权限使用工具",
+      "pos": [
+        990,
+        192
+      ],
+      "size": [
+        216,
+        72
+      ],
+      "sources": [
+        {
+          "path": "projects/product/services/buildr/src/modules/workbench/application/assistant-execution.ts",
+          "line": 111,
+          "end_line": 158
+        },
+        {
+          "path": "projects/product/services/buildr/src/modules/workbench/application/assistant-execution.ts",
+          "line": 313,
+          "end_line": 346
+        },
+        {
+          "path": "projects/product/openspec/specs/agent-bot/spec.md",
+          "line": 15,
+          "end_line": 26
+        }
+      ]
+    },
+    {
+      "id": "model",
+      "type": "security",
+      "label": "主聊与决策模型",
+      "sublabel": "答复、建议分工、复核结果",
+      "pos": [
+        646,
+        40
+      ],
+      "size": [
+        210,
+        72
+      ],
+      "sources": [
+        {
+          "path": "projects/product/services/buildr/src/modules/workbench/application/assistant-contract.ts",
+          "line": 110,
+          "end_line": 147
+        },
+        {
+          "path": "projects/product/services/buildr-harness/src/model-access/application.ts",
+          "line": 871,
+          "end_line": 889
+        },
+        {
+          "path": "projects/product/services/buildr/src/modules/workbench/application/assistant-execution.ts",
+          "line": 180,
+          "end_line": 207
+        }
+      ]
     },
     {
       "id": "workbench",
       "type": "database",
       "label": "目标工作台",
-      "sublabel": "目标、进展、待处理与证据入口",
-      "pos": [305, 376],
-      "size": [232, 68]
+      "sublabel": "预期、进展、资料与待验收项",
+      "pos": [
+        304,
+        374
+      ],
+      "size": [
+        220,
+        72
+      ],
+      "sources": [
+        {
+          "path": "projects/product/openspec/specs/agent-bot/spec.md",
+          "line": 7,
+          "end_line": 12
+        },
+        {
+          "path": "projects/product/services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx",
+          "line": 610,
+          "end_line": 625
+        },
+        {
+          "path": "projects/product/services/buildr/src/modules/workbench/application/assistant-execution.ts",
+          "line": 283,
+          "end_line": 301
+        }
+      ]
     },
     {
-      "id": "workspace_assets",
+      "id": "jobs",
+      "type": "database",
+      "label": "执行任务记录",
+      "sublabel": "一个任务绑定一条执行对话",
+      "pos": [
+        646,
+        374
+      ],
+      "size": [
+        210,
+        72
+      ],
+      "sources": [
+        {
+          "path": "projects/product/services/buildr/src/modules/workbench/persistence/assistant-store.ts",
+          "line": 21,
+          "end_line": 25
+        },
+        {
+          "path": "projects/product/services/buildr/src/modules/workbench/persistence/assistant-store.ts",
+          "line": 45,
+          "end_line": 52
+        },
+        {
+          "path": "projects/product/services/buildr/src/modules/workbench/application/assistant-execution.ts",
+          "line": 40,
+          "end_line": 60
+        }
+      ]
+    },
+    {
+      "id": "workspace",
       "type": "cloud",
-      "label": "Buildr 工作空间与项目资产",
-      "sublabel": "规则、知识、技能与正式任务",
-      "pos": [934, 376],
-      "size": [258, 68]
+      "label": "工作空间",
+      "sublabel": "项目、知识、正式任务与证据",
+      "pos": [
+        990,
+        374
+      ],
+      "size": [
+        216,
+        72
+      ],
+      "sources": [
+        {
+          "path": "projects/product/services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx",
+          "line": 682,
+          "end_line": 707
+        },
+        {
+          "path": "projects/product/openspec/specs/agent-bot/spec.md",
+          "line": 29,
+          "end_line": 34
+        }
+      ]
     }
   ],
   "boundaries": [
     {
       "kind": "region",
-      "label": "助手与执行（按用户选定范围协作）",
-      "wraps": ["handoff_rules", "bot_chat", "delegation_tracker", "exec_session"]
-    },
-    {
-      "kind": "region",
-      "label": "目标与工程记录（共享的工作依据）",
-      "wraps": ["workbench", "workspace_assets"]
+      "label": "助手的决策与调度",
+      "wraps": [
+        "dispatch",
+        "model"
+      ]
     }
   ],
   "connections": [
     {
-      "id": "user-to-bot",
+      "id": "ask",
       "from": "user",
       "to": "bot_chat",
-      "label": "交代目标与确认",
+      "label": "提出要求",
       "variant": "emphasis"
     },
     {
-      "id": "bot-to-user",
+      "id": "reply",
       "from": "bot_chat",
       "to": "user",
-      "label": "送达结论与入口"
+      "label": "说明结果"
     },
     {
-      "id": "bot-uses-handoff",
+      "id": "submit",
       "from": "bot_chat",
-      "to": "handoff_rules",
-      "label": "遵循交接与复核规则",
-      "fromSide": "top",
-      "toSide": "bottom"
-    },
-    {
-      "id": "bot-to-tracker",
-      "from": "bot_chat",
-      "to": "delegation_tracker",
-      "label": "发起委托 / 接续",
+      "to": "dispatch",
+      "label": "原话与范围",
       "variant": "emphasis"
     },
     {
-      "id": "tracker-to-bot",
-      "from": "delegation_tracker",
+      "id": "progress",
+      "from": "dispatch",
       "to": "bot_chat",
-      "label": "回传证据 / 送达"
+      "label": "回复与待答项"
     },
     {
-      "id": "tracker-to-exec",
-      "from": "delegation_tracker",
+      "id": "delegate",
+      "from": "dispatch",
       "to": "exec_session",
-      "label": "校验后新建或续办",
+      "label": "授权内派发",
       "variant": "emphasis"
     },
     {
-      "id": "exec-to-tracker",
+      "id": "collect",
       "from": "exec_session",
-      "to": "delegation_tracker",
-      "label": "上报进展与证据"
+      "to": "dispatch",
+      "label": "回传执行结果"
     },
     {
-      "id": "bot-to-workbench",
+      "id": "generate",
+      "from": "dispatch",
+      "to": "model",
+      "label": "分次请求"
+    },
+    {
+      "id": "propose",
+      "from": "model",
+      "to": "dispatch",
+      "label": "只返回文本"
+    },
+    {
+      "id": "goal",
       "from": "bot_chat",
       "to": "workbench",
-      "label": "登记进展与待验收",
-      "fromSide": "bottom",
-      "toSide": "top"
+      "label": "查看与补充目标"
     },
     {
-      "id": "exec-to-workspace",
+      "id": "record",
+      "from": "dispatch",
+      "to": "jobs",
+      "label": "保存请求与回执"
+    },
+    {
+      "id": "act",
       "from": "exec_session",
-      "to": "workspace_assets",
-      "label": "按规则执行与留证",
-      "fromSide": "bottom",
-      "toSide": "top"
+      "to": "workspace",
+      "label": "查资料、做改动"
     },
     {
-      "id": "workbench-to-workspace",
+      "id": "linked",
       "from": "workbench",
-      "to": "workspace_assets",
-      "label": "关联工作空间与正式任务"
-    },
-    {
-      "id": "user-to-workbench",
-      "from": "user",
-      "to": "workbench",
-      "label": "直查进展与证据",
-      "variant": "dashed",
-      "fromSide": "bottom",
-      "toSide": "left"
+      "to": "jobs",
+      "label": "按目标查看",
+      "variant": "dashed"
     }
   ],
   "cards": [
     {
       "dot": "cyan",
-      "title": "谁决定，谁执行",
+      "title": "只讨论",
       "items": [
-        "助手负责沟通和复核。原始问题与授权回到对应卡片，由用户决定。",
-        "执行对话使用所在工作空间的工程能力。工作空间里可以有多个项目。"
+        "主聊可以解释已有信息，不派发新工作。",
+        "模型没有文件或终端工具，不能声称已查过仓库。"
       ]
     },
     {
       "dot": "amber",
-      "title": "三个可分别核对的状态",
+      "title": "允许执行",
       "items": [
-        "已受理：查执行任务跟踪，确认请求已接单并路由到执行对话。",
-        "已验收：查 目标工作台、正式任务与验证证据，确认结果达标。",
-        "已送达：查宿主回执状态；执行完成不自动等于主聊已收到回报。"
+        "程序核对各任务的空间归属和分工，归属不清先问。",
+        "一个目标可跨空间；每条执行对话只在一个空间工作。"
       ]
     },
     {
       "dot": "emerald",
-      "title": "切换与接续",
+      "title": "交付与验收",
       "items": [
-        "同一目标可以跨空间。每个已派发的执行任务只绑定一个对话。",
-        "切换原生会话不改变任务。普通对话与历史绑定不因助手上线而迁移。"
+        "助手对照要求和执行结果，说明已完成和待处理的部分。",
+        "用户能直接查看成果、回答原问题，并决定是否验收。"
       ]
     }
   ]
