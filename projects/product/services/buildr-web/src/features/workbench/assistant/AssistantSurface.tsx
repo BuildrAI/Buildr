@@ -854,6 +854,16 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
                             {item.conversation && (
                               <Button onClick={() => void perform(() => chooseJob(item))}>指定续办</Button>
                             )}
+                            {item.canRecheck && (
+                              <Popconfirm
+                                title="重新复核原回执？"
+                                description="助手会核对已有成果，必要时仅在原对话、原授权内补办。"
+                                okText="确认复核"
+                                onConfirm={() => control(item, 'recheck')}
+                              >
+                                <Button>重新复核</Button>
+                              </Popconfirm>
+                            )}
                             <Button onClick={() => void control(item, item.paused ? 'resume' : 'pause')}>
                               {item.paused ? '继续跟进' : '暂停跟进'}
                             </Button>

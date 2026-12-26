@@ -526,6 +526,8 @@ function prepareJobs(
       closings: 0,
       failures: 0,
       updated: Date.now(),
+      direct: prior?.direct,
+      interventions: prior?.interventions,
       lastSequence: prior?.lastSequence ?? 0,
       conversation: prior?.conversation,
       revision: prior?.revision,

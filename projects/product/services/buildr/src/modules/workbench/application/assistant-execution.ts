@@ -25,6 +25,8 @@ function observe(job: Job, view: ConversationView) {
   job.revision = view.revision;
   if (job.run !== view.run?.id) {
     job.runRequests = undefined;
+    job.acceptedAction = undefined;
+    job.recheckRun = undefined;
     job.missingSince = undefined;
     job.result = undefined;
     job.failures = 0;
@@ -46,11 +48,17 @@ function observe(job: Job, view: ConversationView) {
       e.text !== job.prompt,
   );
   job.lastSequence = view.entries.at(-1)?.sequence ?? job.lastSequence;
-  if (direct.length) job.direct = [job.direct, ...direct.map((e) => e.text)].filter(Boolean).join('\n');
+  if (direct.length) {
+    (job.interventions ??= []).push(
+      ...direct.map((e) => ({ sequence: e.sequence, run: e.runId, recordedAt: e.createdAt, text: e.text })),
+    );
+    job.direct = [job.direct, ...direct.map((e) => e.text)].filter(Boolean).join('\n');
+  }
   return direct.length > 0;
 }
 function receipt(store: AssistantStore, job: Job, view: ConversationView) {
   observe(job, view);
+  job.acceptedAction = { kind: job.supplement ? 'supplement' : job.priorRequest ? 'continue' : 'start', run: job.run };
   job.runRequests = [...new Set([...(job.runRequests ?? []), job.request])];
   job.priorRequest = undefined;
   job.priorSources = undefined;
@@ -88,6 +96,8 @@ async function send(host: Host, job: Job) {
   requireThat(job.selection.connection && host.scopes().includes(job.scope), '工作空间或执行组合不可用。');
   const current = job.conversation ? bound(job, await c.read(job.scope, job.conversation)) : undefined;
   if (current) {
+    if (job.attempts > 0)
+      requireThat(current.revision === job.revision && !active(current), '复核后原执行已变化，未发送旧补办决定。', 409);
     requireThat(
       !current.requests.length && !current.pendingSend && current.run && current.run.status !== 'unknown',
       '原对话有待答、排队或未知执行；本次未追加，请先核对。',

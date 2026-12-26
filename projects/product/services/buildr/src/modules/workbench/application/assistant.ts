@@ -10,7 +10,7 @@ import { bindDirectory } from './assistant-routing.ts';
 import { advance } from './assistant-execution.ts';
 
 export type AssistantAction = {
-  action: 'pause' | 'resume' | 'cancel' | 'archive' | 'reply';
+  action: 'recheck' | 'pause' | 'resume' | 'cancel' | 'archive' | 'reply';
   id: string;
   version: number;
   request?: string;
@@ -140,6 +140,15 @@ export function createAssistant(
           ...job
         }) => ({
           ...job,
+          canRecheck:
+            job.phase === 'blocked' &&
+            !job.paused &&
+            !job.replacedBy &&
+            !priorRequest &&
+            !job.requests.length &&
+            !!job.run &&
+            job.checkedRun === job.run &&
+            !!job.result,
           model: selection.model,
           connection: selection.connection,
         }),
@@ -150,7 +159,60 @@ export function createAssistant(
     requireThat(input && typeof input.id === 'string', '请选择执行任务。');
     const job = store.get(input.id);
     requireThat(job.version === input.version && !job.archived, '执行任务已变化，请核对。', 409);
-    if (input.action === 'pause' || input.action === 'resume') {
+    if (input.action === 'recheck') {
+      const goal = goals.read(job.goal);
+      const inbox = store.inbox();
+      requireThat(
+        job.phase === 'blocked' &&
+          !job.cancelled &&
+          !job.stopping &&
+          !job.paused &&
+          !job.replacedBy &&
+          !job.priorRequest &&
+          !job.requests.length &&
+          job.conversation &&
+          job.run &&
+          job.checkedRun === job.run &&
+          store.receipt(job, job.run)?.status === 'completed' &&
+          !inbox.events.length &&
+          !store.superseded(job),
+        '只能重新复核已确认完成且没有新要求的阻塞回报。',
+        409,
+      );
+      requireThat(
+        goal.status === 'active' &&
+          !goal.attention &&
+          goal.workspaceIds?.includes(job.scope) &&
+          scopes().includes(job.scope) &&
+          (goal.revision === job.goalRevision || goal.revision === job.progressRevision),
+        '目标或范围已变化，请按最新目标处理。',
+        409,
+      );
+      const v = await (
+        await connect()
+      ).conversations.read(job.scope, job.conversation, { limit: 1, compactTools: true });
+      requireThat(
+        v.workspaceId === job.scope &&
+          v.id === job.conversation &&
+          v.revision === job.revision &&
+          v.run?.id === job.run &&
+          v.run.status === 'completed' &&
+          !v.requests.length &&
+          !v.pendingSend &&
+          !v.retainedRuns?.length &&
+          !v.run.tools.some((t) => t.status !== 'completed') &&
+          goals.read(job.goal).revision === goal.revision,
+        '原执行或目标已变化，未重审。',
+        409,
+      );
+      job.goalRevision = goal.revision;
+      job.recheckRun = job.run;
+      job.phase = 'checking';
+      job.failures = 0;
+      job.checkedRun = undefined;
+      job.detail = '已请求重新复核原回报，未重发执行。';
+      requireThat(store.save(job, job.detail, false, inbox.stamp), '输入已变化，未重审。', 409);
+    } else if (input.action === 'pause' || input.action === 'resume') {
       requireThat(
         !job.cancelled && !job.stopping && job.phase !== 'sending' && !!job.paused !== (input.action === 'pause'),
         '当前无法切换跟进状态。',

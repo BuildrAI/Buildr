@@ -27,6 +27,7 @@ export type Job = {
   requests: HarnessRequest[];
   links: { workspaceId: string; taskId: string }[];
   paused?: boolean;
+  canRecheck?: boolean;
   cancelled?: boolean;
   archived?: boolean;
   updated: number;

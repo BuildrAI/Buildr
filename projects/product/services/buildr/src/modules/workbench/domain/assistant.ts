@@ -105,6 +105,9 @@ export type Job = {
   result?: string;
   checkedRun?: string;
   direct?: string;
+  interventions?: { sequence: number; run?: string; recordedAt?: string; text: string }[];
+  recheckRun?: string;
+  acceptedAction?: { kind: string; run?: string };
   supplement?: boolean;
 };
 export function requireThat(condition: unknown, reason: string, status = 400): asserts condition {

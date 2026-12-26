@@ -123,6 +123,7 @@ function fixture(t: TestContext) {
           holdTasks: controls.hold,
         });
       }
+      if (prompt.includes('"actionResult":')) return JSON.stringify({ verdict: 'wait', summary: '需要核对原授权。' });
       controls.onReview?.();
       return JSON.stringify({
         verdict: controls.verdict,
@@ -1455,4 +1456,112 @@ test('历史截图不决定当前归属：答复、决策和目标复核保留�
     assert.equal(legacy.workspace, undefined);
     assert.equal(data.tasks[0].run, j.run);
   }
+});
+
+test('停止后直接继续：按新轮回报复核，排队不承诺，受理后回流并只交付一次', async (t) => {
+  const { app, input, steps, views, controls, prompts, calls, goals } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  v.run.status = 'stopped';
+  v.revision = randomUUID();
+  await steps(1);
+  assert.equal(app.view().jobs[0].phase, 'blocked');
+  const run = randomUUID(),
+    createdAt = new Date().toISOString();
+  v.run = { ...v.run, id: run, status: 'running' };
+  v.revision = randomUUID();
+  v.entries.push({ sequence: 2, role: 'user', kind: 'message', text: '继续', createdAt, runId: run });
+  await steps(1);
+  controls.verdict = 'follow';
+  controls.summary = '马上开始补查';
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  await steps(2);
+  const evidence = JSON.parse(prompts.at(-1)!.split('\n').at(-1)!);
+  assert.deepEqual(evidence.tasks[0].interventions, [{ sequence: 2, run, recordedAt: createdAt, text: '继续' }]);
+  assert.equal(app.view().jobs[0].phase, 'queued');
+  assert.doesNotMatch(JSON.stringify(app.view().messages), /马上开始补查/);
+  controls.verdict = 'deliver';
+  controls.summary = '已核对缺口';
+  await steps(6);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].text, /继续/);
+  assert.equal(app.view().jobs[0].conversation, j.conversation);
+  assert.match(prompts.at(-1)!, /"acceptedAction":\{"kind":"continue"/);
+  assert.equal(goals.read(j.goal).attention?.kind, 'acceptance');
+  assert.equal(app.view().messages.filter((m) => m.text === controls.summary).length, 1);
+});
+
+test('拒绝原因回传而非承诺；重启显式重审原回报不重放，旧版本不可再次受理', async (t) => {
+  const { app, input, steps, views, controls, prompts, calls, open, goals } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.review = { verdict: 'follow', safe: false, summary: '将自动执行未授权操作' };
+  await steps(4);
+  assert.match(prompts.at(-1)!, /"accepted":false/);
+  assert.equal(calls.length, 1);
+  const blocked = app.view().jobs[0];
+  assert.match(blocked.detail!, /未派发.*原授权[\s\S]*需要核对原授权/);
+  assert.doesNotMatch(JSON.stringify(app.view().messages), /将自动执行/);
+  const resumed = open();
+  const req = { id: j.id, version: blocked.version, action: 'recheck' as const };
+  await resumed.control(req);
+  await assert.rejects(resumed.control(req), /已变化/);
+  assert.equal(calls.length, 1);
+  controls.review = { verdict: 'follow', brief: '只补缺口' };
+  await resumed.step();
+  assert.equal(resumed.view().jobs[0].phase, 'queued');
+  assert.match(prompts.at(-1)!, /"recheckRun":"/);
+  controls.review = undefined;
+  for (let n = 0; n < 6; n++) await resumed.step();
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].text, /只补缺口/);
+  assert.equal(goals.read(j.goal).attention?.kind, 'acceptance');
+});
+
+test('复核期间执行对话新增撤回，丢弃旧决定，按最新输入等待', async (t) => {
+  const { app, input, steps, views, controls, calls, prompts } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.verdict = 'follow';
+  controls.onReview = () => {
+    controls.onReview = undefined;
+    v.revision = randomUUID();
+    v.entries.push({ sequence: 2, role: 'user', kind: 'message', text: '不要补查', runId: v.run.id });
+  };
+  await steps(2);
+  controls.verdict = 'wait';
+  controls.summary = '按最新要求停止补查';
+  await steps(5);
+  assert.match(prompts.at(-1)!, /不要补查/);
+  assert.equal(calls.length, 1);
+  assert.equal(app.view().jobs[0].phase, 'blocked');
+});
+
+test('补办已排队但原执行版本变化，不投递旧决定', async (t) => {
+  const { app, input, steps, views, controls, calls } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.verdict = 'follow';
+  await steps(2);
+  assert.equal(app.view().jobs[0].phase, 'queued');
+  v.revision = randomUUID();
+  await steps(1);
+  assert.equal(calls.length, 1);
+  assert.match(app.view().jobs[0].detail!, /未发送旧补办/);
+  assert.equal(app.view().jobs[0].canRecheck, false);
 });
