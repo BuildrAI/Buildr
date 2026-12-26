@@ -2,7 +2,7 @@
 
 ## 任务入口
 
-整体工作目标、范围及完成依据由唯一的[任务说明](@project/tasks/task-owned-materials/brief.md)承载。本文件只解释本 OpenSpec 变更，不复制任务需求正文。
+整体工作目标、范围及完成依据由唯一的[任务说明](https://github.com/BuildrAI/Buildr/blob/0dafaa22d60140006f5511a898eceb80f2b36d37/projects/product/tasks/task-owned-materials/brief.md)承载。本文件只解释本 OpenSpec 变更，不复制任务需求正文。
 
 ## 本次规范变化
 
