@@ -34,3 +34,20 @@ test('代表图每个节点和关系均有可追溯说明，展示包含同一�
     assert.ok(html.includes(item.id), `展示遗漏对象：${item.id}`);
   }
 });
+
+test('助手协作图的来源、节点及有向关系与可阅读产物一致', () => {
+  const base = path.join(projectRoot, 'knowledge/archify/flows/development-bot-handoff');
+  const source = JSON.parse(fs.readFileSync(`${base}.json`, 'utf8'));
+  const html = fs.readFileSync(`${base}.html`, 'utf8');
+  const document = fs.readFileSync(path.join(projectRoot, 'knowledge/docs/flows/development-bot-handoff.md'), 'utf8');
+  const nodes = new Set(source.components.map((node: {id:string}) => node.id));
+  assert.ok(document.includes('../../archify/flows/development-bot-handoff.html'));
+  assert.equal(nodes.size, source.components.length);
+  for (const {id} of source.components) assert.ok(html.includes(`data-node-id="${id}"`), id);
+  const edges = [...html.matchAll(/<path\b[^>]*\bdata-edge-id="[^"]+"[^>]*>/g)].map(m => m[0]);
+  for (const {id,from,to} of source.connections) {
+    assert.ok(nodes.has(from) && nodes.has(to), id);
+    const path = edges.find(e => e.includes(`data-edge-id="${id}"`));
+    assert.ok(path?.includes(`data-edge-from="${from}"`) && path.includes(`data-edge-to="${to}"`), id);
+  }
+});

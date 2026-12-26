@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Event, Input, Job } from '../application/assistant-contract.ts';
-import { requireThat } from '../application/assistant-contract.ts';
+import type { Event, Input, Job } from '../domain/assistant.ts';
+import { requireThat } from '../domain/assistant.ts';
 
 /** Only orchestration lives here. Goals and conversation histories have their own owners. */
 export function assistantStore(root: () => string) {

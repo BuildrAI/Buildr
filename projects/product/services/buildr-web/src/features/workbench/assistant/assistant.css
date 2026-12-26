@@ -7,7 +7,7 @@
   background: #fff;
   --bot-line: var(--soft-line, #e1e8e4);
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--font-size-body);
 }
 .bot-main,
 .bot-panel {
@@ -78,12 +78,12 @@
   color: #62756c;
 }
 .bot-welcome .anticon {
-  font-size: 29px;
+  font-size: var(--icon-size-large);
   color: #237550;
 }
 .bot-welcome h2 {
   color: #253a32;
-  font-size: 21px;
+  font-size: var(--font-size-page);
   margin: 14px 0 6px;
 }
 .bot-message {
@@ -103,7 +103,7 @@
 .bot-message.notice,
 .bot-muted,
 .bot-work small {
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
   color: #65776f;
 }
 .bot-message.notice {
@@ -137,7 +137,7 @@
 .bot-file {
   position: relative;
   cursor: pointer;
-  font-size: 17px;
+  font-size: var(--icon-size-regular);
   padding: 6px;
   overflow: hidden;
   flex: none;
@@ -218,7 +218,7 @@
 .bot-source {
   color: #237550;
   padding: 0 0 4px;
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
   overflow-wrap: anywhere;
 }
 .bot-goals > .bot-line .ant-select {

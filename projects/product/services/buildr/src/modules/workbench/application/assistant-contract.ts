@@ -1,6 +1,8 @@
-import type { AgentOperations, CatalogModel, ConversationView, PendingRequestView } from '@buildr-ai/buildr-harness';
+import type { AgentOperations, CatalogModel } from '@buildr-ai/buildr-harness';
 import type { createDevelopmentWorkbench } from './development-workbench.ts';
-import { workTaskError, workTaskId } from './development-workbench.ts';
+import { requireThat, type Selection, type FileInput, type Input } from '../domain/assistant.ts';
+export { requireThat, type Selection, type FileInput, type Input, type Event, type Job } from '../domain/assistant.ts';
+import { workTaskId } from './development-workbench.ts';
 
 export type Goals = ReturnType<typeof createDevelopmentWorkbench>;
 export type AssistantPort = {
@@ -23,75 +25,6 @@ export type AssistantPort = {
     | 'addAttachment'
   >;
 };
-export type Selection = { model: string; identity: string; effort?: string; connection?: string };
-export type FileInput = { name: string; mimeType: string; data: string };
-export type Input = {
-  id: string;
-  text: string;
-  mode: 'chat' | 'auto' | 'review';
-  scopes: string[];
-  goal?: string;
-  goalRevision?: number;
-  task?: string;
-  assistant: Selection;
-  executor?: Selection;
-  file?: Omit<FileInput, 'data'>;
-  material?: string;
-};
-export type Event = {
-  id: string;
-  at: number;
-  text: string;
-  role: 'user' | 'assistant' | 'notice';
-  task?: string;
-  goal?: string;
-  input?: Input;
-  scopes?: string[];
-  failures?: number;
-  answered?: boolean;
-};
-export type Job = {
-  id: string;
-  version: number;
-  title: string;
-  goal: string;
-  scope: string;
-  sources: string[];
-  selection: Selection;
-  assistant: Selection;
-  review: boolean;
-  request: string;
-  prompt: string;
-  phase: 'queued' | 'sending' | 'running' | 'waiting' | 'checking' | 'delivered' | 'blocked' | 'unknown' | 'cancelled';
-  conversation?: string;
-  run?: string;
-  revision?: string;
-  goalRevision: number;
-  detail?: string;
-  requests: PendingRequestView[];
-  links: NonNullable<ConversationView['taskLinks']>;
-  attempts: number;
-  closings: number;
-  failures: number;
-  updated: number;
-  lastSequence: number;
-  closeout?: 'recorded' | 'manual';
-  closedRevision?: number;
-  changedFiles?: boolean;
-  stopping?: string;
-  paused?: boolean;
-  archived?: boolean;
-  cancelled?: boolean;
-  idleReview?: boolean;
-  fileSource?: string;
-  result?: string;
-  checkedRun?: string;
-  direct?: string;
-  supplement?: boolean;
-};
-export function requireThat(condition: unknown, reason: string, status = 400): asserts condition {
-  if (!condition) throw workTaskError(reason, status);
-}
 export function diagnostic(error: unknown): string {
   const code = (error as { code?: string })?.code;
   return error instanceof Error && typeof code === 'string' && /^(agent_|model_|development_workbench_)/.test(code)

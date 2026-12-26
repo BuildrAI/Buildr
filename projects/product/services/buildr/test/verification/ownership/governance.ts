@@ -18,6 +18,8 @@ export default {
 "source-contracts": {
     "inputs": [
       "knowledge/index.yml",
+      "knowledge/archify/flows/development-bot-handoff.json",
+      "knowledge/archify/flows/development-bot-handoff.html",
       "test/static/**",
       "test/helpers/clean-product-source.ts",
       "test/helpers/legacy-asset-catalog.ts",

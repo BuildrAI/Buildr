@@ -1,0 +1,71 @@
+import type { ConversationView, PendingRequestView } from '@buildr-ai/buildr-harness';
+
+export type Selection = { model: string; identity: string; effort?: string; connection?: string };
+export type FileInput = { name: string; mimeType: string; data: string };
+export type Input = {
+  id: string;
+  text: string;
+  mode: 'chat' | 'auto' | 'review';
+  scopes: string[];
+  goal?: string;
+  goalRevision?: number;
+  task?: string;
+  assistant: Selection;
+  executor?: Selection;
+  file?: Omit<FileInput, 'data'>;
+  material?: string;
+};
+export type Event = {
+  id: string;
+  at: number;
+  text: string;
+  role: 'user' | 'assistant' | 'notice';
+  task?: string;
+  goal?: string;
+  input?: Input;
+  scopes?: string[];
+  failures?: number;
+  answered?: boolean;
+};
+export type Job = {
+  id: string;
+  version: number;
+  title: string;
+  goal: string;
+  scope: string;
+  sources: string[];
+  selection: Selection;
+  assistant: Selection;
+  review: boolean;
+  request: string;
+  prompt: string;
+  phase: 'queued' | 'sending' | 'running' | 'waiting' | 'checking' | 'delivered' | 'blocked' | 'unknown' | 'cancelled';
+  conversation?: string;
+  run?: string;
+  revision?: string;
+  goalRevision: number;
+  detail?: string;
+  requests: PendingRequestView[];
+  links: NonNullable<ConversationView['taskLinks']>;
+  attempts: number;
+  closings: number;
+  failures: number;
+  updated: number;
+  lastSequence: number;
+  closeout?: 'recorded' | 'manual';
+  closedRevision?: number;
+  changedFiles?: boolean;
+  stopping?: string;
+  paused?: boolean;
+  archived?: boolean;
+  cancelled?: boolean;
+  idleReview?: boolean;
+  fileSource?: string;
+  result?: string;
+  checkedRun?: string;
+  direct?: string;
+  supplement?: boolean;
+};
+export function requireThat(condition: unknown, reason: string, status = 400): asserts condition {
+  if (!condition) throw Object.assign(new Error(reason), { code: 'development_workbench_assistant_invalid', status });
+}
