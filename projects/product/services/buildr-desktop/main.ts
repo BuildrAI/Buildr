@@ -3,6 +3,7 @@ import {execFile, spawn} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {loadPage, retryDelay} from './reconnect.ts';
 import {verify, type Target} from './runtime.ts';
 
 const config: {root: string; node: string; canonical: string} =
@@ -100,6 +101,7 @@ async function connect(background = false, replacePid?: number) {
   try {
     const deadline = Date.now() + 90000;
     let child: ReturnType<typeof startService> | undefined;
+    let retries = 0;
     if (replacePid) child = startService(true);
     while (!quitting) {
       let observed: Awaited<ReturnType<typeof verify>> | undefined;
@@ -109,13 +111,23 @@ async function connect(background = false, replacePid?: number) {
         if (quitting) return;
         const code = (error as NodeJS.ErrnoException).code;
         if (!child && !background && code === 'ENOENT' && !running()) child = startService(false);
-        else if (!child && !running()) throw error;
+        else if (!child && !running()) {
+          await delay(retryDelay(error, retries++, deadline));
+          continue;
+        }
       }
       if (observed && observed.pid !== replacePid) {
         if (quitting) return;
         origin = observed.origin;
         const url = main.webContents.getURL();
-        await main.loadURL(permitted(url) ? url : origin);
+        try {
+          await loadPage(main.webContents, permitted(url) ? url : origin, () => quitting);
+        } catch (error) {
+          if (quitting) return;
+          await delay(retryDelay(error, retries++, deadline));
+          continue;
+        }
+        if (quitting) return;
         activePid = observed.pid;
         main.setTitle(app.name + (running() ? ' · 热更新' : ''));
         if (!background) main.show();
@@ -129,9 +141,14 @@ async function connect(background = false, replacePid?: number) {
   } catch (error) {
     if (quitting) return;
     const reason = error instanceof Error ? error.message : String(error);
+    try {
+      fs.appendFileSync(log, `${new Date().toISOString()} ${reason} ${daily.source}\n`, {mode: 0o600});
+    } catch (logError) {
+      console.error(logError);
+    }
     const decision = await dialog.showMessageBox(main, {
       type: 'warning', message: '无法连接 Buildr Dev',
-      detail: reason + '\n' + daily.source, buttons: ['重试连接', '查看日志', '取消'], cancelId: 2,
+      detail: '未能打开本地开发页面。请重试连接，或查看日志了解原因。', buttons: ['重试连接', '查看日志', '取消'], cancelId: 2,
     });
     if (decision.response === 0) setImmediate(() => void connect());
     if (decision.response === 1) shell.showItemInFolder(log);
