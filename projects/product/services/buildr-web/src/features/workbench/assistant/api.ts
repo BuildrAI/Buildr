@@ -1,7 +1,6 @@
 import { api } from '../../../api';
 import type { HarnessRequest } from '../../../../../buildr-harness-web/src/conversation';
-import type { WorkMaterial, WorkLink } from '../components/WorkMaterialsSection';
-import type { FormalTask } from '../components/FormalTaskSection';
+import type { WorkTask } from '../pages/DevelopmentWorkbenchPage';
 
 export type Message = {
   seq: number;
@@ -18,6 +17,8 @@ export type Job = {
   id: string;
   title: string;
   goal: string;
+  goalRevision: number;
+  closedRevision?: number;
   scope: string;
   conversation?: string;
   version: number;
@@ -37,25 +38,25 @@ export type Job = {
   idleReview?: boolean;
 };
 export type State = { jobs: Job[]; messages: Message[]; earlier: boolean; pending: number; issue?: string };
-export type Goal = {
-  id: string;
-  title: string;
-  expected: string;
-  progress?: string;
-  nextStep?: string;
-  attention?: { reason: string };
-  result?: { summary: string };
-  status: string;
-  workspaceIds?: string[];
-  revision: number;
-  materials?: WorkMaterial[];
-  links?: WorkLink[];
-  formalTasks?: FormalTask[];
-};
+export type Goal = WorkTask;
 export type Workspace = { id: string; name: string };
 export type Combo = { model: string; identity: string; connection?: string; effort?: string };
 type Option = { id: string; label: string };
-export type Model = Option & { identity: string; chat: boolean; executors: Option[]; efforts: Option[] };
+export type Model = Option & {
+  modelId: string;
+  identity: string;
+  chat: boolean;
+  accountId: string;
+  account: string;
+  name: string;
+  window?: number;
+  inputBudget: number;
+  issue?: string;
+  images: boolean;
+  defaultEffort?: string;
+  executors: Option[];
+  efforts: Option[];
+};
 export const endpoint = '/api/v1/development-workbench/';
 export const get = <T>(route: string, signal?: AbortSignal) =>
   api(endpoint + route, { signal, headers: { 'x-buildr-session': '' } }) as Promise<T>;

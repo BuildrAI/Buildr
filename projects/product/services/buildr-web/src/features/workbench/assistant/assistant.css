@@ -114,6 +114,9 @@
 .bot-composer {
   display: flex;
   flex-direction: column;
+  max-height: 75%;
+  overflow-y: auto;
+  flex: none;
   gap: 6px;
   padding: 10px 15px;
   border: 1px solid #d8e3dc;
@@ -272,4 +275,303 @@
 }
 .bot-evidence .bot-line {
   justify-content: space-between;
+}
+.bot-composer .ac-model-trigger {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.bot-composer .ac-model-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-composer .bot-source img {
+  object-fit: contain;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.bot-execution {
+  flex-wrap: wrap;
+}
+.bot-composer [role='alert'] {
+  overflow-wrap: anywhere;
+  color: #8a4a15;
+}
+.bot-composer .bot-quick-model {
+  align-self: flex-start;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+}
+.bot-actions > .ant-btn[aria-label*='执行'] {
+  flex-shrink: 0;
+}
+.bot-model-settings {
+  display: grid;
+  gap: 16px;
+  padding-block: 12px;
+}
+.bot-model-settings section {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--soft-line, #dce4df);
+}
+.bot-model-settings p,
+.bot-model-settings small {
+  color: var(--soft-muted, #62756c);
+  margin: 5px 0;
+  display: block;
+}
+.bot-model-settings .bot-execution {
+  flex-wrap: wrap;
+}
+.bot-model-settings .ac-model-effort {
+  background: #e6eee9;
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 6px;
+}
+.bot-model-settings .ac-model-effort::before {
+  content: '推理：';
+}
+.bot-model-settings .ant-select {
+  min-width: 105px;
+}
+.bot-model-settings .ac-model-trigger {
+  max-width: 100%;
+  background: #f6f8f7;
+  border: 1px solid var(--soft-line, #dce4df);
+  padding: 6px 10px;
+}
+.bot-actions #assistant-settings {
+  max-width: 75%;
+  min-width: 0;
+  justify-content: flex-start;
+}
+.bot-panel:has(.goal-board) {
+  background: var(--soft-surface, #fff);
+  container: goals / inline-size;
+}
+.goal-board {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px;
+  gap: 14px;
+  overflow: auto;
+}
+.goal-board > * {
+  flex: none;
+  min-width: 0;
+}
+.goal-tools,
+.goal-heading,
+.goal-tabs,
+.goal-tabs button,
+.goal-job,
+.goal-cta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.goal-tools .ant-input-affix-wrapper,
+.goal-tools .ant-btn:first-child {
+  margin-right: auto;
+  min-width: 0;
+}
+.goal-heading,
+.goal-cta {
+  flex-wrap: wrap;
+}
+.goal-heading h3 {
+  width: 100%;
+  margin: 0;
+  font-size: var(--font-size-page);
+  line-height: 1.45;
+}
+.goal-table {
+  margin-top: -14px;
+}
+.goal-entry,
+.goal-column-head {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(70px, 18%) 70px 48px 81px;
+  gap: 10px;
+  padding: 13px 6px;
+  border-bottom: 1px solid var(--bot-line);
+}
+.goal-column-head,
+.goal-entry time,
+.goal-update time,
+.goal-zero,
+.goal-open span,
+.goal-table .ant-empty p {
+  font-size: var(--font-size-secondary);
+  color: var(--soft-muted, #64746c);
+}
+.goal-column-head {
+  background: #f6f8f7;
+  padding-block: 9px;
+}
+.goal-entry:hover {
+  background: #f7faf8;
+}
+.goal-open,
+.goal-tabs button {
+  min-width: 0;
+  cursor: pointer;
+  text-align: left;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+}
+.goal-open b,
+.goal-open span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.7;
+}
+.goal-open b {
+  font-weight: 600;
+}
+.goal-open:hover b,
+.goal-job .bot-row:hover b {
+  color: var(--soft-primary, #207251);
+}
+.goal-entry .development-workspace-tag {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.goal-entry .task-compact-status {
+  white-space: nowrap;
+}
+.goal-entry .ant-btn {
+  justify-self: start;
+  padding-inline: 4px;
+  color: var(--soft-primary, #207251);
+}
+.goal-entry time {
+  font-variant-numeric: tabular-nums;
+}
+.goal-table .ant-empty {
+  margin-top: clamp(28px, 12vh, 128px);
+}
+.goal-table .ant-empty-description {
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  color: var(--soft-ink);
+}
+.goal-table .ant-empty-footer {
+  margin-top: 6px;
+}
+.goal-table .ant-empty p {
+  margin: 0;
+}
+.goal-tabs {
+  gap: 20px;
+  border-bottom: 1px solid var(--bot-line);
+  overflow: auto;
+}
+.goal-tabs button {
+  padding: 9px 0;
+  border-bottom: 2px solid transparent;
+  flex: none;
+}
+.goal-tabs button[aria-selected='true'] {
+  border-color: currentColor;
+  color: var(--soft-primary, #207251);
+  font-weight: 600;
+}
+.goal-tabs small {
+  background: #edf3ef;
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.goal-body h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 20px 0 6px;
+  font-size: var(--font-size-body);
+}
+.goal-body h4:first-child {
+  margin-top: 0;
+}
+.goal-body .development-action-card {
+  margin: 0 0 16px;
+  flex-wrap: wrap;
+}
+.goal-body :is(.development-action-buttons, .development-section-heading) {
+  flex-wrap: wrap;
+}
+.goal-body .development-dock-section {
+  margin: 10px 0;
+}
+.goal-job {
+  border-bottom: 1px solid var(--bot-line, #dce5df);
+  padding: 5px 0;
+}
+.goal-job .bot-row {
+  min-width: 0;
+  flex: 1;
+  padding: 8px;
+  border: 0;
+}
+.goal-job .bot-row small {
+  font-size: var(--font-size-secondary);
+  color: var(--soft-muted, #64746c);
+}
+.goal-peek {
+  width: min(335px, 76vw);
+  max-height: 45vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.goal-update {
+  border-left: 2px solid #dce8e1;
+  padding: 4px 12px;
+  margin: 10px 0;
+}
+@container goals (max-width:670px) {
+  .goal-board {
+    padding: 12px;
+  }
+  .goal-entry {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 7px;
+  }
+  .goal-column-head {
+    display: none;
+  }
+  .goal-entry .goal-open {
+    grid-column: 1/-1;
+  }
+  .goal-entry time {
+    display: none;
+  }
+  .goal-entry .task-compact-status {
+    justify-self: end;
+  }
+  .goal-tools {
+    gap: 4px;
+  }
+  .goal-tabs {
+    gap: 12px;
+  }
+  .goal-board .task-state-tabs {
+    gap: 12px;
+  }
+  .goal-entry .development-workspace-tags {
+    min-width: 0;
+  }
 }

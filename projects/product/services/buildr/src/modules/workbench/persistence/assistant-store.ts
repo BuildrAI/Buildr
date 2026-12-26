@@ -70,7 +70,13 @@ export function assistantStore(root: () => string) {
         for (const job of jobs(db)) {
           if (
             job.phase !== 'queued' ||
-            (input.task ? job.id !== input.task : input.goal ? job.goal !== input.goal : !input.scopes.includes(job.scope))
+            (input.previousTasks
+              ? !input.previousTasks.includes(job.id)
+              : input.task
+                ? job.id !== input.task
+                : input.goal
+                  ? job.goal !== input.goal
+                  : !input.scopes.includes(job.scope))
           )
             continue;
           job.phase = 'blocked';
@@ -105,7 +111,15 @@ export function assistantStore(root: () => string) {
           .iterate(job.sources.at(-1)!);
         for (const row of rows) {
           const next = decode<Event>(row).input!;
-          if (next.task ? next.task === job.id : next.goal ? next.goal === job.goal : next.scopes.includes(job.scope))
+          if (
+            next.previousTasks
+              ? next.previousTasks.includes(job.id)
+              : next.task
+                ? next.task === job.id
+                : next.goal
+                  ? next.goal === job.goal
+                  : next.scopes.includes(job.scope)
+          )
             return true;
         }
         return false;
@@ -135,7 +149,9 @@ export function assistantStore(root: () => string) {
       });
     },
     events(ids: string[]) {
-      return use(false, (db) => ids.map((id) => decode<Event>(db.prepare('SELECT body FROM messages WHERE id=?').get(id)!)));
+      return use(false, (db) =>
+        ids.map((id) => decode<Event>(db.prepare('SELECT body FROM messages WHERE id=?').get(id)!)),
+      );
     },
     inbox() {
       return use(false, (db) => ({
@@ -146,7 +162,13 @@ export function assistantStore(root: () => string) {
           .map(decode<Event>),
       }));
     },
-    batch(expected: number, events: Event[], done: boolean, work: () => Job[], note?: Partial<Event> & { text: string }) {
+    batch(
+      expected: number,
+      events: Event[],
+      done: boolean,
+      work: () => Job[],
+      note?: Partial<Event> & { text: string },
+    ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
         for (const event of events)

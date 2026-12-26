@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, FileInput, Goals, Input } from './assistant-contract.ts';
-import { canGenerate, diagnostic, incoming, requireThat } from './assistant-contract.ts';
+import { chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { planBatch } from './assistant-planner.ts';
+import { mentions, taskScopes } from './assistant-routing.ts';
 import { advance } from './assistant-execution.ts';
 
 export type AssistantAction = {
@@ -31,6 +32,49 @@ export function createAssistant(
     const data = raw.file && Buffer.from(raw.file.data, 'base64');
     requireThat(!data || data.byteLength <= 4 * 1024 * 1024, '附件超过 4 MiB。');
     store.accept(input, data, () => {
+      // Derive destinations only on first acceptance. A retry remains bound to
+      // the original message even if the workspace directory has since changed.
+      if (input.routing === 'task' && input.mode !== 'chat') {
+        const job = input.task ? store.get(input.task) : undefined;
+        const goal = input.goal ? goals.read(input.goal) : undefined;
+        const directory = names();
+        input.scopes = taskScopes(input, directory, goal, job);
+        if (
+          !goal &&
+          input.mode === 'auto' &&
+          !input.file &&
+          !input.scopes.length &&
+          mentions(input.text, directory) !== null
+        ) {
+          // A bare follow-up can address the preceding work, never start work in
+          // an inferred workspace. A previous discussion is not authorization.
+          const previous = store
+            .view()
+            .messages.reverse()
+            .find((e) => e.input)?.input;
+          if (previous?.routing === 'task' && previous.assistant.identity === input.assistant.identity) {
+            const candidates = store
+              .jobs()
+              .filter(
+                (j) =>
+                  j.sources.at(-1) === previous.id &&
+                  (j.conversation || j.phase === 'queued') &&
+                  !j.cancelled &&
+                  !j.archived &&
+                  !j.paused &&
+                  !j.stopping &&
+                  directory[j.scope],
+              );
+            if (candidates.length) {
+              input.previousTasks = candidates.map((j) => j.id);
+              input.scopes = [...new Set(candidates.map((j) => j.scope))];
+            }
+          }
+        }
+        if (job) input.executor = job.selection;
+        if (input.file || input.material)
+          requireThat(input.executor && input.scopes.length === 1, '请先在模型设置中配置新执行任务的模型。');
+      }
       requireThat(
         input.scopes.every((id) => scopes().includes(id)),
         '只能使用已登记且可用的工作空间。',
@@ -63,9 +107,18 @@ export function createAssistant(
         .filter((m) => m.available)
         .map((m) => ({
           id: m.id,
+          modelId: m.modelId,
           identity: m.accountIdentity,
           label: `${m.accountLabel} · ${m.label}`,
-          chat: canGenerate(m),
+          chat: !chatIssue(m),
+          issue: chatIssue(m),
+          account: m.accountLabel,
+          accountId: m.accountId,
+          name: m.label,
+          window: m.contextWindow,
+          inputBudget: modelBudget(m) - promptReserve,
+          images: m.images,
+          defaultEffort: m.defaultReasoningEffort,
           efforts: m.reasoningEfforts ?? [],
           executors: connections
             .filter((c) => {
@@ -89,7 +142,7 @@ export function createAssistant(
       pending,
       earlier,
       issue,
-      jobs: jobs.map(({ prompt, selection, assistant, request, fileSource, ...job }) => ({
+      jobs: jobs.map(({ prompt, assignment, selection, assistant, request, fileSource, ...job }) => ({
         ...job,
         model: selection.model,
         connection: selection.connection,
@@ -109,12 +162,27 @@ export function createAssistant(
       job.paused = input.action === 'pause';
       store.save(job, job.paused ? '已暂停助手跟进；原对话仍可工作。' : '已恢复跟进，将先核对原执行。');
     } else if (input.action === 'cancel' || input.action === 'archive') {
-      requireThat(!job.stopping && !['sending', 'unknown'].includes(job.phase), '原操作结果待核对，未发起新操作。', 409);
+      requireThat(
+        !job.stopping && !['sending', 'unknown'].includes(job.phase),
+        '原操作结果待核对，未发起新操作。',
+        409,
+      );
       const c = (await connect()).conversations;
       const current = job.conversation ? await c.read(job.scope, job.conversation) : undefined;
+      // Stop finalization can advance the revision after the last poll. A cancelled
+      // job is no longer polled. Only allow archival of that same terminal run,
+      // with no subsequent entries; never relax the guard on a stop or reply.
+      const finalized =
+        input.action === 'archive' &&
+        job.cancelled &&
+        current?.run?.status === 'stopped' &&
+        current.run.id === job.run &&
+        current.entries.at(-1)?.sequence === job.lastSequence;
       requireThat(
         !current ||
-          (current.revision === job.revision && current.workspaceId === job.scope && current.id === job.conversation),
+          ((current.revision === job.revision || finalized) &&
+            current.workspaceId === job.scope &&
+            current.id === job.conversation),
         '原对话已变化，未处理。',
         409,
       );
@@ -124,10 +192,16 @@ export function createAssistant(
           current.pendingSend ||
           [current.run, ...(current.retainedRuns ?? [])].some(
             (r) =>
-              r && (!['stopped', 'failed', 'completed'].includes(r.status) || r.tools.some((t) => t.status !== 'completed')),
+              r &&
+              (!['stopped', 'failed', 'completed'].includes(r.status) || r.tools.some((t) => t.status !== 'completed')),
           ));
       if (input.action === 'archive') {
-        requireThat(!busy && ['delivered', 'cancelled', 'blocked'].includes(job.phase), '请先核对在途执行与待答问题。', 409);
+        requireThat(
+          !busy && ['delivered', 'cancelled', 'blocked'].includes(job.phase),
+          '请先核对在途执行与待答问题。',
+          409,
+        );
+        if (current) job.revision = current.revision;
         job.archived = true;
         store.save(job, '已归档执行记录，原对话与工作空间成果保留。');
       } else if (current && busy) {

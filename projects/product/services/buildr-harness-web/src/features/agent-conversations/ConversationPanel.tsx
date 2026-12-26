@@ -317,6 +317,13 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   useEffect(()=>{setMoreOpen(false);setLocationOpen(false);},[context.selectionGeneration,context.open,context.side,context.full,context.view,context.settings]);
   useEffect(()=>{earlier.followLayout();setAtBottom(bottom.current);},[chat?.id,chat?.entries.length,chat?.entries.at(-1)?.text,chat?.requests.length,chat?.run?.status,chat?.pendingSend?.id]);
   const workSurface = embedded ? undefined : composition.workSurface;
+  // Collapsing the history split must not replace an active host composer with the list.
+  const hadSurfaceSplit = useRef(false);
+  useLayoutEffect(()=>{
+    if(hadSurfaceSplit.current && !focusSplit && workSurface?.active && context.full && context.view==='history')
+      context.setView('conversation');
+    hadSurfaceSplit.current = !!(focusSplit && workSurface?.active && context.view==='history');
+  },[focusSplit,workSurface?.active,context.full,context.view,context.setView]);
   const showSurface = workSurface?.active && context.full && !showFocusSettings && (context.view !== 'history' || focusSplit);
   const showThread = showSurface && workSurface?.thread && chat?.workspaceId === workSurface.thread.workspaceId && chat?.id === workSurface.thread.conversationId;
   const conversationVisible=(!showSurface || !!showThread)&&!showFocusSettings&&isConversationViewVisible(context.open,context.view,focusSplit);

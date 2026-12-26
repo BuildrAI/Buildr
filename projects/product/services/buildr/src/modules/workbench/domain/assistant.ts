@@ -7,12 +7,16 @@ export type Input = {
   text: string;
   mode: 'chat' | 'auto' | 'review';
   scopes: string[];
+  routing?: 'task';
+  previousTasks?: string[];
   goal?: string;
   goalRevision?: number;
   task?: string;
   assistant: Selection;
   executor?: Selection;
   file?: Omit<FileInput, 'data'>;
+  readInChat?: true;
+  forwardFile?: true;
   material?: string;
 };
 export type Event = {
@@ -31,6 +35,8 @@ export type Job = {
   id: string;
   version: number;
   title: string;
+  assignment?: string;
+  workspaceName?: string;
   goal: string;
   scope: string;
   sources: string[];
@@ -54,6 +60,7 @@ export type Job = {
   lastSequence: number;
   closeout?: 'recorded' | 'manual';
   closedRevision?: number;
+  progressRevision?: number;
   changedFiles?: boolean;
   stopping?: string;
   paused?: boolean;

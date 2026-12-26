@@ -1,3 +1,4 @@
+import {WORKBENCH_APPLICATION} from '../../src/modules/workbench/module.ts';
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -64,13 +65,15 @@ try{
   await landingInput.fill('窄屏根入口草稿');
   await landing.getByRole('button',{name:'查看对话列表',exact:true}).click();
   await landing.locator('.ac-pinned-surface').click();
+  await landing.getByLabel('给助手发消息').fill('助手未发草稿');
+  await landing.getByRole('button',{name:'目标',exact:true}).click();
   await landing.getByRole('button',{name:'新建目标',exact:true}).click();
   await landing.getByLabel('目标标题',{exact:true}).fill('助手接续目标');
   await landing.getByLabel('目标预期',{exact:true}).fill('保留原始要求与执行关联');
   await landing.getByRole('dialog').getByRole('button',{name:/保\s*存/}).click();
   await landing.getByRole('heading',{name:'助手接续目标',exact:true}).waitFor();
   await landing.getByRole('button',{name:'返回主聊',exact:true}).click();
-  await landing.getByLabel('给助手发消息').fill('助手未发草稿');
+  assert.equal(await landing.getByLabel('给助手发消息').inputValue(),'助手未发草稿');
   await landing.getByRole('button',{name:'直接对话',exact:true}).click();
   assert.equal(await landingInput.inputValue(),'窄屏根入口草稿');
   await productMode(landing,'工作空间').click();
@@ -442,5 +445,173 @@ try{
  const rightEnvBox=await page.locator('.development-engineering-region').boundingBox();
  assert.ok(rightConvBox&&rightEnvBox&&rightEnvBox.x+rightEnvBox.width<=rightConvBox.x+1,'right-docked split conversation follows engineering environment');
 
- assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'passed',checks:['authenticated-surface','same-complete-component','workspace-selection','embedded-focused-draft-retention','expanded-and-collapsed-reload-preference','focus-history-reload-persistence','split-mode-reload-persistence','quota-eviction-preference-persistence','new-conversation-workspace-keeps-history','embedded-rail-exits-history-only','stream-diagram-fit-no-scrollbars','mermaid-top-layer-zoom-preview','no-window-bridge-execution','settings-in-surface','development-task-association-and-navigation','in-place-restart-session-recovery','collapsed-unique-rail-peek-and-quota','split-history-group-new-and-back','split-drawer-closes-on-external-nav','split-left-right-dock-persistence'],realModelCalls:0}));
+ await page.close();
+ await assistantJourney(restarted.url,initialWorkspaceId);
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'passed',checks:['assistant-chat-image-dispatch','authenticated-surface','same-complete-component','workspace-selection','embedded-focused-draft-retention','expanded-and-collapsed-reload-preference','focus-history-reload-persistence','split-mode-reload-persistence','quota-eviction-preference-persistence','new-conversation-workspace-keeps-history','embedded-rail-exits-history-only','stream-diagram-fit-no-scrollbars','mermaid-top-layer-zoom-preview','no-window-bridge-execution','settings-in-surface','development-task-association-and-navigation','in-place-restart-session-recovery','collapsed-unique-rail-peek-and-quota','split-history-group-new-and-back','split-drawer-closes-on-external-nav','split-left-right-dock-persistence'],realModelCalls:0}));
 }finally{await browser.close();await activeApp.shutdown();await runtimeProvide(runtime,AGENT_SERVICE_APPLICATION).close();await stopAgentProcess({dataRoot:process.env.BUILDR_APP_DATA_DIR!,mode:'stop-owned'});}
+
+// Serve the production UI and real inbox. Only the downstream model and executor are local fixtures.
+async function assistantJourney(url: string, scope: string) {
+  const { createAgentService } = await import('@buildr-ai/buildr-harness');
+  const { fake, connected } = await import('../../../buildr-harness/test/support/conversations-fixture.ts');
+  const ex = fake('codex');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC';
+  const roles: string[] = [];
+  const service = createAgentService({
+    dataRoot: path.join(root!, 'assistant-profile'),
+    executors: [ex.executor],
+    resolveWorkspace(id) {
+      assert.equal(id, scope);
+      return { rootPath: work };
+    },
+    assertTask() {
+      throw Error('unexpected formal task');
+    },
+    modelProviders: [
+      {
+        id: 'fixture',
+        label: 'Local',
+        async open() {
+          return {
+            protocol: 'responses',
+            async inspect() {
+              return {
+                status: 'ready',
+                models: [{ id: 'local', label: 'Local', images: true, tools: true, contextWindow: 500000 }],
+              };
+            },
+            async beginLogin() {},
+            async cancelLogin() {},
+            async close() {},
+            async infer({ body, context }) {
+              const role = context.conversationId.split(':')[1];
+              roles.push(role);
+              assert.equal(context.agentId, 'buildr-assistant');
+              assert.equal((body.tools as unknown[] | undefined)?.length ?? 0, 0);
+              const request = JSON.stringify(body.input);
+              const picture = request.includes(png);
+              if (picture) {
+                assert.equal(role, 'answer');
+                assert.match(request, /input_image/);
+                assert.ok(request.includes('data:image/png;base64,' + png));
+                assert.match(request, /你好，已收到消息/);
+              }
+              const text =
+                role === 'answer'
+                  ? picture
+                    ? '已收到图像'
+                    : '你好，已收到消息'
+                  : role === 'decision'
+                    ? JSON.stringify({
+                        actions: [{ kind: 'new', title: '测试目标', expected: '检查说明', brief: '阅读材料', scope }],
+                      })
+                    : JSON.stringify({ verdict: 'deliver', summary: '已核对测试证据' });
+              return Response.json({
+                id: 'resp_fixture',
+                object: 'response',
+                status: 'completed',
+                model: 'local',
+                output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }],
+              });
+            },
+          };
+        },
+      },
+    ],
+  });
+  const app = runtimeProvide(runtime, AGENT_SERVICE_APPLICATION);
+  const original = app.assistantPort;
+  const assistant = runtimeProvide(runtime, WORKBENCH_APPLICATION).assistant;
+  const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
+  try {
+    await connected(service, 'codex');
+    const account = await service.models.accounts.add({ provider: 'fixture' });
+    const checked = await service.models.accounts.check(account.id);
+    await service.models.accounts.preferences(account.id, {
+      expectedRevision: checked.revision,
+      models: [{ id: 'local', enabled: true }],
+    });
+    const m = (await service.models.catalog.list()).models[0]!;
+    const tiny = {
+      ...m,
+      id: 'tiny::local',
+      accountId: 'tiny',
+      accountIdentity: 'tiny-identity',
+      accountLabel: '窗口过小',
+      contextWindow: 500,
+    };
+    app.assistantPort = async () =>
+      ({
+        catalog: async () => ({ models: [tiny, m] }),
+        connections: { list: async () => service.connections.list() },
+        generate: service.models.generate,
+        conversations: service.conversations,
+      }) as unknown as Awaited<ReturnType<typeof original>>;
+    assistant.start();
+    await page.goto(url + '/');
+    await page.evaluate(
+      (saved) =>
+        localStorage.setItem(
+          'buildr.assistant.choices:' +
+            document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content'),
+          JSON.stringify({ assistant: saved }),
+        ),
+      { model: tiny.id, identity: tiny.accountIdentity },
+    );
+    await page.locator('.ac-collapsed-rail .ac-all-conversations').click();
+    await page.locator('.ac-pinned-surface').click();
+    const send = page.getByRole('button', { name: '发送给助手' }),
+      input = page.getByLabel('给助手发消息');
+    await input.fill('你好');
+    await page.getByText(/当前窗口只有 500 tokens/).waitFor();
+    assert.equal(await send.isDisabled(), true);
+    await page.locator('#assistant-settings').click();
+    await page.locator('#assistant-model').click();
+    await page.locator('.ac-model-picker:visible').click();
+    const model = page.locator(
+      '.ac-model-list-popup:visible .ant-select-item-option:not(.ant-select-item-option-disabled)',
+    );
+    await model.click();
+    await page.locator('.ac-model-picker:visible').waitFor({ state: 'hidden' });
+    await page.locator('#assistant-executor').click();
+    await page.locator('.ac-model-picker:visible').click();
+    await model.filter({hasText:'500,000'}).click();
+    await page.locator('.bot-model-settings strong').first().click();
+    await page.getByRole('dialog', { name: '模型设置', exact: true }).getByRole('button',{name:/完\s*成/}).click();
+    await page.getByRole('dialog', {name: '模型设置', exact: true}).waitFor({ state: 'hidden' });
+    assert.equal(await input.inputValue(), '你好');
+    await input.press('Enter');
+    await page.getByText('你好，已收到消息', { exact: true }).waitFor();
+    await input.evaluate((el, data) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(atob(data), (x) => x.charCodeAt(0))], 'paste.png', { type: 'image/png' }));
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, png);
+    await page.locator('img[alt="待发送图片"][src]').evaluate((el: HTMLImageElement) => el.decode());
+    await page.setViewportSize({ width: 390, height: 845 });
+    await page.locator('.ac-panel[data-can-split-history=false]').waitFor();
+    await send.click();
+    await page.getByText('已收到图像', { exact: true }).waitFor();
+    assert.equal(ex.sends.length, 0);
+    await page.setViewportSize({ width: 1440, height: 920 });
+    await input.fill('请在嵌套网页验收核对说明');
+    await send.click();
+    await page.getByText('已核对测试证据', { exact: false }).first().waitFor({ timeout: 30000 });
+    await page.locator('.bot-main .bot-bar button').filter({ hasText: /目\s*标/ }).click();
+    await page.locator('.goal-open').filter({hasText:'测试目标'}).click();
+    await page.getByRole('heading',{name:'测试目标',exact:true}).waitFor();
+    const tabs=page.getByRole('tablist',{name:'目标详情'});
+    await tabs.getByRole('tab',{name:'进展'}).click();
+    await page.locator('.goal-body').getByText('已核对测试证据',{exact:false}).first().waitFor();
+    await tabs.getByRole('tab',{name:'任务'}).click();
+    await page.locator('.goal-job').getByText(/嵌套网页验收/).waitFor();
+    assert.equal(ex.sends.length, 1);
+    assert.match(ex.sends[0].text, /核对说明/);
+    assert.deepEqual(roles, ['answer', 'answer', 'answer', 'decision', 'check']);
+  } finally {
+    assistant.stop();
+    app.assistantPort = original;
+    await page.close();
+    await service.close();
+  }
+}

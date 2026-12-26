@@ -8,3 +8,6 @@ export {htmlFileLink,conversationFileLink} from './lib/localFileLink';
 
 export {ConversationRequest as HarnessRequestCard} from './features/agent-conversations/ConversationRequest';
 export type {ConversationRequest as HarnessRequest} from './features/agent-conversations/types';
+export {ModelPicker as HarnessModelPicker} from './components/ModelPicker';
+export {readConversationModelPreference} from './features/agent-conversations/conversation-preferences';
+export {reasoningEffortLabel,reasoningEffortRank,sortReasoningEfforts} from './lib/model-picker';

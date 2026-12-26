@@ -26,13 +26,15 @@
 [助手的协作方式](../docs/flows/development-bot-handoff.md)由网页宿主组合，不属于独立 Harness 的工程任务管理。以下路径相对产品根。
 
 - **组合入口**
-  - [助手页面](../../services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx)：主聊、工作范围、问题与完整执行对话的切换；通过 [Harness 宿主接口](../../services/buildr-harness-web/src/integration/ConversationHost.tsx) 固定入口。
-  - [目标面板](../../services/buildr-web/src/features/workbench/assistant/GoalPanel.tsx)和[工程证据](../../services/buildr-web/src/features/workbench/assistant/EngineeringEvidence.tsx)：分别读取工作台目标和准确空间的工程任务。
+  - [助手页面](../../services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx)：主聊、截图、两项模型设置及原问题；通过 [Harness 宿主接口](../../services/buildr-harness-web/src/integration/ConversationHost.tsx) 固定入口，从[会话组件公开入口](../../services/buildr-harness-web/src/conversation.ts)复用选模器。
+  - [目标面板](../../services/buildr-web/src/features/workbench/assistant/GoalPanel.tsx)和[工程证据](../../services/buildr-web/src/features/workbench/assistant/EngineeringEvidence.tsx)：复用[原开发工作台](../../services/buildr-web/src/features/workbench/pages/DevelopmentWorkbenchPage.tsx)的筛选、编辑、决策和验收，在总览、任务、资料、进展中呈现真实记录。
 - **工作台应用**
-  - [工作台接口](../../services/buildr/src/modules/workbench/interfaces/development-workbench.ts)和[调度入口](../../services/buildr/src/modules/workbench/application/assistant.ts)：校验网页读写权限，收件并按原身份控制执行。
+  - [工作台接口](../../services/buildr/src/modules/workbench/interfaces/development-workbench.ts)和[调度入口](../../services/buildr/src/modules/workbench/application/assistant.ts)：校验网页读写权限，收件并按原身份控制执行。[任务归属](../../services/buildr/src/modules/workbench/application/assistant-routing.ts)根据原任务、资料、要求和目标关联核对每项去向，不使用页面筛选。
   - [消息和执行记录](../../services/buildr/src/modules/workbench/persistence/assistant-store.ts)保存协调事实；[原工作台](../../services/buildr/src/modules/workbench/application/development-workbench.ts)保存唯一目标记录。
-  - [分批决策](../../services/buildr/src/modules/workbench/application/assistant-planner.ts)核对输入、范围和版本；[执行与回报](../../services/buildr/src/modules/workbench/application/assistant-execution.ts)通过公开操作派发、查回执、复核和登记待验收。
+  - [输入约束](../../services/buildr/src/modules/workbench/application/assistant-contract.ts)区分主聊阅读与单空间转交，核对模型容量；[分批决策](../../services/buildr/src/modules/workbench/application/assistant-planner.ts)只装入当次明确提交的附件，并校验范围和版本。
+  - [执行与回报](../../services/buildr/src/modules/workbench/application/assistant-execution.ts)通过公开操作派发、查回执、复核和登记待验收。
 - **Harness**
+  - [模型接入](../../services/buildr-harness/src/model-access/application.ts)在无工具生成时校验图片能力，将内联图片与文字一起交给模型网关。
   - [对话应用](../../services/buildr-harness/src/application/conversation-application.ts)拥有轮次、原生身份及原问题；[交接材料](../../services/buildr-harness/src/domain/handoff-material.ts)按容量保留最近交流与导航。
 
 ## 目录工作台

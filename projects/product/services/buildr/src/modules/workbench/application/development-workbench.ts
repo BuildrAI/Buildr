@@ -293,6 +293,7 @@ function workSummary(task: StoredWorkTask, knownNames: Map<string, string>) {
     id,
     title,
     expected: expected.slice(0, 240),
+    ...(task.progress ? {progress: task.progress.slice(0,240)} : {}),
     status,
     ...(attention ? { attention: { ...attention, reason: attention.reason.slice(0, 240) } } : {}),
     ...(nextStep ? { nextStep: nextStep.slice(0, 240) } : {}),

@@ -77,9 +77,20 @@ export function incoming(raw: Input & { file?: FileInput }): Input {
     !task || (goal && typeof task === 'string' && workTaskId.test(task) && mode === 'auto'),
     '请核对接续的执行任务。',
   );
-  requireThat(mode === 'chat' || scopes.length, '执行前需要指定工作空间。');
+  const automatic = raw.routing === 'task';
+  requireThat(raw.routing === undefined || (automatic && scopes.length === 0), '按任务派发不接受指定空间列表。');
+  requireThat(automatic || mode === 'chat' || scopes.length, '执行前需要指定工作空间。');
   requireThat(!file || !material, '请一次转交一份资料。');
-  if (file || material) requireThat(mode !== 'chat' && scopes.length === 1, '资料只能转交给单一指定工作空间。');
+  requireThat(
+    raw.forwardFile === undefined || (raw.forwardFile === true && file && mode !== 'chat'),
+    '请核对附件转交范围。',
+  );
+  if (file && mode === 'chat') requireThat(raw.readInChat === true, '请明确将附件发给主聊。');
+  // Legacy clients only supported forwarding. Reading the same file in chat is a separate grant.
+  if (file && mode !== 'chat' && (automatic || raw.readInChat !== undefined || raw.forwardFile !== undefined))
+    requireThat(raw.forwardFile === true, '请明确是否将附件转交给执行方。');
+  if ((file && mode !== 'chat') || material)
+    requireThat(mode !== 'chat' && (automatic || scopes.length === 1), '资料只能转交给单一指定工作空间。');
   if (file)
     requireThat(
       typeof file.data === 'string' &&
@@ -101,14 +112,30 @@ export function incoming(raw: Input & { file?: FileInput }): Input {
     goal,
     goalRevision,
     task,
+    ...(automatic ? { routing: 'task' as const } : {}),
     assistant: selection(raw.assistant),
     material,
+    ...(file && raw.readInChat === true ? { readInChat: true as const } : {}),
+    ...(raw.forwardFile === true ? { forwardFile: true as const } : {}),
     ...(file ? { file: { name: file.name, mimeType: file.mimeType } } : {}),
-    ...(mode !== 'chat' ? { executor: selection(raw.executor!, true) } : {}),
+    ...(mode !== 'chat' && (!automatic || raw.executor) ? { executor: selection(raw.executor!, true) } : {}),
   };
 }
 export function canGenerate(m: CatalogModel) {
   return m.available && m.inference !== 'none' && m.sharing?.kind !== 'executor-exclusive';
+}
+export function modelBudget(model: CatalogModel) {
+  // Conservative byte allowance, reserving output and protocol space.
+  return Math.min(
+    96000,
+    Math.max(0, (model.contextWindow ?? 64000) - Math.min(4096, model.maxOutputTokens ?? 4096) - 1024),
+  );
+}
+export const promptReserve = 2400;
+export function chatIssue(model: CatalogModel) {
+  if (!canGenerate(model)) return '此账号只能在执行对话中使用。请为主聊选择其他模型。';
+  if (modelBudget(model) < promptReserve + 256)
+    return `当前窗口只有 ${model.contextWindow} tokens，连短消息也发不出。请另选模型，或在账号设置核对窗口大小（500K 是 50 万）。`;
 }
 export function choice(models: CatalogModel[], pick: Selection) {
   const m = models.find((m) => m.id === pick.model && m.accountIdentity === pick.identity);
@@ -117,6 +144,10 @@ export function choice(models: CatalogModel[], pick: Selection) {
     '所选账号已变化、模型不可用或不支持无工具答复；未切换其他模型。',
     409,
   );
+  if (!pick.connection) {
+    const issue = chatIssue(m);
+    requireThat(!issue, issue ?? '', 409);
+  }
   requireThat(
     !pick.effort || m.reasoningEfforts?.some((item) => item.id === pick.effort),
     '推理档位已变化，请重新选择。',
@@ -130,7 +161,14 @@ export function choice(models: CatalogModel[], pick: Selection) {
     );
   return m;
 }
-export function generate(port: AssistantPort, model: CatalogModel, pick: Selection, role: string, prompt: string) {
+export function generate(
+  port: AssistantPort,
+  model: CatalogModel,
+  pick: Selection,
+  role: string,
+  prompt: string,
+  imageDataUrl?: string,
+) {
   requireThat(canGenerate(model), '助手需要支持无工具生成的模型。');
   const runId = crypto.randomUUID();
   return port.generate({
@@ -142,6 +180,7 @@ export function generate(port: AssistantPort, model: CatalogModel, pick: Selecti
     runId,
     reasoningEffort: pick.effort,
     signal: AbortSignal.timeout(90000),
+    ...(imageDataUrl ? { imageDataUrl } : {}),
     prompt,
   });
 }

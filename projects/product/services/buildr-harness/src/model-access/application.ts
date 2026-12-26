@@ -868,7 +868,7 @@ export class ModelAccessApplication {
     const view: ModelGatewayLease = { identity, baseUrl: baseUrl + '/v1', apiKey: token, model: `buildr-${identity.slice(0,32)}`, offering: structuredClone(offering), accountId: account.id, accountLabel: account.accountLabel || account.label, provider: account.provider };
     const lease: LeaseRecord = { view, input: { ...input, expectedIdentity: account.identity }, tokenHash: digest(token), requests: new Map() }; this.leasesByToken.set(lease.tokenHash,lease); this.leasesByIdentity.set(identity,lease); return structuredClone(view);
   }
-  async generate(input: ModelLeaseInput & { prompt: string; signal: AbortSignal; reasoningEffort?: string }): Promise<string> {
+  async generate(input: ModelLeaseInput & { imageDataUrl?: string; prompt: string; signal: AbortSignal; reasoningEffort?: string }): Promise<string> {
     input.signal.throwIfAborted();
     const lease = await this.createLease(input);
     try {
@@ -880,10 +880,16 @@ export class ModelAccessApplication {
       }
       const effort = input.reasoningEffort ?? (efforts?.length && efforts.every(value => ranks[value.id] !== undefined)
         ? [...efforts].sort((a,b) => ranks[a.id]! - ranks[b.id]!)[0]?.id : undefined);
+      const image = input.imageDataUrl;
+      if (image !== undefined && (!lease.offering.images || typeof image !== 'string' || image.length > 5592450 ||
+          !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image))) {
+        throw new ModelAccessError('model_image_invalid', '请检查图片格式或改用支持图片的模型。', 400);
+      }
+      const content = image ? [{type:'text',text:input.prompt},{type:'image_url',image_url:{url:image}}] : input.prompt;
       const response = await fetch(lease.baseUrl + '/chat/completions', {
         method: 'POST', signal: input.signal,
         headers: {'Content-Type':'application/json',Authorization:'Bearer ' + lease.apiKey},
-        body: JSON.stringify({model:lease.model,stream:false,messages:[{role:'user',content:input.prompt}],tools:[],
+        body: JSON.stringify({model:lease.model,stream:false,messages:[{role:'user',content}],tools:[],
           max_tokens: Math.min(4096, lease.offering.maxOutputTokens ?? 4096), ...(effort ? {reasoning_effort:effort} : {})}),
       });
       if (!response.ok) { await response.body?.cancel(); throw new ModelAccessError('model_generation_failed','模型生成未完成，请检查账号与额度。',502); }
@@ -1040,7 +1046,7 @@ export function createModelAccess(options: ModelAccessOptions) {
     catalog: { list: () => application.catalog() },
     activity: () => application.activity(),
     freezeMetadata: (value = true) => application.freezeMetadata(value),
-    generate: (input: ModelLeaseInput & {prompt:string;signal:AbortSignal;reasoningEffort?:string}) => application.generate(input),
+    generate: (input: ModelLeaseInput & {imageDataUrl?:string;prompt:string;signal:AbortSignal;reasoningEffort?:string}) => application.generate(input),
     leases: { rebindReasoning:(from:string,to:string,value:string)=>application.rebindReasoning(from,to,value), stopRun:(conversationId:string,runId:string)=>application.stopRun(conversationId,runId), streamFailure:(conversationId:string,runId:string)=>application.streamFailure(conversationId,runId), hasActiveRequests:(identity:string)=>application.hasActiveRequests(identity), create: (input:ModelLeaseInput) => application.createLease(input), release: (identity:string) => application.release(identity), updateRun:(identity:string,runId:string)=>application.updateRun(identity,runId) },
     releaseIdleRuntimes: () => application.releaseIdleRuntimes(),
     close: () => application.close(),

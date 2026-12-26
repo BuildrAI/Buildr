@@ -34,13 +34,14 @@ type CindyBuddy = { id: string; title: string };
 type WorkAttentionKind = 'acceptance' | 'decision';
 type WorkAttention = { kind: WorkAttentionKind; reason: string };
 type WorkTaskWorkspace = { id: string; name: string; source: 'explicit' | 'derived' };
-type WorkSummary = {
+export type WorkSummary = {
   id: string;
   title: string;
   expected: string;
   nextStep?: string;
   executionSessions?: WorkSession[];
   materialCount?: number;
+  progress?: string;
   workspaceIds?: string[];
   workspaces?: WorkTaskWorkspace[];
   status: 'todo' | 'active' | 'completed' | 'abandoned';
@@ -48,14 +49,14 @@ type WorkSummary = {
   revision: number;
   updatedAt: string;
 };
-type WorkTask = WorkSummary & {
+export type WorkTask = WorkSummary & {
   progress: string;
   result?: { summary: string } | null;
   links: WorkLink[];
   materials?: WorkMaterial[];
   formalTasks?: FormalTask[];
 };
-type StatusFilter = 'open' | 'review' | 'active' | 'todo' | 'completed' | 'abandoned' | 'all';
+export type StatusFilter = 'open' | 'review' | 'active' | 'todo' | 'completed' | 'abandoned' | 'all';
 type WorkFacets = {
   all: number;
   unassigned: number;
@@ -63,7 +64,7 @@ type WorkFacets = {
   attention: number;
   statuses: Record<StatusFilter, number>;
 };
-type WorkList = { tasks: WorkSummary[]; nextCursor: string | null; facets?: WorkFacets };
+export type WorkList = { tasks: WorkSummary[]; nextCursor: string | null; facets?: WorkFacets };
 type FormMode = 'create' | 'edit';
 type RestorableFilters = { workspace: string; status: StatusFilter; search: string; targetTitle: string };
 type AttentionModalState = { kind: WorkAttentionKind; reason: string } | null;
@@ -81,7 +82,7 @@ const manualStatuses: { value: ManualStatus; label: string; reasonLabel?: string
 ];
 
 const endpoint = '/api/v1/development-workbench/tasks';
-const statuses = [
+export const statuses = [
   ['open', '未结束'], ['review', '需我处理'], ['active', '进行中'], ['todo', '待办'],
   ['completed', '已完成'], ['abandoned', '已取消'], ['all', '全部'],
 ] as const;
@@ -96,13 +97,13 @@ function readFilters(params: URLSearchParams): { workspace: string; status: Stat
   };
 }
 
-const isWaiting = (task: Pick<WorkSummary, 'status' | 'attention'>) =>
+export const isWaiting = (task: Pick<WorkSummary, 'status' | 'attention'>) =>
   task.status === 'active' && (task.attention?.kind === 'acceptance' || task.attention?.kind === 'decision');
 const taskStatus = (task: Pick<WorkSummary, 'status' | 'attention'>): ManualStatus =>
   task.status === 'active' && task.attention ? task.attention.kind : task.status;
-const statusLabel = (task: Pick<WorkSummary, 'status' | 'attention'>) =>
+export const statusLabel = (task: Pick<WorkSummary, 'status' | 'attention'>) =>
   manualStatuses.find(({ value }) => value === taskStatus(task))?.label ?? task.status;
-const canEdit = (task: Pick<WorkSummary, 'status'>) => task.status === 'todo' || task.status === 'active';
+export const canEdit = (task: Pick<WorkSummary, 'status'>) => task.status === 'todo' || task.status === 'active';
 const errorText = (error: unknown) => error instanceof Error ? error.message : '工作台请求失败。';
 const taskEndpoint = (id: string) => endpoint + '/' + encodeURIComponent(id);
 const read = <T,>(url: string, signal: AbortSignal) =>
@@ -115,7 +116,7 @@ function listUrl(workspace: string, status: StatusFilter, q: string, cursor?: st
   return endpoint + '?' + query;
 }
 
-function WorkspaceFilterBar({ workspace, registered, facets, onChange }: {
+export function WorkspaceFilterBar({ workspace, registered, facets, onChange }: {
   workspace: string;
   registered: AssociationWorkspace[];
   facets?: WorkFacets;
@@ -166,7 +167,7 @@ function WorkspaceFilterBar({ workspace, registered, facets, onChange }: {
   </div>;
 }
 
-function WorkStatus({ task }: { task: WorkSummary }) {
+export function WorkStatus({ task }: { task: WorkSummary }) {
   return <div className="task-compact-status">
     {isWaiting(task)
       ? <span className={'workbench-attention-label ' + task.attention!.kind}><i />{statusLabel(task)}</span>
@@ -174,7 +175,7 @@ function WorkStatus({ task }: { task: WorkSummary }) {
   </div>;
 }
 
-function WorkspaceBadges({ task }: { task: WorkSummary }) {
+export function WorkspaceBadges({ task }: { task: WorkSummary }) {
   const list = task.workspaces ?? [];
   if (!list.length) return <span className="development-workspace-tag unassigned">未关联</span>;
   const shown = list.slice(0, 2);
@@ -420,7 +421,8 @@ function WorkRows({ workspace, status, q, selected, located, taskHref, onFacets,
   </>;
 }
 
-function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose }: {
+export function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose, goal = false }: {
+  goal?: boolean;
   mode: FormMode;
   task?: WorkTask;
   registeredWorkspaces: AssociationWorkspace[];
@@ -469,12 +471,12 @@ function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose }: {
       setSaving(false);
     }
   };
-  const heading = mode === 'create' ? '新建任务' : '编辑任务';
+  const heading = (mode === 'create' ? '新建' : '编辑') + (goal ? '目标' : '任务');
   return <Modal open title={heading} onCancel={onClose} closable={!saving} maskClosable={false} keyboard={!saving} footer={null}>
     <form className="development-work-form" onSubmit={event => void submit(event)}>
       {error && <Alert type="error" showIcon message={error} />}
-      <label>标题<Input autoFocus required maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></label>
-      <label>预期结果<Input.TextArea required maxLength={10000} rows={3} placeholder="写清用户目标与验收口径（支持 Markdown 列表）" value={expected} onChange={event => setExpected(event.target.value)} /></label>
+      <label>标题<Input aria-label={goal ? '目标标题' : undefined} autoFocus required maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></label>
+      <label>预期结果<Input.TextArea aria-label={goal ? '目标预期' : undefined} required maxLength={10000} rows={3} placeholder="写清用户目标与验收口径（支持 Markdown 列表）" value={expected} onChange={event => setExpected(event.target.value)} /></label>
       <label>所属工作空间（可多选，留空为未关联）
         <Select mode="multiple" allowClear placeholder="选择关联的工作空间" value={workspaceIds}
           options={registeredWorkspaces.map(({ id, name }) => ({ value: id, label: name }))}
@@ -500,7 +502,7 @@ function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose }: {
       </>}
       <div className="development-work-actions">
         <Button disabled={saving} onClick={onClose}>取消</Button>
-        <Button type="primary" htmlType="submit" loading={saving} disabled={!canSave}>{mode === 'create' ? '创建任务' : '保存'}</Button>
+        <Button type="primary" htmlType="submit" loading={saving} disabled={!canSave}>{mode === 'create' && !goal ? '创建任务' : '保存'}</Button>
       </div>
     </form>
   </Modal>;
@@ -513,7 +515,7 @@ function appendNote(existing: string, prefix: string, note: string) {
   return existing.trim() ? `${existing.trim()}\n${line}` : line;
 }
 
-function DetailAttentionCard({ task, onCommit }: {
+export function DetailAttentionCard({ task, onCommit }: {
   task: WorkTask;
   onCommit(patch: Record<string, unknown>): Promise<void>;
 }) {
@@ -601,7 +603,7 @@ function DetailAttentionCard({ task, onCommit }: {
   </section>;
 }
 
-function WorkStatusForm({ task, onSave, onClose, onRefresh }: {
+export function WorkStatusForm({ task, onSave, onClose, onRefresh }: {
   task: WorkSummary;
   onSave(change: StatusChange): Promise<void>;
   onClose(): void;

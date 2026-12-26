@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Input, Modal, Popconfirm, Select } from 'antd';
+import { Alert, Button, Checkbox, Input, Modal, Popconfirm, Select } from 'antd';
 import { ArrowUpOutlined, CloseOutlined, PaperClipOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { EngineeringEvidence } from './EngineeringEvidence';
-import { HarnessRequestCard, type HarnessConversationHost } from '../../../../../buildr-harness-web/src/conversation';
+import {
+  HarnessModelPicker,
+  readConversationModelPreference,
+  reasoningEffortLabel,
+  reasoningEffortRank,
+  sortReasoningEfforts,
+  HarnessRequestCard,
+  type HarnessConversationHost,
+} from '../../../../../buildr-harness-web/src/conversation';
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
 import type { useAgentConversations } from '../../harness-ui/AgentConversationsContext';
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
@@ -31,68 +39,116 @@ const prefs =
 type Options = { assistant?: Combo; executor?: Combo };
 function readOptions(): Options {
   try {
-    return JSON.parse(readOptionalPreference(prefs) || '{}') || {};
+    const { assistant, executor } = JSON.parse(readOptionalPreference(prefs) || '{}');
+    return { assistant, executor };
   } catch {
     return {};
   }
 }
+function initialOptions(saved: Options, models: Model[]): Options {
+  if (saved.assistant) return saved;
+  const recent = readConversationModelPreference();
+  if (!recent?.modelAccountId || !recent.modelAccountIdentity) return saved;
+  const match = models.find(
+    (m) =>
+      m.chat &&
+      m.accountId === recent.modelAccountId &&
+      m.identity === recent.modelAccountIdentity &&
+      m.modelId === recent.model,
+  );
+  return match ? { ...saved, assistant: { model: match.id, identity: match.identity } } : saved;
+}
 function ModelChoice({
   models,
-  label,
   value,
-  execution,
   select,
+  execution = false,
+  busy,
 }: {
   models: Model[];
-  label: string;
   value?: Combo;
-  execution?: boolean;
   select(v: Combo): void;
+  execution?: boolean;
+  busy: boolean;
 }) {
   const model = models.find((m) => m.id === value?.model && m.identity === value.identity);
+  const groups = new Map<
+    string,
+    { id: string; label: string; options: { label: string; value: string; disabled: boolean; title?: string }[] }
+  >();
+  for (const m of models) {
+    if (execution && !m.executors.length) continue;
+    if (!groups.has(m.accountId)) groups.set(m.accountId, { id: m.accountId, label: m.account, options: [] });
+    const issue = execution ? undefined : m.issue;
+    const capacity = m.window ? ` · ${m.window.toLocaleString()} tokens` : '';
+    const description = m.name + (!execution && m.images ? ' · 可看图' : '') + capacity;
+    groups.get(m.accountId)!.options.push({
+      value: m.id,
+      label: (issue ? '不可用 · ' : '') + description,
+      disabled: !!issue,
+      title: issue || description,
+    });
+  }
+  const options = sortReasoningEfforts(model?.efforts ?? []);
+  const ordered = options.length > 1 && options.every((o) => reasoningEffortRank(o.id) !== undefined);
+  const effort = value?.effort ?? (execution ? model?.defaultEffort : ordered ? options[0]?.id : undefined);
+  const index = options.findIndex((o) => o.id === effort);
   return (
-    <div className="bot-form">
-      <b>{label}</b>
-      <Select
-        aria-label={label}
-        showSearch
-        optionFilterProp="label"
-        placeholder="选择模型与账号"
-        value={model?.id}
-        options={models
-          .filter((m) => (execution ? m.executors.length : m.chat))
-          .map((m) => ({ value: m.id, label: m.label }))}
-        onChange={(id) => {
-          const m = models.find((m) => m.id === id)!;
+    <>
+      <HarnessModelPicker
+        resetKey={model?.id || ''}
+        selectedKey={model?.id || ''}
+        modelLabel={model?.label || (execution ? '选择执行模型' : '选择主聊模型')}
+        popupPlacement="bottomLeft"
+        id={execution ? 'assistant-executor' : 'assistant-model'}
+        defaultLabel="选择账号与模型"
+        groups={[...groups.values()]}
+        disabled={busy}
+        unavailable={busy}
+        tierSwitchable={false}
+        tierDisabled
+        accelerated={false}
+        onCycleTier={() => {}}
+        reasoning={{
+          options,
+          index,
+          ordered,
+          inherited: !value?.effort,
+          label: index >= 0 ? reasoningEffortLabel(options[index]!) : '默认',
+        }}
+        onSelectModel={(id) => {
+          const m = models.find((item) => item.id === id);
+          if (!m || !(execution ? m.executors.length : m.chat)) return;
           select({ model: id, identity: m.identity, connection: execution ? m.executors[0]?.id : undefined });
         }}
+        onSelectEffort={(effort) => {
+          if (value && model) select({ ...value, effort });
+        }}
       />
-      {value && !model && <small>原选择已不可用，请重新选择。不会自动替换。</small>}
-      {model && value && (
-        <div className="bot-line">
-          {execution && (
-            <Select
-              aria-label="执行方"
-              value={value.connection}
-              options={model.executors.map((c) => ({ label: c.label, value: c.id }))}
-              onChange={(connection) => select({ ...value, connection })}
-            />
-          )}
-          {!!model.efforts.length && (
-            <Select
-              aria-label={label + '推理强度'}
-              placeholder="默认推理强度"
-              allowClear
-              value={value.effort}
-              options={model.efforts.map((e) => ({ label: e.label, value: e.id }))}
-              onChange={(effort) => select({ ...value, effort })}
-            />
-          )}
-        </div>
+      {execution && model && value && (
+        <Select
+          aria-label="执行方"
+          size="small"
+          disabled={busy}
+          value={value.connection}
+          options={model.executors.map((e) => ({ value: e.id, label: e.label }))}
+          onChange={(connection) => select({ ...value, connection })}
+        />
       )}
-    </div>
+    </>
   );
 }
+
+function Thumbnail({ file }: { file: File }) {
+  const [src, setSrc] = useState<string>();
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return <img src={src} alt="待发送图片" width={48} height={48} />;
+}
+
 function encoded(file: File) {
   if (file.size > 4 * 1024 * 1024) throw Error('附件请控制在 4 MiB 以内。');
   return new Promise<string>((resolve, reject) => {
@@ -106,7 +162,7 @@ const empty: State = { jobs: [], messages: [], earlier: false, pending: 0 };
 type HostContext = ReturnType<typeof useAgentConversations>;
 export function useAssistantSurface(
   workspaces: Workspace[],
-  current: string | null,
+  _current: string | null,
   host: HostContext,
 ): HarnessConversationHost['workSurface'] {
   const [active, activate] = useState(false),
@@ -185,7 +241,6 @@ export function useAssistantSurface(
     content: opened && (
       <Assistant
         active={visible}
-        current={current}
         workspaces={workspaces.filter((w) => w.id !== '@default')}
         state={state}
         error={error}
@@ -205,7 +260,6 @@ export function useAssistantSurface(
 type Props = {
   exit(): void;
   active: boolean;
-  current: string | null;
   workspaces: Workspace[];
   state: State;
   error: string;
@@ -215,15 +269,19 @@ type Props = {
   width: number;
   resize(value: number): void;
 };
-function Assistant({ exit, active, current, workspaces, state, error, threadId, open, refresh, width, resize }: Props) {
-  const [tab, switchTo] = useState<'goals' | 'tasks' | 'closed'>('goals'),
+function Assistant({ exit, active, workspaces, state, error, threadId, open, refresh, width, resize }: Props) {
+  const [tab, switchTo] = useState<'goals' | 'tasks' | 'closed'>(() =>
+      window.matchMedia('(max-width: 760px)').matches ? 'closed' : 'goals',
+    ),
     [goal, choose] = useState<Goal>(),
     [selected, pick] = useState<string>();
   const [models, update] = useState<Model[]>([]),
     [options, configure] = useState<Options>(readOptions),
-    [settings, showSettings] = useState(false);
-  const [scopes, scope] = useState<string[]>(() => workspaces.filter((w) => w.id === current).map((w) => w.id));
-  const [mode, change] = useState<'chat' | 'auto' | 'review'>('chat'),
+    [loaded, setLoaded] = useState(false),
+    [catalogVersion, reloadCatalog] = useState(0),
+    [settings, setSettings] = useState(false),
+    [viewGoal, inspectGoal] = useState<string>(),
+    [review, setReview] = useState(false),
     [text, draft] = useState(''),
     [file, attach] = useState<File>(),
     [material, refer] = useState<string>();
@@ -238,27 +296,126 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
     follow = useRef(true),
     attempt = useRef<{ key: string; id: string } | undefined>(undefined),
     root = useRef<HTMLDivElement>(null);
+  const [forwardFile, setForwardFile] = useState(false);
   const [continuing, resume] = useState<string>();
   const job = state.jobs.find((j) => j.id === continuing),
     names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
   const assistant = models.find(
     (m) => m.chat && m.id === options.assistant?.model && m.identity === options.assistant.identity,
   );
+  const defaultExecution = assistant?.executors[0];
+  const executionChoice =
+    options.executor ??
+    (assistant && defaultExecution
+      ? { model: assistant.id, identity: assistant.identity, connection: defaultExecution.id }
+      : undefined);
   const executor = models.find(
     (m) =>
-      m.id === options.executor?.model &&
-      m.identity === options.executor.identity &&
-      m.executors.some((e) => e.id === options.executor?.connection),
+      m.id === executionChoice?.model &&
+      m.identity === executionChoice.identity &&
+      m.executors.some((e) => e.id === executionChoice?.connection),
   );
+  const selectedModel = models.find(
+    (m) => m.id === options.assistant?.model && m.identity === options.assistant.identity,
+  );
+  const chatError =
+    selectedModel?.issue ||
+    (loaded && !models.some((m) => m.chat)
+      ? '没有可用于主聊的模型。请在账号设置启用可用模型。'
+      : loaded && options.assistant && !selectedModel
+        ? '原主聊模型不可用，请重新选择。'
+        : '');
+  const mimeType =
+    file?.type || (/\.(txt|md|csv|json)$/i.test(file?.name || '') ? 'text/plain' : 'application/octet-stream');
+  const image = mimeType.startsWith('image/');
+  const readable = [
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'text/plain',
+    'text/markdown',
+    'application/json',
+    'text/csv',
+  ].includes(mimeType);
+  const textBytes = new TextEncoder().encode(JSON.stringify(text)).byteLength;
+  const tooLong = file && !image && assistant && file.size + textBytes + 256 > assistant.inputBudget;
+  const readInChat = readable && !(image && !assistant?.images) && !tooLong;
+  const mode = file && !forwardFile ? 'chat' : review ? 'review' : 'auto';
+  const attachmentError = !file
+    ? ''
+    : file.size === 0
+      ? '附件为空。'
+      : file.size > 4 * 1024 * 1024
+        ? '附件不能超过 4 MiB。'
+        : mode !== 'chat'
+          ? ''
+          : !readable
+            ? '主聊支持 PNG、JPEG、WebP 和文本。其他文件可勾选转交执行方。'
+            : tooLong
+              ? '文本超出本次主聊容量，请精简内容，或勾选转交原文件。'
+              : image && assistant && !assistant.images
+                ? '当前模型不能看图，请在下方选择支持图片的主聊模型。'
+                : '';
+  const suggestion =
+    loaded && (!assistant || (image && !assistant.images))
+      ? (models.find((m) => m.chat && (!image || m.images) && selectedModel && m.modelId === selectedModel.modelId) ??
+        models.find((m) => m.chat && m.images) ??
+        models.find((m) => m.chat && !image))
+      : undefined;
+  const acceptFiles = (files: FileList) => {
+    if (!files.length || busy) return;
+    if (files.length > 1 || file || material) {
+      fail('一次只能发一份附件，请先移除已有附件。');
+      return;
+    }
+    fail('');
+    setForwardFile(false);
+    attach(files[0]);
+  };
+  const saveOptions = (next: Options) => {
+    configure(next);
+    writeOptionalPreference(prefs, JSON.stringify(next));
+  };
+  const selectAssistant = (assistant: Combo) => {
+    fail('');
+    setForwardFile(false);
+    saveOptions({ ...options, assistant });
+  };
   const events = [...older.filter((e) => e.seq < (state.messages[0]?.seq ?? Infinity)), ...state.messages];
   const select = (item?: Goal) => {
     if (item?.id !== goal?.id) {
       pick(undefined);
+      setReview(false);
+      setForwardFile(false);
       resume(undefined);
       refer(undefined);
     }
     choose(item);
   };
+  // Follow only revisions actually written by this goal's assistant jobs. Keep
+  // a draft pinned to its original revision across unrelated manual edits.
+  const projected = Math.max(
+    0,
+    ...state.jobs.filter((j) => j.goal === goal?.id).map((j) => j.closedRevision ?? j.goalRevision),
+  );
+  useEffect(() => {
+    if (!active || !goal || goal.revision >= projected || material) return;
+    const controller = new AbortController();
+    void get<Goal>('tasks/' + goal.id, controller.signal)
+      .then((next) => {
+        if (
+          !controller.signal.aborted &&
+          next.revision === projected &&
+          next.title === goal.title &&
+          next.expected === goal.expected
+        )
+          choose(next);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(problem(e));
+      });
+    return () => controller.abort();
+  }, [goal, projected, active, material]);
   const focus = (item: Job) => {
     pick(item.id);
     switchTo('tasks');
@@ -276,6 +433,8 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
       .then((v) => {
         if (!controller.signal.aborted) {
           update(v.models);
+          configure((previous) => initialOptions(previous, v.models));
+          setLoaded(true);
           modelFail('');
         }
       })
@@ -283,7 +442,22 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
         if (!controller.signal.aborted) modelFail(problem(e));
       });
     return () => controller.abort();
-  }, [active, settings]);
+  }, [active, settings, catalogVersion]);
+  useEffect(() => {
+    const surface = root.current;
+    if (!active || !surface || threadId) return;
+    // Available width also depends on the history pane, not just the viewport.
+    let narrow = false;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width;
+      if (!width) return;
+      if (width <= 680 && !narrow) switchTo('closed');
+      narrow = width <= 680;
+    });
+    observer.observe(surface);
+    surface.querySelector('textarea')?.focus();
+    return () => observer.disconnect();
+  }, [active, threadId]);
   useEffect(() => {
     if (active && follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [active, events.at(-1)?.seq, state.pending]);
@@ -302,36 +476,47 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
   };
   const submit = () =>
     perform(async () => {
-      if (!text.trim()) return;
+      if (!text.trim() && !file) return;
+      if (!loaded) throw Error(modelIssue || '模型正在加载，请稍后发送。');
       if (job && mode === 'auto' && (job.cancelled || job.archived || job.paused))
         throw Error('原任务已暂停或结束，请重新选择。');
-      if (!assistant || (mode !== 'chat' && !executor)) {
-        showSettings(true);
-        throw Error('请先选定可用的模型组合。');
+      if (!assistant) {
+        setSettings(true);
+        throw Error(chatError || '请先选择主聊模型。');
       }
-      if (mode !== 'chat' && !scopes.length) throw Error('请指定允许执行的工作空间。');
+      if (continuing && !job) throw Error('未找到原执行任务，未改派。');
+      if (!executor && (material || forwardFile || review) && !job) {
+        setSettings(true);
+        throw Error('请先配置新执行任务模型。');
+      }
+      if (attachmentError) throw Error(attachmentError);
       const body = {
-        text,
+        text: text.trim() ? text : '请解读这份附件。',
+        readInChat: file && readInChat ? true : undefined,
+        forwardFile: file && mode !== 'chat' && forwardFile ? true : undefined,
         mode,
-        scopes,
+        routing: 'task',
+        scopes: [],
         goal: goal?.id,
         goalRevision: goal?.revision,
         material,
-        ...options,
-        task:
-          mode === 'auto' && job && goal?.id === job.goal && scopes.length === 1 && scopes[0] === job.scope
-            ? job.id
-            : undefined,
-        file: file ? { name: file.name, mimeType: file.type || 'text/plain', data: await encoded(file) } : undefined,
+        assistant: options.assistant,
+        executor: mode !== 'chat' && executor ? executionChoice : undefined,
+        task: mode === 'auto' && job && goal?.id === job.goal ? job.id : undefined,
+        file: file ? { name: file.name, mimeType, data: await encoded(file) } : undefined,
       };
       const key = JSON.stringify(body);
       if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
       await post('messages', { ...body, id: attempt.current!.id });
+      writeOptionalPreference(prefs, JSON.stringify(options));
       attempt.current = undefined;
       draft('');
+      setReview(false);
       attach(undefined);
+      setForwardFile(false);
       refer(undefined);
       follow.current = true;
+      requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
     });
   const control = (item: Job, action: string, request?: string, answer?: unknown) =>
     perform(async () => {
@@ -344,18 +529,17 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
       prepend((old) => [...page.messages, ...old]);
       atStart(!page.earlier);
     });
-  const tasks = state.jobs
-    .filter((j) => !!j.archived === archive && (!goal || goal.id === j.goal))
-    .sort((a, b) => b.updated - a.updated);
+  const tasks = state.jobs.filter((j) => !!j.archived === archive).sort((a, b) => b.updated - a.updated);
   const split = (delta: number) => resize(Math.min(68, Math.max(32, delta)));
   const area = tab !== 'closed' && !threadId;
   const chooseJob = async (item: Job) => {
     const target = await get<Goal>('tasks/' + item.goal);
     select(target);
-    scope([item.scope]);
+    setForwardFile(false);
+    setReview(false);
     pick(item.id);
     resume(item.id);
-    change('auto');
+    if ((root.current?.clientWidth ?? 0) <= 680) panel('closed');
   };
   return (
     <div
@@ -370,10 +554,18 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
           </Button>
           <b>助手</b>
           <div className="bot-line">
-            <Button type={tab === 'goals' && !threadId ? 'primary' : 'text'} size="small" onClick={() => panel('goals')}>
+            <Button
+              type={tab === 'goals' && !threadId ? 'primary' : 'text'}
+              size="small"
+              onClick={() => panel('goals')}
+            >
               目标
             </Button>
-            <Button type={tab === 'tasks' && !threadId ? 'primary' : 'text'} size="small" onClick={() => panel('tasks')}>
+            <Button
+              type={tab === 'tasks' && !threadId ? 'primary' : 'text'}
+              size="small"
+              onClick={() => panel('tasks')}
+            >
               任务
             </Button>
             {(area || threadId) && (
@@ -406,7 +598,7 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
             <div className="bot-welcome">
               <RobotOutlined />
               <h2>想完成什么？</h2>
-              <p>先聊想法，或选好工作空间，把具体工作交给我。</p>
+              <p>直接提问、粘贴截图，或告诉我想完成的工作。</p>
             </div>
           )}
           {events.map((event) => (
@@ -416,10 +608,7 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
                   className="bot-source"
                   onClick={() => {
                     const item = state.jobs.find((j) => j.id === event.task);
-                    if (item) {
-                      if (goal?.id !== item.goal) select();
-                      focus(item);
-                    }
+                    if (item) focus(item);
                   }}
                 >
                   {state.jobs.find((j) => j.id === event.task)?.title || '查看执行任务'} ↗
@@ -459,15 +648,56 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
         {(error || issue || state.issue || modelIssue) && (
           <Alert type="warning" message={issue || error || state.issue || modelIssue} />
         )}
-        <div className="bot-composer">
+        <div
+          className="bot-composer"
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+          }}
+          onDrop={(e) => {
+            if (e.dataTransfer.files.length) {
+              e.preventDefault();
+              e.stopPropagation();
+              acceptFiles(e.dataTransfer.files);
+            }
+          }}
+        >
+          {(chatError || modelIssue) && (
+            <div className="bot-line">
+              {chatError && <small role="alert">{chatError}</small>}
+              <Button type="link" size="small" onClick={() => reloadCatalog((v) => v + 1)}>
+                刷新模型
+              </Button>
+            </div>
+          )}
+          {attachmentError && <small role="alert">{attachmentError}</small>}
+          {suggestion && (
+            <Button
+              className="bot-quick-model"
+              type="link"
+              size="small"
+              disabled={busy}
+              onClick={() => selectAssistant({ model: suggestion.id, identity: suggestion.identity })}
+            >
+              使用 {suggestion.label}
+              {suggestion.images ? ' · 可看图' : ''}
+            </Button>
+          )}
           {goal && (
             <div className="bot-line">
               <span>
                 目标：{goal.title}
-                {job && job.goal === goal.id && mode === 'auto' && scopes.length === 1 && scopes[0] === job.scope
-                  ? ' · 续办 ' + job.title
-                  : ''}
+                {job && job.goal === goal.id && mode === 'auto' ? ' · 续办 ' + job.title : ''}
               </span>
+              <Button
+                size="small"
+                type="text"
+                onClick={() => {
+                  inspectGoal(goal.id);
+                  panel('goals');
+                }}
+              >
+                查看目标
+              </Button>
               <Button size="small" type="text" onClick={() => select()}>
                 解除选定
               </Button>
@@ -476,11 +706,15 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
           {(file || material) && (
             <button
               className="bot-source"
+              disabled={busy}
               onClick={() => {
                 refer(undefined);
                 attach(undefined);
+                setForwardFile(false);
+                fail('');
               }}
             >
+              {file && image && readable && <Thumbnail file={file} />}
               {file?.name || goal?.materials?.find((m) => m.id === material)?.label} ×
             </button>
           )}
@@ -491,7 +725,14 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
             value={text}
             disabled={busy}
             onChange={(e) => draft(e.target.value)}
-            placeholder="告诉助手你的要求…"
+            placeholder="发消息或粘贴截图…"
+            onPaste={(e) => {
+              if (e.clipboardData.files.length) {
+                e.preventDefault();
+                e.stopPropagation();
+                acceptFiles(e.clipboardData.files);
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -499,75 +740,55 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
               }
             }}
           />
-          {mode !== 'chat' && (
-            <small>
-              {mode === 'review' ? '新建独立复核对话，按只读要求执行。' : '仅在所选空间执行。'}{' '}
-              本批原文会转交给执行方，使用默认权限。
-            </small>
-          )}
-          {mode !== 'chat' && (
-            <Select
-              aria-label="执行工作空间"
-              placeholder="仅在这些工作空间执行"
-              mode="multiple"
-              maxTagCount="responsive"
-              value={scopes}
-              onChange={(v) => {
-                scope(v);
-                resume(undefined);
-                refer(undefined);
+          {file && (
+            <Checkbox
+              checked={forwardFile}
+              disabled={busy}
+              onChange={(e) => {
+                setForwardFile(e.target.checked);
+                fail('');
               }}
-              options={workspaces.map((w) => ({ value: w.id, label: w.name }))}
-            />
+            >
+              {readInChat ? '也转交给本次任务' : '仅转交给本次任务，主聊不读文件内容'}
+            </Checkbox>
+          )}
+          {review && (
+            <Button size="small" onClick={() => setReview(false)}>
+              本次独立复核 · 取消
+            </Button>
           )}
           <div className="bot-line bot-actions">
-            <Select
-              aria-label="助手工作方式"
-              value={mode}
-              variant="borderless"
-              onChange={(v) => {
-                change(v);
-                if (v === 'chat') {
-                  refer(undefined);
-                  attach(undefined);
-                }
-              }}
-              options={[
-                { value: 'chat', label: '只讨论' },
-                { value: 'auto', label: '允许执行' },
-                { value: 'review', label: '独立复核' },
-              ]}
-            />
+            <label title="添加附件，可粘贴或拖入截图" className="bot-file">
+              <PaperClipOutlined />
+              <input
+                type="file"
+                aria-label="添加附件"
+                disabled={busy}
+                accept="image/jpeg,image/png,image/webp,.md,.txt,.pdf,.csv,.json"
+                onChange={(e) => {
+                  if (e.target.files) acceptFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
             <Button
               type="text"
+              size="small"
+              id="assistant-settings"
+              aria-label="模型设置"
+              title="配置助手主聊和新执行任务"
+              disabled={busy}
               icon={<SettingOutlined />}
-              aria-label="助手模型设置"
-              title="选择助手与执行模型"
-              onClick={() => showSettings(true)}
+              onClick={() => setSettings(true)}
             >
-              {assistant?.label || '选择模型'}
+              {selectedModel?.label || (!loaded && !modelIssue ? '加载模型…' : '模型设置')}
             </Button>
-            {mode !== 'chat' && (
-              <label title="转交附件" className="bot-file">
-                <PaperClipOutlined />
-                <input
-                  type="file"
-                  aria-label="转交附件"
-                  accept="image/jpeg,image/png,image/webp,.md,.txt,.pdf,.csv,.json"
-                  onChange={(e) => {
-                    attach(e.target.files?.[0]);
-                    refer(undefined);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-            )}
             <Button
               type="primary"
               shape="circle"
               icon={<ArrowUpOutlined />}
               aria-label="发送给助手"
-              disabled={!text.trim()}
+              disabled={!loaded || (!text.trim() && !file) || !!chatError || !!attachmentError}
               loading={busy}
               onClick={() => void submit()}
             />
@@ -610,25 +831,29 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
           </header>
           {tab === 'goals' ? (
             <GoalPanel
-              goal={goal}
-              select={select}
+              id={viewGoal}
+              inspect={inspectGoal}
               jobs={state.jobs}
+              messages={events}
               focus={focus}
+              open={open}
               workspaces={workspaces}
-              attach={(id, space) => {
-                attach(undefined);
-                refer(id);
-                scope([space]);
-                change('auto');
+              target={(next, materialId, independent) => {
+                select(next);
+                resume(undefined);
+                setReview(!!independent);
+                setForwardFile(false);
+                if (materialId) attach(undefined);
+                refer(materialId);
+                if ((root.current?.clientWidth ?? 0) <= 680) panel('closed');
+                else root.current?.querySelector('textarea')?.focus();
+              }}
+              onUpdated={(next) => {
+                if (next.id === goal?.id) select(['active', 'todo'].includes(next.status) ? next : undefined);
               }}
             />
           ) : (
             <div className="bot-goals">
-              {goal && (
-                <Button type="link" onClick={() => select()}>
-                  当前目标：{goal.title} · 清除筛选
-                </Button>
-              )}
               {!tasks.length && <p className="bot-muted">暂无执行任务</p>}
               {tasks.map((item) => (
                 <div key={item.id} className="bot-task">
@@ -660,14 +885,16 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
                           </Button>
                         )}
                         <Button
-                          onClick={() => void perform(async () => readSource(await get('assistant/sources?id=' + item.id)))}
+                          onClick={() =>
+                            void perform(async () => readSource(await get('assistant/sources?id=' + item.id)))
+                          }
                         >
                           要求原文
                         </Button>
                         <Button
                           onClick={() =>
                             void perform(async () => {
-                              select(await get<Goal>('tasks/' + item.goal));
+                              inspectGoal(item.goal);
                               panel('goals');
                             })
                           }
@@ -715,47 +942,58 @@ function Assistant({ exit, active, current, workspaces, state, error, threadId, 
           )}
         </aside>
       )}
+      <Modal
+        title="模型设置"
+        open={settings}
+        footer={
+          <Button type="primary" onClick={() => setSettings(false)}>
+            完成
+          </Button>
+        }
+        onCancel={() => setSettings(false)}
+      >
+        <div className="bot-model-settings">
+          <section>
+            <strong>助手主聊</strong>
+            <p>负责聊天、安排任务和核对结果，不直接操作工作空间。</p>
+            <ModelChoice busy={busy} models={models} value={options.assistant} select={selectAssistant} />
+            {chatError && <Alert type="warning" message={chatError} />}
+          </section>
+          <section>
+            <strong>新执行任务</strong>
+            <p>用于工作空间中的新对话。已开始的任务沿用原模型。</p>
+            <div className="bot-execution bot-line">
+              <ModelChoice
+                execution
+                busy={busy}
+                models={models}
+                value={executionChoice}
+                select={(next) => {
+                  fail('');
+                  setForwardFile(false);
+                  saveOptions({ ...options, executor: next });
+                }}
+              />
+            </div>
+            {!options.executor && executor && <small>跟随主聊模型，单独选择后固定。</small>}
+            {!executor && <Alert type="warning" message="尚无可用执行组合，仍可使用主聊。" />}
+            {options.executor && (
+              <Button type="link" size="small" onClick={() => saveOptions({ assistant: options.assistant })}>
+                恢复跟随主聊
+              </Button>
+            )}
+          </section>
+          <Button type="text" onClick={() => reloadCatalog((i) => i + 1)}>
+            刷新模型
+          </Button>
+        </div>
+      </Modal>
       <Modal title="要求原文" open={!!source} footer={null} onCancel={() => readSource(undefined)}>
         {source?.map((item) => (
           <p key={item.id} style={{ whiteSpace: 'pre-wrap' }}>
             {item.text}
           </p>
         ))}
-      </Modal>
-      <Modal title="助手模型设置" open={settings} footer={null} onCancel={() => showSettings(false)}>
-        <div className="bot-form">
-          <small>主聊与决策共用无工具模型，仅展示支持安全生成的账号。更改仅用于新消息；原任务沿用派发时的执行组合。</small>
-          {!models.some((m) => m.chat) && (
-            <Alert type="info" message="暂无可用的无工具模型，请在设置中连接支持网关推理的账号。" />
-          )}
-          <ModelChoice
-            label="主聊与决策"
-            value={options.assistant}
-            models={models}
-            select={(assistant) => {
-              const next = { ...options, assistant };
-              configure(next);
-              writeOptionalPreference(prefs, JSON.stringify(next));
-            }}
-          />
-          <ModelChoice
-            label="新任务执行模型"
-            execution
-            value={options.executor}
-            models={models}
-            select={(executor) => {
-              const next = { ...options, executor };
-              configure(next);
-              writeOptionalPreference(prefs, JSON.stringify(next));
-            }}
-          />
-          <small>
-            执行使用默认权限。选择允许执行后，本批用户原文会传给选定范围内的执行对话。附件只转交单个空间，主聊不会读取附件内容。
-          </small>
-          <Button type="primary" onClick={() => showSettings(false)}>
-            完成
-          </Button>
-        </div>
       </Modal>
     </div>
   );
