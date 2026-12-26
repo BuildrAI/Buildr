@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Event, Input, Job } from '../domain/assistant.ts';
+import type { Event, Input, Job, ExecutionReceipt } from '../domain/assistant.ts';
 import { applyInstruction, requireThat } from '../domain/assistant.ts';
 
 /** Only orchestration lives here. Goals and conversation histories have their own owners. */
@@ -27,6 +27,8 @@ export function assistantStore(root: () => string) {
           size INTEGER NOT NULL, digest TEXT NOT NULL, created INTEGER NOT NULL, message TEXT);
         CREATE TABLE IF NOT EXISTS upload_content(id TEXT PRIMARY KEY REFERENCES uploads(id) ON DELETE CASCADE, original BLOB NOT NULL, preview BLOB);
         CREATE INDEX IF NOT EXISTS pending_uploads ON uploads(created) WHERE message IS NULL;
+        CREATE TABLE IF NOT EXISTS assistant_receipts(task TEXT NOT NULL, conversation TEXT NOT NULL, run TEXT NOT NULL,
+          body TEXT NOT NULL, PRIMARY KEY(task,conversation,run));
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, version INTEGER, conversation TEXT UNIQUE, body TEXT NOT NULL)`);
       if (write) db.exec('BEGIN IMMEDIATE');
       const result = fn(db);
@@ -42,8 +44,12 @@ export function assistantStore(root: () => string) {
       .prepare('SELECT body FROM jobs ORDER BY rowid')
       .all()
       .map(decode<Job>);
+  const hasReceipts = (db: DatabaseSync) =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_receipts'").get();
+  // Monotonic across both sources. A receipt racing an in-flight plan invalidates it.
   const stamp = (db: DatabaseSync) =>
-    Number(db.prepare('SELECT max(seq) AS n FROM messages WHERE digest IS NOT NULL').get()!.n ?? 0);
+    Number(db.prepare('SELECT max(seq) AS n FROM messages WHERE digest IS NOT NULL').get()!.n ?? 0) +
+    (hasReceipts(db) ? Number(db.prepare('SELECT max(rowid) AS n FROM assistant_receipts').get()!.n ?? 0) : 0);
   function append(db: DatabaseSync, item: Partial<Event> & { text: string }) {
     const event = { id: randomUUID(), at: Date.now(), role: 'notice', ...item };
     db.prepare('INSERT OR IGNORE INTO messages (id,body) VALUES (?,?)').run(event.id, JSON.stringify(event));
@@ -150,6 +156,7 @@ export function assistantStore(root: () => string) {
         for (const job of jobs(db)) {
           if (
             job.phase !== 'queued' ||
+            (input.catalog && !input.task && !input.goal) ||
             (input.previousTasks
               ? !input.previousTasks.includes(job.id)
               : input.task
@@ -190,7 +197,9 @@ export function assistantStore(root: () => string) {
           )
           .iterate(job.sources.at(-1)!);
         for (const row of rows) {
-          const next = decode<Event>(row).input!;
+          const event = decode<Event>(row);
+          const next = event.input!;
+          if (next.catalog && !next.goal && !next.task && event.goal !== job.goal) continue;
           if (
             next.previousTasks
               ? next.previousTasks.includes(job.id)
@@ -278,6 +287,7 @@ export function assistantStore(root: () => string) {
       done: boolean,
       work: () => Job[],
       note?: Partial<Event> & { text: string },
+      held: Job[] = [],
     ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
@@ -285,6 +295,7 @@ export function assistantStore(root: () => string) {
         // message under the write lock before permitting that side effect.
         const pending = db.prepare('SELECT 1 FROM messages WHERE id=? AND pending=1');
         if (events.some((event) => !pending.get(event.id))) return false;
+        for (const job of held) save(db, job);
         const created = work();
         const targets = new Set(created.map((j) => j.goal));
         const owner =
@@ -308,6 +319,69 @@ export function assistantStore(root: () => string) {
           );
         for (const job of created) save(db, job);
         if (note) append(db, note);
+        return true;
+      });
+    },
+    receipts(ids: string[], limit = 32) {
+      if (!ids.length) return [];
+      return use(false, (db) =>
+        hasReceipts(db)
+          ? db
+              .prepare(
+                `SELECT body FROM assistant_receipts
+          WHERE task IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC LIMIT ?`,
+              )
+              .all(JSON.stringify(ids), limit)
+              .map(decode<ExecutionReceipt>)
+          : [],
+      );
+    },
+    receipt(job: Job, run: string) {
+      return use(false, (db) => {
+        const row =
+          hasReceipts(db) &&
+          db
+            .prepare('SELECT body FROM assistant_receipts WHERE task=? AND conversation=? AND run=?')
+            .get(job.id, job.conversation ?? '', run);
+        return row ? decode<ExecutionReceipt>(row) : undefined;
+      });
+    },
+    collect(job: Job, receipt: ExecutionReceipt) {
+      return use(true, (db) => {
+        requireThat(
+          job.id === receipt.task &&
+            job.goal === receipt.goal &&
+            job.scope === receipt.scope &&
+            job.conversation === receipt.conversation,
+          '回报归属不符。',
+          409,
+        );
+        const inserted = db
+          .prepare('INSERT OR IGNORE INTO assistant_receipts VALUES (?,?,?,?)')
+          .run(job.id, receipt.conversation, receipt.run, JSON.stringify(receipt));
+        if (!inserted.changes) return false;
+        save(db, job);
+        return true;
+      });
+    },
+    settle(
+      expected: number,
+      observed: Job[],
+      updates: Job[],
+      note: { goal: string; task: string; text: string; role: 'assistant' | 'notice' },
+      beforeSave?: () => void,
+    ) {
+      return use(true, (db) => {
+        if (stamp(db) !== expected) return false;
+        const current = jobs(db).filter((j) => j.goal === note.goal && !j.archived && !j.cancelled && !j.replacedBy);
+        if (
+          current.length !== observed.length ||
+          !current.every((j) => observed.some((o) => o.id === j.id && o.version === j.version))
+        )
+          return false;
+        beforeSave?.();
+        for (const job of updates) save(db, job);
+        append(db, note);
         return true;
       });
     },

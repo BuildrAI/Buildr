@@ -208,6 +208,7 @@ export async function generate(
   prompt: string,
   imageDataUrls?: string[],
   channel?: string,
+  metric: 'answer' | 'decision' | 'check' = role,
 ) {
   requireThat(canGenerate(model), '助手需要支持无工具生成的模型。');
   const runId = crypto.randomUUID();
@@ -235,6 +236,6 @@ export async function generate(
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
   });
-  port.windows?.record(role, usage);
+  port.windows?.record(metric, usage);
   return text;
 }

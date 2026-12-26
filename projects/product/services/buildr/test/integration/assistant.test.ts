@@ -71,7 +71,8 @@ function fixture(t: TestContext) {
       return structuredClone(views.get(id));
     },
     async readRunFinalReply(_: string, id: string, runId: string) {
-      return { runId, finalReply: '已核对，见文档第 3 节' };
+      controls.reads?.push(runId);
+      return { runId, finalReply: controls.finals?.[runId] ?? '已核对，见文档第 3 节' };
     },
     async send(_: string, id: string, body: any) {
       calls.push(body);
@@ -113,11 +114,23 @@ function fixture(t: TestContext) {
       controls.keys?.push([conversationId, promptCacheKey]);
       prompts.push(prompt);
       if (conversationId.includes(':answer:')) return '我来核对范围。';
-      if (conversationId.includes(':decision:')) {
+      if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
         controls.interrupt?.();
-        return JSON.stringify({ actions: controls.actions, instructionIds: controls.ids });
+        return JSON.stringify({
+          actions: controls.actions,
+          instructionIds: controls.ids,
+          instructionGoal: controls.owner,
+          holdTasks: controls.hold,
+        });
       }
-      return JSON.stringify({ verdict: controls.verdict, summary: controls.summary ?? '第 3 节有依据。' });
+      controls.onReview?.();
+      return JSON.stringify({
+        verdict: controls.verdict,
+        summary: controls.summary ?? '第 3 节有依据。',
+        safe: true,
+        brief: '补查原要求',
+        ...controls.review,
+      });
     },
   };
   const open = () =>
@@ -425,6 +438,8 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
               assert.equal((body.tools as unknown[] | undefined)?.length ?? 0, 0);
               assert.ok(!JSON.stringify(body).includes('ATTACHMENT_CONTENT'));
               const role = context.conversationId.split(':')[1];
+              const review = JSON.stringify(body).includes('goal_review');
+              if (review) assert.equal(role, 'decision');
               roles.add(role);
               const multi = JSON.stringify(body).split(png).length === 3;
               if (multi) multiRoles.push(role);
@@ -436,7 +451,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
               const content =
                 role === 'answer'
                   ? '已收到'
-                  : role === 'decision'
+                  : role === 'decision' && !review
                     ? JSON.stringify({
                         actions: [
                           {
@@ -454,9 +469,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
                 id: 'result',
                 usage: {
                   prompt_tokens: 200,
-                  ...(role === 'check'
-                    ? {}
-                    : { prompt_tokens_details: { cached_tokens: role === 'answer' ? 150 : 0 } }),
+                  ...(review ? {} : { prompt_tokens_details: { cached_tokens: role === 'answer' ? 150 : 0 } }),
                 },
                 model: 'local',
                 object: 'chat.completion',
@@ -512,7 +525,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
   }
   const state = app.view();
   assert.equal(state.jobs[0]?.phase, 'delivered', JSON.stringify(state.messages.map((e) => e.text)));
-  assert.deepEqual([...roles], ['answer', 'decision', 'check']);
+  assert.deepEqual([...roles], ['answer', 'decision']);
   const diag = app.diagnostics();
   assert.equal(diag.answer!.hitRate, 0.75);
   assert.equal(diag.decision!.hitRate, 0);
@@ -638,6 +651,7 @@ test('旧版单附件请求保持原有主聊与转交授权', async (t) => {
 test('主聊根据任务归属跨空间派发，续办只送达原对话，无需预选空间', async (t) => {
   const { input, scope, other, app, controls, action, steps, calls, goals } = fixture(t);
   const ask = (text: string) => ({ ...input(text, []), routing: 'task' as const });
+  controls.actions = [];
   app.accept(ask('你好'));
   await steps(1);
   assert.equal(calls.length, 0);
@@ -664,19 +678,21 @@ test('主聊根据任务归属跨空间派发，续办只送达原对话，无�
   assert.equal(calls.length, 3);
 });
 
-test('重名不猜，长名称不误命中短名称，目标唯一归属可派发，伪造范围拒绝', async (t) => {
+test('重名澄清由模型提出，未登记 ID 和伪造范围拒绝，引用目标可派发', async (t) => {
   const { input, scope, other, app, controls, action, steps, calls, goals } = fixture(t);
   const ask = (text: string) => ({ ...input(text, []), routing: 'task' as const });
   assert.throws(() => app.accept({ ...ask('读取文档'), scopes: [scope] }), /不接受/);
   controls.names = { [scope]: '资料台', [other]: '资料台' };
+  controls.actions = [];
   app.accept(ask('检查资料台'));
   await steps(1);
   assert.equal(calls.length, 0);
   delete controls.names;
-  controls.actions = [action(scope)];
+  controls.actions = [action(randomUUID())];
   app.accept(ask('只读取 Buddy Cindy 的进展'));
   await steps(3);
   assert.equal(calls.length, 0);
+  controls.actions = [action(scope)];
   const g = goals.create({ title: '清点清单', expected: '核实出处', workspaceIds: [scope], requestId: 'one' });
   app.accept({ ...ask('检查清单'), goal: g.id, goalRevision: g.revision });
   await steps(2);
@@ -684,7 +700,7 @@ test('重名不猜，长名称不误命中短名称，目标唯一归属可派�
   assert.equal(app.view().jobs[0].goal, g.id);
 });
 
-test('两空间分工分别核对，主聊只汇总一次；追问复用原对话，只更新助手生成的进展', async (t) => {
+test('两空间分工交给目标决策综合核对，主聊只交付一次；追问复用原对话，只更新助手生成的进展', async (t) => {
   const { app, input, scope, other, action, controls, views, calls, goals, steps, prompts } = fixture(t);
   const ask = (text: string) => ({ ...input(text, []), routing: 'task' as const });
   controls.actions = [
@@ -705,7 +721,10 @@ test('两空间分工分别核对，主聊只汇总一次；追问复用原对�
   assert.equal(goal().status, 'active');
   assert.ok(prompts.some((p) => p.includes('"assignment":"查大小"') && p.includes('"name":"查询"')));
   assert.equal(app.view().messages.filter((m) => m.role === 'assistant' && m.text.includes('第 3 节')).length, 1);
-  assert.match(goal().progress, /Cindy：第 3 节.*\n\nBuddy Cindy：第 3 节/);
+  assert.equal(goal().progress, '第 3 节有依据。');
+  const reviews = prompts.filter((p) => p.includes('goal_review'));
+  assert.equal(reviews.length, 1);
+  for (const job of [a, b]) assert.ok(reviews[0].includes(job.run!));
   controls.actions = [{ ...action(scope), kind: 'continue', task: a.id, goal: a.goal }];
   controls.summary = '补查为一行。';
   app.accept(ask('刚才第一个任务再补查末行'));
@@ -726,24 +745,29 @@ test('两空间分工分别核对，主聊只汇总一次；追问复用原对�
   assert.equal(goal().progress, '我的记录');
 });
 
-test('无空间名的紧接补充只能续办前项，撤回不得越过排队窗口', async (t) => {
+test('决策可撤回待派发动作，未写空间名的下一项可独立新建', async (t) => {
   const { app, input, controls, steps, calls } = fixture(t);
   const ask = (text: string) => ({ ...input(text, []), routing: 'task' as const });
   app.accept(ask('只读检查 Cindy'));
   await steps(1);
   assert.equal(app.view().jobs[0].phase, 'queued');
+  const next = controls.actions;
+  controls.actions = [];
+  controls.hold = [app.view().jobs[0].id];
   app.accept(ask('先别做了'));
   await steps(3);
   assert.equal(calls.length, 0);
   assert.equal(app.view().jobs.length, 1);
   assert.equal(app.view().jobs[0].phase, 'blocked');
+  controls.actions = next;
+  controls.hold = undefined;
   app.accept(ask('在 Cindy 开始另一项检查'));
   await steps(2);
   assert.equal(calls.length, 1);
   app.accept(ask('再开另一项任务'));
   await steps(3);
-  assert.equal(calls.length, 1);
-  assert.equal(app.view().jobs.length, 2);
+  assert.equal(calls.length, 2);
+  assert.equal(app.view().jobs.length, 3);
 });
 
 test('同一空间的目标指令独立于滚动背景，恢复最新事实，答复和决策分别复用缓存前缀', async (t) => {
@@ -832,6 +856,7 @@ test('明确点名目标且没有派发也可更正；混合目标不群发原�
   const msg = { ...input('「文档整理」改为仅核对，不发布', []), routing: 'task' as const };
   controls.actions = [];
   controls.ids = [msg.id];
+  controls.owner = g.id;
   app.accept(msg);
   await steps(1);
   app.accept({ ...input('回忆要求'), goal: g.id, goalRevision: g.revision });
@@ -970,10 +995,12 @@ test('未指定空间时仍能读附件，越界编号或跨空间转交不能�
   const { app, input, controls, action, calls, steps, prompts, scope, other } = fixture(t);
   const files = [{ name: 'a.txt', mimeType: 'text/plain', data: Buffer.from('NOTE_CONTENT').toString('base64') }];
   assert.throws(() => app.accept({ ...input(), files: Array(9).fill(files[0]) }), /8 份/);
+  controls.actions = [];
   app.accept({ ...input('总结', []), routing: 'task', files });
   await steps(1);
   assert.match(prompts[0], /NOTE_CONTENT/);
-  assert.equal(prompts.length, 1);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /NOTE_CONTENT/);
   controls.actions = [{ ...action(), fileNumbers: [2] }];
   app.accept({ ...input(), files });
   await steps(3);
@@ -1065,4 +1092,288 @@ test('助手二进制上传在读取前验证授权，33 MiB 文档原件不进�
   await steps(1);
   assert.match(prompts[0], /仅开头片段/);
   assert.ok(prompts[0].length < 100000);
+});
+
+test('参考与执行空间不同：双角色共享候选，只有实际任务收到原件', async (t) => {
+  const { input, app, scope, other, controls, steps, prompts, calls, action, goals } = fixture(t);
+  controls.names = { [scope]: 'Cindy', [other]: 'Buildr' };
+  const goal = goals.create({
+    title: '助手页面',
+    expected: '调整会话',
+    workspaceIds: [other],
+    status: 'active',
+    requestId: 'live',
+  });
+  controls.actions = [{ ...action(other), goal: goal.id, fileNumbers: [1] }];
+  controls.uploads = [];
+  app.accept({
+    ...input('把助手的目标页改成截图这样（参考 Cindy Agent Bot）', []),
+    routing: 'task',
+    files: [{ name: 'example.txt', mimeType: 'text/plain', data: Buffer.from('示例').toString('base64') }],
+  });
+  await steps(2);
+  for (const prompt of prompts.slice(0, 2)) {
+    const ctx = JSON.parse(prompt.split('\n').at(-1)!);
+    assert.deepEqual(ctx.workspaceNames, controls.names);
+    assert.ok(ctx.goals.some((g: any) => g.id === goal.id));
+    assert.match(prompt, /参考、对比/);
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(app.view().jobs[0].scope, other);
+  assert.equal(controls.uploads.length, 1);
+});
+
+test('追加与首轮结果交错：两轮独立留存，重启目标复核及未点名追问能看到两份回报', async (t) => {
+  const { input, app, scope, other, controls, steps, prompts, calls, action, views, root, open } = fixture(t);
+  const ask = (text: string) => ({ ...input(text, []), routing: 'task' as const });
+  controls.names = { [scope]: 'Cindy', [other]: 'Buildr' };
+  controls.reads = [];
+  app.accept(ask('检查引用交互'));
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  controls.finals = { [j.run!]: 'R1：页面实际属于 Buildr' };
+  controls.actions = [{ ...action(), kind: 'continue', goal: j.goal, task: j.id }];
+  app.accept(ask('补充，核查图标'));
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  for (let i = 0; i < 6 && calls.length < 2; i++) await steps(1);
+  assert.equal(calls.length, 2);
+  assert.notEqual(v.run.id, j.run);
+  assert.ok(prompts.some((p) => p.includes('R1：页面实际属于 Buildr') && p.includes('补充，核查图标')));
+  controls.finals[v.run.id] = 'R2：这里只是参考实现';
+  controls.verdict = 'wait';
+  controls.summary = '请核对实际归属';
+  const reboot = open();
+  for (let i = 0; i < 7; i++) await reboot.step();
+  const rows = assistantStore(() => root).receipts([j.id]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].run, v.run.id);
+  assert.equal(rows[1].run, j.run);
+  assert.deepEqual(controls.reads, [j.run, v.run.id]);
+  const review = prompts.find((p) => p.includes('goal_review') && p.includes('R2：'));
+  assert.ok(review?.includes('R1：'));
+  assert.equal(reboot.view().messages.filter((m) => m.text === controls.summary).length, 1);
+  assert.equal(reboot.view().jobs[0].phase, 'blocked');
+  controls.actions = [];
+  reboot.accept(ask('为什么到 Cindy 了？'));
+  await reboot.step();
+  for (const prompt of prompts.slice(-2)) {
+    assert.match(prompt, /R1：/);
+    assert.match(prompt, /R2：/);
+    assert.match(prompt, /请核对实际归属/);
+  }
+});
+
+test('自动纠错另开执行且不转旧附件；原空间绑定、证据和目标保留，最终只交付一次', async (t) => {
+  const { app, input, action, scope, other, views, steps, calls, controls, goals, prompts } = fixture(t);
+  controls.names = { [scope]: 'Cindy', [other]: 'Buildr' };
+  controls.uploads = [];
+  controls.actions = [{ ...action(scope), fileNumbers: [1] }];
+  app.accept({
+    ...input('核对助手界面，参考 Cindy', []),
+    routing: 'task',
+    files: [{ name: 'a.txt', mimeType: 'text/plain', data: Buffer.from('PRIVATE_NOTE').toString('base64') }],
+  });
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  controls.finals = { [j.run!]: '未改动，实际在 Buildr' };
+  controls.review = {
+    verdict: 'reroute',
+    scope: other,
+    task: j.id,
+    summary: '实际所属为 Buildr',
+    brief: '只读核查助手',
+  };
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  await steps(5);
+  const [old, next] = app.view().jobs;
+  assert.equal(calls.length, 2);
+  assert.equal(old.scope, scope);
+  assert.deepEqual(goals.read(j.goal).workspaceIds, [other]);
+  assert.equal(old.conversation, j.conversation);
+  assert.equal(next.goal, j.goal);
+  assert.equal(next.scope, other);
+  assert.notEqual(next.conversation, old.conversation);
+  assert.deepEqual(calls[1].attachmentIds, []);
+  assert.doesNotMatch(calls[1].text, /PRIVATE_NOTE/);
+  controls.review = undefined;
+  controls.summary = '已核查两边的证据';
+  const nv = views.get(next.conversation!);
+  nv.run.status = 'completed';
+  nv.revision = randomUUID();
+  await steps(7);
+  assert.match(prompts.at(-1)!, /实际在 Buildr/);
+  assert.equal(goals.read(j.goal).attention?.kind, 'acceptance');
+  assert.equal(app.view().messages.filter((m) => m.text === controls.summary).length, 1);
+  controls.actions = [];
+  app.accept({ ...input('刚才为什么改派？', []), routing: 'task' });
+  await steps(1);
+  for (const prompt of prompts.slice(-2)) {
+    const ctx = JSON.parse(prompt.split('\n').at(-1)!);
+    assert.ok(ctx.receipts.some((r: any) => r.task === old.id && r.superseded && r.final.includes('实际在 Buildr')));
+    assert.ok(!ctx.tasks.some((r: any) => r.id === old.id));
+  }
+});
+
+test('显式范围不能自动跨空间，回报不得作为用户授权', async (t) => {
+  const { app, input, scope, other, views, steps, calls, controls, goals } = fixture(t);
+  app.accept(input('仅查当前空间', [scope]));
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  controls.review = { verdict: 'reroute', scope: other, task: j.id };
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  await steps(6);
+  assert.equal(calls.length, 1);
+  assert.equal(app.view().jobs[0].phase, 'blocked');
+  assert.deepEqual(goals.read(j.goal).workspaceIds, [scope]);
+});
+
+test('迟到回执重启后按原轮补查，等待不耗预算，不重发', async (t) => {
+  const { app, input, views, steps, controls, open, root, calls } = fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  app.accept(input());
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.finals = { [j.run!]: '' };
+  controls.reads = [];
+  await steps(5);
+  assert.equal(app.view().jobs[0].phase, 'waiting');
+  assert.equal(app.view().jobs[0].attempts, 0);
+  assert.deepEqual(controls.reads, [j.run]);
+  assert.equal(assistantStore(() => root).receipts([j.id]).length, 0);
+  const reboot = open();
+  controls.finals[j.run!] = '迟到的结果';
+  t.mock.timers.tick(31000);
+  for (let n = 0; n < 6; n++) await reboot.step();
+  assert.equal(reboot.view().jobs[0].phase, 'delivered');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(controls.reads, [j.run, j.run]);
+  assert.equal(assistantStore(() => root).receipts([j.id])[0].final, '迟到的结果');
+});
+
+test('同一轮追加只收一个最终回报，保留两次受理身份', async (t) => {
+  const { app, input, steps, controls, action, goals, views, root } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const j = app.view().jobs[0],
+    view = views.get(j.conversation!);
+  controls.actions = [{ ...action(), kind: 'continue', goal: j.goal, task: j.id }];
+  app.accept({ ...input('也检查取消引用'), task: j.id, goal: j.goal, goalRevision: goals.read(j.goal).revision });
+  await steps(2);
+  view.run.status = 'completed';
+  view.revision = randomUUID();
+  await steps(6);
+  const receipts = assistantStore(() => root).receipts([j.id]);
+  assert.equal(receipts.length, 1);
+  assert.equal(new Set(receipts[0].requests).size, 2);
+  assert.equal(receipts[0].sources.length, 2);
+});
+
+test('目标决策期间用户撤回：旧补办不生效，已收回报不会丢失', async (t) => {
+  const { app, input, steps, controls, calls, views, goals, root } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.verdict = 'follow';
+  controls.onReview = () => {
+    controls.onReview = undefined;
+    const event = { ...input('停止补办'), goal: j.goal, goalRevision: goals.read(j.goal).revision };
+    controls.actions = [];
+    controls.ids = [event.id];
+    app.accept(event);
+  };
+  await steps(8);
+  assert.equal(calls.length, 1);
+  assert.equal(assistantStore(() => root).receipts([j.id]).length, 1);
+  assert.equal(app.view().jobs[0].phase, 'blocked');
+  assert.equal(app.view().jobs[0].attempts, 0);
+});
+
+test('轮询之间执行对话又结束两轮：按原轮核对，不把中间进度或其他轮次当交付', async (t) => {
+  const { app, input, steps, views, root, controls, prompts } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  const middle = randomUUID(),
+    last = randomUUID();
+  controls.reads = [];
+  controls.finals = { [j.run!]: '原答复', [middle]: '中间答复', [last]: '最新答复' };
+  for (const id of [j.run, middle, middle, last])
+    v.entries.push({
+      sequence: v.entries.length + 1,
+      runId: id,
+      role: 'assistant',
+      kind: 'message',
+      text: '不能作为结果的进度',
+    });
+  v.run.id = last;
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  await steps(8);
+  assert.deepEqual(controls.reads, [j.run, middle, last]);
+  const receipts = assistantStore(() => root).receipts([j.id]);
+  assert.equal(receipts.length, 3);
+  assert.deepEqual(receipts.find((r) => r.run === middle)?.requests, []);
+  const prompt = prompts.at(-1)!;
+  for (const text of Object.values(controls.finals) as string[]) assert.ok(prompt.includes(text));
+  assert.doesNotMatch(prompt, /不能作为结果的进度/);
+});
+
+test('纠错或复核授权不充分时不重试；用户已编辑的归属和进度原样保留', async (t) => {
+  const { app, input, scope, other, goals, views, steps, controls, calls } = fixture(t);
+  app.accept({ ...input('查证这处页面', []), routing: 'task' });
+  await steps(2);
+  const j = app.view().jobs[0],
+    v = views.get(j.conversation!);
+  const before = goals.update(j.goal, {
+    expectedRevision: goals.read(j.goal).revision,
+    progress: '由我处理',
+    workspaceIds: [scope],
+  });
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.review = { verdict: 'reroute', scope: other, task: j.id };
+  await steps(6);
+  assert.equal(calls.length, 1);
+  assert.equal(goals.read(j.goal).progress, '由我处理');
+  assert.equal(goals.read(j.goal).revision, before.revision);
+});
+
+test('目标复核可以新建独立只读检查，汇合两份证据只交付一次', async (t) => {
+  const { app, input, steps, controls, views, calls, goals } = fixture(t);
+  app.accept(input('核对结果并独立复查'));
+  await steps(2);
+  const [primary] = app.view().jobs;
+  const first = views.get(primary.conversation!);
+  controls.review = { verdict: 'review', task: primary.id, brief: '只读比对', summary: '还需独立复核' };
+  first.run.status = 'completed';
+  first.revision = randomUUID();
+  await steps(4);
+  const second = app.view().jobs[1];
+  assert.ok(second.review);
+  assert.equal(second.scope, primary.scope);
+  assert.notEqual(primary.conversation, second.conversation);
+  assert.match(calls[1].text, /独立复核，只读/);
+  assert.ok(!goals.read(primary.goal).attention);
+  const v = views.get(second.conversation!);
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.review = undefined;
+  controls.summary = '已比对两份结果';
+  await steps(7);
+  assert.equal(calls.length, 2);
+  assert.equal(goals.read(primary.goal).attention?.kind, 'acceptance');
+  assert.equal(app.view().messages.filter((m) => m.text === controls.summary).length, 1);
 });

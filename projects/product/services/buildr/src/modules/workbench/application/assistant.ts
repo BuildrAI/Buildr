@@ -6,7 +6,7 @@ import type { AssistantPort, Incoming, Goals } from './assistant-contract.ts';
 import { chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { planBatch } from './assistant-planner.ts';
-import { mentions, taskScopes } from './assistant-routing.ts';
+import { bindDirectory } from './assistant-routing.ts';
 import { advance } from './assistant-execution.ts';
 
 export type AssistantAction = {
@@ -22,6 +22,7 @@ export function createAssistant(
   scopes: () => string[],
   connect: () => Promise<AssistantPort>,
   names: () => Record<string, string> = () => ({}),
+  descriptions: () => Record<string, string> = () => ({}),
 ) {
   const store = assistantStore(root);
   const windows = assistantWindows();
@@ -44,58 +45,10 @@ export function createAssistant(
     store.accept(input, data, () => {
       // Derive destinations only on first acceptance. A retry remains bound to
       // the original message even if the workspace directory has since changed.
-      if (input.routing === 'task' && !input.goal && input.mode !== 'chat') {
-        // Only an explicitly named and unambiguous target may supply defaults.
-        const candidates = goals.list({ status: 'open', limit: 100 });
-        const named = candidates.tasks.filter(
-          (g) =>
-            input.text.includes(g.id) ||
-            ['「' + g.title + '」', '“' + g.title + '”', '目标：' + g.title + '。'].some((label) =>
-              input.text.includes(label),
-            ),
-        );
-        if (named.length === 1 && candidates.tasks.length < 100) {
-          input.goal = named[0]!.id;
-          input.goalRevision = named[0]!.revision;
-        }
-      }
       if (input.routing === 'task' && input.mode !== 'chat') {
         const job = input.task ? store.get(input.task) : undefined;
         const goal = input.goal ? goals.read(input.goal) : undefined;
-        const directory = names();
-        input.scopes = taskScopes(input, directory, goal, job);
-        if (
-          !goal &&
-          input.mode === 'auto' &&
-          !input.file &&
-          !input.scopes.length &&
-          mentions(input.text, directory) !== null
-        ) {
-          // A bare follow-up can address the preceding work, never start work in
-          // an inferred workspace. A previous discussion is not authorization.
-          const previous = store
-            .view()
-            .messages.reverse()
-            .find((e) => e.input)?.input;
-          if (previous?.routing === 'task' && previous.assistant.identity === input.assistant.identity) {
-            const candidates = store
-              .jobs()
-              .filter(
-                (j) =>
-                  j.sources.at(-1) === previous.id &&
-                  (j.conversation || j.phase === 'queued') &&
-                  !j.cancelled &&
-                  !j.archived &&
-                  !j.paused &&
-                  !j.stopping &&
-                  directory[j.scope],
-              );
-            if (candidates.length) {
-              input.previousTasks = candidates.map((j) => j.id);
-              input.scopes = [...new Set(candidates.map((j) => j.scope))];
-            }
-          }
-        }
+        bindDirectory(input, scopes(), goal, job);
         if (job) input.executor = job.selection;
         if (input.file || input.material)
           requireThat(input.executor && input.scopes.length === 1, '请先在模型设置中配置新执行任务的模型。');
@@ -170,11 +123,27 @@ export function createAssistant(
       pending,
       earlier,
       issue,
-      jobs: jobs.map(({ prompt, assignment, selection, assistant, request, fileSource, fileIndexes, ...job }) => ({
-        ...job,
-        model: selection.model,
-        connection: selection.connection,
-      })),
+      jobs: jobs.map(
+        ({
+          prompt,
+          assignment,
+          selection,
+          assistant,
+          request,
+          fileSource,
+          fileIndexes,
+          runRequests,
+          priorRequest,
+          priorSources,
+          priorAssignment,
+          goalSummary,
+          ...job
+        }) => ({
+          ...job,
+          model: selection.model,
+          connection: selection.connection,
+        }),
+      ),
     };
   }
   async function control(input: AssistantAction) {
@@ -299,12 +268,14 @@ export function createAssistant(
       const inbox = store.inbox();
       if (!planning && inbox.events.length)
         planning = ready()
-          .then((port) => (stopped ? undefined : planBatch(store, goals, port, names())))
+          .then((port) => (stopped ? undefined : planBatch(store, goals, port, names(), descriptions())))
           .catch(problem)
           .finally(() => {
             planning = undefined;
           });
-      const jobs = store.jobs().filter((j) => !j.archived && !j.paused && (!j.cancelled || j.stopping));
+      const jobs = store
+        .jobs()
+        .filter((j) => !j.archived && !j.replacedBy && !j.paused && (!j.cancelled || j.stopping));
       let slots = 4 - jobs.filter((j) => ['sending', 'running', 'unknown'].includes(j.phase)).length;
       for (let n = 0; n < jobs.length && polling.size < 4; n++) {
         const job = jobs[cursor++ % jobs.length]!;
@@ -318,7 +289,7 @@ export function createAssistant(
         polling.set(
           job.id,
           ready()
-            .then((port) => (stopped ? undefined : advance({ store, goals, port, scopes }, job)))
+            .then((port) => (stopped ? undefined : advance({ store, goals, port, scopes, names, descriptions }, job)))
             .catch(problem)
             .finally(() => polling.delete(job.id)),
         );

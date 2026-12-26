@@ -1,6 +1,6 @@
 import type { Event } from '../domain/assistant.ts';
 
-type Row = { role: Event['role']; text: string; id: string; seq: number; size: number };
+type Row = { goal?: string; task?: string; role: Event['role']; text: string; id: string; seq: number; size: number };
 type Window = { identity: string; through: number; rows: Row[]; start: number; limited: boolean };
 export type Role = 'answer' | 'decision' | 'check';
 const counters = () => ({
@@ -84,7 +84,7 @@ export function assistantWindows() {
         const page = read(cursor, after);
         for (const event of page) {
           if (!eligible(event)) continue;
-          const row = { role: event.role, text: event.text, id: event.id };
+          const row = { role: event.role, text: event.text, id: event.id, goal: event.goal, task: event.task };
           if (!add({ ...row, seq: event.seq!, size: Buffer.byteLength(JSON.stringify(row)) + 1 })) break pages;
         }
         if (page.length < 100) break;

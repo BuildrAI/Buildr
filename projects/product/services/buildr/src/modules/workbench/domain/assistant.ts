@@ -8,6 +8,8 @@ export type Input = {
   mode: 'chat' | 'auto' | 'review';
   scopes: string[];
   routing?: 'task';
+  // Server-only. Legacy scope lists remain explicit restrictions.
+  catalog?: boolean;
   previousTasks?: string[];
   // Assigned only during local batch commit, never accepted from clients.
   instructionGoal?: string;
@@ -36,7 +38,30 @@ export type Event = {
   failures?: number;
   answered?: boolean;
 };
+export type ExecutionReceipt = {
+  task: string;
+  goal: string;
+  scope: string;
+  conversation: string;
+  run: string;
+  requests: string[];
+  sources: string[];
+  assignment: string;
+  status: string;
+  final: string;
+  steps: { name?: string; status?: string }[];
+  files: string[];
+};
 export type Job = {
+  assignedRevision?: number;
+  replacedBy?: string;
+  goalSummary?: string;
+  runRequests?: string[];
+  priorRequest?: string;
+  priorAssignment?: string;
+  priorSources?: string[];
+  missingSince?: number;
+
   id: string;
   version: number;
   title: string;

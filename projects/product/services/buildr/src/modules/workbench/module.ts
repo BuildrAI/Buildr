@@ -62,7 +62,10 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
       const assistant = createAssistant(dataRoot,development,() => requires[WORKSPACE_APPLICATION]
         .listRegisteredWorkspaces().workspaces.filter((entry:any) => entry.status === 'ready').map((entry:any) => entry.workspace?.id).filter(Boolean),connect,
         () => Object.fromEntries(requires[WORKSPACE_APPLICATION].listRegisteredWorkspaces().workspaces
-          .filter((entry:any)=>entry.workspace?.id && entry.status === 'ready').map((entry:any)=>[entry.workspace.id,entry.workspace.name])));
+          .filter((entry:any)=>entry.workspace?.id && entry.status === 'ready').map((entry:any)=>[entry.workspace.id,entry.workspace.name])),
+        () => Object.fromEntries(requires[WORKSPACE_APPLICATION].listRegisteredWorkspaces().workspaces
+          .filter((entry:any)=>entry.workspace?.id && entry.status === 'ready' && typeof entry.workspace.description === 'string')
+          .map((entry:any)=>[entry.workspace.id,entry.workspace.description.slice(0,240)])));
       return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: { ...application,assistant } }, contributions: {
         http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development,undefined,assistant)],
         cli: [...createWorkbenchCliContributions(application), developmentWorkbenchCli(development, verifyWebOrigin)],
