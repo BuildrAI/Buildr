@@ -44,6 +44,7 @@ assert.equal(
 );
 let original: number | undefined;
 for (const restart of [false, true]) {
+  console.log(restart ? "Reopen" : "First launch");
   const desktop = await _electron.launch({ executablePath, env, timeout: 30000 });
   try {
     const page = await desktop.firstWindow({ timeout: 30000 });
@@ -53,6 +54,7 @@ for (const restart of [false, true]) {
       .filter({ hasText: /工作空间|对话|Workspace|Conversation/i })
       .waitFor({ timeout: 20000 });
     const state = await verify(target);
+    console.log("Workbench and backend verified", {idle:state.idle});
     assert.ok(state.backend);
     if (!restart) {
       original = state.pid;

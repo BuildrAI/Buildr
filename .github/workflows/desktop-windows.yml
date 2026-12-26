@@ -4,8 +4,10 @@ on:
     branches: [task/desktop-windows]
 permissions:
   contents: read
+  actions: read
 jobs:
   package:
+    if: ${{ !startsWith(github.event.head_commit.message, 'test(desktop): [reuse-zip]') }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -40,6 +42,7 @@ jobs:
           if-no-files-found: error
   smoke:
     needs: package
+    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.package.result == 'skipped') }}
     runs-on: windows-2025
     timeout-minutes: 8
     steps:
@@ -50,17 +53,29 @@ jobs:
         with:
           node-version: 24.21.0
       - uses: actions/download-artifact@v7
+        if: needs.package.result == 'success'
         with:
           name: desktop-candidate
           path: ${{ runner.temp }}
+      - name: Retrieve exact candidate for test-only corrections
+        if: needs.package.result == 'skipped'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          if ($env:MESSAGE -notmatch 'Candidate: (\d+) ([a-f0-9]{64})') { throw 'Missing candidate identity' }
+          $run = $Matches[1]
+          $digest = $Matches[2]
+          gh run download $run -n desktop-candidate -D $env:RUNNER_TEMP
+          if ((Get-FileHash "$env:RUNNER_TEMP/candidate.zip").Hash -ne $digest) { throw 'Unexpected candidate' }
       - name: Start and reopen on Windows
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $target = Join-Path $env:RUNNER_TEMP 'Windows 测试'
           New-Item -Type Directory -Path $target | Out-Null
-          tar -xf "$env:RUNNER_TEMP/candidate.zip" -C $target
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [System.IO.Compression.ZipFile]::ExtractToDirectory("$env:RUNNER_TEMP/candidate.zip", $target)
           $version = node -p "require('./projects/product/services/buildr/package-lock.json').packages['node_modules/playwright-core'].version"
           npm install --prefix "$env:RUNNER_TEMP/probe" --no-audit --ignore-scripts "playwright-core@$version"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
