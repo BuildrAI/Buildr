@@ -455,6 +455,7 @@ async function assistantJourney(url: string, scope: string) {
   const { createAgentService } = await import('@buildr-ai/buildr-harness');
   const { fake, connected } = await import('../../../buildr-harness/test/support/conversations-fixture.ts');
   const ex = fake('codex');
+  Object.assign(ex.executor.descriptor.capabilities, { permissionModes: ['default', 'full-access'] });
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC';
   const roles: string[] = [];
   const service = createAgentService({
@@ -491,7 +492,7 @@ async function assistantJourney(url: string, scope: string) {
               const request = JSON.stringify(body.input);
               const picture = request.includes(png);
               if (picture) {
-                assert.equal(role, 'answer');
+                assert.ok(role === 'answer' || role === 'decision');
                 assert.match(request, /input_image/);
                 assert.ok(request.includes('data:image/png;base64,' + png));
                 assert.match(request, /你好，已收到消息/);
@@ -501,11 +502,13 @@ async function assistantJourney(url: string, scope: string) {
                   ? picture
                     ? '已收到图像'
                     : '你好，已收到消息'
-                  : role === 'decision'
+                  : request.includes('goal_review')
+                    ? JSON.stringify({ verdict: 'deliver', summary: '已核对测试证据' })
+                    : request.includes('请在嵌套网页验收核对说明')
                     ? JSON.stringify({
                         actions: [{ kind: 'new', title: '测试目标', expected: '检查说明', brief: '阅读材料', scope }],
                       })
-                    : JSON.stringify({ verdict: 'deliver', summary: '已核对测试证据' });
+                    : JSON.stringify({ actions: [] });
               return Response.json({
                 id: 'resp_fixture',
                 object: 'response',
@@ -587,7 +590,7 @@ async function assistantJourney(url: string, scope: string) {
       dt.items.add(new File([Uint8Array.from(atob(data), (x) => x.charCodeAt(0))], 'paste.png', { type: 'image/png' }));
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     }, png);
-    await page.locator('img[alt="待发送图片"][src]').evaluate((el: HTMLImageElement) => el.decode());
+    await page.locator('.bot-main img[alt="paste.png"][src]').evaluate((el: HTMLImageElement) => el.decode());
     await page.setViewportSize({ width: 390, height: 845 });
     await page.locator('.ac-panel[data-can-split-history=false]').waitFor();
     await send.click();
@@ -607,7 +610,8 @@ async function assistantJourney(url: string, scope: string) {
     await page.locator('.goal-job').getByText(/嵌套网页验收/).waitFor();
     assert.equal(ex.sends.length, 1);
     assert.match(ex.sends[0].text, /核对说明/);
-    assert.deepEqual(roles, ['answer', 'answer', 'answer', 'decision', 'check']);
+    assert.equal(ex.sends[0].permissionMode, 'full-access');
+    assert.deepEqual(roles, ['answer', 'decision', 'answer', 'decision', 'answer', 'decision', 'decision']);
   } finally {
     assistant.stop();
     app.assistantPort = original;
