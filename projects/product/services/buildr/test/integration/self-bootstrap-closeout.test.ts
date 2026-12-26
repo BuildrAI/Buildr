@@ -594,7 +594,7 @@ for (const relative of ['projects/product/services/buildr-web/test/runtime.test.
   });
 }
 
-for (const relative of [...(process.platform === 'darwin' ? ['projects/product/services/buildr-desktop/main.ts'] : []), 'projects/product/services/buildr-harness/src/index.ts', 'projects/product/services/buildr-harness/package-lock.json', 'projects/product/services/buildr/package-lock.json', 'projects/product/services/buildr-web/vite.config.ts', 'projects/product/services/buildr-web/tsconfig.app.json', 'projects/product/services/buildr-harness-web/src/HarnessApp.tsx', 'projects/product/services/buildr-harness-web/vite.config.ts', 'projects/product/services/buildr-harness-web/tools/build.ts', 'projects/product/services/buildr/tools/development/prepare-development-web.ts']) {
+for (const relative of [...(process.platform === 'darwin' ? ['projects/product/services/buildr-desktop/main.ts', 'projects/product/services/buildr-desktop/reconnect.ts'] : []), 'projects/product/services/buildr-harness/src/index.ts', 'projects/product/services/buildr-harness/package-lock.json', 'projects/product/services/buildr/package-lock.json', 'projects/product/services/buildr-web/vite.config.ts', 'projects/product/services/buildr-web/tsconfig.app.json', 'projects/product/services/buildr-harness-web/src/HarnessApp.tsx', 'projects/product/services/buildr-harness-web/vite.config.ts', 'projects/product/services/buildr-harness-web/tools/build.ts', 'projects/product/services/buildr/tools/development/prepare-development-web.ts']) {
   test(`shared runtime policy restarts for ${relative}`, t => {
     const f = fixture(t), file = path.join(f.root, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'runtime input changed\n');
@@ -604,6 +604,22 @@ for (const relative of [...(process.platform === 'darwin' ? ['projects/product/s
     assert.ok(result.phases.some((phase: any) => phase.id === 'install-buildr-web' && phase.status === 'passed'));
   });
 }
+
+test('自举根据上次外壳打包清单识别间接依赖，延期时仍验证入口与诊断', {skip: process.platform !== 'darwin'}, t => {
+  const f = fixture(t);
+  const dir = path.join(f.root, 'projects/product/services/buildr-desktop');
+  fs.mkdirSync(path.join(dir, '.dev'), {recursive: true});
+  fs.writeFileSync(path.join(dir, '.dev/inputs.json'), JSON.stringify({inputs: ['main.ts', 'indirect.ts']}));
+  fs.writeFileSync(path.join(dir, 'handoff.ts'), `export function reconcile() { return {status:'deferred',reason:'busy-or-unsaved'} }`);
+  fs.writeFileSync(path.join(dir, 'indirect.ts'), 'export const value = 1;');
+  fs.writeFileSync(path.join(dir, 'standalone.ts'), '// not a dependency');
+  git(f.root, 'add', '.'); git(f.root, 'commit', '-m', 'desktop dependencies'); git(f.root, 'push', 'origin', 'dev');
+  const result = runDirectSelfBootstrapCloseout({workspaceRoot:f.root, baseRef:f.baseRef, deliveredRef:git(f.root,'rev-parse','HEAD'), targetBranch:'dev', remote:'origin', agent:'codex', nodeExecutable:process.execPath, environment:f.environment, execute:executor(f.root, {runningDevelopmentInstance:true})});
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.diagnostic?.code, 'self-bootstrap-closeout.shell-deferred');
+  assert.deepEqual(result.updateScope?.paths['install-development-buildr-web'], ['projects/product/services/buildr-desktop/indirect.ts']);
+  assert.ok(result.phases.some((phase: any) => phase.id === 'finalize' && phase.status === 'passed'));
+});
 
 test('自举技能源变更必须同步组件完整性声明', async () => {
   const { assetIntegrity } = await import('../../src/modules/agent-assets/infrastructure/component-source.ts');

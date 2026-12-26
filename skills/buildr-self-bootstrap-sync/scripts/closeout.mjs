@@ -141,7 +141,27 @@ function isHarnessRuntimeInput(pathname) {
   return pathname.startsWith(`${HARNESS_SERVICE_ROOT}/`) || pathname.startsWith(`${HARNESS_WEB_ROOT}/`);
 }
 
+const desktopRoot = `${PRODUCT_ROOT}/services/buildr-desktop`;
+function shellInputs(root) {
+  const desktop = path.join(root, desktopRoot);
+  let bundled;
+  try {
+    const {inputs} = JSON.parse(fs.readFileSync(path.join(desktop, '.dev/inputs.json'), 'utf8'));
+    if (Array.isArray(inputs) && inputs.includes('main.ts')) {
+      bundled = new Set(inputs.map(file => path.relative(root, path.resolve(desktop, file))));
+    }
+  } catch { /* No previous build: include potential source dependencies conservatively. */ }
+  return file => {
+    if (bundled?.has(file)) return true;
+    if (!file.startsWith(`${desktopRoot}/`)) return false;
+    const relative = file.slice(desktopRoot.length + 1);
+    if (['build.ts', 'package.json', 'package-lock.json', 'tsconfig.json'].includes(relative)) return true;
+    return !bundled && !relative.startsWith('test/') && /\.(?:[cm]?[jt]sx?|json)$/.test(relative);
+  };
+}
+
 function classifications(changedPaths, workspaceRoot) {
+  const isShell = process.platform === 'darwin' ? shellInputs(workspaceRoot) : () => false;
   // A projected Skill resolves the single product-owned policy from the verified root.
   const { isDevelopmentRuntimeInput } = createRequire(import.meta.url)(path.join(workspaceRoot, SERVICE_ROOT, 'src/modules/installation/infrastructure/development-runtime-inputs.ts'));
   const sync = [];
@@ -164,9 +184,7 @@ function classifications(changedPaths, workspaceRoot) {
       `${SERVICE_ROOT}/tools/development/run-development-cli`,
       `${SERVICE_ROOT}/scripts/uninstall-buildr-cli`,
     ], [`${SERVICE_ROOT}/bin/`, `${SERVICE_ROOT}/src/`])) cli.push(pathname);
-    const shell = process.platform === 'darwin' && ['main.ts', 'build.ts', 'runtime.ts', 'package.json', 'package-lock.json']
-      .some(file => pathname === `${PRODUCT_ROOT}/services/buildr-desktop/${file}`);
-    if (shell || isDevelopmentRuntimeInput(pathname)) buildrWeb.push(pathname);
+    if (isShell(pathname) || isDevelopmentRuntimeInput(pathname)) buildrWeb.push(pathname);
   }
   return {
     'sync-retained-workspace': [...new Set(sync)].sort(),
@@ -1067,6 +1085,7 @@ export function runDirectSelfBootstrapCloseout({ workspaceRoot, taskId = null, b
       if (after !== successor) throw closeoutError('self-bootstrap-closeout.remote-readback-mismatch', '推送后远端提交不匹配。');
       markPassed(active, beforeRemote, after);
     }
+    let shellEffect;
     if (resumeDsh === null && updateScope.developmentWebRequested) {
       start('install-buildr-web'); assertHead(successor);
       const continuity = inspectDevelopmentWebContinuity(execute, root, nodeExecutable, environment, active);
@@ -1094,6 +1113,16 @@ export function runDirectSelfBootstrapCloseout({ workspaceRoot, taskId = null, b
           forceRestart: restartDevelopmentWeb,
         }),
       ];
+      const desktop = path.join(root, desktopRoot);
+      if (process.platform === 'darwin' && fs.existsSync(path.join(desktop, 'handoff.ts'))) {
+        assertHead(successor);
+        const {reconcile} = createRequire(import.meta.url)(path.join(desktop, 'handoff.ts'));
+        const handoff = continuity.status === 'different-owner'
+          ? {status:'deferred', reason:'different-owner'}
+          : reconcile(desktop, launcher.target, developmentWebDataRoot(environment), nodeExecutable);
+        shellEffect = {type:'development-shell', ...handoff};
+        harnessEffects.push(shellEffect);
+      }
       markPassed(active, deliveredRef, successor, [{ type: 'development-web-continuity', status: continuityAfter.status }, ...harnessEffects]);
     }
     start('verify-development-entry'); assertHead(successor);
@@ -1146,6 +1175,9 @@ export function runDirectSelfBootstrapCloseout({ workspaceRoot, taskId = null, b
         active.status = 'blocked';
         return result('blocked', { code: `self-bootstrap-closeout.dsh-plugin-${plugin.status}`, message: plugin.reason, details: plugin });
       }
+    }
+    if (shellEffect?.status === 'deferred') {
+      return result('blocked', {code:'self-bootstrap-closeout.shell-deferred', message:'已安装开发外壳，运行换代尚未确认。保留当前现场，不强退或重复启动。', details:shellEffect});
     }
     return result('passed');
   } catch (error) {

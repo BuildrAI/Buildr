@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {buildSync} from 'esbuild';
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
@@ -11,11 +12,20 @@ const output = path.join(root, '.dev');
 const entry = path.join(output, 'desktop.cjs');
 fs.mkdirSync(output, {recursive: true});
 const result = buildSync({
-  entryPoints: [path.join(root, 'main.ts')], bundle: true, platform: 'node',
+  absWorkingDir: root, metafile: true, entryPoints: [path.join(root, 'main.ts')], bundle: true, platform: 'node',
   format: 'cjs', external: ['electron'], write: false, target: 'node24',
 });
+const electron = requirePackage('electron/package.json').version;
+const bundle = result.outputFiles[0].contents;
+// Embed the identity: an old process must never report the newly replaced file as loaded.
+const buildId = createHash('sha256').update(bundle).update(fs.readFileSync(import.meta.filename))
+  .update(JSON.stringify([root, process.execPath, electron, name])).digest('hex');
+const inputs = Object.keys(result.metafile.inputs);
 const temp = entry + '.' + process.pid;
-fs.writeFileSync(temp, result.outputFiles[0].contents);
+fs.writeFileSync(temp, `const BUILDR_SHELL_ID = "${buildId}";\n`);
+fs.appendFileSync(temp, bundle);
+fs.writeFileSync(temp + '.json', JSON.stringify({buildId, inputs}));
+fs.renameSync(temp + '.json', path.join(output, 'inputs.json'));
 fs.renameSync(temp, entry);
 if (process.argv.includes('--compile')) process.exit(0);
 
@@ -23,8 +33,8 @@ if (process.platform !== 'darwin') throw new Error('Dev.app 目前只支持 macO
 const install = process.argv[2] === '--stage';
 const destination = path.join(install ? process.argv[3] : output, name + '.app');
 const canonical = path.dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {cwd: root, encoding: 'utf8'}).trim());
-const config = {root, node: process.execPath, canonical, electron: requirePackage('electron/package.json').version};
-const manifest = JSON.stringify(config);
+const config = {root, node: process.execPath, canonical, electron};
+const manifest = JSON.stringify(install ? {...config, buildId} : config);
 const resources = 'Contents/Resources';
 if (install && fs.existsSync(destination)) throw Error('安装暂存路径已被占用');
 if (!fs.existsSync(destination)) {

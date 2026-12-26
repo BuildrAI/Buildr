@@ -3,6 +3,7 @@ import {execFile, spawn} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {canLeave, quitAndReopen, shellSession} from './shell-session.ts';
 import {loadPage, retryDelay} from './reconnect.ts';
 import {verify, type Target} from './runtime.ts';
 
@@ -24,6 +25,7 @@ let compiling = false;
 let origin: string | undefined;
 let activePid: number | undefined;
 let connecting = false;
+let session: ReturnType<typeof shellSession>;
 
 function running() {
   try {
@@ -69,6 +71,7 @@ function createWindow() {
       partition: 'persist:daily'},
   });
   const page = win.webContents;
+  page.on('will-prevent-unload', () => { quitting = false; });
   page.setWindowOpenHandler(({url}) => {
     openExternal(url);
     return {action: 'deny'};
@@ -119,7 +122,8 @@ async function connect(background = false, replacePid?: number) {
       if (observed && observed.pid !== replacePid) {
         if (quitting) return;
         origin = observed.origin;
-        const url = main.webContents.getURL();
+        if (background && !await canLeave(main)) return;
+        const url = (!activePid && session.resume?.url) || main.webContents.getURL();
         try {
           await loadPage(main.webContents, permitted(url) ? url : origin, () => quitting);
         } catch (error) {
@@ -128,9 +132,11 @@ async function connect(background = false, replacePid?: number) {
           continue;
         }
         if (quitting) return;
+        const restoringHidden = !activePid && session.resume?.visible === false;
         activePid = observed.pid;
+        session.connected();
         main.setTitle(app.name + (running() ? ' · 热更新' : ''));
-        if (!background) main.show();
+        if (!background && !restoringHidden) main.show();
         return;
       }
       if (Date.now() >= deadline || (child && (!child.pid || child.exitCode !== null || child.signalCode))) {
@@ -197,11 +203,14 @@ function activate() {
 function rebuild() {
   if (compiling || connecting) return;
   compiling = true;
-  execFile(config.node, [path.join(config.root, 'build.ts'), '--compile'], {cwd: config.root, env}, error => {
+  execFile(config.node, [path.join(config.root, 'build.ts'), '--compile'], {cwd: config.root, env}, async error => {
     compiling = false;
     if (error) return dialog.showErrorBox('编译失败，保留当前窗口', error.message);
-    app.relaunch();
-    app.quit();
+    if (quitting || connecting || !await canLeave(main)) {
+      if (!quitting) await dialog.showMessageBox(main, {message:'已编译，请保存输入并关闭其他窗口后再重启。'});
+      return;
+    }
+    quitAndReopen(main, [], () => { quitting = false; });
   });
 }
 
@@ -233,11 +242,12 @@ if (!app.requestSingleInstanceLock()) {
   app.on('activate', activate);
   void app.whenReady().then(() => {
     main = createWindow();
+    session = shellSession(config.root, daily.data, main, () => connecting || compiling || quitting || !permitted(main.webContents.getURL()));
     installMenu();
     monitorLive();
     const loading = '<meta charset="utf-8"><style>body{font:15px system-ui;display:grid;place-items:center;background:#f7f8fa;color:#525969}b{font-size:24px;color:#172231}div{text-align:center}p{margin:12px}</style><div><b>Buildr Dev</b><p>正在连接本地开发服务…</p><small>正在使用 Buildr Dev 的数据与配置</small></div>';
     void main.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(loading)).catch(() => {});
-    main.show();
+    if (session.resume?.visible !== false) main.show();
     void connect();
   });
 }
