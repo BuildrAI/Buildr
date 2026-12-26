@@ -157,7 +157,7 @@ function start() {
       env,
       cwd: home,
       windowsHide: true,
-      detached: !windows,
+      detached: true,
       stdio: ['ignore', fd, fd],
     });
     child.on('error', (e) => fs.appendFileSync(log, e.message + '\n'));
