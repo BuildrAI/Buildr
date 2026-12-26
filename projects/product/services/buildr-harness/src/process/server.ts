@@ -214,9 +214,9 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
     if (req.method === 'GET' && route === '/identity') { json(res, 200, identity); return; }
     if (req.method === 'GET' && route === '/status') { json(res, 200, status()); return; }
     if (req.method !== 'POST') throw new AgentServiceError('agent_process_operation_invalid', '不支持的执行后台入口。', 404);
-    const attachmentUpload = route === '/operations' && req.headers['x-buildr-operation'] === 'conversations.addAttachment';
-    const input = await body(req, attachmentUpload ? 46 * 1024 * 1024 : route === '/directory-workbench' && caller?.caller.kind === 'first-party-user' && caller.caller.product === 'buildr-harness' ? EDITABLE_FILE_JSON_BYTES : undefined);
-    if (attachmentUpload && input.operation !== 'conversations.addAttachment') throw new AgentServiceError('agent_process_operation_invalid', '附件传输操作不匹配。');
+    const attachmentUpload = route === '/operations' && (req.headers['x-buildr-operation'] === 'conversations.addAttachment' || req.headers['x-buildr-operation'] === 'conversations.addDraftImage');
+    const input = await body(req, attachmentUpload ? 135 * 1024 * 1024 : route === '/generate' ? 36 * 1024 * 1024 : route === '/directory-workbench' && caller?.caller.kind === 'first-party-user' && caller.caller.product === 'buildr-harness' ? EDITABLE_FILE_JSON_BYTES : undefined);
+    if (attachmentUpload && input.operation !== req.headers['x-buildr-operation']) throw new AgentServiceError('agent_process_operation_invalid', '附件传输操作不匹配。');
     if (route === '/caller/negotiate') {
       // This path remains owner-token-only; caller tokens cannot issue identities.
       if (closing) throw new AgentServiceError('agent_process_switching', '后台正在退出，未建立调用连接。', 503);

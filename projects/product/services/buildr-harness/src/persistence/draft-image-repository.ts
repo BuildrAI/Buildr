@@ -1,4 +1,4 @@
-import { documentTypes, documentBytes, attachmentName } from '../domain/document-attachments.ts';
+import { imageBytes, attachmentLimits } from '../domain/attachment-intake.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -10,21 +10,6 @@ export interface DraftImageView { id: string; name: string; mimeType: string; si
 export interface DraftImagesView { revision: string; images: DraftImageView[] }
 type Row = DraftImageView & { bytes: Uint8Array };
 const uuid = /^[a-f0-9-]{36}$/;
-export function imageBytes(input: { mimeType: string; bytes: Uint8Array; name?: string }): Buffer {
-  attachmentName(input.name);
-  if (documentTypes.includes(input.mimeType)) return documentBytes(input);
-  if (!(input.bytes instanceof Uint8Array)) fail('agent_image_invalid', '图片内容无效。');
-  const bytes = Buffer.from(input.bytes);
-  if (!bytes.length || bytes.length > (input.mimeType.startsWith('video/') ? 32 : 8) * 1024 * 1024) fail(input.mimeType.startsWith('video/') ? 'agent_video_invalid' : 'agent_image_invalid', input.mimeType.startsWith('video/') ? '视频为空或超过32 MiB。' : '图片内容无效或超过8 MiB。', 413);
-  const video = input.mimeType === 'video/webm' ? bytes.subarray(0,4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3])) && bytes.subarray(0,4096).includes(Buffer.from('webm')) : ['video/mp4','video/quicktime'].includes(input.mimeType) && bytes.length >= 16 && bytes.subarray(4,8).toString() === 'ftyp' && /^(?:isom|iso[2-9]|mp4[12]|avc1|M4V |qt  |MSNV|dash)/.test(bytes.subarray(8,12).toString());
-  const valid = video || (input.mimeType === 'image/png' ? bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
-    : input.mimeType === 'image/jpeg' ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
-    : input.mimeType === 'image/gif' ? ['GIF87a','GIF89a'].includes(bytes.subarray(0, 6).toString())
-    : input.mimeType === 'image/webp' && bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP');
-  if (!valid) fail('agent_image_invalid', '图片内容与声明类型不符。');
-  return bytes;
-}
-
 /** Private staging is source-scoped, not workspace- or conversation-scoped.
  * Bytes and membership share a transaction, so refresh cannot observe half an upload. */
 export class DraftImageRepository {
@@ -78,7 +63,7 @@ export class DraftImageRepository {
         for(const frame of video.frames){const found=rows.find(row=>row.id===frame.id);if(!found?.frame || !found.mimeType.startsWith('image/') || !Number.isFinite(frame.time) || frame.time<0 || frame.time>video.duration || frame.time<=previous || rows.some(row=>row.video?.frames.some(f=>f.id===frame.id)))fail('agent_video_invalid','视频必须引用本草稿尚未使用的有序画面。');previous=frame.time;}
       } else if(input.video) fail('agent_video_invalid','图片不能声明视频画面。');
       const total = db.prepare('SELECT coalesce(sum(size),0) AS total FROM images WHERE source=?').get(source) as { total: number };
-      if ((!input.frame && rows.filter(row=>!row.frame).length >= 9) || rows.length >= 81 || total.total + bytes.length > 256 * 1024 * 1024) fail('agent_attachment_capacity', '每份草稿最多9份材料，本机未发送材料最多256 MiB；请移除不需要的图片。', 413);
+      if ((!input.frame && rows.filter(row=>!row.frame).length >= attachmentLimits.count) || rows.length >= attachmentLimits.count * 9 || total.total + bytes.length > attachmentLimits.total) fail('agent_attachment_capacity', '每份草稿最多20份材料，本机未发送材料最多256 MiB；请移除不需要的图片。', 413);
       db.prepare('INSERT INTO images(source,draft,id,name,mimeType,size,bytes,metadata) VALUES(?,?,?,?,?,?,?,?)').run(source, draft, randomUUID(), input.name, input.mimeType, bytes.length, bytes, JSON.stringify({...input.frame ? {frame:true} : {},...input.video ? {video:input.video} : {}}));
       return this.view(this.rows(db, source, draft));
     }, undefined as never);

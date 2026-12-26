@@ -69,7 +69,7 @@ export async function request(origin: string, token: string, route: string, valu
   const response = await new Promise<IncomingMessage>((resolve, reject) => {
     const call = httpRequest(localOrigin(origin) + route, {
       agent: false, method: value === undefined ? 'GET' : 'POST', signal,
-      headers: { Authorization: 'Bearer ' + token, ...(value === undefined ? {} : { 'Content-Type': 'application/json' }), ...(operation === 'conversations.addAttachment' ? { 'x-buildr-operation': operation } : {}) },
+      headers: { Authorization: 'Bearer ' + token, ...(value === undefined ? {} : { 'Content-Type': 'application/json' }), ...(operation === 'conversations.addAttachment' || operation === 'conversations.addDraftImage' ? { 'x-buildr-operation': operation } : {}) },
     }, resolve);
     call.once('error', reject);
     call.end(payload);
@@ -79,7 +79,7 @@ export async function request(origin: string, token: string, route: string, valu
     for await (const value of response) {
       const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
       size += chunk.byteLength;
-      if (size > (operation === 'conversations.readAttachment' ? 46 : 16) * 1024 * 1024) throw new AgentServiceError('agent_process_response_too_large', '执行后台返回超过限制。', 502);
+      if (size > (operation === 'conversations.readAttachment' || operation === 'conversations.readDraftImage' ? 135 : 16) * 1024 * 1024) throw new AgentServiceError('agent_process_response_too_large', '执行后台返回超过限制。', 502);
       chunks.push(chunk);
     }
   } finally { response.destroy(); }

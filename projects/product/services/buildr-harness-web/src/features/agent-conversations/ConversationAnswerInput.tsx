@@ -30,7 +30,7 @@ export function ConversationAnswerInput({label,value,onChange,onUpload,onSubmit,
   const adding = useRef(false);
   const add = async(files: File[]) => {
     if (!onUpload || adding.current) return;
-    const invalid = imageSelectionError(files,latest.current.images.length);
+    const invalid = imageSelectionError(files,latest.current.images.length,undefined,latest.current.images.reduce((sum,f)=>sum+f.size,0));
     if (invalid) {setError(invalid);return;}
     adding.current = true; setUploading(true); setError('');
     try {await onUpload(files,image=>update([...latest.current.images,image]));}

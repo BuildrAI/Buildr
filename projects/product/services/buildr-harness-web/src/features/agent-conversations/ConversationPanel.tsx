@@ -46,7 +46,7 @@ import { ConversationMessageImages } from './ConversationMessageImages.tsx';
 import { ConversationComposer } from './ConversationComposer.tsx';
 import { ConversationTurn } from './ConversationTurn.tsx';
 import { ConversationTranscript } from './ConversationTranscript.tsx';
-import { imageSelectionError, conversationDocumentTypes } from './conversation-images.ts';
+import { imageSelectionError, attachmentCountLimit, conversationDocumentTypes } from './conversation-images.ts';
 import { uploadConversationMaterials } from './conversation-material-upload.ts';
 import {conversationPermissionKey,conversationPermissionStorageKey,conversationRunIdentity,executionAgentName,executionTargetChanges,permissionModeLabels,readConversationPermission,resolveNativeExecutionAccountId,selectedConversationModel,selectedConversationPermission,supportsConversationPermission,validConversationChoice,writeConversationPermission,type ConversationChoice,type PermissionMode} from './conversation-options.ts';
 import { appendDraftAttachment, canGenerateConversationTitle, conversationConflictNeedsRefresh, conversationTurnBinding, executionLocked, groupConversationStream, conversationStreamTurns, conversationTurnExecution, conversationTurnTiming, conversationTurnLatestEntry, conversationTurnExpansionKey, conversationTurnExpanded, conversationProcessExpansionAfterSettle, participantExecutionPairs, removeSubmittedAttachments, shouldSendOnKey, latestConversationParticipant, processBlockKey, type ConversationSelection } from './conversation-state.ts';
@@ -764,7 +764,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     try {
       const selected=typeof files==='function'?await files():Array.from(files!);
       if(!context.isSelectionCurrent(selection))return;
-      const validation=imageSelectionError(selected,images.length,connection?.capabilities.maxImageBytes);
+      const validation=imageSelectionError(selected,images.length,connection?.capabilities.maxImageBytes,images.reduce((sum,f)=>sum+f.size,0));
       if(validation){setError(validation);return;}
       if(!chat){await newImages.add(selected);return;}
       const current=chat;
@@ -921,7 +921,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     if(activeSend.current||sending||uploading||actions.has(uploadKey)||context.loading||Boolean(context.scope&&!chat)){
       setError('当前无法添加复制的附件，请稍后重试。');return;
     }
-    if(source.ids.length+images.length>9){setError('未添加复制的附件：每次最多添加 9 份附件。');return;}
+    if(source.ids.length+images.length>attachmentCountLimit){setError('未添加复制的附件：每次最多添加 20 份附件。');return;}
     const controller=new AbortController();attachmentPaste.current=controller;
     void upload(()=>readCopiedMessageAttachments(source,context.api.readImage,controller.signal)).finally(()=>{
       if(attachmentPaste.current===controller)attachmentPaste.current=null;

@@ -17,6 +17,7 @@ export type Input = {
   assistant: Selection;
   executor?: Selection;
   file?: Omit<FileInput, 'data'>;
+  attachmentIds?: string[];
   files?: (Omit<FileInput, 'data'> & { size: number })[];
   readInChat?: true;
   forwardFile?: true;

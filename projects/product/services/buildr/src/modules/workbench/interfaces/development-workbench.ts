@@ -22,9 +22,19 @@ function readListQuery(searchParams: URLSearchParams): Record<string, string | n
 export function developmentWorkbenchHttp(application: Application, cindy = cindyWorkbenchAction, assistant?: ReturnType<typeof createAssistant>) {
   return {
     id: 'development-workbench.http',
-    async handleTopLevel({ request, pathname, searchParams, trustedOrigin, webProfile, authorizeRead, authorizeWrite, readJsonBody }: any) {
+    async handleTopLevel({ request, pathname, searchParams, trustedOrigin, webProfile, authorizeRead, authorizeWrite, authorizeMutation, readBinaryBody, readJsonBody }: any) {
       if (assistant && pathname.startsWith('/api/v1/development-workbench/assistant/')) {
         const action = pathname.slice('/api/v1/development-workbench/assistant/'.length);
+        if (request.method === 'POST' && action === 'attachments') {
+          authorizeMutation();
+          const h=request.headers;
+          if (h['content-type']!=='application/octet-stream') throw workTaskError('请上传二进制附件。');
+          const type=String(h['x-attachment-type']??'');
+          const max=type.startsWith('image/') ? assistant.limits.image+1024*1024 : assistant.limits.document;
+          let name:string;
+          try {name=decodeURIComponent(String(h['x-attachment-name']??''))}catch{throw workTaskError('附件名称无效。')}
+          return {status:201,body:assistant.upload(String(h['x-attachment-id']??''),name,type,await readBinaryBody(max),Number(h['x-attachment-size']))};
+        }
         if (request.method === 'GET') {
           authorizeRead();
           if (action === 'diagnostics') return {status:200,body:assistant.diagnostics()};
@@ -38,6 +48,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           }
         } else if (request.method === 'POST') {
           authorizeWrite();
+          if (action === 'discard') return {status:200,body:assistant.discard(String((await readJsonBody(512)).id))};
           if (action === 'messages') return { status:202, body:assistant.accept(await readJsonBody(17*1024*1024)) };
           if (action === 'control') return { status:200, body:await assistant.control(await readJsonBody(131072)) };
         }

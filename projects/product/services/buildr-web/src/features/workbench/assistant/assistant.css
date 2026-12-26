@@ -118,15 +118,8 @@
   overflow-y: auto;
   flex: none;
   gap: 6px;
-  padding: 10px 15px;
-  border: 1px solid #d8e3dc;
-  border-radius: 16px;
-  box-shadow: 0 3px 16px #193a2d09;
   width: min(calc(100% - 28px), 780px);
   margin-bottom: 14px;
-}
-.bot-composer:focus-within {
-  border-color: #83af99;
 }
 .bot-resize {
   position: relative;

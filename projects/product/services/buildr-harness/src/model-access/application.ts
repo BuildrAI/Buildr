@@ -883,7 +883,7 @@ export class ModelAccessApplication {
       const effort = input.reasoningEffort ?? (efforts?.length && efforts.every(value => ranks[value.id] !== undefined)
         ? [...efforts].sort((a,b) => ranks[a.id]! - ranks[b.id]!)[0]?.id : undefined);
       const images = input.imageDataUrls ?? (input.imageDataUrl === undefined ? [] : [input.imageDataUrl]);
-      if (!Array.isArray(images) || images.length > 8 || (input.imageDataUrls && input.imageDataUrl !== undefined) ||
+      if (!Array.isArray(images) || images.length > 20 || images.reduce((sum,url)=>sum+(typeof url === 'string' ? url.length : 0),0)> 32 * 1024 * 1024 || (input.imageDataUrls && input.imageDataUrl !== undefined) ||
           images.some(image => !lease.offering.images || typeof image !== 'string' || image.length > 5592450 ||
             !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image))) {
         throw new ModelAccessError('model_image_invalid', '请检查图片格式或改用支持图片的模型。', 400);

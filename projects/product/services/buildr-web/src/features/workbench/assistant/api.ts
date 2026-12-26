@@ -83,3 +83,41 @@ export const phase = (job: Job) =>
               cancelled: '已取消',
             } as Record<string, string>
           )[job.phase];
+
+// Upload the original once. A bounded JPEG is only a model input, never the execution original.
+async function modelImage(file: File) {
+  if (file.size <= 1024 * 1024 && file.type !== 'image/gif') return;
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    for (const edge of [2048, 1440, 960]) {
+      const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.87));
+      if (jpeg && jpeg.size <= 1024 * 1024) return jpeg;
+    }
+  } finally {
+    bitmap.close();
+  }
+}
+export async function uploadAttachment({ file, id, mimeType }: { file: File; id: string; mimeType: string }) {
+  const preview = mimeType.startsWith('image/') ? await modelImage(file).catch(() => undefined) : undefined;
+  const result = (await api(endpoint + 'assistant/attachments', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/octet-stream',
+      'x-attachment-name': encodeURIComponent(file.name),
+      'x-attachment-size': String(file.size),
+      'x-attachment-id': id,
+      'x-attachment-type': mimeType,
+    },
+    body: preview ? new Blob([file, preview]) : file,
+  })) as { id: string };
+  if (result.id !== id) throw Error('附件回执不匹配，请核对后再发送。');
+}

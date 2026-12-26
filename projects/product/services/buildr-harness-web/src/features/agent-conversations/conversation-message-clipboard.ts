@@ -1,3 +1,4 @@
+import { attachmentCountLimit } from './conversation-images.ts';
 import { copyText } from '../../lib/copyText.ts';
 import type { ConversationView } from './types.ts';
 
@@ -41,7 +42,7 @@ export function pastedMessageAttachments(profile: string, html: string, storage?
     const source = record?.source;
     if (record?.token === token && Number.isFinite(record.expires) && record.expires > Date.now()
       && typeof source?.workspaceId === 'string' && source.workspaceId && typeof source.id === 'string' && source.id
-      && Array.isArray(source.ids) && source.ids.length > 0 && source.ids.length <= 9 && source.ids.every((id: unknown) => typeof id === 'string' && id)) {
+      && Array.isArray(source.ids) && source.ids.length > 0 && source.ids.length <= attachmentCountLimit && source.ids.every((id: unknown) => typeof id === 'string' && id)) {
       return source;
     }
   } catch { /* Storage is unavailable or no longer contains this copy. */ }

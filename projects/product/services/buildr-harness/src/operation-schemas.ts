@@ -1,3 +1,4 @@
+import { attachmentLimits } from './domain/attachment-intake.ts';
 import { participationViewSchema, participationSummarySchema, participationObservationSchema } from './participation-schemas.ts';
 import { documentTypes } from './domain/document-attachments.ts';
 // Public transport-neutral JSON schemas. Browser routes remain in the product adapter.
@@ -31,7 +32,7 @@ const activity=closed({pendingSend:closed({state:{enum:['waiting','failed']},rea
 const titleState=closed({status:{enum:['pending','generating','generated','fallback','manual','failed','unavailable','unknown']},reason:string},['status']);
 const stats=closed({modelExecutions:list(closed({accountId:text,accountLabel:text,model:text,count:integer})),agents:list(closed({label:text,count:integer})),models:list(closed({label:text,count:integer})),executions:list(closed({provider:text,model:text,count:integer}))},['agents','models']);
 const waitingHandoff = closed({intent:{enum:['discussion','new-turn']},runId:text,participantId:text,generation:text,requestIds:{type:'array',minItems:1,maxItems:64,uniqueItems:true,items:text},answers:{type:'array',minItems:1,maxItems:64,items:closed({requestId:text,answer:{}})}},['runId','participantId','generation','requestIds']);
-const draftFields = { waitingHandoff, continueRunId:text, skipHandoffSummary:boolean, expectedRevision: text, connectionId: text, text: { type: 'string', maxLength: 65536 }, model: text, modelAccountId: text, modelAccountIdentity: text, modelAccountRevision: text, modelSourceLabel: text, reasoningEffort: text, serviceTier: text, permissionMode, attachmentIds: { type: 'array', maxItems: 9, items: text }, handoffSummary: text };
+const draftFields = { waitingHandoff, continueRunId:text, skipHandoffSummary:boolean, expectedRevision: text, connectionId: text, text: { type: 'string', maxLength: 65536 }, model: text, modelAccountId: text, modelAccountIdentity: text, modelAccountRevision: text, modelSourceLabel: text, reasoningEffort: text, serviceTier: text, permissionMode, attachmentIds: { type: 'array', maxItems: attachmentLimits.count, items: text }, handoffSummary: text };
 const pendingSend = closed({ waitingQuestions:list(request), id:text,revision:text,state:{enum:['waiting','dispatching','failed']},draft:closed(draftFields,['expectedRevision','connectionId','text']),reason:string,createdAt:text,updatedAt:text }, ['id','revision','state','draft','reason','createdAt','updatedAt']);
 const forkedFrom = closed({conversationId:text,workspaceId:text,entryId:text,runId:text,throughSequence:integer,title:text,forkedAt:text});
 const forkState = closed({status:{enum:['creating','ready','failed']},reason:string},['status']);
@@ -194,7 +195,7 @@ export const AGENT_OPERATION_SCHEMAS = {
   cancelPendingSend: named('AgentConversationCancelPendingSendRequest',closed({expectedPendingRevision:text})),
   control: named('AgentConversationControl', closed(controlFields)),
   sent: named('AgentConversationSendResult', closed({ run, conversation })),
-  supplement: named('AgentConversationSupplementRequest', closed({ sameRunOnly: boolean, runId: text, participantId: text, generation: text, clientRequestId: text, text: {type:'string',maxLength:65536}, attachmentIds: {type:'array',maxItems:9,items:text} }, ['runId','participantId','generation','clientRequestId','text'])),
+  supplement: named('AgentConversationSupplementRequest', closed({ sameRunOnly: boolean, runId: text, participantId: text, generation: text, clientRequestId: text, text: {type:'string',maxLength:65536}, attachmentIds: {type:'array',maxItems:attachmentLimits.count,items:text} }, ['runId','participantId','generation','clientRequestId','text'])),
   supplemented: named('AgentConversationSupplementResult', closed({ conversation, delivery: {enum:['accepted','unknown','rejected','continued']} })),
   stopAll: named('AgentConversationStopAllRequest',closed({expectedRevision:text,clientRequestId:text,observedScope:stopObservedScope},['expectedRevision','clientRequestId'])),
   stop: named('AgentConversationStopRequest', closed({ ...controlFields, toolId: text }, Object.keys(controlFields))),

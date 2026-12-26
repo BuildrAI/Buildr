@@ -95,6 +95,21 @@ export function incoming(raw: Incoming): Input {
     requireThat(raw.forwardFile === true, '请明确是否将附件转交给执行方。');
   if ((file && mode !== 'chat') || material)
     requireThat(mode !== 'chat' && (automatic || scopes.length === 1), '资料只能转交给单一指定工作空间。');
+  const refs = raw.attachmentIds;
+  if (refs !== undefined)
+    requireThat(
+      Array.isArray(refs) &&
+        refs.length > 0 &&
+        refs.length <= 20 &&
+        new Set(refs).size === refs.length &&
+        refs.every((id) => typeof id === 'string' && workTaskId.test(id)) &&
+        !file &&
+        !raw.files &&
+        !material &&
+        !raw.readInChat &&
+        !raw.forwardFile,
+      '请核对附件标识和数量（最多20份）。',
+    );
   const files = raw.files;
   if (files !== undefined)
     requireThat(
@@ -131,6 +146,7 @@ export function incoming(raw: Incoming): Input {
     goalRevision,
     task,
     ...(automatic ? { routing: 'task' as const } : {}),
+    ...(refs ? { attachmentIds: refs } : {}),
     assistant: selection(raw.assistant),
     material,
     ...(files

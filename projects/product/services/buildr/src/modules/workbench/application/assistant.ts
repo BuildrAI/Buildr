@@ -1,4 +1,6 @@
 import { assistantWindows } from './assistant-window.ts';
+import { validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
+import { workTaskId } from './development-workbench.ts';
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, Incoming, Goals } from './assistant-contract.ts';
 import { chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
@@ -329,6 +331,26 @@ export function createAssistant(
     view,
     choices,
     accept,
+    discard: store.discard,
+    upload(id: string, name: string, mimeType: string, bytes: Buffer, size: number) {
+      requireThat(
+        workTaskId.test(id) &&
+          name &&
+          !mimeType.startsWith('video/') &&
+          Number.isSafeInteger(size) &&
+          size > 0 &&
+          size <= bytes.length,
+        '附件信息无效。',
+      );
+      const original = validateAttachmentBytes({ name, mimeType, bytes: bytes.subarray(0, size) });
+      const preview = bytes.length > size ? bytes.subarray(size) : undefined;
+      if (preview) {
+        requireThat(mimeType.startsWith('image/') && preview.length <= 1024 * 1024, '附件预览无效。');
+        validateAttachmentBytes({ mimeType: 'image/jpeg', bytes: preview });
+      }
+      return store.stage(id, name, mimeType, original, preview);
+    },
+    limits: attachmentLimits,
     control,
     diagnostics: windows.diagnostics,
     bindings: store.bindings,

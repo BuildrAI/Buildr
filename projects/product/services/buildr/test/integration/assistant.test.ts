@@ -983,3 +983,86 @@ test('未指定空间时仍能读附件，越界编号或跨空间转交不能�
   assert.equal(calls.length, 0);
   assert.equal(app.view().jobs.length, 0);
 });
+
+test('独立上传绑定一次：缩图和长文片段用于双通道，执行读取同一原件', async (t) => {
+  const { app, input, controls, action, calls, steps, prompts } = fixture(t);
+  const image = randomUUID(),
+    doc = randomUUID();
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(5 * 1024 * 1024)]),
+    preview = Buffer.from('ffd8ff00', 'hex');
+  const upload = () => app.upload(image, '原图.png', 'image/png', Buffer.concat([png, preview]), png.length);
+  upload();
+  upload();
+  assert.throws(() => app.upload(image, '不同.png', 'image/png', png, png.length), /不同内容/);
+  const text = Buffer.from('HEAD_NOTE' + 'a'.repeat(120000) + 'UNREAD_END');
+  app.upload(doc, '说明.md', 'text/markdown', text, text.length);
+  const req = { ...input('核对图片'), attachmentIds: [image, doc] };
+  assert.throws(() => app.accept({ ...req, attachmentIds: [image, randomUUID()] }), /不存在/);
+  app.accept(req);
+  app.accept(req);
+  assert.throws(() => app.accept({ ...req, id: randomUUID() }), /其他消息/);
+  app.discard(image);
+  Object.assign(controls, { images: true, imagesSeen: [], uploads: [], actions: [{ ...action(), fileNumbers: [1] }] });
+  await steps(2);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Buffer.from(controls.uploads[0].bytes), png);
+  assert.deepEqual(controls.imagesSeen, Array(2).fill(['data:image/jpeg;base64,' + preview.toString('base64')]));
+  for (const prompt of prompts.slice(0, 2)) {
+    assert.match(prompt, /HEAD_NOTE/);
+    assert.match(prompt, /仅开头片段/);
+    assert.doesNotMatch(prompt, /UNREAD_END/);
+  }
+});
+test('二进制附件支持20份、拒绝超量、重复和无效内容', async (t) => {
+  const { app, input, steps, prompts } = fixture(t);
+  const ids = Array.from({ length: 20 }, () => randomUUID());
+  for (const id of ids) app.upload(id, 'a.txt', 'text/plain', Buffer.from('HELLO'), 5);
+  assert.throws(() => app.upload(randomUUID(), 'a.png', 'image/png', Buffer.from('BAD'), 3));
+  assert.throws(() => app.accept({ ...input(), attachmentIds: [...ids, randomUUID()] }));
+  assert.throws(() => app.accept({ ...input(), attachmentIds: [ids[0], ids[0]] }));
+  app.accept({ ...input('总结', []), routing: 'task', attachmentIds: ids });
+  await steps(1);
+  assert.equal(prompts[0].split('HELLO').length, 21);
+});
+
+test('助手二进制上传在读取前验证授权，33 MiB 文档原件不进入模型提示', async (t) => {
+  const { goals, app, input, prompts, steps } = fixture(t);
+  const http = developmentWorkbenchHttp(goals, undefined, app),
+    id = randomUUID();
+  const size = 33 * 1024 * 1024;
+  let reads = 0;
+  const request = {
+    pathname: '/api/v1/development-workbench/assistant/attachments',
+    request: {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-attachment-name': 'sample.txt',
+        'x-attachment-size': String(size),
+        'x-attachment-id': id,
+        'x-attachment-type': 'text/plain',
+      },
+    },
+    readBinaryBody(limit: number) {
+      reads++;
+      assert.equal(limit, 100 * 1024 * 1024);
+      return Buffer.alloc(size, 65);
+    },
+  };
+  await assert.rejects(
+    http.handleTopLevel({
+      ...request,
+      authorizeMutation() {
+        throw Error('denied');
+      },
+    }),
+    /denied/,
+  );
+  assert.equal(reads, 0);
+  const result = await http.handleTopLevel({ ...request, authorizeMutation() {} });
+  assert.deepEqual(result, { status: 201, body: { id } });
+  app.accept({ ...input('总结', []), routing: 'task', attachmentIds: [id] });
+  await steps(1);
+  assert.match(prompts[0], /仅开头片段/);
+  assert.ok(prompts[0].length < 100000);
+});

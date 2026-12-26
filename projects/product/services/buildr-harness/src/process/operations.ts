@@ -1,3 +1,4 @@
+import { attachmentByteLimit } from '../domain/attachment-intake.ts';
 import Ajv2020 from 'ajv/dist/2020.js';
 import type { AgentService } from '../application/agent-service.ts';
 import type { ServiceEvent } from '../contracts.ts';
@@ -59,7 +60,7 @@ export function validateOperation(name: string, args: unknown): asserts args is 
   if (input && !validator(input[1])(JSON.parse(JSON.stringify(args[input[0]] ?? (input[1] === 'check' ? {} : null))))) throw new AgentServiceError('agent_process_input_invalid', '执行操作字段无效。');
   if (name === 'conversations.addAttachment' || name === 'conversations.addDraftImage') {
     const value = args[2];
-    if (!value || typeof value.base64 !== 'string' || value.base64.length > (typeof value.mimeType === 'string' && !value.mimeType.startsWith('image/') ? 44 : 12) * 1024 * 1024 || !(name === 'conversations.addDraftImage' ? validator('draftImage')({expectedRevision:value.expectedRevision,name:value.name,mimeType:value.mimeType,frame:value.frame,video:value.video}) : validator('attachment')({ expectedRevision: value.expectedRevision, expectedAttachmentRevision: value.expectedAttachmentRevision, name: value.name, mimeType: value.mimeType, video: value.video }))) throw new AgentServiceError('agent_process_input_invalid', '附件字段无效。');
+    if (!value || typeof value.base64 !== 'string' || value.base64.length > Math.ceil(attachmentByteLimit(String(value.mimeType)) / 3) * 4 || !(name === 'conversations.addDraftImage' ? validator('draftImage')({expectedRevision:value.expectedRevision,name:value.name,mimeType:value.mimeType,frame:value.frame,video:value.video}) : validator('attachment')({ expectedRevision: value.expectedRevision, expectedAttachmentRevision: value.expectedAttachmentRevision, name: value.name, mimeType: value.mimeType, video: value.video }))) throw new AgentServiceError('agent_process_input_invalid', '附件字段无效。');
   }
 }
 export async function dispatchOperation(service: AgentService, name: string, args: any[]): Promise<unknown> {

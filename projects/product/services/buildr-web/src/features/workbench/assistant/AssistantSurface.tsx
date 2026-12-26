@@ -6,6 +6,8 @@ import {
   HarnessModelPicker,
   ConversationComposer,
   attachmentMimeType,
+  imageSelectionError,
+  assistantAttachmentAccept,
   readConversationModelPreference,
   reasoningEffortLabel,
   reasoningEffortRank,
@@ -22,6 +24,7 @@ import {
   post,
   phase,
   problem,
+  uploadAttachment,
   type Binding,
   type Combo,
   type Goal,
@@ -141,15 +144,6 @@ function ModelChoice({
   );
 }
 
-function encoded(file: File) {
-  if (file.size > 4 * 1024 * 1024) throw Error('附件请控制在 4 MiB 以内。');
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(Error('无法读取附件。'));
-    reader.onload = () => resolve(String(reader.result).split(',')[1]);
-    reader.readAsDataURL(file);
-  });
-}
 const empty: State = { jobs: [], messages: [], earlier: false, pending: 0 };
 type HostContext = ReturnType<typeof useAgentConversations>;
 export function useAssistantSurface(
@@ -318,19 +312,11 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
         ? '原主聊模型不可用，请重新选择。'
         : '');
   const image = files.some((f) => f.mimeType.startsWith('image/'));
-  const hasPdf = files.some((f) => f.mimeType === 'application/pdf');
-  const textBytes = new TextEncoder().encode(JSON.stringify(text)).byteLength;
-  const documentBytes = files.reduce(
-    (sum, f) => sum + (f.mimeType.startsWith('image/') || f.mimeType === 'application/pdf' ? 0 : f.size),
-    0,
+  const metadataOnly = files.filter(
+    (f) => !f.mimeType.startsWith('image/') && !f.mimeType.startsWith('text/') && f.mimeType !== 'application/json',
   );
   const mode = review ? 'review' : 'auto';
-  const attachmentError =
-    image && assistant && !assistant.images
-      ? '当前模型不能看图，请选择支持图片的主聊模型。'
-      : documentBytes && assistant && documentBytes + textBytes + 256 > assistant.inputBudget
-        ? '文本超出本次主聊容量，请精简内容或更换模型。'
-        : '';
+  const uploaded = useRef(new Set<string>());
   const suggestion =
     loaded && (!assistant || (image && !assistant.images))
       ? (models.find((m) => m.chat && (!image || m.images) && selectedModel && m.modelId === selectedModel.modelId) ??
@@ -347,25 +333,13 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
     }));
     const next = [...files, ...incoming];
     if (material) return fail('请先移除已选的目标资料。');
-    if (next.length > 8 || next.reduce((n, f) => n + f.size, 0) > 12 * 1024 * 1024)
-      return fail('一次最多 8 份附件，合计不超过 12 MiB。');
-    if (incoming.some((f) => !f.size || f.size > 4 * 1024 * 1024)) return fail('附件不能为空，单份不能超过 4 MiB。');
-    if (
-      incoming.some(
-        (f) =>
-          ![
-            'image/png',
-            'image/jpeg',
-            'image/webp',
-            'text/plain',
-            'text/markdown',
-            'application/json',
-            'text/csv',
-            'application/pdf',
-          ].includes(f.mimeType),
-      )
-    )
-      return fail('支持 PNG、JPEG、WebP、文本、Markdown、CSV、JSON 和 PDF。');
+    if (incoming.some((f) => f.mimeType.startsWith('video/')))
+      return fail('助手支持图片和文档，视频请在直接对话中添加。');
+    const issue = imageSelectionError(
+      next.map((f) => f.file),
+      0,
+    );
+    if (issue) return fail(issue);
     fail('');
     attach(next);
   };
@@ -484,7 +458,11 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
         setSettings(true);
         throw Error('请先配置新执行任务模型。');
       }
-      if (attachmentError) throw Error(attachmentError);
+      for (const item of files) {
+        if (uploaded.current.has(item.id)) continue;
+        await uploadAttachment(item);
+        uploaded.current.add(item.id);
+      }
       const body = {
         text: text.trim() ? text : '请解读附件。',
         mode,
@@ -496,17 +474,14 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
         assistant: options.assistant,
         executor: executor ? executionChoice : undefined,
         task: mode === 'auto' && job && goal?.id === job.goal ? job.id : undefined,
-        files: files.length
-          ? await Promise.all(
-              files.map(async ({ file, name, mimeType }) => ({ name, mimeType, data: await encoded(file) })),
-            )
-          : undefined,
+        attachmentIds: files.length ? files.map((f) => f.id) : undefined,
       };
       const key = JSON.stringify(body);
       if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
       await post('messages', { ...body, id: attempt.current!.id });
       writeOptionalPreference(prefs, JSON.stringify(options));
       attempt.current = undefined;
+      uploaded.current.clear();
       draft('');
       setReview(false);
       attach([]);
@@ -652,7 +627,9 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
               </Button>
             </div>
           )}
-          {attachmentError && <small role="alert">{attachmentError}</small>}
+          {image && assistant && !assistant.images && (
+            <small>当前模型不能看图，只能看到图片名称。可换用支持图片的模型。</small>
+          )}
           {suggestion && (
             <Button
               className="bot-quick-model"
@@ -698,7 +675,9 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
               {goal?.materials?.find((m) => m.id === material)?.label} ×
             </button>
           )}
-          {hasPdf && <small>助手只能看到 PDF 文件名，执行任务可按需读取原件。</small>}
+          {!!metadataOnly.length && (
+            <small>助手只能看到文件名：{metadataOnly.map((f) => f.name).join('、')}。执行任务可按需读取原件。</small>
+          )}
           {review && (
             <Button size="small" onClick={() => setReview(false)}>
               本次独立复核 · 取消
@@ -709,10 +688,11 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
             materialDisabled={busy}
             addDisabled={busy || !!material}
             addLabel="添加附件"
-            attachmentAccept="image/jpeg,image/png,image/webp,.md,.txt,.pdf,.csv,.json"
+            attachmentAccept={assistantAttachmentAccept}
             onAdd={acceptFiles}
             onBlocked={() => fail('正在发送，请稍后再添加附件。')}
             onRemove={(id) => {
+              if (uploaded.current.delete(id)) void post('discard', { id }).catch((e) => fail(problem(e)));
               attach((prev) => prev.filter((f) => f.id !== id));
               fail('');
             }}
@@ -723,7 +703,11 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
               value: text,
               disabled: busy,
               onChange: (e) => draft(e.target.value),
-              placeholder: '发消息或粘贴截图…',
+              placeholder: job
+                ? '补充要求或说明需要调整的地方'
+                : goal
+                  ? '围绕这个目标提问，或说明下一步要做什么'
+                  : '提出问题，或说明要在哪个工作空间完成什么任务',
               onKeyDown: (e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
@@ -751,7 +735,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
                 shape="circle"
                 icon={<ArrowUpOutlined />}
                 aria-label="发送给助手"
-                disabled={!loaded || (!text.trim() && !files.length) || !!chatError || !!attachmentError}
+                disabled={!loaded || (!text.trim() && !files.length) || !!chatError}
                 loading={busy}
                 onClick={() => void submit()}
               />

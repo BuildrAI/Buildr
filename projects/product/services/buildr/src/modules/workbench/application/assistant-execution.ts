@@ -98,8 +98,9 @@ async function send(host: Host, job: Job) {
   );
   const draft = current ? undefined : await c.readDraft(job.scope, job.id);
   requireThat(!draft?.images.length, '原草稿已有资料，需先核对。');
-  const source = job.fileSource ? store.files(job.fileSource) : [];
-  const files = job.fileSource && job.fileIndexes ? job.fileIndexes.map((i) => source[i]!) : source;
+  const refs = job.fileSource ? store.events([job.fileSource])[0]?.input?.attachmentIds : undefined;
+  const source = job.fileSource && !refs ? store.files(job.fileSource) : [];
+  const indexes = job.fileSource ? (job.fileIndexes ?? source.map((_, i) => i)) : [];
   job.phase = 'sending';
   if (!store.save(job, undefined, false, inbox.stamp)) return;
   job.version++;
@@ -118,7 +119,8 @@ async function send(host: Host, job: Job) {
     let revision = current?.revision;
     let staged = draft;
     const attachmentIds: string[] = [];
-    for (const file of files) {
+    for (const i of indexes) {
+      const file = refs ? store.original(job.fileSource!, refs[i]!) : source[i]!;
       if (current) {
         const added = await c.addAttachment(job.scope, current.id, { ...file, expectedRevision: revision! });
         revision = added.revision;

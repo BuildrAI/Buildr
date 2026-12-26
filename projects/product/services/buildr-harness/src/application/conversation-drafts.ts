@@ -1,3 +1,4 @@
+import { attachmentLimits } from '../domain/attachment-intake.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -76,7 +77,7 @@ export class ConversationDrafts {
     const ids = normalized.attachmentIds ?? [];
     if (new Set(ids).size !== ids.length) fail('agent_attachments_invalid', '图片身份重复。');
     const originals = ids.map(key => this.images.read(source, id, key));
-    if(originals.length>9||originals.some(image=>image.frame))fail('agent_attachments_invalid','请选择最多9份原始材料。');
+    if(originals.length>attachmentLimits.count||originals.some(image=>image.frame))fail('agent_attachments_invalid','请选择最多20份原始材料。');
     const allIds=[...new Set([...ids,...originals.flatMap(image=>image.video?.frames.map(frame=>frame.id)??[])])];
     const selected = allIds.map(key => this.images.read(source,id,key));
     const parent = path.join(this.ports.root, 'attachments'), directory = path.join(parent, target);

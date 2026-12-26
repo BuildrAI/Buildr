@@ -1,3 +1,4 @@
+import { attachmentByteLimit } from '../../domain/attachment-intake.ts';
 import {executionScopeKey} from '../../execution-contracts.ts';
 import { createHash } from 'node:crypto';
 import { agentActivitySummary } from './agent-activity-summary.ts';
@@ -195,7 +196,7 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
           let name: string; try { name = decodeURIComponent(request.headers['x-buildr-image-name'] ?? '图片'); } catch { throw inputError(); }
           let video: unknown;try {if(request.headers['x-buildr-video'])video=JSON.parse(request.headers['x-buildr-video']);}catch{throw inputError();}
           const metadata = validate('draftImage', { expectedRevision: request.headers['x-buildr-draft-revision'], name, mimeType: request.headers['content-type'], ...(request.headers['x-buildr-frame']==='true'?{frame:true}:{}), ...(video!==undefined?{video}:{}) });
-          return result('draftImages', await service.conversations.addDraftImage(workspaceId, draftId, { ...metadata, bytes: await readBinaryBody((metadata.mimeType.startsWith('image/')?8:32) * 1024 * 1024) }), 201);
+          return result('draftImages', await service.conversations.addDraftImage(workspaceId, draftId, { ...metadata, bytes: await readBinaryBody(attachmentByteLimit(metadata.mimeType)) }), 201);
         }
         if (request.method === 'DELETE' && action === 'attachments' && childId) return result('draftImages', await service.conversations.removeDraftImage(workspaceId, draftId, validate('removeDraftImage', { ...await readJsonBody(), attachmentId: childId })));
         if (request.method === 'POST' && action === 'send' && !childId) {
@@ -312,7 +313,7 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
         try { if (request.headers['x-buildr-video']) video = JSON.parse(request.headers['x-buildr-video']); } catch { throw inputError(); }
         let name: string | undefined; try { if (request.headers['x-buildr-image-name']) name = decodeURIComponent(request.headers['x-buildr-image-name']); } catch { throw inputError(); }
         const metadata = validate('attachment', { ...(name ? {name} : {}), expectedRevision: request.headers['x-buildr-conversation-revision'], expectedAttachmentRevision: request.headers['x-buildr-attachment-revision'], mimeType: request.headers['content-type'], ...(video !== undefined ? { video } : {}) });
-        return result('attachmentResult', await service.conversations.addAttachment(workspaceId, id, { ...metadata, bytes: await readBinaryBody((metadata.mimeType.startsWith('image/') ? 8 : 32) * 1024 * 1024) }), 201);
+        return result('attachmentResult', await service.conversations.addAttachment(workspaceId, id, { ...metadata, bytes: await readBinaryBody(attachmentByteLimit(metadata.mimeType)) }), 201);
       }
       return null;
     },

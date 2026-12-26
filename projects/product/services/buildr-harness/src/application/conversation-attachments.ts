@@ -1,17 +1,18 @@
+import { attachmentLimits, imageBytes, attachmentByteLimit } from '../domain/attachment-intake.ts';
 import { NativeContentReader, nativeContentHash } from '../storage/native-content.ts';
 import { ensureStorageDirectory, safeStorageResource } from '../storage/files.ts';
-import { documentTypes, documentBytes, attachmentName, MAX_DOCUMENT_BYTES } from '../domain/document-attachments.ts';
+import { documentTypes, attachmentName } from '../domain/document-attachments.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AttachmentInput, ExecutorImage } from '../contracts.ts';
 import { expected, fail, type StoredConversation } from '../domain/agent-state.ts';
 
-export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-export const MAX_VIDEO_BYTES = 32 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = attachmentLimits.image;
+export const MAX_VIDEO_BYTES = attachmentLimits.video;
 export const MAX_VISUAL_INPUTS = 32;
 const TEMP_TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_TEMP_BYTES = 256 * 1024 * 1024;
+const MAX_TEMP_BYTES = attachmentLimits.total;
 const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const videoTypes = ['video/mp4', 'video/webm', 'video/quicktime'];
 /** Storage relocation is not a user attachment change; all readers and writers share this revision. */
@@ -44,6 +45,7 @@ export class ConversationAttachments {
     return { id, path: filename, mimeType: meta.mimeType };
   }
   expand(record: StoredConversation, ids: string[]): { images: ExecutorImage[]; description: string } {
+    if (ids.reduce((sum,id)=>sum+(record.attachments[id]?.size ?? 0),0)>attachmentLimits.total) fail('agent_attachment_capacity','每条消息的附件合计不能超过256 MiB。',413);
     const images: ExecutorImage[] = [], videos: unknown[] = [], documents: unknown[] = [];
     for (const id of ids) {
       const original = this.get(record, id), meta = record.attachments[id]!;
@@ -93,11 +95,7 @@ export class ConversationAttachments {
     const video = videoTypes.includes(input.mimeType), document = documentTypes.includes(input.mimeType);
     attachmentName(input.name);
     if ((!document && !video && !imageTypes.includes(input.mimeType)) || !(input.bytes instanceof Uint8Array)) fail('agent_image_invalid', '请选择支持的图片、视频或文档。');
-    const bytes = document ? documentBytes(input) : Buffer.from(input.bytes), limit = document ? MAX_DOCUMENT_BYTES : video ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
-    if (!bytes.length || bytes.length > limit) fail(video ? 'agent_video_invalid' : 'agent_image_invalid', video ? '视频为空或超过32 MiB。' : '图片内容无效或超过8 MiB。', 413);
-    const magic = document || (video ? input.mimeType === 'video/webm' ? bytes.subarray(0, 4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3])) && bytes.subarray(0,4096).includes(Buffer.from('webm')) : bytes.length >= 16 && bytes.subarray(4,8).toString() === 'ftyp' && /^(?:isom|iso[2-9]|mp4[12]|avc1|M4V |qt  |MSNV|dash)/.test(bytes.subarray(8,12).toString())
-      : input.mimeType === 'image/png' ? bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) : input.mimeType === 'image/jpeg' ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 : input.mimeType === 'image/gif' ? ['GIF87a','GIF89a'].includes(bytes.subarray(0,6).toString()) : bytes.subarray(0,4).toString() === 'RIFF' && bytes.subarray(8,12).toString() === 'WEBP');
-    if (!magic) fail(video ? 'agent_video_invalid' : 'agent_image_invalid', '附件类型与实际内容不符。');
+    const bytes = imageBytes(input);
     if (video) {
       const info = input.video;
       if (!info || !Number.isFinite(info.duration) || info.duration <= 0 || !Array.isArray(info.frames) || !info.frames.length || info.frames.length > 8 || new Set(info.frames.map(frame => frame.id)).size !== info.frames.length) fail('agent_video_invalid', '视频抽样画面无效，请重新添加。');
@@ -145,7 +143,7 @@ export class ConversationAttachments {
   read(record: Pick<StoredConversation,'view'|'attachments'>, id: string): { bytes: Buffer; mimeType: string; name?: string } {
     const meta=record.attachments[id];
     if (meta?.nativeContent && /^[a-f0-9-]{36}$/.test(id)) return {bytes:new NativeContentReader(this.options.root).attachment(meta.nativeContent),mimeType:meta.mimeType};
-    const attachment = this.get(record, id), limit = documentTypes.includes(attachment.mimeType) ? MAX_DOCUMENT_BYTES : attachment.mimeType.startsWith('video/') ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+    const attachment = this.get(record, id), limit = attachmentByteLimit(attachment.mimeType);
     const descriptor = fs.openSync(attachment.path, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     try {
       const stat = fs.fstatSync(descriptor);

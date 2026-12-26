@@ -16,13 +16,17 @@ export function assistantStore(root: () => string) {
     if (!stat && write) closeSync(openSync(file, 'ax', 0o600));
     const db = new DatabaseSync(stat || write ? file : ':memory:', { readOnly: !!stat && !write });
     try {
-      db.exec('PRAGMA busy_timeout=3000');
+      db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000');
       if (write || !stat)
         db.exec(`CREATE TABLE IF NOT EXISTS messages(
         seq INTEGER PRIMARY KEY, id TEXT UNIQUE, body TEXT NOT NULL, digest TEXT, pending INTEGER DEFAULT 0, data BLOB);
         CREATE INDEX IF NOT EXISTS inbox ON messages(pending,seq);
         CREATE INDEX IF NOT EXISTS goal_instructions ON messages(json_extract(body,'$.input.instructionGoal'),seq)
           WHERE pending=0 AND digest IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS uploads(id TEXT PRIMARY KEY, name TEXT NOT NULL, mimeType TEXT NOT NULL,
+          size INTEGER NOT NULL, digest TEXT NOT NULL, created INTEGER NOT NULL, message TEXT);
+        CREATE TABLE IF NOT EXISTS upload_content(id TEXT PRIMARY KEY REFERENCES uploads(id) ON DELETE CASCADE, original BLOB NOT NULL, preview BLOB);
+        CREATE INDEX IF NOT EXISTS pending_uploads ON uploads(created) WHERE message IS NULL;
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, version INTEGER, conversation TEXT UNIQUE, body TEXT NOT NULL)`);
       if (write) db.exec('BEGIN IMMEDIATE');
       const result = fn(db);
@@ -54,6 +58,66 @@ export function assistantStore(root: () => string) {
     requireThat(result.changes, '执行任务已变化，请重新核对。', 409);
   }
   return {
+    stage(id: string, name: string, mimeType: string, original: Buffer, preview?: Buffer) {
+      const digest = createHash('sha256')
+        .update(JSON.stringify([name, mimeType, original.length]))
+        .update(original)
+        .update(preview ?? '')
+        .digest('hex');
+      return use(true, (db) => {
+        db.prepare('DELETE FROM uploads WHERE message IS NULL AND created<?').run(Date.now() - 86400000);
+        const prior = db.prepare('SELECT digest FROM uploads WHERE id=?').get(id);
+        if (prior) requireThat(prior.digest === digest, '附件标识对应不同内容。', 409);
+        else {
+          const pending = db
+            .prepare('SELECT count(*) AS n,coalesce(sum(size),0) AS bytes FROM uploads WHERE message IS NULL')
+            .get()!;
+          requireThat(
+            Number(pending.n) < 64 && Number(pending.bytes) + original.length <= 256 * 1024 * 1024,
+            '未提交附件超过暂存容量，请移除附件。',
+            413,
+          );
+          db.prepare('INSERT INTO uploads(id,name,mimeType,size,digest,created) VALUES(?,?,?,?,?,?)').run(
+            id,
+            name,
+            mimeType,
+            original.length,
+            digest,
+            Date.now(),
+          );
+          db.prepare('INSERT INTO upload_content VALUES(?,?,?)').run(id, original, preview ?? null);
+        }
+        return { id };
+      });
+    },
+    discard(id: string) {
+      return use(true, (db) => {
+        db.prepare('DELETE FROM uploads WHERE id=? AND message IS NULL').run(id);
+        return { id };
+      });
+    },
+    original(message: string, id: string) {
+      return use(false, (db) => {
+        const row = db
+          .prepare(
+            'SELECT name,mimeType,original AS bytes FROM uploads JOIN upload_content USING(id) WHERE message=? AND id=?',
+          )
+          .get(message, id);
+        requireThat(row, '附件已不可用。', 409);
+        return { name: String(row.name), mimeType: String(row.mimeType), bytes: row.bytes as Uint8Array };
+      });
+    },
+    excerpt(message: string, id: string, limit: number) {
+      return use(false, (db) => {
+        const row = db
+          .prepare(
+            'SELECT preview IS NOT NULL AS scaled, CASE WHEN preview IS NOT NULL THEN preview ELSE substr(original,1,?) END AS bytes FROM uploads JOIN upload_content USING(id) WHERE message=? AND id=?',
+          )
+          .get(limit, message, id);
+        requireThat(row, '附件已不可用。', 409);
+        return { scaled: !!row.scaled, bytes: Buffer.from(row.bytes as Uint8Array) };
+      });
+    },
     exists: () => existsSync(filename()),
     accept(input: Input, bytes: Uint8Array | undefined, verify: () => void) {
       const digest = createHash('sha256')
@@ -67,6 +131,20 @@ export function assistantStore(root: () => string) {
           return;
         }
         verify();
+        if (input.attachmentIds) {
+          let total = 0;
+          input.files = input.attachmentIds.map((id) => {
+            const file = db
+              .prepare(
+                'UPDATE uploads SET message=? WHERE id=? AND message IS NULL AND created>=? RETURNING name,mimeType,size',
+              )
+              .get(input.id, id, Date.now() - 86400000);
+            requireThat(file, '附件不存在、已过期或已用于其他消息，请重新添加。', 409);
+            total += Number(file.size);
+            requireThat(total <= 256 * 1024 * 1024, '附件合计不能超过256 MiB。', 413);
+            return { name: String(file.name), mimeType: String(file.mimeType), size: Number(file.size) };
+          });
+        }
         // A queued decision is not a sent command. Hold it for re-evaluation
         // when a newer instruction arrives before the dispatch claim.
         for (const job of jobs(db)) {

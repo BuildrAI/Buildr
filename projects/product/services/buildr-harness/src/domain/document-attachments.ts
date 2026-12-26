@@ -24,7 +24,7 @@ export const documentExtensions: Record<string, string> = {
   "odp": "application/vnd.oasis.opendocument.presentation"
 };
 export const documentTypes = [...new Set(Object.values(documentExtensions))];
-export const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
+export const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
 export function attachmentName(name: string | undefined): string | undefined {
   if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 255 || /[\x00-\x1f\x7f/\\]/.test(name))) fail('agent_attachment_invalid', '附件名称无效。');
   return name;
@@ -34,7 +34,7 @@ export function documentBytes(input: { mimeType: string; bytes: Uint8Array; name
   attachmentName(input.name);
   if (!(input.bytes instanceof Uint8Array) || !documentTypes.includes(input.mimeType)) fail('agent_document_invalid', '文档类型不支持。');
   const bytes = Buffer.from(input.bytes);
-  if (!bytes.length || bytes.length > MAX_DOCUMENT_BYTES) fail('agent_document_invalid', '文档为空或超过32 MiB。', 413);
+  if (!bytes.length || bytes.length > MAX_DOCUMENT_BYTES) fail('agent_document_invalid', '文档为空或超过100 MiB。', 413);
   const type = input.mimeType;
   const valid = type === 'application/pdf' ? bytes.subarray(0, 1024).includes(Buffer.from('%PDF-'))
     : ['application/msword','application/vnd.ms-excel','application/vnd.ms-powerpoint'].includes(type) ? bytes.subarray(0,8).equals(Buffer.from([0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]))
