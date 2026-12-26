@@ -169,10 +169,16 @@ test('a lost native context is replaced visibly instead of failing later message
     const done = await waitUntil(() => f.service.conversations.read('workspace-one', chat.id), view => view.run?.id === second.run.id && ['completed', 'failed', 'unknown'].includes(view.run.status));
     assert.equal(done.run?.status, 'completed', done.run?.diagnostic);
     assert.equal(native.contexts.size, 2, 'the lost context is replaced by one new native context');
-    assert.deepEqual(native.sends.map(input => input.text), ['first', 'second'], 'the earlier input is never resent');
+    assert.equal(native.sends.length, 2);
+    assert.equal(native.sends[0]!.text, 'first');
+    assert.match(native.sends[1]!.text, /用户输入：\nfirst/);
+    assert.equal(native.sends[1]!.text.split('second').length, 2);
+    assert.ok(native.sends[1]!.text.endsWith('本次用户要求：\nsecond'));
     const receipt = done.entries.find(entry => entry.kind === 'handoff' && entry.nativeSession?.reason === 'session-replacement');
     assert.ok(receipt, 'the replacement is visible in the transcript');
     assert.match(receipt.text, /原生会话已无法恢复/);
+    assert.ok(receipt.handoff?.sourceId);
+    assert.equal(receipt.handoff.bodyDigest, createHash('sha256').update(native.sends[1]!.text).digest('hex'));
   } finally { await f.close(); }
 });
 
@@ -347,6 +353,7 @@ test('long handoff uses paged navigation over a large internal index without aux
   assert.equal(preview.handoff!.mode,'indexed');assert.equal(calls,0);assert.equal(a.sends.length,1,'summary must not enter the work context');
   assert.ok(fs.statSync(preview.handoff!.sourcePath!).size>256*1024);
   assert.equal(preview.fits,true);assert.ok(preview.inputBytes<=preview.maxInputBytes);
+  assert.match(preview.handoff!.body,/保留最新纠正[\s\S]*保留问题回答/);
   const query=JSON.parse(preview.handoff!.body.match(/history '([^']+)'/)![1]);
   assert.deepEqual(query,{sourceId:preview.handoff!.sourceId!,view:'messages' as const,limit:10});
   const page=f.service.conversations.readHistory('workspace-one',chat.id,query);
@@ -667,4 +674,25 @@ for(const waiting of ['question','approval'] as const)test('same-selection ordin
   assert.equal(old.replies.length,0);assert.equal(old.contexts.size,1);assert.equal(old.sends.length,1);
   assert.deepEqual(after.run,before.run);assert.deepEqual(after.requests,before.requests);
  }finally{await f.close();}
+});
+
+
+test('oversized history includes a recent UTF-8 correction and a navigable source', async () => {
+  const a = fake('a'), b = fake('b');
+  b.executor.descriptor.capabilities.maxInputBytes = 9000;
+  const f = fixture([a.executor,b.executor]);
+  try {
+    for (const id of ['a','b']) await connected(f.service, id);
+    const chat = await f.service.conversations.create('workspace-one', {});
+    for (const text of ['旧背景'.repeat(3000), '更正：只评估，不实施。']) {
+      const sent = send(f.service, chat.id, 'a', text);
+      await waitUntil(() => f.service.conversations.read('workspace-one', chat.id), v => v.run?.id === sent.run.id && v.run.status === 'completed');
+    }
+    const before = f.service.conversations.read('workspace-one', chat.id);
+    const preview = f.service.conversations.prepareSend('workspace-one', chat.id, { expectedRevision: before.revision, connectionId:'b', text:'按最新要求继续' });
+    assert.equal(preview.handoff?.mode,'indexed');
+    assert.ok(preview.fits && preview.inputBytes <= 9000);
+    assert.match(preview.handoff!.body, /history '[^']+'[\s\S]*更正：只评估，不实施。[\s\S]*answer from a/);
+    assert.doesNotMatch(preview.handoff!.body, /用户输入：\n旧背景/);
+  } finally { await f.close(); }
 });

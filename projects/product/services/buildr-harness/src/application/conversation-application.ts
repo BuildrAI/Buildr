@@ -37,7 +37,7 @@ import type { StoredConversation, StoredParticipant } from '../domain/agent-stat
 import type { ConversationRepository } from '../persistence/conversation-repository.ts';
 import type { ConnectionApplication } from './connection-application.ts';
 import type { ConversationEvents } from './conversation-events.ts';
-import {HANDOFF_PROMPT,handoffEntries,organizeHandoff,displayRounds,receivingBudget,formatHandoffRounds,formatHandoffNavigation} from '../domain/handoff-material.ts';
+import {HANDOFF_PROMPT,handoffEntries,organizeHandoff,displayRounds,receivingBudget,formatHandoffRounds,indexedHandoff} from '../domain/handoff-material.ts';
 import {handoffSources,handoffEntry,handoffReceipt,readHandoffSource,handoffSourceEntry,type HandoffHistoryQuery} from './handoff-sources.ts';
 import type { HostContext } from './host-context.ts';
 import { PendingSendRepository } from '../persistence/pending-send-repository.ts';
@@ -1128,7 +1128,7 @@ export class ConversationApplication {
     if (waitingQuestions && modelQuotaFailure(account, offering, Date.parse(this.options.now()))) return undefined;
     return { account, model, offering };
   }
-  private prepare(record: StoredConversation, raw: SendDraft, answerMaterials: string[] = []): { preview: SendPreview; text: string; images: ExecutorImage[]; draft: SendDraft;configuration?:string;modelLeaseConfiguration?:string;needsCompression:boolean;fullText:string;participationSegments:ParticipationMatch[] } {
+  private prepare(record: StoredConversation, raw: SendDraft, answerMaterials: string[] = []): { preview: SendPreview; text: string; images: ExecutorImage[]; draft: SendDraft;configuration?:string;modelLeaseConfiguration?:string;needsCompression:boolean;fullText:string;participationSegments:ParticipationMatch[]; replacement?: () => ReturnType<ConversationApplication['prepare']> } {
     this.options.connections.assertProgramAvailable(raw.connectionId);
     let input = this.draft(raw); expected(record.view.revision, input.expectedRevision);
     const waitingQuestions = input.waitingHandoff ? waitingHandoffQuestions(record, input) : undefined;
@@ -1366,8 +1366,8 @@ export class ConversationApplication {
     const controlInstruction = this.options.conversationControl?.(record.view.workspaceId,record.view.id) ?? '';
     const fullText=controlInstruction + (changes.length||switching||waitingQuestions?`${handoffPrompt}\n工作位置与来源：${context}\n按轮次组织的本地记录：\n${formatHandoffRounds(rounds)}${suffix}`:input.text+materials.description);
     const needsCompression=Buffer.byteLength(fullText)>maxInputBytes;
-    const indexedPrefix=`${controlInstruction}${handoffPrompt}\n工作位置与来源：${context}\n历史记录 #${changes[0]?.sequence??0}–#${through} 超过内联容量；以下仅为导航，原始要求与失败未知需按来源读取。\n`;
-    const text=needsCompression&&sources?indexedPrefix+formatHandoffNavigation(rounds,sources.sourceId,Math.min(2048,Math.max(0,maxInputBytes-Buffer.byteLength(indexedPrefix+suffix))))+suffix:fullText;
+    const indexedPrefix=`${controlInstruction}${handoffPrompt}\n工作位置与来源：${context}\n历史记录 #${changes[0]?.sequence??0}–#${through} 超过内联容量；以下提供导航，未列出的原始要求与失败未知需按来源读取。\n`;
+    const text=needsCompression&&sources?indexedPrefix+indexedHandoff(rounds,sources.sourceId,maxInputBytes-Buffer.byteLength(indexedPrefix+suffix))+suffix:fullText;
     const difference:Array<{kind:'agent'|'model';label:string;before:string;after:string}>=[];
     if(previous&&previous.connectionId!==input.connectionId)difference.push({kind:'agent',label:'智能体',before:previous.label,after:connection.label});
     const sameLegacyRunModel = Boolean(source && record.view.run?.model && input.model && (resolveLegacyVariant(record.view.run.model)?.family === input.model || this.options.modelAccess?.resolveModelAlias(source.id, record.view.run.model) === input.model));
@@ -1445,8 +1445,15 @@ export class ConversationApplication {
       if (record.view.run?.id !== repeated.runId) fail('agent_request_already_accepted', '该请求已受理，请读取其原有历史。', 409);
       return { run: structuredClone(record.view.run), conversation: this.view(record) };
     }
-    const baseline = this.prepare(record, raw, answerMaterials);
-    const prepared=baseline;
+    const prepared = this.prepare(record, raw, answerMaterials);
+    // Freeze the *pre-submission* range. Native resume happens after the new
+    // request is persisted; preparing from the live view would duplicate it.
+    if (prepared.preview.participantId && prepared.preview.sourceThrough) {
+      const snapshot = { ...record, view: { ...record.view, entries: record.view.entries.slice(),
+        retainedRuns: record.view.retainedRuns?.slice() }, attempts: record.attempts.slice(),
+        participants: record.participants.map(item => ({ ...item, deliveredThrough: 0 })) };
+      prepared.replacement = () => this.prepare(snapshot, raw, answerMaterials);
+    }
     const a = Buffer.from(prepared.preview.token); const b = Buffer.from(String(raw.previewToken));
     if (raw.previewToken !== undefined && (a.length !== b.length || !timingSafeEqual(a, b))) fail('agent_preview_stale', '发送预览已变化，请重新核对后发送。', 409);
     if (!prepared.preview.fits) fail('agent_handoff_capacity', prepared.preview.diagnostic!, 413);
@@ -2023,6 +2030,16 @@ export class ConversationApplication {
         });
         if (needsReview) fail('agent_history_changed', '原生记录有新变化，本次要求已保留；请核对后再继续。', 409);
       } else {
+        if (replacedContext && prepared.replacement) {
+          const rebuilt = prepared.replacement();
+          if (!rebuilt.preview.fits) fail('agent_handoff_capacity', rebuilt.preview.diagnostic!, 413);
+          if (rebuilt.preview.modelAccountIdentity !== prepared.preview.modelAccountIdentity ||
+              rebuilt.preview.modelAccountRevision !== prepared.preview.modelAccountRevision ||
+              rebuilt.preview.participantId !== participant.id) {
+            fail('agent_binding_changed', '重建时执行组合发生变化，输入尚未交付。', 409);
+          }
+          prepared = rebuilt;
+        }
         creatingContext = true;
         const ref = await runtime.createContext({ cwd: record.view.cwd, permissionMode: prepared.draft.permissionMode });
         if (runtime.systemPrompt) ref.data = {...ref.data,harnessSystemPromptRevision:runtime.systemPrompt.revision};
@@ -2032,9 +2049,17 @@ export class ConversationApplication {
           storedParticipant.contextRef=ref;storedParticipant.bindingIdentity=runtime.bindingIdentity;
           if(runtime.bindingData)storedParticipant.bindingData=structuredClone(runtime.bindingData);
           if(selectedRuntime.nativeHomeRoot)storedParticipant.nativeHomeRoot=selectedRuntime.nativeHomeRoot;
+          if (replacedContext) {
+            storedParticipant.deliveredThrough = 0;
+            for (const entry of current.view.entries) {
+              if (entry.runId === runId && entry.kind === 'handoff' && prepared.preview.handoff)
+                entry.handoff = handoffReceipt(prepared.preview.handoff);
+            }
+          }
           if(replacedContext&&!current.view.entries.some(entry=>entry.id==='native-session-'+runId))current.view.entries.push({
             id:'native-session-'+runId, sequence:(current.view.entries.at(-1)?.sequence??0)+1, createdAt:this.options.now(),
             kind:'handoff', role:'system', runId, participantId:participant.id, provider:participant.provider, status:'sending',
+            handoff:prepared.preview.handoff && handoffReceipt(prepared.preview.handoff),
             text:replacedContextReason==='policy'
               ? `本轮将开启新的 ${participant.label} 会话；此前对话记录已保留。`
               : `${participant.label} 的原生会话已无法恢复，已建立新的原生会话继续本轮；此前对话记录与输入已保留。`,
@@ -2268,7 +2293,7 @@ export class ConversationApplication {
         ...(runtime ? { text: credential ? '系统自动重试：上次执行因本机模型凭据失效而结束，已重新准备执行环境并确认没有未结束的工具。请核对原对话、当前成果及工具结果，继续完成用户尚未完成的目标；不要重放全部历史命令，不扩大原有授权。' : '系统自动重试：上次执行因临时服务故障明确结束，已确认没有未结束的工具。请核对原对话、当前成果及工具结果，继续完成用户尚未完成的目标；不要重放全部历史命令，不扩大原有授权。' } : {}) };
       if (runtime) this.send(workspaceId, id, { ...draft, clientRequestId: `automatic-retry:${rootRunId}:${count + 1}` }, true);
       else {
-        const retried = { ...this.prepare(this.load(workspaceId, id), draft), text: prepared.text };
+        const retried = { ...this.prepare(this.load(workspaceId, id), draft), text: prepared.text, replacement: prepared.replacement };
         const current = this.currentRun(workspaceId, id, runId); if (!current) return;
         current.view.run!.status = 'starting'; current.view.run!.diagnostic = undefined;
         const entry = current.view.entries.find(value => value.id === current.attempts.find(value => value.runId === runId)?.userEntryId);
