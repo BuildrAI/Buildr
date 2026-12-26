@@ -8,6 +8,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { verify } from './runtime.ts';
+import { desktopPaths, windowsEnvironment } from './platform.ts';
 import { localPage, localResponse, pageRoot, type Backend } from './local-page.ts';
 protocol.registerSchemesAsPrivileged([
   {
@@ -47,7 +48,7 @@ async function checkForUpdates(silent = false) {
 
 async function exitForUpdate() {
   if (checking || updating || connecting || quitting || !backend || !loaded) {
-    dialog.showErrorBox('请勿替换应用', '尚未确认后台状态。请等待连接完成或保存工作后重启 Mac。');
+    dialog.showErrorBox('请勿替换应用', '尚未确认后台状态。请等待连接完成或保存工作后重启电脑。');
     return;
   }
   if (
@@ -65,14 +66,16 @@ async function exitForUpdate() {
     await prepareUpdate(target, backend);
     dialog.showMessageBoxSync(win, {
       message: '后台已退出',
-      detail: '点击确定，等 Buildr 退出后再拖入新版替换。',
+      detail: windows
+        ? '等 Buildr 退出后，运行新版 Setup 安装器。'
+        : '点击确定，等 Buildr 退出后再拖入新版替换。',
     });
     quitting = true;
     app.quit();
   } catch {
     dialog.showErrorBox(
       '请勿替换应用',
-      '后台忙碌、连接变化或尚未确认退出。请刷新检查任务状态；必要时保存工作并重启 Mac 后再替换。',
+      '后台忙碌、连接变化或尚未确认退出。请刷新检查任务状态；必要时保存工作并重启电脑后再替换。',
     );
   } finally {
     updating = false;
@@ -80,8 +83,9 @@ async function exitForUpdate() {
 }
 let backend: Backend | undefined;
 declare const DESKTOP_ID: string;
-const home = path.join(os.homedir(), 'Library', 'Application Support', 'Buildr Desktop Candidate');
-const data = path.join(os.homedir(), 'Library', 'Application Support', 'Buildr Candidate');
+const windows = process.platform === 'win32';
+const { home, data, node } = desktopPaths(process.resourcesPath, os.homedir(), process.env);
+if (windows) app.setAppUserModelId('ai.buildr.desktop.candidate');
 const source = path.join(process.resourcesPath, 'product');
 const target = { source, data, desktopId: DESKTOP_ID };
 const downloadPreference = path.join(home, 'download-source');
@@ -108,9 +112,9 @@ function openBrowser() {
   if (updating || !loaded || !backend) return;
   if (!browser) {
     const child = fork(path.join(__dirname, 'browser.cjs'), [], {
-      execPath: path.join(process.resourcesPath, 'node'),
+      execPath: node,
       execArgv: [],
-      env: { HOME: home, PATH: '/usr/bin:/bin' },
+      env: windows ? windowsEnvironment(process.env) : { HOME: home, PATH: '/usr/bin:/bin' },
     });
     browser = child;
     child.on('message', (url) => {
@@ -137,20 +141,25 @@ function start() {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ['HOME', 'USER', 'TMPDIR', 'LANG', 'PATH', 'LOGNAME', 'SHELL'])
     env[key] = process.env[key];
+  if (windows) Object.assign(env, windowsEnvironment(process.env));
   env.BUILDR_APP_DATA_DIR = data;
   env.BUILDR_SHARED_NODE_ROOT = path.join(data, 'runtime');
   env.BUILDR_DESKTOP_DOWNLOAD_FILE = downloadPreference;
   env.BUILDR_DESKTOP_RESOURCES = process.resourcesPath;
   env.BUILDR_DESKTOP_CLI_FILE = path.join(home, 'selected-cli.json');
-  env.PATH = [process.resourcesPath, env.PATH || '/usr/bin:/bin:/usr/sbin:/sbin'].join(path.delimiter);
+  env.PATH = [process.resourcesPath, env.PATH || (windows ? '' : '/usr/bin:/bin:/usr/sbin:/sbin')]
+    .filter(Boolean)
+    .join(path.delimiter);
   env.BUILDR_PRODUCT_DATA_DIR = path.join(data, 'product-state');
   const fd = fs.openSync(log, 'a', 0o600);
   try {
-    const child = spawn(
-      path.join(process.resourcesPath, 'node'),
-      [path.join(source, 'bin/buildr.mjs'), 'web', '--no-open', '--port', '0'],
-      { env, cwd: home, detached: true, stdio: ['ignore', fd, fd] },
-    );
+    const child = spawn(node, [path.join(source, 'bin/buildr.mjs'), 'web', '--no-open', '--port', '0'], {
+      env,
+      cwd: home,
+      windowsHide: true,
+      detached: true,
+      stdio: ['ignore', fd, fd],
+    });
     child.on('error', (e) => fs.appendFileSync(log, e.message + '\n'));
     child.unref();
     return child;
@@ -166,7 +175,7 @@ function recover() {
   if (Date.now() - lastRecovery < 60000) {
     dialog.showMessageBoxSync(win, {
       message: '连接反复中断',
-      detail: '自动恢复已暂停。请从窗口菜单查看日志，或按 ⌘R 重试。',
+      detail: '自动恢复已暂停。请从窗口菜单查看日志或刷新重试。',
     });
     return;
   }
@@ -177,12 +186,13 @@ async function connect() {
   if (updating || connecting || quitting) return;
   connecting = true;
   try {
-    await promisify(execFile)('/usr/bin/codesign', [
-      '--verify',
-      '--deep',
-      '--strict',
-      path.resolve(process.resourcesPath, '../..'),
-    ]);
+    if (!windows)
+      await promisify(execFile)('/usr/bin/codesign', [
+        '--verify',
+        '--deep',
+        '--strict',
+        path.resolve(process.resourcesPath, '../..'),
+      ]);
     let child: ReturnType<typeof start> | undefined;
     try {
       await verify(target);
@@ -208,6 +218,22 @@ async function connect() {
       backend = state.backend;
       await win.loadURL(localPage(previous) ? previous : pageRoot + '/');
       loaded = true;
+      if (windows && !checked) {
+        // Remove only the known downloaded file, never a whole user-controlled directory.
+        setTimeout(() => {
+          for (const dir of fs.readdirSync(home, { withFileTypes: true })) {
+            if (!dir.isDirectory() || !/^\.buildr-update-[A-Za-z0-9]{6}$/.test(dir.name)) continue;
+            const folder = path.join(home, dir.name);
+            try {
+              if (fs.realpathSync(folder) !== folder || updating || checking) continue;
+              fs.unlinkSync(path.join(folder, 'Setup.exe'));
+              fs.rmdirSync(folder);
+            } catch {
+              /* Installer may still be running. */
+            }
+          }
+        }, 5000).unref();
+      }
       if (!checked && fs.existsSync(path.join(process.resourcesPath, 'update-public.pem'))) {
         checked = true;
         setTimeout(() => void checkForUpdates(true), 10000).unref();
@@ -234,6 +260,7 @@ async function connect() {
 }
 function activate() {
   if (win) {
+    if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
   }
@@ -275,6 +302,7 @@ else {
     }
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     win = new BrowserWindow({
+      ...(windows ? { icon: path.join(source, 'resources/installation/launcher/Buildr.ico') } : {}),
       width: 1440,
       height: 920,
       webPreferences: {
@@ -299,20 +327,25 @@ else {
     win.on('close', (e) => {
       if (!quitting) {
         e.preventDefault();
-        win.hide();
+        if (windows) setImmediate(() => app.quit());
+        else win.hide();
       }
     });
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([
         {
-          role: 'appMenu',
+          ...(windows ? { label: 'Buildr' } : { role: 'appMenu' as const }),
           submenu: [
             { role: 'about' },
             { label: '检查更新…', click: () => void checkForUpdates() },
-            { type: 'separator' },
-            { role: 'hide' },
-            { role: 'hideOthers' },
-            { role: 'unhide' },
+            ...(windows
+              ? []
+              : [
+                  { type: 'separator' as const },
+                  { role: 'hide' as const },
+                  { role: 'hideOthers' as const },
+                  { role: 'unhide' as const },
+                ]),
             { type: 'separator' },
             { label: '退出并准备更新…', click: () => void exitForUpdate() },
             { role: 'quit' },
@@ -378,7 +411,7 @@ else {
             { role: 'close' },
             { label: '在浏览器打开', click: openBrowser },
             { label: '停止浏览器访问', click: stopBrowser },
-            { label: '刷新或重试', accelerator: 'Cmd+R', click: () => void connect() },
+            { label: '刷新或重试', accelerator: 'CmdOrCtrl+R', click: () => void connect() },
             { label: '显示日志', click: () => shell.showItemInFolder(log) },
           ],
         },

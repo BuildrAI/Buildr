@@ -1,4 +1,6 @@
-import { macFiles, verifyMacBundle } from './macos.ts';
+import { prepareWindows, setupWindows } from './windows-package.ts';
+import { distribution } from './distribution.ts';
+import { verifyMacBundle } from './macos.ts';
 import { macOptions, macRuntime, nodeVersion } from './macos-runtime.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,10 +12,11 @@ import { buildSync } from 'esbuild';
 const root = import.meta.dirname;
 const service = path.resolve(root, '../buildr');
 const output = path.resolve(root, '.dev');
-const { arch, dmg } = macOptions(process.argv.slice(2));
+const windows = process.argv.length === 3 && process.argv[2] === '--windows';
+const { arch, dmg } = windows ? { arch: 'x64' as const, dmg: true } : macOptions(process.argv.slice(2));
 const version = createRequire(import.meta.url)('./package.json').version;
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('桌面版本须为 x.y.z');
-const files = macFiles(version, arch);
+const files = distribution(version, windows ? 'windows-x64' : arch);
 const publicPath = process.env.BUILDR_DESKTOP_PUBLIC_KEY;
 if (dmg && !publicPath) throw Error('请先指定 BUILDR_DESKTOP_PUBLIC_KEY（Ed25519 公钥文件）');
 const key = publicPath ? createPublicKey(fs.readFileSync(publicPath)) : null;
@@ -29,16 +32,19 @@ const commit =
   dmg && !git('status', '--porcelain', '--untracked-files=normal') ? git('rev-parse', 'HEAD') : null;
 const stage = fs.mkdtempSync(path.join(output, 'candidate-'));
 try {
-  const bundle = path.join(stage, 'Buildr.app');
-  const assets = path.join(bundle, 'Contents/Resources');
+  const bundle = path.join(stage, windows ? 'Buildr' : 'Buildr.app');
+  const assets = path.join(bundle, windows ? 'resources' : 'Contents/Resources');
   const app = path.join(assets, 'app');
   const info = path.join(bundle, 'Contents/Info.plist');
   const product = path.join(assets, 'product');
   const id = 'ai.buildr.desktop.candidate';
   const modulePath = path.join(service, 'src/modules/installation/infrastructure/installation-origin.ts');
   const { createInstallationOrigin, BUILDR_PROTOCOL_IDENTITY } = await import(modulePath);
-  const runtime = await macRuntime(stage, arch);
-  run('ditto', [path.join(runtime.dist, 'Electron.app'), bundle]);
+  const runtime = windows
+    ? { dist: bundle, node: path.join(assets, 'node.exe') }
+    : await macRuntime(stage, arch);
+  if (windows) prepareWindows(stage, bundle, createRequire(import.meta.url)('electron/package.json').version);
+  else run('ditto', [path.join(runtime.dist, 'Electron.app'), bundle]);
   const archive = run('npm', ['pack', '--ignore-scripts', '--silent', '--pack-destination', stage], {
     cwd: service,
     encoding: 'utf8',
@@ -64,7 +70,7 @@ try {
   });
   fs.writeFileSync(path.join(product, 'installation-origin.json'), JSON.stringify(receipt));
   const node = path.join(assets, 'node');
-  fs.copyFileSync(runtime.node, node);
+  if (!windows) fs.copyFileSync(runtime.node, node);
   const npmRoot = path.join(root, 'node_modules/npm');
   const npmDest = path.join(assets, 'node_modules/npm');
   const npmVersion = '11.19.0';
@@ -98,29 +104,31 @@ try {
   const npmCli = path.join(npmDest, 'bin/npm-cli.js');
   if (
     // Cross builds check the same npm JS with the matching host Node, not Rosetta.
-    run(arch === process.arch ? node : process.execPath, [npmCli, '--version'], {
+    run(!windows && arch === process.arch ? node : process.execPath, [npmCli, '--version'], {
       cwd: stage,
       env: { HOME: stage, PATH: '' },
       encoding: 'utf8',
     }).trim() !== npmVersion
   )
     throw Error('包内 npm 验证失败');
-  fs.copyFileSync(
-    path.join(product, 'resources/installation/launcher/Buildr.icns'),
-    path.join(assets, 'electron.icns'),
-  );
-  for (const [key, value] of Object.entries({
-    CFBundleName: 'Buildr',
-    CFBundleDisplayName: 'Buildr',
-    CFBundleIdentifier: id,
-    CFBundleExecutable: 'Buildr',
-    CFBundleShortVersionString: version,
-    CFBundleVersion: version,
-    LSMinimumSystemVersion: '13.5', // Node 24's macOS deployment target
-  }))
-    run('plutil', ['-replace', key, '-string', value, info]);
-  run('plutil', ['-remove', 'ElectronAsarIntegrity', info]);
-  fs.renameSync(path.join(bundle, 'Contents/MacOS/Electron'), path.join(bundle, 'Contents/MacOS/Buildr'));
+  if (!windows) {
+    fs.copyFileSync(
+      path.join(product, 'resources/installation/launcher/Buildr.icns'),
+      path.join(assets, 'electron.icns'),
+    );
+    for (const [key, value] of Object.entries({
+      CFBundleName: 'Buildr',
+      CFBundleDisplayName: 'Buildr',
+      CFBundleIdentifier: id,
+      CFBundleExecutable: 'Buildr',
+      CFBundleShortVersionString: version,
+      CFBundleVersion: version,
+      LSMinimumSystemVersion: '13.5', // Node 24's macOS deployment target
+    }))
+      run('plutil', ['-replace', key, '-string', value, info]);
+    run('plutil', ['-remove', 'ElectronAsarIntegrity', info]);
+    fs.renameSync(path.join(bundle, 'Contents/MacOS/Electron'), path.join(bundle, 'Contents/MacOS/Buildr'));
+  }
   fs.unlinkSync(path.join(assets, 'default_app.asar'));
   fs.mkdirSync(app);
   fs.writeFileSync(
@@ -150,7 +158,7 @@ try {
   fs.mkdirSync(licenses);
   const { dist } = runtime;
   for (const [from, name] of [
-    [path.resolve(runtime.node, '../../LICENSE'), 'Node.txt'],
+    [windows ? path.join(stage, 'LICENSE') : path.resolve(runtime.node, '../../LICENSE'), 'Node.txt'],
     [path.join(dist, 'LICENSE'), 'Electron.txt'],
     [path.join(dist, 'LICENSES.chromium.html'), 'Chromium.html'],
     [path.join(npmRoot, 'LICENSE'), 'npm.txt'],
@@ -165,52 +173,12 @@ try {
     )
       throw Error('非分发文件：' + entry);
   }
-  if (publicKey) {
-    fs.writeFileSync(path.join(assets, 'update-public.pem'), publicKey);
-    const helper = path.join(assets, 'install-update');
-    run('/usr/bin/clang', [
-      '-fobjc-arc',
-      '-arch',
-      arch === 'x64' ? 'x86_64' : 'arm64',
-      '-mmacosx-version-min=13.5',
-      '-framework',
-      'AppKit',
-      path.join(root, 'install.m'),
-      '-o',
-      helper,
-    ]);
-    run('codesign', ['--force', '--sign', '-', helper]);
-  }
-  verifyMacBundle(bundle, arch, Boolean(publicKey));
-  run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
-  run('codesign', ['--verify', '--deep', '--strict', bundle]);
-  if (dmg) {
-    const volume = path.join(stage, 'volume');
+  if (windows) {
+    fs.writeFileSync(path.join(assets, 'update-public.pem'), publicKey!);
     const release = path.join(stage, 'release');
-    fs.mkdirSync(volume);
     fs.mkdirSync(release);
-    fs.renameSync(bundle, path.join(volume, 'Buildr.app'));
-    const zip = path.join(release, files.zip);
-    run('/usr/bin/ditto', ['-c', '-k', '--keepParent', path.join(volume, 'Buildr.app'), zip]);
-    const zipSha256 = run('shasum', ['-a', '256', zip], { encoding: 'utf8' }).split(' ')[0];
-    fs.symlinkSync('/Applications', path.join(volume, 'Applications'));
-    const name = files.dmg;
-    const image = path.join(release, name);
-    run('hdiutil', [
-      'create',
-      '-volname',
-      'Buildr Installer',
-      '-srcfolder',
-      volume,
-      '-fs',
-      'HFS+',
-      '-format',
-      'UDZO',
-      image,
-    ]);
-    run('hdiutil', ['verify', image]);
-    const digest = run('shasum', ['-a', '256', name], { cwd: release, encoding: 'utf8' });
-    fs.writeFileSync(path.join(release, files.sums), digest);
+    const sha256 = setupWindows(bundle, path.join(release, files.dmg), version);
+    fs.writeFileSync(path.join(release, files.sums), sha256 + '  ' + files.dmg + '\n');
     const clean =
       commit &&
       commit === git('rev-parse', 'HEAD') &&
@@ -222,13 +190,78 @@ try {
         platform: files.platform,
         applicationPayloadDigest: receipt.applicationPayloadDigest,
         publicKey,
-        zipSha256,
+        zipSha256: sha256,
         version,
-        sha256: digest.split(' ')[0],
+        sha256,
       }),
     );
     fs.renameSync(release, dest);
-  } else fs.renameSync(bundle, dest);
+  } else {
+    if (publicKey) {
+      fs.writeFileSync(path.join(assets, 'update-public.pem'), publicKey);
+      const helper = path.join(assets, 'install-update');
+      run('/usr/bin/clang', [
+        '-fobjc-arc',
+        '-arch',
+        arch === 'x64' ? 'x86_64' : 'arm64',
+        '-mmacosx-version-min=13.5',
+        '-framework',
+        'AppKit',
+        path.join(root, 'install.m'),
+        '-o',
+        helper,
+      ]);
+      run('codesign', ['--force', '--sign', '-', helper]);
+    }
+    verifyMacBundle(bundle, arch, Boolean(publicKey));
+    run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
+    run('codesign', ['--verify', '--deep', '--strict', bundle]);
+    if (dmg) {
+      const volume = path.join(stage, 'volume');
+      const release = path.join(stage, 'release');
+      fs.mkdirSync(volume);
+      fs.mkdirSync(release);
+      fs.renameSync(bundle, path.join(volume, 'Buildr.app'));
+      const zip = path.join(release, files.zip);
+      run('/usr/bin/ditto', ['-c', '-k', '--keepParent', path.join(volume, 'Buildr.app'), zip]);
+      const zipSha256 = run('shasum', ['-a', '256', zip], { encoding: 'utf8' }).split(' ')[0];
+      fs.symlinkSync('/Applications', path.join(volume, 'Applications'));
+      const name = files.dmg;
+      const image = path.join(release, name);
+      run('hdiutil', [
+        'create',
+        '-volname',
+        'Buildr Installer',
+        '-srcfolder',
+        volume,
+        '-fs',
+        'HFS+',
+        '-format',
+        'UDZO',
+        image,
+      ]);
+      run('hdiutil', ['verify', image]);
+      const digest = run('shasum', ['-a', '256', name], { cwd: release, encoding: 'utf8' });
+      fs.writeFileSync(path.join(release, files.sums), digest);
+      const clean =
+        commit &&
+        commit === git('rev-parse', 'HEAD') &&
+        !git('status', '--porcelain', '--untracked-files=normal');
+      fs.writeFileSync(
+        path.join(release, 'source.json'),
+        JSON.stringify({
+          commit: clean ? commit : null,
+          platform: files.platform,
+          applicationPayloadDigest: receipt.applicationPayloadDigest,
+          publicKey,
+          zipSha256,
+          version,
+          sha256: digest.split(' ')[0],
+        }),
+      );
+      fs.renameSync(release, dest);
+    } else fs.renameSync(bundle, dest);
+  }
   console.log(dest);
 } finally {
   fs.rmSync(stage, { recursive: true, force: true });

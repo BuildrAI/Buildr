@@ -1,6 +1,6 @@
 ---
 name: buildr-release
-description: 准备、检查、发布或恢复 Buildr。默认同时制包并预发布 Apple 芯片和 Intel 两版 macOS 桌面应用到 GitHub Releases；仅明确指定时发布 npm CLI、Harness、DSH 插件或联合包。
+description: 准备、检查、发布或恢复 Buildr。默认同时制包并预发布 macOS 双架构和 Windows x64 桌面应用到 GitHub Releases；仅明确指定时发布 npm CLI、Harness、DSH 插件或联合包。
 ---
 
 # Buildr 发布
@@ -9,9 +9,9 @@ description: 准备、检查、发布或恢复 Buildr。默认同时制包并预
 
 ## 默认：桌面应用
 
-“发布 Buildr”、候选版、RC 默认只走 macOS 桌面双架构预发布：同一干净提交运行 `npm run package:dmg:both`，分别签名，使用仓库源脚本 `skills/buildr-release/scripts/desktop-release.ts --arch=both` 成对检查、按授权发布并分别回读。准备不公开，发布须明确授权两份原包。**不要省略 `--arch=both`**，旧脚本调用未指定架构时仅处理 Apple 芯片版。
+“发布 Buildr”、候选版、RC 默认只走桌面三包联合预发布。同一干净提交运行 `npm run package:desktop`，按发布流程签名，使用仓库源脚本 `skills/buildr-release/scripts/desktop-release.ts --arch=all` 检查、获准后发布并回读。一次创建一条 GitHub Pre-release，包含 Apple 芯片与 Intel 的 DMG 和 Windows x64 Setup 及各自的更新文件。准备不公开，公开需明确授权三份原包。
 
-仅明确指定单一架构或已确认只需补发该架构时才使用单版入口。以发布流程的桌面章节为准；任一结果未知先查标签、草稿和资产，只回读、不重发。两版均回读通过才报告联合成功。桌面受阻不得改发单版、npm 或插件。
+不要省略 --arch=all；旧模式仅用于明确选择对应 macOS 范围或历史回读。任一原包缺失、签名无效或来源冲突停止整组，不降级为单版、npm 或插件。结果未知先查标签、草稿和资产，不重发。完整回读才算成功。
 
 ## 仅明确要求 npm 时使用以下流程
 

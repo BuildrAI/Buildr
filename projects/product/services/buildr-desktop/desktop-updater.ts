@@ -1,3 +1,4 @@
+import { installedWindowsRoot, launchSetup } from './windows-update.ts';
 import { app, BrowserWindow, dialog, net } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,8 +22,11 @@ export async function performUpdate(
     installing = false;
   try {
     const current = app.getVersion();
-    const arch = macArch();
-    const root = path.resolve(process.resourcesPath, '../..');
+    const windows = process.platform === 'win32';
+    const arch = windows ? 'windows-x64' : macArch();
+    const root = windows
+      ? installedWindowsRoot(process.resourcesPath)
+      : path.resolve(process.resourcesPath, '../..');
     if (!fs.existsSync(path.join(process.resourcesPath, 'update-public.pem')))
       throw Error('本机构建未配置更新公钥，请使用发行版');
     const key = fs.readFileSync(path.join(process.resourcesPath, 'update-public.pem'), 'utf8');
@@ -30,7 +34,7 @@ export async function performUpdate(
       net.fetch(url as string, { ...opts, credentials: 'omit', cache: 'no-store' });
     const update = await check(current, key, request, arch);
     if (!update) {
-      if (!silent) await dialog.showMessageBox(win, { message: `Buildr ${current} 暂无适用于此 Mac 的更新` });
+      if (!silent) await dialog.showMessageBox(win, { message: `Buildr ${current} 暂无适用于本机的更新` });
       return;
     }
     if (
@@ -46,11 +50,13 @@ export async function performUpdate(
     )
       return;
     installing = true;
-    if (path.basename(root) !== 'Buildr.app' || fs.realpathSync(root) !== root)
+    if (!windows && (path.basename(root) !== 'Buildr.app' || fs.realpathSync(root) !== root))
       throw Error('请先将 Buildr.app 安装至可写的应用程序目录');
     const original = fs.statSync(root, { bigint: true }).ino.toString();
-    stage = fs.mkdtempSync(path.join(path.dirname(root), '.buildr-update-'));
-    const zip = path.join(stage, 'update.zip'),
+    stage = fs.mkdtempSync(
+      path.join(windows ? app.getPath('userData') : path.dirname(root), '.buildr-update-'),
+    );
+    const zip = path.join(stage, windows ? 'Setup.exe' : 'update.zip'),
       next = path.join(stage, 'Buildr.app');
     let percent = -1;
     await download(
@@ -67,6 +73,12 @@ export async function performUpdate(
       arch,
     );
     win.setTitle('正在验证更新…');
+    if (arch === 'windows-x64') {
+      await shutdown();
+      await launchSetup(zip, update.sha256, record);
+      handedOff = true;
+      return true;
+    }
     await exec('/usr/bin/ditto', ['-x', '-k', zip, stage]);
     fs.unlinkSync(zip);
     if (fs.realpathSync(next) !== next) throw Error('更新路径不匹配');

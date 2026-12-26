@@ -63,7 +63,7 @@ Desktop 从包内直接读取页面，独立版后台只提供本机 API。选�
 | 处理器为 Intel | `.dev/desktop-<版本>-x64/` | `Buildr-<版本>-x64.dmg` | `SHA256SUMS-x64` | `desktop-update-x64.json` |
 | 芯片为 Apple 系列 | `.dev/desktop-<版本>/` | `Buildr-<版本>-arm64.dmg` | `SHA256SUMS` | `desktop-update.json` |
 
-每个目录另有同名更新 ZIP 和本地来源记录 `source.json`，不覆盖已有目录。改版本时同步本目录 package.json 与 lockfile，不要求发布 npm。未提交检出仅供演练。[公开发布流程](../../knowledge/docs/flows/open-source-release.md)默认用 `--arch=both` 共同检查并在获准后分别预发布、回读两版；明确指定一种架构时仍可单发。Intel 使用 `desktop-x64-v<版本>`，Apple 芯片沿用 `desktop-v<版本>`。不要替换已有资产或发布演练包。
+每个目录另有同名更新 ZIP 和本地来源记录 `source.json`，不覆盖已有目录。改版本时同步本目录 package.json 与 lockfile，不要求发布 npm。未提交检出仅供演练。[公开发布流程](../../knowledge/docs/flows/open-source-release.md)默认使用三端联合发布；以下双 Mac 命令仍可用于单独验包。不要替换已有资产或发布演练包。
 
 验包时分别验证镜像和解压后的 ZIP：`hdiutil verify` 核验 DMG，核对摘要、`codesign --verify --deep --strict`、`lipo -archs`（主程序、Electron 框架与助手、Node、更新助手分别应为 x86_64 或 arm64）。同一次双架构构建的两份来源记录须有相同的 `applicationPayloadDigest` 和公钥。跨架构时制包仅在宿主 Node 上验证内置 npm 脚本，不能替代目标 Mac 实测。分别在对应芯片的 Mac 上按上面的独立版验收步骤试用、检查更新。
 
@@ -78,3 +78,13 @@ Desktop 从包内直接读取页面，独立版后台只提供本机 API。选�
 演练使用独立 HOME、可写目录和临时密钥。以同一密钥构建两个不同版本，通过测试替身返回预发布列表、签名清单和实际 ZIP，确认原进程退出、原路径重启且新后台空闲。另用无法启动的测试包验证安装助手回退。不得替换日常安装或发布演练包。
 
 助手使用同卷目录交换。启动服务明确拒绝且没有活跃实例时交换回原版；启动结果不明、启动后业务故障不自动回退。每次更新的另一份应用留在应用同级 `.buildr-update-*` 隐藏目录（访达按 ⌘⇧. 显示）。核对版本和数据兼容后再手动清理或恢复，不覆盖运行中的应用，不回滚数据库。
+
+## 桌面三端制包和 Windows 安装
+
+按上文准备依赖和 Ed25519 公钥，在 Mac 上使用 NSIS 3.13（Homebrew makensis，或设置 MAKENSIS 与 NSISDIR；Apple 芯片 Mac 缺少工具时自动下载并校验临时工具），执行 `npm run package:desktop`。共享正式页面和后台，输出两个 DMG 目录及 .dev/desktop-<版本>-windows-x64/。Windows 单独验包用 `npm run package:windows`。制包时下载经校验的 Windows x64 Node 和 Electron。Windows 用 `node sign-update.ts --windows` 从标准输入签署 Setup 清单。详见[发布流程](../../knowledge/docs/flows/open-source-release.md)。
+
+在 Windows x64 双击 Setup.exe，当前用户安装到 %LOCALAPPDATA%\Programs\Buildr；从开始菜单启动，在系统已安装应用中卸载。无 Authenticode 发布者签名，核实来源后使用，不关闭系统保护。旧便携版需先选择“退出并准备更新”，手动运行一次 Setup。窗口和业务数据分别保存在 LocalAppData 下的 Buildr Desktop Candidate 和 Buildr Candidate，卸载保留。启动后自动检查或菜单检查；同意后下载已签名清单对应的 Setup，空闲时退出、替换、重启。换包不强杀。更新签名不等于系统签名。
+
+三端更新从 desktop-v<版本> 取对应资产。新 Intel 客户端仍读取历史 desktop-x64-v 标签；只识别独立标签的旧 Intel 客户端需手动安装一次新版。保留 Apple 芯片原有更新格式。业务功能共用 standalone、工作台和 Harness，平台差异只在安装、更新、菜单和运行环境分别适配。
+
+可选原生验收只在全新 Windows x64 虚拟机运行：使用同一演练密钥制作 0.0.1、0.0.2 两版 Setup，和 0.0.2 的签名清单放在同一目录。准备 Node 24、相邻 buildr 的 playwright-core 与 PowerShell 7。执行 `node test/windows-smoke.ts <安装包目录> --disposable-vm`，实际安装、打开、检查后台复用、模拟更新源、运行升级程序、核对重启及卸载后数据保留。不要在已有 Buildr 的用户环境运行。

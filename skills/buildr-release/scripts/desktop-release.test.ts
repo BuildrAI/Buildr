@@ -117,7 +117,7 @@ function fixture(t: TestContext) {
   const both = ['--arch=both', 'publish', commit, hash('arm64'), hash('x64'), notes];
   const publish = () => release(both, root, run);
   const readback = () => release(['--arch=both', 'readback', commit, hash('arm64'), hash('x64')], root, run);
-  return { root, prepare, notes, files, run, tags, state, writes, downloads, both, publish, readback };
+  return { root, pair, prepare, notes, files, run, tags, state, writes, downloads, both, publish, readback };
 }
 
 test('旧 Apple 芯片调用不扩大范围；显式 Intel 单发仍校验平台、授权和标签', (t) => {
@@ -230,4 +230,77 @@ test('已创建但一版下载损坏不掩盖另一版结果，远端多出私�
   f.state.extra = intel;
   assert.throws(f.readback, /回读通过.*资产清单/);
   assert.deepEqual(f.writes, [apple, intel]);
+});
+
+test('三端仅创建一个发布，回读所有 11 项；Windows 篡改或错序不上传', (t) => {
+  const f = fixture(t);
+  const dir = path.join(f.root, '.dev/desktop-1.2.3-windows-x64');
+  fs.mkdirSync(dir);
+  const exe = 'Buildr-1.2.3-windows-x64-Setup.exe',
+    sha256 = hash('win');
+  const item = { repo: 'BuildrAI/Buildr', platform: 'win32-x64', version, asset: exe, sha256, size: 3 };
+  const signature = sign(null, Buffer.from(JSON.stringify(item)), f.pair.privateKey).toString('base64');
+  const files = [exe, 'SHA256SUMS-windows-x64', 'desktop-update-windows-x64.json'];
+  ['win', sha256 + '  ' + exe + '\n', JSON.stringify({ ...item, signature })].forEach((s, i) =>
+    fs.writeFileSync(path.join(dir, files[i]), s),
+  );
+  const a = f.files.get(apple)!,
+    b = f.files.get(intel)!;
+  const receipt = {
+    ...JSON.parse(fs.readFileSync(path.join(a.dir, 'source.json'), 'utf8')),
+    platform: item.platform,
+    sha256,
+    zipSha256: sha256,
+  };
+  const save = (overrides = {}) =>
+    fs.writeFileSync(path.join(dir, 'source.json'), JSON.stringify({ ...receipt, ...overrides }));
+  const filesByPath = [a, b, { dir, assets: files }].flatMap((p) =>
+    p.assets.map((file) => path.join(p.dir, file)),
+  );
+  const run = (cmd: string, args: string[]) => {
+    if (cmd !== 'gh' || args[0] !== 'release') return f.run(cmd, args);
+    assert.equal(args[2], apple);
+    if (args[1] === 'create') {
+      assert.deepEqual(args.slice(3, args.indexOf('--target')), filesByPath);
+      f.writes.push(apple);
+      f.tags.add(apple);
+    }
+    if (args[1] === 'view')
+      return JSON.stringify({
+        tagName: apple,
+        isDraft: false,
+        isPrerelease: true,
+        assets: filesByPath.map((file) => ({ name: path.basename(file) })),
+      });
+    if (args[1] === 'download') {
+      f.downloads.push(apple);
+      for (const file of filesByPath)
+        fs.copyFileSync(file, path.join(args[args.indexOf('--dir') + 1], path.basename(file)));
+    }
+    return '';
+  };
+  const args = ['--arch=all', 'publish', commit, hash('arm64'), hash('x64'), sha256, f.notes];
+  const publish = () => release(args, f.root, run);
+  save({ commit: 'b'.repeat(40) });
+  assert.throws(publish, /三端/);
+  save();
+  fs.writeFileSync(path.join(dir, exe), 'bad');
+  assert.throws(publish, /摘要/);
+  fs.writeFileSync(path.join(dir, exe), 'win');
+  assert.throws(
+    () =>
+      release(
+        args.map((v) => (v === sha256 ? 'wrong' : v)),
+        f.root,
+        run,
+      ),
+    /授权/,
+  );
+  assert.equal(f.writes.length, 0);
+  publish();
+  assert.throws(publish, /冲突/);
+  release(['--arch=all', 'readback', ...args.slice(2, -1)], f.root, run);
+  assert.deepEqual(f.writes, [apple]);
+  assert.deepEqual(f.downloads, [apple, apple]);
+  assert.equal(filesByPath.length, 11);
 });

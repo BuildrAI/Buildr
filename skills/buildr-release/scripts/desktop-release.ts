@@ -1,5 +1,9 @@
 import { authenticate } from '../../../projects/product/services/buildr-desktop/feed.ts';
-import { macArch, macFiles, type MacArch } from '../../../projects/product/services/buildr-desktop/macos.ts';
+import {
+  distribution,
+  type DesktopArch,
+} from '../../../projects/product/services/buildr-desktop/distribution.ts';
+import { macArch } from '../../../projects/product/services/buildr-desktop/macos.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -25,15 +29,15 @@ function digestOf(file: string) {
   return digest.digest('hex');
 }
 
-function candidate(base: string, version: string, arch: MacArch, paired: boolean) {
-  const files = macFiles(version, arch);
+function candidate(base: string, version: string, arch: DesktopArch, paired: boolean) {
+  const files = distribution(version, arch);
   const dir = path.join(base, '.dev', files.directory);
   const { tag, dmg: name, sums, zip: archive, manifest: update } = files;
   const receipt = json(path.join(dir, 'source.json'));
   if (receipt.platform !== files.platform && !(!paired && arch === 'arm64' && receipt.platform === undefined))
     throw Error('制包记录与目标架构不一致');
   const signedManifest = fs.readFileSync(path.join(dir, update), 'utf8');
-  const assets = [name, sums, archive, update];
+  const assets = [...new Set([name, sums, archive, update])];
   function verify(directory: string) {
     const sha = digestOf(path.join(directory, name));
     const text = fs.readFileSync(path.join(directory, update), 'utf8');
@@ -63,8 +67,13 @@ export function release(args: string[], base = desktop, invoke = run) {
   const explicit = args[0]?.startsWith('--arch=');
   const selected = explicit ? args[0].slice(7) : 'arm64';
   if (explicit) args = args.slice(1);
-  const paired = selected === 'both';
-  const arches: MacArch[] = paired ? ['arm64', 'x64'] : [macArch(selected)];
+  const all = selected === 'all';
+  const paired = all || selected === 'both';
+  const arches: DesktopArch[] = all
+    ? ['arm64', 'x64', 'windows-x64']
+    : paired
+      ? ['arm64', 'x64']
+      : [macArch(selected)];
   const [action = 'check', commit, ...rest] = args;
   if (!(
     (action === 'check' && args.length <= 1) ||
@@ -72,30 +81,37 @@ export function release(args: string[], base = desktop, invoke = run) {
     (action === 'readback' && rest.length === arches.length)
   ))
     throw Error(
-      '[--arch=arm64|x64|both] check | publish <commit> <sha256> [<x64-sha256>] <notes> | readback <commit> <sha256> [<x64-sha256>]',
+      '[--arch=arm64|x64|both|all] check | publish <commit> <sha256> [<x64-sha256> [<windows-sha256>]] <notes> | readback <commit> <sha256> [<x64-sha256> [<windows-sha256>]]',
     );
   const { version } = json(path.join(base, 'package.json'));
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('桌面版本无效');
   const packages = arches.map((arch) => candidate(base, version, arch, paired));
   if (paired) {
-    const [a, b] = packages.map((entry) => entry.receipt);
+    const [a, ...others] = packages.map((entry) => entry.receipt);
     if (
       (a.commit !== null && !/^[0-9a-f]{40}$/.test(a.commit)) ||
-      a.commit !== b.commit ||
       !/^sha256-[0-9a-f]{64}$/.test(a.applicationPayloadDigest) ||
-      a.applicationPayloadDigest !== b.applicationPayloadDigest ||
-      a.publicKey !== b.publicKey
+      others.some(
+        (b) =>
+          a.commit !== b.commit ||
+          a.applicationPayloadDigest !== b.applicationPayloadDigest ||
+          a.publicKey !== b.publicKey,
+      )
     )
-      throw Error('双架构提交、应用载荷或更新公钥不一致');
+      throw Error((all ? '三端' : '双架构') + '提交、应用载荷或更新公钥不一致');
   }
   const results = packages.map(({ tag, sha, receipt }) => ({
     repo,
-    tag,
+    tag: all ? packages[0].tag : tag,
     sha,
     commit: receipt.commit,
     action,
   }));
-  const result = paired ? { arm64: results[0], x64: results[1] } : results[0];
+  const result = all
+    ? { arm64: results[0], x64: results[1], windows: results[2] }
+    : paired
+      ? { arm64: results[0], x64: results[1] }
+      : results[0];
   if (action === 'check') return result;
   if (!/^[0-9a-f]{40}$/.test(commit) || results.some((r, i) => r.commit !== commit || r.sha !== rest[i]))
     throw Error('未提交的演练包或授权对象不匹配');
@@ -162,6 +178,49 @@ export function release(args: string[], base = desktop, invoke = run) {
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }
+  }
+
+  if (all) {
+    const first = packages[0];
+    const assets = packages.flatMap((p) => p.assets);
+    if (new Set(assets).size !== assets.length) throw Error('安装包名称冲突');
+    if (action === 'publish') {
+      const changes = fs.readFileSync(rest[3], 'utf8').trim();
+      if (!changes) throw Error('请提供版本说明');
+      preflight(packages.slice(0, 2));
+      for (const p of packages) p.verify(p.dir);
+      try {
+        gh(
+          'create',
+          first.tag,
+          ...packages.flatMap((p) => p.assets.map((file) => path.join(p.dir, file))),
+          '--target',
+          commit,
+          '--prerelease',
+          '--latest=false',
+          '--title',
+          `Buildr ${version} · macOS & Windows`,
+          '--notes',
+          changes +
+            '\n\nmacOS：Apple 芯片下载 arm64.dmg，Intel 下载 x64.dmg，拖入应用程序。临时签名，未经 Apple 公证。Windows x64：下载 windows-x64-Setup.exe，按用户安装，未签署 Windows 发布者证书。请先核对对应 SHA256SUMS。ZIP 和签名清单仅供应用内更新。',
+        );
+      } catch (error) {
+        throw Error('创建结果未知，请核对远端，勿重发：' + error);
+      }
+    }
+    try {
+      readback({
+        ...first,
+        assets,
+        verify(directory: string) {
+          for (const p of packages) p.verify(directory);
+          return first.sha;
+        },
+      });
+    } catch (error) {
+      throw Error((action === 'publish' ? '已创建，' : '') + '三端回读失败：' + error);
+    }
+    return result;
   }
 
   // GitHub cannot commit two releases atomically. Check both before creating either,

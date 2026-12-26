@@ -99,3 +99,11 @@ test('默认工作目录和连接复用同一运行配置绑定，读取不重�
   const first=await contribution.handleTopLevel(context),second=await contribution.handleTopLevel(context);
   assert.equal(observations,1);assert.deepEqual(first,second);assert.equal(first.body.rootPath,path.resolve('/isolated/profile','default-workspace'));
 });
+
+test('Windows 独立桌面使用 LocalAppData，不接受其他配置目录', () => {
+  const identity = { channel: 'desktop', runtime: { role: 'desktop' } };
+  const options = { platform: 'win32', env: { LOCALAPPDATA: 'D:\\本地 数据' } };
+  const root = 'D:\\本地 数据\\Buildr Candidate';
+  assert.equal(resolveWebProfile(identity, { ...options, dataRoot: root }).dataRoot, root);
+  assert.throws(() => resolveWebProfile(identity, { ...options, dataRoot: 'D:\\Buildr Dev' }));
+});

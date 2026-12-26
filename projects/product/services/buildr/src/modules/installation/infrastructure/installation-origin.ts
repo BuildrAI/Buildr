@@ -185,14 +185,17 @@ export function readCurrentInstallationOrigin(productRoot: any, options: any = {
   let metadata;
   try { metadata = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')); } catch { metadata = null; }
   if (metadata?.name !== '@buildr-ai/buildr' || !metadata?.version) return unknownOrigin(metadata, ['当前 product root 没有有效的 @buildr-ai/buildr package identity。']);
-  if (root.endsWith('.app/Contents/Resources/product')) {
+  const windows = process.platform === 'win32';
+  if (windows ? root.endsWith('\\resources\\product') && process.env.BUILDR_DESKTOP_RESOURCES : root.endsWith('.app/Contents/Resources/product')) {
     try {
       const file = path.join(root, 'installation-origin.json');
       const value = validateInstallationOrigin(readJson(file));
       if (value.channel !== 'desktop' || value.installUnit !== 'ai.buildr.desktop.candidate'
           || !value.applicationPayloadDigest || value.version !== metadata.version
           || fs.realpathSync(root) !== root || fs.realpathSync(file) !== file
-          || process.execPath !== path.resolve(root, '../node') || fs.realpathSync(process.execPath) !== process.execPath
+          || (windows && (process.env.BUILDR_DESKTOP_RESOURCES !== path.dirname(root)
+            || !fs.statSync(path.resolve(root, '../../Buildr.exe')).isFile()))
+          || process.execPath !== path.resolve(root, windows ? '../node.exe' : '../node') || fs.realpathSync(process.execPath) !== process.execPath
           || process.argv[1] !== path.join(root, 'bin/buildr.mjs') || process.env.BUILDR_INSTALLATION_IDENTITY) {
         throw new Error('桌面安装来源不匹配');
       }

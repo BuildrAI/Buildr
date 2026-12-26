@@ -113,3 +113,23 @@ test('流式下载核对长度及摘要', async (t) => {
     else await assert.rejects(action);
   }
 });
+
+test('联合标签分别验证 Windows Setup 和 Intel ZIP，拒绝其他架构', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'joint-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const arch of ['windows-x64', 'x64'] as const) {
+    const pkg = manifest(item.version, item.sha256, 4, arch);
+    const name = arch === 'x64' ? 'desktop-update-x64.json' : 'desktop-update-windows-x64.json';
+    const request: typeof fetch = async (url) => {
+      if (String(url).startsWith('https://api.github.com/'))
+        return Response.json([{ tag_name: 'desktop-v0.1.10', assets: assets(name, pkg.asset) }]);
+      assert.ok(String(url).includes('/desktop-v0.1.10/'));
+      return String(url).endsWith(name) ? Response.json(signedItem(pkg)) : new Response('data');
+    };
+    const result = await check('0.1.9', key, request, arch);
+    assert.ok(result);
+    await download(result, path.join(dir, pkg.asset), () => {}, request, arch);
+    assert.throws(() => authenticate(JSON.stringify(signedItem(pkg)), item.version, key, 'arm64'));
+    assert.equal(await check(item.version, key, request, arch), null);
+  }
+});

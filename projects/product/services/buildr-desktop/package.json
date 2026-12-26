@@ -11,7 +11,9 @@
     "package:app": "npm --prefix ../buildr run build:web && node package-app.ts",
     "dev": "node build.ts --open",
     "test": "node --test test/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "package:windows": "npm --prefix ../buildr run build:web && node package-app.ts --windows",
+    "package:desktop": "npm --prefix ../buildr run build:web && node package-app.ts --dmg --arch=arm64 && node package-app.ts --dmg --arch=x64 && node package-app.ts --windows"
   },
   "devDependencies": {
     "@types/node": "24.13.3",
