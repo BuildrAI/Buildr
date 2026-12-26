@@ -200,6 +200,11 @@ test('Codex exposes only reported speed tiers, keeps reasoning and sends priorit
   assert.deepEqual(sent[0].reasoning,{effort:'high'});
   assert.equal((await runtime.infer(input({input:'work',service_tier:'priority'},'plain'))).status,400);
   assert.equal(sent.length,2,'unsupported model is rejected before inference');
+  assert.equal(sent[0].prompt_cache_key,undefined);
+  const cached=input({input:[{role:'user',content:[{type:'input_text',text:'prior\n\nwork'},{type:'input_image',image_url:'fixture'}]}],stream:true},'sol');
+  await (await runtime.infer({...cached, context:{...cached.context,promptCacheKey:'a'.repeat(32)}})).text();
+  assert.equal(sent[2].prompt_cache_key,'a'.repeat(32));
+  assert.deepEqual(sent[2].input,[{role:'user',content:[{type:'input_text',text:'prior'}]},{role:'user',content:[{type:'input_text',text:'work'},{type:'input_image',image_url:'fixture'}]}]);
 });
 
 test('native Codex headerless Responses streams complete a Chat tool loop through the real translators', async t => {

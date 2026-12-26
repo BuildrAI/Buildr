@@ -144,7 +144,7 @@ export interface ProviderInferenceInput {
   providerIdentity?: string;
   reasoningEffort?: string;
   signal: AbortSignal;
-  context: { accountId: string; agentId: string; conversationId: string; runId: string; requestId: string };
+  context: { accountId: string; agentId: string; conversationId: string; runId: string; requestId: string; promptCacheKey?: string };
 }
 export interface ModelProviderRuntime {
   openSettings?(): Promise<void>;
@@ -250,6 +250,8 @@ export interface CatalogModel extends ModelOffering {
   executorCompatibility?: ModelExecutorCompatibility[];
 }
 export interface ModelLeaseInput {
+  /** Opaque prefix affinity, never a lease or continuation identity. */
+  promptCacheKey?: string;
   accountId: string;
   modelId: string;
   conversationId: string;

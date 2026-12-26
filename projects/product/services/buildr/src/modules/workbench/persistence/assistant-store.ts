@@ -21,6 +21,8 @@ export function assistantStore(root: () => string) {
         db.exec(`CREATE TABLE IF NOT EXISTS messages(
         seq INTEGER PRIMARY KEY, id TEXT UNIQUE, body TEXT NOT NULL, digest TEXT, pending INTEGER DEFAULT 0, data BLOB);
         CREATE INDEX IF NOT EXISTS inbox ON messages(pending,seq);
+        CREATE INDEX IF NOT EXISTS goal_instructions ON messages(json_extract(body,'$.input.instructionGoal'),seq)
+          WHERE pending=0 AND digest IS NOT NULL;
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, version INTEGER, conversation TEXT UNIQUE, body TEXT NOT NULL)`);
       if (write) db.exec('BEGIN IMMEDIATE');
       const result = fn(db);
@@ -148,6 +150,17 @@ export function assistantStore(root: () => string) {
         };
       });
     },
+    instructions(goal: string) {
+      return use(false, (db) =>
+        db
+          .prepare(
+            `SELECT body FROM messages WHERE pending=0 AND digest IS NOT NULL
+        AND json_extract(body,'$.input.instructionGoal')=? ORDER BY seq`,
+          )
+          .all(goal)
+          .map((row) => decode<Event>(row).text),
+      );
+    },
     events(ids: string[]) {
       return use(false, (db) =>
         ids.map((id) => decode<Event>(db.prepare('SELECT body FROM messages WHERE id=?').get(id)!)),
@@ -157,9 +170,9 @@ export function assistantStore(root: () => string) {
       return use(false, (db) => ({
         stamp: stamp(db),
         events: db
-          .prepare('SELECT body FROM messages WHERE pending=1 ORDER BY seq LIMIT 9')
+          .prepare('SELECT seq,body FROM messages WHERE pending=1 ORDER BY seq LIMIT 9')
           .all()
-          .map(decode<Event>),
+          .map((row) => ({ ...decode<Event>(row), seq: Number(row.seq) })),
       }));
     },
     batch(
@@ -171,6 +184,23 @@ export function assistantStore(root: () => string) {
     ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
+        // work() can mutate the independent goal store. Check every pending
+        // message under the write lock before permitting that side effect.
+        const pending = db.prepare('SELECT 1 FROM messages WHERE id=? AND pending=1');
+        if (events.some((event) => !pending.get(event.id))) return false;
+        const created = work();
+        const targets = new Set(created.map((j) => j.goal));
+        const owner =
+          targets.size === 1
+            ? created[0]!.goal
+            : events.find((event) => event.input?.instructionGoal)?.input?.instructionGoal;
+        if (owner) {
+          for (const event of events) event.goal = owner;
+          db.prepare(`UPDATE messages SET body=json_set(body,'$.goal',?) WHERE id=?`).run(
+            owner,
+            `answer:${events[0]!.id}`,
+          );
+        }
         for (const event of events)
           requireThat(
             db
@@ -179,7 +209,7 @@ export function assistantStore(root: () => string) {
             '消息已处理。',
             409,
           );
-        for (const job of work()) save(db, job);
+        for (const job of created) save(db, job);
         if (note) append(db, note);
         return true;
       });

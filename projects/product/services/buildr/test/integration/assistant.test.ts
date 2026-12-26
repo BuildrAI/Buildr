@@ -97,12 +97,13 @@ function fixture(t: TestContext) {
         },
       ],
     }),
-    async generate({ conversationId, prompt }: any) {
+    async generate({ conversationId, prompt, promptCacheKey }: any) {
+      controls.keys?.push([conversationId, promptCacheKey]);
       prompts.push(prompt);
       if (conversationId.includes(':answer:')) return '我来核对范围。';
       if (conversationId.includes(':decision:')) {
         controls.interrupt?.();
-        return JSON.stringify({ actions: controls.actions });
+        return JSON.stringify({ actions: controls.actions, instructionIds: controls.ids });
       }
       return JSON.stringify({ verdict: controls.verdict, summary: controls.summary ?? '第 3 节有依据。' });
     },
@@ -691,4 +692,114 @@ test('无空间名的紧接补充只能续办前项，撤回不得越过排队�
   await steps(3);
   assert.equal(calls.length, 1);
   assert.equal(app.view().jobs.length, 2);
+});
+
+test('同一空间的目标指令独立于滚动背景，恢复最新事实，答复和决策分别复用缓存前缀', async (t) => {
+  const { app, goals, input, action, controls, scope, steps, open, prompts, calls } = fixture(t);
+  const make = (title: string) =>
+    goals.create({ title, expected: '完成核对', workspaceIds: [scope], requestId: title, status: 'active' });
+  const a = make('甲目标'),
+    b = make('乙目标');
+  const ask = (goal: string, text: string) => ({ ...input(text), goal, goalRevision: goals.read(goal).revision });
+  controls.actions = [];
+  controls.keys = [];
+  controls.window = 16000;
+  for (const text of ['XK14：可以开发，不得发布', 'WV97：撤回开发，只读核对']) {
+    const msg = ask(a.id, text);
+    controls.ids = [msg.id];
+    app.accept(msg);
+    await steps(1);
+  }
+  controls.ids = [];
+  for (let i = 0; i < 32; i++) {
+    app.accept(ask(a.id, `背景${i}：` + '数据'.repeat(250)));
+    await steps(1);
+  }
+  const g = goals.update(a.id, {
+    expectedRevision: goals.read(a.id).revision,
+    progress: '已初始化',
+    nextStep: '查证资料',
+    attention: { kind: 'decision', reason: '确定范围' },
+  });
+  const reboot = open();
+  reboot.accept(ask(g.id, '现在进展？'));
+  await reboot.step();
+  const data = (n: number) => JSON.parse(prompts.at(n)!.split('\n').at(-1)!);
+  for (const n of [-2, -1]) {
+    const d = data(n);
+    assert.deepEqual(d.instructions, ['XK14：可以开发，不得发布', 'WV97：撤回开发，只读核对']);
+    assert.doesNotMatch(JSON.stringify(d.recent), /XK14|背景0：/);
+    assert.equal(d.goals[0].progress, '已初始化');
+    assert.equal(d.goals[0].nextStep, '查证资料');
+    assert.equal(d.goals[0].attention.reason, '确定范围');
+  }
+  assert.equal(data(-1).publicAnswer, '我来核对范围。');
+  assert.equal(data(-2).publicAnswer, undefined);
+  const keys = controls.keys;
+  assert.notEqual(keys[0][1], keys[1][1]);
+  assert.equal(keys[0][1], keys.at(-2)[1]);
+  assert.equal(keys[1][1], keys.at(-1)[1]);
+  assert.notEqual(keys[0][0], keys.at(-2)[0]);
+  controls.actions = [action()];
+  app.accept(ask(b.id, '检查乙'));
+  await steps(2);
+  assert.notEqual(keys[0][1], keys.at(-2)[1]);
+  for (const value of [...prompts.slice(-2), calls.at(-1).text])
+    assert.doesNotMatch(value, /XK14|WV97|已初始化|甲目标/);
+  app.accept(ask(a.id, '重新核对甲'));
+  await steps(2);
+  assert.match(calls.at(-1).text, /XK14.*WV97/);
+  assert.match(calls.at(-1).text, /工作空间规则和技能/);
+});
+test('自然派发的唯一目标绑定原话，重启重用公开答复，不能将未选中的旧聊天当指令', async (t) => {
+  const { app, input, controls, steps, open, prompts, goals } = fixture(t);
+  app.accept({ ...input('闲聊标志K77', []), mode: 'chat' });
+  await steps(1);
+  const msg = input('目标只读Y77');
+  controls.ids = [msg.id];
+  app.accept(msg);
+  await steps(2);
+  const g = goals.read(app.view().jobs[0].goal);
+  assert.equal(app.view().messages.find((m) => m.id === msg.id)?.goal, g.id);
+  const next = { ...input('继续核对'), goal: g.id, goalRevision: g.revision };
+  controls.actions = [{}];
+  app.accept(next);
+  await steps(1);
+  const n = prompts.length;
+  controls.actions = [];
+  await open().step();
+  assert.equal(prompts.length, n + 1);
+  const d = JSON.parse(prompts.at(-1)!.split('\n').at(-1)!);
+  assert.equal(d.publicAnswer, '我来核对范围。');
+  assert.deepEqual(d.instructions, [msg.text]);
+  assert.doesNotMatch(prompts.at(-1)!, /K77/);
+});
+test('明确点名目标且没有派发也可更正；混合目标不群发原文', async (t) => {
+  const { goals, app, input, scope, steps, controls, action, calls, prompts } = fixture(t);
+  const g = goals.create({ title: '文档整理', expected: '核对', workspaceIds: [scope], requestId: 'docs' });
+  const msg = { ...input('「文档整理」改为仅核对，不发布', []), routing: 'task' as const };
+  controls.actions = [];
+  controls.ids = [msg.id];
+  app.accept(msg);
+  await steps(1);
+  app.accept({ ...input('回忆要求'), goal: g.id, goalRevision: g.revision });
+  await steps(1);
+  assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n').at(-1)!).instructions, [msg.text]);
+  controls.actions = [action(), { ...action(), title: '另一个目标' }];
+  app.accept(input('两件事'));
+  await steps(2);
+  assert.equal(calls.length, 0);
+  assert.equal(goals.list().tasks.length, 1);
+  assert.match(app.view().messages.at(-1)!.text, /分开发送/);
+});
+test('旧批次已经完成时不再触碰工作台目标', (t) => {
+  const { app, root, input } = fixture(t);
+  app.accept(input());
+  const store = assistantStore(() => root);
+  const { stamp, events } = store.inbox();
+  assert.ok(store.batch(stamp, events, true, () => []));
+  assert.equal(
+    store.batch(stamp, events, true, () => assert.fail('旧决策不得更新目标')),
+    false,
+  );
 });

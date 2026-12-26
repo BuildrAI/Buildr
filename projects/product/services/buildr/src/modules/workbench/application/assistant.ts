@@ -34,6 +34,21 @@ export function createAssistant(
     store.accept(input, data, () => {
       // Derive destinations only on first acceptance. A retry remains bound to
       // the original message even if the workspace directory has since changed.
+      if (input.routing === 'task' && !input.goal && input.mode !== 'chat') {
+        // Only an explicitly named and unambiguous target may supply defaults.
+        const candidates = goals.list({ status: 'open', limit: 100 });
+        const named = candidates.tasks.filter(
+          (g) =>
+            input.text.includes(g.id) ||
+            ['「' + g.title + '」', '“' + g.title + '”', '目标：' + g.title + '。'].some((label) =>
+              input.text.includes(label),
+            ),
+        );
+        if (named.length === 1 && candidates.tasks.length < 100) {
+          input.goal = named[0]!.id;
+          input.goalRevision = named[0]!.revision;
+        }
+      }
       if (input.routing === 'task' && input.mode !== 'chat') {
         const job = input.task ? store.get(input.task) : undefined;
         const goal = input.goal ? goals.read(input.goal) : undefined;

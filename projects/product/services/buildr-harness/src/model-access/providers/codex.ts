@@ -112,12 +112,29 @@ class CodexRuntime implements ModelProviderRuntime {
   async infer(input: ProviderInferenceInput): Promise<Response> {
     if (!this.catalog.has(input.modelId)) await this.inspect(); if (!this.catalog.has(input.modelId)) return Response.json({ error: { code: 'model_not_available' } }, { status: 404 });
     const body = codexBody(input.body, input.modelId);
+    const affinity = input.context.promptCacheKey;
+    const cacheKey = typeof affinity === 'string' && /^[a-f0-9]{32}$/.test(affinity) ? affinity : undefined;
+    if (cacheKey) {
+      body.prompt_cache_key = cacheKey;
+      // Preserve complete background blocks as separate Responses items. The
+      // final item alone carries the current request and any attached images.
+      const items = Array.isArray(body.input) ? body.input : [];
+      const item = record(items[0]);
+      const parts = Array.isArray(item.content) ? item.content : [];
+      const first = record(parts[0]);
+      if (items.length === 1 && item.role === 'user' && first.type === 'input_text' && typeof first.text === 'string') {
+        const blocks = first.text.split('\n\n');
+        if (blocks.length > 1 && blocks.length <= 128) body.input = blocks.map((text,index) => ({
+          role:'user', content:[{type:'input_text',text}, ...(index === blocks.length-1 ? parts.slice(1) : [])],
+        }));
+      }
+    }
     // Standard must explicitly clear a previous/native fast choice. The gateway
     // has already replaced caller-supplied tiers with this lease's bound tier.
     const tier=string(body.service_tier);
     if(tier&&tier!=='default'&&!this.catalog.get(input.modelId)?.serviceTiers?.some(value=>value.id===tier))return Response.json({error:{code:'model_tier_unavailable'}},{status:400});
     if(tier==='default')delete body.service_tier;
-    const response = await this.request('/codex/responses', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', 'x-codex-routing-hint': `model=${input.modelId}`, 'session_id': input.context.conversationId }, body: JSON.stringify(body) }, input.signal);
+    const response = await this.request('/codex/responses', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', 'x-codex-routing-hint': `model=${input.modelId}`, 'session_id': cacheKey ?? input.context.conversationId }, body: JSON.stringify(body) }, input.signal);
     if (!response.ok) { await response.body?.cancel(); return Response.json({ error: { code: response.status === 401 ? 'model_codex_login_expired' : 'model_codex_upstream_failed' } }, { status: response.status }); }
     if (input.body.stream === true) {
       if (response.headers.has('content-type')) return response;

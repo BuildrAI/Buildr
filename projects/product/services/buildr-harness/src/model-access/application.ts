@@ -977,7 +977,7 @@ export class ModelAccessApplication {
         diagnostic.toolResultCount = translated.messages.filter(message => object(message).role === 'tool').length;
       }
       phase = 'provider-request';
-      const upstream = await runtime.infer({body:translated,modelId:binding.modelId,providerIdentity:binding.expectedIdentity,reasoningEffort:binding.reasoningEffort,signal:AbortSignal.any([controller.signal,upstreamController.signal]),context:{accountId:account.id,agentId:binding.agentId,conversationId:binding.conversationId,runId:binding.runId,requestId}});
+      const upstream = await runtime.infer({body:translated,modelId:binding.modelId,providerIdentity:binding.expectedIdentity,reasoningEffort:binding.reasoningEffort,signal:AbortSignal.any([controller.signal,upstreamController.signal]),context:{accountId:account.id,agentId:binding.agentId,conversationId:binding.conversationId,runId:binding.runId,requestId,...(binding.promptCacheKey ? {promptCacheKey:binding.promptCacheKey} : {})}});
       upstreamHttpStatus = upstream.status;
       phase = 'provider-response';
       if (!upstream.ok) {

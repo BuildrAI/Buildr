@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { AgentOperations, CatalogModel } from '@buildr-ai/buildr-harness';
 import type { createDevelopmentWorkbench } from './development-workbench.ts';
 import { requireThat, type Selection, type FileInput, type Input } from '../domain/assistant.ts';
@@ -168,15 +169,24 @@ export function generate(
   role: string,
   prompt: string,
   imageDataUrl?: string,
+  channel?: string,
 ) {
   requireThat(canGenerate(model), '助手需要支持无工具生成的模型。');
   const runId = crypto.randomUUID();
+  requireThat(Buffer.byteLength(prompt) <= modelBudget(model), '主聊上下文超出模型容量，未派发。', 409);
+  const key = channel
+    ? createHash('sha256')
+        .update(JSON.stringify([pick, role, channel]))
+        .digest('hex')
+        .slice(0, 32)
+    : undefined;
   return port.generate({
     accountId: model.accountId,
     expectedIdentity: pick.identity,
     modelId: model.modelId,
     agentId: 'buildr-assistant',
     conversationId: `assistant:${role}:${runId}`,
+    ...(key ? { promptCacheKey: key } : {}),
     runId,
     reasoningEffort: pick.effort,
     signal: AbortSignal.timeout(90000),

@@ -9,6 +9,8 @@ export type Input = {
   scopes: string[];
   routing?: 'task';
   previousTasks?: string[];
+  // Assigned only during local batch commit, never accepted from clients.
+  instructionGoal?: string;
   goal?: string;
   goalRevision?: number;
   task?: string;
@@ -20,6 +22,7 @@ export type Input = {
   material?: string;
 };
 export type Event = {
+  seq?: number;
   id: string;
   at: number;
   text: string;

@@ -280,6 +280,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
     [loaded, setLoaded] = useState(false),
     [catalogVersion, reloadCatalog] = useState(0),
     [settings, setSettings] = useState(false),
+    [settingsReady, setSettingsReady] = useState(false),
     [viewGoal, inspectGoal] = useState<string>(),
     [review, setReview] = useState(false),
     [text, draft] = useState(''),
@@ -945,6 +946,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
       <Modal
         title="模型设置"
         open={settings}
+        afterOpenChange={setSettingsReady}
         footer={
           <Button type="primary" onClick={() => setSettings(false)}>
             完成
@@ -956,7 +958,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
           <section>
             <strong>助手主聊</strong>
             <p>负责聊天、安排任务和核对结果，不直接操作工作空间。</p>
-            <ModelChoice busy={busy} models={models} value={options.assistant} select={selectAssistant} />
+            <ModelChoice busy={busy || !settingsReady} models={models} value={options.assistant} select={selectAssistant} />
             {chatError && <Alert type="warning" message={chatError} />}
           </section>
           <section>
@@ -965,7 +967,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
             <div className="bot-execution bot-line">
               <ModelChoice
                 execution
-                busy={busy}
+                busy={busy || !settingsReady}
                 models={models}
                 value={executionChoice}
                 select={(next) => {
