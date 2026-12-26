@@ -702,5 +702,12 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     }
   }
 
-  return { create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  function canArchiveSession(goal: string, conversation: string, links: FormalTaskKey[]) {
+    for (const link of links) {
+      if (!['completed', 'abandoned'].includes(resolveFormalTask(link).status)) return false;
+      if (related(link).tasks.some(row => row.id !== goal && ['active', 'todo'].includes(String(row.status)))) return false;
+    }
+    return !useDatabase(false, db => db.prepare(`SELECT 1 FROM workbench_tasks WHERE id<>? AND json_extract(body,'$.status') IN ('todo','active') AND EXISTS (SELECT 1 FROM json_each(body,'$.executionSessions') WHERE json_extract(value,'$.sessionId')=?) LIMIT 1`).get(goal,conversation));
+  }
+  return { canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

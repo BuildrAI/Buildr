@@ -151,6 +151,8 @@ export function createAssistant(
           priorRequest,
           priorSources,
           priorAssignment,
+          lifecycle,
+          readOnlyRun,
           goalSummary,
           ...job
         }) => ({

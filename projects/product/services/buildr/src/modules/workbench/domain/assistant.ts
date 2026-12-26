@@ -100,6 +100,8 @@ export type Job = {
   paused?: boolean;
   archived?: boolean;
   cancelled?: boolean;
+  lifecycle?: { id: string; mode: 'finish' | 'archive' | 'idle'; request?: string; run?: string };
+  readOnlyRun?: string;
   idleReview?: boolean;
   fileSource?: string;
   fileIndexes?: number[];

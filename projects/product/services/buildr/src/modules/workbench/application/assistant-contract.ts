@@ -15,6 +15,7 @@ export type AssistantPort = {
   generate: AgentOperations['models']['generate'];
   conversations: Pick<
     AgentOperations['conversations'],
+    | 'update'
     | 'readDraft'
     | 'startDraft'
     | 'lookupDraft'

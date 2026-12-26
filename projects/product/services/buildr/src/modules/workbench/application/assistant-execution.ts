@@ -236,7 +236,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
     if (
       job.idleReview ||
       Date.now() - job.updated < 86400000 ||
-      job.changedFiles ||
+      (job.changedFiles && job.readOnlyRun !== job.run) ||
       job.links.length ||
       goal.formalTasks?.length ||
       job.closedRevision !== goal.revision ||
@@ -245,8 +245,37 @@ function closeout(host: Host, job: Job, view: ConversationView) {
       view.retainedRuns?.length
     )
       return;
-    job.idleReview = true;
-    store.save(job, '非变更执行已交付并静置满 24 小时，请复核是否归档。未清理任何资源。');
+    if (
+      siblings[0]?.id !== job.id ||
+      siblings.some(
+        (j) =>
+          j.closeout !== 'recorded' ||
+          j.closedRevision !== goal.revision ||
+          (j.changedFiles && j.readOnlyRun !== j.run) ||
+          j.links.length ||
+          j.idleReview ||
+          Date.now() - j.updated < 86400000 ||
+          store.superseded(j),
+      )
+    )
+      return;
+    const inbox = store.inbox();
+    if (inbox.events.length) return;
+    const id = randomUUID();
+    store.settle(
+      inbox.stamp,
+      siblings,
+      siblings.map((j) => ({
+        ...j,
+        idleReview: true,
+        goalRevision: goal.revision,
+        lifecycle: { id, mode: 'idle', run: j.run },
+        phase: 'checking',
+        checkedRun: undefined,
+        closeout: undefined,
+      })),
+      { goal: goal.id, task: job.id, role: 'notice', text: '已静置满 24 小时，正在复核归档条件。' },
+    );
     return;
   }
   const reason = '相关执行任务已交付，请核对证据后验收。';
@@ -313,6 +342,7 @@ export async function advance(host: Host, job: Job) {
     }
     const changed = view.revision !== job.revision;
     const direct = observe(job, view);
+    if (direct && job.lifecycle) job.lifecycle = undefined;
     if (direct || run.id !== job.checkedRun) {
       job.closeout = undefined;
       job.closedRevision = undefined;

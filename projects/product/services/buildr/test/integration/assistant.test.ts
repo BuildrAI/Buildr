@@ -36,6 +36,14 @@ function fixture(t: TestContext) {
     prompts: string[] = [];
   const controls: any = { actions: [action()], verdict: 'deliver' };
   const c = {
+    async update(_:string,id:string,body:any){
+      const v=views.get(id);
+      assert.equal(v.revision,body.expectedRevision);
+      if(body.hidden && controls.fail===id)throw new Error('lost');
+      controls.onVisibility?.(body.hidden);
+      Object.assign(v,{hidden:body.hidden,revision:randomUUID()});
+      return structuredClone(v);
+    },
     async addDraftImage(_: string, id: string, body: any) {
       controls.uploads.push(body);
       return {
@@ -123,6 +131,7 @@ function fixture(t: TestContext) {
       if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
         controls.interrupt?.();
         return JSON.stringify({
+          lifecycle:controls.lifecycle,
           actions: controls.actions,
           instructionIds: controls.ids,
           instructionGoal: controls.owner,
@@ -371,7 +380,7 @@ test('暂停不停止原对话，取消只请求一次，必须观察原轮结�
   assert.ok(job.cancelled && job.archived && job.conversation);
   assert.equal(goals.read(job.goal).status, 'active');
 });
-test('静置仅提示非变更任务复核，不以执行结束代替验收，已存在的工作不清理', async (t) => {
+test('静置复核未明确通过时不归档，不以执行结束代替验收', async (t) => {
   const { app, input, steps, views, goals } = fixture(t);
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   app.accept(input());
@@ -1645,4 +1654,44 @@ test('整理期间收到新要求，旧答复不发布', async (t) => {
   await steps(2);
   assert.equal(app.view().messages.at(-1)!.text, '只看第一节');
   assert.ok(!app.view().messages.some(m => m.text === controls.report));
+});
+for (const fail of [false,true]) test(`跨空间原会话收尾后${fail?'部分隐藏失败时回退':'全部归档才完成目标'}`,async t=>{
+ const {app,input,steps,views,controls,action,scope,other,goals,calls}=fixture(t);
+ controls.actions=[action(),action(other)];
+ app.accept(input('分别执行',[scope,other]));await steps(2);
+ for(const v of views.values()){
+ v.run.status='completed';v.revision=randomUUID();v.entries.push({sequence:2,kind:'tool'});
+ }
+ await steps(7);
+ const goal=goals.read(app.view().jobs[0].goal);
+ controls.actions=[];controls.review={archiveReady:true};
+ if(fail)controls.fail=app.view().jobs[1].conversation;
+ app.accept({...input('收尾归档',[scope,other]),goal:goal.id,goalRevision:goal.revision});await steps(10);
+ const detail=app.view().messages.slice(-3).map(x=>x.text).join('/');
+ assert.equal(calls.length,4,detail);
+ assert.ok(calls.slice(2).every(c=>c.text.includes('内置规则')));
+ assert.equal(goals.read(goal.id).status,fail?'active':'completed',detail);
+ assert.ok([...views.values()].every(v=>!!v.hidden===!fail));
+ assert.ok(app.view().jobs.every(j=>!!j.archived===!fail));
+});
+for(const idle of [false,true])test(`非变更目标${idle?'静置复核':'短指令收尾'}不重派`,async t=>{
+ const {app,input,steps,views,controls,goals,calls}=fixture(t);
+ t.mock.timers.enable({apis:['Date'],now:Date.now()});
+ app.accept(input());await steps(2);const v=[...views.values()][0];v.run.status='completed';v.revision=randomUUID();await steps(6);
+ const goal=goals.read(app.view().jobs[0].goal);
+ controls.actions=[];controls.review={archiveReady:true};
+ if(idle)t.mock.timers.tick(86400001);else app.accept({...input('收尾归档'),goal:goal.id,goalRevision:goal.revision});
+ await steps(7);
+ assert.equal(calls.length,1);assert.equal(goals.read(goal.id).status,'completed',app.view().messages.slice(-3).map(x=>x.text).join('/'));assert.equal(v.hidden,true);
+});
+for(const text of ['可以收尾归档吗？','不要归档','仅归档','确认收尾','收尾归档'])test(`工具只读与目标授权：${text}`,async t=>{
+ const {app,input,steps,views,controls,goals,calls}=fixture(t);
+ controls.review={noChanges:true};app.accept(input());await steps(2);
+ const v=[...views.values()][0];v.run.status='completed';v.revision=randomUUID();v.entries.push({sequence:2,kind:'tool'});await steps(6);
+ const goal=goals.read(app.view().jobs[0].goal);
+ controls.lifecycle={goal:goal.id,mode:text==='仅归档'?'archive':'finish'};controls.actions=[];controls.review={archiveReady:true};
+ if(text==='确认收尾') controls.onVisibility=(hidden:boolean)=>{if(hidden)app.accept({...input('暂停归档'),mode:'chat',goal:goal.id,goalRevision:goal.revision})};
+ app.accept(input(text));await steps(8);
+ const success=['仅归档','收尾归档'].includes(text);
+ assert.equal(calls.length,1);assert.equal(goals.read(goal.id).status,success?'completed':'active');assert.equal(!!v.hidden,success);
 });
