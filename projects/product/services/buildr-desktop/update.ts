@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { verify, type Target } from './runtime.ts';
+import { windowsEnvironment } from './platform.ts';
 import type { Backend } from './local-page.ts';
 
 export async function requestExit(target: Target, current: Backend, request = fetch) {
@@ -32,7 +33,7 @@ export async function prepareUpdate(target: Target, current: Backend) {
     if (fs.existsSync(record)) break;
     // The HTTP host only disconnects. Let Harness check all retained generations again.
     await promisify(execFile)(
-      path.resolve(target.source, '../node'),
+      path.resolve(target.source, process.platform === 'win32' ? '../node.exe' : '../node'),
       [
         '--input-type=module',
         '-e',
@@ -41,7 +42,11 @@ export async function prepareUpdate(target: Target, current: Backend) {
       ],
       {
         cwd: target.source,
-        env: { HOME: process.env.HOME, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+        windowsHide: true,
+        env:
+          process.platform === 'win32'
+            ? windowsEnvironment(process.env)
+            : { HOME: process.env.HOME, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
         timeout: 45000,
       },
     );

@@ -67,3 +67,11 @@ Apple Silicon macOS，构建机使用 Node 24.21.0。按 preparation.yml 准备 
 演练使用独立 HOME、可写目录和临时密钥。以同一密钥构建两个不同版本，通过测试替身返回预发布列表、签名清单和实际 ZIP，确认原进程退出、原路径重启且新后台空闲。另用无法启动的测试包验证安装助手回退。不得替换日常安装或发布演练包。
 
 助手使用同卷目录交换。启动服务明确拒绝且没有活跃实例时交换回原版；启动结果不明、启动后业务故障不自动回退。每次更新的另一份应用留在应用同级 `.buildr-update-*` 隐藏目录（访达按 ⌘⇧. 显示）。核对版本和数据兼容后再手动清理或恢复，不覆盖运行中的应用，不回滚数据库。
+
+## Windows x64 便携试用版
+
+在与 macOS 相同的 Apple Silicon 构建环境准备依赖，使用 Node 24.21.0，在本目录执行 `npm run package:windows`。首次从官方源下载固定版本 Windows Electron 和 Node 并核对摘要，输出 `.dev/Buildr-<版本>-windows-x64.zip`。这不是发布命令。两端共用 `standalone.ts`、正式页面、浏览器入口和业务包；新业务功能在共享入口开发，平台细节才分别适配。
+
+完整解压到当前用户可访问的短路径，双击 `Buildr.exe`，不要在压缩包内运行或单独移动 exe。无需全局 Node 或 npm；外部 Git 和智能体账号按需准备。未做 Windows 发布者签名，系统可能提示未知发布者，请核对来源，不要关闭安全保护。数据和窗口配置分别在 `%LOCALAPPDATA%\Buildr Candidate` 与 `%LOCALAPPDATA%\Buildr Desktop Candidate`。关闭窗口会确认退出，后台可保留。换包前使用 Buildr → 退出并准备更新，成功后解压新版到新目录；不支持 macOS 更新包。
+
+原生验收：在一次性 Windows x64 环境准备相邻 buildr 服务的 playwright-core 和 Node 24，执行 `node test/windows-smoke.ts <解压后的Buildr.exe路径>`。脚本在独立用户目录下检查包内 npm、真实页面、服务归属、重复启动、关闭重开与空闲退出。另手测首启引导、浏览器访问与智能体接入；Mac 交叉构建不代表原生验收通过。

@@ -51,6 +51,11 @@ export function webProfileName(productIdentity: any) {
 
 export function defaultWebDataRoot(profile: any, options: any = {}) {
   if (!WEB_PROFILE_NAMES.includes(profile)) throw new Error(`Unsupported Buildr Web profile: ${profile}.`);
+  if (profile === 'desktop' && (options.platform || process.platform) === 'win32') {
+    const local = (options.env || process.env).LOCALAPPDATA || path.win32.join(options.home || os.homedir(), 'AppData', 'Local');
+    if (!path.win32.isAbsolute(local)) throw Error('桌面数据目录不匹配');
+    return path.win32.join(local, 'Buildr Candidate');
+  }
   if (profile === 'desktop') return path.join(options.home || os.homedir(), 'Library', 'Application Support', 'Buildr Candidate');
   return defaultHarnessDataRoot(profile,options);
 }

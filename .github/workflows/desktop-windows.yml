@@ -1,0 +1,68 @@
+name: Windows desktop candidate
+on:
+  push:
+    branches: [task/desktop-windows]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.21.0
+      - name: Build shared application
+        working-directory: projects/product/services
+        run: |
+          set -eu
+          npm --prefix buildr-harness ci --ignore-scripts --no-audit
+          npm --prefix buildr-harness-web ci --ignore-scripts --no-audit
+          npm --prefix buildr-harness-web run build
+          npm --prefix buildr-harness run build
+          npm --prefix buildr ci --install-links --no-audit
+          npm --prefix buildr-web ci --no-audit
+          cd buildr-desktop
+          npm ci --no-audit
+          npm run typecheck
+          npm test
+          npm run package:windows
+          cp .dev/Buildr-*-windows-x64.zip "$RUNNER_TEMP/candidate.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-candidate
+          path: ${{ runner.temp }}/candidate.zip
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  smoke:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.21.0
+      - uses: actions/download-artifact@v7
+        with:
+          name: desktop-candidate
+          path: ${{ runner.temp }}
+      - name: Start and reopen on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = Join-Path $env:RUNNER_TEMP 'Windows 测试'
+          New-Item -Type Directory -Path $target | Out-Null
+          tar -xf "$env:RUNNER_TEMP/candidate.zip" -C $target
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = node -p "require('./projects/product/services/buildr/package-lock.json').packages['node_modules/playwright-core'].version"
+          npm install --prefix "$env:RUNNER_TEMP/probe" --no-audit --ignore-scripts "playwright-core@$version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:NODE_PATH = "$env:RUNNER_TEMP/probe/node_modules"
+          node projects/product/services/buildr-desktop/test/windows-smoke.ts "$target/Buildr/Buildr.exe"

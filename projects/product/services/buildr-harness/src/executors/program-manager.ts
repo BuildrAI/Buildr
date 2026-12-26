@@ -283,9 +283,9 @@ export class NativeProgramManager implements AgentProgramManager {
   private async desktopCommands(names: readonly string[]): Promise<Set<string>> {
     const found = new Set<string>();
     const home = this.environment.HOME;
-    if (this.platform !== 'darwin' || !home || !this.environment.BUILDR_DESKTOP_RESOURCES) return found;
-    const dirs = [path.join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', path.join(home, '.volta/bin'), path.join(home, '.npm-global/bin')];
-    for (const versions of ['.nvm/versions/node', '.local/share/mise/installs/node']) {
+    if (!['darwin', 'win32'].includes(this.platform) || !home || !this.environment.BUILDR_DESKTOP_RESOURCES) return found;
+    const dirs = this.platform === 'win32' ? [] : [path.join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', path.join(home, '.volta/bin'), path.join(home, '.npm-global/bin')];
+    if (this.platform === 'darwin') for (const versions of ['.nvm/versions/node', '.local/share/mise/installs/node']) {
       const root = path.join(home, versions);
       for (const version of (await fs.readdir(root).catch(() => [])).slice(0, 40)) dirs.push(path.join(root, version, 'bin'));
     }
@@ -887,7 +887,9 @@ export class NativeProgramManager implements AgentProgramManager {
           fail('agent_install_npm_missing', '桌面安装工具缺失，请重新安装完整的 Buildr.app。');
         }
         npm = cli;
-        installEnv.PATH = [resources, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(path.delimiter);
+        installEnv.PATH = this.platform === 'win32'
+          ? [resources, path.join(env.SystemRoot || 'C:\\Windows', 'System32')].join(';')
+          : [resources, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(path.delimiter);
       } else try {
         npm = await findExecutable(undefined, ['npm-cli.js', 'npm'], this.environment);
       } catch { /* Try the npm shipped with the current Node runtime. */ }
