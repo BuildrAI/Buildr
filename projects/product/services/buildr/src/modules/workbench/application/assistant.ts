@@ -1,3 +1,4 @@
+import { assistantWindows } from './assistant-window.ts';
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, FileInput, Goals, Input } from './assistant-contract.ts';
 import { chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
@@ -21,6 +22,7 @@ export function createAssistant(
   names: () => Record<string, string> = () => ({}),
 ) {
   const store = assistantStore(root);
+  const windows = assistantWindows();
   let timer: NodeJS.Timeout | undefined;
   let planning: Promise<void> | undefined,
     cursor = 0,
@@ -274,7 +276,7 @@ export function createAssistant(
   const ready = async () => {
     const port = await connect();
     issue = '';
-    return port;
+    return { ...port, windows };
   };
   const observed = new Map<string, number>();
   // One writer per task, independently of the main reply, with a rotating read
@@ -319,6 +321,7 @@ export function createAssistant(
     choices,
     accept,
     control,
+    diagnostics: windows.diagnostics,
     bindings: store.bindings,
     sources: (id: string) => store.events(store.get(id).sources).map(({ id, text, at }) => ({ id, text, at })),
     start() {
@@ -332,6 +335,7 @@ export function createAssistant(
     stop() {
       stopped = true;
       observed.clear();
+      windows.clear();
       clearInterval(timer);
       timer = undefined;
     },

@@ -1,3 +1,4 @@
+import type { assistantWindows } from './assistant-window.ts';
 import { createHash } from 'node:crypto';
 import type { AgentOperations, CatalogModel } from '@buildr-ai/buildr-harness';
 import type { createDevelopmentWorkbench } from './development-workbench.ts';
@@ -7,6 +8,7 @@ import { workTaskId } from './development-workbench.ts';
 
 export type Goals = ReturnType<typeof createDevelopmentWorkbench>;
 export type AssistantPort = {
+  windows?: ReturnType<typeof assistantWindows>;
   catalog(): Promise<{ models: CatalogModel[] }>;
   connections: Pick<AgentOperations['connections'], 'list'>;
   generate: AgentOperations['models']['generate'];
@@ -162,11 +164,11 @@ export function choice(models: CatalogModel[], pick: Selection) {
     );
   return m;
 }
-export function generate(
+export async function generate(
   port: AssistantPort,
   model: CatalogModel,
   pick: Selection,
-  role: string,
+  role: 'answer' | 'decision' | 'check',
   prompt: string,
   imageDataUrl?: string,
   channel?: string,
@@ -180,7 +182,11 @@ export function generate(
         .digest('hex')
         .slice(0, 32)
     : undefined;
-  return port.generate({
+  let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = {};
+  const text = await port.generate({
+    onUsage: (value) => {
+      usage = value;
+    },
     accountId: model.accountId,
     expectedIdentity: pick.identity,
     modelId: model.modelId,
@@ -193,4 +199,6 @@ export function generate(
     ...(imageDataUrl ? { imageDataUrl } : {}),
     prompt,
   });
+  port.windows?.record(role, usage);
+  return text;
 }

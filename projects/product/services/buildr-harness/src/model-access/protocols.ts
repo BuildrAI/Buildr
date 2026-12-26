@@ -5,6 +5,7 @@ import { modelFailure, upstreamFailure } from './errors.ts';
 const record = (v: unknown): ProtocolJson => v !== null && typeof v === 'object' && !Array.isArray(v) ? v as ProtocolJson : {};
 const list = (v: unknown): unknown[] => Array.isArray(v) ? v : [];
 const string = (v: unknown): string => typeof v === 'string' ? v : '';
+const cacheCount = (v: unknown) => typeof v==='number' && Number.isSafeInteger(v) && v>=0 ? v : undefined;
 const number = (v: unknown): number => typeof v === 'number' && Number.isFinite(v) ? v : 0;
 const id = () => randomUUID().replaceAll('-', '');
 export interface OpaqueReasoning { encode(value: ProtocolJson): string; decode(value: string): ProtocolJson; toolSignatures?: Map<string, string> }
@@ -297,12 +298,12 @@ function inconsistentTool(): never { throw new ModelAccessError('model_tool_stre
 
 /** A tool is executable data. Validate its complete identity and snapshots before
  * publishing it, retaining the source order of text and parallel calls. */
-async function* decodeEvents(response: Response, protocol: ModelProtocol): AsyncGenerator<Event> {
+async function* decodeEvents(response: Response, protocol: ModelProtocol, reportCache=false): AsyncGenerator<Event> {
   const tools = new Map<string, { item: ToolEvent; completeArguments?: string; completeName?: string }>();
   const identities = new Map<string, string>();
   let held: Event[] | undefined, heldBytes = 0;
   const reserve = (bytes: number) => { heldBytes += bytes; if (heldBytes > MAX_MODEL_STREAM_BUFFER_BYTES) throw new ModelAccessError('model_stream_too_large', '模型工具响应超过缓冲限制。', 502); };
-  for await (const event of decodeRawEvents(response, protocol)) {
+  for await (const event of decodeRawEvents(response, protocol, reportCache)) {
     if (event.type !== 'tool') { if (held) { reserve(Buffer.byteLength(JSON.stringify(event))); held.push(event); } else yield event; continue; }
     held ??= [];
     let tool = tools.get(event.key);
@@ -355,7 +356,7 @@ async function* sse(body: ReadableStream<Uint8Array>): AsyncGenerator<ProtocolJs
     if (buffer.trim() && !buffer.trim().startsWith(':')) throw new ModelAccessError('model_stream_incomplete', '模型流在事件结束前断开。', 502);
   } finally { reader.releaseLock(); }
 }
-async function* decodeRawEvents(response: Response, protocol: ModelProtocol): AsyncGenerator<Event> {
+async function* decodeRawEvents(response: Response, protocol: ModelProtocol, reportCache: boolean): AsyncGenerator<Event> {
   const streaming = response.headers.get('content-type')?.includes('text/event-stream');
   const anthropicTools = new Map<string, { explicitEmptyInput: boolean; hasJsonDelta: boolean }>();
   let finished = false, geminiToolIndex = 0;
@@ -367,15 +368,15 @@ async function* decodeRawEvents(response: Response, protocol: ModelProtocol): As
       if (message.reasoning_content||message.reasoning_signature) yield { type: 'reasoning', delta: string(message.reasoning_content), signature: string(message.reasoning_signature) };
       if (message.content) yield { type: 'text', delta: string(message.content) };
       for (const [index, v] of list(message.tool_calls).entries()) { const call = record(v), fn = record(call.function); yield { type: 'tool', key: String(index), id: string(call.id), name: string(fn.name), delta: string(fn.arguments) }; }
-      const usage = record(body.usage); yield { type: 'usage', input: number(usage.prompt_tokens), output: number(usage.completion_tokens) };
+      const usage = record(body.usage); yield { type: 'usage', input: number(usage.prompt_tokens), output: number(usage.completion_tokens), cache:cacheCount(record(usage.prompt_tokens_details).cached_tokens) };
       yield { type: 'finish', reason: string(choice.finish_reason) || 'stop' };
     } else if (protocol === 'anthropic-messages') {
       for (const [index, raw] of list(body.content).entries()) { const part = record(raw); if (part.type === 'text') yield { type: 'text', delta: string(part.text) }; else if (part.type === 'tool_use') yield { type: 'tool', key: String(index), id: string(part.id), name: string(part.name), delta: JSON.stringify(part.input ?? {}) }; else if (part.type === 'thinking' || part.type === 'redacted_thinking') yield { type: 'reasoning', opaque: part }; }
-      const usage = record(body.usage); yield { type: 'usage', input: number(usage.input_tokens), output: number(usage.output_tokens), cache: number(usage.cache_read_input_tokens) };
+      const usage = record(body.usage); yield { type: 'usage', input: number(usage.input_tokens)+(reportCache ? number(usage.cache_read_input_tokens)+number(usage.cache_creation_input_tokens) : 0), output: number(usage.output_tokens), cache: cacheCount(usage.cache_read_input_tokens) };
       yield { type: 'finish', reason: string(body.stop_reason) || 'end_turn' };
     } else if (protocol === 'responses') {
       for (const raw of list(body.output)) { const part = record(raw); if (part.type === 'message') for (const p of list(part.content)) { const content = record(p); if (content.type === 'output_text') yield { type: 'text', delta: string(content.text) }; } else if (part.type === 'function_call') yield { type: 'tool', key: string(part.id), id: string(part.call_id), name: string(part.name), delta: string(part.arguments) }; else if (part.type === 'reasoning') yield { type: 'reasoning', opaque: { type: 'responses-reasoning', item: part } }; }
-      const usage = record(body.usage); yield { type: 'usage', input: number(usage.input_tokens), output: number(usage.output_tokens) }; yield { type: 'finish', reason: body.status === 'incomplete' ? 'length' : 'stop' };
+      const usage = record(body.usage); yield { type: 'usage', input: number(usage.input_tokens), output: number(usage.output_tokens), cache:cacheCount(record(usage.input_tokens_details).cached_tokens) }; yield { type: 'finish', reason: body.status === 'incomplete' ? 'length' : 'stop' };
     } else {
       const candidate = record(list(body.candidates)[0]);
       for (const [index, raw] of list(record(candidate.content).parts).entries()) {
@@ -394,7 +395,7 @@ async function* decodeRawEvents(response: Response, protocol: ModelProtocol): As
         } else if (part.thoughtSignature === undefined) throw new ModelAccessError('model_content_unsupported', 'Gemini 返回了无法转换的内容类型。', 502);
       }
       const usage = record(body.usageMetadata);
-      yield { type: 'usage', input: number(usage.promptTokenCount), output: number(usage.candidatesTokenCount), cache: number(usage.cachedContentTokenCount) };
+      yield { type: 'usage', input: number(usage.promptTokenCount), output: number(usage.candidatesTokenCount), cache: cacheCount(usage.cachedContentTokenCount) };
       const reason = string(candidate.finishReason) || (record(body.promptFeedback).blockReason ? 'SAFETY' : '');
       yield { type: 'finish', reason: reason ? geminiFinish(reason) : 'stop' };
     }
@@ -409,10 +410,10 @@ async function* decodeRawEvents(response: Response, protocol: ModelProtocol): As
       if (delta.content) yield { type: 'text', delta: string(delta.content) };
       if (delta.reasoning_content || delta.reasoning_signature) yield { type: 'reasoning', delta: string(delta.reasoning_content), signature: string(delta.reasoning_signature) };
       for (const raw of list(delta.tool_calls)) { const call = record(raw), fn = record(call.function); yield { type: 'tool', key: String(call.index ?? 0), id: string(call.id) || undefined, nameDelta: string(fn.name) || undefined, delta: string(fn.arguments) }; }
-      if (body.usage) { const u = record(body.usage); yield { type: 'usage', input: number(u.prompt_tokens), output: number(u.completion_tokens), cache: number(record(u.prompt_tokens_details).cached_tokens) }; }
+      if (body.usage) { const u = record(body.usage); yield { type: 'usage', input: number(u.prompt_tokens), output: number(u.completion_tokens), cache: cacheCount(record(u.prompt_tokens_details).cached_tokens) }; }
       if (choice.finish_reason) { finished = true; yield { type: 'finish', reason: string(choice.finish_reason) }; }
     } else if (protocol === 'anthropic-messages') {
-      if (body.type === 'message_start') { const u = record(record(body.message).usage); yield { type: 'usage', input: number(u.input_tokens), output: number(u.output_tokens), cache: number(u.cache_read_input_tokens) }; }
+      if (body.type === 'message_start') { const u = record(record(body.message).usage); yield { type: 'usage', input: number(u.input_tokens)+(reportCache ? number(u.cache_read_input_tokens)+number(u.cache_creation_input_tokens) : 0), output: number(u.output_tokens), cache: cacheCount(u.cache_read_input_tokens) }; }
       if (body.type === 'content_block_start') {
         const p = record(body.content_block);
         if (p.type === 'tool_use') {
@@ -448,7 +449,7 @@ async function* decodeRawEvents(response: Response, protocol: ModelProtocol): As
       if (body.type === 'response.function_call_arguments.done') yield { type: 'tool', key: string(body.item_id) || String(body.output_index), ...(typeof body.arguments === 'string' ? { arguments: body.arguments } : {}), complete: true };
       if (body.type === 'response.output_item.done' && record(body.item).type === 'function_call') { const item = record(body.item); yield { type: 'tool', key: string(item.id) || String(body.output_index), id: string(item.call_id), name: string(item.name), ...(typeof item.arguments === 'string' ? { arguments: item.arguments } : {}), complete: true }; }
       if (body.type === 'response.output_item.done' && record(body.item).type === 'reasoning') yield { type: 'reasoning', opaque: { type: 'responses-reasoning', item: body.item } };
-      if (body.type === 'response.completed' || body.type === 'response.incomplete') { const r = record(body.response), u = record(r.usage); for (const [index, raw] of list(r.output).entries()) { const item = record(raw); if (item.type === 'function_call') yield { type: 'tool', key: string(item.id) || String(index), id: string(item.call_id), name: string(item.name), ...(typeof item.arguments === 'string' ? { arguments: item.arguments } : {}), complete: true }; } yield { type: 'usage', input: number(u.input_tokens), output: number(u.output_tokens) }; finished = true; yield { type: 'finish', reason: body.type === 'response.incomplete' ? 'length' : 'stop' }; }
+      if (body.type === 'response.completed' || body.type === 'response.incomplete') { const r = record(body.response), u = record(r.usage); for (const [index, raw] of list(r.output).entries()) { const item = record(raw); if (item.type === 'function_call') yield { type: 'tool', key: string(item.id) || String(index), id: string(item.call_id), name: string(item.name), ...(typeof item.arguments === 'string' ? { arguments: item.arguments } : {}), complete: true }; } yield { type: 'usage', input: number(u.input_tokens), output: number(u.output_tokens), cache:cacheCount(record(u.input_tokens_details).cached_tokens) }; finished = true; yield { type: 'finish', reason: body.type === 'response.incomplete' ? 'length' : 'stop' }; }
     } else {
       const candidate = record(list(body.candidates)[0]);
       for (const raw of list(record(candidate.content).parts)) {
@@ -466,7 +467,7 @@ async function* decodeRawEvents(response: Response, protocol: ModelProtocol): As
           else if (part.text) yield { type: 'text', delta: part.text };
         } else if (part.thoughtSignature === undefined) throw new ModelAccessError('model_content_unsupported', 'Gemini 返回了无法转换的内容类型。', 502);
       }
-      if (body.usageMetadata) { const u = record(body.usageMetadata); yield { type: 'usage', input: number(u.promptTokenCount), output: number(u.candidatesTokenCount), cache: number(u.cachedContentTokenCount) }; }
+      if (body.usageMetadata) { const u = record(body.usageMetadata); yield { type: 'usage', input: number(u.promptTokenCount), output: number(u.candidatesTokenCount), cache: cacheCount(u.cachedContentTokenCount) }; }
       if (candidate.finishReason) { finished = true; yield { type: 'finish', reason: geminiFinish(string(candidate.finishReason)) }; }
     }
   }
@@ -479,7 +480,7 @@ class Output {
   readonly messageId = `msg_${id()}`;
   readonly reasoningId = `rs_${id()}`;
   readonly tools = new Map<string, CollectedTool>();
-  text = ''; reasoning: ProtocolJson = {}; usage = { input: 0, output: 0, cache: 0 }; reason = 'stop';
+  text = ''; reasoning: ProtocolJson = {}; usage = { input: 0, output: 0, cache: undefined as number|undefined }; reason = 'stop';
   private sequence = 0;
   private contentIndex = 0;
   private messageIndex?: number;
@@ -515,7 +516,7 @@ class Output {
     return this.event('response.created', { response: { id: this.responseId, object: 'response', status: 'in_progress', model: this.model, output: [] } }) + this.event('response.in_progress', { response: { id: this.responseId, object: 'response', status: 'in_progress', model: this.model, output: [] } });
   }
   accept(value: Event): string {
-    if (value.type === 'usage') { this.usage.input = value.input || this.usage.input; this.usage.output = value.output || this.usage.output; this.usage.cache = value.cache || this.usage.cache; return ''; }
+    if (value.type === 'usage') { this.usage.input = value.input || this.usage.input; this.usage.output = value.output || this.usage.output; this.usage.cache = value.cache ?? this.usage.cache; return ''; }
     if (value.type === 'finish') { this.reason = value.reason; return ''; }
     if (value.type === 'reasoning') {
       const signatures = this.opaque.toolSignatures;
@@ -576,9 +577,9 @@ class Output {
     for(const block of this.reasoningBlocks) output.push({index:block.index,item:{...responsesReasoningItem(block.value,this.opaque),id:block.id}});
     return output.sort((a,b) => a.index - b.index).map(value => value.item);
   }
-  json(): ProtocolJson {
+  json(reportCache=false): ProtocolJson {
     if (this.protocol === 'responses') return { id: this.responseId, object: 'response', status: this.reason === 'length' ? 'incomplete' : 'completed', model: this.model, output: this.responsesOutput(), usage: { input_tokens: this.usage.input, output_tokens: this.usage.output, total_tokens: this.usage.input + this.usage.output } };
-    if (this.protocol === 'chat-completions') return { id: this.responseId, object: 'chat.completion', model: this.model, choices: [{ index: 0, message: { role: 'assistant', content: this.text || null, ...(this.tools.size ? { tool_calls: [...this.tools.values()].map(tool => ({ id: tool.id, type: 'function', function: { name: tool.name, arguments: tool.arguments } })) } : {}), ...(Object.keys(this.reasoning).length ? { reasoning_content: this.reasoning.thinking ?? '', reasoning_signature: this.reasoning.type==='responses-reasoning' ? this.opaque.encode(this.reasoning) : this.reasoning.signature } : {}) }, finish_reason: this.tools.size ? 'tool_calls' : this.reason === 'length' || this.reason === 'max_tokens' ? 'length' : 'stop' }], usage: { prompt_tokens: this.usage.input, completion_tokens: this.usage.output, total_tokens: this.usage.input + this.usage.output } };
+    if (this.protocol === 'chat-completions') return { id: this.responseId, object: 'chat.completion', model: this.model, choices: [{ index: 0, message: { role: 'assistant', content: this.text || null, ...(this.tools.size ? { tool_calls: [...this.tools.values()].map(tool => ({ id: tool.id, type: 'function', function: { name: tool.name, arguments: tool.arguments } })) } : {}), ...(Object.keys(this.reasoning).length ? { reasoning_content: this.reasoning.thinking ?? '', reasoning_signature: this.reasoning.type==='responses-reasoning' ? this.opaque.encode(this.reasoning) : this.reasoning.signature } : {}) }, finish_reason: this.tools.size ? 'tool_calls' : this.reason === 'length' || this.reason === 'max_tokens' ? 'length' : 'stop' }], usage: { prompt_tokens: this.usage.input, ...(!reportCache||this.usage.cache===undefined?{}:{prompt_tokens_details:{cached_tokens:this.usage.cache}}), completion_tokens: this.usage.output, total_tokens: this.usage.input + this.usage.output } };
     const ordered:Array<{index:number;part:ProtocolJson}>=[];
     for(const block of this.reasoningBlocks) ordered.push({index:block.index,part:(block.value.type==='responses-reasoning'||block.value.type==='gemini-tool-signature')?{type:'redacted_thinking',data:this.opaque.encode(block.value)}:block.value});
     for(const message of this.messages) ordered.push({index:message.index,part:{type:'text',text:message.text}});
@@ -602,13 +603,13 @@ class Output {
   }
   error(cause: unknown): string { const error = modelFailure(cause); return this.protocol === 'responses' ? this.event('response.failed', { response: { id: this.responseId, object: 'response', status: 'failed', error } }) : this.protocol === 'anthropic-messages' ? this.event('error', { error: { type: 'api_error', ...error } }) : `data: ${JSON.stringify({ error })}\n\n`; }
 }
-export async function translateResponse(response: Response, from: ModelProtocol, to: ModelProtocol, options: { model: string; stream: boolean; request: ProtocolJson; opaque: OpaqueReasoning; signal: AbortSignal; onStreamError?: (error: unknown) => void }): Promise<Response> {
+export async function translateResponse(response: Response, from: ModelProtocol, to: ModelProtocol, options: { model: string; stream: boolean; request: ProtocolJson; opaque: OpaqueReasoning; signal: AbortSignal; reportCache?:boolean; onStreamError?: (error: unknown) => void }): Promise<Response> {
   if (to === 'gemini') throw new ModelAccessError('model_protocol_unsupported', 'Gemini 只作为自定义供应商的上游协议，不作为执行器入口。', 400);
   if (from === to) return response;
   const bindings=to==='responses'?toolBindings(options.request):new Map<string,ToolBinding>();
   const customTools = new Set([...bindings].filter(([,binding])=>binding.custom).map(([wireName])=>wireName));
   const output = new Output(to, options.model, options.opaque, customTools,bindings);
-  if (!options.stream) { for await (const value of decodeEvents(response, from)) output.accept(value); return Response.json(output.json()); }
+  if (!options.stream) { for await (const value of decodeEvents(response, from,options.reportCache)) output.accept(value); return Response.json(output.json(options.reportCache)); }
   const encoder = new TextEncoder(), iterator = decodeEvents(response, from)[Symbol.asyncIterator](); let started = false, ended = false;
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Event, Input, Job } from '../domain/assistant.ts';
-import { requireThat } from '../domain/assistant.ts';
+import { applyInstruction, requireThat } from '../domain/assistant.ts';
 
 /** Only orchestration lives here. Goals and conversation histories have their own owners. */
 export function assistantStore(root: () => string) {
@@ -150,6 +150,14 @@ export function assistantStore(root: () => string) {
         };
       });
     },
+    history(before: number, after: number) {
+      return use(false, (db) =>
+        db
+          .prepare('SELECT seq,body FROM messages WHERE seq<? AND seq>=? AND pending=0 ORDER BY seq DESC LIMIT 100')
+          .all(before, after)
+          .map((row) => ({ ...decode<Event>(row), seq: Number(row.seq) })),
+      );
+    },
     instructions(goal: string) {
       return use(false, (db) =>
         db
@@ -158,7 +166,8 @@ export function assistantStore(root: () => string) {
         AND json_extract(body,'$.input.instructionGoal')=? ORDER BY seq`,
           )
           .all(goal)
-          .map((row) => decode<Event>(row).text),
+          .map((row) => decode<Event>(row))
+          .reduce(applyInstruction, [] as string[]),
       );
     },
     events(ids: string[]) {

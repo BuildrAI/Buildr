@@ -79,3 +79,24 @@ export type Job = {
 export function requireThat(condition: unknown, reason: string, status = 400): asserts condition {
   if (!condition) throw Object.assign(new Error(reason), { code: 'development_workbench_assistant_invalid', status });
 }
+
+// A correction must name the complete earlier requirement. Keep source rows
+// intact for audit. Never let a model-supplied id erase an earlier restriction.
+export function revisionOf(text: string) {
+  return /^(?:请)?(?:撤回|取消|撤销)(?:之前的|原)?(?:要求|指令)?[：:]?[「“]([^」”]+)[」”](?:[，,；;。]?(?:改为|替换为)[：:]?(.+?))?[。！!]?$/u.exec(
+    text.trim(),
+  );
+}
+export function applyInstruction(active: string[], event: Event) {
+  const edit = revisionOf(event.text);
+  if (edit) {
+    const index = active.indexOf(edit[1]!);
+    if (index >= 0 && active.lastIndexOf(edit[1]!) === index) {
+      active.splice(index, 1);
+      if (edit[2]) active.push(edit[2]);
+      return active;
+    }
+  }
+  active.push(event.text);
+  return active;
+}

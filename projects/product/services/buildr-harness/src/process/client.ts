@@ -1,3 +1,4 @@
+import {GenerationWindow} from './generation-window.ts';
 import { HarnessCallerClient } from './caller-client.ts';
 import { pendingConversationSummary } from '../domain/pending-summary.ts';
 import { conversationEventDecoder, type TransferEvent } from '../domain/conversation-transfer.ts';
@@ -385,14 +386,34 @@ export async function connectAgentProcess(input: AgentProcessConnectionOptions):
       return ['conversations.readAttachment','conversations.readDraftImage'].includes(name) ? { bytes: Buffer.from(result.base64, 'base64'), mimeType: result.mimeType, name: result.name } : withPending(result);
     };
   }
+  const windows = new GenerationWindow();
   operations.models.generate = async (value: { signal: AbortSignal } & Record<string, unknown>) => {
-    value.signal.throwIfAborted(); const requestId = randomUUID(), { signal, ...payload } = value;
+    value.signal.throwIfAborted(); const requestId = randomUUID(), { signal, onUsage, ...payload } = value;
     const current = await connected();
     if(requestedDigest&&current.identity.runtime.digest!==requestedDigest)throw new AgentServiceError('agent_process_switching','新版尚未就绪，本次模型调用未受理。',503);
     generating.set(requestId,current);
     const cancel = () => { void sendTo(current,'/cancel-generation', { requestId }).catch(() => {}); };
     signal.addEventListener('abort', cancel, { once: true });
-    try { return await sendTo(current,'/generate', { requestId, input: payload }, signal); }
+    try {
+      const prompt=payload.prompt;
+      if(typeof onUsage!=='function'||typeof prompt!=='string')return await sendTo(current,'/generate',{requestId,input:payload},signal);
+      const key=windows.key(current.identity.instanceId,payload);
+      const delta=key?windows.prepare(key,prompt):{prompt,reused:0,ticket:undefined};
+      const send=(text:string,ticket?:string)=>sendTo(current,'/generate',{requestId,input:{...payload,prompt:text},windowVersion:1,ticket},signal);
+      let result=await send(delta.prompt,delta.ticket);
+      // Only this explicit pre-dispatch miss is safe to repeat. A legacy server
+      // returns a string on the initial full request and never issues tickets.
+      const reset=!!delta.ticket && result?.windowMiss===true;
+      if(reset){signal.throwIfAborted();result=await send(prompt);}
+      if(typeof result==='string')return result;
+      if(typeof result?.text!=='string')throw new AgentServiceError('agent_operation_result_unknown','生成结果无法核实。',409);
+      if(key && result.ticket)windows.remember(key,prompt,result.ticket);
+      try { onUsage({...result.usage,reusedBytes:reset?0:delta.reused,reset}); } catch { /* diagnostic only */ }
+      return result.text;
+    } catch(error) {
+      if(error instanceof AgentServiceError)throw error;
+      throw new AgentServiceError('agent_operation_result_unknown','生成连接中断，未确认结果，不自动重发。',409);
+    }
     finally { signal.removeEventListener('abort', cancel); generating.delete(requestId); }
   };
   operations.conversations.subscribe = async (scope: string, id: string): Promise<AgentSubscription> => {

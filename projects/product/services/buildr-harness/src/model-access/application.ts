@@ -45,6 +45,8 @@ const selectionModels = (models: ModelOffering[]) => models.map(model => ({
 })).sort(byId);
 function conflict(actual: string, expected: string | undefined) { if (expected !== undefined && expected !== actual) throw new ModelAccessError('model_revision_conflict', '模型供应商已变化，请刷新后重试。'); }
 interface Stored { version: 1; accounts: ModelAccountView[]; preferences?:Record<string,Record<string,ModelPreference>>; removedProviders?:string[] }
+export type GenerationUsage = { input?:number; cached?:number; reusedBytes?:number; reset?:boolean };
+type GenerationInput = ModelLeaseInput & { imageDataUrl?: string; prompt: string; signal: AbortSignal; reasoningEffort?: string; onUsage?:(usage:GenerationUsage)=>void };
 interface LeaseRecord { view: ModelGatewayLease; input: ModelLeaseInput; tokenHash: string; requests: Map<AbortController,string>; toolSignatures?: Map<string,string>; cancelledRun?:string; streamFailure?:{code:string;message:string;runId:string} }
 
 /** Owns metadata and local routes. Upstream credentials stay inside provider runtimes. */
@@ -868,7 +870,7 @@ export class ModelAccessApplication {
     const view: ModelGatewayLease = { identity, baseUrl: baseUrl + '/v1', apiKey: token, model: `buildr-${identity.slice(0,32)}`, offering: structuredClone(offering), accountId: account.id, accountLabel: account.accountLabel || account.label, provider: account.provider };
     const lease: LeaseRecord = { view, input: { ...input, expectedIdentity: account.identity }, tokenHash: digest(token), requests: new Map() }; this.leasesByToken.set(lease.tokenHash,lease); this.leasesByIdentity.set(identity,lease); return structuredClone(view);
   }
-  async generate(input: ModelLeaseInput & { imageDataUrl?: string; prompt: string; signal: AbortSignal; reasoningEffort?: string }): Promise<string> {
+  async generate(input: GenerationInput): Promise<string> {
     input.signal.throwIfAborted();
     const lease = await this.createLease(input);
     try {
@@ -904,6 +906,9 @@ export class ModelAccessApplication {
       if (result?.choices?.length !== 1 || message?.tool_calls?.length || message?.function_call || result.choices[0].finish_reason === 'length' || typeof message?.content !== 'string' || !message.content.trim()) {
         throw new ModelAccessError('model_generation_output_invalid','模型未返回完整的纯文本结果。',502);
       }
+      const tokens=result.usage?.prompt_tokens, cached=result.usage?.prompt_tokens_details?.cached_tokens;
+      try { input.onUsage?.({input:Number.isSafeInteger(tokens)&&tokens>0?tokens:undefined,
+        cached:Number.isSafeInteger(cached)&&cached>=0&&cached<=tokens?cached:undefined}); } catch { /* telemetry cannot invalidate an answer */ }
       return message.content;
     } finally { this.release(lease.identity); }
   }
@@ -990,7 +995,7 @@ export class ModelAccessApplication {
       }
       const guarded=guardToolArgumentStream(upstream,upstreamProtocol,error=>{lease!.streamFailure={...modelFailure(error),runId:binding.runId};upstreamController.abort();});
       phase = 'response-translation';
-      const response = await translateResponse(guarded,upstreamProtocol,protocol,{model:lease.view.model,stream:body.stream===true,request:body,opaque,signal:controller.signal,onStreamError:error=>reportFailure(error,'response-stream')});
+      const response = await translateResponse(guarded,upstreamProtocol,protocol,{reportCache:typeof (binding as GenerationInput).onUsage==='function',model:lease.view.model,stream:body.stream===true,request:body,opaque,signal:controller.signal,onStreamError:error=>reportFailure(error,'response-stream')});
       if (!response.body) throw new ModelAccessError('model_response_empty','模型服务返回空响应。',502);
       res.writeHead(response.status,{'Content-Type':response.headers.get('content-type') || 'application/json','Cache-Control':'no-store'});
       const reader = response.body.getReader();
@@ -1046,7 +1051,7 @@ export function createModelAccess(options: ModelAccessOptions) {
     catalog: { list: () => application.catalog() },
     activity: () => application.activity(),
     freezeMetadata: (value = true) => application.freezeMetadata(value),
-    generate: (input: ModelLeaseInput & {imageDataUrl?:string;prompt:string;signal:AbortSignal;reasoningEffort?:string}) => application.generate(input),
+    generate: (input: GenerationInput) => application.generate(input),
     leases: { rebindReasoning:(from:string,to:string,value:string)=>application.rebindReasoning(from,to,value), stopRun:(conversationId:string,runId:string)=>application.stopRun(conversationId,runId), streamFailure:(conversationId:string,runId:string)=>application.streamFailure(conversationId,runId), hasActiveRequests:(identity:string)=>application.hasActiveRequests(identity), create: (input:ModelLeaseInput) => application.createLease(input), release: (identity:string) => application.release(identity), updateRun:(identity:string,runId:string)=>application.updateRun(identity,runId) },
     releaseIdleRuntimes: () => application.releaseIdleRuntimes(),
     close: () => application.close(),

@@ -1,3 +1,4 @@
+import {GenerationWindow} from './generation-window.ts';
 import {agentRuntimeStatus} from '../interfaces/http/runtime-status.ts';
 import {HarnessWebEndpoint} from './web-endpoint.ts';
 import {connectHarnessProcess} from './client.ts';
@@ -128,6 +129,7 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
       }
     })().finally(() => { recovering = false; });
   }
+  const windows = new GenerationWindow();
   const generations = new Map<string, AbortController>();
   function waitingForProgramUpgrade(): boolean {
     return pending?.state === 'waiting' && service.programUpgradeBusy();
@@ -518,7 +520,14 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
         if (typeof input.requestId !== 'string' || generations.has(input.requestId)) throw new AgentServiceError('agent_generation_conflict', '模型调用身份已占用。', 409);
         const controller = new AbortController(); generations.set(input.requestId, controller);
         const disconnected = () => { if(!res.writableEnded)controller.abort(); }; res.once('close',disconnected);
-        try { json(res, 200, await service.models.generate({ ...input.input, signal: controller.signal })); }
+        try {
+          const key=input.windowVersion===1 ? windows.key(caller?.fingerprint??'owner',input.input) : undefined;
+          const prompt=input.ticket===undefined ? input.input.prompt : key && windows.restore(key,input.ticket,input.input.prompt);
+          if(typeof prompt!=='string'){json(res,200,{windowMiss:true});return;}
+          let usage:unknown;
+          const text=await service.models.generate({...input.input,prompt,signal:controller.signal,onUsage:input.windowVersion===1 ? value=>{usage=value;} : undefined});
+          json(res,200,input.windowVersion===1?{text,usage,ticket:key && windows.remember(key,prompt)}:text);
+        }
         finally { res.removeListener('close',disconnected); generations.delete(input.requestId); }
         return;
       }

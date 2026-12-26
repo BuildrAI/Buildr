@@ -143,3 +143,30 @@ test('custom accounts stream tools and cancellation through the local gateway wi
   assert.equal(late.status, 409);
   assert.ok(!JSON.stringify(access.accounts.list()).includes('sk-upstream'));
 });
+
+test('generation delta is exact, isolated, expiring and excludes current material',async t=>{
+  const {GenerationWindow}=await import('../../src/process/generation-window.ts');
+  t.mock.timers.enable({apis:['Date'],now:100});
+  const client=new GenerationWindow(), server=new GenerationWindow();
+  const model={agentId:'buildr-assistant',modelId:'m',accountId:'a',expectedIdentity:'user',promptCacheKey:'b'.repeat(32)};
+  const key=client.key('generation',model)!;
+  const first='前缀😀\n\n历史\n\n附件ABC';
+  client.remember(key,first,server.remember(key,first));
+  const next='前缀😀\n\n历史\n\n新历史\n\n当前';
+  const d=client.prepare(key,next);assert.equal(d.prompt,'新历史\n\n当前');assert.equal(server.restore(key,d.ticket,d.prompt),next);
+  assert.equal(server.restore(key,'wrong',d.prompt),undefined);
+  assert.equal(client.prepare(key,'压缩后').reused,0);
+  for(const k of [client.key('other',model),client.key('generation',{...model,modelId:'other'}),client.key('generation',{...model,expectedIdentity:'other'}),client.key('generation',{...model,promptCacheKey:'c'.repeat(32)})])assert.equal(client.prepare(k!,next).reused,0);
+  t.mock.timers.tick(300001);assert.equal(server.restore(key,d.ticket,d.prompt),undefined);
+});
+
+test('usage translation preserves a missing read count, zero, and inclusive input totals',async()=>{
+  const {translateResponse}=await import('../../src/model-access/protocols.ts');
+  const options={reportCache:true,model:'local',stream:false,request:{},opaque:{encode:()=>'',decode:()=>({})},signal:new AbortController().signal};
+  for(const cached of [undefined,0,75]){
+    const res=await translateResponse(Response.json({output:[],usage:{input_tokens:100,input_tokens_details:{cached_tokens:cached}}}),'responses','chat-completions',options);
+    const {usage}=await res.json();assert.equal(usage.prompt_tokens,100);assert.equal(usage.prompt_tokens_details?.cached_tokens,cached);
+  }
+  const response=await translateResponse(Response.json({content:[],usage:{input_tokens:20,cache_creation_input_tokens:5,cache_read_input_tokens:75}}),'anthropic-messages','chat-completions',options);
+  const {usage}=await response.json();assert.equal(usage.prompt_tokens,100);assert.equal(usage.prompt_tokens_details.cached_tokens,75);
+});

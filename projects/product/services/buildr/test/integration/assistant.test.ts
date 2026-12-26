@@ -428,6 +428,12 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
                     : JSON.stringify({ verdict: 'deliver', summary: '已核对测试证据' });
               return Response.json({
                 id: 'result',
+                usage: {
+                  prompt_tokens: 200,
+                  ...(role === 'check'
+                    ? {}
+                    : { prompt_tokens_details: { cached_tokens: role === 'answer' ? 150 : 0 } }),
+                },
                 model: 'local',
                 object: 'chat.completion',
                 choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
@@ -483,6 +489,12 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
   const state = app.view();
   assert.equal(state.jobs[0]?.phase, 'delivered', JSON.stringify(state.messages.map((e) => e.text)));
   assert.deepEqual([...roles], ['answer', 'decision', 'check']);
+  const diag = app.diagnostics();
+  assert.equal(diag.answer!.hitRate, 0.75);
+  assert.equal(diag.decision!.hitRate, 0);
+  assert.equal(diag.check!.hitRate, null);
+  assert.equal(diag.check!.cacheMissing, 1);
+  assert.doesNotMatch(JSON.stringify(diag), /检查说明|ATTACHMENT/);
   assert.equal(ex.sends.length, 1);
   const original = service.conversations.read(scope, state.jobs[0].conversation!);
   assert.ok(original.entries.find((e) => e.role === 'user')?.attachments?.length);
@@ -802,4 +814,61 @@ test('旧批次已经完成时不再触碰工作台目标', (t) => {
     store.batch(stamp, events, true, () => assert.fail('旧决策不得更新目标')),
     false,
   );
+});
+
+test('目标指令更正后重启，撤回不变成反向授权，原文仍可查', async (t) => {
+  const { app, input, goals, scope, controls, steps, open, root, prompts } = fixture(t);
+  const g = goals.create({ title: '检查甲', expected: '检查', workspaceIds: [scope], requestId: 'req' });
+  const ask = (text: string) => ({ ...input(text), goal: g.id, goalRevision: g.revision });
+  controls.actions = [];
+  const first = ask('只读核对');
+  controls.ids = [first.id];
+  app.accept(first);
+  await steps(1);
+  controls.ids = [];
+  app.accept(ask('撤回「只读核对」，改为只看文档'));
+  await steps(1);
+  const store = assistantStore(() => root);
+  assert.deepEqual(store.instructions(g.id), ['只看文档']);
+  const next = open();
+  next.accept(ask('撤回「只看文档」'));
+  await next.step();
+  assert.deepEqual(store.instructions(g.id), []);
+  assert.equal(store.events([first.id])[0].text, first.text);
+  assert.match(prompts.at(-1)!, /撤回不代表反向授权/);
+});
+
+test('独立水位只读新增历史，压缩、身份变化和清空后重建', async () => {
+  const { assistantWindows } = await import('../../src/modules/workbench/application/assistant-window.ts');
+  const w = assistantWindows(),
+    reads: number[] = [];
+  const all = Array.from({ length: 220 }, (_, i) => ({
+    seq: i + 1,
+    id: String(i),
+    role: 'user' as const,
+    text: '文'.repeat(20),
+    at: i,
+  }));
+  const read = (before: number, after: number) => {
+    reads.push(after);
+    return all
+      .filter((e) => e.seq < before && e.seq >= after)
+      .reverse()
+      .slice(0, 100);
+  };
+  const view = (role: 'answer' | 'decision', id: string, n: number, size = 60000) =>
+    w.recent(role, id, n, size, read, () => true);
+  assert.equal(view('answer', 'A', 204).length, 203);
+  assert.equal(view('answer', 'A', 206).length, 205);
+  assert.equal(reads.at(-1), 204);
+  assert.deepEqual(view('decision', 'A', 206), view('answer', 'A', 206));
+  assert.equal(reads.at(-1), 0);
+  assert.ok(view('answer', 'A', 207, 500).length < 6);
+  assert.ok(w.diagnostics().answer!.compactions > 0);
+  assert.equal(view('answer', 'A', 208).length, 207);
+  view('answer', 'B', 209);
+  assert.equal(reads.at(-1), 0);
+  w.clear();
+  view('answer', 'B', 210);
+  assert.equal(reads.at(-1), 0);
 });
