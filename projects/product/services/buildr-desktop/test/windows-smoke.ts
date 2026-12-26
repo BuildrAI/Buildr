@@ -1,6 +1,7 @@
 // Run only against a freshly unpacked candidate on a disposable Windows x64 runner.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import { prepareUpdate } from '../update.ts';
 
 if (process.platform !== 'win32' || process.arch !== 'x64' || !process.argv[2])
   throw Error('Windows x64: node test/windows-smoke.ts <Buildr.exe>');
-const { _electron } = createRequire(path.resolve(import.meta.dirname, '../../buildr/package.json'))(
+const { chromium } = createRequire(path.resolve(import.meta.dirname, '../../buildr/package.json'))(
   'playwright-core',
 );
 const executablePath = fs.realpathSync(process.argv[2]);
@@ -60,10 +61,25 @@ deadline.unref();
 let original: number | undefined;
 for (const restart of [false, true]) {
   console.log(restart ? 'Reopen' : 'First launch');
-  const desktop = await _electron.launch({ executablePath, env, timeout: 30000 });
+  const logFile = path.join(root, `electron-${restart}.log`);
+  const log = fs.openSync(logFile, 'w');
+  const child = spawn(executablePath, ['--remote-debugging-port=0'], { env, stdio: ['ignore', log, log] });
+  fs.closeSync(log);
+  assert.ok(child.pid);
+  const end = Date.now() + 30000;
+  let endpoint: string | undefined;
+  while (!endpoint && Date.now() < end) {
+    await delay(250);
+    endpoint = fs
+      .readFileSync(logFile, 'utf8')
+      .match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[a-f0-9-]+)/)?.[1];
+  }
+  assert.ok(endpoint, 'No local DevTools endpoint');
+  const desktop = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
+  const context = desktop.contexts()[0];
   try {
     console.log('Electron launched');
-    const page = await desktop.firstWindow({ timeout: 30000 });
+    const page = context.pages()[0] || (await context.waitForEvent('page', { timeout: 30000 }));
     console.log('Window created');
     await page.waitForURL('buildr://desktop/**', { timeout: 75000 });
     console.log('Local URL loaded');
@@ -78,7 +94,7 @@ for (const restart of [false, true]) {
       original = state.pid;
       execFileSync(executablePath, [], { env, timeout: 15000, stdio: 'ignore' });
       console.log('Second instance returned');
-      assert.equal(desktop.windows().length, 1);
+      assert.equal(context.pages().length, 1);
     } else {
       assert.equal(state.pid, original);
       await prepareUpdate(target, state.backend);
@@ -90,10 +106,12 @@ for (const restart of [false, true]) {
     throw error;
   } finally {
     console.log('Closing test window');
-    await desktop.evaluate(({ dialog }: any) => {
-      dialog.showMessageBoxSync = () => 1;
-    });
     await desktop.close();
+    execFileSync(
+      'pwsh',
+      ['-NoProfile', '-File', path.join(import.meta.dirname, 'windows-close.ps1'), String(child.pid)],
+      { stdio: 'inherit', timeout: 30000 },
+    );
     console.log('Window closed');
   }
 }
