@@ -6,7 +6,7 @@ import { SERVICE_RUNTIME_MODULE } from '../modules/service-runtime/module.ts';
 import { createMySqlQueryModule } from '../modules/mysql-query/module.ts';
 import { createCodeModule, CODE_GENERATION_APPLICATION, CODE_SOURCE_CONTROL_OBSERVATIONS } from '../modules/code/module.ts';
 import { AGENT_SERVICE_APPLICATION, createAgentServiceModule } from '../modules/agent-service/module.ts';
-import { createWorkbenchModule } from '../modules/workbench/module.ts';
+import { createWorkbenchModule, WORKBENCH_APPLICATION } from '../modules/workbench/module.ts';
 import { createKnowledgeModule } from '../modules/knowledge/module.ts';
 import { createRuntimeInfrastructure } from './runtime-infrastructure.ts';
 import { createDevelopmentCliModule } from './cli/dev.ts';
@@ -72,7 +72,8 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
   registry.install(createOpenSpecModule(runtime));
   registry.install(TASK_MODULE);
   const workbenchProfile = () => webProfileContract.resolveWebProfile(readProfileProductIdentity());
-  registry.install(createWorkbenchModule(() => workbenchProfile().dataRoot, () => verifiedBuildrWebOrigin(workbenchProfile())));
+  registry.install(createWorkbenchModule(() => workbenchProfile().dataRoot, () => verifiedBuildrWebOrigin(workbenchProfile()),
+    () => registry.provide(AGENT_SERVICE_APPLICATION).assistantPort()));
   registry.install(createWorktreeProviderModule(runtime));
   registry.install(TASK_COMMITS_MODULE);
   registry.install(TASK_CHANGED_FILES_MODULE);
@@ -114,6 +115,7 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
     // update may replace this source installation immediately after the receipt.
     try { await registry.provide(AGENT_SERVICE_APPLICATION).start(); }
     catch (error) { warnRecoveryFailure(error); }
+    registry.provide(WORKBENCH_APPLICATION).assistant.start();
     try {
       const profile=webProfileContract.resolveWebProfile(readCurrentProductIdentity());
       const roots=registry.provide(WORKSPACE_APPLICATION).listRegisteredWorkspaces().workspaces.filter((entry:any)=>entry.registryScope!=='shared'&&entry.workspace?.id).map((entry:any)=>entry.rootPath);
@@ -121,6 +123,7 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
       for(const diagnostic of result.diagnostics)console.warn('旧智能体接入清理未完成：',diagnostic.path,diagnostic.message);
     } catch { console.warn('旧智能体接入清理未完成，其他功能可继续使用。'); }
   }, closeResources: async () => {
+    registry.provide(WORKBENCH_APPLICATION).assistant.stop();
     await registry.provide(CODE_SOURCE_CONTROL_OBSERVATIONS).close();
     registry.provide(CODE_GENERATION_APPLICATION).close();
     registry.provide(CONNECTION_SKILLS_APPLICATION).close();

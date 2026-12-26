@@ -1,3 +1,4 @@
+import type { createAssistant } from '../application/assistant.ts';
 import { createDevelopmentWorkbench, sessionTarget, workTaskError } from '../application/development-workbench.ts';
 import { cindyWorkbenchAction, taskDraftUnsupported } from '../infrastructure/cindy-workbench.ts';
 
@@ -18,10 +19,27 @@ function readListQuery(searchParams: URLSearchParams): Record<string, string | n
   return { ...query, limit: Number(limit) };
 }
 
-export function developmentWorkbenchHttp(application: Application, cindy = cindyWorkbenchAction) {
+export function developmentWorkbenchHttp(application: Application, cindy = cindyWorkbenchAction, assistant?: ReturnType<typeof createAssistant>) {
   return {
     id: 'development-workbench.http',
     async handleTopLevel({ request, pathname, searchParams, trustedOrigin, webProfile, authorizeRead, authorizeWrite, readJsonBody }: any) {
+      if (assistant && pathname.startsWith('/api/v1/development-workbench/assistant/')) {
+        const action = pathname.slice('/api/v1/development-workbench/assistant/'.length);
+        if (request.method === 'GET') {
+          authorizeRead();
+          if (action === 'choices') return { status:200, body:await assistant.choices() };
+          if (action === 'state') {
+            const before = searchParams.has('before') ? Number(searchParams.get('before')) : undefined;
+            if (before !== undefined && (!Number.isSafeInteger(before) || before <= 0)) throw workTaskError('请提供有效的历史位置。');
+            return { status:200, body:assistant.view(before) };
+          }
+        } else if (request.method === 'POST') {
+          authorizeWrite();
+          if (action === 'messages') return { status:202, body:assistant.accept(await readJsonBody(7*1024*1024)) };
+          if (action === 'control') return { status:200, body:await assistant.control(await readJsonBody(131072)) };
+        }
+        return null;
+      }
       if (pathname === '/api/v1/development-workbench/formal-task-links' && request.method === 'GET') {
         authorizeRead();
         if (searchParams.size !== 2) throw workTaskError('请提供一个工作空间和一个正式任务编码。');

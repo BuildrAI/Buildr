@@ -1,3 +1,5 @@
+import { createAssistant } from './application/assistant.ts';
+import type { AssistantPort } from './application/assistant-contract.ts';
 import { lstatSync, realpathSync } from 'node:fs';
 import { materialError } from './application/development-workbench-material.ts';
 import { createDevelopmentWorkbench } from './application/development-workbench.ts';
@@ -9,7 +11,7 @@ import { createWorkbenchApplication } from './application/workbench-application.
 import { createWorkbenchHttpContribution } from './interfaces/http/workbench-http.ts';
 import { createWorkbenchCliContributions } from './interfaces/cli/workbench-cli.ts';
 export const WORKBENCH_APPLICATION = 'workbench.application';
-export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: () => Promise<string | null>) {
+export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: () => Promise<string | null>, connect: () => Promise<AssistantPort>) {
   return Object.freeze({
     id: 'workbench',
     requires: [TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION, WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
@@ -57,8 +59,10 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
         }
         return Array.from(seen, ([id, name]) => ({ id, name }));
       });
-      return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: application }, contributions: {
-        http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development)],
+      const assistant = createAssistant(dataRoot,development,() => requires[WORKSPACE_APPLICATION]
+        .listRegisteredWorkspaces().workspaces.filter((entry:any) => entry.status === 'ready').map((entry:any) => entry.workspace?.id).filter(Boolean),connect);
+      return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: { ...application,assistant } }, contributions: {
+        http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development,undefined,assistant)],
         cli: [...createWorkbenchCliContributions(application), developmentWorkbenchCli(development, verifyWebOrigin)],
       } });
     },

@@ -1,0 +1,110 @@
+import { randomUUID } from 'node:crypto';
+import type { AssistantPort, FileInput, Goals, Input, Job } from './assistant-contract.ts';
+import { canGenerate, diagnostic, incoming, requireThat } from './assistant-contract.ts';
+import { assistantStore } from '../persistence/assistant-store.ts';
+import { planBatch } from './assistant-planner.ts';
+import { advance } from './assistant-execution.ts';
+
+export type AssistantAction = { action: 'pause'|'resume'|'cancel'|'archive'|'reply'; id: string; version: number; request?: string; answer?: unknown };
+export function createAssistant(root: () => string, goals: Goals, scopes: () => string[], connect: () => Promise<AssistantPort>) {
+  const store = assistantStore(root);
+  let timer: NodeJS.Timeout | undefined;
+  let planning: Promise<void> | undefined, cursor = 0, stopped = false, issue = '';
+  const polling = new Map<string,Promise<void>>();
+  const accept = (raw: Input & { file?: FileInput }) => {
+    const input = incoming(raw);
+    const data = raw.file && Buffer.from(raw.file.data,'base64');
+    requireThat(!data || data.byteLength <= 4*1024*1024, '附件超过 4 MiB。');
+    store.accept(input,data,() => {
+      requireThat(input.scopes.every(id => scopes().includes(id)), '只能使用已登记且可用的工作空间。');
+      if (input.goal) {
+        const goal = goals.read(input.goal);
+        requireThat(goal.revision === input.goalRevision, '目标已变化，请刷新。',409);
+        if (input.material) requireThat(goal.materials?.some(m => m.id === input.material && m.workspaceId === input.scopes[0]), '所选资料不属于目标工作空间。');
+      }
+      if (input.task) {
+        const job = store.get(input.task);
+        requireThat(job.goal === input.goal && input.scopes.length === 1 && job.scope === input.scopes[0], '执行范围与原任务不一致。',409);
+      }
+    });
+    return { id:input.id };
+  };
+  async function choices() {
+    const port = await connect();
+    const [{ models },{ connections }] = await Promise.all([port.catalog(),port.connections.list()]);
+    return { models:models.filter(m => m.available).map(m => ({ id:m.id, identity:m.accountIdentity,
+      label:`${m.accountLabel} · ${m.label}`, chat:canGenerate(m), efforts:m.reasoningEfforts ?? [],
+      executors: connections.filter(c => {
+        if (!c.enabled || c.sendGate?.state === 'paused' || !c.capabilities.text) return false;
+        const declared = m.executorCompatibility?.find(item => item.connectionId === c.id);
+        if (declared) return declared.compatible;
+        if (m.sharing?.kind === 'executor-exclusive') return m.sharing.executors.includes(c.id);
+        return c.modelPolicy?.native?.sourceProviders.includes(m.provider) || !c.modelPolicy?.native?.exclusive && !!c.modelPolicy?.gateway && m.inference !== 'none';
+      }).map(c => ({ id:c.id,label:c.label })) })) };
+  }
+  function view(before?: number) {
+    const { messages,jobs,pending,earlier } = store.view(before);
+    return { messages:messages.map(({input,...event}) => ({ ...event, fileName:input?.file?.name })), pending,earlier,issue,
+      jobs:jobs.map(({prompt,selection,assistant,request,fileSource,...job}) => ({...job, model:selection.model, connection:selection.connection})) };
+  }
+  async function control(input: AssistantAction) {
+    requireThat(input && typeof input.id === 'string','请选择执行任务。');
+    const job = store.get(input.id);
+    requireThat(job.version === input.version && !job.archived,'执行任务已变化，请核对。',409);
+    if (input.action === 'pause' || input.action === 'resume') {
+      requireThat(!job.cancelled && !job.stopping && job.phase !== 'sending' && job.paused !== (input.action === 'pause'), '当前无法切换跟进状态。',409);
+      job.paused = input.action === 'pause';
+      store.save(job,job.paused ? '已暂停助手跟进；原对话仍可工作。' : '已恢复跟进，将先核对原执行。');
+    } else if (input.action === 'cancel' || input.action === 'archive') {
+      requireThat(!job.stopping && !['sending','unknown'].includes(job.phase), '原操作结果待核对，未发起新操作。',409);
+      const c = (await connect()).conversations;
+      const current = job.conversation ? await c.read(job.scope,job.conversation) : undefined;
+      requireThat(!current || current.revision === job.revision && current.workspaceId === job.scope && current.id === job.conversation, '原对话已变化，未处理。',409);
+      const busy = current && (current.requests.length || current.pendingSend || [current.run,...(current.retainedRuns ?? [])].some(r => r &&
+        (!['stopped','failed','completed'].includes(r.status) || r.tools.some(t => t.status !== 'completed'))));
+      if (input.action === 'archive') {
+        requireThat(!busy && ['delivered','cancelled','blocked'].includes(job.phase), '请先核对在途执行与待答问题。',409);
+        job.archived = true; store.save(job,'已归档执行记录，原对话与工作空间成果保留。');
+      } else if (current && busy) {
+        job.stopping = randomUUID(); job.paused = false;
+        job.detail = '已请求停止，等待原对话确认。'; store.save(job,job.detail);
+        await c.stopAll(job.scope,current.id,{ expectedRevision:current.revision, clientRequestId:job.stopping });
+      } else {
+        job.cancelled = true; job.phase = 'cancelled'; job.detail = '已取消助手任务，未删除成果。'; store.save(job,job.detail);
+      }
+    } else {
+      const req = job.requests.find(r => r.id === input.request);
+      requireThat(input.action === 'reply' && !job.stopping && req && job.conversation && req.conversationId === job.conversation &&
+        req.workspaceId === job.scope && job.revision, '请在原问题卡片回答。',409);
+      const c = (await connect()).conversations;
+      const current = await c.read(job.scope,job.conversation);
+      requireThat(current.revision === job.revision && current.requests.some(r => r.id === req.id && r.runId === req.runId &&
+        r.participantId === req.participantId && r.generation === req.generation), '原问题已变化，未提交回答。',409);
+      await c.reply(job.scope,job.conversation,req.id,{ expectedRevision:job.revision,runId:req.runId,participantId:req.participantId,
+        generation:req.generation,answer:input.answer });
+    }
+    return { id:job.id };
+  }
+  const problem = (error: unknown) => { issue = diagnostic(error); };
+  // One writer per task, independently of the main reply, with a rotating read
+  // cursor so a long-running or waiting job cannot starve other conversations.
+  function tick() {
+    if (stopped || !store.exists()) return;
+    try {
+      const inbox = store.inbox();
+      if (!planning && inbox.events.length) planning = connect().then(port => planBatch(store,goals,port)).catch(problem).finally(() => { planning = undefined; });
+      const jobs = store.jobs().filter(j => !j.archived && !j.paused && (!j.cancelled || j.stopping));
+      let slots = 4 - jobs.filter(j => ['sending','running','unknown'].includes(j.phase)).length;
+      for (let n = 0; n < jobs.length && polling.size < 4; n++) {
+        const job = jobs[cursor++ % jobs.length]!;
+        if (polling.has(job.id) || job.phase === 'queued' && (inbox.events.length || slots-- <= 0)) continue;
+        polling.set(job.id,connect().then(port => advance({store,goals,port,scopes},job)).catch(problem).finally(() => polling.delete(job.id)));
+      }
+    } catch (error) { problem(error); }
+  }
+  return { view,choices,accept,control,
+    start() { if (!timer) { stopped = false; timer = setInterval(tick,2000); timer.unref(); tick(); } },
+    stop() { stopped = true; clearInterval(timer); timer = undefined; },
+    async step() { tick(); await Promise.all([planning,...polling.values()]); },
+  };
+}

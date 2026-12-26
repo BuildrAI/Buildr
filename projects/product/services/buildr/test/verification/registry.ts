@@ -638,6 +638,7 @@ export const INTEGRATION_PRIMARY_SLICES: any = Object.freeze([
     'test/integration/task-parent-history-migration.test.ts',
     'test/integration/task-pre-create-git-capability-graph.test.ts',
     'test/integration/task-record-http-contract.test.ts',
+    'test/integration/assistant.test.ts',
     'test/integration/workbench-application.test.ts',
     'test/integration/workbench-http-contract.test.ts',
   ], { schedulingCostMs: 72000, args: ['--test-concurrency=3'], contexts: [TASK_LIFECYCLE_CONTEXT_KEY] }),
