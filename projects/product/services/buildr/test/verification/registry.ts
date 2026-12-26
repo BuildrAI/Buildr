@@ -738,6 +738,7 @@ export const INTEGRATION_PRIMARY_SLICES: any = Object.freeze([
     'test/integration/docs-quality.test.ts',
   ], { schedulingCostMs: 64000, args: ['--test-concurrency=3'] }),
   integrationSlice('integration-release', [
+    'test/integration/desktop-macos-release.test.ts',
     'test/integration/open-source-release-filesystem.test.ts',
     'test/integration/product-installation-identity.test.ts',
     'test/integration/development-runtime-inputs.test.ts',

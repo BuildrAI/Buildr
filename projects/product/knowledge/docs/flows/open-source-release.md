@@ -4,8 +4,10 @@
 
 发布 Buildr、候选版或 RC 默认仅为 BuildrAI/Buildr 的 GitHub Pre-release，不触发 npm 或插件。公开仓库的预发布任何人可下载。准备与公开分开。
 
-1. 在干净的固定提交按 Desktop README 配置长期 Ed25519 公钥，执行 `npm run package:dmg`，单独运行 `node sign-update.ts` 从标准输入读取匹配私钥。仅签名步骤允许访问私钥。核对公钥指纹与已安装版本一致，不用演练密钥发行。DMG、SHA256SUMS、同源 ZIP 和 desktop-update.json 四项一并公开和回读，source.json 留在本地。版本取 Desktop package.json，不改 CLI 版本。核对产物、许可、安装及升级，记录同一 DMG 的 SHA-256、提交与实测范围。
-2. 在仓库根执行 `node skills/buildr-release/scripts/desktop-release.ts check`。本地演练包不得公开。核对真实 GitHub 账号、仓库、版本、提交、标签、摘要及发布说明，获得准确公开授权。
+同一桌面版本可从同一提交分别发布，按获准架构独立核验。Apple 芯片版沿用 `desktop-v<版本>`；Intel 使用 `desktop-x64-v<版本>`，不会改变同版的 Apple 芯片标签或触发另一架构更新。
+
+1. 在干净的固定提交按 [Desktop README](../../../services/buildr-desktop/README.md) 配置长期 Ed25519 公钥。以下以 Intel 为例，Apple 芯片将 `x64` 换成 `arm64`。执行 `npm run package:dmg -- --arch=x64`，单独运行 `node sign-update.ts --arch=x64` 从标准输入读取匹配私钥。仅签名步骤允许访问私钥。核对公钥指纹与已安装版本一致，不用演练密钥发行。DMG、摘要、同源 ZIP 和签名清单四项一并公开和回读，Intel 使用 `SHA256SUMS-x64` 和 `desktop-update-x64.json`，Apple 芯片使用 `SHA256SUMS` 和 `desktop-update.json`。`source.json` 留在本地。版本取 Desktop package.json，不改 CLI 版本。核对产物、许可、安装及升级，记录同一 DMG 的 SHA-256、提交与实测范围。
+2. 在仓库根执行 `node skills/buildr-release/scripts/desktop-release.ts --arch=x64 check`，后续 `publish`、`readback` 同样在动作前指定架构；发布脚本省略架构时保持原 arm64 行为。本地演练包不得公开。核对真实 GitHub 账号、仓库、版本、提交、标签、摘要及发布说明，获得准确公开授权。
 3. 同一脚本 `publish <完整提交> <DMG摘要> <更新说明文件>` 仅发布验收原包。不得覆盖标签、替换资产或标为 Latest。公开前确认自动源码归档可以公开。
 4. 自动下载回读。网络中断或结果未知先查看远端标签、草稿与资产，只用 `readback <完整提交> <DMG摘要>` 核对，不重发。缺项单独处理。浏览器真实下载、保留隔离属性的另一台 Mac 安装结果另记，不以脚本回读代替。
 

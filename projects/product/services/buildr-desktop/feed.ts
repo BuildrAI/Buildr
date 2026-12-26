@@ -2,6 +2,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { macArch, macFiles, macTagPrefix, type MacArch } from './macos.ts';
 
 const repo = 'BuildrAI/Buildr';
 const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
@@ -15,8 +16,9 @@ export function newer(a: string, b: string) {
       .find((n) => n !== 0) ?? 0) > 0
   );
 }
-export const zipName = (version: string) => `Buildr-${version}-arm64.zip`;
-export function manifest(version: string, sha256: string, size: number) {
+// The existing release checker calls these helpers without an architecture.
+export const zipName = (version: string, arch: MacArch = 'arm64') => macFiles(version, arch).zip;
+export function manifest(version: string, sha256: string, size: number, arch: MacArch = 'arm64') {
   if (
     !versionPattern.test(version) ||
     !/^[a-f0-9]{64}$/.test(sha256) ||
@@ -25,12 +27,13 @@ export function manifest(version: string, sha256: string, size: number) {
     size > 1024 ** 3
   )
     throw Error('更新信息不合法');
-  return { repo, platform: 'darwin-arm64', version, asset: zipName(version), sha256, size };
+  const { platform, zip } = macFiles(version, arch);
+  return { repo, platform, version, asset: zip, sha256, size };
 }
-export function authenticate(text: string, version: string, key: string) {
+export function authenticate(text: string, version: string, key: string, arch: MacArch = 'arm64') {
   const pub = createPublicKey(key);
   const { sha256, size, signature, ...rest } = JSON.parse(text);
-  const expected = manifest(version, sha256, size);
+  const expected = manifest(version, sha256, size, arch);
   if (
     pub.asymmetricKeyType !== 'ed25519' ||
     typeof signature !== 'string' ||
@@ -73,22 +76,32 @@ async function text(url: string, limit: number, request: typeof fetch) {
   }
   return Buffer.concat(parts).toString('utf8');
 }
-const base = (version: string) => `https://github.com/${repo}/releases/download/desktop-v${version}/`;
-export async function check(current: string, key: string, request = fetch) {
+const base = (version: string, arch: MacArch) =>
+  `https://github.com/${repo}/releases/download/${macFiles(version, arch).tag}/`;
+export async function check(current: string, key: string, request = fetch, arch = macArch()) {
   const releases = JSON.parse(
     await text(`https://api.github.com/repos/${repo}/releases?per_page=100`, 8 * 1024 ** 2, request),
   );
+  const prefix = macTagPrefix(arch);
   let version = current,
-    notes = '';
+    notes = '',
+    complete = false;
   for (const r of releases) {
-    if (r.draft || !r.tag_name?.startsWith('desktop-v')) continue;
-    const v = r.tag_name.slice(9);
+    if (r.draft || !r.tag_name?.startsWith(prefix)) continue;
+    const v = r.tag_name.slice(prefix.length);
     if (!versionPattern.test(v) || !newer(v, version)) continue;
+    const files = macFiles(v, arch);
+    if (!Array.isArray(r.assets)) throw Error('无法核对桌面更新文件');
+    const names = new Set(r.assets.map((asset: { name: string }) => asset.name));
+    if (!names.has(files.manifest) && !names.has(files.zip)) continue;
+    complete = names.has(files.manifest) && names.has(files.zip);
     version = v;
     notes = String(r.body ?? '').slice(0, 500);
   }
   if (version === current) return null;
-  const item = authenticate(await text(base(version) + 'desktop-update.json', 8192, request), version, key);
+  if (!complete) throw Error('桌面更新文件不完整');
+  const url = base(version, arch) + macFiles(version, arch).manifest;
+  const item = authenticate(await text(url, 8192, request), version, key, arch);
   return { ...item, notes };
 }
 export async function download(
@@ -96,8 +109,11 @@ export async function download(
   file: string,
   progress: (fraction: number) => void,
   request = fetch,
+  arch = macArch(),
 ) {
-  const body = await get(base(item.version) + zipName(item.version), 900000, request);
+  const expected = manifest(item.version, item.sha256, item.size, arch);
+  if (item.platform !== expected.platform || item.asset !== expected.asset) throw Error('更新包架构不匹配');
+  const body = await get(base(item.version, arch) + expected.asset, 900000, request);
   const hash = createHash('sha256');
   let total = 0;
   await pipeline(

@@ -1,4 +1,5 @@
-import { zipName } from './feed.ts';
+import { macFiles, verifyMacBundle } from './macos.ts';
+import { macOptions, macRuntime, nodeVersion } from './macos-runtime.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, createPublicKey } from 'node:crypto';
@@ -9,19 +10,20 @@ import { buildSync } from 'esbuild';
 const root = import.meta.dirname;
 const service = path.resolve(root, '../buildr');
 const output = path.resolve(root, '.dev');
-const dmg = process.argv[2] === '--dmg';
+const { arch, dmg } = macOptions(process.argv.slice(2));
 const version = createRequire(import.meta.url)('./package.json').version;
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('桌面版本须为 x.y.z');
+const files = macFiles(version, arch);
 const publicPath = process.env.BUILDR_DESKTOP_PUBLIC_KEY;
 if (dmg && !publicPath) throw Error('请先指定 BUILDR_DESKTOP_PUBLIC_KEY（Ed25519 公钥文件）');
 const key = publicPath ? createPublicKey(fs.readFileSync(publicPath)) : null;
 if (key && key.asymmetricKeyType !== 'ed25519') throw Error('需要 Ed25519 公钥');
 const publicKey = key?.export({ type: 'spki', format: 'pem' });
-const dest = path.join(output, dmg ? `desktop-${version}` : 'Buildr.app');
-if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.versions.node !== '24.21.0')
-  throw Error('需要 Apple Silicon macOS 和 Node 24.21.0');
-if (fs.existsSync(dest)) throw Error('请先移走旧的候选应用');
-fs.mkdirSync(output, { recursive: true });
+const dest = path.join(output, dmg ? files.directory : files.app);
+if (process.platform !== 'darwin' || process.versions.node !== nodeVersion)
+  throw Error(`需要 macOS 和 Node ${nodeVersion}`);
+if (fs.lstatSync(dest, { throwIfNoEntry: false })) throw Error(`请先移走旧候选：${dest}`);
+fs.mkdirSync(path.dirname(dest), { recursive: true });
 const git = (...args: string[]) => run('git', args, { cwd: root, encoding: 'utf8' }).trim();
 const commit =
   dmg && !git('status', '--porcelain', '--untracked-files=normal') ? git('rev-parse', 'HEAD') : null;
@@ -35,7 +37,8 @@ try {
   const id = 'ai.buildr.desktop.candidate';
   const modulePath = path.join(service, 'src/modules/installation/infrastructure/installation-origin.ts');
   const { createInstallationOrigin, BUILDR_PROTOCOL_IDENTITY } = await import(modulePath);
-  run('ditto', [path.resolve(createRequire(import.meta.url)('electron'), '../../..'), bundle]);
+  const runtime = await macRuntime(stage, arch);
+  run('ditto', [path.join(runtime.dist, 'Electron.app'), bundle]);
   const archive = run('npm', ['pack', '--ignore-scripts', '--silent', '--pack-destination', stage], {
     cwd: service,
     encoding: 'utf8',
@@ -61,7 +64,7 @@ try {
   });
   fs.writeFileSync(path.join(product, 'installation-origin.json'), JSON.stringify(receipt));
   const node = path.join(assets, 'node');
-  fs.copyFileSync(process.execPath, node);
+  fs.copyFileSync(runtime.node, node);
   const npmRoot = path.join(root, 'node_modules/npm');
   const npmDest = path.join(assets, 'node_modules/npm');
   const npmVersion = '11.19.0';
@@ -94,7 +97,8 @@ try {
   });
   const npmCli = path.join(npmDest, 'bin/npm-cli.js');
   if (
-    run(node, [npmCli, '--version'], {
+    // Cross builds check the same npm JS with the matching host Node, not Rosetta.
+    run(arch === process.arch ? node : process.execPath, [npmCli, '--version'], {
       cwd: stage,
       env: { HOME: stage, PATH: '' },
       encoding: 'utf8',
@@ -112,6 +116,7 @@ try {
     CFBundleExecutable: 'Buildr',
     CFBundleShortVersionString: version,
     CFBundleVersion: version,
+    LSMinimumSystemVersion: '13.5', // Node 24's macOS deployment target
   }))
     run('plutil', ['-replace', key, '-string', value, info]);
   run('plutil', ['-remove', 'ElectronAsarIntegrity', info]);
@@ -143,9 +148,9 @@ try {
   });
   const licenses = path.join(assets, 'Licenses');
   fs.mkdirSync(licenses);
-  const dist = path.join(root, 'node_modules/electron/dist');
+  const { dist } = runtime;
   for (const [from, name] of [
-    [path.resolve(process.execPath, '../../LICENSE'), 'Node.txt'],
+    [path.resolve(runtime.node, '../../LICENSE'), 'Node.txt'],
     [path.join(dist, 'LICENSE'), 'Electron.txt'],
     [path.join(dist, 'LICENSES.chromium.html'), 'Chromium.html'],
     [path.join(npmRoot, 'LICENSE'), 'npm.txt'],
@@ -166,8 +171,8 @@ try {
     run('/usr/bin/clang', [
       '-fobjc-arc',
       '-arch',
-      'arm64',
-      '-mmacosx-version-min=12.0',
+      arch === 'x64' ? 'x86_64' : 'arm64',
+      '-mmacosx-version-min=13.5',
       '-framework',
       'AppKit',
       path.join(root, 'install.m'),
@@ -176,6 +181,7 @@ try {
     ]);
     run('codesign', ['--force', '--sign', '-', helper]);
   }
+  verifyMacBundle(bundle, arch, Boolean(publicKey));
   run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
   run('codesign', ['--verify', '--deep', '--strict', bundle]);
   if (dmg) {
@@ -184,11 +190,11 @@ try {
     fs.mkdirSync(volume);
     fs.mkdirSync(release);
     fs.renameSync(bundle, path.join(volume, 'Buildr.app'));
-    const zip = path.join(release, zipName(version));
+    const zip = path.join(release, files.zip);
     run('/usr/bin/ditto', ['-c', '-k', '--keepParent', path.join(volume, 'Buildr.app'), zip]);
     const zipSha256 = run('shasum', ['-a', '256', zip], { encoding: 'utf8' }).split(' ')[0];
     fs.symlinkSync('/Applications', path.join(volume, 'Applications'));
-    const name = `Buildr-${version}-arm64.dmg`;
+    const name = files.dmg;
     const image = path.join(release, name);
     run('hdiutil', [
       'create',
@@ -204,7 +210,7 @@ try {
     ]);
     run('hdiutil', ['verify', image]);
     const digest = run('shasum', ['-a', '256', name], { cwd: release, encoding: 'utf8' });
-    fs.writeFileSync(path.join(release, 'SHA256SUMS'), digest);
+    fs.writeFileSync(path.join(release, files.sums), digest);
     const clean =
       commit &&
       commit === git('rev-parse', 'HEAD') &&
@@ -213,6 +219,8 @@ try {
       path.join(release, 'source.json'),
       JSON.stringify({
         commit: clean ? commit : null,
+        platform: files.platform,
+        applicationPayloadDigest: receipt.applicationPayloadDigest,
         publicKey,
         zipSha256,
         version,

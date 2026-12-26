@@ -3,6 +3,7 @@ export default {
 "integration-release": {
     "inputs": [
       "test/integration/open-source-release-filesystem.test.ts",
+      "test/integration/desktop-macos-release.test.ts",
       "test/integration/product-installation-identity.test.ts",
       "test/integration/development-runtime-inputs.test.ts",
       "test/integration/product-installation-registry.test.ts",
@@ -10,6 +11,13 @@ export default {
       "test/integration/update-flow-recovery.test.ts",
       "test/integration/workspace-cli-routing.test.ts",
       "skills/buildr-release/scripts/**",
+      "services/buildr-desktop/desktop-updater.ts",
+      "services/buildr-desktop/feed.ts",
+      "services/buildr-desktop/macos*.ts",
+      "services/buildr-desktop/package-app.ts",
+      "services/buildr-desktop/sign-update.ts",
+      "services/buildr-desktop/test/feed.test.ts",
+      "services/buildr-desktop/test/macos.test.ts",
       "src/modules/installation/application/product-installation-status.ts",
       "src/modules/installation/application/npm-installation-enrollment.ts",
       "src/modules/installation/**",

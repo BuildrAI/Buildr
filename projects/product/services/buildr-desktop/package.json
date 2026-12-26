@@ -7,6 +7,7 @@
   "scripts": {
     "build": "node build.ts",
     "package:dmg": "npm --prefix ../buildr run build:web && node package-app.ts --dmg",
+    "package:dmg:both": "npm --prefix ../buildr run build:web && node package-app.ts --dmg --arch=arm64 && node package-app.ts --dmg --arch=x64",
     "package:app": "npm --prefix ../buildr run build:web && node package-app.ts",
     "dev": "node build.ts --open",
     "test": "node --test test/*.test.ts",

@@ -34,7 +34,9 @@ npm run dev
 
 Desktop 从包内直接读取页面，独立版后台只提供本机 API。选择「窗口 → 在浏览器打开」才启动浏览器托管，使用一次性本机入口。选择「停止浏览器访问」或退出外壳会关闭托管，不会停止业务后台。不要转发链接。升级旧候选前需先确认原后台已安全退出。独立版不监听源码、仅在用户确认后更新应用包。
 
-Apple Silicon macOS，构建机使用 Node 24.21.0。按 preparation.yml 准备 Harness 和 Buildr 前后端后，在本目录执行 `npm ci`，确认 Electron 42.11.16 已安装（如 npm 跳过下载，运行 `node node_modules/electron/install.js`），再执行 `npm run package:app`。输出 `.dev/Buildr.app`，不会覆盖旧包。仅作本地测试，临时签名不证明发布者身份。可在首次启动前移到用户应用程序目录。
+支持 Apple 芯片（arm64）和 Intel（x64）的 macOS 独立制包。包内 Node 要求 macOS 13.5 或更新版本。两版共用 `standalone.ts`、正式页面、后台、Harness 和桌面版本。新功能在原有入口开发，不分两套源码。
+
+构建机使用 macOS 和官方 Node 24.21.0。按 preparation.yml 准备 Harness 和 Buildr 前后端后，在本目录执行 `npm ci`，确认 Electron 42.11.16 已安装（如 npm 跳过下载，运行 `node node_modules/electron/install.js`）。执行 `npm run package:app` 默认按当前 Node 架构构建，也可指定 `npm run package:app -- --arch=x64` 或 `--arch=arm64`。Intel 输出 `.dev/x64/Buildr.app`，Apple 芯片输出 `.dev/Buildr.app`，不会覆盖旧包。仅作本地测试，临时签名不证明发布者身份。可在首次启动前移到用户应用程序目录。
 
 双击打开；使用 Application Support 下独立的 Buildr Candidate 和 Buildr Desktop Candidate。未配置外部工具或账号时在设置中补齐。不要向测试版导入正在使用的工作空间。关窗隐藏，⌘R 重新核验并刷新，⌘Q 提示后只退出外壳；未发送草稿为会话级，完整退出前请自行保存。后台保留，不能在它仍使用包内文件时移动、替换或删除该应用。窗口菜单可重试或定位日志。不支持 npm 覆盖更新。
 
@@ -54,15 +56,24 @@ Apple Silicon macOS，构建机使用 Node 24.21.0。按 preparation.yml 准备 
 
 ## macOS 试用包
 
-沿用上面的独立版依赖准备（Node 使用包含根目录 LICENSE 的官方发行包）。先按下节配置公钥和 Xcode 命令行工具，再在本目录执行 `npm run package:dmg`，只在 `.dev/desktop-<版本>/` 生成 Buildr DMG、更新 ZIP、SHA256SUMS 和本地来源记录 source.json，不覆盖已有目录。版本独立取自本目录 package.json，改版本时同步 lockfile，不要求发布 npm。未提交检出仅供演练。公开候选从干净固定提交构建，按[发布流程](../../knowledge/docs/flows/open-source-release.md)验包、授权和回读。
+沿用上面的独立版依赖准备（Node 使用包含根目录 LICENSE 的官方发行包）。先按下节配置公钥，安装 Xcode 命令行工具。在本目录执行 `npm run package:dmg:both`，正式页面只构建一次。只需一个架构时执行 `npm run package:dmg -- --arch=x64` 或 `--arch=arm64`，不指定则使用构建 Node 架构。跨架构制包需要联网，从官方获取对应的 Electron 和 Node，按本地锁定摘要校验后解压，不需要 Rosetta，也不替换开发用 Electron。
+
+| “关于本机” | 目录 | 安装镜像 | 摘要 | 签名后更新清单 |
+| --- | --- | --- | --- | --- |
+| 处理器为 Intel | `.dev/desktop-<版本>-x64/` | `Buildr-<版本>-x64.dmg` | `SHA256SUMS-x64` | `desktop-update-x64.json` |
+| 芯片为 Apple 系列 | `.dev/desktop-<版本>/` | `Buildr-<版本>-arm64.dmg` | `SHA256SUMS` | `desktop-update.json` |
+
+每个目录另有同名更新 ZIP 和本地来源记录 `source.json`，不覆盖已有目录。改版本时同步本目录 package.json 与 lockfile，不要求发布 npm。未提交检出仅供演练。[公开发布流程](../../knowledge/docs/flows/open-source-release.md)按架构分别授权和执行，Intel 使用 `desktop-x64-v<版本>`，Apple 芯片沿用 `desktop-v<版本>`。不要替换已有资产或发布演练包。
+
+验包时分别验证镜像和解压后的 ZIP：`hdiutil verify` 核验 DMG，核对摘要、`codesign --verify --deep --strict`、`lipo -archs`（主程序、Electron 框架与助手、Node、更新助手分别应为 x86_64 或 arm64）。同一次双架构构建的两份来源记录须有相同的 `applicationPayloadDigest` 和公钥。跨架构时制包仅在宿主 Node 上验证内置 npm 脚本，不能替代目标 Mac 实测。分别在对应芯片的 Mac 上按上面的独立版验收步骤试用、检查更新。
 
 在隔离环境挂载、拖入应用程序、推出后打开，核验签名、版本、权限、许可和无私有数据。使用原独立版数据目录。更新时先保存输入并完成任务，选择「Buildr → 退出并准备更新」，等待确认及应用退出后替换；无法确认时不要覆盖。旧版无此菜单时完成工作后重启 Mac，不重新打开窗口，启动前替换。真实网络下载和全新账号另验，不把隔离主目录当成 Gatekeeper 实测。
 
 ## 一键更新与发行签名
 
-独立版在首次就绪 10 秒后静默检查一次，也可以点「检查更新…」。检查官方最近 100 条 Release 中版本号最高的桌面版本（含预发布）。点击「立即更新」后下载，校验通过且确认空闲才退出。需要应用所在目录可写，不自动提权。临时签名仍可能需要 macOS 批准；应用内签名不代替 Apple 公证。0.1.0 需用 DMG 手动升级一次。
+独立版在首次就绪 10 秒后静默检查一次，也可以点「检查更新…」。检查官方最近 100 条 Release 中适用于当前应用架构的最高桌面版本（含预发布）。仅有另一架构的版本会跳过；清单或 ZIP 缺一时会报错。点击「立即更新」后下载，签名、摘要、实际程序架构等校验通过且确认空闲才退出。需要应用所在目录可写，不自动提权。临时签名仍可能需要 macOS 批准；应用内签名不代替 Apple 公证。0.1.0 需用 DMG 手动升级一次。
 
-发行负责人首次在受控环境创建 Ed25519 密钥对，长期保存并离线备份私钥。私钥不得放入仓库、应用、普通构建环境或日志。将 `BUILDR_DESKTOP_PUBLIC_KEY` 指向对应的 PEM 公钥文件；公开制包后，在签名环境中从本服务目录运行 `node sign-update.ts < /安全位置/私钥.pem`，生成签名清单。正式验收前核对更新公钥与前一版一致。密钥丢失或轮换需重新通过可信 DMG 建立信任，不从下载清单采纳新公钥。
+发行负责人首次在受控环境创建 Ed25519 密钥对，长期保存并离线备份私钥。私钥不得放入仓库、应用、普通构建环境或日志。将 `BUILDR_DESKTOP_PUBLIC_KEY` 指向对应的 PEM 公钥文件；制包后，在签名环境中从本服务目录分别运行 `node sign-update.ts --arch=x64 < /安全位置/私钥.pem` 和 `node sign-update.ts --arch=arm64 < /安全位置/私钥.pem`，生成各自的签名清单。正式验收前核对更新公钥与前一版一致。密钥丢失或轮换需重新通过可信 DMG 建立信任，不从下载清单采纳新公钥。
 
 演练使用独立 HOME、可写目录和临时密钥。以同一密钥构建两个不同版本，通过测试替身返回预发布列表、签名清单和实际 ZIP，确认原进程退出、原路径重启且新后台空闲。另用无法启动的测试包验证安装助手回退。不得替换日常安装或发布演练包。
 

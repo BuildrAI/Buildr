@@ -5,6 +5,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
 import { check, download } from './feed.ts';
+import { macArch, verifyMacBundle } from './macos.ts';
 const exec = promisify(execFile);
 let running = false;
 export async function performUpdate(
@@ -20,15 +21,16 @@ export async function performUpdate(
     installing = false;
   try {
     const current = app.getVersion();
+    const arch = macArch();
     const root = path.resolve(process.resourcesPath, '../..');
     if (!fs.existsSync(path.join(process.resourcesPath, 'update-public.pem')))
       throw Error('本机构建未配置更新公钥，请使用发行版');
     const key = fs.readFileSync(path.join(process.resourcesPath, 'update-public.pem'), 'utf8');
     const request: typeof fetch = (url, opts) =>
       net.fetch(url as string, { ...opts, credentials: 'omit', cache: 'no-store' });
-    const update = await check(current, key, request);
+    const update = await check(current, key, request, arch);
     if (!update) {
-      if (!silent) await dialog.showMessageBox(win, { message: `Buildr ${current} 已是最新版本` });
+      if (!silent) await dialog.showMessageBox(win, { message: `Buildr ${current} 暂无适用于此 Mac 的更新` });
       return;
     }
     if (
@@ -62,6 +64,7 @@ export async function performUpdate(
         }
       },
       request,
+      arch,
     );
     win.setTitle('正在验证更新…');
     await exec('/usr/bin/ditto', ['-x', '-k', zip, stage]);
@@ -81,6 +84,7 @@ export async function performUpdate(
       throw Error('更新密钥不匹配');
     for (const bundle of [root, next])
       await exec('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
+    verifyMacBundle(next, arch, true);
     await shutdown();
     const helper = spawn(
       path.join(process.resourcesPath, 'install-update'),
