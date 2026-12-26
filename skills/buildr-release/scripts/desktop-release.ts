@@ -1,5 +1,5 @@
 import { authenticate } from '../../../projects/product/services/buildr-desktop/feed.ts';
-import { macArch, macFiles } from '../../../projects/product/services/buildr-desktop/macos.ts';
+import { macArch, macFiles, type MacArch } from '../../../projects/product/services/buildr-desktop/macos.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -11,44 +11,36 @@ const desktop = path.join(root, 'projects/product/services/buildr-desktop');
 const run = (command: string, args: string[]) =>
   execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
 const json = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
-export function release(args: string[], base = desktop, invoke = run) {
-  const arch = args[0]?.startsWith('--arch=') ? macArch(args[0].slice(7)) : 'arm64';
-  if (args[0]?.startsWith('--arch=')) args = args.slice(1);
-  const [action = 'check', commit, expected, notes] = args;
-  if (
-    !['check', 'publish', 'readback'].includes(action) ||
-    (args.length !== ({ check: 1, publish: 4, readback: 3 }[action] ?? 0) && args.length !== 0)
-  )
-    throw Error('[--arch=x64|arm64] check | publish <commit> <sha256> <notes> | readback <commit> <sha256>');
-  const { version } = json(path.join(base, 'package.json'));
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('桌面版本无效');
+
+function digestOf(file: string) {
+  const digest = createHash('sha256');
+  const chunk = Buffer.alloc(1024 * 1024);
+  const fd = fs.openSync(file, 'r');
+  try {
+    let n;
+    while ((n = fs.readSync(fd, chunk))) digest.update(chunk.subarray(0, n));
+  } finally {
+    fs.closeSync(fd);
+  }
+  return digest.digest('hex');
+}
+
+function candidate(base: string, version: string, arch: MacArch, paired: boolean) {
   const files = macFiles(version, arch);
   const dir = path.join(base, '.dev', files.directory);
   const { tag, dmg: name, sums, zip: archive, manifest: update } = files;
   const receipt = json(path.join(dir, 'source.json'));
-  if (receipt.platform !== files.platform && !(arch === 'arm64' && receipt.platform === undefined))
+  if (receipt.platform !== files.platform && !(!paired && arch === 'arm64' && receipt.platform === undefined))
     throw Error('制包记录与目标架构不一致');
-  const gh = (...parameters: string[]) =>
-    invoke('gh', ['release', ...parameters, '--repo', `github.com/${repo}`]);
-  function digestOf(file: string) {
-    const digest = createHash('sha256');
-    const chunk = Buffer.alloc(1024 * 1024);
-    const fd = fs.openSync(file, 'r');
-    try {
-      let n;
-      while ((n = fs.readSync(fd, chunk))) digest.update(chunk.subarray(0, n));
-    } finally {
-      fs.closeSync(fd);
-    }
-    return digest.digest('hex');
-  }
+  const signedManifest = fs.readFileSync(path.join(dir, update), 'utf8');
+  const assets = [name, sums, archive, update];
   function verify(directory: string) {
     const sha = digestOf(path.join(directory, name));
     const text = fs.readFileSync(path.join(directory, update), 'utf8');
     const item = authenticate(text, version, receipt.publicKey, arch);
     const zip = path.join(directory, archive);
     if (
-      text !== fs.readFileSync(path.join(dir, update), 'utf8') ||
+      text !== signedManifest ||
       item.sha256 !== receipt.zipSha256 ||
       item.size !== fs.statSync(zip).size ||
       digestOf(zip) !== item.sha256
@@ -63,35 +55,84 @@ export function release(args: string[], base = desktop, invoke = run) {
     return sha;
   }
   const sha = verify(dir);
-  const result = { repo, tag, sha, commit: receipt.commit, action };
+  return { arch, dir, tag, sums, receipt, assets, verify, sha };
+}
+
+export function release(args: string[], base = desktop, invoke = run) {
+  // The skill opts into both explicitly. Never reinterpret a legacy single-package approval.
+  const explicit = args[0]?.startsWith('--arch=');
+  const selected = explicit ? args[0].slice(7) : 'arm64';
+  if (explicit) args = args.slice(1);
+  const paired = selected === 'both';
+  const arches: MacArch[] = paired ? ['arm64', 'x64'] : [macArch(selected)];
+  const [action = 'check', commit, ...rest] = args;
+  if (!(
+    (action === 'check' && args.length <= 1) ||
+    (action === 'publish' && rest.length === arches.length + 1) ||
+    (action === 'readback' && rest.length === arches.length)
+  ))
+    throw Error(
+      '[--arch=arm64|x64|both] check | publish <commit> <sha256> [<x64-sha256>] <notes> | readback <commit> <sha256> [<x64-sha256>]',
+    );
+  const { version } = json(path.join(base, 'package.json'));
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('桌面版本无效');
+  const packages = arches.map((arch) => candidate(base, version, arch, paired));
+  if (paired) {
+    const [a, b] = packages.map((entry) => entry.receipt);
+    if (
+      (a.commit !== null && !/^[0-9a-f]{40}$/.test(a.commit)) ||
+      a.commit !== b.commit ||
+      !/^sha256-[0-9a-f]{64}$/.test(a.applicationPayloadDigest) ||
+      a.applicationPayloadDigest !== b.applicationPayloadDigest ||
+      a.publicKey !== b.publicKey
+    )
+      throw Error('双架构提交、应用载荷或更新公钥不一致');
+  }
+  const results = packages.map(({ tag, sha, receipt }) => ({
+    repo,
+    tag,
+    sha,
+    commit: receipt.commit,
+    action,
+  }));
+  const result = paired ? { arm64: results[0], x64: results[1] } : results[0];
   if (action === 'check') return result;
-  if (!/^[0-9a-f]{40}$/.test(commit) || receipt.commit !== commit || expected !== sha)
+  if (!/^[0-9a-f]{40}$/.test(commit) || results.some((r, i) => r.commit !== commit || r.sha !== rest[i]))
     throw Error('未提交的演练包或授权对象不匹配');
-  const ref = `refs/tags/${tag}`;
-  const remote = () => invoke('git', ['ls-remote', '--tags', 'origin', ref]);
+  const gh = (...parameters: string[]) =>
+    invoke('gh', ['release', ...parameters, '--repo', `github.com/${repo}`]);
+  const remote = (tag: string) => invoke('git', ['ls-remote', '--tags', 'origin', `refs/tags/${tag}`]);
   if (
     !/^(https:\/\/github\.com\/|git@github\.com:)BuildrAI\/Buildr(?:\.git)?$/.test(
       invoke('git', ['remote', 'get-url', 'origin']),
     )
   )
     throw Error('发行仓库不匹配');
-  if (action === 'publish') {
-    if (
-      invoke('git', ['rev-parse', 'HEAD']) !== commit ||
-      invoke('git', ['status', '--porcelain']) ||
-      remote()
-    )
-      throw Error('提交、工作目录或标签冲突');
-    const changes = fs.readFileSync(notes, 'utf8').trim();
-    if (!changes) throw Error('请提供版本说明');
+
+  type Package = (typeof packages)[number];
+  function preflight(targets: Package[]) {
+    if (invoke('git', ['rev-parse', 'HEAD']) !== commit || invoke('git', ['status', '--porcelain']))
+      throw Error('提交或工作目录冲突');
+    // A draft need not have a tag yet. Fail closed if the authenticated list cannot be read.
+    const published = invoke('gh', [
+      'api',
+      '--hostname',
+      'github.com',
+      `repos/${repo}/releases?per_page=100`,
+      '--paginate',
+      '--jq',
+      '.[].tag_name',
+    ]).split('\n');
+    for (const { tag } of targets) {
+      if (published.includes(tag) || remote(tag)) throw Error(`远端标签、发布或草稿冲突：${tag}`);
+    }
+  }
+  function create({ arch, tag, sums, assets, dir }: Package, changes: string) {
     const label = arch === 'x64' ? 'Intel (x64)' : 'arm64';
     gh(
       'create',
       tag,
-      path.join(dir, name),
-      path.join(dir, sums),
-      path.join(dir, archive),
-      path.join(dir, update),
+      ...assets.map((file) => path.join(dir, file)),
       '--target',
       commit,
       '--prerelease',
@@ -102,34 +143,62 @@ export function release(args: string[], base = desktop, invoke = run) {
       `${changes}\n\n${arch === 'x64' ? 'Intel Mac' : 'Apple Silicon'}：下载 DMG，核对 ${sums}，将 Buildr 拖入应用程序。首次安装用 DMG，ZIP 仅供更新器使用。支持一键更新的版本请选「检查更新」。临时签名，未经 Apple 公证；仅在信任来源时按 https://support.apple.com/zh-cn/102445 单独允许打开。`,
     );
   }
-  const info = JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease'));
-  if (
-    info.tagName !== tag ||
-    info.isDraft !== false ||
-    info.isPrerelease !== true ||
-    remote() !== `${commit}\t${ref}`
-  )
-    throw Error('远端标签或发布状态不符');
-  const temp = fs.mkdtempSync(path.join(dir, 'readback-'));
-  try {
-    gh(
-      'download',
-      tag,
-      '--pattern',
-      name,
-      '--pattern',
-      sums,
-      '--pattern',
-      archive,
-      '--pattern',
-      update,
-      '--dir',
-      temp,
-    );
-    verify(temp);
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
+  function readback({ tag, dir, assets, verify }: Package) {
+    const info = JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease,assets'));
+    if (
+      info.tagName !== tag ||
+      info.isDraft !== false ||
+      info.isPrerelease !== true ||
+      remote(tag) !== `${commit}\trefs/tags/${tag}` ||
+      !Array.isArray(info.assets) ||
+      info.assets.length !== assets.length ||
+      !assets.every((file) => info.assets.some((asset: { name: string }) => asset.name === file))
+    )
+      throw Error('远端标签、发布状态或资产清单不符');
+    const temp = fs.mkdtempSync(path.join(dir, 'readback-'));
+    try {
+      gh('download', tag, ...assets.flatMap((file) => ['--pattern', file]), '--dir', temp);
+      verify(temp);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
   }
+
+  // GitHub cannot commit two releases atomically. Check both before creating either,
+  // and still verify every confirmed creation if a later request fails.
+  const status = packages.map(() => '未发起');
+  let count = packages.length;
+  if (action === 'publish') {
+    const changes = fs.readFileSync(rest[arches.length], 'utf8').trim();
+    if (!changes) throw Error('请提供版本说明');
+    preflight(packages);
+    count = 0;
+    for (const pkg of packages) {
+      try {
+        if (count > 0) {
+          pkg.verify(pkg.dir);
+          preflight([pkg]);
+        }
+        status[count] = '创建结果未知，请核对远端，勿重发';
+        create(pkg, changes);
+        status[count++] = '已创建';
+      } catch (error) {
+        status[count] += `：${error}`;
+        break;
+      }
+    }
+  }
+  let failed = count !== packages.length;
+  for (let i = 0; i < count; i++) {
+    try {
+      readback(packages[i]);
+      status[i] = '回读通过';
+    } catch (error) {
+      failed = true;
+      status[i] = `${action === 'publish' ? '已创建，' : ''}回读失败：${error}`;
+    }
+  }
+  if (failed) throw Error(packages.map(({ tag }, i) => `${tag}：${status[i]}`).join('；'));
   return result;
 }
 if (import.meta.main) console.log(release(process.argv.slice(2)));

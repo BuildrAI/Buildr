@@ -1,142 +1,233 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { release } from './desktop-release.ts';
-test('默认本地检查；仅指定原包可预发布，冲突不写、回读不重传', (t) => {
+
+const version = '1.2.3';
+const commit = 'a'.repeat(40);
+const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+const apple = 'desktop-v1.2.3';
+const intel = 'desktop-x64-v1.2.3';
+
+function fixture(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-release-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const dir = path.join(root, '.dev/desktop-1.2.3'),
-    name = 'Buildr-1.2.3-arm64.dmg',
-    commit = 'a'.repeat(40),
-    sha = createHash('sha256').update('test').digest('hex');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '1.2.3' }));
-  fs.writeFileSync(path.join(dir, name), 'test');
-  fs.writeFileSync(path.join(dir, 'SHA256SUMS'), `${sha}  ${name}\n`);
-  const pair = generateKeyPairSync('ed25519'),
-    publicKey = pair.publicKey.export({ format: 'pem', type: 'spki' });
-  const item = {
-    repo: 'BuildrAI/Buildr',
-    platform: 'darwin-arm64',
-    version: '1.2.3',
-    asset: 'Buildr-1.2.3-arm64.zip',
-    sha256: sha,
-    size: 4,
-  };
-  const signature = sign(null, Buffer.from(JSON.stringify(item)), pair.privateKey).toString('base64');
-  fs.writeFileSync(path.join(dir, item.asset), 'test');
-  fs.writeFileSync(path.join(dir, 'desktop-update.json'), JSON.stringify({ ...item, signature }));
-  fs.writeFileSync(
-    path.join(dir, 'source.json'),
-    JSON.stringify({ commit, publicKey, zipSha256: sha, version: '1.2.3', sha256: sha }),
-  );
-  let writes = 0,
-    corrupt = false;
-  const run = (cmd: string, a: string[]) => {
-    if (cmd === 'git')
-      return {
-        remote: 'https://github.com/BuildrAI/Buildr.git',
-        'rev-parse': commit,
-        status: '',
-        'ls-remote': writes ? `${commit}\trefs/tags/desktop-v1.2.3` : '',
-      }[a[0]]!;
-    assert.equal(cmd, 'gh');
-    assert.equal(a.at(-1), 'github.com/BuildrAI/Buildr');
-    assert.equal(a[2], 'desktop-v1.2.3');
-    if (a[1] === 'create') {
-      assert.ok(a.includes('--prerelease') && a.includes('--latest=false'));
-      for (const file of [name, 'SHA256SUMS', item.asset, 'desktop-update.json'])
-        assert.ok(a.includes(path.join(dir, file)));
-      writes++;
-    } else if (a[1] === 'view') return JSON.stringify({ tagName: a[2], isDraft: false, isPrerelease: true });
-    else {
-      assert.equal(a[1], 'download');
-      const temp = a[a.indexOf('--dir') + 1];
-      for (const file of [name, 'SHA256SUMS', item.asset, 'desktop-update.json'])
-        fs.copyFileSync(path.join(dir, file), path.join(temp, file));
-      if (corrupt) fs.writeFileSync(path.join(temp, name), 'bad');
-    }
-    return '';
-  };
-  assert.equal(release([], root, () => assert.fail()).sha, sha);
-  const publish = () => release(['publish', commit, sha, path.join(root, 'package.json')], root, run);
-  assert.throws(() => release(['publish', commit, 'wrong', ''], root, run), /授权/);
-  publish();
-  assert.throws(publish, /冲突/);
-  corrupt = true;
-  assert.throws(() => release(['readback', commit, sha], root, run), /摘要/);
-  assert.equal(writes, 1);
-});
-
-test('Intel 独立标签仅发布四份 x64 资产，回读不重发，不接受其他架构来源', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-release-intel-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const dir = path.join(root, '.dev/desktop-1.2.3-x64');
-  const tag = 'desktop-x64-v1.2.3';
-  const commit = 'b'.repeat(40);
-  const sha = createHash('sha256').update('test').digest('hex');
-  const files = ['Buildr-1.2.3-x64.dmg', 'SHA256SUMS-x64', 'Buildr-1.2.3-x64.zip', 'desktop-update-x64.json'];
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version }));
+  const notes = path.join(root, 'notes.md');
+  fs.writeFileSync(notes, '共同更新说明');
   const pair = generateKeyPairSync('ed25519');
-  const item = {
-    repo: 'BuildrAI/Buildr',
-    platform: 'darwin-x64',
-    version: '1.2.3',
-    asset: files[2],
-    sha256: sha,
-    size: 4,
-  };
-  fs.mkdirSync(dir, { recursive: true });
-  const metadata = path.join(root, 'package.json');
-  fs.writeFileSync(metadata, JSON.stringify({ version: item.version }));
-  for (const name of [files[0], files[2]]) fs.writeFileSync(path.join(dir, name), 'test');
-  fs.writeFileSync(path.join(dir, files[1]), `${sha}  ${files[0]}\n`);
-  const signature = sign(null, Buffer.from(JSON.stringify(item)), pair.privateKey).toString('base64');
-  fs.writeFileSync(path.join(dir, files[3]), JSON.stringify({ ...item, signature }));
-  const publicKey = pair.publicKey.export({ format: 'pem', type: 'spki' });
-  const saveReceipt = (platform: string) =>
+  const files = new Map<string, { dir: string; assets: string[] }>();
+  function prepare(arch: 'arm64' | 'x64', overrides = {}, key = pair) {
+    const suffix = arch === 'arm64' ? '' : '-x64';
+    const dir = path.join(root, `.dev/desktop-1.2.3${suffix}`);
+    const assets = [
+      `Buildr-1.2.3-${arch}.dmg`,
+      `SHA256SUMS${suffix}`,
+      `Buildr-1.2.3-${arch}.zip`,
+      `desktop-update${suffix}.json`,
+    ];
+    files.set(arch === 'arm64' ? apple : intel, { dir, assets });
+    fs.mkdirSync(dir, { recursive: true });
+    const payload = `zip-${arch}`;
+    const sha256 = hash(arch);
+    const item = {
+      repo: 'BuildrAI/Buildr',
+      platform: `darwin-${arch}`,
+      version,
+      asset: assets[2],
+      sha256: hash(payload),
+      size: payload.length,
+    };
+    const signature = sign(null, Buffer.from(JSON.stringify(item)), key.privateKey).toString('base64');
+    const contents = [arch, `${sha256}  ${assets[0]}\n`, payload, JSON.stringify({ ...item, signature })];
+    assets.forEach((file, i) => fs.writeFileSync(path.join(dir, file), contents[i]));
     fs.writeFileSync(
       path.join(dir, 'source.json'),
-      JSON.stringify({ platform, commit, publicKey, zipSha256: sha, version: item.version, sha256: sha }),
+      JSON.stringify({
+        platform: item.platform,
+        version,
+        sha256,
+        commit,
+        zipSha256: item.sha256,
+        publicKey: key.publicKey.export({ format: 'pem', type: 'spki' }),
+        applicationPayloadDigest: `sha256-${hash('product')}`,
+        ...overrides,
+      }),
     );
-  let writes = 0;
-  const run = (cmd: string, a: string[]) => {
-    if (cmd === 'git') {
-      if (a[0] === 'remote') return 'https://github.com/BuildrAI/Buildr.git';
-      if (a[0] === 'rev-parse') return commit;
-      if (a[0] === 'status') return '';
-      assert.deepEqual(a, ['ls-remote', '--tags', 'origin', `refs/tags/${tag}`]);
-      return writes ? `${commit}\trefs/tags/${tag}` : '';
+  }
+  prepare('arm64');
+  prepare('x64');
+  const tags = new Set<string>();
+  const writes: string[] = [];
+  const downloads: string[] = [];
+  const state = { draft: '', timeout: '', corrupt: '', extra: '', dirty: false };
+  function run(command: string, args: string[]) {
+    if (command === 'git') {
+      if (args[0] === 'remote') return 'https://github.com/BuildrAI/Buildr.git';
+      if (args[0] === 'rev-parse') return commit;
+      if (args[0] === 'status') return state.dirty ? 'M file' : '';
+      const ref = args[3];
+      assert.deepEqual(args, ['ls-remote', '--tags', 'origin', ref]);
+      return tags.has(ref.replace(/^refs\/tags\//, '')) ? `${commit}\t${ref}` : '';
     }
-    assert.equal(cmd, 'gh');
-    assert.equal(a[2], tag);
-    if (a[1] === 'create') {
+    assert.equal(command, 'gh');
+    if (args[0] === 'api') {
+      assert.ok(args.includes('--paginate') && args.includes('repos/BuildrAI/Buildr/releases?per_page=100'));
+      return state.draft;
+    }
+    assert.equal(args[0], 'release');
+    assert.equal(args.at(-1), 'github.com/BuildrAI/Buildr');
+    const tag = args[2];
+    const { dir, assets } = files.get(tag)!;
+    if (args[1] === 'create') {
+      writes.push(tag);
       assert.deepEqual(
-        a.slice(3, a.indexOf('--target')),
-        files.map((name) => path.join(dir, name)),
+        args.slice(3, args.indexOf('--target')),
+        assets.map((name) => path.join(dir, name)),
       );
-      assert.ok(a.includes('--prerelease') && a.includes('--latest=false'));
-      writes++;
-    } else if (a[1] === 'view') return JSON.stringify({ tagName: tag, isDraft: false, isPrerelease: true });
-    else {
-      assert.equal(a[1], 'download');
-      for (const file of files) {
-        assert.ok(a.includes(file));
-        fs.copyFileSync(path.join(dir, file), path.join(a[a.indexOf('--dir') + 1], file));
+      assert.equal(args[args.indexOf('--target') + 1], commit);
+      assert.ok(args.includes('--prerelease') && args.includes('--latest=false'));
+      assert.match(args[args.indexOf('--notes') + 1], /^共同更新说明/);
+      assert.ok(!tags.has(tag));
+      tags.add(tag);
+      if (state.timeout === tag) throw Error('timeout');
+    } else if (args[1] === 'view') {
+      const names = tag === state.extra ? [...assets, 'source.json'] : assets;
+      return JSON.stringify({
+        tagName: tag,
+        isDraft: false,
+        isPrerelease: true,
+        assets: names.map((name) => ({ name })),
+      });
+    } else {
+      assert.equal(args[1], 'download');
+      downloads.push(tag);
+      const temp = args[args.indexOf('--dir') + 1];
+      for (const file of assets) {
+        assert.ok(args.includes(file));
+        fs.copyFileSync(path.join(dir, file), path.join(temp, file));
       }
+      if (state.corrupt === tag) fs.writeFileSync(path.join(temp, assets[0]), 'bad');
     }
     return '';
-  };
-  const publish = () => release(['--arch=x64', 'publish', commit, sha, metadata], root, run);
-  saveReceipt('darwin-arm64');
+  }
+  const both = ['--arch=both', 'publish', commit, hash('arm64'), hash('x64'), notes];
+  const publish = () => release(both, root, run);
+  const readback = () => release(['--arch=both', 'readback', commit, hash('arm64'), hash('x64')], root, run);
+  return { root, prepare, notes, files, run, tags, state, writes, downloads, both, publish, readback };
+}
+
+test('旧 Apple 芯片调用不扩大范围；显式 Intel 单发仍校验平台、授权和标签', (t) => {
+  const f = fixture(t);
+  f.prepare('arm64', { platform: undefined, applicationPayloadDigest: undefined });
+  assert.partialDeepStrictEqual(
+    release([], f.root, () => assert.fail()),
+    { tag: apple, sha: hash('arm64') },
+  );
+  assert.throws(() => release(['publish', commit, 'wrong', f.notes], f.root, f.run), /授权/);
+  release(['publish', commit, hash('arm64'), f.notes], f.root, f.run);
+  const publish = () => release(['--arch=x64', 'publish', commit, hash('x64'), f.notes], f.root, f.run);
+  f.prepare('x64', { platform: 'darwin-arm64' });
   assert.throws(publish, /架构/);
-  assert.equal(writes, 0);
-  saveReceipt(item.platform);
-  assert.equal(release(['--arch=x64', 'check'], root, run).tag, tag);
+  f.prepare('x64');
   publish();
   assert.throws(publish, /冲突/);
-  release(['--arch=x64', 'readback', commit, sha], root, run);
-  assert.equal(writes, 1);
+  f.state.corrupt = apple;
+  assert.throws(() => release(['readback', commit, hash('arm64')], f.root, f.run), /摘要/);
+  release(['--arch=x64', 'readback', commit, hash('x64')], f.root, f.run);
+  assert.deepEqual(f.writes, [apple, intel]);
+});
+
+test('双版检查仅用本地文件；独立标签各四项，重读不重发', (t) => {
+  const f = fixture(t);
+  assert.partialDeepStrictEqual(
+    release(['--arch=both', 'check'], f.root, () => assert.fail()),
+    {
+      arm64: { tag: apple, sha: hash('arm64'), commit },
+      x64: { tag: intel, sha: hash('x64'), commit },
+    },
+  );
+  f.publish();
+  assert.deepEqual(f.downloads, [apple, intel]);
+  f.readback();
+  assert.deepEqual(f.writes, [apple, intel]);
+  assert.deepEqual(f.downloads, [apple, intel, apple, intel]);
+});
+
+test('混用提交、载荷、公钥、平台、损坏 ZIP、演练包或错序授权均不上传', (t) => {
+  const f = fixture(t);
+  for (const overrides of [
+    { commit: 'b'.repeat(40) },
+    { applicationPayloadDigest: undefined },
+    { applicationPayloadDigest: `sha256-${hash('other')}` },
+  ]) {
+    f.prepare('x64', overrides);
+    assert.throws(f.publish, /双架构/);
+  }
+  f.prepare('x64', {}, generateKeyPairSync('ed25519'));
+  assert.throws(f.publish, /公钥/);
+  f.prepare('arm64', { platform: undefined });
+  assert.throws(f.publish, /架构/);
+  f.prepare('arm64');
+  f.prepare('x64');
+  assert.throws(
+    () => release(['--arch=both', 'publish', commit, hash('x64'), hash('arm64'), f.notes], f.root, f.run),
+    /授权/,
+  );
+  assert.throws(
+    () => release(['--arch=both', 'publish', commit, hash('arm64'), f.notes], f.root, f.run),
+    /sha256/,
+  );
+  const { dir, assets } = f.files.get(intel)!;
+  fs.appendFileSync(path.join(dir, assets[2]), 'bad');
+  assert.throws(f.publish, /摘要/);
+  f.prepare('arm64', { commit: null });
+  f.prepare('x64', { commit: null });
+  assert.throws(f.publish, /演练包/);
+  assert.deepEqual(f.writes, []);
+});
+
+test('第二版标签、草稿或工作目录冲突时，第一版也不会写入', (t) => {
+  const f = fixture(t);
+  f.tags.add(intel);
+  assert.throws(f.publish, /冲突/);
+  f.tags.clear();
+  f.state.draft = `other\n${intel}`;
+  assert.throws(f.publish, /冲突/);
+  f.state.draft = '';
+  f.state.dirty = true;
+  assert.throws(f.publish, /冲突/);
+  assert.deepEqual(f.writes, []);
+});
+
+test('首版创建结果未知即停止；只回读已存在版，单独补发未发起版', (t) => {
+  const f = fixture(t);
+  f.state.timeout = apple;
+  assert.throws(f.publish, /创建结果未知.*未发起/);
+  assert.deepEqual(f.writes, [apple]);
+  release(['--arch=arm64', 'readback', commit, hash('arm64')], f.root, f.run);
+  release(['--arch=x64', 'publish', commit, hash('x64'), f.notes], f.root, f.run);
+  assert.deepEqual(f.writes, [apple, intel]);
+});
+
+test('第二版创建超时时仍回读首版，确认远端后仅回读', (t) => {
+  const f = fixture(t);
+  f.state.timeout = intel;
+  assert.throws(f.publish, /回读通过.*创建结果未知/);
+  assert.deepEqual(f.downloads, [apple]);
+  f.readback();
+  assert.deepEqual(f.writes, [apple, intel]);
+});
+
+test('已创建但一版下载损坏不掩盖另一版结果，远端多出私有记录亦拒绝', (t) => {
+  const f = fixture(t);
+  f.state.corrupt = apple;
+  assert.throws(f.publish, /已创建，回读失败.*摘要.*回读通过/);
+  f.state.corrupt = '';
+  f.state.extra = intel;
+  assert.throws(f.readback, /回读通过.*资产清单/);
+  assert.deepEqual(f.writes, [apple, intel]);
 });

@@ -63,7 +63,7 @@ Desktop 从包内直接读取页面，独立版后台只提供本机 API。选�
 | 处理器为 Intel | `.dev/desktop-<版本>-x64/` | `Buildr-<版本>-x64.dmg` | `SHA256SUMS-x64` | `desktop-update-x64.json` |
 | 芯片为 Apple 系列 | `.dev/desktop-<版本>/` | `Buildr-<版本>-arm64.dmg` | `SHA256SUMS` | `desktop-update.json` |
 
-每个目录另有同名更新 ZIP 和本地来源记录 `source.json`，不覆盖已有目录。改版本时同步本目录 package.json 与 lockfile，不要求发布 npm。未提交检出仅供演练。[公开发布流程](../../knowledge/docs/flows/open-source-release.md)按架构分别授权和执行，Intel 使用 `desktop-x64-v<版本>`，Apple 芯片沿用 `desktop-v<版本>`。不要替换已有资产或发布演练包。
+每个目录另有同名更新 ZIP 和本地来源记录 `source.json`，不覆盖已有目录。改版本时同步本目录 package.json 与 lockfile，不要求发布 npm。未提交检出仅供演练。[公开发布流程](../../knowledge/docs/flows/open-source-release.md)默认用 `--arch=both` 共同检查并在获准后分别预发布、回读两版；明确指定一种架构时仍可单发。Intel 使用 `desktop-x64-v<版本>`，Apple 芯片沿用 `desktop-v<版本>`。不要替换已有资产或发布演练包。
 
 验包时分别验证镜像和解压后的 ZIP：`hdiutil verify` 核验 DMG，核对摘要、`codesign --verify --deep --strict`、`lipo -archs`（主程序、Electron 框架与助手、Node、更新助手分别应为 x86_64 或 arm64）。同一次双架构构建的两份来源记录须有相同的 `applicationPayloadDigest` 和公钥。跨架构时制包仅在宿主 Node 上验证内置 npm 脚本，不能替代目标 Mac 实测。分别在对应芯片的 Mac 上按上面的独立版验收步骤试用、检查更新。
 

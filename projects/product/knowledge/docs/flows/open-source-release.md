@@ -2,14 +2,29 @@
 
 ## 桌面应用（默认）
 
-发布 Buildr、候选版或 RC 默认仅为 BuildrAI/Buildr 的 GitHub Pre-release，不触发 npm 或插件。公开仓库的预发布任何人可下载。准备与公开分开。
+发布 Buildr、候选版或 RC 默认同时准备 **Apple 芯片（arm64）和 Intel（x64）** 两份 macOS 安装包。公开目标为 `BuildrAI/Buildr` 的两条 GitHub Pre-release，不设为 Latest，不触发 npm 或插件。预发布任何人可下载；准备不等于公开授权。
 
-同一桌面版本可从同一提交分别发布，按获准架构独立核验。Apple 芯片版沿用 `desktop-v<版本>`；Intel 使用 `desktop-x64-v<版本>`，不会改变同版的 Apple 芯片标签或触发另一架构更新。
+1. **确定版本。** 先核对真实 GitHub 账号、仓库、两个标签和草稿。Apple 芯片沿用 `desktop-v<版本>`，Intel 为 `desktop-x64-v<版本>`。已有版本不覆盖，不自行改发单版。版本取 Desktop 的 `package.json`，如需升版同步它的锁文件，不改 CLI 版本。确认干净的固定提交已在目标仓库，自动源码归档可公开。
+2. **一起制包，分别签名。** 按 [Desktop README](../../../services/buildr-desktop/README.md) 准备长期 Ed25519 公钥，核对与前一版的指纹一致。在桌面服务目录执行 `npm run package:dmg:both`，正式页面只构建一次。仅在独立签名环境运行 `node sign-update.ts --arch=arm64` 与 `node sign-update.ts --arch=x64`，分别从标准输入读取匹配的私钥；普通构建不得接触私钥。验收各自的 DMG、摘要、同源 ZIP、签名清单，核对许可、安装和升级，记录实测范围。`source.json` 只留本地，演练包不得公开。
+3. **共同检查。** 从仓库根执行以下命令。检查两个平台、版本、更新签名、应用载荷摘要、公钥和提交；两份 `commit` 均为空只表示本地演练。核对两个 DMG 摘要、完整提交、共同更新说明及两份原包的准确公开授权。摘要顺序始终是 Apple 芯片在前、Intel 在后。
 
-1. 在干净的固定提交按 [Desktop README](../../../services/buildr-desktop/README.md) 配置长期 Ed25519 公钥。以下以 Intel 为例，Apple 芯片将 `x64` 换成 `arm64`。执行 `npm run package:dmg -- --arch=x64`，单独运行 `node sign-update.ts --arch=x64` 从标准输入读取匹配私钥。仅签名步骤允许访问私钥。核对公钥指纹与已安装版本一致，不用演练密钥发行。DMG、摘要、同源 ZIP 和签名清单四项一并公开和回读，Intel 使用 `SHA256SUMS-x64` 和 `desktop-update-x64.json`，Apple 芯片使用 `SHA256SUMS` 和 `desktop-update.json`。`source.json` 留在本地。版本取 Desktop package.json，不改 CLI 版本。核对产物、许可、安装及升级，记录同一 DMG 的 SHA-256、提交与实测范围。
-2. 在仓库根执行 `node skills/buildr-release/scripts/desktop-release.ts --arch=x64 check`，后续 `publish`、`readback` 同样在动作前指定架构；发布脚本省略架构时保持原 arm64 行为。本地演练包不得公开。核对真实 GitHub 账号、仓库、版本、提交、标签、摘要及发布说明，获得准确公开授权。
-3. 同一脚本 `publish <完整提交> <DMG摘要> <更新说明文件>` 仅发布验收原包。不得覆盖标签、替换资产或标为 Latest。公开前确认自动源码归档可以公开。
-4. 自动下载回读。网络中断或结果未知先查看远端标签、草稿与资产，只用 `readback <完整提交> <DMG摘要>` 核对，不重发。缺项单独处理。浏览器真实下载、保留隔离属性的另一台 Mac 安装结果另记，不以脚本回读代替。
+   ```sh
+   node skills/buildr-release/scripts/desktop-release.ts --arch=both check
+   ```
+
+4. **获准后发布。** 用上一步核对的真实值运行下列命令，分别创建两条预发布并自动下载核对各自四份文件。写入前若有冲突，整组停止。两个标签各自供对应更新器使用，并非一次原子写入；只有两版均回读通过才算联合成功。浏览器真实下载、保留隔离属性的另一台 Mac 安装结果另记，脚本回读不替代实测。
+
+   ```sh
+   node skills/buildr-release/scripts/desktop-release.ts --arch=both publish "$COMMIT" "$ARM64_SHA256" "$X64_SHA256" "$NOTES_FILE"
+   ```
+
+5. **中断后只核对。** 先查远端标签、草稿和资产，结果未知不得重新上传、删除或重制包。保留已确认结果；仅下载检查两版可执行：
+
+   ```sh
+   node skills/buildr-release/scripts/desktop-release.ts --arch=both readback "$COMMIT" "$ARM64_SHA256" "$X64_SHA256"
+   ```
+
+**单独发布或恢复。** 用户只指定一种芯片时，按该架构执行 `npm run package:dmg -- --arch=x64` 和对应签名（Apple 芯片换成 `arm64`）。从仓库根使用同一脚本，动作前传 `--arch=x64` 或 `--arch=arm64`，后接 `check`、`readback <完整提交> <该版DMG摘要>` 或 `publish <完整提交> <该版DMG摘要> <更新说明文件>`。省略架构的旧调用仍仅处理 arm64。联合发布中一版已存在时先单独回读，确认另一版未发起、没有同名标签或草稿且原包和授权仍适用，才可只补发缺失版，不重跑联合发布。
 
 ## 以下仅适用于显式选择的 npm 发布
 
