@@ -17,6 +17,7 @@ export type Input = {
   assistant: Selection;
   executor?: Selection;
   file?: Omit<FileInput, 'data'>;
+  files?: (Omit<FileInput, 'data'> & { size: number })[];
   readInChat?: true;
   forwardFile?: true;
   material?: string;
@@ -71,6 +72,7 @@ export type Job = {
   cancelled?: boolean;
   idleReview?: boolean;
   fileSource?: string;
+  fileIndexes?: number[];
   result?: string;
   checkedRun?: string;
   direct?: string;

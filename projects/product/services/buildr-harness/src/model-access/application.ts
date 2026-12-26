@@ -46,7 +46,7 @@ const selectionModels = (models: ModelOffering[]) => models.map(model => ({
 function conflict(actual: string, expected: string | undefined) { if (expected !== undefined && expected !== actual) throw new ModelAccessError('model_revision_conflict', '模型供应商已变化，请刷新后重试。'); }
 interface Stored { version: 1; accounts: ModelAccountView[]; preferences?:Record<string,Record<string,ModelPreference>>; removedProviders?:string[] }
 export type GenerationUsage = { input?:number; cached?:number; reusedBytes?:number; reset?:boolean };
-type GenerationInput = ModelLeaseInput & { imageDataUrl?: string; prompt: string; signal: AbortSignal; reasoningEffort?: string; onUsage?:(usage:GenerationUsage)=>void };
+type GenerationInput = ModelLeaseInput & { imageDataUrl?: string; imageDataUrls?: string[]; prompt: string; signal: AbortSignal; reasoningEffort?: string; onUsage?:(usage:GenerationUsage)=>void };
 interface LeaseRecord { view: ModelGatewayLease; input: ModelLeaseInput; tokenHash: string; requests: Map<AbortController,string>; toolSignatures?: Map<string,string>; cancelledRun?:string; streamFailure?:{code:string;message:string;runId:string} }
 
 /** Owns metadata and local routes. Upstream credentials stay inside provider runtimes. */
@@ -882,12 +882,13 @@ export class ModelAccessApplication {
       }
       const effort = input.reasoningEffort ?? (efforts?.length && efforts.every(value => ranks[value.id] !== undefined)
         ? [...efforts].sort((a,b) => ranks[a.id]! - ranks[b.id]!)[0]?.id : undefined);
-      const image = input.imageDataUrl;
-      if (image !== undefined && (!lease.offering.images || typeof image !== 'string' || image.length > 5592450 ||
-          !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image))) {
+      const images = input.imageDataUrls ?? (input.imageDataUrl === undefined ? [] : [input.imageDataUrl]);
+      if (!Array.isArray(images) || images.length > 8 || (input.imageDataUrls && input.imageDataUrl !== undefined) ||
+          images.some(image => !lease.offering.images || typeof image !== 'string' || image.length > 5592450 ||
+            !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image))) {
         throw new ModelAccessError('model_image_invalid', '请检查图片格式或改用支持图片的模型。', 400);
       }
-      const content = image ? [{type:'text',text:input.prompt},{type:'image_url',image_url:{url:image}}] : input.prompt;
+      const content = images.length ? [{type:'text',text:input.prompt}, ...images.map(url => ({type:'image_url',image_url:{url}}))] : input.prompt;
       const response = await fetch(lease.baseUrl + '/chat/completions', {
         method: 'POST', signal: input.signal,
         headers: {'Content-Type':'application/json',Authorization:'Bearer ' + lease.apiKey},

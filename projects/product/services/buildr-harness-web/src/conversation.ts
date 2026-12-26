@@ -11,3 +11,6 @@ export type {ConversationRequest as HarnessRequest} from './features/agent-conve
 export {ModelPicker as HarnessModelPicker} from './components/ModelPicker';
 export {readConversationModelPreference} from './features/agent-conversations/conversation-preferences';
 export {reasoningEffortLabel,reasoningEffortRank,sortReasoningEfforts} from './lib/model-picker';
+
+export {ConversationComposer} from './features/agent-conversations/ConversationComposer';
+export {attachmentMimeType} from './features/agent-conversations/conversation-images';

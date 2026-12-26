@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Modal, Popconfirm, Select } from 'antd';
-import { ArrowUpOutlined, CloseOutlined, PaperClipOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
+import { Alert, Button, Modal, Popconfirm, Select } from 'antd';
+import { ArrowUpOutlined, CloseOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { EngineeringEvidence } from './EngineeringEvidence';
 import {
   HarnessModelPicker,
+  ConversationComposer,
+  attachmentMimeType,
   readConversationModelPreference,
   reasoningEffortLabel,
   reasoningEffortRank,
@@ -137,16 +139,6 @@ function ModelChoice({
       )}
     </>
   );
-}
-
-function Thumbnail({ file }: { file: File }) {
-  const [src, setSrc] = useState<string>();
-  useEffect(() => {
-    const url = URL.createObjectURL(file);
-    setSrc(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-  return <img src={src} alt="待发送图片" width={48} height={48} />;
 }
 
 function encoded(file: File) {
@@ -284,7 +276,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
     [viewGoal, inspectGoal] = useState<string>(),
     [review, setReview] = useState(false),
     [text, draft] = useState(''),
-    [file, attach] = useState<File>(),
+    [files, attach] = useState<{ id: string; file: File; name: string; size: number; mimeType: string }[]>([]),
     [material, refer] = useState<string>();
   const [busy, lock] = useState(false),
     [issue, fail] = useState(''),
@@ -297,7 +289,6 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
     follow = useRef(true),
     attempt = useRef<{ key: string; id: string } | undefined>(undefined),
     root = useRef<HTMLDivElement>(null);
-  const [forwardFile, setForwardFile] = useState(false);
   const [continuing, resume] = useState<string>();
   const job = state.jobs.find((j) => j.id === continuing),
     names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
@@ -326,52 +317,57 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
       : loaded && options.assistant && !selectedModel
         ? '原主聊模型不可用，请重新选择。'
         : '');
-  const mimeType =
-    file?.type || (/\.(txt|md|csv|json)$/i.test(file?.name || '') ? 'text/plain' : 'application/octet-stream');
-  const image = mimeType.startsWith('image/');
-  const readable = [
-    'image/jpeg',
-    'image/png',
-    'image/webp',
-    'text/plain',
-    'text/markdown',
-    'application/json',
-    'text/csv',
-  ].includes(mimeType);
+  const image = files.some((f) => f.mimeType.startsWith('image/'));
+  const hasPdf = files.some((f) => f.mimeType === 'application/pdf');
   const textBytes = new TextEncoder().encode(JSON.stringify(text)).byteLength;
-  const tooLong = file && !image && assistant && file.size + textBytes + 256 > assistant.inputBudget;
-  const readInChat = readable && !(image && !assistant?.images) && !tooLong;
-  const mode = file && !forwardFile ? 'chat' : review ? 'review' : 'auto';
-  const attachmentError = !file
-    ? ''
-    : file.size === 0
-      ? '附件为空。'
-      : file.size > 4 * 1024 * 1024
-        ? '附件不能超过 4 MiB。'
-        : mode !== 'chat'
-          ? ''
-          : !readable
-            ? '主聊支持 PNG、JPEG、WebP 和文本。其他文件可勾选转交执行方。'
-            : tooLong
-              ? '文本超出本次主聊容量，请精简内容，或勾选转交原文件。'
-              : image && assistant && !assistant.images
-                ? '当前模型不能看图，请在下方选择支持图片的主聊模型。'
-                : '';
+  const documentBytes = files.reduce(
+    (sum, f) => sum + (f.mimeType.startsWith('image/') || f.mimeType === 'application/pdf' ? 0 : f.size),
+    0,
+  );
+  const mode = review ? 'review' : 'auto';
+  const attachmentError =
+    image && assistant && !assistant.images
+      ? '当前模型不能看图，请选择支持图片的主聊模型。'
+      : documentBytes && assistant && documentBytes + textBytes + 256 > assistant.inputBudget
+        ? '文本超出本次主聊容量，请精简内容或更换模型。'
+        : '';
   const suggestion =
     loaded && (!assistant || (image && !assistant.images))
       ? (models.find((m) => m.chat && (!image || m.images) && selectedModel && m.modelId === selectedModel.modelId) ??
         models.find((m) => m.chat && m.images) ??
         models.find((m) => m.chat && !image))
       : undefined;
-  const acceptFiles = (files: FileList) => {
-    if (!files.length || busy) return;
-    if (files.length > 1 || file || material) {
-      fail('一次只能发一份附件，请先移除已有附件。');
-      return;
-    }
+  const acceptFiles = async (added: File[]) => {
+    const incoming = added.map((file) => ({
+      file,
+      id: crypto.randomUUID(),
+      name: file.name,
+      size: file.size,
+      mimeType: attachmentMimeType(file),
+    }));
+    const next = [...files, ...incoming];
+    if (material) return fail('请先移除已选的目标资料。');
+    if (next.length > 8 || next.reduce((n, f) => n + f.size, 0) > 12 * 1024 * 1024)
+      return fail('一次最多 8 份附件，合计不超过 12 MiB。');
+    if (incoming.some((f) => !f.size || f.size > 4 * 1024 * 1024)) return fail('附件不能为空，单份不能超过 4 MiB。');
+    if (
+      incoming.some(
+        (f) =>
+          ![
+            'image/png',
+            'image/jpeg',
+            'image/webp',
+            'text/plain',
+            'text/markdown',
+            'application/json',
+            'text/csv',
+            'application/pdf',
+          ].includes(f.mimeType),
+      )
+    )
+      return fail('支持 PNG、JPEG、WebP、文本、Markdown、CSV、JSON 和 PDF。');
     fail('');
-    setForwardFile(false);
-    attach(files[0]);
+    attach(next);
   };
   const saveOptions = (next: Options) => {
     configure(next);
@@ -379,7 +375,6 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
   };
   const selectAssistant = (assistant: Combo) => {
     fail('');
-    setForwardFile(false);
     saveOptions({ ...options, assistant });
   };
   const events = [...older.filter((e) => e.seq < (state.messages[0]?.seq ?? Infinity)), ...state.messages];
@@ -387,7 +382,6 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
     if (item?.id !== goal?.id) {
       pick(undefined);
       setReview(false);
-      setForwardFile(false);
       resume(undefined);
       refer(undefined);
     }
@@ -477,7 +471,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
   };
   const submit = () =>
     perform(async () => {
-      if (!text.trim() && !file) return;
+      if (!text.trim() && !files.length) return;
       if (!loaded) throw Error(modelIssue || '模型正在加载，请稍后发送。');
       if (job && mode === 'auto' && (job.cancelled || job.archived || job.paused))
         throw Error('原任务已暂停或结束，请重新选择。');
@@ -486,15 +480,13 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
         throw Error(chatError || '请先选择主聊模型。');
       }
       if (continuing && !job) throw Error('未找到原执行任务，未改派。');
-      if (!executor && (material || forwardFile || review) && !job) {
+      if (!executor && (material || review) && !job) {
         setSettings(true);
         throw Error('请先配置新执行任务模型。');
       }
       if (attachmentError) throw Error(attachmentError);
       const body = {
-        text: text.trim() ? text : '请解读这份附件。',
-        readInChat: file && readInChat ? true : undefined,
-        forwardFile: file && mode !== 'chat' && forwardFile ? true : undefined,
+        text: text.trim() ? text : '请解读附件。',
         mode,
         routing: 'task',
         scopes: [],
@@ -502,9 +494,13 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
         goalRevision: goal?.revision,
         material,
         assistant: options.assistant,
-        executor: mode !== 'chat' && executor ? executionChoice : undefined,
+        executor: executor ? executionChoice : undefined,
         task: mode === 'auto' && job && goal?.id === job.goal ? job.id : undefined,
-        file: file ? { name: file.name, mimeType, data: await encoded(file) } : undefined,
+        files: files.length
+          ? await Promise.all(
+              files.map(async ({ file, name, mimeType }) => ({ name, mimeType, data: await encoded(file) })),
+            )
+          : undefined,
       };
       const key = JSON.stringify(body);
       if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
@@ -513,8 +509,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
       attempt.current = undefined;
       draft('');
       setReview(false);
-      attach(undefined);
-      setForwardFile(false);
+      attach([]);
       refer(undefined);
       follow.current = true;
       requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
@@ -536,7 +531,6 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
   const chooseJob = async (item: Job) => {
     const target = await get<Goal>('tasks/' + item.goal);
     select(target);
-    setForwardFile(false);
     setReview(false);
     pick(item.id);
     resume(item.id);
@@ -649,19 +643,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
         {(error || issue || state.issue || modelIssue) && (
           <Alert type="warning" message={issue || error || state.issue || modelIssue} />
         )}
-        <div
-          className="bot-composer"
-          onDragOver={(e) => {
-            if (e.dataTransfer.types.includes('Files')) e.preventDefault();
-          }}
-          onDrop={(e) => {
-            if (e.dataTransfer.files.length) {
-              e.preventDefault();
-              e.stopPropagation();
-              acceptFiles(e.dataTransfer.files);
-            }
-          }}
-        >
+        <div className="bot-composer">
           {(chatError || modelIssue) && (
             <div className="bot-line">
               {chatError && <small role="alert">{chatError}</small>}
@@ -704,96 +686,77 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
               </Button>
             </div>
           )}
-          {(file || material) && (
+          {material && (
             <button
               className="bot-source"
               disabled={busy}
               onClick={() => {
                 refer(undefined);
-                attach(undefined);
-                setForwardFile(false);
                 fail('');
               }}
             >
-              {file && image && readable && <Thumbnail file={file} />}
-              {file?.name || goal?.materials?.find((m) => m.id === material)?.label} ×
+              {goal?.materials?.find((m) => m.id === material)?.label} ×
             </button>
           )}
-          <Input.TextArea
-            aria-label="给助手发消息"
-            variant="borderless"
-            autoSize={{ minRows: 2, maxRows: 9 }}
-            value={text}
-            disabled={busy}
-            onChange={(e) => draft(e.target.value)}
-            placeholder="发消息或粘贴截图…"
-            onPaste={(e) => {
-              if (e.clipboardData.files.length) {
-                e.preventDefault();
-                e.stopPropagation();
-                acceptFiles(e.clipboardData.files);
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void submit();
-              }
-            }}
-          />
-          {file && (
-            <Checkbox
-              checked={forwardFile}
-              disabled={busy}
-              onChange={(e) => {
-                setForwardFile(e.target.checked);
-                fail('');
-              }}
-            >
-              {readInChat ? '也转交给本次任务' : '仅转交给本次任务，主聊不读文件内容'}
-            </Checkbox>
-          )}
+          {hasPdf && <small>助手只能看到 PDF 文件名，执行任务可按需读取原件。</small>}
           {review && (
             <Button size="small" onClick={() => setReview(false)}>
               本次独立复核 · 取消
             </Button>
           )}
-          <div className="bot-line bot-actions">
-            <label title="添加附件，可粘贴或拖入截图" className="bot-file">
-              <PaperClipOutlined />
-              <input
-                type="file"
-                aria-label="添加附件"
+          <ConversationComposer
+            images={files}
+            materialDisabled={busy}
+            addDisabled={busy || !!material}
+            addLabel="添加附件"
+            attachmentAccept="image/jpeg,image/png,image/webp,.md,.txt,.pdf,.csv,.json"
+            onAdd={acceptFiles}
+            onBlocked={() => fail('正在发送，请稍后再添加附件。')}
+            onRemove={(id) => {
+              attach((prev) => prev.filter((f) => f.id !== id));
+              fail('');
+            }}
+            input={{
+              'aria-label': '给助手发消息',
+              variant: 'borderless',
+              autoSize: { minRows: 2, maxRows: 9 },
+              value: text,
+              disabled: busy,
+              onChange: (e) => draft(e.target.value),
+              placeholder: '发消息或粘贴截图…',
+              onKeyDown: (e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void submit();
+                }
+              },
+            }}
+            access={
+              <Button
+                type="text"
+                size="small"
+                id="assistant-settings"
+                aria-label="模型设置"
+                title="配置助手主聊和新执行任务"
                 disabled={busy}
-                accept="image/jpeg,image/png,image/webp,.md,.txt,.pdf,.csv,.json"
-                onChange={(e) => {
-                  if (e.target.files) acceptFiles(e.target.files);
-                  e.target.value = '';
-                }}
+                icon={<SettingOutlined />}
+                onClick={() => setSettings(true)}
+              >
+                {selectedModel?.label || (!loaded && !modelIssue ? '加载模型…' : '模型设置')}
+              </Button>
+            }
+            execution={
+              <Button
+                type="primary"
+                shape="circle"
+                icon={<ArrowUpOutlined />}
+                aria-label="发送给助手"
+                disabled={!loaded || (!text.trim() && !files.length) || !!chatError || !!attachmentError}
+                loading={busy}
+                onClick={() => void submit()}
               />
-            </label>
-            <Button
-              type="text"
-              size="small"
-              id="assistant-settings"
-              aria-label="模型设置"
-              title="配置助手主聊和新执行任务"
-              disabled={busy}
-              icon={<SettingOutlined />}
-              onClick={() => setSettings(true)}
-            >
-              {selectedModel?.label || (!loaded && !modelIssue ? '加载模型…' : '模型设置')}
-            </Button>
-            <Button
-              type="primary"
-              shape="circle"
-              icon={<ArrowUpOutlined />}
-              aria-label="发送给助手"
-              disabled={!loaded || (!text.trim() && !file) || !!chatError || !!attachmentError}
-              loading={busy}
-              onClick={() => void submit()}
-            />
-          </div>
+            }
+          />
         </div>
       </section>
       {(threadId || area) && (
@@ -840,11 +803,11 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
               open={open}
               workspaces={workspaces}
               target={(next, materialId, independent) => {
+                if (materialId && files.length) return fail('请先移除待发送附件。');
                 select(next);
                 resume(undefined);
                 setReview(!!independent);
-                setForwardFile(false);
-                if (materialId) attach(undefined);
+
                 refer(materialId);
                 if ((root.current?.clientWidth ?? 0) <= 680) panel('closed');
                 else root.current?.querySelector('textarea')?.focus();
@@ -958,7 +921,12 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
           <section>
             <strong>助手主聊</strong>
             <p>负责聊天、安排任务和核对结果，不直接操作工作空间。</p>
-            <ModelChoice busy={busy || !settingsReady} models={models} value={options.assistant} select={selectAssistant} />
+            <ModelChoice
+              busy={busy || !settingsReady}
+              models={models}
+              value={options.assistant}
+              select={selectAssistant}
+            />
             {chatError && <Alert type="warning" message={chatError} />}
           </section>
           <section>
@@ -972,7 +940,6 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
                 value={executionChoice}
                 select={(next) => {
                   fail('');
-                  setForwardFile(false);
                   saveOptions({ ...options, executor: next });
                 }}
               />

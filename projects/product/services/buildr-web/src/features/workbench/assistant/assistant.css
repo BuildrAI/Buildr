@@ -43,7 +43,7 @@
   margin-right: auto;
 }
 .bot-line > span,
-.bot-actions > .ant-btn:not(.ant-btn-circle) span:last-child {
+.bot-composer #assistant-settings span:last-child {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -128,32 +128,6 @@
 .bot-composer:focus-within {
   border-color: #83af99;
 }
-.bot-actions > .ant-btn:not(.ant-btn-circle) {
-  min-width: 0;
-  max-width: 48%;
-  padding-inline: 4px;
-}
-.bot-actions .ant-btn-circle {
-  margin-left: auto;
-  flex-shrink: 0;
-}
-.bot-file {
-  position: relative;
-  cursor: pointer;
-  font-size: var(--icon-size-regular);
-  padding: 6px;
-  overflow: hidden;
-  flex: none;
-}
-.bot-file input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.bot-file:focus-within {
-  outline: 2px solid #598976;
-}
 .bot-resize {
   position: relative;
   flex: none;
@@ -236,9 +210,6 @@
   .bot-work.with-panel .bot-resize {
     display: none;
   }
-  .bot-work.with-thread .bot-actions .ant-btn:not(.ant-btn-circle) {
-    max-width: 30%;
-  }
 }
 @media (max-width: 760px) {
   .ac-host-work-surface:has(.bot-work.with-thread) {
@@ -289,11 +260,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.bot-composer .bot-source img {
-  object-fit: contain;
-  vertical-align: middle;
-  margin-right: 6px;
-}
 .bot-execution {
   flex-wrap: wrap;
 }
@@ -307,9 +273,6 @@
   height: auto;
   white-space: normal;
   text-align: left;
-}
-.bot-actions > .ant-btn[aria-label*='执行'] {
-  flex-shrink: 0;
 }
 .bot-model-settings {
   display: grid;
@@ -347,8 +310,13 @@
   border: 1px solid var(--soft-line, #dce4df);
   padding: 6px 10px;
 }
-.bot-actions #assistant-settings {
-  max-width: 75%;
+.bot-composer .ac-compose-access {
+  flex: 1 1 0;
+}
+.bot-composer #assistant-settings {
+  width: auto;
+  flex: 0 1 auto;
+  max-width: 100%;
   min-width: 0;
   justify-content: flex-start;
 }

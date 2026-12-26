@@ -5,7 +5,7 @@ import { ConversationImageInput, type DraftImage } from './ConversationImageInpu
 import { conversationAttachmentAccept } from './conversation-images.ts';
 
 type Props = {
-  images: DraftImage[];
+  images: Omit<DraftImage, 'revision'>[];
   attachmentAccept?: string;
   addLabel?: string;
   showAdd?: boolean;

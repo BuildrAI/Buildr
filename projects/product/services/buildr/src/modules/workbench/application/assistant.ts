@@ -1,6 +1,6 @@
 import { assistantWindows } from './assistant-window.ts';
 import { randomUUID } from 'node:crypto';
-import type { AssistantPort, FileInput, Goals, Input } from './assistant-contract.ts';
+import type { AssistantPort, Incoming, Goals } from './assistant-contract.ts';
 import { chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { planBatch } from './assistant-planner.ts';
@@ -29,10 +29,16 @@ export function createAssistant(
     stopped = false,
     issue = '';
   const polling = new Map<string, Promise<void>>();
-  const accept = (raw: Input & { file?: FileInput }) => {
+  const accept = (raw: Incoming) => {
     const input = incoming(raw);
-    const data = raw.file && Buffer.from(raw.file.data, 'base64');
-    requireThat(!data || data.byteLength <= 4 * 1024 * 1024, '附件超过 4 MiB。');
+    const chunks = (raw.files ?? (raw.file ? [raw.file] : [])).map(({ data }) => {
+      const bytes = Buffer.from(data, 'base64');
+      requireThat(bytes.length && bytes.toString('base64') === data, '附件为空或编码无效。');
+      requireThat(bytes.length <= 4 * 1024 * 1024, '附件超过 4 MiB。');
+      return bytes;
+    });
+    const data = chunks.length ? Buffer.concat(chunks) : undefined;
+    requireThat(!data || data.length <= 12 * 1024 * 1024, '附件总计不能超过 12 MiB。');
     store.accept(input, data, () => {
       // Derive destinations only on first acceptance. A retry remains bound to
       // the original message even if the workspace directory has since changed.
@@ -155,11 +161,14 @@ export function createAssistant(
   function view(before?: number) {
     const { messages, jobs, pending, earlier } = store.view(before);
     return {
-      messages: messages.map(({ input, ...event }) => ({ ...event, fileName: input?.file?.name })),
+      messages: messages.map(({ input, ...event }) => ({
+        ...event,
+        fileName: input?.files?.map((f) => f.name).join('、') ?? input?.file?.name,
+      })),
       pending,
       earlier,
       issue,
-      jobs: jobs.map(({ prompt, assignment, selection, assistant, request, fileSource, ...job }) => ({
+      jobs: jobs.map(({ prompt, assignment, selection, assistant, request, fileSource, fileIndexes, ...job }) => ({
         ...job,
         model: selection.model,
         connection: selection.connection,

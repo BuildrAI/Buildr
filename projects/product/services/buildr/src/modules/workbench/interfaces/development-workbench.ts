@@ -38,7 +38,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           }
         } else if (request.method === 'POST') {
           authorizeWrite();
-          if (action === 'messages') return { status:202, body:assistant.accept(await readJsonBody(7*1024*1024)) };
+          if (action === 'messages') return { status:202, body:assistant.accept(await readJsonBody(17*1024*1024)) };
           if (action === 'control') return { status:200, body:await assistant.control(await readJsonBody(131072)) };
         }
         return null;

@@ -36,6 +36,17 @@ function fixture(t: TestContext) {
     prompts: string[] = [];
   const controls: any = { actions: [action()], verdict: 'deliver' };
   const c = {
+    async addDraftImage(_: string, id: string, body: any) {
+      controls.uploads.push(body);
+      return {
+        revision: `r${controls.uploads.length + 1}`,
+        images: controls.uploads.map((_: unknown, i: number) => ({ id: `img${i}` })),
+      };
+    },
+    async addAttachment(_: string, id: string, body: any) {
+      controls.uploads.push(body);
+      return { revision: `next${controls.uploads.length}`, id: `added${controls.uploads.length}` };
+    },
     async readDraft() {
       return { revision: 'r1', images: [] };
     },
@@ -97,7 +108,8 @@ function fixture(t: TestContext) {
         },
       ],
     }),
-    async generate({ conversationId, prompt, promptCacheKey }: any) {
+    async generate({ conversationId, prompt, promptCacheKey, imageDataUrls }: any) {
+      controls.imagesSeen?.push(imageDataUrls);
       controls.keys?.push([conversationId, promptCacheKey]);
       prompts.push(prompt);
       if (conversationId.includes(':answer:')) return '我来核对范围。';
@@ -379,11 +391,12 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
   const { createAgentService } = await import('@buildr-ai/buildr-harness');
   const { fake, connected } = await import('../../../buildr-harness/test/support/conversations-fixture.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-harness-'));
-  const ex = fake('codex'),
+  const ex = fake('codex', { images: true }),
     scope = randomUUID(),
     roles = new Set<string>();
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC';
   let receivedImages = 0;
+  const multiRoles: string[] = [];
   const service = createAgentService({
     dataRoot: path.join(root, 'profile'),
     executors: [ex.executor],
@@ -413,7 +426,9 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
               assert.ok(!JSON.stringify(body).includes('ATTACHMENT_CONTENT'));
               const role = context.conversationId.split(':')[1];
               roles.add(role);
-              if (JSON.stringify(body).includes(png)) {
+              const multi = JSON.stringify(body).split(png).length === 3;
+              if (multi) multiRoles.push(role);
+              else if (JSON.stringify(body).includes(png)) {
                 assert.equal(role, 'answer');
                 assert.ok(JSON.stringify(body).includes('data:image/png;base64,' + png));
                 receivedImages++;
@@ -423,7 +438,16 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
                   ? '已收到'
                   : role === 'decision'
                     ? JSON.stringify({
-                        actions: [{ kind: 'new', title: '测试目标', expected: '检查说明', brief: '阅读材料', scope }],
+                        actions: [
+                          {
+                            kind: 'new',
+                            title: '测试目标',
+                            expected: '检查说明',
+                            brief: '阅读材料',
+                            scope,
+                            fileNumbers: multi ? [1, 2] : [],
+                          },
+                        ],
                       })
                     : JSON.stringify({ verdict: 'deliver', summary: '已核对测试证据' });
               return Response.json({
@@ -512,6 +536,22 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
   assert.equal(receivedImages, 1, JSON.stringify(app.view().messages.at(-1)));
   assert.equal(app.view().messages.at(-1)?.role, 'assistant');
   assert.equal(ex.sends.length, 1);
+  const image = { name: 'p.png', mimeType: 'image/png', data: png };
+  app.accept({
+    id: randomUUID(),
+    text: '为两张图新建检查任务',
+    mode: 'auto',
+    scopes: [scope],
+    assistant,
+    executor: { ...assistant, connection: 'codex' },
+    files: [image, image],
+  });
+  for (let i = 0; i < 6 && ex.sends.length < 2; i++) await app.step();
+  assert.deepEqual(multiRoles, ['answer', 'decision']);
+  const job = app.view().jobs.find((j) => j.id !== state.jobs[0].id)!;
+  assert.ok(job?.conversation, JSON.stringify(app.view().messages.at(-1)));
+  const sent = service.conversations.read(scope, job.conversation).entries.find((e) => e.role === 'user');
+  assert.equal(sent?.attachments?.length, 2);
   assert.ok(!JSON.stringify(app.view()).includes(png));
 });
 
@@ -580,7 +620,7 @@ test('主聊只读这次明确提交的文本，不把附件原文带往下一�
   assert.equal(calls.length, 0);
 });
 
-test('主聊读取不是转交授权；只有明确勾选后才能在单个空间同时读和转交', async (t) => {
+test('旧版单附件请求保持原有主聊与转交授权', async (t) => {
   const { app, input, steps, prompts, scope, other } = fixture(t);
   const file = { name: 'a.md', mimeType: 'text/markdown', data: Buffer.from('ALLOWED_NOTE').toString('base64') };
   const request = { ...input('阅读并核对'), readInChat: true as const, file };
@@ -871,4 +911,75 @@ test('独立水位只读新增历史，压缩、身份变化和清空后重建',
   w.clear();
   view('answer', 'B', 210);
   assert.equal(reads.at(-1), 0);
+});
+
+test('同名多图与文本进入答复和决策，按编号选择原件，新建与续办逐次核对版本', async (t) => {
+  const { app, input, controls, action, calls, steps, prompts, goals } = fixture(t);
+  const png = (suffix: string) => ({
+    name: 'same.png',
+    mimeType: 'image/png',
+    data: Buffer.from('89504e470d0a1a0a' + suffix, 'hex').toString('base64'),
+  });
+  const files = [
+    png('01'),
+    { name: 'note.md', mimeType: 'text/markdown', data: Buffer.from('PRIVATE_NOTE').toString('base64') },
+    png('0203'),
+  ];
+  Object.assign(controls, {
+    images: true,
+    imagesSeen: [],
+    uploads: [],
+    actions: [{ ...action(), fileNumbers: [1, 3] }],
+  });
+  const req = { ...input('在 Cindy 按两张图片执行', []), routing: 'task' as const, files };
+  app.accept(req);
+  app.accept(req);
+  assert.throws(() => app.accept({ ...req, files: [...files].reverse() }), /不同内容/);
+  await steps(2);
+  const urls = [files[0], files[2]].map((f) => 'data:image/png;base64,' + f.data);
+  assert.deepEqual(controls.imagesSeen, [urls, urls]);
+  for (const p of prompts.slice(0, 2)) assert.match(p, /PRIVATE_NOTE/);
+  assert.deepEqual(
+    controls.uploads.map((u: any) => u.expectedRevision),
+    ['r1', 'r2'],
+  );
+  assert.deepEqual(
+    controls.uploads.map((u: any) => Buffer.from(u.bytes).toString('base64')),
+    [files[0].data, files[2].data],
+  );
+  assert.deepEqual(calls[0].attachmentIds, ['img0', 'img1']);
+  assert.doesNotMatch(calls[0].text, /PRIVATE_NOTE/);
+  const [job] = app.view().jobs;
+  controls.actions = [{ ...action(), kind: 'continue', goal: job.goal, task: job.id, fileNumbers: [1, 2] }];
+  controls.uploads = [];
+  app.accept({
+    ...input('继续核对这两张图', []),
+    routing: 'task',
+    goal: job.goal,
+    goalRevision: goals.read(job.goal).revision,
+    task: job.id,
+    files: [files[0], files[2]],
+  });
+  await steps(2);
+  assert.equal(controls.uploads[1].expectedRevision, 'next1');
+  assert.deepEqual(calls[1].attachmentIds, ['added1', 'added2']);
+  assert.equal(calls[1].sameRunOnly, true);
+});
+
+test('未指定空间时仍能读附件，越界编号或跨空间转交不能派发', async (t) => {
+  const { app, input, controls, action, calls, steps, prompts, scope, other } = fixture(t);
+  const files = [{ name: 'a.txt', mimeType: 'text/plain', data: Buffer.from('NOTE_CONTENT').toString('base64') }];
+  assert.throws(() => app.accept({ ...input(), files: Array(9).fill(files[0]) }), /8 份/);
+  app.accept({ ...input('总结', []), routing: 'task', files });
+  await steps(1);
+  assert.match(prompts[0], /NOTE_CONTENT/);
+  assert.equal(prompts.length, 1);
+  controls.actions = [{ ...action(), fileNumbers: [2] }];
+  app.accept({ ...input(), files });
+  await steps(3);
+  controls.actions = [{ ...action(), fileNumbers: [1] }];
+  app.accept({ ...input('检查', [scope, other]), files });
+  await steps(3);
+  assert.equal(calls.length, 0);
+  assert.equal(app.view().jobs.length, 0);
 });

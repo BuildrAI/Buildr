@@ -53,7 +53,8 @@ function selection(value: Selection, execution = false): Selection {
     ...(execution ? { connection: value.connection } : {}),
   };
 }
-export function incoming(raw: Input & { file?: FileInput }): Input {
+export type Incoming = Omit<Input, 'file' | 'files'> & { file?: FileInput; files?: FileInput[] };
+export function incoming(raw: Incoming): Input {
   requireThat(
     raw &&
       typeof raw.id === 'string' &&
@@ -94,12 +95,26 @@ export function incoming(raw: Input & { file?: FileInput }): Input {
     requireThat(raw.forwardFile === true, '请明确是否将附件转交给执行方。');
   if ((file && mode !== 'chat') || material)
     requireThat(mode !== 'chat' && (automatic || scopes.length === 1), '资料只能转交给单一指定工作空间。');
-  if (file)
+  const files = raw.files;
+  if (files !== undefined)
     requireThat(
-      typeof file.data === 'string' &&
+      Array.isArray(files) &&
+        files.length > 0 &&
+        files.length <= 8 &&
+        !file &&
+        !material &&
+        raw.readInChat === undefined &&
+        raw.forwardFile === undefined,
+      '一次最多添加 8 份附件，不能与目标资料混发。',
+    );
+  for (const file of files ?? (raw.file ? [raw.file] : []))
+    requireThat(
+      file &&
+        typeof file.data === 'string' &&
         file.data.length <= 6 * 1024 * 1024 &&
         /^[A-Za-z0-9+/]+={0,2}$/.test(file.data) &&
         typeof file.name === 'string' &&
+        file.name.trim() &&
         file.name.length <= 255 &&
         !/[\\/\0]/.test(file.name) &&
         typeof file.mimeType === 'string' &&
@@ -118,6 +133,11 @@ export function incoming(raw: Input & { file?: FileInput }): Input {
     ...(automatic ? { routing: 'task' as const } : {}),
     assistant: selection(raw.assistant),
     material,
+    ...(files
+      ? {
+          files: files.map(({ name, mimeType, data }) => ({ name, mimeType, size: Buffer.byteLength(data, 'base64') })),
+        }
+      : {}),
     ...(file && raw.readInChat === true ? { readInChat: true as const } : {}),
     ...(raw.forwardFile === true ? { forwardFile: true as const } : {}),
     ...(file ? { file: { name: file.name, mimeType: file.mimeType } } : {}),
@@ -170,7 +190,7 @@ export async function generate(
   pick: Selection,
   role: 'answer' | 'decision' | 'check',
   prompt: string,
-  imageDataUrl?: string,
+  imageDataUrls?: string[],
   channel?: string,
 ) {
   requireThat(canGenerate(model), '助手需要支持无工具生成的模型。');
@@ -196,7 +216,7 @@ export async function generate(
     runId,
     reasoningEffort: pick.effort,
     signal: AbortSignal.timeout(90000),
-    ...(imageDataUrl ? { imageDataUrl } : {}),
+    ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
   });
   port.windows?.record(role, usage);

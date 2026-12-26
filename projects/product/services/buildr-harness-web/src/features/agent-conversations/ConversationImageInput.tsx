@@ -38,7 +38,7 @@ export function ImageThumbnail({ image, disabled = false, onRemove }: { image: P
 }
 
 export function ConversationImageInput({ images, disabled, onAdd, onRemove, onBlocked, children }: {
-  images: DraftImage[]; disabled: boolean; onAdd(files: File[]): Promise<void>; onRemove(id: string): void; onBlocked(): void; children: ReactNode;
+  images: Omit<DraftImage, 'revision'>[]; disabled: boolean; onAdd(files: File[]): Promise<void>; onRemove(id: string): void; onBlocked(): void; children: ReactNode;
 }) {
   const [dragging, setDragging] = useState(false);
   return <div className={'ac-composer' + (dragging ? ' ac-composer-dragging' : '')}

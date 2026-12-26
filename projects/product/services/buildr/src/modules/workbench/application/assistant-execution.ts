@@ -98,7 +98,8 @@ async function send(host: Host, job: Job) {
   );
   const draft = current ? undefined : await c.readDraft(job.scope, job.id);
   requireThat(!draft?.images.length, '原草稿已有资料，需先核对。');
-  const file = job.fileSource ? store.file(job.fileSource) : undefined;
+  const source = job.fileSource ? store.files(job.fileSource) : [];
+  const files = job.fileSource && job.fileIndexes ? job.fileIndexes.map((i) => source[i]!) : source;
   job.phase = 'sending';
   if (!store.save(job, undefined, false, inbox.stamp)) return;
   job.version++;
@@ -114,12 +115,18 @@ async function send(host: Host, job: Job) {
   };
   let submitted = false;
   try {
-    const original =
-      current && file
-        ? await c.addAttachment(job.scope, current.id, { ...file, expectedRevision: current.revision })
-        : undefined;
-    const staged =
-      draft && file ? await c.addDraftImage(job.scope, job.id, { ...file, expectedRevision: draft.revision }) : draft;
+    let revision = current?.revision;
+    let staged = draft;
+    const attachmentIds: string[] = [];
+    for (const file of files) {
+      if (current) {
+        const added = await c.addAttachment(job.scope, current.id, { ...file, expectedRevision: revision! });
+        revision = added.revision;
+        attachmentIds.push(added.id);
+      } else {
+        staged = await c.addDraftImage(job.scope, job.id, { ...file, expectedRevision: staged!.revision });
+      }
+    }
     const latest = store.get(job.id);
     requireThat(
       latest.version === job.version &&
@@ -145,7 +152,7 @@ async function send(host: Host, job: Job) {
         sameRunOnly: true,
         text: job.prompt,
         clientRequestId: job.request,
-        attachmentIds: original ? [original.id] : [],
+        attachmentIds,
       });
       if (result.delivery === 'rejected') {
         submitted = false;
@@ -156,8 +163,8 @@ async function send(host: Host, job: Job) {
     } else {
       const result = await c.send(job.scope, current.id, {
         ...input,
-        expectedRevision: original?.revision ?? current.revision,
-        attachmentIds: original ? [original.id] : [],
+        expectedRevision: revision!,
+        attachmentIds,
       });
       receipt(store, job, result.conversation);
     }

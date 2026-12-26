@@ -127,10 +127,20 @@ export function assistantStore(root: () => string) {
         return false;
       });
     },
-    file(id: string) {
+    files(id: string) {
       return use(false, (db) => {
         const row = db.prepare('SELECT body,data FROM messages WHERE id=?').get(id)!;
-        return { ...decode<Event>(row).input!.file!, bytes: row.data as Uint8Array };
+        const input = decode<Event>(row).input!;
+        const data = row.data as Uint8Array;
+        if (!input.files) return [{ ...input.file!, bytes: data }];
+        let offset = 0;
+        const files = input.files.map(({ size, ...file }) => {
+          const bytes = data.subarray(offset, offset + size);
+          offset += size;
+          return { ...file, bytes };
+        });
+        requireThat(offset === data.length, '附件内容不完整。');
+        return files;
       });
     },
     view(before?: number) {
