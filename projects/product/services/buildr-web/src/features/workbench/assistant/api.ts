@@ -3,6 +3,7 @@ import type { HarnessRequest } from '../../../../../buildr-harness-web/src/conve
 import type { WorkTask } from '../pages/DevelopmentWorkbenchPage';
 
 export type Message = {
+  quote?: string;
   seq: number;
   id: string;
   text: string;
@@ -38,7 +39,14 @@ export type Job = {
   result?: string;
   idleReview?: boolean;
 };
-export type State = { jobs: Job[]; messages: Message[]; earlier: boolean; pending: number; issue?: string };
+export type State = {
+  activity?: 'thinking' | 'answer' | 'report';
+  jobs: Job[];
+  messages: Message[];
+  earlier: boolean;
+  pending: number;
+  issue?: string;
+};
 export type Goal = WorkTask;
 export type Workspace = { id: string; name: string };
 export type Combo = { model: string; identity: string; connection?: string; effort?: string };

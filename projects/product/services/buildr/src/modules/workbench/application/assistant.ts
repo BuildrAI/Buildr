@@ -26,6 +26,14 @@ export function createAssistant(
 ) {
   const store = assistantStore(root);
   const windows = assistantWindows();
+  const active = new Map<symbol, 'answer' | 'report'>();
+  function activity(phase: 'answer' | 'report') {
+    const token = Symbol();
+    active.set(token, phase);
+    return () => {
+      active.delete(token);
+    };
+  }
   let timer: NodeJS.Timeout | undefined;
   let planning: Promise<void> | undefined,
     cursor = 0,
@@ -114,12 +122,19 @@ export function createAssistant(
     };
   }
   function view(before?: number) {
-    const { messages, jobs, pending, earlier } = store.view(before);
+    const { messages, jobs, pending, earlier, thinking } = store.view(before);
     return {
       messages: messages.map(({ input, ...event }) => ({
         ...event,
         fileName: input?.files?.map((f) => f.name).join('、') ?? input?.file?.name,
       })),
+      activity: [...active.values()].includes('answer')
+        ? 'answer'
+        : active.size
+          ? 'report'
+          : thinking
+            ? 'thinking'
+            : undefined,
       pending,
       earlier,
       issue,
@@ -318,7 +333,7 @@ export function createAssistant(
   const ready = async () => {
     const port = await connect();
     issue = '';
-    return { ...port, windows };
+    return { ...port, windows, activity };
   };
   const observed = new Map<string, number>();
   // One writer per task, independently of the main reply, with a rotating read

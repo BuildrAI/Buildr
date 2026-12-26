@@ -113,7 +113,13 @@ function fixture(t: TestContext) {
       controls.imagesSeen?.push(imageDataUrls);
       controls.keys?.push([conversationId, promptCacheKey]);
       prompts.push(prompt);
-      if (conversationId.includes(':answer:')) return '我来核对范围。';
+      if (conversationId.includes(':answer:')) {
+        if (prompt.startsWith('你是 Buildr 答复助手')) {
+          controls.onReport?.();
+          return controls.report ?? JSON.parse(prompt.split('\n').at(-1)!).facts;
+        }
+        return '我来核对范围。';
+      }
       if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
         controls.interrupt?.();
         return JSON.stringify({
@@ -1527,7 +1533,7 @@ test('拒绝原因回传而非承诺；重启显式重审原回报不重放，�
   assert.match(prompts.at(-1)!, /"accepted":false/);
   assert.equal(calls.length, 1);
   const blocked = app.view().jobs[0];
-  assert.match(blocked.detail!, /未派发.*原授权[\s\S]*需要核对原授权/);
+  assert.match(blocked.detail!, /未派发.*原授权/);
   assert.doesNotMatch(JSON.stringify(app.view().messages), /将自动执行/);
   const resumed = open();
   const req = { id: j.id, version: blocked.version, action: 'recheck' as const };
@@ -1584,4 +1590,59 @@ test('补办已排队但原执行版本变化，不投递旧决定', async (t) =
   assert.equal(calls.length, 1);
   assert.match(app.view().jobs[0].detail!, /未发送旧补办/);
   assert.equal(app.view().jobs[0].canRecheck, false);
+});
+
+test('主聊只展示整理后的回报，引用原话，临时状态随请求结束', async (t) => {
+  const { app, controls, steps, input, views, prompts } = fixture(t);
+  controls.summary = '内部核对事实';
+  controls.report = '第 3 节证据齐全。';
+  app.accept(input('请核对第三节'));
+  assert.equal(app.view().activity, 'thinking');
+  await steps(2);
+  assert.match(prompts[0], /一句短句/);
+  assert.equal(app.view().activity, undefined);
+  const v = [...views.values()][0];
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  let stage;
+  controls.onReport = () => {
+    stage = app.view().activity;
+  };
+  await steps(5);
+  assert.equal(stage, 'report');
+  assert.equal(app.view().activity, undefined);
+  assert.deepEqual(
+    app.view().messages.map((m) => m.text),
+    ['请核对第三节', '我来核对范围。', controls.report],
+  );
+  assert.equal(app.view().messages.at(-1)?.quote, '请核对第三节');
+});
+
+test('整理答复失败不泄露决策摘要或重发任务', async (t) => {
+  const { app, controls, steps, input, views, calls } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const v = [...views.values()][0];
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.onReport = () => { throw new Error('offline'); };
+  await steps(5);
+  assert.equal(app.view().jobs[0].phase, 'delivered');
+  assert.match(app.view().messages.at(-1)!.text, /查看任务详情/);
+  assert.equal(calls.length, 1);
+  assert.equal(app.view().activity, undefined);
+});
+
+test('整理期间收到新要求，旧答复不发布', async (t) => {
+  const { app, controls, steps, input, views } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const v = [...views.values()][0];
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.report = '过时的结论';
+  controls.onReport = () => app.accept(input('只看第一节'));
+  await steps(2);
+  assert.equal(app.view().messages.at(-1)!.text, '只看第一节');
+  assert.ok(!app.view().messages.some(m => m.text === controls.report));
 });

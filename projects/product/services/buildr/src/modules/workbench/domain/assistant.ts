@@ -26,6 +26,7 @@ export type Input = {
   material?: string;
 };
 export type Event = {
+  quote?: string;
   seq?: number;
   id: string;
   at: number;

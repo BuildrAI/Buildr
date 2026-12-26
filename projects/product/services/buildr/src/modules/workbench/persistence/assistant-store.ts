@@ -243,6 +243,9 @@ export function assistantStore(root: () => string) {
           messages,
           earlier: rows.length > 100,
           jobs: jobs(db),
+          thinking: !!db
+            .prepare(`SELECT 1 FROM messages WHERE pending=1 AND json_extract(body,'$.answered') IS NOT 1 LIMIT 1`)
+            .get(),
           pending: Number(db.prepare('SELECT count(*) AS n FROM messages WHERE pending=1').get()!.n),
         };
       });
@@ -368,7 +371,13 @@ export function assistantStore(root: () => string) {
       expected: number,
       observed: Job[],
       updates: Job[],
-      note: { goal: string; task: string; text: string; role: 'assistant' | 'notice' },
+      note: {
+        goal: string;
+        task: string;
+        text: string;
+        quote?: string;
+        role: 'assistant' | 'notice';
+      },
       beforeSave?: () => void,
     ) {
       return use(true, (db) => {
@@ -381,7 +390,7 @@ export function assistantStore(root: () => string) {
           return false;
         beforeSave?.();
         for (const job of updates) save(db, job);
-        append(db, note);
+        if (note.text) append(db, note);
         return true;
       });
     },

@@ -91,7 +91,39 @@
   margin-bottom: 18px;
   line-height: 1.7;
 }
+.bot-message.assistant {
+  width: fit-content;
+  max-width: 96%;
+  box-sizing: border-box;
+  background: white;
+  border: 1px solid var(--bot-line);
+  border-radius: 4px 16px 16px;
+  padding: 10px 15px;
+  overflow-x: auto;
+}
+.bot-message .bot-source {
+  display: block;
+  margin-top: 8px;
+  text-align: left;
+}
+.bot-quote {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-left: 2px solid #bfd7c9;
+  padding-left: 8px;
+  margin-bottom: 8px;
+  color: #65776f;
+  font-size: var(--font-size-secondary);
+}
+.bot-activity {
+  width: min(calc(100% - 40px), 760px);
+  margin: 0 auto 6px;
+  color: #237550;
+  font-size: var(--font-size-secondary);
+}
 .bot-message.user {
+  box-sizing: border-box;
   max-width: 90%;
   margin-left: auto;
   width: fit-content;

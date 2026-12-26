@@ -8,6 +8,7 @@ import { workTaskId } from './development-workbench.ts';
 
 export type Goals = ReturnType<typeof createDevelopmentWorkbench>;
 export type AssistantPort = {
+  activity?: (phase: 'answer' | 'report') => () => void;
   windows?: ReturnType<typeof assistantWindows>;
   catalog(): Promise<{ models: CatalogModel[] }>;
   connections: Pick<AgentOperations['connections'], 'list'>;

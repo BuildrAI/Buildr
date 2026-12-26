@@ -573,6 +573,9 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
           )}
           {events.map((event) => (
             <article key={event.id} className={'bot-message ' + event.role}>
+              {event.quote && <div className="bot-quote">你：{event.quote}</div>}
+              {event.role === 'assistant' ? <WorkbenchMarkdown text={event.text} /> : <div>{event.text}</div>}
+              {event.fileName && <small>附件：{event.fileName}</small>}
               {event.task && (
                 <button
                   className="bot-source"
@@ -584,15 +587,8 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
                   {state.jobs.find((j) => j.id === event.task)?.title || '查看执行任务'} ↗
                 </button>
               )}
-              {event.role === 'assistant' ? <WorkbenchMarkdown text={event.text} /> : <div>{event.text}</div>}
-              {event.fileName && <small>附件：{event.fileName}</small>}
             </article>
           ))}
-          {!!state.pending && (
-            <p className="bot-muted" role="status">
-              已收下 {state.pending} 条，正在处理…
-            </p>
-          )}
         </div>
         {state.jobs.some((j) => j.requests.length && !j.archived) && (
           <div className="bot-requests">
@@ -617,6 +613,17 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
         )}
         {(error || issue || state.issue || modelIssue) && (
           <Alert type="warning" message={issue || error || state.issue || modelIssue} />
+        )}
+        {state.activity && !error && (
+          <div role="status" className="bot-activity">
+            {
+              {
+                thinking: '思考中…',
+                answer: '正在生成回答…',
+                report: '正在整理结果…',
+              }[state.activity]
+            }
+          </div>
         )}
         <div className="bot-composer">
           {(chatError || modelIssue) && (

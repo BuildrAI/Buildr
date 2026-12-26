@@ -65,7 +65,7 @@ function receipt(store: AssistantStore, job: Job, view: ConversationView) {
   job.priorAssignment = undefined;
   job.phase = view.requests.length ? 'waiting' : 'running';
   job.detail = view.requests[0]?.title || '已提交至执行对话，等待执行反馈。';
-  store.save(job, job.detail);
+  store.save(job);
 }
 async function reconcile(host: Host, job: Job) {
   const {
@@ -269,7 +269,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
     job.closeout = 'recorded';
     job.closedRevision = saved.revision;
     if (manageProgress) job.progressRevision = saved.revision;
-    store.save(job, prior ? undefined : reason);
+    store.save(job);
   } catch (error) {
     job.closings++;
     if (job.closings >= 3) {
@@ -344,7 +344,7 @@ export async function advance(host: Host, job: Job) {
       if (changed || job.phase !== phase || job.detail !== detail) {
         const notify = direct
           ? `执行对话有新要求：${job.direct}`
-          : phase === 'waiting' && job.detail !== detail
+          : phase === 'waiting' && !view.requests.length && job.detail !== detail
             ? detail
             : undefined;
         job.phase = phase;

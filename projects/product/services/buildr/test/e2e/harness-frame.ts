@@ -499,7 +499,7 @@ async function assistantJourney(url: string, scope: string) {
               }
               const text =
                 role === 'answer'
-                  ? picture
+                  ? request.includes('Buildr 答复助手') ? '已核对测试证据，说明符合要求。' : picture
                     ? '已收到图像'
                     : '你好，已收到消息'
                   : request.includes('goal_review')
@@ -599,7 +599,9 @@ async function assistantJourney(url: string, scope: string) {
     await page.setViewportSize({ width: 1440, height: 920 });
     await input.fill('请在嵌套网页验收核对说明');
     await send.click();
-    await page.getByText('已核对测试证据', { exact: false }).first().waitFor({ timeout: 30000 });
+    const report = page.locator('.bot-message.assistant').filter({ hasText: '已核对测试证据，说明符合要求。' });
+    await report.waitFor({ timeout: 30000 });
+    assert.match(await report.locator('.bot-quote').innerText(), /请在嵌套网页验收核对说明/);
     await page.locator('.bot-main .bot-bar button').filter({ hasText: /目\s*标/ }).click();
     await page.locator('.goal-open').filter({hasText:'测试目标'}).click();
     await page.getByRole('heading',{name:'测试目标',exact:true}).waitFor();
@@ -611,7 +613,7 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(ex.sends.length, 1);
     assert.match(ex.sends[0].text, /核对说明/);
     assert.equal(ex.sends[0].permissionMode, 'full-access');
-    assert.deepEqual(roles, ['answer', 'decision', 'answer', 'decision', 'answer', 'decision', 'decision']);
+    assert.deepEqual(roles, ['answer', 'decision', 'answer', 'decision', 'answer', 'decision', 'decision', 'answer']);
   } finally {
     assistant.stop();
     app.assistantPort = original;
