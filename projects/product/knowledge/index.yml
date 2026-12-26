@@ -283,7 +283,7 @@ objects:
     summary: 关键过程、人的决定、实际成果与完成记录的区别，以及普通完成和显式组合结束的边界。
   - id: bot-development-mode
     title: Bot 产品模式
-    summary: 对比 Bot 与 Session 产品模式，拆清交接规则与委托跟踪，并界定 Bot 产品侧与 Buildr 侧边界。
+    summary: 从主聊追到目标和执行对话，核对工程证据、验收与外部 Bot 协作边界。
   - id: data-design
     title: 数据全景与领域设计
     summary: 从业务含义、身份、关联、存储和修改约束理解全部数据领域，不把本机事实误当缓存。
@@ -909,13 +909,13 @@ artifacts:
     kind: document
     path: knowledge/docs/flows/development-bot-handoff.md
     objects: [bot-development-mode]
-    sources: [workbench-session-continuity-spec, development-workbench-application, bot-handoff-delivery-spec]
+    sources: [workbench-session-continuity-spec, development-workbench-application, assistant-coordination, assistant-surface, bot-handoff-delivery-spec]
   - id: development-bot-handoff-architecture
     title: Bot 产品模式的职责与关系
     kind: diagram
     path: knowledge/archify/flows/development-bot-handoff.html
     objects: [bot-development-mode]
-    sources: [workbench-session-continuity-spec, development-workbench-application, scope-rules]
+    sources: [workbench-session-continuity-spec, development-workbench-application, assistant-coordination, assistant-surface, scope-rules]
   - id: task-system-flow
     title: 完整过程与角色职责
     kind: diagram
@@ -1631,6 +1631,16 @@ sources:
     kind: spec
     path: openspec/specs/workbench-session-continuity/spec.md
     summary: 说明正式任务和工作台如何凭稳定身份双向关联，以及从插件定位的条件。
+  - id: assistant-coordination
+    title: 助手的执行和对账
+    kind: code
+    path: services/buildr/src/modules/workbench/application/assistant-execution.ts
+    summary: 核对目标、执行回执和待答事项，保留交付与验收的区别。
+  - id: assistant-surface
+    title: 助手主聊和执行详情
+    kind: code
+    path: services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx
+    summary: 选择范围、主聊和执行组合，在目标与任务之间切换。
   - id: development-workbench-application
     title: 开发工作台任务与身份读写
     kind: code

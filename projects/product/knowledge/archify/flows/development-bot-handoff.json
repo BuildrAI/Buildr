@@ -10,11 +10,11 @@
       "mode": "auto",
       "entries": {
         "external": { "label": "用户" },
-        "frontend": { "label": "Bot 主聊入口" },
+        "frontend": { "label": "助手主聊入口" },
         "security": { "label": "交接与复核规则" },
-        "messagebus": { "label": "宿主委托跟踪" },
-        "backend": { "label": "项目执行现场" },
-        "database": { "label": "Buildr 工作台" },
+        "messagebus": { "label": "执行任务跟踪" },
+        "backend": { "label": "工作空间执行现场" },
+        "database": { "label": "目标工作台" },
         "cloud": { "label": "Buildr 工程资产" }
       }
     }
@@ -40,7 +40,7 @@
     {
       "id": "bot_chat",
       "type": "frontend",
-      "label": "Bot 长期主聊",
+      "label": "助手主聊",
       "sublabel": "推进共识 · 复核成果 · 回报",
       "pos": [305, 185],
       "size": [196, 68]
@@ -48,23 +48,23 @@
     {
       "id": "delegation_tracker",
       "type": "messagebus",
-      "label": "委托跟踪（宿主记录）",
-      "sublabel": "已受理 · 进展 · 已验收 · 已送达",
+      "label": "执行任务（宿主记录）",
+      "sublabel": "收件 · 调度 · 回执 · 交付",
       "pos": [644, 185],
       "size": [216, 68]
     },
     {
       "id": "exec_session",
       "type": "backend",
-      "label": "项目执行会话",
-      "sublabel": "项目内执行 · 交回成果与证据",
+      "label": "执行对话",
+      "sublabel": "空间内执行 · 交回成果与证据",
       "pos": [988, 185],
       "size": [204, 68]
     },
     {
       "id": "workbench",
       "type": "database",
-      "label": "Buildr 开发工作台",
+      "label": "目标工作台",
       "sublabel": "目标、进展、待处理与证据入口",
       "pos": [305, 376],
       "size": [232, 68]
@@ -81,12 +81,12 @@
   "boundaries": [
     {
       "kind": "region",
-      "label": "Bot 产品 / 宿主侧（实现随产品而异）",
+      "label": "助手与执行（按用户选定范围协作）",
       "wraps": ["handoff_rules", "bot_chat", "delegation_tracker", "exec_session"]
     },
     {
       "kind": "region",
-      "label": "Buildr 侧（跨 Bot 共享工程基础设施）",
+      "label": "目标与工程记录（共享的工作依据）",
       "wraps": ["workbench", "workspace_assets"]
     }
   ],
@@ -129,7 +129,7 @@
       "id": "tracker-to-exec",
       "from": "delegation_tracker",
       "to": "exec_session",
-      "label": "路由新建或续办",
+      "label": "校验后新建或续办",
       "variant": "emphasis"
     },
     {
@@ -142,7 +142,7 @@
       "id": "bot-to-workbench",
       "from": "bot_chat",
       "to": "workbench",
-      "label": "更新进展与验收",
+      "label": "登记进展与待验收",
       "fromSide": "bottom",
       "toSide": "top"
     },
@@ -173,27 +173,27 @@
   "cards": [
     {
       "dot": "cyan",
-      "title": "Bot 侧与 Buildr 侧边界",
+      "title": "谁决定，谁执行",
       "items": [
-        "Bot / 宿主侧负责对话入口、交接规则、委托记录、并发队列与主聊送达，不同产品可自由实现。",
-        "Buildr 侧提供跨 Bot 共享的工作空间、工作台、项目规则、知识与正式任务，不同 Bot 都能接入协同干活。"
+        "助手负责沟通和复核。原始问题与授权回到对应卡片，由用户决定。",
+        "执行对话使用所在工作空间的工程能力。工作空间里可以有多个项目。"
       ]
     },
     {
       "dot": "amber",
       "title": "三个可分别核对的状态",
       "items": [
-        "已受理：查宿主委托跟踪，确认请求已接单并路由到项目执行会话。",
-        "已验收：查 Buildr 工作台、正式任务与验证证据，确认结果达标。",
+        "已受理：查执行任务跟踪，确认请求已接单并路由到执行对话。",
+        "已验收：查 目标工作台、正式任务与验证证据，确认结果达标。",
         "已送达：查宿主回执状态；执行完成不自动等于主聊已收到回报。"
       ]
     },
     {
       "dot": "emerald",
-      "title": "参考实现映射（以 Cindy 为例）",
+      "title": "切换与接续",
       "items": [
-        "长期主聊 ↔ 伙伴长期主聊；交接规则 ↔ handoff Skill。",
-        "委托跟踪 ↔ 宿主保存的伙伴活动；执行会话 ↔ 项目执行会话（其他 Bot 可按自身机制替换）。"
+        "同一目标可以跨空间。每个已派发的执行任务只绑定一个对话。",
+        "切换原生会话不改变任务。普通对话与历史绑定不因助手上线而迁移。"
       ]
     }
   ]

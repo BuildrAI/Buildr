@@ -21,6 +21,20 @@
 | `services/buildr/src/modules/agent-service/module.ts` | Development 工程范围权威和公共核心连接装配 |
 | `services/buildr/src/web/http/router.ts` | Development 认证、工程路由及 `/harness/` 网页托管 |
 
+## 助手与目标工作台
+
+[助手的协作方式](../docs/flows/development-bot-handoff.md)由网页宿主组合，不属于独立 Harness 的工程任务管理。以下路径相对产品根。
+
+- **组合入口**
+  - [助手页面](../../services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx)：主聊、工作范围、问题与完整执行对话的切换；通过 [Harness 宿主接口](../../services/buildr-harness-web/src/integration/ConversationHost.tsx) 固定入口。
+  - [目标面板](../../services/buildr-web/src/features/workbench/assistant/GoalPanel.tsx)和[工程证据](../../services/buildr-web/src/features/workbench/assistant/EngineeringEvidence.tsx)：分别读取工作台目标和准确空间的工程任务。
+- **工作台应用**
+  - [工作台接口](../../services/buildr/src/modules/workbench/interfaces/development-workbench.ts)和[调度入口](../../services/buildr/src/modules/workbench/application/assistant.ts)：校验网页读写权限，收件并按原身份控制执行。
+  - [消息和执行记录](../../services/buildr/src/modules/workbench/persistence/assistant-store.ts)保存协调事实；[原工作台](../../services/buildr/src/modules/workbench/application/development-workbench.ts)保存唯一目标记录。
+  - [分批决策](../../services/buildr/src/modules/workbench/application/assistant-planner.ts)核对输入、范围和版本；[执行与回报](../../services/buildr/src/modules/workbench/application/assistant-execution.ts)通过公开操作派发、查回执、复核和登记待验收。
+- **Harness**
+  - [对话应用](../../services/buildr-harness/src/application/conversation-application.ts)拥有轮次、原生身份及原问题；[交接材料](../../services/buildr-harness/src/domain/handoff-material.ts)按容量保留最近交流与导航。
+
 ## 目录工作台
 
 - **Harness 后端**（`services/buildr-harness/src/`）
