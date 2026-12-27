@@ -554,7 +554,7 @@ export function DetailAttentionCard({ task, onCommit, goal = false }: {
   function openPrimary() {
     observe(task.revision);
     setError('');
-    setNote(isDecision ? '' : '验收通过。');
+    setNote(isDecision || goal ? '' : '验收通过。');
     setIntent('primary');
   }
 
@@ -600,15 +600,15 @@ export function DetailAttentionCard({ task, onCommit, goal = false }: {
     }
   }
 
-  return <section className={'development-action-card ' + attention.kind} aria-label={isDecision ? '等待你决策' : goal && !task.goalActions?.settled ? '验收前需收尾' : '等待你验收确认'}>
+  return <section className={'development-action-card ' + attention.kind} aria-label={isDecision ? '等待你决策' : goal && !task.goalActions?.settled ? '核对交付内容' : '等待你验收确认'}>
     <div className="development-action-copy">
-      <strong>{isDecision ? '等待你决策' : goal && !task.goalActions?.settled ? '验收前需收尾' : '等待你验收确认'}</strong>
+      <strong>{isDecision ? '等待你决策' : goal && !task.goalActions?.settled ? '核对交付内容' : '等待你验收确认'}</strong>
       {goal && !intent ? (attention.reason === '相关执行任务已交付，请核对证据后验收。' && !isDecision ? null : <GoalBrief mode="decision" text={attention.reason}/>) : <WorkbenchMarkdown text={attention.reason} />}
     </div>
     {error && <Alert type="error" showIcon message={error} />}
-    {goal && <small>{!isDecision && !task.goalActions?.settled ? '会话尚未确认归档。请在主聊要求助手收尾。' : '记录意见不会派发工作，继续执行请在主聊发送要求。'}</small>}
+    {goal && <small>{!isDecision && !task.goalActions?.settled ? '关联执行尚未结束，暂不能确认完成。可以先反馈修改意见。' : '仅保存意见不会派发工作。需要继续执行时，请带入主聊发送。'}</small>}
     {intent === null ? <div className="development-action-buttons">
-      <Button type="primary" disabled={goal && !isDecision && !task.goalActions?.settled} onClick={openPrimary}>{goal && isDecision ? '记录决定' : isDecision ? '提交决策并继续' : '确认通过并完成'}</Button>
+      {(!goal || isDecision || task.goalActions?.settled) && <Button type="primary" onClick={openPrimary}>{goal && isDecision ? '记录决定' : isDecision ? '提交决策并继续' : '确认通过并完成'}</Button>}
       <Button type="default" onClick={openReject}>{goal ? '记录退回意见' : isDecision ? '退回补充方案' : '退回继续处理'}</Button>
     </div> : <form className="development-action-reply" onSubmit={event => void submit(event)}>
       {stale && <Alert type="warning" message="目标已更新。请核对新内容后再提交。" action={<Button size="small" onClick={() => observe(task.revision)}>已核对</Button>} />}

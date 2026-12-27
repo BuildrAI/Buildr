@@ -48,7 +48,9 @@ export function briefLines(text: string, mode: Mode = 'result', omit: string[] =
       : mode === 'result'
         ? lines.find((line) => change.test(line) && !narration.test(line))
         : undefined;
-  const first = lead ?? lines[0];
+  const response =
+    mode === 'result' ? lines.findLast((line) => /^\[(已决策|验收退回|退回补充)\]/.test(line)) : undefined;
+  const first = response ?? lead ?? lines[0];
   const second =
     important && important !== first
       ? important
@@ -59,6 +61,7 @@ export function briefLines(text: string, mode: Mode = 'result', omit: string[] =
 }
 
 export function compactBrief(lines: string[]) {
+  if (/^\[(已决策|验收退回|退回补充)\]/.test(lines[0] ?? '')) return lines[0];
   if (lines.length < 2 || !constraint.test(lines[1])) return lines[0];
   // Keep caveats visible even in a one-line list.
   return lines.join(' ').length <= 64 ? lines.join(' ') : lines[1];
@@ -76,7 +79,9 @@ export function keyEvents<T extends { id: string; text: string; role: string; ta
     if (
       !text ||
       (event.role !== 'user' &&
-        !briefLines(text).some(line => [constraint, change, decision].some(pattern => pattern.test(line))))
+        !briefLines(text).some((line) =>
+          [constraint, change, decision].some((pattern) => pattern.test(line)),
+        ))
     )
       return false;
     const key = JSON.stringify([event.task, event.role, text]);

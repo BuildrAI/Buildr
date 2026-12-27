@@ -158,3 +158,10 @@ test('关键节点保留来源、要求和不同执行的相同结果，原始�
   assert.deepEqual(keyEvents(entries,'5').map(m=>m.id),['1','2','3','4','5','6']);
   assert.equal(entries.length,8);
 });
+
+
+test('目标反馈优先呈现最新意见，不让早期执行成果覆盖退回原因', () => {
+  const progress = '已完成第一版。尚未测试离线。\n[已决策] 采用方案 A。\n[验收退回] 请补测离线。';
+  assert.equal(compactBrief(briefLines(progress)), '[验收退回] 请补测离线。');
+  assert.equal(briefLines(progress)[1], '尚未测试离线。');
+});

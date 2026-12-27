@@ -1,0 +1,131 @@
+.goal-board .goal-entry {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto;
+  align-items: start;
+  gap: 9px 12px;
+  padding: 16px 4px;
+}
+.goal-board .goal-entry .goal-open {
+  grid-area: 1/1/2/3;
+}
+.goal-board .goal-entry .goal-open :is(b, span) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.goal-board .goal-open span {
+  margin-top: 5px;
+}
+.goal-board .goal-entry .task-compact-status {
+  grid-area: 1/3;
+  justify-self: end;
+}
+.goal-board .goal-entry .goal-meta {
+  grid-area: 2/1;
+  max-width: none;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.goal-board .goal-entry time {
+  grid-area: 2/2;
+  align-self: center;
+}
+.goal-board .goal-entry .goal-add {
+  grid-area: 2/3;
+  justify-self: end;
+}
+.goal-board .goal-entry[data-attention] .goal-add {
+  color: var(--soft-primary, #207251);
+  font-weight: 500;
+}
+.goal-board .goal-entry[data-attention] .goal-open span {
+  color: var(--soft-ink, #23352c);
+}
+.goal-board .goal-header h3 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.goal-board .goal-tabs button[aria-current] {
+  color: var(--soft-primary, #207251);
+  font-weight: 600;
+  border-color: currentColor;
+}
+.goal-board .goal-body {
+  position: relative;
+  padding-block: 0;
+  scrollbar-gutter: stable;
+}
+.goal-body > [data-section] {
+  padding-block: 18px;
+  overflow-wrap: anywhere;
+  max-width: 52rem;
+  margin: auto;
+  outline: none;
+}
+.goal-body > [data-section] + [data-section] {
+  border-top: 1px solid var(--bot-line);
+}
+.goal-body > [data-section='进展'] {
+  min-height: 100%;
+}
+.goal-body .goal-spaces {
+  margin: 0 0 14px;
+  font-size: var(--font-size-secondary);
+  color: var(--soft-muted, #617269);
+}
+.goal-body .goal-outcome {
+  margin-bottom: 14px;
+  line-height: 1.75;
+}
+.goal-body .goal-progress-source {
+  margin-top: 6px;
+}
+.goal-body .goal-job {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.goal-body .goal-report {
+  width: 100%;
+  padding-inline: 8px;
+}
+.goal-body .goal-job .bot-row {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.goal-body .goal-job:last-of-type {
+  border-bottom: none;
+}
+.goal-body [data-section='资料'] .development-dock-section {
+  margin: 0;
+}
+.goal-body .goal-update-meta time {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.goal-body .goal-update-meta button {
+  flex: none;
+}
+@container goals (max-width:440px) {
+  .goal-board .goal-entry {
+    column-gap: 6px;
+    padding: 12px 0;
+  }
+  .goal-board .goal-entry .goal-meta {
+    gap: 2px;
+  }
+  .goal-board .goal-index .goal-tools {
+    flex-wrap: nowrap;
+  }
+  .goal-board .goal-header h3 {
+    font-size: var(--font-size-body);
+  }
+  .goal-board .goal-header .goal-tabs {
+    justify-content: space-between;
+  }
+}

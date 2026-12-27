@@ -1,3 +1,4 @@
+import './goal-reading.css';
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
 import { useEffect, useState, useRef, useLayoutEffect } from 'react';
@@ -69,7 +70,7 @@ const time = (at: string | number) =>
     minute: '2-digit',
     hour12: false,
   });
-const overviewTabs = ['总览', '执行', '资料', '进展'] as const;
+const overviewTabs = ['总览', '资料', '执行', '进展'] as const;
 export function GoalPanel(props: Props) {
   const { id, inspect, jobs, messages, workspaces, focus, target, onUpdated } = props;
   const [workspace, setWorkspace] = useState('all'),
@@ -133,7 +134,7 @@ export function GoalPanel(props: Props) {
     panelFail('');
     fail('');
     load(true);
-    const params = new URLSearchParams({ q, workspace, status });
+
     const stop = observeRead(
       'panel',
       async (signal) => {
@@ -146,6 +147,7 @@ export function GoalPanel(props: Props) {
                 headers: { 'x-buildr-session': '', 'x-buildr-goal-panel': '1' },
               }) as Promise<Goal>),
             };
+          const params = new URLSearchParams({ q, workspace, status });
           const tasks = new Map<string, WorkSummary>();
           let list: WorkList;
           do {
@@ -232,7 +234,7 @@ export function GoalPanel(props: Props) {
     setHistoryError('');
   }, [id]);
   useEffect(() => {
-    if (!id || tab !== '进展') return;
+    if (!id) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ goal: id });
     if (before) params.set('before', String(before));
@@ -256,7 +258,7 @@ export function GoalPanel(props: Props) {
         if (!controller.signal.aborted) setHistoryError(problem(error));
       });
     return () => controller.abort();
-  }, [id, tab, before, tick]);
+  }, [id, before, tick]);
   const historical = history?.goal === id ? history : undefined;
   const recent = goal
     ? messages.filter((m) => m.goal === goal.id || (!m.goal && list.some((j) => j.id === m.task)))
@@ -291,7 +293,7 @@ export function GoalPanel(props: Props) {
         version: job?.version,
       })) as Goal;
       saved(next);
-      if (!job) view('执行');
+      if (!job) locate('执行');
     } catch (e) {
       if (!(e instanceof PendingOperation)) fail(problem(e));
     } finally {
@@ -308,6 +310,12 @@ export function GoalPanel(props: Props) {
           </small>
           {taskDetail(j) && <span>{compactBrief(briefLines(taskDetail(j)))}</span>}
         </button>
+        {j.result && !sameText(j.result, taskDetail(j)) && (
+          <details className="goal-report">
+            <summary>执行回报</summary>
+            <WorkbenchMarkdown text={j.result} />
+          </details>
+        )}
         {goal?.status === 'active' && j.archived && j.conversation && !j.replacedBy && (
           <Popconfirm
             title="恢复此执行会话？"
@@ -330,10 +338,36 @@ export function GoalPanel(props: Props) {
   const waiting = goal && isWaiting(goal);
   const restoreAllowed = closed && goal?.goalActions?.managed && goal.goalActions.settled;
   const outcome = closed
-    ? goal?.result?.summary
-    : goal?.delivery || waiting
-      ? goal?.progress
-      : (latest && taskDetail(latest)) || goal?.progress;
+    ? goal?.result?.summary || goal?.progress
+    : goal?.progress || (latest && taskDetail(latest));
+  const body = useRef<HTMLDivElement>(null);
+  const [feedbackOutside, setFeedbackOutside] = useState(false);
+  useEffect(() => {
+    const card = body.current?.querySelector('.development-action-card');
+    if (!card || !waiting) return;
+    const observer = new IntersectionObserver(([entry]) => setFeedbackOutside(!entry.isIntersecting), {
+      root: body.current,
+    });
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [goal?.id, waiting, goal?.attention?.kind]);
+  function locate(label: (typeof overviewTabs)[number]) {
+    const region = body.current?.querySelector<HTMLElement>(`[data-section="${label}"]`);
+    if (!region || !body.current) return;
+    body.current.scrollTop = region.offsetTop;
+    region.focus({ preventScroll: true });
+    view(label);
+  }
+  function trackPosition() {
+    const reader = body.current;
+    if (!reader) return;
+    const active = overviewTabs.filter(
+      (label) =>
+        (reader.querySelector<HTMLElement>(`[data-section="${label}"]`)?.offsetTop ?? Infinity) <=
+        reader.scrollTop + 24,
+    );
+    view(active.at(-1) ?? '总览');
+  }
   const action =
     !closed &&
     goal?.nextStep &&
@@ -342,7 +376,7 @@ export function GoalPanel(props: Props) {
       ? goal.nextStep
       : undefined;
   const omit = [goal?.attention?.reason ?? '', action ?? ''];
-  const counts = [0, list.length, materialCount];
+  const counts = [0, materialCount, list.length];
   return (
     <section className="bot-goals goal-board" aria-label="目标" aria-busy={loading}>
       {goal && (
@@ -360,7 +394,7 @@ export function GoalPanel(props: Props) {
             {restoreAllowed && (
               <Popconfirm
                 title="恢复此目标？"
-                description="恢复为进行中，不会重发指令。原会话仍归档，可在执行页单独恢复。"
+                description="恢复为进行中，不会重发指令。原会话仍归档，可在执行记录中单独恢复。"
                 okText="确认恢复"
                 cancelText="取消"
                 onConfirm={() => restore()}
@@ -381,9 +415,17 @@ export function GoalPanel(props: Props) {
                 补充要求
               </Button>
             )}
-            {waiting && tab !== '总览' && (
-              <Button type="primary" size="small" onClick={() => view('总览')}>
-                去处理
+            {waiting && feedbackOutside && (
+              <Button
+                type="primary"
+                size="small"
+                onClick={() =>
+                  body.current
+                    ?.querySelector('.development-action-card')
+                    ?.scrollIntoView({ block: 'nearest' })
+                }
+              >
+                {goal.attention?.kind === 'decision' ? '查看决策' : '查看验收'}
               </Button>
             )}
             <Dropdown
@@ -392,7 +434,6 @@ export function GoalPanel(props: Props) {
                 items: [
                   ...(!closed
                     ? [
-                        ...(waiting ? [{ key: 'continue', label: '补充要求', disabled: props.busy }] : []),
                         { key: 'review', label: '独立复核 · 带入主聊', disabled: props.busy },
                         { key: 'rename', label: '重命名' },
                         { key: 'edit', label: '纠正记录与工作空间' },
@@ -410,20 +451,20 @@ export function GoalPanel(props: Props) {
                   }
                   if (key === 'edit') edit(goal);
                   if (key === 'status') change(goal);
-                  if (key === 'continue' || key === 'review') target(goal, undefined, key === 'review');
+                  if (key === 'review') target(goal, undefined, true);
                 },
               }}
             >
               <Button type="text" aria-label="目标操作" icon={<EllipsisOutlined />} />
             </Dropdown>
           </div>
-          <div role="tablist" aria-label="目标详情" className="goal-tabs">
+          <div role="navigation" aria-label="目标详情" className="goal-tabs">
             {overviewTabs.map((label, i) => (
               <button
                 type="button"
-                role="tab"
+
                 tabIndex={tab === label ? 0 : -1}
-                aria-selected={tab === label}
+                aria-current={tab === label ? 'location' : undefined}
                 key={label}
                 onKeyDown={(event) => {
                   const next =
@@ -438,10 +479,10 @@ export function GoalPanel(props: Props) {
                             : -1;
                   if (next < 0) return;
                   event.preventDefault();
-                  view(overviewTabs[next]);
+                  locate(overviewTabs[next]);
                   event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
                 }}
-                onClick={() => view(label)}
+                onClick={() => locate(label)}
               >
                 {label}
                 {counts[i] > 0 && <small>{counts[i]}</small>}
@@ -474,7 +515,7 @@ export function GoalPanel(props: Props) {
             type="search"
             aria-label="搜索目标"
             prefix={<SearchOutlined />}
-            placeholder="搜索目标或预期结果"
+            placeholder="搜索目标或要求"
             allowClear
             maxLength={300}
             value={q}
@@ -530,14 +571,7 @@ export function GoalPanel(props: Props) {
             const detail = last && taskDetail(last);
             const candidates = !canEdit(item)
               ? [item.conclusion, item.expected]
-              : [
-                  item.attention?.reason,
-                  item.delivery || item.attention ? item.progress : undefined,
-                  detail,
-                  item.progress,
-                  item.nextStep,
-                  item.expected,
-                ];
+              : [item.attention?.reason, item.progress, detail, item.nextStep, item.expected];
             let brief = '';
             for (const text of candidates) {
               if (!text) continue;
@@ -547,7 +581,7 @@ export function GoalPanel(props: Props) {
               if (brief) break;
             }
             return (
-              <div key={item.id} className="goal-entry">
+              <div key={item.id} className="goal-entry" data-attention={item.attention?.kind}>
                 <button
                   type="button"
                   data-goal={item.id}
@@ -555,7 +589,7 @@ export function GoalPanel(props: Props) {
                   onClick={() => inspect(item.id)}
                 >
                   <b>{item.title}</b>
-                  <span>{brief}</span>
+                  {brief && <span>{brief}</span>}
                 </button>
                 <div className="goal-meta">
                   {rows.length ? (
@@ -605,21 +639,28 @@ export function GoalPanel(props: Props) {
                     </Popover>
                   ) : null}
                   <WorkspaceBadges task={item} />
+                  {!!item.materialCount && <small>资料 {item.materialCount}</small>}
                 </div>
                 <WorkStatus task={item} />
                 <time>{time(Math.max(Date.parse(item.updatedAt), last?.updated ?? 0))}</time>
-                {canEdit(item) && (
-                  <Button
-                    aria-label="补充要求"
-                    className="goal-add"
-                    type="link"
-                    size="small"
-                    loading={reference?.id === item.id}
-                    disabled={props.busy || !!reference}
-                    onClick={() => setReference(item)}
-                  >
-                    补充要求
+                {isWaiting(item) ? (
+                  <Button className="goal-add" type="link" size="small" onClick={() => inspect(item.id)}>
+                    {item.attention?.kind === 'decision' ? '查看问题' : '核对成果'}
                   </Button>
+                ) : (
+                  canEdit(item) && (
+                    <Button
+                      aria-label="补充要求"
+                      className="goal-add"
+                      type="link"
+                      size="small"
+                      loading={reference?.id === item.id}
+                      disabled={props.busy || !!reference}
+                      onClick={() => setReference(item)}
+                    >
+                      补充要求
+                    </Button>
+                  )
                 )}
               </div>
             );
@@ -649,184 +690,192 @@ export function GoalPanel(props: Props) {
       </div>
       {id && !goal && loading && !panelIssue && <Skeleton active />}
       {goal && (
-        <div className="goal-body" role="tabpanel" tabIndex={0} key={goal.id + tab}>
-          {tab === '总览' && (
-            <>
-              {waiting && <DetailAttentionCard goal task={goal} onCommit={patch} />}
-              {!sameText(outcome, goal.attention?.reason) && !sameText(outcome, goal.expected) && (
-                <>
-                  <h4>
-                    {closed
-                      ? goal.status === 'abandoned'
-                        ? '取消原因'
-                        : '最终结果'
-                      : goal.delivery
-                        ? '交付说明'
-                        : goal.status === 'todo'
-                          ? '待办目标'
+        <div className="goal-body" ref={body} onScroll={trackPosition} tabIndex={0} key={goal.id}>
+          <section tabIndex={-1} data-section="总览">
+            <div className="goal-spaces">
+              <WorkspaceBadges task={goal} />
+              <time>更新于 {time(goal.updatedAt)}</time>
+            </div>
+            {waiting && goal.attention?.kind === 'decision' && (
+              <DetailAttentionCard goal task={goal} onCommit={patch} />
+            )}
+            {!sameText(outcome, goal.attention?.reason) && !sameText(outcome, goal.expected) && (
+              <>
+                <h4>
+                  {closed
+                    ? goal.status === 'abandoned'
+                      ? '取消原因'
+                      : '最终结果'
+                    : goal.delivery
+                      ? '交付成果'
+                      : goal.status === 'todo'
+                        ? '待办目标'
+                        : goal.attention?.kind === 'acceptance'
+                          ? '待验收成果'
                           : '当前进展'}
-                  </h4>
-                  {outcome ? (
-                    <GoalBrief text={outcome} omit={omit} />
-                  ) : (
-                    <p className="bot-muted">
-                      {closed
-                        ? '暂无结论。'
-                        : goal.status === 'todo'
-                          ? '尚未开始，可在主聊发送要求。'
-                          : '暂无进展记录。'}
-                    </p>
-                  )}
-                </>
-              )}
-              {materialCount > 0 && (
-                <Button type="link" className="goal-doc-link" onClick={() => view('资料')}>
-                  查看资料与链接 · {materialCount}
-                </Button>
-              )}
-              {action && (
-                <>
-                  <h4>下一步</h4>
-                  <GoalBrief text={action} mode="action" />
-                </>
-              )}
-              {!sameText(goal.expected, goal.title) && (
-                <>
-                  <h4>目标要求</h4>
-                  <GoalBrief text={goal.expected} mode="requirement" omit={[goal.title]} />
-                </>
-              )}
-              <div className="goal-spaces">
-                <WorkspaceBadges task={goal} />
-              </div>
-              {!closed && goal.result && (
-                <details>
-                  <summary>此前结论</summary>
-                  <GoalBrief text={goal.result.summary} />
-                </details>
-              )}
-            </>
-          )}
-          {tab === '执行' && (
-            <>
-              <h4>执行记录</h4>
-              {list.length ? taskList(list) : <p className="bot-muted">尚未派发执行任务。</p>}
-              {(!closed || !!goal.formalTasks?.length || !!goal.executionSessions?.length) && (
-                <details
-                  className="goal-associations"
-                  open={!!goal.formalTasks?.length || !!goal.executionSessions?.length}
-                >
-                  <summary>
-                    {goal.formalTasks?.length || goal.executionSessions?.length ? '关联记录' : '管理关联记录'}
-                  </summary>
-                  {(!closed || !!goal.formalTasks?.length) && (
-                    <FormalTaskSection
-                      readOnly={closed}
-                      key={goal.id}
-                      tasks={goal.formalTasks}
-                      revision={goal.revision}
-                      onUpdate={update}
-                    />
-                  )}
-                  {(!closed || !!goal.executionSessions?.length) && (
-                    <ExecutionSessionSection
-                      readOnly={closed}
-                      sessions={goal.executionSessions}
-                      revision={goal.revision}
-                      onUpdate={update}
-                      onOpenSession={async ({ sessionId, deviceId }) => {
-                        try {
-                          await api(endpoint + 'tasks/' + goal.id + '/cindy/open', {
-                            method: 'POST',
-                            body: JSON.stringify({ sessionId, deviceId }),
-                          });
-                        } catch (e) {
-                          fail(problem(e));
-                        }
-                      }}
-                    />
-                  )}
-                </details>
-              )}
-            </>
-          )}
-          {tab === '资料' && (
-            <>
-              <WorkMaterialsSection
-                goal
-                readOnly={closed}
-                transfer={!closed && !props.busy ? (material) => target(goal, material) : undefined}
-                key={goal.id}
-                taskUrl={endpoint + 'tasks/' + goal.id}
-                links={goal.links}
-                materials={goal.materials}
-                taskWorkspaceIds={goal.workspaceIds}
-                workspaceNames={names}
-                revision={goal.revision}
-                onUpdate={update}
-              />
-            </>
-          )}
-          {tab === '进展' && (
-            <>
-              {goal.progress && !timeline.length && historical && <GoalBrief text={goal.progress} />}
-              <div className="goal-event-filter" role="group" aria-label="进展范围">
-                <button type="button" aria-pressed={!allEvents} onClick={() => setAllEvents(false)}>
-                  关键节点
-                </button>
-                <button type="button" aria-pressed={allEvents} onClick={() => setAllEvents(true)}>
-                  全部记录
-                </button>
-                {goal.progressMessage && !visibleEvents.some((m) => m.id === goal.progressMessage) && (
-                  <span>进展来源{jumpButton(goal.progressMessage)}</span>
-                )}
-              </div>
-              {!!timeline.length && !visibleEvents.length && (
-                <p className="bot-muted">当前记录未提取到关键节点，可查看全部记录。</p>
-              )}
-              {historyError && (
-                <Button type="link" onClick={refresh}>
-                  动态加载失败，重试
-                </Button>
-              )}
-              {!timeline.length && !historyError && (
-                <p className="bot-muted">{historical ? '暂无近期动态' : '正在加载…'}</p>
-              )}
-              {visibleEvents.map((event, index) => (
-                <article className="goal-update" key={event.id}>
-                  {(!index ||
-                    new Date(event.at).toDateString() !==
-                      new Date(visibleEvents[index - 1].at).toDateString()) && (
-                    <strong>{new Date(event.at).toLocaleDateString('zh-CN')}</strong>
-                  )}
-                  <div className="goal-update-meta">
-                    <time>
-                      {time(event.at).slice(-5)} ·{' '}
-                      {event.role === 'user' ? '我的要求' : event.role === 'notice' ? '通知' : '助手'}
-                      {event.task &&
-                        list.find((j) => j.id === event.task)?.title &&
-                        ` · ${list.find((j) => j.id === event.task)?.title}`}
-                    </time>
-                    {jumpButton(event.id)}
+                </h4>
+                {outcome ? (
+                  <div className="goal-outcome">
+                    {closed || goal.delivery || waiting ? (
+                      <WorkbenchMarkdown text={outcome} />
+                    ) : (
+                      <GoalBrief text={outcome} omit={omit} />
+                    )}
+                    {goal.progressMessage && outcome === goal.progress && (
+                      <div className="goal-progress-source">进展来源{jumpButton(goal.progressMessage)}</div>
+                    )}
                   </div>
-                  {allEvents ? (
-                    <WorkbenchMarkdown text={event.text} />
-                  ) : (
-                    <GoalBrief
-                      compact
-                      text={event.text}
-                      mode={event.role === 'user' ? 'requirement' : 'result'}
-                    />
-                  )}
-                </article>
-              ))}
-              {historical?.earlier && (
-                <Button type="link" onClick={() => setBefore(historical.messages.at(-1)?.seq)}>
-                  更早动态
-                </Button>
-              )}
-            </>
-          )}
+                ) : (
+                  <p className="bot-muted">
+                    {closed
+                      ? '暂无结论。'
+                      : goal.status === 'todo'
+                        ? '尚未开始，可在主聊发送要求。'
+                        : '暂无进展记录。'}
+                  </p>
+                )}
+              </>
+            )}
+            {waiting && goal.attention?.kind === 'acceptance' && (
+              <DetailAttentionCard goal task={goal} onCommit={patch} />
+            )}
+            {waiting && (
+              <Button
+                type="link"
+                className="goal-doc-link"
+                disabled={props.busy}
+                onClick={() => target(goal)}
+              >
+                引用目标到主聊
+              </Button>
+            )}
+            {action && (
+              <>
+                <h4>下一步</h4>
+                <GoalBrief text={action} mode="action" />
+              </>
+            )}
+            {!sameText(goal.expected, goal.title) && (
+              <>
+                <h4>目标要求</h4>
+                <GoalBrief text={goal.expected} mode="requirement" omit={[goal.title]} />
+              </>
+            )}
+            {!closed && goal.result && (
+              <details>
+                <summary>此前结论</summary>
+                <GoalBrief text={goal.result.summary} />
+              </details>
+            )}
+          </section>
+          <section tabIndex={-1} data-section="资料">
+            <WorkMaterialsSection
+              goal
+              readOnly={closed}
+              transfer={!closed && !props.busy ? (material) => target(goal, material) : undefined}
+              key={goal.id}
+              taskUrl={endpoint + 'tasks/' + goal.id}
+              links={goal.links}
+              materials={goal.materials}
+              taskWorkspaceIds={goal.workspaceIds}
+              workspaceNames={names}
+              revision={goal.revision}
+              onUpdate={update}
+            />
+          </section>
+          <section tabIndex={-1} data-section="执行">
+            <h4>执行记录</h4>
+            {list.length ? taskList(list) : <p className="bot-muted">尚未派发执行任务。</p>}
+            {(!closed || !!goal.formalTasks?.length || !!goal.executionSessions?.length) && (
+              <details className="goal-associations">
+                <summary>
+                  关联任务与会话 · {(goal.formalTasks?.length ?? 0) + (goal.executionSessions?.length ?? 0)}
+                </summary>
+                {(!closed || !!goal.formalTasks?.length) && (
+                  <FormalTaskSection
+                    readOnly={closed}
+                    key={goal.id}
+                    tasks={goal.formalTasks}
+                    revision={goal.revision}
+                    onUpdate={update}
+                  />
+                )}
+                {(!closed || !!goal.executionSessions?.length) && (
+                  <ExecutionSessionSection
+                    readOnly={closed}
+                    sessions={goal.executionSessions}
+                    revision={goal.revision}
+                    onUpdate={update}
+                    onOpenSession={async ({ sessionId, deviceId }) => {
+                      try {
+                        await api(endpoint + 'tasks/' + goal.id + '/cindy/open', {
+                          method: 'POST',
+                          body: JSON.stringify({ sessionId, deviceId }),
+                        });
+                      } catch (e) {
+                        fail(problem(e));
+                      }
+                    }}
+                  />
+                )}
+              </details>
+            )}
+          </section>
+          <section tabIndex={-1} data-section="进展">
+            <h4>进展记录</h4>
+            <div className="goal-event-filter" role="group" aria-label="进展范围">
+              <button type="button" aria-pressed={!allEvents} onClick={() => setAllEvents(false)}>
+                关键节点
+              </button>
+              <button type="button" aria-pressed={allEvents} onClick={() => setAllEvents(true)}>
+                全部记录
+              </button>
+            </div>
+            {!!timeline.length && !visibleEvents.length && (
+              <p className="bot-muted">当前记录未提取到关键节点，可查看全部记录。</p>
+            )}
+            {historyError && (
+              <Button type="link" onClick={refresh}>
+                动态加载失败，重试
+              </Button>
+            )}
+            {!timeline.length && !historyError && (
+              <p className="bot-muted">{historical ? '暂无近期动态' : '正在加载…'}</p>
+            )}
+            {visibleEvents.map((event, index) => (
+              <article className="goal-update" key={event.id}>
+                {(!index ||
+                  new Date(event.at).toDateString() !==
+                    new Date(visibleEvents[index - 1].at).toDateString()) && (
+                  <strong>{new Date(event.at).toLocaleDateString('zh-CN')}</strong>
+                )}
+                <div className="goal-update-meta">
+                  <time>
+                    {time(event.at).slice(-5)} ·{' '}
+                    {event.role === 'user' ? '我的要求' : event.role === 'notice' ? '通知' : '助手'}
+                    {event.task &&
+                      list.find((j) => j.id === event.task)?.title &&
+                      ` · ${list.find((j) => j.id === event.task)?.title}`}
+                  </time>
+                  {jumpButton(event.id)}
+                </div>
+                {allEvents ? (
+                  <WorkbenchMarkdown text={event.text} />
+                ) : (
+                  <GoalBrief
+                    compact
+                    text={event.text}
+                    mode={event.role === 'user' ? 'requirement' : 'result'}
+                  />
+                )}
+              </article>
+            ))}
+            {historical?.earlier && (
+              <Button type="link" onClick={() => setBefore(historical.messages.at(-1)?.seq)}>
+                更早动态
+              </Button>
+            )}
+          </section>
         </div>
       )}
       {rename && (
