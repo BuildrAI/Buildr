@@ -158,6 +158,8 @@ export function createAssistant(
           lifecycle,
           readOnlyRun,
           goalSummary,
+          taskDelivery,
+          waitingFor,
           ...job
         }) => ({
           ...job,

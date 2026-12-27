@@ -63,6 +63,9 @@ export type Job = {
   assignedRevision?: number;
   replacedBy?: string;
   goalSummary?: string;
+  // Task-only delivery is not a goal verdict. Keep the actual feedback for the final report.
+  taskDelivery?: { run: string; feedback?: string };
+  waitingFor?: string;
   runRequests?: string[];
   priorRequest?: string;
   priorAssignment?: string;

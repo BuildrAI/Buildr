@@ -31,6 +31,8 @@ function observe(job: Job, view: ConversationView) {
     job.result = undefined;
     job.failures = 0;
     job.goalSummary = undefined;
+    job.taskDelivery = undefined;
+    job.waitingFor = undefined;
   }
   job.run = view.run?.id;
   job.requests = view.requests;
@@ -49,6 +51,8 @@ function observe(job: Job, view: ConversationView) {
   );
   job.lastSequence = view.entries.at(-1)?.sequence ?? job.lastSequence;
   if (direct.length) {
+    job.waitingFor = undefined;
+    job.taskDelivery = undefined;
     (job.interventions ??= []).push(
       ...direct.map((e) => ({ sequence: e.sequence, run: e.runId, recordedAt: e.createdAt, text: e.text })),
     );
@@ -232,6 +236,17 @@ function closeout(host: Host, job: Job, view: ConversationView) {
     store.inbox().events.length
   )
     return;
+  // A pause can end, or the last outstanding job can disappear, without a new receipt.
+  // Never infer a goal verdict from the remaining task deliveries.
+  const partial = siblings.find((s) => s.taskDelivery);
+  if (partial) {
+    if (partial.id === job.id) {
+      job.phase = 'checking';
+      job.checkedRun = undefined;
+      store.save(job);
+    }
+    return;
+  }
   const goal = goals.read(job.goal);
   if (job.closeout === 'recorded') {
     if (

@@ -755,6 +755,236 @@ test('重名澄清由模型提出，未登记 ID 和伪造范围拒绝，引用�
   assert.equal(app.view().jobs[0].goal, g.id);
 });
 
+async function parallelWork(t: TestContext, count = 2) {
+  const f = fixture(t);
+  f.controls.actions = Array.from({ length: count }, (_, i) => ({ ...f.action(), brief: `分工${i}` }));
+  f.app.accept(f.input('分项核查三个问题'));
+  await f.steps(2);
+  const jobs = f.app.view().jobs;
+  assert.equal(jobs.length, count);
+  assert.ok(jobs.every((j) => j.goal === jobs[0].goal));
+  const view = (index: number) => f.views.get(jobs[index].conversation!);
+  const complete = (index: number) => {
+    const v = view(index);
+    v.run.status = 'completed';
+    v.revision = randomUUID();
+  };
+  const reviews = () => f.prompts.filter((p) => p.includes('"source":"goal_review"')).map((p) => JSON.parse(p.split('\n').at(-1)!));
+  return { ...f, jobs, complete, view, reviews, goal: () => f.goals.read(jobs[0].goal) };
+}
+
+test('同目标错峰：第二项先反馈，重启不重报，第三项只问缺口，第一项仍能独立交付', async (t) => {
+  const { jobs, complete, app, controls, steps, open, reviews, goal, calls } = await parallelWork(t, 3);
+  const revision = goal().revision;
+  controls.summary = '列表已修复';
+  complete(1);
+  await steps(4);
+  assert.equal(reviews().length, 1);
+  assert.equal(reviews()[0].focus, jobs[1].id);
+  assert.deepEqual(app.view().jobs.map((j) => j.phase), ['running', 'delivered', 'running']);
+  const feedback = app.view().messages.at(-1)!;
+  assert.equal(feedback.text, '列表已修复');
+  assert.equal(feedback.task, jobs[1].id);
+  assert.equal(feedback.quote, '分项核查三个问题');
+  const reboot = open();
+  controls.verdict = 'wait';
+  controls.summary = '请确认需要保留的目录';
+  complete(2);
+  for (let i = 0; i < 4; i++) await reboot.step();
+  assert.equal(reboot.view().messages.at(-1)?.text, controls.summary);
+  controls.verdict = 'deliver';
+  controls.summary = '草稿可恢复';
+  complete(0);
+  for (let i = 0; i < 5; i++) await reboot.step();
+  assert.deepEqual(reboot.view().jobs.map((j) => j.phase), ['delivered', 'delivered', 'blocked']);
+  assert.equal(reboot.view().messages.filter((m) => m.text === '列表已修复').length, 1);
+  assert.equal(reboot.view().messages.at(-1)?.text, '草稿可恢复');
+  assert.equal(reviews().length, 3);
+  assert.equal(goal().revision, revision);
+  assert.ok(!goal().attention);
+  assert.equal(calls.length, 3);
+});
+
+test('等待审批不挡补办；原轮只反馈一次，最后按全体证据核对再登记验收', async (t) => {
+  const { app, jobs, controls, complete, view, steps, calls, goal, reviews } = await parallelWork(t);
+  const slow = view(1);
+  slow.requests = [{ id: 'approval', kind: 'approval', title: '是否继续？', runId: slow.run.id }];
+  slow.revision = randomUUID();
+  controls.verdict = 'follow';
+  complete(0);
+  await steps(3);
+  assert.equal(calls.length, 3);
+  assert.equal(app.view().jobs[0].attempts, 1);
+  assert.equal(app.view().jobs[1].phase, 'waiting');
+  assert.equal(app.view().messages.filter((m) => m.text === '第 3 节有依据。').length, 0);
+  controls.verdict = 'deliver';
+  controls.summary = '完成补查';
+  await steps(4);
+  assert.equal(app.view().jobs[0].phase, 'delivered');
+  assert.ok(!goal().attention);
+  controls.summary = '联合核对通过';
+  slow.requests = [];
+  complete(1);
+  await steps(6);
+  const last = reviews().at(-1);
+  assert.equal(last.focus, undefined);
+  assert.equal(last.tasks.length, 2);
+  assert.equal(last.tasks[0].feedback, '完成补查');
+  assert.equal(last.tasks[0].receipt.run, view(0).run.id);
+  assert.equal(last.tasks[1].receipt.run, jobs[1].run);
+  assert.equal(last.tasks[1].remaining, 2);
+  assert.equal(goal().progress, '联合核对通过');
+  assert.equal(goal().attention?.kind, 'acceptance');
+  for (const text of ['完成补查', '联合核对通过']) assert.equal(app.view().messages.filter((m) => m.text === text).length, 1);
+});
+
+test('只有明确的依赖项等待：重启不空转，第三项静默通过，关联证据到达后唤醒', async (t) => {
+  const { jobs, controls, complete, steps, open, reviews, calls, goal } = await parallelWork(t, 4);
+  controls.review = { verdict: 'defer', dependsOn: jobs[1].id };
+  complete(0);
+  await steps(4);
+  const reboot = open();
+  controls.review = { verdict: 'deliver', notify: false };
+  complete(2);
+  for (let i = 0; i < 5; i++) await reboot.step();
+  assert.deepEqual(reviews().map((e) => e.focus), [jobs[0].id, jobs[2].id]);
+  assert.equal(reboot.view().jobs[0].attempts, 0);
+  assert.equal(reboot.view().jobs[2].phase, 'delivered');
+  assert.equal(reboot.view().messages.filter((m) => m.role === 'assistant').length, 1);
+  complete(1);
+  for (let i = 0; i < 5; i++) await reboot.step();
+  assert.equal(reviews().at(-1).focus, jobs[0].id);
+  assert.equal(reviews().at(-1).dependency.receipt.run, jobs[1].run);
+  assert.equal(reboot.view().jobs[0].phase, 'delivered');
+  assert.equal(calls.length, 4);
+  assert.ok(!goal().attention);
+});
+
+test('同批一项失败不请求模型判定，也不阻挡另一项交付', async (t) => {
+  const { app, jobs, complete, view, steps, calls, reviews, goal } = await parallelWork(t);
+  complete(0);
+  view(0).run.status = 'failed';
+  complete(1);
+  await steps(6);
+  assert.deepEqual(app.view().jobs.map((j) => j.phase), ['blocked', 'delivered']);
+  assert.deepEqual(reviews().map((e) => e.focus), [jobs[1].id]);
+  assert.equal(calls.length, 2);
+  assert.ok(!goal().attention);
+});
+
+test('同时回报可以等待对应核对，拒绝循环依赖且不冻结其他任务', async (t) => {
+  const { jobs, controls, complete, steps, app, calls, reviews, goal } = await parallelWork(t, 3);
+  controls.review = { verdict: 'defer', dependsOn: jobs[1].id };
+  complete(0);
+  complete(1);
+  await steps(2);
+  assert.equal(reviews()[0].focus, jobs[0].id);
+  assert.match(app.view().jobs[0].detail!, /等待关联任务/);
+  controls.review = { verdict: 'defer', dependsOn: jobs[0].id };
+  await steps(1);
+  assert.equal(app.view().jobs[1].phase, 'blocked');
+  assert.match(app.view().messages.at(-1)!.text, /相互等待/);
+  controls.review = { verdict: 'wait', summary: '缺少依赖结论' };
+  await steps(2);
+  controls.review = undefined;
+  complete(2);
+  await steps(4);
+  assert.equal(app.view().jobs[2].phase, 'delivered');
+  assert.equal(calls.length, 3);
+  assert.ok(!goal().attention);
+});
+
+test('局部决定不能操作同目标的其他任务；暂停不挡独立交付', async (t) => {
+  const { jobs, controls, complete, steps, app, calls, goal, reviews } = await parallelWork(t, 3);
+  await app.control({ id: jobs[2].id, version: jobs[2].version, action: 'pause' });
+  controls.review = { verdict: 'follow', task: jobs[1].id };
+  complete(0);
+  await steps(4);
+  assert.equal(calls.length, 3);
+  assert.equal(app.view().jobs[0].phase, 'blocked');
+  assert.equal(app.view().jobs[1].phase, 'running');
+  controls.review = { verdict: 'deliver' };
+  complete(1);
+  await steps(4);
+  assert.equal(app.view().jobs[1].phase, 'delivered');
+  assert.equal(reviews().length, 2);
+  assert.ok(!goal().attention);
+});
+
+test('其余任务取消后重新核对缺口，不以先前的单项交付直接登记验收', async (t) => {
+  const { jobs, controls, complete, steps, app, views, goal, reviews } = await parallelWork(t);
+  complete(0);
+  await steps(4);
+  const other = app.view().jobs[1];
+  await app.control({ id: other.id, version: other.version, action: 'cancel' });
+  const v = views.get(other.conversation!);
+  v.run.status = 'stopped';
+  v.revision = randomUUID();
+  controls.verdict = 'wait';
+  controls.summary = '仍缺第二项证据';
+  await steps(6);
+  assert.equal(reviews().length, 2);
+  assert.equal(reviews()[0].focus, jobs[0].id);
+  assert.equal(reviews()[1].withdrawn[0].phase, 'cancelled');
+  assert.equal(app.view().messages.at(-1)?.text, controls.summary);
+  assert.ok(!goal().attention);
+});
+
+test('错峰回报要求独立复核只派一次，等待不消耗次数，其他任务继续', async (t) => {
+  const { jobs, controls, complete, steps, app, views, goal, reviews, calls, open } = await parallelWork(t);
+  controls.review = { verdict: 'review', task: jobs[0].id, brief: '核对第一项' };
+  complete(0);
+  await steps(6);
+  const reboot = open();
+  for (let n = 0; n < 3; n++) await reboot.step();
+  assert.equal(calls.length, 3);
+  assert.equal(reviews().length, 1);
+  assert.equal(app.view().jobs[0].attempts, 1);
+  controls.review = undefined;
+  complete(1);
+  for (let n = 0; n < 3; n++) await reboot.step();
+  assert.equal(reboot.view().jobs[1].phase, 'delivered');
+  assert.ok(!goal().attention);
+  const v = views.get(reboot.view().jobs[2].conversation!);
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.summary = '独立复核已返回，整体核对通过';
+  for (let n = 0; n < 6; n++) await reboot.step();
+  assert.equal(calls.length, 3);
+  assert.equal(reviews().at(-1).tasks.length, 3);
+  assert.equal(goal().attention?.kind, 'acceptance');
+});
+
+test('无关执行持续产生进度时单项答复仍可保存；撤回后旧答复不得发布', async (t) => {
+  const { app, root, jobs, views, controls, complete, steps, goal } = await parallelWork(t, 3);
+  const store = assistantStore(() => root);
+  controls.onReport = () => {
+    const running = store.get(jobs[2].id);
+    const v = views.get(running.conversation!);
+    running.revision = v.revision = randomUUID();
+    store.save(running);
+  };
+  complete(0);
+  await steps(3);
+  assert.equal(app.view().jobs[0].phase, 'delivered');
+  controls.summary = '过期答复';
+  controls.onReport = () => {
+    const v = views.get(jobs[1].conversation!);
+    v.entries.push({ sequence: 2, role: 'user', kind: 'message', text: '撤回这个要求' });
+    v.revision = randomUUID();
+    delete controls.onReport;
+  };
+  complete(1);
+  await steps(2);
+  assert.equal(app.view().jobs[1].phase, 'checking');
+  controls.summary = '收到撤回';
+  controls.verdict = 'wait';
+  await steps(4);
+  assert.ok(!app.view().messages.some((m) => m.text === '过期答复'));
+  assert.equal(app.view().messages.at(-1)?.text, '收到撤回');
+  assert.ok(!goal().attention);
+});
+
 test('两空间分工交给目标决策综合核对，主聊只交付一次；追问复用原对话，只更新助手生成的进展', async (t) => {
   const { app, input, scope, other, action, controls, views, calls, goals, steps, prompts } = fixture(t);
   const ask = (text: string) => ({ ...input(text, []), routing: 'task' as const });

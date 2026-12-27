@@ -429,13 +429,23 @@ export function assistantStore(root: () => string) {
         role: 'assistant' | 'notice';
       },
       beforeSave?: () => void,
+      background?: ReadonlySet<string>,
     ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
         const current = jobs(db).filter((j) => j.goal === note.goal && !j.archived && !j.cancelled && !j.replacedBy);
         if (
           current.length !== observed.length ||
-          !current.every((j) => observed.some((o) => o.id === j.id && o.version === j.version))
+          !current.every((j) => {
+            const o = observed.find((item) => item.id === j.id);
+            if (!o || o.version === j.version) return !!o;
+            // Only ignore progress churn in unrelated live runs. Never relax guards
+            // on a consumed receipt, roster change, intervention or control action.
+            return background?.has(j.id) && !updates.some((u) => u.id === j.id) &&
+              j.phase === 'running' && o.phase === 'running' && j.run === o.run &&
+              j.conversation === o.conversation && j.direct === o.direct &&
+              j.paused === o.paused && j.stopping === o.stopping && j.lifecycle?.id === o.lifecycle?.id;
+          })
         )
           return false;
         beforeSave?.();
