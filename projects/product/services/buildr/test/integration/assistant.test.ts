@@ -261,6 +261,11 @@ test('目标跟进最多自动补办两次，用户验收状态不由交付推�
   const job = app.view().jobs[0];
   assert.equal(calls.length, 3);
   assert.deepEqual(calls.map(call => call.permissionMode), ['full-access', 'full-access', 'full-access']);
+  for (const call of calls) {
+    assert.match(call.text, /加载该工作空间的规则、技能等上下文，起始目录不是文件操作边界/);
+    assert.match(call.text, /用户授权和实际执行权限内可跨仓库、跨工作空间操作/);
+    assert.doesNotMatch(call.text, /仅在当前工作空间|仅做本空间|仅限当前空间/);
+  }
   assert.equal(job.attempts, 2);
   assert.equal(goals.read(job.goal).status, 'active');
   assert.match(job.detail!, /两次自动补办/);
@@ -1670,6 +1675,7 @@ for (const fail of [false,true]) test(`跨空间原会话收尾后${fail?'部分
  const detail=app.view().messages.slice(-3).map(x=>x.text).join('/');
  assert.equal(calls.length,4,detail);
  assert.ok(calls.slice(2).every(c=>c.text.includes('内置规则')));
+ for(const call of calls.slice(2)) assert.doesNotMatch(call.text,/只负责本空间/);
  assert.equal(goals.read(goal.id).status,fail?'active':'completed',detail);
  assert.ok([...views.values()].every(v=>!!v.hidden===!fail));
  assert.ok(app.view().jobs.every(j=>!!j.archived===!fail));
@@ -1710,7 +1716,7 @@ test('目标终态先合并再分页，引用取消目标仅讨论，旧版本�
   assert.deepEqual([...page.tasks, ...next.tasks].map((g) => g.status).sort(), ['abandoned', 'completed']);
   assert.equal(goals.list({ status: 'completed' }).tasks.length, 1);
   const goal = closed[1]!;
-  const message = { ...input('为何结束', []), routing: 'task', mode: 'chat', goal: goal.id, goalRevision: goal.revision };
+  const message = { ...input('为何结束', []), routing: 'task' as const, mode: 'chat' as const, goal: goal.id, goalRevision: goal.revision };
   assert.throws(() => app.accept({ ...message, goalRevision: goal.revision - 1 }), /目标已变化/);
   app.accept(message);
   await steps(2);

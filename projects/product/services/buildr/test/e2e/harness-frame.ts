@@ -639,7 +639,7 @@ async function assistantJourney(url: string, scope: string) {
     const sent = response.request().postDataJSON();
     assert.equal(sent.goal, originalGoal);
     assert.equal(sent.task, undefined);
-    assert.equal(assistant.view().messages.find(event => event.id === sent.id)?.goal, originalGoal);
+    assert.equal(assistant.view().messages.find((event: { id: string }) => event.id === sent.id)?.goal, originalGoal);
   } finally {
     assistant.stop();
     app.assistantPort = original;
