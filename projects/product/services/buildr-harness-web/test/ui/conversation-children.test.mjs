@@ -247,7 +247,7 @@ test('嵌入式子对话面板独立标识并隔离收起操作不折叠宿主�
 
 test('对话列表将子对话展开按钮置于标题后方且不产生嵌套按钮', () => {
   const historyCache = createConversationHistoryCache();
-  const key = JSON.stringify(['w', '', false, undefined, undefined, HISTORY_GROUP_LIMIT, JSON.stringify([])]);
+  const key = JSON.stringify(['w', '', false, undefined, undefined, undefined, HISTORY_GROUP_LIMIT, JSON.stringify([])]);
   const parent = {
     id: 'parent-row',
     workspaceId: 'w',

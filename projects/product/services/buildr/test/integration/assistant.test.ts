@@ -81,13 +81,23 @@ function fixture(t: TestContext) {
     },
     async readRunFinalReply(_: string, id: string, runId: string) {
       controls.reads?.push(runId);
+      controls.onRead?.();
+      if (controls.outage > 0) {
+        controls.outage--;
+        throw new Error('temporarily unavailable');
+      }
       return { runId, finalReply: controls.finals?.[runId] ?? '已核对，见文档第 3 节' };
+    },
+    async lookupRequest(_: string, id: string, request: string) {
+      if (!controls.receipt || controls.receipt !== request) return { found: false };
+      return { found: true, conversation: views.get(id) };
     },
     async send(_: string, id: string, body: any) {
       calls.push(body);
       const conversation = views.get(id);
       conversation.revision = randomUUID();
       conversation.run = { ...conversation.run, id: randomUUID(), status: 'completed' };
+      if (controls.lostSend) throw new Error('connection lost');
       return { conversation };
     },
     async supplement(_: string, id: string, body: any) {
@@ -2012,4 +2022,136 @@ test('决策校验失败时重试会反馈具体原因，最终停机通过助�
   const last = app.view().messages.at(-1)!;
   assert.equal(last.role, 'assistant');
   assert.ok(!app.view().messages.some((m) => m.role === 'notice' && m.text.includes('连续三次')));
+});
+
+test('两空间二十目标反复压缩和重启，答复与决策只恢复当前目标要求', async (t) => {
+  const { goals, input, controls, scope, other, prompts, calls, open } = fixture(t);
+  controls.actions = [];
+  controls.window = 16000;
+  const targets = Array.from({ length: 20 }, (_, i) => {
+    const title = `目标-${i}`;
+    const space = i % 2 ? scope : other;
+    const goal = goals.create({
+      title,
+      expected: '核对',
+      workspaceIds: [space],
+      requestId: title,
+      status: 'active',
+    });
+    return { goal, space, marker: `限制#${i}#` };
+  });
+  for (let pass = 0; pass < 2; pass++) {
+    const app = open();
+    for (const { goal, space, marker } of targets) {
+      for (let n = 0; n < 25; n++) {
+        const initial = !pass && !n;
+        const text = initial ? `${marker}只读` : `第${pass}-${n}轮：${'背景'.repeat(350)}`;
+        const msg = {
+          ...input(text, [space]),
+          goal: goal.id,
+          goalRevision: goal.revision,
+        };
+        controls.ids = initial ? [msg.id] : [];
+        app.accept(msg);
+        await app.step();
+        assert.equal(prompts.length, 2);
+        for (const prompt of prompts.splice(0)) {
+          const payload = JSON.parse(prompt.split('\n\n').at(-1)!.split('\n').at(-1)!);
+          assert.deepEqual(payload.instructions, initial ? [] : [`${marker}只读`]);
+          assert.equal(payload.current[0].id, msg.id);
+          assert.equal(payload.selectedGoal, goal.id);
+          assert.ok(prompt.match(/限制#\d+#/g)?.every((value) => value === marker));
+        }
+      }
+    }
+    for (const role of ['answer', 'decision']) {
+      const stats = app.diagnostics()[role]!;
+      assert.equal(stats.calls, 500);
+      assert.ok(stats.compactions >= 20);
+    }
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('补办回执丢失后多次重启只核对原请求；改口后不再派发旧补办', async (t) => {
+  const { app, open, controls, steps, calls, input, views, goals } = fixture(t);
+  controls.lostSend = true;
+  controls.verdict = 'follow';
+  app.accept(input());
+  await steps(2);
+  const view = [...views.values()][0];
+  view.run.status = 'completed';
+  view.revision = randomUUID();
+  await steps(5);
+  assert.equal(calls.length, 2);
+  const job = app.view().jobs[0];
+  assert.equal(job.phase, 'unknown');
+  controls.receipt = randomUUID();
+  for (let i = 0; i < 3; i++) await open().step();
+  assert.equal(open().view().jobs[0].phase, 'unknown');
+  assert.equal(calls.length, 2);
+  controls.receipt = calls[1].clientRequestId;
+  const recovered = open();
+  await recovered.step();
+  assert.equal(recovered.view().jobs[0].phase, 'running');
+  assert.equal(recovered.view().jobs[0].attempts, 1);
+  controls.actions = [];
+  recovered.accept({
+    ...input('先别再改了，只给我看方案'),
+    goal: job.goal,
+    goalRevision: goals.read(job.goal).revision,
+  });
+  for (let i = 0; i < 8; i++) await recovered.step();
+  assert.equal(calls.length, 2);
+  assert.equal(recovered.view().jobs[0].phase, 'blocked');
+  assert.equal(recovered.view().jobs[0].attempts, 1);
+});
+
+for (const state of ['failed', 'stopped', 'unaccepted', 'outage', 'transient']) {
+  test(`复核不误报或无限重试：${state}`, async (t) => {
+    const { app, steps, calls, input, views, controls, open } = fixture(t);
+    controls.reads = [];
+    controls.outage = state === 'outage' ? Infinity : state === 'transient' ? 2 : 0;
+    let reviews = 0;
+    controls.onReview = () => reviews++;
+    app.accept(input());
+    await steps(2);
+    const view = [...views.values()][0];
+    view.run.accepted = state !== 'unaccepted';
+    view.run.status = ['failed', 'stopped'].includes(state) ? state : 'completed';
+    view.revision = randomUUID();
+    await steps(1);
+    const recovered = open();
+    for (let i = 0; i < 8; i++) await recovered.step();
+    assert.equal(calls.length, 1);
+    const job = recovered.view().jobs[0];
+    assert.equal(job.phase, state === 'transient' ? 'delivered' : 'blocked');
+    if (state === 'outage' || state === 'transient') assert.equal(controls.reads.length, 3);
+    assert.equal(reviews, state === 'transient' ? 1 : 0);
+  });
+}
+
+test('读取空答复时原对话换轮，旧结果不写回，新轮独立计次', async (t) => {
+  const { app, steps, calls, input, views, controls } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const view = [...views.values()][0];
+  view.run.status = 'completed';
+  view.revision = randomUUID();
+  controls.outage = 2;
+  await steps(2);
+  assert.equal(app.view().jobs[0].failures, 2);
+  controls.finals = { [view.run.id]: '' };
+  controls.onRead = () => {
+    view.run.id = randomUUID();
+    view.revision = randomUUID();
+    controls.onRead = undefined;
+  };
+  await steps(1);
+  assert.equal(app.view().jobs[0].missingSince, undefined);
+  await steps(1);
+  assert.equal(app.view().jobs[0].failures, 0);
+  await steps(6);
+  assert.equal(app.view().jobs[0].phase, 'delivered');
+  assert.equal(calls.length, 1);
 });

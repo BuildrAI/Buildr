@@ -87,6 +87,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
     return finish(false, '目标或执行范围已变化，保留原回报，未自动继续。');
   const receipts = peers.map((j) => (j.run ? store.receipt(j, j.run) : undefined));
   if (peers.some((j, i) => j.phase === 'checking' && !receipts[i])) return;
+  const invalid = receipts.find((r) => r && (r.status !== 'completed' || !r.final.trim()));
+  if (invalid) return finish(false, invalid.status === 'failed'
+    ? '原执行失败，请核对执行对话。'
+    : '原执行未确认受理或完成，请核对执行对话。');
   const newest = peers.reduce((a, b) => (a.goalRevision > b.goalRevision ? a : b));
   const attempts = Math.max(...peers.map((j) => j.attempts));
   const ids = [...new Set(peers.flatMap((j) => j.sources))];
