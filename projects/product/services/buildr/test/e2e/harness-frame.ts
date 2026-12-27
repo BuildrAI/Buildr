@@ -12,6 +12,13 @@ import {createLocalWorkspaceServer} from '../../src/web/http/server.ts';
 import {stopAgentProcess} from '@buildr-ai/buildr-harness';
 import {launchTestBrowser} from './browser-launch.ts';
 const productMode=(page: import('playwright-core').Page, mode: 'Agent'|'工作空间')=>page.getByRole('navigation',{name:'产品模式',exact:true}).getByRole('button',{name:mode,exact:true});
+async function openGoals(page: import('playwright-core').Page) {
+  const panel = page.locator('.bot-workbench-tabs');
+  if (!await panel.isVisible()) {
+    await page.locator('.bot-main .bot-bar').getByRole('button', { name: /工作台$/ }).click();
+  }
+  await panel.getByRole('tab', { name: '目标', exact: true }).click();
+}
 const root=process.env.BUILDR_SMOKE_ROOT;if(!root)throw new Error('isolated_workspace_runner_required');
 const work=path.join(root,'workspace');
 const fixture=createFixture();fixture.initializeWorkspace({targetRoot:work,name:'嵌套网页验收',description:'隔离工程现场',profile:'team',agent:null});
@@ -66,7 +73,7 @@ try{
   await landing.getByRole('button',{name:'查看对话列表',exact:true}).click();
   await landing.locator('.ac-pinned-surface').click();
   await landing.getByLabel('给助手发消息').fill('助手未发草稿');
-  await landing.getByRole('button',{name:'目标',exact:true}).click();
+  await openGoals(landing);
   await landing.getByRole('button',{name:'新建目标',exact:true}).click();
   await landing.getByLabel('目标标题',{exact:true}).fill('助手接续目标');
   await landing.getByLabel('目标预期',{exact:true}).fill('保留原始要求与执行关联');
@@ -79,7 +86,7 @@ try{
   assert.equal(await landing.locator('.goal-reference').count(),0);
   assert.equal(await landing.getByLabel('给助手发消息').inputValue(),'助手未发草稿');
   assert.equal(await landing.locator('.goal-entry').filter({hasText:'助手接续目标'}).isVisible(),true);
-  await landing.getByRole('button',{name:'关闭面板',exact:true}).click();
+  await landing.getByRole('button',{name:'收起工作台',exact:true}).click();
   assert.equal(await landing.getByRole('textbox',{name:'对话输入',exact:true,includeHidden:true}).inputValue(),'窄屏根入口草稿');
   await productMode(landing,'工作空间').click();
   assert.equal(await landing.locator('.development-engineering-region').isVisible(),true);
@@ -608,7 +615,7 @@ async function assistantJourney(url: string, scope: string) {
     const report = page.locator('.bot-message.assistant').filter({ hasText: '已核对测试证据，说明符合要求。' });
     await report.waitFor({ timeout: 30000 });
     assert.match(await report.locator('.bot-quote').innerText(), /请在嵌套网页验收核对说明/);
-    await page.locator('.bot-main .bot-bar button').filter({ hasText: /目\s*标/ }).click();
+    await openGoals(page);
     await page.locator('.goal-open').filter({hasText:'测试目标'}).click();
     await page.getByRole('heading',{name:'测试目标',exact:true}).waitFor();
     const tabs=page.getByRole('tablist',{name:'目标详情'});
@@ -622,8 +629,11 @@ async function assistantJourney(url: string, scope: string) {
     assert.deepEqual(roles, ['answer', 'decision', 'answer', 'decision', 'answer', 'decision', 'decision', 'answer']);
     await page.getByRole('button',{name:'目标列表',exact:true}).click();
     const row = page.locator('.goal-entry').filter({hasText:'测试目标'});
-    await row.locator('.goal-count').hover();
-    await page.locator('.goal-peek').getByText('进入对话',{exact:false}).first().waitFor();
+    await row.getByRole('button', { name: '测试目标 的 1 个执行任务', exact: true }).hover();
+    const jobTitle = assistant.view().jobs[0]!.title;
+    const entry = page.locator('.goal-peek').getByRole('button', { name: `进入对话：${jobTitle}`, exact: true });
+    await entry.waitFor();
+    assert.equal(await entry.locator('b').innerText(), jobTitle);
     await input.hover();
     await page.locator('.goal-peek').waitFor({state:'hidden'});
     const search = page.getByLabel('搜索目标');
@@ -652,7 +662,7 @@ async function assistantJourney(url: string, scope: string) {
     await reference.waitFor({ state: 'detached' });
     assert.equal(await input.inputValue(), '补充核查说明');
     await page.setViewportSize({ width: 390, height: 845 });
-    await page.getByRole('button', { name: '关闭面板' }).waitFor();
+    await page.getByRole('button', { name: '收起工作台' }).waitFor();
     const originalGoal = assistant.view().jobs[0]!.goal;
     await add.click();
     await reference.waitFor();

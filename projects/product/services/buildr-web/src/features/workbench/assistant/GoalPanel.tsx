@@ -5,7 +5,7 @@ import {
   PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
-  ProfileOutlined,
+  UnorderedListOutlined,
   MessageOutlined,
 } from '@ant-design/icons';
 import { api } from '../../../api';
@@ -301,32 +301,33 @@ export function GoalPanel(props: Props) {
                       trigger={['hover', 'click']}
                       placement="bottom"
                       arrow={false}
+                      classNames={{ body: 'goal-peek-body' }}
                       destroyOnHidden
                       content={
                         <div className="goal-peek">
-                          {rows.map((row) => (
-                            <button
-                              type="button"
-                              key={row.id}
-                              onClick={() => (row.conversation ? open(row) : focus(row))}
-                            >
-                              <span>
-                                <small>
-                                  {names[row.scope] || '工作空间不可用'} · {phase(row)}
-                                </small>
-                                {row.conversation ? (
-                                  <>
-                                    <MessageOutlined />
-                                    进入对话
-                                  </>
-                                ) : (
-                                  '查看任务'
-                                )}
-                              </span>
-                              {(rows.length > 1 || row.title !== item.title) && <b>{row.title}</b>}
-                              {taskDetail(row) && <div>{taskDetail(row)}</div>}
-                            </button>
-                          ))}
+                          {rows.map((row) => {
+                            const action = row.conversation ? '进入对话' : '查看任务';
+                            const summary = taskDetail(row);
+                            return (
+                              <button
+                                type="button"
+                                key={row.id}
+                                aria-label={`${action}：${row.title}`}
+                                title={action}
+                                onClick={() => (row.conversation ? open(row) : focus(row))}
+                              >
+                                <b>{row.title}</b>
+                                <span className="goal-peek-meta">
+                                  <small>{names[row.scope] || '工作空间不可用'}</small>
+                                  {phase(row)}
+                                </span>
+                                {summary && <div>{summary}</div>}
+                                <span className="goal-peek-action" aria-hidden="true">
+                                  {row.conversation ? <MessageOutlined /> : action}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       }
                     >
@@ -336,7 +337,7 @@ export function GoalPanel(props: Props) {
                         size="small"
                         aria-label={`${item.title} 的 ${rows.length} 个执行任务`}
                       >
-                        <ProfileOutlined />
+                        <UnorderedListOutlined />
                         {rows.length}
                       </Button>
                     </Popover>
