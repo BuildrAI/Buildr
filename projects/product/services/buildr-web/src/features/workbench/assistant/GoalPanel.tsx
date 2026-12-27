@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Empty, Input, Popover, Skeleton } from 'antd';
-import { ArrowLeftOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, RightOutlined } from '@ant-design/icons';
+import {
+  ArrowLeftOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+  ProfileOutlined,
+  MessageOutlined,
+} from '@ant-design/icons';
 import { api } from '../../../api';
 import { TaskStatusTabs } from '../../task/components/TaskFilters';
 import {
@@ -10,11 +17,10 @@ import {
   WorkForm,
   WorkStatusForm,
   DetailAttentionCard,
-  statuses,
+  type WorkSummary,
   isWaiting,
   canEdit,
   type WorkList,
-  type StatusFilter,
 } from '../pages/DevelopmentWorkbenchPage';
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import { WorkMaterialsSection } from '../components/WorkMaterialsSection';
@@ -46,7 +52,7 @@ export function GoalPanel(props: Props) {
   const { id, inspect, jobs, messages, workspaces, focus, open, target, onUpdated } = props;
   const [workspace, setWorkspace] = useState('all'),
     [q, query] = useState(''),
-    [status, filter] = useState<StatusFilter>('open');
+    [status, filter] = useState<'open' | 'review' | 'active' | 'todo' | 'closed'>('open');
   const [page, show] = useState<WorkList>(),
     [cursor, more] = useState(''),
     [tick, reload] = useState(0),
@@ -70,6 +76,8 @@ export function GoalPanel(props: Props) {
     setWorkspace('all');
   };
   useEffect(() => {
+    if (id) show(undefined);
+    setReference(undefined);
     view('总览');
     more('');
     read(undefined);
@@ -108,6 +116,22 @@ export function GoalPanel(props: Props) {
       controller.abort();
     };
   }, [id, q, workspace, status, cursor, tick, revisionKey]);
+  const [reference, setReference] = useState<WorkSummary>();
+  useEffect(() => {
+    if (!reference || id) return;
+    const controller = new AbortController();
+    void get<Goal>('tasks/' + reference.id, controller.signal).then((next) => {
+      if (controller.signal.aborted) return;
+      if (next.id !== reference.id || next.title !== reference.title || next.expected.slice(0, 240) !== reference.expected || next.status !== reference.status || next.revision < reference.revision) {
+        fail('目标已变化，请刷新并核对后再补充。');
+      } else target(next);
+    }).catch((error) => {
+      if (!controller.signal.aborted) fail(problem(error));
+    }).finally(() => {
+      if (!controller.signal.aborted) setReference(undefined);
+    });
+    return () => controller.abort();
+  }, [reference, id]);
   const saved = (next: Goal) => {
     edit(undefined);
     change(undefined);
@@ -149,13 +173,14 @@ export function GoalPanel(props: Props) {
       </div>
     ));
   const materialCount = (goal?.materials?.length ?? 0) + (goal?.links?.length ?? 0);
+  const totals = page?.facets?.statuses;
   const counts = [0, list.length, materialCount, timeline.length];
   return (
-    <section className="bot-goals goal-board" aria-label="目标工作台" aria-busy={loading}>
+    <section className="bot-goals goal-board" aria-label="目标" aria-busy={loading}>
       <div className="goal-tools">
         {id ? (
-          <Button type="text" size="small" icon={<ArrowLeftOutlined />} onClick={() => inspect()}>
-            全部目标
+          <Button type="text" size="small" aria-label="目标列表" icon={<ArrowLeftOutlined />} onClick={() => inspect()}>
+            目标列表
           </Button>
         ) : (
           <Input
@@ -205,7 +230,13 @@ export function GoalPanel(props: Props) {
           />
           <TaskStatusTabs
             status={status}
-            options={statuses.map(([k, label]) => [k, label, page?.facets?.statuses[k]] as const)}
+            options={[
+              ['open', '活跃', totals?.open],
+              ['review', '需我处理', totals?.review],
+              ['active', '进行中', totals?.active],
+              ['todo', '待办', totals?.todo],
+              ['closed', '已完成', totals && totals.completed + totals.abandoned],
+            ]}
             onChange={(value) => {
               filter(value);
               more('');
@@ -213,11 +244,12 @@ export function GoalPanel(props: Props) {
           />
           <div className="goal-table">
             <div className="goal-column-head">
-              <span>目标与最新进展</span>
+              <span>目标与进展</span>
+              <span>任务</span>
               <span>工作空间</span>
               <span>状态</span>
-              <span>任务</span>
-              <span>更新</span>
+              <span>最近更新</span>
+              <span>操作</span>
             </div>
             {!page && !error && <Skeleton active />}
             {page?.tasks.map((item) => {
@@ -237,33 +269,66 @@ export function GoalPanel(props: Props) {
                     <b>{item.title}</b>
                     <span>{brief}</span>
                   </button>
-                  <WorkspaceBadges task={item} />
-                  <WorkStatus task={item} />
                   {rows.length ? (
                     <Popover
                       trigger={['hover', 'click']}
-                      placement="bottomRight"
-                      title="执行任务"
-                      content={<div className="goal-peek">{taskList(rows)}</div>}
+                      placement="bottom"
+                      arrow={false}
+                      destroyOnHidden
+                      content={
+                        <div className="goal-peek">
+                          {rows.map((row) => (
+                            <button
+                              type="button"
+                              key={row.id}
+                              onClick={() => (row.conversation ? open(row) : focus(row))}
+                            >
+                              <span>
+                                <small>
+                                  {names[row.scope] || '工作空间不可用'} · {phase(row)}
+                                </small>
+                                {row.conversation ? (
+                                  <>
+                                    <MessageOutlined />
+                                    进入对话
+                                  </>
+                                ) : (
+                                  '查看任务'
+                                )}
+                              </span>
+                              {(rows.length > 1 || row.title !== item.title) && <b>{row.title}</b>}
+                              {row.detail && row.detail !== row.title && <div>{row.detail}</div>}
+                            </button>
+                          ))}
+                        </div>
+                      }
                     >
-                      <Button type="text" size="small" aria-label={`${item.title} 的 ${rows.length} 个执行任务`}>
+                      <Button
+                        className="goal-count"
+                        type="text"
+                        size="small"
+                        aria-label={`${item.title} 的 ${rows.length} 个执行任务`}
+                      >
+                        <ProfileOutlined />
                         {rows.length}
-                        <RightOutlined />
                       </Button>
                     </Popover>
                   ) : (
                     <span className="goal-zero">0</span>
                   )}
+                  <WorkspaceBadges task={item} />
+                  <WorkStatus task={item} />
                   <time>{time(Math.max(Date.parse(item.updatedAt), last?.updated ?? 0))}</time>
+                  <Button aria-label="补充" className="goal-add" type="link" size="small" loading={reference?.id === item.id} disabled={!!reference} onClick={() => setReference(item)}>
+                    补充
+                  </Button>
                 </div>
               );
             })}
             {page && !page.tasks.length && !error && !loading && (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={
-                  workspace !== 'all' || q || status !== 'open' ? '没有符合筛选条件的目标' : '暂无未结束的目标'
-                }
+                description={workspace !== 'all' || q || status !== 'open' ? '没有符合筛选条件的目标' : '暂无活跃目标'}
               >
                 {workspace !== 'all' || q || status !== 'open' ? (
                   <Button type="link" onClick={reset}>

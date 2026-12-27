@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Modal, Popconfirm, Select } from 'antd';
+import { Alert, Button, Input, Modal, Popconfirm, Select } from 'antd';
 import { ArrowUpOutlined, CloseOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { EngineeringEvidence } from './EngineeringEvidence';
 import {
@@ -18,6 +18,7 @@ import {
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
 import type { useAgentConversations } from '../../harness-ui/AgentConversationsContext';
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
+import { canEdit } from '../pages/DevelopmentWorkbenchPage';
 import { GoalPanel } from './GoalPanel';
 import {
   get,
@@ -151,6 +152,8 @@ export function useAssistantSurface(
   _current: string | null,
   host: HostContext,
 ): HarnessConversationHost['workSurface'] {
+  const [label, rename] = useState(() => readOptionalPreference(prefs + ':name') || '');
+  const name = label.trim() || '助手';
   const [active, activate] = useState(false),
     [opened, visit] = useState(false),
     [bindings, bind] = useState<Binding[]>([]);
@@ -209,7 +212,8 @@ export function useAssistantSurface(
     entry: (
       <>
         <RobotOutlined />
-        助手{waiting > 0 && <small>{waiting} 待处理</small>}
+        {name}
+        {waiting > 0 && <small>{waiting} 待处理</small>}
       </>
     ),
     active: visible,
@@ -230,9 +234,11 @@ export function useAssistantSurface(
         workspaces={workspaces.filter((w) => w.id !== '@default')}
         state={state}
         error={error}
-        exit={() => {
-          activate(false);
-          thread(undefined);
+        name={name}
+        label={label}
+        rename={(value) => {
+          rename(value);
+          writeOptionalPreference(prefs + ':name', value);
         }}
         threadId={target?.conversationId}
         open={openTask}
@@ -244,7 +250,9 @@ export function useAssistantSurface(
   };
 }
 type Props = {
-  exit(): void;
+  name: string;
+  label: string;
+  rename(value: string): void;
   active: boolean;
   workspaces: Workspace[];
   state: State;
@@ -255,7 +263,20 @@ type Props = {
   width: number;
   resize(value: number): void;
 };
-function Assistant({ exit, active, workspaces, state, error, threadId, open, refresh, width, resize }: Props) {
+function Assistant({
+  name,
+  label,
+  rename,
+  active,
+  workspaces,
+  state,
+  error,
+  threadId,
+  open,
+  refresh,
+  width,
+  resize,
+}: Props) {
   const [tab, switchTo] = useState<'goals' | 'tasks' | 'closed'>(() =>
       window.matchMedia('(max-width: 760px)').matches ? 'closed' : 'goals',
     ),
@@ -315,7 +336,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
   const metadataOnly = files.filter(
     (f) => !f.mimeType.startsWith('image/') && !f.mimeType.startsWith('text/') && f.mimeType !== 'application/json',
   );
-  const mode = review ? 'review' : 'auto';
+  const mode = goal && !canEdit(goal) ? 'chat' : review ? 'review' : 'auto';
   const uploaded = useRef(new Set<string>());
   const suggestion =
     loaded && (!assistant || (image && !assistant.images))
@@ -415,13 +436,12 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
   useEffect(() => {
     const surface = root.current;
     if (!active || !surface || threadId) return;
-    // Available width also depends on the history pane, not just the viewport.
-    let narrow = false;
+    // Choose the initial layout once. Resizing must not dismiss an open panel.
     const observer = new ResizeObserver(([entry]) => {
       const width = entry?.contentRect.width;
       if (!width) return;
-      if (width <= 680 && !narrow) switchTo('closed');
-      narrow = width <= 680;
+      observer.disconnect();
+      if (width <= 680) switchTo('closed');
     });
     observer.observe(surface);
     surface.querySelector('textarea')?.focus();
@@ -519,10 +539,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
     >
       <section className="bot-main" style={area ? { flexBasis: `${width}%` } : undefined}>
         <header className="bot-bar">
-          <Button type="text" size="small" onClick={exit}>
-            直接对话
-          </Button>
-          <b>助手</b>
+          <b title={name}>{name}</b>
           <div className="bot-line">
             <Button
               type={tab === 'goals' && !threadId ? 'primary' : 'text'}
@@ -650,9 +667,9 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
             </Button>
           )}
           {goal && (
-            <div className="bot-line">
-              <span>
-                目标：{goal.title}
+            <div className="bot-line goal-reference">
+              <span title={goal.title}>
+                引用目标：{goal.title}
                 {job && job.goal === goal.id && mode === 'auto' ? ' · 续办 ' + job.title : ''}
               </span>
               <Button
@@ -663,11 +680,16 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
                   panel('goals');
                 }}
               >
-                查看目标
+                {mode === 'chat' ? '仅讨论 · 查看目标' : '查看目标'}
               </Button>
-              <Button size="small" type="text" onClick={() => select()}>
-                解除选定
-              </Button>
+              <Button
+                size="small"
+                type="text"
+                aria-label="取消引用"
+                disabled={busy}
+                icon={<CloseOutlined />}
+                onClick={() => select()}
+              />
             </div>
           )}
           {material && (
@@ -727,13 +749,13 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
                 type="text"
                 size="small"
                 id="assistant-settings"
-                aria-label="模型设置"
+                aria-label="助手设置"
                 title="配置助手主聊和新执行任务"
                 disabled={busy}
                 icon={<SettingOutlined />}
                 onClick={() => setSettings(true)}
               >
-                {selectedModel?.label || (!loaded && !modelIssue ? '加载模型…' : '模型设置')}
+                {selectedModel?.label || (!loaded && !modelIssue ? '加载模型…' : '助手设置')}
               </Button>
             }
             execution={
@@ -774,15 +796,20 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
       {area && (
         <aside className="bot-panel">
           <header className="bot-bar">
-            <b>{tab === 'goals' ? '目标工作台' : '执行任务'}</b>
+            <b>{tab === 'goals' ? '目标' : '执行任务'}</b>
             {tab === 'tasks' && (
               <Button type="text" size="small" onClick={() => history(!archive)}>
                 {archive ? '返回当前' : '查看归档'}
               </Button>
             )}
-            <Button type="text" size="small" onClick={() => panel('closed')}>
-              返回主聊
-            </Button>
+            <Button
+              className="bot-panel-close"
+              type="text"
+              size="small"
+              aria-label="关闭面板"
+              icon={<CloseOutlined />}
+              onClick={() => panel('closed')}
+            />
           </header>
           {tab === 'goals' ? (
             <GoalPanel
@@ -800,8 +827,8 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
                 setReview(!!independent);
 
                 refer(materialId);
-                if ((root.current?.clientWidth ?? 0) <= 680) panel('closed');
-                else root.current?.querySelector('textarea')?.focus();
+                panel('closed');
+                requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
               }}
               onUpdated={(next) => {
                 if (next.id === goal?.id) select(['active', 'todo'].includes(next.status) ? next : undefined);
@@ -908,7 +935,7 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
         </aside>
       )}
       <Modal
-        title="模型设置"
+        title="助手设置"
         open={settings}
         afterOpenChange={setSettingsReady}
         footer={
@@ -920,7 +947,15 @@ function Assistant({ exit, active, workspaces, state, error, threadId, open, ref
       >
         <div className="bot-model-settings">
           <section>
-            <strong>助手主聊</strong>
+            <Input
+              aria-label="助手显示名称"
+              addonBefore="显示名称"
+              placeholder="助手"
+              value={label}
+              maxLength={32}
+              onChange={(event) => rename(event.target.value)}
+            />
+            <strong>{name}主聊</strong>
             <p>负责聊天、安排任务和核对结果，不直接操作工作空间。</p>
             <ModelChoice
               busy={busy || !settingsReady}

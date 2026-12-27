@@ -1695,3 +1695,27 @@ for(const text of ['可以收尾归档吗？','不要归档','仅归档','确认
  const success=['仅归档','收尾归档'].includes(text);
  assert.equal(calls.length,1);assert.equal(goals.read(goal.id).status,success?'completed':'active');assert.equal(!!v.hidden,success);
 });
+
+test('目标终态先合并再分页，引用取消目标仅讨论，旧版本拒收', async (t) => {
+  const { goals, input, app, steps, calls, prompts } = fixture(t);
+  const create = (title: string) => goals.create({ title, expected: '保留上下文', requestId: randomUUID() });
+  create('仍活跃');
+  const closed = ['completed', 'abandoned'].map((status) => {
+    const goal = create(status);
+    return goals.changeStatus(goal.id, { expectedRevision: goal.revision, status, reason: '已结束' });
+  });
+  const page = goals.list({ status: 'closed', limit: 1 });
+  assert.ok(page.nextCursor);
+  const next = goals.list({ status: 'closed', limit: 1, cursor: page.nextCursor });
+  assert.deepEqual([...page.tasks, ...next.tasks].map((g) => g.status).sort(), ['abandoned', 'completed']);
+  assert.equal(goals.list({ status: 'completed' }).tasks.length, 1);
+  const goal = closed[1]!;
+  const message = { ...input('为何结束', []), routing: 'task', mode: 'chat', goal: goal.id, goalRevision: goal.revision };
+  assert.throws(() => app.accept({ ...message, goalRevision: goal.revision - 1 }), /目标已变化/);
+  app.accept(message);
+  await steps(2);
+  assert.ok(prompts.some((text) => text.includes(goal.id) && text.includes('保留上下文')));
+  assert.equal(app.view().messages.find((m) => m.id === message.id)?.goal, goal.id);
+  assert.equal(calls.length, 0);
+  assert.equal(goals.read(goal.id).status, 'abandoned');
+});

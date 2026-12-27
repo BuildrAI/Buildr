@@ -179,13 +179,14 @@ function requestTaskId(requestId: string): string {
   return `${key.slice(0, 8)}-${key.slice(8, 12)}-8${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`;
 }
 
-type TaskView = 'all' | 'open' | 'todo' | 'active' | 'review' | 'completed' | 'abandoned';
+type TaskView = 'closed' | 'all' | 'open' | 'todo' | 'active' | 'review' | 'completed' | 'abandoned';
 const taskViews: Record<TaskView, true> = {
   all: true,
   open: true,
   todo: true,
   active: true,
   review: true,
+  closed: true,
   completed: true,
   abandoned: true,
 };
@@ -197,6 +198,7 @@ function matchesStatusView(task: StoredWorkTask, view: TaskView): boolean {
     case 'todo': return task.status === 'todo';
     case 'active': return task.status === 'active' && !task.attention;
     case 'review': return task.status === 'active' && (task.attention?.kind === 'acceptance' || task.attention?.kind === 'decision');
+    case 'closed': return task.status === 'completed' || task.status === 'abandoned';
     case 'completed': return task.status === 'completed';
     case 'abandoned': return task.status === 'abandoned';
   }
