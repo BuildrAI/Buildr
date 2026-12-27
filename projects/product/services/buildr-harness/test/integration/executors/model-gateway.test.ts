@@ -246,7 +246,8 @@ test('Codex gateway consumes a private catalog and can run without an OpenAI acc
     const executable = join(root, 'codex.mjs');
     const source = (await readFile(new URL('./fixtures/codex-cli.mjs', import.meta.url), 'utf8')).replace("if(m.method==='initialize'){", "if(m.method==='initialize'){fs.writeFileSync(path.join(process.env.CODEX_HOME,'launch.json'),JSON.stringify({args:process.argv,key:process.env.BUILDR_MODEL_GATEWAY_KEY}));").replace("{account:{type:'chatgpt',planType:'fixture'}}", "{account:null,requiresOpenaiAuth:false}");
     await writeFile(executable, source);
-    runtime = await createCodexExecutor().open({ connectionId: 'codex', configRoot: root, executable, environment: { PATH: process.env.PATH ?? '' }, gateway: lease });
+    const gateway = { ...lease, models: [{ ...lease.models[0]!, defaultReasoningEffort: 'persistent', reasoningEfforts: [{ id: 'persistent', label: 'Keep working on long-running tasks' }] }] };
+    runtime = await createCodexExecutor().open({ connectionId: 'codex', configRoot: root, executable, environment: { PATH: process.env.PATH ?? '' }, gateway });
     assert.equal((await runtime.inspectAccount()).status, 'ready');
     assert.equal((await runtime.models())[0].id, lease.models[0].id);
     const launch = JSON.parse(await readFile(join(root, 'codex-home/launch.json'), 'utf8'));
@@ -257,6 +258,7 @@ test('Codex gateway consumes a private catalog and can run without an OpenAI acc
     const catalog = JSON.parse(await readFile(join(root, 'buildr-model-catalog.json'), 'utf8'));
     assert.equal(catalog.models[0].slug, lease.models[0].id);
     assert.equal(catalog.models[0].context_window, 200000);
+    assert.equal(catalog.models[0].supported_reasoning_levels[0].effort, 'persistent');
     await assert.rejects(readFile(join(root, 'codex-home/buildr-model-catalog.json')), { code: 'ENOENT' });
   } finally { await runtime?.close(); await rm(root, { recursive: true, force: true }); }
 });

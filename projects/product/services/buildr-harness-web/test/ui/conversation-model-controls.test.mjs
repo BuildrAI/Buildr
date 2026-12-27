@@ -62,3 +62,15 @@ test('切换智能体优先采用官方来源，不自动消费其他套餐',()=
  assert.deepEqual(officialConversationChoice({id:'codex',models:[]},[other]),{connectionId:'codex'});
  assert.deepEqual(officialConversationChoice({id:'codex',models:[]},[{...own,enabled:false},other]),{connectionId:'codex'});
 });
+
+test('GPT 持续档按原始标识排在极致之后，不把描述当档位名',()=>{
+ const reasoningEfforts=['persistent','xhigh','low','ultra','high','medium','max'].map(id=>({id,label:id==='persistent'?'Keep working on long-running tasks':id}));
+ const source={models:[{id:'gpt',isDefault:true,defaultReasoningEffort:'medium',reasoningEfforts}]};
+ const result=conversationReasoningSelection(source,{connectionId:'codex',reasoningEffort:'persistent'});
+ assert.equal(result.ordered,true);
+ assert.deepEqual(result.options.map(item=>item.id),['low','medium','high','xhigh','max','ultra','persistent']);
+ assert.equal(result.index,6);
+ assert.equal(result.label,'持续');
+ assert.equal(tierReasoningEffort({reasoningEfforts},[],'persistent'),'persistent');
+ assert.equal(tierReasoningEffort({reasoningEfforts:reasoningEfforts.slice(1)},[],'persistent'),undefined);
+});

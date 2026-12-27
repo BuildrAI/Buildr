@@ -590,7 +590,7 @@ async function assistantJourney(url: string, scope: string) {
     await page.locator('.ac-model-picker:visible').waitFor({ state: 'hidden' });
     await page.locator('#assistant-executor').click();
     await page.locator('.ac-model-picker:visible').click();
-    await model.filter({hasText:'500,000'}).click();
+    await model.and(page.locator('[title*="500,000"]')).click();
     await page.locator('.bot-model-settings strong').first().click();
     await page.getByRole('dialog', { name: '助手设置', exact: true }).getByRole('button',{name:/完\s*成/}).click();
     await page.getByRole('dialog', {name: '助手设置', exact: true}).waitFor({ state: 'hidden' });

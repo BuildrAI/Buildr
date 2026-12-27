@@ -1,4 +1,4 @@
-import {reasoningEffortLabel,reasoningEffortRank,sortReasoningEfforts,modelSourceName,executionAgentName,tierReasoningEffort,magpieUpstreamProvider,magpieSourceGroupLabel,type ModelPickerGroup} from '../../lib/model-picker.ts';
+import {modelPickerReasoning,sortReasoningEfforts,modelSourceName,executionAgentName,tierReasoningEffort,magpieUpstreamProvider,magpieSourceGroupLabel,type ModelPickerGroup} from '../../lib/model-picker.ts';
 export {reasoningEffortLabel,reasoningEffortRank,sortReasoningEfforts,modelSourceName,executionAgentName,nextServiceTier,tierReasoningEffort} from '../../lib/model-picker.ts';
 import type {ConnectionView, ConversationRun, SendDraft, CatalogModel} from './types.ts';
 
@@ -147,12 +147,7 @@ export function validConversationChoice(choice:ConversationChoice,connection:Con
 
 export function conversationReasoningSelection(connection:ConnectionView|undefined,choice:ConversationChoice) {
   const model=selectedConversationModel(connection,choice.model);
-  const options=conversationReasoningOptions(connection,choice.model);
-  const id=choice.reasoningEffort ?? model?.defaultReasoningEffort;
-  const index=options.findIndex(option=>option.id===id);
-  const ranks=options.map(option=>reasoningEffortRank(option.id));
-  const ordered=options.length>1&&ranks.every(rank=>rank!==undefined)&&new Set(ranks).size===ranks.length;
-  return {options,index,ordered,inherited:choice.reasoningEffort===undefined,label:index>=0?reasoningEffortLabel(options[index]!):choice.reasoningEffort||'默认'};
+  return modelPickerReasoning(model?.reasoningEfforts??[],choice.reasoningEffort,model?.defaultReasoningEffort);
 }
 
 export function resolveNativeExecutionAccountId(

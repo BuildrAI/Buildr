@@ -10,7 +10,7 @@ export {ConversationRequest as HarnessRequestCard} from './features/agent-conver
 export type {ConversationRequest as HarnessRequest} from './features/agent-conversations/types';
 export {ModelPicker as HarnessModelPicker} from './components/ModelPicker';
 export {readConversationModelPreference} from './features/agent-conversations/conversation-preferences';
-export {isAcceleratedTier,nextServiceTier,tierReasoningEffort,reasoningEffortLabel,reasoningEffortRank,sortReasoningEfforts} from './lib/model-picker';
+export {modelPickerReasoning,isAcceleratedTier,nextServiceTier,tierReasoningEffort,reasoningEffortLabel,reasoningEffortRank,sortReasoningEfforts} from './lib/model-picker';
 
 export {ConversationComposer} from './features/agent-conversations/ConversationComposer';
 export {ImageThumbnail} from './features/agent-conversations/ConversationImageInput';

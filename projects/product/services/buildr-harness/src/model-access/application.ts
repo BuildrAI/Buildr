@@ -876,7 +876,7 @@ export class ModelAccessApplication {
     try {
       input.signal.throwIfAborted();
       const efforts = lease.offering.reasoningEfforts;
-      const ranks: Record<string, number> = {off:0,none:0,disabled:0,minimal:1,low:2,medium:3,high:4,xhigh:5,max:6,ultra:7};
+      const ranks: Record<string, number> = {off:0,none:0,disabled:0,minimal:1,low:2,medium:3,high:4,xhigh:5,max:6,ultra:7,persistent:8};
       if (input.reasoningEffort !== undefined && !efforts?.some(value => value.id === input.reasoningEffort)) {
         throw new ModelAccessError('model_reasoning_effort_invalid', '所选推理强度不适用于当前模型与服务档位，请重新选择。', 400);
       }

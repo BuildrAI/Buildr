@@ -25,9 +25,7 @@ import {
   imageSelectionError,
   assistantAttachmentAccept,
   readConversationModelPreference,
-  reasoningEffortLabel,
-  reasoningEffortRank,
-  sortReasoningEfforts,
+  modelPickerReasoning,
   HarnessRequestCard,
   type HarnessConversationHost,
 } from '../../../../../buildr-harness-web/src/conversation';
@@ -133,7 +131,7 @@ function ModelChoice({
     const description = m.name + (!execution && m.images ? ' · 可看图' : '') + capacity;
     groups.get(m.accountId)!.options.push({
       value: m.id,
-      label: (issue ? '不可用 · ' : '') + description,
+      label: m.name,
       disabled: !!issue,
       title: issue || description,
     });
@@ -141,16 +139,18 @@ function ModelChoice({
   const tiers = model?.serviceTiers;
   const tierId = value?.serviceTier ?? model?.defaultServiceTier;
   const tier = tiers?.find((item) => item.id === tierId);
-  const options = sortReasoningEfforts(tier?.reasoningEfforts ?? model?.efforts ?? []);
-  const ordered = options.length > 1 && options.every((o) => reasoningEffortRank(o.id) !== undefined);
-  const effort = value?.effort ?? (execution ? (tier?.defaultReasoningEffort ?? model?.defaultEffort) : ordered ? options[0]?.id : undefined);
-  const index = options.findIndex((o) => o.id === effort);
+  const reasoning = modelPickerReasoning(
+    tier?.reasoningEfforts ?? model?.efforts ?? [],
+    value?.effort,
+    execution ? (tier?.defaultReasoningEffort ?? model?.defaultEffort) : undefined,
+    !execution,
+  );
   return (
     <>
       <HarnessModelPicker
         resetKey={model?.id || ''}
         selectedKey={model?.id || ''}
-        modelLabel={model?.label || (execution ? '选择执行模型' : '选择主聊模型')}
+        modelLabel={model ? `${model.account} / ${model.name}` : (execution ? '选择执行模型' : '选择主聊模型')}
         popupPlacement={composer ? 'topRight' : 'bottomLeft'}
         id={execution ? 'assistant-executor' : composer ? 'assistant-chat-model' : 'assistant-model'}
         defaultLabel="选择账号与模型"
@@ -167,13 +167,7 @@ function ModelChoice({
           const next = tiers?.find((item) => item.id === serviceTier);
           select({ ...value, serviceTier, effort: tierReasoningEffort(next, model.efforts, value.effort) });
         }}
-        reasoning={{
-          options,
-          index,
-          ordered,
-          inherited: !value?.effort,
-          label: index >= 0 ? reasoningEffortLabel(options[index]!) : '默认',
-        }}
+        reasoning={reasoning}
         onSelectModel={(id) => {
           const m = models.find((item) => item.id === id);
           if (!m || !(execution ? m.executors.length : m.chat)) return;

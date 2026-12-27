@@ -99,7 +99,7 @@ const conversationInteraction = {
 };
 function codexEffort(value?: string): string | undefined {
   if (value === 'off') return 'none';
-  return value && ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(value) ? value : undefined;
+  return value && ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'].includes(value) ? value : undefined;
 }
 function codexGatewayCatalog(gateway: ExecutorGateway) {
   return { models: gateway.models.map((model, priority) => ({
