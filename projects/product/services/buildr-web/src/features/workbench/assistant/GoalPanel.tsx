@@ -39,6 +39,10 @@ type Props = {
   target(goal: Goal, material?: string, review?: boolean): void;
   onUpdated(goal: Goal): void;
 };
+function taskDetail(job: Job) {
+  const text = (job.detail ?? '').trim().replace(/\*\*([^*]+)\*\*/g, '$1');
+  return text === job.title || text === phase(job) ? '' : text;
+}
 const time = (at: string | number) =>
   new Date(at).toLocaleString('zh-CN', {
     month: '2-digit',
@@ -254,12 +258,13 @@ export function GoalPanel(props: Props) {
             {!page && !error && <Skeleton active />}
             {page?.tasks.map((item) => {
               const rows = related(item.id);
-              const last = rows.find((j) => j.detail && !j.archived);
+              const last = rows.find((j) => !j.archived);
+              const detail = last && taskDetail(last);
               const brief =
                 item.attention?.kind === 'acceptance' && item.progress
                   ? item.progress
                   : item.attention?.reason ||
-                    (last && `${phase(last)} · ${last.detail}`) ||
+                    (last && detail && `${phase(last)} · ${detail}`) ||
                     item.progress ||
                     item.nextStep ||
                     item.expected;
@@ -297,7 +302,7 @@ export function GoalPanel(props: Props) {
                                 )}
                               </span>
                               {(rows.length > 1 || row.title !== item.title) && <b>{row.title}</b>}
-                              {row.detail && row.detail !== row.title && <div>{row.detail}</div>}
+                              {taskDetail(row) && <div>{taskDetail(row)}</div>}
                             </button>
                           ))}
                         </div>
