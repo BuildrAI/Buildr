@@ -256,10 +256,6 @@
 .task-detail-page.is-wide { max-width:none; }
 .task-detail-page.is-wide .task-node-reading { padding-right:0; scrollbar-gutter:auto; }
 
-/* Long historical goals keep their full text; the detail itself must remain scrollable. */
-.task-detail-page{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable}
-.task-detail-page>.task-detail-layout,.task-detail-page>.composite-task-reader{flex:1 0 min(420px,55vh);min-height:min(420px,55vh)}
-.task-detail-page>.task-work-path{position:sticky;top:0;z-index:2;background:var(--soft-surface,#fff)}
 .task-list-table tr.task-row-current>td{background:var(--soft-primary-soft,#e7efec)!important}
 .task-list-table tr.task-row-current>td:first-child{box-shadow:inset 3px 0 var(--soft-primary,#397d74)}
 
@@ -275,3 +271,43 @@
 .task-workbench-relations ul { padding: 0; margin: 4px 0; list-style: none; }
 .task-workbench-relations li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
 .task-workbench-relations li span { color: var(--soft-muted); font-size: var(--font-size-meta); }
+
+/* 身份和导航不参与正文滚动；长目标属于说明而非固定头部。 */
+.task-identity { display:flex; align-items:center; flex:none; gap:8px; padding-block:4px 8px; }
+.task-identity-name { min-width:0; flex:1; }
+.task-identity-name h1, .task-identity-name .task-detail-id { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.task-identity-name h1 { font-size:var(--font-size-heading); font-weight:600; line-height:1.45; margin:0; }
+.task-identity .task-header-actions { order:initial; margin:0; }
+.task-identity .task-engineering { color:var(--soft-primary); }
+.task-notices { flex:none; max-height:22%; overflow:auto; overflow-wrap:anywhere; }
+.task-notices .task-summary-attention { flex-direction:row; margin:4px 0; padding:6px 10px; background:#fffbf0; }
+.task-notices .task-summary-attention .ant-btn { position:sticky; top:4px; }
+.task-notices .task-summary-response { margin:4px 0; }
+.task-brief-context { overflow-wrap:anywhere; line-height:1.65; padding-bottom:14px; margin-bottom:16px; border-bottom:1px solid var(--soft-line); }
+.task-brief-context > p { white-space:pre-wrap; margin:0 0 8px; max-width:var(--reading-content-width,880px); }
+.task-brief-context > p strong { margin-right:10px; }
+.task-brief-context .task-header-metadata { flex-wrap:wrap; margin-top:12px; }
+.task-detail-page > .task-work-path { padding-top:4px; flex-wrap:nowrap; gap:8px; }
+.task-detail-page > .task-work-path .task-path-track { flex-basis:0; gap:18px; }
+.task-detail-layout > .task-detail-reading { padding-top:16px; }
+.task-tab-short, .task-node-directory .task-directory-select { display:none; }
+@container task-detail (max-width:520px) {
+  .task-detail-page > .task-work-path .task-path-track { gap:12px; }
+  .task-detail-page .task-work-tab .task-tab-long, #task-checklist-toggle .task-checklist-caption { display:none; }
+  .task-detail-page .task-work-tab .task-tab-short { display:inline; }
+  .task-identity { gap:4px; }
+  .task-identity .task-header-actions { gap:0; }
+  .task-node-content.task-node-with-directory { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); gap:8px; }
+  .task-node-directory { border:0; padding:0; overflow:visible; min-width:0; }
+  .task-node-directory .ant-menu { display:none; }
+  .task-node-directory .task-directory-select { display:flex; width:100%; }
+  .task-directory-select .task-review-nav-label { flex-direction:row; gap:8px; }
+  .task-node-reading { padding-right:0; }
+}
+@container task-detail (max-width:340px) {
+  .task-identity { flex-wrap:wrap; }
+  .task-identity-name { flex-basis:65%; }
+  .task-identity .task-header-actions { margin-left:auto; }
+}
+/* useTaskReadingState owns restoration; asynchronously loaded relations must not adjust it twice. */
+.task-detail-page :is(.task-node-reading, .composite-task-reader) { overflow-anchor:none; }

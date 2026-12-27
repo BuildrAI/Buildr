@@ -414,3 +414,14 @@ test('审查与验证独立于changes：保存对象/依据可读，missing不�
   assert.match(singleFailed, /task-check-outcome failed/);
   for (const kind of ['review', 'verification']) assert.doesNotMatch(markup(TaskReadingPane, { ...base, target: { kind, reviewType: 'planning', digest: '' } }), /不适用|通过|失败/);
 });
+
+
+test('交付结果可直读，存在复盘时保留目录及选择', () => {
+  const props = nodeProps([], 'closeout');
+  const single = markup(TaskNodeContent, props);
+  assert.match(single, /data-reading-kind="result"/);
+  assert.doesNotMatch(single, /task-node-directory/);
+  const multiple = markup(TaskNodeContent, { ...props, hasRetrospective: true, choices: { closeout: 'retrospective' } });
+  assert.match(multiple, /task-node-directory/);
+  assert.match(multiple, /data-reading-kind="retrospective"/);
+});

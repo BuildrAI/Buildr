@@ -72,7 +72,9 @@ export function TaskTable({ activeTaskId, tasks, prefetchTaskId, projectNames, c
     const host = taskListScrollHost();
     const bounds = row.getBoundingClientRect();
     const frame = host instanceof Window ? { top: 0, bottom: window.innerHeight } : host.getBoundingClientRect();
-    const delta = bounds.top < frame.top ? bounds.top - frame.top : bounds.bottom > frame.bottom ? bounds.bottom - frame.bottom : 0;
+    const tools = root.current.closest('.task-list-workspace')?.querySelector('.task-workbench-toolbar');
+    const visibleTop = Math.max(frame.top, tools?.getBoundingClientRect().bottom ?? frame.top);
+    const delta = bounds.top < visibleTop ? bounds.top - visibleTop : bounds.bottom > frame.bottom ? bounds.bottom - frame.bottom : 0;
     if (delta) host.scrollBy({ top: delta });
   }, [activeTaskId, tasks.length]);
   const columns: ColumnsType<TaskListItem> = [

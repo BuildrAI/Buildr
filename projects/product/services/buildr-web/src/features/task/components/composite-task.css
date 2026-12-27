@@ -18,3 +18,7 @@
 
 .task-goal-summary:focus-visible{outline:2px solid var(--soft-primary,#397d74);outline-offset:2px}
 .task-list-table .ant-table-tbody>tr.ant-table-row:hover>td,.task-list-table .ant-table-tbody>tr.ant-table-row:focus-within>td{background:var(--soft-primary-soft,#e7efec)}
+.composite-task-reader .composite-task-toolbar { position:sticky; top:0; z-index:3; background:var(--soft-surface,#fff); padding:8px 0; margin-bottom:4px; gap:8px; }
+.composite-task-reader .composite-task-counts { gap:10px 18px; padding-bottom:12px; margin-bottom:16px; }
+.composite-task-reader .composite-task-counts b { font-size:var(--font-size-heading); }
+.composite-task-reader .composite-task-counts button { padding:5px 0; }

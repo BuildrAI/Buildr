@@ -11,7 +11,7 @@ import { useResourcePreview, InsideResourcePreview } from '../../../app/resource
 import { DrawerShell } from '../../../components/DrawerShell';
 import { RefreshButton } from '../../../components/RefreshButton';
 import { workspaceHref } from '../../../lib/labels';
-import { TaskOverview } from '../components/TaskOverview';
+import { TaskIdentity, TaskBriefContext } from '../components/TaskIdentity';
 import { TaskChecklist } from '../components/TaskChecklist';
 import { RelatedWorkbenchTasks } from '../components/RelatedWorkbenchTasks';
 import { TaskSummary } from '../components/TaskSummary';
@@ -147,11 +147,28 @@ export function TaskDetailPage({ taskId: providedTaskId }: { taskId?: string } =
   const terminal = !['todo', 'active'].includes(record.status);
   const documents = taskDocuments(artifacts.changes, artifacts.materials.data);
   const continueWork = () => openAgentAction('task-continue', { taskId, title: record.title, intent: record.intent, status: record.status, projects: record.scope.projects, services: record.scope.services, result: record.result?.summary, progress: workContext.data?.context?.progress, nextStep: workContext.data?.context?.nextStep });
-  const readContent = (target: TaskReadTarget, inDrawer = false) => <TaskReadingPane onPrototypeSelect={key => reading.choose('design', `prototype:${key}`)} onPrototypeNotesOpen={checklist.close} prototypeNotesCloseToken={Number(checklist.open)} embedded inDrawer={inDrawer} refreshToken={readerRefreshToken} target={target} task={data} context={workContext.data?.context} artifacts={artifacts} evidence={evidence} workspaceId={workspaceId} href={href} onRead={reading.openExtra} onClose={closeExtraContent} onRelativeLink={link => void artifacts.openIntentDocument(link)} refreshTask={refreshTaskAndList} />;
-  const checklistTrigger = <Button id="task-checklist-toggle" size="small" type="text" icon={<UnorderedListOutlined />} aria-expanded={checklist.open} aria-controls="task-checklist-panel" onPointerEnter={event => checklist.enter('trigger', event.pointerType)} onPointerLeave={event => checklist.exit('trigger', event.pointerType)} onBlur={checklist.leave} onFocus={checklist.cancel} onKeyDown={event => { if (event.key === 'Escape' && checklist.open) { event.preventDefault(); event.stopPropagation(); checklist.close(); } }} onClick={checklist.toggle}>实施清单</Button>;
+  const briefContext = <TaskBriefContext record={record} context={workContext.data?.context} onRelativeLink={link => void artifacts.openIntentDocument(link)}
+    metadata={<TaskHeaderMetadata task={data} context={workContext.data} href={href} onOpen={(node, content) => { selectNode(node); if (content) reading.choose(node, content); }} />}>
+    {workspaceId && <RelatedWorkbenchTasks key={JSON.stringify([workspaceId, taskId])} workspaceId={workspaceId} taskId={taskId} refreshToken={readerRefreshToken} />}
+    {workspaceId && <TaskConversationEntry key={`internal:${workspaceId}:${taskId}`} workspaceId={workspaceId} taskId={taskId} />}
+  </TaskBriefContext>;
+  const readContent = (target: TaskReadTarget, inDrawer = false) => <>{target.kind === 'brief' && !inDrawer && briefContext}<TaskReadingPane onPrototypeSelect={key => reading.choose('design', `prototype:${key}`)} onPrototypeNotesOpen={checklist.close} prototypeNotesCloseToken={Number(checklist.open)} embedded inDrawer={inDrawer} refreshToken={readerRefreshToken} target={target} task={data} context={workContext.data?.context} artifacts={artifacts} evidence={evidence} workspaceId={workspaceId} href={href} onRead={reading.openExtra} onClose={closeExtraContent} onRelativeLink={link => void artifacts.openIntentDocument(link)} refreshTask={refreshTaskAndList} /></>;
+  const checklistTrigger = <Button id="task-checklist-toggle" size="small" type="text" icon={<UnorderedListOutlined />} aria-expanded={checklist.open} aria-controls="task-checklist-panel" onPointerEnter={event => checklist.enter('trigger', event.pointerType)} onPointerLeave={event => checklist.exit('trigger', event.pointerType)} onBlur={checklist.leave} onFocus={checklist.cancel} onKeyDown={event => { if (event.key === 'Escape' && checklist.open) { event.preventDefault(); event.stopPropagation(); checklist.close(); } }} onClick={checklist.toggle} aria-label="实施清单" title="实施清单"><span className="task-checklist-caption">实施清单</span></Button>;
   const headerActions = <>
-    <Button id="task-source-files" size="small" type="text" onClick={()=>openCode()}>查看源文件</Button>
-    <Button size="small" type="text" data-task-source-control={taskId} onClick={openSourceControl}>源代码管理</Button>
+    <Dropdown trigger={['click']} menu={{ items: [
+      ...(!record.isParent ? [
+        { key: 'changes', label: <span data-task-content="changes" title={changedCount.error || (countResult?.status === 'partial' ? '数量仅含已读取范围' : undefined)}>改动与提交{changedFileCount ? ` · ${changedFileCount} 个文件` : ''}</span> },
+        { key: 'local-runtime', label: <span data-task-content="local-runtime">本地运行</span> },
+      ] : []),
+      { key: 'files', label: <span id="task-source-files">查看源文件</span> },
+      { key: 'git', label: <span data-task-source-control={taskId}>源代码管理</span> },
+    ], onClick: ({key}) => {
+      if (key === 'files') openCode();
+      else if (key === 'git') openSourceControl();
+      else if (key === 'changes' || key === 'local-runtime') selectNode(key);
+    } }}><Button type="text" size="small" className="task-engineering" aria-label="工程工具">
+      {!record.isParent && selected === 'changes' ? '改动与提交' : !record.isParent && selected === 'local-runtime' ? '本地运行' : '工程工具'} ▾
+    </Button></Dropdown>
     <RefreshButton id="task-detail-refresh" label="刷新任务" size="small" loading={refreshing} onClick={() => void refresh()} />
     <Dropdown menu={{ items: [
       { key: 'continue', label: <span id="task-continue">{terminal ? '基于成果生成新任务指令' : '生成接续指令'}</span> },
@@ -166,15 +183,15 @@ export function TaskDetailPage({ taskId: providedTaskId }: { taskId?: string } =
     } }} trigger={['click']}><Button id="task-more-actions" size="small" type="text" icon={<MoreOutlined />} aria-label="更多任务操作" /></Dropdown>
   </>;
   return <article ref={reading.rootRef} className={`task-detail-page${selected === 'changes' || parentCommits ? ' is-wide' : ''}`} id="task-detail-main" data-task-id={taskId}>
-    <TaskOverview actions={headerActions} record={record} onRelativeLink={link => void artifacts.openIntentDocument(link)} metadata={<TaskHeaderMetadata task={data} context={workContext.data} href={href} onOpen={(node, content) => { selectNode(node); if (content) reading.choose(node, content); }} />} />
+    <TaskIdentity record={record} actions={headerActions} />
+    <div className="task-notices">
     {visitError && <Alert type="warning" message={visitError} />}
     {alert && <Alert id="task-detail-alert" type={alert.error ? 'error' : 'success'} message={alert.message} closable onClose={() => setAlert(null)} />}
     {data.referenceDiagnostics.length > 0 && <Alert id="task-reference-diagnostics" type="warning" message={`部分引用不可用：${data.referenceDiagnostics.map(item => item.message).join('；')}`} />}
     <TaskSummary context={workContext.data} error={workContext.error} terminal={terminal} onRespond={() => editor.open('respond')} />
-    {workspaceId && <RelatedWorkbenchTasks key={JSON.stringify([workspaceId, taskId])} workspaceId={workspaceId} taskId={taskId} refreshToken={readerRefreshToken} />}
-    {workspaceId && <TaskConversationEntry key={`internal:${workspaceId}:${taskId}`} workspaceId={workspaceId} taskId={taskId} />}
+    </div>
     {record.isParent ? <CompositeTaskContent key={taskId} choices={reading.choices} choose={reading.choose} changed={changedFiles} onOpenFile={(file,repository,commit)=>openCode({gitRepositoryId:repository.id,path:file.path,commitHash:commit?.commit.hash})} deliveryFiles={hasDeliveryFiles(artifacts.changes) ? <TaskDeliveryFiles changes={artifacts.changes} loading={artifacts.changesLoading} onRead={reading.openExtra} /> : undefined} task={data} coordination={evidence.coordinationData} loading={evidence.coordinationLoading} changes={artifacts.changes} documents={documents} materials={artifacts.materials} renderContent={readContent} refresh={async () => { await refresh(); }} onEnd={() => setEndOpen(true)} href={href} /> : <>
-    <TaskWorkPath actions={checklistTrigger} record={record} context={workContext.data?.context} selected={selected === 'changes' || selected === 'local-runtime' ? null : selected} onSelect={selectNode} contentTabs={[{ key: 'changes', label: <span data-prototype-position="changes-entry" title={changedCount.error || (countResult?.status === 'partial' ? '数量为已读范围，详情见改动与提交。' : undefined)}>改动与提交{changedFileCount !== null && changedFileCount > 0 && <span className="task-badge">{changedFileCount}</span>}</span>, selected: selected === 'changes', onSelect: () => selectNode('changes') }, { key: 'local-runtime', label: '本地验证', selected: selected === 'local-runtime', onSelect: () => selectNode('local-runtime') }]} />
+    <TaskWorkPath actions={checklistTrigger} record={record} context={workContext.data?.context} selected={selected === 'changes' || selected === 'local-runtime' ? null : selected} onSelect={selectNode} />
     <div className={`task-detail-layout${checklist.open && checklist.pinned ? ' checklist-pinned' : ''}${checklistResizing ? ' checklist-resizing' : ''}`}>
       <div className="task-detail-reading">
     {selected === 'local-runtime' ? <div id="task-node-content" className="task-node-content"><div className="task-node-reading"><TaskLocalRuntime key={taskId} taskId={taskId} /></div></div> : selected === 'changes' ? <div id="task-node-content" className="task-node-content"><div className="task-node-reading"><TaskChangesPane key={taskId} changed={changedFiles} defaultCommit={terminal} onOpenFile={(file,repository,commit)=>openCode({gitRepositoryId:repository.id,path:file.path,commitHash:commit?.commit.hash,...(!commit && file.checkoutId ? {checkoutId:file.checkoutId} : {})})} /></div></div> : <TaskNodeContent context={workContext.data?.context} choices={reading.choices} onChoose={reading.choose} selected={selected} record={record} documents={documents} changes={artifacts.changes} changesLoading={artifacts.changesLoading} materialsLoading={artifacts.materials.loading} materialsError={artifacts.materials.error} materialDiagnostics={artifacts.materials.data?.diagnostics} reviews={evidence.reviewData} verification={evidence.verificationData} reviewError={evidence.reviewError} verificationError={evidence.verificationError} reviewLoading={evidence.reviewLoading} verificationLoading={evidence.verificationLoading} prototypeData={artifacts.prototypeData} prototypeError={artifacts.prototypeError} hasRetrospective={Boolean(data.retrospectiveDocument.registered)} hasCoordination={data.taskRelations.children.length > 0} renderContent={readContent} />}

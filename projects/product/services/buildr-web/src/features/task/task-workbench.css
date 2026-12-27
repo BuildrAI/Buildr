@@ -122,3 +122,20 @@
   .task-workbench-filterline .ant-select { margin-left: 0; min-width: 0; flex: 1; }
   .task-workbench-filterline #task-group-toggle { flex: none; }
 }
+
+/* 仅限正式任务列表，不改变目标面板共用的状态栏和表格。 */
+.task-list-workspace { container: task-list / inline-size; }
+.task-list-workspace .task-workbench-toolbar { position:sticky; top:0; z-index:4; flex:none; background:var(--soft-surface,#fff); padding:6px 0 10px; margin:0; gap:8px; }
+.task-list-workspace .task-toolbar-main h2 { font-size:var(--font-size-heading); }
+.task-list-workspace .task-toolbar-meta { gap:6px; }
+.task-list-workspace .task-state-tabs .ant-btn { flex:none; height:36px; }
+.task-list-workspace .task-workbench-list { flex:none; }
+.task-list-workspace #task-group-toggle[aria-pressed=true] { color:var(--soft-primary); background:var(--soft-primary-soft,#e7efec); }
+.task-list-workspace .task-search-hint:not(.visible) { display:none; }
+@container task-list (max-width:640px) {
+  .task-list-workspace .task-workbench-filterline { gap:6px; flex-wrap:wrap; }
+  .task-list-workspace .task-search-slot { flex:1 1 100%; }
+  .task-list-workspace .task-state-tabs { gap:10px; }
+  .task-list-workspace .task-toolbar-main { min-width:0; }
+  .task-list-workspace .task-workbench-filterline .ant-select { flex:1; min-width:0; }
+}
