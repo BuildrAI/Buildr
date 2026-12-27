@@ -2384,7 +2384,7 @@ test('主聊一次恢复原目标和任务，不重放，后续新要求仍进�
 
 test('主聊拒绝否定、越界、混合派发和错误身份，只恢复目标后可补恢复任务', async t => {
   const {app,input,steps,controls,goals,closed,job,v,calls,other,action}=await archivedFixture(t);
-  async function request(text:string,tasks:string[],scopes?:string[]) {
+  async function request(text: string, tasks: string[], scopes?: Parameters<typeof input>[1]) {
     const message=input(text,scopes);
     controls.restore={message:message.id,goal:closed.id,tasks};
     app.accept(message);await steps(3);
