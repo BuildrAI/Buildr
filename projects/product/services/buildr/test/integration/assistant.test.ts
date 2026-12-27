@@ -164,7 +164,11 @@ function fixture(t: TestContext) {
       }
       if (prompt.includes('"actionResult":')) return JSON.stringify({ verdict: 'wait', summary: '需要核对原授权。' });
       controls.onReview?.();
+      const review = JSON.parse(prompt.split('\n').at(-1)!);
       return JSON.stringify({
+        coverage: controls.coverage ? controls.coverage(review) : review.coverageKeys?.map(
+          (key: string) => ({ key, status: 'met', basis: '已核对交付结果' }),
+        ),
         verdict: controls.verdict,
         summary: controls.summary ?? '第 3 节有依据。',
         safe: true,
@@ -2841,6 +2845,68 @@ test('助手回执仅授权读取，排队及处理后均可核实，原标识�
   await steps(2);
   assert.equal(calls.length, 1);
   assert.deepEqual((await receipt())?.body, { id: body.id, accepted: true });
+});
+
+for (const retention of ['acceptance', 'keep']) test(`自动收尾保留已有状态：${retention}`, async t => {
+  const { app, input, steps, views, controls, goals, calls } = fixture(t);
+  app.accept(input()); await steps(2);
+  const v = [...views.values()][0]!;
+  const goal = goals.read(app.view().jobs[0]!.goal);
+  goals.update(goal.id, {
+    expectedRevision: goal.revision,
+    ...(retention === 'acceptance' ? { attention: { kind: 'acceptance' as const, reason: '等待体验' } } : {}),
+  }, retention === 'keep' ? 'keep' : undefined);
+  v.run.status = 'completed'; v.revision = randomUUID();
+  controls.verdict = 'finish'; await steps(7);
+  const saved = goals.read(goal.id);
+  assert.equal(saved.attention?.kind ?? saved.delivery, retention);
+  assert.equal(calls.length, 1);
+  assert.ok(!v.archived);
+});
+
+for (const verdict of ['finish', 'archive']) test(`局部精简不能覆盖用户否定的整体体验：${verdict}`, async t => {
+  const { app, input, steps, views, controls, goals, calls } = fixture(t);
+  const objection = input('布局仍然不合理，重新审查');
+  const extra = input('另外把文字精简');
+  app.accept(objection);
+  app.accept(extra);
+  await steps(2);
+  const v = [...views.values()][0]!;
+  controls.finals = { [v.run.id]: '已精简文字，布局未改' };
+  v.run.status = 'completed'; v.revision = randomUUID();
+  controls.review = { verdict, archiveReady: true };
+  let keys: string[] = [];
+  controls.coverage = (data: any) => {
+    keys = data.coverageKeys;
+    return keys.filter(key => verdict !== 'finish' || key !== objection.id).map(key => ({
+      key, status: key === objection.id ? 'open' : 'met', basis: '文字已精简，布局未改',
+    }));
+  };
+  await steps(7);
+  assert.ok(keys.includes(objection.id) && keys.includes(extra.id));
+  assert.equal(calls.length, 1);
+  assert.equal(goals.read(app.view().jobs[0]!.goal).status, 'active');
+  assert.ok(!v.archived);
+  assert.match(app.view().messages.at(-1)!.text, /尚未核实/);
+});
+
+for (const outcome of ['acceptance', 'missing', 'offline', 'ready']) test(`工程收尾后复核与答复：${outcome}`, async t => {
+  const { app, input, steps, views, controls, goals, calls } = fixture(t);
+  app.accept(input('优化布局')); await steps(2);
+  const v = [...views.values()][0]!;
+  v.run.status = 'completed'; v.revision = randomUUID();
+  controls.verdict = 'finish'; await steps(4);
+  assert.equal(calls.length, 2);
+  controls.verdict = 'deliver';
+  controls.review = outcome === 'acceptance' ? { retention: 'acceptance' } : { archiveReady: true };
+  if (outcome === 'missing') controls.review.coverage = [];
+  controls.report = outcome === 'offline' ? '' : '已调整布局，窄屏效果见预览。';
+  await steps(8);
+  const goal = goals.read(app.view().jobs[0]!.goal);
+  assert.equal(goal.status, outcome === 'ready' ? 'completed' : 'active');
+  assert.equal(!!v.archived, outcome === 'ready');
+  if (outcome === 'acceptance') assert.equal(goal.attention?.kind, 'acceptance');
+  if (outcome === 'ready') assert.match(app.view().messages.at(-1)!.text, /已调整布局.*\n\n.*已完成并归档/);
 });
 
 test('混合指令保留收尾意图后由目标复核自主推进收尾与归档', async (t) => {

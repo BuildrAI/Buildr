@@ -767,6 +767,7 @@ export async function planBatch(
             updates.push(
               ...buildLifecycleUpdates({
                 lifecycleId: first.id,
+                userRequested: true,
                 mode: planItem.mode,
                 goal: planItem.goal,
                 peers: planItem.peers,

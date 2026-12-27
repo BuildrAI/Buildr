@@ -8,6 +8,7 @@ import { messageFacts } from './assistant-window.ts';
 import { buildFollowDispatchPrompt } from './assistant-dispatch-prompt.ts';
 import {
   DEFAULT_FINISH_BRIEF,
+  coversGoal,
   buildLifecycleUpdates,
   selectFinishTasks,
   validateGoalLifecycle,
@@ -38,7 +39,8 @@ direct 为执行会话的直接用户输入，interventions 提供可核实的�
 summary 是完整工作台记录，不是主聊增量。首句直述具体变化和限制，需决定时先问具体问题。只写有依据的下一步；证据另段保留，不复述过程。feedback 是本轮已发的结果，earlierFeedback 是同目标先前答复，均不作为执行依据。deliver 时另用 update 简述之前没说过的联合结论或新限制；如原结论有变化，另用 correction 指出更正及依据。若已有反馈且仅确认旧结论、没有独立新成果或待处理事项，可以 notify:false。新增分工有结果不可静默。只有用户本次明确要求交付时完整总结，才返回 recap:true。`;
 
 const taskRules = `本次仅复核 focus 指定任务的分工，不是验收整个目标。siblings 只供辨认依赖，不能操作。独立结果充分就 deliver，不因其他任务未结束返回 wait。有独立价值的结果及时反馈；仅内部中间证据无须单独答复时可加 notify:false。须人决定或确实受阻才 wait。若必须等另一在途任务的新证据或复核结论，返回 verdict:"defer"、dependsOn:对应任务ID 和 summary:依赖原因，不向用户提问。已取回的依赖见 dependency。`;
-const goalRules = `本次综合核对全部分工及共同结果。已单项反馈的内容见 feedback，仍需核验整体一致性和缺口。withdrawn 为取消或已归档的分工，不能据此推断原要求已满足。wait 时若仅一项需要人决定，task 指明该项。`;
+const goalRules = `补充不撤销旧要求。逐项对照原话、持续要求及直接介入，用户否定过的成果须有后续针对性证据或用户明确改变要求。不要把可选建议当授权，也不要把未批准方案当作问题已解决。整体体验被否定后只改文字不代表整体达成；仍可安全推进则补办，需体验则交付预览并保留待验收。
+选择 finish、archive 或归档批次 deliver 时必须附 coverage:[{"key":"coverageKeys 中的原值","status":"met|superseded|open","basis":"针对该项的实际成果及验证，或用户明确替代依据，或具体缺口"}]，每个键恰好一次（消息 ID 对应 original，数组从 0 开始）。同一来源有任一有效要求未满足即 open，不能收尾归档。工程回执不能单独证明原要求；需预览则 deliver 且 retention:acceptance，不设 archiveReady。本次综合核对全部分工及共同结果。已单项反馈的内容见 feedback，仍需核验整体一致性和缺口。withdrawn 为取消或已归档的分工，不能据此推断原要求已满足。wait 时若仅一项需要人决定，task 指明该项。`;
 
 // Keep the existing single reviewer for a complete set. Otherwise review only the
 // ready assignment: unrelated live runs are neither evidence nor action targets.
@@ -127,7 +129,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       () => {
         if (
           !deliver && !partial && goal.status === 'active' && !goal.attention &&
-          (needsUser || goal.delivery) && newest.goalRevision === goal.revision
+          (needsUser || goal.delivery === 'idle') && goal.delivery !== 'keep' && newest.goalRevision === goal.revision
         ) {
           const saved = goals.update(goal.id, {
             expectedRevision: goal.revision,
@@ -138,7 +140,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
           !deliver &&
           roster.length === 1 &&
           goal.status === 'active' &&
-          !goal.attention &&
+          !goal.attention && goal.delivery !== 'keep' &&
           peers.some((j) => j.goalRevision === goal.revision) &&
           (!goal.progress || peers.some((j) => j.progressRevision === goal.revision))
         ) {
@@ -183,7 +185,17 @@ export async function reviewGoal(host: Host, trigger: Job) {
       status: r.status,
       excerpt: r.final.slice(-1200),
     }));
+  const coverageKeys = partial ? [] : [
+    'expected',
+    ...messages.map((m) => m.id),
+    ...instructions.flatMap((text, i) => messages.some((m) => m.text === text) ? [] : [`instructions[${i}]`]),
+    ...peers.flatMap((j, i) => [
+      ...(j.direct ? [`tasks[${i}].direct`] : []),
+      ...(j.interventions ?? []).map((_, k) => `tasks[${i}].interventions[${k}]`),
+    ]),
+  ];
   const evidence = {
+    coverageKeys: partial ? undefined : coverageKeys,
     source: 'goal_review',
     earlierFeedback: excerpts(previous.filter((text) => !peers.some((job) => current.get(job.id) === text))),
     focus: partial ? leader.id : undefined,
@@ -304,7 +316,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const correction = typeof decision.correction === 'string' ? decision.correction.trim().slice(0, 2000) : '';
     const recap = !partial && decision.recap === true;
     async function report(deliver: boolean, facts: string, reason?: string, archive = false) {
-      const incremental = deliver && previous.length > 0 && !recap;
+      const closing = deliver && !!lifecycle;
+      const incremental = deliver && previous.length > 0 && !recap && !closing;
       const covered = incremental ? freshJobs : peers;
       const selected = evidence.tasks.filter((task) => covered.some((job) => job.id === task.task));
       const sources = new Map(selected.map((task) => [task.task, task.receipt?.final ?? '']));
@@ -336,6 +349,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
                 original: evidence.original,
                 instructions,
                 previousReceipts: prior,
+                alreadySaid: closing ? excerpts(previous) : undefined,
                 facts,
               }
             : {
@@ -349,6 +363,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       };
       const guidance = [
         reportRules,
+        closing ? '结合收尾前回报与本次核对，简述实际成果、如何查看和限制，不重复已反馈细节，不用工程清理或归档通知代替成果。' : '',
         partial ? '只答复本任务，不暗示目标完成，不展开其他任务。' : '',
         incremental
           ? incrementalRules
@@ -440,13 +455,41 @@ export async function reviewGoal(host: Host, trigger: Job) {
       affected = peers.find((j) => j.id === decision.task) ?? leader;
       return await report(false, summary);
     }
+    async function archiveWithReport() {
+      let answer: string | undefined;
+      if (freshJobs.length || update || correction || recap) {
+        answer = await report(true, summary, undefined, true);
+        if (!answer) return;
+      }
+      const error = await archiveGoal(host, peers, inbox.stamp, summary, answer);
+      if (error) {
+        if (store.inbox().stamp !== inbox.stamp) {
+          store.settle(
+            store.inbox().stamp,
+            peers,
+            peers.map((j) => ({ ...j, lifecycle: undefined, phase: 'blocked', checkedRun: j.run, detail: error })),
+            { ...note, text: error, role: 'assistant' },
+          );
+        } else finish(false, error, error);
+      }
+    }
+    const starting = verdict === 'finish' || verdict === 'archive';
+    const closing = lifecycle && verdict === 'deliver' && decision.retention !== 'acceptance' && decision.retention !== 'keep';
+    if (!partial && (starting || closing)) {
+      if (decision.needsUser || (starting && (decision.retention === 'acceptance' || decision.retention === 'keep')))
+        return finish(false, summary, '仍有待确认或保留事项，未自动收尾归档。');
+      if (!lifecycle?.userRequested && (goal.attention || goal.delivery === 'keep'))
+        return finish(false, summary, '目标仍需保留或等待确认，未自动收尾归档。');
+      if (!coversGoal(coverageKeys, decision.coverage))
+        return finish(false, '整体要求缺少达成依据。', '尚未核实全部要求，已保留目标，未自动收尾归档。');
+    }
     if (verdict === 'deliver') {
       if (
         peers.some((j) => !!j.priorRequest) ||
         receipts.some((r) => !r || r.status !== 'completed' || !r.final.trim())
       )
         return await report(false, '执行未确认完成，不能自动交付。请核对原结果。');
-      if (lifecycle) {
+      if (closing) {
         if (
           decision.archiveReady !== true ||
           peers.some(
@@ -457,22 +500,12 @@ export async function reviewGoal(host: Host, trigger: Job) {
           )
         )
           return finish(false, '收尾证据不完整，未归档。' + summary, '收尾证据不完整，未归档。' + summary);
-        const error = await archiveGoal(host, peers, inbox.stamp, summary);
-        if (error) {
-          if (store.inbox().stamp !== inbox.stamp) {
-            store.settle(
-              store.inbox().stamp,
-              peers,
-              peers.map((j) => ({ ...j, lifecycle: undefined, phase: 'blocked', checkedRun: j.run, detail: error })),
-              { ...note, text: error, role: 'assistant' },
-            );
-          } else finish(false, error, error);
-        }
-        return;
+        return await archiveWithReport();
       }
       if (decision.retention === 'keep' || decision.retention === 'idle') delivery = decision.retention;
       readOnly = !partial && decision.noChanges === true && receipts.every((r) => r && !r.files.length);
       if (
+        !lifecycle &&
         !recap &&
         !correction &&
         !update &&
@@ -507,23 +540,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         return await rejected(diagnostic(error));
       }
       if (verdict === 'archive' && decision.archiveReady === true) {
-        let answer: string | undefined;
-        if (freshJobs.length || update || correction || recap) {
-          answer = await report(true, summary, undefined, true);
-          if (!answer) return;
-        }
-        const error = await archiveGoal(host, peers, inbox.stamp, summary, answer);
-        if (error) {
-          if (store.inbox().stamp !== inbox.stamp) {
-            store.settle(
-              store.inbox().stamp,
-              peers,
-              peers.map((j) => ({ ...j, lifecycle: undefined, phase: 'blocked', checkedRun: j.run, detail: error })),
-              { ...note, text: error, role: 'assistant' },
-            );
-          } else finish(false, error, error);
-        }
-        return;
+        return await archiveWithReport();
       }
       const sent: Job[] = [];
       for (const target of finishTargets) {
@@ -582,12 +599,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         roster,
         updates,
         { ...note, role: 'notice', text: summaryText },
-        () => {
-          if (goal.attention?.kind === 'acceptance') {
-            const saved = goals.update(goal.id, { expectedRevision: goal.revision, attention: null });
-            for (const update of updates) update.goalRevision = saved.revision;
-          }
-        },
+        undefined,
         background,
       );
       return;

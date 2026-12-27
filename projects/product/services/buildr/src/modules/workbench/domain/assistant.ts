@@ -116,7 +116,7 @@ export type Job = {
   archived?: boolean;
   sealed?: boolean;
   cancelled?: boolean;
-  lifecycle?: { id: string; mode: 'finish' | 'archive' | 'idle'; request?: string; run?: string };
+  lifecycle?: { id: string; userRequested?: boolean; mode: 'finish' | 'archive' | 'idle'; request?: string; run?: string };
   readOnlyRun?: string;
   delivery?: 'idle' | 'keep';
   idleReview?: boolean;

@@ -5,6 +5,17 @@ export const DEFAULT_FINISH_BRIEF = '核对并完成本任务收尾；无变更�
 
 export type GoalLifecycleMode = 'finish' | 'archive';
 
+// Each key identifies a source in this review, not a durable requirement or permission.
+export function coversGoal(keys: string[], coverage: unknown) {
+  if (!Array.isArray(coverage) || coverage.length !== keys.length) return false;
+  const remaining = new Set(keys);
+  return coverage.every((item) =>
+    remaining.delete(item?.key) &&
+    (item.status === 'met' || item.status === 'superseded') &&
+    typeof item.basis === 'string' && !!item.basis.trim(),
+  );
+}
+
 export function selectFinishTasks(
   goal: ReturnType<Goals['read']>,
   peers: Job[],
@@ -84,13 +95,14 @@ export function buildLifecycleUpdates(input: {
   peers: Job[];
   sent: Job[];
   appendSources?: string[];
+  userRequested?: boolean;
 }): Job[] {
   const { lifecycleId, mode, goal, peers, sent, appendSources } = input;
   const sentById = new Map(sent.map((job) => [job.id, job]));
   const goalRevision = sent[0]?.goalRevision ?? goal.revision;
   return peers.map((j) => {
     const next = sentById.get(j.id);
-    const lifecycle = { id: lifecycleId, mode, request: next?.request, run: next ? undefined : j.run };
+    const lifecycle = { id: lifecycleId, ...(input.userRequested ? { userRequested: true } : {}), mode, request: next?.request, run: next ? undefined : j.run };
     if (next) {
       return { ...next, lifecycle, changedFiles: j.changedFiles, lastReport: j.lastReport };
     }
