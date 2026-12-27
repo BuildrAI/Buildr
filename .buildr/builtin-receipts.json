@@ -141,11 +141,11 @@
       "type": "skill",
       "id": "git-operations",
       "target": "skills/buildr/git-operations",
-      "integrity": "sha256-cab6d96308684afe8982b2f207ee2d356cb7c837a5081b987ab1ca7693697a88",
+      "integrity": "sha256-96062988058cfc02b86a64101221aae6853bd11cb973ef704f064107820e918a",
       "files": [
         {
           "path": "SKILL.md",
-          "integrity": "sha256-79da253d3e7a88e1536242abfe03b9c02edb283b833f6c582fea81b38213e624"
+          "integrity": "sha256-b16cb9d49ce5e49a3a5b29122e4980f9db495a158b7d0e7f87004719277fa3bf"
         }
       ]
     },
@@ -373,11 +373,11 @@
       "type": "skill",
       "id": "task-finish",
       "target": "skills/buildr/task-finish",
-      "integrity": "sha256-60cb08d29a2be40ad88d0aca5320964c5c99c446fca5f1cbbcf3e917d91f4471",
+      "integrity": "sha256-974db91482e507d361955fe9cf1a4e7f4c17849a0b70cd150d84c460fbb806b5",
       "files": [
         {
           "path": "SKILL.md",
-          "integrity": "sha256-1649d0d62d029bab1ba51588fc21ea590dcfa324ae70bcd63f387b39da5939aa"
+          "integrity": "sha256-7f791a49512964085bc8f17cec4c62566afa983af5256e5f26b2a17cf9f0cc25"
         }
       ]
     },
@@ -425,11 +425,11 @@
       "type": "skill",
       "id": "task-triage",
       "target": "skills/buildr/task-triage",
-      "integrity": "sha256-08f8de8ba8585195f9af96e13749be3e941593b33937a2e4679185de8e1a7201",
+      "integrity": "sha256-e3928d5833f038b6371787dd739cb368b9b7313593f1c24cb67cc94308883efa",
       "files": [
         {
           "path": "SKILL.md",
-          "integrity": "sha256-d805aab240718a71ccf5d6bab29e866eba0f42f18db8c520fd4ba24d03a3cb57"
+          "integrity": "sha256-f605a5be4e1138fd66fa74662bfc338ce6a86371c68ff11a750d9fca790b5b87"
         },
         {
           "path": "references/structured-handoff.md",
