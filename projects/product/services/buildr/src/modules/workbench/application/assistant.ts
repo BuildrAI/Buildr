@@ -173,6 +173,34 @@ export function createAssistant(
       ),
     };
   }
+  // User-only surface. Planner output never enters this command.
+  async function restore(input: {goal: string; revision: number; task?: string; version?: number}) {
+    requireThat(input && workTaskId.test(input.goal) && Number.isSafeInteger(input.revision), '请核对要恢复的目标。');
+    if (input.task === undefined) return goals.restoreGoal(input.goal, input.revision);
+    const job = store.get(input.task);
+    const goal = goals.read(input.goal);
+    requireThat(goal.status === 'active' && goal.revision === input.revision && job.goal === goal.id &&
+      job.archived && job.sealed && !job.replacedBy && job.version === input.version && job.conversation &&
+      job.revision && goal.workspaceIds?.includes(job.scope) && scopes().includes(job.scope), '请先恢复目标，并核对原会话。', 409);
+    const c = (await connect()).conversations;
+    const v = await c.read(job.scope, job.conversation, {limit:1, compactTools:true});
+    requireThat(v.archived && v.id === job.conversation && v.workspaceId === job.scope && v.revision === job.revision &&
+      v.run?.id === job.run && goals.read(job.goal).revision === goal.revision && store.get(job.id).version === job.version,
+      '原会话或目标已变化，未恢复。', 409);
+    const restored = await c.update(job.scope, v.id, {expectedRevision:v.revision, archived:false, hidden:false});
+    requireThat(restored.archived === false && restored.id === v.id && restored.workspaceId === job.scope, '未确认原会话恢复。', 409);
+    try {
+      requireThat(goals.read(job.goal).revision === goal.revision, '目标已变化。', 409);
+      const detail = '用户已恢复原会话，等待新要求。' + (restored.nativeArchiveNotice ?? '');
+      store.save({...job, revision:restored.revision, goalRevision:goal.revision, archived:false, sealed:false,
+        cancelled:false, paused:false, phase:'restored', checkedRun:job.run, closeout:undefined, closedRevision:undefined,
+        priorRequest:undefined, lifecycle:undefined, idleReview:false, attempts:0, failures:0, closings:0, detail}, detail);
+    } catch (error) {
+      await c.update(job.scope, v.id, {expectedRevision:restored.revision, archived:true, hidden:true});
+      throw error;
+    }
+    return goal;
+  }
   async function control(input: AssistantAction) {
     requireThat(input && typeof input.id === 'string', '请选择执行任务。');
     const job = store.get(input.id);
@@ -274,7 +302,7 @@ export function createAssistant(
           ));
       if (input.action === 'archive') {
         requireThat(
-          !busy && ['delivered', 'cancelled', 'blocked'].includes(job.phase),
+          !busy && ['delivered', 'cancelled', 'blocked', 'restored'].includes(job.phase),
           '请先核对在途执行与待答问题。',
           409,
         );
@@ -364,7 +392,7 @@ export function createAssistant(
     const latest = store.get(job.id);
     if (latest.version !== job.version || stopped) return;
     const sealed = current.archived ? current : await c.update(job.scope, job.conversation, {
-      expectedRevision: current.revision, hidden: true, archived: true,
+      expectedRevision: current.revision, hidden: true, archived: true, localOnly: true,
     });
     requireThat(sealed.archived && sealed.id === job.conversation && sealed.workspaceId === job.scope, '未确认历史执行封存。', 409);
     store.save({ ...job, archived: true, sealed: true, revision: sealed.revision });
@@ -445,6 +473,7 @@ export function createAssistant(
     },
     limits: attachmentLimits,
     control,
+    restore,
     diagnostics: windows.diagnostics,
     bindings: store.bindings,
     sources: (id: string) => store.events(store.get(id).sources).map(({ id, text, at }) => ({ id, text, at })),

@@ -746,5 +746,12 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     }
     return !useDatabase(false, db => db.prepare(`SELECT 1 FROM workbench_tasks WHERE id<>? AND json_extract(body,'$.status') IN ('todo','active') AND EXISTS (SELECT 1 FROM json_each(body,'$.executionSessions') WHERE json_extract(value,'$.sessionId')=?) LIMIT 1`).get(goal,conversation));
   }
-  return { history, completeArchived: (id: string, input: unknown) => applyUpdate(id, input, true), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  function restoreGoal(id: string, revision: number) {
+    const current = readForUpdate(id, revision);
+    const jobs = assistantStore(dataRoot).jobs().filter(j => j.goal === id);
+    if (!['completed','abandoned'].includes(current.status) || !jobs.length || jobs.some(j => !j.archived || (j.conversation && !j.sealed)))
+      throw workTaskError('目标未结束或原会话尚未确认归档，未恢复。', 409);
+    return saveUpdate(current, { ...current, status:'active', attention:undefined });
+  }
+  return { history, restoreGoal, completeArchived: (id: string, input: unknown) => applyUpdate(id, input, true), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

@@ -668,7 +668,7 @@ export async function planBatch(
               !j.paused &&
               !j.stopping &&
               !j.requests.length &&
-              ['delivered', 'blocked', 'running'].includes(j.phase) &&
+              ['delivered', 'blocked', 'running', 'restored'].includes(j.phase) &&
               !j.priorRequest &&
               (!j.lifecycle || j.phase === 'blocked'),
           ),

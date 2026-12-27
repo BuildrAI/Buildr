@@ -89,6 +89,7 @@ export interface StoredConnection {
   bindingData?: Record<string, unknown>;
 }
 export interface StoredParticipant {
+  archivedContextId?: string;
   systemPromptVersion?: Pick<import('../contracts.ts').HarnessSystemPrompt,'revision'|'enabled'|'text'>;
   historical?: boolean;
   participationContext?: {id:string; configuredAt:string; instruction:import('../participation-contracts.ts').ParticipationMatch};

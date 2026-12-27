@@ -48,7 +48,7 @@ export class ConversationDrafts {
   start(scope: string, id: string, input: StartConversationDraft): Promise<{ conversation: ConversationView }> {
     const target = this.identity(scope, id, input.clientRequestId);
     const normalized = normalizeSendDraft({ ...input, expectedRevision: 'new' });
-    const signature = digest({ scope, cwd: input.cwd, taskId: input.taskId, taskLinks:input.taskLinks, workObjectLinks:input.workObjectLinks, input: normalized });
+    const signature = digest({ scope, assistantManaged:input.assistantManaged, cwd: input.cwd, taskId: input.taskId, taskLinks:input.taskLinks, workObjectLinks:input.workObjectLinks, input: normalized });
     const previous = this.ports.repository.readConversation(target);
     if (previous) {
       if (previous.initialDraft?.digest !== signature) fail('agent_request_conflict', '同一提交身份对应不同内容，已拒绝重复创建。', 409);
@@ -71,6 +71,7 @@ export class ConversationDrafts {
   private async begin(scope: string, id: string, target: string, input: StartConversationDraft, normalized: SendDraft, signature: string) {
     const record = await this.ports.candidate(scope, input);
     record.view.id = target;
+    if (input.assistantManaged) record.view.assistantManaged = true;
     record.initialDraft = { id, requestId: input.clientRequestId, digest: signature };
     const source = this.ports.source(scope), staged = this.images.list(source, id);
     expected(staged.revision, input.expectedDraftRevision);

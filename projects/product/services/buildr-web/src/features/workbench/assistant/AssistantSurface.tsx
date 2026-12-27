@@ -913,7 +913,7 @@ function Assistant({
                             </Popconfirm>
                           </>
                         )}
-                        {!item.archived && ['blocked', 'cancelled', 'delivered'].includes(item.phase) && (
+                        {!item.archived && ['blocked', 'cancelled', 'delivered', 'restored'].includes(item.phase) && (
                           <Button onClick={() => void control(item, 'archive')}>归档记录</Button>
                         )}
                       </div>

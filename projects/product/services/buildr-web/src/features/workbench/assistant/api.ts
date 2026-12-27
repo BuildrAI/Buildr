@@ -31,6 +31,7 @@ export type Job = {
   canRecheck?: boolean;
   cancelled?: boolean;
   archived?: boolean;
+  replacedBy?: string;
   updated: number;
   review: boolean;
   model: string;
@@ -81,7 +82,7 @@ export const phase = (job: Job) =>
         ? '已暂停跟进'
         : (
             {
-              queued: '待派发',
+              restored: '等待新要求', queued: '待派发',
               sending: '提交中',
               running: '执行中',
               waiting: '等待处理',

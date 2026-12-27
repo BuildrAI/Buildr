@@ -1074,3 +1074,43 @@ test('封存与隐藏不同：已归档执行拒绝发送和编辑，普通隐�
     assert.equal(c.read(scope,normal.id).hidden,false);
   } finally { await f.close(); }
 });
+
+test('普通归档可明确恢复，不能通过普通入口恢复助手，旧版本不写入', async () => {
+  const f = fixture([]), scope = 'workspace-one';
+  try {
+    const c = f.service.conversations;
+    const session = await c.create(scope, {});
+    const archived = await c.update(scope,session.id,{expectedRevision:session.revision,archiveAction:'archive'});
+    assert.ok(archived.archived && archived.userArchived && archived.hidden);
+    await assert.rejects(c.update(scope,session.id,{expectedRevision:session.revision,archiveAction:'restore'}),{code:'agent_revision_conflict'});
+    const restored = await c.update(scope,session.id,{expectedRevision:archived.revision,archiveAction:'restore'});
+    assert.ok(!restored.archived && !restored.hidden && !restored.run);
+    const managed = await c.update(scope,session.id,{expectedRevision:restored.revision,archived:true,hidden:true});
+    await assert.rejects(c.update(scope,session.id,{expectedRevision:managed.revision,archiveAction:'restore'}),{code:'agent_archive_managed'});
+  } finally { await f.close(); }
+});
+
+for (const outcome of ['changed','unchanged','unknown'] as const) test(`普通对话只恢复自己实际归档的原线程：${outcome}`, async()=>{
+  const native=fake('codex'), open=native.executor.open.bind(native.executor), calls:boolean[]=[];
+  native.executor.open=async options=>{
+    const runtime=await open(options);
+    runtime.setContextArchived=async ({archived,contextRef})=>{
+      assert.ok(native.contexts.has(contextRef.id));calls.push(archived);
+      if(outcome==='unknown') throw Error('unconfirmed');
+      return outcome;
+    };
+    return runtime;
+  };
+  const f=fixture([native.executor]), scope='workspace-one';
+  try {
+    const c=f.service.conversations;await connected(f.service,'codex');
+    const {id}=await c.create(scope,{});send(f.service,id,'codex','原会话');
+    const current=await waitUntil(()=>c.read(scope,id),v=>v.run?.status==='completed');
+    const saved=await c.update(scope,id,{expectedRevision:current.revision,archiveAction:'archive'});
+    assert.ok(saved.archived);assert.equal(!!saved.nativeArchiveNotice,outcome==='unknown');
+    assert.throws(()=>send(f.service,id,'codex','不能发送'),{code:'agent_conversation_archived'});
+    const result=await c.update(scope,id,{expectedRevision:saved.revision,archiveAction:'restore'});
+    assert.equal(result.archived,false);assert.equal(native.sends.length,1);
+    assert.deepEqual(calls,outcome==='changed'?[true,false]:[true]);
+  } finally {await f.close();}
+});

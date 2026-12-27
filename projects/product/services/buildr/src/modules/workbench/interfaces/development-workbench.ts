@@ -56,6 +56,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           authorizeWrite();
           if (action === 'discard') return {status:200,body:assistant.discard(String((await readJsonBody(512)).id))};
           if (action === 'messages') return { status:202, body:assistant.accept(await readJsonBody(17*1024*1024)) };
+          if (action === 'restore') return {status:200, body:await assistant.restore(await readJsonBody(4096))};
           if (action === 'control') return { status:200, body:await assistant.control(await readJsonBody(131072)) };
         }
         return null;

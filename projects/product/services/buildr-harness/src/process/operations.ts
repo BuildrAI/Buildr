@@ -56,10 +56,15 @@ const inputs: Record<string, [number, keyof typeof AGENT_OPERATION_SCHEMAS]> = {
 };
 export function validateOperation(name: string, args: unknown): asserts args is any[] {
   if (!OPERATION_NAMES.includes(name) || !Array.isArray(args) || args.length > 6) throw new AgentServiceError('agent_process_operation_invalid', '不支持的执行操作。');
+  if (name === 'conversations.startDraft' && args[2]?.assistantManaged === true) {
+    const { assistantManaged, ...draft } = args[2];
+    if (!validator('startDraft')(JSON.parse(JSON.stringify(draft)))) throw new AgentServiceError('agent_process_input_invalid', '执行草稿无效。');
+    return;
+  }
   // Sealing and revision-bound compensation are host operations, not HTTP metadata edits.
   if (name === 'conversations.update' && args[2]?.archived !== undefined) {
-    const { archived, hidden, expectedRevision } = args[2];
-    if (typeof archived !== 'boolean' || typeof hidden !== 'boolean' || typeof expectedRevision !== 'string' || Object.keys(args[2]).length !== 3)
+    const { archived, hidden, expectedRevision, localOnly, ...extra } = args[2];
+    if (typeof archived !== 'boolean' || typeof hidden !== 'boolean' || typeof expectedRevision !== 'string' || Object.keys(extra).length || (localOnly !== undefined && localOnly !== true))
       throw new AgentServiceError('agent_process_input_invalid', '归档请求无效。');
     return;
   }

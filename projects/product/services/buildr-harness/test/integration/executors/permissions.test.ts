@@ -100,3 +100,20 @@ test('Qoder full-access uses native bypass mode, preserves business questions an
     assert.ok(calls.every((args: string[]) => option(args, '--session-id') === contextRef.id));
   } finally { await runtime?.close(); await fs.rm(root, { recursive: true, force: true }); }
 });
+
+test('Codex 归档仅操作绑定的线程，重复归档只核对，恢复沿用原线程',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'buildr-archive-'));
+  const executable=path.join(root,'codex.mjs'); let runtime:AgentRuntime|undefined;
+  try {
+    const source=await fs.readFile(new URL('./fixtures/codex-cli.mjs',import.meta.url),'utf8');
+    await fs.writeFile(executable,source.replace("if(m.method==='initialize')",`if(m.method==='thread/archive'||m.method==='thread/unarchive'){
+      const thread=state[m.params.threadId];thread.path=path.join(process.env.CODEX_HOME,m.method==='thread/archive'?'archived_sessions':'sessions',thread.id+'.jsonl');
+      reply(m.id,m.method==='thread/archive'?{}:{thread});return;
+    }if(m.method==='initialize')`));
+    runtime=await createCodexExecutor().open({connectionId:'codex',configRoot:path.join(root,'profile'),executable,environment:{PATH:process.env.PATH??''}});
+    const contextRef=await runtime.createContext({cwd:root});
+    const update=(archived:boolean,cwd=root)=>runtime!.setContextArchived!({contextRef,cwd,archived});
+    await assert.rejects(update(true,root+'/other'),/binding_mismatch/);
+    assert.equal(await update(true),'changed');assert.equal(await update(true),'unchanged');assert.equal(await update(false),'changed');
+  } finally { await runtime?.close();await fs.rm(root,{recursive:true,force:true}); }
+});

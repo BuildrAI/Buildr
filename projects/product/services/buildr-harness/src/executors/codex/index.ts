@@ -131,6 +131,7 @@ export function createCodexExecutor(): AgentExecutor {
         gateway: { protocol: 'responses' },
       },
       runtimeTraits: {
+        nativeArchive: true,
         sharedNativeHome: true,
         transientAccountProbe: true,
         configurationIncludesPermission: ['devin'],
@@ -385,6 +386,18 @@ class CodexRuntime implements AgentRuntime {
     const boundary = await codexLatestTurn(this.rpc, ref.id);
     if (boundary?.id !== input.executionRef.id) throw new Error('agent_fork_boundary_unavailable');
     return ref;
+  }
+  async setContextArchived({contextRef, cwd, archived}: {contextRef:ContextRef;cwd:string;archived:boolean}): Promise<'changed'|'unchanged'> {
+    this.reference(contextRef, cwd);
+    const threadId = contextRef.id;
+    const thread = await codexThreadMetadata(this.rpc, threadId, cwd);
+    if (typeof thread.path !== 'string') throw new Error('codex_archive_state_unknown');
+    const parts = thread.path.split(/[\\/]/);
+    if (!parts.includes('archived_sessions') && !parts.includes('sessions')) throw new Error('codex_archive_state_unknown');
+    if (parts.includes('archived_sessions') === archived) return 'unchanged';
+    const result = await this.rpc.call(archived ? 'thread/archive' : 'thread/unarchive', { threadId });
+    if (!archived && result.thread?.id !== threadId) throw new Error('codex_context_identity_mismatch');
+    return 'changed';
   }
   async resumeContext({ contextRef, cwd, permissionMode }: { contextRef: ContextRef; cwd: string; permissionMode?: PermissionMode }): Promise<void> {
     this.reference(contextRef, cwd);

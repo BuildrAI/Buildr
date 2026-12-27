@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Empty, Input, Popover, Skeleton } from 'antd';
+import { Alert, Button, Empty, Input, Popconfirm, Popover, Skeleton } from 'antd';
 import {
   ArrowLeftOutlined,
   PlusOutlined,
@@ -26,7 +26,7 @@ import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import { WorkMaterialsSection } from '../components/WorkMaterialsSection';
 import { ExecutionSessionSection } from '../components/ExecutionSessionSection';
 import { FormalTaskSection } from '../components/FormalTaskSection';
-import { endpoint, get, problem, phase, type Goal, type Job, type Message, type Workspace } from './api';
+import { endpoint, get, post, problem, phase, type Goal, type Job, type Message, type Workspace } from './api';
 
 type Props = {
   busy: boolean;
@@ -165,6 +165,17 @@ export function GoalPanel(props: Props) {
   const timeline = goal
     ? messages.filter((m) => m.goal === goal.id || list.some((j) => j.id === m.task)).reverse()
     : [];
+  const [restoring, setRestoring] = useState(false);
+  const restore = async (job?: Job) => {
+    if (!goal || restoring) return;
+    setRestoring(true);
+    try {
+      const next = await post('restore', {goal:goal.id, revision:goal.revision, task:job?.id, version:job?.version}) as Goal;
+      saved(next);
+      if (!job) view('任务');
+    } catch (e) { fail(problem(e)); }
+    finally { setRestoring(false); }
+  };
   const taskList = (items: Job[]) =>
     items.map((j) => (
       <div key={j.id} className="goal-job">
@@ -175,6 +186,11 @@ export function GoalPanel(props: Props) {
           </small>
           {j.detail && <span>{j.detail}</span>}
         </button>
+        {goal?.status === 'active' && j.archived && j.conversation && !j.replacedBy && (
+          <Popconfirm title="恢复此执行会话？" description="允许助手在后续要求中调度此会话，不重发原指令。" okText="确认恢复" cancelText="取消" onConfirm={() => restore(j)}>
+            <Button type="link" size="small" disabled={props.busy || restoring}>恢复会话</Button>
+          </Popconfirm>
+        )}
         {j.conversation && (
           <Button type="link" size="small" onClick={() => open(j)}>
             打开对话
@@ -366,6 +382,11 @@ export function GoalPanel(props: Props) {
             <WorkStatus task={goal} />
             <WorkspaceBadges task={goal} />
           </div>
+          {!canEdit(goal) && list.length > 0 && (
+            <Popconfirm title="恢复此目标？" description="恢复为进行中，原会话仍归档。请在任务页选取需要恢复的会话。" okText="确认恢复" cancelText="取消" onConfirm={() => restore()}>
+              <Button type="primary" size="small" disabled={props.busy || restoring}>恢复目标</Button>
+            </Popconfirm>
+          )}
           {canEdit(goal) && (
             <div className="goal-cta">
               <Button type="primary" size="small" disabled={props.busy} onClick={() => target(goal)}>

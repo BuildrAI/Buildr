@@ -1764,3 +1764,25 @@ for (const reused of [false,true]) test(`旧归档仅封存未变化的原会话
   assert.equal(!!v.archived,!reused);
   assert.equal(!!store.get(job.id).sealed,!reused);
 });
+
+test('只有用户恢复目标再恢复指定会话才能重新调度，恢复本身不发送', async t => {
+  const {app,input,steps,views,controls,goals,calls,action}=fixture(t);
+  app.accept(input()); await steps(2);
+  const v=[...views.values()][0]; v.run.status='completed';v.revision=randomUUID();await steps(6);
+  const goal=goals.read(app.view().jobs[0]!.goal);
+  controls.actions=[];controls.review={archiveReady:true};
+  app.accept({...input('收尾归档'),goal:goal.id,goalRevision:goal.revision});await steps(7);
+  const closed=goals.read(goal.id), job=app.view().jobs[0]!;
+  assert.equal(closed.status,'completed');
+  const request={goal:goal.id, revision:closed.revision, task:job.id, version:job.version};
+  await assert.rejects(app.restore(request),/先恢复目标/);
+  await assert.rejects(app.restore({goal:goal.id,revision:goal.revision}),/已变化/);
+  const active=await app.restore({goal:goal.id,revision:closed.revision});
+  assert.equal(active.status,'active');assert.ok(v.archived);
+  await assert.rejects(app.restore({...request,revision:active.revision,version:job.version-1}),/核对/);
+  await app.restore({...request,revision:active.revision});await steps(5);
+  assert.equal(calls.length,1);assert.equal(v.archived,false);
+  controls.actions=[{...action(),kind:'continue',goal:goal.id,task:job.id}];
+  app.accept({...input('继续修改'),goal:goal.id,goalRevision:active.revision,task:job.id});await steps(3);
+  assert.equal(calls.length,2);assert.equal(app.view().jobs[0]!.conversation,v.id);
+});

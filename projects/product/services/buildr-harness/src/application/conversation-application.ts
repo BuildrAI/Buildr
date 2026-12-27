@@ -970,8 +970,58 @@ export class ConversationApplication {
     }
     return links;
   }
-  async update(workspaceId: string, id: string, input: { expectedRevision: string; title?: string; hidden?: boolean; archived?: boolean; taskId?: string | null; taskIds?: string[]; taskLinks?:ConversationTaskLink[]; workObjectLinks?:ConversationWorkObjectLink[] }): Promise<ConversationView> {
+  private async archiveConversation(record: StoredConversation, archived: boolean, hidden: boolean, user: boolean, localOnly: boolean) {
+    const {workspaceId, id, cwd} = record.view;
+    if (user && (record.view.assistantManaged || (record.view.archived && !record.view.userArchived)))
+      fail('agent_archive_managed', '请从助手的目标和任务入口操作此执行会话。', 409);
+    if (this.busy(workspaceId,id) || this.pendingSends.read(workspaceId,id) || this.supplements.hasPending(workspaceId,id) || this.archiving.has(id))
+      fail('agent_conversation_busy', '会话仍有在途工作，请稍后核对。', 409);
+    if (!!record.view.archived === archived) return this.view(record);
+    this.archiving.add(id);
+    try {
+      // Keep the local barrier closed during native I/O, including restoration.
+      record.view.archived = true;
+      record.view.hidden = true;
+      record.view.userArchived = user;
+      if (!user) record.view.assistantManaged = true;
+      const participants = record.participants.filter(p => p.contextRef && !p.historical);
+      const sync = !localOnly && participants.length > 0;
+      if (sync) {
+        record.view.nativeArchiveNotice = '原生会话同步结果待核对。';
+        this.save(record);
+      }
+      const issues: string[] = [];
+      if (sync) for (const participant of participants) {
+        const contextRef = participant.contextRef!;
+        if (!archived && participant.archivedContextId !== contextRef.id) continue;
+        if (!this.options.connections.descriptor(participant.connectionId)?.runtimeTraits?.nativeArchive) { issues.push(`${participant.provider} 仅本地归档`); continue; }
+        try {
+          const {runtime} = await this.sourceRuntime(record,participant);
+          if (!runtime.setContextArchived || runtime.bindingIdentity !== participant.bindingIdentity) throw new Error('binding');
+          const effect = await runtime.setContextArchived({contextRef,cwd,archived});
+          participant.archivedContextId = archived && effect === 'changed' ? contextRef.id : undefined;
+        } catch {
+          issues.push(`${participant.provider} 原生${archived ? '归档' : '恢复'}未确认`);
+        } finally { this.scheduleSourceRelease(workspaceId,id); }
+      }
+      record.view.nativeArchiveNotice = issues.length ? [...new Set(issues)].join('；') : undefined;
+      record.view.archived = archived;
+      record.view.hidden = hidden;
+      if (!archived) delete record.view.userArchived;
+      this.save(record);
+      return this.view(record);
+    } finally { this.archiving.delete(id); }
+  }
+  private readonly archiving = new Set<string>();
+  async update(workspaceId: string, id: string, input: { expectedRevision: string; title?: string; hidden?: boolean; archived?: boolean; archiveAction?: 'archive'|'restore'; localOnly?: true; taskId?: string | null; taskIds?: string[]; taskLinks?:ConversationTaskLink[]; workObjectLinks?:ConversationWorkObjectLink[] }): Promise<ConversationView> {
     const record = this.load(workspaceId, id);
+    if (input.archived !== undefined || input.archiveAction !== undefined) {
+      expected(record.view.revision,input.expectedRevision);
+      const user = input.archiveAction !== undefined;
+      if (user && Object.keys(input).some(key => !['archiveAction','expectedRevision'].includes(key))) fail('agent_input_invalid','归档不能同时修改其他信息。');
+      const archived = user ? input.archiveAction === 'archive' : !!input.archived;
+      return this.archiveConversation(record, archived, input.hidden ?? archived, user, !!input.localOnly);
+    }
     // Streaming saves change the conversation revision continuously, so a rename
     // typed during an active run would always look stale. A title is local
     // metadata whose manual value takes precedence; other fields keep the check.
@@ -998,12 +1048,7 @@ export class ConversationApplication {
     }
     for(let attempt=0;;attempt++){
       const current=this.load(workspaceId,id);
-      if (input.archived !== undefined) {
-        expected(current.view.revision, input.expectedRevision);
-        if (input.archived && (this.busy(workspaceId,id) || this.pendingSends.read(workspaceId,id) || this.supplements.hasPending(workspaceId,id)))
-          fail('agent_conversation_busy', '执行尚未结束，不能归档。', 409);
-        current.view.archived = input.archived;
-      } else this.assertWritable(current);
+      this.assertWritable(current);
       if((links||objects)&&JSON.stringify(conversationWorkObjectLinks(current.view,legacySourceId))!==JSON.stringify(previousObjects))fail('agent_revision_conflict','对话已变化，请重新读取后判断关联。',409);
       if(title!==undefined){current.view.title=title;current.titleOrigin='manual';current.view.titleState={status:'manual'};}
       if(objects)setConversationWorkObjectLinks(current.view,objects,legacySourceId);
@@ -2819,6 +2864,7 @@ export class ConversationApplication {
   }
 
   async observe(workspaceId: string, id: string): Promise<ConversationView> {
+    if (this.load(workspaceId,id).view.archived) return this.read(workspaceId,id,{compactTools:true});
     await this.reconcileSupplementReceipts(workspaceId,id);
     await this.reconcileReleasedControls(workspaceId,id);
     if(await this.reconcilePersisted(workspaceId,id))return this.read(workspaceId,id,{compactTools:true});

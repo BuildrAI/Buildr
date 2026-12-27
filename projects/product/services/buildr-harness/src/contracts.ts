@@ -83,6 +83,7 @@ export interface ConnectionModelPolicyView {
   };
 }
 export interface ExecutorRuntimeTraits {
+  nativeArchive?: boolean;
   sharedNativeHome?: boolean;
   nativeSessionReclamation?: boolean;
   upgradeVerification?: 'runtime' | 'account-probe';
@@ -319,6 +320,7 @@ export interface AgentRuntime {
   /** Initialize this exact context without admitting work or inference. */
   prepareContext?(input: { contextRef: ContextRef; cwd: string; model?: string; reasoningEffort?: string; permissionMode?: PermissionMode }): Promise<void>;
   forkContext?(input: ExecutorForkInput): Promise<ContextRef>;
+  setContextArchived?(input: { contextRef: ContextRef; cwd: string; archived: boolean }): Promise<'changed' | 'unchanged'>;
   resumeContext(input: { contextRef: ContextRef; cwd: string; permissionMode?: PermissionMode }): Promise<void>;
   readHistory(input: { contextRef: ContextRef; cwd: string }): Promise<ExecutorItem[]>;
   /** Exact native input identity derived from a Buildr request id, for native formats without a request id field. */
@@ -643,6 +645,9 @@ export interface ConversationView {
   revision: string;
   hidden: boolean;
   archived?: boolean;
+  assistantManaged?: boolean;
+  userArchived?: boolean;
+  nativeArchiveNotice?: string;
   updatedAt: string;
   participants: ParticipantView[];
   entries: ConversationEntry[];
@@ -704,6 +709,7 @@ export interface PendingSendView {
   updatedAt: string;
 }
 export interface StartConversationDraft extends Omit<SendDraft, 'expectedRevision'> {
+  assistantManaged?: true;
   cwd?: string;
   taskId?: string;
   taskLinks?: ConversationTaskLink[];

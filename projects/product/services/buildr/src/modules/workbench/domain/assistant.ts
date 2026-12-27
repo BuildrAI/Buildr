@@ -79,7 +79,7 @@ export type Job = {
   review: boolean;
   request: string;
   prompt: string;
-  phase: 'queued' | 'sending' | 'running' | 'waiting' | 'checking' | 'delivered' | 'blocked' | 'unknown' | 'cancelled';
+  phase: 'restored' | 'queued' | 'sending' | 'running' | 'waiting' | 'checking' | 'delivered' | 'blocked' | 'unknown' | 'cancelled';
   conversation?: string;
   run?: string;
   revision?: string;
