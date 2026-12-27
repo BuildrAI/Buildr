@@ -1,4 +1,5 @@
 import { executionScope } from './assistant-routing.ts';
+import { loadTaskCloseoutRules } from './assistant-rules.ts';
 import type { Event } from '../domain/assistant.ts';
 
 export type DispatchContextKind = '首发' | '续办' | '收尾核对' | '自动补办' | '独立复核' | '改派';
@@ -73,8 +74,9 @@ export function formatDispatchPrompt(
   return `${body}\n\n---\n【Buildr 调度上下文 · ${kind}】\n${details}`;
 }
 
-export const FINISH_BOUNDARY_NOTE =
-  '只负责原任务收尾，不操作助手、目标、系统记录或会话归档；优先按起始工作空间或项目的收尾规则和技能处理（无规则时按内置规则核对归属和授权、验证成果并仅清理自有临时产物）；禁止丢弃工作、强推、发布或重放未知操作。';
+export function buildTaskCloseoutNote() {
+  return loadTaskCloseoutRules();
+}
 
 export function buildMainDispatchPrompt(input: {
   instruction: string;
@@ -134,7 +136,7 @@ export function buildMainDispatchPrompt(input: {
       ].join('\n'),
     });
   } else if (input.finish) {
-    sections.push({ title: '本轮边界', content: FINISH_BOUNDARY_NOTE });
+    sections.push({ title: '本轮边界', content: buildTaskCloseoutNote() });
   } else if (input.review) {
     sections.push({ title: '本轮边界', content: '独立复核：只读检查，不改动成果。' });
   }
@@ -193,7 +195,7 @@ export function buildFollowDispatchPrompt(input: {
       content: [
         '仅限原任务和用户原有授权；不重复已生效或未知的操作。',
         input.review ? '独立复核，只读，不修改。' : '',
-        input.finish ? FINISH_BOUNDARY_NOTE : '',
+        input.finish ? buildTaskCloseoutNote() : '',
       ]
         .filter(Boolean)
         .join('\n'),

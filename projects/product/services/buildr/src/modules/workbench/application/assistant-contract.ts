@@ -175,7 +175,8 @@ export function modelBudget(model: CatalogModel) {
     Math.max(0, (model.contextWindow ?? 64000) - Math.min(4096, model.maxOutputTokens ?? 4096) - 1024),
   );
 }
-export const promptReserve = 6656;
+// Reserves space for semantic rules, plan schema, and resource-loaded closeout rules.
+export const promptReserve = 7680;
 export function chatIssue(model: CatalogModel) {
   if (!canGenerate(model)) return '此账号只能在执行对话中使用。请为主聊选择其他模型。';
   if (modelBudget(model) < promptReserve + 256)

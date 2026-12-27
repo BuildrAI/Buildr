@@ -8,6 +8,7 @@ import { createDevelopmentWorkbench } from '../../src/modules/workbench/applicat
 import { createAssistant } from '../../src/modules/workbench/application/assistant.ts';
 import { assistantStore } from '../../src/modules/workbench/persistence/assistant-store.ts';
 import { developmentWorkbenchHttp } from '../../src/modules/workbench/interfaces/development-workbench.ts';
+import { loadTaskCloseoutRules } from '../../src/modules/workbench/application/assistant-rules.ts';
 
 function fixture(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-test-'));
@@ -2641,4 +2642,139 @@ test('助手回执仅授权读取，排队及处理后均可核实，原标识�
   await steps(2);
   assert.equal(calls.length, 1);
   assert.deepEqual((await receipt())?.body, { id: body.id, accepted: true });
+});
+
+test('混合指令保留收尾意图后由目标复核自主推进收尾与归档', async (t) => {
+  const { app, input, steps, views, controls, goals, calls, prompts } = fixture(t);
+  const req = input('把遗漏的部分补齐，做好体验优化，就整体交付收尾吧。');
+  controls.ids = [req.id];
+  app.accept(req);
+  await steps(2);
+  const planPrompt = prompts.findLast((p) => p.includes('lifecycles') && p.includes('整体交付收尾')) ?? '';
+  assert.match(planPrompt, /混合要求/);
+  assert.doesNotMatch(planPrompt, /新工作完成后再收尾.*不使用 lifecycles/);
+  const v = [...views.values()][0]!;
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  v.entries.push({ sequence: 2, kind: 'tool' });
+  controls.verdict = 'finish';
+  controls.review = { summary: '已有明确收尾指令且验证通过，继续推进目标收尾。' };
+  await steps(4);
+  assert.equal(calls.length, 2, 'goal_review 返回 finish 后应向原会话派发收尾核对');
+  assert.ok(calls[1]!.text.includes(loadTaskCloseoutRules()), '收尾核对指令应嵌入随包任务收尾规则');
+  assert.ok(app.view().messages.some((m) => m.role === 'notice' && m.text.includes('已继续推进')));
+  const reviewPrompt = prompts.find((p) => p.includes('"source":"goal_review"')) ?? '';
+  assert.match(reviewPrompt, /goal_review/);
+  assert.match(reviewPrompt, /整体交付收尾/);
+  const goalId = app.view().jobs[0]!.goal;
+  assert.equal(goals.read(goalId).status, 'active');
+  // 模拟收尾核对完成并复核通过
+  controls.verdict = 'deliver';
+  controls.review = { archiveReady: true, summary: '收尾核对通过。' };
+  await steps(8);
+  assert.equal(goals.read(goalId).status, 'completed', JSON.stringify({ msgs: app.view().messages.map((m) => m.text), jobs: app.view().jobs.map((j) => [j.id, j.phase, j.detail, j.archived]) }));
+  assert.equal(v.archived, true);
+  assert.equal(v.hidden, true);
+  assert.ok(app.view().jobs.every((j) => j.archived && j.sealed));
+});
+
+test('目标复核判断仍需验收时照常登记待验收且不归档', async (t) => {
+  const { app, input, steps, views, controls, goals, calls } = fixture(t);
+  app.accept(input('补齐优化后整体交付收尾'));
+  await steps(2);
+  const v = [...views.values()][0]!;
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  v.entries.push({ sequence: 2, kind: 'tool' });
+  controls.verdict = 'deliver';
+  controls.review = { summary: '仍有需人工确认的体验风险，请验收。' };
+  await steps(8);
+  const goal = goals.read(app.view().jobs[0]!.goal);
+  assert.equal(calls.length, 1);
+  assert.equal(goal.status, 'active');
+  assert.equal(goal.attention?.kind, 'acceptance');
+  assert.equal(Boolean(v.archived), false);
+});
+
+test('目标复核可显式指定 finishTasks 子集完成多任务收尾归档', async (t) => {
+  const { app, input, steps, views, controls, action, scope, other, goals, calls } = fixture(t);
+  controls.actions = [action(), action(other)];
+  app.accept(input('分别处理后收尾', [scope, other]));
+  await steps(2);
+  for (const v of views.values()) {
+    v.run.status = 'completed';
+    v.revision = randomUUID();
+    v.entries.push({ sequence: 2, kind: 'tool' });
+  }
+  const [firstJob, secondJob] = app.view().jobs;
+  const firstRun = firstJob!.run;
+  const secondRun = secondJob!.run;
+  controls.verdict = 'finish';
+  controls.review = { finishTasks: [firstJob!.id], summary: '仅需第一项任务执行收尾核对。' };
+  await steps(4);
+  assert.equal(calls.length, 3, '仅被模型选中的任务应收到新的收尾核对轮次');
+  const afterFirst = app.view().jobs.find((j) => j.id === firstJob!.id)!;
+  const afterSecond = app.view().jobs.find((j) => j.id === secondJob!.id)!;
+  assert.notEqual(afterFirst.run, firstRun);
+  assert.equal(afterSecond.run, secondRun);
+  assert.ok(calls[2]!.text.includes(loadTaskCloseoutRules()));
+  assert.equal(goals.read(firstJob!.goal).status, 'active');
+  controls.verdict = 'deliver';
+  controls.review = { archiveReady: true, summary: '两项任务均已核对通过。' };
+  await steps(8);
+  assert.equal(goals.read(secondJob!.goal).status, 'completed', JSON.stringify({ msgs: app.view().messages.map((m) => m.text), jobs: app.view().jobs.map((j) => [j.id, j.phase, j.detail, j.archived]) }));
+  assert.ok([...views.values()].every((v) => v.archived && v.hidden));
+});
+
+test('分项复核拒绝提前发起目标级收尾或归档', async (t) => {
+  const { app, input, steps, views, controls, action, scope, other, goals, calls } = fixture(t);
+  controls.actions = [action(), action(other)];
+  app.accept(input('并行检查后归档', [scope, other]));
+  await steps(2);
+  const [first] = [...views.values()];
+  first!.run.status = 'completed';
+  first!.revision = randomUUID();
+  controls.verdict = 'finish';
+  controls.review = { summary: '提前收尾' };
+  await steps(4);
+  const goalId = app.view().jobs[0]!.goal;
+  assert.equal(goals.read(goalId).status, 'active');
+  assert.equal(calls.length, 2);
+  assert.ok(app.view().messages.some((m) => m.text.includes('分项复核或收尾批次中不能再次发起')));
+});
+
+test('目标复核 archive 拦截非空 finishTasks', async (t) => {
+  const { app, input, steps, views, controls, action, scope, other, goals, calls } = fixture(t);
+  controls.actions = [action(), action(other)];
+  app.accept(input('并行检查后归档', [scope, other]));
+  await steps(2);
+  for (const v of views.values()) {
+    v.run.status = 'completed';
+    v.revision = randomUUID();
+  }
+  const goalId = app.view().jobs[0]!.goal;
+  controls.verdict = 'archive';
+  controls.review = { finishTasks: [app.view().jobs[0]!.id], archiveReady: true, summary: '错误传入工程任务' };
+  await steps(4);
+  assert.equal(goals.read(goalId).status, 'active');
+  assert.equal(calls.length, 2);
+  assert.ok(app.view().messages.some((m) => m.text.includes('仅归档不派发工程收尾指令')));
+});
+
+test('目标复核合法 archive 且 archiveReady 时直接归档并完成目标', async (t) => {
+  const { app, input, steps, views, controls, action, scope, other, goals, calls } = fixture(t);
+  controls.actions = [action(), action(other)];
+  app.accept(input('并行检查后归档', [scope, other]));
+  await steps(2);
+  for (const v of views.values()) {
+    v.run.status = 'completed';
+    v.revision = randomUUID();
+  }
+  const goalId = app.view().jobs[0]!.goal;
+  controls.verdict = 'archive';
+  controls.review = { archiveReady: true, summary: '全部无变更且已核对通过，直接归档。' };
+  await steps(6);
+  assert.equal(goals.read(goalId).status, 'completed', JSON.stringify({ msgs: app.view().messages.map((m) => m.text), jobs: app.view().jobs.map((j) => [j.id, j.phase, j.detail, j.archived]) }));
+  assert.equal(calls.length, 2);
+  assert.ok([...views.values()].every((v) => v.archived && v.hidden));
 });
