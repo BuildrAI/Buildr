@@ -4,6 +4,7 @@ import { readDraft, saveDraft, changeFiles, restoreFiles, type Attachment, type 
 import { queued } from './outbox';
 import { useOutbox } from './useOutbox';
 import { observeRead, outage } from './recovery';
+import { AssistantReply } from './AssistantReply';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -880,7 +881,7 @@ function Assistant({
                   </button>
                 )}
                 <div className="bubble-content">
-                  {event.role === 'assistant' ? <WorkbenchMarkdown text={event.text} /> : event.text}
+                  {event.role === 'assistant' ? <AssistantReply text={event.text} /> : event.text}
                 </div>
                 {event.attachments?.length ? (
                   <MessageAttachments messageId={event.id} attachments={event.attachments} />

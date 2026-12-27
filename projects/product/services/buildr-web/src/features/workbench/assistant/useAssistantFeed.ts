@@ -5,7 +5,7 @@ import { locateFeed, type Destination, mergeFeed, type Page } from './feed-pages
 
 function highlightMessage(node: HTMLElement) {
   // A one-shot animation cannot restart when a hidden pane becomes visible again.
-  const mark = { boxShadow: '0 0 0 1.5px #899aa9' };
+  const mark = { boxShadow: '0 0 0 1.5px #93b5a6' };
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     return node.animate([mark, mark], 1400);
   }

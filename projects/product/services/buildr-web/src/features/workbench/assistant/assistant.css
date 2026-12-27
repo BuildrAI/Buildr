@@ -249,7 +249,7 @@
   max-width: 90%;
   margin-left: auto;
   width: fit-content;
-  background: #f4f6f7;
+  background: #edf6f1;
   padding: 10px 15px;
   border-radius: 16px 16px 4px 16px;
   white-space: pre-wrap;
@@ -674,11 +674,27 @@
   min-width: 0;
 }
 .goal-reference {
-  background: #f6f7f8;
+  padding: 4px 6px 4px 10px;
+  color: #63746d;
+}
+.goal-reference,
+button.bot-quote {
+  background: #f3f8f5;
+  border-left: 2px solid #adc9bb;
   border-radius: 4px;
-  padding: 4px 6px;
-  color: #696f78;
   font-size: var(--font-size-secondary);
+}
+.bot-local-image {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: auto;
+}
+.bot-local-path {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  color: #63746d;
 }
 
 .goal-entry .goal-count {
@@ -796,36 +812,47 @@
 }
 
 button.bot-quote, .goal-reference .preview-text {
-  display:block; max-width:100%; min-width:0; text-align:left; cursor:pointer;
-  font:inherit; background:transparent; border:0; border-radius:4px;
-  overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--font-size-secondary);
+  line-height: 1.5;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 button.bot-quote {
   margin-bottom: 6px;
-  padding: 2px 8px;
-  font-size: var(--font-size-secondary);
-  background-image: linear-gradient(#cbd0d5, #cbd0d5);
-  background-repeat: no-repeat;
-  background-position: left center;
-  background-size: 2px 1em;
+  padding: 4px 10px;
+  border-block: 0;
+  border-right: 0;
 }
-.goal-reference .preview-text { flex: 1; padding: 0; }
+.goal-reference .preview-text {
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 4px;
+}
 :is(button.bot-quote, .goal-reference .preview-text, .bubble-actions .bubble-goal) {
-  color: #696f78;
+  color: #61736b;
   text-decoration: none;
   transition: color 140ms ease, background-color 140ms ease;
 }
 :is(button.bot-quote, .goal-reference .preview-text, .bubble-actions .bubble-goal):is(:hover, :focus-visible) {
-  color: #464e58;
-  background-color: rgb(45 55 70 / 4%);
+  color: #3f5f52;
+  background-color: #e8f2ec;
 }
 :is(button.bot-quote, .goal-reference .preview-text, .bubble-actions .bubble-goal):active {
-  color: #303740;
-  background-color: rgb(45 55 70 / 7%);
+  color: #304d40;
+  background-color: #dfede5;
   transition-duration: 60ms;
 }
 :is(button.bot-quote, .goal-reference .preview-text, .bubble-actions .bubble-goal):focus-visible {
-  outline: 2px solid #546677;
+  outline: 2px solid #397462;
   outline-offset: 1px;
 }
 @media (prefers-reduced-motion: reduce) {

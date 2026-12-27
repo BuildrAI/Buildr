@@ -8,12 +8,14 @@ const WORKBENCH_MARKDOWN_OPTIONS = { headingOffset: 3 } as const;
 export function WorkbenchMarkdown({
   text,
   maxHeight,
+  onLocalFile,
   className,
   expandLabel = '展开全部',
   collapseLabel = '收起',
 }: {
   text: string;
   maxHeight?: number;
+  onLocalFile?: (path: string) => void;
   className?: string;
   expandLabel?: string;
   collapseLabel?: string;
@@ -22,6 +24,12 @@ export function WorkbenchMarkdown({
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
   const markdown = useMemo(() => prepareWorkbenchMarkdown(text), [text]);
+
+  const options = useMemo(() => onLocalFile ? {
+    ...WORKBENCH_MARKDOWN_OPTIONS,
+    allowAbsoluteFileLinks: true,
+    onRelativeLinkClick: onLocalFile,
+  } : WORKBENCH_MARKDOWN_OPTIONS, [onLocalFile]);
 
   useLayoutEffect(() => {
     setExpanded(false);
@@ -59,7 +67,7 @@ export function WorkbenchMarkdown({
         className="development-markdown-wrap"
         style={clamped && maxHeight ? { maxHeight } : undefined}
       >
-        <MarkdownHost markdown={markdown} className="development-markdown" options={WORKBENCH_MARKDOWN_OPTIONS} />
+        <MarkdownHost markdown={markdown} className="development-markdown" options={options} />
       </div>
       {maxHeight && (overflowing || expanded) && (
         <Button
