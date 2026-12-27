@@ -5,17 +5,12 @@ import { locateFeed, type Destination, mergeFeed, type Page } from './feed-pages
 
 function highlightMessage(node: HTMLElement) {
   // A one-shot animation cannot restart when a hidden pane becomes visible again.
-  const mark = { boxShadow: '0 0 0 1.5px #93b5a6' };
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    return node.animate([mark, mark], 1400);
-  }
-  const clear = { boxShadow: '0 0 0 1.5px transparent' };
-  return node.animate([
-    { ...clear, easing: 'ease-out' },
-    { ...mark, offset: 0.15 },
-    { ...mark, offset: 0.45, easing: 'ease-in-out' },
-    clear,
-  ], 1600);
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const mark = { opacity: 1 };
+  return node.animate(
+    reduced ? [mark, mark] : [mark, { ...mark, offset: 0.35, easing: 'ease-out' }, { opacity: 0 }],
+    { pseudoElement: '::before', duration: 1400 },
+  );
 }
 
 export function useAssistantFeed(state: State, active: boolean) {

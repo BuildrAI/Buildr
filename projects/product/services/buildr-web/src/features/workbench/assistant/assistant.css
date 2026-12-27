@@ -219,19 +219,51 @@
   margin: 14px 0 6px;
 }
 .bot-message {
+  position: relative;
   padding: 6px 0;
   margin-bottom: 18px;
   line-height: 1.7;
 }
+.bot-feed {
+  container: assistant-feed / inline-size;
+}
+.bot-message::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: -9px;
+  width: 3px;
+  height: min(36px, calc(100% - 4px));
+  border-radius: 3px;
+  background: #78aa96;
+  opacity: 0;
+  pointer-events: none;
+}
+.bot-message:is(.user, .assistant) {
+  font-size: var(--font-size-reading);
+  line-height: 1.8;
+}
 .bot-message.assistant {
-  width: fit-content;
-  max-width: 96%;
-  box-sizing: border-box;
-  background: #f5f7f8;
-  border: 1px solid var(--bot-line);
-  border-radius: 4px 16px 16px;
-  padding: 10px 15px;
-  overflow-x: auto;
+  padding: 0;
+}
+.bot-message.assistant .development-markdown {
+  font-size: inherit;
+  line-height: inherit;
+  gap: 12px;
+}
+.bot-message.assistant .development-markdown :is(ul, ol) {
+  gap: 6px;
+}
+.bot-message.assistant .development-markdown :is(h4, h5, h6) {
+  font-size: var(--font-size-subheading);
+  line-height: 1.5;
+  margin: 6px 0 0;
+}
+.bot-message.assistant .development-markdown h4 {
+  font-size: var(--font-size-heading);
+}
+.bot-message.assistant .development-markdown > :first-child {
+  margin-top: 0;
 }
 .bot-message .bot-source {
   display: block;
@@ -246,13 +278,16 @@
 }
 .bot-message.user {
   box-sizing: border-box;
-  max-width: 90%;
+  max-width: 78%;
   margin-left: auto;
   width: fit-content;
-  background: #edf6f1;
-  padding: 10px 15px;
-  border-radius: 16px 16px 4px 16px;
+  background: #eff5f2;
+  padding: 11px 15px;
+  border-radius: 12px 12px 4px 12px;
   white-space: pre-wrap;
+}
+@container assistant-feed (max-width: 540px) {
+  .bot-message.user { max-width: 90%; }
 }
 .bot-message-attachments {
   white-space: normal;
@@ -679,9 +714,9 @@
 }
 .goal-reference,
 button.bot-quote {
-  background: #f3f8f5;
+  background: transparent;
   border-left: 2px solid #adc9bb;
-  border-radius: 4px;
+  border-radius: 0;
   font-size: var(--font-size-secondary);
 }
 .bot-local-image {
@@ -782,14 +817,14 @@ button.bot-quote {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.bubble-row {margin-bottom:12px;min-width:0}
+.bubble-row {margin-bottom:4px;min-width:0}
 .bubble-row .bot-message {margin-bottom:0;overflow-wrap:anywhere}
-.bubble-actions {display:flex;align-items:center;gap:3px;min-height:27px;margin:2px 5px 0;color:#75877f;font-size:var(--font-size-secondary)}
+.bubble-actions {display:flex;align-items:center;gap:3px;min-height:24px;margin:2px 0 0;color:#75877f;font-size:var(--font-size-secondary)}
 .bubble-actions button {display:inline-flex;align-items:center;justify-content:center;gap:5px;background:none;border:none;color:inherit;cursor:pointer;border-radius:6px;padding:4px 6px;font:inherit}
 .bubble-actions .bubble-tool {font-size:var(--font-size-body)}
 .bubble-actions {opacity:0;pointer-events:none;transition:opacity .12s}
 .bubble-row:hover .bubble-actions,.bubble-actions:has(:focus-visible) {opacity:1;pointer-events:auto}
-.bubble-actions .bubble-goal {min-width:0}
+.bubble-actions .bubble-goal {min-width:0;font-size:var(--font-size-meta)}
 .bubble-goal span:last-child {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bubble-actions button:hover,.bubble-actions button:focus-visible {background:#eaf4ee;color:#21684e}
 @media (hover:none),(pointer:coarse){.bubble-actions{opacity:1;pointer-events:auto}.bubble-actions button{min-height:36px;min-width:36px}}
@@ -826,7 +861,7 @@ button.bot-quote, .goal-reference .preview-text {
 }
 button.bot-quote {
   margin-bottom: 6px;
-  padding: 4px 10px;
+  padding: 0 10px;
   border-block: 0;
   border-right: 0;
 }
@@ -838,7 +873,7 @@ button.bot-quote {
   border-radius: 4px;
 }
 :is(button.bot-quote, .goal-reference .preview-text, .bubble-actions .bubble-goal) {
-  color: #61736b;
+  color: #5e7068;
   text-decoration: none;
   transition: color 140ms ease, background-color 140ms ease;
 }
