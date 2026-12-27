@@ -304,6 +304,7 @@ function Assistant({
     follow = useRef(true),
     attempt = useRef<{ key: string; id: string } | undefined>(undefined),
     root = useRef<HTMLDivElement>(null);
+  const [referencing, setReferencing] = useState(false);
   const [continuing, resume] = useState<string>();
   const job = state.jobs.find((j) => j.id === continuing),
     names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
@@ -463,9 +464,9 @@ function Assistant({
       await refresh();
     }
   };
-  const submit = () =>
-    perform(async () => {
-      if (!text.trim() && !files.length) return;
+  const submit = () => {
+    if (referencing || (!text.trim() && !files.length)) return;
+    return perform(async () => {
       if (!loaded) throw Error(modelIssue || '模型正在加载，请稍后发送。');
       if (job && mode === 'auto' && (job.cancelled || job.archived || job.paused))
         throw Error('原任务已暂停或结束，请重新选择。');
@@ -503,12 +504,13 @@ function Assistant({
       attempt.current = undefined;
       uploaded.current.clear();
       draft('');
-      setReview(false);
       attach([]);
-      refer(undefined);
+      // Only consume the reference once the server has accepted this message.
+      select();
       follow.current = true;
       requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
     });
+  };
   const control = (item: Job, action: string, request?: string, answer?: unknown) =>
     perform(async () => {
       await post('control', { id: item.id, version: item.version, action, request, answer });
@@ -686,7 +688,7 @@ function Assistant({
                 size="small"
                 type="text"
                 aria-label="取消引用"
-                disabled={busy}
+                disabled={busy || referencing}
                 icon={<CloseOutlined />}
                 onClick={() => select()}
               />
@@ -764,7 +766,7 @@ function Assistant({
                 shape="circle"
                 icon={<ArrowUpOutlined />}
                 aria-label="发送给助手"
-                disabled={!loaded || (!text.trim() && !files.length) || !!chatError}
+                disabled={referencing || !loaded || (!text.trim() && !files.length) || !!chatError}
                 loading={busy}
                 onClick={() => void submit()}
               />
@@ -813,6 +815,8 @@ function Assistant({
           </header>
           {tab === 'goals' ? (
             <GoalPanel
+              busy={busy}
+              setReferencing={setReferencing}
               id={viewGoal}
               inspect={inspectGoal}
               jobs={state.jobs}
@@ -827,7 +831,7 @@ function Assistant({
                 setReview(!!independent);
 
                 refer(materialId);
-                panel('closed');
+                if (viewGoal) panel('closed');
                 requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
               }}
               onUpdated={(next) => {

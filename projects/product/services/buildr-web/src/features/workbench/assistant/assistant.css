@@ -231,6 +231,21 @@
   margin-block: 15px;
 }
 @container host-work (max-width:680px) {
+  /* Keep the same scrollable list mounted above the composer on narrow screens. */
+  .bot-work.with-panel:has(.goal-table) {
+    flex-direction: column-reverse;
+  }
+  .bot-work.with-panel:has(.goal-table) .bot-main {
+    display: flex;
+    flex-basis: auto !important;
+    max-height: 48%;
+    overflow-y: auto;
+    border-top: 1px solid var(--bot-line);
+    padding-top: 6px;
+  }
+  .bot-work.with-panel:has(.goal-table) .bot-main > :not(.bot-composer, .ant-alert) {
+    display: none;
+  }
   .bot-work.with-panel .bot-main,
   .bot-work.with-panel .bot-resize {
     display: none;

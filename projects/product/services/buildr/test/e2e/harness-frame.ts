@@ -78,7 +78,7 @@ try{
   await landing.getByRole('button',{name:'取消引用'}).click();
   assert.equal(await landing.locator('.goal-reference').count(),0);
   assert.equal(await landing.getByLabel('给助手发消息').inputValue(),'助手未发草稿');
-  await landing.getByRole('button',{name:'目标',exact:true}).click();
+  assert.equal(await landing.locator('.goal-entry').filter({hasText:'助手接续目标'}).isVisible(),true);
   await landing.getByRole('button',{name:'关闭面板',exact:true}).click();
   assert.equal(await landing.getByRole('textbox',{name:'对话输入',exact:true,includeHidden:true}).inputValue(),'窄屏根入口草稿');
   await productMode(landing,'工作空间').click();
@@ -626,20 +626,66 @@ async function assistantJourney(url: string, scope: string) {
     await page.locator('.goal-peek').getByText('进入对话',{exact:false}).first().waitFor();
     await input.hover();
     await page.locator('.goal-peek').waitFor({state:'hidden'});
+    const search = page.getByLabel('搜索目标');
+    const add = row.getByRole('button', { name: '补充' });
+    const reference = page.locator('.goal-reference');
+    await search.fill('测试目标');
+    await input.fill('补充核查说明');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/development-workbench/tasks/*', async route => {
+      await gate;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await add.click();
+      assert.equal(await send.isDisabled(), true);
+      await input.press('Enter');
+      assert.equal(await input.inputValue(), '补充核查说明');
+    } finally {
+      release();
+    }
+    await reference.waitFor();
+    assert.equal(await search.isVisible(), true);
+    assert.equal(await search.inputValue(), '测试目标');
+    await page.getByRole('button', { name: '取消引用' }).click();
+    await reference.waitFor({ state: 'detached' });
+    assert.equal(await input.inputValue(), '补充核查说明');
     await page.setViewportSize({ width: 390, height: 845 });
     await page.getByRole('button', { name: '关闭面板' }).waitFor();
     const originalGoal = assistant.view().jobs[0]!.goal;
-    await row.getByRole('button',{name:'补充'}).click();
-    await page.locator('.goal-reference').waitFor();
-    await input.fill('补充核查说明');
+    await add.click();
+    await reference.waitFor();
+    assert.equal(await row.isVisible(), true);
+    assert.equal(await input.isVisible(), true);
+    const messagesRoute = '**/assistant/messages';
+    await page.route(messagesRoute, route => route.fulfill({ status: 503, json: { error: { message: '测试发送失败' } } }), { times: 1 });
+    const failed = page.waitForResponse(r => r.url().endsWith('/assistant/messages') && r.status() === 503);
+    await send.click();
+    const retry = (await failed).request().postDataJSON();
+    await page.locator('.bot-main textarea:enabled').first().waitFor();
+    assert.equal(await reference.isVisible(), true);
+    assert.equal(await input.inputValue(), '补充核查说明');
     const accepted = page.waitForResponse(r => r.url().endsWith('/assistant/messages') && r.request().method() === 'POST');
     await send.click();
     const response = await accepted;
     assert.ok(response.ok(), `${response.status()} ${await response.text()}`);
     const sent = response.request().postDataJSON();
+    assert.equal(sent.id, retry.id);
     assert.equal(sent.goal, originalGoal);
+    assert.ok(Number.isInteger(sent.goalRevision));
     assert.equal(sent.task, undefined);
     assert.equal(assistant.view().messages.find((event: { id: string }) => event.id === sent.id)?.goal, originalGoal);
+    await reference.waitFor({ state: 'detached' });
+    assert.equal(await search.inputValue(), '测试目标');
+    await input.fill('下一条普通消息');
+    const next = page.waitForResponse(r => r.url().endsWith('/assistant/messages') && r.request().method() === 'POST');
+    await input.press('Enter');
+    const response2 = await next;
+    const ordinary = response2.request().postDataJSON();
+    assert.ok(response2.ok(), `${response2.status()} ${await response2.text()}`);
+    for (const key of ['goal', 'goalRevision', 'task', 'material']) assert.equal(ordinary[key], undefined);
+    assert.equal(ordinary.mode, 'auto');
   } finally {
     assistant.stop();
     app.assistantPort = original;

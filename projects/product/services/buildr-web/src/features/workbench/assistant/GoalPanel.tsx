@@ -29,6 +29,8 @@ import { FormalTaskSection } from '../components/FormalTaskSection';
 import { endpoint, get, problem, phase, type Goal, type Job, type Message, type Workspace } from './api';
 
 type Props = {
+  busy: boolean;
+  setReferencing(value: boolean): void;
   id?: string;
   inspect(id?: string): void;
   jobs: Job[];
@@ -123,6 +125,7 @@ export function GoalPanel(props: Props) {
   const [reference, setReference] = useState<WorkSummary>();
   useEffect(() => {
     if (!reference || id) return;
+    props.setReferencing(true);
     const controller = new AbortController();
     void get<Goal>('tasks/' + reference.id, controller.signal).then((next) => {
       if (controller.signal.aborted) return;
@@ -134,8 +137,11 @@ export function GoalPanel(props: Props) {
     }).finally(() => {
       if (!controller.signal.aborted) setReference(undefined);
     });
-    return () => controller.abort();
-  }, [reference, id]);
+    return () => {
+      controller.abort();
+      props.setReferencing(false);
+    };
+  }, [reference, id, props.setReferencing]);
   const saved = (next: Goal) => {
     edit(undefined);
     change(undefined);
@@ -324,7 +330,7 @@ export function GoalPanel(props: Props) {
                   <WorkspaceBadges task={item} />
                   <WorkStatus task={item} />
                   <time>{time(Math.max(Date.parse(item.updatedAt), last?.updated ?? 0))}</time>
-                  <Button aria-label="补充" className="goal-add" type="link" size="small" loading={reference?.id === item.id} disabled={!!reference} onClick={() => setReference(item)}>
+                  <Button aria-label="补充" className="goal-add" type="link" size="small" loading={reference?.id === item.id} disabled={props.busy || !!reference} onClick={() => setReference(item)}>
                     补充
                   </Button>
                 </div>
@@ -362,10 +368,10 @@ export function GoalPanel(props: Props) {
           </div>
           {canEdit(goal) && (
             <div className="goal-cta">
-              <Button type="primary" size="small" onClick={() => target(goal)}>
+              <Button type="primary" size="small" disabled={props.busy} onClick={() => target(goal)}>
                 围绕此目标继续
               </Button>
-              <Button size="small" onClick={() => target(goal, undefined, true)}>
+              <Button size="small" disabled={props.busy} onClick={() => target(goal, undefined, true)}>
                 独立复核
               </Button>
             </div>
@@ -453,7 +459,7 @@ export function GoalPanel(props: Props) {
                 />
                 {canEdit(goal) &&
                   goal.materials?.map((m) => (
-                    <Button type="link" key={m.id} onClick={() => target(goal, m.id)}>
+                    <Button type="link" key={m.id} disabled={props.busy} onClick={() => target(goal, m.id)}>
                       随下一条转交：{m.label}
                     </Button>
                   ))}
