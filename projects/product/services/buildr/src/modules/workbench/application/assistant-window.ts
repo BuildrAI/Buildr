@@ -1,4 +1,4 @@
-import type { Event } from '../domain/assistant.ts';
+import { retention, type Event, type Usage, type Role, type Metric } from '../domain/assistant.ts';
 
 export function messageFacts(event: Event) {
   return {
@@ -13,10 +13,12 @@ export function messageFacts(event: Event) {
 }
 type Row = { message: ReturnType<typeof messageFacts>; seq: number; size: number };
 type Window = { identity: string; through: number; rows: Row[]; start: number; limited: boolean };
-export type Role = 'answer' | 'decision' | 'check';
 const counters = () => ({
   calls: 0,
   input: 0,
+  output: 0,
+  outputMissing: 0,
+  reasons: {} as Record<string, number>,
   inputMissing: 0,
   reportedInput: 0,
   cached: 0,
@@ -28,40 +30,60 @@ const counters = () => ({
   compactions: 0,
 });
 
-// Per-assistant, not process-global. Only immutable history preceding the first
-// pending message may become a baseline. Live facts never enter this window.
-export function assistantWindows() {
+function countersByRole() {
+  return { answer: counters(), decision: counters(), check: counters() };
+}
+function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
+  const s = stats[event.role];
+  const reason = (key: string) => { s.reasons[key] = (s.reasons[key] ?? 0) + 1; };
+  if (event.kind === 'clear') { reason('stopped'); return; }
+  if (event.kind === 'window') {
+    reason(event.reason);
+    if (event.compact) s.compactions++;
+    if (event.reason === 'delta') s.deltas++;
+    else s.anchors++;
+    return;
+  }
+  const u = event.usage;
+  s.calls++;
+  s.reusedBytes += u.reusedBytes ?? 0;
+  if (u.reset) { s.resets++; reason('transportWindowMiss'); }
+  if (u.output === undefined) s.outputMissing++;
+  else s.output += u.output;
+  if (u.input === undefined) { s.inputMissing++; s.cacheMissing++; return; }
+  s.input += u.input;
+  if (u.cached === undefined || u.cached > u.input) { s.cacheMissing++; return; }
+  s.reportedInput += u.input;
+  s.cached += u.cached;
+}
+export function assistantWindows(history?: {
+  recordMetric(event: Metric): void;
+  readMetrics(from: number, through: number, visit: (event: Metric) => void): void;
+}) {
   const windows = new Map<Role, Window>();
-  const stats = { answer: counters(), decision: counters(), check: counters() };
+  const local = countersByRole();
+  function emit(event: Metric) {
+    if (!history) return count(local, event);
+    try { history.recordMetric(event); }
+    catch { console.warn('助手诊断写入失败，本次统计不完整。'); }
+  }
   return {
     clear() {
+      for (const role of windows.keys()) emit({ role, kind: 'clear' });
       windows.clear();
     },
-    diagnostics() {
-      return Object.fromEntries(
-        Object.entries(stats).map(([role, s]) => [
-          role,
-          { ...s, uncached: s.reportedInput - s.cached, hitRate: s.reportedInput ? s.cached / s.reportedInput : null },
-        ]),
-      );
+    diagnostics(range: '1h' | 'today' | '7d' = '7d') {
+      const now = Date.now();
+      const from = range === 'today' ? new Date(now).setHours(0, 0, 0, 0) : now - (range === '1h' ? 3600000 : retention);
+      const stats = history ? countersByRole() : local;
+      history?.readMetrics(from, now, event => count(stats, event));
+      return Object.fromEntries(Object.entries(stats).map(([role, s]) => [role, {
+        ...s, from, through: now, uncached: s.reportedInput - s.cached,
+        hitRate: s.reportedInput ? s.cached / s.reportedInput : null,
+      }]));
     },
-    record(role: Role, u: { input?: number; cached?: number; reusedBytes?: number; reset?: boolean }) {
-      const s = stats[role];
-      s.calls++;
-      s.reusedBytes += u.reusedBytes ?? 0;
-      if (u.reset) s.resets++;
-      if (u.input === undefined) {
-        s.inputMissing++;
-        s.cacheMissing++;
-        return;
-      }
-      s.input += u.input;
-      if (u.cached === undefined) {
-        s.cacheMissing++;
-        return;
-      }
-      s.reportedInput += u.input;
-      s.cached += u.cached;
+    record(role: Role, { input, output, cached, reusedBytes, reset }: Usage) {
+      emit({ kind: 'call', role, usage: { input, output, cached, reusedBytes, reset } });
     },
     recent(
       role: Role,
@@ -70,9 +92,9 @@ export function assistantWindows() {
       space: number,
       read: (before: number, after: number) => Event[],
       eligible: (event: Event) => boolean,
+      refill = false,
     ): ReturnType<typeof messageFacts>[] {
-      const s = stats[role],
-        previous = windows.get(role);
+      const previous = windows.get(role);
       const prior = previous?.identity === identity && previous.through <= before ? previous : undefined;
       const after = prior?.through ?? 0;
       const rows: Row[] = [];
@@ -105,12 +127,12 @@ export function assistantWindows() {
       // An exceptionally large input must not permanently evict the entire history.
       if (prior?.limited && !overflow && space > reserve * 2) {
         windows.delete(role);
-        return this.recent(role, identity, before, space + rows.reduce((n, r) => n + r.size, 0), read, eligible);
+        return this.recent(role, identity, before, space + rows.reduce((n, r) => n + r.size, 0), read, eligible, true);
       }
       const start = rows.at(-1)?.seq ?? before;
-      if (overflow && start !== prior?.start) s.compactions++;
-      if (prior && !overflow) s.deltas++;
-      else s.anchors++;
+      const reason = refill ? 'refill' : !previous ? 'initial' : previous.identity !== identity ? 'identityChanged'
+        : !prior ? 'rewind' : overflow ? 'budget' : 'delta';
+      emit({ role, kind: 'window', reason, compact: overflow && start !== prior?.start });
       windows.set(role, { identity, through: before, rows, start, limited });
       return rows
         .slice()

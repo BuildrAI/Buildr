@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Event, Input, Job, ExecutionReceipt } from '../domain/assistant.ts';
-import { applyInstruction, isGoalHint, requireThat } from '../domain/assistant.ts';
+import { retention, type Metric, applyInstruction, isGoalHint, requireThat } from '../domain/assistant.ts';
 
 /** Only orchestration lives here. Goals and conversation histories have their own owners. */
 export function assistantStore(root: () => string) {
@@ -30,6 +30,8 @@ export function assistantStore(root: () => string) {
         CREATE TABLE IF NOT EXISTS operation_receipts(id TEXT PRIMARY KEY, action TEXT NOT NULL, confirmed INTEGER NOT NULL, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS assistant_receipts(task TEXT NOT NULL, conversation TEXT NOT NULL, run TEXT NOT NULL,
           body TEXT NOT NULL, PRIMARY KEY(task,conversation,run));
+        CREATE TABLE IF NOT EXISTS assistant_metrics(at INTEGER NOT NULL, body TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS assistant_metrics_time ON assistant_metrics(at);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, version INTEGER, conversation TEXT UNIQUE, body TEXT NOT NULL)`);
       if (write) db.exec('BEGIN IMMEDIATE');
       const result = fn(db);
@@ -71,6 +73,20 @@ export function assistantStore(root: () => string) {
     requireThat(result.changes, '执行任务已变化，请重新核对。', 409);
   }
   return {
+    recordMetric(event: Metric) {
+      use(true, db => {
+        const at = Date.now();
+        db.prepare('DELETE FROM assistant_metrics WHERE at < ?').run(at - retention);
+        db.prepare('INSERT INTO assistant_metrics(at,body) VALUES (?,?)').run(at, JSON.stringify(event));
+      });
+    },
+    readMetrics(from: number, through: number, visit: (event: Metric) => void) {
+      use(false, db => {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_metrics'").get()) return;
+        for (const row of db.prepare('SELECT body FROM assistant_metrics WHERE at BETWEEN ? AND ?').iterate(from, through))
+          visit(decode<Metric>(row));
+      });
+    },
     operationReceipt(id: string) {
       return use(false, db => {
         if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_receipts'").get()) return false;

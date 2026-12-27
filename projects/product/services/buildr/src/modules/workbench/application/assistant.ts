@@ -25,7 +25,7 @@ export function createAssistant(
   descriptions: () => Record<string, string> = () => ({}),
 ) {
   const store = assistantStore(root);
-  const windows = assistantWindows();
+  const windows = assistantWindows(store);
   const active = new Map<symbol, typeof activityPriority[number]>();
   const listeners = new Set<() => void>();
   let activityRevision = randomUUID();

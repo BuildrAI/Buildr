@@ -572,6 +572,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
                 id: 'result',
                 usage: {
                   prompt_tokens: 200,
+                  ...(review ? {} : { completion_tokens: 23 }),
                   ...(review ? {} : { prompt_tokens_details: { cached_tokens: role === 'answer' ? 150 : 0 } }),
                 },
                 model: 'local',
@@ -631,6 +632,8 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
   assert.deepEqual([...roles], ['answer', 'decision']);
   const diag = app.diagnostics();
   assert.equal(diag.answer!.hitRate, 0.75);
+  assert.equal(diag.answer!.output, 23 * diag.answer!.calls);
+  assert.equal(diag.check!.outputMissing, 1);
   assert.equal(diag.decision!.hitRate, 0);
   assert.equal(diag.check!.hitRate, null);
   assert.equal(diag.check!.cacheMissing, 1);
@@ -2638,8 +2641,8 @@ test('两空间二十目标反复压缩和重启，答复与决策只恢复当�
     }
     for (const role of ['answer', 'decision']) {
       const stats = app.diagnostics()[role]!;
-      assert.equal(stats.calls, 500);
-      assert.ok(stats.compactions >= 20);
+      assert.equal(stats.calls, (pass + 1) * 500);
+      assert.ok(stats.compactions >= (pass + 1) * 20);
     }
   }
   assert.equal(calls.length, 0);
@@ -3070,4 +3073,58 @@ test('主聊生成优先于尚未结束的回报，生成结束恢复整理提�
   await Promise.all([foreground, background]);
   assert.equal(app.view().activity, undefined);
   assert.ok(!app.view().messages.some(m => m.text === '旧汇报不应发布'));
+});
+
+test('助手用量在独立实例和重启之间共享，按本地今天和滚动范围加权，缺报不算零', async t => {
+  const { root, open, goals } = fixture(t);
+  const { assistantWindows } = await import('../../src/modules/workbench/application/assistant-window.ts');
+  const reader = open();
+  const writer = assistantWindows(assistantStore(() => root));
+  const now = new Date(2026, 11, 27, 12).getTime();
+  t.mock.timers.enable({ apis: ['Date'], now: now - 8 * 86400000 });
+  writer.record('answer', { input: 1, cached: 1 });
+  t.mock.timers.setTime(now - 86400000);
+  writer.record('answer', { input: 100, cached: 100 });
+  t.mock.timers.setTime(now - 7200000);
+  writer.record('answer', { input: 300, cached: 0, output: 0 });
+  t.mock.timers.setTime(now);
+  writer.record('answer', { input: 50, output: 10, reset: true });
+  writer.recent('answer', 'secret', 2, 100, () => [], () => true);
+  writer.recent('answer', 'other', 3, 100, () => [], () => true);
+  writer.clear();
+  assert.equal(reader.diagnostics('1h').answer!.hitRate, null);
+  assert.equal(reader.diagnostics('today').answer!.hitRate, 0);
+  const http = developmentWorkbenchHttp(goals, undefined, reader);
+  const query = (range: string, authorizeRead = () => {}) => http.handleTopLevel({
+    pathname: '/api/v1/development-workbench/assistant/diagnostics', request: { method: 'GET' },
+    searchParams: new URLSearchParams({ range }), authorizeRead,
+  });
+  await assert.rejects(query('1h', () => { throw Error('denied'); }), /denied/);
+  await assert.rejects(query('all'), /请选择/);
+  assert.deepEqual((await query('today'))?.body, reader.diagnostics('today'));
+  const row = open().diagnostics('7d').answer!;
+  assert.equal(row.calls, 3);
+  assert.equal(row.hitRate, 0.25);
+  assert.equal(row.cacheMissing, 1);
+  assert.equal(row.output, 10);
+  assert.equal(row.outputMissing, 1);
+  assert.equal(row.reasons.identityChanged, 1);
+  assert.equal(row.reasons.transportWindowMiss, 1);
+  assert.equal(row.reasons.stopped, 1);
+  assert.doesNotMatch(JSON.stringify(row), /secret/);
+});
+
+test('只读调查完成但复核指出必需指标缺失，不能按无变更交付', async t => {
+  const { app, input, controls, steps, views, goals } = fixture(t);
+  controls.review = { verdict: 'deliver', noChanges: true, missingRequired: ['缓存命中率'], summary: '已定位统计异常，缺少调用样本。' };
+  app.accept(input('只读查实际缓存命中率'));
+  await steps(2);
+  const [job] = app.view().jobs;
+  const view = views.get(job.conversation!);
+  view.run.status = 'completed';
+  view.revision = randomUUID();
+  await steps(5);
+  assert.equal(app.view().jobs[0].phase, 'blocked');
+  assert.ok(!goals.read(job.goal).delivery);
+  assert.match(app.view().messages.at(-1)!.text, /交付受阻.*缓存命中率/);
 });

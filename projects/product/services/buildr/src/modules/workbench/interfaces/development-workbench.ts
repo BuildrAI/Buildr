@@ -68,7 +68,11 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
               throw workTaskError('请提供一个目标或消息标识。');
             return { status: 200, body: { location: assistant.location(goal ? { goal } : { id: id! }) } };
           }
-          if (action === 'diagnostics') return {status:200,body:assistant.diagnostics()};
+          if (action === 'diagnostics') {
+            const range = searchParams.get('range') ?? '7d';
+            if (range !== '1h' && range !== 'today' && range !== '7d') throw workTaskError('请选择最近一小时、今天或最近七天。');
+            return {status:200,body:assistant.diagnostics(range)};
+          }
           if (action === 'bindings') return { status:200, body:assistant.bindings() };
           if (action === 'sources') return { status:200, body:assistant.sources(searchParams.get('id') ?? '') };
           if (action === 'choices') return { status:200, body:await assistant.choices() };
