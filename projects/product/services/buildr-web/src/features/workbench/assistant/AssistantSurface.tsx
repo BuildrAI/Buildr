@@ -68,6 +68,7 @@ import {
 import { bridgeFeed } from './feed-pages';
 import { useAssistantFeed } from './useAssistantFeed';
 import './assistant.css';
+import './assistant-jobs.css';
 
 function webProfile(): string {
   return typeof document === 'undefined'
@@ -811,6 +812,19 @@ function Assistant({
       await post('control', { id: item.id, version: item.version, action, request, answer });
     });
   const tasks = state.jobs.filter((j) => !!j.archived === archive).sort((a, b) => b.updated - a.updated);
+  const taskList = useRef<HTMLDivElement>(null);
+  const listPositions = useRef({ current: 0, archive: 0 });
+  const listKey = archive ? 'archive' : 'current';
+  const showingList = panelOpen && tab === 'tasks' && !detailTaskId;
+  useLayoutEffect(() => {
+    const node = taskList.current;
+    if (!showingList || !node) return;
+    node.scrollTop = listPositions.current[listKey];
+    const remember = () => { if (node.clientHeight) listPositions.current[listKey] = node.scrollTop; };
+    node.addEventListener('scroll', remember);
+    return () => node.removeEventListener('scroll', remember);
+  }, [showingList, listKey]);
+
   const waitingTaskCount = state.jobs.filter((j) => !j.archived && j.requests.length > 0).length;
   const chooseJob = async (item: Job) => {
     const target = await get<Goal>('tasks/' + item.goal);
@@ -1271,7 +1285,7 @@ function Assistant({
           }}
         />
       </div>
-      <div className="bot-workbench-body" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
+      <div className="bot-workbench-body bot-jobs" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
           <div className="bot-task-toolbar">
@@ -1290,24 +1304,27 @@ function Assistant({
               onClose={clearMissingTaskNotice}
             />
           )}
-          <div className="bot-goals bot-tasks-list">
-            {!tasks.length && <p className="bot-muted">{archive ? '暂无归档任务' : '暂无执行任务'}</p>}
-            {tasks.map((item) => (
-              <div key={item.id} className="bot-task">
+          <div ref={taskList} className="bot-goals bot-tasks-list">
+            {!jobsLoaded && !tasks.length ? <p role="status" className="bot-muted">正在读取任务…</p> : null}
+            {jobsLoaded && !tasks.length && <p className="bot-muted">{archive ? '暂无归档任务' : '暂无执行任务'}</p>}
+            {tasks.map(item => {
+              const status = phase(item);
+              const detail = item.detail?.trim();
+              const pending = item.requests.length;
+              const tone = pending || item.phase === 'waiting' || item.phase === 'blocked' ? 'attention'
+                : !archive && !item.paused && item.phase === 'running' ? 'running' : 'quiet';
+              return <div key={item.id} className="bot-task">
                 <button type="button" className="bot-row" onClick={() => { goalOrigin.current = null; openTask(item); }}>
-                  <b>
-                    {item.review ? '复核 · ' : ''}
-                    {item.title}
-                  </b>
-                  <small>
-                    {phase(item)} · {names[item.scope] || item.scope}
-                    {item.requests.length > 0 ? ` · ${item.requests.length} 待处理` : ''}
-                  </small>
-                  {item.detail && <span>{item.detail}</span>}
+                  <b>{item.review ? '复核 · ' : ''}{item.title}</b>
+                  <small className={`job-state ${tone}`}>{pending ? `${pending} 待处理 · ` : ''}{status}</small>
+                  <span className="job-summary">
+                    <small>{names[item.scope] || item.scope}</small>
+                    {detail && detail !== status && detail !== item.title && ` · ${detail}`}
+                  </span>
                   {item.idleReview && <small className="bot-idle-hint">已静置满 24 小时，可复核是否归档。</small>}
                 </button>
-              </div>
-            ))}
+              </div>;
+            })}
           </div>
         </div>
         {/* 任务详情（默认且当前唯一视图：对话）。保持 threadSlot 挂载以避免 Portal 卸载重挂载。 */}
@@ -1331,7 +1348,7 @@ function Assistant({
                 {detailJob ? `${detailJob.review ? '复核 · ' : ''}${detailJob.title}` : '任务详情'}
               </strong>
               {detailJob && (
-                <small title={jobModel(detailJob, models)}>
+                <small title={[phase(detailJob), jobTier(detailJob, models), names[detailJob.scope] || detailJob.scope, jobModel(detailJob, models)].filter(Boolean).join(' · ')}>
                   {[phase(detailJob), jobTier(detailJob, models), names[detailJob.scope] || detailJob.scope].filter(Boolean).join(' · ')}
                 </small>
               )}
@@ -1342,15 +1359,10 @@ function Assistant({
               </Dropdown>
             )}
           </div>
-          <div role="tablist" aria-label="任务详情" className="goal-tabs bot-task-detail-tabs">
-            <button type="button" role="tab" aria-selected={true}>
-              对话
-            </button>
-          </div>
           {detailJob?.idleReview && (
             <Alert className="bot-task-notice" type="info" message="已静置满 24 小时，可复核是否归档。" />
           )}
-          <div className="bot-task-detail-content">
+          <div className="bot-task-detail-content" role="region" aria-label={detailJob?.conversation ? '执行对话' : '任务详情'}>
             {detailTaskId && !detailJob && !jobsLoaded && (
               <div className="bot-task-thread-fallback" role="status">
                 正在读取任务…

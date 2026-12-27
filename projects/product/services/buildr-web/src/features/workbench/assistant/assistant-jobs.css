@@ -1,0 +1,34 @@
+/* Only the assistant's jobs panel. The hosted conversation keeps its own controls and scroll host. */
+.bot-jobs { container: jobs / inline-size; --jobs-inset: 16px; }
+.bot-jobs .bot-task-toolbar { padding: 6px var(--jobs-inset); background: white; }
+.bot-jobs .bot-task-toolbar button { color: var(--soft-primary); }
+.bot-jobs .bot-tasks-list { padding: 0 0 12px; scrollbar-gutter: stable; }
+.bot-jobs .bot-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 12px var(--jobs-inset);
+  line-height: 1.5;
+}
+.bot-jobs .bot-row b { font-weight: 600; }
+.bot-jobs .bot-row:focus-visible { outline: 2px solid var(--soft-primary); outline-offset: -2px; }
+.bot-jobs .job-summary, .bot-jobs .bot-idle-hint { grid-column: 1 / -1; }
+.bot-jobs .job-summary, .bot-jobs .job-state { font-size: var(--font-size-secondary); color: var(--soft-muted,#607067); }
+.bot-jobs .job-summary small { font-size: inherit; }
+.bot-jobs .job-state { text-align: right; max-width: 14em; }
+.bot-jobs .job-state.running { color: var(--soft-primary,#206146); }
+.bot-jobs .job-state.attention { color: #885411; font-weight: 500; }
+.bot-jobs .bot-task-detail-head { background: white; padding: 8px 12px; gap: 12px; }
+.bot-jobs .bot-task-detail-title { gap: 3px; }
+.bot-jobs .bot-task-detail-title strong { font-weight: 600; }
+.bot-jobs .bot-task-detail-title small { color: var(--soft-muted,#607067); font-size: var(--font-size-secondary); }
+.bot-jobs .bot-task-thread-slot { --ac-thread-header-height: 36px; }
+.bot-jobs .ac-thread-header { background: white; }
+.bot-jobs .ac-thread-title { color: var(--soft-muted,#607067); font-size: var(--font-size-secondary); font-weight: 400; }
+.bot-jobs .bot-task-no-thread { line-height: 1.65; }
+@container jobs (max-width: 480px) {
+  .bot-jobs .bot-row { padding: 11px 14px; column-gap: 10px; }
+  .bot-jobs .job-state { max-width: 8em; }
+  .bot-jobs .bot-task-detail-head { gap: 6px; padding-inline: 8px; }
+  .bot-jobs .bot-task-detail-title strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+}
