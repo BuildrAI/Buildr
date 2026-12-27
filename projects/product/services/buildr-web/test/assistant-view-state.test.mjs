@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  assistantRatioStorageKey,
+  assistantViewStorageKey,
+  defaultAssistantViewState,
+  parseAssistantViewState,
+  readAssistantViewState,
+  reconcileRestoredTaskSelection,
+  serializeAssistantViewState,
+  writeAssistantViewState,
+} from '../src/features/workbench/assistant/assistant-view-state.ts';
+
+function memoryStorage() {
+  const map = new Map();
+  return {
+    getItem(key) {
+      return map.has(key) ? map.get(key) : null;
+    },
+    setItem(key, value) {
+      map.set(key, String(value));
+    },
+  };
+}
+
+test('assistant view storage keys include profile for isolation', () => {
+  assert.equal(assistantViewStorageKey('development'), 'buildr.assistant.view:development');
+  assert.equal(assistantRatioStorageKey('development'), 'buildr.assistant.layout.ratio:development');
+  assert.equal(assistantViewStorageKey(null), 'buildr.assistant.view:local');
+});
+
+test('parse and serialize preserve active surface, workbench tab, goal, task, archive, and thread', () => {
+  const original = {
+    active: true,
+    panelOpen: true,
+    tab: 'tasks',
+    goalId: 'goal-1',
+    taskId: 'job-1',
+    archive: true,
+    thread: { workspaceId: 'ws-1', conversationId: 'conv-1' },
+  };
+  const { state, persisted } = parseAssistantViewState(serializeAssistantViewState(original), false);
+  assert.equal(persisted, true);
+  assert.deepEqual(state, original);
+});
+
+test('parse drops orphaned thread without taskId and safely handles malformed storage', () => {
+  const orphan = parseAssistantViewState(
+    JSON.stringify({ active: true, panelOpen: false, tab: 'goals', thread: { workspaceId: 'ws-1', conversationId: 'conv-1' } }),
+    true,
+  );
+  assert.equal(orphan.persisted, true);
+  assert.deepEqual(orphan.state, { active: true, panelOpen: false, tab: 'goals' });
+
+  const broken = parseAssistantViewState('{not-json', true);
+  assert.equal(broken.persisted, false);
+  assert.deepEqual(broken.state, defaultAssistantViewState(true));
+});
+
+test('read/write round-trips through storage and preserves ordinary conversation switch (active=false)', () => {
+  const storage = memoryStorage();
+  writeAssistantViewState(storage, 'dev', {
+    active: false,
+    panelOpen: true,
+    tab: 'goals',
+    goalId: 'goal-2',
+  });
+  const loaded = readAssistantViewState(storage, 'dev', true);
+  assert.equal(loaded.persisted, true);
+  assert.equal(loaded.state.active, false);
+  assert.equal(loaded.state.tab, 'goals');
+  assert.equal(loaded.state.goalId, 'goal-2');
+});
+
+test('reconcileRestoredTaskSelection falls back to assistant tasks list when task is gone', () => {
+  const restored = {
+    active: true,
+    panelOpen: true,
+    tab: 'tasks',
+    taskId: 'missing-job',
+    thread: { workspaceId: 'ws-1', conversationId: 'conv-1' },
+  };
+  // Before jobs have loaded, keep the restored selection untouched.
+  const pending = reconcileRestoredTaskSelection(restored, [], false);
+  assert.equal(pending.missingTask, false);
+  assert.deepEqual(pending.next, restored);
+
+  // After jobs have loaded and the task is missing, stay in assistant tasks list.
+  const resolved = reconcileRestoredTaskSelection(restored, [{ id: 'other-job', scope: 'ws-2', conversation: 'conv-2' }], true);
+  assert.equal(resolved.missingTask, true);
+  assert.deepEqual(resolved.next, {
+    active: true,
+    panelOpen: true,
+    tab: 'tasks',
+  });
+});
+
+test('reconcileRestoredTaskSelection syncs thread with authoritative job conversation', () => {
+  const restored = {
+    active: true,
+    panelOpen: true,
+    tab: 'tasks',
+    taskId: 'job-1',
+    thread: { workspaceId: 'ws-old', conversationId: 'conv-old' },
+  };
+  const synced = reconcileRestoredTaskSelection(restored, [{ id: 'job-1', scope: 'ws-new', conversation: 'conv-new' }], true);
+  assert.equal(synced.missingTask, false);
+  assert.deepEqual(synced.next.thread, { workspaceId: 'ws-new', conversationId: 'conv-new' });
+
+  const noConv = reconcileRestoredTaskSelection(restored, [{ id: 'job-1', scope: 'ws-new' }], true);
+  assert.equal(noConv.missingTask, false);
+  assert.equal(noConv.next.thread, undefined);
+});

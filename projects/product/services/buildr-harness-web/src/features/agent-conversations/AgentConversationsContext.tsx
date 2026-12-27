@@ -22,7 +22,7 @@ import { startConversationRecoveryRead } from './conversation-observation-fallba
 
 type Scope = {workspaceId: string; conversationId: string};
 export type DraftScope = {workspaceId: string; taskId?: string;taskLinks?:{workspaceId:string;taskId:string}[]};
-type VisibilityOptions={preserveVisibility?:boolean;preserveHistoryView?:boolean};
+type VisibilityOptions={preserveVisibility?:boolean;preserveHistoryView?:boolean;preserveSurface?:boolean};
 export type TextConversationActionInput = {workspaceId: string; cwd: string; text: string};
 export type TextConversationActionResult =
   | {status: 'started'; conversation: ConversationView}
@@ -311,7 +311,7 @@ export function AgentConversationsProvider({children, client = agentConversation
   const openConversation = useCallback(async (workspaceId: string, conversationId: string,options:VisibilityOptions={}) => {
     const request = advanceSelection();
     const target = surfaceRef.current?.thread;
-    if (target?.workspaceId !== workspaceId || target.conversationId !== conversationId) surfaceRef.current?.dismiss();
+    if (!options.preserveSurface && (target?.workspaceId !== workspaceId || target.conversationId !== conversationId)) surfaceRef.current?.dismiss();
     const nextScope = {workspaceId, conversationId};
     const previous = conversationRef.current;
     const sameConversation = previous?.workspaceId === workspaceId && previous.id === conversationId;
@@ -345,7 +345,20 @@ export function AgentConversationsProvider({children, client = agentConversation
       requestAnimationFrame(()=>{if(controller.signal.aborted||!isSelectionCurrent(selection)||!visibility.current.open)return;const target=[...document.querySelectorAll<HTMLElement>('[data-run-id]')].find(node=>node.dataset.runId===runId);if(target)locateConversationContent(target,false);});
     }catch(failure){if(!controller.signal.aborted&&isSelectionCurrent(selection))setError(failure instanceof Error?failure.message:'原执行定位失败');}
   },[client,openConversation,getSelection,isSelectionCurrent,prependEntries]);
-  useEffect(() => {const saved=initialPanel;if(saved.scope)void openConversation(saved.scope.workspaceId,saved.scope.conversationId,{preserveVisibility:true,preserveHistoryView:initialFull&&initialView==='history'});},[openConversation]);
+  useEffect(() => {
+    const saved=initialPanel;
+    const currentSurface=surfaceRef.current;
+    const preserveHistoryView=initialFull&&initialView==='history';
+    if(currentSurface?.active){
+      if(currentSurface.thread){
+        void openConversation(currentSurface.thread.workspaceId,currentSurface.thread.conversationId,{preserveVisibility:true,preserveHistoryView,preserveSurface:true});
+      }else if(saved.scope){
+        void openConversation(saved.scope.workspaceId,saved.scope.conversationId,{preserveVisibility:true,preserveHistoryView,preserveSurface:true});
+      }
+      return;
+    }
+    if(saved.scope)void openConversation(saved.scope.workspaceId,saved.scope.conversationId,{preserveVisibility:true,preserveHistoryView});
+  },[openConversation]);
   const refresh = useCallback(async () => { const current = scopeRef.current; if (!current) return; const selection=getSelection(),observed=conversationRef.current?.revision; const result = await client.read(current.workspaceId, current.conversationId); if(!isSelectionCurrent(selection))return; apply(result,observed); setStreamError(''); setObservation(value => value + 1); void refreshPending().catch(() => {}); }, [client, apply, refreshPending,getSelection,isSelectionCurrent]);
   // Reuse global activity discovery instead of polling a finished run. List rows
   // are only a change signal; reread the authoritative conversation by identity.

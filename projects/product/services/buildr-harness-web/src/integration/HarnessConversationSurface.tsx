@@ -13,6 +13,7 @@ export type HarnessConversationCommand = {
   workspaceId?: string;
   conversationId?: string;
   taskId?: string;
+  preserveSurface?: boolean;
   input?: TextConversationActionInput;
   requestId?: string;
 };
@@ -102,7 +103,7 @@ function Surface(props: Props) {
     lastCommand.current = props.sequence;
     if (command.action !== 'settings' && command.action !== 'quota' && command.action !== 'start-text') context.setSettings(false);
     if (command.action === 'new') context.newConversation(command.workspaceId ? {scope: {workspaceId: command.workspaceId, ...(command.taskId ? {taskId: command.taskId} : {})}} : {});
-    else if (command.action === 'open' && command.workspaceId && command.conversationId) void context.openConversation(command.workspaceId, command.conversationId);
+    else if (command.action === 'open' && command.workspaceId && command.conversationId) void context.openConversation(command.workspaceId, command.conversationId, command.preserveSurface ? {preserveSurface: true} : undefined);
     else if (command.action === 'history') context.openHistory(null);
     else if (command.action === 'settings') context.setSettings(true);
     else if (command.action === 'quota') context.openQuotaSettings?.();

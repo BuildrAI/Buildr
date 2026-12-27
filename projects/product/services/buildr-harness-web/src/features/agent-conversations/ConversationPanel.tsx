@@ -17,6 +17,7 @@ import { finalReplyIds, forkableReplyIds } from './conversation-fork.ts';
 import { currentConversationRequests } from './conversation-state.ts';
 import { conversationModelLabel } from './conversation-model-label.ts';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { SplitDivider } from '../../components/SplitDivider.tsx';
 import { readOptionalPreference, writeOptionalPreference } from '../../lib/optional-preferences.ts';
 import { Alert, App, Button, Dropdown, Input, Modal, Popover, Select, Spin, Tag } from 'antd';
@@ -326,8 +327,9 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   },[focusSplit,workSurface?.active,context.full,context.view,context.setView]);
   const showSurface = workSurface?.active && context.full && !showFocusSettings && (context.view !== 'history' || focusSplit);
   const showThread = showSurface && workSurface?.thread && chat?.workspaceId === workSurface.thread.workspaceId && chat?.id === workSurface.thread.conversationId;
+  const threadSlot = showSurface ? workSurface?.threadSlot ?? null : null;
   const conversationVisible=(!showSurface || !!showThread)&&!showFocusSettings&&isConversationViewVisible(context.open,context.view,focusSplit);
-  useLayoutEffect(()=>{const node=stream.current;if(!node?.getClientRects().length)return;if(bottom.current)earlier.followLayout();else{node.scrollTop=readPosition.current;earlier.remember();}setAtBottom(bottom.current);},[portalTarget,context.view,focusSplit,context.open]);
+  useLayoutEffect(()=>{const node=stream.current;if(!node?.getClientRects().length)return;if(bottom.current)earlier.followLayout();else{node.scrollTop=readPosition.current;earlier.remember();}setAtBottom(bottom.current);},[portalTarget,threadSlot,showThread,context.view,focusSplit,context.open]);
   const hasMessageList=Boolean(chat?.entries.length)&&!context.loading;
   useEffect(()=>{
     const node=stream.current,list=streamContent.current;
@@ -1036,11 +1038,29 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     </>}
     {ownsSettings&&<AgentConnectionSettings inMain={focusSettings}/>}
     {workSurface && <div className="ac-host-work-surface" hidden={!showSurface}
-      style={showThread ? {flex:`0 0 ${workSurface.thread!.primaryWidth}%`} : undefined}>
+      style={showThread && !threadSlot && workSurface.thread?.primaryWidth ? {flex:`0 0 ${workSurface.thread.primaryWidth}%`} : undefined}>
       {workSurface.content}
-      {showSurface && workSurface.thread && !showThread && <div role="status">{context.error || '正在打开执行对话…'}</div>}
+      {showSurface && workSurface.thread && !showThread && !threadSlot && <div role="status">{context.error || '正在打开执行对话…'}</div>}
     </div>}
-    <div className="ac-conversation-split" hidden={!!showSurface&&!showThread||showFocusSettings||context.view==='history'&&!focusSplit}>
+    {showSurface && workSurface?.thread && !showThread && threadSlot && createPortal(
+      <div className="bot-task-thread-fallback" role="status">
+        {context.error ? (
+          <>
+            <Alert type="warning" showIcon message={context.error} />
+            <div className="bot-line">
+              <Button size="small" onClick={() => void context.openConversation(workSurface.thread!.workspaceId, workSurface.thread!.conversationId, { preserveSurface: true })}>
+                重新读取
+              </Button>
+            </div>
+          </>
+        ) : (
+          '正在打开执行对话…'
+        )}
+      </div>,
+      threadSlot,
+    )}
+    {(() => {
+      const conversationSplit = <div className="ac-conversation-split" hidden={!!showSurface&&!showThread||showFocusSettings||context.view==='history'&&!focusSplit}>
     <div className="ac-conversation-view">
       {!standalone&&threadHeader}
       {chat?.childOf&&<div className="ac-child-origin"><span title={chat.childOf.title}>背景来自「{chat.childOf.title}」 · {new Date(chat.childOf.createdAt).toLocaleString()}</span><span>仅继承创建时背景；后续按你的新要求独立处理。</span></div>}
@@ -1132,7 +1152,9 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     </div>
     {subagentOverviewOpen&&<ConversationSubagentOverview id={subagentPaneId} agents={subagents.agents} currentRunId={run?.id} focusRunId={subagentView.focusRunId} hasEarlier={chat?.nextEntryCursor!==undefined} loading={earlier.loading} error={earlier.error} onLoadEarlier={earlier.readEarlierFromOverview} onSelect={openSubagent} onClose={()=>closeSubagent()}/>}
     {selectedSubagent&&<ConversationSubagentPane id={subagentPaneId} agents={subagents.agents} agent={selectedSubagent} onSelect={openSubagent} onOverview={()=>openSubagentOverview(undefined,selectedSubagent.entry.runId)} onClose={closeSubagent} onOpenFile={path=>void openProcessFile(path)} loadEntry={loadToolEntry} markdownOptions={markdownOptions}/>}
-    </div>
+    </div>;
+      return threadSlot ? createPortal(conversationSplit, threadSlot) : conversationSplit;
+    })()}
   </section>;
   return <>{embedded?panel:<ConversationDock focusSettings={focusSettings} panel={panel} portalTarget={portalTarget} workspaces={workspaces}/>}
     {imageLink&&context.isSelectionCurrent(imageLink.selection)&&<ConversationImagePreview key={imageLink.selection.generation+':'+imageLink.reference} href={imageLink.href} load={imageLink.load} reference={imageLink.reference} onClose={()=>setImageLink(null)}/>}

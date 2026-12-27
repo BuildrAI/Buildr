@@ -1,0 +1,153 @@
+export type AssistantWorkbenchTab = 'goals' | 'tasks';
+
+export type AssistantThreadRef = {
+  workspaceId: string;
+  conversationId: string;
+};
+
+export type AssistantViewState = {
+  active: boolean;
+  panelOpen: boolean;
+  tab: AssistantWorkbenchTab;
+  goalId?: string;
+  taskId?: string;
+  archive?: boolean;
+  thread?: AssistantThreadRef;
+};
+
+export type AssistantJobRef = {
+  id: string;
+  scope: string;
+  conversation?: string;
+  archived?: boolean;
+};
+
+export const ASSISTANT_DEFAULT_RATIO = 0.46;
+
+export function assistantViewStorageKey(profile: string | null | undefined): string {
+  return 'buildr.assistant.view:' + (profile || 'local');
+}
+
+export function assistantRatioStorageKey(profile: string | null | undefined): string {
+  return 'buildr.assistant.layout.ratio:' + (profile || 'local');
+}
+
+export function defaultAssistantViewState(panelOpen = true): AssistantViewState {
+  return {
+    active: false,
+    panelOpen,
+    tab: 'goals',
+  };
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+}
+
+function parseThread(value: unknown): AssistantThreadRef | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const candidate = value as Record<string, unknown>;
+  const workspaceId = nonEmptyString(candidate.workspaceId);
+  const conversationId = nonEmptyString(candidate.conversationId);
+  return workspaceId && conversationId ? { workspaceId, conversationId } : undefined;
+}
+
+export function parseAssistantViewState(
+  raw: string | null | undefined,
+  fallbackPanelOpen = true,
+): { state: AssistantViewState; persisted: boolean } {
+  if (!raw) return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object') {
+      return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
+    }
+    const tab: AssistantWorkbenchTab = parsed.tab === 'tasks' ? 'tasks' : 'goals';
+    const taskId = nonEmptyString(parsed.taskId);
+    const goalId = nonEmptyString(parsed.goalId);
+    const thread = taskId ? parseThread(parsed.thread) : undefined;
+    return {
+      state: {
+        active: parsed.active === true,
+        panelOpen: typeof parsed.panelOpen === 'boolean' ? parsed.panelOpen : fallbackPanelOpen,
+        tab,
+        ...(goalId ? { goalId } : {}),
+        ...(taskId ? { taskId } : {}),
+        ...(parsed.archive === true ? { archive: true } : {}),
+        ...(thread ? { thread } : {}),
+      },
+      persisted: true,
+    };
+  } catch {
+    return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
+  }
+}
+
+export function serializeAssistantViewState(state: AssistantViewState): string {
+  const payload: AssistantViewState = {
+    active: state.active,
+    panelOpen: state.panelOpen,
+    tab: state.tab,
+    ...(state.goalId ? { goalId: state.goalId } : {}),
+    ...(state.taskId ? { taskId: state.taskId } : {}),
+    ...(state.archive ? { archive: true } : {}),
+    ...(state.taskId && state.thread ? { thread: state.thread } : {}),
+  };
+  return JSON.stringify(payload);
+}
+
+export function readAssistantViewState(
+  storage: Pick<Storage, 'getItem'> | undefined,
+  profile: string | null | undefined,
+  fallbackPanelOpen = true,
+): { state: AssistantViewState; persisted: boolean } {
+  if (!storage) return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
+  try {
+    return parseAssistantViewState(storage.getItem(assistantViewStorageKey(profile)), fallbackPanelOpen);
+  } catch {
+    return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
+  }
+}
+
+export function writeAssistantViewState(
+  storage: Pick<Storage, 'setItem'> | undefined,
+  profile: string | null | undefined,
+  state: AssistantViewState,
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(assistantViewStorageKey(profile), serializeAssistantViewState(state));
+  } catch {
+    /* Storage may be unavailable or full; in-memory state stays usable. */
+  }
+}
+
+/**
+ * Reconcile a restored task selection once the authoritative job list has loaded.
+ * If the previously opened task no longer exists, stay inside the assistant workbench
+ * on the tasks list rather than leaving the assistant surface.
+ */
+export function reconcileRestoredTaskSelection(
+  state: AssistantViewState,
+  jobs: AssistantJobRef[],
+  jobsLoaded: boolean,
+): { next: AssistantViewState; missingTask: boolean } {
+  if (!jobsLoaded || !state.taskId) return { next: state, missingTask: false };
+  const matched = jobs.find((job) => job.id === state.taskId);
+  if (!matched) {
+    const { taskId: _taskId, thread: _thread, ...rest } = state;
+    return { next: rest, missingTask: true };
+  }
+  const desiredThread = matched.conversation
+    ? { workspaceId: matched.scope, conversationId: matched.conversation }
+    : undefined;
+  const sameThread =
+    desiredThread?.workspaceId === state.thread?.workspaceId &&
+    desiredThread?.conversationId === state.thread?.conversationId;
+  if (sameThread) return { next: state, missingTask: false };
+  const { thread: _old, ...rest } = state;
+  return {
+    next: desiredThread ? { ...rest, thread: desiredThread } : rest,
+    missingTask: false,
+  };
+}

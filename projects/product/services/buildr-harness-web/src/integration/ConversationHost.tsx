@@ -20,7 +20,9 @@ export type HarnessConversationHost = {
   workSurface?: {
     entry: ReactNode; content: ReactNode; active: boolean; open(): void; dismiss(): void;
     separate(workspaceId: string, conversationId: string): boolean;
-    thread?: { workspaceId: string; conversationId: string; primaryWidth: number };
+    thread?: { workspaceId: string; conversationId: string; primaryWidth?: number };
+    /** Optional DOM container inside the host workbench where the live conversation renders. */
+    threadSlot?: HTMLElement | null;
   };
   /** Optional work context, owned by the environment; no reserved task-sized space. */
   renderContext?(conversation: ConversationView, apply: (value: ConversationView, observedRevision?: string) => void): ReactNode;

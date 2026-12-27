@@ -112,7 +112,7 @@ function useIntegration(){
  const dispatchCommand=useCallback((value:ConversationCommand)=>{setCommand(value);setSequence(value=>value+1);},[]);
  const issue=useCallback((value:ConversationCommand)=>{dispatchCommand(value);setOpen(true);},[dispatchCommand,setOpen]);
  const refreshModelCatalog=useCallback(async()=>{try{const result=await agentConversationsApi.modelCatalog();setModelCatalog(result.models);setModelCatalogReady(result.hasSnapshot??true);setModelCatalogError(result.diagnostic??'');}catch(error){setModelCatalogError(error instanceof Error?error.message:'模型读取失败。');}},[]);
- const openConversation=useCallback(async(workspaceId:string,conversationId:string,_options?:unknown)=>{if(!fullRef.current)setView('conversation');issue({action:'open',workspaceId,conversationId});},[issue,setView]);
+ const openConversation=useCallback(async(workspaceId:string,conversationId:string,options?:{preserveVisibility?:boolean;preserveHistoryView?:boolean;preserveSurface?:boolean})=>{if(!fullRef.current)setView('conversation');issue({action:'open',workspaceId,conversationId,...(options?.preserveSurface?{preserveSurface:true}:{})});},[issue,setView]);
  const newConversation=useCallback((options?:{scope?:{workspaceId:string;taskId?:string}|null})=>{if(!fullRef.current)setView('conversation');setOpen(true);if(options?.scope?.workspaceId)issue({action:'new',...options.scope});else issue({action:'new'});},[issue,setOpen,setView]);
  const startTextConversation=useCallback((input:TextConversationActionInput)=>new Promise<TextConversationActionResult>(resolve=>{
    if(pending.current.size){resolve({status:'busy',message:'原工程操作尚未确认，请勿重复提交。'});return;}
