@@ -1,6 +1,8 @@
 import {exited,reconnecting} from '../../../../../buildr-harness-web/src/http.ts';
 import { readDraft, saveDraft, changeFiles, restoreFiles, type Attachment, type Draft } from './draft';
-import { interrupted, observeRead, outage } from './recovery';
+import { queued } from './outbox';
+import { useOutbox } from './useOutbox';
+import { observeRead, outage } from './recovery';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -50,9 +52,7 @@ import {
   post,
   phase,
   problem,
-  uploadAttachment,
   received,
-  sendMessage,
   type Binding,
   type Combo,
   type Goal,
@@ -296,6 +296,7 @@ export function useAssistantSurface(
     };
   }, [refresh, visible]);
 
+  const outbox = useOutbox(webProfile(), refresh, state.messages);
   const waiting = bindings.filter((b) => b.waiting).length;
   const openTask = useCallback(
     (job?: Job) => {
@@ -350,6 +351,7 @@ export function useAssistantSurface(
     threadSlot: threadSlot,
     content: opened && (
       <Assistant
+        outbox={outbox}
         active={visible}
         workspaces={workspaces.filter((w) => w.id !== '@default')}
         state={state}
@@ -375,6 +377,7 @@ export function useAssistantSurface(
 }
 
 type Props = {
+  outbox: ReturnType<typeof useOutbox>;
   name: string;
   label: string;
   rename(value: string): void;
@@ -394,6 +397,7 @@ type Props = {
 };
 
 function Assistant({
+  outbox,
   name,
   label,
   rename,
@@ -662,7 +666,7 @@ function Assistant({
     fail('');
     follow.current = true;
   };
-  // Reconcile on successful state polls, including after a reload. Never send from an effect.
+  // Legacy drafts are observation-only until the user explicitly submits.
   useEffect(() => {
     const prior = attempt.current;
     if (!active || busy || !prior) return;
@@ -720,26 +724,7 @@ function Assistant({
       }
       if (prior?.snapshot === snapshot && prior.key !== key)
         throw Error('发送配置或目标版本已变化，请核对并修改草稿后再发送。');
-      try {
-        for (const item of files) {
-          const age = Date.now() - staged.current[item.id];
-          if (age >= 0 && age < 23 * 3600000) continue;
-          await uploadAttachment(item);
-          staged.current[item.id] = Date.now();
-          storageFail(!saveDraft(webProfile(), { ...current, attempt: prior }));
-        }
-        const next = prior?.key === key ? prior : { key, id: crypto.randomUUID(), snapshot };
-        attempt.current = next;
-        storageFail(!saveDraft(webProfile(), { ...current, attempt: next }));
-        await sendMessage(next.id, body);
-      } catch (e) {
-        if (interrupted(e)) throw Error('连接暂时中断，草稿已保留。恢复后会核对送达状态，可手动重试。');
-        if (e instanceof Error && 'status' in e && Number(e.status) < 500) {
-          attempt.current = undefined;
-          if (e.status === 409) staged.current = {};
-        }
-        throw e;
-      }
+      await outbox.enqueue(queued(prior?.key === key ? prior.id : crypto.randomUUID(), body, files));
       writeOptionalPreference(prefs, JSON.stringify(options));
       clearSent();
       requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
@@ -760,6 +745,11 @@ function Assistant({
     else requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
   };
 
+  const pending = outbox.items.filter(item => !events.some(event => event.id === item.id));
+  const tailId = pending.at(-1)?.id;
+  useLayoutEffect(() => {
+    if (active && tailId && follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+  }, [active, tailId, follow, scroll]);
   const mainPane = (
     <section className="bot-main">
       <header className="bot-bar">
@@ -795,7 +785,7 @@ function Assistant({
         aria-label="助手消息"
         onScroll={onScroll}
       >
-        {!events.length && (
+        {!events.length && !pending.length && (
           <div className="bot-welcome">
             <RobotOutlined />
             <h2>想完成什么？</h2>
@@ -846,6 +836,19 @@ function Assistant({
               )}
             </div>
           ))}
+        {pending.map(item => (
+          <div key={item.id} className="bubble-row user">
+            <article className="bot-message user">
+              <div className="bubble-content">{item.body.text}</div>
+              {!!item.files.length && <small>附件：{item.files.map(f => f.name).join('、')}</small>}
+              <div role="status" className="bot-line">
+                <small>{({queued: '等待发送', uploading: '正在上传附件', sending: '发送中', waiting: '等待连接，恢复后自动发送', failed: '发送未确认：' + item.error})[item.phase]}</small>
+                {item.phase === 'failed' && <Button size="small" type="link" onClick={() => void outbox.action(item, true)}>重试</Button>}
+                {item.phase !== 'sending' && <Button size="small" type="text" onClick={() => void outbox.action(item, false)}>{item.attempted ? '停止重试并移除' : '取消发送'}</Button>}
+              </div>
+            </article>
+          </div>
+        ))}
       </div>
       {state.jobs.some((j) => j.requests.length && !j.archived) && (
         <div className="bot-requests">
@@ -868,6 +871,7 @@ function Assistant({
             )}
         </div>
       )}
+      {outbox.error && <Alert type="warning" message={outbox.error} />}
       {storageIssue && <Alert type="warning" message="无法保存草稿，刷新前请复制内容。" />}
       {fileIssue && !!files.length && <Alert type="warning" message="无法保存附件，刷新后需重新添加。" />}
       {missing && (
@@ -895,7 +899,7 @@ function Assistant({
         <div role="status" className="bot-activity">
           {
             {
-              thinking: '思考中…',
+              thinking: '已送达，等待助手处理…',
               answer: '正在生成回答…',
               report: '正在整理结果…',
             }[state.activity]

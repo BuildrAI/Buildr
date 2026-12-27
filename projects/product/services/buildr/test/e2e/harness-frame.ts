@@ -675,13 +675,13 @@ async function assistantJourney(url: string, scope: string) {
     const messagesRoute = '**/assistant/messages';
     await page.route(messagesRoute, route => route.fulfill({ status: 503, json: { error: { message: '测试发送失败' } } }), { times: 1 });
     const failed = page.waitForResponse(r => r.url().endsWith('/assistant/messages') && r.status() === 503);
+    const accepted = page.waitForResponse(r => r.url().endsWith('/assistant/messages') && r.request().method() === 'POST' && r.ok());
     await send.click();
     const retry = (await failed).request().postDataJSON();
     await page.locator('.bot-main textarea:enabled').first().waitFor();
-    assert.equal(await reference.isVisible(), true);
-    assert.equal(await input.inputValue(), '补充核查说明');
-    const accepted = page.waitForResponse(r => r.url().endsWith('/assistant/messages') && r.request().method() === 'POST');
-    await send.click();
+    await reference.waitFor({ state: 'detached' });
+    assert.equal(await input.inputValue(), '');
+    await input.fill('下一条普通消息');
     const response = await accepted;
     assert.ok(response.ok(), `${response.status()} ${await response.text()}`);
     const sent = response.request().postDataJSON();
@@ -692,7 +692,7 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(assistant.view().messages.find((event: { id: string }) => event.id === sent.id)?.goal, originalGoal);
     await reference.waitFor({ state: 'detached' });
     assert.equal(await search.inputValue(), '测试目标');
-    await input.fill('下一条普通消息');
+    assert.equal(await input.inputValue(), '下一条普通消息');
     const next = page.waitForResponse(r => r.url().endsWith('/assistant/messages') && r.request().method() === 'POST');
     await input.press('Enter');
     const response2 = await next;

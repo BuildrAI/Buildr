@@ -1,4 +1,4 @@
-import { recover, interrupted, trace } from './recovery';
+import { interrupted, trace } from './recovery';
 import { api } from '../../../api';
 import type { HarnessRequest } from '../../../../../buildr-harness-web/src/conversation';
 import type { WorkTask } from '../pages/DevelopmentWorkbenchPage';
@@ -83,26 +83,21 @@ export async function received(id: string) {
     'assistant/receipt?id=' + encodeURIComponent(id),
     AbortSignal.timeout(8000),
   ).catch((error) => {
-    trace('receipt',error);
+    trace('receipt', error);
     if (interrupted(error)) throw error;
-    throw Error('无法核对消息回执，草稿已保留。', { cause: error });
+    throw Error('无法核对消息回执。', { cause: error });
   });
   if (result?.id !== id || typeof result.accepted !== 'boolean') throw Error('无法核对消息回执。');
   return result.accepted;
 }
 export async function sendMessage(id: string, body: object) {
   const payload = JSON.stringify({ ...body, id });
-  await recover(
-    async () => {
-      const result = (await api(endpoint + 'assistant/messages', {
-        method: 'POST',
-        body: payload,
-        signal: AbortSignal.timeout(20000),
-      })) as { id: string };
-      if (result.id !== id) throw Error('消息回执不匹配，请核对后再发送。');
-    },
-    () => received(id),
-  );
+  const result = (await api(endpoint + 'assistant/messages', {
+    method: 'POST',
+    body: payload,
+    signal: AbortSignal.timeout(20000),
+  })) as { id: string };
+  if (result.id !== id) throw Error('消息回执不匹配，请核对后再发送。');
 }
 export const problem = (e: unknown) => (e instanceof Error ? e.message : '请求未成功，请刷新后核对。');
 export const phase = (job: Job) =>
@@ -151,19 +146,17 @@ async function modelImage(file: File) {
 }
 export async function uploadAttachment({ file, id, mimeType }: { file: File; id: string; mimeType: string }) {
   const preview = mimeType.startsWith('image/') ? await modelImage(file).catch(() => undefined) : undefined;
-  const result = (await recover(() =>
-    api(endpoint + 'assistant/attachments', {
-      signal: AbortSignal.timeout(120000),
-      method: 'POST',
-      headers: {
-        'content-type': 'application/octet-stream',
-        'x-attachment-name': encodeURIComponent(file.name),
-        'x-attachment-size': String(file.size),
-        'x-attachment-id': id,
-        'x-attachment-type': mimeType,
-      },
-      body: preview ? new Blob([file, preview]) : file,
-    }),
-  )) as { id: string };
+  const result = (await api(endpoint + 'assistant/attachments', {
+    signal: AbortSignal.timeout(120000),
+    method: 'POST',
+    headers: {
+      'content-type': 'application/octet-stream',
+      'x-attachment-name': encodeURIComponent(file.name),
+      'x-attachment-size': String(file.size),
+      'x-attachment-id': id,
+      'x-attachment-type': mimeType,
+    },
+    body: preview ? new Blob([file, preview]) : file,
+  })) as { id: string };
   if (result?.id !== id) throw Error('附件回执不匹配，请核对后再发送。');
 }

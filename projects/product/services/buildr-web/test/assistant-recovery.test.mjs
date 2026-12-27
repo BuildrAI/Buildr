@@ -98,3 +98,86 @@ test('诊断仅保留最近四十条无请求内容的事件', (t) => {
   assert.equal(events.at(-1).kind, 'restored');
   assert.doesNotMatch(raw, /secret|sensitive/);
 });
+
+import { deliver, queued } from '../src/features/workbench/assistant/outbox.ts';
+function queueHarness() {
+  let row = queued('stable', { text: '内容' }, [{ id: 'a' }, { id: 'b' }]);
+  const calls = [];
+  const api = {
+    received: async () => false,
+    upload: async (f) => {
+      calls.push(f.id);
+    },
+    send: async (id) => {
+      calls.push(id);
+    },
+  };
+  const run = () =>
+    deliver(
+      structuredClone(row),
+      async (prev, next) => {
+        if (row?.version !== prev.version) return false;
+        row = structuredClone(next);
+        return true;
+      },
+      api,
+    );
+  return {
+    api,
+    calls,
+    run,
+    get row() {
+      return row;
+    },
+    cancel() {
+      row = undefined;
+    },
+  };
+}
+test('持久快照恢复：仅续传未完成附件，丢回执后只核对', async () => {
+  const q = queueHarness();
+  const upload = q.api.upload;
+  q.api.upload = async (f) => {
+    await upload(f);
+    if (f.id === 'b') offline();
+  };
+  await q.run();
+  assert.equal(q.row.phase, 'waiting');
+  q.api.upload = upload;
+  q.api.send = async (id) => {
+    q.calls.push(id);
+    offline();
+  };
+  await q.run();
+  assert.equal(q.row.phase, 'waiting');
+  q.api.received = async (id) => id === 'stable';
+  await q.run();
+  assert.equal(q.row, undefined);
+  assert.deepEqual(q.calls, ['a', 'b', 'b', 'stable']);
+});
+test('上传期间取消后，旧执行不能恢复记录或提交', async () => {
+  const q = queueHarness();
+  q.api.upload = async () => q.cancel();
+  await q.run();
+  assert.equal(q.row, undefined);
+  assert.deepEqual(q.calls, []);
+});
+test('未确认回执不重放，过期不投递，明确拒绝保留原件', async () => {
+  const q = queueHarness();
+  q.api.received = offline;
+  await q.run();
+  assert.equal(q.row.phase, 'waiting');
+  q.row.until = 0;
+  q.api.received = async () => false;
+  await q.run();
+  assert.equal(q.row.phase, 'failed');
+  assert.deepEqual(q.calls, []);
+  q.row.until = Date.now() + 10000;
+  q.api.send = async () => {
+    throw Error('目标版本变化');
+  };
+  await q.run();
+  assert.equal(q.row.phase, 'failed');
+  assert.equal(q.row.files.length, 2);
+  assert.equal(q.row.error, '目标版本变化');
+});
