@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { get, type State } from './api';
+import { alignFeed, observeFeedLayout, trackFeedScroll } from './feed-scroll';
 import { locateFeed, type Destination, mergeFeed, type Page } from './feed-pages';
 
 function highlightMessage(node: HTMLElement) {
@@ -15,8 +16,8 @@ function highlightMessage(node: HTMLElement) {
 
 export function useAssistantFeed(state: State, active: boolean) {
   const scroll = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  const lastTop = useRef(0);
+  const content = useRef<HTMLDivElement>(null);
+  const position = useRef({ following: true, top: 0 });
   const request = useRef<AbortController | null>(null);
 
   const [failed, setFailed] = useState(false);
@@ -49,7 +50,7 @@ export function useAssistantFeed(state: State, active: boolean) {
         before => get<Page>('assistant/state' + (before ? '?before=' + before : ''), signal()));
       if (controller.signal.aborted) return;
       if (!found) return setHint('goal' in target ? '此目标暂无可定位的进展。' : '原消息已不可用。');
-      follow.current = false;
+      position.current.following = false;
       flushSync(() => {
         show();
         setHint('');
@@ -64,6 +65,7 @@ export function useAssistantFeed(state: State, active: boolean) {
       const node = scroll.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(found.id)}"] > .bot-message`);
       if (!node) return setHint('原消息已不可用。');
       node.scrollIntoView({ block: node.offsetHeight > scroll.current!.clientHeight ? 'start' : 'center', behavior: 'instant' });
+      position.current.top = scroll.current!.scrollTop;
       highlight.current?.cancel();
       const animation = highlightMessage(node);
       highlight.current = animation;
@@ -86,7 +88,7 @@ export function useAssistantFeed(state: State, active: boolean) {
       );
       if (controller.signal.aborted) return;
       if (older.earlier && !(older.messages[0]?.seq < before)) throw new Error('历史游标未前进');
-      const node = scroll.current?.querySelector(':scope > .bubble-row');
+      const node = content.current?.querySelector(':scope > .bubble-row');
       const top = node?.getBoundingClientRect().top;
       // Commit before another wheel event; measure at response time, not request time.
       flushSync(() => {
@@ -103,7 +105,7 @@ export function useAssistantFeed(state: State, active: boolean) {
       const el = scroll.current;
       if (el && node?.isConnected && top !== undefined) {
         el.scrollTop += node.getBoundingClientRect().top - top;
-        lastTop.current = el.scrollTop;
+        position.current.top = el.scrollTop;
       }
     } catch {
       if (!controller.signal.aborted) setFailed(true);
@@ -124,25 +126,11 @@ export function useAssistantFeed(state: State, active: boolean) {
 
   useLayoutEffect(() => {
     const el = scroll.current;
-    if (!active || !el) return;
-    const observer = new ResizeObserver(() => {
-      if (follow.current && el.clientHeight) {
-        el.scrollTop = el.scrollHeight;
-        lastTop.current = el.scrollTop;
-      }
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
+    if (!active || !el || !content.current) return;
+    return observeFeedLayout(el, content.current, position.current);
   }, [active]);
 
   const tail = page.messages.at(-1)?.seq;
-  useLayoutEffect(() => {
-    const el = scroll.current;
-    if (!active || !el) return;
-    if (follow.current) el.scrollTop = el.scrollHeight;
-    lastTop.current = el.scrollTop;
-  }, [active, tail, state.pending]);
-
   useLayoutEffect(() => {
     const el = scroll.current;
     if (!active || !el || !el.clientHeight) return;
@@ -150,7 +138,7 @@ export function useAssistantFeed(state: State, active: boolean) {
       if (
         !failed &&
         el.clientHeight &&
-        (el.scrollHeight <= el.clientHeight || (!follow.current && el.scrollTop <= el.clientHeight))
+        (el.scrollHeight <= el.clientHeight || (!position.current.following && el.scrollTop <= el.clientHeight))
       )
         void load();
     });
@@ -158,11 +146,15 @@ export function useAssistantFeed(state: State, active: boolean) {
   }, [active, before, page.earlier, tail, failed]);
 
   function onScroll() {
-    const el = scroll.current!;
-    const up = el.scrollTop < lastTop.current;
-    lastTop.current = el.scrollTop;
-    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    const el = scroll.current;
+    if (!active || !el?.clientHeight) return;
+    const up = trackFeedScroll(el, position.current);
     if (up && !failed && el.scrollTop <= el.clientHeight) void load();
   }
-  return { jump, revealed, hint, scroll, follow, onScroll, events: page.messages, failed, retry: load };
+  function resumeFollowing() {
+    position.current.following = true;
+    const el = scroll.current;
+    if (active && el) alignFeed(el, position.current);
+  }
+  return { jump, revealed, hint, scroll, content, onScroll, resumeFollowing, events: page.messages, failed, retry: load };
 }

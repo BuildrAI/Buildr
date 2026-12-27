@@ -558,7 +558,8 @@ function Assistant({
       live = false;
     };
   }, [saved]);
-  const { scroll, follow, events, onScroll, failed, retry, jump, revealed, hint } = useAssistantFeed(state, active);
+  const { scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
+    useAssistantFeed(state, active);
   const [source, readSource] = useState<{ text: string; id: string }[]>(),
     [evidenceModalJobId, setEvidenceModalJobId] = useState<string>();
   const attempt = useRef(saved.attempt),
@@ -798,7 +799,6 @@ function Assistant({
     resume(undefined);
     refer(undefined);
     fail('');
-    follow.current = true;
   };
   // Legacy drafts are observation-only until the user explicitly submits.
   useEffect(() => {
@@ -864,6 +864,7 @@ function Assistant({
         storageFail(!saveDraft(webProfile(), { ...current, attempt: attempt.current }));
       });
       writeOptionalPreference(prefs, JSON.stringify(options));
+      resumeFollowing();
       clearSent();
       requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
     });
@@ -912,10 +913,6 @@ function Assistant({
   };
 
   const pending = outbox.items.filter(item => !events.some(event => event.id === item.id));
-  const tailId = pending.at(-1)?.id;
-  useLayoutEffect(() => {
-    if (active && tailId && follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [active, tailId, follow, scroll]);
   const mainPane = (
     <section className="bot-main">
       <header className="bot-bar">
@@ -951,74 +948,76 @@ function Assistant({
         aria-label="助手消息"
         onScroll={onScroll}
       >
-        {!events.length && !pending.length && (
-          <div className="bot-welcome">
-            <RobotOutlined />
-            <h2>想完成什么？</h2>
-            <p>直接提问、粘贴截图，或告诉我想完成的工作。</p>
-          </div>
-        )}
-        {events
-          .filter((event) => event.id === revealed || event.role !== 'notice' || (!event.task && !event.goal))
-          .map((event) => (
-            <div key={event.id} data-message-id={event.id} className={'bubble-row ' + event.role}>
-              <article className={'bot-message ' + event.role}>
-                {event.reference && (
-                  <button type="button" className="bot-quote" title="定位原消息" onClick={() => locate({ id: event.reference!.id })}>
-                    {event.reference.role === 'user' ? '你' : '助手'}：{event.reference.text}{' '}
-                    {event.reference.files.join('、')}
-                  </button>
+        <div ref={content}>
+          {!events.length && !pending.length && (
+            <div className="bot-welcome">
+              <RobotOutlined />
+              <h2>想完成什么？</h2>
+              <p>直接提问、粘贴截图，或告诉我想完成的工作。</p>
+            </div>
+          )}
+          {events
+            .filter((event) => event.id === revealed || event.role !== 'notice' || (!event.task && !event.goal))
+            .map((event) => (
+              <div key={event.id} data-message-id={event.id} className={'bubble-row ' + event.role}>
+                <article className={'bot-message ' + event.role}>
+                  {event.reference && (
+                    <button type="button" className="bot-quote" title="定位原消息" onClick={() => locate({ id: event.reference!.id })}>
+                      {event.reference.role === 'user' ? '你' : '助手'}：{event.reference.text}{' '}
+                      {event.reference.files.join('、')}
+                    </button>
+                  )}
+                  {(event.quote || event.quoteId) && (
+                    <button type="button" className="bot-quote" title="定位原消息" onClick={() => locate({ id: event.quoteId ?? '' })}>
+                      你：{event.quote || '附件消息'}
+                    </button>
+                  )}
+                  <div className="bubble-content">
+                    {event.role === 'assistant' ? <AssistantReply text={event.text} /> : event.text}
+                  </div>
+                  {event.attachments?.length ? (
+                    <MessageAttachments messageId={event.id} attachments={event.attachments} />
+                  ) : (
+                    event.fileName && <small>附件：{event.fileName}</small>
+                  )}
+                </article>
+                {event.role !== 'notice' && (
+                  <BubbleActions
+                    item={event}
+                    disabled={busy || referencing}
+                    inspect={() => {
+                      inspectGoal(event.goal);
+                      switchTab('goals');
+                    }}
+                    reply={(summary) =>
+                      void perform(async () => {
+                        // Quoting only supplies message context; never bind the source message's goal.
+                        select(undefined);
+                        resume(undefined);
+                        refer(undefined);
+                        setReview(false);
+                        setReply({ id: event.id, summary });
+                        requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
+                      })
+                    }
+                  />
                 )}
-                {(event.quote || event.quoteId) && (
-                  <button type="button" className="bot-quote" title="定位原消息" onClick={() => locate({ id: event.quoteId ?? '' })}>
-                    你：{event.quote || '附件消息'}
-                  </button>
-                )}
-                <div className="bubble-content">
-                  {event.role === 'assistant' ? <AssistantReply text={event.text} /> : event.text}
+              </div>
+            ))}
+          {pending.map(item => (
+            <div key={item.id} className="bubble-row user">
+              <article className="bot-message user">
+                <div className="bubble-content">{item.body.text}</div>
+                {!!item.files.length && <small>附件：{item.files.map(f => f.name).join('、')}</small>}
+                <div role="status" className="bot-line">
+                  <small>{({queued: '等待发送', uploading: '正在上传附件', sending: '发送中', waiting: item.attempted ? '正在核对送达回执' : item.retryUploadAt ? '附件上传中断，等待重试' : '等待连接，恢复后自动发送', failed: (item.attempted ? '发送未确认：' : '未发送：') + item.error})[item.phase]}</small>
+                  {item.phase === 'failed' && <Button size="small" type="link" onClick={() => void outbox.action(item, true)}>重试</Button>}
+                  {item.phase !== 'sending' && <Button size="small" type="text" onClick={() => void outbox.action(item, false)}>{item.attempted ? '停止重试并移除' : '取消发送'}</Button>}
                 </div>
-                {event.attachments?.length ? (
-                  <MessageAttachments messageId={event.id} attachments={event.attachments} />
-                ) : (
-                  event.fileName && <small>附件：{event.fileName}</small>
-                )}
               </article>
-              {event.role !== 'notice' && (
-                <BubbleActions
-                  item={event}
-                  disabled={busy || referencing}
-                  inspect={() => {
-                    inspectGoal(event.goal);
-                    switchTab('goals');
-                  }}
-                  reply={(summary) =>
-                    void perform(async () => {
-                      // Quoting only supplies message context; never bind the source message's goal.
-                      select(undefined);
-                      resume(undefined);
-                      refer(undefined);
-                      setReview(false);
-                      setReply({ id: event.id, summary });
-                      requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
-                    })
-                  }
-                />
-              )}
             </div>
           ))}
-        {pending.map(item => (
-          <div key={item.id} className="bubble-row user">
-            <article className="bot-message user">
-              <div className="bubble-content">{item.body.text}</div>
-              {!!item.files.length && <small>附件：{item.files.map(f => f.name).join('、')}</small>}
-              <div role="status" className="bot-line">
-                <small>{({queued: '等待发送', uploading: '正在上传附件', sending: '发送中', waiting: item.attempted ? '正在核对送达回执' : item.retryUploadAt ? '附件上传中断，等待重试' : '等待连接，恢复后自动发送', failed: (item.attempted ? '发送未确认：' : '未发送：') + item.error})[item.phase]}</small>
-                {item.phase === 'failed' && <Button size="small" type="link" onClick={() => void outbox.action(item, true)}>重试</Button>}
-                {item.phase !== 'sending' && <Button size="small" type="text" onClick={() => void outbox.action(item, false)}>{item.attempted ? '停止重试并移除' : '取消发送'}</Button>}
-              </div>
-            </article>
-          </div>
-        ))}
+        </div>
       </div>
       {state.jobs.some((j) => j.requests.length && !j.archived) && (
         <div className="bot-requests">
