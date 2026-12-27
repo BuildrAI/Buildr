@@ -204,8 +204,9 @@ export function createAssistant(
       ),
     };
   }
-  // User-only surface. Planner output never enters this command.
-  async function restore(input: {goal: string; revision: number; task?: string; version?: number}) {
+  // Both entry points use the same identity, revision and archive checks.
+  async function restore(input: {goal: string; revision: number; task?: string; version?: number}, current = () => true) {
+    requireThat(current(), '输入已变化，已停止恢复。', 409);
     requireThat(input && workTaskId.test(input.goal) && Number.isSafeInteger(input.revision), '请核对要恢复的目标。');
     if (input.task === undefined) return goals.restoreGoal(input.goal, input.revision);
     const job = store.get(input.task);
@@ -215,7 +216,7 @@ export function createAssistant(
       job.revision && goal.workspaceIds?.includes(job.scope) && scopes().includes(job.scope), '请先恢复目标，并核对原会话。', 409);
     const c = (await connect()).conversations;
     const v = await c.read(job.scope, job.conversation, {limit:1, compactTools:true});
-    requireThat(v.archived && v.id === job.conversation && v.workspaceId === job.scope && v.revision === job.revision &&
+    requireThat(current() && scopes().includes(job.scope) && v.archived && v.id === job.conversation && v.workspaceId === job.scope && v.revision === job.revision &&
       v.run?.id === job.run && goals.read(job.goal).revision === goal.revision && store.get(job.id).version === job.version,
       '原会话或目标已变化，未恢复。', 409);
     const restored = await c.update(job.scope, v.id, {expectedRevision:v.revision, archived:false, hidden:false});
@@ -439,7 +440,7 @@ export function createAssistant(
         const prepared = activity('thinking');
         planning = ready()
           .finally(prepared)
-          .then((port) => (stopped ? undefined : planBatch(store, goals, port, names(), descriptions())))
+          .then((port) => (stopped ? undefined : planBatch(store, goals, port, restore, names(), descriptions())))
           .catch(problem)
           .finally(() => {
             planning = undefined;

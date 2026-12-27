@@ -384,6 +384,9 @@ export function assistantStore(root: () => string) {
         ids.map((id) => decode<Event>(db.prepare('SELECT body FROM messages WHERE id=?').get(id)!)),
       );
     },
+    restoreResult(message: string, goal: string, text: string) {
+      use(true, db => append(db, { id: `restore:${message}`, role: 'assistant', goal, text, quoteId: message }));
+    },
     inbox() {
       return use(false, (db) => ({
         stamp: stamp(db),

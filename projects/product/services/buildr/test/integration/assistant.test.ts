@@ -43,6 +43,7 @@ function fixture(t: TestContext) {
       if(body.hidden && controls.fail===id)throw new Error('lost');
       controls.onVisibility?.(body.hidden);
       Object.assign(v,{hidden:body.hidden,archived:body.archived,revision:randomUUID()});
+      if (!body.archived && controls.lostRestore) throw new Error('lost restore response');
       return structuredClone(v);
     },
     async addDraftImage(_: string, id: string, body: any) {
@@ -152,6 +153,7 @@ function fixture(t: TestContext) {
       if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
         controls.interrupt?.();
         return JSON.stringify({
+          restore: controls.restore,
           lifecycle:controls.lifecycle,
           lifecycles:controls.lifecycles,
           actions: controls.actions,
@@ -2344,15 +2346,104 @@ for (const reused of [false,true]) test(`旧归档仅封存未变化的原会话
   assert.equal(!!store.get(job.id).sealed,!reused);
 });
 
-test('只有用户恢复目标再恢复指定会话才能重新调度，恢复本身不发送', async t => {
-  const {app,input,steps,views,controls,goals,calls,action}=fixture(t);
-  app.accept(input()); await steps(2);
-  const v=[...views.values()][0]; v.run.status='completed';v.revision=randomUUID();await steps(6);
+async function archivedFixture(t: TestContext, multiple = false) {
+  const f = fixture(t);
+  const {app,input,steps,views,controls,goals}=f;
+  const scopes = multiple ? [f.scope,f.other] : [f.scope];
+  if (multiple) controls.actions = [f.action(),f.action(f.other)];
+  app.accept(input('核对说明',scopes)); await steps(2);
+  const v=[...views.values()][0];
+  for (const view of views.values()) {view.run.status='completed';view.revision=randomUUID();}
+  await steps(6);
   const goal=goals.read(app.view().jobs[0]!.goal);
   controls.lifecycle={goal:goal.id,mode:'finish'};controls.actions=[];controls.review={archiveReady:true};
-  app.accept({...input('收尾归档'),goal:goal.id,goalRevision:goal.revision});await steps(7);
+  app.accept({...input('收尾归档',scopes),goal:goal.id,goalRevision:goal.revision});await steps(7);
   const closed=goals.read(goal.id), job=app.view().jobs[0]!;
   assert.equal(closed.status,'completed');
+  controls.lifecycle=undefined;
+  return {...f,closed,job,v,goal};
+}
+
+test('主聊一次恢复原目标和任务，不重放，后续新要求仍进入原会话', async t => {
+  const {app,input,steps,controls,goals,closed,job,v,calls,prompts,action}=await archivedFixture(t);
+  const message={...input('恢复完善说明目标和原任务',[]),routing:'task' as const, executor:undefined};
+  controls.restore={message:message.id,goal:closed.id,tasks:[job.id]};
+  app.accept(message);await steps(5);
+  assert.ok(prompts.slice(-2).every(p=>p.includes('"restorable":[{"id":"'+closed.id)));
+  assert.equal(goals.read(closed.id).status,'active');
+  assert.equal(v.archived,false);
+  assert.equal(calls.length,1);
+  assert.match(app.view().messages.at(-1)!.text,/已恢复任务/);
+  app.accept(message);await steps(2);
+  assert.equal(calls.length,1);
+  controls.restore=undefined;
+  controls.actions=[{...action(),kind:'continue',goal:closed.id,task:job.id}];
+  app.accept(input('继续修改'));await steps(3);
+  assert.equal(calls.length,2);assert.equal(app.view().jobs[0]!.conversation,v.id);
+});
+
+test('主聊拒绝否定、越界、混合派发和错误身份，只恢复目标后可补恢复任务', async t => {
+  const {app,input,steps,controls,goals,closed,job,v,calls,other,action}=await archivedFixture(t);
+  async function request(text:string,tasks:string[],scopes?:string[]) {
+    const message=input(text,scopes);
+    controls.restore={message:message.id,goal:closed.id,tasks};
+    app.accept(message);await steps(3);
+  }
+  await request('不要恢复原目标',[job.id]);
+  await request('恢复原任务',[job.id],[other]);
+  await request('恢复原任务',[randomUUID()]);
+  controls.actions=[action()];await request('恢复并派发',[job.id]);controls.actions=[];
+  assert.equal(goals.read(closed.id).status,'completed');
+  await request('只恢复原目标，不要恢复任务',[job.id]);
+  assert.equal(goals.read(closed.id).status,'completed');
+  await request('只恢复原目标，不要恢复任务',[]);
+  assert.equal(goals.read(closed.id).status,'active');assert.ok(v.archived);
+  await request('恢复原任务',[job.id]);
+  assert.equal(v.archived,false);assert.equal(calls.length,1);
+});
+
+test('同一目标只解封点名的任务，其余会话继续归档', async t => {
+  const {app,input,steps,controls,closed,job,views,calls,scope,other}=await archivedFixture(t,true);
+  const message=input('恢复原目标和第一个任务',[scope,other]);
+  controls.restore={message:message.id,goal:closed.id,tasks:[job.id]};
+  app.accept(message);await steps(5);
+  assert.equal(views.size,2);
+  for (const view of views.values()) assert.equal(view.archived,view.id!==job.conversation);
+  assert.equal(calls.length,2);
+});
+
+test('恢复原会话回执丢失时，重启不重放', async t => {
+  const { app, input, steps, controls, closed, job, v, calls, open } = await archivedFixture(t);
+  const message = input('恢复原目标与任务');
+  controls.restore = { message: message.id, goal: closed.id, tasks: [job.id] };
+  controls.lostRestore = true;
+  let writes = 0;
+  controls.onVisibility = () => writes++;
+  app.accept(message);
+  await steps(3);
+  assert.equal(v.archived, false);
+  assert.match(app.view().messages.at(-1)!.text, /已恢复目标.*未确认.*任务/);
+  const reboot = open();
+  reboot.accept(message);
+  await reboot.step();
+  assert.equal(writes, 1);
+  assert.equal(calls.length, 1);
+});
+
+test('主聊恢复中原会话版本冲突保留目标，不重试', async t => {
+  const {app,input,steps,controls,goals,closed,job,v,calls}=await archivedFixture(t);
+  const message=input('恢复原目标与任务');
+  controls.restore={message:message.id,goal:closed.id,tasks:[job.id]};
+  const revision=v.revision;v.revision=randomUUID();
+  app.accept(message);await steps(3);
+  assert.equal(goals.read(closed.id).status,'active');
+  assert.match(app.view().messages.at(-1)!.text,/已恢复目标.*未确认/);
+  v.revision=revision;await steps(5);
+  assert.ok(v.archived);assert.equal(calls.length,1);
+});
+
+test('详情页恢复目标再恢复指定会话才能重新调度，恢复本身不发送', async t => {
+  const {app,input,steps,controls,goals,closed,job,v,calls,action,goal}=await archivedFixture(t);
   const request={goal:goal.id, revision:closed.revision, task:job.id, version:job.version};
   await assert.rejects(app.restore(request),/先恢复目标/);
   await assert.rejects(app.restore({goal:goal.id,revision:goal.revision}),/已变化/);

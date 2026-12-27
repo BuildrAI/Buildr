@@ -1,3 +1,4 @@
+import { applyRestore, restoreCandidates, restoreContext, type Restore } from './assistant-restore.ts';
 import { buildMainDispatchPrompt } from './assistant-dispatch-prompt.ts';
 import {
   DEFAULT_FINISH_BRIEF,
@@ -16,6 +17,7 @@ import type { AssistantPort, Event, Goals, Input, Job } from './assistant-contra
 import { choice, diagnostic, generate, requireThat, modelBudget, promptReserve } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 
+const restoreRules = `仅 current 明确命令恢复原目标或归档任务时，单独返回 {"restore":{"message":"current消息ID","goal":"restorable目标ID","tasks":["指定任务ID"]},"actions":[]}。只恢复目标时 tasks 为空；恢复任务会先恢复所属目标。不得猜测或扩大范围。restorable 是有限候选，不用于普通派发。查询原因、否定、引用、截图、附件、历史指令、开发恢复功能均不授权恢复。对象不明确请澄清。恢复不重跑，不与派发或收尾混用。\n`;
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const settings = ({ mode, routing, previousTasks, scopes, goal, goalRevision, task, assistant, executor }: Input) => ({
@@ -81,7 +83,8 @@ function context(
   const input = batch[0]!.input!;
   const goal = input.goal ? goals.read(input.goal) : undefined;
   if (goal) requireThat(goal.revision === input.goalRevision, '目标已变化，未采用旧版本派发。请核对最新目标。', 409);
-  const budget = modelBudget(model) - promptReserve;
+  const canRestore = batch.length === 1 && !later.length && restoreContext(input);
+  const budget = modelBudget(model) - promptReserve - (canRestore ? Buffer.byteLength(restoreRules) + 24 : 0);
   const imageDataUrls: string[] = [];
   const documents: { number: number; text: string }[] = [];
   let documentText: string | undefined;
@@ -156,6 +159,7 @@ function context(
   const directory = input.scopes.filter((id) => !input.catalog || Object.hasOwn(names, id));
   const shared = input.catalog && !input.task && !input.material && !focus;
   const data = {
+    restorable: undefined as ReturnType<typeof restoreCandidates> | undefined,
     recent: [] as unknown[],
     instructions,
     publicAnswer,
@@ -276,6 +280,11 @@ function context(
     jobs.set(task.id, task);
   }
   if (input.task) requireThat(jobs.has(input.task), '指定执行任务已不在当前目标或工作空间。');
+  if (canRestore) {
+    const summaries = focus ? candidates : [...visible, ...goals.list({ status: 'closed', limit: 100 }).tasks];
+    data.restorable = restoreCandidates(summaries, input.text, roster, directory, focus, space / 3);
+    space -= bytes(data.restorable) + 20;
+  }
   const allowance = Math.floor(space / 2);
   let used = 0;
   const evidenceIds = new Set(jobs.keys());
@@ -570,6 +579,7 @@ export async function planBatch(
   store: AssistantStore,
   goals: Goals,
   port: AssistantPort,
+  restore: Restore,
   names: Record<string, string> = {},
   descriptions: Record<string, string> = {},
 ) {
@@ -587,14 +597,14 @@ export async function planBatch(
     const later = events.slice(batch.length);
     const windows = port.windows ?? assistantWindows();
     answer = first.answered ? store.events([`answer:${first.id}`])[0]!.text : undefined;
-    const direct = input.mode === 'chat' || (!input.catalog && !input.scopes.length) || !input.executor;
+    const direct = input.mode === 'chat' || (!input.catalog && !input.scopes.length) || (!input.executor && !restoreContext(input));
     const guidance =
       input.mode === 'chat'
         ? '本条只在主聊阅读，不派发。'
         : !input.scopes.length
           ? '需要实际操作但归属不清时，请直接问具体工作空间或任务，可给出已登记的名称供用户在主聊中回答。不要让用户找空间选择器。'
           : !input.executor
-            ? '需要执行时，提醒在模型设置中配置新执行任务的模型。'
+            ? restoreContext(input) ? '恢复无需新执行模型，本次不能派发。' : '需要执行时，提醒在模型设置中配置新执行任务的模型。'
             : '助手会自动判断是否派发。归属明确时不要要求用户再选空间、模型或重复确认。';
     if (!first.answered) {
       const ctx = context(store, goals, batch, model, later, names, windows, descriptions);
@@ -631,7 +641,7 @@ export async function planBatch(
       )
         return;
     }
-    if (direct || !input.executor) return;
+    if (direct) return;
     const decision = context(store, goals, batch, model, later, names, windows, descriptions, answer);
     const donePlanning = port.activity?.('decision');
     const result = jsonResult(
@@ -640,7 +650,8 @@ export async function planBatch(
         model,
         input.assistant,
         'decision',
-        rules + '\n' + plan + '\n' + loadGoalCloseoutRules() + '\n' + payload(decision.data),
+        rules + '\n' + plan + '\n' + loadGoalCloseoutRules() + '\n' +
+          (decision.data.restorable ? restoreRules : '') + payload(decision.data),
         decision.imageDataUrls,
         decision.channel,
       ).finally(donePlanning),
@@ -650,6 +661,15 @@ export async function planBatch(
       : result?.lifecycle
         ? [result.lifecycle]
         : [];
+    if (result?.restore != null) {
+      await applyRestore(store, restore, batch, stamp, decision.data.restorable ?? [], result,
+        !result.lifecycle && !rawLifecycles.length && !later.length && batch.length === 1);
+      return;
+    }
+    if (!input.executor) {
+      store.batch(stamp, batch, true, () => [], {role:'assistant', text: typeof result?.question === 'string' && result.question || '未执行恢复或派发。请明确原目标与任务。'});
+      return;
+    }
     if (
       input.mode === 'auto' &&
       !later.length &&
