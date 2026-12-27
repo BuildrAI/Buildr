@@ -26,6 +26,11 @@ export type Input = {
   forwardFile?: true;
   material?: string;
 };
+// Only unpinned catalogue text can be routed independently of the UI context.
+export function isGoalHint(input: Input) {
+  return !!input.goal && !!input.catalog && input.mode === 'auto' && !input.task && !input.material &&
+    !input.file && !input.files?.length && !input.attachmentIds?.length && !input.previousTasks;
+}
 export type Event = {
   reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };
   quote?: string;

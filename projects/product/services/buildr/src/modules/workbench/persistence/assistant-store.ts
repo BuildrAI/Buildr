@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Event, Input, Job, ExecutionReceipt } from '../domain/assistant.ts';
-import { applyInstruction, requireThat } from '../domain/assistant.ts';
+import { applyInstruction, isGoalHint, requireThat } from '../domain/assistant.ts';
 
 /** Only orchestration lives here. Goals and conversation histories have their own owners. */
 export function assistantStore(root: () => string) {
@@ -216,7 +216,7 @@ export function assistantStore(root: () => string) {
         for (const job of jobs(db)) {
           if (
             job.phase !== 'queued' ||
-            (input.catalog && !input.task && !input.goal) ||
+            (input.catalog && !input.task && (!input.goal || isGoalHint(input))) ||
             (input.previousTasks
               ? !input.previousTasks.includes(job.id)
               : input.task
@@ -239,7 +239,7 @@ export function assistantStore(root: () => string) {
           role: 'user',
           at: Date.now(),
           text: input.text,
-          goal: input.goal,
+          goal: isGoalHint(input) ? undefined : input.goal,
           task: input.task,
         };
         db.prepare('INSERT INTO messages (id,body,digest,pending,data) VALUES (?,?,?,1,?)').run(
@@ -260,6 +260,12 @@ export function assistantStore(root: () => string) {
         for (const row of rows) {
           const event = decode<Event>(row);
           const next = event.input!;
+          if (isGoalHint(next)) {
+            // The input retains the original hint even after planning. Only the
+            // committed instruction belongs to the target, not a failed answer.
+            if (next.instructionGoal === job.goal) return true;
+            continue;
+          }
           if (next.catalog && !next.goal && !next.task && event.goal !== job.goal) continue;
           if (
             next.previousTasks
@@ -323,7 +329,13 @@ export function assistantStore(root: () => string) {
         return {
           messages,
           earlier: rows.length > 100,
-          jobs: jobs(db),
+          jobs: jobs(db).map(job => ({
+            ...job,
+            executionCompleted: job.phase === 'blocked' && !!job.run && job.checkedRun === job.run &&
+              !job.priorRequest && hasReceipts(db) && !!db.prepare(`SELECT 1 FROM assistant_receipts
+                WHERE task=? AND conversation=? AND run=? AND json_extract(body,'$.status')='completed'
+                AND length(trim(json_extract(body,'$.final')))>0`).get(job.id, job.conversation ?? '', job.run),
+          })),
           thinking: !!db
             .prepare(`SELECT 1 FROM messages WHERE pending=1 AND json_extract(body,'$.answered') IS NOT 1 LIMIT 1`)
             .get(),

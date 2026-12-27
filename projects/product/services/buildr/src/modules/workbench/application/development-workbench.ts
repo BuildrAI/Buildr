@@ -708,7 +708,6 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       ...current,
       title: value.title === undefined ? current.title : text(value.title, 160, '标题'),
       expected: value.expected === undefined ? current.expected : text(value.expected, 10000, '预期结果'),
-      progressMessage: value.progress === undefined ? current.progressMessage : source,
       progress: value.progress === undefined ? current.progress : text(value.progress, 10000, '进展', true),
       nextStep: value.nextStep === undefined ? current.nextStep : text(value.nextStep, 10000, '下一步', true),
       status, attention, links, executionSessions, delivery,
@@ -717,6 +716,10 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       materials: updateMaterials(current.materials, value),
       ...(resultSummary ? { result: { summary: resultSummary } } : {}),
     };
+    if (value.progress !== undefined) {
+      if (source) task.progressMessage = source;
+      else delete task.progressMessage;
+    }
     return saveUpdate(current, task);
   }
 

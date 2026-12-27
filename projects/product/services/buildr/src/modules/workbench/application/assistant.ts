@@ -168,7 +168,7 @@ export function createAssistant(
         }) => ({
           ...job,
           canRecheck:
-            job.phase === 'blocked' &&
+            job.executionCompleted &&
             !job.paused &&
             !job.replacedBy &&
             !priorRequest &&
