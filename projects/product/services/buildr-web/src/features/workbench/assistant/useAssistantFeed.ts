@@ -3,6 +3,22 @@ import { flushSync } from 'react-dom';
 import { get, type State } from './api';
 import { locateFeed, type Destination, mergeFeed, type Page } from './feed-pages';
 
+function highlightMessage(node: HTMLElement) {
+  // A one-shot animation cannot restart when a hidden pane becomes visible again.
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const still = { outline: '2px solid #21936c' };
+    return node.animate([still, still], 1400);
+  }
+  const clear = '0 0 0 2px transparent, inset 0 0 0 100vmax transparent';
+  const glow = '0 0 0 2px #21936c99, inset 0 0 0 100vmax #49c99414';
+  return node.animate([
+    { boxShadow: clear, easing: 'ease-out' },
+    { boxShadow: glow, offset: 0.14 },
+    { boxShadow: glow, offset: 0.3, easing: 'ease-in-out' },
+    { boxShadow: clear },
+  ], 1400);
+}
+
 export function useAssistantFeed(state: State, active: boolean) {
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -16,6 +32,7 @@ export function useAssistantFeed(state: State, active: boolean) {
     setLatest(state);
     setPage(mergeFeed(page, state));
   }
+  const highlight = useRef<Animation | null>(null);
   const navigation = useRef<AbortController | null>(null);
   const [revealed, reveal] = useState<string>();
   const [hint, setHint] = useState('');
@@ -53,9 +70,12 @@ export function useAssistantFeed(state: State, active: boolean) {
       const node = scroll.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(found.id)}"] > .bot-message`);
       if (!node) return setHint('原消息已不可用。');
       node.scrollIntoView({ block: node.offsetHeight > scroll.current!.clientHeight ? 'start' : 'center', behavior: 'instant' });
-      node.classList.remove('bot-highlight');
-      void node.offsetWidth;
-      node.classList.add('bot-highlight');
+      highlight.current?.cancel();
+      const animation = highlightMessage(node);
+      highlight.current = animation;
+      animation.onfinish = () => {
+        if (highlight.current === animation) highlight.current = null;
+      };
     } catch {
       if (!controller.signal.aborted) setHint('定位失败，请重新点击。');
     }
@@ -99,6 +119,8 @@ export function useAssistantFeed(state: State, active: boolean) {
   }
   useLayoutEffect(
     () => () => {
+      highlight.current?.cancel();
+      highlight.current = null;
       navigation.current?.abort();
       request.current?.abort();
       request.current = null;

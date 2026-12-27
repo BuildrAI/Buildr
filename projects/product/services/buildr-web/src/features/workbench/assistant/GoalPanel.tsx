@@ -510,9 +510,8 @@ export function GoalPanel(props: Props) {
               <>
                 {goal.progress && (
                   <>
-                    <h4>进展记录</h4>
+                    <h4 className="goal-progress-heading">进展记录{jumpButton(goal.progressMessage)}</h4>
                     <WorkbenchMarkdown text={goal.progress} />
-                    {jumpButton(goal.progressMessage)}
                   </>
                 )}
                 {goal.nextStep && (
@@ -526,12 +525,14 @@ export function GoalPanel(props: Props) {
                 {!timeline.length && !historyError && <p className="bot-muted">{historical ? '暂无近期动态' : '正在加载…'}</p>}
                 {timeline.map((event) => (
                   <article className="goal-update" key={event.id}>
-                    <time>
-                      {time(event.at)} ·{' '}
-                      {list.find((j) => j.id === event.task)?.title || (event.role === 'user' ? '我的要求' : '助手')}
-                    </time>
+                    <div className="goal-update-meta">
+                      <time>
+                        {time(event.at)} ·{' '}
+                        {list.find((j) => j.id === event.task)?.title || (event.role === 'user' ? '我的要求' : '助手')}
+                      </time>
+                      {jumpButton(event.id)}
+                    </div>
                     <WorkbenchMarkdown text={event.text} maxHeight={180} />
-                    {jumpButton(event.id)}
                   </article>
                 ))}
                 {historical?.earlier && <Button type="link" onClick={() => setBefore(historical.messages.at(-1)?.seq)}>更早动态</Button>}
