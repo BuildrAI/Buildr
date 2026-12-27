@@ -643,7 +643,7 @@
   gap: 5px;
   white-space: nowrap;
   color: #207251;
-  font-size: 12px;
+  font-size: var(--font-size-secondary);
 }
 .goal-peek small {
   margin-right: auto;
@@ -652,7 +652,7 @@
 }
 .goal-peek button > div {
   color: #53665c;
-  font-size: 13px;
+  font-size: var(--font-size-body);
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
