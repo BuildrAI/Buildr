@@ -45,10 +45,11 @@ function fixture(t: TestContext) {
       return structuredClone(v);
     },
     async addDraftImage(_: string, id: string, body: any) {
-      controls.uploads.push(body);
+      controls.uploads.push({ ...body, draftId: id });
+      const owned = controls.uploads.filter((u: any) => !u.draftId || u.draftId === id);
       return {
-        revision: `r${controls.uploads.length + 1}`,
-        images: controls.uploads.map((_: unknown, i: number) => ({ id: `img${i}` })),
+        revision: `r${owned.length + 1}`,
+        images: owned.map((_: unknown, i: number) => ({ id: `img${i}` })),
       };
     },
     async addAttachment(_: string, id: string, body: any) {
@@ -201,7 +202,7 @@ test('决策期间改口使旧决定作废；越界决定三次失败不派发',
   await steps(4);
   assert.equal(calls.length, 0);
   assert.match(app.view().messages.at(-1)!.text, /三次.*工作空间/);
-  assert.ok(prompts.at(-1)!.includes('只讨论'));
+  assert.ok(prompts.filter((p) => p.includes('只返回 JSON')).at(-1)!.includes('只讨论'));
   assert.equal(app.view().pending, 0);
 });
 test('首次提交回执丢失后重启按原请求对账，结果只交付一次', async (t) => {
@@ -1961,4 +1962,54 @@ test('派发指令将梳理后指令置顶，首轮发完整规则而续办/自�
   assert.match(calls[3]!.text, /### 直接介入记录/);
   assert.match(calls[3]!.text, /重点关注登录态/);
   assert.match(calls[3]!.text, /### 调度规则/);
+});
+
+test('目录模式下同一份本轮附件可按内容相关性分配给多个任务，无需附件的任务不附带', async (t) => {
+  const { app, input, controls, action, calls, steps, scope, other } = fixture(t);
+  const png = (tail: string) => ({
+    name: 'combined.png',
+    mimeType: 'image/png',
+    data: Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(tail, 'hex')]).toString('base64'),
+  });
+  const shared = png('01020304');
+  Object.assign(controls, {
+    names: { [scope]: 'Cindy', [other]: 'Buildr' },
+    images: true,
+    imagesSeen: [],
+    uploads: [],
+    actions: [
+      { ...action(other), title: '排查多问题', expected: '修复问题', taskTitle: '排查 Failed to fetch', brief: '结合截图定位报错', fileNumbers: [1] },
+      { ...action(other), title: '排查多问题', expected: '修复问题', taskTitle: '排查草稿丢失', brief: '结合截图核对输入框', fileNumbers: [1] },
+      { ...action(other), title: '排查多问题', expected: '修复问题', taskTitle: '排查列表条数', brief: '检查默认 5 条逻辑', fileNumbers: [] },
+    ],
+  });
+  app.accept({ ...input('同时排查这三个问题', []), routing: 'task', files: [shared] });
+  await steps(4);
+  assert.equal(app.view().jobs.length, 3);
+  assert.equal(calls.length, 3);
+  assert.equal(controls.uploads.length, 2);
+  const withImage = calls.filter((c) => c.attachmentIds?.length === 1);
+  const withoutImage = calls.filter((c) => !c.attachmentIds?.length);
+  assert.equal(withImage.length, 2);
+  assert.equal(withoutImage.length, 1);
+});
+
+test('决策校验失败时重试会反馈具体原因，最终停机通过助手自然语言答复说明', async (t) => {
+  const { app, input, controls, action, calls, steps, prompts } = fixture(t);
+  const files = [{ name: 'a.txt', mimeType: 'text/plain', data: Buffer.from('NOTE_CONTENT').toString('base64') }];
+  controls.actions = [{ ...action(), fileNumbers: [9] }];
+  app.accept({ ...input('请帮我排查', []), routing: 'task', files });
+  await steps(3);
+  assert.equal(calls.length, 0);
+  const decisionPrompts = prompts.filter((p) => p.includes('只返回 JSON'));
+  assert.equal(decisionPrompts.length, 3);
+  assert.doesNotMatch(decisionPrompts[0]!, /"previousFailure":/);
+  assert.match(decisionPrompts[1]!, /"previousFailure":"附件编号无效。"/);
+  assert.match(decisionPrompts[2]!, /"previousFailure":"附件编号无效。"/);
+  const explanationPrompt = prompts.at(-1)!;
+  assert.match(explanationPrompt, /尚未派发执行/);
+  assert.match(explanationPrompt, /附件编号无效。/);
+  const last = app.view().messages.at(-1)!;
+  assert.equal(last.role, 'assistant');
+  assert.ok(!app.view().messages.some((m) => m.role === 'notice' && m.text.includes('连续三次')));
 });

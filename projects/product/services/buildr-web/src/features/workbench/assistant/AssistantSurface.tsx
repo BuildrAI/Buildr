@@ -1,4 +1,5 @@
 import { BubbleActions, copiedBubble } from './BubbleActions';
+import { MessageAttachments } from './MessageAttachments';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Input, Modal, Select } from 'antd';
 import {
@@ -701,7 +702,11 @@ function Assistant({
                 <div className="bubble-content">
                   {event.role === 'assistant' ? <WorkbenchMarkdown text={event.text} /> : event.text}
                 </div>
-                {event.fileName && <small>附件：{event.fileName}</small>}
+                {event.attachments?.length ? (
+                  <MessageAttachments messageId={event.id} attachments={event.attachments} />
+                ) : (
+                  event.fileName && <small>附件：{event.fileName}</small>
+                )}
               </article>
               {event.role !== 'notice' && (
                 <BubbleActions

@@ -13,4 +13,5 @@ export {readConversationModelPreference} from './features/agent-conversations/co
 export {reasoningEffortLabel,reasoningEffortRank,sortReasoningEfforts} from './lib/model-picker';
 
 export {ConversationComposer} from './features/agent-conversations/ConversationComposer';
-export {attachmentMimeType,imageSelectionError,assistantAttachmentAccept} from './features/agent-conversations/conversation-images';
+export {ImageThumbnail} from './features/agent-conversations/ConversationImageInput';
+export {attachmentMimeType,imageSelectionError,assistantAttachmentAccept,conversationDocumentTypes} from './features/agent-conversations/conversation-images';

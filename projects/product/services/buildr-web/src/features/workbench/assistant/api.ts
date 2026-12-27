@@ -5,7 +5,7 @@ import type { WorkTask } from '../pages/DevelopmentWorkbenchPage';
 export type Message = {
   goalTitle?: string;
   reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };
-  attachments?: { name: string; mimeType: string }[];
+  attachments?: { name: string; mimeType: string; size?: number }[];
   quote?: string;
   seq: number;
   id: string;

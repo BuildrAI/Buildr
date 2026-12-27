@@ -126,7 +126,7 @@ export function createAssistant(
     const { messages, jobs, pending, earlier, thinking } = store.view(before);
     const titles = goals.titles([...new Set(messages.flatMap((m) => (m.goal ? [m.goal] : [])))]);
     return {
-      messages: messages.map(({ input, ...event }) => ({
+      messages: messages.map(({ input, lastError: _lastError, ...event }) => ({
         ...event,
         goalTitle: event.goal ? titles.get(event.goal) : undefined,
         attachments: input?.files ?? (input?.file ? [input.file] : undefined),
