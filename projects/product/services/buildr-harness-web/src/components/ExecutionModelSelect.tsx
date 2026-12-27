@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { readOptionalPreference, writeOptionalPreference } from '../lib/optional-preferences';
 import { executionModelPreferenceKey, executionModelDetailKey, executionModelGroups, executionModelReasoning, executionModelWithPreferences, selectedExecutionModel, type ExecutionModelOption } from '../lib/execution-model';
-import { nextServiceTier } from '../lib/model-picker.ts';
+import { isAcceleratedTier, nextServiceTier } from '../lib/model-picker.ts';
 import { ModelPicker } from './ModelPicker';
 import './execution-model-select.css';
 
@@ -52,7 +52,7 @@ export function ExecutionModelSelect({ id, options, disabled = false, pending = 
   const selected = useExecutionModelChoice(options);
   const tier = selected?.serviceTiers?.find(item => item.id === selected.serviceTier);
   const defaultTier = options.find(item => item.key === selected?.key)?.serviceTier;
-  const accelerated = !!(selected?.serviceTiers && selected.serviceTiers.length > 1 && tier && (tier.id === 'priority' || tier.id !== defaultTier));
+  const accelerated = isAcceleratedTier(selected?.serviceTiers, tier?.id, defaultTier);
   return <div className="execution-model-select">
     <ModelPicker compact popupPlacement="bottomLeft" id={id + '-model-menu'} selectedKey={selected?.key ?? ''} modelLabel={selected ? '执行模型：' + selected.label : '选择执行模型'} defaultLabel="选择执行模型"
       groups={executionModelGroups(options)} reasoning={executionModelReasoning(selected)} disabled={disabled || pending} unavailable={disabled || pending}

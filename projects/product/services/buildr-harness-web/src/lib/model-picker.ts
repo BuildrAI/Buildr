@@ -99,6 +99,13 @@ export function executionAgentName(provider:string):string {
 }
 
 
+/** Codex can default to priority; its standard tier is never accelerated. */
+export function isAcceleratedTier(tiers:ReadonlyArray<{id:string}>|undefined,current:string|undefined,fallback:string|undefined):boolean {
+  if(!tiers || tiers.length < 2 || !current || !tiers.some(tier=>tier.id===current))return false;
+  if(tiers.some(tier=>tier.id==='priority'))return current==='priority';
+  return current!==fallback;
+}
+
 /** Cycle only among tiers the selected model actually offers. */
 export function nextServiceTier(tiers:ReadonlyArray<{id:string}>|undefined,current:string|undefined,fallback:string|undefined):string|undefined {
   if(!tiers?.length)return current;

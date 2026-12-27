@@ -65,8 +65,11 @@ export function ModelPicker({selectedKey,modelLabel,defaultLabel='默认模型',
   </div>;
   return <Popover rootClassName="ac-panel-popup ac-model-popover" trigger="click" placement={popupPlacement} align={popupAlign} destroyOnHidden open={open&&!unavailable} onOpenChange={next=>{setOpen(next&&!unavailable);if(!next){setModelListOpen(false);setQuery('');}}} content={controls}>
     <Button ref={trigger} id={id} type="text" size="small" className={compact?'execution-model-trigger':'ac-model-trigger'} aria-label={compact?'选择执行模型':'模型与推理强度'} aria-haspopup="dialog" aria-expanded={open&&!unavailable}
-      title={modelLabel+(reasoning.options.length?` · ${reasoning.label}${reasoning.inherited?'（默认）':''}`:'')} disabled={unavailable}>
-      {!compact&&<>{accelerated&&<ThunderboltFilled className="ac-tier-mark" aria-hidden="true"/>}<span className="ac-model-label">{modelLabel}</span>{reasoning.options.length>0&&<span className="ac-model-effort">{reasoning.label}</span>}</>}<DownOutlined/>
+      title={modelLabel+(tierLabel?` · ${tierLabel}`:'')+(reasoning.options.length?` · ${reasoning.label}${reasoning.inherited?'（默认）':''}`:'')} disabled={unavailable}>
+      {!compact&&accelerated&&<ThunderboltFilled className="ac-tier-mark" aria-hidden="true"/>}
+      {!compact&&<span className="ac-model-label">{modelLabel}</span>}
+      {!compact&&reasoning.options.length>0&&<span className="ac-model-effort">{reasoning.label}</span>}
+      <DownOutlined/>
     </Button>
   </Popover>;
 }

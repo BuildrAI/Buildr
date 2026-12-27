@@ -9,7 +9,7 @@ import { contextReportWindow, contextUsedPercent, conversationUsageReport } from
 import { ContextUsageSummary } from './ContextUsageSummary.tsx';
 import {rememberReasoningEffort,restoreReasoningChoice} from './conversation-preferences.ts';
 import {executionAgentName,modelSourceName,nextServiceTier,conversationTierChoice,conversationReasoningSelection,selectedConversationModel,catalogSourceName,conversationModelGroups,magpieModelLabel,type ConversationChoice} from './conversation-options.ts';
-import {preparedAgentConnections} from '../../lib/model-picker.ts';
+import {isAcceleratedTier,preparedAgentConnections} from '../../lib/model-picker.ts';
 
 type Props = {
   connections:ConnectionView[];
@@ -28,7 +28,7 @@ export function ConversationOptions({connections,modelCatalog,value,disabled,onC
   const selectedShared=shared.find(item=>item.accountId===(value.modelAccountId??'native-'+value.connectionId)&&item.modelId===nativeModelId);
   const usageReport=conversationUsageReport(context?.contextReport,context?.conversation);
   const tier=selectedShared?.serviceTiers?.find(tier=>tier.id===(value.serviceTier??selectedShared.defaultServiceTier));
-  const accelerated=!!(selectedShared?.serviceTiers&&selectedShared.serviceTiers.length>1&&tier&&(tier.id==='priority'||tier.id!==selectedShared.defaultServiceTier));
+  const accelerated=isAcceleratedTier(selectedShared?.serviceTiers, tier?.id, selectedShared?.defaultServiceTier);
   const effectiveShared=selectedShared?{...selectedShared,reasoningEfforts:tier?.reasoningEfforts??selectedShared.reasoningEfforts,defaultReasoningEffort:tier?.defaultReasoningEffort??selectedShared.defaultReasoningEffort}:undefined;
   const configuredWindow=selectedShared?.contextWindowOverride===undefined?(tier?.contextWindow??selectedShared?.contextWindow):Math.min(selectedShared.contextWindowOverride,tier?.contextWindow??selectedShared.reportedContextWindow??selectedShared.contextWindowOverride);
   const reportWindow=usageReport?contextReportWindow(usageReport,shared):undefined;
