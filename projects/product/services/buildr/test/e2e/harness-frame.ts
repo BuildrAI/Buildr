@@ -658,6 +658,10 @@ async function assistantJourney(url: string, scope: string) {
     await reference.waitFor();
     assert.equal(await row.isVisible(), true);
     assert.equal(await input.isVisible(), true);
+    assert.ok(await send.evaluate(button => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), '窄屏引用后发送按钮应直接可点击，无需滚动');
     const messagesRoute = '**/assistant/messages';
     await page.route(messagesRoute, route => route.fulfill({ status: 503, json: { error: { message: '测试发送失败' } } }), { times: 1 });
     const failed = page.waitForResponse(r => r.url().endsWith('/assistant/messages') && r.status() === 503);

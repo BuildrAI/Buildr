@@ -243,6 +243,9 @@
     border-top: 1px solid var(--bot-line);
     padding-top: 6px;
   }
+  .bot-work.with-panel:has(.goal-table) .bot-composer {
+    max-height: none;
+  }
   .bot-work.with-panel:has(.goal-table) .bot-main > :not(.bot-composer, .ant-alert) {
     display: none;
   }
