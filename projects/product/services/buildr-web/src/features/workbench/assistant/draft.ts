@@ -62,9 +62,32 @@ export async function changeFiles(add: Attachment[], remove: string[]) {
     };
   });
 }
+// A File selected from disk can lose its backing path while its thumbnail remains visible.
+export async function snapshotFile(file: File) {
+  try {
+    const bytes = await file.arrayBuffer();
+    if (bytes.byteLength !== file.size) throw Error();
+    return new File([bytes], file.name, { type: file.type, lastModified: file.lastModified });
+  } catch {
+    throw Error(`无法读取“${file.name}”，请重新添加该附件。`);
+  }
+}
+
+export async function snapshotFiles(items: Attachment[]) {
+  const available: Attachment[] = [], missing: FileRef[] = [];
+  for (const {file, ...ref} of items) {
+    try {
+      available.push({ ...ref, file: await snapshotFile(file) });
+    } catch {
+      missing.push(ref);
+    }
+  }
+  return { available, missing };
+}
+
 export async function restoreFiles(refs: FileRef[]) {
   const tx = await start('readonly');
-  return Promise.all(
+  const results = await Promise.allSettled(
     refs.map(
       (ref) =>
         new Promise<Attachment>((resolve, reject) => {
@@ -78,4 +101,11 @@ export async function restoreFiles(refs: FileRef[]) {
         }),
     ),
   );
+  const items: Attachment[] = [], absent: FileRef[] = [];
+  results.forEach((result, i) => {
+    if (result.status === 'fulfilled') items.push(result.value);
+    else absent.push(refs[i]);
+  });
+  const { available, missing } = await snapshotFiles(items);
+  return { available, missing: [...absent, ...missing] };
 }

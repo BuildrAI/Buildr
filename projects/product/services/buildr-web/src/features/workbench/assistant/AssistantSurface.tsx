@@ -1,7 +1,7 @@
 import { PendingOperation, pendingOperations, reconcileOperations, readyGeneration } from './api';
 import {exited,reconnecting} from '../../../../../buildr-harness-web/src/http.ts';
-import { readDraft, saveDraft, changeFiles, restoreFiles, type Attachment, type Draft } from './draft';
-import { queued } from './outbox';
+import { readDraft, saveDraft, changeFiles, restoreFiles, snapshotFiles, type Attachment, type Draft } from './draft';
+import { checkReceipt, queued } from './outbox';
 import { useOutbox } from './useOutbox';
 import { observeRead, outage } from './recovery';
 import { AssistantReply } from './AssistantReply';
@@ -489,15 +489,18 @@ function Assistant({
   const [fileIssue, fileFail] = useState(false);
   const goalOrigin = useRef<{job:string;goal:string} | null>(null);
   const inFlight = useRef(false);
-  const busy = working || (!!unrestored.length && !missing);
+  const reading = useRef(false);
+  const [preparing, prepare] = useState(false);
+  const busy = preparing || working || (!!unrestored.length && !missing);
   useEffect(() => {
     if (!saved.files.length) return;
     let live = true;
     void restoreFiles(saved.files).then(
       (items) => {
         if (live) {
-          attach(items);
-          pendingFiles([]);
+          attach(items.available);
+          pendingFiles(items.missing);
+          setMissing(items.missing.length > 0);
         }
       },
       () => {
@@ -520,7 +523,7 @@ function Assistant({
   const current: Draft = {
     staged: staged.current,
     text,
-    files: unrestored.length ? unrestored : files.map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size })),
+    files: [...files.map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size })), ...unrestored],
     goal,
     reply,
     material,
@@ -628,8 +631,19 @@ function Assistant({
     );
     if (issue) return fail(issue);
     fail('');
-    attach(next);
-    void changeFiles(incoming, []).catch(() => fileFail(true));
+    if (reading.current) return fail('正在读取附件，请稍后再添加。');
+    reading.current = true;
+    prepare(true);
+    try {
+      const result = await snapshotFiles(incoming);
+      attach(prev => [...prev, ...result.available]);
+      pendingFiles(result.missing);
+      setMissing(result.missing.length > 0);
+      void changeFiles(result.available, []).catch(() => fileFail(true));
+    } finally {
+      reading.current = false;
+      prepare(false);
+    }
   };
   const saveOptions = (next: Options) => {
     configure(next);
@@ -760,7 +774,7 @@ function Assistant({
     };
   }, [active, busy, state, snapshot]);
   const submit = () => {
-    if (unrestored.length || referencing || (!text.trim() && !files.length)) return;
+    if (reading.current || unrestored.length || referencing || (!text.trim() && !files.length)) return;
     return perform(async () => {
       if (!loaded) throw Error(modelIssue || '模型正在加载，请稍后发送。');
       if (job && mode === 'auto' && (job.cancelled || job.archived || job.paused))
@@ -790,7 +804,7 @@ function Assistant({
       };
       const key = JSON.stringify(body);
       const prior = attempt.current;
-      if (prior && (await received(prior.id).catch(()=>{throw Error('上一条消息送达状态待核对，未重复发送。')}))) {
+      if (prior && (await checkReceipt(() => received(prior.id)))) {
         if (prior.snapshot === snapshot) return clearSent();
         attempt.current = undefined;
         throw Error('上一条已送达，请确认是否发送修改后的内容。');
@@ -936,7 +950,7 @@ function Assistant({
               <div className="bubble-content">{item.body.text}</div>
               {!!item.files.length && <small>附件：{item.files.map(f => f.name).join('、')}</small>}
               <div role="status" className="bot-line">
-                <small>{({queued: '等待发送', uploading: '正在上传附件', sending: '发送中', waiting: '等待连接，恢复后自动发送', failed: '发送未确认：' + item.error})[item.phase]}</small>
+                <small>{({queued: '等待发送', uploading: '正在上传附件', sending: '发送中', waiting: item.attempted ? '正在核对送达回执' : item.retryUploadAt ? '附件上传中断，等待重试' : '等待连接，恢复后自动发送', failed: (item.attempted ? '发送未确认：' : '未发送：') + item.error})[item.phase]}</small>
                 {item.phase === 'failed' && <Button size="small" type="link" onClick={() => void outbox.action(item, true)}>重试</Button>}
                 {item.phase !== 'sending' && <Button size="small" type="text" onClick={() => void outbox.action(item, false)}>{item.attempted ? '停止重试并移除' : '取消发送'}</Button>}
               </div>
@@ -971,7 +985,7 @@ function Assistant({
       {missing && (
         <Alert
           type="warning"
-          message={'附件未恢复，请移除后重新添加：' + unrestored.map((f) => f.name).join('、')}
+          message={'附件无法读取，请移除后重新添加：' + unrestored.map((f) => f.name).join('、')}
           action={
             <Button
               onClick={() => {

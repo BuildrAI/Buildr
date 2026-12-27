@@ -1,3 +1,4 @@
+import { snapshotFile } from './draft';
 import { interrupted, trace } from './recovery';
 import { api } from '../../../api';
 import type { HarnessRequest } from '../../../../../buildr-harness-web/src/conversation';
@@ -185,6 +186,8 @@ async function modelImage(file: File) {
   }
 }
 export async function uploadAttachment({ file, id, mimeType }: { file: File; id: string; mimeType: string }) {
+  // Validate legacy drafts and queued files before making any network request.
+  file = await snapshotFile(file);
   const preview = mimeType.startsWith('image/') ? await modelImage(file).catch(() => undefined) : undefined;
   const result = (await api(endpoint + 'assistant/attachments', {
     signal: AbortSignal.timeout(120000),

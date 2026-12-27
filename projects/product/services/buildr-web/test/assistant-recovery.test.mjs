@@ -217,6 +217,47 @@ test('队列不可写保留附件和身份，丢回执后不重发', async () =>
   assert.deepEqual(events, ['draft', 'image', 'send:same']);
   assert.equal(await enqueueOrSend(item, immediate, api, assert.fail), true);
   await assert.rejects(enqueueOrSend(item, async () => { throw new DOMException('', 'ConstraintError'); }, api, assert.fail), /已在待发/);
-  await assert.rejects(enqueueOrSend(item, failed, { ...api, received: offline }, immediate), /fetch/);
+  await assert.rejects(enqueueOrSend(item, failed, { ...api, received: offline }, immediate, immediate), /无法确认消息是否送达/);
   assert.equal(events.length, 3);
+});
+
+import { nextPending } from '../src/features/workbench/assistant/outbox.ts';
+import { snapshotFiles } from '../src/features/workbench/assistant/draft.ts';
+
+test('原文件不再可读仍保留快照，部分损坏只标明对应附件', async () => {
+  const file = new File(['content'], 'a.png', {type: 'image/png', lastModified: 123});
+  const bad = new File(['bad'], 'b.png');
+  bad.arrayBuffer = async () => { throw Error('removed'); };
+  const {available, missing} = await snapshotFiles([bad, file].map(f => ({id: f.name, file:f, name:f.name})));
+  file.arrayBuffer = bad.arrayBuffer;
+  assert.deepEqual(missing, [{id:'b.png', name:'b.png'}]);
+  const copy = available[0].file;
+  assert.notEqual(copy, file);
+  assert.deepEqual([await copy.text(), copy.type, copy.lastModified], ['content','image/png',123]);
+});
+
+test('上传退避允许无关文本先行，同目标、任务、引用与不明回执保持顺序', async () => {
+  const q = queueHarness();
+  q.row.body.goal = 'goal';
+  q.row.body.task = 'task';
+  q.api.upload = offline;
+  await q.run();
+  const text = queued('text', {text:'next'}, []);
+  const rows = [q.row, ...[{goal:'goal'}, {task:'task'}, {replyTo:'stable'}].map((body,i) => queued('linked'+i, body, [])), text];
+  assert.equal(nextPending(rows), text);
+  assert.equal(nextPending(rows, q.row.retryUploadAt), q.row);
+  q.row.attempted = true;
+  assert.equal(nextPending(rows), q.row);
+});
+
+test('降级初查断连后恢复，已受理不再发，未受理只发一次', async () => {
+  for (const accepted of [true,false]) {
+    let reads=0, sends=0;
+    await enqueueOrSend(queued('same', {text:'body'}, []), offline, {
+      received: async () => ++reads === 1 ? offline() : accepted,
+      send: async id => {assert.equal(id,'same'); sends++;},
+    }, immediate, immediate);
+    assert.equal(reads,2);
+    assert.equal(sends,accepted ? 0 : 1);
+  }
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { received, sendMessage, uploadAttachment, type Message } from './api';
-import { deliver, enqueueOrSend, lifetime, outbox, type Pending } from './outbox';
+import { deliver, enqueueOrSend, nextPending, lifetime, outbox, type Pending } from './outbox';
 
 export function useOutbox(profile: string, refresh: () => Promise<void>, messages: Message[]) {
   const latest = useRef(refresh);
@@ -58,7 +58,7 @@ export function useOutbox(profile: string, refresh: () => Promise<void>, message
         delay = 3000;
         const processNext = async () => {
           if (!live) return;
-          const item = (await load()).find((row) => row.phase !== 'failed');
+          const item = nextPending(await load());
           if (!item) return;
           await deliver(
             item,
@@ -67,7 +67,7 @@ export function useOutbox(profile: string, refresh: () => Promise<void>, message
               if (ok) {
                 if (!next && live) await latest.current();
                 await changed();
-                delay = next?.phase === 'waiting' ? 3000 : 1;
+                delay = next?.phase === 'waiting' && !next.retryUploadAt ? 3000 : 1;
               }
               return ok;
             },
@@ -122,7 +122,7 @@ export function useOutbox(profile: string, refresh: () => Promise<void>, message
       const applied = await box.change(
         item,
         retry
-          ? { ...item, phase: 'queued', error: undefined, version: item.version + 1, until: Date.now() + lifetime }
+          ? { ...item, phase: 'queued', retryUploadAt: undefined, error: undefined, version: item.version + 1, until: Date.now() + lifetime }
           : undefined,
       );
       report(applied ? '' : '消息状态已变化，请核对最新发送状态。');
