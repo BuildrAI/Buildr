@@ -19,18 +19,26 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
   const guard = () => {
     const goal = goals.read(first.goal);
     const all = store.jobs().filter((j) => j.goal === goal.id);
+    requireThat(goal.status === 'active', '目标已不是进行中状态，未归档。', 409);
+    requireThat(goal.attention?.kind !== 'decision', '目标仍有待决定事项，未归档。', 409);
     requireThat(
-      goal.status === 'active' &&
-        goal.attention?.kind !== 'decision' &&
-        !goal.executionSessions?.some((s) => s.deviceId || !sessions.some((j) => j.conversation === s.sessionId)) &&
-        store.inbox().stamp === stamp &&
-        all.every(
-          (j) =>
-            sessions.some((p) => p.id === j.id && p.version === j.version) ||
-            (!j.conversation && (j.archived || j.cancelled || j.replacedBy)),
-        ) &&
-        peers.every((j) => j.goalRevision === goal.revision && !store.superseded(j) && host.scopes().includes(j.scope)),
-      '目标、任务范围或用户要求已变化，或另有关联会话。',
+      !goal.executionSessions?.some((s) => s.deviceId || !sessions.some((j) => j.conversation === s.sessionId)),
+      '目标关联了其他设备或未纳入本次核对的会话，未归档。',
+      409,
+    );
+    requireThat(store.inbox().stamp === stamp, '收到新消息或新回报，已暂缓本次归档。', 409);
+    requireThat(
+      all.every(
+        (j) =>
+          sessions.some((p) => p.id === j.id && p.version === j.version) ||
+          (!j.conversation && (j.archived || j.cancelled || j.replacedBy)),
+      ),
+      '目标下的执行任务列表或版本已变化，未归档。',
+      409,
+    );
+    requireThat(
+      peers.every((j) => j.goalRevision === goal.revision && !store.superseded(j) && host.scopes().includes(j.scope)),
+      '目标内容已更新、已有新指令或工作空间已不可用，未归档。',
       409,
     );
     for (const task of goal.formalTasks ?? [])

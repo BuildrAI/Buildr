@@ -132,6 +132,7 @@ function fixture(t: TestContext) {
         controls.interrupt?.();
         return JSON.stringify({
           lifecycle:controls.lifecycle,
+          lifecycles:controls.lifecycles,
           actions: controls.actions,
           instructionIds: controls.ids,
           instructionGoal: controls.owner,
@@ -1756,7 +1757,7 @@ test('多个开放目标时短收尾交由决策模型判断并携带未挂目�
   // 紧接着直接说短词「收尾」：无目标选择且存在多个开放目标，决策模型返回 lifecycle 时应直接受理
   controls.lifecycle = {goal:goal.id,mode:'finish'}; controls.actions=[]; controls.review={archiveReady:true};
   app.accept(input('收尾')); await steps(8);
-  const decisionPrompt = prompts.findLast(p => p.includes('"current":[') && p.includes('收尾') && p.includes('lifecycle')) ?? '';
+  const decisionPrompt = prompts.findLast(p => p.includes('"current":[') && p.includes('收尾') && p.includes('lifecycles')) ?? '';
   assert.match(decisionPrompt, /要不要继续完善，不行就收尾吧/, '共享主聊未挂目标的普通提问应进入决策历史');
   assert.match(decisionPrompt, /我来核对范围/, '共享主聊未挂目标的普通答复应进入决策历史');
   assert.doesNotMatch(decisionPrompt, /不泄漏/, '已结束目标不应混入决策上下文');
@@ -1833,4 +1834,57 @@ test('主聊引用按原消息与目标绑定，正文与新指令分开，附�
   const answer=app.view().messages.find(m=>m.role==='assistant')!;
   app.accept({...input('这个回答呢'),mode:'chat',goal:goal.id,goalRevision:goals.read(goal.id).revision,replyTo:answer.id});await steps(2);
   assert.match(prompts.at(-1)!,/"reference":\{"id":"answer:/);
+});
+
+test('多个目标通过 lifecycles 一次受理收尾并分别完成归档', async t => {
+  const { app, input, steps, views, controls, goals, action, scope, other, prompts } = fixture(t);
+  // 依次创建并交付两个独立目标
+  controls.actions = [{ ...action(scope), title: '目标一', expected: '结果一', taskTitle: '任务一' }];
+  app.accept(input('做目标一', [scope])); await steps(2);
+  controls.actions = [{ ...action(other), title: '目标二', expected: '结果二', taskTitle: '任务二' }];
+  app.accept(input('做目标二', [other])); await steps(2);
+  for (const v of views.values()) {
+    v.run.status = 'completed';
+    v.revision = randomUUID();
+  }
+  await steps(12);
+  const open = goals.list({ status: 'open', limit: 10 }).tasks;
+  assert.equal(open.length, 2);
+  const [g1, g2] = open;
+  controls.actions = [];
+  controls.lifecycles = [
+    { goal: g1!.id, mode: 'finish' },
+    { goal: g2!.id, mode: 'finish' },
+  ];
+  controls.review = { archiveReady: true };
+  app.accept(input('都收尾了', [scope, other])); await steps(18);
+  assert.equal(goals.read(g1!.id).status, 'completed');
+  assert.equal(goals.read(g2!.id).status, 'completed');
+  assert.ok([...views.values()].every((v) => v.archived && v.hidden));
+  const notice = app.view().messages.find((m) => m.role === 'notice' && m.text.includes('已受理 2 个目标收尾'));
+  assert.ok(notice, '应输出包含两个目标的多目标收尾受理提示');
+  assert.match(notice.text, new RegExp(g1!.title));
+  assert.match(notice.text, new RegExp(g2!.title));
+  assert.equal(app.view().messages.find((m) => m.text === '都收尾了')?.goal, undefined, '多目标收尾消息不应只挂到单个目标');
+  assert.ok(prompts.some((p) => p.includes('结合 recent 最近讨论的上下文理解「收尾」「归档」等简短指代')));
+});
+
+test('归档期间收到新消息时给出明确暂缓原因，不再笼统报目标范围变化', async t => {
+  const { app, input, steps, views, controls, goals } = fixture(t);
+  controls.review = { noChanges: true };
+  app.accept(input()); await steps(2);
+  const v = [...views.values()][0]!;
+  v.run.status = 'completed'; v.revision = randomUUID(); v.entries.push({ sequence: 2, kind: 'tool' });
+  await steps(6);
+  const goal = goals.read(app.view().jobs[0]!.goal);
+  controls.lifecycle = { goal: goal.id, mode: 'finish' };
+  controls.actions = [];
+  controls.review = { archiveReady: true };
+  controls.onVisibility = (hidden: boolean) => {
+    if (hidden) app.accept({ ...input('等等先别归档'), mode: 'chat', goal: goal.id, goalRevision: goal.revision });
+  };
+  app.accept(input('确认收尾')); await steps(8);
+  assert.equal(goals.read(goal.id).status, 'active');
+  assert.ok(app.view().messages.some((m) => m.text.includes('收到新消息或新回报，已暂缓本次归档')));
+  assert.ok(!app.view().messages.some((m) => m.text.includes('目标、任务范围或用户要求已变化')));
 });
