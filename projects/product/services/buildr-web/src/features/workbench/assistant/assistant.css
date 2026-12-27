@@ -689,7 +689,7 @@
 .bubble-row .bot-message {margin-bottom:0;overflow-wrap:anywhere}
 .bubble-actions {display:flex;align-items:center;gap:3px;min-height:27px;margin:2px 5px 0;color:#75877f;font-size:var(--font-size-secondary)}
 .bubble-actions button {display:inline-flex;align-items:center;justify-content:center;gap:5px;background:none;border:none;color:inherit;cursor:pointer;border-radius:6px;padding:4px 6px;font:inherit}
-.bubble-actions .bubble-tool {font-size:15px;opacity:0;pointer-events:none;transition:opacity .12s}
+.bubble-actions .bubble-tool {font-size:var(--font-size-body);opacity:0;pointer-events:none;transition:opacity .12s}
 .bubble-row:hover .bubble-tool,.bubble-row:focus-within .bubble-tool {opacity:1;pointer-events:auto}
 .bubble-actions .bubble-goal {min-width:0;color:#39735f}
 .bubble-goal span:last-child {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
