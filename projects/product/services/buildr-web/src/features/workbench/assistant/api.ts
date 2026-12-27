@@ -76,8 +76,42 @@ export type Model = Option & {
 export const endpoint = '/api/v1/development-workbench/';
 export const get = <T>(route: string, signal?: AbortSignal) =>
   api(endpoint + route, { signal, headers: { 'x-buildr-session': '' } }) as Promise<T>;
-export const post = (route: string, body: unknown) =>
-  api(endpoint + 'assistant/' + route, { method: 'POST', body: JSON.stringify(body) });
+// Keep identities only. A missing receipt never authorizes a second POST.
+const receiptKey = 'buildr.assistant.operations.v1';
+const pending = new Set<string>();
+try {
+  for (const id of JSON.parse(sessionStorage.getItem(receiptKey) ?? '[]'))
+    if (typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)) pending.add(id);
+} catch { /* Memory-only when storage is unavailable. */ }
+function persist() {
+  try { sessionStorage.setItem(receiptKey, JSON.stringify([...pending])); } catch { /* memory only */ }
+}
+export async function post(route: 'control' | 'discard' | 'restore', body: unknown) {
+  const id = crypto.randomUUID();
+  pending.add(id);
+  persist();
+  try {
+    const result = await api(endpoint + 'assistant/' + route, {
+      method: 'POST', headers: { 'x-buildr-operation': id }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000),
+    });
+    pending.delete(id);
+    return result;
+  } catch (error) {
+    if (!interrupted(error) && Number((error as {status?:number}).status) < 500) pending.delete(id);
+    if (pending.has(id)) throw new PendingOperation();
+    throw error;
+  } finally { persist(); }
+}
+export class PendingOperation extends Error {}
+export async function reconcileOperations(signal: AbortSignal) {
+  for (const id of [...pending]) {
+    const receipt = await get<{id:string; confirmed:boolean}>('assistant/operation-receipt?id=' + id, signal).catch(() => undefined);
+    if (receipt?.id === id && receipt.confirmed === true) pending.delete(id);
+  }
+  persist();
+  return pending.size;
+}
+export const pendingOperations = () => pending.size;
 export async function received(id: string) {
   const result = await get<{ id: string; accepted: boolean }>(
     'assistant/receipt?id=' + encodeURIComponent(id),
@@ -159,4 +193,13 @@ export async function uploadAttachment({ file, id, mimeType }: { file: File; id:
     body: preview ? new Blob([file, preview]) : file,
   })) as { id: string };
   if (result?.id !== id) throw Error('附件回执不匹配，请核对后再发送。');
+}
+
+export async function readyGeneration(signal: AbortSignal) {
+  const status = await api('/api/v1/development/status', {
+    headers: { 'x-buildr-session': '' }, signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+  }) as { hostSnapshot: string; update?: { phase: string; current: string; target: string } };
+  const state = status.update;
+  if (state?.phase === 'ready' && state.current === state.target && state.current === status.hostSnapshot)
+    return status.hostSnapshot;
 }

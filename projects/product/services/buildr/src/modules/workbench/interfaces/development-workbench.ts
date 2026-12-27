@@ -37,6 +37,11 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
         }
         if (request.method === 'GET') {
           authorizeRead();
+          if (action === 'operation-receipt') {
+            const id = searchParams.get('id');
+            if (!id || !/^[a-f0-9-]{36}$/.test(id)) throw workTaskError('操作标识无效。');
+            return {status: 200, body: { id, confirmed: assistant.operationReceipt(id) }};
+          }
           if (action === 'receipt') {
             const id = searchParams.get('id');
             if (!id || id.length > 128 || searchParams.size !== 1) throw workTaskError('请提供消息标识。');
@@ -60,10 +65,14 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           }
         } else if (request.method === 'POST') {
           authorizeWrite();
-          if (action === 'discard') return {status:200,body:assistant.discard(String((await readJsonBody(512)).id))};
           if (action === 'messages') return { status:202, body:assistant.accept(await readJsonBody(17*1024*1024)) };
-          if (action === 'restore') return {status:200, body:await assistant.restore(await readJsonBody(4096))};
-          if (action === 'control') return { status:200, body:await assistant.control(await readJsonBody(131072)) };
+          if (['restore', 'control', 'discard'].includes(action)) {
+            const input = await readJsonBody(action === 'discard' ? 512 : action === 'restore' ? 4096 : 131072);
+            const perform = async () => action === 'discard' ? assistant.discard(String(input.id))
+              : action === 'restore' ? assistant.restore(input) : assistant.control(input);
+            const id = request.headers?.['x-buildr-operation'];
+            return {status: 200, body: id === undefined ? await perform() : await assistant.operation(id, action, perform)};
+          }
         }
         return null;
       }

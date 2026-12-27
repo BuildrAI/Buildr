@@ -10,6 +10,7 @@ function scopedResource(resource: string, options: { getWorkspaceId: () => strin
     resource === '/api/v1/workspaces' ||
     resource.startsWith('/api/v1/workspaces/') ||
     resource === '/api/v1/release-awareness' ||
+    resource === '/api/v1/development/status' ||
     resource.startsWith('/api/v1/development-workbench/') ||
     resource.startsWith('/api/v1/app/') ||
     resource.startsWith('/api/v1/update/') ||

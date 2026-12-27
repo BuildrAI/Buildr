@@ -59,13 +59,14 @@ export async function apiGenerations(
     }
   }
   let active = await prepare(initial);
-  let switching = false;
+  let switching = false, draining = false;
   async function replace(id: string) {
     if (switching || closed) throw Error('busy');
     switching = true;
     try {
       const next = await prepare(id);
       const old = active;
+      draining = true;
       const until = Date.now() + 5000;
       while (old.pending && Date.now() < until && !closed) await delay(20);
       if (old.pending || closed || !next.child.connected) {
@@ -81,6 +82,7 @@ export async function apiGenerations(
         /* cache maintenance is not activation */
       }
     } finally {
+      draining = false;
       switching = false;
     }
   }
@@ -99,6 +101,7 @@ export async function apiGenerations(
       active.stop();
     },
     replace,
+    get pid() { return active.child.pid; },
     get id() {
       return active.id;
     },
@@ -108,7 +111,7 @@ export async function apiGenerations(
     forward(req: http.IncomingMessage, res: http.ServerResponse, origin: string) {
       assertRequestHost(req, origin);
       const target = active;
-      if (!target.child.connected || closed) {
+      if (draining || !target.child.connected || closed) {
         res.writeHead(503).end();
         return;
       }
@@ -147,7 +150,7 @@ export async function apiGenerations(
             reply.resume();
             return;
           }
-          res.writeHead(reply.statusCode!, reply.headers);
+          res.writeHead(reply.statusCode!, { ...reply.headers, 'x-buildr-api-generation': target.id });
           reply.pipe(res);
           res.once('close', () => {
             if (!stream) reply.resume();

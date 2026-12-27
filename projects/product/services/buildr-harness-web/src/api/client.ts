@@ -37,6 +37,8 @@ export function createApiClient(options: { sessionAdapter: SessionAdapter }): Ap
           const error: ApiError = new Error((body.error?.message || 'Buildr 请求失败。') + reference);
           error.code = body.error?.code;
           error.status = response.status;
+          const generation = response.headers?.get?.('x-buildr-api-generation');
+          if (generation) Object.assign(error, { generation });
           error.details = body.error?.details;
           throw error;
         }

@@ -1,3 +1,5 @@
+import {readFile} from 'node:fs/promises';
+import {setTimeout as delay} from 'node:timers/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {assertReadRequest, assertRequestHost} from '../../src/web/http/session.ts';
@@ -18,9 +20,22 @@ export async function createDevelopmentWebs({server, sessionToken, origin, servi
     .replaceAll('__BUILDR_PREVIEW_IDENTITY__', '')
     .replaceAll('__BUILDR_WEB_PROFILE__', profile)
     .replace('</head>', `<meta name="buildr-session" content="${sessionToken}"><meta name="buildr-web-profile" content="${profile}"></head>`);
-  const web = await createDevelopmentWeb({root: path.resolve(serviceRoot, '../buildr-web'), server, authorize, inject: (html: string) => inject(html, 'development')});
+  // Give the backend watcher its debounce window. A rejected edit keeps the
+  // old API available; the serving generation on the response closes races.
+  const beforeUpdate = async () => {
+    const file = process.env.BUILDR_DEV_STATUS_FILE;
+    if (!file) return;
+    await delay(600);
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      const state = await readFile(file, 'utf8').then(JSON.parse).catch(() => null);
+      if (state && !['preparing','switching','suspended'].includes(state.phase)) return;
+      await delay(150);
+    }
+  };
+  const web = await createDevelopmentWeb({root: path.resolve(serviceRoot, '../buildr-web'), server, authorize, beforeUpdate, inject: (html: string) => inject(html, 'development')});
   try {
-    const harness = await createDevelopmentWeb({root: path.resolve(serviceRoot, '../buildr-harness-web'), base: '/harness/', server,
+    const harness = await createDevelopmentWeb({root: path.resolve(serviceRoot, '../buildr-harness-web'), base: '/harness/', server, beforeUpdate,
       authorize: (request: any) => {
         authorize(request);
         const cookie = String(request.headers.cookie || '').split(';').map(value => value.trim()).find(value => value.startsWith('buildr-frame='));

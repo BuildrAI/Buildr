@@ -89,12 +89,21 @@ export function observeRead<T>(
   report: (message: string) => void,
   message: string,
   delay = 0,
+  generation?: (signal: AbortSignal) => Promise<string | undefined>,
 ) {
   const controller = new AbortController();
   const status = outage(source, report, message);
   let timer: number,
     backoff = 500;
-  const run = async () => {
+  // Do not retry a rejected query on a timer. Observe only the serving generation.
+  const watch = async (failed: string) => {
+    if (controller.signal.aborted) return;
+    const next = await generation!(controller.signal).catch(() => undefined);
+    if (controller.signal.aborted) return;
+    if (next && next !== failed) return void run();
+    timer = window.setTimeout(() => void watch(failed), 3000);
+  };
+  const run = async (): Promise<void> => {
     let result: T;
     try {
       result = await read(controller.signal);
@@ -104,6 +113,9 @@ export function observeRead<T>(
       if (interrupted(error)) {
         timer = window.setTimeout(run, backoff);
         backoff = Math.min(5000, backoff * 2);
+      } else {
+        const failed = (error as { generation?: string })?.generation;
+        if (generation && failed) void watch(failed);
       }
       return;
     }

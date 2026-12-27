@@ -27,6 +27,7 @@ export function assistantStore(root: () => string) {
           size INTEGER NOT NULL, digest TEXT NOT NULL, created INTEGER NOT NULL, message TEXT);
         CREATE TABLE IF NOT EXISTS upload_content(id TEXT PRIMARY KEY REFERENCES uploads(id) ON DELETE CASCADE, original BLOB NOT NULL, preview BLOB);
         CREATE INDEX IF NOT EXISTS pending_uploads ON uploads(created) WHERE message IS NULL;
+        CREATE TABLE IF NOT EXISTS operation_receipts(id TEXT PRIMARY KEY, action TEXT NOT NULL, confirmed INTEGER NOT NULL, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS assistant_receipts(task TEXT NOT NULL, conversation TEXT NOT NULL, run TEXT NOT NULL,
           body TEXT NOT NULL, PRIMARY KEY(task,conversation,run));
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, version INTEGER, conversation TEXT UNIQUE, body TEXT NOT NULL)`);
@@ -64,6 +65,23 @@ export function assistantStore(root: () => string) {
     requireThat(result.changes, '执行任务已变化，请重新核对。', 409);
   }
   return {
+    operationReceipt(id: string) {
+      return use(false, db => {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_receipts'").get()) return false;
+        return !!db.prepare('SELECT 1 FROM operation_receipts WHERE id=? AND confirmed=1').get(id);
+      });
+    },
+    async operation<T>(id: string, action: string, perform: () => Promise<T>) {
+      requireThat(/^[a-f0-9-]{36}$/.test(id), '操作标识无效。');
+      use(true, db => {
+        db.prepare('DELETE FROM operation_receipts WHERE confirmed=1 AND created<?').run(Date.now() - 30 * 86400000);
+        const result = db.prepare('INSERT OR IGNORE INTO operation_receipts VALUES (?,?,0,?)').run(id, action, Date.now());
+        requireThat(result.changes, '操作已提交，请核对原回执。', 409);
+      });
+      const result = await perform();
+      use(true, db => db.prepare('UPDATE operation_receipts SET confirmed=1 WHERE id=?').run(id));
+      return result;
+    },
     stage(id: string, name: string, mimeType: string, original: Buffer, preview?: Buffer) {
       const digest = createHash('sha256')
         .update(JSON.stringify([name, mimeType, original.length]))

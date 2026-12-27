@@ -23,6 +23,7 @@ export const DEVELOPMENT_RUNTIME_INPUTS = Object.freeze({
     `${service}/tools/development/prepare-development-web.ts`,
     `${service}/tools/development/prepare-development-agent.ts`, `${service}/tools/build/agent-package.ts`,
     `${service}/tools/development/dev-live.ts`, `${service}/tools/development/dev-web.ts`,
+    `${service}/tools/development/api-generations.ts`, `${service}/tools/development/api-child.ts`,
     `${service}/tools/development/dev-update.ts`, `${service}/tools/development/dev-snapshot.ts`,
     `${service}/tools/development/dev-source-loader.mjs`, `${service}/tools/development/dev-harness-update.ts`,
     `${agent}/package.json`, `${agent}/package-lock.json`, `${agent}/tsconfig.json`, `${agent}/tools/build.ts`,

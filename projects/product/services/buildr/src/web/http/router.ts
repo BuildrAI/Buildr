@@ -116,6 +116,9 @@ export function createLocalWorkspaceRequestRouter({
       if (process.env.BUILDR_DEV_STATUS_FILE) {
         try { update = JSON.parse(await readFile(process.env.BUILDR_DEV_STATUS_FILE, 'utf8')); } catch { /* observation may race the next atomic status publish */ }
       }
+      const observed = update as any;
+      if (observed?.phase === 'ready' && (observed.hostPid !== process.pid || !apiGeneration()?.available || observed.current !== apiGeneration()?.id))
+        observed.phase = 'unconfirmed';
       jsonResponse(response, 200, {mode: 'live', pid: process.pid, hostSnapshot: apiGeneration()?.id ?? process.env.BUILDR_DEV_SNAPSHOT_ID ?? null, update}); return;
     }
     if (request.method === 'GET' && pathname === '/api/v1/health') {
@@ -129,6 +132,7 @@ export function createLocalWorkspaceRequestRouter({
         ...(webProfile?.profile==='desktop'&&request.headers['x-buildr-desktop']==='session'?{desktopSession:sessionToken}:{}),
         status: isClosing() ? 'stopping' : apiGeneration()?.available===false ? 'unavailable' : 'ready',
         pid: process.pid,
+        ...(apiGeneration() ? { apiSnapshot: apiGeneration().id, apiPid: apiGeneration().pid } : {}),
         launcherIdentity,
         productIdentity,
         webProfile,

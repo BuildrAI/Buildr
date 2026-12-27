@@ -7,7 +7,7 @@ const noncePlaceholder = '__BUILDR_DEVELOPMENT_NONCE__';
 
 /** Development-only source renderer. The listener, API and authentication stay
  * with the host; this object never starts or stops an execution backend. */
-export async function createDevelopmentWeb({root, base = '/', server, authorize, inject = html => html}) {
+export async function createDevelopmentWeb({root, base = '/', server, authorize, beforeUpdate, inject = html => html}) {
   root = await fs.realpath(root);
   const metadata = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
   if (!['@buildr-ai/buildr-web', '@buildr-ai/buildr-harness-web'].includes(metadata.name)) {
@@ -47,6 +47,9 @@ export async function createDevelopmentWeb({root, base = '/', server, authorize,
     html: {cspNonce: noncePlaceholder},
     plugins: [{
       name: 'buildr-development-errors',
+      async handleHotUpdate({file}) {
+        if (beforeUpdate && /\.[cm]?[jt]sx?$/.test(file)) await beforeUpdate();
+      },
       configureServer(value) {
         // Vite's middleware-mode error logger calls next() without the error.
         // Retain the failure for our host boundary instead of returning a 404.

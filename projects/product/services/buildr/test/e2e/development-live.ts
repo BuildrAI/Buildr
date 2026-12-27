@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
-import {spawn, execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {spawn} from 'node:child_process';
+import {createRuntime as createFixture} from '../helpers/runtime-harness.ts';
 import {stopAgentProcess} from '@buildr-ai/buildr-harness';
 import {materializeCleanProductSource} from '../helpers/clean-product-source.ts';
 import {launchTestBrowser} from './browser-launch.ts';
-const execute=promisify(execFile),serviceRoot=path.resolve(import.meta.dirname,'../..');
+const serviceRoot=path.resolve(import.meta.dirname,'../..');
 const smoke=process.env.BUILDR_SMOKE_ROOT!,workspace=process.env.BUILDR_SMOKE_WORKSPACE_ROOT!;
 assert.ok(smoke&&workspace,'Use run-isolated-workspace-check.ts.');
 const controller=materializeCleanProductSource(serviceRoot,path.join(smoke,'source'));
@@ -31,9 +31,13 @@ for(const service of ['buildr-web','buildr-harness','buildr-harness-web']){
   if(service==='buildr-harness')fs.cpSync(path.join(from,'build'),path.join(to,'build'),{recursive:true});
 }
 fs.copyFileSync(path.resolve(serviceRoot,'../../.node-version'),path.resolve(controller.root,'../../.node-version'));
-await execute(process.execPath,[controller.cli,'init','--target',workspace,'--name','live-development','--profile','personal','--source-only'],{env:process.env,timeout:30_000,maxBuffer:4*1024*1024});
+createFixture().initializeWorkspace({targetRoot:workspace,name:'live-development',description:'跨版本验证',profile:'team',agent:null});
 const listener=net.createServer();await new Promise<void>(resolve=>listener.listen(0,'127.0.0.1',resolve));const port=(listener.address() as net.AddressInfo).port;await new Promise<void>(resolve=>listener.close(()=>resolve()));
 const origin=`http://127.0.0.1:${port}`,statusFile=path.join(process.env.BUILDR_APP_DATA_DIR!,'development-live.json'),instanceFile=path.join(process.env.BUILDR_APP_DATA_DIR!,'instance.json');
+const workbench = path.join(controller.root,'src/modules/workbench/application/development-workbench.ts');
+const compatible = fs.readFileSync(workbench,'utf8');
+const legacy = compatible.replace('!Object.hasOwn(taskViews, status)', "(status === 'live' || !Object.hasOwn(taskViews, status))");
+if (!process.argv.includes('--recovery')) fs.writeFileSync(workbench,legacy);
 let output='';
 const child=spawn(process.execPath,[path.join(controller.root,'tools/development/dev-live.ts'),'--target',workspace,'--port',String(port),'--no-open'],{cwd:controller.root,env:process.env,stdio:['ignore','pipe','pipe']});
 child.stdout.on('data',chunk=>{output+=chunk;});child.stderr.on('data',chunk=>{output+=chunk;});
@@ -72,20 +76,60 @@ try{
       throw new Error('Development stylesheet update not observed; recent HMR frames: ' + JSON.stringify(socketFrames.slice(-8)), {cause: error});
     }
     assert.equal(read(instanceFile).pid, initial.pid, 'frontend HMR must not restart the host');
+    const reads: number[] = [];
+    page.on('response', response => {
+      if (response.url().includes('development-workbench/tasks?') && response.url().includes('status=live')) reads.push(response.status());
+    });
+    await page.setViewportSize({width:390,height:844});
+    await page.getByRole('button',{name:'查看对话列表',exact:true}).click({timeout:10000});
+    await page.locator('.ac-pinned-surface').first().click({timeout:15000});
+    if (!await page.locator('.bot-workbench-tabs').isVisible())
+      await page.locator('.bot-main .bot-bar').getByRole('button',{name:/工作台$/}).click({timeout:10000});
+    const warning = page.getByText('状态筛选或返回数量无效。');
+    await warning.waitFor({timeout:15000});
+    assert.equal(await page.locator('.goal-table .ant-skeleton').count(),0);
+    const operation = await page.evaluate(async () => {
+      const id = crypto.randomUUID();
+      const token = document.querySelector('meta[name="buildr-session"]')!.getAttribute('content')!;
+      const result = await fetch('/api/v1/development-workbench/assistant/discard', {
+        method: 'POST', headers: {'x-buildr-session':token,'x-buildr-operation':id,'content-type':'application/json'},
+        body: JSON.stringify({id: crypto.randomUUID()}),
+      });
+      if (!result.ok) throw Error(`discard: ${result.status}`);
+      return id;
+    });
+    const first = reads.length;
+    await page.waitForTimeout(3400);
+    assert.equal(reads.length,first,'no same-generation retry');
+    fs.writeFileSync(workbench,legacy+'\n// another incompatible generation\n');
+    await until(()=>reads.length>first,'second rejection');
+    assert.equal(reads.at(-1),400);
+    fs.writeFileSync(workbench,compatible);
+    await page.getByText('暂无活跃目标').waitFor({timeout:30000});
+    assert.equal(reads.at(-1),200);
+    const receipt = await page.evaluate(async id => {
+      const token = document.querySelector('meta[name="buildr-session"]')!.getAttribute('content')!;
+      return (await fetch('/api/v1/development-workbench/assistant/operation-receipt?id='+id, {headers:{'x-buildr-session':token}})).json();
+    },operation);
+    assert.deepEqual(receipt,{id:operation,confirmed:true});
+    assert.equal(await warning.count(),0);
+    assert.equal(await page.evaluate(previous => previous === document.documentElement, navigation), true);
+    assert.equal(read(instanceFile).pid,initial.pid);
     assert.deepEqual(errors, [], 'the source page must mount without browser errors');
-    console.log(JSON.stringify({status: 'passed', checks: ['development-browser-hmr', 'frontend-no-backend-restart'], origin}));
+    console.log(JSON.stringify({status: 'passed', checks: ['development-browser-hmr', 'frontend-no-backend-restart','cross-generation-operation-receipt','idle-two-api-updates','no-same-generation-retry'], origin}));
   } else {
+    const firstSnapshot=read(statusFile).current;
     const backend=path.join(controller.root,'src/web/http/session.ts'),original=fs.readFileSync(backend,'utf8');
     fs.writeFileSync(backend,original+'\nexport const = broken;\n');
     await until(()=>read(statusFile)?.phase==='failed','bad edit must be rejected before stopping');
     assert.equal(read(instanceFile).pid,initial.pid);assert.equal((await fetch(origin)).status,200);
     fs.writeFileSync(backend,original+'\n// valid latest backend edit\n');
-    await until(()=>read(statusFile)?.phase==='ready'&&read(instanceFile)?.pid!==initial.pid,'fixed edit automatically adopted');
+    await until(()=>read(statusFile)?.phase==='ready'&&read(statusFile)?.current!==firstSnapshot,'fixed edit automatically adopted');
     const good=read(instanceFile),goodSnapshot=read(statusFile).current;
     const serverFile=path.join(controller.root,'src/web/http/server.ts'),serverSource=fs.readFileSync(serverFile,'utf8');
-    fs.writeFileSync(serverFile,serverSource.replace("  if (typeof ensureRegisteredTarget", "  if (process.env.BUILDR_DEV_LIVE === '1') throw new Error('injected-development-startup-failure');\n  if (typeof ensureRegisteredTarget"));
-    await until(()=>read(statusFile)?.phase==='restored','startup failure restores last runnable snapshot');
-    assert.equal(read(statusFile).current,goodSnapshot);assert.notEqual(read(instanceFile).pid,good.pid);assert.equal((await fetch(origin)).status,200);
+    fs.writeFileSync(serverFile,serverSource.replace("  if (typeof ensureRegisteredTarget", "  if (apiChild) throw new Error('injected-development-startup-failure');\n  if (typeof ensureRegisteredTarget"));
+    await until(()=>read(statusFile)?.phase==='failed','startup failure restores last runnable snapshot');
+    assert.equal(read(statusFile).current,goodSnapshot);assert.equal(read(instanceFile).pid,good.pid);assert.equal((await fetch(origin)).status,200);
     assert.equal(read(runtimeFile).identity.generation,generation,'host restarts and rollback must not switch or stop Harness execution');
     fs.writeFileSync(serverFile,serverSource);fs.writeFileSync(backend,original);
     await until(()=>read(statusFile)?.phase==='ready','source repair returns to normal updates');
@@ -94,7 +138,12 @@ try{
     await until(()=>read(statusFile)?.phase==='ready'&&read(runtimeFile).identity.generation!==generation,'Harness update and automatic contract generation',90_000);
     const state=read(instanceFile),pageResponse=await fetch(origin),html=await pageResponse.text(),token=/name="buildr-session" content="([^"]+)"/.exec(html)![1]!;
     const status=await fetch(origin+'/api/v1/development/status',{headers:{'x-buildr-session':token}});assert.equal(status.status,200);assert.equal((await status.json()).hostSnapshot,read(statusFile).current);
-    assert.notEqual(state.productIdentity.developmentRuntimeIdentity,initial.productIdentity.developmentRuntimeIdentity,'snapshot identity reflects actual loaded code');
+    assert.equal(state.pid,initial.pid);
+    const manager=read(statusFile).manager;
+    fs.appendFileSync(path.join(controller.root,'tools/development/dev-live.ts'),'\n// manager upgrade\n');
+    await until(()=>read(statusFile)?.phase==='ready' && read(statusFile)?.manager!==manager,'manager handoff');
+    assert.equal(read(instanceFile).pid,initial.pid);
+    assert.equal(read(statusFile).harness.generation,read(runtimeFile).identity.generation);
     console.log(JSON.stringify({status:'passed',checks:['syntax-failure-retains-host','automatic-recovery','startup-rollback','execution-backend-retained','harness-contract-update','current-version-status'],origin}));
   }
 }catch(error){process.stderr.write(output.slice(-16000)+'\n');throw error;}

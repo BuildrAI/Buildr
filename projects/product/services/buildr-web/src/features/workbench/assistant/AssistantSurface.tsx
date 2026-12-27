@@ -1,3 +1,4 @@
+import { PendingOperation, pendingOperations, reconcileOperations, readyGeneration } from './api';
 import {exited,reconnecting} from '../../../../../buildr-harness-web/src/http.ts';
 import { readDraft, saveDraft, changeFiles, restoreFiles, type Attachment, type Draft } from './draft';
 import { queued } from './outbox';
@@ -603,7 +604,7 @@ function Assistant({
     if (!active || !goal || goal.revision >= projected || material) return;
     return observeRead('goal',signal=>get<Goal>('tasks/'+goal.id,signal),next=>{
       if(next.revision===projected && next.title===goal.title && next.expected===goal.expected)choose(next);
-    },goalFail,reconnecting);
+    },goalFail,reconnecting,0,readyGeneration);
   }, [goal, projected, active, material]);
   useEffect(() => {
     if (!active) return;
@@ -611,7 +612,7 @@ function Assistant({
       update(v.models);
       configure(previous=>initialOptions(previous,v.models));
       setLoaded(true);
-    },modelFail,reconnecting);
+    },modelFail,reconnecting,0,readyGeneration);
   }, [active, settings, catalogVersion]);
   useEffect(() => {
     const surface = root.current;
@@ -631,6 +632,23 @@ function Assistant({
     }
     surface.querySelector('textarea')?.focus();
   }, [active, setPanelOpen]);
+  const [unconfirmed, setUnconfirmed] = useState(pendingOperations);
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    let timer: number;
+    const check = async () => {
+      setUnconfirmed(pendingOperations());
+      if (pendingOperations()) {
+        const count = await reconcileOperations(controller.signal);
+        if (controller.signal.aborted) return;
+        setUnconfirmed(count);
+      }
+      timer = window.setTimeout(check, 3000);
+    };
+    void check();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [active]);
   const perform = async (fn: () => Promise<void>) => {
     if (busy || inFlight.current) return;
     inFlight.current = true;
@@ -639,7 +657,8 @@ function Assistant({
     try {
       await fn();
     } catch (e) {
-      fail(problem(e));
+      if (e instanceof PendingOperation) setUnconfirmed(pendingOperations());
+      else fail(problem(e));
     } finally {
       inFlight.current = false;
       lock(false);
@@ -894,6 +913,7 @@ function Assistant({
           }
         />
       )}
+      {unconfirmed > 0 && <Alert type="warning" message={`${unconfirmed} 项操作结果尚未确认，正在核对回执，请勿重复操作。`} />}
       {issue && <Alert type="warning" message={issue} />}
       {state.activity && !error && (
         <div role="status" className="bot-activity">
@@ -1017,7 +1037,7 @@ function Assistant({
           onRemove={(id) => {
             void changeFiles([], [id]).catch(() => fileFail(true));
             delete staged.current[id];
-            void post('discard', { id }).catch((e) => fail(problem(e)));
+            void post('discard', { id }).catch((e) => e instanceof PendingOperation ? setUnconfirmed(pendingOperations()) : fail(problem(e)));
             attach((prev) => prev.filter((f) => f.id !== id));
             fail('');
           }}

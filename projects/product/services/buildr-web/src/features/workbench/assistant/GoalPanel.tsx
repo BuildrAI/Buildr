@@ -1,3 +1,4 @@
+import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Empty, Input, Popconfirm, Popover, Skeleton } from 'antd';
@@ -94,6 +95,8 @@ export function GoalPanel(props: Props) {
     more('');
   }, [revisionKey]);
   useEffect(() => {
+    panelFail('');
+    load(true);
     const params = new URLSearchParams({ q, workspace, status, limit: '25', ...(cursor ? { cursor } : {}) });
     const stop = observeRead('panel', async (signal) => {
       load(true);
@@ -106,7 +109,7 @@ export function GoalPanel(props: Props) {
       show((old) => cursor && old
         ? { ...next, tasks: [...new Map([...old.tasks, ...next.tasks].map((row) => [row.id, row])).values()] }
         : next);
-    }, panelFail, '目标列表暂时无法更新，正在重连。', 100);
+    }, panelFail, '目标列表暂时无法更新，正在重连。', 100, readyGeneration);
     return stop;
   }, [id, q, workspace, status, cursor, tick, revisionKey]);
   const [reference, setReference] = useState<WorkSummary>();
@@ -160,7 +163,7 @@ export function GoalPanel(props: Props) {
       const next = await post('restore', {goal:goal.id, revision:goal.revision, task:job?.id, version:job?.version}) as Goal;
       saved(next);
       if (!job) view('任务');
-    } catch (e) { fail(problem(e)); }
+    } catch (e) { if (!(e instanceof PendingOperation)) fail(problem(e)); }
     finally { setRestoring(false); }
   };
   const taskList = (items: Job[]) =>
@@ -265,7 +268,7 @@ export function GoalPanel(props: Props) {
               <span>最近更新</span>
               <span>操作</span>
             </div>
-            {!page && !error && <Skeleton active />}
+            {!page && loading && !panelIssue && !error && <Skeleton active />}
             {page?.tasks.map((item) => {
               const rows = related(item.id);
               const last = rows.find((j) => !j.archived);
@@ -341,7 +344,7 @@ export function GoalPanel(props: Props) {
                 </div>
               );
             })}
-            {page && !page.tasks.length && !error && !loading && (
+            {page && !page.tasks.length && !panelIssue && !error && !loading && (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={workspace !== 'all' || q || status !== 'live' ? '没有符合筛选条件的目标' : '暂无活跃目标'}
@@ -363,7 +366,7 @@ export function GoalPanel(props: Props) {
           )}
         </>
       ) : !goal ? (
-        !error && <Skeleton active />
+        loading && !panelIssue && !error && <Skeleton active />
       ) : (
         <>
           <div className="goal-heading">
