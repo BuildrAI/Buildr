@@ -52,6 +52,7 @@ export type WorkSummary = {
 };
 export type WorkTask = WorkSummary & {
   progress: string;
+  progressMessage?: string;
   result?: { summary: string } | null;
   links: WorkLink[];
   materials?: WorkMaterial[];

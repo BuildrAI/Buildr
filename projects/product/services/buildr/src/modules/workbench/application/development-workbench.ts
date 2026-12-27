@@ -37,6 +37,7 @@ export type WorkTask = {
   title: string;
   expected: string;
   progress: string;
+  progressMessage?: string;
   status: TaskStatus;
   nextStep?: string;
   attention?: WorkAttention;
@@ -680,10 +681,10 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     if (closing && related.some(j => !j.archived || (j.conversation && !j.sealed)))
       throw workTaskError('请在助手中收尾归档该目标，不能跳过执行会话核对。', 409);
   }
-  function update(id: string, input: unknown, delivery?: WorkTask['delivery']): WorkTask {
-    return applyUpdate(id, input, false, delivery);
+  function update(id: string, input: unknown, delivery?: WorkTask['delivery'], source?: string): WorkTask {
+    return applyUpdate(id, input, false, delivery, source);
   }
-  function applyUpdate(id: string, input: unknown, archived: boolean, delivery?: WorkTask['delivery']): WorkTask {
+  function applyUpdate(id: string, input: unknown, archived: boolean, delivery?: WorkTask['delivery'], source?: string): WorkTask {
     const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'workspaceIds', 'addLink', 'addExecutionSession', 'removeExecutionSession', 'addFormalTask', 'removeFormalTask', 'addMaterial', 'editMaterial', 'removeMaterial']);
     if (!delivery && Object.keys(value).length === 1) throw workTaskError('请提供已读版本和本次修改。');
     const current = readForUpdate(id, value.expectedRevision);
@@ -707,6 +708,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       ...current,
       title: value.title === undefined ? current.title : text(value.title, 160, '标题'),
       expected: value.expected === undefined ? current.expected : text(value.expected, 10000, '预期结果'),
+      progressMessage: value.progress === undefined ? current.progressMessage : source,
       progress: value.progress === undefined ? current.progress : text(value.progress, 10000, '进展', true),
       nextStep: value.nextStep === undefined ? current.nextStep : text(value.nextStep, 10000, '下一步', true),
       status, attention, links, executionSessions, delivery,
@@ -766,5 +768,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const rows=useDatabase(false,db=>db.prepare("SELECT id,json_extract(body,'$.title') AS title FROM workbench_tasks WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)))??[];
     return new Map(rows.map(row=>[String(row.id),String(row.title)]));
   }
-  return { titles, history, restoreGoal, completeArchived: (id: string, input: unknown) => applyUpdate(id, input, true), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  return { titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

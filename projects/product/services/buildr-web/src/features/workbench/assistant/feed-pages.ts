@@ -22,3 +22,22 @@ export async function bridgeFeed(latest: Page, tail: number | undefined, read: (
   }
   return page;
 }
+
+export type Destination = { id: string } | { goal: string };
+type Position = { id: string; seq: number };
+
+// Keep a continuous history so scrolling in either direction still works after a jump.
+export async function locateFeed(page: Page, target: Destination,
+  locate: (target: Destination) => Promise<Position | null>, read: (before?: number) => Promise<Page>) {
+  const local = 'id' in target && page.messages.find(m => m.id === target.id);
+  const position = local || await locate(target);
+  if (!position || ('id' in target && position.id !== target.id)) return null;
+  let result = page;
+  if ((page.messages.at(-1)?.seq ?? 0) < position.seq) {
+    const next = await bridgeFeed(await read(), page.messages.at(-1)?.seq, read);
+    result = mergeFeed(page, next);
+  }
+  result = await bridgeFeed(result, position.seq, read);
+  if (!result.messages.some(m => m.seq === position.seq && m.id === position.id)) return null;
+  return { page: result, id: position.id };
+}

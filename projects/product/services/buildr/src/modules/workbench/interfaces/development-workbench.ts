@@ -54,6 +54,20 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
               limit: input.limit === undefined ? undefined : Number(input.limit),
               cursor: input.cursor === undefined ? undefined : Number(input.cursor) }) };
           }
+          if (action === 'timeline') {
+            const goal = searchParams.get('goal');
+            const before = Number(searchParams.get('before') ?? Number.MAX_SAFE_INTEGER);
+            if (!goal || goal.length > 128 || !Number.isSafeInteger(before) || before < 1)
+              throw workTaskError('目标或历史位置无效。');
+            return { status: 200, body: assistant.timeline(goal, before) };
+          }
+          if (action === 'location') {
+            const goal = searchParams.get('goal');
+            const id = searchParams.get('id');
+            if (searchParams.size !== 1 || !(goal || id) || (goal || id)!.length > 128)
+              throw workTaskError('请提供一个目标或消息标识。');
+            return { status: 200, body: { location: assistant.location(goal ? { goal } : { id: id! }) } };
+          }
           if (action === 'diagnostics') return {status:200,body:assistant.diagnostics()};
           if (action === 'bindings') return { status:200, body:assistant.bindings() };
           if (action === 'sources') return { status:200, body:assistant.sources(searchParams.get('id') ?? '') };

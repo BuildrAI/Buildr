@@ -31,6 +31,7 @@ import { FormalTaskSection } from '../components/FormalTaskSection';
 import { endpoint, get, post, problem, phase, type Goal, type Job, type Message, type Workspace } from './api';
 
 type Props = {
+  jump(id: string): void;
   busy: boolean;
   setReferencing(value: boolean): void;
   id?: string;
@@ -152,9 +153,36 @@ export function GoalPanel(props: Props) {
   const related = (goalId: string) => jobs.filter((j) => j.goal === goalId).sort((a, b) => b.updated - a.updated);
   const list = goal ? related(goal.id) : [];
   const latest = list.find((j) => j.detail && !j.archived);
-  const timeline = goal
-    ? messages.filter((m) => m.goal === goal.id || list.some((j) => j.id === m.task)).reverse()
-    : [];
+  const [history, setHistory] = useState<{ goal: string; messages: Message[]; earlier: boolean }>();
+  const [before, setBefore] = useState<number>();
+  const [historyError, setHistoryError] = useState('');
+  useEffect(() => {
+    setHistory(undefined);
+    setBefore(undefined);
+    setHistoryError('');
+  }, [id]);
+  useEffect(() => {
+    if (!id || tab !== '进展') return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ goal: id });
+    if (before) params.set('before', String(before));
+    setHistoryError('');
+    void get<{ messages: Message[]; earlier: boolean }>('assistant/timeline?' + params,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])).then(result => {
+      if (controller.signal.aborted) return;
+      setHistory(prev => ({ ...result, goal: id, messages: before && prev?.goal === id
+        ? [...prev.messages.filter(m => m.seq >= before), ...result.messages] : result.messages }));
+    }).catch(error => { if (!controller.signal.aborted) setHistoryError(problem(error)); });
+    return () => controller.abort();
+  }, [id, tab, before, tick]);
+  const historical = history?.goal === id ? history : undefined;
+  const recent = goal ? messages.filter(m => m.goal === goal.id || (!m.goal && list.some(j => j.id === m.task))) : [];
+  const timeline = [...new Map([...(historical?.messages ?? []), ...recent].map(m => [m.id, m])).values()]
+    .sort((a,b) => b.seq-a.seq);
+  const jumpButton = (id?: string) => (
+    <Button type="text" size="small" icon={<MessageOutlined />} aria-label="定位主聊消息"
+      title={id ? '定位主聊消息' : '没有关联的主聊消息'} disabled={!id} onClick={() => id && props.jump(id)} />
+  );
   const [restoring, setRestoring] = useState(false);
   const restore = async (job?: Job) => {
     if (!goal || restoring) return;
@@ -484,6 +512,7 @@ export function GoalPanel(props: Props) {
                   <>
                     <h4>进展记录</h4>
                     <WorkbenchMarkdown text={goal.progress} />
+                    {jumpButton(goal.progressMessage)}
                   </>
                 )}
                 {goal.nextStep && (
@@ -493,7 +522,8 @@ export function GoalPanel(props: Props) {
                   </>
                 )}
                 <h4>近期动态</h4>
-                {!timeline.length && <p className="bot-muted">暂无近期动态</p>}
+                {historyError && <Button type="link" onClick={refresh}>动态加载失败，重试</Button>}
+                {!timeline.length && !historyError && <p className="bot-muted">{historical ? '暂无近期动态' : '正在加载…'}</p>}
                 {timeline.map((event) => (
                   <article className="goal-update" key={event.id}>
                     <time>
@@ -501,8 +531,10 @@ export function GoalPanel(props: Props) {
                       {list.find((j) => j.id === event.task)?.title || (event.role === 'user' ? '我的要求' : '助手')}
                     </time>
                     <WorkbenchMarkdown text={event.text} maxHeight={180} />
+                    {jumpButton(event.id)}
                   </article>
                 ))}
+                {historical?.earlier && <Button type="link" onClick={() => setBefore(historical.messages.at(-1)?.seq)}>更早动态</Button>}
               </>
             )}
           </div>

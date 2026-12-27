@@ -832,6 +832,7 @@ export async function planBatch(
           text,
           goal: input.goal,
           scopes: input.scopes,
+          quoteId: first.id,
           quote: first.text.slice(0, 160),
         };
     }
@@ -941,6 +942,7 @@ export async function planBatch(
             goal: input.goal,
             task: input.task,
             scopes: input.scopes,
+            quoteId: first.id,
             quote: first.text.slice(0, 160),
           }
         : undefined,

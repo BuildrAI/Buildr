@@ -51,6 +51,12 @@ export function assistantStore(root: () => string) {
   const stamp = (db: DatabaseSync) =>
     Number(db.prepare('SELECT max(seq) AS n FROM messages WHERE digest IS NOT NULL').get()!.n ?? 0) +
     (hasReceipts(db) ? Number(db.prepare('SELECT max(rowid) AS n FROM assistant_receipts').get()!.n ?? 0) : 0);
+  function goalRows(db: DatabaseSync, goal: string, before: number, limit: number) {
+    return db.prepare(`SELECT m.id,m.seq,m.body FROM messages m
+      LEFT JOIN jobs j ON j.id=json_extract(m.body,'$.task')
+      WHERE m.seq<? AND coalesce(json_extract(m.body,'$.goal'),json_extract(j.body,'$.goal'))=?
+      ORDER BY m.seq DESC LIMIT ?`).all(before, goal, limit);
+  }
   function append(db: DatabaseSync, item: Partial<Event> & { text: string }) {
     const event = { id: randomUUID(), at: Date.now(), role: 'notice', ...item };
     return db.prepare('INSERT OR IGNORE INTO messages (id,body) VALUES (?,?)').run(event.id, JSON.stringify(event));
@@ -285,6 +291,26 @@ export function assistantStore(root: () => string) {
         return files;
       });
     },
+    timeline(goal: string, before: number) {
+      return use(false, db => {
+        const rows = goalRows(db, goal, before, 51);
+        return {
+          earlier: rows.length > 50,
+          messages: rows.slice(0, 50).map(row => {
+            const { id, at, role, text, task } = decode<Event>(row);
+            return { id, at, role, text, task, goal, seq: Number(row.seq) };
+          }),
+        };
+      });
+    },
+    location(target: { goal: string } | { id: string }) {
+      return use(false, (db) => {
+        const row = 'id' in target
+          ? db.prepare('SELECT id,seq FROM messages WHERE id=?').get(target.id)
+          : goalRows(db, target.goal, Number.MAX_SAFE_INTEGER, 1)[0];
+        return row ? { id: String(row.id), seq: Number(row.seq) } : null;
+      });
+    },
     view(before?: number) {
       return use(false, (db) => {
         const rows = db
@@ -448,6 +474,7 @@ export function assistantStore(root: () => string) {
         task: string;
         text: string;
         quote?: string;
+        quoteId?: string;
         role: 'assistant' | 'notice';
       },
       beforeSave?: () => void,

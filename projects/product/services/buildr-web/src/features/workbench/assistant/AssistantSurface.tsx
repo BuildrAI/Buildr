@@ -458,7 +458,7 @@ function Assistant({
       live = false;
     };
   }, [saved]);
-  const { scroll, follow, events, onScroll, failed, retry } = useAssistantFeed(state, active);
+  const { scroll, follow, events, onScroll, failed, retry, jump, revealed, hint } = useAssistantFeed(state, active);
   const [source, readSource] = useState<{ text: string; id: string }[]>(),
     [evidenceModalJobId, setEvidenceModalJobId] = useState<string>();
   const attempt = useRef(saved.attempt),
@@ -494,6 +494,9 @@ function Assistant({
     (open: boolean) => updateViewState((prev) => ({ ...prev, panelOpen: open })),
     [updateViewState],
   );
+  const locate = (target: Parameters<typeof jump>[0]) => void jump(target, () => {
+    if ((root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
+  });
   const switchTab = useCallback(
     (next: AssistantWorkbenchTab) => updateViewState((prev) => ({ ...prev, panelOpen: true, tab: next })),
     [updateViewState],
@@ -812,17 +815,21 @@ function Assistant({
           </div>
         )}
         {events
-          .filter((event) => event.role !== 'notice' || (!event.task && !event.goal))
+          .filter((event) => event.id === revealed || event.role !== 'notice' || (!event.task && !event.goal))
           .map((event) => (
-            <div key={event.id} className={'bubble-row ' + event.role}>
+            <div key={event.id} data-message-id={event.id} className={'bubble-row ' + event.role}>
               <article className={'bot-message ' + event.role}>
                 {event.reference && (
-                  <div className="bot-quote">
+                  <button type="button" className="bot-quote" title="定位原消息" onClick={() => locate({ id: event.reference!.id })}>
                     {event.reference.role === 'user' ? '你' : '助手'}：{event.reference.text}{' '}
                     {event.reference.files.join('、')}
-                  </div>
+                  </button>
                 )}
-                {event.quote && <div className="bot-quote">你：{event.quote}</div>}
+                {(event.quote || event.quoteId) && (
+                  <button type="button" className="bot-quote" title="定位原消息" onClick={() => locate({ id: event.quoteId ?? '' })}>
+                    你：{event.quote || '附件消息'}
+                  </button>
+                )}
                 <div className="bubble-content">
                   {event.role === 'assistant' ? <WorkbenchMarkdown text={event.text} /> : event.text}
                 </div>
@@ -944,9 +951,9 @@ function Assistant({
         }}
       >
         {reply && (
-          <div className="bot-line message-preview">
+          <div className="bot-line goal-reference message-preview">
             <CommentOutlined aria-hidden="true" />
-            <span className="preview-text">{reply.summary}</span>
+            <button type="button" className="preview-text" title="定位原消息" onClick={() => locate({ id: reply.id })}>{reply.summary}</button>
             <Button
               size="small"
               type="text"
@@ -982,10 +989,11 @@ function Assistant({
         )}
         {goal && !reply && (
           <div className="bot-line goal-reference">
-            <span title={goal.title}>
+            <CommentOutlined aria-hidden="true" />
+            <button type="button" className="preview-text" title="定位目标最新进展" onClick={() => locate({ goal: goal.id })}>
               引用目标：{goal.title}
               {job && job.goal === goal.id && mode === 'auto' ? ' · 续办 ' + job.title : ''}
-            </span>
+            </button>
             <Button
               size="small"
               type="text"
@@ -1175,6 +1183,7 @@ function Assistant({
       </div>
       <div className="bot-workbench-body" hidden={tab !== 'goals'} role="tabpanel" aria-label="目标">
         <GoalPanel
+          jump={id => locate({ id })}
           busy={busy}
           setReferencing={setReferencing}
           id={viewGoal}
@@ -1318,6 +1327,7 @@ function Assistant({
       ref={root}
       aria-label="助手模式"
     >
+      {hint && <small className="bot-locate-status" role="status">{hint}</small>}
       <ResizablePanels
         className="bot-split"
         direction="horizontal"

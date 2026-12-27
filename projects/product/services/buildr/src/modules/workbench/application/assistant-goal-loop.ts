@@ -103,6 +103,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       phase: deliver ? ('delivered' as const) : ('blocked' as const),
       detail: peers.length === 1 ? text : j.result?.slice(-1200) || j.detail || text,
       goalSummary: partial ? undefined : text,
+      summaryMessage: !partial && reply ? messageId : undefined,
       goalRevision: deliver && !partial ? newest.goalRevision : j.goalRevision,
       failures: 0,
       closeout: undefined,
@@ -119,9 +120,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
             task: affected.id,
             role: 'assistant',
             text: reply,
+            quoteId: messages.at(-1)?.id,
             quote: messages.at(-1)?.text.slice(0, 160),
           }
-        : { ...note, task: affected.id, text: deliver ? '' : text },
+        : { ...note, id: messageId, task: affected.id, text: deliver ? '' : text },
       () => {
         if (
           !deliver && !partial && goal.status === 'active' && !goal.attention &&
@@ -143,7 +145,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
           const updated = goals.update(goal.id, {
             expectedRevision: goal.revision,
             progress: text.slice(0, 3000),
-          });
+          }, undefined, messageId);
           for (const change of changes) change.progressRevision = updated.revision;
         }
       },

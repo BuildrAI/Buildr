@@ -1,4 +1,5 @@
 .bot-work {
+  position: relative;
   display: flex;
   min-height: 0;
   min-width: 0;
@@ -819,3 +820,26 @@
 
 .bot-composer .message-preview {color:#65776f;font-size:var(--font-size-secondary);padding-inline:6px}
 .message-preview .preview-text {flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+button.bot-quote, .goal-reference .preview-text {
+  display:block; max-width:100%; min-width:0; text-align:left; cursor:pointer;
+  font:inherit; color:#426854; background:#f1f7f4; border:0; border-radius:4px;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+button.bot-quote { border-left:3px solid var(--soft-primary,#207251); padding:4px 8px; font-size:var(--font-size-secondary) }
+.goal-reference .preview-text { flex:1 }
+button.bot-quote:hover, .goal-reference .preview-text:hover { background:#dceee4; text-decoration:underline }
+.bot-message.bot-highlight { animation:bot-locate 750ms ease-in-out 2 }
+@keyframes bot-locate {
+  0%,100% { box-shadow:0 0 0 2px transparent }
+  45%,60% { box-shadow:0 0 0 2px #21936c, inset 0 0 0 100vmax #49c99430 }
+}
+@media (prefers-reduced-motion:reduce) {
+  .bot-message.bot-highlight { animation:bot-locate-still 1.5s steps(1) }
+  @keyframes bot-locate-still { from { outline:2px solid #21936c } to { outline:none } }
+}
+
+.bot-locate-status {
+  position:absolute; top:8px; left:50%; transform:translateX(-50%); z-index:5;
+  padding:6px 12px; background:white; box-shadow:0 2px 10px #26342e25; border-radius:8px; pointer-events:none;
+}

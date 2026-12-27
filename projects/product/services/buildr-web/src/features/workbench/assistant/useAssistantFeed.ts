@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { get, type State } from './api';
-import { mergeFeed, type Page } from './feed-pages';
+import { locateFeed, type Destination, mergeFeed, type Page } from './feed-pages';
 
 export function useAssistantFeed(state: State, active: boolean) {
   const scroll = useRef<HTMLDivElement>(null);
@@ -15,6 +15,50 @@ export function useAssistantFeed(state: State, active: boolean) {
   if (latest !== state) {
     setLatest(state);
     setPage(mergeFeed(page, state));
+  }
+  const navigation = useRef<AbortController | null>(null);
+  const [revealed, reveal] = useState<string>();
+  const [hint, setHint] = useState('');
+  useLayoutEffect(() => {
+    if (!hint || hint === '正在定位…') return;
+    const timeout = window.setTimeout(() => setHint(''), 4000);
+    return () => window.clearTimeout(timeout);
+  }, [hint]);
+  async function jump(target: Destination, show: () => void) {
+    navigation.current?.abort();
+    if ('id' in target && !target.id) return setHint('这条记录没有可靠的原消息关联。');
+    const controller = new AbortController();
+    navigation.current = controller;
+    const signal = () => AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+    setHint('正在定位…');
+    try {
+      const found = await locateFeed(page, target,
+        async query => (await get<{location: {id: string; seq: number} | null}>(
+          'assistant/location?' + new URLSearchParams(query), signal())).location,
+        before => get<Page>('assistant/state' + (before ? '?before=' + before : ''), signal()));
+      if (controller.signal.aborted) return;
+      if (!found) return setHint('goal' in target ? '此目标暂无可定位的进展。' : '原消息已不可用。');
+      follow.current = false;
+      flushSync(() => {
+        show();
+        setHint('');
+        reveal(found.id);
+        setPage(current => {
+          // A poll or manual pagination may have completed during the read.
+          const merged = new Map(found.page.messages.map(m => [m.seq, m]));
+          for (const m of current.messages) merged.set(m.seq, m);
+          return { messages: [...merged.values()].sort((a,b) => a.seq-b.seq), earlier: current.earlier && found.page.earlier };
+        });
+      });
+      const node = scroll.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(found.id)}"] > .bot-message`);
+      if (!node) return setHint('原消息已不可用。');
+      node.scrollIntoView({ block: node.offsetHeight > scroll.current!.clientHeight ? 'start' : 'center', behavior: 'instant' });
+      node.classList.remove('bot-highlight');
+      void node.offsetWidth;
+      node.classList.add('bot-highlight');
+    } catch {
+      if (!controller.signal.aborted) setHint('定位失败，请重新点击。');
+    }
   }
   const before = page.messages[0]?.seq;
   async function load() {
@@ -55,6 +99,7 @@ export function useAssistantFeed(state: State, active: boolean) {
   }
   useLayoutEffect(
     () => () => {
+      navigation.current?.abort();
       request.current?.abort();
       request.current = null;
     },
@@ -103,5 +148,5 @@ export function useAssistantFeed(state: State, active: boolean) {
     follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     if (up && !failed && el.scrollTop <= el.clientHeight) void load();
   }
-  return { scroll, follow, onScroll, events: page.messages, failed, retry: load };
+  return { jump, revealed, hint, scroll, follow, onScroll, events: page.messages, failed, retry: load };
 }

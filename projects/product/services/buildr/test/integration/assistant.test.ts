@@ -2106,10 +2106,11 @@ test('补办已排队但原执行版本变化，不投递旧决定', async (t) =
 });
 
 test('主聊只展示整理后的回报，引用原话，临时状态随请求结束', async (t) => {
-  const { app, controls, steps, input, views, prompts } = fixture(t);
+  const { app, controls, steps, input, views, prompts, goals } = fixture(t);
   controls.summary = '内部核对事实';
   controls.report = '第 3 节证据齐全。';
-  app.accept(input('请核对第三节'));
+  const source = input('请核对第三节');
+  app.accept(source);
   assert.equal(app.view().activity, 'thinking');
   await steps(2);
   assert.match(prompts[0], /一句短句/);
@@ -2128,7 +2129,14 @@ test('主聊只展示整理后的回报，引用原话，临时状态随请求�
     app.view().messages.map((m) => m.text),
     ['请核对第三节', '我来核对范围。', controls.report],
   );
-  assert.equal(app.view().messages.at(-1)?.quote, '请核对第三节');
+  const report = app.view().messages.at(-1)!;
+  assert.equal(report.quote, '请核对第三节');
+  assert.equal(report.quoteId, source.id);
+  assert.deepEqual(app.location({ goal: report.goal! }), { id: report.id, seq: report.seq });
+  assert.equal(app.location({ goal: randomUUID() }), null);
+  const detail = goals.read(report.goal!);
+  assert.equal(detail.progressMessage, report.id);
+  assert.equal(goals.update(detail.id, { expectedRevision: detail.revision, progress: '手动修改' }).progressMessage, undefined);
 });
 
 test('整理答复失败不泄露决策摘要或重发任务', async (t) => {
@@ -2894,4 +2902,38 @@ for (const verdict of ['deliver','archive','wait']) test(`未送达或需人决�
   assert.equal(goal.status, 'active');
   assert.equal(goal.delivery, undefined);
   if (verdict === 'wait') assert.equal(goal.attention?.kind, 'decision');
+});
+
+
+test('重复原话跨两页仍可按身份读取准确位置', t => {
+  const { app, input, open } = fixture(t);
+  const original = input('相同原话');
+  app.accept(original);
+  for (let i=0; i<200; i++) app.accept(input(original.text));
+  const next = open();
+  assert.deepEqual(next.location({ id: original.id }), { id: original.id, seq: 1 });
+  assert.equal(next.location({ id: randomUUID() }), null);
+  const older = next.view(next.view().messages[0]!.seq);
+  assert.equal(next.view(older.messages[0]!.seq).messages[0]!.id, original.id);
+});
+
+test('按目标跨页读取动态和最新位置共用只读授权，剔除其他目标和私有输入', async t => {
+  const { app, root, input, goals } = fixture(t);
+  const store = assistantStore(() => root);
+  const goal = randomUUID();
+  for (let i = 0; i < 51; i++) store.accept({ ...input(), goal }, undefined, () => {});
+  store.accept({ ...input(), goal: randomUUID() }, undefined, () => {});
+  const http = developmentWorkbenchHttp(goals, undefined, app);
+  const read = (action: string, authorizeRead = () => {}) => http.handleTopLevel({
+    pathname: '/api/v1/development-workbench/assistant/' + action, request: { method: 'GET' },
+    searchParams: new URLSearchParams({ goal }), authorizeRead,
+  });
+  for (const route of ['location', 'timeline']) await assert.rejects(read(route, () => { throw Error('denied'); }), /denied/);
+  const latest = app.timeline(goal, Number.MAX_SAFE_INTEGER);
+  assert.deepEqual((await read('timeline'))?.body, latest);
+  assert.equal(latest.earlier, true);
+  assert.equal(latest.messages.length, 50);
+  assert.equal('input' in latest.messages[0]!, false);
+  assert.deepEqual((await read('location'))?.body, { location: { id: latest.messages[0]!.id, seq: 51 } });
+  assert.deepEqual(app.timeline(goal, latest.messages.at(-1)!.seq).messages.map(m => m.seq), [1]);
 });

@@ -159,6 +159,7 @@ export function createAssistant(
           priorAssignment,
           lifecycle,
           readOnlyRun,
+          summaryMessage,
           goalSummary,
           taskDelivery,
           lastReport,
@@ -457,6 +458,8 @@ export function createAssistant(
     }
   }
   return {
+    timeline: store.timeline,
+    location: store.location,
     view,
     choices,
     accept,

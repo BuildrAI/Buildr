@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Host } from './assistant-goal-loop.ts';
 import { diagnostic, requireThat, type Job } from './assistant-contract.ts';
 
@@ -121,16 +122,17 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
         detail: '历史执行已归档',
         goalSummary: summary,
       });
+    const messageId = randomUUID();
     const text = `${answer ? answer + '\n\n' : ''}${first.lifecycle?.mode === 'idle' ? '静置复核通过，' : ''}「${goal.title}」已完成并归档 ${sessions.length} 个执行会话，历史保留。`;
     requireThat(
-      store.settle(stamp, peers, updates, { goal: goal.id, task: first.id, role: 'assistant', text }, () => {
+      store.settle(stamp, peers, updates, { id: messageId, goal: goal.id, task: first.id, role: 'assistant', text }, () => {
         goals.completeArchived(goal.id, {
           expectedRevision: goal.revision,
           status: 'completed',
           result: { summary },
           progress: summary.slice(0, 3000),
           nextStep: '',
-        });
+        }, messageId);
       }),
       '归档期间收到新要求，未结束目标。',
       409,

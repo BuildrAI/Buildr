@@ -8,6 +8,7 @@ export type Message = {
   reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };
   attachments?: { name: string; mimeType: string; size?: number }[];
   quote?: string;
+  quoteId?: string;
   seq: number;
   id: string;
   text: string;

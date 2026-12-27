@@ -312,7 +312,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
           expectedRevision: goal.revision,
           ...(!job.delivery ? { attention: { kind: 'acceptance', reason } } : {}),
           ...(manageProgress ? { progress: combined } : {}),
-        }, job.delivery);
+        }, job.delivery, job.goalSummary ? job.summaryMessage : undefined);
     job.closeout = 'recorded';
     job.closedRevision = saved.revision;
     if (manageProgress) job.progressRevision = saved.revision;
