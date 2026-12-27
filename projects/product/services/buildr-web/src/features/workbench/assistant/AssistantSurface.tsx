@@ -1,3 +1,4 @@
+import { cacheCaption, type CacheRates } from './cache-caption';
 import { PendingOperation, pendingOperations, reconcileOperations, readyGeneration } from './api';
 import {exited,reconnecting} from '../../../../../buildr-harness-web/src/http.ts';
 import { readDraft, saveDraft, changeFiles, restoreFiles, snapshotFiles, type Attachment, type Draft } from './draft';
@@ -77,6 +78,33 @@ function webProfile(): string {
     ? 'local'
     : document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content') || 'local';
 }
+function CacheCaption({ visible, revision }: { visible: boolean; revision?: string }) {
+  const [rates, setRates] = useState<CacheRates>();
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, exited]);
+    let timer: number;
+    let request = 0;
+    async function refreshRates() {
+      const current = ++request;
+      window.clearTimeout(timer);
+      if (signal.aborted || document.hidden) return;
+      const next = await get<CacheRates>('assistant/diagnostics?range=1h', signal).catch(() => undefined);
+      if (signal.aborted || current !== request) return;
+      setRates(next);
+      timer = window.setTimeout(refreshRates, 60000);
+    }
+    void refreshRates();
+    document.addEventListener('visibilitychange', refreshRates, { signal });
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [visible, revision]);
+  return <span className="bot-cache-caption" title="最近一小时缓存命中率">{cacheCaption(rates)}</span>;
+}
+
 const prefs = 'buildr.assistant.choices:' + webProfile();
 const ratioStorageKey = assistantRatioStorageKey(webProfile());
 
@@ -1180,6 +1208,7 @@ function Assistant({
           }}
           access={null}
           execution={<>
+            <CacheCaption visible={active && !state.activity} revision={state.activityRevision} />
             <ModelChoice
               composer
               busy={busy || !loaded}

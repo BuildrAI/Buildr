@@ -462,6 +462,15 @@
 .bot-evidence .bot-line {
   justify-content: space-between;
 }
+.bot-cache-caption {
+  color: var(--soft-muted, #64746c);
+  font-size: var(--font-size-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
 .bot-composer .ac-compose-execution > .ac-model-trigger {
   width: auto;
   flex: 0 1 auto;
