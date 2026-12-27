@@ -1,6 +1,6 @@
 import { performUpdate } from './desktop-updater.ts';
 import { prepareUpdate } from './update.ts';
-import { app, BrowserWindow, dialog, Menu, shell, protocol } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeTheme, shell, protocol } from 'electron';
 import { execFile, spawn, fork } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
@@ -10,6 +10,17 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { verify } from './runtime.ts';
 import { desktopPaths, windowsEnvironment } from './platform.ts';
 import { localPage, localResponse, pageRoot, type Backend } from './local-page.ts';
+import {
+  STARTUP_LOG_URL,
+  STARTUP_SLOW_MS,
+  formatStartupLog,
+  isStartupUrl,
+  slowHintScript,
+  stageUpdateScript,
+  startupBackground,
+  startupPageUrl,
+  type StartupStage,
+} from './startup-page.ts';
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'buildr',
@@ -97,6 +108,14 @@ function preferredSource() {
   }
 }
 const log = path.join(home, 'desktop.log');
+const introducedMarker = path.join(home, 'introduced');
+function logStartup(event: string, elapsedMs: number, detail?: string) {
+  try {
+    fs.appendFileSync(log, formatStartupLog(event, elapsedMs, detail), { mode: 0o600 });
+  } catch {
+    /* Logging must never block startup. */
+  }
+}
 app.setPath('userData', home);
 let win: BrowserWindow,
   connecting = false,
@@ -185,24 +204,53 @@ function recover() {
 async function connect() {
   if (updating || connecting || quitting) return;
   connecting = true;
+  const startedAt = Date.now();
+  let stage: StartupStage = windows ? 'checking' : 'verifying';
+  const onStartup = () => !win.isDestroyed() && isStartupUrl(win.webContents.getURL());
+  const setStage = (next: StartupStage) => {
+    stage = next;
+    if (onStartup()) void win.webContents.executeJavaScript(stageUpdateScript(next)).catch(() => {});
+  };
+  const setSlow = (visible: boolean) => {
+    if (onStartup()) void win.webContents.executeJavaScript(slowHintScript(visible)).catch(() => {});
+  };
+  setSlow(false);
+  const slowTimer = setTimeout(() => {
+    if (connecting && !quitting) {
+      logStartup('slow', Date.now() - startedAt, `stage=${stage}`);
+      setSlow(true);
+    }
+  }, STARTUP_SLOW_MS);
+  slowTimer.unref();
   try {
-    if (!windows)
+    if (!windows) {
+      setStage('verifying');
+      const verifyAt = Date.now();
       await promisify(execFile)('/usr/bin/codesign', [
         '--verify',
         '--deep',
         '--strict',
         path.resolve(process.resourcesPath, '../..'),
       ]);
+      logStartup('codesign-verified', Date.now() - verifyAt);
+    }
+    setStage('checking');
+    const checkAt = Date.now();
     let child: ReturnType<typeof start> | undefined;
     try {
       await verify(target);
+      logStartup('backend-check', Date.now() - checkAt, 'hit');
     } catch (e) {
       if (
         fs.existsSync(path.join(data, 'instance.json')) &&
         (e as { cause?: NodeJS.ErrnoException }).cause?.code !== 'ECONNREFUSED'
       )
         throw e;
+      logStartup('backend-check', Date.now() - checkAt, 'miss');
+      setStage('starting');
       child = start();
+      logStartup('backend-spawned', Date.now() - startedAt);
+      setStage('waiting');
     }
     const until = Date.now() + 60000;
     while (!quitting) {
@@ -214,10 +262,20 @@ async function connect() {
         await delay(400);
         continue;
       }
+      logStartup('backend-ready', Date.now() - startedAt);
+      setStage('loading');
       const previous = win.webContents.getURL();
       backend = state.backend;
       await win.loadURL(localPage(previous) ? previous : pageRoot + '/');
       loaded = true;
+      if (!fs.existsSync(introducedMarker)) {
+        try {
+          fs.writeFileSync(introducedMarker, '1', { mode: 0o600 });
+        } catch {
+          /* Marker failure must not break the loaded workbench. */
+        }
+      }
+      logStartup('page-loaded', Date.now() - startedAt);
       if (windows && !checked) {
         // Remove only the known downloaded file, never a whole user-controlled directory.
         setTimeout(() => {
@@ -244,7 +302,7 @@ async function connect() {
     loaded = false;
     if (!quitting) {
       const message = e instanceof Error ? e.message : '连接中断';
-      fs.appendFileSync(log, message + '\n', { mode: 0o600 });
+      logStartup('failed', Date.now() - startedAt, `stage=${stage} ${message}`);
       const choice = dialog.showMessageBoxSync(win, {
         message: '无法连接 Buildr',
         detail: message,
@@ -255,6 +313,7 @@ async function connect() {
       if (choice === 1) shell.showItemInFolder(log);
     }
   } finally {
+    clearTimeout(slowTimer);
     connecting = false;
   }
 }
@@ -305,6 +364,7 @@ else {
       ...(windows ? { icon: path.join(source, 'resources/installation/launcher/Buildr.ico') } : {}),
       width: 1440,
       height: 920,
+      backgroundColor: startupBackground(nativeTheme.shouldUseDarkColors),
       webPreferences: {
         sandbox: true,
         contextIsolation: true,
@@ -316,6 +376,10 @@ else {
     page.session.protocol.handle('buildr', (req) => localResponse(source, backend, req));
     page.session.setPermissionRequestHandler((_w, _p, done) => done(false));
     page.setWindowOpenHandler(({ url }) => {
+      if (!loaded && !backend && url === STARTUP_LOG_URL && isStartupUrl(page.getURL())) {
+        shell.showItemInFolder(log);
+        return { action: 'deny' };
+      }
       if (URL.parse(url)?.protocol === 'https:') void shell.openExternal(url);
       return { action: 'deny' };
     });
@@ -417,23 +481,15 @@ else {
         },
       ]),
     );
+    const firstRun = !fs.existsSync(introducedMarker);
     void win
       .loadURL(
-        'data:text/html;charset=utf-8,' +
-          encodeURIComponent('<main style="font:18px system-ui;margin:15%">正在连接 Buildr…</main>'),
+        startupPageUrl({
+          firstRun,
+          initialStage: windows ? 'checking' : 'verifying',
+        }),
       )
-      .then(() => {
-        const marker = path.join(home, 'introduced');
-        if (!fs.existsSync(marker)) {
-          dialog.showMessageBoxSync(win, {
-            message: '欢迎使用 Buildr',
-            detail:
-              '使用独立数据，不会自动带入开发版或 npm 版的账号和历史。缺少 Git、外部 Agent 或账号时，请安装对应工具或在账号页登录。',
-          });
-          fs.writeFileSync(marker, '1');
-        }
-        void connect();
-      });
+      .then(() => void connect());
     page.on('render-process-gone', recover);
     setInterval(() => {
       if (!updating && loaded && !connecting && !quitting)
