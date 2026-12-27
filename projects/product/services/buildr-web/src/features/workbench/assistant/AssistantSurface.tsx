@@ -255,6 +255,7 @@ export function useAssistantSurface(
   const generation = useRef(0);
   const lastSeen = useRef<number | undefined>(undefined);
   const connection = useMemo(()=>outage(visible?'state':'bindings',fail,reconnecting),[visible]);
+  const activityRevision = useRef<string | undefined>(undefined);
   const refreshing=useRef<AbortController|null>(null);
   const refresh = useCallback(async () => {
     if(exited.aborted)return;
@@ -262,6 +263,7 @@ export function useAssistantSurface(
     refreshing.current=new AbortController();
     const {signal}=refreshing.current;
     const seq = ++generation.current;
+    activityRevision.current = undefined;
     try {
       if (visible) {
         const next = await get<State>('assistant/state', signal);
@@ -270,6 +272,7 @@ export function useAssistantSurface(
           get<State>('assistant/state?before=' + before, signal),
         );
         if (generation.current !== seq) return;
+        activityRevision.current = next.activityRevision;
         lastSeen.current = next.messages.at(-1)?.seq;
         set({ ...next, messages: feed.messages, earlier: feed.earlier });
         setJobsLoaded(true);
@@ -304,15 +307,37 @@ export function useAssistantSurface(
     }
   }, [visible, updateViewState, host.openConversation, connection]);
   useEffect(() => {
-    let disposed = false,
-      timer: number;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, exited]);
+    let timer: number;
     const poll = async () => {
+      if (signal.aborted) return;
       if (!document.hidden) await refresh();
-      if (!disposed&&!exited.aborted) timer = window.setTimeout(poll, visible ? 2000 : 15000);
+      if (signal.aborted) return;
+      const revision = activityRevision.current;
+      const delay = visible ? 2000 : 15000;
+      const wake = () => {
+        clearTimeout(timer);
+        void poll();
+      };
+      const wait = new AbortController();
+      timer = window.setTimeout(() => {
+        wait.abort();
+        void poll();
+      }, delay);
+      if (visible && !document.hidden && revision) {
+        try {
+          const result = await get<{ changed: boolean }>('assistant/activity?revision=' + encodeURIComponent(revision),
+            AbortSignal.any([signal, wait.signal]));
+          if (result.changed && !signal.aborted && !wait.signal.aborted) wake();
+        } catch {
+          // A missing or interrupted notification leaves the state poll scheduled.
+        }
+      }
     };
     void poll();
     return () => {
-      disposed = true;
+      controller.abort();
       generation.current++;
       refreshing.current?.abort();
       clearTimeout(timer);
@@ -950,7 +975,10 @@ function Assistant({
         <div role="status" className="bot-activity">
           {
             {
-              thinking: '已送达，等待助手处理…',
+              waiting: '等待处理…',
+              thinking: '正在思考…',
+              decision: '正在安排工作…',
+              check: '正在核对结果…',
               answer: '正在生成回答…',
               report: '正在整理结果…',
             }[state.activity]

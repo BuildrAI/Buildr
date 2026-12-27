@@ -7,8 +7,9 @@ export { requireThat, type Selection, type FileInput, type Input, type Event, ty
 import { workTaskId } from './development-workbench.ts';
 
 export type Goals = ReturnType<typeof createDevelopmentWorkbench>;
+export const activityPriority = ['answer', 'thinking', 'decision', 'report', 'check'] as const;
 export type AssistantPort = {
-  activity?: (phase: 'answer' | 'report') => () => void;
+  activity?: (phase: typeof activityPriority[number]) => () => void;
   windows?: ReturnType<typeof assistantWindows>;
   catalog(): Promise<{ models: CatalogModel[] }>;
   connections: Pick<AgentOperations['connections'], 'list'>;

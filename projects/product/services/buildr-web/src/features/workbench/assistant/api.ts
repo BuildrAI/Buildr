@@ -48,7 +48,8 @@ export type Job = {
   idleReview?: boolean;
 };
 export type State = {
-  activity?: 'thinking' | 'answer' | 'report';
+  activityRevision?: string;
+  activity?: 'waiting' | 'thinking' | 'answer' | 'decision' | 'report' | 'check';
   jobs: Job[];
   messages: Message[];
   earlier: boolean;

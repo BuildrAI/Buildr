@@ -3,7 +3,7 @@ import { validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-har
 import { workTaskId } from './development-workbench.ts';
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, Incoming, Goals, Job } from './assistant-contract.ts';
-import { chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
+import { activityPriority, chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { planBatch } from './assistant-planner.ts';
 import { bindDirectory } from './assistant-routing.ts';
@@ -26,12 +26,35 @@ export function createAssistant(
 ) {
   const store = assistantStore(root);
   const windows = assistantWindows();
-  const active = new Map<symbol, 'answer' | 'report'>();
-  function activity(phase: 'answer' | 'report') {
+  const active = new Map<symbol, typeof activityPriority[number]>();
+  const listeners = new Set<() => void>();
+  let activityRevision = randomUUID();
+  function changed() {
+    activityRevision = randomUUID();
+    for (const wake of listeners) wake();
+  }
+  async function waitForActivity(revision: string, signal: AbortSignal) {
+    if (revision === activityRevision && !signal.aborted && !stopped) {
+      await new Promise<void>(resolve => {
+        const wake = () => {
+          clearTimeout(timeout);
+          listeners.delete(wake);
+          signal.removeEventListener('abort', wake);
+          resolve();
+        };
+        const timeout = setTimeout(wake, 1800);
+        listeners.add(wake);
+        signal.addEventListener('abort', wake, { once: true });
+      });
+    }
+    return { changed: activityRevision !== revision };
+  }
+  function activity(phase: typeof activityPriority[number]) {
     const token = Symbol();
     active.set(token, phase);
+    changed();
     return () => {
-      active.delete(token);
+      if (active.delete(token)) changed();
     };
   }
   let timer: NodeJS.Timeout | undefined;
@@ -84,6 +107,7 @@ export function createAssistant(
         );
       }
     });
+    changed();
     return { id: input.id };
   };
   async function choices() {
@@ -136,13 +160,8 @@ export function createAssistant(
         attachments: input?.files ?? (input?.file ? [input.file] : undefined),
         fileName: input?.files?.map((f) => f.name).join('、') ?? input?.file?.name,
       })),
-      activity: [...active.values()].includes('answer')
-        ? 'answer'
-        : active.size
-          ? 'report'
-          : thinking
-            ? 'thinking'
-            : undefined,
+      activityRevision,
+      activity: activityPriority.find(phase => [...active.values()].includes(phase)) ?? (thinking ? 'waiting' : undefined),
       pending,
       earlier,
       issue,
@@ -416,13 +435,17 @@ export function createAssistant(
     try {
       if (!store.exists()) return;
       const inbox = store.inbox();
-      if (!planning && inbox.events.length)
+      if (!planning && inbox.events.length) {
+        const prepared = activity('thinking');
         planning = ready()
+          .finally(prepared)
           .then((port) => (stopped ? undefined : planBatch(store, goals, port, names(), descriptions())))
           .catch(problem)
           .finally(() => {
             planning = undefined;
+            changed();
           });
+      }
       const roster = store.jobs();
       const closed = new Set<string>();
       for (const goal of new Set(roster.filter(j => !j.archived).map(j => j.goal))) {
@@ -464,6 +487,7 @@ export function createAssistant(
     timeline: store.timeline,
     location: store.location,
     view,
+    waitForActivity,
     choices,
     accept,
     attachment: (message: string, index: number) => store.attachment(message, index),
@@ -505,6 +529,7 @@ export function createAssistant(
     },
     stop() {
       stopped = true;
+      changed();
       observed.clear();
       windows.clear();
       clearInterval(timer);

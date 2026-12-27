@@ -581,7 +581,7 @@ export async function planBatch(
   let activeModel: CatalogModel | undefined;
   let answer: string | undefined;
   try {
-    const models = (await port.catalog()).models;
+    const models = (await port.catalog().finally(port.activity?.('thinking'))).models;
     const model = choice(models, input.assistant);
     activeModel = model;
     const later = events.slice(batch.length);
@@ -633,6 +633,7 @@ export async function planBatch(
     }
     if (direct || !input.executor) return;
     const decision = context(store, goals, batch, model, later, names, windows, descriptions, answer);
+    const donePlanning = port.activity?.('decision');
     const result = jsonResult(
       await generate(
         port,
@@ -642,7 +643,7 @@ export async function planBatch(
         rules + '\n' + plan + '\n' + loadGoalCloseoutRules() + '\n' + payload(decision.data),
         decision.imageDataUrls,
         decision.channel,
-      ),
+      ).finally(donePlanning),
     );
     const rawLifecycles = Array.isArray(result?.lifecycles)
       ? result.lifecycles

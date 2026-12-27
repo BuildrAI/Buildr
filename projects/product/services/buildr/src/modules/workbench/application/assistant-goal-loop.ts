@@ -255,6 +255,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       '\n' +
       JSON.stringify(evidence);
     requireThat(Buffer.byteLength(prompt) <= modelBudget(model), '目标证据超过模型窗口，保留原回报，请分项核对。', 409);
+    const doneChecking = port.activity?.('check');
     const decision = jsonResult(
       await generate(
         port,
@@ -265,7 +266,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         undefined,
         JSON.stringify([goal.id, 'goal_review']),
         'check',
-      ),
+      ).finally(doneChecking),
     );
     const { verdict, summary } = decision ?? {};
     requireThat(

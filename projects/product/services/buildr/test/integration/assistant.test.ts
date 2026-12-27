@@ -131,6 +131,7 @@ function fixture(t: TestContext) {
       ],
     }),
     async generate({ conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier }: any) {
+      controls.observeActivity?.();
       controls.generatedTiers?.push(serviceTier);
       controls.imagesSeen?.push(imageDataUrls);
       controls.keys?.push([conversationId, promptCacheKey]);
@@ -2138,8 +2139,21 @@ test('主聊只展示整理后的回报，引用原话，临时状态随请求�
   controls.report = '第 3 节证据齐全。';
   const source = input('请核对第三节');
   app.accept(source);
+  assert.equal(app.view().activity, 'waiting');
+  const stages: (string | undefined)[] = [];
+  controls.observeActivity = () => stages.push(app.view().activity);
+  const revision = app.view().activityRevision;
+  const pending = app.waitForActivity(revision, new AbortController().signal);
+  const processing = app.step();
   assert.equal(app.view().activity, 'thinking');
-  await steps(2);
+  assert.deepEqual(await pending, { changed: true });
+  await processing;
+  await steps(1);
+  assert.deepEqual(stages, ['answer', 'decision']);
+  const cancel = new AbortController();
+  const idle = app.waitForActivity(app.view().activityRevision, cancel.signal);
+  cancel.abort();
+  assert.deepEqual(await idle, { changed: false });
   assert.match(prompts[0], /一句短句/);
   assert.equal(app.view().activity, undefined);
   const v = [...views.values()][0];
@@ -2151,6 +2165,7 @@ test('主聊只展示整理后的回报，引用原话，临时状态随请求�
   };
   await steps(5);
   assert.equal(stage, 'report');
+  assert.deepEqual(stages, ['answer', 'decision', 'check', 'report']);
   assert.equal(app.view().activity, undefined);
   assert.deepEqual(
     app.view().messages.map((m) => m.text),
@@ -3024,4 +3039,35 @@ test('提示下显式新建不继承旧目标；有效撤回阻止后续但不�
   assert.match(after.detail!, /原执行已完成.*后续要求.*\n.*第 3 节/);
   assert.equal(app.view().messages.at(-1)?.text, after.detail);
   assert.equal(calls.length, 2);
+});
+
+test('主聊生成优先于尚未结束的回报，生成结束恢复整理提示', async t => {
+  const { app, input, steps, controls, views } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const v = [...views.values()][0];
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  await steps(1);
+  const started = Promise.withResolvers<void>();
+  const report = Promise.withResolvers<string>();
+  controls.write = () => {
+    started.resolve();
+    return report.promise;
+  };
+  const background = app.step();
+  await started.promise;
+  assert.equal(app.view().activity, 'report');
+  const stages: (string | undefined)[] = [];
+  controls.observeActivity = () => stages.push(app.view().activity);
+  app.accept({ ...input('只聊天'), mode: 'chat' });
+  const foreground = app.step();
+  assert.equal(app.view().activity, 'thinking');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(stages, ['answer']);
+  assert.equal(app.view().activity, 'report');
+  report.resolve('旧汇报不应发布');
+  await Promise.all([foreground, background]);
+  assert.equal(app.view().activity, undefined);
+  assert.ok(!app.view().messages.some(m => m.text === '旧汇报不应发布'));
 });

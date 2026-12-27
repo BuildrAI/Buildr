@@ -72,6 +72,18 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           if (action === 'bindings') return { status:200, body:assistant.bindings() };
           if (action === 'sources') return { status:200, body:assistant.sources(searchParams.get('id') ?? '') };
           if (action === 'choices') return { status:200, body:await assistant.choices() };
+          if (action === 'activity') {
+            const revision = searchParams.get('revision');
+            if (!revision || !/^[a-f0-9-]{36}$/.test(revision)) throw workTaskError('活动版本无效。');
+            const abort = new AbortController();
+            const close = () => abort.abort();
+            request.socket.once('close', close);
+            try {
+              return { status: 200, body: await assistant.waitForActivity(revision, abort.signal) };
+            } finally {
+              request.socket.off('close', close);
+            }
+          }
           if (action === 'state') {
             const before = searchParams.has('before') ? Number(searchParams.get('before')) : undefined;
             if (before !== undefined && (!Number.isSafeInteger(before) || before <= 0)) throw workTaskError('请提供有效的历史位置。');
