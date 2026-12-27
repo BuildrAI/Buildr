@@ -51,6 +51,9 @@ export function imageBytes(input: { mimeType: string; bytes: Uint8Array; name?: 
           : input.mimeType === 'image/webp' &&
             bytes.subarray(0, 4).toString() === 'RIFF' &&
             bytes.subarray(8, 12).toString() === 'WEBP');
-  if (!valid) fail('agent_image_invalid', '图片内容与声明类型不符。');
+  if (!valid) {
+    if (input.mimeType.startsWith('video/')) fail('agent_video_invalid', '视频内容与声明类型不符。');
+    fail('agent_image_invalid', '图片内容与声明类型不符。');
+  }
   return bytes;
 }

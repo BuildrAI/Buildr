@@ -521,7 +521,7 @@ test('video ownership, metadata, bytes, revision and visual capability reject in
     assert.throws(()=>f.service.conversations.addAttachment('workspace-one',other.id,{...input,expectedRevision:other.revision}),{code:'agent_attachment_missing'});
     assert.throws(()=>f.service.conversations.addAttachment('workspace-one',chat.id,{...input,expectedRevision:chat.revision}),{code:'agent_revision_conflict'});
     const upload=(extra:Record<string,unknown>)=>f.service.conversations.addAttachment('workspace-one',chat.id,{...input,expectedRevision:f.service.conversations.read('workspace-one',chat.id).revision,...extra});
-    assert.throws(()=>upload({bytes:Buffer.from('bad')}),{code:'agent_video_invalid'});
+    assert.throws(()=>upload({bytes:Buffer.from('bad')}),{code:'agent_video_invalid',message:'视频内容与声明类型不符。'});
     assert.throws(()=>upload({bytes:Buffer.alloc(32*1024*1024+1)}),{code:'agent_video_invalid',status:413});
     assert.throws(()=>upload({video:{duration:2,frames:[]}}),{code:'agent_video_invalid'});
     assert.throws(()=>upload({video:{duration:2,frames:[{id:frame.id,time:3}]}}),{code:'agent_video_invalid'});
@@ -985,20 +985,21 @@ test('Codex live tool output reaches conversation SSE without persisting a body,
   } finally {release?.();await f.close();}
 });
 
-test('documents: first send restores nine named originals without requiring vision and rejects a tenth',async()=>{
+test('documents: first send restores 20 named originals without requiring vision and rejects a 21st',async()=>{
  const native=fake('local'),f=fixture([native.executor]),id=randomUUID();
  try {
   await connected(f.service,'local');
   let staged=f.service.conversations.readDraft('@default',id);
-  for(let i=0;i<9;i++)staged=f.service.conversations.addDraftImage('@default',id,{expectedRevision:staged.revision,name:`说明${i}.md`,mimeType:'text/markdown',bytes:Buffer.from(`# 内容 ${i}`)});
-  assert.equal(staged.images.length,9);
-  assert.throws(()=>f.service.conversations.addDraftImage('@default',id,{expectedRevision:staged.revision,name:'第十份.md',mimeType:'text/markdown',bytes:Buffer.from('extra')}),{code:'agent_attachment_capacity'});
+  for(let i=0;i<20;i++)staged=f.service.conversations.addDraftImage('@default',id,{expectedRevision:staged.revision,name:`说明${i}.md`,mimeType:'text/markdown',bytes:Buffer.from(`# 内容 ${i}`)});
+  assert.equal(staged.images.length,20);
+  assert.throws(()=>f.service.conversations.addDraftImage('@default',id,{expectedRevision:staged.revision,name:'第二十一份.md',mimeType:'text/markdown',bytes:Buffer.from('extra')}),{code:'agent_attachment_capacity'});
+  assert.deepEqual(f.service.conversations.readDraft('@default',id),staged);
   const input={connectionId:'local',text:'读取这些文档',attachmentIds:staged.images.map(image=>image.id),clientRequestId:randomUUID(),expectedDraftRevision:staged.revision};
   const first=await f.service.conversations.startDraft('workspace-one',id,input);
   await waitUntil(()=>f.service.conversations.read('workspace-one',first.conversation.id),view=>view.run?.status==='completed');
   assert.equal(native.sends.length,1);assert.equal(native.sends[0]!.images.length,0);
-  assert.match(native.sends[0]!.text,/用户附加文档/);assert.match(native.sends[0]!.text,/说明8.md/);
-  for(let i=0;i<9;i++){
+  assert.match(native.sends[0]!.text,/用户附加文档/);assert.match(native.sends[0]!.text,/说明19.md/);
+  for(let i=0;i<20;i++){
    const read=f.service.conversations.readAttachment('workspace-one',first.conversation.id,staged.images[i]!.id);
    assert.equal(read.name,`说明${i}.md`);assert.equal(read.bytes.toString(),`# 内容 ${i}`);
   }
