@@ -186,6 +186,12 @@
 .bot-feed {
   flex: 1;
 }
+.bot-feed {
+  scrollbar-width: none;
+}
+.bot-feed::-webkit-scrollbar {
+  display: none;
+}
 .bot-feed,
 .bot-composer,
 .bot-requests {
@@ -220,7 +226,7 @@
   width: fit-content;
   max-width: 96%;
   box-sizing: border-box;
-  background: white;
+  background: #f5f7f8;
   border: 1px solid var(--bot-line);
   border-radius: 4px 16px 16px;
   padding: 10px 15px;
@@ -280,7 +286,7 @@
   flex: none;
   gap: 6px;
   width: min(calc(100% - 28px), 780px);
-  margin-bottom: 14px;
+  margin-bottom: clamp(20px, 3vh, 32px);
 }
 /* Split divider styling is shared by ResizablePanels / SplitDivider. */
 .bot-form,

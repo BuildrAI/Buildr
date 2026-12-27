@@ -58,11 +58,12 @@ import {
   type Combo,
   type Goal,
   type Job,
-  type Message,
   type Model,
   type State,
   type Workspace,
 } from './api';
+import { bridgeFeed } from './feed-pages';
+import { useAssistantFeed } from './useAssistantFeed';
 import './assistant.css';
 
 function webProfile(): string {
@@ -234,14 +235,21 @@ export function useAssistantSurface(
 
   const visible = viewState.active && host.open && host.full;
   const generation = useRef(0);
+  const lastSeen = useRef<number | undefined>(undefined);
   const connection = useMemo(()=>outage(visible?'state':'bindings',fail,'助手状态已超过 30 秒未能更新，正在重连。你可以继续输入。'),[visible]);
   const refresh = useCallback(async () => {
     const seq = ++generation.current;
     try {
       if (visible) {
-        const next = await get<State>('assistant/state', AbortSignal.timeout(15000));
+        const signal = AbortSignal.timeout(15000);
+        const next = await get<State>('assistant/state', signal);
         if (generation.current !== seq) return;
-        set(next);
+        const feed = await bridgeFeed(next, lastSeen.current, (before) =>
+          get<State>('assistant/state?before=' + before, signal),
+        );
+        if (generation.current !== seq) return;
+        lastSeen.current = next.messages.at(-1)?.seq;
+        set({ ...next, messages: feed.messages, earlier: feed.earlier });
         setJobsLoaded(true);
         bind(
           next.jobs.flatMap((j) =>
@@ -445,13 +453,10 @@ function Assistant({
       live = false;
     };
   }, [saved]);
-  const [older, prepend] = useState<Message[]>([]),
-    [end, atStart] = useState(false),
-    [source, readSource] = useState<{ text: string; id: string }[]>(),
+  const { scroll, follow, events, onScroll, failed, retry } = useAssistantFeed(state, active);
+  const [source, readSource] = useState<{ text: string; id: string }[]>(),
     [evidenceModalJobId, setEvidenceModalJobId] = useState<string>();
-  const scroll = useRef<HTMLDivElement>(null),
-    follow = useRef(true),
-    attempt = useRef(saved.attempt),
+  const attempt = useRef(saved.attempt),
     root = useRef<HTMLDivElement>(null),
     initialLayoutResolved = useRef(wasPersisted);
   const [referencing, setReferencing] = useState(false);
@@ -576,7 +581,6 @@ function Assistant({
     // Preserve the effective task choice of older profiles that had no explicit executor.
     saveOptions({ assistant, executor: executionChoice });
   };
-  const events = [...older.filter((e) => e.seq < (state.messages[0]?.seq ?? Infinity)), ...state.messages];
   const select = (item?: Goal) => {
     setReply(undefined);
     if (item?.id !== goal?.id) {
@@ -623,9 +627,6 @@ function Assistant({
     }
     surface.querySelector('textarea')?.focus();
   }, [active, setPanelOpen]);
-  useEffect(() => {
-    if (active && follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [active, events.at(-1)?.seq, state.pending]);
   const perform = async (fn: () => Promise<void>) => {
     if (busy || inFlight.current) return;
     inFlight.current = true;
@@ -748,13 +749,6 @@ function Assistant({
     perform(async () => {
       await post('control', { id: item.id, version: item.version, action, request, answer });
     });
-  const earlier = () =>
-    perform(async () => {
-      const page = await get<State>('assistant/state?before=' + events[0]?.seq);
-      follow.current = false;
-      prepend((old) => [...page.messages, ...old]);
-      atStart(!page.earlier);
-    });
   const tasks = state.jobs.filter((j) => !!j.archived === archive).sort((a, b) => b.updated - a.updated);
   const waitingTaskCount = state.jobs.filter((j) => !j.archived && j.requests.length > 0).length;
   const chooseJob = async (item: Job) => {
@@ -771,6 +765,11 @@ function Assistant({
       <header className="bot-bar">
         <b title={name}>{name}</b>
         <div className="bot-line">
+          {failed && (
+            <Button type="link" size="small" onClick={retry}>
+              历史加载失败，重试
+            </Button>
+          )}
           {!panelOpen && (
             <Button type="text" size="small" onClick={() => setPanelOpen(true)}>
               {name}工作台
@@ -794,16 +793,8 @@ function Assistant({
         ref={scroll}
         role="log"
         aria-label="助手消息"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
+        onScroll={onScroll}
       >
-        {state.earlier && !end && (
-          <Button type="link" onClick={earlier}>
-            更早消息
-          </Button>
-        )}
         {!events.length && (
           <div className="bot-welcome">
             <RobotOutlined />
