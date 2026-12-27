@@ -123,7 +123,7 @@ async function send(host: Host, job: Job) {
   }
   const inbox = store.inbox();
   if (inbox.events.length) return;
-  requireThat(!store.superseded(job), '本批之后收到新的相关要求，旧决定未派发，请按最新要求核对。');
+  requireThat(!store.superseded(job, new Set(job.lifecycle?.coveredSources)), '本批之后收到新的相关要求，旧决定未派发，请按最新要求核对。');
   const goal = goals.read(job.goal);
   requireThat(
     goal.revision === job.goalRevision && goal.status === 'active' && goal.workspaceIds?.includes(job.scope),

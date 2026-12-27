@@ -95,6 +95,7 @@ export function buildLifecycleUpdates(input: {
   peers: Job[];
   sent: Job[];
   appendSources?: string[];
+  coveredSources?: string[];
   userRequested?: boolean;
 }): Job[] {
   const { lifecycleId, mode, goal, peers, sent, appendSources } = input;
@@ -102,7 +103,13 @@ export function buildLifecycleUpdates(input: {
   const goalRevision = sent[0]?.goalRevision ?? goal.revision;
   return peers.map((j) => {
     const next = sentById.get(j.id);
-    const lifecycle = { id: lifecycleId, ...(input.userRequested ? { userRequested: true } : {}), mode, request: next?.request, run: next ? undefined : j.run };
+    const lifecycle = {
+      id: lifecycleId, mode,
+      ...(input.coveredSources?.length && { coveredSources: input.coveredSources }),
+      ...(input.userRequested ? { userRequested: true } : {}),
+      request: next?.request,
+      run: next ? undefined : j.run,
+    };
     if (next) {
       return { ...next, lifecycle, changedFiles: j.changedFiles, lastReport: j.lastReport };
     }

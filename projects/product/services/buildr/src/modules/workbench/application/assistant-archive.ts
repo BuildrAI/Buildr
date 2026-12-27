@@ -4,7 +4,7 @@ import { diagnostic, requireThat, type Job } from './assistant-contract.ts';
 
 // No transaction spans Harness and the two workbench stores. Keep compensation
 // conditional on exactly the revisions returned by our own visibility writes.
-export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string, answer?: string) {
+export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string, reviewedRevision: number, covered: ReadonlySet<string>, answer?: string) {
   const {
     goals,
     store,
@@ -36,7 +36,8 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
       409,
     );
     requireThat(
-      peers.every((j) => j.goalRevision === goal.revision && !store.superseded(j) && host.scopes().includes(j.scope)),
+      goal.revision === reviewedRevision && peers.every((j) =>
+        !store.superseded(j, covered) && goal.workspaceIds?.includes(j.scope) && host.scopes().includes(j.scope)),
       '目标内容已更新、已有新指令或工作空间已不可用，未归档。',
       409,
     );

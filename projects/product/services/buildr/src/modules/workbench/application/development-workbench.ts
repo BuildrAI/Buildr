@@ -163,6 +163,8 @@ function managedPreviewName(root: string) {
 }
 
 type StoredWorkTask = Omit<WorkTask, 'formalTasks' | 'materials' | 'workspaces'> & {
+  // Old records without a baseline cannot prove that earlier edits were progress only.
+  progressBase?: number;
   creationFingerprint?: string;
   formalTaskKeys?: FormalTaskKey[];
   materials?: StoredWorkMaterial[];
@@ -364,7 +366,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   }
 
   function publicTask(rawStored: StoredWorkTask, local = true): WorkTask {
-    const { creationFingerprint: _request, formalTaskKeys, materials, nextStep, attention, executionSessions, workspaceIds: _wsIds, ...stored } = rawStored;
+    const { progressBase: _base, creationFingerprint: _request, formalTaskKeys, materials, nextStep, attention, executionSessions, workspaceIds: _wsIds, ...stored } = rawStored;
     const { names } = workspaceCatalog();
     const formalTasks = formalTaskKeys?.length
       ? formalTaskKeys.map(key => {
@@ -644,6 +646,8 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   function saveUpdate(current: StoredWorkTask, task: StoredWorkTask): WorkTask {
     if (task.status !== 'active' || task.attention || task.delivery === current.delivery) delete task.delivery;
     if (JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
+    const scope = ({ progress, progressMessage, ...rest }: StoredWorkTask) => JSON.stringify(rest);
+    task.progressBase = scope(task) === scope(current) ? current.progressBase ?? current.revision : current.revision + 1;
     task.revision += 1;
     task.updatedAt = new Date().toISOString();
     const result = useDatabase(true, db => db.prepare('UPDATE workbench_tasks SET revision = ?, updated_at = ?, body = ? WHERE id = ? AND revision = ?')
@@ -771,5 +775,9 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const rows=useDatabase(false,db=>db.prepare("SELECT id,json_extract(body,'$.title') AS title FROM workbench_tasks WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)))??[];
     return new Map(rows.map(row=>[String(row.id),String(row.title)]));
   }
-  return { titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  function onlyProgressSince(id: string, from: number, revision: number) {
+    const current = readStored(id);
+    return current.revision === revision && from < revision && from >= (current.progressBase ?? revision);
+  }
+  return { onlyProgressSince, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

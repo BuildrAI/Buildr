@@ -3333,3 +3333,130 @@ test('无动作也未确认仅答复时明确告知未派发', async t => {
   await steps(1);
   assert.equal(app.view().messages.filter(m => m.text.includes('未派发')).length, 1);
 });
+
+for (const kind of ['progress', 'scope', 'open', 'race'] as const) test(`归档只采用重新复核过的连续进展：${kind}`, async t => {
+  const { app, input, steps, goals, views, controls, calls, prompts } = fixture(t);
+  app.accept(input('撤销重构，核对后归档'));
+  await steps(2);
+  const job = app.view().jobs[0]!;
+  const view = views.get(job.conversation!);
+  view.run.status = 'completed'; view.revision = randomUUID();
+  const initial = goals.read(job.goal);
+  let current = goals.update(job.goal, { expectedRevision: initial.revision, progress: '已还原' });
+  if (kind === 'scope') {
+    current = goals.update(job.goal, { expectedRevision: current.revision, expected: '另有新要求' });
+    current = goals.update(job.goal, { expectedRevision: current.revision, expected: initial.expected });
+  }
+  current = goals.update(job.goal, { expectedRevision: current.revision, progress: '还原已验证' });
+  controls.verdict = 'archive'; controls.review = { archiveReady: true };
+  if (kind === 'open') controls.coverage = (data: any) => data.coverageKeys.map((key: string) =>
+    ({key, status: key === 'progress' ? 'open' : 'met', basis: '核对'}));
+  if (kind === 'race') controls.onReview = () => {
+    controls.onReview = undefined;
+    goals.update(job.goal, {expectedRevision: current.revision, attention: {kind:'decision',reason:'另有问题'}});
+  };
+  await steps(8);
+  assert.equal(goals.read(job.goal).status, kind === 'progress' ? 'completed' : 'active');
+  assert.equal(!!view.archived, kind === 'progress');
+  assert.equal(calls.length, 1);
+  assert.ok(prompts.some(p => p.includes('还原已验证') && p.includes(`"progressOnly":${kind !== 'scope'}`)));
+});
+
+for (const mode of ['archive','finish'] as const) test(`历史评审和新执行按整体回执核对，原话不串写：${mode}`, async t => {
+  const {app, input, steps, goals, views, controls, calls, prompts, action, root, open} = fixture(t);
+  controls.actions = [action(), {...action(),kind:'review',brief:'独立评审'}];
+  app.accept(input('改造并独立评审'));
+  await steps(2);
+  for (const v of views.values()) { v.run.status='completed'; v.revision=randomUUID(); }
+  await steps(7);
+  const jobs=app.view().jobs, main=jobs.find(j=>!j.review)!, old=jobs.find(j=>j.review)!;
+  const goal=goals.read(main.goal);
+  const correction={...input('撤销重构并收尾'), goal:goal.id, goalRevision:goal.revision};
+  controls.actions=[{...action(),kind:'continue',goal:goal.id,task:main.id}];
+  controls.ids=[correction.id];
+  controls.verdict=mode;
+  controls.review=mode==='archive'?{archiveReady:true}:{finishTasks:[main.id]};
+  app.accept(correction);
+  await steps(4);
+  if(mode==='finish') {controls.verdict='deliver';controls.review={archiveReady:true};}
+  const resumed=open();
+  for(let i=0;i<9;i++)await resumed.step();
+  assert.equal(goals.read(goal.id).status,'completed',JSON.stringify(resumed.view().messages.at(-1)));
+  assert.equal(calls.length,mode==='archive'?3:4);
+  assert.equal(views.get(old.conversation!).run.id,old.run);
+  assert.ok(!assistantStore(()=>root).get(old.id).sources.includes(correction.id));
+  if(mode==='finish') {
+    const review=JSON.parse(prompts.findLast(p=>p.includes('"source":"goal_review"'))!.split('\n').at(-1)!);
+    assert.ok(review.tasks.find((j:any)=>j.task===main.id).closeout.request);
+    assert.equal(review.tasks.find((j:any)=>j.task===old.id).closeout.run,old.run);
+  }
+});
+
+for (const outcome of ['ready','gap','human'] as const) test(`仅归档不制造新回执，重启后至多重新核对一次：${outcome}`, async t => {
+  const {app, input, steps, controls, goals, views, calls, open, prompts} = fixture(t);
+  app.accept(input('核对旧版'));
+  await steps(2);
+  const v = [...views.values()][0]!;
+  v.run.status='completed'; v.revision=randomUUID();
+  controls.verdict='archive'; controls.review={archiveReady:false};
+  let reviews=0;
+  controls.onReview=()=>{
+    const data=JSON.parse(prompts.at(-1)!.split('\n').at(-1)!);
+    if (!data.lifecycle) return;
+    reviews++;
+    assert.equal(data.lifecycle.batchConfirmed,true);
+    assert.equal(data.tasks[0].closeout.run, v.run.id);
+    assert.equal(data.tasks[0].closeout.request,undefined);
+    controls.verdict=data.lifecycle.reconciled && outcome==='ready'?'deliver':'wait';
+    controls.review={archiveReady:controls.verdict==='deliver',needsUser:outcome==='human'};
+  };
+  for(let i=0;i<10 && !reviews;i++) await app.step();
+  const resumed=open();
+  for(let i=0;i<8;i++) await resumed.step();
+  assert.equal(reviews,outcome==='human'?1:2);
+  assert.equal(calls.length,1);
+  assert.equal(goals.read(app.view().jobs[0]!.goal).status,outcome==='ready'?'completed':'active');
+});
+
+test('模型判定可归档也不能用旧轮回执替代已派发的收尾请求', async t => {
+  const { app, input, controls, steps, views, root, goals, calls } = fixture(t);
+  app.accept(input('完成后收尾'));
+  await steps(2);
+  const job = app.view().jobs[0]!;
+  const view = views.get(job.conversation!);
+  view.run.status = 'completed'; view.revision = randomUUID();
+  controls.verdict = 'archive';
+  controls.review = {archiveReady: false};
+  const store = assistantStore(() => root);
+  for (let n=0; n<6 && !store.get(job.id).lifecycle; n++) await steps(1);
+  const checking = store.get(job.id);
+  assert.equal(checking.lifecycle?.run, job.run);
+  // Simulate a recovered batch pointing to an unconfirmed request, with only the old receipt.
+  store.save({...checking, lifecycle: {id: checking.lifecycle!.id, mode: 'finish', request: randomUUID()}});
+  controls.verdict = 'deliver'; controls.review = {archiveReady: true};
+  await steps(5);
+  assert.equal(goals.read(job.goal).status, 'active');
+  assert.equal(store.get(job.id).phase, 'blocked');
+  assert.equal(calls.length, 1);
+  assert.ok(!view.archived);
+});
+
+test('已核对的同目标来源不能吞掉排队收尾后的新撤回', async t => {
+  const { app, input, controls, steps, views, root, goals, calls } = fixture(t);
+  app.accept(input('修改后收尾'));
+  await steps(2);
+  const job = app.view().jobs[0]!;
+  const view = views.get(job.conversation!);
+  view.run.status = 'completed'; view.revision = randomUUID();
+  controls.verdict = 'finish'; controls.review = {finishTasks: [job.id]};
+  const store = assistantStore(() => root);
+  for (let n=0; n<6 && !store.get(job.id).lifecycle; n++) await steps(1);
+  assert.equal(store.get(job.id).phase, 'queued');
+  const msg = {...input('先别收尾'),goal:job.goal,goalRevision:goals.read(job.goal).revision};
+  controls.actions=[]; controls.owner=job.goal; controls.ids=[msg.id];
+  app.accept(msg);
+  await steps(6);
+  assert.equal(calls.length, 1);
+  assert.ok(!view.archived);
+  assert.equal(goals.read(job.goal).status, 'active');
+});

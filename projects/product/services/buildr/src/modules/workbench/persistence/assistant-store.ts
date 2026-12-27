@@ -266,7 +266,7 @@ export function assistantStore(root: () => string) {
         );
       });
     },
-    superseded(job: Job) {
+    superseded(job: Job, covered?: ReadonlySet<string>) {
       return use(false, (db) => {
         const rows = db
           .prepare(
@@ -276,6 +276,10 @@ export function assistantStore(root: () => string) {
         for (const row of rows) {
           const event = decode<Event>(row);
           const next = event.input!;
+          // Only committed goal-wide instructions reviewed against a completed sibling
+          // receipt count. Never suppress a targeted or unassigned intervention.
+          if (covered?.has(event.id) && event.goal === job.goal && next.instructionGoal === job.goal &&
+              !next.task && !next.previousTasks) continue;
           if (isGoalHint(next)) {
             // The input retains the original hint even after planning. Only the
             // committed instruction belongs to the target, not a failed answer.
