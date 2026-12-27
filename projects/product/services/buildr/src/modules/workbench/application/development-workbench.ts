@@ -302,6 +302,7 @@ function workSummary(task: StoredWorkTask, knownNames: Map<string, string>) {
     id,
     title,
     expected: expected.slice(0, 240),
+    ...((status === 'completed' || status === 'abandoned') && task.result ? { conclusion: task.result.summary.slice(0, 240) } : {}),
     ...(task.progress ? {progress: task.progress.slice(0,240)} : {}),
     status,
     ...(task.delivery ? { delivery: task.delivery } : {}),
@@ -641,8 +642,8 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     return current;
   }
 
-  function saveUpdate(current: StoredWorkTask, task: StoredWorkTask): WorkTask {
-    if (task.status !== 'active' || task.attention || task.delivery === current.delivery) delete task.delivery;
+  function saveUpdate(current: StoredWorkTask, task: StoredWorkTask, renameOnly = false): WorkTask {
+    if (task.status !== 'active' || task.attention || (!renameOnly && task.delivery === current.delivery)) delete task.delivery;
     if (JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
     task.revision += 1;
     task.updatedAt = new Date().toISOString();
@@ -673,12 +674,19 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     }));
     return { items, nextCursor: rows.length > limit ? rows[limit - 1]!.position : null };
   }
-  function guardAssistant(current: StoredWorkTask, closing: boolean) {
+  function goalActions(current: Pick<WorkTask, 'id'>) {
     const related = assistantStore(dataRoot).jobs().filter(j => j.goal === current.id);
-    if (!related.length) return;
+    return {
+      managed: related.length > 0,
+      settled: related.every(j => j.archived && (!j.conversation || j.sealed)),
+    };
+  }
+  function guardAssistant(current: StoredWorkTask, closing: boolean) {
+    const { managed, settled } = goalActions(current);
+    if (!managed) return;
     if (current.status === 'completed' || current.status === 'abandoned')
       throw workTaskError('该助手目标已结束，仅可查阅。请新建目标。', 409);
-    if (closing && related.some(j => !j.archived || (j.conversation && !j.sealed)))
+    if (closing && !settled)
       throw workTaskError('请在助手中收尾归档该目标，不能跳过执行会话核对。', 409);
   }
   function update(id: string, input: unknown, delivery?: WorkTask['delivery'], source?: string): WorkTask {
@@ -720,7 +728,9 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       if (source) task.progressMessage = source;
       else delete task.progressMessage;
     }
-    return saveUpdate(current, task);
+    const renameOnly = !delivery && value.title !== undefined && Object.keys(value).length === 2;
+    if (renameOnly) task.delivery = current.delivery;
+    return saveUpdate(current, task, renameOnly);
   }
 
   function changeStatus(id: string, input: unknown): WorkTask {
@@ -771,5 +781,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const rows=useDatabase(false,db=>db.prepare("SELECT id,json_extract(body,'$.title') AS title FROM workbench_tasks WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)))??[];
     return new Map(rows.map(row=>[String(row.id),String(row.title)]));
   }
-  return { titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  return { goalActions, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

@@ -35,6 +35,8 @@ type WorkAttentionKind = 'acceptance' | 'decision';
 type WorkAttention = { kind: WorkAttentionKind; reason: string };
 type WorkTaskWorkspace = { id: string; name: string; source: 'explicit' | 'derived' };
 export type WorkSummary = {
+  conclusion?: string;
+  goalActions?: { managed: boolean; settled: boolean };
   id: string;
   title: string;
   expected: string;
@@ -463,7 +465,15 @@ export function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose, g
         ...workspaceField,
         ...(mode === 'edit' ? { progress, nextStep, ...attentionField } : {}),
       };
-      const input = task ? { expectedRevision: task.revision, ...payload } : { requestId, ...payload };
+      const changes = goal && task ? {
+        ...(title !== task.title && { title }),
+        ...(expected !== task.expected && { expected }),
+        ...(progress !== task.progress && { progress }),
+        ...(nextStep !== (task.nextStep ?? '') && { nextStep }),
+        ...(JSON.stringify(workspaceIds) !== JSON.stringify(task.workspaceIds ?? []) && { workspaceIds }),
+      } : payload;
+      if (task && !Object.keys(changes).length) return onClose();
+      const input = task ? { expectedRevision: task.revision, ...changes } : { requestId, ...payload };
       const saved = await api(task ? taskEndpoint(task.id) : endpoint, {
         method: task ? 'PATCH' : 'POST', body: JSON.stringify(input),
       }) as WorkTask;
@@ -474,10 +484,11 @@ export function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose, g
       setSaving(false);
     }
   };
-  const heading = (mode === 'create' ? '新建' : '编辑') + (goal ? '目标' : '任务');
-  return <Modal open title={heading} onCancel={onClose} closable={!saving} maskClosable={false} keyboard={!saving} footer={null}>
+  const heading = goal ? (task ? '纠正目标记录' : '登记待办目标') : (mode === 'create' ? '新建' : '编辑') + '任务';
+  return <Modal open centered={goal} className={goal ? 'goal-record-modal' : undefined} title={heading} onCancel={onClose} closable={!saving} maskClosable={false} keyboard={!saving} footer={null}>
     <form className="development-work-form" onSubmit={event => void submit(event)}>
       {error && <Alert type="error" showIcon message={error} />}
+      {goal && <small>{task ? '仅修改记录，不改变执行要求。修改标题以外的字段会清除交付标记，修改进展会解除原消息关联。' : '仅保存为待办，不派发。要安排工作，请在主聊提出要求。'}</small>}
       <label>标题<Input aria-label={goal ? '目标标题' : undefined} autoFocus required maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></label>
       <label>预期结果<Input.TextArea aria-label={goal ? '目标预期' : undefined} required maxLength={10000} rows={3} placeholder="写清用户目标与验收口径（支持 Markdown 列表）" value={expected} onChange={event => setExpected(event.target.value)} /></label>
       <label>所属工作空间（可多选，留空为未关联）
@@ -488,7 +499,7 @@ export function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose, g
       {mode === 'edit' && <>
         <label>进展<Input.TextArea maxLength={10000} rows={3} placeholder="概括当前现状与主要变化，支持 Markdown 要点，直接覆写收敛" value={progress} onChange={event => setProgress(event.target.value)} /></label>
         <label>下一步<Input.TextArea maxLength={10000} rows={2} placeholder="当前待办与下一步动作（与验收/决策说明相同可留空）" value={nextStep} onChange={event => setNextStep(event.target.value)} /></label>
-        {task?.status === 'active' && <>
+        {!goal && task?.status === 'active' && <>
           <label>需人处理状态
             <Radio.Group value={attentionMode} onChange={event => setAttentionMode(event.target.value)}>
               <Radio value="none">无（正常进行中）</Radio>
@@ -518,7 +529,8 @@ function appendNote(existing: string, prefix: string, note: string) {
   return existing.trim() ? `${existing.trim()}\n${line}` : line;
 }
 
-export function DetailAttentionCard({ task, onCommit }: {
+export function DetailAttentionCard({ task, onCommit, goal = false }: {
+  goal?: boolean;
   task: WorkTask;
   onCommit(patch: Record<string, unknown>): Promise<void>;
 }) {
@@ -529,19 +541,24 @@ export function DetailAttentionCard({ task, onCommit }: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  const [observed, observe] = useState(task.revision);
+  const stale = goal && !!intent && observed !== task.revision;
   useEffect(() => {
+    if (goal) return;
     setIntent(null);
     setNote('');
     setError('');
-  }, [task.id, task.revision]);
+  }, [goal, task.id, task.revision]);
 
   function openPrimary() {
+    observe(task.revision);
     setError('');
     setNote(isDecision ? '' : '验收通过。');
     setIntent('primary');
   }
 
   function openReject() {
+    observe(task.revision);
     setError('');
     setNote('');
     setIntent('reject');
@@ -549,9 +566,9 @@ export function DetailAttentionCard({ task, onCommit }: {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (saving || !intent) return;
+    if (saving || !intent || stale || (goal && intent === 'primary' && !isDecision && !task.goalActions?.settled)) return;
     const summary = note.trim();
-    if (intent === 'primary' && !summary) {
+    if ((goal || intent === 'primary') && !summary) {
       setError(isDecision ? '请填写你的决策结论后再继续。' : '请填写验收结论后再完成。');
       return;
     }
@@ -588,17 +605,19 @@ export function DetailAttentionCard({ task, onCommit }: {
       <WorkbenchMarkdown text={attention.reason} />
     </div>
     {error && <Alert type="error" showIcon message={error} />}
+    {goal && <small>{!isDecision && !task.goalActions?.settled ? '执行会话尚未确认归档，请先在主聊要求助手收尾。' : '决定与退回只更新记录。需要继续执行时，请在主聊发送要求。'}</small>}
     {intent === null ? <div className="development-action-buttons">
-      <Button type="primary" onClick={openPrimary}>{isDecision ? '提交决策并继续' : '确认通过并完成'}</Button>
-      <Button type="default" onClick={openReject}>{isDecision ? '退回补充方案' : '退回继续处理'}</Button>
+      <Button type="primary" disabled={goal && !isDecision && !task.goalActions?.settled} onClick={openPrimary}>{goal && isDecision ? '记录决定' : isDecision ? '提交决策并继续' : '确认通过并完成'}</Button>
+      <Button type="default" onClick={openReject}>{goal ? '记录退回意见' : isDecision ? '退回补充方案' : '退回继续处理'}</Button>
     </div> : <form className="development-action-reply" onSubmit={event => void submit(event)}>
+      {stale && <Alert type="warning" message="目标已更新。请核对新内容后再提交。" action={<Button size="small" onClick={() => observe(task.revision)}>已核对</Button>} />}
       <Input.TextArea autoFocus rows={2} maxLength={10000}
-        placeholder={intent === 'primary' ? (isDecision ? '记录你的决策结论与后续要求' : '填写验收结论') : '可选：说明退回原因或补充要求'}
+        placeholder={intent === 'primary' ? (isDecision ? '记录你的决策结论与后续要求' : '填写验收结论') : goal ? '说明退回原因或补充要求' : '可选：说明退回原因或补充要求'}
         value={note} onChange={event => setNote(event.target.value)} />
       <div className="development-work-actions">
         <Button size="small" disabled={saving} onClick={() => setIntent(null)}>取消</Button>
         <Button size="small" type="primary" htmlType="submit" loading={saving}
-          disabled={intent === 'primary' && !note.trim()}>
+          disabled={stale || ((goal || intent === 'primary') && !note.trim()) || (goal && intent === 'primary' && !isDecision && !task.goalActions?.settled)}>
           {intent === 'primary' ? (isDecision ? '确认决策' : '确认完成') : '确认退回'}
         </Button>
       </div>
@@ -606,7 +625,8 @@ export function DetailAttentionCard({ task, onCommit }: {
   </section>;
 }
 
-export function WorkStatusForm({ task, onSave, onClose, onRefresh }: {
+export function WorkStatusForm({ goal, task, onSave, onClose, onRefresh }: {
+  goal?: boolean;
   task: WorkSummary;
   onSave(change: StatusChange): Promise<void>;
   onClose(): void;
@@ -640,9 +660,10 @@ export function WorkStatusForm({ task, onSave, onClose, onRefresh }: {
     }
   }
 
-  return <Modal open title="修改状态" width={420} footer={null} onCancel={onClose}
+  return <Modal open centered={goal} className={goal ? 'goal-record-modal' : undefined} title={goal ? '更正登记状态' : '修改状态'} width={420} footer={null} onCancel={onClose}
     closable={!saving} keyboard={!saving} maskClosable={false}>
     <form className="development-work-form" onSubmit={event => void submit(event)}>
+      {goal && <small>仅更正登记状态，不会启动或停止执行。</small>}
       <div>当前状态 <strong>{statusLabel(task)}</strong></div>
       <label>目标状态
         <Select<ManualStatus> aria-label="目标状态" value={status} placeholder="选择状态"

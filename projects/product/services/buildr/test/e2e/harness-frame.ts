@@ -621,7 +621,7 @@ async function assistantJourney(url: string, scope: string) {
     const tabs=page.getByRole('tablist',{name:'目标详情'});
     await tabs.getByRole('tab',{name:'进展'}).click();
     await page.locator('.goal-body').getByText('已核对测试证据',{exact:false}).first().waitFor();
-    await tabs.getByRole('tab',{name:'任务'}).click();
+    await tabs.getByRole('tab',{name:'执行'}).click();
     await page.locator('.goal-job').getByText(/嵌套网页验收/).waitFor();
     assert.equal(ex.sends.length, 1);
     assert.match(ex.sends[0].text, /核对说明/);
