@@ -46,6 +46,7 @@ export type Event = {
   scopes?: string[];
   failures?: number;
   lastError?: string;
+  retryAt?: number;
   answered?: boolean;
 };
 export type ExecutionReceipt = {

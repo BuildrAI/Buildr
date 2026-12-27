@@ -153,6 +153,8 @@ function fixture(t: TestContext) {
       if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
         controls.interrupt?.();
         return JSON.stringify({
+          supersedes: controls.supersedes,
+          answerOnly: controls.answerOnly,
           restore: controls.restore,
           lifecycle:controls.lifecycle,
           lifecycles:controls.lifecycles,
@@ -3284,4 +3286,50 @@ for (const verdict of ['deliver', 'finish']) test(`只读调查完成但复核�
   assert.equal(app.view().jobs[0].phase, 'blocked');
   assert.ok(!goals.read(job.goal).delivery);
   assert.match(app.view().messages.at(-1)!.text, /交付受阻.*缓存命中率/);
+});
+
+for (const mode of ['resolve', 'unrelated', 'stale'] as const) test(`待决问题只由对应版本和当前用户要求取代：${mode}`, async t => {
+  const { app, input, action, controls, goals, scope, steps, calls } = fixture(t);
+  const goal = goals.create({ title: '改造任务', expected: '交付', workspaceIds: [scope], requestId: 'task', status: 'active' });
+  const g = goals.update(goal.id, { expectedRevision: goal.revision, attention: { kind: 'decision', reason: '是否保留' } });
+  const msg = { ...input(mode === 'unrelated' ? '检查别的事项' : '撤销改造后交付'), goal: g.id, goalRevision: g.revision };
+  controls.actions = [{ ...action(), goal: g.id }];
+  controls.ids = [msg.id];
+  if (mode !== 'unrelated') controls.supersedes = { goal: g.id, revision: g.revision - Number(mode === 'stale'), message: msg.id };
+  app.accept(msg);
+  await steps(2);
+  assert.equal(calls.length, mode === 'stale' ? 0 : 1);
+  assert.equal(goals.read(g.id).attention?.kind, mode === 'resolve' ? undefined : 'decision');
+});
+
+test('决策限流三次后重启恢复，答复与派发均只发生一次', async t => {
+  const { app, input, controls, open, calls, prompts } = fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  let attempts = 0;
+  controls.interrupt = () => { if (++attempts <= 3) throw Object.assign(new Error('限流'), {code:'model_rate_limited', status:429}); };
+  app.accept(input());
+  for (const delay of [2000, 4000, 8000]) {
+    const next = open();
+    await next.step();
+    await next.step();
+    assert.equal(calls.length, 0);
+    t.mock.timers.tick(delay);
+  }
+  const next = open();
+  await next.step(); await next.step();
+  assert.equal(attempts, 4);
+  assert.equal(prompts.length, 5);
+  assert.equal(calls.length, 1);
+});
+
+test('无动作也未确认仅答复时明确告知未派发', async t => {
+  const { app, input, controls, steps } = fixture(t);
+  controls.actions = [];
+  app.accept(input('还原两个模块'));
+  await steps(1);
+  assert.match(app.view().messages.at(-1)!.text, /未派发/);
+  controls.answerOnly = true;
+  app.accept(input('进度？'));
+  await steps(1);
+  assert.equal(app.view().messages.filter(m => m.text.includes('未派发')).length, 1);
 });

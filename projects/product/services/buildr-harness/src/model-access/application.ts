@@ -9,7 +9,7 @@ import { effectiveModel, modelContextLimit, selectedOffering, modelConfiguration
 import type {ModelPreference,ModelPreferenceUpdate} from './contracts.ts';
 import { customProtocolLabel, normalizeCustomBaseUrl, normalizeCustomConfiguration, normalizeCustomLabel, normalizeCustomProtocol } from './providers/custom.ts';
 import { translateRequest, translateResponse, type OpaqueReasoning } from './protocols.ts';
-import { modelFailure, upstreamFailure } from './errors.ts';
+import { generationFailure, modelFailure, upstreamFailure } from './errors.ts';
 import { modelQuotaFailure } from './quota.ts';
 import {guardToolArgumentStream} from './tool-stream-guard.ts';
 import { executorCompatibilityForSource, sourceCompatibility } from '../domain/model-policy.ts';
@@ -895,7 +895,7 @@ export class ModelAccessApplication {
         body: JSON.stringify({model:lease.model,stream:false,messages:[{role:'user',content}],tools:[],
           max_tokens: Math.min(4096, lease.offering.maxOutputTokens ?? 4096), ...(effort ? {reasoning_effort:effort} : {})}),
       });
-      if (!response.ok) { await response.body?.cancel(); throw new ModelAccessError('model_generation_failed','模型生成未完成，请检查账号与额度。',502); }
+      if (!response.ok) { await response.body?.cancel(); throw generationFailure(response.status, response.headers.get('x-buildr-model-failure')); }
       if (!response.body) throw new ModelAccessError('model_response_empty','模型返回空响应。',502);
       const reader=response.body.getReader(); const chunks: Uint8Array[]=[]; let size=0;
       try { while(true){ input.signal.throwIfAborted(); const part=await reader.read(); if(part.done)break;size+=part.value.length;
@@ -1018,6 +1018,8 @@ export class ModelAccessApplication {
       finally { clearInterval(heartbeat);if (controller.signal.aborted) await reader.cancel().catch(()=>{}); if (!res.destroyed && !res.writableEnded) res.end(); reader.releaseLock(); }
     } catch (error) {
       reportFailure(error);
+      if (!res.headersSent && !res.destroyed && error instanceof ModelAccessError && error.code === 'model_quota_exhausted')
+        res.setHeader('x-buildr-model-failure', error.code);
       if (!res.headersSent && !res.destroyed) { this.json(res,error instanceof ModelAccessError ? error.status : 502,{error:modelFailure(error)}); }
       else if (!res.destroyed) res.destroy();
     } finally {
