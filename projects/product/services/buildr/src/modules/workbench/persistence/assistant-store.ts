@@ -160,8 +160,8 @@ export function assistantStore(root: () => string) {
           requireThat(row, '引用消息未处理完或已不可用。', 409);
           const original = decode<Event>(row);
           requireThat(
-            original.role !== 'notice' && original.goal === input.goal,
-            '引用消息与目标不匹配，请重新引用。',
+            original.role !== 'notice',
+            '引用消息不可用，请重新引用。',
             409,
           );
           reference = {

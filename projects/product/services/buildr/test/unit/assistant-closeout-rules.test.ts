@@ -61,11 +61,12 @@ function makeJob(overrides: Partial<Job> = {}): Job {
 test('内置收尾规则从随包资源加载，缺失或非法名称显式报错', () => {
   const goalRules = loadGoalCloseoutRules();
   const taskRules = loadTaskCloseoutRules();
-  assert.match(goalRules, /调度入口/);
-  assert.match(goalRules, /整体复核/);
+  assert.match(goalRules, /默认终点/);
+  assert.match(goalRules, /停止例外/);
   assert.match(goalRules, /finishTasks/);
   assert.doesNotMatch(goalRules, /goal_review/);
   assert.match(taskRules, /优先遵循工作空间\/项目规则/);
+  assert.match(taskRules, /已推送远端/);
   assert.match(taskRules, /禁止丢弃工作/);
   assert.throws(() => loadAssistantRule('non-existent-rule.md'), (error: any) => {
     assert.equal(error.code, 'development_workbench_assistant_invalid');

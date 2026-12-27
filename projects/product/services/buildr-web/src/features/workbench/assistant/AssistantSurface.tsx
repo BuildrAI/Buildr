@@ -833,8 +833,8 @@ function Assistant({
                   }}
                   reply={(summary) =>
                     void perform(async () => {
-                      const target = event.goal ? await get<Goal>('tasks/' + event.goal) : undefined;
-                      select(target);
+                      // Quoting only supplies message context; never bind the source message's goal.
+                      select(undefined);
                       resume(undefined);
                       refer(undefined);
                       setReview(false);

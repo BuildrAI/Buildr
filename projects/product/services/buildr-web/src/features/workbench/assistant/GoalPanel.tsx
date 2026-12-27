@@ -59,7 +59,7 @@ export function GoalPanel(props: Props) {
   const { id, inspect, jobs, messages, workspaces, focus, open, target, onUpdated } = props;
   const [workspace, setWorkspace] = useState('all'),
     [q, query] = useState(''),
-    [status, filter] = useState<'open' | 'review' | 'active' | 'todo' | 'closed'>('open');
+    [status, filter] = useState<'open' | 'review' | 'todo' | 'closed'>('open');
   const [page, show] = useState<WorkList>(),
     [cursor, more] = useState(''),
     [tick, reload] = useState(0),
@@ -247,7 +247,6 @@ export function GoalPanel(props: Props) {
             options={[
               ['open', '活跃', totals?.open],
               ['review', '需我处理', totals?.review],
-              ['active', '进行中', totals?.active],
               ['todo', '待办', totals?.todo],
               ['closed', '已完成', totals && totals.completed + totals.abandoned],
             ]}

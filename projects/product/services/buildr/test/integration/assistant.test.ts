@@ -2312,7 +2312,7 @@ test('只有用户恢复目标再恢复指定会话才能重新调度，恢复�
   assert.equal(calls.length,2);assert.equal(app.view().jobs[0]!.conversation,v.id);
 });
 
-test('主聊引用按原消息与目标绑定，正文与新指令分开，附件仅按需读取', async t=>{
+test('主聊引用仅作背景不强绑原目标，正文与新指令分开，附件仅按需读取', async t=>{
   const {app,input,controls,action,calls,steps,goals,prompts}=fixture(t);
   const data=Buffer.from('原件内容');const file=randomUUID();app.upload(file,'说明.md','text/markdown',data,data.length);
   const first={...input('原始问题'),attachmentIds:[file]};app.accept(first);await steps(2);
@@ -2321,16 +2321,53 @@ test('主聊引用按原消息与目标绑定，正文与新指令分开，附�
   assert.equal(source.goalTitle,goal.title);
   assert.equal(app.attachment(source.id,0).data,data.toString('base64'));
   assert.throws(()=>app.attachment(source.id,1));assert.throws(()=>app.attachment('missing',0));
-  const next={...input('继续解释'),replyTo:source.id};assert.throws(()=>app.accept(next),/目标不匹配/);
+  const unbound={...input('基于这段背景新开排查'),replyTo:source.id};
+  controls.actions=[{...action(),title:'新排查目标',expected:'确认问题',taskTitle:'排查任务'}];
+  app.accept(unbound);await steps(2);
+  assert.deepEqual(app.view().messages.find(m=>m.id===unbound.id)?.reference,{id:first.id,role:'user',text:first.text,files:['说明.md']});
+  assert.notEqual(app.view().messages.find(m=>m.id===unbound.id)?.goal,goal.id);
+  assert.equal(calls.length,2,'不绑原目标引用仍进入决策会话并派发执行');
+  const next={...input('继续解释'),replyTo:source.id};
   const bound={...next,goal:goal.id,goalRevision:goal.revision};
   assert.throws(()=>app.accept({...bound,replyTo:'missing'}),/不可用/);
   controls.actions=[{...action(),kind:'continue',goal:goal.id,task:job.id}];
   app.accept(bound);app.accept(bound);await steps(2);
   assert.deepEqual(app.view().messages.find(m=>m.id===next.id)?.reference,{id:first.id,role:'user',text:first.text,files:['说明.md']});
-  assert.match(prompts.at(-1)!,/reference/);assert.match(calls[1].text,/引用原消息/);assert.doesNotMatch(calls[1].text,/原件内容/);
+  assert.match(prompts.at(-1)!,/reference/);assert.match(calls[2].text,/引用原消息/);assert.doesNotMatch(calls[2].text,/原件内容/);
   const answer=app.view().messages.find(m=>m.role==='assistant')!;
   app.accept({...input('这个回答呢'),mode:'chat',goal:goal.id,goalRevision:goals.read(goal.id).revision,replyTo:answer.id});await steps(2);
   assert.match(prompts.at(-1)!,/"reference":\{"id":"answer:/);
+});
+
+test('引用已归档目标的助手消息时保持自动调度并由决策会话新建目标', async t => {
+  const { app, input, steps, views, controls, goals, action, scope, calls, prompts } = fixture(t);
+  app.accept(input('隐藏滚动条', [scope])); await steps(2);
+  const job = app.view().jobs[0]!;
+  const v = views.get(job.conversation!)!;
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  v.entries.push({ sequence: 2, kind: 'tool' });
+  await steps(7);
+  const archivedGoal = goals.read(job.goal);
+  controls.lifecycle = { goal: archivedGoal.id, mode: 'finish' };
+  controls.actions = [];
+  controls.review = { archiveReady: true };
+  app.accept({ ...input('收尾', [scope]), goal: archivedGoal.id, goalRevision: archivedGoal.revision });
+  await steps(10);
+  assert.equal(goals.read(archivedGoal.id).status, 'completed');
+  const archivedNotice = app.view().messages.find((m) => m.role === 'assistant' && m.goal === archivedGoal.id)!;
+  assert.ok(archivedNotice);
+  const before = calls.length;
+  controls.lifecycle = undefined;
+  controls.actions = [{ ...action(scope), title: '排查自动加载历史', expected: '定位并修复', taskTitle: '排查历史加载' }];
+  const quoteMsg = { ...input('滚动到顶部没有自动加载下一页', [scope]), replyTo: archivedNotice.id };
+  app.accept(quoteMsg);
+  await steps(2);
+  assert.match(prompts.at(-1)!, /"reference":\{"id":/);
+  assert.notEqual(app.view().messages.find((m) => m.id === quoteMsg.id)?.goal, archivedGoal.id);
+  assert.equal(calls.length, before + 1, '引用已归档目标消息后决策会话必须正常派发');
+  const created = app.view().jobs.find((j) => j.id !== job.id)!;
+  assert.ok(created && created.goal !== archivedGoal.id);
 });
 
 test('多个目标通过 lifecycles 一次受理收尾并分别完成归档', async t => {

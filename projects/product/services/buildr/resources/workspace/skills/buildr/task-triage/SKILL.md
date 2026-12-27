@@ -121,7 +121,7 @@ authority 冲突、授权不明、实际 Git 操作所需的 repository set 不�
 
 面向用户说明分流结论、实际影响与下一步；需要结构化交接时，读取[交接字段](references/structured-handoff.md)。
 
-未要求交付时，可在改动完成后提示“收尾”；已经授权交付则直接交接 `task-finish`。
+明确且无停止例外的实施目标完成验证后直接交接 `task-finish`；用户要求先看预览、先保留或命中风险例外时停在对应阶段并说明原因。
 
 ## Guardrails
 
