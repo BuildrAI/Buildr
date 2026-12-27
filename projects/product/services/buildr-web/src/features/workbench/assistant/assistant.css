@@ -460,14 +460,17 @@
 .bot-evidence .bot-line {
   justify-content: space-between;
 }
-.bot-cache-caption {
+.bot-composer .bot-cache-caption,
+.bot-cache-summary > div {
   color: var(--soft-muted, #64746c);
-  font-size: var(--font-size-secondary);
+}
+.bot-cache-summary {
+  font-size: var(--font-size-secondary, 12px);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex: 0 1 auto;
+}
+.bot-cache-summary > div {
+  margin-bottom: 4px;
 }
 .bot-composer .ac-compose-execution > .ac-model-trigger {
   width: auto;

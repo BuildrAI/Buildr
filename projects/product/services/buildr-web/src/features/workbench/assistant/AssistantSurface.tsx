@@ -9,10 +9,11 @@ import { AssistantReply } from './AssistantReply';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Dropdown, Input, Modal, Select } from 'antd';
+import { Alert, Button, Dropdown, Input, Modal, Popover, Select } from 'antd';
 import {
   ArrowLeftOutlined,
   ArrowUpOutlined,
+  BarChartOutlined,
   CloseOutlined,
   CommentOutlined,
   EllipsisOutlined,
@@ -102,7 +103,20 @@ function CacheCaption({ visible, revision }: { visible: boolean; revision?: stri
       window.clearTimeout(timer);
     };
   }, [visible, revision]);
-  return <span className="bot-cache-caption" title="最近一小时缓存命中率">{cacheCaption(rates)}</span>;
+  return (
+    <Popover
+      placement="top"
+      trigger={['hover', 'click']}
+      content={
+        <div className="bot-cache-summary">
+          <div>最近一小时缓存命中率</div>
+          <strong>{cacheCaption(rates)}</strong>
+        </div>
+      }
+    >
+      <Button type="text" size="small" className="bot-cache-caption" aria-label="查看最近一小时缓存命中率" icon={<BarChartOutlined />} />
+    </Popover>
+  );
 }
 
 const prefs = 'buildr.assistant.choices:' + webProfile();
