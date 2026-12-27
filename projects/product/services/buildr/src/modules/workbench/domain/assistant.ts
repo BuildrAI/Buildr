@@ -111,6 +111,7 @@ export type Job = {
   cancelled?: boolean;
   lifecycle?: { id: string; mode: 'finish' | 'archive' | 'idle'; request?: string; run?: string };
   readOnlyRun?: string;
+  delivery?: 'idle' | 'keep';
   idleReview?: boolean;
   fileSource?: string;
   fileIndexes?: number[];

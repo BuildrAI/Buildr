@@ -59,7 +59,7 @@ export function GoalPanel(props: Props) {
   const { id, inspect, jobs, messages, workspaces, focus, open, target, onUpdated } = props;
   const [workspace, setWorkspace] = useState('all'),
     [q, query] = useState(''),
-    [status, filter] = useState<'open' | 'review' | 'todo' | 'closed'>('open');
+    [status, filter] = useState<'live' | 'delivered' | 'review' | 'todo' | 'closed'>('live');
   const [page, show] = useState<WorkList>(),
     [cursor, more] = useState(''),
     [tick, reload] = useState(0),
@@ -80,7 +80,7 @@ export function GoalPanel(props: Props) {
   const reset = () => {
     more('');
     query('');
-    filter('open');
+    filter('live');
     setWorkspace('all');
   };
   useEffect(() => {
@@ -245,9 +245,10 @@ export function GoalPanel(props: Props) {
           <TaskStatusTabs
             status={status}
             options={[
-              ['open', '活跃', totals?.open],
+              ['live', '活跃', totals?.live],
               ['review', '需我处理', totals?.review],
               ['todo', '待办', totals?.todo],
+              ['delivered', '已交付', totals?.delivered],
               ['closed', '已完成', totals && totals.completed + totals.abandoned],
             ]}
             onChange={(value) => {
@@ -270,7 +271,7 @@ export function GoalPanel(props: Props) {
               const last = rows.find((j) => !j.archived);
               const detail = last && taskDetail(last);
               const brief =
-                item.attention?.kind === 'acceptance' && item.progress
+                (item.delivery || item.attention?.kind === 'acceptance') && item.progress
                   ? item.progress
                   : item.attention?.reason ||
                     (last && detail && `${phase(last)} · ${detail}`) ||
@@ -343,9 +344,9 @@ export function GoalPanel(props: Props) {
             {page && !page.tasks.length && !error && !loading && (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={workspace !== 'all' || q || status !== 'open' ? '没有符合筛选条件的目标' : '暂无活跃目标'}
+                description={workspace !== 'all' || q || status !== 'live' ? '没有符合筛选条件的目标' : '暂无活跃目标'}
               >
-                {workspace !== 'all' || q || status !== 'open' ? (
+                {workspace !== 'all' || q || status !== 'live' ? (
                   <Button type="link" onClick={reset}>
                     清除筛选
                   </Button>

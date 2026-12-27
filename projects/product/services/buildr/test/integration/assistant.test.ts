@@ -423,7 +423,8 @@ test('暂停不停止原对话，取消只请求一次，必须观察原轮结�
   assert.equal(goals.read(job.goal).status, 'active');
 });
 test('静置复核未明确通过时不归档，不以执行结束代替验收', async (t) => {
-  const { app, input, steps, views, goals } = fixture(t);
+  const { app, input, steps, views, goals, controls } = fixture(t);
+  controls.review = { retention: 'idle' };
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   app.accept(input());
   await steps(2);
@@ -432,7 +433,7 @@ test('静置复核未明确通过时不归档，不以执行结束代替验收',
   view.revision = randomUUID();
   await steps(4);
   const job = app.view().jobs[0];
-  assert.equal(goals.read(job.goal).attention?.kind, 'acceptance');
+  assert.equal(goals.read(job.goal).delivery, 'idle');
   assert.equal(goals.read(job.goal).status, 'active');
   t.mock.timers.tick(86400001);
   await steps(2);
@@ -2194,6 +2195,7 @@ for (const fail of [false,true]) test(`跨空间原会话收尾后${fail?'部分
 for(const idle of [false,true])test(`非变更目标${idle?'静置复核':'短指令收尾'}不重派`,async t=>{
  const {app,input,steps,views,controls,goals,calls}=fixture(t);
  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+ controls.review={retention:'idle'};
  app.accept(input());await steps(2);const v=[...views.values()][0];v.run.status='completed';v.revision=randomUUID();await steps(6);
  const goal=goals.read(app.view().jobs[0].goal);
  controls.actions=[];controls.review={archiveReady:true};
@@ -2830,4 +2832,66 @@ test('目标复核合法 archive 且 archiveReady 时直接归档并完成目标
   assert.equal(goals.read(goalId).status, 'completed', JSON.stringify({ msgs: app.view().messages.map((m) => m.text), jobs: app.view().jobs.map((j) => [j.id, j.phase, j.detail, j.archived]) }));
   assert.equal(calls.length, 2);
   assert.ok([...views.values()].every((v) => v.archived && v.hidden));
+});
+
+for (const retention of ['idle', 'keep', 'acceptance']) test(`交付策略与续办：${retention}`, async t => {
+  const {app, input, steps, views, controls, goals, action, calls} = fixture(t);
+  t.mock.timers.enable({apis:['Date'], now:Date.now()});
+  controls.review = {retention};
+  app.accept(input('调查原因')); await steps(2);
+  const v = [...views.values()][0]!;
+  v.run.status = 'completed'; v.revision = randomUUID(); await steps(6);
+  const job = app.view().jobs[0]!;
+  const goal = goals.read(job.goal);
+  const review = retention === 'acceptance';
+  assert.equal(goal.delivery, review ? undefined : retention);
+  const page = goals.list({status:'delivered'});
+  assert.equal(page.tasks.length, review ? 0 : 1);
+  assert.equal(page.facets.statuses.live, Number(review));
+  assert.equal(page.facets.statuses.review, Number(review));
+  assert.equal(goals.list({status:'open'}).tasks[0]?.id, goal.id);
+  t.mock.timers.tick(retention === 'idle' ? 86399999 : 86400001); await steps(2);
+  assert.ok(!app.view().jobs[0]!.idleReview);
+  controls.actions = [{...action(), kind:'continue', goal:goal.id, task:job.id, brief:'继续排查'}];
+  app.accept(input('沿用刚才的调查继续排查')); await steps(2);
+  assert.equal(calls.length, 2);
+  assert.equal(goals.list({status:'live'}).tasks[0]?.id, goal.id);
+  assert.equal(goals.list({status:'delivered'}).tasks.length, 0);
+});
+
+test('无须保留的结果随即时归档送达', async t => {
+  const {app,input,steps,views,controls,goals} = fixture(t);
+  controls.review = {verdict:'archive', archiveReady:true}; controls.report = '结果为五';
+  app.accept(input()); await steps(2);
+  const v = [...views.values()][0]!;
+  v.run.status = 'completed'; v.revision = randomUUID(); await steps(6);
+  assert.equal(goals.read(app.view().jobs[0]!.goal).status, 'completed');
+  assert.equal(app.view().messages.filter(m => m.text.includes('结果为五')).length, 1);
+});
+
+test('执行会话直接追问使已交付目标恢复活跃', async t => {
+  const {app,input,steps,views,controls,goals} = fixture(t);
+  controls.review = {retention:'idle'};
+  app.accept(input()); await steps(2);
+  const v = [...views.values()][0]!;
+  v.run.status = 'completed'; v.revision = randomUUID(); await steps(6);
+  const id = app.view().jobs[0]!.goal;
+  assert.equal(goals.read(id).delivery, 'idle');
+  v.run.id = randomUUID(); v.run.status = 'running'; v.revision = randomUUID();
+  v.entries.push({kind:'message',role:'user',text:'继续查',sequence:2});
+  await steps(1);
+  assert.equal(goals.list({status:'live'}).tasks[0]?.id, id);
+});
+
+for (const verdict of ['deliver','archive','wait']) test(`未送达或需人决定不能静默结束：${verdict}`, async t => {
+  const {app,input,steps,views,controls,goals} = fixture(t);
+  controls.review = {verdict, retention:'idle', archiveReady:true, needsUser:true};
+  if (verdict !== 'wait') controls.report = '';
+  app.accept(input()); await steps(2);
+  const v = [...views.values()][0]!;
+  v.run.status = 'completed'; v.revision = randomUUID(); await steps(6);
+  const goal = goals.read(app.view().jobs[0]!.goal);
+  assert.equal(goal.status, 'active');
+  assert.equal(goal.delivery, undefined);
+  if (verdict === 'wait') assert.equal(goal.attention?.kind, 'decision');
 });

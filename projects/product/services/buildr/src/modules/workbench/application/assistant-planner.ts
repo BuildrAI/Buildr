@@ -221,6 +221,7 @@ function context(
             expected: item.expected,
             progress: item.progress,
             nextStep: item.nextStep,
+            delivery: item.delivery,
             attention: item.attention,
             revision: item.revision,
           }
@@ -229,6 +230,7 @@ function context(
         ? {
             progress: item.progress?.slice(-240),
             expected: item.expected?.slice(0, 240),
+            delivery: item.delivery,
             attention: item.attention?.kind,
           }
         : {}),

@@ -40,6 +40,7 @@ export type WorkTask = {
   status: TaskStatus;
   nextStep?: string;
   attention?: WorkAttention;
+  delivery?: 'idle' | 'keep';
   result?: { summary: string };
   links: WorkLink[];
   materials?: WorkMaterial[];
@@ -180,10 +181,12 @@ function requestTaskId(requestId: string): string {
   return `${key.slice(0, 8)}-${key.slice(8, 12)}-8${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`;
 }
 
-type TaskView = 'closed' | 'all' | 'open' | 'todo' | 'active' | 'review' | 'completed' | 'abandoned';
+type TaskView = 'live' | 'delivered' | 'closed' | 'all' | 'open' | 'todo' | 'active' | 'review' | 'completed' | 'abandoned';
 const taskViews: Record<TaskView, true> = {
   all: true,
   open: true,
+  live: true,
+  delivered: true,
   todo: true,
   active: true,
   review: true,
@@ -195,9 +198,11 @@ const taskViews: Record<TaskView, true> = {
 function matchesStatusView(task: StoredWorkTask, view: TaskView): boolean {
   switch (view) {
     case 'all': return true;
+    case 'live': return !task.delivery && (task.status === 'todo' || task.status === 'active');
+    case 'delivered': return task.status === 'active' && !!task.delivery;
     case 'open': return task.status === 'todo' || task.status === 'active';
     case 'todo': return task.status === 'todo';
-    case 'active': return task.status === 'active' && !task.attention;
+    case 'active': return task.status === 'active' && !task.attention && !task.delivery;
     case 'review': return task.status === 'active' && (task.attention?.kind === 'acceptance' || task.attention?.kind === 'decision');
     case 'closed': return task.status === 'completed' || task.status === 'abandoned';
     case 'completed': return task.status === 'completed';
@@ -217,7 +222,7 @@ function matchesWorkspaceFilter(effectiveIds: string[], workspace: string): bool
 }
 
 function priorityRank(task: StoredWorkTask, filter: TaskView): number {
-  return filter === 'open' && task.attention ? 0 : 1;
+  return (filter === 'open' || filter === 'live') && task.attention ? 0 : 1;
 }
 
 function compareTaskRows(a: { rank: number; task: StoredWorkTask }, b: { rank: number; task: StoredWorkTask }): number {
@@ -298,6 +303,7 @@ function workSummary(task: StoredWorkTask, knownNames: Map<string, string>) {
     expected: expected.slice(0, 240),
     ...(task.progress ? {progress: task.progress.slice(0,240)} : {}),
     status,
+    ...(task.delivery ? { delivery: task.delivery } : {}),
     ...(attention ? { attention: { ...attention, reason: attention.reason.slice(0, 240) } } : {}),
     ...(nextStep ? { nextStep: nextStep.slice(0, 240) } : {}),
     ...(executionSessions?.length ? { executionSessions } : {}),
@@ -527,7 +533,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const matchesStatus = matchesStatusView(raw, filter);
     const matchesSearch = matchesSearchQuery(raw, q);
     const matchesWorkspace = matchesWorkspaceFilter(ids, workspace);
-    const resolvedStatus = matchesStatus ? filter : task.attention ? 'review' : task.status;
+    const resolvedStatus = matchesStatus ? filter : task.delivery ? 'delivered' : task.attention ? 'review' : task.status;
     if (query.workspace === undefined) {
       return { task, status: resolvedStatus, matchesSearch };
     }
@@ -549,7 +555,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       unassigned: 0,
       workspaces: {} as Record<string, number>,
       attention: 0,
-      statuses: { open: 0, review: 0, active: 0, todo: 0, completed: 0, abandoned: 0, all: 0 },
+      statuses: { live: 0, delivered: 0, open: 0, review: 0, active: 0, todo: 0, completed: 0, abandoned: 0, all: 0 },
     };
     const matched: { rank: number; task: StoredWorkTask }[] = [];
     for (const row of allRows) {
@@ -567,6 +573,8 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       }
       if (workspaceOk) {
         facets.statuses.all += 1;
+        if (matchesStatusView(row, 'live')) facets.statuses.live++;
+        if (matchesStatusView(row, 'delivered')) facets.statuses.delivered++;
         if (matchesStatusView(row, 'open')) facets.statuses.open += 1;
         if (matchesStatusView(row, 'todo')) facets.statuses.todo += 1;
         if (matchesStatusView(row, 'active')) facets.statuses.active += 1;
@@ -633,6 +641,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   }
 
   function saveUpdate(current: StoredWorkTask, task: StoredWorkTask): WorkTask {
+    if (task.status !== 'active' || task.attention || task.delivery === current.delivery) delete task.delivery;
     if (JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
     task.revision += 1;
     task.updatedAt = new Date().toISOString();
@@ -671,12 +680,12 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     if (closing && related.some(j => !j.archived || (j.conversation && !j.sealed)))
       throw workTaskError('请在助手中收尾归档该目标，不能跳过执行会话核对。', 409);
   }
-  function update(id: string, input: unknown): WorkTask {
-    return applyUpdate(id, input, false);
+  function update(id: string, input: unknown, delivery?: WorkTask['delivery']): WorkTask {
+    return applyUpdate(id, input, false, delivery);
   }
-  function applyUpdate(id: string, input: unknown, archived: boolean): WorkTask {
+  function applyUpdate(id: string, input: unknown, archived: boolean, delivery?: WorkTask['delivery']): WorkTask {
     const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'workspaceIds', 'addLink', 'addExecutionSession', 'removeExecutionSession', 'addFormalTask', 'removeFormalTask', 'addMaterial', 'editMaterial', 'removeMaterial']);
-    if (Object.keys(value).length === 1) throw workTaskError('请提供已读版本和本次修改。');
+    if (!delivery && Object.keys(value).length === 1) throw workTaskError('请提供已读版本和本次修改。');
     const current = readForUpdate(id, value.expectedRevision);
     const status = applyTransition(current.status, value.status);
     const closing = value.status === 'completed' || value.status === 'abandoned';
@@ -700,7 +709,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       expected: value.expected === undefined ? current.expected : text(value.expected, 10000, '预期结果'),
       progress: value.progress === undefined ? current.progress : text(value.progress, 10000, '进展', true),
       nextStep: value.nextStep === undefined ? current.nextStep : text(value.nextStep, 10000, '下一步', true),
-      status, attention, links, executionSessions,
+      status, attention, links, executionSessions, delivery,
       ...(workspaceIds !== undefined ? { workspaceIds } : {}),
       formalTaskKeys: updateFormalTasks(current.formalTaskKeys, value),
       materials: updateMaterials(current.materials, value),

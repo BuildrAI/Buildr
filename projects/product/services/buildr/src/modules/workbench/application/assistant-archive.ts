@@ -3,7 +3,7 @@ import { diagnostic, requireThat, type Job } from './assistant-contract.ts';
 
 // No transaction spans Harness and the two workbench stores. Keep compensation
 // conditional on exactly the revisions returned by our own visibility writes.
-export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string) {
+export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string, answer?: string) {
   const {
     goals,
     store,
@@ -121,7 +121,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
         detail: '历史执行已归档',
         goalSummary: summary,
       });
-    const text = `${first.lifecycle?.mode === 'idle' ? '静置复核通过，' : ''}「${goal.title}」已完成并归档 ${sessions.length} 个执行会话，历史保留。`;
+    const text = `${answer ? answer + '\n\n' : ''}${first.lifecycle?.mode === 'idle' ? '静置复核通过，' : ''}「${goal.title}」已完成并归档 ${sessions.length} 个执行会话，历史保留。`;
     requireThat(
       store.settle(stamp, peers, updates, { goal: goal.id, task: first.id, role: 'assistant', text }, () => {
         goals.completeArchived(goal.id, {

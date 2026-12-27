@@ -219,7 +219,7 @@ function report(store: AssistantStore, job: Job, text: string) {
   job.checkedRun = job.run;
   store.save(job, text);
 }
-/** Completion is a user decision. Only project a pending acceptance if every
+/** Completion is a user decision. Only project a goal delivery if every
  * sibling has delivered and the original target has not been edited. */
 function closeout(host: Host, job: Job, view: ConversationView) {
   const { goals, store } = host;
@@ -250,6 +250,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
   }
   const goal = goals.read(job.goal);
   if (job.closeout === 'recorded') {
+    if (goal.delivery !== 'idle' || goal.attention) return;
     if (
       job.idleReview ||
       Date.now() - job.updated < 86400000 ||
@@ -309,9 +310,9 @@ function closeout(host: Host, job: Job, view: ConversationView) {
       ? goal
       : goals.update(goal.id, {
           expectedRevision: goal.revision,
-          attention: { kind: 'acceptance', reason },
+          ...(!job.delivery ? { attention: { kind: 'acceptance', reason } } : {}),
           ...(manageProgress ? { progress: combined } : {}),
-        });
+        }, job.delivery);
     job.closeout = 'recorded';
     job.closedRevision = saved.revision;
     if (manageProgress) job.progressRevision = saved.revision;
@@ -358,9 +359,19 @@ export async function advance(host: Host, job: Job) {
       }
     }
     const changed = view.revision !== job.revision;
+    const previousRun = job.run;
     const direct = observe(job, view);
     if (direct && job.lifecycle) job.lifecycle = undefined;
     if (direct || run.id !== job.checkedRun) {
+      if (job.closedRevision && job.delivery && !job.lifecycle && (direct || run.id !== previousRun)) {
+        const goal = host.goals.read(job.goal);
+        if (goal.revision === job.closedRevision && goal.delivery) {
+          const resumed = host.goals.update(job.goal, { expectedRevision: goal.revision, status: 'active' });
+          if (job.progressRevision === goal.revision) job.progressRevision = resumed.revision;
+          job.goalRevision = resumed.revision;
+        }
+      }
+      job.delivery = undefined;
       job.closeout = undefined;
       job.closedRevision = undefined;
       job.idleReview = false;
