@@ -4,23 +4,21 @@
 
 **Buildr is an Agent Development Environment (ADE) designed for work across domains.**
 
-Work with agents on a task and shape how they handle the next one. Give them project context, set limits on what they can do, and review the changes yourself. Keep project notes, decisions, and verification steps alongside the work so the next task can build on them.
+**Different kinds of work need different workbenches.** Developers review code changes and run tests. Writers need to check a draft against their sources. Video creators need a timeline to fine-tune picture and sound. Even when you work with the same agent, the tools you need to edit and judge the result change with the medium.
 
-## One set of release notes, two ways to work
+## One video podcast, three workbenches
 
-> Check the release notes against the code and tests. Correct any inaccurate claims and list the features we haven't verified yet. Don't publish anything.
+Imagine you run a video podcast. You maintain the show's website and turn each interview into an article and a short video. Here's how we envision each workbench:
 
-**Want to review each step?** In a direct conversation, ask the agent to find the implementation and tests behind each claim. For example, does building an installer mean it was tested on a physical device? Inspect the test records, choose the wording, and review the diff.
+- **Software development: add chapter navigation to the player.** You and the agent locate the player component in the repository. You review the diff, run the tests, then click a chapter title to check that playback starts in the right place.
+- **Writing: turn the interview into a profile.** The editor shows the timestamped transcript beside your draft. The agent picks out quotes. You check each one in context, rearrange paragraphs, and refine the pacing.
+- **Video editing: cut a one-minute trailer.** The agent marks highlights in the footage. You trim clips on the timeline, sync captions with speech, and play back the ending to make sure the last sentence isn't cut off.
 
-**Prefer to delegate the whole job?** Give the assistant your goal. If your code and documentation live in separate workspaces, the assistant can assign the investigation and the edits to their respective workspaces and bring the results back to you. Open any task under the goal to see the conversation behind a conclusion. You decide whether to publish.
+## What you can do today
 
-## Why different workbenches?
+Buildr currently focuses on **software development**. Buildr Development connects projects, services, and repositories. Work directly with an agent to discuss an implementation, review file changes, and check test results. Or delegate work to [Buildr Agent Bot](projects/product/knowledge/docs/flows/development-bot-handoff.md) and follow several tasks through one assistant. Turn recurring checks into a [skill](projects/product/knowledge/docs/architecture/buildr-skill-system.md) for the next task.
 
-When developing software, you need to see which service implements a feature, which files changed, and which tests passed. When coordinating several projects, you need to see how each goal is progressing and where someone needs your decision. Buildr aims to give people in each domain a workbench built around the things they work on.
-
-The current focus is **software development and assistant-led coordination**. Buildr Development connects projects, services, and repositories. [Buildr Agent Bot](projects/product/knowledge/docs/flows/development-bot-handoff.md) lets you follow multiple goals through one assistant. We're still refining the assistant. Dedicated workbenches for other domains are not yet available.
-
-In either workflow, files stay in their original directories. Edit them directly, write down recurring constraints as rules, or turn a checklist into a [skill](projects/product/knowledge/docs/architecture/buildr-skill-system.md). Next time you prepare release notes, your agent can use that checklist to tell “built” from “tested” and “released.”
+We're still refining the assistant. The writing and video editing workbenches above are concepts, not released features.
 
 ## Get started
 
