@@ -139,3 +139,22 @@ test('prepareWorkbenchMarkdown keeps intentional plain line breaks while preserv
   assert.equal(lines[6], 'const first = 1;');
   assert.equal(lines[7], 'const second = 2;');
 });
+
+import { briefLines, compactBrief, keyEvents, sameText } from '../src/features/workbench/assistant/goal-brief.ts';
+
+test('目标短报提取独立事实和限制，不用开场白或重复句替代结果', () => {
+  assert.deepEqual(briefLines('我会先检查界面。已修复列表返回定位。已修复列表返回定位。10 组检查通过。窄屏尚未验证。'), ['已修复列表返回定位。','窄屏尚未验证。']);
+  assert.deepEqual(briefLines('已按要求处理。'), []);
+  assert.deepEqual(briefLines('未完成发布，仍需授权。'), ['未完成发布，仍需授权。']);
+  assert.deepEqual(briefLines('已安装 0.1.0-rc.68。是否恢复原列表？','decision'), ['是否恢复原列表？','已安装 0.1.0-rc.68。']);
+  assert.deepEqual(briefLines('仅检查，不改代码。','requirement'), ['仅检查，不改代码。']);
+  assert.deepEqual(briefLines('暂无','action'), []);
+  assert.equal(compactBrief(briefLines('已修复定位。移动端未验证。')), '已修复定位。 移动端未验证。');
+  assert.ok(sameText('核对清单。','核对清单'));
+});
+
+test('关键节点保留来源、要求和不同执行的相同结果，原始时间线不变', () => {
+  const entries=['我会先检查。','我会先检查。已修复定位。','已通过验证。','已通过验证。','保留原布局','只是一条说明','尚未部署。','已通过验证。'].map((text,i)=>({text,id:String(i),role:i===4?'user':'assistant',task:i===3?'b':'a'}));
+  assert.deepEqual(keyEvents(entries,'5').map(m=>m.id),['1','2','3','4','5','6']);
+  assert.equal(entries.length,8);
+});

@@ -21,6 +21,7 @@ import {
 import { WorkMaterialsSection, type WorkLink, type WorkMaterial, type WorkMaterialChange } from '../components/WorkMaterialsSection';
 import '../workbench.css';
 import { WorkDetailMenu } from '../components/WorkDetailMenu';
+import { GoalBrief } from '../assistant/GoalBrief';
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import {
   orderExecutionSessions,
@@ -599,13 +600,13 @@ export function DetailAttentionCard({ task, onCommit, goal = false }: {
     }
   }
 
-  return <section className={'development-action-card ' + attention.kind} aria-label={isDecision ? '等待你决策' : '等待你验收确认'}>
+  return <section className={'development-action-card ' + attention.kind} aria-label={isDecision ? '等待你决策' : goal && !task.goalActions?.settled ? '验收前需收尾' : '等待你验收确认'}>
     <div className="development-action-copy">
-      <strong>{isDecision ? '等待你决策' : '等待你验收确认'}</strong>
-      <WorkbenchMarkdown text={attention.reason} />
+      <strong>{isDecision ? '等待你决策' : goal && !task.goalActions?.settled ? '验收前需收尾' : '等待你验收确认'}</strong>
+      {goal && !intent ? (attention.reason === '相关执行任务已交付，请核对证据后验收。' && !isDecision ? null : <GoalBrief mode="decision" text={attention.reason}/>) : <WorkbenchMarkdown text={attention.reason} />}
     </div>
     {error && <Alert type="error" showIcon message={error} />}
-    {goal && <small>{!isDecision && !task.goalActions?.settled ? '执行会话尚未确认归档，请先在主聊要求助手收尾。' : '决定与退回只更新记录。需要继续执行时，请在主聊发送要求。'}</small>}
+    {goal && <small>{!isDecision && !task.goalActions?.settled ? '会话尚未确认归档。请在主聊要求助手收尾。' : '记录意见不会派发工作，继续执行请在主聊发送要求。'}</small>}
     {intent === null ? <div className="development-action-buttons">
       <Button type="primary" disabled={goal && !isDecision && !task.goalActions?.settled} onClick={openPrimary}>{goal && isDecision ? '记录决定' : isDecision ? '提交决策并继续' : '确认通过并完成'}</Button>
       <Button type="default" onClick={openReject}>{goal ? '记录退回意见' : isDecision ? '退回补充方案' : '退回继续处理'}</Button>
