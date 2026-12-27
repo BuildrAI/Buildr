@@ -819,3 +819,36 @@ test('observe forwards permissionMode during unknown reconcile and supplement su
     await f.close();
   }
 });
+
+test('ordinary model switch validates capacity then delivers history, text and image exactly once', async () => {
+  const native = fake('local', { images: true, multipleModels: true });
+  const limited = fake('limited', { images: true, multipleModels: true });
+  limited.executor.descriptor.capabilities.maxInputBytes = 300;
+  const f = fixture([native.executor, limited.executor]);
+  try {
+    await connected(f.service, 'local');
+    await connected(f.service, 'limited');
+    const api = f.service.conversations, workspace = 'workspace-one';
+    const chat = await api.create(workspace, {});
+    const read = () => api.read(workspace, chat.id);
+    api.send(workspace, chat.id, { expectedRevision: chat.revision, connectionId: 'local', model: 'test-model', text: '保留蓝色标题', clientRequestId: randomUUID() });
+    const done = await waitUntil(read, view => view.run?.status === 'completed');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64');
+    const image = api.addAttachment(workspace, chat.id, { expectedRevision: done.revision, mimeType: 'image/png', bytes: png });
+    const input = { expectedRevision: image.revision, connectionId: 'local', model: 'other-model', text: '对照截图\n修改间距', attachmentIds: [image.id], clientRequestId: randomUUID() };
+    assert.throws(() => api.send(workspace, chat.id, { ...input, connectionId: 'limited' }), { code: 'agent_handoff_capacity' });
+    assert.equal(read().revision, image.revision);
+    assert.equal(limited.sends.length, 0);
+    const started = api.send(workspace, chat.id, input);
+    assert.equal(api.send(workspace, chat.id, input).run.id, started.run.id);
+    const after = await waitUntil(read, view => view.run?.status === 'completed');
+    assert.equal(after.run?.model, input.model);
+    assert.equal(after.entries.filter(e => e.kind === 'handoff' && !e.nativeSession && e.status === 'accepted').length, 1);
+    assert.equal(native.sends.length, 2);
+    const received = native.sends[1]!;
+    assert.ok(received.text.includes('保留蓝色标题'));
+    assert.equal(received.text.split(input.text).length, 2);
+    assert.deepEqual(received.images.map(item => item.id), [image.id]);
+    assert.deepEqual(fs.readFileSync(received.images[0]!.path), png);
+  } finally { await f.close(); }
+});

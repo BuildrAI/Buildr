@@ -1186,7 +1186,7 @@ export class ConversationApplication {
     if (waitingQuestions && modelQuotaFailure(account, offering, Date.parse(this.options.now()))) return undefined;
     return { account, model, offering };
   }
-  private prepare(record: StoredConversation, raw: SendDraft, answerMaterials: string[] = []): { preview: SendPreview; text: string; images: ExecutorImage[]; draft: SendDraft;configuration?:string;modelLeaseConfiguration?:string;needsCompression:boolean;fullText:string;participationSegments:ParticipationMatch[]; replacement?: () => ReturnType<ConversationApplication['prepare']> } {
+  private prepare(record: StoredConversation, raw: SendDraft, answerMaterials: string[] = []): { preview: SendPreview; modelChanged: boolean; text: string; images: ExecutorImage[]; draft: SendDraft;configuration?:string;modelLeaseConfiguration?:string;needsCompression:boolean;fullText:string;participationSegments:ParticipationMatch[]; replacement?: () => ReturnType<ConversationApplication['prepare']> } {
     this.options.connections.assertProgramAvailable(raw.connectionId);
     let input = this.draft(raw); expected(record.view.revision, input.expectedRevision);
     const waitingQuestions = input.waitingHandoff ? waitingHandoffQuestions(record, input) : undefined;
@@ -1394,12 +1394,15 @@ export class ConversationApplication {
     // Reasoning effort and permission mode are per-turn parameters: every executor receives them with the new
     // input, so changing either alone reuses the execution combination instead of organizing a user-visible handoff.
     const equivalentUnattributedPrevious = Boolean(previous && matchesUnattributedNative(previous));
-    const switching = Boolean(
+    const modelChanged = Boolean(
       previous && !equivalentUnattributedPrevious && (
-        previous.connectionId!==input.connectionId || previous.modelAccountId!==input.modelAccountId ||
-        previous.modelAccountIdentity!==source?.identity || (previous.modelId!==input.model && !(source && previous.modelId && input.model && (resolveLegacyVariant(previous.modelId)?.family === input.model || this.options.modelAccess?.resolveModelAlias(source.id, previous.modelId) === input.model))) || previous.serviceTier!==input.serviceTier
+        previous.modelAccountId!==input.modelAccountId ||
+        previous.modelAccountIdentity!==source?.identity || (previous.modelId!==input.model && !(source && previous.modelId && input.model && (resolveLegacyVariant(previous.modelId)?.family === input.model || this.options.modelAccess?.resolveModelAlias(source.id, previous.modelId) === input.model)))
       ),
     );
+    const switching = modelChanged || Boolean(previous && !equivalentUnattributedPrevious && (
+      previous.connectionId !== input.connectionId || previous.serviceTier !== input.serviceTier
+    ));
     const history = changes.map(entry => ({sequence:entry.sequence,role:entry.role,provider:entry.provider,text:entry.kind==='tool'?`${entry.name??'工具'} · ${entry.status??'结果未知'}（具体内容见本地来源）`:entry.text.length>4096?entry.text.slice(0,4096)+'…（完整原文见本地来源）':entry.text}));
     const maxInputBytes=receivingBudget(connection.capabilities.maxInputBytes,boundModel&&'contextWindow' in boundModel?boundModel.contextWindow:undefined,boundModel&&'maxOutputTokens' in boundModel?boundModel.maxOutputTokens:undefined);
     const localRounds=changes.length ? organizeHandoff(changes,{...record.inheritedContext?.outcomes,...record.runOutcomes,...(record.view.run?{[record.view.run.id]:record.view.run}:{})}) : [];
@@ -1440,7 +1443,7 @@ export class ConversationApplication {
       : images.length && !canAttachHistory
         ? '所选执行方或模型无法接收这些图片，请选择支持图片的执行组合；草稿已保留。'
         : '必要交接资料仍超出接收容量，请选择容量更大的模型；草稿与本地资料保留。';
-    return { preview: { handoff, token, conversationId: record.view.id, revision: record.view.revision, connectionId: input.connectionId, modelAccountId: input.modelAccountId, modelAccountIdentity: source?.identity, modelAccountRevision: source?.revision, modelSourceLabel: source?.accountLabel ?? source?.label, model: input.model, serviceTier:input.serviceTier,reasoningEffort: input.reasoningEffort, permissionMode: input.permissionMode!, participantId: participant?.id, cwd: record.view.cwd, taskId: record.view.taskId, text: input.text, history, sourceThrough: through, inputBytes, maxInputBytes, fits, switching, diagnostic: previewDiagnostic }, text, images, draft: input,configuration,modelLeaseConfiguration:modelConfig,needsCompression,fullText,participationSegments:[...(controlInstruction?[instructionParticipation('conversation-control',controlInstruction)]:[]),...(changes.length||switching||waitingQuestions?[instructionParticipation('handoff-instructions',handoffPrompt)]:[])] };
+    return { modelChanged, preview: { handoff, token, conversationId: record.view.id, revision: record.view.revision, connectionId: input.connectionId, modelAccountId: input.modelAccountId, modelAccountIdentity: source?.identity, modelAccountRevision: source?.revision, modelSourceLabel: source?.accountLabel ?? source?.label, model: input.model, serviceTier:input.serviceTier,reasoningEffort: input.reasoningEffort, permissionMode: input.permissionMode!, participantId: participant?.id, cwd: record.view.cwd, taskId: record.view.taskId, text: input.text, history, sourceThrough: through, inputBytes, maxInputBytes, fits, switching, diagnostic: previewDiagnostic }, text, images, draft: input,configuration,modelLeaseConfiguration:modelConfig,needsCompression,fullText,participationSegments:[...(controlInstruction?[instructionParticipation('conversation-control',controlInstruction)]:[]),...(changes.length||switching||waitingQuestions?[instructionParticipation('handoff-instructions',handoffPrompt)]:[])] };
   }
   prepareSend(workspaceId: string, id: string, input: SendDraft): SendPreview { return this.prepare(this.load(workspaceId, id), input).preview; }
 
@@ -1516,8 +1519,7 @@ export class ConversationApplication {
     const a = Buffer.from(prepared.preview.token); const b = Buffer.from(String(raw.previewToken));
     if (raw.previewToken !== undefined && (a.length !== b.length || !timingSafeEqual(a, b))) fail('agent_preview_stale', '发送预览已变化，请重新核对后发送。', 409);
     if (!prepared.preview.fits) fail('agent_handoff_capacity', prepared.preview.diagnostic!, 413);
-    // A caller-supplied preview confirms a replacement, but can never
-    // silently release a pending question or approval.
+    // Neither a model switch nor a preview token can release a pending decision.
     if (!initial && record.view.run) {
       const current = record.view.run;
       if (record.view.requests.some(request => request.runId === current.id))
@@ -1530,7 +1532,10 @@ export class ConversationApplication {
         && (current.generation === this.options.generation || Boolean(this.options.generationAlive?.(current.generation)));
       if (unfinishedRun(current) && supplementAvailable && !prepared.preview.switching && raw.previewToken === undefined)
         fail('agent_native_supplement_required', '原轮仍在执行，请通过原生追加发送；不会另开会话。', 409);
-      if (!prepared.preview.participantId && (prepared.preview.switching || Boolean(prepared.preview.diagnostic)) && raw.previewToken === undefined)
+      // Ordinary model changes already have a validated handoff in this submission.
+      const automaticHandoff = prepared.modelChanged && !prepared.draft.continueRunId && !prepared.draft.waitingHandoff;
+      if (!prepared.preview.participantId && raw.previewToken === undefined &&
+          (prepared.preview.diagnostic || (prepared.preview.switching && !automaticHandoff)))
         fail(
           'agent_session_confirmation_required',
           prepared.preview.diagnostic

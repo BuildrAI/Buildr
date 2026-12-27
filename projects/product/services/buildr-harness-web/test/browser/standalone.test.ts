@@ -84,6 +84,7 @@ test('standalone production UI sends through real source HTTP, isolates two draf
   fixtureSource = fixtureSource.replace('const current=read(ref);\n        if(current.stopRequested)', 'const current=read(ref);\n        if(current.executionRef.id!==executionRef.id)return;\n        if(current.stopRequested)');
   assert.ok(fixtureSource.includes('const current=read(ref),item='));
   fixtureSource = fixtureSource.replace('const current=read(ref),item=', 'const current=read(ref);if(current.executionRef.id!==executionRef.id)return;const item=');
+  fixtureSource = fixtureSource.replace('maxInputBytes:65536','maxInputBytes:16384');
   const fixtureModels = "models:[{id:'fixture',label:'Fixture',images:false,tools:false}]";
   const modelProvidersTail = 'modelProviders:[provider]';
   assert.ok(fixtureSource.includes(fixtureModels) && fixtureSource.includes(modelProvidersTail));
@@ -238,7 +239,7 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     const rejectDuringUpdate = async (route: Route) => {
       firstAttemptIds.push(route.request().postDataJSON().clientRequestId);
       firstEvents.push('send');
-      if (!recoveringFirst) return route.fulfill({status: 503, json: {error: {code: 'agent_process_switching', message: 'updating'}}});
+      if (!recoveringFirst) return route.fulfill({status: 503, json: {error: {code: 'agent_process_activation_failed', message: 'activation failed'}}});
       const accepted = await route.fetch();
       assert.equal(accepted.status(), 202);
       // The real backend accepted the request, but the browser lost its reply.
@@ -631,17 +632,24 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     await finalModelDialog.waitFor({state:'hidden'});
     const sentPath = path.join(dataRoot, 'native-sends.jsonl');
     const sentCount = () => fs.readFileSync(sentPath, 'utf8').trim().split('\n').length;
-    const beforeConfirmation = sentCount();
-    await freshInput.fill('确认后只发送这条交接要求');
-    await b.locator('.ac-transfer-notice').getByRole('button', {name:'交接内容',exact:true}).click();
-    const finalReview = b.locator('.ac-handoff-review');
-    const confirm = finalReview.getByRole('button', {name:'确认交接并发送',exact:true});
-    await confirm.waitFor();
-    assert.equal(sentCount(), beforeConfirmation);
-    await confirm.click();
-    await until(sentCount, n => n===beforeConfirmation+1, 'exactly one native send after explicit handoff confirmation');
-    await finalReview.waitFor({state:'hidden'});
-    assert.equal(await freshInput.inputValue(),'');
+    const beforeSwitch = sentCount();
+    const oversized = '超限'.repeat(3500);
+    await freshInput.fill(oversized);
+    await freshInput.press('Enter');
+    const blocked = b.locator('.ac-handoff-review');
+    await blocked.getByText(/超出接收容量/u).waitFor({timeout:10000}).catch(async error=>{t.diagnostic((await b.locator('body').innerText()).slice(-350));throw error;});
+    assert.equal(sentCount(),beforeSwitch);
+    assert.equal(await freshInput.inputValue(),oversized);
+    await blocked.getByRole('button',{name:'返回编辑'}).click();
+    assert.equal(await freshInput.inputValue(),oversized);
+    await freshInput.fill('换模型后只发送这条交接要求');
+    await freshInput.press('Enter');
+    await until(sentCount, n => n===beforeSwitch+1, 'one native send without a handoff confirmation');
+    await until(() => freshInput.inputValue(), text => text==='', 'submitted draft cleared');
+    assert.equal(await b.locator('.ac-handoff-review').count(),0);
+    const sentLines = fs.readFileSync(sentPath,'utf8').trim().split('\n');
+    assert.equal(sentLines.length,beforeSwitch+1);
+    assert.equal(JSON.parse(sentLines.at(-1)!).text,'换模型后只发送这条交接要求');
 
     await context.close();
 });
