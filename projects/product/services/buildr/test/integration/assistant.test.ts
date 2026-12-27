@@ -262,9 +262,11 @@ test('目标跟进最多自动补办两次，用户验收状态不由交付推�
   const job = app.view().jobs[0];
   assert.equal(calls.length, 3);
   assert.deepEqual(calls.map(call => call.permissionMode), ['full-access', 'full-access', 'full-access']);
-  for (const call of calls) {
-    assert.match(call.text, /加载该工作空间的规则、技能等上下文，起始目录不是文件操作边界/);
-    assert.match(call.text, /用户授权和实际执行权限内可跨仓库、跨工作空间操作/);
+  assert.match(calls[0]!.text, /加载该工作空间的规则、技能等上下文，起始目录不是文件操作边界/);
+  assert.match(calls[0]!.text, /用户授权和实际执行权限内可跨仓库、跨工作空间操作/);
+  assert.doesNotMatch(calls[0]!.text, /仅在当前工作空间|仅做本空间|仅限当前空间/);
+  for (const call of calls.slice(1)) {
+    assert.doesNotMatch(call.text, /加载该工作空间的规则、技能等上下文/);
     assert.doesNotMatch(call.text, /仅在当前工作空间|仅做本空间|仅限当前空间/);
   }
   assert.equal(job.attempts, 2);
@@ -866,7 +868,7 @@ test('同一空间的目标指令独立于滚动背景，恢复最新事实，�
     assert.doesNotMatch(value, /XK14|WV97|已初始化|甲目标/);
   app.accept(ask(a.id, '重新核对甲'));
   await steps(2);
-  assert.match(calls.at(-1).text, /XK14.*WV97/);
+  assert.match(calls.at(-1).text, /XK14[\s\S]*WV97/);
   assert.match(calls.at(-1).text, /工作空间规则和技能/);
 });
 test('自然派发的唯一目标绑定原话，重启重用公开答复，不能将未选中的旧聊天当指令', async (t) => {
@@ -1528,7 +1530,8 @@ test('停止后直接继续：按新轮回报复核，排队不承诺，受理�
   controls.summary = '已核对缺口';
   await steps(6);
   assert.equal(calls.length, 2);
-  assert.match(calls[1].text, /继续/);
+  assert.match(calls[1].text, /【Buildr 调度上下文 · 自动补办】/);
+  assert.doesNotMatch(calls[1].text, /### 直接介入记录/);
   assert.equal(app.view().jobs[0].conversation, j.conversation);
   assert.match(prompts.at(-1)!, /"acceptedAction":\{"kind":"continue"/);
   assert.equal(goals.read(j.goal).attention?.kind, 'acceptance');
@@ -1910,4 +1913,52 @@ test('目标关联外部 Cindy 会话引用时仍可正常收尾归档并保留�
   assert.equal(closed.status, 'completed');
   assert.deepEqual(closed.executionSessions, [{ sessionId: 'cindy-session-1', deviceId: 'remote-mac', label: 'Cindy 伙伴会话' }]);
   assert.equal(!!v.archived, true);
+});
+
+test('派发指令将梳理后指令置顶，首轮发完整规则而续办/自动补办不再重复静态模板，新开复核带直接介入记录', async t => {
+  const { app, input, steps, views, controls, goals, calls, action } = fixture(t);
+  controls.actions = [{ ...action(), brief: '排查接口报错原因' }];
+  app.accept(input('接口老报错，帮我查一下')); await steps(2);
+  assert.ok(calls[0]!.text.startsWith('排查接口报错原因\n\n---\n【Buildr 调度上下文 · 首发】'), calls[0]!.text);
+  assert.match(calls[0]!.text, /### 用户原话\n接口老报错，帮我查一下/);
+  assert.match(calls[0]!.text, /### 目标背景/);
+  assert.match(calls[0]!.text, /### 调度规则/);
+
+  const v = [...views.values()][0]!;
+  v.run.status = 'completed'; v.revision = randomUUID();
+  await steps(6);
+  const job = app.view().jobs[0]!;
+  const goal = goals.read(job.goal);
+
+  // 续办同一执行会话：不应重复首发时的调度规则与目标背景
+  controls.actions = [{ ...action(), kind: 'continue', goal: goal.id, task: job.id, brief: '补查鉴权超时日志' }];
+  app.accept({ ...input('顺便看下鉴权超时'), goal: goal.id, goalRevision: goal.revision, task: job.id });
+  await steps(2);
+  assert.ok(calls[1]!.text.startsWith('补查鉴权超时日志\n\n---\n【Buildr 调度上下文 · 续办】'), calls[1]!.text);
+  assert.match(calls[1]!.text, /### 用户原话\n顺便看下鉴权超时/);
+  assert.doesNotMatch(calls[1]!.text, /### 调度规则/);
+  assert.doesNotMatch(calls[1]!.text, /### 目标背景/);
+  assert.doesNotMatch(calls[1]!.text, /### 本目标此前要求/);
+
+  // 模拟执行会话里有用户直接介入，触发自动补办（follow）不应重复 direct，新开独立复核（review）应带上 direct
+  v.entries.push({ sequence: 2, kind: 'message', role: 'user', text: '重点关注登录态', runId: v.run.id });
+  v.run.status = 'completed'; v.revision = randomUUID();
+  controls.verdict = 'follow'; controls.summary = '还缺日志证据'; controls.review = { safe: true, brief: '补采登录态超时证据' };
+  await steps(3);
+  assert.equal(calls.length, 3);
+  assert.ok(calls[2]!.text.startsWith('补采登录态超时证据\n\n---\n【Buildr 调度上下文 · 自动补办】'), calls[2]!.text);
+  assert.doesNotMatch(calls[2]!.text, /### 调度规则/);
+  assert.doesNotMatch(calls[2]!.text, /### 直接介入记录/);
+  assert.doesNotMatch(calls[2]!.text, /重点关注登录态/);
+
+  // 下一轮新开独立复核（review），应带上原会话里的直接介入记录与调度规则
+  const v2 = [...views.values()][0]!;
+  v2.run.status = 'completed'; v2.revision = randomUUID();
+  controls.verdict = 'review'; controls.review = { safe: true, brief: '只读复核鉴权结论' };
+  await steps(8);
+  assert.equal(calls.length, 4);
+  assert.ok(calls[3]!.text.startsWith('只读复核鉴权结论\n\n---\n【Buildr 调度上下文 · 独立复核】'), calls[3]!.text);
+  assert.match(calls[3]!.text, /### 直接介入记录/);
+  assert.match(calls[3]!.text, /重点关注登录态/);
+  assert.match(calls[3]!.text, /### 调度规则/);
 });
