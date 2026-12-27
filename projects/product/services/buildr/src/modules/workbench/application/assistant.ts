@@ -106,6 +106,8 @@ export function createAssistant(
           inputBudget: modelBudget(m) - promptReserve,
           images: m.images,
           defaultEffort: m.defaultReasoningEffort,
+          defaultServiceTier: m.defaultServiceTier,
+          serviceTiers: m.serviceTiers,
           efforts: m.reasoningEfforts ?? [],
           executors: connections
             .filter((c) => {

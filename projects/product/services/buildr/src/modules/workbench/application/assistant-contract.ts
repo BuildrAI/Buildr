@@ -45,12 +45,14 @@ function selection(value: Selection, execution = false): Selection {
       key(value.model) &&
       key(value.identity) &&
       (!execution || key(value.connection)) &&
+      (value.serviceTier === undefined || key(value.serviceTier)) &&
       (value.effort === undefined || key(value.effort)),
     '请选择可用的模型和执行组合。',
   );
   return {
     model: value.model,
     identity: value.identity,
+    ...(value.serviceTier ? { serviceTier: value.serviceTier } : {}),
     ...(value.effort ? { effort: value.effort } : {}),
     ...(execution ? { connection: value.connection } : {}),
   };
@@ -189,12 +191,21 @@ export function choice(models: CatalogModel[], pick: Selection) {
     '所选账号已变化、模型不可用或不支持无工具答复；未切换其他模型。',
     409,
   );
+  const tierId = pick.serviceTier ?? m.defaultServiceTier;
+  const tier = m.serviceTiers?.find((item) => item.id === tierId);
+  requireThat(!tierId || tier, '服务档位已变化，请重新选择。', 409);
+  const selected = tier ? {
+    ...m,
+    contextWindow: tier.contextWindow === undefined ? m.contextWindow
+      : Math.min(tier.contextWindow, m.contextWindowOverride ?? tier.contextWindow),
+    reasoningEfforts: tier.reasoningEfforts ?? m.reasoningEfforts,
+  } : m;
   if (!pick.connection) {
-    const issue = chatIssue(m);
+    const issue = chatIssue(selected);
     requireThat(!issue, issue ?? '', 409);
   }
   requireThat(
-    !pick.effort || m.reasoningEfforts?.some((item) => item.id === pick.effort),
+    !pick.effort || selected.reasoningEfforts?.some((item) => item.id === pick.effort),
     '推理档位已变化，请重新选择。',
     409,
   );
@@ -204,7 +215,7 @@ export function choice(models: CatalogModel[], pick: Selection) {
         (m.sharing?.kind !== 'executor-exclusive' || m.sharing.executors.includes(pick.connection)),
       '所选执行方与模型不兼容。',
     );
-  return m;
+  return selected;
 }
 export async function generate(
   port: AssistantPort,
@@ -237,6 +248,7 @@ export async function generate(
     conversationId: `assistant:${role}:${runId}`,
     ...(key ? { promptCacheKey: key } : {}),
     runId,
+    serviceTier: pick.serviceTier,
     reasoningEffort: pick.effort,
     signal: AbortSignal.timeout(90000),
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),

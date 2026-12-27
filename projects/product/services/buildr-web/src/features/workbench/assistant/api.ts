@@ -54,7 +54,7 @@ export type State = {
 };
 export type Goal = WorkTask;
 export type Workspace = { id: string; name: string };
-export type Combo = { model: string; identity: string; connection?: string; effort?: string };
+export type Combo = { model: string; identity: string; serviceTier?: string; connection?: string; effort?: string };
 type Option = { id: string; label: string };
 export type Model = Option & {
   modelId: string;
@@ -67,6 +67,8 @@ export type Model = Option & {
   inputBudget: number;
   issue?: string;
   images: boolean;
+  defaultServiceTier?: string;
+  serviceTiers?: (Option & { reasoningEfforts?: Option[]; defaultReasoningEffort?: string })[];
   defaultEffort?: string;
   executors: Option[];
   efforts: Option[];

@@ -123,13 +123,15 @@ function fixture(t: TestContext) {
           accountId: 'a',
           accountIdentity: 'identity',
           available: true,
+          serviceTiers: controls.tiers,
           inference: controls.inference,
           contextWindow: controls.window,
           images: controls.images,
         },
       ],
     }),
-    async generate({ conversationId, prompt, promptCacheKey, imageDataUrls }: any) {
+    async generate({ conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier }: any) {
+      controls.generatedTiers?.push(serviceTier);
       controls.imagesSeen?.push(imageDataUrls);
       controls.keys?.push([conversationId, promptCacheKey]);
       prompts.push(prompt);
@@ -183,6 +185,20 @@ function fixture(t: TestContext) {
   }
   return { app, root, goals, input, action, scope, other, views, calls, prompts, controls, steps, open };
 }
+test('主聊生成和任务派发使用各自选择的服务档位', async (t) => {
+  const { app, input, controls, calls, steps } = fixture(t);
+  controls.tiers = [{ id: 'default', label: '标准' }, { id: 'priority', label: '快速' }];
+  controls.generatedTiers = [];
+  const req = input();
+  app.accept({
+    ...req,
+    assistant: { ...req.assistant, serviceTier: 'priority' },
+    executor: { ...req.executor, serviceTier: 'default' },
+  });
+  await steps(2);
+  assert.deepEqual([...new Set(controls.generatedTiers)], ['priority']);
+  assert.equal(calls[0].serviceTier, 'default');
+});
 test('同一目标跨空间：稳定收件、独立对话、直接续办和原始要求', async (t) => {
   const { app, scope, other, controls, action, input, steps, calls, goals } = fixture(t);
   controls.actions = [action(), action(other)];

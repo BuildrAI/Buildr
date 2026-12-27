@@ -13,9 +13,13 @@ import {
   RobotOutlined,
   SettingOutlined,
 } from '@ant-design/icons';
+import { Drawer } from 'antd';
 import { EngineeringEvidence } from './EngineeringEvidence';
 import {
   HarnessModelPicker,
+  isAcceleratedTier,
+  nextServiceTier,
+  tierReasoningEffort,
   ConversationComposer,
   attachmentMimeType,
   imageSelectionError,
@@ -104,12 +108,14 @@ function ModelChoice({
   models,
   value,
   select,
+  composer = false,
   execution = false,
   busy,
 }: {
   models: Model[];
   value?: Combo;
   select(v: Combo): void;
+  composer?: boolean;
   execution?: boolean;
   busy: boolean;
 }) {
@@ -131,9 +137,12 @@ function ModelChoice({
       title: issue || description,
     });
   }
-  const options = sortReasoningEfforts(model?.efforts ?? []);
+  const tiers = model?.serviceTiers;
+  const tierId = value?.serviceTier ?? model?.defaultServiceTier;
+  const tier = tiers?.find((item) => item.id === tierId);
+  const options = sortReasoningEfforts(tier?.reasoningEfforts ?? model?.efforts ?? []);
   const ordered = options.length > 1 && options.every((o) => reasoningEffortRank(o.id) !== undefined);
-  const effort = value?.effort ?? (execution ? model?.defaultEffort : ordered ? options[0]?.id : undefined);
+  const effort = value?.effort ?? (execution ? (tier?.defaultReasoningEffort ?? model?.defaultEffort) : ordered ? options[0]?.id : undefined);
   const index = options.findIndex((o) => o.id === effort);
   return (
     <>
@@ -141,16 +150,22 @@ function ModelChoice({
         resetKey={model?.id || ''}
         selectedKey={model?.id || ''}
         modelLabel={model?.label || (execution ? '选择执行模型' : '选择主聊模型')}
-        popupPlacement="bottomLeft"
-        id={execution ? 'assistant-executor' : 'assistant-model'}
+        popupPlacement={composer ? 'topRight' : 'bottomLeft'}
+        id={execution ? 'assistant-executor' : composer ? 'assistant-chat-model' : 'assistant-model'}
         defaultLabel="选择账号与模型"
         groups={[...groups.values()]}
         disabled={busy}
         unavailable={busy}
-        tierSwitchable={false}
-        tierDisabled
-        accelerated={false}
-        onCycleTier={() => {}}
+        tierSwitchable={!!tiers && tiers.length > 1}
+        tierDisabled={busy || (!execution && !model?.chat)}
+        tierLabel={tier?.label}
+        accelerated={isAcceleratedTier(tiers, tierId, model?.defaultServiceTier)}
+        onCycleTier={() => {
+          if (!model || !value) return;
+          const serviceTier = nextServiceTier(tiers, value.serviceTier, model.defaultServiceTier);
+          const next = tiers?.find((item) => item.id === serviceTier);
+          select({ ...value, serviceTier, effort: tierReasoningEffort(next, model.efforts, value.effort) });
+        }}
         reasoning={{
           options,
           index,
@@ -161,7 +176,7 @@ function ModelChoice({
         onSelectModel={(id) => {
           const m = models.find((item) => item.id === id);
           if (!m || !(execution ? m.executors.length : m.chat)) return;
-          select({ model: id, identity: m.identity, connection: execution ? m.executors[0]?.id : undefined });
+          select({ model: id, identity: m.identity, serviceTier: m.defaultServiceTier, connection: execution ? m.executors[0]?.id : undefined });
         }}
         onSelectEffort={(effort) => {
           if (value && model) select({ ...value, effort });
@@ -498,7 +513,7 @@ function Assistant({
   const executionChoice =
     options.executor ??
     (assistant && defaultExecution
-      ? { model: assistant.id, identity: assistant.identity, connection: defaultExecution.id }
+      ? { model: assistant.id, identity: assistant.identity, serviceTier: assistant.defaultServiceTier, connection: defaultExecution.id }
       : undefined);
   const executor = models.find(
     (m) =>
@@ -511,6 +526,9 @@ function Assistant({
   );
   const chatError =
     selectedModel?.issue ||
+    (options.assistant?.serviceTier && selectedModel &&
+      !selectedModel.serviceTiers?.some((tier) => tier.id === options.assistant?.serviceTier)
+      ? '主聊服务档位已变化，请重新选择。' : '') ||
     (loaded && !models.some((m) => m.chat)
       ? '没有可用于主聊的模型。请在账号设置启用可用模型。'
       : loaded && options.assistant && !selectedModel
@@ -555,7 +573,8 @@ function Assistant({
   };
   const selectAssistant = (assistant: Combo) => {
     fail('');
-    saveOptions({ ...options, assistant });
+    // Preserve the effective task choice of older profiles that had no explicit executor.
+    saveOptions({ assistant, executor: executionChoice });
   };
   const events = [...older.filter((e) => e.seq < (state.messages[0]?.seq ?? Infinity)), ...state.messages];
   const select = (item?: Goal) => {
@@ -757,6 +776,16 @@ function Assistant({
               {name}工作台
             </Button>
           )}
+          <Button
+            type="text"
+            id="assistant-settings"
+            aria-label="助手设置"
+            aria-haspopup="dialog"
+            title="助手设置"
+            disabled={busy}
+            icon={<SettingOutlined />}
+            onClick={() => setSettings(true)}
+          />
         </div>
       </header>
       {[error,state.issue,modelIssue,goalIssue].map((message,index)=>message && <Alert key={index} type="warning" message={message} />)}
@@ -1016,21 +1045,15 @@ function Assistant({
               }
             },
           }}
-          access={
-            <Button
-              type="text"
-              size="small"
-              id="assistant-settings"
-              aria-label="助手设置"
-              title="配置助手主聊和新执行任务"
-              disabled={busy}
-              icon={<SettingOutlined />}
-              onClick={() => setSettings(true)}
-            >
-              {selectedModel?.label || (!loaded && !modelIssue ? '加载模型…' : '助手设置')}
-            </Button>
-          }
-          execution={
+          access={null}
+          execution={<>
+            <ModelChoice
+              composer
+              busy={busy || !loaded}
+              models={models}
+              value={options.assistant}
+              select={selectAssistant}
+            />
             <Button
               type="primary"
               shape="circle"
@@ -1040,7 +1063,7 @@ function Assistant({
               loading={busy}
               onClick={() => void submit()}
             />
-          }
+          </>}
         />
       </div>
     </section>
@@ -1292,8 +1315,12 @@ function Assistant({
         first={mainPane}
         second={workbenchPane}
       />
-      <Modal
+      <Drawer
         title="助手设置"
+        aria-label="助手设置"
+        placement="right"
+        width="min(440px, 100vw)"
+        destroyOnHidden
         open={settings}
         afterOpenChange={setSettingsReady}
         footer={
@@ -1301,7 +1328,7 @@ function Assistant({
             完成
           </Button>
         }
-        onCancel={() => setSettings(false)}
+        onClose={() => setSettings(false)}
       >
         <div className="bot-model-settings">
           <section>
@@ -1313,7 +1340,9 @@ function Assistant({
               maxLength={32}
               onChange={(event) => rename(event.target.value)}
             />
-            <strong>{name}主聊</strong>
+            </section>
+          <section>
+            <strong>主聊模型</strong>
             <p>负责聊天、安排任务和核对结果，不直接操作工作空间。</p>
             <ModelChoice
               busy={busy || !settingsReady}
@@ -1324,7 +1353,7 @@ function Assistant({
             {chatError && <Alert type="warning" message={chatError} />}
           </section>
           <section>
-            <strong>新执行任务</strong>
+            <strong>任务模型</strong>
             <p>用于工作空间中的新对话。已开始的任务沿用原模型。</p>
             <div className="bot-execution bot-line">
               <ModelChoice
@@ -1338,19 +1367,13 @@ function Assistant({
                 }}
               />
             </div>
-            {!options.executor && executor && <small>跟随主聊模型，单独选择后固定。</small>}
             {!executor && <Alert type="warning" message="尚无可用执行组合，仍可使用主聊。" />}
-            {options.executor && (
-              <Button type="link" size="small" onClick={() => saveOptions({ assistant: options.assistant })}>
-                恢复跟随主聊
-              </Button>
-            )}
           </section>
           <Button type="text" onClick={() => reloadCatalog((i) => i + 1)}>
             刷新模型
           </Button>
         </div>
-      </Modal>
+      </Drawer>
       <Modal title="要求原文" open={!!source} footer={null} onCancel={() => readSource(undefined)}>
         {source?.map((item) => (
           <p key={item.id} style={{ whiteSpace: 'pre-wrap' }}>

@@ -168,8 +168,7 @@
 .bot-bar b {
   margin-right: auto;
 }
-.bot-line > span,
-.bot-composer #assistant-settings span:last-child {
+.bot-line > span {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -397,14 +396,15 @@
 .bot-evidence .bot-line {
   justify-content: space-between;
 }
-.bot-composer .ac-model-trigger {
-  display: inline-flex;
-  align-items: center;
+.bot-composer .ac-compose-execution > .ac-model-trigger {
+  width: auto;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
 }
-.bot-composer .ac-model-label {
+.bot-model-settings .ac-model-trigger .ac-model-label,
+.bot-composer .ac-model-trigger .ac-model-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -426,6 +426,7 @@
 }
 .bot-model-settings {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   padding-block: 12px;
 }
@@ -439,36 +440,20 @@
   margin: 5px 0;
   display: block;
 }
-.bot-model-settings .bot-execution {
-  flex-wrap: wrap;
-}
-.bot-model-settings .ac-model-effort {
-  background: #e6eee9;
-  border-radius: 4px;
-  padding: 1px 5px;
-  margin-left: 6px;
-}
-.bot-model-settings .ac-model-effort::before {
-  content: '推理：';
-}
 .bot-model-settings .ant-select {
   min-width: 105px;
 }
 .bot-model-settings .ac-model-trigger {
-  max-width: 100%;
-  background: #f6f8f7;
-  border: 1px solid var(--soft-line, #dce4df);
-  padding: 6px 10px;
-}
-.bot-composer .ac-compose-access {
-  flex: 1 1 0;
-}
-.bot-composer #assistant-settings {
-  width: auto;
-  flex: 0 1 auto;
-  max-width: 100%;
   min-width: 0;
-  justify-content: flex-start;
+  max-width: 100%;
+}
+.bot-composer .ac-compose-toolbar,
+.bot-composer .ac-compose-execution {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.bot-composer .ac-compose-execution > .ant-btn-circle {
+  flex: none;
 }
 .bot-panel:has(.goal-board) {
   background: var(--soft-surface, #fff);

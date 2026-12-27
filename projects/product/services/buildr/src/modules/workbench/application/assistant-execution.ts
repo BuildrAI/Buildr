@@ -141,6 +141,7 @@ async function send(host: Host, job: Job) {
     model: model.modelId,
     modelAccountId: model.accountId,
     modelAccountIdentity: model.accountIdentity,
+    serviceTier: job.selection.serviceTier,
     reasoningEffort: job.selection.effort,
     connectionId: job.selection.connection,
     text: job.prompt,
