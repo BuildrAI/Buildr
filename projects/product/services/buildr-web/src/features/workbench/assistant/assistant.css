@@ -238,16 +238,6 @@
   margin-top: 8px;
   text-align: left;
 }
-.bot-quote {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  border-left: 2px solid #bfd7c9;
-  padding-left: 8px;
-  margin-bottom: 8px;
-  color: #65776f;
-  font-size: var(--font-size-secondary);
-}
 .bot-activity {
   width: min(calc(100% - 40px), 760px);
   margin: 0 auto 6px;
@@ -259,7 +249,7 @@
   max-width: 90%;
   margin-left: auto;
   width: fit-content;
-  background: #eaf4ee;
+  background: #f4f6f7;
   padding: 10px 15px;
   border-radius: 16px 16px 4px 16px;
   white-space: pre-wrap;
@@ -684,11 +674,10 @@
   min-width: 0;
 }
 .goal-reference {
-  background: #f1f7f4;
-  border-left: 3px solid var(--soft-primary, #207251);
+  background: #f6f7f8;
   border-radius: 4px;
   padding: 4px 6px;
-  color: #65776f;
+  color: #696f78;
   font-size: var(--font-size-secondary);
 }
 
@@ -784,7 +773,7 @@
 .bubble-actions .bubble-tool {font-size:var(--font-size-body)}
 .bubble-actions {opacity:0;pointer-events:none;transition:opacity .12s}
 .bubble-row:hover .bubble-actions,.bubble-actions:has(:focus-visible) {opacity:1;pointer-events:auto}
-.bubble-actions .bubble-goal {min-width:0;color:#39735f}
+.bubble-actions .bubble-goal {min-width:0}
 .bubble-goal span:last-child {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bubble-actions button:hover,.bubble-actions button:focus-visible {background:#eaf4ee;color:#21684e}
 @media (hover:none),(pointer:coarse){.bubble-actions{opacity:1;pointer-events:auto}.bubble-actions button{min-height:36px;min-width:36px}}
@@ -800,9 +789,7 @@
 }
 .goal-reference > .ant-btn {
   font-size: inherit;
-}
-.goal-preview-label {
-  color: #596e64;
+  color: #545c65;
 }
 @container goal-preview (max-width: 360px) {
   .goal-preview-label { display: none; }
@@ -810,30 +797,40 @@
 
 button.bot-quote, .goal-reference .preview-text {
   display:block; max-width:100%; min-width:0; text-align:left; cursor:pointer;
-  font:inherit; color:#426854; background:#f1f7f4; border:0; border-radius:4px;
+  font:inherit; background:transparent; border:0; border-radius:4px;
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
 }
-button.bot-quote { border-left:3px solid var(--soft-primary,#207251); padding:4px 8px; font-size:var(--font-size-secondary) }
+button.bot-quote {
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  font-size: var(--font-size-secondary);
+  background-image: linear-gradient(#cbd0d5, #cbd0d5);
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: 2px 1em;
+}
 .goal-reference .preview-text { flex: 1; padding: 0; }
-:is(button.bot-quote, .goal-reference .preview-text) {
+:is(button.bot-quote, .goal-reference .preview-text, .bubble-actions .bubble-goal) {
+  color: #696f78;
   text-decoration: none;
   transition: color 140ms ease, background-color 140ms ease;
 }
-:is(button.bot-quote, .goal-reference .preview-text):is(:hover, :focus-visible) {
-  color: #206146;
-  background-color: #e5f1eb;
+:is(button.bot-quote, .goal-reference .preview-text, .bubble-actions .bubble-goal):is(:hover, :focus-visible) {
+  color: #464e58;
+  background-color: rgb(45 55 70 / 4%);
 }
-:is(button.bot-quote, .goal-reference .preview-text):active {
-  color: #124832;
-  background-color: #d9ebe1;
+:is(button.bot-quote, .goal-reference .preview-text, .bubble-actions .bubble-goal):active {
+  color: #303740;
+  background-color: rgb(45 55 70 / 7%);
   transition-duration: 60ms;
 }
-:is(button.bot-quote, .goal-reference .preview-text):focus-visible {
-  outline: 2px solid var(--soft-primary, #207251);
+:is(button.bot-quote, .goal-reference .preview-text, .bubble-actions .bubble-goal):focus-visible {
+  outline: 2px solid #546677;
   outline-offset: 1px;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(button.bot-quote, .goal-reference .preview-text) { transition: none; }
+  .bubble-actions,
+  :is(button.bot-quote, .goal-reference .preview-text, .bubble-actions .bubble-goal) { transition: none; }
 }
 .bot-locate-status {
   position:absolute; top:8px; left:50%; transform:translateX(-50%); z-index:5;
