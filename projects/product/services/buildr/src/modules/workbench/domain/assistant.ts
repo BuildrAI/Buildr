@@ -99,6 +99,7 @@ export type Job = {
   stopping?: string;
   paused?: boolean;
   archived?: boolean;
+  sealed?: boolean;
   cancelled?: boolean;
   lifecycle?: { id: string; mode: 'finish' | 'archive' | 'idle'; request?: string; run?: string };
   readOnlyRun?: string;

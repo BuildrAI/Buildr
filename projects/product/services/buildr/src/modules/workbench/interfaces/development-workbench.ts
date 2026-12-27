@@ -37,6 +37,12 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
         }
         if (request.method === 'GET') {
           authorizeRead();
+          if (action === 'history') {
+            const input = Object.fromEntries(searchParams);
+            return { status: 200, body: application.history({ ...input,
+              limit: input.limit === undefined ? undefined : Number(input.limit),
+              cursor: input.cursor === undefined ? undefined : Number(input.cursor) }) };
+          }
           if (action === 'diagnostics') return {status:200,body:assistant.diagnostics()};
           if (action === 'bindings') return { status:200, body:assistant.bindings() };
           if (action === 'sources') return { status:200, body:assistant.sources(searchParams.get('id') ?? '') };
@@ -192,6 +198,8 @@ export function developmentWorkbenchCli(application: Application, verifyWebOrigi
     summary: '读取或维护本机开发工作台用户任务，与网页共用记录。',
     help: [
       'Usage: buildr development-workbench list [--input <JSON>] [--json]',
+      '       buildr development-workbench history [--input <JSON>] [--json]',
+      'history: {goal?, conversation?, workspace?, q?, cursor?, limit?: 1–50}。只读查询已归档执行的要求、分工和回报，按收取顺序由新到旧，原条件带 nextCursor 续查。',
       '       buildr development-workbench read <id|工作台链接|buildr-workbench://...> [--json]',
       '       buildr development-workbench reference <id> [--link] [--json]',
       '       buildr development-workbench related --input <JSON> [--json]',
@@ -219,6 +227,7 @@ export function developmentWorkbenchCli(application: Application, verifyWebOrigi
       if (action === 'list' && (!args.length || (args.length === 2 && args[0] === '--input'))) {
         result = application.list(args.length ? parseInput(args[1]) : {});
       }
+      else if (action === 'history' && (!args.length || (args.length === 2 && args[0] === '--input'))) result = application.history(args.length ? parseInput(args[1]) : {});
       else if (action === 'related' && args.length === 2 && args[0] === '--input') result = application.related(parseInput(args[1]));
       else if (action === 'read' && args.length === 1) result = application.read(args[0]);
       else if (action === 'reference' && (args.length === 1 || (args.length === 2 && args[1] === '--link'))) {

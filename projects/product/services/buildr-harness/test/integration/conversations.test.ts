@@ -1054,3 +1054,23 @@ test('canonical work objects deduplicate full identities and legacy updates pres
     } finally {repo.stopReadModels();}
   } finally {await f.close();}
 });
+
+test('封存与隐藏不同：已归档执行拒绝发送和编辑，普通隐藏对话仍可继续', async () => {
+  const native = fake(), f = fixture([native.executor]), scope = 'workspace-one';
+  try {
+    await connected(f.service, 'local');
+    const c = f.service.conversations;
+    const session = await c.create(scope, {});
+    await dispatchOperation(f.service, 'conversations.update', [scope, session.id, {expectedRevision: session.revision, archived: true, hidden: true}]);
+    const archived = c.read(scope, session.id);
+    assert.equal(archived.archived, true);
+    assert.throws(() => send(f.service, session.id, 'local', '新要求'), {code:'agent_conversation_archived'});
+    assert.throws(() => c.queueSend(scope,session.id,{expectedRevision:archived.revision,clientRequestId:randomUUID(),connectionId:"local",text:"排队"}), {code:"agent_conversation_archived"});
+    await assert.rejects(c.update(scope, session.id, {expectedRevision: archived.revision, hidden:false}), {code:'agent_conversation_archived'});
+    assert.equal(c.read(scope,session.id).revision, archived.revision);
+    const normal = await c.create(scope, {});
+    await c.update(scope, normal.id, {expectedRevision:normal.revision,hidden:true});
+    send(f.service, normal.id, 'local', '继续');
+    assert.equal(c.read(scope,normal.id).hidden,false);
+  } finally { await f.close(); }
+});

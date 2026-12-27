@@ -1,3 +1,4 @@
+import { assistantStore } from '../persistence/assistant-store.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import path from 'node:path';
@@ -641,13 +642,46 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     return publicTask(task);
   }
 
+  function history(input: unknown) {
+    const value = fields(input, ['goal', 'conversation', 'workspace', 'q', 'cursor', 'limit']);
+    const limit = value.limit ?? 10;
+    const before = value.cursor ?? Number.MAX_SAFE_INTEGER;
+    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 50 ||
+        typeof before !== 'number' || !Number.isSafeInteger(before) || before < 1)
+      throw workTaskError('历史位置或条数无效。');
+    const q = value.q === undefined ? '' : text(value.q, 256, '检索词');
+    const store = assistantStore(dataRoot);
+    const { names, enforceRegistered } = workspaceCatalog();
+    const jobs = store.jobs().filter(j => j.archived && j.conversation && (!enforceRegistered || names.has(j.scope)) &&
+      (value.goal === undefined || j.goal === value.goal) && (value.workspace === undefined || j.scope === value.workspace) &&
+      (value.conversation === undefined || j.conversation === value.conversation));
+    const rows = store.archivePage(jobs.map(j => j.id), q, before, limit + 1);
+    const items = rows.slice(0, limit).map(({ receipt: r }) => ({
+      goal: r.goal, conversation: r.conversation, workspace: r.scope, run: r.run,
+      receivedAt: r.receivedAt, assignment: r.assignment, status: r.status, final: r.final, files: r.files,
+      requirements: store.events(r.sources).map(({ at, text }) => ({ at, text })),
+    }));
+    return { items, nextCursor: rows.length > limit ? rows[limit - 1]!.position : null };
+  }
+  function guardAssistant(current: StoredWorkTask, closing: boolean) {
+    const related = assistantStore(dataRoot).jobs().filter(j => j.goal === current.id);
+    if (!related.length) return;
+    if (current.status === 'completed' || current.status === 'abandoned')
+      throw workTaskError('该助手目标已结束，仅可查阅。请新建目标。', 409);
+    if (closing && related.some(j => !j.archived || (j.conversation && !j.sealed)))
+      throw workTaskError('请在助手中收尾归档该目标，不能跳过执行会话核对。', 409);
+  }
   function update(id: string, input: unknown): WorkTask {
+    return applyUpdate(id, input, false);
+  }
+  function applyUpdate(id: string, input: unknown, archived: boolean): WorkTask {
     const value = fields(input, ['expectedRevision', 'title', 'expected', 'progress', 'nextStep', 'attention', 'status', 'result', 'workspaceIds', 'addLink', 'addExecutionSession', 'removeExecutionSession', 'addFormalTask', 'removeFormalTask', 'addMaterial', 'editMaterial', 'removeMaterial']);
     if (Object.keys(value).length === 1) throw workTaskError('请提供已读版本和本次修改。');
     const current = readForUpdate(id, value.expectedRevision);
     const status = applyTransition(current.status, value.status);
     const closing = value.status === 'completed' || value.status === 'abandoned';
     if (!closing && value.result !== undefined) throw workTaskError('只有完成或取消时可记录结论。');
+    if (!archived) guardAssistant(current, closing);
     const resultSummary = closing ? text(fields(value.result, ['summary']).summary, 10000, '完成结论或取消原因') : undefined;
     const attention = applyAttention(current.attention, value.attention, status);
     const workspaceIds = value.workspaceIds !== undefined ? normalizeWorkspaceIds(value.workspaceIds) : current.workspaceIds;
@@ -679,6 +713,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const value = fields(input, ['expectedRevision', 'status', 'reason']);
     const current = readForUpdate(id, value.expectedRevision);
     const { status, reason } = value;
+    guardAssistant(current, status === 'completed' || status === 'abandoned');
     switch (status) {
       case 'acceptance':
       case 'decision':
@@ -711,5 +746,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     }
     return !useDatabase(false, db => db.prepare(`SELECT 1 FROM workbench_tasks WHERE id<>? AND json_extract(body,'$.status') IN ('todo','active') AND EXISTS (SELECT 1 FROM json_each(body,'$.executionSessions') WHERE json_extract(value,'$.sessionId')=?) LIMIT 1`).get(goal,conversation));
   }
-  return { canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  return { history, completeArchived: (id: string, input: unknown) => applyUpdate(id, input, true), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

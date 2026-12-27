@@ -15,6 +15,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     .filter((j) => j.goal === first.goal && (j.archived || j.cancelled || j.replacedBy) && j.conversation);
   const sessions = [...peers, ...history];
   const changed = new Map<Job, string>();
+  const wasHidden = new Set<Job>();
   const guard = () => {
     const goal = goals.read(first.goal);
     const all = store.jobs().filter((j) => j.goal === goal.id);
@@ -70,7 +71,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
         !v.pendingSend &&
         !v.retainedRuns?.length &&
         !v.childOf &&
-        (!changed.has(j) || v.hidden),
+        (!changed.has(j) || (v.hidden && v.archived)),
       '会话已变化、仍有占用或未确认结束。',
       409,
     );
@@ -81,11 +82,12 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     guard();
     const views = await Promise.all(sessions.map(check));
     for (const [i, j] of sessions.entries()) {
-      if (views[i]!.hidden) continue;
+      if (views[i]!.archived) continue;
+      if (views[i]!.hidden) wasHidden.add(j);
       guard();
       writing = true;
-      const v = await c.update(j.scope, j.conversation!, { expectedRevision: j.revision!, hidden: true });
-      requireThat(v.hidden && v.workspaceId === j.scope && v.id === j.conversation, '未确认会话归档结果。', 409);
+      const v = await c.update(j.scope, j.conversation!, { expectedRevision: j.revision!, hidden: true, archived: true });
+      requireThat(v.archived && v.hidden && v.workspaceId === j.scope && v.id === j.conversation, '未确认会话归档结果。', 409);
       changed.set(j, v.revision);
       writing = false;
     }
@@ -95,6 +97,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
       ...j,
       revision: changed.get(j) ?? j.revision,
       archived: true,
+      sealed: true,
       checkedRun: j.run,
       phase: 'delivered' as const,
       lifecycle: undefined,
@@ -106,6 +109,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
         ...j,
         revision: changed.get(j) ?? j.revision,
         archived: true,
+        sealed: true,
         checkedRun: j.run,
         phase: 'delivered',
         lifecycle: undefined,
@@ -115,7 +119,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     const text = `${first.lifecycle?.mode === 'idle' ? '静置复核通过，' : ''}「${goal.title}」已完成并归档 ${sessions.length} 个执行会话，历史保留。`;
     requireThat(
       store.settle(stamp, peers, updates, { goal: goal.id, task: first.id, role: 'assistant', text }, () => {
-        goals.update(goal.id, {
+        goals.completeArchived(goal.id, {
           expectedRevision: goal.revision,
           status: 'completed',
           result: { summary },
@@ -131,8 +135,8 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     if (goals.read(first.goal).status === 'active')
       for (const [j, revision] of changed) {
         try {
-          const restored = await c.update(j.scope, j.conversation!, { expectedRevision: revision, hidden: false });
-          if (restored.hidden) uncertain = true;
+          const restored = await c.update(j.scope, j.conversation!, { expectedRevision: revision, hidden: wasHidden.has(j), archived: false });
+          if (restored.archived || !!restored.hidden !== wasHidden.has(j)) uncertain = true;
           else j.revision = restored.revision;
         } catch {
           uncertain = true;

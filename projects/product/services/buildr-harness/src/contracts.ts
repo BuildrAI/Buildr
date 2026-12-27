@@ -642,6 +642,7 @@ export interface ConversationView {
   title: string;
   revision: string;
   hidden: boolean;
+  archived?: boolean;
   updatedAt: string;
   participants: ParticipantView[];
   entries: ConversationEntry[];

@@ -41,7 +41,7 @@ function fixture(t: TestContext) {
       assert.equal(v.revision,body.expectedRevision);
       if(body.hidden && controls.fail===id)throw new Error('lost');
       controls.onVisibility?.(body.hidden);
-      Object.assign(v,{hidden:body.hidden,revision:randomUUID()});
+      Object.assign(v,{hidden:body.hidden,archived:body.archived,revision:randomUUID()});
       return structuredClone(v);
     },
     async addDraftImage(_: string, id: string, body: any) {
@@ -1679,6 +1679,19 @@ for (const fail of [false,true]) test(`跨空间原会话收尾后${fail?'部分
  assert.equal(goals.read(goal.id).status,fail?'active':'completed',detail);
  assert.ok([...views.values()].every(v=>!!v.hidden===!fail));
  assert.ok(app.view().jobs.every(j=>!!j.archived===!fail));
+ assert.ok([...views.values()].every(v=>!!v.archived===!fail));
+ if (!fail) {
+   const closed = goals.read(goal.id);
+   assert.throws(() => app.accept({...input('再改'), goal:goal.id, goalRevision:closed.revision}), /目标已结束/);
+   assert.throws(() => goals.update(goal.id,{expectedRevision:closed.revision,progress:'再改'}), /仅可查阅/);
+   const first = goals.history({goal:goal.id,limit:1});
+   assert.ok(first.nextCursor);
+   const second = goals.history({goal:goal.id,cursor:first.nextCursor,limit:1});
+   assert.notEqual(first.items[0]!.run, second.items[0]!.run);
+   assert.ok(goals.history({goal:goal.id,q:'分别执行'}).items.length);
+   assert.equal(goals.history({goal:goal.id,q:'无关的词'}).items.length,0);
+   assert.equal(goals.read(goal.id).revision,closed.revision);
+ } else assert.equal(goals.history({goal:goal.id}).items.length,0);
 });
 for(const idle of [false,true])test(`非变更目标${idle?'静置复核':'短指令收尾'}不重派`,async t=>{
  const {app,input,steps,views,controls,goals,calls}=fixture(t);
@@ -1724,4 +1737,30 @@ test('目标终态先合并再分页，引用取消目标仅讨论，旧版本�
   assert.equal(app.view().messages.find((m) => m.id === message.id)?.goal, goal.id);
   assert.equal(calls.length, 0);
   assert.equal(goals.read(goal.id).status, 'abandoned');
+});
+
+test('多个开放目标不能靠模型猜测短收尾；不能从手动完成绕过归档', async t => {
+  const { app, input, steps, controls, goals, calls, scope } = fixture(t);
+  app.accept(input()); await steps(2);
+  const goal = goals.read(app.view().jobs[0]!.goal);
+  assert.throws(() => goals.changeStatus(goal.id, { expectedRevision:goal.revision, status:'completed', reason:'完成' }), /跳过/);
+  goals.create({title:'另一个目标', expected:'核实结果', workspaceIds:[scope], status:'active'});
+  controls.lifecycle = {goal:goal.id,mode:'finish'}; controls.actions=[];
+  app.accept(input('收尾')); await steps(5);
+  assert.equal(calls.length,1);
+  assert.equal(goals.read(goal.id).status,'active');
+  assert.ok(app.view().messages.some(m=>m.text.includes('请明确要收尾的目标')));
+});
+
+for (const reused of [false,true]) test(`旧归档仅封存未变化的原会话：${reused}`, async t => {
+  const {app, input, steps, root, views} = fixture(t);
+  app.accept(input()); await steps(2);
+  const v = [...views.values()][0];
+  v.run.status='completed'; v.revision=randomUUID(); await steps(7);
+  const store=assistantStore(()=>root), job=store.jobs()[0]!;
+  store.save({...job, archived:true, revision:v.revision});
+  if(reused) { v.run.id=randomUUID(); v.revision=randomUUID(); }
+  await app.step();
+  assert.equal(!!v.archived,!reused);
+  assert.equal(!!store.get(job.id).sealed,!reused);
 });

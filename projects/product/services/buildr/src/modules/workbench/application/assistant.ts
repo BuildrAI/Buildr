@@ -2,7 +2,7 @@ import { assistantWindows } from './assistant-window.ts';
 import { validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
 import { workTaskId } from './development-workbench.ts';
 import { randomUUID } from 'node:crypto';
-import type { AssistantPort, Incoming, Goals } from './assistant-contract.ts';
+import type { AssistantPort, Incoming, Goals, Job } from './assistant-contract.ts';
 import { chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { planBatch } from './assistant-planner.ts';
@@ -68,6 +68,7 @@ export function createAssistant(
       if (input.goal) {
         const goal = goals.read(input.goal);
         requireThat(goal.revision === input.goalRevision, '目标已变化，请刷新。', 409);
+        requireThat(input.mode === 'chat' || !['completed','abandoned'].includes(goal.status), '目标已结束，仅可查阅。请新建目标。', 409);
         if (input.material)
           requireThat(
             goal.materials?.some((m) => m.id === input.material && m.workspaceId === input.scopes[0]),
@@ -77,7 +78,7 @@ export function createAssistant(
       if (input.task) {
         const job = store.get(input.task);
         requireThat(
-          job.goal === input.goal && input.scopes.length === 1 && job.scope === input.scopes[0],
+          (!job.archived || input.mode === 'chat') && job.goal === input.goal && input.scopes.length === 1 && job.scope === input.scopes[0],
           '执行范围与原任务不一致。',
           409,
         );
@@ -277,9 +278,21 @@ export function createAssistant(
           '请先核对在途执行与待答问题。',
           409,
         );
-        if (current) job.revision = current.revision;
+        const sealed = current && !current.archived ? await c.update(job.scope, current.id, {
+          expectedRevision: current.revision, hidden: true, archived: true,
+        }) : current;
+        requireThat(!current || (sealed?.archived && sealed.id === job.conversation && sealed.workspaceId === job.scope), '未确认执行会话归档。', 409);
+        if (sealed) job.revision = sealed.revision;
         job.archived = true;
-        store.save(job, '已归档执行记录，原对话与工作空间成果保留。');
+        job.sealed = true;
+        try {
+          store.save(job, '执行会话已归档，仅供查阅。');
+        } catch (error) {
+          if (current && !current.archived && sealed) await c.update(job.scope, current.id, {
+            expectedRevision: sealed.revision, hidden: !!current.hidden, archived: false,
+          });
+          throw error;
+        }
       } else if (current && busy) {
         job.stopping = randomUUID();
         job.paused = false;
@@ -338,6 +351,24 @@ export function createAssistant(
     return { ...port, windows, activity };
   };
   const observed = new Map<string, number>();
+  // Older versions hid conversations without sealing them. Verify the exact original
+  // run before migrating; never seal a thread that has since been reused.
+  async function sealLegacy(job: Job) {
+    if (!job.conversation || !scopes().includes(job.scope)) return;
+    const c = (await connect()).conversations;
+    const current = await c.read(job.scope, job.conversation, { limit: 1, compactTools: true });
+    requireThat(current.id === job.conversation && current.workspaceId === job.scope && current.run?.id === job.run &&
+      (current.archived || current.revision === job.revision) && !current.requests.length && !current.pendingSend &&
+      !current.retainedRuns?.length && current.run && ['completed','stopped','failed'].includes(current.run.status) &&
+      current.run.tools.every(t => t.status === 'completed'), '历史执行会话已有变化，未自动封存。', 409);
+    const latest = store.get(job.id);
+    if (latest.version !== job.version || stopped) return;
+    const sealed = current.archived ? current : await c.update(job.scope, job.conversation, {
+      expectedRevision: current.revision, hidden: true, archived: true,
+    });
+    requireThat(sealed.archived && sealed.id === job.conversation && sealed.workspaceId === job.scope, '未确认历史执行封存。', 409);
+    store.save({ ...job, archived: true, sealed: true, revision: sealed.revision });
+  }
   // One writer per task, independently of the main reply, with a rotating read
   // cursor so a long-running or waiting job cannot starve other conversations.
   function tick() {
@@ -352,9 +383,21 @@ export function createAssistant(
           .finally(() => {
             planning = undefined;
           });
-      const jobs = store
-        .jobs()
-        .filter((j) => !j.archived && !j.replacedBy && !j.paused && (!j.cancelled || j.stopping));
+      const roster = store.jobs();
+      const closed = new Set<string>();
+      for (const goal of new Set(roster.filter(j => !j.archived).map(j => j.goal))) {
+        if (['completed','abandoned'].includes(goals.read(goal).status)) closed.add(goal);
+      }
+      for (const job of roster) {
+        if (polling.size >= 2) break;
+        if ((!job.archived && !closed.has(job.goal)) || job.sealed || !job.conversation || polling.has(job.id)) continue;
+        const key = `archive:${job.id}`;
+        if (observed.has(key) && Date.now() - observed.get(key)! < 60000) continue;
+        observed.set(key, Date.now());
+        polling.set(job.id, sealLegacy(job).catch(problem).finally(() => polling.delete(job.id)));
+      }
+      const jobs = roster
+        .filter((j) => !closed.has(j.goal) && !j.archived && !j.replacedBy && !j.paused && (!j.cancelled || j.stopping));
       let slots = 4 - jobs.filter((j) => ['sending', 'running', 'unknown'].includes(j.phase)).length;
       for (let n = 0; n < jobs.length && polling.size < 4; n++) {
         const job = jobs[cursor++ % jobs.length]!;

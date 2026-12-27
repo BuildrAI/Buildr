@@ -970,7 +970,7 @@ export class ConversationApplication {
     }
     return links;
   }
-  async update(workspaceId: string, id: string, input: { expectedRevision: string; title?: string; hidden?: boolean; taskId?: string | null; taskIds?: string[]; taskLinks?:ConversationTaskLink[]; workObjectLinks?:ConversationWorkObjectLink[] }): Promise<ConversationView> {
+  async update(workspaceId: string, id: string, input: { expectedRevision: string; title?: string; hidden?: boolean; archived?: boolean; taskId?: string | null; taskIds?: string[]; taskLinks?:ConversationTaskLink[]; workObjectLinks?:ConversationWorkObjectLink[] }): Promise<ConversationView> {
     const record = this.load(workspaceId, id);
     // Streaming saves change the conversation revision continuously, so a rename
     // typed during an active run would always look stale. A title is local
@@ -998,6 +998,12 @@ export class ConversationApplication {
     }
     for(let attempt=0;;attempt++){
       const current=this.load(workspaceId,id);
+      if (input.archived !== undefined) {
+        expected(current.view.revision, input.expectedRevision);
+        if (input.archived && (this.busy(workspaceId,id) || this.pendingSends.read(workspaceId,id) || this.supplements.hasPending(workspaceId,id)))
+          fail('agent_conversation_busy', '执行尚未结束，不能归档。', 409);
+        current.view.archived = input.archived;
+      } else this.assertWritable(current);
       if((links||objects)&&JSON.stringify(conversationWorkObjectLinks(current.view,legacySourceId))!==JSON.stringify(previousObjects))fail('agent_revision_conflict','对话已变化，请重新读取后判断关联。',409);
       if(title!==undefined){current.view.title=title;current.titleOrigin='manual';current.view.titleState={status:'manual'};}
       if(objects)setConversationWorkObjectLinks(current.view,objects,legacySourceId);
@@ -1007,7 +1013,11 @@ export class ConversationApplication {
       catch(error){if(attempt>=6||!(error instanceof AgentServiceError)||error.code!=='agent_revision_conflict')throw error;}
     }
   }
+  private assertWritable(record: StoredConversation): void {
+    if (record.view.archived) fail('agent_conversation_archived', '执行会话已归档，仅可查阅。请在新目标中继续。', 409);
+  }
   private assertAccepting(record: StoredConversation): void {
+    this.assertWritable(record);
     if (this.closing) fail('agent_service_closing', '智能体服务正在退出。', 503);
   }
   /** Input admission is independent of retained native resource ownership. */
@@ -1034,6 +1044,7 @@ export class ConversationApplication {
   validatePending(workspaceId: string, id: string, input: SendDraft): SendDraft {
     if (input.continueRunId && !input.waitingHandoff) fail('agent_continue_unavailable', '恢复动作不能排队到其他执行之后，请核对当前状态再继续。', 409);
     const record = this.load(workspaceId, id);
+    this.assertWritable(record);
     const draft = this.draft(input);
     const connection = this.options.connections.list().find(value => value.id === draft.connectionId);
     if (connection?.sendGate?.state === 'paused') {
@@ -1435,6 +1446,7 @@ export class ConversationApplication {
   }
   private submit(record: StoredConversation, raw: SendDraft & { previewToken?: string; clientRequestId: string }, systemRecovery = false, initial = false, answerMaterials: string[] = [], hostVerified = false): { run: RunView; conversation: ConversationView } {
     const { workspaceId, id } = record.view;
+    this.assertWritable(record);
     if(systemRecovery&&record.view.run&&this.conversationStopRequested(record,record.view.run.id))fail('agent_continue_cancelled','原执行已经请求停止，不会自动续行。',409);
     const clientRequestId = nonempty(raw.clientRequestId, '请求身份', 200);
     if(record.stops?.some(stop=>stop.pendingSendId===clientRequestId))fail('agent_pending_cancelled','此输入已随对话停止取消，不会自动发送。',409);
@@ -1536,7 +1548,7 @@ export class ConversationApplication {
     return { run: structuredClone(run), conversation: this.read(workspaceId, id,{compactTools:true}) };
   }
 
-  supplement(workspaceId: string, id: string, input: SupplementInput) { return this.supplements.send(workspaceId, id, input); }
+  supplement(workspaceId: string, id: string, input: SupplementInput) { this.assertWritable(this.load(workspaceId,id)); return this.supplements.send(workspaceId, id, input); }
 
   /** Repair only persisted unknown supplements when a durable native user record proves acceptance. */
   async reconcileSupplementReceipts(workspaceId:string,id:string):Promise<void> {
@@ -3317,6 +3329,7 @@ export class ConversationApplication {
 
   addAttachment(workspaceId: string, id: string, input: AttachmentInput) {
     const record = this.load(workspaceId, id);
+    this.assertWritable(record);
     return this.media.add(record, input, [...(this.pendingSends.read(workspaceId, id)?.draft.attachmentIds ?? []), ...(this.pendingSends.read(workspaceId,id)?.draft.waitingHandoff?.answers ?? []).flatMap(item=>answerAttachmentIds(item.answer))]);
   }
   readAttachment(workspaceId: string, id: string, attachmentId: string): { bytes: Buffer; mimeType: string; name?: string } {

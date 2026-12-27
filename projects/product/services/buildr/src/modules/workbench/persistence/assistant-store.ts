@@ -325,6 +325,22 @@ export function assistantStore(root: () => string) {
         return true;
       });
     },
+    archivePage(ids: string[], query: string, before: number, limit: number) {
+      return use(false, db => {
+        if (!ids.length || !hasReceipts(db)) return [];
+        // Receipt insertion order is stable even for delayed replies and legacy rows without a timestamp.
+        return db.prepare(`SELECT r.rowid AS position, r.body FROM assistant_receipts r
+          JOIN jobs j ON j.id=r.task AND j.conversation=r.conversation
+          WHERE r.rowid < ? AND json_extract(j.body,'$.archived')=1
+            AND r.task IN (SELECT value FROM json_each(?))
+            AND (instr(lower(json_extract(r.body,'$.final')), lower(?)) OR
+              instr(lower(json_extract(r.body,'$.assignment')), lower(?)) OR
+              EXISTS (SELECT 1 FROM json_each(r.body,'$.sources') s JOIN messages m ON m.id=s.value
+                WHERE instr(lower(json_extract(m.body,'$.text')),lower(?))))
+          ORDER BY r.rowid DESC LIMIT ?`).all(before, JSON.stringify(ids), query, query, query, limit)
+          .map(row => ({ position: Number(row.position), receipt: decode<ExecutionReceipt>(row) }));
+      });
+    },
     receipts(ids: string[], limit = 32) {
       if (!ids.length) return [];
       return use(false, (db) =>

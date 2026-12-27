@@ -139,11 +139,9 @@ test('刷新期间保留已确认的当前库，新的权威选择读取完成�
   } finally { h.dispose(); }
 });
 
-test('关闭重开保持原查询目标，重新读取失败不冒充切库，连接版本改变仍隔离旧目标', async () => {
+test('关闭重开保持原查询目标，重新读取失败不冒充切库，连接版本改变仍隔离旧目标', async t => {
   let next, reads = 0;
-  const now = Date.now;
-  let stamp = now();
-  Date.now = () => stamp;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const client = {
     databases: () => { reads++; return next ? next.databases.promise : Promise.resolve({ databases: ['orders'] }); },
     queryPreferences: () => next ? next.preferences.promise : Promise.resolve(pref(['orders'], 'orders')),
@@ -153,7 +151,7 @@ test('关闭重开保持原查询目标，重新读取失败不冒充切库，�
     await h.settle(); h.hide(); await h.settle();
     assert.equal(reads, 1); assert.equal(h.value.currentDatabase, 'orders'); assert.equal(h.value.writable, false);
     next = { databases: deferred(), preferences: deferred() };
-    stamp += 31_000;
+    t.mock.timers.tick(31_000);
     h.show(); await h.settle();
     assert.equal(reads, 2); assert.equal(h.value.loading, true); assert.equal(h.value.blocking, false); assert.equal(h.value.currentDatabase, 'orders');
     next.databases.reject(new Error('discovery unavailable')); next.preferences.reject(new Error('preferences unavailable'));
@@ -163,7 +161,7 @@ test('关闭重开保持原查询目标，重新读取失败不冒充切库，�
     assert.equal(h.value.writable, false);
     h.select({ ...connection('first'), revision: 'changed-connection' }); await h.settle();
     assert.equal(h.value.currentDatabase, ''); assert.deepEqual(h.value.enabledDatabases, []);
-  } finally { Date.now = now; h.dispose(); }
+  } finally { h.dispose(); }
 });
 
 test('同版本重开和切回立即复用库列表，偏好仍重新核对且目录不会导致旧目标写入', async () => {
