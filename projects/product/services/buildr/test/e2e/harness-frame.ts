@@ -86,32 +86,6 @@ try{
   assert.equal(await landing.locator('.goal-reference').count(),0);
   assert.equal(await landing.getByLabel('给助手发消息').inputValue(),'助手未发草稿');
   assert.equal(await landing.locator('.goal-entry').filter({hasText:'助手接续目标'}).isVisible(),true);
-  const endpoint = url + '/api/v1/development-workbench/tasks';
-  const headers = { origin: new URL(url).origin, 'x-buildr-session': (await landing.locator('meta[name="buildr-session"]').getAttribute('content'))! };
-  const sample = await (await landing.request.post(endpoint, {headers, data:{title:'核对目标意见', expected:'验证连续阅读', status:'active'}})).json();
-  const recordUrl = endpoint + '/' + sample.id;
-  const board = landing.locator('.goal-board');
-  for (const kind of ['decision', 'acceptance']) {
-    const current = await (await landing.request.get(recordUrl,{headers})).json();
-    assert.ok((await landing.request.patch(recordUrl,{headers,data:{expectedRevision:current.revision,attention:{kind,reason:'请核对实际成果'}}})).ok());
-    await board.getByRole('button',{name:'刷新目标'}).click();
-    await board.locator('.goal-open').filter({hasText:'核对目标意见'}).click();
-    const decide = kind === 'decision';
-    await board.getByRole('button',{name:decide?'记录决定':'确认通过并完成'}).click();
-    const note = board.locator('.development-action-reply textarea');
-    assert.equal(await note.inputValue(),'');
-    await note.fill('已核对阅读流程');
-    const nav = board.getByRole('navigation',{name:'目标详情'});
-    await nav.getByRole('button',{name:'资料'}).click();
-    await nav.getByRole('button',{name:'总览'}).click();
-    assert.equal(await note.inputValue(),'已核对阅读流程');
-    await board.getByRole('button',{name:decide?'确认决策':'确认完成'}).click();
-    await note.waitFor({state:'detached'});
-    const saved = await (await landing.request.get(recordUrl,{headers})).json();
-    assert.equal(saved.status,decide?'active':'completed');
-    assert.match(decide?saved.progress:saved.result.summary,/已核对阅读流程/);
-    await board.getByRole('button',{name:'目标列表'}).click();
-  }
   await landing.getByRole('button',{name:'收起工作台',exact:true}).click();
   assert.equal(await landing.getByRole('textbox',{name:'对话输入',exact:true,includeHidden:true}).inputValue(),'窄屏根入口草稿');
   await productMode(landing,'工作空间').click();
@@ -644,10 +618,10 @@ async function assistantJourney(url: string, scope: string) {
     await openGoals(page);
     await page.locator('.goal-open').filter({hasText:'测试目标'}).click();
     await page.getByRole('heading',{name:'测试目标',exact:true}).waitFor();
-    const tabs=page.getByRole('navigation',{name:'目标详情'});
-    await tabs.getByRole('button',{name:'进展'}).click();
+    const tabs=page.getByRole('tablist',{name:'目标详情'});
+    await tabs.getByRole('tab',{name:'进展'}).click();
     await page.locator('.goal-body').getByText('已核对测试证据',{exact:false}).first().waitFor();
-    await tabs.getByRole('button',{name:'执行'}).click();
+    await tabs.getByRole('tab',{name:'任务'}).click();
     await page.locator('.goal-job').getByText(/嵌套网页验收/).waitFor();
     assert.equal(ex.sends.length, 1);
     assert.match(ex.sends[0].text, /核对说明/);

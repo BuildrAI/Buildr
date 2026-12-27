@@ -203,7 +203,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
         authorizeRead();
         if (!id) return { status: 200, body: application.list(readListQuery(searchParams)) };
         const task = application.read(id);
-        return { status: 200, body: { ...task, ...(request.headers?.['x-buildr-goal-panel'] === '1' && { goalActions: application.goalActions(task) }), href: workbenchFocusHref(trustedOrigin, application.referenceFor(task.id)) } };
+        return { status: 200, body: { ...task, href: workbenchFocusHref(trustedOrigin, application.referenceFor(task.id)) } };
       }
       if ((!id && request.method === 'POST') || (id && request.method === 'PATCH')) {
         authorizeWrite();

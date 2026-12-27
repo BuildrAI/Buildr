@@ -18,8 +18,7 @@ export type FormalTask = FormalTaskKey & {
 };
 export type FormalTaskChange = { addFormalTask: FormalTaskKey } | { removeFormalTask: FormalTaskKey };
 
-export function FormalTaskSection({ readOnly, tasks = [], revision, onUpdate }: {
-  readOnly?: boolean;
+export function FormalTaskSection({ tasks = [], revision, onUpdate }: {
   tasks?: FormalTask[];
   revision: number;
   onUpdate(observed: number, change: FormalTaskChange): Promise<void>;
@@ -61,10 +60,10 @@ export function FormalTaskSection({ readOnly, tasks = [], revision, onUpdate }: 
             : <span className="development-section-muted">暂无</span>}
         </button>
       </h3>
-      {!readOnly && <Button type="link" size="small" disabled={saving} onClick={() => {
+      <Button type="link" size="small" disabled={saving} onClick={() => {
         if (!editing) setExpanded(true);
         setEditing(value => !value);
-      }}>{editing ? '收起搜索' : '关联空间任务'}</Button>}
+      }}>{editing ? '收起搜索' : '关联空间任务'}</Button>
     </div>
     {error && <Alert type="error" message={error} />}
     {expanded && (tasks.length > 0 ? <ul className="development-associations">
@@ -75,15 +74,15 @@ export function FormalTaskSection({ readOnly, tasks = [], revision, onUpdate }: 
               <Link to={workspaceHref(workspaceId, '/tasks/' + encodeURIComponent(taskId))}>{title || taskId}</Link>}
             <small>{workspaceName ?? workspaceId}{unavailableReason ? ` · ${unavailableReason}` : status && ` · ${taskStatusLabel(status)}`}</small>
           </div>
-          {!readOnly && <WorkDetailMenu label={`正式任务操作 ${title || taskId}`} disabled={saving} menu={{
+          <WorkDetailMenu label={`正式任务操作 ${title || taskId}`} disabled={saving} menu={{
             items: [{ key: 'remove', label: '解除关联', danger: true }],
             onClick: ({ key }) => {
               if (key === 'remove') void update({ removeFormalTask: { workspaceId, taskId } });
             },
-          }} />}
+          }} />
         </li>)}
     </ul> : !editing && <p className="development-material-meta">暂无关联空间任务</p>)}
-    {!readOnly && editing && <AssociationSearch kind="task" names={names} selected={new Set(tasks.map(taskLinkKey))}
+    {editing && <AssociationSearch kind="task" names={names} selected={new Set(tasks.map(taskLinkKey))}
       search={search} saving={saving} onAdd={item => void update({ addFormalTask: { workspaceId: item.workspaceId, taskId: item.id } })} />}
   </section>;
 }

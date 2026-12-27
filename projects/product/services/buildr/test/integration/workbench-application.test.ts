@@ -753,16 +753,3 @@ test('工作台多空间归属、老任务严格可证明推导与决策分级�
   assert.equal(withWorkspace.matchesWorkspace, false);
   assert.equal(withWorkspace.status, 'active');
 });
-
-test('目标重命名保留交付和进展来源，不覆盖新版本；终态列表提供结论', t => {
-  const { application: app } = developmentWorkbenchFixture(t);
-  const goal = app.create({ title: '初稿', expected: '交付文档', status: 'active' });
-  const ready = app.update(goal.id, { expectedRevision: goal.revision, progress: '文档已交付' }, 'keep', 'message-source');
-  const renamed = app.update(goal.id, { expectedRevision: ready.revision, title: '终稿' });
-  assert.equal(renamed.delivery, 'keep');
-  assert.equal(renamed.progressMessage, 'message-source');
-  assert.deepEqual(app.goalActions(renamed), {managed:false, settled:true});
-  assert.throws(() => app.update(goal.id, { expectedRevision: ready.revision, title: '过期' }), /变化/);
-  app.changeStatus(goal.id, { expectedRevision: renamed.revision, status: 'completed', reason: '用户验收通过' });
-  assert.equal(app.list({status:'closed'}).tasks[0]?.conclusion, '用户验收通过');
-});

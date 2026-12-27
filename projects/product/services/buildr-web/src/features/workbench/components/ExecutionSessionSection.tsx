@@ -10,8 +10,7 @@ import {
 
 type SessionForm = { revision: number; existing?: WorkSession; label: string; sessionId: string; deviceId: string };
 
-export function ExecutionSessionSection({ readOnly, sessions = [], placements, pullRequests, revision, onUpdate, onOpenSession, opening }: {
-  readOnly?: boolean;
+export function ExecutionSessionSection({ sessions = [], placements, pullRequests, revision, onUpdate, onOpenSession, opening }: {
   sessions?: WorkSession[];
   placements?: ReadonlyMap<string, WorkSessionPlacement>;
   pullRequests?: ReadonlyMap<string, readonly WorkbenchPullRequest[]>;
@@ -86,7 +85,7 @@ export function ExecutionSessionSection({ readOnly, sessions = [], placements, p
           {!expanded && hasActivePr && <span className="development-dock-badge">PR 跟进中</span>}
         </button>
       </h3>
-      {!readOnly && <Button type="link" size="small" disabled={saving || sessions.length >= 12} onClick={() => edit()}>关联会话</Button>}
+      <Button type="link" size="small" disabled={saving || sessions.length >= 12} onClick={() => edit()}>关联会话</Button>
     </div>
     {!form && error && <Alert type="error" showIcon message={error} />}
     {expanded && (total > 0 ? (
@@ -111,7 +110,7 @@ export function ExecutionSessionSection({ readOnly, sessions = [], placements, p
             <div className="development-work-actions">
               {onOpenSession && <Button type="link" size="small" disabled={saving || opening || unavailable}
                 onClick={() => void onOpenSession(session)}>打开会话</Button>}
-              {!readOnly && <WorkDetailMenu label={`会话操作 ${label}`} disabled={saving} menu={{
+              <WorkDetailMenu label={`会话操作 ${label}`} disabled={saving} menu={{
                 items: [
                   { key: 'rename', label: '改显示名' },
                   { key: 'remove', label: '解除关联', danger: true },
@@ -120,13 +119,13 @@ export function ExecutionSessionSection({ readOnly, sessions = [], placements, p
                   if (key === 'rename') edit(session);
                   else if (key === 'remove') void update(revision, { removeExecutionSession: { sessionId, deviceId } });
                 },
-              }} />}
+              }} />
             </div>
           </li>;
         })}
       </ul>
     ) : <p className="development-material-meta">暂无关联会话</p>)}
-    {!readOnly && form && <Modal open title={form.existing ? '更改会话显示名' : '关联执行会话'} onCancel={() => { if (!saving) setForm(null); }}
+    {form && <Modal open title={form.existing ? '更改会话显示名' : '关联执行会话'} onCancel={() => { if (!saving) setForm(null); }}
       closable={!saving} keyboard={!saving} maskClosable={false} footer={null}>
       <form className="development-work-form" onSubmit={submit}>
         {error && <Alert type="error" showIcon message={error} />}

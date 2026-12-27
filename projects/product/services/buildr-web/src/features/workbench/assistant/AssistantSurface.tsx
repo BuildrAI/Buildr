@@ -528,7 +528,6 @@ function Assistant({
   const [missing, setMissing] = useState(false);
   const [storageIssue, storageFail] = useState(false);
   const [fileIssue, fileFail] = useState(false);
-  const goalOrigin = useRef<{job:string;goal:string} | null>(null);
   const inFlight = useRef(false);
   const reading = useRef(false);
   const [preparing, prepare] = useState(false);
@@ -992,7 +991,7 @@ function Assistant({
             .flatMap((item) =>
               item.requests.map((request) => (
                 <div key={item.id + request.id}>
-                  <button className="bot-source" onClick={() => { goalOrigin.current = null; openTask(item); }}>
+                  <button className="bot-source" onClick={() => openTask(item)}>
                     {names[item.scope]} · {item.title} ↗
                   </button>
                   <HarnessRequestCard
@@ -1308,10 +1307,8 @@ function Assistant({
           inspect={inspectGoal}
           jobs={state.jobs}
           messages={events}
-          focus={job=>{
-            goalOrigin.current = {job:job.id, goal:job.goal};
-            openTask(job);
-          }}
+          focus={openTask}
+          open={openTask}
           workspaces={workspaces}
           target={(next, materialId, independent) => {
             if (materialId && files.length) return fail('请先移除待发送附件。');
@@ -1350,7 +1347,7 @@ function Assistant({
             {!tasks.length && <p className="bot-muted">{archive ? '暂无归档任务' : '暂无执行任务'}</p>}
             {tasks.map((item) => (
               <div key={item.id} className="bot-task">
-                <button type="button" className="bot-row" onClick={() => { goalOrigin.current = null; openTask(item); }}>
+                <button type="button" className="bot-row" onClick={() => openTask(item)}>
                   <b>
                     {item.review ? '复核 · ' : ''}
                     {item.title}
@@ -1373,14 +1370,9 @@ function Assistant({
               type="text"
               size="small"
               icon={<ArrowLeftOutlined />}
-              onClick={() => {
-                const origin = goalOrigin.current;
-                goalOrigin.current = null;
-                if (origin && origin.job === detailTaskId && origin.goal === viewGoal) switchTab('goals');
-                else openTask(undefined);
-              }}
+              onClick={() => openTask(undefined)}
             >
-              {goalOrigin.current?.job === detailTaskId && goalOrigin.current?.goal === viewGoal && viewGoal ? '返回目标' : '返回列表'}
+              返回列表
             </Button>
             <div className="bot-task-detail-title">
               <strong title={detailJob?.title}>

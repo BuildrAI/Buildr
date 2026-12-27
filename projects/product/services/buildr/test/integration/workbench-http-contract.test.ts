@@ -72,14 +72,11 @@ test('工作台 CLI 只读取得同实例引用和 focus 链接，并拒绝错�
     const get = (suffix: string, headers: Record<string, string> = { origin: url, 'x-buildr-session': sessionToken }) =>
       fetch(url + '/api/v1/development-workbench' + suffix, { headers });
     const focus = (reference: string) => get('/focus?' + new URLSearchParams({ reference }));
-    const panel = (id: string) => get('/tasks/' + id, {origin:url, 'x-buildr-session':sessionToken, 'x-buildr-goal-panel':'1'});
-    return { record, recordFile, focus, get, panel };
+    return { record, recordFile, focus, get };
   }
 
   const defaultWeb = await start(defaultData, defaultApp);
   const isolatedWeb = await start(isolatedData, isolatedApp);
-  const panel = await defaultWeb.panel(first.id);
-  assert.deepEqual((await panel.json()).goalActions, {managed:false, settled:true});
   const defaultLink = await cli(defaultData, 'reference', first.id, '--link');
   const isolatedLink = await cli(isolatedData, 'reference', second.id, '--link');
   assert.equal(defaultLink.reference, ref.reference);

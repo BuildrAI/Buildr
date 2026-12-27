@@ -63,10 +63,8 @@ function WorkLinkRow({ link }: { link: WorkLink }) {
   </li>;
 }
 
-function LocalMaterialRow({ readOnly, transfer, taskUrl, material, taskWorkspaceIds, workspaceNames, expanded, saving, onToggle, onExpand, onEdit, onRemove }: {
+function LocalMaterialRow({ taskUrl, material, taskWorkspaceIds, workspaceNames, expanded, saving, onToggle, onExpand, onEdit, onRemove }: {
   taskUrl: string;
-  readOnly?: boolean;
-  transfer?: () => void;
   material: WorkMaterial;
   taskWorkspaceIds: readonly string[];
   workspaceNames: Record<string, string>;
@@ -103,10 +101,9 @@ function LocalMaterialRow({ readOnly, transfer, taskUrl, material, taskWorkspace
           : <DownOutlined className="development-material-indicator" aria-hidden />}
       </button>
       <WorkDetailMenu label={`资料操作 ${material.label}`} disabled={saving} menu={{
-        items: [{ key: 'expand', label: '放大阅读' }, ...(transfer ? [{key:'transfer', label:'带入主聊'}] : []), ...(readOnly ? [] : [{ key: 'edit', label: '编辑资料' }, { key: 'remove', label: '移除关联', danger: true }])],
+        items: [{ key: 'expand', label: '放大阅读' }, { key: 'edit', label: '编辑资料' }, { key: 'remove', label: '移除关联', danger: true }],
         onClick: ({ key }) => {
           if (key === 'expand') onExpand();
-          else if (key === 'transfer') transfer?.();
           else if (key === 'edit') onEdit();
           else onRemove();
         },
@@ -137,11 +134,8 @@ function WorkMaterialPreview({ taskUrl, material, onExpand }: { taskUrl: string;
   </div>;
 }
 
-export function WorkMaterialsSection({ goal, readOnly, transfer, taskUrl, links = [], materials = [], taskWorkspaceIds = [], workspaceNames = {}, revision, onUpdate }: {
+export function WorkMaterialsSection({ taskUrl, links = [], materials = [], taskWorkspaceIds = [], workspaceNames = {}, revision, onUpdate }: {
   taskUrl: string;
-  goal?: boolean;
-  readOnly?: boolean;
-  transfer?(id: string): void;
   links?: WorkLink[];
   materials?: WorkMaterial[];
   taskWorkspaceIds?: string[];
@@ -220,26 +214,26 @@ export function WorkMaterialsSection({ goal, readOnly, transfer, taskUrl, links 
   const { visible, hidden, total } = partitionWorkMaterials(materials, links, DEFAULT_VISIBLE_MATERIALS);
   const displayed = showAll ? [...visible, ...hidden] : visible;
 
-  return <section className="development-dock-section" aria-label={goal ? '目标资料' : '任务资料'}>
+  return <section className="development-dock-section" aria-label="任务资料">
     <div className="development-section-heading">
       <h3 className="development-dock-title">
-        {goal ? `资料与链接 · ${total}` : <button type="button" className="development-disclosure-row" aria-expanded={expanded}
+        <button type="button" className="development-disclosure-row" aria-expanded={expanded}
           onClick={() => setExpanded(value => !value)}>
           {expanded ? <DownOutlined aria-hidden /> : <RightOutlined aria-hidden />}
           <span>任务资料</span>
           {total > 0
             ? <span className="development-section-count">{total}</span>
             : <span className="development-section-muted">暂无</span>}
-        </button>}
+        </button>
       </h3>
-      {!readOnly && <Button type="link" size="small" icon={<PlusOutlined />} disabled={saving} onClick={() => edit()}>添加资料</Button>}
+      <Button type="link" size="small" icon={<PlusOutlined />} disabled={saving} onClick={() => edit()}>添加资料</Button>
     </div>
     {!form && error && <Alert type="error" showIcon message={error} />}
-    {(goal || expanded) && (total === 0 ? <p className="development-material-meta">暂无关联资料</p> : <>
+    {expanded && (total === 0 ? <p className="development-material-meta">暂无关联资料</p> : <>
       <ul className="development-materials">
         {displayed.map(entry => entry.kind === 'link'
           ? <WorkLinkRow key={`link:${entry.item.label}:${entry.item.href}`} link={entry.item} />
-          : <LocalMaterialRow readOnly={readOnly} transfer={transfer && (() => transfer(entry.item.id))} key={entry.item.id} taskUrl={taskUrl} material={entry.item}
+          : <LocalMaterialRow key={entry.item.id} taskUrl={taskUrl} material={entry.item}
             taskWorkspaceIds={taskWorkspaceIds} workspaceNames={workspaceNames}
             expanded={selected === entry.item.id} saving={saving}
             onToggle={() => setSelected(selected === entry.item.id ? undefined : entry.item.id)}
@@ -274,7 +268,7 @@ export function WorkMaterialsSection({ goal, readOnly, transfer, taskUrl, links 
         <WorkMaterialDocument taskUrl={taskUrl} material={expandedModal} headingOffset={1} />
       </div>
     </Modal>}
-    {!readOnly && form && <Modal open centered={goal} className={goal ? 'goal-record-modal' : undefined} title={form.materialId ? '编辑资料' : '添加资料'} onCancel={() => setForm(null)}
+    {form && <Modal open title={form.materialId ? '编辑资料' : '添加资料'} onCancel={() => setForm(null)}
       closable={!saving} keyboard={!saving} maskClosable={false} footer={null}>
       <form className="development-work-form" onSubmit={submit}>
         {error && <Alert type="error" showIcon message={error} />}
@@ -288,7 +282,7 @@ export function WorkMaterialsSection({ goal, readOnly, transfer, taskUrl, links 
               options={workspaces.map(({ id, name }) => ({ value: id, label: name }))} onChange={workspaceId => setForm({ ...form, workspaceId })} /></label>
             {workspaceError && <Alert type="error" showIcon message={workspaceError} />}
             <label>工作空间相对路径<Input required maxLength={1024} value={form.path} placeholder="例如 .buildr/local/artifacts/checklist.md"
-              onChange={event => setForm({ ...form, path: event.target.value, label: goal && (!form.label || form.label === form.path.split('/').pop()) ? event.target.value.split('/').pop() || '' : form.label })} /></label>
+              onChange={event => setForm({ ...form, path: event.target.value })} /></label>
           </>}
           <label>用途（可选）<Input maxLength={240} value={form.purpose} onChange={event => setForm({ ...form, purpose: event.target.value })} /></label>
         </>}
