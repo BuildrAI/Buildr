@@ -3,6 +3,9 @@ import type { HarnessRequest } from '../../../../../buildr-harness-web/src/conve
 import type { WorkTask } from '../pages/DevelopmentWorkbenchPage';
 
 export type Message = {
+  goalTitle?: string;
+  reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };
+  attachments?: { name: string; mimeType: string }[];
   quote?: string;
   seq: number;
   id: string;

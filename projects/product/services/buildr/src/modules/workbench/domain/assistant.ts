@@ -3,6 +3,7 @@ import type { ConversationView, PendingRequestView } from '@buildr-ai/buildr-har
 export type Selection = { model: string; identity: string; effort?: string; connection?: string };
 export type FileInput = { name: string; mimeType: string; data: string };
 export type Input = {
+  replyTo?: string;
   id: string;
   text: string;
   mode: 'chat' | 'auto' | 'review';
@@ -26,6 +27,7 @@ export type Input = {
   material?: string;
 };
 export type Event = {
+  reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };
   quote?: string;
   seq?: number;
   id: string;

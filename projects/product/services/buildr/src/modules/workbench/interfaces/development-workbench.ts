@@ -37,6 +37,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
         }
         if (request.method === 'GET') {
           authorizeRead();
+          if (action === 'attachment') return {status:200,body:assistant.attachment(searchParams.get('message')??'',Number(searchParams.get('index')??-1))};
           if (action === 'history') {
             const input = Object.fromEntries(searchParams);
             return { status: 200, body: application.history({ ...input,

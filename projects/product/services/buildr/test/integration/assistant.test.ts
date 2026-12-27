@@ -1786,3 +1786,24 @@ test('只有用户恢复目标再恢复指定会话才能重新调度，恢复�
   app.accept({...input('继续修改'),goal:goal.id,goalRevision:active.revision,task:job.id});await steps(3);
   assert.equal(calls.length,2);assert.equal(app.view().jobs[0]!.conversation,v.id);
 });
+
+test('主聊引用按原消息与目标绑定，正文与新指令分开，附件仅按需读取', async t=>{
+  const {app,input,controls,action,calls,steps,goals,prompts}=fixture(t);
+  const data=Buffer.from('原件内容');const file=randomUUID();app.upload(file,'说明.md','text/markdown',data,data.length);
+  const first={...input('原始问题'),attachmentIds:[file]};app.accept(first);await steps(2);
+  const job=app.view().jobs[0];const goal=goals.read(job.goal);
+  const source=app.view().messages.find(m=>m.id===first.id)!;
+  assert.equal(source.goalTitle,goal.title);
+  assert.equal(app.attachment(source.id,0).data,data.toString('base64'));
+  assert.throws(()=>app.attachment(source.id,1));assert.throws(()=>app.attachment('missing',0));
+  const next={...input('继续解释'),replyTo:source.id};assert.throws(()=>app.accept(next),/目标不匹配/);
+  const bound={...next,goal:goal.id,goalRevision:goal.revision};
+  assert.throws(()=>app.accept({...bound,replyTo:'missing'}),/不可用/);
+  controls.actions=[{...action(),kind:'continue',goal:goal.id,task:job.id}];
+  app.accept(bound);app.accept(bound);await steps(2);
+  assert.deepEqual(app.view().messages.find(m=>m.id===next.id)?.reference,{id:first.id,role:'user',text:first.text,files:['说明.md']});
+  assert.match(prompts.at(-1)!,/reference/);assert.match(calls[1].text,/引用原消息/);assert.doesNotMatch(calls[1].text,/原件内容/);
+  const answer=app.view().messages.find(m=>m.role==='assistant')!;
+  app.accept({...input('这个回答呢'),mode:'chat',goal:goal.id,goalRevision:goals.read(goal.id).revision,replyTo:answer.id});await steps(2);
+  assert.match(prompts.at(-1)!,/"reference":\{"id":"answer:/);
+});

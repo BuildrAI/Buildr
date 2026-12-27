@@ -2,6 +2,7 @@ import type { Event } from '../domain/assistant.ts';
 
 export function messageFacts(event: Event) {
   return {
+    reference: event.reference,
     role: event.role,
     text: event.text,
     id: event.id,

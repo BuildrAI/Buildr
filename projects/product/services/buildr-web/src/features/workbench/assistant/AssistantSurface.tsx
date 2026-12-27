@@ -1,3 +1,4 @@
+import { BubbleActions, copiedBubble } from './BubbleActions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Input, Modal, Popconfirm, Select } from 'antd';
 import { ArrowUpOutlined, CloseOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
@@ -280,6 +281,7 @@ function Assistant({
   const [tab, switchTo] = useState<'goals' | 'tasks' | 'closed'>(() =>
       window.matchMedia('(max-width: 760px)').matches ? 'closed' : 'goals',
     ),
+    [reply, setReply] = useState<Message>(),
     [goal, choose] = useState<Goal>(),
     [selected, pick] = useState<string>();
   const [models, update] = useState<Model[]>([]),
@@ -375,6 +377,7 @@ function Assistant({
   };
   const events = [...older.filter((e) => e.seq < (state.messages[0]?.seq ?? Infinity)), ...state.messages];
   const select = (item?: Goal) => {
+    setReply(undefined);
     if (item?.id !== goal?.id) {
       pick(undefined);
       setReview(false);
@@ -489,6 +492,7 @@ function Assistant({
         mode,
         routing: 'task',
         scopes: [],
+        replyTo: reply?.id,
         goal: goal?.id,
         goalRevision: goal?.revision,
         material,
@@ -590,24 +594,45 @@ function Assistant({
               <p>直接提问、粘贴截图，或告诉我想完成的工作。</p>
             </div>
           )}
-          {events.map((event) => (
-            <article key={event.id} className={'bot-message ' + event.role}>
-              {event.quote && <div className="bot-quote">你：{event.quote}</div>}
-              {event.role === 'assistant' ? <WorkbenchMarkdown text={event.text} /> : <div>{event.text}</div>}
-              {event.fileName && <small>附件：{event.fileName}</small>}
-              {event.task && (
-                <button
-                  className="bot-source"
-                  onClick={() => {
-                    const item = state.jobs.find((j) => j.id === event.task);
-                    if (item) focus(item);
-                  }}
-                >
-                  {state.jobs.find((j) => j.id === event.task)?.title || '查看执行任务'} ↗
-                </button>
-              )}
-            </article>
-          ))}
+          {events
+            .filter((event) => event.role !== 'notice' || (!event.task && !event.goal))
+            .map((event) => (
+              <div key={event.id} className={'bubble-row ' + event.role}>
+                <article className={'bot-message ' + event.role}>
+                  {event.reference && (
+                    <div className="bot-quote">
+                      {event.reference.role === 'user' ? '你' : '助手'}：{event.reference.text}{' '}
+                      {event.reference.files.join('、')}
+                    </div>
+                  )}
+                  {event.quote && <div className="bot-quote">你：{event.quote}</div>}
+                  {event.role === 'assistant' ? <WorkbenchMarkdown text={event.text} /> : <div>{event.text}</div>}
+                  {event.fileName && <small>附件：{event.fileName}</small>}
+                </article>
+                {event.role !== 'notice' && (
+                  <BubbleActions
+                    item={event}
+                    disabled={busy || referencing}
+                    inspect={() => {
+                      inspectGoal(event.goal);
+                      panel('goals');
+                    }}
+                    reply={() =>
+                      void perform(async () => {
+                        const target = event.goal ? await get<Goal>('tasks/' + event.goal) : undefined;
+                        select(target);
+                        pick(undefined);
+                        resume(undefined);
+                        refer(undefined);
+                        setReview(false);
+                        setReply(event);
+                        requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
+                      })
+                    }
+                  />
+                )}
+              </div>
+            ))}
         </div>
         {state.jobs.some((j) => j.requests.length && !j.archived) && (
           <div className="bot-requests">
@@ -644,7 +669,38 @@ function Assistant({
             }
           </div>
         )}
-        <div className="bot-composer">
+        <div
+          className="bot-composer"
+          onPasteCapture={(e) => {
+            if (!(e.target instanceof HTMLTextAreaElement) || busy) return;
+            const restore = copiedBubble(e.clipboardData);
+            if (!restore) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const { selectionStart, selectionEnd } = e.target;
+            void perform(async () => {
+              const item = await restore();
+              await acceptFiles(item.files);
+              draft(text.slice(0, selectionStart) + item.text + text.slice(selectionEnd));
+              requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
+            });
+          }}
+        >
+          {reply && (
+            <div className="bot-line goal-reference">
+              <span title={reply.text}>
+                引用{reply.role === 'user' ? '你' : '助手'}：{reply.text} {reply.fileName}
+              </span>
+              <Button
+                size="small"
+                type="text"
+                aria-label="取消引用消息"
+                disabled={busy}
+                icon={<CloseOutlined />}
+                onClick={() => select()}
+              />
+            </div>
+          )}
           {(chatError || modelIssue) && (
             <div className="bot-line">
               {chatError && <small role="alert">{chatError}</small>}

@@ -102,6 +102,21 @@ export function assistantStore(root: () => string) {
         return { id };
       });
     },
+    attachment(message: string, index: number) {
+      const input = use(false, (db) => {
+        const row = db.prepare('SELECT body FROM messages WHERE id=?').get(message);
+        return row && decode<Event>(row).input;
+      });
+      requireThat(
+        input && Number.isSafeInteger(index) && index >= 0 && index < (input.files?.length ?? (input.file ? 1 : 0)),
+        '附件已不可用。',
+        404,
+      );
+      const file = input.attachmentIds
+        ? this.original(message, input.attachmentIds[index]!)
+        : this.files(message)[index]!;
+      return { data: Buffer.from(file.bytes).toString('base64') };
+    },
     original(message: string, id: string) {
       return use(false, (db) => {
         const row = db
@@ -135,6 +150,24 @@ export function assistantStore(root: () => string) {
         if (prior) {
           requireThat(prior.digest === digest, '同一消息身份对应不同内容。', 409);
           return;
+        }
+        let reference: Event['reference'];
+        if (input.replyTo) {
+          const row = db.prepare('SELECT body FROM messages WHERE id=? AND pending=0').get(input.replyTo);
+          requireThat(row, '引用消息未处理完或已不可用。', 409);
+          const original = decode<Event>(row);
+          requireThat(
+            original.role !== 'notice' && original.goal === input.goal,
+            '引用消息与目标不匹配，请重新引用。',
+            409,
+          );
+          reference = {
+            id: original.id,
+            role: original.role,
+            text: original.text,
+            files:
+              original.input?.files?.map((f) => f.name) ?? (original.input?.file ? [original.input.file.name] : []),
+          };
         }
         verify();
         if (input.attachmentIds) {
@@ -174,6 +207,7 @@ export function assistantStore(root: () => string) {
         }
         const event: Event = {
           id: input.id,
+          reference,
           input,
           role: 'user',
           at: Date.now(),

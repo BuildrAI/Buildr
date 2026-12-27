@@ -74,6 +74,8 @@ export function incoming(raw: Incoming): Input {
       new Set(raw.scopes).size === raw.scopes.length,
     '请选择有效的工作空间。',
   );
+  if (raw.replyTo !== undefined)
+    requireThat(typeof raw.replyTo === 'string' && !!raw.replyTo && raw.replyTo.length <= 128, '引用消息无效。');
   const { id, text, mode, scopes, goal, goalRevision, task, file, material } = raw;
   requireThat(
     !goal || (typeof goal === 'string' && workTaskId.test(goal) && Number.isSafeInteger(goalRevision)),
@@ -146,6 +148,7 @@ export function incoming(raw: Incoming): Input {
     scopes,
     goal,
     goalRevision,
+    ...(raw.replyTo ? { replyTo: raw.replyTo } : {}),
     task,
     ...(automatic ? { routing: 'task' as const } : {}),
     ...(refs ? { attachmentIds: refs } : {}),

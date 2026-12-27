@@ -124,9 +124,12 @@ export function createAssistant(
   }
   function view(before?: number) {
     const { messages, jobs, pending, earlier, thinking } = store.view(before);
+    const titles = goals.titles([...new Set(messages.flatMap((m) => (m.goal ? [m.goal] : [])))]);
     return {
       messages: messages.map(({ input, ...event }) => ({
         ...event,
+        goalTitle: event.goal ? titles.get(event.goal) : undefined,
+        attachments: input?.files ?? (input?.file ? [input.file] : undefined),
         fileName: input?.files?.map((f) => f.name).join('、') ?? input?.file?.name,
       })),
       activity: [...active.values()].includes('answer')
@@ -452,6 +455,7 @@ export function createAssistant(
     view,
     choices,
     accept,
+    attachment: (message: string, index: number) => store.attachment(message, index),
     discard: store.discard,
     upload(id: string, name: string, mimeType: string, bytes: Buffer, size: number) {
       requireThat(

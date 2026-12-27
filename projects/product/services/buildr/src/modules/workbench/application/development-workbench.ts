@@ -753,5 +753,9 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       throw workTaskError('目标未结束或原会话尚未确认归档，未恢复。', 409);
     return saveUpdate(current, { ...current, status:'active', attention:undefined });
   }
-  return { history, restoreGoal, completeArchived: (id: string, input: unknown) => applyUpdate(id, input, true), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  function titles(ids:string[]) {
+    const rows=useDatabase(false,db=>db.prepare("SELECT id,json_extract(body,'$.title') AS title FROM workbench_tasks WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)))??[];
+    return new Map(rows.map(row=>[String(row.id),String(row.title)]));
+  }
+  return { titles, history, restoreGoal, completeArchived: (id: string, input: unknown) => applyUpdate(id, input, true), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }
