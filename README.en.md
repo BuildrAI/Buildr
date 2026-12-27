@@ -14,8 +14,6 @@ Work with agents on a task and shape how they handle the next one. Give them pro
 
 **Prefer to delegate the whole job?** Give the assistant your goal. If your code and documentation live in separate workspaces, the assistant can assign the investigation and the edits to their respective workspaces and bring the results back to you. Open any task under the goal to see the conversation behind a conclusion. You decide whether to publish.
 
-![A task, its linked conversations, and the resulting documentation in a development build of Buildr](docs/images/task-workspace.png)
-
 ## Why different workbenches?
 
 When developing software, you need to see which service implements a feature, which files changed, and which tests passed. When coordinating several projects, you need to see how each goal is progressing and where someone needs your decision. Buildr aims to give people in each domain a workbench built around the things they work on.
@@ -25,6 +23,8 @@ The current focus is **software development and assistant-led coordination**. Bu
 In either workflow, files stay in their original directories. Edit them directly, write down recurring constraints as rules, or turn a checklist into a [skill](projects/product/knowledge/docs/architecture/buildr-skill-system.md). Next time you prepare release notes, your agent can use that checklist to tell “built” from “tested” and “released.”
 
 ## Get started
+
+The desktop preview is available for **macOS** only. A standalone **Windows** app has not been released yet. On Windows, [install the CLI and launcher](projects/product/services/buildr/docs/cli-reference.md#首次使用) to use Buildr Web in your browser.
 
 ### macOS desktop preview
 
