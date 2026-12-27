@@ -1888,3 +1888,26 @@ test('归档期间收到新消息时给出明确暂缓原因，不再笼统报�
   assert.ok(app.view().messages.some((m) => m.text.includes('收到新消息或新回报，已暂缓本次归档')));
   assert.ok(!app.view().messages.some((m) => m.text.includes('目标、任务范围或用户要求已变化')));
 });
+
+test('目标关联外部 Cindy 会话引用时仍可正常收尾归档并保留引用', async t => {
+  const { app, input, steps, views, controls, goals } = fixture(t);
+  controls.review = { noChanges: true };
+  app.accept(input()); await steps(2);
+  const v = [...views.values()][0]!;
+  v.run.status = 'completed'; v.revision = randomUUID();
+  await steps(6);
+  let goal = goals.read(app.view().jobs[0]!.goal);
+  goal = goals.update(goal.id, {
+    expectedRevision: goal.revision,
+    addExecutionSession: { sessionId: 'cindy-session-1', deviceId: 'remote-mac', label: 'Cindy 伙伴会话' },
+  });
+  // 目标修订已更新后重新派发收尾，确认外部 Cindy 会话引用不阻塞归档
+  controls.lifecycle = { goal: goal.id, mode: 'finish' };
+  controls.actions = [];
+  controls.review = { archiveReady: true };
+  app.accept(input('收尾')); await steps(10);
+  const closed = goals.read(goal.id);
+  assert.equal(closed.status, 'completed');
+  assert.deepEqual(closed.executionSessions, [{ sessionId: 'cindy-session-1', deviceId: 'remote-mac', label: 'Cindy 伙伴会话' }]);
+  assert.equal(!!v.archived, true);
+});

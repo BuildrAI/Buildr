@@ -21,11 +21,8 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     const all = store.jobs().filter((j) => j.goal === goal.id);
     requireThat(goal.status === 'active', '目标已不是进行中状态，未归档。', 409);
     requireThat(goal.attention?.kind !== 'decision', '目标仍有待决定事项，未归档。', 409);
-    requireThat(
-      !goal.executionSessions?.some((s) => s.deviceId || !sessions.some((j) => j.conversation === s.sessionId)),
-      '目标关联了其他设备或未纳入本次核对的会话，未归档。',
-      409,
-    );
+    // goal.executionSessions holds external Cindy partner session links (with optional deviceId),
+    // not Buildr Harness j.conversation IDs; preserve them as history without blocking archive.
     requireThat(store.inbox().stamp === stamp, '收到新消息或新回报，已暂缓本次归档。', 409);
     requireThat(
       all.every(
