@@ -15,6 +15,7 @@ export type MarkdownRenderOptions = {
   allowRelativeLinks?: boolean;
   /** Only callers with a source-checked opener may enable absolute file references. */
   allowAbsoluteFileLinks?: boolean;
+  blockedLinkDisplay?: 'diagnostic' | 'label';
   /** Explicit task source for retained conversations; null means there is no task workspace. */
   taskLinkPathname?: string | null;
   /** When true with allowRelativeLinks, relative href may include `..` segments (still sanitized by consumer / API). */
@@ -94,6 +95,11 @@ function inlineText(tokens) {
 }
 
 function linkFallback(doc, tokens, destination, reason, linkOptions) {
+  if (linkOptions.blockedLinkDisplay === 'label') {
+    const label = doc.createDocumentFragment();
+    appendInline(label, tokens, doc, linkOptions);
+    return label;
+  }
   const fallback = doc.createElement('span');
   fallback.className = 'markdown-link-fallback';
   fallback.setAttribute('title', `${reason}：${destination}`);
@@ -540,6 +546,7 @@ export function renderMarkdown(markdown: string, docOrOptions: Document | Markdo
   const linkOptions = {
     allowRelativeLinks: Boolean(options.allowRelativeLinks),
     allowAbsoluteFileLinks: Boolean(options.allowAbsoluteFileLinks),
+    blockedLinkDisplay: options.blockedLinkDisplay,
     allowParentRelativeLinks: Boolean(options.allowParentRelativeLinks),
     imageResolver: options.imageResolver,
     imageSignal: options.imageSignal,

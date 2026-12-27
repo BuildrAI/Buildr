@@ -30,9 +30,6 @@
   overflow: hidden;
 }
 .bot-main {
-  background: #f7f8fa;
-}
-.bot-main > .bot-bar {
   background: #fff;
 }
 .bot-panel {
@@ -249,14 +246,14 @@
   box-sizing: border-box;
   width: fit-content;
   max-width: 100%;
-  border: 1px solid #dfe4eb;
   border-radius: 12px;
-  background: #fff;
   color: #252b34;
   font-size: var(--font-size-reading);
   line-height: 1.7;
 }
 .bot-message.assistant {
+  background: #fff;
+  border: 1px solid #e1e6eb;
   padding: 10px 14px;
 }
 .bot-message.assistant .development-markdown {
@@ -310,6 +307,7 @@
   font-size: var(--font-size-secondary);
 }
 .bot-message.user {
+  background: #edf6f1;
   max-width: 78%;
   margin-left: auto;
   padding: 11px 15px;

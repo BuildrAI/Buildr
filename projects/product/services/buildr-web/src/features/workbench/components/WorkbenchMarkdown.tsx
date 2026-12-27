@@ -28,6 +28,7 @@ export function WorkbenchMarkdown({
   const options = useMemo(() => onLocalFile ? {
     ...WORKBENCH_MARKDOWN_OPTIONS,
     allowAbsoluteFileLinks: true,
+    blockedLinkDisplay: 'label' as const,
     onRelativeLinkClick: onLocalFile,
   } : WORKBENCH_MARKDOWN_OPTIONS, [onLocalFile]);
 
