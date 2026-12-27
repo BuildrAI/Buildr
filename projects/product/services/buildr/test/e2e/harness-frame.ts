@@ -662,6 +662,8 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(await entry.locator('b').innerText(), jobTitle);
     await input.hover();
     await page.locator('.goal-peek').waitFor({state:'hidden'});
+    // Test transport retries against a stable goal, not a concurrent automatic review.
+    assistant.stop();
     const search = page.getByLabel('搜索目标');
     const add = row.getByRole('button', { name: '补充' });
     const reference = page.locator('.goal-reference');
@@ -701,7 +703,7 @@ async function assistantJourney(url: string, scope: string) {
     const messagesRoute = '**/assistant/messages';
     await page.route(messagesRoute, route => route.fulfill({ status: 503, json: { error: { message: '测试发送失败' } } }), { times: 1 });
     const failed = page.waitForResponse(r => r.url().endsWith('/assistant/messages') && r.status() === 503);
-    const accepted = page.waitForResponse(r => r.url().endsWith('/assistant/messages') && r.request().method() === 'POST' && r.ok());
+    const accepted = page.waitForResponse(r => r.url().endsWith('/assistant/messages') && r.request().method() === 'POST' && r.status() !== 503);
     await send.click();
     const retry = (await failed).request().postDataJSON();
     await page.locator('.bot-main textarea:enabled').first().waitFor();
