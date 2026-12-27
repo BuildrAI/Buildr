@@ -440,7 +440,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       );
       return;
     }
-    if (['deliver', 'archive', 'wait'].includes(verdict) && decision.missingRequired !== undefined) {
+    if (['deliver', 'finish', 'archive', 'wait'].includes(verdict) && decision.missingRequired !== undefined) {
       const missing = decision.missingRequired;
       requireThat(Array.isArray(missing) && missing.every((item: unknown) => typeof item === 'string' && item.trim()),
         '缺少有效的复核缺口说明。');

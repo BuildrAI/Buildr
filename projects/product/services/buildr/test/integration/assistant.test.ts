@@ -3271,9 +3271,9 @@ test('助手用量在独立实例和重启之间共享，按本地今天和滚�
   assert.doesNotMatch(JSON.stringify(row), /secret/);
 });
 
-test('只读调查完成但复核指出必需指标缺失，不能按无变更交付', async t => {
+for (const verdict of ['deliver', 'finish']) test(`只读调查完成但复核指出必需指标缺失，不能按无变更交付：${verdict}`, async t => {
   const { app, input, controls, steps, views, goals } = fixture(t);
-  controls.review = { verdict: 'deliver', noChanges: true, missingRequired: ['缓存命中率'], summary: '已定位统计异常，缺少调用样本。' };
+  controls.review = { verdict, noChanges: true, missingRequired: ['缓存命中率'], summary: '已定位统计异常，缺少调用样本。' };
   app.accept(input('只读查实际缓存命中率'));
   await steps(2);
   const [job] = app.view().jobs;
