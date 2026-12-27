@@ -49,7 +49,7 @@ export function briefLines(text: string, mode: Mode = 'result', omit: string[] =
         ? lines.find((line) => change.test(line) && !narration.test(line))
         : undefined;
   const response =
-    mode === 'result' ? lines.findLast((line) => /^\[(已决策|验收退回|退回补充)\]/.test(line)) : undefined;
+    mode === 'result' ? lines.slice().reverse().find((line) => /^\[(已决策|验收退回|退回补充)\]/.test(line)) : undefined;
   const first = response ?? lead ?? lines[0];
   const second =
     important && important !== first
