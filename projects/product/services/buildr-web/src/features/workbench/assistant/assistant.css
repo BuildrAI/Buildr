@@ -245,13 +245,13 @@
 .bot-message:is(.user, .assistant) {
   box-sizing: border-box;
   width: fit-content;
-  max-width: 100%;
   border-radius: 12px;
   color: #252b34;
   font-size: var(--font-size-reading);
   line-height: 1.7;
 }
 .bot-message.assistant {
+  max-width: 87.5%;
   background: #fff;
   border: 1px solid #e1e6eb;
   padding: 10px 14px;
@@ -315,7 +315,7 @@
 }
 @container assistant-feed (max-width: 540px) {
   .bot-message.user { max-width: 90%; }
-  .bot-message.assistant { padding: 10px 12px; }
+  .bot-message.assistant { max-width: 94%; padding: 10px 12px; }
   .bot-message.assistant .markdown-table-scroll :is(th, td) {
     min-width: 5.5em;
     padding: 6px 8px;
