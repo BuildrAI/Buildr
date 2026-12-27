@@ -3,16 +3,16 @@ import { createConversationHistoryCache, readConversationHistoryPage, readConver
 import type { ConversationPage, AgentConversationsClient } from './api/agent-conversations-api.ts';
 import { HISTORY_GROUP_BATCH } from './conversation-history-groups.ts';
 
-type Scope = {workspaceId?: string; query: string; hidden: boolean; agent?: string; model?: string; draftConversationIds?: readonly string[]};
+type Scope = {workspaceId?: string; query: string; hidden: boolean; excludeAssistantManaged?: boolean; agent?: string; model?: string; draftConversationIds?: readonly string[]};
 /** Initial read plus explicit continuation; activity updates have their own lifecycle. */
-export function useConversationHistoryPage(api: AgentConversationsClient, {workspaceId, query, hidden, agent, model, draftConversationIds}: Scope, count: number, enabled = true, retained?:ConversationHistoryCache, version:number|string=0) {
+export function useConversationHistoryPage(api: AgentConversationsClient, {workspaceId, query, hidden, excludeAssistantManaged, agent, model, draftConversationIds}: Scope, count: number, enabled = true, retained?:ConversationHistoryCache, version:number|string=0) {
   const draftScope=draftConversationIds!==undefined?JSON.stringify(draftConversationIds):null;
   const localCache=useRef<ConversationHistoryCache|undefined>(undefined);
   if(!localCache.current)localCache.current=createConversationHistoryCache();
   const cache=retained??localCache.current;
-  const filterScope = JSON.stringify([workspaceId, query, hidden, agent, model]);
-  const scope = JSON.stringify([workspaceId, query, hidden, agent, model, draftScope]);
-  const key=JSON.stringify([workspaceId,query,hidden,agent,model,count,draftScope]);
+  const filterScope = JSON.stringify([workspaceId, query, hidden, excludeAssistantManaged, agent, model]);
+  const scope = JSON.stringify([workspaceId, query, hidden, excludeAssistantManaged, agent, model, draftScope]);
+  const key=JSON.stringify([workspaceId,query,hidden,excludeAssistantManaged,agent,model,count,draftScope]);
   const retainedByFilter = useRef<{filterScope: string; page?: ConversationPage}>({filterScope});
   const [state, setState] = useState<{scope: string; filterScope: string; page?: ConversationPage; error: string; busy: boolean; stale?: boolean}>(()=>({scope,filterScope,...cache.pages.get(key),error:cache.pages.get(key)?.error??'',busy:enabled&&!cache.pages.has(key)}));
   const controls = useRef({loadMore: () => {}, retry: () => {}});
@@ -44,7 +44,7 @@ export function useConversationHistoryPage(api: AgentConversationsClient, {works
       const admitted=cache.pages.get(key);
       setState({scope, filterScope, page: current, error: '', busy: true});
       try {
-        const fetch=(options:{limit:number;cursor?:string;signal:AbortSignal})=>api.listAll({workspaceId,query,hidden,agent,model,...(draftConversationIds!==undefined?{draftConversationIds:[...draftConversationIds]}:{}),...options});
+        const fetch=(options:{limit:number;cursor?:string;signal:AbortSignal})=>api.listAll({workspaceId,query,hidden,...(excludeAssistantManaged?{excludeAssistantManaged:true}:{}),agent,model,...(draftConversationIds!==undefined?{draftConversationIds:[...draftConversationIds]}:{}),...options});
         const result = more ? await readConversationHistoryPage(fetch,HISTORY_GROUP_BATCH,controller.signal,current) : await readConversationHistoryWindow(fetch,Math.max(count,current?.conversations.length??0),controller.signal);
         if (!controller.signal.aborted && cache.pages.get(key)===admitted) { current = result; retainedByFilter.current = {filterScope, page: current}; cache.pages.set(key,{page:current,error:'',version});setState({scope, filterScope, page: current, error: '', busy: false}); }
       } catch (failure) {

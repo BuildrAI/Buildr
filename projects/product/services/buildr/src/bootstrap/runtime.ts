@@ -81,7 +81,7 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
   registry.install(createPublicationModule(runtime));
   registry.install(AGENT_ASSETS_SOURCE_MODULE);
   registry.install(createChangeModule(runtime));
-  registry.install(createAgentServiceModule({ readLocalInstance: readLocalBuildrWebInstance, readProductIdentity: readCurrentProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile, ...(options.agentRuntime ? { runtime: options.agentRuntime } : {}) }));
+  registry.install(createAgentServiceModule({ readLocalInstance: readLocalBuildrWebInstance, readProductIdentity: readCurrentProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile, excludedActivityConversations: () => registry.provide(WORKBENCH_APPLICATION).assistant.bindings().map((b: { scope: string; conversation: string }) => ({ workspaceId: b.scope, id: b.conversation })), ...(options.agentRuntime ? { runtime: options.agentRuntime } : {}) }));
   registry.install(createCodeModule({generateModel: input => registry.provide(AGENT_SERVICE_APPLICATION).generate(input)}));
   registry.install(createConnectionSkillsModule({ readProductIdentity: readProfileProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile }));
   registry.install(SERVICE_RUNTIME_MODULE);

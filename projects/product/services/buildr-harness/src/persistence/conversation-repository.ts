@@ -603,7 +603,7 @@ export class ConversationRepository {
       return refs;
     } finally { db.close(); }
   }
-  querySummaries(workspaceIds: string[], input: {draftConversationIds?:string[];workspaceId?:string;activeOnly?:boolean;active?:boolean;attention?:boolean;hidden?:boolean;query?:string;agent?:string;model?:string;activityState?:string;generation?:string;cursor?:string;limit:number}, generationAlive?: (generation:string)=>boolean): {conversations:ConversationView[];nextCursor?:string;total:number;stats:{modelExecutions:Array<{accountId:string;accountLabel:string;model:string;count:number}>;agents:Array<{label:string;count:number}>;models:Array<{label:string;count:number}>;executions:Array<{provider:string;model:string;count:number}>};activityCounts:{pendingSend?:number;sendFailed?:number;active:number;running:number;waiting:number;unseen:number;unknown:number;attention:number}} {
+  querySummaries(workspaceIds: string[], input: {draftConversationIds?:string[];workspaceId?:string;activeOnly?:boolean;active?:boolean;attention?:boolean;hidden?:boolean;excludeAssistantManaged?:boolean;excludeConversations?:Array<{workspaceId:string;id:string}>;query?:string;agent?:string;model?:string;activityState?:string;generation?:string;cursor?:string;limit:number}, generationAlive?: (generation:string)=>boolean): {conversations:ConversationView[];nextCursor?:string;total:number;stats:{modelExecutions:Array<{accountId:string;accountLabel:string;model:string;count:number}>;agents:Array<{label:string;count:number}>;models:Array<{label:string;count:number}>;executions:Array<{provider:string;model:string;count:number}>};activityCounts:{pendingSend?:number;sendFailed?:number;active:number;running:number;waiting:number;unseen:number;unknown:number;attention:number}} {
     const empty={conversations:[],total:0,stats:{agents:[],models:[],executions:[],modelExecutions:[]},activityCounts:{active:0,running:0,waiting:0,unseen:0,unknown:0,attention:0}};
     const db=this.open(false);if(!db||!workspaceIds.length){db?.close();return empty;}
     try {
@@ -659,12 +659,19 @@ export class ConversationRepository {
       const finalReplyAt="json_extract(summary,'$.activity.finalReplyAt')";
       const orderAt=`CASE WHEN sort_priority>1 THEN user_at WHEN json_extract(summary,'$.run.status')='completed' AND json_extract(summary,'$.run.supersededBy') IS NULL AND coalesce(${finalReplyAt},activity_at)>user_at THEN coalesce(${finalReplyAt},activity_at) ELSE user_at END`;
       const source=`(SELECT *,${orderAt} AS order_at FROM (SELECT *,CASE WHEN activity_state IN ('waiting','unseen','send-failed') THEN 3 WHEN list_active=1 THEN 2 ${draftPriority}ELSE 0 END AS sort_priority FROM (SELECT *,${state} AS activity_state FROM (SELECT *,${effectiveStatus} AS effective_status FROM ${withDecisions}))))`;
-      // Resolved generations can change outside this scope. Any effect on the
-      // actual filtered list is already captured by its membership/order keys.
-      const scope=createHash('sha256').update(JSON.stringify(['final-reply-activity-v2',ids,{...input,draftConversationIds:[...drafts].sort(),cursor:undefined,limit:undefined}])).digest('hex');
+      const excludedPairs = [...new Set((input.excludeConversations ?? []).filter(item => item.workspaceId && item.id).map(item => JSON.stringify([item.workspaceId, item.id])))].sort();
       const where=[`workspace_id IN (${ids.map(()=>'?').join(',')})`];const values:Array<string|number>=[...generations,...ids];
       if(input.workspaceId){where.push('workspace_id=?');values.push(input.workspaceId);}
+      if(input.excludeAssistantManaged)where.push("coalesce(json_extract(summary,'$.assistantManaged'),0)<>1");
+      if(excludedPairs.length){
+        const excludedSet=new Set(excludedPairs);
+        db.function('buildr_excluded_conversation',{deterministic:true},(scope,id)=>Number(excludedSet.has(JSON.stringify([scope,id]))));
+        where.push('buildr_excluded_conversation(workspace_id,id)=0');
+      }
       where.push(HAS_WORK);
+      // Resolved generations can change outside this scope. Any effect on the
+      // actual filtered list is already captured by its membership/order keys.
+      const scope=createHash('sha256').update(JSON.stringify(['final-reply-activity-v2',ids,{...input,draftConversationIds:[...drafts].sort(),excludeConversations:excludedPairs,cursor:undefined,limit:undefined}])).digest('hex');
       const statsWhere=[...where],statsValues=[...values];
       // Materialize only compact, scoped facts once. Search, pagination and
       // execution filters must not narrow the overview's scope.

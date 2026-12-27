@@ -221,7 +221,7 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
     statsStateRef.current={sig:nextStatsSig,tick:statsStateRef.current.tick+1};
   }
   // 统计不受搜索、执行筛选、草稿或纯已读确认波动影响，独立于逐键查询读取。
-  const {page, error, retry}=useConversationHistoryPage(context.api,{workspaceId:workspaceId||undefined,query:'',hidden:false},1,true,context.historyCache,statsStateRef.current.tick);
+  const {page, error, retry}=useConversationHistoryPage(context.api,{workspaceId:workspaceId||undefined,query:'',hidden:false,excludeAssistantManaged:true},1,true,context.historyCache,statsStateRef.current.tick);
   const stats=page?.stats;
   const scopeKey=JSON.stringify([workspaceId,searchQuery,hidden,agent,model]);
   const reportGroup=useCallback((id:string,result:HistoryGroupResult)=>{

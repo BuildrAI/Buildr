@@ -40,9 +40,12 @@ function query(input: URLSearchParams, allowed: string[]): void {
 }
 function numberQuery(value: string | null): number | undefined { if (value === null) return; if (!/^\d+$/.test(value)) throw inputError(); const number = Number(value); if (!Number.isSafeInteger(number)) throw inputError(); return number; }
 
-export function createAgentServiceHttpContribution(resolve: () => AgentService | AgentOperations | Promise<AgentService | AgentOperations>, options: { defaultWorkspace?: () => { rootPath: string }; registeredWorkspaceIds?: () => string[]; executionScopeKeys?: () => Promise<string[]>; runtimeStatus?: () => Promise<unknown>; restartRuntime?: (input: {expectedGeneration:string}) => Promise<unknown>; runtimeAligning?: () => Promise<boolean>; prepareDefaultWorkspace?: () => void } = {}) {
+export function createAgentServiceHttpContribution(resolve: () => AgentService | AgentOperations | Promise<AgentService | AgentOperations>, options: { defaultWorkspace?: () => { rootPath: string }; registeredWorkspaceIds?: () => string[]; executionScopeKeys?: () => Promise<string[]>; excludedActivityConversations?: () => Array<{ workspaceId: string; id: string }>; runtimeStatus?: () => Promise<unknown>; restartRuntime?: (input: {expectedGeneration:string}) => Promise<unknown>; runtimeAligning?: () => Promise<boolean>; prepareDefaultWorkspace?: () => void } = {}) {
   const { defaultWorkspace, registeredWorkspaceIds = () => [] } = options;
   const executionScopeKeys=options.executionScopeKeys??(async()=>registeredWorkspaceIds());
+  const readExcludedActivity=()=> (options.excludedActivityConversations?.() ?? [])
+    .filter(item=>item&&typeof item.workspaceId==='string'&&item.workspaceId&&typeof item.id==='string'&&item.id)
+    .sort((a,b)=>a.workspaceId.localeCompare(b.workspaceId)||a.id.localeCompare(b.id));
   // Stable-epoch reuse: when the compact change key is unchanged the overview
   // projection cannot differ, so polling skips the full aggregate entirely.
   let activitySummaryCache: { key: string; value: ReturnType<typeof agentActivitySummary> } | undefined;
@@ -67,8 +70,8 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
       }
       if(pathname===prefix+'/conversations'&&request.method==='GET'&&!searchParams.has('taskId')){
         authorizeRead();
-        query(searchParams,['workspaceId','cursor','limit','hidden','query','activeOnly','agent','model','activityState','draftConversationIds']);
-        for(const key of ['activeOnly','hidden'])if(searchParams.has(key)&&!['true','false'].includes(searchParams.get(key)!))throw inputError();
+        query(searchParams,['workspaceId','cursor','limit','hidden','query','activeOnly','agent','model','activityState','draftConversationIds','excludeAssistantManaged']);
+        for(const key of ['activeOnly','hidden','excludeAssistantManaged'])if(searchParams.has(key)&&!['true','false'].includes(searchParams.get(key)!))throw inputError();
         if(searchParams.has('activityState')&&!['running','waiting','unseen','unknown','attention'].includes(searchParams.get('activityState')!))throw inputError();
         let draftConversationIds:string[]|undefined;
         if(searchParams.has('draftConversationIds')){
@@ -76,7 +79,10 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
           if(!Array.isArray(draftConversationIds)||draftConversationIds.some(id=>typeof id!=='string'||!id||id.length>200))throw inputError();
           draftConversationIds=[...new Set(draftConversationIds)].sort();
         }
-        return result('conversations',await (await resolve()).conversations.listAll(await executionScopeKeys(),{draftConversationIds,workspaceId:searchParams.get('workspaceId')??undefined,cursor:searchParams.get('cursor')??undefined,limit:numberQuery(searchParams.get('limit')),hidden:searchParams.get('hidden')==='true',activeOnly:searchParams.get('activeOnly')==='true',query:searchParams.get('query')??undefined,agent:searchParams.get('agent')??undefined,model:searchParams.get('model')??undefined,activityState:searchParams.get('activityState')??undefined}));
+        const activeOnly=searchParams.get('activeOnly')==='true';
+        const excludeAssistantManaged=activeOnly||searchParams.get('excludeAssistantManaged')==='true';
+        const excludeConversations=excludeAssistantManaged?readExcludedActivity():undefined;
+        return result('conversations',await (await resolve()).conversations.listAll(await executionScopeKeys(),{draftConversationIds,workspaceId:searchParams.get('workspaceId')??undefined,cursor:searchParams.get('cursor')??undefined,limit:numberQuery(searchParams.get('limit')),hidden:searchParams.get('hidden')==='true',activeOnly,excludeAssistantManaged:excludeAssistantManaged||undefined,excludeConversations:excludeConversations?.length?excludeConversations:undefined,query:searchParams.get('query')??undefined,agent:searchParams.get('agent')??undefined,model:searchParams.get('model')??undefined,activityState:searchParams.get('activityState')??undefined}));
       }
       if (pathname === prefix + '/activity-summary' && request.method === 'GET') {
         authorizeRead(); query(searchParams, ['revision']);
@@ -84,13 +90,14 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
         if (revision !== undefined && !/^[a-f0-9]{64}$/.test(revision)) throw inputError();
         const service = await resolve();
         const workspaceIds = await executionScopeKeys();
+        const excluded = readExcludedActivity();
         const epoch = typeof service.conversations.activityEpoch === 'function' ? await service.conversations.activityEpoch(workspaceIds) : undefined;
-        const cacheKey = epoch === undefined ? undefined : JSON.stringify([workspaceIds, epoch]);
+        const cacheKey = epoch === undefined ? undefined : JSON.stringify([workspaceIds, epoch, excluded]);
         let summary: ReturnType<typeof agentActivitySummary>;
         if (cacheKey !== undefined && activitySummaryCache?.key === cacheKey) summary = activitySummaryCache.value;
         else {
           const [page, pending] = await Promise.all([
-            service.conversations.listAll(workspaceIds, {activeOnly:true,limit:100}),
+            service.conversations.listAll(workspaceIds, {activeOnly:true,excludeAssistantManaged:true,...(excluded.length?{excludeConversations:excluded}:{}),limit:100}),
             service.conversations.pendingSummary(),
           ]);
           summary = agentActivitySummary(page, pending.conversations);

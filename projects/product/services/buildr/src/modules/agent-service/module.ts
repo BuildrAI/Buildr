@@ -20,7 +20,7 @@ function readPreviewCandidateDigest(env: NodeJS.ProcessEnv = process.env): strin
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : null;
 }
 
-export function createAgentServiceModule(options: { readLocalInstance?(): unknown; readProductIdentity(): unknown; resolveWebProfile(identity: unknown): { dataRoot: string; profile?: string; overridden?: boolean }; runtime?: AgentRuntimeUnit }) {
+export function createAgentServiceModule(options: { readLocalInstance?(): unknown; readProductIdentity(): unknown; resolveWebProfile(identity: unknown): { dataRoot: string; profile?: string; overridden?: boolean }; excludedActivityConversations?: () => Array<{ workspaceId: string; id: string }>; runtime?: AgentRuntimeUnit }) {
   return {
     id: 'agent-service', requires: [WORKSPACE_APPLICATION, TASK_QUERY_APPLICATION, AGENT_ASSETS_SOURCE_QUERY],
     create(requires: Record<string, any>) {
@@ -186,7 +186,7 @@ export function createAgentServiceModule(options: { readLocalInstance?(): unknow
         try { await active?.then(value=>value.disconnect()); }
         catch(error) { if(error!==initialization.signal.reason)throw error; }
       };
-      const agentHttp = createAgentServiceHttpContribution(resolve, { defaultWorkspace, registeredWorkspaceIds, executionScopeKeys:async()=>{try{return (await (await connect()).scopeCatalog()).scopes.map(value=>value.key);}catch(error){if(error instanceof AgentServiceError&&error.code==='agent_capability_unavailable')return registeredWorkspaceIds();throw error;}}, runtimeStatus, restartRuntime, runtimeAligning, prepareDefaultWorkspace: () => {fs.mkdirSync(defaultWorkspace().rootPath,{recursive:true});} });
+      const agentHttp = createAgentServiceHttpContribution(resolve, { defaultWorkspace, registeredWorkspaceIds, excludedActivityConversations: options.excludedActivityConversations, executionScopeKeys:async()=>{try{return (await (await connect()).scopeCatalog()).scopes.map(value=>value.key);}catch(error){if(error instanceof AgentServiceError&&error.code==='agent_capability_unavailable')return registeredWorkspaceIds();throw error;}}, runtimeStatus, restartRuntime, runtimeAligning, prepareDefaultWorkspace: () => {fs.mkdirSync(defaultWorkspace().rootPath,{recursive:true});} });
       const programmaticHttp = createProgrammaticHttpContribution(resolve, agentHttp, {
         dataRoot: () => profile().dataRoot,
         scopeKeys:async()=>(await (await connect()).scopeCatalog()).scopes.map(value=>value.key),

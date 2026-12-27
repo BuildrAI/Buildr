@@ -1669,7 +1669,7 @@ for (const fail of [false,true]) test(`跨空间原会话收尾后${fail?'部分
  }
  await steps(7);
  const goal=goals.read(app.view().jobs[0].goal);
- controls.actions=[];controls.review={archiveReady:true};
+ controls.lifecycle={goal:goal.id,mode:'finish'};controls.actions=[];controls.review={archiveReady:true};
  if(fail)controls.fail=app.view().jobs[1].conversation;
  app.accept({...input('收尾归档',[scope,other]),goal:goal.id,goalRevision:goal.revision});await steps(10);
  const detail=app.view().messages.slice(-3).map(x=>x.text).join('/');
@@ -1699,7 +1699,7 @@ for(const idle of [false,true])test(`非变更目标${idle?'静置复核':'短�
  app.accept(input());await steps(2);const v=[...views.values()][0];v.run.status='completed';v.revision=randomUUID();await steps(6);
  const goal=goals.read(app.view().jobs[0].goal);
  controls.actions=[];controls.review={archiveReady:true};
- if(idle)t.mock.timers.tick(86400001);else app.accept({...input('收尾归档'),goal:goal.id,goalRevision:goal.revision});
+ if(idle)t.mock.timers.tick(86400001);else { controls.lifecycle={goal:goal.id,mode:'finish'}; app.accept({...input('收尾归档'),goal:goal.id,goalRevision:goal.revision}); }
  await steps(7);
  assert.equal(calls.length,1);assert.equal(goals.read(goal.id).status,'completed',app.view().messages.slice(-3).map(x=>x.text).join('/'));assert.equal(v.hidden,true);
 });
@@ -1708,7 +1708,9 @@ for(const text of ['可以收尾归档吗？','不要归档','仅归档','确认
  controls.review={noChanges:true};app.accept(input());await steps(2);
  const v=[...views.values()][0];v.run.status='completed';v.revision=randomUUID();v.entries.push({sequence:2,kind:'tool'});await steps(6);
  const goal=goals.read(app.view().jobs[0].goal);
- controls.lifecycle={goal:goal.id,mode:text==='仅归档'?'archive':'finish'};controls.actions=[];controls.review={archiveReady:true};
+ // 意图判断交由决策模型：咨询/否定不返回 lifecycle，确认/归档才返回 lifecycle。
+ const decided=['仅归档','确认收尾','收尾归档'].includes(text);
+ controls.lifecycle=decided?{goal:goal.id,mode:text==='仅归档'?'archive':'finish'}:undefined;controls.actions=[];controls.review={archiveReady:true};
  if(text==='确认收尾') controls.onVisibility=(hidden:boolean)=>{if(hidden)app.accept({...input('暂停归档'),mode:'chat',goal:goal.id,goalRevision:goal.revision})};
  app.accept(input(text));await steps(8);
  const success=['仅归档','收尾归档'].includes(text);
@@ -1739,17 +1741,41 @@ test('目标终态先合并再分页，引用取消目标仅讨论，旧版本�
   assert.equal(goals.read(goal.id).status, 'abandoned');
 });
 
-test('多个开放目标不能靠模型猜测短收尾；不能从手动完成绕过归档', async t => {
+test('多个开放目标时短收尾交由决策模型判断并携带未挂目标的共享主聊历史；不能从手动完成绕过归档', async t => {
+  const { app, input, steps, controls, goals, calls, scope, views, prompts } = fixture(t);
+  app.accept(input()); await steps(2);
+  const v = [...views.values()][0]; v.run.status = 'completed'; v.revision = randomUUID(); await steps(6);
+  const goal = goals.read(app.view().jobs[0]!.goal);
+  assert.throws(() => goals.changeStatus(goal.id, { expectedRevision:goal.revision, status:'completed', reason:'完成' }), /跳过/);
+  const closed = goals.create({title:'已结束目标', expected:'不泄漏', workspaceIds:[scope], status:'active'});
+  goals.changeStatus(closed.id, { expectedRevision:closed.revision, status:'abandoned', reason:'已取消' });
+  goals.create({title:'另一个目标', expected:'核实结果', workspaceIds:[scope], status:'active'});
+  // 先发一条不挂目标的普通讨论，模拟用户上一轮在聊收尾结论
+  controls.actions = [];
+  app.accept(input('要不要继续完善，不行就收尾吧')); await steps(4);
+  // 紧接着直接说短词「收尾」：无目标选择且存在多个开放目标，决策模型返回 lifecycle 时应直接受理
+  controls.lifecycle = {goal:goal.id,mode:'finish'}; controls.actions=[]; controls.review={archiveReady:true};
+  app.accept(input('收尾')); await steps(8);
+  const decisionPrompt = prompts.findLast(p => p.includes('"current":[') && p.includes('收尾') && p.includes('lifecycle')) ?? '';
+  assert.match(decisionPrompt, /要不要继续完善，不行就收尾吧/, '共享主聊未挂目标的普通提问应进入决策历史');
+  assert.match(decisionPrompt, /我来核对范围/, '共享主聊未挂目标的普通答复应进入决策历史');
+  assert.doesNotMatch(decisionPrompt, /不泄漏/, '已结束目标不应混入决策上下文');
+  assert.ok(!app.view().messages.some(m=>m.text.includes('已停止本批调度')));
+  assert.equal(goals.read(goal.id).status,'completed');
+  assert.equal(!!v.hidden,true);
+  assert.equal(calls.length,1);
+});
+
+test('决策模型认为收尾目标不明确时正常澄清，不抛停止调度报错', async t => {
   const { app, input, steps, controls, goals, calls, scope } = fixture(t);
   app.accept(input()); await steps(2);
   const goal = goals.read(app.view().jobs[0]!.goal);
-  assert.throws(() => goals.changeStatus(goal.id, { expectedRevision:goal.revision, status:'completed', reason:'完成' }), /跳过/);
   goals.create({title:'另一个目标', expected:'核实结果', workspaceIds:[scope], status:'active'});
-  controls.lifecycle = {goal:goal.id,mode:'finish'}; controls.actions=[];
+  controls.lifecycle = undefined; controls.actions = []; controls.question = '请确认要收尾哪个目标？';
   app.accept(input('收尾')); await steps(5);
   assert.equal(calls.length,1);
   assert.equal(goals.read(goal.id).status,'active');
-  assert.ok(app.view().messages.some(m=>m.text.includes('请明确要收尾的目标')));
+  assert.ok(!app.view().messages.some(m=>m.text.includes('已停止本批调度')));
 });
 
 for (const reused of [false,true]) test(`旧归档仅封存未变化的原会话：${reused}`, async t => {
@@ -1770,7 +1796,7 @@ test('只有用户恢复目标再恢复指定会话才能重新调度，恢复�
   app.accept(input()); await steps(2);
   const v=[...views.values()][0]; v.run.status='completed';v.revision=randomUUID();await steps(6);
   const goal=goals.read(app.view().jobs[0]!.goal);
-  controls.actions=[];controls.review={archiveReady:true};
+  controls.lifecycle={goal:goal.id,mode:'finish'};controls.actions=[];controls.review={archiveReady:true};
   app.accept({...input('收尾归档'),goal:goal.id,goalRevision:goal.revision});await steps(7);
   const closed=goals.read(goal.id), job=app.view().jobs[0]!;
   assert.equal(closed.status,'completed');
@@ -1782,6 +1808,7 @@ test('只有用户恢复目标再恢复指定会话才能重新调度，恢复�
   await assert.rejects(app.restore({...request,revision:active.revision,version:job.version-1}),/核对/);
   await app.restore({...request,revision:active.revision});await steps(5);
   assert.equal(calls.length,1);assert.equal(v.archived,false);
+  controls.lifecycle=undefined;
   controls.actions=[{...action(),kind:'continue',goal:goal.id,task:job.id}];
   app.accept({...input('继续修改'),goal:goal.id,goalRevision:active.revision,task:job.id});await steps(3);
   assert.equal(calls.length,2);assert.equal(app.view().jobs[0]!.conversation,v.id);

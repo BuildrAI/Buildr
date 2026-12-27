@@ -1,3 +1,4 @@
+import { useConversationHost } from '../../integration/ConversationHost';
 import { ConversationExecutionSummary } from './ConversationExecutionSummary.tsx';
 import { conversationModelLabel, conversationModelSourceLabel } from './conversation-model-label.ts';
 import { useAgentConversations } from './AgentConversationsContext.tsx';
@@ -10,6 +11,8 @@ import type { ConversationSummary } from './types.ts';
 
 export function ConversationActivity({workspaces,...popup}:{workspaces:ConversationWorkspace[]}&ActivityPopupControl) {
   const context=useAgentConversations();
+  const surface=useConversationHost().workSurface;
+  const isOrdinary=(row:ConversationSummary)=>!row.assistantManaged&&!surface?.separate(row.workspaceId,row.id);
   const shared=completeActivitySnapshot(context.activityRows,context.activityTotal,context.activityCursor,context.activityCounts,context.activityError);
   const reminder=useConversationReminderPages(context.api,!shared&&Boolean(popup.open)&&!(context.open&&context.view==='history'));
   const fallback=reminderFallbackRows(context.activityRows);
@@ -19,9 +22,9 @@ export function ConversationActivity({workspaces,...popup}:{workspaces:Conversat
   for(const row of [...pending,...running])mergedMap.set(row.workspaceId+':'+row.id,row);
   if(context.conversation){
     const key=context.conversation.workspaceId+':'+context.conversation.id;
-    if(!mergedMap.has(key)&&isActiveConversation(context.conversation))mergedMap.set(key,context.conversation);
+    if(!mergedMap.has(key)&&isOrdinary(context.conversation)&&isActiveConversation(context.conversation))mergedMap.set(key,context.conversation);
   }
-  const rows=[...mergedMap.values()].map(row=>applyConfirmedSeenActivity(row,context.seenActivities,context.conversation,context.activityRows)).filter(isActiveConversation);
+  const rows=[...mergedMap.values()].filter(isOrdinary).map(row=>applyConfirmedSeenActivity(row,context.seenActivities,context.conversation,context.activityRows)).filter(isActiveConversation);
   const reminderError=shared?'':reminder.error;
   const focusPanel=()=>requestAnimationFrame(()=>{document.querySelector<HTMLElement>('#agent-conversation-panel .ac-thread-header button')?.focus();});
   // 专注模式的历史是左侧临时栏：入口只切换栏的显隐，不复用分屏“再次点击收起面板”的语义。
