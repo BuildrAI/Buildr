@@ -2,7 +2,6 @@ import { useConversationHost } from '../../integration/ConversationHost';
 import { settleConversationDraftIds, shouldShowConversationDraft, workspaceConversationDraftIds } from './conversation-draft-presence.ts';
 import { applyConfirmedSeenActivity, executionStatsSignature } from './conversation-seen-hold.ts';
 import { useConversationDraftPresenceDetail, useConversationDraftSubmittedIds } from './useConversationDraftPresence.ts';
-import { ConversationExecutionSummary } from './ConversationExecutionSummary.tsx';
 import { conversationModelSourceLabel, conversationModelLabel } from './conversation-model-label.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Alert, Button, Empty, Tooltip } from 'antd';
@@ -292,12 +291,19 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
         {showBackToConversation&&<Button type="text" icon={<ArrowLeftOutlined/>} aria-label="返回当前对话" title="返回当前对话" onClick={()=>context.setView('conversation')}/>}
         <ScopedSearch label="搜索对话" placeholder="搜索对话" query={query} onQueryChange={setQuery} scopeLabel="对话列表工作空间"
           scope={workspaceId} options={[{value:'',label:'全部工作空间'},...workspaces.map(item=>({value:item.id,label:item.name}))]}
+          extraGroup={stats?.modelExecutions?.length ? {
+            label: error ? '按执行模型筛选（未更新）' : '按执行模型筛选',
+            options: stats.modelExecutions.map(row=>({
+              key: JSON.stringify([row.accountId,row.model]),
+              label: `${conversationModelSourceLabel(row.accountId,context.modelCatalog)} · ${conversationModelLabel(row.model,context.connections,context.modelCatalog,{modelAccountId:row.accountId})}`,
+              selected: model===row.model,
+              onSelect: ()=>setFilter(model===row.model?null:{kind:'model',value:row.model}),
+            })),
+          } : undefined}
           onScopeChange={value=>{setWorkspaceId(value);setFilter(null);}} />
         {!context.open&&<Button type="text" icon={<PlusOutlined/>} aria-label="新建对话" title="新建对话" onClick={()=>context.newConversation({preserveVisibility:true,preserveHistoryView:keepHistoryOpen})}/>}
         {headerAction}
       </div>
-      
-      <ConversationExecutionSummary stats={stats} stale={!!error} filter={filter} onFilter={setFilter} sourceLabel={id=>conversationModelSourceLabel(id,context.modelCatalog)} modelLabel={(id,accountId)=>conversationModelLabel(id,context.connections,context.modelCatalog,{modelAccountId:accountId})}/>
       {filter&&<div className="ac-execution-filter"><span>执行中 · {filter.kind==='model'?modelName(filter.value):filter.value}</span><Button type="link" size="small" onClick={()=>setFilter(null)}>清除筛选</Button></div>}
       {error&&<Alert type="warning" showIcon message={error} action={<Button size="small" onClick={retry}>重试</Button>}/>}
       {surface && <button type="button" className="ac-pinned-surface" aria-pressed={surface.active} onClick={() => {
