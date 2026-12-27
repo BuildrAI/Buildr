@@ -134,8 +134,14 @@ function fixture(t: TestContext) {
       prompts.push(prompt);
       if (conversationId.includes(':answer:')) {
         if (prompt.startsWith('你是 Buildr 答复助手')) {
-          controls.onReport?.();
-          return controls.report ?? JSON.parse(prompt.split('\n').at(-1)!).facts;
+          const data = JSON.parse(prompt.split('\n').at(-1)!);
+          controls.onReport?.(data);
+          if (controls.write) return controls.write(data);
+          if (data.mode === 'incremental') return JSON.stringify({
+            items: data.tasks.map((j: any) => ({ task: j.task, anchor: j.receipt.final, text: j.receipt.final })),
+            conclusion: data.correction ?? data.update,
+          });
+          return controls.report ?? data.facts;
         }
         return '我来核对范围。';
       }
@@ -773,6 +779,234 @@ async function parallelWork(t: TestContext, count = 2) {
   return { ...f, jobs, complete, view, reviews, goal: () => f.goals.read(jobs[0].goal) };
 }
 
+test('选择器先交付、设置后交付：复核保留全部事实，重启后的主聊只展开抽屉与联合验证', async (t) => {
+  const { app, input, action, steps, controls, views, open, goals, prompts, calls } = fixture(t);
+  controls.actions = [
+    { ...action(), taskTitle: '通用模型选择器', brief: '核对快速档与闪电间距' },
+    { ...action(), taskTitle: '助手设置与输入框', brief: '右上角打开抽屉，右下角选模双向同步' },
+  ];
+  app.accept(input('核对快速模式；改造助手设置与选模交互'));
+  await steps(2);
+  const [a, b] = app.view().jobs;
+  const first = '快速档发送 priority，闪电间距 10px。';
+  const second = '右上角打开设置抽屉，可分别配置主聊和任务模型；右下角选模与设置双向同步。';
+  controls.finals = { [a.run!]: first + '仅旧回执中的测试细节', [b.run!]: first + second };
+  controls.report = first;
+  views.get(a.conversation!).run.status = 'completed';
+  await steps(4);
+  assert.equal(app.view().messages.at(-1)?.text, first);
+  const reboot = open();
+  controls.summary = '完整内部摘要：选择器和设置均验证通过';
+  controls.review = { update: '联合验证 116 项通过。' };
+  const writes: any[] = [];
+  controls.write = (data: any) => {
+    writes.push(data);
+    // A valid ID cannot legitimize a paraphrase of the first result.
+    const item = writes.length === 1
+      ? { task: b.id, text: '闪电间距已经调整为 10px。', anchor: '10px' }
+      : { task: b.id, text: first + '\n\n' + second, anchor: '设置抽屉' };
+    return JSON.stringify({ items: [item], conclusion: data.update });
+  };
+  views.get(b.conversation!).run.status = 'completed';
+  for (let i = 0; i < 6; i++) await reboot.step();
+  const review = JSON.parse(prompts.filter((p) => p.includes('"source":"goal_review"')).at(-1)!.split('\n').at(-1)!);
+  assert.deepEqual(review.tasks.map((j: any) => j.receipt.run), [a.run, b.run]);
+  assert.equal(review.tasks[0].feedback, first);
+  assert.equal(writes.length, 2);
+  assert.equal(writes[0].mode, 'incremental');
+  assert.deepEqual(writes[0].alreadySaid, [first]);
+  assert.deepEqual(writes[0].tasks.map((j: any) => j.title), ['助手设置与输入框']);
+  assert.match(writes[0].tasks[0].assignment, /双向同步/);
+  assert.doesNotMatch(JSON.stringify(writes), /仅旧回执|完整内部摘要/);
+  assert.deepEqual(reboot.view().messages.slice(-2).map((m) => m.text), [first, second + '\n\n联合验证 116 项通过。']);
+  assert.equal(goals.read(a.goal).progress, controls.summary);
+  assert.equal(goals.read(a.goal).attention?.kind, 'acceptance');
+  assert.equal(calls.length, 2);
+  assert.ok(!('lastReport' in reboot.view().jobs[0]));
+});
+
+test('已有反馈后仅确认旧结论：不生成答复或内部通知，仍整体登记待验收', async (t) => {
+  const { jobs, app, complete, steps, controls, open, goal, reviews } = await parallelWork(t);
+  complete(0);
+  await steps(4);
+  const before = app.view().messages;
+  let writes = 0;
+  controls.onReport = () => writes++;
+  controls.review = { notify: false, summary: '两边复核一致，无新结论' };
+  complete(1);
+  await steps(5);
+  const reboot = open();
+  await reboot.step();
+  assert.deepEqual(reboot.view().messages, before);
+  assert.ok(reboot.view().jobs.every((j) => j.phase === 'delivered'));
+  assert.equal(reviews().length, 2);
+  assert.equal(goal().attention?.kind, 'acceptance');
+  assert.equal(goal().progress, controls.review.summary);
+  assert.equal(writes, 0);
+  assert.equal(jobs.length, 2);
+});
+
+for (const first of ['silent', 'failed']) test(`首项未实际告知不能算作已反馈：${first}`, async (t) => {
+  const { app, jobs, controls, complete, steps, reviews, goal } = await parallelWork(t);
+  controls.review = { notify: first !== 'silent' };
+  if (first === 'failed') controls.write = () => { throw Error('offline'); };
+  complete(0);
+  await steps(4);
+  delete controls.write;
+  let request: any;
+  controls.onReport = (data: any) => { request = data; };
+  controls.review = { notify: false };
+  controls.report = '两项成果已核实';
+  complete(1);
+  await steps(4);
+  assert.equal(reviews().at(-1).tasks[0].feedback, undefined);
+  assert.equal(request.mode, 'result');
+  assert.deepEqual(request.tasks.map((j: any) => j.task), jobs.map((j) => j.id));
+  assert.equal(app.view().messages.at(-1)?.text, controls.report);
+  assert.equal(goal().attention?.kind, 'acceptance');
+});
+
+test('同目标中间回报也去重；等待决定不被静默策略吞掉', async (t) => {
+  const { app, jobs, complete, controls, steps, goal } = await parallelWork(t, 3);
+  controls.report = '已检查接口';
+  complete(0);
+  await steps(3);
+  const writes: any[] = [];
+  controls.onReport = (data: any) => writes.push(data);
+  controls.finals = { [jobs[1].run!]: '新增刷新恢复' };
+  complete(1);
+  await steps(3);
+  assert.deepEqual(writes[0].alreadySaid, ['已检查接口']);
+  assert.equal(app.view().messages.at(-1)?.text, '新增刷新恢复');
+  controls.review = { verdict: 'wait', notify: false, summary: '需确认权限' };
+  controls.report = '请确认权限';
+  complete(2);
+  await steps(4);
+  assert.equal(writes[1].mode, 'issue');
+  assert.equal(app.view().messages.at(-1)?.text, '请确认权限');
+  assert.ok(!goal().attention);
+});
+
+test('整体交付后续办：已发答复只作背景，新轮明确更正且可主动完整回顾', async (t) => {
+  const { app, controls, views, input, steps, action, goals, prompts, calls } = fixture(t);
+  app.accept(input('确认两个入口是否都支持快速档'));
+  await steps(2);
+  const [job] = app.view().jobs;
+  controls.report = '两个入口都支持快速档。';
+  views.get(job.conversation!).run.status = 'completed';
+  await steps(5);
+  const goal = () => goals.read(job.goal);
+  const before = controls.report;
+  controls.actions = [{ ...action(), kind: 'continue', goal: job.goal, task: job.id, brief: '复查助手入口' }];
+  controls.review = { correction: '更正：助手入口尚未接通。', notify: false };
+  controls.onReport = (data: any) => { controls.last = data; };
+  app.accept({ ...input('再查一下助手入口'), goal: job.goal, goalRevision: goal().revision, task: job.id });
+  await steps(2);
+  const next = views.get(job.conversation!).run.id;
+  assert.notEqual(next, job.run);
+  controls.finals = { [next]: '复查发现只接通普通对话' };
+  await steps(5);
+  assert.deepEqual(controls.last.alreadySaid, [before]);
+  assert.equal(controls.last.tasks[0].receipt.run, next);
+  assert.match(app.view().messages.at(-1)!.text, /只接通普通对话[\s\S]*更正：助手入口尚未接通/);
+  app.accept({ ...input('请完整总结已有成果'), mode: 'chat', goal: job.goal, goalRevision: goal().revision });
+  await steps(2);
+  assert.match(prompts.at(-1)!, /完整回顾/);
+  assert.match(prompts.at(-1)!, /复查发现只接通普通对话/);
+  assert.equal(calls.length, 2);
+});
+
+test('增量整理漏项或伪造证据不发布，重试限一次且不重派', async (t) => {
+  const { app, jobs, controls, steps, complete, goal, calls } = await parallelWork(t, 3);
+  complete(0);
+  await steps(3);
+  let attempts = 0;
+  controls.write = () => JSON.stringify({ items: ++attempts === 1 ? [] : jobs.slice(1).map((j) => ({
+    task: j.id, text: '未核实的推测', anchor: '未核实的推测',
+  })) });
+  controls.summary = '内部摘要不能直接展示';
+  complete(1);
+  complete(2);
+  await steps(6);
+  assert.equal(attempts, 2);
+  assert.equal(calls.length, 3);
+  assert.match(app.view().messages.at(-1)!.text, /查看任务详情/);
+  assert.doesNotMatch(JSON.stringify(app.view().messages), /未核实的推测|内部摘要不能直接展示/);
+  assert.equal(goal().attention?.kind, 'acceptance');
+});
+
+test('增量重写前有新输入：不再生成、不发布也不登记旧反馈', async (t) => {
+  const { app, root, jobs, input, controls, steps, complete } = await parallelWork(t);
+  complete(0);
+  await steps(4);
+  let writes = 0;
+  controls.write = () => {
+    writes++;
+    app.accept(input('先等等'));
+    return '不完整答复';
+  };
+  complete(1);
+  await steps(2);
+  assert.equal(writes, 1);
+  assert.equal(app.view().messages.at(-1)?.text, '先等等');
+  assert.equal(assistantStore(() => root).get(jobs[1].id).lastReport, undefined);
+});
+
+test('旧版单项内联答复重启后只作为去重背景，不再次展开旧回报', async (t) => {
+  const { app, root, jobs, complete, steps, controls, open } = await parallelWork(t);
+  controls.report = '首项已核对';
+  complete(0);
+  await steps(4);
+  const store = assistantStore(() => root);
+  const old = store.get(jobs[0].id);
+  store.save({ ...old, lastReport: undefined, taskDelivery: { run: old.run!, feedback: controls.report } });
+  const reboot = open();
+  controls.finals = { [jobs[1].run!]: '新增支持右侧抽屉' };
+  controls.onReport = (data: any) => { controls.last = data; };
+  complete(1);
+  for (let i = 0; i < 4; i++) await reboot.step();
+  assert.deepEqual(controls.last.alreadySaid, ['首项已核对']);
+  assert.deepEqual(controls.last.tasks.map((j: any) => j.task), [jobs[1].id]);
+  assert.equal(app.view().messages.at(-1)?.text, '新增支持右侧抽屉');
+});
+
+test('要求交付时完整总结：保留早到的已发结果和后续联合证据', async (t) => {
+  const { app, controls, input, action, views, steps, goals } = fixture(t);
+  controls.actions = [action(), { ...action(), brief: '核对设置' }];
+  app.accept(input('分项核查，最后把两项结果完整总结给我'));
+  await steps(2);
+  const [a, b] = app.view().jobs;
+  controls.finals = { [a.run!]: '已核对选择器', [b.run!]: '已核对设置' };
+  controls.report = '第一项完成';
+  views.get(a.conversation!).run.status = 'completed';
+  await steps(3);
+  controls.review = { recap: true, notify: false };
+  controls.onReport = (data: any) => { controls.last = data; };
+  controls.report = '已核对选择器与设置两项成果';
+  views.get(b.conversation!).run.status = 'completed';
+  await steps(5);
+  assert.equal(controls.last.mode, 'recap');
+  assert.deepEqual(controls.last.tasks.map((j: any) => j.receipt.final), Object.values(controls.finals));
+  assert.equal(app.view().messages.at(-1)?.text, controls.report);
+  assert.equal(goals.read(a.goal).attention?.kind, 'acceptance');
+});
+
+test('同一工作空间的另一个目标不继承已发结果', async (t) => {
+  const { app, input, controls, views, steps } = fixture(t);
+  const requests: any[] = [];
+  controls.onReport = (data: any) => requests.push(data);
+  for (const text of ['目标甲', '目标乙']) {
+    app.accept(input(text));
+    await steps(2);
+    const job = app.view().jobs.at(-1)!;
+    views.get(job.conversation!).run.status = 'completed';
+    await steps(4);
+  }
+  assert.equal(requests.length, 2);
+  assert.notEqual(requests[0].goalId, requests[1].goalId);
+  assert.ok(requests.every((r) => r.mode === 'result' && !r.alreadySaid));
+});
+
 test('同目标错峰：第二项先反馈，重启不重报，第三项只问缺口，第一项仍能独立交付', async (t) => {
   const { jobs, complete, app, controls, steps, open, reviews, goal, calls } = await parallelWork(t, 3);
   const revision = goal().revision;
@@ -794,6 +1028,7 @@ test('同目标错峰：第二项先反馈，重启不重报，第三项只问�
   assert.equal(reboot.view().messages.at(-1)?.text, controls.summary);
   controls.verdict = 'deliver';
   controls.summary = '草稿可恢复';
+  controls.finals = { [jobs[0].run!]: controls.summary };
   complete(0);
   for (let i = 0; i < 5; i++) await reboot.step();
   assert.deepEqual(reboot.view().jobs.map((j) => j.phase), ['delivered', 'delivered', 'blocked']);
@@ -823,6 +1058,7 @@ test('等待审批不挡补办；原轮只反馈一次，最后按全体证据�
   assert.equal(app.view().jobs[0].phase, 'delivered');
   assert.ok(!goal().attention);
   controls.summary = '联合核对通过';
+  controls.finals = { [jobs[1].run!]: controls.summary };
   slow.requests = [];
   complete(1);
   await steps(6);

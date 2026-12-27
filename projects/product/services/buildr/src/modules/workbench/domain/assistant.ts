@@ -63,7 +63,9 @@ export type Job = {
   assignedRevision?: number;
   replacedBy?: string;
   goalSummary?: string;
-  // Task-only delivery is not a goal verdict. Keep the actual feedback for the final report.
+  // A result message can cover several tasks. A later run keeps the link as context only.
+  lastReport?: { run: string; messageId: string };
+  // Task-only delivery is not a goal verdict. Older records stored the reply inline.
   taskDelivery?: { run: string; feedback?: string };
   waitingFor?: string;
   runRequests?: string[];

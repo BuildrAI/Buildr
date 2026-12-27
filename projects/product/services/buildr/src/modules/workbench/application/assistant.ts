@@ -159,6 +159,7 @@ export function createAssistant(
           readOnlyRun,
           goalSummary,
           taskDelivery,
+          lastReport,
           waitingFor,
           ...job
         }) => ({

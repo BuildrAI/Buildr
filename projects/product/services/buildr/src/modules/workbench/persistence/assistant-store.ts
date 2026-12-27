@@ -52,7 +52,7 @@ export function assistantStore(root: () => string) {
     (hasReceipts(db) ? Number(db.prepare('SELECT max(rowid) AS n FROM assistant_receipts').get()!.n ?? 0) : 0);
   function append(db: DatabaseSync, item: Partial<Event> & { text: string }) {
     const event = { id: randomUUID(), at: Date.now(), role: 'notice', ...item };
-    db.prepare('INSERT OR IGNORE INTO messages (id,body) VALUES (?,?)').run(event.id, JSON.stringify(event));
+    return db.prepare('INSERT OR IGNORE INTO messages (id,body) VALUES (?,?)').run(event.id, JSON.stringify(event));
   }
   function save(db: DatabaseSync, job: Job) {
     const body = JSON.stringify({ ...job, version: job.version + 1, updated: Date.now() });
@@ -425,6 +425,7 @@ export function assistantStore(root: () => string) {
       observed: Job[],
       updates: Job[],
       note: {
+        id?: string;
         goal: string;
         task: string;
         text: string;
@@ -453,7 +454,10 @@ export function assistantStore(root: () => string) {
           return false;
         beforeSave?.();
         for (const job of updates) save(db, job);
-        if (note.text) append(db, note);
+        if (note.text) {
+          // Do not commit a job's feedback pointer if the corresponding result was not inserted.
+          requireThat(append(db, note).changes, '答复已变化。', 409);
+        }
         return true;
       });
     },
