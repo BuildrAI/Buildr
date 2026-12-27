@@ -106,7 +106,7 @@ function CacheCaption({ visible, revision }: { visible: boolean; revision?: stri
   return (
     <Popover
       placement="top"
-      trigger={['hover', 'click']}
+      trigger={window.matchMedia('(hover: hover)').matches ? ['hover', 'click'] : 'click'}
       content={
         <div className="bot-cache-summary">
           <div>最近一小时缓存命中率</div>
