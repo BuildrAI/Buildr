@@ -68,3 +68,27 @@ test('工作空间签名隔离其他分组，忽略正文增量并保留排序�
   assert.notEqual(after.get('one'),before.get('one'));assert.equal(after.get('two'),before.get('two'));
   assert.equal(activityWorkspaceSignatures([rows[1]]).has('one'),false);
 });
+
+test('普通分组在分页前排除助手，刷新及切回后仍按可展示数量取首批', async () => {
+  const {excludeAssistantFromHistory, HISTORY_GROUP_LIMIT} = await import('../../src/features/agent-conversations/conversation-history-groups.ts');
+  const signal = new AbortController().signal;
+  for (const total of [0, 1, 2, 3, 4, 5, 6, 20]) {
+    const ordinary = Array.from({length: total}, (_, i) => ({workspaceId: 'w', id: String(i)}));
+    const managed = Array.from({length: 4}, (_, i) => ({workspaceId: 'w', id: `assistant-${i}`}));
+    const first = async (...scope) => {
+      const rows = excludeAssistantFromHistory(...scope) ? ordinary : [...managed, ...ordinary];
+      return readConversationHistoryWindow(async ({limit}) => ({total: rows.length, conversations: rows.slice(0, limit),
+        nextCursor: rows.length > limit ? rows[limit - 1].id : undefined}), HISTORY_GROUP_LIMIT, signal);
+    };
+    const page = await first(true, '', false);
+    assert.deepEqual(page.conversations, ordinary.slice(0, 5));
+    assert.equal(page.total, total);
+    assert.equal(page.nextCursor, total > 5 ? '4' : undefined);
+    managed.reverse();
+    assert.deepEqual(await first(true, '', false), page);
+    for (const scope of [[true, 'match', false], [true, '', true], [true, '', false, 'agent'], [true, '', false, undefined, 'model'], [false, '', false]]) {
+      assert.equal((await first(...scope)).conversations[0], managed[0]);
+      assert.deepEqual(await first(true, '', false), page);
+    }
+  }
+});

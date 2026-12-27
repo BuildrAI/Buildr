@@ -1,6 +1,12 @@
 export const DEFAULT_HISTORY_GROUP = '@default';
 export const HISTORY_GROUP_LIMIT = 5;
 export const HISTORY_GROUP_BATCH = 10;
+
+// Apply the host's ordinary-list exclusion before counting and paging, not just when rendering rows.
+export function excludeAssistantFromHistory(hasSurface: boolean, query: string, hidden: boolean, agent?: string, model?: string): boolean {
+  return hasSurface && !query.trim() && !hidden && !agent && !model;
+}
+
 type Reader = Pick<Storage, 'getItem'>;
 type Writer = Pick<Storage, 'setItem'>;
 const preferenceListeners = new Set<(order: string[]) => void>();

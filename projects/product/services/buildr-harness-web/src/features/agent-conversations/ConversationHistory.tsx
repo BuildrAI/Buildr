@@ -13,7 +13,7 @@ import { activityState, sendActivity, conversationMetadata, copyConversationIdTi
 import type { ExecutionFilter } from './ConversationExecutionStats.tsx';
 import { ScopedSearch } from '../../workbench/ui/ScopedSearch.tsx';
 import { CopyButton } from '../../components/CopyButton.tsx';
-import { DEFAULT_HISTORY_GROUP, historyGroupOrder, moveHistoryGroup, writeHistoryGroupPreference } from './conversation-history-groups.ts';
+import { DEFAULT_HISTORY_GROUP, excludeAssistantFromHistory, historyGroupOrder, moveHistoryGroup, writeHistoryGroupPreference } from './conversation-history-groups.ts';
 import { useHistoryGroupPreference } from './useHistoryGroupPreference.ts';
 import type { ConversationSummary } from './types.ts';
 import { conversationChildIndent, type ConversationHistoryBranch } from './conversation-children.ts';
@@ -234,8 +234,9 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   },[scopeKey]);
   const modelName=(id:string)=>conversationModelLabel(id,context.connections,context.modelCatalog);
   const workspaceName=(id:string)=>id===DEFAULT_HISTORY_GROUP?'默认':workspaces.find(item=>item.id===id)?.name||id;
+  const excludeAssistantManaged=excludeAssistantFromHistory(Boolean(surface),searchQuery,hidden,agent,model);
   const renderRow=(row:ConversationSummary,depth:number,branch?:ConversationHistoryBranch,toggle?:()=>void)=>{
-    if (surface?.separate(row.workspaceId,row.id) && !searchQuery && !hidden && !filter) return null;
+    if (excludeAssistantManaged && surface?.separate(row.workspaceId,row.id)) return null;
     const meta=conversationMetadata(row,undefined,row.run?.model?conversationModelLabel(row.run.model,context.connections,context.modelCatalog,{modelAccountId:row.run.modelAccountId}):undefined);
     const openRow=()=>{dismissRowTooltips();context.setSettings(false);void context.openConversation(row.workspaceId,row.id,{preserveVisibility:true,preserveHistoryView:keepHistoryOpen});};
     return <div key={row.workspaceId+':'+row.id} style={conversationChildIndent(depth)} className={'ac-history-row'+(depth?' ac-conversation-child-row':'')+(!surface?.active&&context.scope?.workspaceId===row.workspaceId&&context.scope.conversationId===row.id?' is-selected':'')}>
@@ -265,7 +266,7 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
     if(index>=movable.length-1)return;
     reorder(id,movable[index+2]??'end');
   };
-  const sortGroup=(id:string)=><ConversationHistoryGroup key={id+scopeKey} workspaceId={id} name={workspaceName(id)} query={searchQuery} hidden={hidden} agent={agent} model={model} draftConversationIds={workspaceConversationDraftIds(id,settledDraftIds,presence,activeEditingScope)} activeViewingId={activeEditingScope?.workspaceId===id?activeEditingScope.conversationId:null} selectedId={context.scope?.workspaceId===id?context.scope.conversationId:undefined} renderRow={renderRow} onResult={reportGroup}
+  const sortGroup=(id:string)=><ConversationHistoryGroup key={id+scopeKey} workspaceId={id} name={workspaceName(id)} query={searchQuery} hidden={hidden} excludeAssistantManaged={excludeAssistantManaged} agent={agent} model={model} draftConversationIds={workspaceConversationDraftIds(id,settledDraftIds,presence,activeEditingScope)} activeViewingId={activeEditingScope?.workspaceId===id?activeEditingScope.conversationId:null} selectedId={context.scope?.workspaceId===id?context.scope.conversationId:undefined} renderRow={renderRow} onResult={reportGroup}
     onNew={!hidden?()=>{
       context.setSettings(false);
       context.newConversation({scope:{workspaceId:id},preserveVisibility:true,preserveHistoryView:keepHistoryOpen});
