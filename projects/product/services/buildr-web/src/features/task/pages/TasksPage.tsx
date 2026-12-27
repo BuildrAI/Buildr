@@ -61,6 +61,7 @@ export function TasksPage() {
   const grouped = searchParams.get('group') === 'project';
   const [filterOpen, setFilterOpen] = useState(false);
   const [draftStatus, setDraftStatus] = useState<TaskStatusFilter>('open');
+  const [draftProject, setDraftProject] = useState('');
   const [draftService, setDraftService] = useState('');
   const [draftHasChildren, setDraftHasChildren] = useState<BooleanFilter>('all');
   const [draftRetrospectiveState, setDraftRetrospectiveState] = useState<RetrospectiveFilter>('all');
@@ -81,8 +82,8 @@ export function TasksPage() {
 
   const listContexts = useTaskListContexts(workspaceId, tasks, revision);
 
-  const draftServiceOptions = project
-    ? filterServices.filter((item) => item.startsWith(`${project}/`))
+  const draftServiceOptions = draftProject
+    ? filterServices.filter((item) => item.startsWith(`${draftProject}/`))
     : filterServices;
 
   const filtersActive = Boolean(query) || status !== 'open' || Boolean(project) || Boolean(service)
@@ -90,6 +91,7 @@ export function TasksPage() {
 
   const syncFilterDraft = () => {
     setDraftStatus(status);
+    setDraftProject(project);
     setDraftService(service);
     setDraftHasChildren(hasChildren);
     setDraftRetrospectiveState(retrospectiveState);
@@ -97,6 +99,7 @@ export function TasksPage() {
 
   const resetFilterDraft = () => {
     setDraftStatus('open');
+    setDraftProject('');
     setDraftService('');
     setDraftHasChildren('all');
     setDraftRetrospectiveState('all');
@@ -111,7 +114,7 @@ export function TasksPage() {
   };
 
   const applyFilterDraft = () => {
-    updateFilters({ status: draftStatus, service: draftService, type: draftHasChildren, retrospective: draftRetrospectiveState });
+    updateFilters({ status: draftStatus, project: draftProject, service: draftService, type: draftHasChildren, retrospective: draftRetrospectiveState });
     setFilterOpen(false);
   };
 
@@ -199,6 +202,25 @@ export function TasksPage() {
             ]}
           />
         </Form.Item>
+        <Form.Item label="项目">
+          <Select
+            id="task-filter-project"
+            popupMatchSelectWidth
+            getPopupContainer={() => document.getElementById('task-filter-popover') || document.body}
+            value={draftProject || 'all'}
+            onChange={(next) => {
+              setDraftProject(next === 'all' ? '' : next);
+              setDraftService('');
+            }}
+            options={[
+              { value: 'all', label: '全部项目' },
+              ...filterProjects.map((item) => ({
+                value: item,
+                label: projectOptionLabel(item, projectNames),
+              })),
+            ]}
+          />
+        </Form.Item>
         <Form.Item label="服务">
           <Select
             id="task-filter-service"
@@ -278,11 +300,14 @@ export function TasksPage() {
           <div className="task-list-tools">
             <RefreshButton id="task-list-refresh" stableLoading label="刷新任务列表" loading={loading} onClick={() => void reload()} />
             {filtersActive && <Button id="task-filter-reset" type="text" onClick={resetFilters}>重置筛选</Button>}
-
+            <TaskFilters open={filterOpen} active={filtersActive} content={filterPopup} onOpenChange={(open) => {
+                if (open) syncFilterDraft();
+                setFilterOpen(open);
+              }} />
           </div>
         </div>
         <TaskStatusTabs status={status}
-          options={([['open', '未结束'], ['active', '进行中'], ['todo', '待办'], ['completed', '已完成'], ['all', '全部'], ...(status === 'abandoned' ? [['abandoned', '已放弃'] as const] : [])] as const)}
+          options={([['open', '未结束'], ['active', '进行中'], ['todo', '待办'], ['completed', '已完成'], ['all', '全部']] as const)}
           onChange={value => updateFilters({ status: value })} />
         <div className="task-workbench-filterline">
         <Input
@@ -291,16 +316,12 @@ export function TasksPage() {
           type="search"
           allowClear
           autoComplete="off"
-          aria-label="搜索任务" placeholder="搜索标题、目标或 #编号"
+          placeholder="搜索标题、目标或编号"
           value={q}
           onChange={(event) => setQ(event.target.value)}
         />
         <Select id="task-project-quick-filter" aria-label="筛选项目" value={project || 'all'} onChange={(value) => updateFilters({ project: value === 'all' ? '' : value, service: '' })} options={[{ value: 'all', label: '全部项目' }, ...filterProjects.map((value) => ({ value, label: projectOptionLabel(value, projectNames) }))]} />
-            <TaskFilters open={filterOpen} active={filtersActive} content={filterPopup} onOpenChange={(open) => {
-                if (open) syncFilterDraft();
-                setFilterOpen(open);
-              }} />
-        <Button id="task-group-toggle" aria-pressed={grouped} onClick={() => updateFilters({ group: grouped ? '' : 'project' })}>按项目分组</Button>
+        <Button id="task-group-toggle" onClick={() => updateFilters({ group: grouped ? '' : 'project' })}>{grouped ? '按项目分组' : '不分组'}</Button>
         </div>
         <span id="task-search-hint" className={`task-search-hint${queryMessage ? ' visible' : ''}`} role="status">{queryMessage}</span>
       </section>
@@ -324,7 +345,7 @@ export function TasksPage() {
                 || (totalTaskCount === 0
                   ? '当前工作空间还没有正式任务记录。可以提出一个目标，交给智能体（Agent）开始。'
                   : '当前筛选没有匹配任务。')}
-            >{totalTaskCount > 0 && filtersActive && !errorMessage && <Button onClick={resetFilters}>清除筛选</Button>}</Empty>
+            />
           ) : null}
         </div>
       </section>

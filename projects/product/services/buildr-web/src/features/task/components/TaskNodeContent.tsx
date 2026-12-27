@@ -1,6 +1,6 @@
 import { prototypeEntries, prototypeSourceLabel, type UiPrototypeData } from './prototype-content';
 import type { ReactNode } from 'react';
-import { Alert, Menu, Select, Spin, type MenuProps } from 'antd';
+import { Alert, Menu, Spin, type MenuProps } from 'antd';
 import type { TaskRecord } from '../../../../build/generated/task-dto';
 import type { TaskWorkContext } from '../../../../build/generated/workbench-dto';
 import type { ReviewsResponse, VerificationResponse } from '../../../../build/generated/task-professional-http-dto';
@@ -40,7 +40,7 @@ export function TaskNodeContent({ selected, record, documents, changes, changesL
       label:<span className="task-review-nav-label"><span>第 {records.length-index} 次<span className={entry.result.conclusion.outcome === 'accepted' ? 'task-review-outcome accepted' : 'task-review-outcome'}>{entry.result.conclusion.outcome === 'accepted' ? '通过' : '需修改'}</span></span><small>{new Date(entry.result.completedAt).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})}{index === 0 ? ' · 最新' : ''}</small></span>,
       target:{kind:'review',title,reviewType,digest:entry.resultDigest},
     }));
-    if (selected === 'implementation') options.push({key:'verification',label:`开发验证报告 · ${verification?.slot.report ? '已有结果' : absentLabel('verification')}`,target:{kind:'verification',title:'开发验证'}});
+    if (selected === 'implementation') options.push({key:'verification',label:`开发验证 · ${verification?.slot.report ? '已有结果' : absentLabel('verification')}`,target:{kind:'verification',title:'开发验证'}});
   }
   if (selected === 'closeout') {
     // 常驻「用户确认」目录项已移除：验收入口由后续真实设计决定，当前收尾只展示交付结果与适用内容。
@@ -66,12 +66,9 @@ export function TaskNodeContent({ selected, record, documents, changes, changesL
   const loading = waitingForChanges || waitingForMaterials || (active?.target.kind === 'review' ? reviewLoading && !reviews : active?.target.kind === 'verification' ? verificationLoading && !verification : false);
   const readingMaterial = active?.target.kind === 'material';
   const error = active?.target.kind === 'review' ? reviewError : active?.target.kind === 'verification' ? verificationError : active?.target.kind === 'prototype' ? prototypeError : null;
-  const directory = options.length > 1 || selected === 'design' || selected === 'implementation';
+  const directory = options.length > 1 || selected === 'design' || selected === 'implementation' || selected === 'closeout';
   return <section id="task-node-content" className={`task-node-content${directory ? ' task-node-with-directory' : ''}`} aria-label="所选节点内容">
-    {directory && <nav className="task-node-directory" aria-label="节点内容目录">
-      <Select className="task-directory-select" aria-label="选择阅读内容" value={active?.key} onChange={key => onChoose(selected,key)}
-        options={options.map(item => ({value:item.key, label:<>{item.group && `${item.group} · `}{item.label}</>}))} />
-      <Menu mode="inline" selectedKeys={active ? [active.key] : []} items={items} onClick={({key}) => onChoose(selected,key)} /></nav>}
+    {directory && <nav className="task-node-directory" aria-label="节点内容目录"><Menu mode="inline" selectedKeys={active ? [active.key] : []} items={items} onClick={({key}) => onChoose(selected,key)} /></nav>}
     <div className="task-node-reading">
       {missingPrototype && <Alert type="info" message="上次选择的原型页面已变化，已显示当前可用内容。" />}
       {error && <Alert type="warning" message={error} />}

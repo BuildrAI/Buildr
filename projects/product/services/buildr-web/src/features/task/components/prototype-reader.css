@@ -13,7 +13,7 @@
 .prototype-source { border:0; background:transparent; padding:0; color:var(--soft-muted); font-size:var(--font-size-secondary); margin-bottom:12px; overflow-wrap:anywhere; }
 .prototype-reading-layout { position:relative; display:flex; gap:16px; min-height:480px; margin-top:12px; }
 .prototype-canvas { min-width:0; flex:1; }
-.prototype-viewport { height:max(280px,calc(100dvh - 150px)); overflow:hidden; border:1px solid var(--soft-line); border-radius:8px; }
+.prototype-viewport { height:max(740px,calc(100vh - 150px)); overflow:hidden; border:1px solid var(--soft-line); border-radius:8px; }
 .prototype-canvas iframe { width:100%; height:100%; border:1px solid var(--soft-line); border-radius:8px; background:white; display:block; }
 .prototype-standalone { padding:16px; min-height:100vh; background:var(--soft-surface); display:grid; grid-template-columns:156px minmax(0,1fr); gap:16px; }
 .prototype-standalone nav { border-right:1px solid var(--soft-line); padding-right:16px; }
@@ -27,11 +27,3 @@
 }
 
 .prototype-reading-layout > .side-reading.is-pinned { flex-basis:280px; width:280px; }
-
-.task-node-reading:has(.prototype-viewport) { container: prototype-pane / size; }
-.task-node-reading .prototype-reading-layout { min-height:0; }
-.task-node-reading .prototype-viewport { height:max(240px,calc(100cqh - 84px)); }
-.task-node-reading .prototype-toolbar { position:sticky; top:0; background:var(--soft-surface,#fff); z-index:1; flex-wrap:wrap; }
-@container prototype-pane (max-width:600px) {
-  .task-node-reading .prototype-toolbar-actions { flex-wrap:wrap; max-width:100%; }
-}
