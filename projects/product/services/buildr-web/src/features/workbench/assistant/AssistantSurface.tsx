@@ -796,7 +796,11 @@ function Assistant({
       }
       if (prior?.snapshot === snapshot && prior.key !== key)
         throw Error('发送配置或目标版本已变化，请核对并修改草稿后再发送。');
-      await outbox.enqueue(queued(prior?.key === key ? prior.id : crypto.randomUUID(), body, files));
+      const id = prior?.key === key ? prior.id : crypto.randomUUID();
+      await outbox.enqueue(queued(id, body, files), () => {
+        attempt.current = { id, key, snapshot };
+        storageFail(!saveDraft(webProfile(), { ...current, attempt: attempt.current }));
+      });
       writeOptionalPreference(prefs, JSON.stringify(options));
       clearSent();
       requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());

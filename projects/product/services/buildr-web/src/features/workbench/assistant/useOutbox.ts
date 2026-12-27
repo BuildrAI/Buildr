@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { received, sendMessage, uploadAttachment, type Message } from './api';
-import { deliver, lifetime, outbox, type Pending } from './outbox';
+import { deliver, enqueueOrSend, lifetime, outbox, type Pending } from './outbox';
 
 export function useOutbox(profile: string, refresh: () => Promise<void>, messages: Message[]) {
   const latest = useRef(refresh);
@@ -8,6 +8,7 @@ export function useOutbox(profile: string, refresh: () => Promise<void>, message
   const [box] = useState(() => outbox(profile));
   const [items, set] = useState<Pending[]>([]);
   const [error, report] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
   const [bus] = useState(() => new EventTarget());
   const wake = () => bus.dispatchEvent(new Event('wake'));
   useEffect(() => {
@@ -52,6 +53,7 @@ export function useOutbox(profile: string, refresh: () => Promise<void>, message
       let delay = 0;
       try {
         const rows = await load();
+        if (live) setUnavailable(false);
         if (!rows.some((row) => row.phase !== 'failed')) return;
         delay = 3000;
         const processNext = async () => {
@@ -78,7 +80,7 @@ export function useOutbox(profile: string, refresh: () => Promise<void>, message
           await navigator.locks.request(box.name, { ifAvailable: true }, (lock) => (lock ? processNext() : undefined));
         else await processNext();
       } catch {
-        report('无法读取待发送消息，请检查浏览器存储后刷新。');
+        if (live) setUnavailable(true);
         delay = 5000;
       } finally {
         running = false;
@@ -88,12 +90,12 @@ export function useOutbox(profile: string, refresh: () => Promise<void>, message
     }
     function local() {
       channel?.postMessage(null);
-      void load().catch(() => report('无法读取待发送消息。'));
+      void load().catch(() => setUnavailable(true));
       void drain();
     }
     if (channel)
       channel.onmessage = () => {
-        void load().catch(() => report('无法读取待发送消息。'));
+        void load().catch(() => setUnavailable(true));
         void drain();
       };
     bus.addEventListener('wake', local);
@@ -109,12 +111,9 @@ export function useOutbox(profile: string, refresh: () => Promise<void>, message
       window.removeEventListener('pageshow', drain);
     };
   }, [box, bus]);
-  async function enqueue(item: Pending) {
-    try {
-      await box.add(item);
-    } catch {
-      throw Error('无法保存待发消息，未发送。请检查本机存储空间。');
-    }
+  async function enqueue(item: Pending, remember: () => void) {
+    const persisted = await enqueueOrSend(item, box.add, { received, send: sendMessage, upload: uploadAttachment }, remember);
+    if (!persisted) return;
     set((rows) => (rows.some((row) => row.id === item.id) ? rows : [...rows, item]));
     wake();
   }
@@ -132,5 +131,5 @@ export function useOutbox(profile: string, refresh: () => Promise<void>, message
       report('未能更新待发送消息，请刷新核对。');
     }
   }
-  return { items, error, enqueue, action };
+  return { items, error: error || (unavailable ? '待发队列暂不可用，正在自动恢复。' : ''), enqueue, action };
 }

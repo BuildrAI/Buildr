@@ -1,3 +1,4 @@
+import { localStore } from './localStore.ts';
 import type { Goal } from './api';
 export type Attachment = { id: string; file: File; name: string; size: number; mimeType: string };
 export type FileRef = Omit<Attachment, 'file'>;
@@ -40,19 +41,12 @@ export function saveDraft(profile: string, value: Draft) {
 
 // Never put original bytes into synchronous Web Storage. Session entries only
 // reference random file ids. Sweep leftovers from closed tabs on the next open.
-let database: Promise<IDBDatabase> | undefined;
-function open() {
-  return (database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('buildr-assistant-drafts', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('files').createIndex('saved', 'saved');
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
-  }));
-}
+const start = localStore('buildr-assistant-drafts', 'files', (db) =>
+  db.createObjectStore('files').createIndex('saved', 'saved'),
+);
 export async function changeFiles(add: Attachment[], remove: string[]) {
-  const db = await open();
+  const tx = await start('readwrite');
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction('files', 'readwrite');
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error);
     const store = tx.objectStore('files');
@@ -69,12 +63,12 @@ export async function changeFiles(add: Attachment[], remove: string[]) {
   });
 }
 export async function restoreFiles(refs: FileRef[]) {
-  const db = await open();
+  const tx = await start('readonly');
   return Promise.all(
     refs.map(
       (ref) =>
         new Promise<Attachment>((resolve, reject) => {
-          const req = db.transaction('files').objectStore('files').get(ref.id);
+          const req = tx.objectStore('files').get(ref.id);
           req.onerror = () => reject(req.error);
           req.onsuccess = () => {
             const file = req.result?.file;

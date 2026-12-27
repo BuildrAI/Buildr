@@ -1,5 +1,6 @@
+import { localStore } from './localStore.ts';
 import type { Attachment } from './draft';
-import { interrupted, trace } from './recovery.ts';
+import { interrupted, recover, trace } from './recovery.ts';
 
 export type Pending = {
   id: string;
@@ -23,20 +24,15 @@ export function queued(id: string, body: Pending['body'], files: Attachment[]): 
 // A cancellation in any tab invalidates even an upload already in progress.
 export function outbox(profile: string) {
   const name = 'buildr.assistant.outbox.v1:' + profile;
-  let connection: Promise<IDBDatabase> | undefined;
+  const start = localStore(name, 'messages', (db) =>
+    db.createObjectStore('messages', { keyPath: 'id' }).createIndex('created', 'created'),
+  );
   async function transaction<T>(
     mode: IDBTransactionMode,
     run: (store: IDBObjectStore, result: (value: T) => void) => void,
   ) {
-    const db = await (connection ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open(name, 1);
-      req.onupgradeneeded = () =>
-        req.result.createObjectStore('messages', { keyPath: 'id' }).createIndex('created', 'created');
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    }));
+    const tx = await start(mode);
     return new Promise<T>((resolve, reject) => {
-      const tx = db.transaction('messages', mode);
       let value: T;
       tx.oncomplete = () => resolve(value);
       tx.onabort = () => reject(tx.error);
@@ -74,6 +70,22 @@ type Transport = {
   upload: (file: Attachment) => Promise<void>;
   send: (id: string, body: object) => Promise<void>;
 };
+// On failure the composer still owns the original draft, not a volatile queue.
+export async function enqueueOrSend(item: Pending, add: ReturnType<typeof outbox>['add'], api: Transport, remember: () => void) {
+  try {
+    await add(item);
+    return true;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'ConstraintError')
+      throw Error('这条消息已在待发队列中，请核对发送状态。');
+  }
+  remember();
+  if (await api.received(item.id)) return false;
+  for (const file of item.files) await recover(() => api.upload(file));
+  await recover(() => api.send(item.id, item.body), () => api.received(item.id));
+  return false;
+}
+
 export async function deliver(item: Pending, change: ReturnType<typeof outbox>['change'], api: Transport) {
   async function update(patch: Partial<Pending>) {
     const next = { ...item, ...patch, version: item.version + 1 };

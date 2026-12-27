@@ -181,3 +181,42 @@ test('未确认回执不重放，过期不投递，明确拒绝保留原件', as
   assert.equal(q.row.files.length, 2);
   assert.equal(q.row.error, '目标版本变化');
 });
+
+import { enqueueOrSend, outbox } from '../src/features/workbench/assistant/outbox.ts';
+
+test('同页打开失败、连接关闭后可重新入队', async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  t.after(() => original ? Object.defineProperty(globalThis, 'indexedDB', original) : delete globalThis.indexedDB);
+  let opens = 0, writes = 0;
+  globalThis.indexedDB = { open() {
+    const n = ++opens;
+    const req = { result: { close() {}, transaction() {
+      if (n === 2 && writes) throw new DOMException('closed', 'InvalidStateError');
+      const tx = { objectStore: () => ({ add() { writes++; } }) };
+      setImmediate(() => tx.oncomplete());
+      return tx;
+    } } };
+    queueMicrotask(() => n === 1 ? req.onerror() : req.onsuccess());
+    return req;
+  } };
+  const box = outbox('test');
+  for (const id of ['first', 'second']) await box.add(queued(id, { text: id }, []));
+  assert.deepEqual([opens, writes], [3, 2]);
+});
+
+test('队列不可写保留附件和身份，丢回执后不重发', async () => {
+  const item = queued('same', { text: 'test' }, [{ id: 'image' }]);
+  const events = [];
+  const api = {
+    received: async id => events.includes('send:' + id),
+    upload: async file => events.push(file.id),
+    send: async id => { events.push('send:' + id); offline(); },
+  };
+  const failed = async () => { throw new DOMException('abort', 'QuotaExceededError'); };
+  assert.equal(await enqueueOrSend(item, failed, api, () => events.push('draft')), false);
+  assert.deepEqual(events, ['draft', 'image', 'send:same']);
+  assert.equal(await enqueueOrSend(item, immediate, api, assert.fail), true);
+  await assert.rejects(enqueueOrSend(item, async () => { throw new DOMException('', 'ConstraintError'); }, api, assert.fail), /已在待发/);
+  await assert.rejects(enqueueOrSend(item, failed, { ...api, received: offline }, immediate), /fetch/);
+  assert.equal(events.length, 3);
+});
