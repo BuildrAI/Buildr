@@ -29,6 +29,12 @@
   flex: 1;
   overflow: hidden;
 }
+.bot-main {
+  background: #f7f8fa;
+}
+.bot-main > .bot-bar {
+  background: #fff;
+}
 .bot-panel {
   background: #f8faf9;
 }
@@ -240,19 +246,32 @@
   pointer-events: none;
 }
 .bot-message:is(.user, .assistant) {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid #dfe4eb;
+  border-radius: 12px;
+  background: #fff;
+  color: #252b34;
   font-size: var(--font-size-reading);
-  line-height: 1.8;
+  line-height: 1.7;
 }
 .bot-message.assistant {
-  padding: 0;
+  padding: 10px 14px;
 }
 .bot-message.assistant .development-markdown {
+  color: inherit;
   font-size: inherit;
   line-height: inherit;
-  gap: 12px;
+  gap: 10px;
 }
 .bot-message.assistant .development-markdown :is(ul, ol) {
-  gap: 6px;
+  gap: 4px;
+  padding-inline-start: 1.55em;
+}
+.bot-message.assistant .development-markdown :is(h4, h5, h6, strong) {
+  color: #171e28;
+  font-weight: 700;
 }
 .bot-message.assistant .development-markdown :is(h4, h5, h6) {
   font-size: var(--font-size-subheading);
@@ -264,6 +283,20 @@
 }
 .bot-message.assistant .development-markdown > :first-child {
   margin-top: 0;
+}
+.bot-message.assistant .development-markdown :not(pre) > code {
+  background: #eef0f3;
+}
+.bot-message.assistant .development-markdown table {
+  font-size: var(--font-size-body);
+}
+.bot-message.assistant .development-markdown :is(th, td) {
+  padding: 8px 10px;
+  border-color: #dfe4eb;
+}
+.bot-message.assistant .development-markdown th {
+  background: #f6f7f9;
+  color: #202631;
 }
 .bot-message .bot-source {
   display: block;
@@ -277,17 +310,18 @@
   font-size: var(--font-size-secondary);
 }
 .bot-message.user {
-  box-sizing: border-box;
   max-width: 78%;
   margin-left: auto;
-  width: fit-content;
-  background: #eff5f2;
   padding: 11px 15px;
-  border-radius: 12px 12px 4px 12px;
   white-space: pre-wrap;
 }
 @container assistant-feed (max-width: 540px) {
   .bot-message.user { max-width: 90%; }
+  .bot-message.assistant { padding: 10px 12px; }
+  .bot-message.assistant .markdown-table-scroll :is(th, td) {
+    min-width: 5.5em;
+    padding: 6px 8px;
+  }
 }
 .bot-message-attachments {
   white-space: normal;
@@ -715,7 +749,7 @@
 .goal-reference,
 button.bot-quote {
   background: transparent;
-  border-left: 2px solid #adc9bb;
+  border-left: 2px solid #cbd3d9;
   border-radius: 0;
   font-size: var(--font-size-secondary);
 }
@@ -817,45 +851,14 @@ button.bot-quote {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.bubble-row {margin-bottom:4px;min-width:0}
-.bubble-row.assistant {
-  box-sizing: border-box;
-  width: fit-content;
-  max-width: 100%;
-  margin-bottom: 16px;
-  padding: 12px 16px 8px;
-  border: 1px solid #edf0f2;
-  border-radius: 14px;
-  background: #fafbfc;
-}
-.bubble-row.assistant > .bubble-actions {
-  margin-top: 6px;
-  margin-left: -5px;
-  color: #737e85;
-  opacity: 1;
-  pointer-events: auto;
-}
-.bubble-row.assistant .bubble-goal {
-  position: relative;
-  margin-left: 10px;
-}
-.bubble-row.assistant .bubble-goal::before {
-  content: '';
-  position: absolute;
-  left: -7px;
-  height: 12px;
-  border-left: 1px solid #dce2e1;
-}
-@container assistant-feed (max-width: 540px) {
-  .bubble-row.assistant { padding: 10px 12px 6px; }
-}
+.bubble-row {margin-bottom:14px;min-width:0}
 .bubble-row .bot-message {margin-bottom:0;overflow-wrap:anywhere}
-.bubble-actions {display:flex;align-items:center;gap:3px;min-height:24px;margin:2px 0 0;color:#75877f;font-size:var(--font-size-secondary)}
+.bubble-actions {display:flex;align-items:center;gap:3px;min-height:27px;margin:2px 5px 0;color:#75877f;font-size:var(--font-size-secondary)}
 .bubble-actions button {display:inline-flex;align-items:center;justify-content:center;gap:5px;background:none;border:none;color:inherit;cursor:pointer;border-radius:6px;padding:4px 6px;font:inherit}
 .bubble-actions .bubble-tool {font-size:var(--font-size-body)}
 .bubble-actions {opacity:0;pointer-events:none;transition:opacity .12s}
 .bubble-row:hover .bubble-actions,.bubble-actions:has(:focus-visible) {opacity:1;pointer-events:auto}
-.bubble-actions .bubble-goal {min-width:0;font-size:var(--font-size-meta)}
+.bubble-actions .bubble-goal {min-width:0;margin-inline-start:5px}
 .bubble-goal span:last-child {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bubble-actions button:hover,.bubble-actions button:focus-visible {background:#eaf4ee;color:#21684e}
 @media (hover:none),(pointer:coarse){.bubble-actions{opacity:1;pointer-events:auto}.bubble-actions button{min-height:36px;min-width:36px}}
@@ -904,7 +907,7 @@ button.bot-quote {
   border-radius: 4px;
 }
 :is(button.bot-quote, .goal-reference .preview-text, .bubble-actions .bubble-goal) {
-  color: #5e7068;
+  color: #656f7b;
   text-decoration: none;
   transition: color 140ms ease, background-color 140ms ease;
 }

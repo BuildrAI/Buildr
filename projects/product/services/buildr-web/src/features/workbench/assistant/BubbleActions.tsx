@@ -1,5 +1,5 @@
 import { CopyOutlined, CommentOutlined, AimOutlined } from '@ant-design/icons';
-import { message } from 'antd';
+import { App } from 'antd';
 import { get, problem, type Message } from './api';
 
 // Only this page can resolve the random clipboard marker. No session headers,
@@ -36,7 +36,7 @@ async function png(file: File) {
     bitmap.close();
   }
 }
-async function copy(source: Message) {
+async function copy(source: Message, message: ReturnType<typeof App.useApp>['message']) {
   const files = source.attachments ?? [];
   if (!files.length) {
     await navigator.clipboard.writeText(source.text);
@@ -82,13 +82,14 @@ export function BubbleActions({
   reply: (summary: string) => void;
   inspect: () => void;
 }) {
+  const { message } = App.useApp();
   return (
     <footer className="bubble-actions">
       <button
         className="bubble-tool"
         aria-label="复制消息"
         title="复制"
-        onClick={() => void copy(item).catch((e) => message.error(problem(e)))}
+        onClick={() => void copy(item, message).catch((e) => message.error(problem(e)))}
       >
         <CopyOutlined />
       </button>
