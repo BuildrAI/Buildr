@@ -21,8 +21,6 @@ import {
   SettingOutlined,
 } from '@ant-design/icons';
 import { Drawer } from 'antd';
-import { JobOverview } from './JobOverview';
-import { progress, report, taskRow } from './job-reading';
 import { EngineeringEvidence } from './EngineeringEvidence';
 import {
   HarnessModelPicker,
@@ -72,7 +70,6 @@ import {
 import { bridgeFeed } from './feed-pages';
 import { useAssistantFeed } from './useAssistantFeed';
 import './assistant.css';
-import './assistant-jobs.css';
 
 function webProfile(): string {
   return typeof document === 'undefined'
@@ -445,7 +442,6 @@ export function useAssistantSurface(
     threadSlot: threadSlot,
     content: opened && (
       <Assistant
-        conversation={host.conversation}
         outbox={outbox}
         active={visible}
         workspaces={workspaces.filter((w) => w.id !== '@default')}
@@ -472,7 +468,6 @@ export function useAssistantSurface(
 }
 
 type Props = {
-  conversation: HostContext['conversation'];
   outbox: ReturnType<typeof useOutbox>;
   name: string;
   label: string;
@@ -493,7 +488,6 @@ type Props = {
 };
 
 function Assistant({
-  conversation,
   outbox,
   name,
   label,
@@ -873,35 +867,7 @@ function Assistant({
     perform(async () => {
       await post('control', { id: item.id, version: item.version, action, request, answer });
     });
-  const group = state.jobs.filter((j) => !!j.archived === archive).sort((a, b) => b.updated - a.updated);
-  const taskList = useRef<HTMLDivElement>(null);
-  const listPositions = useRef({ current: 0, archive: 0 });
-  const listKey = archive ? 'archive' : 'current';
-  const [conditions, setConditions] = useState({current: {query: '', filter: 'all'}, archive: {query: '', filter: 'all'}});
-  const {query, filter} = conditions[listKey];
-  const changeSearch = (query: string, filter: string) => {
-    listPositions.current[listKey] = 0;
-    if (taskList.current) taskList.current.scrollTop = 0;
-    setConditions(previous => ({...previous, [listKey]: {query, filter}}));
-  };
-  const tasks = group.flatMap(item => {
-    const summary = taskRow(item, names[item.scope] || item.scope, phase(item), query, filter, progress(item, conversation));
-    return summary === undefined ? [] : [{item, summary}];
-  });
-  const [taskActionId, markAction] = useState<string>();
-  const [threadId, showThread] = useState<string>();
-  useLayoutEffect(() => showThread(undefined), [detailTaskId]);
-  const readingThread = !!detailJob?.conversation && threadId === detailJob.id;
-  const showingList = panelOpen && tab === 'tasks' && !detailTaskId;
-  useLayoutEffect(() => {
-    const node = taskList.current;
-    if (!showingList || !node) return;
-    node.scrollTop = listPositions.current[listKey];
-    const remember = () => { if (node.clientHeight) listPositions.current[listKey] = node.scrollTop; };
-    node.addEventListener('scroll', remember);
-    return () => node.removeEventListener('scroll', remember);
-  }, [showingList, listKey]);
-
+  const tasks = state.jobs.filter((j) => !!j.archived === archive).sort((a, b) => b.updated - a.updated);
   const waitingTaskCount = state.jobs.filter((j) => !j.archived && j.requests.length > 0).length;
   const chooseJob = async (item: Job) => {
     const target = await get<Goal>('tasks/' + item.goal);
@@ -1251,7 +1217,7 @@ function Assistant({
       { key: 'evidence', label: '详情与证据' },
       ...(!item.archived && !item.cancelled && !item.stopping
         ? [
-            ...(item.conversation ? [{ key: 'continue', label: '通过助手指定续办' }] : []),
+            ...(item.conversation ? [{ key: 'continue', label: '指定续办' }] : []),
             ...(item.canRecheck ? [{ key: 'recheck', label: '重新复核' }] : []),
             { key: 'toggle-pause', label: item.paused ? '继续跟进' : '暂停跟进' },
             { type: 'divider' as const },
@@ -1361,7 +1327,7 @@ function Assistant({
           }}
         />
       </div>
-      <div className="bot-workbench-body bot-jobs" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
+      <div className="bot-workbench-body" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
           <div className="bot-task-toolbar">
@@ -1369,15 +1335,6 @@ function Assistant({
             <Button type="text" size="small" onClick={() => setArchive(!archive)}>
               {archive ? '返回当前' : '查看归档'}
             </Button>
-          </div>
-          <div className="job-search">
-            <Input allowClear aria-label="检索任务" placeholder="搜索任务、空间或成果" value={query}
-              onChange={e => changeSearch(e.target.value, filter)} />
-            <Select aria-label="筛选任务" value={filter} onChange={value => changeSearch(query, value)} options={[
-              {value:'all', label:'全部任务'},
-              ...archive ? [] : [{value:'pending', label:'待处理'}, {value:'running', label:'执行中'}, {value:'attention', label:'需核对'}],
-              {value:'result', label:'有回报'},
-            ]} />
           </div>
           {missingTaskNotice && (
             <Alert
@@ -1389,27 +1346,27 @@ function Assistant({
               onClose={clearMissingTaskNotice}
             />
           )}
-          <div ref={taskList} className="bot-goals bot-tasks-list">
-            {!jobsLoaded && !tasks.length ? <p role="status" className="bot-muted">正在读取任务…</p> : null}
-            {jobsLoaded && !tasks.length && <p className="bot-muted">{group.length ? '没有匹配的任务' : archive ? '暂无归档任务' : '暂无执行任务'}</p>}
-            {tasks.map(({item, summary}) => {
-              const status = phase(item);
-              const pending = archive || item.cancelled ? 0 : item.requests.length;
-              const tone = pending || item.phase === 'waiting' || item.phase === 'blocked' ? 'attention'
-                : !archive && !item.paused && item.phase === 'running' ? 'running' : 'quiet';
-              return <div key={item.id} className="bot-task">
+          <div className="bot-goals bot-tasks-list">
+            {!tasks.length && <p className="bot-muted">{archive ? '暂无归档任务' : '暂无执行任务'}</p>}
+            {tasks.map((item) => (
+              <div key={item.id} className="bot-task">
                 <button type="button" className="bot-row" onClick={() => { goalOrigin.current = null; openTask(item); }}>
-                  <b>{item.review ? '复核 · ' : ''}{item.title}</b>
-                  <small className={`job-state ${tone}`}>{pending && !item.stopping ? `${pending} 待处理` : status}</small>
-                  {summary && <span className="job-summary">{summary}</span>}
-                  <small className="job-meta">{names[item.scope] || item.scope} · 更新于 {new Date(item.updated).toLocaleString('zh-CN', {dateStyle:'short', timeStyle:'short'})}</small>
+                  <b>
+                    {item.review ? '复核 · ' : ''}
+                    {item.title}
+                  </b>
+                  <small>
+                    {phase(item)} · {names[item.scope] || item.scope}
+                    {item.requests.length > 0 ? ` · ${item.requests.length} 待处理` : ''}
+                  </small>
+                  {item.detail && <span>{item.detail}</span>}
                   {item.idleReview && <small className="bot-idle-hint">已静置满 24 小时，可复核是否归档。</small>}
                 </button>
-              </div>;
-            })}
+              </div>
+            ))}
           </div>
         </div>
-        {/* 任务详情。保持 threadSlot 挂载以避免 Portal 卸载重挂载。 */}
+        {/* 任务详情（默认且当前唯一视图：对话）。保持 threadSlot 挂载以避免 Portal 卸载重挂载。 */}
         <div className="bot-task-detail-view" hidden={!detailTaskId}>
           <div className="bot-task-detail-head">
             <Button
@@ -1430,41 +1387,58 @@ function Assistant({
                 {detailJob ? `${detailJob.review ? '复核 · ' : ''}${detailJob.title}` : '任务详情'}
               </strong>
               {detailJob && (
-                <small title={[phase(detailJob), jobTier(detailJob, models), names[detailJob.scope] || detailJob.scope, jobModel(detailJob, models)].filter(Boolean).join(' · ')}>
+                <small title={jobModel(detailJob, models)}>
                   {[phase(detailJob), jobTier(detailJob, models), names[detailJob.scope] || detailJob.scope].filter(Boolean).join(' · ')}
                 </small>
               )}
             </div>
-            {detailJob?.conversation && <Button className="job-switch" size="small" type="text"
-              onClick={() => showThread(readingThread ? undefined : detailJob.id)}>
-              {readingThread ? (!detailJob.archived && detailJob.requests.length ? `待处理 ${detailJob.requests.length}` : '任务概况') : '执行对话'}
-            </Button>}
             {detailJob && (
               <Dropdown trigger={['click']} menu={taskActionsMenu(detailJob)}>
                 <Button type="text" size="small" aria-label="任务操作" icon={<EllipsisOutlined />} />
               </Dropdown>
             )}
           </div>
-          {detailJob?.idleReview && !readingThread && (
+          <div role="tablist" aria-label="任务详情" className="goal-tabs bot-task-detail-tabs">
+            <button type="button" role="tab" aria-selected={true}>
+              对话
+            </button>
+          </div>
+          {detailJob?.idleReview && (
             <Alert className="bot-task-notice" type="info" message="已静置满 24 小时，可复核是否归档。" />
           )}
-          <div className="bot-task-detail-content" role="region" aria-label={readingThread ? '执行对话' : '任务详情'}>
+          <div className="bot-task-detail-content">
             {detailTaskId && !detailJob && !jobsLoaded && (
               <div className="bot-task-thread-fallback" role="status">
                 正在读取任务…
               </div>
             )}
-            {detailJob && <div className="job-overview" key={detailJob.id} hidden={readingThread}>
-              {taskActionId === detailJob.id && issue && <Alert type="warning" message={issue} />}
-              <JobOverview job={detailJob} live={progress(detailJob, conversation)} busy={busy}
-                reply={(id, answer) => { markAction(detailJob.id); void control(detailJob, 'reply', id, answer); }}
-                evidence={() => setEvidenceModalJobId(detailJob.id)} resume={() => { markAction(detailJob.id); void perform(() => chooseJob(detailJob)); }} />
-            </div>}
+            {detailJob && !detailJob.conversation && (
+              <div className="bot-goals bot-task-no-thread">
+                <small>
+                  {jobModel(detailJob, models)}
+                </small>
+                {detailJob.detail && <p>{detailJob.detail}</p>}
+                {!detailJob.detail && <p className="bot-muted">该任务暂未绑定执行对话。</p>}
+                {detailJob.links.map((link) => (
+                  <EngineeringEvidence
+                    key={link.workspaceId + ':' + link.taskId}
+                    {...link}
+                    name={names[link.workspaceId] || link.workspaceId}
+                  />
+                ))}
+                {detailJob.result && (
+                  <details>
+                    <summary>执行方原始答复</summary>
+                    <WorkbenchMarkdown text={detailJob.result} />
+                  </details>
+                )}
+              </div>
+            )}
             {/* Keep the portal host DOM node stable while inside the assistant workbench. */}
             <div
               ref={onThreadSlotChange}
               className="bot-task-thread-slot"
-              hidden={!readingThread}
+              hidden={!detailJob?.conversation}
             />
           </div>
         </div>
@@ -1549,7 +1523,7 @@ function Assistant({
           </section>
         </div>
       </Drawer>
-      <Modal rootClassName="job-reader" destroyOnHidden title="要求原文" open={!!source} footer={null} onCancel={() => readSource(undefined)}>
+      <Modal title="要求原文" open={!!source} footer={null} onCancel={() => readSource(undefined)}>
         {source?.map((item) => (
           <p key={item.id} style={{ whiteSpace: 'pre-wrap' }}>
             {item.text}
@@ -1557,7 +1531,6 @@ function Assistant({
         ))}
       </Modal>
       <Modal
-        rootClassName="job-reader" destroyOnHidden
         title={evidenceJob ? `详情与证据 · ${evidenceJob.title}` : '详情与证据'}
         open={!!evidenceJob}
         footer={null}
@@ -1569,13 +1542,7 @@ function Assistant({
             <small>
               {jobModel(evidenceJob, models)}
             </small>
-            {report(evidenceJob, phase(evidenceJob)) && <WorkbenchMarkdown text={evidenceJob.detail!} />}
-            {evidenceJob.result && (
-              <details open>
-                <summary>执行方原始答复</summary>
-                <WorkbenchMarkdown text={evidenceJob.result} />
-              </details>
-            )}
+            {evidenceJob.detail && <p>{evidenceJob.detail}</p>}
             {evidenceJob.links.map((link) => (
               <EngineeringEvidence
                 key={link.workspaceId + ':' + link.taskId}
@@ -1583,7 +1550,13 @@ function Assistant({
                 name={names[link.workspaceId] || link.workspaceId}
               />
             ))}
-            {!evidenceJob.links.length && !evidenceJob.result && !report(evidenceJob, phase(evidenceJob)) && (
+            {evidenceJob.result && (
+              <details open>
+                <summary>执行方原始答复</summary>
+                <WorkbenchMarkdown text={evidenceJob.result} />
+              </details>
+            )}
+            {!evidenceJob.links.length && !evidenceJob.result && !evidenceJob.detail && (
               <p className="bot-muted">暂无额外详情与证据。</p>
             )}
           </div>

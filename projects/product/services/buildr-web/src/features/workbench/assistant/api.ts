@@ -21,7 +21,6 @@ export type Message = {
 };
 export type Binding = { scope: string; conversation: string; waiting: boolean };
 export type Job = {
-  run?: string;
   id: string;
   title: string;
   goal: string;
