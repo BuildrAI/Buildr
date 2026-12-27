@@ -199,6 +199,31 @@ test('主聊生成和任务派发使用各自选择的服务档位', async (t) =
   assert.deepEqual([...new Set(controls.generatedTiers)], ['priority']);
   assert.equal(calls[0].serviceTier, 'default');
 });
+for (const tier of ['priority', 'default']) {
+  test(`任务 ${tier} 独立派发，修改偏好后原任务仍按快照续办`, async (t) => {
+    const { app, input, controls, calls, steps, views, action, goals } = fixture(t);
+    const other = tier === 'priority' ? 'default' : 'priority';
+    controls.tiers = [{ id: 'default', label: '标准' }, { id: 'priority', label: '快速' }];
+    controls.generatedTiers = [];
+    const req = input();
+    const assistant = { ...req.assistant, serviceTier: other };
+    app.accept({ ...req, assistant, executor: { ...req.executor, serviceTier: tier } });
+    await steps(2);
+    const [job] = app.view().jobs;
+    assert.equal(job.serviceTier, tier);
+    assert.equal(calls[0].serviceTier, tier);
+    const view = views.get(job.conversation!);
+    view.run.status = 'completed';
+    view.revision = randomUUID();
+    await steps(5);
+    controls.actions = [{ ...action(), kind: 'continue', goal: job.goal, task: job.id }];
+    app.accept({ ...input('继续核对'), assistant, executor: { ...req.executor, serviceTier: other },
+      task: job.id, goal: job.goal, goalRevision: goals.read(job.goal).revision });
+    await steps(2);
+    assert.equal(calls[1]?.serviceTier, tier);
+    assert.deepEqual([...new Set(controls.generatedTiers)], [other]);
+  });
+}
 test('同一目标跨空间：稳定收件、独立对话、直接续办和原始要求', async (t) => {
   const { app, scope, other, controls, action, input, steps, calls, goals } = fixture(t);
   controls.actions = [action(), action(other)];

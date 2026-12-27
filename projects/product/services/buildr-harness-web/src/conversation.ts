@@ -1,4 +1,5 @@
 import './shared.css';
+export {catalogSourceName,magpieModelLabel} from './features/agent-conversations/conversation-options';
 export {HarnessConversationSurface} from './integration/HarnessConversationSurface';
 export type {HarnessConversationCommand} from './integration/HarnessConversationSurface';
 export type {HarnessConversationHost} from './integration/ConversationHost';

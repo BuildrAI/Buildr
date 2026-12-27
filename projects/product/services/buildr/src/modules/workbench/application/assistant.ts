@@ -100,6 +100,8 @@ export function createAssistant(
           chat: !chatIssue(m),
           issue: chatIssue(m),
           account: m.accountLabel,
+          provider: m.provider,
+          presentation: m.presentation,
           accountId: m.accountId,
           name: m.label,
           window: m.contextWindow,
@@ -177,6 +179,7 @@ export function createAssistant(
             job.checkedRun === job.run &&
             !!job.result,
           model: selection.model,
+          serviceTier: selection.serviceTier,
           connection: selection.connection,
         }),
       ),

@@ -154,3 +154,11 @@ test('executionTargetChanges normalizes native account IDs, default service tier
     {agentChanged:true,modelChanged:false,changed:true},
   );
 });
+
+test('run summary uses the recorded tier, not the account plan or current default',()=>{
+  const model={provider:'native-codex',accountId:'a',accountLabel:'ChatGPT · prolite',modelId:'astra',label:'GPT-6.3-Astra',presentation:{quotaLabel:'ChatGPT'},defaultServiceTier:'priority',serviceTiers:[{id:'priority',label:'快速'},{id:'default',label:'标准'}]};
+  const identity=serviceTier=>conversationRunIdentity({provider:'codex',modelAccountId:'a',model:'astra',serviceTier},undefined,[model]);
+  assert.equal(identity(undefined),'Codex · ChatGPT / GPT-6.3-Astra');
+  assert.equal(identity('priority'),identity(undefined)+' · 请求档位：快速');
+  assert.equal(identity('default'),identity(undefined)+' · 请求档位：标准');
+});

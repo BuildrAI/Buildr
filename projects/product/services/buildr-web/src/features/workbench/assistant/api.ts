@@ -42,6 +42,7 @@ export type Job = {
   review: boolean;
   model: string;
   connection: string;
+  serviceTier?: string;
   stopping?: string;
   result?: string;
   idleReview?: boolean;
@@ -64,6 +65,8 @@ export type Model = Option & {
   chat: boolean;
   accountId: string;
   account: string;
+  provider: string;
+  presentation?: { vendorLabel: string; sourceLabel?: string; quotaLabel?: string };
   name: string;
   window?: number;
   inputBudget: number;

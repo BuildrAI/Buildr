@@ -21,6 +21,8 @@ import { Drawer } from 'antd';
 import { EngineeringEvidence } from './EngineeringEvidence';
 import {
   HarnessModelPicker,
+  catalogSourceName,
+  magpieModelLabel,
   isAcceleratedTier,
   nextServiceTier,
   tierReasoningEffort,
@@ -105,6 +107,22 @@ function initialOptions(saved: Options, models: Model[]): Options {
   );
   return match ? { ...saved, assistant: { model: match.id, identity: match.identity } } : saved;
 }
+function sourceName(m: Model) {
+  return m.provider ? catalogSourceName({ ...m, accountLabel: m.account }) : m.account;
+}
+function modelName(m: Model) {
+  return m.provider === 'magpie' ? magpieModelLabel(m.name) : `${sourceName(m)} / ${m.name}`;
+}
+function jobTier(job: Job, models: Model[]) {
+  if (!job.serviceTier) return '';
+  const m = models.find(item => item.id === job.model);
+  const label = m?.serviceTiers?.find(item => item.id === job.serviceTier)?.label || job.serviceTier;
+  return `任务档位：${label}`;
+}
+function jobModel(job: Job, models: Model[]) {
+  const m = models.find(item => item.id === job.model);
+  return [job.connection, m ? modelName(m) : job.model, jobTier(job, models)].filter(Boolean).join(' · ');
+}
 function ModelChoice({
   models,
   value,
@@ -127,7 +145,7 @@ function ModelChoice({
   >();
   for (const m of models) {
     if (execution && !m.executors.length) continue;
-    if (!groups.has(m.accountId)) groups.set(m.accountId, { id: m.accountId, label: m.account, options: [] });
+    if (!groups.has(m.accountId)) groups.set(m.accountId, { id: m.accountId, label: sourceName(m), options: [] });
     const issue = execution ? undefined : m.issue;
     const capacity = m.window ? ` · ${m.window.toLocaleString()} tokens` : '';
     const description = m.name + (!execution && m.images ? ' · 可看图' : '') + capacity;
@@ -152,7 +170,7 @@ function ModelChoice({
       <HarnessModelPicker
         resetKey={model?.id || ''}
         selectedKey={model?.id || ''}
-        modelLabel={model ? `${model.account} / ${model.name}` : (execution ? '选择执行模型' : '选择主聊模型')}
+        modelLabel={model ? modelName(model) : (execution ? '选择执行模型' : '选择主聊模型')}
         popupPlacement={composer ? 'topRight' : 'bottomLeft'}
         id={execution ? 'assistant-executor' : composer ? 'assistant-chat-model' : 'assistant-model'}
         defaultLabel="选择账号与模型"
@@ -179,15 +197,19 @@ function ModelChoice({
           if (value && model) select({ ...value, effort });
         }}
       />
+      {!composer && tier && <span className="bot-tier-value">服务档位：{tier.label}</span>}
       {execution && model && value && (
-        <Select
-          aria-label="执行方"
-          size="small"
-          disabled={busy}
-          value={value.connection}
-          options={model.executors.map((e) => ({ value: e.id, label: e.label }))}
-          onChange={(connection) => select({ ...value, connection })}
-        />
+        <div className="bot-executor-field">
+          <label htmlFor="assistant-connection">执行方</label>
+          <Select
+            id="assistant-connection"
+            aria-label="执行方"
+            disabled={busy}
+            value={value.connection}
+            options={model.executors.map((e) => ({ value: e.id, label: e.label }))}
+            onChange={(connection) => select({ ...value, connection })}
+          />
+        </div>
       )}
     </>
   );
@@ -1262,8 +1284,8 @@ function Assistant({
                 {detailJob ? `${detailJob.review ? '复核 · ' : ''}${detailJob.title}` : '任务详情'}
               </strong>
               {detailJob && (
-                <small>
-                  {phase(detailJob)} · {names[detailJob.scope] || detailJob.scope}
+                <small title={jobModel(detailJob, models)}>
+                  {[phase(detailJob), jobTier(detailJob, models), names[detailJob.scope] || detailJob.scope].filter(Boolean).join(' · ')}
                 </small>
               )}
             </div>
@@ -1290,7 +1312,7 @@ function Assistant({
             {detailJob && !detailJob.conversation && (
               <div className="bot-goals bot-task-no-thread">
                 <small>
-                  {detailJob.connection} · {detailJob.model}
+                  {jobModel(detailJob, models)}
                 </small>
                 {detailJob.detail && <p>{detailJob.detail}</p>}
                 {!detailJob.detail && <p className="bot-muted">该任务暂未绑定执行对话。</p>}
@@ -1344,28 +1366,30 @@ function Assistant({
         title="助手设置"
         aria-label="助手设置"
         placement="right"
-        width="min(440px, 100vw)"
+        width="min(460px, 100vw)"
         destroyOnHidden
         open={settings}
         afterOpenChange={setSettingsReady}
         footer={
-          <Button type="primary" onClick={() => setSettings(false)}>
-            完成
-          </Button>
+          <div className="bot-settings-actions">
+            <Button onClick={() => reloadCatalog((i) => i + 1)}>刷新模型</Button>
+            <Button type="primary" onClick={() => setSettings(false)}>完成</Button>
+          </div>
         }
         onClose={() => setSettings(false)}
       >
         <div className="bot-model-settings">
           <section>
+            <label htmlFor="assistant-display-name"><strong>显示名称</strong></label>
             <Input
               aria-label="助手显示名称"
-              addonBefore="显示名称"
+              id="assistant-display-name"
               placeholder="助手"
               value={label}
               maxLength={32}
               onChange={(event) => rename(event.target.value)}
             />
-            </section>
+          </section>
           <section>
             <strong>主聊模型</strong>
             <p>负责聊天、安排任务和核对结果，不直接操作工作空间。</p>
@@ -1379,8 +1403,8 @@ function Assistant({
           </section>
           <section>
             <strong>任务模型</strong>
-            <p>用于工作空间中的新对话。已开始的任务沿用原模型。</p>
-            <div className="bot-execution bot-line">
+            <p>仅用于新任务。已开始的任务沿用原模型和档位。</p>
+            <div className="bot-execution">
               <ModelChoice
                 execution
                 busy={busy || !settingsReady}
@@ -1394,9 +1418,6 @@ function Assistant({
             </div>
             {!executor && <Alert type="warning" message="尚无可用执行组合，仍可使用主聊。" />}
           </section>
-          <Button type="text" onClick={() => reloadCatalog((i) => i + 1)}>
-            刷新模型
-          </Button>
         </div>
       </Drawer>
       <Modal title="要求原文" open={!!source} footer={null} onCancel={() => readSource(undefined)}>
@@ -1416,7 +1437,7 @@ function Assistant({
         {evidenceJob && (
           <div className="bot-detail">
             <small>
-              {evidenceJob.connection} · {evidenceJob.model}
+              {jobModel(evidenceJob, models)}
             </small>
             {evidenceJob.detail && <p>{evidenceJob.detail}</p>}
             {evidenceJob.links.map((link) => (

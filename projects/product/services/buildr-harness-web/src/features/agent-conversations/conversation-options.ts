@@ -228,10 +228,11 @@ export function executionSelectionChanged(
 export function conversationRunIdentity(run:ConversationRun,connection:ConnectionView|undefined,catalog:CatalogModel[]):string {
   const restored=restoreModelSeriesChoice(run,catalog);
   const shared=catalog.find(model=>model.accountId===restored.modelAccountId&&model.modelId===restored.model);
-  const sharedName=shared?(shared.provider==='custom'?(shared.accountLabel||'自定义供应商'):(shared.presentation?.quotaLabel||shared.presentation?.sourceLabel||modelSourceName(shared.provider))):undefined;
-  const model=shared?sharedName+' / '+shared.label:selectedConversationModel(connection,run.model)?.label||run.model;
+  const model=shared?catalogSourceName(shared)+' / '+shared.label:selectedConversationModel(connection,run.model)?.label||run.model;
+  // Report the recorded selection, never today's default or an upstream speed guarantee.
+  const tier=run.serviceTier && (shared?.serviceTiers?.find(item=>item.id===run.serviceTier)?.label || run.serviceTier);
   const agent=connection?.provider===run.provider&&connection.label?connection.label:executionAgentName(run.provider);
-  return [agent,model].filter(Boolean).join(' · ');
+  return [agent,model,tier && `请求档位：${tier}`].filter(Boolean).join(' · ');
 }
 
 /** A legacy native choice must bind its own catalog source before selecting a tier. */
