@@ -574,6 +574,7 @@ function Assistant({
     (f) => !f.mimeType.startsWith('image/') && !f.mimeType.startsWith('text/') && f.mimeType !== 'application/json',
   );
   const mode = goal && !canEdit(goal) ? 'chat' : review ? 'review' : 'auto';
+  const goalPreview = goal && (job && job.goal === goal.id && mode === 'auto' ? `${goal.title} · 续办 ${job.title}` : goal.title);
 
   const suggestion =
     loaded && (!assistant || (image && !assistant.images))
@@ -1010,11 +1011,16 @@ function Assistant({
           </Button>
         )}
         {goal && !reply && (
-          <div className="bot-line goal-reference">
+          <div className="bot-line goal-reference goal-preview">
             <CommentOutlined aria-hidden="true" />
-            <button type="button" className="preview-text" title="定位目标最新进展" onClick={() => locate({ goal: goal.id })}>
-              引用目标：{goal.title}
-              {job && job.goal === goal.id && mode === 'auto' ? ' · 续办 ' + job.title : ''}
+            <button
+              type="button"
+              className="preview-text"
+              title={`定位目标最新进展：${goalPreview}`}
+              aria-label={`定位目标最新进展：${goalPreview}`}
+              onClick={() => locate({ goal: goal.id })}
+            >
+              <span className="goal-preview-label">引用目标：</span>{goalPreview}
             </button>
             <Button
               size="small"

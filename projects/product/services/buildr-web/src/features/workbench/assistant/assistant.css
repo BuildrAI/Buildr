@@ -726,11 +726,9 @@
   background: #f1f7f4;
   border-left: 3px solid var(--soft-primary, #207251);
   border-radius: 4px;
-  padding: 4px 6px 4px 10px;
-}
-.goal-reference > span {
-  flex: 1;
-  min-width: 0;
+  padding: 4px 6px;
+  color: #65776f;
+  font-size: var(--font-size-secondary);
 }
 .goal-column-head > :nth-child(2),
 .goal-zero,
@@ -834,11 +832,24 @@
 .bubble-actions button:hover,.bubble-actions button:focus-visible {background:#eaf4ee;color:#21684e}
 @media (hover:none),(pointer:coarse){.bubble-actions{opacity:1;pointer-events:auto}.bubble-actions button{min-height:36px;min-width:36px}}
 
-.bot-composer .goal-reference > span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bubble-row.user .bubble-actions {flex-direction:row-reverse;justify-content:flex-start}
 
-.bot-composer .message-preview {color:#65776f;font-size:var(--font-size-secondary);padding-inline:6px}
-.message-preview .preview-text {flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.goal-preview {
+  container: goal-preview / inline-size;
+}
+.goal-reference > .anticon,
+.goal-reference > .ant-btn {
+  flex: none;
+}
+.goal-reference > .ant-btn {
+  font-size: inherit;
+}
+.goal-preview-label {
+  color: #596e64;
+}
+@container goal-preview (max-width: 360px) {
+  .goal-preview-label { display: none; }
+}
 
 button.bot-quote, .goal-reference .preview-text {
   display:block; max-width:100%; min-width:0; text-align:left; cursor:pointer;
@@ -846,8 +857,27 @@ button.bot-quote, .goal-reference .preview-text {
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
 }
 button.bot-quote { border-left:3px solid var(--soft-primary,#207251); padding:4px 8px; font-size:var(--font-size-secondary) }
-.goal-reference .preview-text { flex:1 }
-button.bot-quote:hover, .goal-reference .preview-text:hover { background:#dceee4; text-decoration:underline }
+.goal-reference .preview-text { flex: 1; padding: 0; }
+:is(button.bot-quote, .goal-reference .preview-text) {
+  text-decoration: none;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+:is(button.bot-quote, .goal-reference .preview-text):is(:hover, :focus-visible) {
+  color: #206146;
+  background-color: #e5f1eb;
+}
+:is(button.bot-quote, .goal-reference .preview-text):active {
+  color: #124832;
+  background-color: #d9ebe1;
+  transition-duration: 60ms;
+}
+:is(button.bot-quote, .goal-reference .preview-text):focus-visible {
+  outline: 2px solid var(--soft-primary, #207251);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(button.bot-quote, .goal-reference .preview-text) { transition: none; }
+}
 .bot-locate-status {
   position:absolute; top:8px; left:50%; transform:translateX(-50%); z-index:5;
   padding:6px 12px; background:white; box-shadow:0 2px 10px #26342e25; border-radius:8px; pointer-events:none;
