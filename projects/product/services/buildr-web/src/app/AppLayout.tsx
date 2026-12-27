@@ -1,3 +1,4 @@
+import {lifecycle,transient} from '../../../buildr-harness-web/src/http.ts';
 import { InstallationInfoDialog } from '../features/installation/components/InstallationInfoDialog';
 import { WorkspacePreparationNotice } from '../features/workspace/components/WorkspacePreparationNotice';
 import { AgentConversationsProvider } from '../features/harness-ui/AgentConversationsContext';
@@ -286,6 +287,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
       if (!ok) return;
       setQuitError(''); setQuitting(true);
       await runtimeSystemApi.quit();
+      lifecycle('quit');
       setExited(true);
     } catch (error) {
       setQuitError(error instanceof Error ? error.message : '退出失败，请重试。');
@@ -295,6 +297,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
   };
 
   const watchRestart = useCallback(async () => {
+    lifecycle('restart');
     restartWatcher.current?.abort();
     const controller = new AbortController();
     restartWatcher.current = controller;
@@ -309,6 +312,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     if (controller.signal.aborted || restartWatcher.current !== controller) return;
     restartWatcher.current = null;
     if (status === 'ready') {
+      lifecycle('ready');
       window.location.reload();
       return;
     }
@@ -354,6 +358,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
       void watchRestart();
     } catch (error) {
       if (controller?.signal.aborted) return;
+      if(transient(error)||(error as {code?:string})?.code==='restart_request_timeout'){setRestartPhase('watching');void watchRestart();return;}
       setRestartError(error instanceof Error ? error.message : '重启失败，请重试。');
       // A lost response does not establish whether the server accepted restart.
       // Keep reconnection available without sending another mutation blindly.

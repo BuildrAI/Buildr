@@ -15,6 +15,12 @@ export function attachmentByteLimit(type: string) {
       ? attachmentLimits.video
       : attachmentLimits.image;
 }
+export function checkedUploadId(id: string | undefined) {
+  if (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)))
+    fail('agent_image_invalid', '附件标识无效。');
+  return id;
+}
+
 export function imageBytes(input: { mimeType: string; bytes: Uint8Array; name?: string }): Buffer {
   attachmentName(input.name);
   if (documentTypes.includes(input.mimeType)) return documentBytes(input);

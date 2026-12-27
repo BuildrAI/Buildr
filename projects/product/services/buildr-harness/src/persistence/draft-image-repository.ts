@@ -1,3 +1,4 @@
+import { checkedUploadId } from '../domain/attachment-intake.ts';
 import { imageBytes, attachmentLimits } from '../domain/attachment-intake.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -48,7 +49,7 @@ export class DraftImageRepository {
     this.check(draft);
     return this.use(false, db => this.view(this.rows(db, source, draft)), this.view([]));
   }
-  add(source: string, draft: string, input: { expectedRevision: string; name: string; mimeType: string; bytes: Uint8Array; frame?: boolean; video?: VideoAttachment }): DraftImagesView {
+  add(source: string, draft: string, input: { uploadId?: string; expectedRevision: string; name: string; mimeType: string; bytes: Uint8Array; frame?: boolean; video?: VideoAttachment }): DraftImagesView {
     this.check(draft);
     if (input.frame && !input.mimeType.startsWith('image/')) fail('agent_image_invalid', '视频画面必须为图片。');
     const bytes = imageBytes(input);
@@ -64,7 +65,9 @@ export class DraftImageRepository {
       } else if(input.video) fail('agent_video_invalid','图片不能声明视频画面。');
       const total = db.prepare('SELECT coalesce(sum(size),0) AS total FROM images WHERE source=?').get(source) as { total: number };
       if ((!input.frame && rows.filter(row=>!row.frame).length >= attachmentLimits.count) || rows.length >= attachmentLimits.count * 9 || total.total + bytes.length > attachmentLimits.total) fail('agent_attachment_capacity', '每份草稿最多20份材料，本机未发送材料最多256 MiB；请移除不需要的图片。', 413);
-      db.prepare('INSERT INTO images(source,draft,id,name,mimeType,size,bytes,metadata) VALUES(?,?,?,?,?,?,?,?)').run(source, draft, randomUUID(), input.name, input.mimeType, bytes.length, bytes, JSON.stringify({...input.frame ? {frame:true} : {},...input.video ? {video:input.video} : {}}));
+      const id = checkedUploadId(input.uploadId) ?? randomUUID();
+      if (rows.some(row => row.id === id)) fail('agent_request_conflict', '附件标识已使用。', 409);
+      db.prepare('INSERT INTO images(source,draft,id,name,mimeType,size,bytes,metadata) VALUES(?,?,?,?,?,?,?,?)').run(source, draft, id, input.name, input.mimeType, bytes.length, bytes, JSON.stringify({...input.frame ? {frame:true} : {},...input.video ? {video:input.video} : {}}));
       return this.view(this.rows(db, source, draft));
     }, undefined as never);
   }

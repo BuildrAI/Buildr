@@ -203,7 +203,7 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
           let name: string; try { name = decodeURIComponent(request.headers['x-buildr-image-name'] ?? '图片'); } catch { throw inputError(); }
           let video: unknown;try {if(request.headers['x-buildr-video'])video=JSON.parse(request.headers['x-buildr-video']);}catch{throw inputError();}
           const metadata = validate('draftImage', { expectedRevision: request.headers['x-buildr-draft-revision'], name, mimeType: request.headers['content-type'], ...(request.headers['x-buildr-frame']==='true'?{frame:true}:{}), ...(video!==undefined?{video}:{}) });
-          return result('draftImages', await service.conversations.addDraftImage(workspaceId, draftId, { ...metadata, bytes: await readBinaryBody(attachmentByteLimit(metadata.mimeType)) }), 201);
+          return result('draftImages', await service.conversations.addDraftImage(workspaceId, draftId, { ...metadata, uploadId: request.headers['x-buildr-upload-id'], bytes: await readBinaryBody(attachmentByteLimit(metadata.mimeType)) }), 201);
         }
         if (request.method === 'DELETE' && action === 'attachments' && childId) return result('draftImages', await service.conversations.removeDraftImage(workspaceId, draftId, validate('removeDraftImage', { ...await readJsonBody(), attachmentId: childId })));
         if (request.method === 'POST' && action === 'send' && !childId) {
@@ -248,10 +248,16 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
       }
       const detailMatch=suffix.match(/^\/agent-conversations\/([a-f0-9-]{36})\/entry-detail\/([^/]+)$/);
       if(detailMatch&&request.method==='GET'){query(searchParams,['revision','sourceId']);const revision=searchParams.get('revision');if(!revision||!(/^[a-f0-9]{64}$/).test(revision))throw inputError();let entryId:string;try{entryId=decodeURIComponent(detailMatch[2]);}catch{throw inputError();}if(!entryId||entryId.length>1024)throw inputError();return result('entry',await service.conversations.readEntry(workspaceId,detailMatch[1],entryId,revision,searchParams.get('sourceId')??undefined));}
-      const match = suffix.match(/^\/agent-conversations\/([a-f0-9-]{36})(?:\/(fork|prepare-send|send|messages|supplement|pending-send|cancel-pending-send|generate-title|children|seen|observe|observe-run|settle-retained-run|stop|stop-all|events|entries|attachments|requests)(?:\/([a-f0-9-]{36})(?:\/(reply))?)?)?$/);
+      const match = suffix.match(/^\/agent-conversations\/([a-f0-9-]{36})(?:\/(submissions|fork|prepare-send|send|messages|supplement|pending-send|cancel-pending-send|generate-title|children|seen|observe|observe-run|settle-retained-run|stop|stop-all|events|entries|attachments|requests)(?:\/([a-f0-9-]{36})(?:\/(reply))?)?)?$/);
       if (!match) return null;
       const [, id, action, childId, reply] = match;
       if (request.method === 'GET') {
+        if (action === 'submissions' && childId && !reply) {
+          query(searchParams, []);
+          const attempt = await service.conversations.lookupRequest(workspaceId, id, childId);
+          // A stored turn is a submission receipt, not proof of native execution.
+          return result('submissionLookup', attempt);
+        }
         if (action === 'children' && !childId) {
           query(searchParams,['cursor','limit']);
           return result('conversations',await service.conversations.listChildren(workspaceId,id,{cursor:searchParams.get('cursor')??undefined,limit:numberQuery(searchParams.get('limit'))}));
@@ -320,7 +326,7 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
         try { if (request.headers['x-buildr-video']) video = JSON.parse(request.headers['x-buildr-video']); } catch { throw inputError(); }
         let name: string | undefined; try { if (request.headers['x-buildr-image-name']) name = decodeURIComponent(request.headers['x-buildr-image-name']); } catch { throw inputError(); }
         const metadata = validate('attachment', { ...(name ? {name} : {}), expectedRevision: request.headers['x-buildr-conversation-revision'], expectedAttachmentRevision: request.headers['x-buildr-attachment-revision'], mimeType: request.headers['content-type'], ...(video !== undefined ? { video } : {}) });
-        return result('attachmentResult', await service.conversations.addAttachment(workspaceId, id, { ...metadata, bytes: await readBinaryBody(attachmentByteLimit(metadata.mimeType)) }), 201);
+        return result('attachmentResult', await service.conversations.addAttachment(workspaceId, id, { ...metadata, uploadId: request.headers['x-buildr-upload-id'], bytes: await readBinaryBody(attachmentByteLimit(metadata.mimeType)) }), 201);
       }
       return null;
     },

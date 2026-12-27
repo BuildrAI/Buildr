@@ -1114,3 +1114,25 @@ for (const outcome of ['changed','unchanged','unknown'] as const) test(`普通�
     assert.deepEqual(calls,outcome==='changed'?[true,false]:[true]);
   } finally {await f.close();}
 });
+
+test('web submission receipt and upload identity stay scoped to the original conversation',async()=>{
+  const {createAgentServiceHttpContribution}=await import('../../src/interfaces/http/agent-service-http.ts');
+  const native=fake('local',{images:true});const f=fixture([native.executor]);
+  try{
+    await connected(f.service,'local');const workspaceId='workspace-one';
+    const chat=await f.service.conversations.create(workspaceId,{});
+    const uploadId=randomUUID(),clientRequestId=randomUUID();
+    const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64');
+    const api=createAgentServiceHttpContribution(()=>f.service);
+    const context={workspaceId,searchParams:new URLSearchParams(),authorizeRead(){},authorizeMutation(){}};
+    const prefix='/agent-conversations/'+chat.id;
+    const upload=()=>api.handle({...context,suffix:prefix+'/attachments',request:{method:'POST',headers:{'x-buildr-upload-id':uploadId,'content-type':'image/png','x-buildr-conversation-revision':chat.revision}},readBinaryBody:async()=>bytes});
+    const saved=await upload();assert.equal(saved.body.id,uploadId);assert.equal((await upload()).status,409);
+    const draft={expectedRevision:saved.body.revision,connectionId:'local',text:'hello',attachmentIds:[uploadId]};
+    const preview=f.service.conversations.prepareSend(workspaceId,chat.id,draft);
+    f.service.conversations.send(workspaceId,chat.id,{...draft,previewToken:preview.token,clientRequestId});
+    const receipt=async(id:string)=>api.handle({...context,suffix:prefix+'/submissions/'+id,request:{method:'GET',headers:{}}});
+    assert.equal((await receipt(clientRequestId)).body.conversation.id,chat.id);
+    assert.deepEqual((await receipt(randomUUID())).body,{found:false});
+  }finally{await f.close();}
+});

@@ -1,3 +1,4 @@
+import {exited,reconnecting} from '../../../../../buildr-harness-web/src/http.ts';
 import { readDraft, saveDraft, changeFiles, restoreFiles, type Attachment, type Draft } from './draft';
 import { interrupted, observeRead, outage } from './recovery';
 import { BubbleActions, copiedBubble } from './BubbleActions';
@@ -230,12 +231,16 @@ export function useAssistantSurface(
   const visible = viewState.active && host.open && host.full;
   const generation = useRef(0);
   const lastSeen = useRef<number | undefined>(undefined);
-  const connection = useMemo(()=>outage(visible?'state':'bindings',fail,'助手状态已超过 30 秒未能更新，正在重连。你可以继续输入。'),[visible]);
+  const connection = useMemo(()=>outage(visible?'state':'bindings',fail,reconnecting),[visible]);
+  const refreshing=useRef<AbortController|null>(null);
   const refresh = useCallback(async () => {
+    if(exited.aborted)return;
+    refreshing.current?.abort();
+    refreshing.current=new AbortController();
+    const {signal}=refreshing.current;
     const seq = ++generation.current;
     try {
       if (visible) {
-        const signal = AbortSignal.timeout(15000);
         const next = await get<State>('assistant/state', signal);
         if (generation.current !== seq) return;
         const feed = await bridgeFeed(next, lastSeen.current, (before) =>
@@ -265,7 +270,7 @@ export function useAssistantSurface(
           }
         }
       } else {
-        const ids = await get<Binding[]>('assistant/bindings', AbortSignal.timeout(15000));
+        const ids = await get<Binding[]>('assistant/bindings', signal);
         if (generation.current !== seq) return;
         bind(ids);
       }
@@ -280,12 +285,13 @@ export function useAssistantSurface(
       timer: number;
     const poll = async () => {
       if (!document.hidden) await refresh();
-      if (!disposed) timer = window.setTimeout(poll, visible ? 2000 : 15000);
+      if (!disposed&&!exited.aborted) timer = window.setTimeout(poll, visible ? 2000 : 15000);
     };
     void poll();
     return () => {
       disposed = true;
       generation.current++;
+      refreshing.current?.abort();
       clearTimeout(timer);
     };
   }, [refresh, visible]);
@@ -593,7 +599,7 @@ function Assistant({
     if (!active || !goal || goal.revision >= projected || material) return;
     return observeRead('goal',signal=>get<Goal>('tasks/'+goal.id,signal),next=>{
       if(next.revision===projected && next.title===goal.title && next.expected===goal.expected)choose(next);
-    },goalFail,'引用目标暂时无法更新，正在重连。');
+    },goalFail,reconnecting);
   }, [goal, projected, active, material]);
   useEffect(() => {
     if (!active) return;
@@ -601,7 +607,7 @@ function Assistant({
       update(v.models);
       configure(previous=>initialOptions(previous,v.models));
       setLoaded(true);
-    },modelFail,'模型列表已超过 30 秒未能更新，正在重连。');
+    },modelFail,reconnecting);
   }, [active, settings, catalogVersion]);
   useEffect(() => {
     const surface = root.current;

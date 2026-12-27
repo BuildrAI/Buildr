@@ -157,7 +157,7 @@ export interface LoginObservation {
 }
 export interface ExecutorImage { id: string; path: string; mimeType: string }
 export interface VideoAttachment { duration: number; frames: Array<{ id: string; time: number }> }
-export interface AttachmentInput { name?: string; expectedRevision?: string; expectedAttachmentRevision?: string; mimeType: string; bytes: Uint8Array; video?: VideoAttachment }
+export interface AttachmentInput { uploadId?: string; name?: string; expectedRevision?: string; expectedAttachmentRevision?: string; mimeType: string; bytes: Uint8Array; video?: VideoAttachment }
 export interface PresentedFile { path:string; description?:string }
 /** Native delegation marker; key is scoped to its owning participant and run. */
 export interface SubagentDispatch {

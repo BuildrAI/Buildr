@@ -1051,3 +1051,36 @@ test('后台自动续行上限暂停已释放时提供继续原任务出口并�
  assert.match(conversationObservationFeedback(pausedRun),/读取完成：后台自动续行已达上限，本轮已暂停并释放后台连接/);
  assert.match(conversationObservationFeedback({...pausedRun,resourcesReleased:false}),/正在释放或核对后台连接/);
 });
+
+test('首次和续聊丢回执，仅查询原提交；其他对话的回执不可替代',async()=>{
+  const calls=[];const id=crypto.randomUUID();
+  const api=createAgentConversationsClient(async(url,init)=>{
+    calls.push(url);if(init.method==='POST')throw TypeError('Failed to fetch');
+    assert.ok(url.endsWith('/submissions/'+id));return {found:true,conversation};
+  },session);
+  assert.deepEqual(await api.send(conversation,{clientRequestId:id}),{conversation});
+  assert.deepEqual(await api.startDraft(conversation.workspaceId,'draft',{clientRequestId:id}),{conversation});
+  assert.equal(calls.length,4);
+  let writes=0;
+  const other=createAgentConversationsClient(async(_,init)=>{if(init.method==='POST'){writes++;throw TypeError();}return {found:true,conversation:{...conversation,id:'other'}};},session);
+  await assert.rejects(other.send(conversation,{clientRequestId:id}),{code:'delivery_unknown'});assert.equal(writes,1);
+});
+test('附件回执丢失后按同一标识读取原文件，不重新上传',async()=>{
+  let id,writes=0;const bytes=new Uint8Array([1,2,3]);
+  const api=createAgentConversationsClient(async()=>conversation,session,async(url,init)=>{
+    if(init.method==='POST'){writes++;id=init.headers['x-buildr-upload-id'];throw TypeError();}
+    assert.ok(id&&url.endsWith('/attachments/'+id));return new Response(bytes);
+  });
+  const saved=await api.upload(conversation,new File([bytes],'a.txt',{type:'text/plain'}));
+  assert.equal(saved.id,id);assert.equal(writes,1);
+});
+test('追加消息必须等待原执行接受，而不是只看提交存在',async()=>{
+  let writes=0,reads=0;
+  const api=createAgentConversationsClient(async(url,init)=>{
+    if(init.method==='POST'){writes++;throw TypeError();}
+    assert.ok(url.endsWith('/submissions/original'));
+    return {found:true,runId:'run',accepted:++reads===2,conversation};
+  },session);
+  const result=await api.supplement({...conversation,run:{id:'run'}},{clientRequestId:'original',text:'继续'});
+  assert.equal(result.delivery,'accepted');assert.equal(reads,2);assert.equal(writes,1);
+});

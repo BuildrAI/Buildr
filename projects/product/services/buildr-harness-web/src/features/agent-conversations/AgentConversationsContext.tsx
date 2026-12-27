@@ -1,3 +1,4 @@
+import {reconnecting as reconnectMessage,transient,checkActive,exited} from '../../network.ts';
 import { useConversationHost } from '../../integration/ConversationHost';
 import { createStreamingSeenScheduler, findDisplayedUnseenConversation, refreshSeenActivity, resolveSeenRefreshTarget } from './seen-activity-refresh.ts';
 import { recordSeenActivity, type SeenActivityMap } from './conversation-seen-hold.ts';
@@ -405,7 +406,7 @@ export function AgentConversationsProvider({children, client = agentConversation
     if (!scope || !observationKey || !pageVisible) return;
     const selection=getSelection();
     const controller = new AbortController(); let generation: string | undefined;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined, failures = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined, failures = 0, disconnectedAt:number|undefined;
     const current=()=>!controller.signal.aborted&&isSelectionCurrent(selection)&&conversationObservationKey(conversationRef.current)===observationKey;
     const finish=()=>{controller.abort();if(retryTimer)clearTimeout(retryTimer);setStreamError('');setReconnecting(false);};
     const reconcile=async()=>{
@@ -432,7 +433,7 @@ export function AgentConversationsProvider({children, client = agentConversation
       setStreamError('');
       // Only live changes prove the subscription healthy; a lone snapshot on a
       // connection that closes again must not loop the silent retry.
-      if (event.type !== 'snapshot') failures = 0;
+      if (event.type !== 'snapshot') {failures = 0;disconnectedAt=undefined;}
       setReconnecting(false);
       const snapshot=event.payload.conversation;
       if(snapshot){
@@ -450,17 +451,19 @@ export function AgentConversationsProvider({children, client = agentConversation
     // event must not cause retries or an alarm after the run actually ended.
     const connect = async (retry=false): Promise<void> => {
       if(!current())return;
+      try{checkActive();}catch{finish();return;}
       if(retry&&!await reconcile())return;
       generation = undefined;
-      try { await client.subscribe(scope.workspaceId, scope.conversationId, controller.signal, handle, eventCursor.current); }
+      try { await client.subscribe(scope.workspaceId, scope.conversationId, AbortSignal.any([controller.signal,exited]), handle, eventCursor.current); }
       catch (failure) {
         if (!current()) return;
         streamHealthy.current=false;
-        if (failures<5) {const delay=Math.min(5000,500*2**failures++);setReconnecting(true);retryTimer=setTimeout(()=>{void connect(true);},delay);return;}
+        if((failure as {status?:number})?.status&&!transient(failure)){setReconnecting(false);setStreamError(failure instanceof Error?failure.message:'无法读取对话。');return;}
+        disconnectedAt??=performance.now();
+        if (performance.now()-disconnectedAt<30000) {const delay=Math.min(5000,500*2**failures++);setReconnecting(true);retryTimer=setTimeout(()=>{void connect(true);},delay);return;}
         if(!await reconcile())return;
         setReconnecting(false);
-        const diagnostic=failure instanceof Error?failure.message:'暂时无法接收实时进展。';
-        setStreamError(diagnostic+' 正在自动重连，后台工作仍会保留。');
+        setStreamError(reconnectMessage);
         // Continue low-frequency recovery while this exact execution needs observation.
         // Reads can still discover progress; only valid events prove the stream recovered.
         retryTimer=setTimeout(()=>{void connect(true);},15_000);

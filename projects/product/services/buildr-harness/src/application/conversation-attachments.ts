@@ -1,3 +1,4 @@
+import { checkedUploadId } from '../domain/attachment-intake.ts';
 import { attachmentLimits, imageBytes, attachmentByteLimit } from '../domain/attachment-intake.ts';
 import { NativeContentReader, nativeContentHash } from '../storage/native-content.ts';
 import { ensureStorageDirectory, safeStorageResource } from '../storage/files.ts';
@@ -134,7 +135,9 @@ export class ConversationAttachments {
     if (temporaryCount >= 64 || temporaryBytes + bytes.length > MAX_TEMP_BYTES) fail('agent_attachment_capacity', '未发送附件已达64份或256 MiB；临时附件保留24小时。', 413);
     // Cleanup may have removed an expired frame referenced by this new upload.
     for (const frame of input.video?.frames ?? []) this.get(record, frame.id);
-    const id = randomUUID(), filename = path.join(directory, id);
+    const id = checkedUploadId(input.uploadId) ?? randomUUID();
+    if (record.attachments[id]) fail('agent_request_conflict', '附件标识已使用。', 409);
+    const filename = path.join(directory, id);
     fs.writeFileSync(filename, bytes, { flag: 'wx', mode: 0o600 });
     record.attachments[id] = { ...(input.name ? { name: input.name } : {}), mimeType: input.mimeType, size: bytes.length, createdAt: this.options.now(), ...(input.video ? { video: structuredClone(input.video) } : {}) };
     try { this.options.save(record); } catch (error) { fs.unlinkSync(filename); throw error; }

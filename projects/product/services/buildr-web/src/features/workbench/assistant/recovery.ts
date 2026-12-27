@@ -1,10 +1,6 @@
+import {transient} from '../../../../../buildr-harness-web/src/http.ts';
 export function temporary(error: unknown) {
-  return (
-    error instanceof TypeError ||
-    error instanceof SyntaxError ||
-    (error instanceof Error &&
-      (error.name === 'TimeoutError' || [502, 503, 504].includes((error as { status?: number }).status ?? 0)))
-  );
+  return transient(error);
 }
 
 // Never use this for controls. Uploads are identified by content and id;
@@ -101,7 +97,7 @@ export function observeRead<T>(
   const run = async () => {
     let result: T;
     try {
-      result = await read(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
+      result = await read(controller.signal);
     } catch (error) {
       if (controller.signal.aborted) return;
       status(error);
