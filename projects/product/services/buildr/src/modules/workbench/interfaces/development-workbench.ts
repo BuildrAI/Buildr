@@ -37,6 +37,11 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
         }
         if (request.method === 'GET') {
           authorizeRead();
+          if (action === 'receipt') {
+            const id = searchParams.get('id');
+            if (!id || id.length > 128 || searchParams.size !== 1) throw workTaskError('请提供消息标识。');
+            return { status: 200, body: { id, accepted: assistant.accepted(id) } };
+          }
           if (action === 'attachment') return {status:200,body:assistant.attachment(searchParams.get('message')??'',Number(searchParams.get('index')??-1))};
           if (action === 'history') {
             const input = Object.fromEntries(searchParams);

@@ -140,6 +140,9 @@ export function assistantStore(root: () => string) {
       });
     },
     exists: () => existsSync(filename()),
+    accepted(id: string) {
+      return use(false, (db) => !!db.prepare('SELECT 1 FROM messages WHERE id=? AND digest IS NOT NULL').get(id));
+    },
     accept(input: Input, bytes: Uint8Array | undefined, verify: () => void) {
       const digest = createHash('sha256')
         .update(JSON.stringify(input))

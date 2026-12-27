@@ -1,3 +1,4 @@
+import { observeRead } from './recovery';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Empty, Input, Popconfirm, Popover, Skeleton } from 'antd';
 import {
@@ -63,6 +64,7 @@ export function GoalPanel(props: Props) {
     [cursor, more] = useState(''),
     [tick, reload] = useState(0),
     [loading, load] = useState(false);
+  const [panelIssue, panelFail] = useState('');
   const [error, fail] = useState(''),
     [detail, read] = useState<Goal>(),
     [tab, view] = useState<(typeof overviewTabs)[number]>('总览');
@@ -92,35 +94,20 @@ export function GoalPanel(props: Props) {
     more('');
   }, [revisionKey]);
   useEffect(() => {
-    const controller = new AbortController(),
-      signal = controller.signal;
     const params = new URLSearchParams({ q, workspace, status, limit: '25', ...(cursor ? { cursor } : {}) });
-    const timer = setTimeout(async () => {
+    const stop = observeRead('panel', async (signal) => {
       load(true);
       try {
-        if (id) {
-          const value = await get<Goal>('tasks/' + id, signal);
-          if (!signal.aborted) read(value);
-        } else {
-          const next = await get<WorkList>('tasks?' + params, signal);
-          if (!signal.aborted)
-            show((old) =>
-              cursor && old
-                ? { ...next, tasks: [...new Map([...old.tasks, ...next.tasks].map((row) => [row.id, row])).values()] }
-                : next,
-            );
-        }
-        if (!signal.aborted) fail('');
-      } catch (e) {
-        if (!signal.aborted) fail(problem(e));
-      } finally {
-        if (!signal.aborted) load(false);
-      }
-    }, 100);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
+        return id ? {goal: await get<Goal>('tasks/' + id, signal)} : {list: await get<WorkList>('tasks?' + params, signal)};
+      } finally { if (!signal.aborted || signal.reason?.name==='TimeoutError') load(false); }
+    }, (result) => {
+      if (result.goal) return read(result.goal);
+      const next = result.list!;
+      show((old) => cursor && old
+        ? { ...next, tasks: [...new Map([...old.tasks, ...next.tasks].map((row) => [row.id, row])).values()] }
+        : next);
+    }, panelFail, '目标列表暂时无法更新，正在重连。', 100);
+    return stop;
   }, [id, q, workspace, status, cursor, tick, revisionKey]);
   const [reference, setReference] = useState<WorkSummary>();
   useEffect(() => {
@@ -242,6 +229,7 @@ export function GoalPanel(props: Props) {
           </>
         )}
       </div>
+      {panelIssue && <Alert type="warning" message={panelIssue} />}
       {error && <Alert type="error" message={error} />}
       {!id ? (
         <>

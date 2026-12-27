@@ -1,6 +1,8 @@
+import { readDraft, saveDraft, changeFiles, restoreFiles, type Attachment, type Draft } from './draft';
+import { interrupted, observeRead, outage } from './recovery';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Input, Modal, Select } from 'antd';
 import {
   ArrowLeftOutlined,
@@ -46,6 +48,8 @@ import {
   phase,
   problem,
   uploadAttachment,
+  received,
+  sendMessage,
   type Binding,
   type Combo,
   type Goal,
@@ -215,11 +219,12 @@ export function useAssistantSurface(
 
   const visible = viewState.active && host.open && host.full;
   const generation = useRef(0);
+  const connection = useMemo(()=>outage(visible?'state':'bindings',fail,'助手状态已超过 30 秒未能更新，正在重连。你可以继续输入。'),[visible]);
   const refresh = useCallback(async () => {
     const seq = ++generation.current;
     try {
       if (visible) {
-        const next = await get<State>('assistant/state');
+        const next = await get<State>('assistant/state', AbortSignal.timeout(15000));
         if (generation.current !== seq) return;
         set(next);
         setJobsLoaded(true);
@@ -243,15 +248,16 @@ export function useAssistantSurface(
           }
         }
       } else {
-        const ids = await get<Binding[]>('assistant/bindings');
+        const ids = await get<Binding[]>('assistant/bindings', AbortSignal.timeout(15000));
         if (generation.current !== seq) return;
         bind(ids);
       }
-      fail('');
+      connection();
     } catch (e) {
-      if (seq === generation.current) fail(problem(e));
+      if (seq !== generation.current) return;
+      connection(e);
     }
-  }, [visible, updateViewState, host.openConversation]);
+  }, [visible, updateViewState, host.openConversation, connection]);
   useEffect(() => {
     let disposed = false,
       timer: number;
@@ -383,32 +389,81 @@ function Assistant({
   refresh,
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
-  const [reply, setReply] = useState<{ id: string; summary: string }>();
-  const [goal, choose] = useState<Goal>();
+  const [saved] = useState(() => readDraft(webProfile()));
+  const [reply, setReply] = useState(saved.reply);
+  const [goal, choose] = useState(saved.goal);
   const [models, update] = useState<Model[]>([]),
     [options, configure] = useState<Options>(readOptions),
     [loaded, setLoaded] = useState(false),
     [catalogVersion, reloadCatalog] = useState(0),
     [settings, setSettings] = useState(false),
     [settingsReady, setSettingsReady] = useState(false),
-    [review, setReview] = useState(false),
-    [text, draft] = useState(''),
-    [files, attach] = useState<{ id: string; file: File; name: string; size: number; mimeType: string }[]>([]),
-    [material, refer] = useState<string>();
-  const [busy, lock] = useState(false),
+    [review, setReview] = useState(saved.review),
+    [text, draft] = useState(saved.text),
+    [files, attach] = useState<Attachment[]>([]),
+    [material, refer] = useState(saved.material);
+  const [working, lock] = useState(false),
     [issue, fail] = useState(''),
+    [goalIssue, goalFail] = useState(''),
     [modelIssue, modelFail] = useState('');
+  const [unrestored, pendingFiles] = useState(saved.files);
+  const [missing, setMissing] = useState(false);
+  const [storageIssue, storageFail] = useState(false);
+  const [fileIssue, fileFail] = useState(false);
+  const inFlight = useRef(false);
+  const busy = working || (!!unrestored.length && !missing);
+  useEffect(() => {
+    if (!saved.files.length) return;
+    let live = true;
+    void restoreFiles(saved.files).then(
+      (items) => {
+        if (live) {
+          attach(items);
+          pendingFiles([]);
+        }
+      },
+      () => {
+        if (live) setMissing(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [saved]);
   const [older, prepend] = useState<Message[]>([]),
     [end, atStart] = useState(false),
     [source, readSource] = useState<{ text: string; id: string }[]>(),
     [evidenceModalJobId, setEvidenceModalJobId] = useState<string>();
   const scroll = useRef<HTMLDivElement>(null),
     follow = useRef(true),
-    attempt = useRef<{ key: string; id: string } | undefined>(undefined),
+    attempt = useRef(saved.attempt),
     root = useRef<HTMLDivElement>(null),
     initialLayoutResolved = useRef(wasPersisted);
   const [referencing, setReferencing] = useState(false);
-  const [continuing, resume] = useState<string>();
+  const [continuing, resume] = useState(saved.continuing);
+  const staged = useRef(saved.staged ?? {});
+  const current: Draft = {
+    staged: staged.current,
+    text,
+    files: unrestored.length ? unrestored : files.map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size })),
+    goal,
+    reply,
+    material,
+    review,
+    continuing,
+  };
+  const snapshot = JSON.stringify([
+    text,
+    current.files.map((f) => f.id),
+    goal?.id,
+    reply?.id,
+    material,
+    review,
+    continuing,
+  ]);
+  useLayoutEffect(() => {
+    storageFail(!saveDraft(webProfile(), { ...current, attempt: attempt.current }));
+  }, [text, files, unrestored, goal, reply, material, review, continuing, working]);
 
   const setPanelOpen = useCallback(
     (open: boolean) => updateViewState((prev) => ({ ...prev, panelOpen: open })),
@@ -466,7 +521,7 @@ function Assistant({
     (f) => !f.mimeType.startsWith('image/') && !f.mimeType.startsWith('text/') && f.mimeType !== 'application/json',
   );
   const mode = goal && !canEdit(goal) ? 'chat' : review ? 'review' : 'auto';
-  const uploaded = useRef(new Set<string>());
+
   const suggestion =
     loaded && (!assistant || (image && !assistant.images))
       ? (models.find((m) => m.chat && (!image || m.images) && selectedModel && m.modelId === selectedModel.modelId) ??
@@ -492,6 +547,7 @@ function Assistant({
     if (issue) return fail(issue);
     fail('');
     attach(next);
+    void changeFiles(incoming, []).catch(() => fileFail(true));
   };
   const saveOptions = (next: Options) => {
     configure(next);
@@ -516,39 +572,19 @@ function Assistant({
     ...state.jobs.filter((j) => j.goal === goal?.id).map((j) => j.closedRevision ?? j.goalRevision),
   );
   useEffect(() => {
+    goalFail('');
     if (!active || !goal || goal.revision >= projected || material) return;
-    const controller = new AbortController();
-    void get<Goal>('tasks/' + goal.id, controller.signal)
-      .then((next) => {
-        if (
-          !controller.signal.aborted &&
-          next.revision === projected &&
-          next.title === goal.title &&
-          next.expected === goal.expected
-        )
-          choose(next);
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) fail(problem(e));
-      });
-    return () => controller.abort();
+    return observeRead('goal',signal=>get<Goal>('tasks/'+goal.id,signal),next=>{
+      if(next.revision===projected && next.title===goal.title && next.expected===goal.expected)choose(next);
+    },goalFail,'引用目标暂时无法更新，正在重连。');
   }, [goal, projected, active, material]);
   useEffect(() => {
     if (!active) return;
-    const controller = new AbortController();
-    void get<{ models: Model[] }>('assistant/choices', controller.signal)
-      .then((v) => {
-        if (!controller.signal.aborted) {
-          update(v.models);
-          configure((previous) => initialOptions(previous, v.models));
-          setLoaded(true);
-          modelFail('');
-        }
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) modelFail(problem(e));
-      });
-    return () => controller.abort();
+    return observeRead('choices',signal=>get<{models:Model[]}>('assistant/choices',signal),v=>{
+      update(v.models);
+      configure(previous=>initialOptions(previous,v.models));
+      setLoaded(true);
+    },modelFail,'模型列表已超过 30 秒未能更新，正在重连。');
   }, [active, settings, catalogVersion]);
   useEffect(() => {
     const surface = root.current;
@@ -572,7 +608,8 @@ function Assistant({
     if (active && follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [active, events.at(-1)?.seq, state.pending]);
   const perform = async (fn: () => Promise<void>) => {
-    if (busy) return;
+    if (busy || inFlight.current) return;
+    inFlight.current = true;
     lock(true);
     fail('');
     try {
@@ -580,12 +617,53 @@ function Assistant({
     } catch (e) {
       fail(problem(e));
     } finally {
+      inFlight.current = false;
       lock(false);
       await refresh();
     }
   };
+  const clearSent = () => {
+    attempt.current = undefined;
+    staged.current = {};
+    if (current.files.length)
+      void changeFiles(
+        [],
+        current.files.map((f) => f.id),
+      ).catch(() => fileFail(true));
+    pendingFiles([]);
+    setMissing(false);
+    fileFail(false);
+    draft('');
+    attach([]);
+    select();
+    setReview(false);
+    resume(undefined);
+    refer(undefined);
+    fail('');
+    follow.current = true;
+  };
+  // Reconcile on successful state polls, including after a reload. Never send from an effect.
+  useEffect(() => {
+    const prior = attempt.current;
+    if (!active || busy || !prior) return;
+    let live = true;
+    void received(prior.id)
+      .then((ok) => {
+        if (!live || !ok || inFlight.current || prior !== attempt.current) return;
+        if (prior.snapshot === snapshot) clearSent();
+        else {
+          attempt.current = undefined;
+          saveDraft(webProfile(), current);
+          fail('上一条已送达，已保留后续修改。');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [active, busy, state, snapshot]);
   const submit = () => {
-    if (referencing || (!text.trim() && !files.length)) return;
+    if (unrestored.length || referencing || (!text.trim() && !files.length)) return;
     return perform(async () => {
       if (!loaded) throw Error(modelIssue || '模型正在加载，请稍后发送。');
       if (job && mode === 'auto' && (job.cancelled || job.archived || job.paused))
@@ -598,11 +676,6 @@ function Assistant({
       if (!executor && (material || review) && !job) {
         setSettings(true);
         throw Error('请先配置新执行任务模型。');
-      }
-      for (const item of files) {
-        if (uploaded.current.has(item.id)) continue;
-        await uploadAttachment(item);
-        uploaded.current.add(item.id);
       }
       const body = {
         text: text.trim() ? text : '请解读附件。',
@@ -619,15 +692,36 @@ function Assistant({
         attachmentIds: files.length ? files.map((f) => f.id) : undefined,
       };
       const key = JSON.stringify(body);
-      if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
-      await post('messages', { ...body, id: attempt.current!.id });
+      const prior = attempt.current;
+      if (prior && (await received(prior.id).catch(()=>{throw Error('上一条消息送达状态待核对，未重复发送。')}))) {
+        if (prior.snapshot === snapshot) return clearSent();
+        attempt.current = undefined;
+        throw Error('上一条已送达，请确认是否发送修改后的内容。');
+      }
+      if (prior?.snapshot === snapshot && prior.key !== key)
+        throw Error('发送配置或目标版本已变化，请核对并修改草稿后再发送。');
+      try {
+        for (const item of files) {
+          const age = Date.now() - staged.current[item.id];
+          if (age >= 0 && age < 23 * 3600000) continue;
+          await uploadAttachment(item);
+          staged.current[item.id] = Date.now();
+          storageFail(!saveDraft(webProfile(), { ...current, attempt: prior }));
+        }
+        const next = prior?.key === key ? prior : { key, id: crypto.randomUUID(), snapshot };
+        attempt.current = next;
+        storageFail(!saveDraft(webProfile(), { ...current, attempt: next }));
+        await sendMessage(next.id, body);
+      } catch (e) {
+        if (interrupted(e)) throw Error('连接暂时中断，草稿已保留。恢复后会核对送达状态，可手动重试。');
+        if (e instanceof Error && 'status' in e && Number(e.status) < 500) {
+          attempt.current = undefined;
+          if (e.status === 409) staged.current = {};
+        }
+        throw e;
+      }
       writeOptionalPreference(prefs, JSON.stringify(options));
-      attempt.current = undefined;
-      uploaded.current.clear();
-      draft('');
-      attach([]);
-      select();
-      follow.current = true;
+      clearSent();
       requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
     });
   };
@@ -665,6 +759,7 @@ function Assistant({
           )}
         </div>
       </header>
+      {[error,state.issue,modelIssue,goalIssue].map((message,index)=>message && <Alert key={index} type="warning" message={message} />)}
       <div
         className="bot-feed"
         ref={scroll}
@@ -753,9 +848,29 @@ function Assistant({
             )}
         </div>
       )}
-      {(error || issue || state.issue || modelIssue) && (
-        <Alert type="warning" message={issue || error || state.issue || modelIssue} />
+      {storageIssue && <Alert type="warning" message="无法保存草稿，刷新前请复制内容。" />}
+      {fileIssue && !!files.length && <Alert type="warning" message="无法保存附件，刷新后需重新添加。" />}
+      {missing && (
+        <Alert
+          type="warning"
+          message={'附件未恢复，请移除后重新添加：' + unrestored.map((f) => f.name).join('、')}
+          action={
+            <Button
+              onClick={() => {
+                void changeFiles(
+                  [],
+                  unrestored.map((f) => f.id),
+                ).catch(() => {});
+                pendingFiles([]);
+                setMissing(false);
+              }}
+            >
+              移除未恢复附件
+            </Button>
+          }
+        />
       )}
+      {issue && <Alert type="warning" message={issue} />}
       {state.activity && !error && (
         <div role="status" className="bot-activity">
           {
@@ -870,13 +985,15 @@ function Assistant({
         <ConversationComposer
           images={files}
           materialDisabled={busy}
-          addDisabled={busy || !!material}
+          addDisabled={busy || !!material || missing}
           addLabel="添加附件"
           attachmentAccept={assistantAttachmentAccept}
           onAdd={acceptFiles}
           onBlocked={() => fail('正在发送，请稍后再添加附件。')}
           onRemove={(id) => {
-            if (uploaded.current.delete(id)) void post('discard', { id }).catch((e) => fail(problem(e)));
+            void changeFiles([], [id]).catch(() => fileFail(true));
+            delete staged.current[id];
+            void post('discard', { id }).catch((e) => fail(problem(e)));
             attach((prev) => prev.filter((f) => f.id !== id));
             fail('');
           }}
@@ -919,7 +1036,7 @@ function Assistant({
               shape="circle"
               icon={<ArrowUpOutlined />}
               aria-label="发送给助手"
-              disabled={referencing || !loaded || (!text.trim() && !files.length) || !!chatError}
+              disabled={missing || referencing || !loaded || (!text.trim() && !files.length) || !!chatError}
               loading={busy}
               onClick={() => void submit()}
             />

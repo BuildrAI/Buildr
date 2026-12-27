@@ -458,6 +458,7 @@ export function createAssistant(
     choices,
     accept,
     attachment: (message: string, index: number) => store.attachment(message, index),
+    accepted: store.accepted,
     discard: store.discard,
     upload(id: string, name: string, mimeType: string, bytes: Buffer, size: number) {
       requireThat(

@@ -2385,3 +2385,24 @@ test('读取空答复时原对话换轮，旧结果不写回，新轮独立计�
   assert.equal(app.view().jobs[0].phase, 'delivered');
   assert.equal(calls.length, 1);
 });
+
+test('助手回执仅授权读取，排队及处理后均可核实，原标识再提交不重复派发', async (t) => {
+  const { app, input, steps, goals, calls } = fixture(t);
+  const http = developmentWorkbenchHttp(goals, undefined, app);
+  const body = input();
+  const receipt = (authorizeRead = () => {}) => http.handleTopLevel({
+    pathname: '/api/v1/development-workbench/assistant/receipt', request: { method: 'GET' },
+    searchParams: new URLSearchParams({ id: body.id }), authorizeRead,
+  });
+  await assert.rejects(receipt(() => {throw Error('denied')}), /denied/);
+  assert.deepEqual((await receipt())?.body, { id: body.id, accepted: false });
+  app.accept({...body});
+  assert.deepEqual((await receipt())?.body, { id: body.id, accepted: true });
+  app.accept({...body});
+  assert.equal(app.view().pending, 1);
+  await steps(2);
+  app.accept({...body});
+  await steps(2);
+  assert.equal(calls.length, 1);
+  assert.deepEqual((await receipt())?.body, { id: body.id, accepted: true });
+});
