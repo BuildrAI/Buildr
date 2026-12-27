@@ -1,7 +1,7 @@
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Input, Modal, Popconfirm, Select } from 'antd';
-import { ArrowUpOutlined, CloseOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
+import { ArrowUpOutlined, CloseOutlined, CommentOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { EngineeringEvidence } from './EngineeringEvidence';
 import {
   HarnessModelPicker,
@@ -281,7 +281,7 @@ function Assistant({
   const [tab, switchTo] = useState<'goals' | 'tasks' | 'closed'>(() =>
       window.matchMedia('(max-width: 760px)').matches ? 'closed' : 'goals',
     ),
-    [reply, setReply] = useState<Message>(),
+    [reply, setReply] = useState<{ id: string; summary: string }>(),
     [goal, choose] = useState<Goal>(),
     [selected, pick] = useState<string>();
   const [models, update] = useState<Model[]>([]),
@@ -606,7 +606,9 @@ function Assistant({
                     </div>
                   )}
                   {event.quote && <div className="bot-quote">你：{event.quote}</div>}
-                  {event.role === 'assistant' ? <WorkbenchMarkdown text={event.text} /> : <div>{event.text}</div>}
+                  <div className="bubble-content">
+                    {event.role === 'assistant' ? <WorkbenchMarkdown text={event.text} /> : event.text}
+                  </div>
                   {event.fileName && <small>附件：{event.fileName}</small>}
                 </article>
                 {event.role !== 'notice' && (
@@ -617,7 +619,7 @@ function Assistant({
                       inspectGoal(event.goal);
                       panel('goals');
                     }}
-                    reply={() =>
+                    reply={(summary) =>
                       void perform(async () => {
                         const target = event.goal ? await get<Goal>('tasks/' + event.goal) : undefined;
                         select(target);
@@ -625,7 +627,7 @@ function Assistant({
                         resume(undefined);
                         refer(undefined);
                         setReview(false);
-                        setReply(event);
+                        setReply({ id: event.id, summary });
                         requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
                       })
                     }
@@ -687,10 +689,9 @@ function Assistant({
           }}
         >
           {reply && (
-            <div className="bot-line goal-reference">
-              <span title={reply.text}>
-                引用{reply.role === 'user' ? '你' : '助手'}：{reply.text} {reply.fileName}
-              </span>
+            <div className="bot-line message-preview">
+              <CommentOutlined aria-hidden="true" />
+              <span className="preview-text">{reply.summary}</span>
               <Button
                 size="small"
                 type="text"
@@ -724,7 +725,7 @@ function Assistant({
               {suggestion.images ? ' · 可看图' : ''}
             </Button>
           )}
-          {goal && (
+          {goal && !reply && (
             <div className="bot-line goal-reference">
               <span title={goal.title}>
                 引用目标：{goal.title}

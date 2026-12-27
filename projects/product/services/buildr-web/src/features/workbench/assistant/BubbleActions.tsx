@@ -79,7 +79,7 @@ export function BubbleActions({
 }: {
   item: Message;
   disabled: boolean;
-  reply: () => void;
+  reply: (summary: string) => void;
   inspect: () => void;
 }) {
   return (
@@ -92,7 +92,10 @@ export function BubbleActions({
       >
         <CopyOutlined />
       </button>
-      <button className="bubble-tool" aria-label="引用消息" title="引用" disabled={disabled} onClick={reply}>
+      <button className="bubble-tool" aria-label="引用消息" title="引用" disabled={disabled} onClick={(e) => {
+        const body = e.currentTarget.closest('.bubble-row')?.querySelector<HTMLElement>('.bubble-content');
+        reply((body?.innerText || item.text || item.fileName || '').replace(/\s+/g, ' ').trim());
+      }}>
         <CommentOutlined />
       </button>
       {item.goal && item.goalTitle && (
