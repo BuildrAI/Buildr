@@ -233,12 +233,10 @@
 .bot-message::before {
   content: '';
   position: absolute;
-  top: 2px;
-  left: -9px;
-  width: 3px;
-  height: min(36px, calc(100% - 4px));
-  border-radius: 3px;
-  background: #78aa96;
+  inset: 0;
+  border-radius: inherit;
+  background: rgb(65 164 122 / 13%);
+  box-shadow: inset 3px 0 #78aa96, inset 0 0 0 1px rgb(65 142 109 / 35%);
   opacity: 0;
   pointer-events: none;
 }
