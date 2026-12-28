@@ -6,6 +6,7 @@
   flex-wrap: wrap;
 }
 .bot-materials {
+  gap: 6px;
   margin: 10px 0;
   align-items: center;
 }
@@ -58,11 +59,15 @@
 .bot-materials .bot-artifact {
   display: flex;
   align-items: center;
-  gap: 9px;
-  width: 208px;
-  height: 56px;
-  padding: 8px;
+  gap: 6px;
+  max-width: min(160px, 100%);
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 13px;
+  line-height: 18px;
   border: 1px solid #e7ebef;
+  border-radius: 6px;
   background: #f8fafb;
   transition:
     background-color 0.15s,
@@ -72,48 +77,19 @@
   border-color: #c5d9e5;
   background: #eff6fa;
 }
-.bot-artifact > :is(.bot-thumb, .anticon) {
+.bot-artifact > .anticon {
   flex: none;
-  width: 36px;
-  height: 36px;
-  display: grid;
-  place-items: center;
-  font-size: 21px;
+  font-size: 16px;
   color: #517899;
-  background: #eaf0f6;
-  border-radius: 6px;
 }
-.bot-artifact > .bot-thumb {
-  background: white;
-}
-.bot-artifact > .anticon-file-excel {
-  color: #367665;
-  background: #e4f3ec;
-}
-.bot-artifact > .anticon-file-pdf {
-  color: #a65349;
-  background: #faefed;
-}
-.bot-artifact > .anticon-code {
-  color: #755c92;
-  background: #f0ecf7;
-}
+.bot-artifact > :is(.anticon-file-excel, .anticon-picture) { color: #367665; }
+.bot-artifact > .anticon-file-pdf { color: #a65349; }
+.bot-artifact > .anticon-code { color: #755c92; }
 .bot-artifact-info {
-  display: grid;
-  gap: 2px;
   min-width: 0;
-  font-size: 14px;
-  line-height: 19px;
-}
-.bot-artifact-info > * {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-.bot-artifact-info small {
-  font-size: 12px;
-  line-height: 16px;
-  color: #647483;
 }
 .bot-reading-title {
   padding-right: 38px;
@@ -146,8 +122,8 @@
   object-fit: contain;
   max-width: none;
 }
-.bot-materials .bot-artifact:not(:only-child) {
-  width: clamp(180px, calc(50% - 4px), 208px);
+@media (pointer: coarse), (max-width: 700px) {
+  .bot-materials .bot-artifact { height: 44px; }
 }
 @media (max-width: 700px) {
   .bot-reading .ant-modal {
@@ -178,10 +154,5 @@
     overflow-wrap: anywhere;
     max-height: 22dvh;
     overflow: auto;
-  }
-  .bot-materials .bot-artifact {
-    flex: 1 1 155px;
-    max-width: 100%;
-    min-width: 0;
   }
 }

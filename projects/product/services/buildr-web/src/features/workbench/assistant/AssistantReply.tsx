@@ -72,17 +72,12 @@ function ThumbImage({ path }: { path: string }) {
   return value?.kind === 'image' ? <img alt="" src={value.content} /> : <PictureOutlined />;
 }
 
-function materialType(item: Reading) {
-  const path = item.path?.toLowerCase() ?? '';
-  if (bitmap.test(path))
-    return { label: path.split('.').pop()!.toUpperCase() + ' 图片', icon: <Thumb path={item.path!} /> };
-  if (/\.html?$/.test(path)) return { label: 'HTML 页面', icon: <CodeOutlined /> };
-  if (path.endsWith('.pdf')) return { label: 'PDF 文档', icon: <FilePdfOutlined /> };
-  if (/\.(xlsx?|csv)$/.test(path)) return { label: '数据表', icon: <FileExcelOutlined /> };
-  return {
-    label: item.markdown || /\.(md|markdown)$/.test(path) ? 'Markdown 文档' : '文件',
-    icon: <FileTextOutlined />,
-  };
+function materialIcon(path = '') {
+  if (bitmap.test(path)) return <PictureOutlined />;
+  if (/\.html?$/i.test(path)) return <CodeOutlined />;
+  if (/\.pdf$/i.test(path)) return <FilePdfOutlined />;
+  if (/\.(xlsx?|csv)$/i.test(path)) return <FileExcelOutlined />;
+  return <FileTextOutlined />;
 }
 
 export function AssistantReply({ event, open }: { event: Message; open: (p: Preview) => void }) {
@@ -124,8 +119,7 @@ export function AssistantReply({ event, open }: { event: Message; open: (p: Prev
                 <div className="bot-materials">
                   {links.get(end)!.map((index) => {
                     const item = readings[index];
-                    const { label, icon } = materialType(item);
-                    const inline = end !== text.length;
+                    const inline = end !== text.length && item.path && bitmap.test(item.path);
                     return (
                       <Tooltip key={index} title={item.title} trigger={['hover', 'focus']} mouseEnterDelay={0.35}>
                         <button
@@ -134,12 +128,13 @@ export function AssistantReply({ event, open }: { event: Message; open: (p: Prev
                           onClick={() => show(index)}
                           type="button"
                         >
-                          {icon}
-                          {!inline && (
-                            <span className="bot-artifact-info">
-                              <span>{item.title}</span>
-                              <small>{label}</small>
-                            </span>
+                          {inline && item.path ? (
+                            <Thumb path={item.path} />
+                          ) : (
+                            <>
+                              {materialIcon(item.path)}
+                              <span className="bot-artifact-info">{item.title}</span>
+                            </>
                           )}
                         </button>
                       </Tooltip>
