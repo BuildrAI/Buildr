@@ -1,3 +1,4 @@
+import { EventEmitter, on } from 'node:events';
 import { createBotV2 } from '../../src/modules/workbench/application/bot-v2.ts';
 import register, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -4402,7 +4403,6 @@ for (const mode of ['ok', 'offline', 'changed']) test(`旧发布决定未解除�
 register('V2 实时订阅推进派发、回报、复核、重启，全程不调用单步或轮询', {timeout:8000}, async t=>{
   second.add(t);
   const {app, input, controls, calls, views, open} = fixture(t);
-  const { EventEmitter, on } = await import('node:events');
   const reports = new EventEmitter();
   let watching=0;
   controls.subscribe=async (_:string, id:string)=>{
