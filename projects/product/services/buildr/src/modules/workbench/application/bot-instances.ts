@@ -1,0 +1,68 @@
+import { lstatSync, mkdirSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import { workTaskError, workTaskId } from './development-workbench.ts';
+import type { createAssistant } from './assistant.ts';
+import type { Goals } from './assistant-contract.ts';
+
+export type Bot = { assistant: ReturnType<typeof createAssistant>; goals: Goals };
+export type Bots = ReturnType<typeof botInstances>;
+
+/** The directory is the registration. There are no user-defined types or mutable aliases. */
+export function botInstances(dataRoot: () => string, build: (root: () => string, id: string) => Bot) {
+  const instances = new Map<string, Bot>();
+  let running = false;
+  function directory(create = false) {
+    const base = path.join(dataRoot(), 'agent-bot-v2');
+    if (create) mkdirSync(base, { recursive: true, mode: 0o700 });
+    const stat = lstatSync(base, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) throw workTaskError('助手目录无法核实。', 409);
+    return stat ? base : undefined;
+  }
+  function list() {
+    const base = directory();
+    return base ? readdirSync(base, { withFileTypes: true }).filter(d => d.isDirectory() && workTaskId.test(d.name))
+      .map(d => d.name).sort() : [];
+  }
+  function locate(id: string, create = false) {
+    if (typeof id !== 'string' || !workTaskId.test(id)) throw workTaskError('助手实例标识无效。');
+    const base = directory(create);
+    if (!base) throw workTaskError('助手不存在。', 404);
+    const root = path.join(base, id);
+    if (create && !lstatSync(root, { throwIfNoEntry: false })) mkdirSync(root, { mode: 0o700 });
+    if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) throw workTaskError('助手不存在。', 404);
+    return root;
+  }
+  function open(id: string) {
+    const key = locate(id);
+    let bot = instances.get(key);
+    if (!bot) {
+      bot = build(() => {
+        if (locate(id) !== key) throw workTaskError('助手目录已变化。', 409);
+        return key;
+      }, id);
+      if (running) bot.assistant.start();
+      instances.set(key, bot);
+    }
+    return bot;
+  }
+  return {
+    list, open,
+    create(id: string) { locate(id, true); return { id }; },
+    bindings() { return [...instances.values()].flatMap(bot => bot.assistant.bindings()); },
+    start() {
+      if (running) return;
+      running = true;
+      for (const bot of instances.values()) bot.assistant.start();
+      for (const id of list()) {
+        try {
+          if (lstatSync(path.join(locate(id), 'assistant.sqlite'), { throwIfNoEntry: false })) open(id);
+        } catch { console.warn('助手实例恢复失败，请在对应助手中核对。'); }
+      }
+    },
+    stop() {
+      running = false;
+      for (const bot of instances.values()) bot.assistant.stop();
+      instances.clear();
+    },
+  };
+}
