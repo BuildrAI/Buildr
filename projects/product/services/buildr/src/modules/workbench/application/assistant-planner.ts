@@ -1,4 +1,4 @@
-import { beginControl, settleControl, controlRules, controlIntent, type Control } from './assistant-control.ts';
+import { quotedCancellation, beginControl, settleControl, controlRules, controlIntent, type Control } from './assistant-control.ts';
 import { readReport, readingRules } from './assistant-reading.ts';
 import { applyRestore, restoreCandidates, restoreContext, type Restore } from './assistant-restore.ts';
 import { buildMainDispatchPrompt } from './assistant-dispatch-prompt.ts';
@@ -623,6 +623,19 @@ export async function planBatch(
         data:{instructions:store.instructions(goal.id), workspaceNames:names},
       }, store.jobs(), store.instructions, {resolvedGoal: next.resolved ? goal.id : undefined});
     });
+  }
+  // A bare cancel on the selected goal is already fully addressed. No model inference or fallback dispatch.
+  if (input.goal && quotedCancellation(input)) {
+    try {
+      requireThat(events.length === 1 && input.goalRevision !== undefined, '有更新的要求，未执行旧取消。', 409);
+      const visible = store.jobs().filter(j => j.goal === input.goal && input.scopes.includes(j.scope) && Object.hasOwn(names,j.scope));
+      await beginControl(store, goals, control, first, stamp,
+        {message:first.id, goal:input.goal, action:'cancel'},
+        new Map(visible.map(j => [j.id,j])), new Map([[input.goal,input.goalRevision]]));
+    } catch (error) {
+      store.batch(stamp, [first], true, () => [], {text: diagnostic(error)});
+    }
+    return;
   }
   const intent = controlIntent(input);
   if (first.retryAt && first.retryAt > Date.now() && events.length === 1) return;

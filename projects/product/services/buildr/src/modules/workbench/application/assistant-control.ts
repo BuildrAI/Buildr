@@ -22,6 +22,10 @@ export function controlIntent(input: Input) {
   if (/恢复.*跟进|继续跟进|\bresume tracking\b/i.test(text)) return 'resume';
 }
 
+export function quotedCancellation(input: Input) {
+  return isGoalHint(input) && !input.replyTo && /^(?:取消|取消目标|取消这个目标)[。！!]?$/u.test(input.text.trim());
+}
+
 export async function beginControl(
   store: AssistantStore,
   goals: Goals,
@@ -43,7 +47,7 @@ export async function beginControl(
       revision !== undefined &&
       (!input.goal || isGoalHint(input) || input.goal === goal) &&
       (!input.task || task === input.task) &&
-      (task === undefined ? /目标|\bgoal\b/i.test(input.text) : typeof task === 'string' && task.length > 0) &&
+      (task === undefined ? /目标|\bgoal\b/i.test(input.text) || (quotedCancellation(input) && goal === input.goal) : typeof task === 'string' && task.length > 0) &&
       (!next || action === 'cancel'),
     '未核实本条控制授权，请明确动作和对象。',
     409,
@@ -129,13 +133,16 @@ export async function settleControl(
           job.conversation === t.conversation &&
           (job.run === t.run || (job.cleanup?.message === event.id && job.cleanup.original === t.run)) &&
           (job.stopping || job.cancelled || (job.cleanup?.message === event.id && job.phase !== 'blocked')),
-        '未确认原任务取消，未重发停止。',
+        job.cleanup?.message === event.id && job.phase === 'blocked' && job.detail
+          ? `取消尚未完成：${job.detail}` : '未确认原任务取消，未重发停止。',
         409,
       );
       return job;
     });
     if (jobs.some((j) => j.stopping || !j.cancelled)) return;
-    const note = jobs.some(j => j.cleanup) ? '已按取消收尾回执处理。' : '未发现需要清理的执行资源。';
+    const note = jobs.some(j => j.cleanup?.result === 'shared')
+      ? '其他目标仍在使用的工程任务、工作树和改动已保留。'
+      : jobs.some(j => j.cleanup) ? '已按取消收尾回执处理。' : '未发现需要清理的执行资源。';
     outcome = '已取消指定任务。' + note;
     if (whole) {
       for (const job of jobs)

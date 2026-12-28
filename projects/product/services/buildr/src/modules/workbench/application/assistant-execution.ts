@@ -141,11 +141,28 @@ async function send(host: Host, job: Job) {
       const peers = source.control.tasks.map(t => store.get(t.id));
       if (peers.some(p => p.stopping) || peers.find(p => !p.cancelled)?.id !== job.id) return;
     } else if (inbox.events.length) return;
-    requireThat(job.links.every(link => !goals.related(link).tasks.some(t => t.id !== job.goal && ['active','todo'].includes(String(t.status)))),
-      '关联工程任务仍被其他目标使用，已保留现场。',409);
-    requireThat(current && !store.jobs().some(other => other.id !== job.id && !other.cancelled && !other.archived &&
-      other.links.some(l => job.links.some(k => k.taskId === l.taskId && k.workspaceId === l.workspaceId))),
-      '关联工程任务仍被其他任务使用，已保留现场。',409);
+    requireThat(current, '未确认原会话。', 409);
+    const others = store.jobs().filter(other => other.id !== job.id && !other.cancelled && !other.archived && !other.replacedBy);
+    const links = job.cleanup.links;
+    const shared = links.filter(link =>
+      goals.related(link).tasks.some(t => t.id !== job.goal && ['active', 'todo'].includes(String(t.status))) ||
+      others.some(other => other.goal !== job.goal && other.links.some(k =>
+        k.taskId === link.taskId && k.workspaceId === link.workspaceId)));
+    if (shared.length) {
+      const goal = goals.read(job.goal);
+      requireThat(goal.revision === job.goalRevision && shared.length === links.length &&
+        (goal.formalTasks ?? []).every(t => shared.some(k => k.workspaceId === t.workspaceId && k.taskId === t.taskId)),
+        '共享与独占资源未能分开核实，已保留现场。', 409);
+      // Cancelling this assignment does not release another goal’s ownership.
+      job.cleanup.result = 'shared';
+      job.cancelled = true;
+      job.phase = 'cancelled';
+      job.detail = '已取消本任务。其他目标仍在使用关联工程任务，已保留共享工作树和改动。';
+      store.save(job, job.detail, false, inbox.stamp);
+      return;
+    }
+    requireThat(!others.some(other => other.links.some(l => links.some(k =>
+      k.taskId === l.taskId && k.workspaceId === l.workspaceId))), '关联工程任务仍被其他任务使用，已保留现场。', 409);
   } else if (blocksGoal(inbox.events, job.goal)) return;
   requireThat(job.cleanup || !store.superseded(job, new Set(job.lifecycle?.coveredSources)), '本批之后收到新的相关要求，旧决定未派发，请按最新要求核对。');
   const goal = goals.read(job.goal);

@@ -4075,3 +4075,47 @@ test('主聊只说停止执行，不授予清理工作树权限',async t=>{
   assert.equal(goals.read(job.goal).status,'active');
   assert.ok(!v.archived);
 });
+
+for (const mode of ['shared', 'mixed', 'retry']) {
+  test(`引用重复目标取消，保留原目标的工程任务：${mode}`, async t => {
+    const { app, input, steps, scope, goals, calls, views, prompts } = fixture(t, () =>
+      ({ workspaceName: '隔离', title: '共享工程', status: 'active' }));
+    const link = { workspaceId: scope, taskId: 'proof' };
+    const old = goals.create({ title: '原目标', expected: '原任务', status: 'active', workspaceIds: [scope], requestId: randomUUID() });
+    let original = goals.update(old.id, { expectedRevision: old.revision, addFormalTask: link });
+    app.accept(input());
+    await steps(2);
+    const j = app.view().jobs[0]!, v = views.get(j.conversation!);
+    v.taskLinks = mode === 'shared' ? [link] : [link, { ...link, taskId: 'exclusive' }];
+    v.revision = randomUUID();
+    await steps(1);
+    const before = prompts.length;
+    const http = developmentWorkbenchHttp(goals, undefined, app);
+    async function cancel() {
+      const msg = { ...input(mode === 'mixed' ? '取消目标' : '取消', []), routing: 'task' as const, goal: j.goal, goalRevision: goals.read(j.goal).revision };
+
+      const accepted = await http.handleTopLevel({
+        pathname: '/api/v1/development-workbench/assistant/messages',
+        request: {method: 'POST'}, authorizeWrite() {}, readJsonBody: async () => msg,
+      });
+      assert.equal(accepted?.status, 202);
+    }
+    await cancel();
+    await steps(2);
+    v.run.status = 'stopped'; v.revision = randomUUID();
+    await steps(5);
+    if (mode === 'retry') {
+      assert.equal(app.view().jobs[0]!.phase, 'blocked');
+      original = goals.update(old.id, {expectedRevision: original.revision, addFormalTask: v.taskLinks[1]});
+      await cancel();
+      await steps(4);
+    }
+    assert.equal(prompts.length, before);
+    assert.equal(calls.filter(c => c.id === v.id).length, 1);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(goals.read(old.id), original);
+    assert.equal(goals.read(j.goal).status, mode !== 'mixed' ? 'abandoned' : 'active');
+    assert.equal(!!v.archived, mode !== 'mixed');
+    assert.match(app.view().messages.at(-1)!.text, mode !== 'mixed' ? /工作树和改动已保留/ : /共享与独占/);
+  });
+}
