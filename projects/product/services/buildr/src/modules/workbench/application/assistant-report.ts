@@ -110,3 +110,19 @@ export function deliveryText(raw: string, count: number) {
   }
   return { text: result.text.trim(), indexes: [...indexes] };
 }
+
+export const blockedRules = `这是未能完整交付的用户答复。只返回 JSON {"result":"用户现在能用什么、哪些还没生效","cause":"直接原因及影响","next":"下一步或一个确实需要用户决定的问题"}。
+围绕用户最新要求，像当面解释一样，先说结论。区分已实现、可预览和已更新，不能把代码完成当成生效。保留关键缺失结果和可用入口；同因未验证项合并，不复述检查清单、路径、测试数字、内部角色或执行过程。不要推断授权，不承诺未安排的动作。每项一行，分别不超过 120、120、100 字。`;
+
+export function blockedText(raw: string, summary: string) {
+  try {
+    const data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+    const parts = [data.result, data.cause, data.next].map(value => typeof value === 'string' ? value.trim() : '');
+    if (parts.some((part, i) => !part || part.length > (i === 2 ? 100 : 120) ||
+        /[\r\n]|部分完成，交付受阻|仍缺少：|执行回报显示/.test(part) || part === summary)) return;
+    if (new Set(parts).size !== parts.length) return;
+    return parts.join('\n\n');
+  } catch {
+    return;
+  }
+}

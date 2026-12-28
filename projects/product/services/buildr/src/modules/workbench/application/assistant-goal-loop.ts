@@ -17,6 +17,8 @@ import {
 import { loadAssistantRule, loadGoalCloseoutRules } from './assistant-rules.ts';
 import { semanticRules } from './assistant-routing.ts';
 import {
+  blockedRules,
+  blockedText,
   coverageRules,
   deliveryRules,
   deliveryText,
@@ -343,7 +345,29 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const correction = typeof decision.correction === 'string' ? decision.correction.trim().slice(0, 2000) : '';
     const backlog = !partial && prior.some(r => !r.feedback && r.status === 'completed');
     const recap = !partial && decision.recap === true;
-    async function report(deliver: boolean, facts: string, reason?: string, archive = false, incomplete = false) {
+    async function report(deliver: boolean, facts: string, reason?: string, archive = false, missing?: string[]) {
+      if (missing) {
+        const context = {
+          source: 'goal_report', mode: 'blocked', goalId: goal.id, goal: goal.title, expected: goal.expected,
+          original: evidence.original, instructions, tasks: evidence.tasks, previousReceipts: prior,
+          alreadySaid: excerpts(previous), missing, summary, needsUser, focus: partial ? affected.id : undefined,
+        };
+        const done = port.activity?.('report');
+        let reply: string | undefined;
+        try {
+          const write = (repair = '') => generate(port, model, newest.assistant, 'answer',
+            [reportRules, blockedRules, partial ? '只说明当前分工，不推断整个目标。' : '', repair, JSON.stringify(context)].join('\n'));
+          reply = blockedText(await write(), summary);
+          if (!reply && (await unchanged()))
+            reply = blockedText(await write('请重新组织为三个不同的短句，只返回指定 JSON，不复制复核材料。'), summary);
+        } catch {
+          // The task record keeps the evidence; never substitute it for a failed reply.
+        } finally {
+          done?.();
+        }
+        if (!(await unchanged())) return;
+        return finish(false, facts, reply || `「${partial ? affected.title : goal.title}」还没能完整交付。暂时无法整理答复，请打开任务详情查看原因和下一步。`);
+      }
       const closing = deliver && (!!lifecycle || archive);
       const acceptance = deliver && !partial && !delivery && !archive;
       const whole = closing || acceptance || recap || backlog;
@@ -397,7 +421,6 @@ export async function reviewGoal(host: Host, trigger: Job) {
       };
       const guidance = [
         reportRules, readingRules,
-        incomplete ? '交付受阻。说清实际成果、哪些未交付和具体原因，合并重复缺口，不复述内部检查清单。' : '',
         deliver && whole ? deliveryRules : '',
         trackHistory ? coverageRules : '',
         closing ? '结合收尾前回报与本次核对，简述实际成果、如何查看和限制，不重复已反馈细节，不用工程清理或归档通知代替成果。' : '',
@@ -443,10 +466,6 @@ export async function reviewGoal(host: Host, trigger: Job) {
             ? [{ title: `${title} · 执行原文`, markdown: receipt.final }] : []) : undefined;
       }
       if (!(await unchanged())) return;
-      if (incomplete) {
-        if (!reply) reply = facts;
-        else if (!reply.includes('交付受阻')) reply = `交付受阻。${reply}`;
-      }
       if (archive && reply) return reply;
       if (deliver && (delivery || archive) && !reply) {
         finish(false, missingReport, missingReport);
@@ -465,7 +484,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       if (!completed || completed.status !== 'completed' || !completed.final.trim()) return rejected(reason);
       const result = completed.final.trim();
       const facts = `「${affected.title}」原执行已完成。后续未派发：${reason}\n原执行回报：${result.slice(0, 500)}${result.length > 500 ? '…（完整回报见任务对话）' : ''}`;
-      finish(false, facts, facts);
+      finish(false, facts, `「${affected.title}」的原执行已完成，后续操作未继续。${reason}`);
     };
     // A completed peer can account for shared instructions only after whole-goal
     // coverage validation. This never changes the inputs of a historical run.
@@ -518,7 +537,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       if (missing.length) {
         needsUser = decision.needsUser === true;
         const facts = `部分完成，交付受阻。仍缺少：${missing.join('、').slice(0, 900)}。\n${summary}`;
-        return await report(false, facts, undefined, false, true);
+        return await report(false, facts, undefined, false, missing);
       }
     }
     if (verdict === 'wait') {

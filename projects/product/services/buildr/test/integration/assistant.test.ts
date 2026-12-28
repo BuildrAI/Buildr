@@ -3232,7 +3232,8 @@ test('提示下显式新建不继承旧目标；有效撤回阻止后续但不�
   assert.equal(after.phase, 'blocked');
   assert.equal(after.executionCompleted, true);
   assert.match(after.detail!, /原执行已完成.*后续要求.*\n.*第 3 节/);
-  assert.equal(app.view().messages.at(-1)?.text, after.detail);
+  assert.match(app.view().messages.at(-1)!.text, /原执行已完成.*后续要求/);
+  assert.doesNotMatch(app.view().messages.at(-1)!.text, /原执行回报/);
   assert.equal(calls.length, 2);
 });
 
@@ -3309,6 +3310,7 @@ test('助手用量在独立实例和重启之间共享，按本地今天和滚�
 for (const verdict of ['deliver', 'finish']) test(`只读调查完成但复核指出必需指标缺失，不能按无变更交付：${verdict}`, async t => {
   const { app, input, controls, steps, views, goals } = fixture(t);
   controls.review = { verdict, noChanges: true, missingRequired: ['缓存命中率'], summary: '已定位统计异常，缺少调用样本。' };
+  controls.write = (data: any) => JSON.stringify({ result: `${data.missing[0]}暂时查不到。`, cause: '没有调用样本。', next: '有样本后才能核算。' });
   app.accept(input('只读查实际缓存命中率'));
   await steps(2);
   const [job] = app.view().jobs;
@@ -3318,7 +3320,7 @@ for (const verdict of ['deliver', 'finish']) test(`只读调查完成但复核�
   await steps(5);
   assert.equal(app.view().jobs[0].phase, 'blocked');
   assert.ok(!goals.read(job.goal).delivery);
-  assert.match(app.view().messages.at(-1)!.text, /交付受阻.*缓存命中率/);
+  assert.match(app.view().messages.at(-1)!.text, /缓存命中率暂时查不到/);
 });
 
 for (const mode of ['resolve', 'unrelated', 'stale'] as const) test(`待决问题只由对应版本和当前用户要求取代：${mode}`, async t => {
@@ -3624,4 +3626,40 @@ test('主聊用本轮执行原文交付长方案，拒绝跨任务来源', async
   v.run.status = 'completed'; v.revision = randomUUID();
   await steps(5);
   assert.deepEqual(app.view().messages.at(-1)!.readings, [{ title: '完整方案', markdown }]);
+});
+
+for (const mode of ['success', 'repair', 'invalid', 'offline', 'stale']) test(`更新受阻不直贴清单：${mode}`, async t => {
+  const { app, input, controls, steps, views, calls } = fixture(t);
+  const request = '按你的建议实现，然后更新到开发版给我看看。';
+  const summary = '执行回报显示，241 项测试通过，文稿未提交。' + '内部技术细节'.repeat(60);
+  controls.review = { verdict: 'wait', missingRequired: ['本机安装','页面验证'], summary };
+  const seen: any[] = [];
+  const result = '长文阅读已做好，但开发版还没更新。';
+  controls.write = (data: any) => {
+    seen.push(data);
+    if (mode === 'offline') throw Error('offline');
+    if (mode === 'stale') app.accept(input('暂停更新'));
+    if (mode === 'invalid' || (mode === 'repair' && seen.length === 1)) return summary;
+    return JSON.stringify({result, cause:'一份未提交的文稿挡住了更新。', next:'请确认能否暂时移出文稿，更新后再恢复。'});
+  };
+  app.accept(input(request));
+  await steps(2);
+  const job = app.view().jobs[0];
+  const view = views.get(job.conversation!);
+  controls.finals = { [view.run.id]: '长文阅读已实现，开发版安装被拦截。' };
+  view.run.status = 'completed';
+  view.revision = randomUUID();
+  for (let i = 0; i < 5 && !seen.length; i++) await steps(1);
+  assert.equal(seen[0].mode, 'blocked');
+  assert.equal(seen[0].original[0].text, request);
+  assert.match(seen[0].tasks[0].receipt.final, /长文阅读/);
+  assert.equal(seen.length, ['repair','invalid'].includes(mode) ? 2 : 1);
+  assert.equal(calls.length, 1);
+  const message = app.view().messages.at(-1)!.text;
+  assert.doesNotMatch(message, /241|内部技术细节|仍缺少|执行回报|missingRequired/);
+  if (mode === 'stale') return assert.equal(message, '暂停更新');
+  assert.equal(app.view().jobs[0].phase, 'blocked');
+  assert.match(app.view().jobs[0].detail!, /本机安装/);
+  if (mode === 'invalid' || mode === 'offline') assert.match(message, /任务详情/);
+  else assert.deepEqual(message.split('\n\n'), [result,'一份未提交的文稿挡住了更新。','请确认能否暂时移出文稿，更新后再恢复。']);
 });
