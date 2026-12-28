@@ -107,7 +107,7 @@ export async function applyRestore(
     )
   ) {
     store.batch(stamp, batch, true, () => [], {
-      role: 'assistant',
+      role: 'notice', visible: true,
       text: '未执行恢复。请单独说明要恢复的原目标，以及是否要恢复哪些任务。',
     });
     return;

@@ -5,7 +5,7 @@ import { diagnostic, requireThat, type Job } from './assistant-contract.ts';
 
 // No transaction spans Harness and the two workbench stores. Keep compensation
 // conditional on exactly the revisions returned by our own visibility writes.
-export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string, reviewedRevision: number, covered: ReadonlySet<string>, answer?: string, reported: ExecutionReceipt[] = [], readings?: import('../domain/assistant.ts').Reading[], resolvedBlocker = false) {
+export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string, reviewedRevision: number, covered: ReadonlySet<string>, answer: import('../domain/assistant-answer.ts').Answer, reported: ExecutionReceipt[] = [], readings?: import('../domain/assistant.ts').Reading[], resolvedBlocker = false) {
   const {
     goals,
     store,
@@ -126,9 +126,8 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
         goalSummary: summary,
       });
     const messageId = randomUUID();
-    const text = `${answer ? answer + '\n\n' : ''}${first.lifecycle?.mode === 'idle' ? '静置复核通过，' : ''}「${goal.title}」已完成并归档 ${sessions.length} 个执行会话，历史保留。`;
     requireThat(
-      store.settle(stamp, peers, updates, { id: messageId, goal: goal.id, task: first.id, role: 'assistant', text, readings }, () => {
+      store.settle(stamp, peers, updates, { id: messageId, goal: goal.id, task: first.id, ...answer, archiveCount: sessions.length, readings }, () => {
         goals.completeArchived(goal.id, {
           expectedRevision: goal.revision,
           status: 'completed',

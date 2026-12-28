@@ -6,6 +6,7 @@ import type { WorkTask } from '../pages/DevelopmentWorkbenchPage';
 
 export type Reading = {title:string;path?:string;after?:string;dense?:boolean;markdown?:string};
 export type Message = {
+  visible?: boolean;
   readings?: Reading[];
   goalTitle?: string;
   goalReference?: { id: string; revision?: number; title?: string };

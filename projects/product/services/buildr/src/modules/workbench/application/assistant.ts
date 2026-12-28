@@ -292,7 +292,7 @@ export function createAssistant(
       job.failures = 0;
       job.checkedRun = undefined;
       job.detail = '已请求重新复核原回报，未重发执行。';
-      requireThat(store.save(job, job.detail, false, inbox.stamp), '输入已变化，未重审。', 409);
+      requireThat(store.save(job, job.detail, inbox.stamp), '输入已变化，未重审。', 409);
     } else if (input.action === 'pause' || input.action === 'resume') {
       requireThat(
         !job.cancelled && !job.stopping && job.phase !== 'sending' && !!job.paused !== (input.action === 'pause'),

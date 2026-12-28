@@ -550,7 +550,7 @@ function Assistant({
   const [readingTail, markTail] = useState<number>();
   const { pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
     useAssistantFeed(state, active);
-  const unread = readingTail !== undefined && events.some(e => e.role !== 'notice' && e.seq > readingTail);
+  const unread = readingTail !== undefined && events.some(e => (e.role !== 'notice' || e.visible) && e.seq > readingTail);
   const [continuing, resume] = useState(saved.continuing);
   const [recent, remember] = useState<{ message: string; index: number; title: string }>();
   useEffect(() => { remember(undefined); }, [active, goal?.id, continuing, reply, material, review]);
@@ -956,7 +956,7 @@ function Assistant({
             </div>
           )}
           {events
-            .filter((event) => event.id === revealed || event.role !== 'notice' || (!event.task && !event.goal))
+            .filter((event) => event.id === revealed || event.visible || event.role !== 'notice' || (!event.task && !event.goal))
             .map((event) => (
               <div key={event.id} data-message-id={event.id} className={'bubble-row ' + event.role}>
                 <article className={'bot-message ' + event.role}>
@@ -985,7 +985,7 @@ function Assistant({
                       followed.current = pauseFollowing();
                       markTail(readingTail ?? events.at(-1)?.seq ?? 0);
                       openPreview(p);
-                    }} /> : event.text}
+                    }} /> : event.role === 'notice' ? <span role="status">系统通知：{event.text}</span> : event.text}
                   </div>
                   {event.attachments?.length ? (
                     <MessageAttachments messageId={event.id} attachments={event.attachments} />

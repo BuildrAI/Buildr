@@ -147,17 +147,22 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       controls.keys?.push([conversationId, promptCacheKey]);
       prompts.push(prompt);
       if (conversationId.includes(':answer:')) {
+        if (prompt.includes('刚才对这条用户消息的调度未能继续')) {
+          const data = JSON.parse(prompt.split('\n').at(-1)!);
+          return controls.explanation ?? `三次未派发：${data.reason}`;
+        }
         if (prompt.startsWith('你是 Buildr 答复助手')) {
           const data = JSON.parse(prompt.split('\n').at(-1)!);
           controls.onReport?.(data);
           if (controls.write) return controls.write(data);
           if (data.mode === 'incremental') return JSON.stringify({
+            text: [...data.tasks.map((j: any) => j.receipt.final), data.correction ?? data.update].filter(Boolean).join('\n\n'),
             items: data.tasks.map((j: any) => ({ task: j.task, anchor: j.receipt.final, text: j.receipt.final })),
             conclusion: data.correction ?? data.update,
           });
-          return controls.report ?? data.facts;
+          return controls.report ?? data.actionResult?.reason ?? data.facts;
         }
-        return '我来核对范围。';
+        return controls.chat ?? '我来核对范围。';
       }
       if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
         controls.interrupt?.();
@@ -938,8 +943,8 @@ test('选择器先交付、设置后交付：复核保留全部事实，重启�
     // A valid ID cannot legitimize a paraphrase of the first result.
     const item = writes.length === 1
       ? { task: b.id, text: '闪电间距已经调整为 10px。', anchor: '10px' }
-      : { task: b.id, text: first + '\n\n' + second, anchor: '设置抽屉' };
-    return JSON.stringify({ items: [item], conclusion: data.update });
+      : { task: b.id, text: second, anchor: '设置抽屉' };
+    return JSON.stringify({ text: second + '\n\n' + data.update, items: [item], conclusion: data.update });
   };
   views.get(b.conversation!).run.status = 'completed';
   for (let i = 0; i < 6; i++) await reboot.step();
@@ -1071,7 +1076,9 @@ test('增量整理漏项或伪造证据不发布，重试限一次且不重派',
   assert.equal(attempts, 2);
   assert.equal(calls.length, 3);
   assert.match(app.view().messages.at(-1)!.text, /暂时无法整理答复/);
-  assert.ok(app.view().messages.at(-1)!.readings?.length);
+  assert.equal(app.view().messages.at(-1)!.role, 'notice');
+  assert.equal(app.view().messages.at(-1)!.visible, true);
+  assert.equal(app.view().messages.at(-1)!.readings, undefined);
   assert.doesNotMatch(JSON.stringify(app.view().messages), /未核实的推测|内部摘要不能直接展示/);
   assert.notEqual(goal().attention?.kind, 'acceptance');
 });
@@ -2307,7 +2314,9 @@ test('整理答复失败不泄露决策摘要或重发任务', async (t) => {
   await steps(5);
   assert.equal(app.view().jobs[0].phase, 'delivered');
   assert.match(app.view().messages.at(-1)!.text, /暂时无法整理答复/);
-  assert.ok(app.view().messages.at(-1)!.readings?.length);
+  assert.equal(app.view().messages.at(-1)!.role, 'notice');
+  assert.equal(app.view().messages.at(-1)!.visible, true);
+  assert.equal(app.view().messages.at(-1)!.readings, undefined);
   assert.equal(calls.length, 1);
   assert.equal(app.view().activity, undefined);
 });
@@ -3013,7 +3022,13 @@ for (const outcome of ['acceptance', 'missing', 'offline', 'ready']) test(`工�
   assert.equal(goal.status, outcome === 'ready' ? 'completed' : 'active');
   assert.equal(!!v.archived, outcome === 'ready');
   if (outcome === 'acceptance') assert.equal(goal.attention?.kind, 'acceptance');
-  if (outcome === 'ready') assert.match(app.view().messages.at(-1)!.text, /已调整布局.*\n\n.*已完成并归档/);
+  if (outcome === 'ready') {
+    const [answer, notice] = app.view().messages.slice(-2);
+    assert.equal(answer.role, 'assistant');
+    assert.equal(answer.text, controls.report);
+    assert.equal(notice.role, 'notice');
+    assert.match(notice.text, /已完成并归档/);
+  }
 });
 
 test('混合指令保留收尾意图后由目标复核自主推进收尾与归档', async (t) => {
@@ -3324,7 +3339,8 @@ test('提示下显式新建不继承旧目标；有效撤回阻止后续但不�
   v.run.status = 'completed';
   v.revision = randomUUID();
   controls.verdict = 'follow';
-  controls.report = '原执行没有完成';
+  controls.write = (data: any) => data.receipt?.status === 'completed' && data.actionResult?.reason.includes('后续要求')
+    ? '原执行已完成，按照后续要求已停止。' : '原执行没有完成';
   await steps(5);
   const after = app.view().jobs.find(j => j.id === job.id)!;
   assert.equal(after.phase, 'blocked');
@@ -3408,7 +3424,7 @@ test('助手用量在独立实例和重启之间共享，按本地今天和滚�
 for (const verdict of ['deliver', 'finish']) test(`只读调查完成但复核指出必需指标缺失，不能按无变更交付：${verdict}`, async t => {
   const { app, input, controls, steps, views, goals } = fixture(t);
   controls.review = { verdict, noChanges: true, missingRequired: ['缓存命中率'], summary: '已定位统计异常，缺少调用样本。' };
-  controls.write = (data: any) => JSON.stringify({ result: `${data.missing[0]}暂时查不到。`, cause: '没有调用样本。', next: '有样本后才能核算。' });
+  controls.write = (data: any) => JSON.stringify({ text: `${data.missing[0]}暂时查不到。\n\n没有调用样本。\n\n有样本后才能核算。`, result: `${data.missing[0]}暂时查不到。`, cause: '没有调用样本。', next: '有样本后才能核算。' });
   app.accept(input('只读查实际缓存命中率'));
   await steps(2);
   const [job] = app.view().jobs;
@@ -3736,13 +3752,15 @@ test('主聊按执行轮交付插图和独立长文，追问引用服务器保�
 });
 
 test('阅读背景只传递本次所读材料，不生成显式引用或继承原目标', async t => {
-  const { app, input, root, prompts, steps } = fixture(t);
-  const store = assistantStore(() => root);
-  const message = randomUUID();
-  store.settle(store.inbox().stamp, [], [], {
-    id: message, goal: 'demo', task: 'sample', role: 'assistant', text: '两份报告',
-    readings: [{ title: '甲', markdown: '不选的样本' }, { title: '乙', markdown: '乙的抽检数为37' }],
-  });
+  const { app, input, controls, prompts, steps } = fixture(t);
+  controls.chat = JSON.stringify({ text: '两份报告', readings: [
+    { title: '甲', markdown: '不选的样本' }, { title: '乙', markdown: '乙的抽检数为37' },
+  ] });
+  app.accept({ ...input('给我报告'), mode: 'chat' });
+  await steps(1);
+  delete controls.chat;
+  const message = app.view().messages.at(-1)!.id;
+  prompts.length = 0;
   app.accept({ ...input('刚才的抽检数？'), mode: 'chat', recentReading: { message, index: 1 } });
   assert.equal(app.view().messages.at(-1)?.reference, undefined);
   await steps(2);
@@ -3781,7 +3799,7 @@ for (const mode of ['success', 'repair', 'invalid', 'offline', 'stale']) test(`�
     if (mode === 'offline') throw Error('offline');
     if (mode === 'stale') app.accept(input('暂停更新'));
     if (mode === 'invalid' || (mode === 'repair' && seen.length === 1)) return summary;
-    return JSON.stringify({result, cause:'一份未提交的文稿挡住了更新。', next:'请确认能否暂时移出文稿，更新后再恢复。'});
+    return JSON.stringify({text: result + '\n\n一份未提交的文稿挡住了更新。\n\n请确认能否暂时移出文稿，更新后再恢复。', result, cause:'一份未提交的文稿挡住了更新。', next:'请确认能否暂时移出文稿，更新后再恢复。'});
   };
   app.accept(input(request));
   await steps(2);
@@ -3894,7 +3912,7 @@ test('批量收尾隔离暂停目标并明确原因', async t => {
   app.accept(input('都收尾',[scope,other]));await steps(16);
   assert.equal(goals.read(jobs.find(j=>j.scope===scope)!.goal).status,'completed');
   assert.equal(goals.read(paused.goal).status,'active');
-  assert.ok(app.view().messages.some(m=>m.role==='assistant' && /暂停目标.*已暂停/.test(m.text)));
+  assert.ok(app.view().messages.some(m=>m.role==='notice' && m.visible && /暂停目标.*已暂停/.test(m.text)));
 });
 
 for (const scenario of ['clear', 'replace', 'gap', 'unrelated', 'manual', 'stale', 'old', 'archive', 'race'] as const)
@@ -4110,12 +4128,12 @@ for (const legacy of [false, true]) test(`必要证据超限，原轮只反馈�
   } else await steps(1);
   for (const instance of [open(),open()]) {
     await instance.step();
-    const messages = instance.view().messages.filter(m => m.role === 'assistant' && m.readings?.length);
-    assert.equal(messages.length,1);
-    assert.equal(messages[0].quoteId,request.id);
-    assert.match(messages[0].text,/执行已完成/);
-    assert.deepEqual(messages[0].readings,[{title:`${job.title} · 执行原文`,markdown:original}]);
-    assert.equal(store.reportHistory(goal.id,[id]).length,1);
+    const messages = instance.view().messages.filter(m => m.role === 'notice' && m.visible && m.task === id);
+    assert.equal(messages.length, 1);
+    assert.match(messages[0].text, /任务详情/);
+    assert.equal(store.receipt(job, job.run!)?.final, original);
+    assert.equal(store.reportHistory(goal.id,[id]).length, 0);
+    assert.ok(!instance.view().messages.some(m => m.text.includes('末尾证据') || m.readings?.length));
     assert.equal(goals.read(goal.id).attention?.reason,'另待确认');
   }
   assert.equal(calls.length,1);
@@ -4259,3 +4277,77 @@ for (const mode of ['shared', 'mixed', 'retry']) {
     assert.match(app.view().messages.at(-1)!.text, mode !== 'mixed' ? /工作树和改动已保留/ : /共享与独占/);
   });
 }
+
+test('主聊写入拒绝伪造、决策冒充、正文追加和旧消息重放，校验先于业务副作用', async t => {
+  const { root, app, input } = fixture(t);
+  const { requestGeneration } = await import('../../src/modules/workbench/domain/assistant-answer.ts');
+  const store = assistantStore(() => root);
+  app.accept(input());
+  const { stamp, events } = store.inbox();
+  let mutated = false;
+  const work = () => { mutated = true; return []; };
+  const fake = { role: 'assistant' as const, text: '未经生成' };
+  assert.throws(() => store.batch(stamp, events, true, work, fake), /答复会话/);
+  assert.throws(() => store.batch(stamp, [{...events[0], ...fake}], true, work), /用户输入/);
+  const runId = randomUUID();
+  const call = (role: string) => requestGeneration({ generate: async () => '**已核实**' },
+    { runId, conversationId: `assistant:${role}:${runId}` } as Parameters<typeof requestGeneration>[1]);
+  const decision = await call('decision');
+  assert.throws(() => decision.reply(), /答复会话/);
+  const answer = (await call('answer')).reply();
+  const note = { ...answer, task: 'test', goal: 'demo' };
+  assert.throws(() => store.settle(stamp, [], [], { ...note, text: answer.text + '附加内容' }, work), /答复会话/);
+  assert.throws(() => store.settle(stamp, [], [], JSON.parse(JSON.stringify(note)), work), /答复会话/);
+  assert.equal(mutated, false);
+  assert.equal(store.view().pending, 1);
+  assert.equal(store.batch(stamp, events, true, work, answer), true);
+  assert.equal(store.view().messages.at(-1)?.text, '**已核实**');
+});
+
+for (const mode of ['ok', 'offline', 'changed']) test(`旧发布决定未解除：仅答复会话解释最新回执与归档保护 ${mode}`, async t => {
+  const { app, input, controls, steps, views, goals, calls, root } = fixture(t);
+  app.accept(input('发布三个安装包'));
+  await steps(2);
+  const [job] = app.view().jobs;
+  const v = views.get(job.conversation!);
+  v.run.status = 'completed'; v.revision = randomUUID();
+  controls.review = { verdict: 'wait', needsUser: true, summary: '尚未公开发布，等待决定' };
+  controls.report = '请确认是否发布。';
+  await steps(6);
+  const goal = goals.read(job.goal);
+  const command = {...input('收尾', []), routing:'task' as const, goal: goal.id, goalRevision: goal.revision};
+  controls.actions = [];
+  controls.lifecycle = {goal:goal.id, mode:'finish'};
+  controls.attention = [{goal:goal.id,revision:goal.revision,result:'kept'}];
+  controls.closeoutResult = '三端已公开，下载校验通过';
+  controls.review = {verdict:'deliver',archiveReady:true,summary:'内部核对已完成'};
+  const body = '**三端已发布**，下载校验通过。\n\n工作台仍保留历史确认记录，未归档。';
+  let context: any;
+  controls.write = (data: any) => {
+    context = data;
+    if (mode === 'offline') throw Error('offline');
+    if (mode === 'changed') app.accept(input('暂停'));
+    return body;
+  };
+  app.accept(command);
+  for (let i=0; i<10 && !context; i++) await steps(1);
+  assert.equal(context.goalId, job.goal);
+  assert.equal(context.workbench.attention.reason, goal.attention?.reason);
+  assert.equal(context.actionResult.archive, true);
+  assert.equal(context.tasks[0].task, job.id);
+  assert.equal(context.tasks[0].receipt.run, v.run.id);
+  assert.equal(context.tasks[0].receipt.final, controls.closeoutResult);
+  assert.equal(context.original.at(-1).id, command.id);
+  const last = app.view().messages.at(-1)!;
+  assert.equal(goals.read(job.goal).revision, goal.revision);
+  assert.equal(calls.length, 2);
+  assert.ok(!v.archived);
+  if (mode === 'ok') {
+    assert.equal(last.role, 'assistant'); assert.equal(last.text, body); assert.equal(last.quoteId, command.id);
+    assert.equal(assistantStore(() => root).get(job.id).summaryMessage, last.id);
+  } else {
+    assert.equal(last.role, mode === 'changed' ? 'user' : 'notice');
+    assert.ok(!app.view().messages.some(m => m.text === body));
+    assert.doesNotMatch(last.text,/尚未公开发布|内部核对|三端已公开/);
+  }
+});

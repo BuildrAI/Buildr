@@ -1,3 +1,4 @@
+import { requestGeneration } from '../domain/assistant-answer.ts';
 import type { assistantWindows } from './assistant-window.ts';
 import { createHash } from 'node:crypto';
 import type { AgentOperations, CatalogModel } from '@buildr-ai/buildr-harness';
@@ -271,7 +272,7 @@ export async function generate(
         .slice(0, 32)
     : undefined;
   let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = {};
-  const text = await port.generate({
+  const text = await requestGeneration(port, {
     onUsage: (value) => {
       usage = value;
     },

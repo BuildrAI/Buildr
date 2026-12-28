@@ -173,7 +173,7 @@ async function send(host: Host, job: Job) {
       job.cancelled = true;
       job.phase = 'cancelled';
       job.detail = '已取消本任务。其他目标仍在使用关联工程任务，已保留共享工作树和改动。';
-      store.save(job, job.detail, false, inbox.stamp);
+      store.save(job, job.detail, inbox.stamp);
       return;
     }
     requireThat(!others.some(other => other.links.some(l => links.some(k =>
@@ -191,7 +191,7 @@ async function send(host: Host, job: Job) {
   const source = job.fileSource && !refs ? store.files(job.fileSource) : [];
   const indexes = job.fileSource ? (job.fileIndexes ?? source.map((_, i) => i)) : [];
   job.phase = 'sending';
-  if (!store.save(job, undefined, false, inbox.stamp)) return;
+  if (!store.save(job, undefined, inbox.stamp)) return;
   job.version++;
   const input = {
     model: model.modelId,
@@ -396,14 +396,11 @@ function recoverReport(host: Host, job: Job) {
       r.run !== job.run || r.task !== job.id || r.conversation !== job.conversation || !r.requests.includes(job.request)) return;
   const roster = store.jobs().filter(j => j.goal === job.goal && !j.archived && !j.cancelled && !j.replacedBy);
   if (!roster.some(j => j.id === job.id && j.version === job.version)) return;
-  const messageId = randomUUID();
-  const quote = store.events(r.sources).sort((a,b) => b.at - a.at)[0];
-  store.settle(inbox.stamp, roster, [{ ...job, lastReport: { run: r.run, messageId } }], {
-    id: messageId, task: job.id, goal: job.goal, role: 'assistant',
-    text: `「${job.title}」执行已完成，之前未能自动核对。补发完整执行原文，目标状态未改变。`,
-    quoteId: quote?.id, quote: quote?.text.slice(0, 160),
-    readings: [{ title: `${job.title} · 执行原文`, markdown: r.final }],
-  }, undefined, undefined, [r], true);
+  if (store.reportHistory(goal.id, [job.id]).some(h => h.run === r.run && h.conversation === r.conversation)) return;
+  const detail = '暂时无法整理答复。可在任务详情查看原回报，核对后重新复核。';
+  store.settle(inbox.stamp, roster, [{ ...job, detail }], {
+    task: job.id, goal: job.goal, role: 'notice', visible: true, text: detail,
+  });
 }
 export async function advance(host: Host, job: Job) {
   const { store, port } = host;

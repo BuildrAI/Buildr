@@ -1,3 +1,4 @@
+import { checkAnswer } from '../domain/assistant-answer.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
 import path from 'node:path';
@@ -62,6 +63,7 @@ export function assistantStore(root: () => string) {
       ORDER BY m.seq DESC LIMIT ?`).all(before, goal, limit);
   }
   function append(db: DatabaseSync, item: Partial<Event> & { text: string }) {
+    checkAnswer(item);
     const event = { id: randomUUID(), at: Date.now(), role: 'notice', ...item };
     return db.prepare('INSERT OR IGNORE INTO messages (id,body) VALUES (?,?)').run(event.id, JSON.stringify(event));
   }
@@ -402,7 +404,7 @@ export function assistantStore(root: () => string) {
       );
     },
     restoreResult(message: string, goal: string, text: string) {
-      use(true, db => append(db, { id: `restore:${message}`, role: 'assistant', goal, text, quoteId: message }));
+      use(true, db => append(db, { id: `restore:${message}`, role: 'notice', visible: true, goal, text, quoteId: message }));
     },
     inbox() {
       return use(false, (db) => ({
@@ -424,6 +426,8 @@ export function assistantStore(root: () => string) {
     ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
+        requireThat(events.every(e => e.role === 'user'), '只能处理用户输入。');
+        if (note) checkAnswer(note);
         // work() can mutate the independent goal store. Check every pending
         // message under the write lock before permitting that side effect.
         const pending = db.prepare('SELECT 1 FROM messages WHERE id=? AND pending=1');
@@ -444,7 +448,7 @@ export function assistantStore(root: () => string) {
         }
         for (const event of events)
           requireThat(
-            db
+            event.role === 'user' && db
               .prepare('UPDATE messages SET body=?,pending=? WHERE id=? AND pending=1')
               .run(JSON.stringify(event), done ? 0 : 1, event.id).changes,
             '消息已处理。',
@@ -537,6 +541,8 @@ export function assistantStore(root: () => string) {
         quote?: string;
         quoteId?: string;
         role: 'assistant' | 'notice';
+        visible?: boolean;
+        archiveCount?: number;
       },
       beforeSave?: () => void,
       background?: ReadonlySet<string>,
@@ -564,11 +570,16 @@ export function assistantStore(root: () => string) {
           if (reported.some(r => db.prepare('SELECT 1 FROM assistant_reports WHERE task=? AND conversation=? AND run=?')
             .get(r.task, r.conversation, r.run))) return false;
         }
+        checkAnswer(note);
         beforeSave?.();
         for (const job of updates) save(db, job);
         if (note.text) {
           // Do not commit a job's feedback pointer if the corresponding result was not inserted.
           requireThat(append(db, note).changes, '答复已变化。', 409);
+          if (note.archiveCount !== undefined) append(db, {
+            role: 'notice', visible: true, goal: note.goal, task: note.task,
+            text: `已完成并归档 ${note.archiveCount} 个执行会话，历史保留。`,
+          });
           for (const r of reported) {
             requireThat(note.role === 'assistant' && note.id && r.goal === note.goal, '汇报来源已变化。', 409);
             db.prepare('INSERT INTO assistant_reports VALUES (?,?,?,?)').run(r.task, r.conversation, r.run, note.id);
@@ -593,11 +604,11 @@ export function assistantStore(root: () => string) {
         return decode<Job>(row);
       });
     },
-    save(job: Job, text?: string, assistant = false, expected?: number) {
+    save(job: Job, text?: string, expected?: number) {
       return use(true, (db) => {
         if (expected !== undefined && stamp(db) !== expected) return false;
         save(db, job);
-        if (text) append(db, { text, role: assistant ? 'assistant' : 'notice', task: job.id, goal: job.goal });
+        if (text) append(db, { text, role: 'notice', task: job.id, goal: job.goal });
         return true;
       });
     },
