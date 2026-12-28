@@ -3755,3 +3755,72 @@ test('批量收尾隔离暂停目标并明确原因', async t => {
   assert.equal(goals.read(paused.goal).status,'active');
   assert.ok(app.view().messages.some(m=>m.role==='assistant' && /暂停目标.*已暂停/.test(m.text)));
 });
+
+for (const scenario of ['clear', 'replace', 'gap', 'unrelated', 'manual', 'stale', 'old', 'archive', 'race'] as const)
+  test(`普通续办按当前证据复核待决事项：${scenario}`, async (t) => {
+    const { app, input, steps, controls, goals, views, action, calls } = fixture(t);
+    app.accept(input('核对环境'));
+    await steps(2);
+    const j = app.view().jobs[0]!,
+      v = views.get(j.conversation!);
+    v.run.status = 'completed';
+    v.revision = randomUUID();
+    controls.review = { verdict: 'wait', needsUser: true, summary: '等待环境恢复' };
+    await steps(6);
+    if (scenario === 'manual')
+      goals.changeStatus(j.goal, {
+        expectedRevision: goals.read(j.goal).revision,
+        status: 'decision',
+        reason: '等我确认',
+      });
+    const original = goals.read(j.goal);
+    assert.equal(original.attention?.kind, 'decision');
+    const msg = {
+      ...input('继续核对环境', []),
+      routing: 'task' as const,
+      goal: j.goal,
+      goalRevision: original.revision,
+    };
+    controls.actions = [{ ...action(), kind: 'continue', goal: j.goal, task: j.id }];
+    controls.ids = [msg.id];
+    controls.closeoutResult = '已核对开发环境恢复，页面正常';
+    const replace = scenario === 'replace';
+    controls.review = {
+      verdict: replace ? 'wait' : scenario === 'archive' ? 'archive' : 'deliver',
+      retention: scenario === 'archive' ? undefined : 'idle',
+      archiveReady: true,
+      needsUser: replace,
+      summary: replace ? '需要确认新型号' : '环境已恢复',
+      resolvedBlocker:
+        scenario === 'unrelated'
+          ? undefined
+          : {
+              kind: 'external',
+              revision: original.revision - Number(scenario === 'stale'),
+              quote: scenario === 'old' ? '已核对，见文档第 3 节' : controls.closeoutResult,
+              ...(replace && { nextQuestion: '请选择新型号' }),
+            },
+    };
+    if (scenario === 'gap') controls.review = { ...controls.review, verdict: 'wait', missingRequired: ['图片验收'] };
+    if (scenario === 'race')
+      controls.onReview = () => {
+        controls.onReview = undefined;
+        goals.changeStatus(j.goal, { expectedRevision: original.revision, status: 'decision', reason: '新的人工决定' });
+      };
+    app.accept(msg);
+    await steps(10);
+    const current = goals.read(j.goal);
+    assert.equal(calls.length, 2);
+    if (scenario === 'archive') assert.equal(current.status, 'completed');
+    else if (scenario === 'gap') {
+      assert.equal(current.attention, undefined);
+      assert.equal(current.status, 'active');
+      assert.equal(app.view().jobs[0]?.phase, 'blocked');
+      assert.match(app.view().jobs[0]?.detail ?? '', /图片验收/);
+    } else if (scenario === 'clear') {
+      assert.equal(current.attention, undefined);
+      assert.equal(current.delivery, 'idle');
+    } else if (replace) assert.deepEqual(current.attention, { kind: 'decision', reason: '请选择新型号' });
+    else if (scenario === 'race') assert.equal(current.attention?.reason, '新的人工决定');
+    else assert.deepEqual(current.attention, original.attention);
+  });

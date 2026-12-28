@@ -86,7 +86,7 @@ function context(
   if (goal) requireThat(goal.revision === input.goalRevision, '目标已变化，未采用旧版本派发。请核对最新目标。', 409);
   const canRestore = batch.length === 1 && !later.length && restoreContext(input);
   const questionRule = goal?.attention?.kind === 'decision' || (!goal || isGoalHint(input)) && input.catalog
-    ? '仅当本批用户指令明确取代整个待决问题并派发时附 supersedes:{goal:目标ID,revision:版本号,message:本批对应消息ID}，消息列入 instructionIds。无关追加、引用、审批不得解除。\n' : '';
+    ? '先核对本批用户原话是否已回答或纠正此前的待决要求。仅当本批用户指令明确取代整个待决问题并派发时附 supersedes:{goal:目标ID,revision:版本号,message:本批对应消息ID}，消息列入 instructionIds。无关追加、引用、审批不得解除。\n' : '';
   const reserve = publicAnswer === undefined ? promptReserve :
     Math.max(promptReserve, Buffer.byteLength(rules + plan + questionRule + loadGoalCloseoutRules()) + 32);
   const budget = modelBudget(model) - reserve - (canRestore ? Buffer.byteLength(restoreRules) + 24 : 0);

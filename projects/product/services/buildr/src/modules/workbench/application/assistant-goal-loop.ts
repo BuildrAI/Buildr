@@ -10,6 +10,7 @@ import { buildFollowDispatchPrompt } from './assistant-dispatch-prompt.ts';
 import {
   DEFAULT_FINISH_BRIEF,
   coversGoal,
+  reviewBlocker,
   buildLifecycleUpdates,
   selectFinishTasks,
   validateGoalLifecycle,
@@ -45,6 +46,7 @@ direct 为执行会话的直接用户输入，interventions 提供可核实的�
 summary 是完整工作台记录，不是主聊增量。feedback 是本轮已发的结果，earlierFeedback 是同目标先前答复，均不作为执行依据。deliver 时另用 update 简述之前没说过的联合结论或新限制；如原结论有变化，另用 correction 指出更正及依据。若已有反馈且仅确认旧结论、没有独立新成果或待处理事项，可以 notify:false。新增分工有结果不可静默。待验收及归档由系统自动完整交付，不能静默；其他场景用户明确要求完整总结才返回 recap:true。历史回执的 feedback 是该轮关联的真实答复；不得把只讨论过的方案当成已汇报的实现。`;
 
 const taskRules = `本次仅复核 focus 指定任务的分工，不是验收整个目标。siblings 只供辨认依赖，不能操作。独立结果充分就 deliver，不因其他任务未结束返回 wait。有独立价值的结果及时反馈；仅内部中间证据无须单独答复时可加 notify:false。须人决定或确实受阻才 wait。若必须等另一在途任务的新证据或复核结论，返回 verdict:"defer"、dependsOn:对应任务ID 和 summary:依赖原因，不向用户提问。已取回的依赖见 dependency。`;
+const blockerRules = `- 整体复核时对照 attention 与最新要求逐项重看。普通续办也要核对旧阻塞。仅原需决策完全属于外部事实、当前执行回执证明已解除时附 resolvedBlocker:{"kind":"external","revision":当前版本数字,"quote":"证明解除的本轮回执逐字原文"}。若仍需用户作出新的决定，同时填 needsUser:true、verdict:wait，并在 resolvedBlocker 内加 nextQuestion（只写现在需要用户回答的具体问题）。仅缺其他证据且无新决定时填 needsUser:false 并列明 missingRequired。人工决定、审批、验收和无关补充不得凭回报解除。`;
 const goalRules = `补充不撤销旧要求。逐项对照原话、持续要求及直接介入，用户否定过的成果须有后续针对性证据或用户明确改变要求。不要把可选建议当授权，也不要把未批准方案当作问题已解决。整体体验被否定后只改文字不代表整体达成；仍可安全推进则补办，需体验则交付预览并保留待验收。
 选择 finish、archive 或归档批次 deliver 时必须附 coverage:[{"key":"coverageKeys 中的原值","status":"met|superseded|open","basis":"针对该项的实际成果及验证，或用户明确替代依据，或具体缺口"}]，每个键恰好一次（消息 ID 对应 original，数组从 0 开始）。同一来源有任一有效要求未满足即 open，不能收尾归档。formalTasks 表示本次执行关联的工程任务，核对其与实施回报的对应关系；后续明确的实施要求可取代早期仅调查限制，保留未被取代的要求。工程回执不能单独证明原要求；需预览则 deliver 且 retention:acceptance，不设 archiveReady。本次综合核对全部分工及共同结果。已单项反馈的内容见 feedback，仍需核验整体一致性和缺口。withdrawn 为取消或已归档的分工，不能据此推断原要求已满足。wait 时若仅一项需要人决定，task 指明该项。`;
 
@@ -99,6 +101,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   let readOnly = false;
   let delivery: Job['delivery'];
   let needsUser = false;
+  let replacement: string | null | undefined;
   let cited: NonNullable<ReturnType<typeof getReceipt>>[] = [];
   let materials: ReturnType<typeof readReport>['readings'];
   function finish(deliver: boolean, text: string, reply?: string, reported: Job[] = []) {
@@ -139,7 +142,13 @@ export async function reviewGoal(host: Host, trigger: Job) {
           }
         : { ...note, id: messageId, task: affected.id, text: deliver ? '' : text },
       () => {
-        if (
+        if (replacement !== undefined && !deliver) {
+          const saved = goals.update(goal.id, {
+            expectedRevision: goal.revision,
+            attention: replacement === null ? null : { kind: 'decision', reason: replacement },
+          }, undefined, messageId);
+          for (const job of changes) job.goalRevision = saved.revision;
+        } else if (
           !deliver && !partial && goal.status === 'active' && !goal.attention &&
           (needsUser || goal.delivery === 'idle') && goal.delivery !== 'keep' && newest.goalRevision === goal.revision
         ) {
@@ -205,7 +214,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const coverageKeys = partial ? [] : [
     'expected',
     ...(change ? ['progress'] : []),
-    ...(lifecycle?.userRequested && goal.attention ? ['attention'] : []),
+    ...((lifecycle?.userRequested && goal.attention) || goal.attention?.kind === 'decision' ? ['attention'] : []),
     ...(change === 'linked' ? ['formalTasks'] : []),
     ...messages.map((m) => m.id),
     ...instructions.flatMap((text, i) => messages.some((m) => m.text === text) ? [] : [`instructions[${i}]`]),
@@ -293,7 +302,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
       reviewRules +
       '\n' +
       (partial ? taskRules : loadGoalCloseoutRules() + '\n' + goalRules) +
-      (lifecycle ? '\n' + loadAssistantRule('archive-review.md') : '') +
+      (lifecycle ? '\n' + loadAssistantRule('archive-review.md') :
+        !partial && goal.attention?.kind === 'decision' ? '\n' + blockerRules : '') +
       '\n' +
       JSON.stringify(evidence);
     requireThat(Buffer.byteLength(prompt) <= modelBudget(model), '目标证据超过模型窗口，保留原回报，请分项核对。', 409);
@@ -342,6 +352,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
       return true;
     }
     if (!(await unchanged())) return;
+    const resolution = !partial && reviewable && goal.attention?.kind === 'decision' &&
+      goals.reviewableDecision(goal.id, goal.revision) &&
+      !peers.some(j => j.priorRequest || j.requests.length || store.superseded(j))
+      ? reviewBlocker(goal, peers, receipts, decision.resolvedBlocker, batchConfirmed) : undefined;
     const update = typeof decision.update === 'string' ? decision.update.trim().slice(0, 2000) : '';
     const correction = typeof decision.correction === 'string' ? decision.correction.trim().slice(0, 2000) : '';
     const backlog = !partial && prior.some(r => !r.feedback && r.status === 'completed');
@@ -531,6 +545,11 @@ export async function reviewGoal(host: Host, trigger: Job) {
       })), { ...note, text: '' });
       return;
     }
+    // A remaining evidence gap can block delivery without requiring a user decision.
+    if (verdict === 'wait' || (Array.isArray(decision.missingRequired) && decision.missingRequired.length)) {
+      if (decision.needsUser === true) replacement = resolution?.nextQuestion;
+      else if (decision.needsUser === false && resolution && !resolution.nextQuestion && !lifecycle) replacement = null;
+    }
     if (['deliver', 'finish', 'archive', 'wait'].includes(verdict) && decision.missingRequired !== undefined) {
       const missing = decision.missingRequired;
       requireThat(Array.isArray(missing) && missing.every((item: unknown) => typeof item === 'string' && item.trim()),
@@ -546,13 +565,19 @@ export async function reviewGoal(host: Host, trigger: Job) {
       affected = peers.find((j) => j.id === decision.task) ?? leader;
       return await report(false, summary);
     }
+    // End only the obsolete wait. Re-evaluate the same receipts at the new
+    // version; never apply a dispatch/archive decision made before the write.
+    if (!lifecycle && resolution && !resolution.nextQuestion && !decision.needsUser &&
+        ['finish', 'archive', 'deliver', 'follow'].includes(verdict)) {
+      const updated = peers.map((j) => ({ ...j }));
+      store.settle(inbox.stamp, roster, updated, { ...note, text: '' }, () => {
+        const saved = goals.update(goal.id, { expectedRevision: goal.revision, attention: null });
+        for (const job of updated) job.goalRevision = saved.revision;
+      });
+      return;
+    }
     async function archiveWithReport() {
-      // Only evidence from a newly dispatched closeout may retire an obsolete blocker.
-      const proof = decision.resolvedBlocker;
-      const resolved = goal.attention?.kind === 'decision' && lifecycle?.userRequested === true &&
-        lifecycle.mode === 'finish' && batchConfirmed === true && proof?.revision === goal.revision &&
-        goals.reviewableDecision(goal.id, goal.revision) && proof.kind === 'external' && typeof proof.quote === 'string' && !!proof.quote.trim() &&
-        receipts.some((r, i) => peers[i]?.lifecycle?.request && r?.final.includes(proof.quote));
+      const resolved = !!resolution && !resolution.nextQuestion;
       if (goal.attention?.kind === 'decision' && !resolved)
         return finish(false, summary, '尚未确认原待决定事项已解除，未归档。' + goal.attention.reason);
       const answer = await report(true, summary, undefined, true);

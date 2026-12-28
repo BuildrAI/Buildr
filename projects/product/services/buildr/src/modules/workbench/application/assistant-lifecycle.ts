@@ -1,3 +1,4 @@
+import type { ExecutionReceipt } from '../domain/assistant.ts';
 import type { Goals, Job } from './assistant-contract.ts';
 import { requireThat } from './assistant-contract.ts';
 
@@ -14,6 +15,28 @@ export function coversGoal(keys: string[], coverage: unknown) {
     (item.status === 'met' || item.status === 'superseded') &&
     typeof item.basis === 'string' && !!item.basis.trim(),
   );
+}
+
+// A receipt may settle a factual obstacle, never a choice, approval or acceptance.
+// The caller commits only after the inbox, roster and goal revision still match.
+export function reviewBlocker(
+  goal: ReturnType<Goals['read']>, peers: Job[], receipts: (ExecutionReceipt | undefined)[],
+  proof: unknown, batchConfirmed: boolean | undefined,
+) {
+  if (goal.attention?.kind !== 'decision' || !proof || typeof proof !== 'object') return;
+  const { kind, revision, quote, nextQuestion } = proof as Record<string, unknown>;
+  if (kind !== 'external' || revision !== goal.revision || typeof quote !== 'string' || !quote.trim()) return;
+  if (nextQuestion !== undefined && (typeof nextQuestion !== 'string' || !nextQuestion.trim() || nextQuestion.length > 1000)) return;
+  const bound = peers.some((job, i) => {
+    const r = receipts[i];
+    if (!r || r.status !== 'completed' || r.goal !== goal.id || r.task !== job.id || r.scope !== job.scope ||
+        r.run !== job.run || r.conversation !== job.conversation || !r.final.includes(quote)) return false;
+    if (job.lifecycle) return batchConfirmed && job.lifecycle.userRequested && job.lifecycle.mode === 'finish' &&
+      !!job.lifecycle.request && r.requests.includes(job.lifecycle.request);
+    return job.phase === 'checking' && !job.recheckRun && job.goalRevision === goal.revision &&
+      r.requests.includes(job.request) && !!r.receivedAt && Date.parse(r.receivedAt) > Date.parse(goal.updatedAt);
+  });
+  if (bound) return { nextQuestion: typeof nextQuestion === 'string' ? nextQuestion.trim() : undefined };
 }
 
 export function selectFinishTasks(
