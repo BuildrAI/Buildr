@@ -298,7 +298,12 @@ export interface IsolatedGenerationInput {
   images?: {type:'image'; mimeType:string; data:string}[];
   signal: AbortSignal;
 }
+export type RestrictedTurn = {
+  key: string; run: string; steerRun?: string; identity: string; model: string;
+  prompt: string; effort?: string; tier?: string; signal: AbortSignal;
+};
 export interface AgentRuntime {
+  restrictedTurn?(input: RestrictedTurn): Promise<string>;
   systemPrompt?: HarnessSystemPromptSnapshot;
   /** Exact adapter configuration metadata; absent means not observed, never inferred. */
   readonly participationInstruction?: import('./participation-contracts.ts').ParticipationMatch;

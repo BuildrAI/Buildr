@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { restrictedThreads } from '../../src/executors/codex/restricted.ts';
+import type { RpcMessage } from '../../src/executors/native-process.ts';
+
+function fixture() {
+  const listeners = new Set<(event: RpcMessage) => void>();
+  const calls: [string, any][] = [];
+  const writes: unknown[] = [];
+  let thread = 0, turn = 0;
+  const rpc = {
+    async call(method: string, p: any) {
+      calls.push([method, p]);
+      if (method === 'config/read') return { config: {mcp_servers:{private:{}}} };
+      if (method === 'thread/start') return { thread:{id:`s${++thread}`,cwd:p.cwd}, model:p.model, sandbox:{ type:'readOnly', networkAccess:false }, approvalPolicy:'never' };
+      if (method === 'turn/start') return {turn:{id:`t${++turn}`}};
+      if (method === 'turn/steer') return {turnId:p.expectedTurnId};
+    },
+    onMessage(f: (event: RpcMessage) => void) { listeners.add(f); return () => { listeners.delete(f); }; },
+    write(event: unknown) { writes.push(event); },
+  };
+  const sessions = restrictedThreads(rpc, '/isolated', new Set());
+  const emit = (method:string, data:object, id?:number) => listeners.forEach(f=>f({method,id,params:{threadId:`s${thread}`,turnId:`t${turn}`,...data}}));
+  const generate = (key:string, run:string, steerRun?:string) => sessions.generate({key,run,steerRun,model:'model',identity:'self',prompt:'hello',signal:new AbortController().signal});
+  const finish = () => {
+    emit('item/completed',{item:{type:'agentMessage',phase:'commentary',text:'进展'}});
+    emit('item/completed',{item:{type:'agentMessage',phase:'final_answer',text:'答案'}});
+    emit('turn/completed',{turn:{id:`t${turn}`,status:'completed'}});
+  };
+  return { sessions, emit, calls, writes, generate, finish };
+}
+const tick = () => new Promise(resolve=>setImmediate(resolve));
+test('受限原生线程复用、分离、精确追加、只提交最终正文', async t => {
+  const f = fixture(); t.after(async()=>{await f.sessions.close();});
+  const first = f.generate('decision','r1'); await tick();
+  const start = f.calls.find(([name])=>name==='thread/start')![1];
+  assert.equal(start.config.features.shell_tool,false);
+  assert.equal(start.config.mcp_servers.private.enabled,false);
+  assert.equal(start.config.web_search,'disabled');
+  assert.deepEqual(start.dynamicTools,[]);
+  assert.equal(await f.generate('decision','r2','other'),'not-active');
+  assert.equal(await f.generate('decision','r2','r1'),'accepted:r2');
+  assert.equal(f.calls.at(-1)![1].expectedTurnId,'t1');
+  f.finish(); assert.equal(await first,'答案');
+  assert.equal(await f.generate('decision','r3','r1'),'not-active');
+  for (const key of ['decision','answer','other']) {
+    const next=f.generate(key,'next'); await tick();
+    f.emit('turn/completed',{turnId:'t1',turn:{id:'t1',status:'failed'}});
+    f.finish(); assert.equal(await next,'答案');
+  }
+  assert.deepEqual(f.calls.filter(([name])=>name==='turn/start').map(([,p])=>p.threadId),['s1','s1','s2','s3']);
+});
+test('拒绝工具和审批请求，出错线程不得复用', async () => {
+  const f=fixture();
+  for (const method of ['item/started','item/commandExecution/requestApproval']) {
+    const next=f.generate('answer','r1'); await tick();
+    f.emit(method,{item:{type:'commandExecution'}},method==='item/started'?undefined:1);
+    await assert.rejects(next,/forbidden/);
+  }
+  assert.equal(f.writes.length,1);
+  assert.equal(f.calls.filter(([name])=>name==='turn/interrupt').length,2);
+  assert.equal(f.calls.filter(([name])=>name==='thread/unsubscribe').length,2);
+});
+
+import { restrictedResponse, withoutTools } from '../../src/model-access/restricted-responses.ts';
+test('网关不向模型声明内置工具，分片或最终返回的工具不能进入原生进程',async()=>{
+  const request={tools:[{name:'goals'},{name:'view_image'},{name:'message_user'}],tool_choice:'auto'};
+  withoutTools(request); assert.deepEqual(request,{tools:[]});
+  const reply = (data:object) => restrictedResponse(new Response('data: '+JSON.stringify(data)+'\n\n',{headers:{'content-type':'text/event-stream'}}));
+  const call={type:'function_call',name:'shell'};
+  for(const event of [{type:'response.output_item.added',item:call},{type:'response.completed',response:{output:[call]}},{type:'response.custom_tool_call_input.delta'}])
+    await assert.rejects(reply(event).text(),/只接受文本/);
+  assert.match(await reply({type:'response.output_text.delta',delta:'hello'}).text(),/hello/);
+});

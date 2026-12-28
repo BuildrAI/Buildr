@@ -84,6 +84,7 @@ async function withCodexAuthRefreshLock<T>(configDir: string, work: () => Promis
 import type { AgentExecutor, AgentRuntime, ContextRef, ExecutionRef, ExecutorItem, ExecutorObservation, ExecutorOpenOptions, ExecutorRequest, ExecutorSendInput, ExecutorTitleInput, LoginObservation, PermissionMode } from '../../contracts.ts';
 import { NativeRpc, nativePreview, nativeBinding, bounded, findExecutable, inspectVersion, accountEnvironment, ownedProcessGroupIdle, nativeCommand, nativeHome, opaqueReference, parseReference, privateDirectories, visibleText, type RpcMessage } from '../native-process.ts';
 import { modelOptions } from '../model-options.ts';
+import { restrictedThreads } from './restricted.ts';
 import { generateCodexTitle } from './title.ts';
 import { codexThreadPermissions, codexTurnPermissions } from './permissions.ts';
 import { ExecutorInputRejected, type ExecutorSupplementInput, type ExecutorInputReceipt } from '../../contracts.ts';
@@ -422,6 +423,15 @@ class CodexRuntime implements AgentRuntime {
     if (result.thread?.id !== contextRef.id || result.thread.cwd !== cwd) throw new Error('codex_context_identity_mismatch');
     return typeof result.thread.name === 'string' ? result.thread.name : undefined;
   }
+  private restricted?: ReturnType<typeof restrictedThreads>;
+  async restrictedTurn(input: import('../../contracts.ts').RestrictedTurn) {
+    if (!this.gateway || gatewayModel(this.gateway).id !== input.model || gatewayModel(this.gateway).tools !== false)
+      throw Error('agent_session_account_changed');
+    const directory = join(this.titleDirectory, 'restricted');
+    await privateDirectories(directory);
+    this.restricted ??= restrictedThreads(this.rpc, directory, this.auxiliary);
+    return this.restricted.generate({...input, effort:codexEffort(input.effort), tier:undefined});
+  }
   async generateTitle(input: ExecutorTitleInput): Promise<string | undefined> {
     this.reference(input.contextRef, input.cwd);
     if (this.gateway) return await generateGatewayTitle(this.gateway, input, 'chat-completions');
@@ -703,6 +713,7 @@ class CodexRuntime implements AgentRuntime {
     return Boolean(this.rpc.closed && pid && await ownedProcessGroupIdle(pid));
   }
   async close(): Promise<void> {
+    await this.restricted?.close();
     await this.cancelLogin();
     const active = [...this.turns.values()].filter(turn => !turn.terminal || [...turn.tools.values()].some(tool => tool.status === 'running'));
     await bounded(Promise.allSettled(active.map(turn => this.stop({ contextRef: turn.input.contextRef, executionRef: { id: turn.id } }))), 2500).catch(() => {});

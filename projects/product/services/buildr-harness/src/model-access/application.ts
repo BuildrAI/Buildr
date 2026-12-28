@@ -1,3 +1,4 @@
+import { withoutTools, restrictedResponse } from './restricted-responses.ts';
 import { openAIBaseModelId, openAIModelOffering } from './providers/openai-api-models.ts';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -879,7 +880,7 @@ export class ModelAccessApplication {
     const configuration = input.leaseConfiguration ?? modelConfiguration(model, input.serviceTier);
     if (input.leaseConfiguration !== undefined && !compatibleLeaseConfigurations(model, input.serviceTier).includes(configuration))
       throw new ModelAccessError('model_binding_mismatch','模型档位与原会话能力不兼容。',409);
-    const identity = modelLeaseIdentity(account.id,account.identity,input.modelId,input.conversationId,input.agentId,configuration);
+    const identity = modelLeaseIdentity(account.id,account.identity,input.modelId,input.conversationId,input.agentId,input.textOnly ? 'text-only:'+configuration : configuration);
     const existing = this.leasesByIdentity.get(identity);
     if (existing) {
       this.updateRun(identity,input.runId);
@@ -999,6 +1000,10 @@ export class ModelAccessApplication {
       diagnostic = {provider:account.provider,conversationId:binding.conversationId,runId:binding.runId};
       phase = 'request-translation';
       const translated = translateRequest(body,protocol,upstreamProtocol,opaque); translated.model = binding.modelId;
+      if (binding.textOnly) {
+        if (protocol !== 'responses' || upstreamProtocol !== 'responses') throw new ModelAccessError('model_restricted_protocol','受限会话协议不匹配。',409);
+        withoutTools(translated);
+      }
       // Capability ceiling only: leave native output defaults and context budgeting intact.
       const limit=offering.maxOutputTokens;
       if(limit)for(const key of ['max_tokens','max_completion_tokens','max_output_tokens'])if(typeof translated[key]==='number'&&translated[key]>limit)translated[key]=limit;
@@ -1018,7 +1023,7 @@ export class ModelAccessApplication {
         let detail: unknown; try { if (size <= 8192) detail = object(JSON.parse(body)).error; } catch { /* Non-JSON error bodies stay private. */ }
         throw upstreamFailure(detail, upstream.status);
       }
-      const guarded=guardToolArgumentStream(upstream,upstreamProtocol,error=>{lease!.streamFailure={...modelFailure(error),runId:binding.runId};upstreamController.abort();});
+      const guarded=guardToolArgumentStream(binding.textOnly ? restrictedResponse(upstream) : upstream,upstreamProtocol,error=>{lease!.streamFailure={...modelFailure(error),runId:binding.runId};upstreamController.abort();});
       phase = 'response-translation';
       const response = await translateResponse(guarded,upstreamProtocol,protocol,{reportCache:typeof (binding as GenerationInput).onUsage==='function',model:lease.view.model,stream:body.stream===true,request:body,opaque,signal:controller.signal,onStreamError:error=>reportFailure(error,'response-stream')});
       if (!response.body) throw new ModelAccessError('model_response_empty','模型服务返回空响应。',502);

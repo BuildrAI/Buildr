@@ -1,3 +1,4 @@
+import { restrictedSessions } from './restricted-sessions.ts';
 import { imageBytes } from '../domain/attachment-intake.ts';
 import { HarnessSystemPromptSettings } from './system-prompt.ts';
 import {createProgrammaticAccess} from './programmatic-access.ts';
@@ -245,6 +246,7 @@ export function createAgentService(options: AgentServiceOptions) {
     const diagnostic=discoveryDiagnostic||(failed?'部分供应商核对失败或登录已失效，请在「设置 → 模型」中查看。':undefined);
     return {...result,hasSnapshot,...(diagnostic?{diagnostic}:{})};
   };
+  const restrictedPool = restrictedSessions(models, connections);
   const conversations = new ConversationApplication({ backendChange:options.backendChange, conversationControl:options.conversationControl, controlSupersededRun:options.controlSupersededRun, repository, connections, modelAccess: {...models, accounts: {...models.accounts, check: checkModelAccount}}, events, root, generation, now, host: new HostContext(options), get autoContinueInterrupted() { return options.autoContinueInterrupted; }, continuationPolicy: options.continuationPolicy, generationAlive: options.generationAlive, generationReleased:options.generationReleased, ...(options.titleTimeoutMs === undefined ? {} : { titleTimeoutMs: options.titleTimeoutMs }) });
   pushbackRunLiveness = (workspaceId, conversationId) => conversations.readRunLiveness(workspaceId, conversationId);
   const upgrades = new ProgramUpgrades({root,connections,programs:programManager,checks:programUpdates,release:id=>conversations.releaseForProgramUpgrade(id),now});
@@ -312,12 +314,39 @@ export function createAgentService(options: AgentServiceOptions) {
     preserveWaitingQuestions: (scope:string,id:string,requestId:string) => conversations.preserveWaitingQuestions(scope,id,requestId),
     dispatchWaitingHandoff: (scope:string,id:string,requestId:string) => conversations.dispatchWaitingHandoff(scope,id,requestId),
     revokeModel: (id: string) => models.invalidate(id),
-    models: { startRefreshing, generate: async (input: Parameters<typeof models.generate>[0] & {harnessId?:string}) => {
-      const {harnessId, ...request} = input;
+    models: { startRefreshing, generate: async (input: Parameters<typeof models.generate>[0] & {
+      harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; steerRun?: string };
+    }) => {
+      const {harnessId, restricted, ...request} = input;
       if (harnessId !== undefined) {
         const c = connections.get(harnessId);
         if (c.id !== request.agentId || !c.enabled || c.sendGate?.state === 'paused' || !c.capabilities.text)
           throw new AgentServiceError('agent_model_harness_unavailable','所选 Harness 不可用，请重新选择。',409);
+      }
+      if (restricted) {
+        const { instance, role, steerRun } = restricted;
+        const model = models.catalog.list().models.find(m => m.accountId === request.accountId && m.modelId === request.modelId);
+        const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+        if (harnessId !== 'codex' || !model?.available || model.enabled === false || model.provider !== 'native-codex' ||
+            model.accountIdentity !== request.expectedIdentity || request.expectedRevision && request.expectedRevision !== model.accountRevision ||
+            !uuid.test(instance) || !uuid.test(request.runId) || !['answer','decision'].includes(role) ||
+            request.conversationId !== `assistant:${role}:${request.runId}` ||
+            steerRun !== undefined && (role !== 'decision' || !uuid.test(steerRun)) ||
+            request.imageDataUrl || request.imageDataUrls || typeof request.prompt !== 'string' || Buffer.byteLength(request.prompt) > 96000)
+          throw new AgentServiceError('agent_session_invalid','受限会话身份或内容无法核实。',409);
+        const tier = request.serviceTier ?? model.defaultServiceTier;
+        const selected = model.serviceTiers?.find(t => t.id === tier);
+        if (tier && !selected || request.reasoningEffort && !(selected?.reasoningEfforts ?? model.reasoningEfforts)?.some(e=>e.id===request.reasoningEffort))
+          throw new AgentServiceError('agent_session_invalid','受限会话档位不可用。',409);
+        const key = JSON.stringify([instance, role, model.accountId, model.accountIdentity, model.modelId, tier, request.reasoningEffort]);
+        return connections.useProgram(harnessId, async () => {
+          try {
+            return await restrictedPool.generate(model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
+              effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun });
+          } catch {
+            throw new AgentServiceError('agent_session_unconfirmed','原生会话结果未核实，没有重发或派发。',409);
+          }
+        });
       }
       const native = harnessId ? connections.descriptor(harnessId)?.modelPolicy?.native : undefined;
       if (harnessId && native?.binding === 'account-identity') {
@@ -585,6 +614,7 @@ export function createAgentService(options: AgentServiceOptions) {
       try { await within(conversations.close(), Math.max(1, Math.floor(budget * 0.7))); }
       finally {
         // Always start actual resource release, even if a vendor's stop never responds.
+        restrictedPool.close();
         await within(Promise.allSettled([discovery, preparations.close(), upgrades.close().finally(() => connections.close()), models.close()]), Math.max(1, deadline - Date.now()));
         await within(conversations.releaseIdleSources(), Math.max(1, deadline - Date.now()));
         events.close();

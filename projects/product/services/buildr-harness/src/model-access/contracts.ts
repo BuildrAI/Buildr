@@ -250,6 +250,7 @@ export interface CatalogModel extends ModelOffering {
   executorCompatibility?: ModelExecutorCompatibility[];
 }
 export interface ModelLeaseInput {
+  textOnly?: boolean;
   /** Original conversation binding, validated against the current offering. */
   leaseConfiguration?: string;
   /** Opaque prefix affinity, never a lease or continuation identity. */
