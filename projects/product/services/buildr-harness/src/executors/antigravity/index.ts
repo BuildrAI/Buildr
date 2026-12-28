@@ -85,7 +85,7 @@ import {
 } from './forms.ts';
 import { antigravityManagedEnvironment, ensureAntigravityAutoUpdateDisabled } from './program.ts';
 import { antigravityStorage } from './storage.ts';
-import { generateAntigravityTitle } from './title.ts';
+import { generateAntigravityAuxiliary } from './title.ts';
 
 const PROVIDER = 'antigravity';
 const NATIVE_SOURCE_ID = 'native-antigravity';
@@ -798,14 +798,14 @@ export class AntigravityRuntime implements AntigravityAccountInspectorRuntime {
     this.mergeSessionConfig(handle, updated);
   }
 
-  private mergeSessionConfig(handle: ConversationProcessHandle, update: any): void {
+  private mergeSessionConfig(handle: Pick<ConversationProcessHandle,'client'|'sessionPayload'>, update: any): void {
     const previous = handle.sessionPayload;
     handle.sessionPayload = { ...previous, ...update, models: { ...previous?.models, ...update?.models } };
     const model = findConfigOption(update, 'model')?.currentValue;
     if (model && !update?.models?.currentModelId) handle.sessionPayload.models.currentModelId = model;
   }
 
-  private async applySeriesOptions(handle: ConversationProcessHandle, sessionId: string, model: string, depth: string | undefined): Promise<void> {
+  private async applySeriesOptions(handle: Pick<ConversationProcessHandle,'client'|'sessionPayload'>, sessionId: string, model: string, depth: string | undefined): Promise<void> {
     for (const [configId, value] of [['model', model], ['thought_level', depth]] as const) {
       if (!value || findConfigOption(handle.sessionPayload, configId)?.currentValue === value) continue;
       let updated: any;
@@ -823,13 +823,14 @@ export class AntigravityRuntime implements AntigravityAccountInspectorRuntime {
   }
 
   private async applyModelAndEffort(
-    handle: ConversationProcessHandle,
+    handle: Pick<ConversationProcessHandle,'client'|'sessionPayload'>,
     sessionId: string,
     model?: string,
     reasoningEffort?: string,
+    identity?: string,
   ): Promise<void> {
     if (model) {
-      const probe = await this.verifyLiveAccountIdentity();
+      const probe = await this.verifyLiveAccountIdentity(identity);
       const nativeIds = probe.nativeModelIds ?? [];
       const legacy = antigravityModelVariant(model);
       const series = probe.models.find(item => item.id === model)
@@ -2481,9 +2482,18 @@ export class AntigravityRuntime implements AntigravityAccountInspectorRuntime {
     return undefined;
   }
 
+  async generateIsolatedText(input: {identity:string; model:string; reasoningEffort?:string; prompt:string; signal:AbortSignal}) {
+    if (this.closedFlag) throw new Error('agent_transport_closed');
+    return generateAntigravityAuxiliary({
+      input, owner:this, provider:PROVIDER, configRoot:this.configRoot, bindingIdentity:this.bindingIdentity,
+      coordinator:this.coordinator, verifyAccount: id => this.verifyLiveAccountIdentity(id),
+      configure: (handle,id) => this.applyModelAndEffort(handle,id,input.model,input.reasoningEffort,input.identity),
+    });
+  }
+
   async generateTitle(input: ExecutorTitleInput): Promise<string | undefined> {
     if (this.closedFlag) throw new Error('agent_title_transport_closed');
-    return await generateAntigravityTitle({
+    return await generateAntigravityAuxiliary({
       input,
       owner: this,
       provider: PROVIDER,

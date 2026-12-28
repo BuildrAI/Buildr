@@ -1,3 +1,4 @@
+import {modelRoutes} from '../../lib/model-routes.ts';
 import {modelPickerReasoning,sortReasoningEfforts,modelSourceName,executionAgentName,tierReasoningEffort,magpieUpstreamProvider,magpieSourceGroupLabel,type ModelPickerGroup} from '../../lib/model-picker.ts';
 export {reasoningEffortLabel,reasoningEffortRank,sortReasoningEfforts,modelSourceName,executionAgentName,nextServiceTier,tierReasoningEffort} from '../../lib/model-picker.ts';
 import type {ConnectionView, ConversationRun, SendDraft, CatalogModel} from './types.ts';
@@ -34,11 +35,11 @@ export function catalogModelCompatibility(connection:CompatibilityTarget,item:Co
   return {compatible:true};
 }
 
-export function modelHarnesses(connections:ConnectionView[], model:CompatibilityModel & Pick<CatalogModel,'available'|'enabled'>) {
+export function modelHarnesses(connections:ConnectionView[], model:CompatibilityModel & Pick<CatalogModel,'available'|'enabled'> & {modelId?:string}) {
   if(!model.available||model.enabled===false)return [];
-  return connections.filter(c=>c.enabled&&c.configPath&&c.capabilities?.text!==false&&c.sendGate?.state!=='paused'&&
+  return modelRoutes(model,connections.filter(c=>c.enabled&&c.configPath&&c.capabilities?.text!==false&&c.sendGate?.state!=='paused'&&
     (model.sharing?.kind!=='executor-exclusive'||model.sharing.executors.includes(c.id))&&
-    catalogModelCompatibility(c,model).compatible);
+    catalogModelCompatibility(c,model).compatible));
 }
 
 export function magpieModelLabel(label:string):string { return label.endsWith(' · Magpie')?label:label+' · Magpie'; }

@@ -171,7 +171,8 @@ export function incoming(raw: Incoming): Input {
 type Connections = Awaited<ReturnType<AssistantPort['connections']['list']>>['connections'];
 export function compatibleExecutors(m: CatalogModel, connections: Connections) {
   return connections.filter(c => {
-    if (!c.enabled || c.sendGate?.state === 'paused' || !c.capabilities.text) return false;
+    if (/(^|\/)gemini(?:[-_.]|$)/i.test(m.modelId) && c.id !== 'antigravity') return false;
+    if (!c.enabled || !c.configPath || c.sendGate?.state === 'paused' || !c.capabilities.text) return false;
     if (m.sharing?.kind === 'executor-exclusive' && !m.sharing.executors.includes(c.id)) return false;
     const declared = m.executorCompatibility?.find(item => item.connectionId === c.id);
     if (declared) return declared.compatible;
@@ -179,6 +180,9 @@ export function compatibleExecutors(m: CatalogModel, connections: Connections) {
     if (native?.sourceProviders.includes(m.provider)) return native.binding !== 'gateway-lease' || m.inference !== 'none';
     return !native?.exclusive && (!c.modelPolicy || !!c.modelPolicy.gateway) && m.inference !== 'none';
   });
+}
+export function nativeChat(m: CatalogModel) {
+  return m.provider === 'native-antigravity' && m.sharing?.kind === 'executor-exclusive' && m.sharing.executors.includes('antigravity');
 }
 export function canGenerate(m: CatalogModel) {
   return m.available && m.inference !== 'none' && m.sharing?.kind !== 'executor-exclusive';
@@ -192,8 +196,9 @@ export function modelBudget(model: CatalogModel) {
 }
 // Reserves space for semantic rules, plan schema, and resource-loaded closeout rules.
 export const promptReserve = 7680;
-export function chatIssue(model: CatalogModel) {
-  if (!canGenerate(model)) return '此账号只能在执行对话中使用。请为主聊选择其他模型。';
+export function chatIssue(model: CatalogModel, connection?: string) {
+  if (/(^|\/)gemini(?:[-_.]|$)/i.test(model.modelId) && !nativeChat(model)) return 'Gemini 仅支持通过 Antigravity 使用，请选择 Google AI 账号。';
+  if (!canGenerate(model) && !(nativeChat(model) && connection === 'antigravity')) return '此账号只能在执行对话中使用。请为主聊选择其他模型。';
   if (modelBudget(model) < promptReserve + 256)
     return `当前窗口只有 ${model.contextWindow} tokens，连短消息也发不出。请另选模型，或在账号设置核对窗口大小（500K 是 50 万）。`;
 }
@@ -214,7 +219,7 @@ export function choice(models: CatalogModel[], pick: Selection, chat = false) {
     reasoningEfforts: tier.reasoningEfforts ?? m.reasoningEfforts,
   } : m;
   if (chat || !pick.connection) {
-    const issue = chatIssue(selected);
+    const issue = chatIssue(selected, pick.connection);
     requireThat(!issue, issue ?? '', 409);
   }
   requireThat(
@@ -228,7 +233,7 @@ export function choice(models: CatalogModel[], pick: Selection, chat = false) {
         (m.sharing?.kind !== 'executor-exclusive' || m.sharing.executors.includes(pick.connection)),
       '所选执行方与模型不兼容。',
     );
-  return selected;
+  return chat && nativeChat(selected) ? { ...selected, images: false } : selected;
 }
 export async function generate(
   port: AssistantPort,
@@ -240,7 +245,7 @@ export async function generate(
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
 ) {
-  requireThat(canGenerate(model), '助手需要支持无工具生成的模型。');
+  requireThat(canGenerate(model) || (nativeChat(model) && pick.connection === 'antigravity'), '助手需要支持无工具生成的模型。');
   if (pick.connection) {
     const { connections } = await port.connections.list();
     requireThat(compatibleExecutors(model, connections).some(c => c.id === pick.connection),
@@ -263,6 +268,7 @@ export async function generate(
     expectedIdentity: pick.identity,
     modelId: model.modelId,
     agentId: pick.connection ?? 'buildr-assistant',
+    ...(pick.connection ? {harnessId: pick.connection} : {}),
     conversationId: `assistant:${role}:${runId}`,
     ...(key ? { promptCacheKey: key } : {}),
     runId,

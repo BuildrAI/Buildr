@@ -513,6 +513,18 @@ test('antigravity probe cleans up temporary conversation DB and brain directorie
   assert.deepEqual(await readdir(path.join(cliDir, 'brain')), [realCtx.id]);
 });
 
+test('Antigravity isolated assistant preserves selection and rejects account drift and tool attempts', async t => {
+  const models = [{modelId:'gemini-flash',name:'Flash'},{modelId:'gemini-pro',name:'Pro'}];
+  const h = await createHarness(t,{models,scenario:'background-supplement'},{authenticated:true,methodId:'oauth-personal',email:'assistant@example.com',models});
+  const rt = await h.openRuntime();
+  const input = {identity:await rt.modelIdentity!(), model:'gemini-pro',prompt:'hello',signal:AbortSignal.timeout(20000)};
+  await assert.rejects(rt.generateIsolatedText!({...input,identity:'changed'}),/账号已变化/);
+  assert.ok(await rt.generateIsolatedText!(input));
+  assert.ok((await h.readFixtureJsonl('fixture-configs.jsonl')).some(row=>row.modelId==='gemini-pro'||row.configId==='model'&&row.value==='gemini-pro'));
+  await h.setControl({scenario:'title-tool-attempt',models});
+  await assert.rejects(rt.generateIsolatedText!({...input,prompt:'{"title":"精短标题"}'}),/tools_forbidden/);
+});
+
 test('antigravity generateTitle runs isolated, downgrades orchestrator to lightweight model, returns Simplified Chinese, and enforces tool/language guards', async t => {
   const models = [
     { modelId: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },

@@ -35,15 +35,16 @@ export function ConversationOptions({connections,modelCatalog,value,disabled,onC
   const candidates=shared.filter(item=>item.enabled!==false||item.accountId===value.modelAccountId&&item.modelId===value.model);
   const routes=new Map(candidates.map(item=>[item,modelHarnesses(connections,item)]));
   const groups=conversationModelGroups(undefined,candidates.map(item=>routes.get(item)?.length?item:{...item,available:false}));
-  const selectModel=(source:CatalogModel,requested=value.connectionId)=>{
+  const selectModel=(source:CatalogModel,requested?:string)=>{
     const supported=routes.get(source);
-    const target=supported?.find(c=>c.id===requested)??supported?.[0];
+    const target=requested?supported?.find(c=>c.id===requested):supported?.[0];
     if(!target)return;
     const same=source===selectedShared&&(!value.modelAccountIdentity||value.modelAccountIdentity===source.accountIdentity);
     const serviceTier=same&&source.serviceTiers?.some(t=>t.id===value.serviceTier)?value.serviceTier:source.defaultServiceTier;
     const next={connectionId:target.id,model:source.modelId,modelAccountId:source.accountId,modelAccountRevision:source.accountRevision,modelAccountIdentity:source.accountIdentity,serviceTier};
     onChange(restoreReasoningChoice(next,target,shared),true);
   };
+  const byKey=new Map(candidates.map(item=>['shared:'+item.accountId+'::'+item.modelId,item]));
   const connection=original&&(!value.model||value.modelAccountId||effectiveShared)?{...original,models:effectiveShared?[{...effectiveShared,id:effectiveShared.modelId,isDefault:true}]:[]}:original;
   const model=selectedConversationModel(connection,value.model);
   useEffect(()=>{if(selectedShared&&value.modelAccountIdentity===selectedShared.accountIdentity&&value.modelAccountRevision!==selectedShared.accountRevision)onChange({...value,modelAccountRevision:selectedShared.accountRevision},false);},[selectedShared?.accountRevision,selectedShared?.accountIdentity,value.modelAccountIdentity,value.modelAccountRevision]);
@@ -56,9 +57,10 @@ export function ConversationOptions({connections,modelCatalog,value,disabled,onC
     <ModelPicker selectedKey={selectedShared?'shared:'+selectedShared.accountId+'::'+selectedShared.modelId:value.modelAccountId?'shared:'+value.modelAccountId+'::'+value.model:value.model||''} modelLabel={modelLabel} defaultLabel={value.model?defaultModel?.label:'请选择模型'} reasoning={reasoning} disabled={disabled} unavailable={unavailable}
       tierSwitchable={!!selectedShared?.serviceTiers&&selectedShared.serviceTiers.length>1} tierDisabled={disabled||selectedShared?.enabled===false||!selectedShared?.available} tierLabel={tier?.label} accelerated={accelerated}
       groups={groups}
-      harness={selectedShared?{options:routes.get(selectedShared)??[],selected:value.connectionId,select:id=>selectModel(selectedShared,id)}:undefined}
+      harness={{options:key=>{const item=byKey.get(key);return item?routes.get(item)??[]:[];},selected:value.connectionId,
+        select:(key,id)=>{const item=byKey.get(key);if(item)selectModel(item,id);}}}
       onCycleTier={()=>{if(selectedShared){const next=nextServiceTier(selectedShared.serviceTiers,value.serviceTier,selectedShared.defaultServiceTier);onChange(conversationTierChoice(value,selectedShared,next),true);}}}
-      onSelectModel={model=>{const source=shared.find(item=>'shared:'+item.accountId+'::'+item.modelId===model);if(source)selectModel(source);}}
+      onSelectModel={model=>{const source=byKey.get(model);if(source)selectModel(source);}}
       onSelectEffort={effort=>{rememberReasoningEffort({...value,model:nativeModelId,...(selectedShared?{modelAccountId:selectedShared.accountId,modelAccountIdentity:selectedShared.accountIdentity}:{})},effort);onChange({...value,reasoningEffort:effort},true);}}/>
 
   </div>;

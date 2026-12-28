@@ -51,8 +51,12 @@
 .ac-depth-slider .ant-slider-handle:hover::after,.ac-depth-slider .ant-slider-handle:focus::after,.ac-depth-slider .ant-slider-handle:active::after{width:18px;height:18px;inset:5px;box-shadow:0 0 0 4px color-mix(in srgb,var(--soft-primary,#397d74) 35%,transparent)}
 .ac-depth-labels{margin-top:2px;font-size:min(var(--font-size-body,14px),4vw);height:30px}
 
-.ac-harness-list{display:grid;gap:3px;border-top:1px solid var(--soft-line,#d8e1dc);margin-top:10px;padding-top:8px;max-height:min(32vh,216px);overflow:auto}
-.ac-harness-list>span,.ac-harness-label{font-size:var(--font-size-secondary,12px);color:var(--soft-muted,#66736f)}
-.ac-harness-list .ant-btn{justify-content:space-between;height:29px}
-.ac-harness-list .ant-btn[aria-pressed=true]{background:#e7efec}
-.ac-harness-label{max-width:38%;overflow:hidden;text-overflow:ellipsis}
+.ac-harness-label{max-width:38%;overflow:hidden;text-overflow:ellipsis;font-size:var(--font-size-secondary,12px);color:var(--soft-muted,#66736f)}
+.ac-route-row,.ac-route-option button{display:flex;align-items:center;gap:6px}
+.ac-route-row>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ac-route-option button{border:0;background:transparent;color:var(--soft-primary,#397d74);font:inherit;cursor:pointer;min-height:32px;min-width:34px;border-radius:6px;justify-content:center}
+.ac-route-option button:hover,.ac-route-option button[aria-expanded=true],.ac-route-option button[aria-pressed=true]{background:var(--ant-color-primary-bg,#e7efec)}
+.ac-row-routes{padding:3px 0 3px 8px;display:grid;gap:2px;white-space:normal;max-height:168px;overflow:auto}
+.ac-row-routes button{justify-content:flex-start;font-weight:400;padding-inline:9px}
+.ac-row-routes small{color:var(--soft-muted,#66736f)}
+.ac-row-routes .anticon{margin-left:auto}

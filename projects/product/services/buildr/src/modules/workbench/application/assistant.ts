@@ -3,7 +3,7 @@ import { validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-har
 import { workTaskId } from './development-workbench.ts';
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, Incoming, Goals, Job } from './assistant-contract.ts';
-import { activityPriority, compatibleExecutors, chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
+import { activityPriority, compatibleExecutors, nativeChat, chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { planBatch } from './assistant-planner.ts';
 import { bindDirectory } from './assistant-routing.ts';
@@ -116,28 +116,31 @@ export function createAssistant(
     return {
       models: models
         .filter((m) => m.available && m.enabled !== false)
-        .map((m) => ({
-          id: m.id,
-          modelId: m.modelId,
-          identity: m.accountIdentity,
-          label: `${m.accountLabel} · ${m.label}`,
-          chat: !chatIssue(m),
-          issue: chatIssue(m),
-          account: m.accountLabel,
-          provider: m.provider,
-          presentation: m.presentation,
-          accountId: m.accountId,
-          name: m.label,
-          window: m.contextWindow,
-          inputBudget: modelBudget(m) - promptReserve,
-          images: m.images,
-          defaultEffort: m.defaultReasoningEffort,
-          defaultServiceTier: m.defaultServiceTier,
-          serviceTiers: m.serviceTiers,
-          efforts: m.reasoningEfforts ?? [],
-          executors: compatibleExecutors(m, connections)
-            .map((c) => ({ id: c.id, label: c.label })),
-        })),
+        .map((m) => {
+          const executors = compatibleExecutors(m, connections).map(({id,label})=>({id,label}));
+          const issue = chatIssue(m, executors.find(e=>e.id==='antigravity')?.id);
+          return {
+            id: m.id,
+            modelId: m.modelId,
+            identity: m.accountIdentity,
+            label: `${m.accountLabel} · ${m.label}`,
+            chat: !issue,
+            issue,
+            account: m.accountLabel,
+            provider: m.provider,
+            presentation: m.presentation,
+            accountId: m.accountId,
+            name: m.label,
+            window: m.contextWindow,
+            inputBudget: modelBudget(m) - promptReserve,
+            images: !nativeChat(m) && m.images,
+            defaultEffort: m.defaultReasoningEffort,
+            defaultServiceTier: m.defaultServiceTier,
+            serviceTiers: m.serviceTiers,
+            efforts: m.reasoningEfforts ?? [],
+            executors,
+          };
+        }),
     };
   }
   function reviewableGoal(job: Pick<Job, 'goal' | 'goalRevision' | 'progressRevision' | 'scope' | 'links'>) {

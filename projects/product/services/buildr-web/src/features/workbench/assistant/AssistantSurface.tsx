@@ -1,3 +1,4 @@
+import { modelRoutes } from '../../../../../buildr-harness-web/src/lib/model-routes';
 import { cacheCaption, type CacheRates } from './cache-caption';
 import { PendingOperation, pendingOperations, reconcileOperations, readyGeneration } from './api';
 import {exited,reconnecting} from '../../../../../buildr-harness-web/src/http.ts';
@@ -200,6 +201,15 @@ function ModelChoice({
       title: issue || description,
     });
   }
+  function choose(id: string, requested?: string) {
+    const m = models.find(item => item.id === id);
+    if (!m || !(execution ? m.executors.length : m.chat)) return;
+    const routes = m.executors;
+    if (requested && !routes.some(route => route.id === requested)) return;
+    const connection = requested ?? routes[0]?.id;
+    select(m === model && value ? { ...value, connection } :
+      { model: id, identity: m.identity, serviceTier: m.defaultServiceTier, connection });
+  }
   const tiers = model?.serviceTiers;
   const tierId = value?.serviceTier ?? model?.defaultServiceTier;
   const tier = tiers?.find((item) => item.id === tierId);
@@ -212,10 +222,11 @@ function ModelChoice({
   return (
     <>
       <HarnessModelPicker
-        harness={model && value && (execution || model.chat) ? {
-          options: model.executors, selected: value.connection,
-          select: connection => select({ ...value, connection }),
-        } : undefined}
+        harness={{
+          options: key => models.find(item => item.id === key)?.executors ?? [],
+          selected: value?.connection,
+          select: (key, connection) => choose(key, connection),
+        }}
         selectedKey={model?.id || ''}
         modelLabel={model ? modelName(model) : (execution ? '选择执行模型' : '选择主聊模型')}
         popupPlacement={composer ? 'topRight' : 'bottomLeft'}
@@ -235,11 +246,7 @@ function ModelChoice({
           select({ ...value, serviceTier, effort: tierReasoningEffort(next, model.efforts, value.effort) });
         }}
         reasoning={reasoning}
-        onSelectModel={(id) => {
-          const m = models.find((item) => item.id === id);
-          if (!m || !(execution ? m.executors.length : m.chat)) return;
-          select({ model: id, identity: m.identity, serviceTier: m.defaultServiceTier, connection: (m.executors.find(e => e.id === value?.connection) ?? m.executors[0])?.id });
-        }}
+        onSelectModel={id => choose(id)}
         onSelectEffort={(effort) => {
           if (value && model) select({ ...value, effort });
         }}
@@ -711,8 +718,9 @@ function Assistant({
   useEffect(() => {
     if (!active) return;
     return observeRead('choices',signal=>get<{models:Model[]}>('assistant/choices',signal),v=>{
-      update(v.models);
-      configure(previous=>initialOptions(previous,v.models));
+      const ranked = v.models.map(m => ({ ...m, executors: modelRoutes(m, m.executors) }));
+      update(ranked);
+      configure(previous=>initialOptions(previous,ranked));
       setLoaded(true);
     },modelFail,reconnecting,0,readyGeneration);
   }, [active, settings, catalogVersion]);

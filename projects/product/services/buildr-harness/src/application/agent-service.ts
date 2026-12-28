@@ -318,6 +318,23 @@ export function createAgentService(options: AgentServiceOptions) {
         if (c.id !== request.agentId || !c.enabled || c.sendGate?.state === 'paused' || !c.capabilities.text)
           throw new AgentServiceError('agent_model_harness_unavailable','所选 Harness 不可用，请重新选择。',409);
       }
+      const native = harnessId ? connections.descriptor(harnessId)?.modelPolicy?.native : undefined;
+      if (harnessId && native?.binding === 'account-identity') {
+        const model = models.catalog.list().models.find(m => m.accountId === request.accountId && m.modelId === request.modelId);
+        if (!model?.available || !native.sourceProviders.includes(model.provider) || model.accountId !== native.defaultSourceAccountId ||
+            model.sharing?.kind !== 'executor-exclusive' || !model.sharing.executors.includes(harnessId) ||
+            model.accountIdentity !== request.expectedIdentity || !request.conversationId || !request.runId ||
+            (request.expectedRevision && model.accountRevision !== request.expectedRevision) ||
+            request.serviceTier || request.imageDataUrl || request.imageDataUrls?.length ||
+            (request.reasoningEffort && !model.reasoningEfforts?.some(e=>e.id===request.reasoningEffort)))
+          throw new AgentServiceError('agent_model_harness_unavailable','请核对原生账号与模型，此连接主聊仅支持文本。',409);
+        return connections.useProgram(harnessId, async () => {
+          const runtime = await connections.runtime(harnessId,undefined,true);
+          if (!runtime.generateIsolatedText) throw new AgentServiceError('agent_model_harness_unavailable','此连接无法生成独立答复。',409);
+          return runtime.generateIsolatedText({identity:model.accountIdentity,model:model.modelId,reasoningEffort:request.reasoningEffort,
+            prompt:request.prompt,signal:request.signal});
+        });
+      }
       return models.generate(request);
     }, accounts: {...models.accounts,check:checkModelAccount,list:async(input:{refresh?:boolean;includeDisabled?:boolean}={})=>{if(input.refresh===true)await discover();return models.accounts.list(input);}}, catalog: {list:async(input:{refresh?:boolean}={})=>{if(input.refresh===true)await discover();return cachedCatalog();}} },
     connections: {

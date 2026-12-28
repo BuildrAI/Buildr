@@ -587,7 +587,9 @@ async function assistantJourney(url: string, scope: string) {
       '.ac-model-list-popup:visible .ant-select-item-option:not(.ant-select-item-option-disabled)',
     );
     await model.click();
-    await page.locator('.ac-harness-list button[aria-pressed=true]').waitFor();
+    await page.locator('.ac-model-picker:visible').click();
+    await model.getByRole('button', {name:/的 Harness/}).click();
+    await model.locator('.ac-row-routes button[aria-pressed=true]').click();
     await page.locator('.bot-model-settings strong').first().click();
     await page.locator('.ac-model-picker:visible').waitFor({state:'hidden'});
     await page.locator('#assistant-executor').click();

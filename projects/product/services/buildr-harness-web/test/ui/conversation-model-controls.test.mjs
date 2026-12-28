@@ -84,3 +84,16 @@ test('模型决定兼容 Harness，排除暂停、未准备与不支持的执行
  assert.deepEqual(ids({sharing:{kind:'executor-exclusive',executors:['first']}}),['first']);
  assert.deepEqual(ids({enabled:false}),[]);
 });
+
+test('按目标模型排序，不补造兼容连接',()=>{
+ const connections=['claude-code','dsh','codex','antigravity','qoder'].map(id=>({id,enabled:true,configPath:'fixture',capabilities:{text:true}}));
+ const ids=(provider,modelId,allowed)=>modelHarnesses(connections,{available:true,provider,modelId,executorCompatibility:connections.map(({id})=>({connectionId:id,compatible:allowed.includes(id)}))}).map(c=>c.id);
+ const gateway=['claude-code','dsh','codex'];
+ assert.deepEqual(ids('openai','gpt-6',gateway),['codex','claude-code','dsh']);
+ assert.deepEqual(ids('native-antigravity','gemini-helium',['codex','antigravity']),['antigravity']);
+ assert.deepEqual(ids('custom','gemini-pro',gateway),[]);
+ assert.deepEqual(ids('native-qoder','main',['qoder','codex']),['qoder','codex']);
+ assert.equal(ids('deepseek','chat',gateway)[0],'dsh');
+ assert.equal(ids('anthropic','claude',gateway)[0],'claude-code');
+ assert.deepEqual(ids('custom','gpt-6',['dsh']),['dsh']);
+});

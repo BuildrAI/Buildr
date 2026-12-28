@@ -131,8 +131,9 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
         },
       ],
     }),
-    async generate({ agentId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier }: any) {
+    async generate({ agentId, harnessId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier }: any) {
       controls.observeActivity?.();
+      if (controls.generatedAgents) assert.equal(harnessId, agentId);
       controls.generatedAgents?.push(agentId);
       controls.generatedTiers?.push(serviceTier);
       controls.imagesSeen?.push(imageDataUrls);
@@ -198,7 +199,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
 test('主聊生成和任务派发使用各自选择的服务档位', async (t) => {
   const { app, input, controls, calls, steps } = fixture(t);
   controls.tiers = [{ id: 'default', label: '标准' }, { id: 'priority', label: '快速' }];
-  controls.connections = [{ id: 'dsh', enabled: true, capabilities: { text: true } }];
+  controls.connections = [{ id: 'dsh', enabled: true, configPath: 'fixture', capabilities: { text: true } }];
   controls.generatedAgents = [];
   controls.generatedTiers = [];
   const req = input();

@@ -275,6 +275,15 @@ test('5.1: D7 Google personal account status table, default model enablement, ex
   assert.ok(freeAcc.models.length >= 2);
   assert.ok(freeAcc.models.every(m => m.enabled === true), 'discovered models must be enabled by default');
 
+  // Explicit native assistant requests never open a gateway lease.
+  await h.setControl({scenario:'background-supplement'});
+  const request = {accountId:freeAcc.id, expectedIdentity:freeAcc.identity, modelId:freeAcc.models[0]!.id,
+    agentId:'antigravity',harnessId:'antigravity',conversationId:'assistant:answer:'+randomUUID(),runId:randomUUID(),
+    signal:AbortSignal.timeout(15000),prompt:'isolated answer'};
+  assert.match(await h.service.models.generate(request), /isolated answer/);
+  await assert.rejects(h.service.models.generate({...request,expectedIdentity:'changed'}),/原生账号/);
+  await h.setControl({scenario:'normal'});
+
   // Row 2b: Pro tier -> ready ("Google AI Pro")
   await h.setAuth({
     authenticated: true,

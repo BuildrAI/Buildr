@@ -60,13 +60,26 @@ export function ExecutionModelSelect({ id, options, disabled = false, pending = 
   const accelerated = isAcceleratedTier(selected?.serviceTiers, tier?.id, defaultTier);
   return <div className="execution-model-select">
     <ModelPicker compact popupPlacement="bottomLeft" id={id + '-model-menu'} selectedKey={selected?.key ?? ''} modelLabel={selected ? '执行模型：' + selected.label : '选择执行模型'} defaultLabel="选择执行模型"
-      harness={selected && (selected.harnesses?.length || selected.harnessId) ? {
-        options: [{id:'',label:'直接生成'}, ...selected.harnesses ?? []], selected:selected.harnessId ?? '',
-        select:id=>remember(executionModelDetailKey(selected,'harness'),id),
-      } : undefined}
+      harness={{
+        options:key=>{
+          const model=options.find(item=>item.key===key);
+          return model?.harnesses?.length||model?.harnessId?[...model.harnesses??[], {id:'',label:'直接生成'}]:[];
+        }, selected:selected?.harnessId??'',
+        select:(key,id)=>{
+          const model=options.find(item=>item.key===key&&item.available);
+          if(!model||id&&!model.harnesses?.some(route=>route.id===id))return;
+          remember(executionModelDetailKey(model,'harness'),id);
+          remember(executionModelPreferenceKey,key);
+        },
+      }}
       groups={executionModelGroups(options)} reasoning={executionModelReasoning(selected)} disabled={disabled || pending} unavailable={disabled || pending}
       tierSwitchable={!!selected?.serviceTiers && selected.serviceTiers.length > 1} tierDisabled={disabled || pending || !selected?.available} tierLabel={tier?.label} accelerated={accelerated}
-      onSelectModel={key => {if (options.some(option => option.key === key && option.available)) remember(executionModelPreferenceKey, key);}}
+      onSelectModel={key => {
+        const model=options.find(option=>option.key===key&&option.available);
+        if(!model)return;
+        if(model.harnesses)remember(executionModelDetailKey(model,'harness'),model.harnesses[0]?.id??'');
+        remember(executionModelPreferenceKey,key);
+      }}
       onSelectEffort={effort => {if (selected) remember(executionModelDetailKey(selected, 'reasoning-effort'), effort);}}
       onCycleTier={() => {if (!selected) return; const next = nextServiceTier(selected.serviceTiers, selected.serviceTier, defaultTier); if (next) remember(executionModelDetailKey(selected, 'service-tier'), next);}}
       />
