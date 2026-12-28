@@ -166,6 +166,8 @@ export function resultWindow(rules: string, data: ResultContext, budget: number)
     tasks: data.tasks?.map(task => task.receipt && task.assignment === task.receipt.assignment
       ? { ...task, receipt: { ...task.receipt, assignment: undefined } } : task),
   };
+  const exact = encode(reduced);
+  if (Buffer.byteLength(exact) <= budget) return { prompt: exact, compact: true };
   // Keep unreported evidence intact. Incremental output is still checked against the original.
   for (const size of [480, 120, 0]) {
     prompt = encode({

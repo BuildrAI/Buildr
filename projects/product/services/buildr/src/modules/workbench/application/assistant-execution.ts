@@ -333,7 +333,7 @@ function recoverReport(host: Host, job: Job) {
   if (!job.run || job.priorRequest || job.lastReport?.run === job.run ||
       !job.detail?.startsWith('已停止自动跟进。') || job.taskDelivery?.run === job.run) return;
   const inbox = store.inbox();
-  if (inbox.events.length) return;
+  if (blocksGoal(inbox.events, job.goal)) return;
   const goal = goals.read(job.goal);
   if (goal.status !== 'active' || !goal.workspaceIds?.includes(job.scope) || !host.scopes().includes(job.scope)) return;
   const r = store.receipt(job, job.run);

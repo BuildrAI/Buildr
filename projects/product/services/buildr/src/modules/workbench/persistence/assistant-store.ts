@@ -474,11 +474,11 @@ export function assistantStore(root: () => string) {
     reportHistory(goal: string, ids: string[]) {
       return use(false, (db) => {
         if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_reports'").get()) return [];
-        return db.prepare(`SELECT r.task,r.conversation,r.run,m.body FROM assistant_reports r
+        return db.prepare(`SELECT r.task,r.conversation,r.run,m.seq,m.body FROM assistant_reports r
           JOIN messages m ON m.id=r.message WHERE r.task IN (SELECT value FROM json_each(?))
           AND json_extract(m.body,'$.goal')=? AND json_extract(m.body,'$.role')='assistant'
           ORDER BY m.seq DESC LIMIT 128`).all(JSON.stringify(ids), goal).map(row => ({
-            task: String(row.task), conversation: String(row.conversation), run: String(row.run), message: decode<Event>(row),
+            task: String(row.task), conversation: String(row.conversation), run: String(row.run), message: { ...decode<Event>(row), seq: Number(row.seq) },
           }));
       });
     },
