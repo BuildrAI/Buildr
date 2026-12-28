@@ -87,7 +87,7 @@ function context(
   if (goal) requireThat(goal.revision === input.goalRevision, '目标已变化，未采用旧版本派发。请核对最新目标。', 409);
   const canRestore = batch.length === 1 && !later.length && restoreContext(input);
   const questionRule = (controlIntent(input) ? controlRules + '\n' : '') + (goal?.attention?.kind === 'decision' || (!goal || isGoalHint(input)) && input.catalog
-    ? '本批作用到的目标若仍带待决定事项（goals 中 attention 为 decision 或带 decisionReason），必须由你根据上下文判断用户原话是否解答或取代了那个待决问题，并在 attention 数组中给出结论 {"goal":"目标ID","revision":版本号,"result":"resolved|kept","message":"本批对应消息ID"}：resolved 表示已解答或取代（message 必填，并列入 instructionIds 且按它派发），kept 表示本批没有解答、待决定保留；不能省略。\n' : '');
+    ? '本批作用到的目标若仍带待决定事项（goals 中 attention 为 decision 或带 decisionReason），必须由你根据上下文判断用户原话是否解答或取代了那个待决问题，并在 attention 数组中给出结论 {"goal":"目标ID","revision":版本号,"result":"resolved|kept","message":"本批对应消息ID"}：resolved 表示已解答或取代（普通派发时 message 需列入 instructionIds），kept 表示本批没有解答、待决定保留；普通派发或收尾归档都要给出该结论，不能省略。\n' : '');
   const reserve = publicAnswer === undefined ? promptReserve :
     Math.max(promptReserve, Buffer.byteLength(rules + plan + questionRule + loadGoalCloseoutRules()) + 32);
   const budget = modelBudget(model) - reserve - (canRestore ? Buffer.byteLength(restoreRules) + 24 : 0);
@@ -469,7 +469,7 @@ function prepareJobs(
   ctx: Pick<ReturnType<typeof context>, 'focus' | 'jobs' | 'revisions'> & { data: Pick<ReturnType<typeof context>['data'], 'instructions' | 'workspaceNames'> },
   existing: Job[],
   readInstructions: AssistantStore['instructions'],
-  options?: { finish?: boolean; resolvedGoal?: string },
+  options?: { finish?: boolean; resolvedGoals?: readonly string[] },
 ) {
   const input = batch[0]!.input!;
   const goalKey = (a: Action) => a.goal || JSON.stringify([a.title, a.expected]);
@@ -520,7 +520,7 @@ function prepareJobs(
           expectedRevision: old.revision,
           workspaceIds,
           status: 'active',
-          ...(old.attention?.kind === 'acceptance' || old.id === options?.resolvedGoal ? { attention: null } : {}),
+          ...(old.attention?.kind === 'acceptance' || options?.resolvedGoals?.includes(old.id) ? { attention: null } : {}),
         })
       : goals.create({
           title: a.title,
@@ -609,6 +609,7 @@ function decideAttention(
   later: Event[],
   actions: Action[],
   targets: ReadonlySet<string>,
+  options?: { closeout?: boolean },
 ) {
   const raw = result.attention;
   requireThat(
@@ -619,7 +620,8 @@ function decideAttention(
   const items = (raw === undefined ? [] : raw) as Array<Record<string, unknown>>;
   const pending = [...targets].filter((id) => goals.read(id).attention?.kind === 'decision');
   const seen = new Set<string>();
-  let resolved: string | undefined;
+  const resolved: string[] = [];
+  const closeout = options?.closeout === true;
   for (const item of items) {
     const id = typeof item.goal === 'string' ? item.goal : '';
     requireThat(pending.includes(id) && !seen.has(id), '待决定处置不属于本批作用到的待决目标。');
@@ -631,16 +633,20 @@ function decideAttention(
     );
     requireThat(item.result === 'resolved' || item.result === 'kept', '待决定处置必须为 resolved 或 kept。');
     if (item.result === 'kept') continue;
-    const message = typeof item.message === 'string' ? item.message : '';
+    // A closeout request is a single message and its lifecycle entry already binds
+    // the instruction; a dispatch needs the message listed as a persistent requirement.
+    const message = typeof item.message === 'string' && item.message
+      ? item.message
+      : closeout && batch.length === 1 ? batch[0]!.id : '';
     requireThat(
-      !resolved && !later.length && actions.length > 0 &&
-        actions.every((action) => action.goal === id && action.kind !== 'review') &&
-        !!message && Array.isArray(result.instructionIds) && result.instructionIds.includes(message) &&
-        batch.some((event) => event.id === message),
+      !later.length &&
+        (closeout || (actions.length > 0 && actions.every((action) => action.goal === id && action.kind !== 'review'))) &&
+        !!message && batch.some((event) => event.id === message) &&
+        (closeout || (Array.isArray(result.instructionIds) && result.instructionIds.includes(message))),
       '未能核对原问题与新的用户要求，未替换决定。',
       409,
     );
-    resolved = id;
+    resolved.push(id);
   }
   for (const id of pending)
     if (!seen.has(id))
@@ -672,7 +678,7 @@ export async function planBatch(
       return prepareJobs(goals, [first], [action], {
         focus: goal.id, jobs:new Map([[job.id, job]]), revisions:new Map([[goal.id, goal.revision]]),
         data:{instructions:store.instructions(goal.id), workspaceNames:names},
-      }, store.jobs(), store.instructions, {resolvedGoal: next.resolved ? goal.id : undefined});
+      }, store.jobs(), store.instructions, {resolvedGoals: next.resolved ? [goal.id] : []});
     });
   }
   // A bare cancel on the selected goal is already fully addressed. No model inference or fallback dispatch.
@@ -780,9 +786,9 @@ export async function planBatch(
           '仅可同时接续另一明确的原任务。', 409);
         const controlTargets = new Set<string>();
         for (const item of actions) if (item.goal) controlTargets.add(item.goal);
-        const resolvedGoal = decideAttention(goals, decision.revisions, result, [first], later, actions, controlTargets);
+        const resolvedGoals = decideAttention(goals, decision.revisions, result, [first], later, actions, controlTargets);
         await beginControl(store, goals, control, first, stamp, result.control, decision.jobs, decision.revisions,
-          job && a ? {id: job.id, goal:job.goal, version: job.version, revision: decision.revisions.get(job.goal)!, brief:a.brief, resolved: !!resolvedGoal} : undefined);
+          job && a ? {id: job.id, goal:job.goal, version: job.version, revision: decision.revisions.get(job.goal)!, brief:a.brief, resolved: resolvedGoals.includes(job.goal)} : undefined);
       } catch (error) {
         store.batch(stamp, [first], true, () => [], {text: diagnostic(error) + '未继续派发，请核对任务状态。'});
       }
@@ -844,6 +850,12 @@ export async function planBatch(
         '请明确要收尾的目标，未执行归档。',
         409,
       );
+      // A closeout request acts on the goal too: when a pending decision is still
+      // recorded the model must state its conclusion about it, and only an explicit
+      // resolved one clears the marker before the closeout re-check.
+      const clearedGoals = decideAttention(
+        goals, decision.revisions, result, batch, later, [], new Set(selected.keys()), { closeout: true },
+      );
       const skipped: string[] = [];
       const plans = [...selected.entries()].flatMap(([id, { mode, finishTasks }]) => {
         const goal = goals.read(id);
@@ -894,6 +906,11 @@ export async function planBatch(
             );
           }
           for (const planItem of plans) {
+            if (clearedGoals.includes(planItem.id)) {
+              const cleared = goals.update(planItem.id, { expectedRevision: planItem.goal.revision, attention: null });
+              decision.revisions.set(planItem.id, cleared.revision);
+              planItem.goal = cleared;
+            }
             const sent = planItem.actions.length
               ? prepareJobs(goals, batch, planItem.actions, decision, store.jobs(), store.instructions, {
                   finish: planItem.mode === 'finish',
@@ -977,7 +994,7 @@ export async function planBatch(
     const decisionTargets = new Set<string>();
     for (const a of result.actions as Action[]) if (a.goal) decisionTargets.add(a.goal);
     if (typeof result.instructionGoal === 'string' && result.instructionGoal) decisionTargets.add(result.instructionGoal);
-    const resolvedGoal = decideAttention(goals, decision.revisions, result, batch, later, result.actions, decisionTargets);
+    const resolvedGoals = decideAttention(goals, decision.revisions, result, batch, later, result.actions, decisionTargets);
     let clarification;
     if (!result.actions.length && typeof result.question === 'string' && result.question.trim()) {
       const done = port.activity?.('answer');
@@ -1015,7 +1032,7 @@ export async function planBatch(
       batch,
       true,
       () => {
-        const jobs = prepareJobs(goals, batch, result.actions, decision, store.jobs(), store.instructions, { resolvedGoal });
+        const jobs = prepareJobs(goals, batch, result.actions, decision, store.jobs(), store.instructions, { resolvedGoals });
         const owners = new Set(jobs.map((j) => j.goal));
         const owner =
           owners.size === 1

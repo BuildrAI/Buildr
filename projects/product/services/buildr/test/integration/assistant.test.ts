@@ -3824,6 +3824,8 @@ for (const scenario of ['decision', 'resolved', 'archive', 'acceptance', 'keep',
       resolvedBlocker: { revision: goal.revision - Number(scenario === 'stale'), kind:'external',
         quote: scenario === 'oldQuote' ? '已核对，见文档第 3 节' : controls.closeoutResult },
     }) };
+    if (goal.attention?.kind === 'decision')
+      controls.attention = [{ goal: goal.id, revision: goal.revision, result: 'kept' }];
     app.accept({...input(archive ? '仅归档' : '收尾', []), routing:'task', goal:goal.id, goalRevision:goal.revision});
     await steps(10);
     const current = goals.read(job.goal);
@@ -3839,6 +3841,31 @@ for (const scenario of ['decision', 'resolved', 'archive', 'acceptance', 'keep',
       assert.ok(!v.archived);
     }
   });
+
+test('主聊明确收尾并要求取代待决定时解除标记并完成归档', async (t) => {
+  const { app, input, steps, controls, goals, views } = fixture(t);
+  app.accept(input('实施并交付'));
+  await steps(2);
+  const job = app.view().jobs[0]!, view = views.get(job.conversation!)!;
+  view.run.status = 'completed';
+  view.revision = randomUUID();
+  controls.review = { verdict: 'wait', needsUser: true, summary: '是否接受限制并发布' };
+  await steps(6);
+  const waiting = goals.read(job.goal);
+  assert.equal(waiting.attention?.kind, 'decision');
+  const request = { ...input('收尾', []), routing: 'task' as const, goal: job.goal, goalRevision: waiting.revision };
+  controls.actions = [];
+  controls.lifecycle = { goal: job.goal, mode: 'finish' };
+  controls.ids = [];
+  controls.attention = [{ goal: job.goal, revision: waiting.revision, result: 'resolved' }];
+  controls.review = { archiveReady: true };
+  controls.closeoutResult = '发布记录与验证均已完成';
+  app.accept(request);
+  await steps(12);
+  const done = goals.read(job.goal);
+  assert.equal(done.attention, undefined);
+  assert.equal(done.status, 'completed');
+});
 
 for (const follow of [true, false]) test(`进展更新后按复核版本推进，不覆盖用户进展：${follow}`, async t => {
   const { app, input, steps, views, goals, calls, controls } = fixture(t);
