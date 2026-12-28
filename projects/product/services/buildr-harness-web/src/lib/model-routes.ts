@@ -4,9 +4,9 @@ export function modelRoutes<T extends {id:string}>(model:{provider?:string;model
   const family=(value?:string)=>/(?:^|\/)(gemini|deepseek|qwen|gpt)(?=[\s\d_.-]|$)/i.exec(value?.trim()??'')?.[1]?.toLowerCase();
   const kind=family(model.modelId)??family(model.name??model.label);
   if(provider==='antigravity'||kind==='gemini')return routes.filter(route=>route.id==='antigravity');
-  const preferred=kind==='deepseek'?'dsh':kind==='qwen'?(provider==='qoder-cn'?'qoder-cn':'qoder'):
-    kind==='gpt'?'codex':provider==='qoder'||provider==='qoder-cn'?provider:
-    provider==='deepseek'||provider==='dsh'?'dsh':provider==='anthropic'?'claude-code':
-    provider==='openai'||provider==='codex'?'codex':undefined;
-  return [...routes].sort((a,b)=>Number(b.id===preferred)-Number(a.id===preferred));
+  const preferred = kind === 'qwen' ? (provider === 'qoder-cn' ? 'qoder-cn' : 'qoder')
+    : kind === 'deepseek' || (!kind && (provider === 'deepseek' || provider === 'dsh')) ? 'dsh'
+    : 'codex';
+  const target = routes.some(route => route.id === preferred) ? preferred : 'codex';
+  return [...routes].sort((a,b)=>Number(b.id===target)-Number(a.id===target));
 }

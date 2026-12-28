@@ -2936,7 +2936,7 @@ Agent Service MUST 统一轮次与问题接续语义，Adapter MUST 只映射其
 
 #### Scenario: 跨来源选择模型
 - **WHEN** 点击目标模型名称
-- **THEN** Gemini 仅用 Antigravity，GPT 优先 Codex，DeepSeek、Claude API、Qoder 和 Qoder CN 分别优先 DSH、Claude Code 和对应区域 Qoder；优先项不得突破实际兼容、独占或暂停限制
+- **THEN** Gemini 仅用 Antigravity，DeepSeek 优先 DSH，Qwen 优先对应区域 Qoder；GPT、Claude API 和其他情况默认 Codex。除独占限制外，首选不可用时优先兼容的 Codex，仍不可用时保留兼容项原顺序，不得补造连接。
 
 ### Requirement: Harness 独立浮窗和模型族偏好
 模型行图标 SHALL 打开独立浮窗，不改变列表排版或选中模型。

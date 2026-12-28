@@ -460,10 +460,16 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     assert.equal(fs.readFileSync(path.join(dataRoot, 'native-sends.jsonl'), 'utf8'), sendsBeforeReview, 'preview, Enter, dismissal and editing never dispatch');
     await handoffDraft.fill('');
     await modelTriggerA.click();
-    const harnesses = modelDialogA.getByRole('group', {name:'Harness'});
-    await harnesses.getByRole('button', {name:'second'}).click();
+    const switchFastHarness = async (name: string) => {
+      await modelComboA.focus();
+      await modelComboA.press('ArrowDown');
+      await modelPopupA.getByRole('button', {name:'Fast 的 Harness', exact:true}).click();
+      await modelPopupA.getByRole('group', {name:'Harness'}).getByRole('button', {name}).click();
+      await modelPopupA.waitFor({state:'hidden'});
+    };
+    await switchFastHarness('second');
     assert.equal(await a.locator('.ac-transfer-notice').count(), 1, 'switching Harness keeps handoff notice visible');
-    await harnesses.getByRole('button', {name:'first'}).click();
+    await switchFastHarness('first');
     await modelDialogA.waitFor({state: 'visible', timeout: 10000});
     await modelComboA.focus();
     await modelComboA.press('ArrowDown');

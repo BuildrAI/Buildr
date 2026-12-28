@@ -92,9 +92,14 @@ test('按目标模型排序，不补造兼容连接',()=>{
  assert.deepEqual(ids('openai','gpt-6',gateway),['codex','claude-code','dsh']);
  assert.deepEqual(ids('native-antigravity','gemini-helium',['codex','antigravity']),['antigravity']);
  assert.deepEqual(ids('custom','gemini-pro',gateway),[]);
- assert.deepEqual(ids('native-qoder','main',['qoder','codex']),['qoder','codex']);
+ assert.deepEqual(ids('native-qoder','main',['qoder']),['qoder']);
  assert.equal(ids('deepseek','chat',gateway)[0],'dsh');
- assert.equal(ids('anthropic','claude',gateway)[0],'claude-code');
+ assert.deepEqual(ids('anthropic','claude',gateway),['codex','claude-code','dsh']);
+ assert.equal(ids('custom','unknown',gateway)[0],'codex');
+ assert.equal(ids('magpie','qoder-cn/kmodel',gateway)[0],'codex');
+ assert.equal(ids('magpie','alibaba/Qwen4-Max',gateway)[0],'codex');
+ assert.equal(ids('deepseek','chat',['claude-code','codex'])[0],'codex');
+ assert.deepEqual(ids('custom','unknown',['claude-code','dsh']),['claude-code','dsh']);
  assert.deepEqual(ids('custom','gpt-6',['dsh']),['dsh']);
 });
 
