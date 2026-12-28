@@ -78,6 +78,10 @@ documentSections:
         title: "Buildr Agent Bot：一个助手，多个目标"
         summary: "看助手如何跨空间分工，区分主聊模型和执行器，了解现有限制、领域化目标工作台与后验式工作方法。"
       - location: scope
+        path: knowledge/docs/flows/agent-bot-v2.md
+        title: "Agent Bot V2：交办后改口，助手怎样接着做？"
+        summary: "通过一次交办、改口和切换助手，区分消息确认、决策追加与实际写入。"
+      - location: scope
         path: knowledge/docs/architecture/knowledge-maintenance.md
         title: "怎样建设和维护项目知识"
         summary: "把调查组织成可理解的说明、图示与目录，并随真实变化维护。"
@@ -910,6 +914,12 @@ artifacts:
     path: knowledge/docs/flows/development-bot-handoff.md
     objects: [bot-development-mode]
     sources: [assistant-product-spec, assistant-planning, assistant-model-selection, model-single-generation-source, antigravity-model-source, assistant-window-input, workbench-session-continuity-spec, development-workbench-application, assistant-coordination, assistant-surface, bot-handoff-delivery-spec]
+  - id: agent-bot-v2-flow
+    title: Agent Bot V2：交办后改口，助手怎样接着做？
+    kind: document
+    path: knowledge/docs/flows/agent-bot-v2.md
+    objects: [bot-development-mode]
+    sources: [assistant-product-spec, bot-v2-scheduler, bot-v2-sessions, assistant-surface]
   - id: development-bot-handoff-architecture
     title: Buildr Agent Bot：从主聊到执行
     kind: diagram
@@ -1636,6 +1646,16 @@ sources:
     kind: spec
     path: openspec/specs/agent-bot/spec.md
     summary: 目标与执行任务的关系、授权范围、跟进及交付边界。
+  - id: bot-v2-scheduler
+    title: V2 实例内的答复、决策与执行调度
+    kind: code
+    path: services/buildr/src/modules/workbench/application/bot-v2.ts
+    summary: 按事件推进独立队列并跟进执行回报。
+  - id: bot-v2-sessions
+    title: V2 角色会话与原轮追加
+    kind: code
+    path: services/buildr/src/modules/workbench/application/bot-sessions.ts
+    summary: 区分角色与实例，核对决策追加条件和回执。
   - id: assistant-planning
     title: 主聊答复与分工决策
     kind: code

@@ -214,7 +214,7 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     id: 'workbench',
     requires: [TASK_QUERY_APPLICATION, 'task.work-context-application', WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
     provides: ['workbench.application'],
-    contributions: { cli: ['workbench', 'development-workbench'], http: ['workbench.http', 'development-workbench.http'], diagnostics: [] },
+    contributions: { cli: ['workbench', 'development-workbench'], http: ['workbench.http', 'development-workbench.http', 'agent-bot-v2.http'], diagnostics: [] },
     lifecycle: 'none',
   }, {
     id: 'task-worktree-provider',
@@ -391,7 +391,7 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     'doctor',
   ]);
   assert.deepEqual(runtimeContributions(runtime, 'http').map((item: any) => item.id), [
-    'workspace-core.http', 'agent-assets.http', 'knowledge.http', 'task-work-context.http', 'task.http', 'workbench.http', 'development-workbench.http', 'task.commits.http', 'task.changed-files.http', 'task.materials.http', 'publication.http', 'change.http', 'agent-service.http', 'programmatic-access.http', 'code.files.http', 'code.generation.http',
+    'workspace-core.http', 'agent-assets.http', 'knowledge.http', 'task-work-context.http', 'task.http', 'workbench.http', 'development-workbench.http', 'agent-bot-v2.http', 'task.commits.http', 'task.changed-files.http', 'task.materials.http', 'publication.http', 'change.http', 'agent-service.http', 'programmatic-access.http', 'code.files.http', 'code.generation.http',
     'connection-skills.http', 'service-runtime.http', 'mysql-query.http',
     'task-review.http', 'task-verification.http',
     'task-parent-coordination.http', 'system-installation.release-awareness.http',
