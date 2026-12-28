@@ -151,3 +151,9 @@ export function reconcileRestoredTaskSelection(
     missingTask: false,
   };
 }
+
+export function goalNeedsCheck(jobs: readonly { phase: string; archived?: boolean; cancelled?: boolean; replacedBy?: string; paused?: boolean; stopping?: unknown }[]) {
+  const current = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy);
+  return current.some(j => j.phase === 'blocked' && !j.paused) &&
+    current.every(j => !j.stopping && ['blocked', 'delivered', 'restored'].includes(j.phase));
+}

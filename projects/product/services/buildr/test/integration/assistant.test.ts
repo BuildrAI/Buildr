@@ -10,12 +10,12 @@ import { assistantStore } from '../../src/modules/workbench/persistence/assistan
 import { developmentWorkbenchHttp } from '../../src/modules/workbench/interfaces/development-workbench.ts';
 import { loadTaskCloseoutRules } from '../../src/modules/workbench/application/assistant-rules.ts';
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWorkbench>[1]) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const scope = randomUUID(),
     other = randomUUID();
-  const goals = createDevelopmentWorkbench(() => root);
+  const goals = createDevelopmentWorkbench(() => root, resolve);
   const assistant = { model: 'a::m', identity: 'identity' };
   const input = (text = '核对说明', scopes = [scope]) => ({
     text,
@@ -3460,3 +3460,42 @@ test('已核对的同目标来源不能吞掉排队收尾后的新撤回', async
   assert.ok(!view.archived);
   assert.equal(goals.read(job.goal).status, 'active');
 });
+
+for (const kind of ['linked', 'other', 'scope', 'removed', 'missing', 'recheck', 'finish'] as const)
+  test(`关联正式任务后按完整回报核对收尾：${kind}`, async t => {
+    const { app, input, steps, goals, views, controls, calls, prompts } = fixture(t, () =>
+      ({ workspaceName: '测试', title: '交付', status: 'completed' }));
+    app.accept(input('实施后收尾'));
+    await steps(2);
+    const job = app.view().jobs[0]!, view = views.get(job.conversation!);
+    const key = { workspaceId: job.scope, taskId: 'proof' };
+    view.taskLinks = [key];
+    view.run.status = 'completed'; view.revision = randomUUID();
+    const update = (patch: object) => goals.update(job.goal, { expectedRevision: goals.read(job.goal).revision, ...patch });
+    update({ addFormalTask: kind === 'other' ? { ...key, workspaceId: randomUUID() } : key });
+    if (kind === 'scope') update({ expected: '增加范围' });
+    if (kind === 'removed') { update({ removeFormalTask: key }); update({ addFormalTask: key }); }
+    update({ progress: '已自举' });
+    controls.verdict = 'archive'; controls.review = { archiveReady: true };
+    if (kind === 'missing' || kind === 'recheck') controls.coverage = (data: any) => data.coverageKeys
+      .filter((key: string) => key !== 'formalTasks').map((key: string) => ({key, status: 'met', basis:'回报'}));
+    if (kind === 'finish') {
+      controls.verdict = 'finish'; controls.review = { finishTasks: [job.id] };
+      for (let i = 0; i < 6 && calls.length === 1; i++) await steps(1);
+      controls.verdict = 'deliver'; controls.review = { archiveReady: true };
+    }
+    await steps(6);
+    if (kind === 'recheck') {
+      const blocked = app.view().jobs[0]!;
+      assert.equal(blocked.phase, 'blocked');
+      controls.coverage = undefined;
+      await app.control({ id: job.id, version: blocked.version, action: 'recheck' });
+      await steps(6);
+    }
+    const closed = kind === 'linked' || kind === 'recheck' || kind === 'finish';
+    if (!closed) assert.equal(app.view().jobs[0]!.canRecheck, kind === 'missing');
+    assert.equal(goals.read(job.goal).status, closed ? 'completed' : 'active');
+    assert.equal(!!view.archived, closed);
+    if (closed) assert.ok(prompts.some(p => p.includes('"taskId":"proof"') && p.includes('已自举')));
+    assert.equal(calls.length, kind === 'finish' ? 2 : 1);
+  });

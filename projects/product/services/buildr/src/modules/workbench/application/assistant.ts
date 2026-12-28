@@ -150,6 +150,12 @@ export function createAssistant(
         })),
     };
   }
+  function reviewableGoal(job: Pick<Job, 'goal' | 'goalRevision' | 'progressRevision' | 'scope' | 'links'>) {
+    const goal = goals.read(job.goal);
+    return goal.status === 'active' && !goal.attention && goal.workspaceIds?.includes(job.scope) &&
+      scopes().includes(job.scope) && (goal.revision === job.goalRevision || goal.revision === job.progressRevision ||
+        goals.reviewChange(goal.id, job.goalRevision, goal.revision, job.links)) ? goal : undefined;
+  }
   function view(before?: number) {
     const { messages, jobs, pending, earlier, thinking } = store.view(before);
     const titles = goals.titles([...new Set(messages.flatMap((m) => (m.goal ? [m.goal] : [])))]);
@@ -196,7 +202,7 @@ export function createAssistant(
             !job.requests.length &&
             !!job.run &&
             job.checkedRun === job.run &&
-            !!job.result,
+            !!job.result && !!reviewableGoal(job),
           model: selection.model,
           serviceTier: selection.serviceTier,
           connection: selection.connection,
@@ -238,7 +244,7 @@ export function createAssistant(
     const job = store.get(input.id);
     requireThat(job.version === input.version && !job.archived, '执行任务已变化，请核对。', 409);
     if (input.action === 'recheck') {
-      const goal = goals.read(job.goal);
+      const goal = reviewableGoal(job);
       const inbox = store.inbox();
       requireThat(
         job.phase === 'blocked' &&
@@ -257,15 +263,7 @@ export function createAssistant(
         '只能重新复核已确认完成且没有新要求的阻塞回报。',
         409,
       );
-      requireThat(
-        goal.status === 'active' &&
-          !goal.attention &&
-          goal.workspaceIds?.includes(job.scope) &&
-          scopes().includes(job.scope) &&
-          (goal.revision === job.goalRevision || goal.revision === job.progressRevision),
-        '目标或范围已变化，请按最新目标处理。',
-        409,
-      );
+      requireThat(goal, '目标或范围已变化，请按最新目标处理。', 409);
       const v = await (
         await connect()
       ).conversations.read(job.scope, job.conversation, { limit: 1, compactTools: true });
@@ -283,7 +281,7 @@ export function createAssistant(
         '原执行或目标已变化，未重审。',
         409,
       );
-      job.goalRevision = goal.revision;
+      if (goal.revision === job.progressRevision) job.goalRevision = goal.revision;
       job.recheckRun = job.run;
       job.phase = 'checking';
       job.failures = 0;

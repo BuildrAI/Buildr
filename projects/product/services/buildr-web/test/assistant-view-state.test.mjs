@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  goalNeedsCheck,
   assistantRatioStorageKey,
   assistantViewStorageKey,
   defaultAssistantViewState,
@@ -110,4 +111,12 @@ test('reconcileRestoredTaskSelection syncs thread with authoritative job convers
   const noConv = reconcileRestoredTaskSelection(restored, [{ id: 'job-1', scope: 'ws-new' }], true);
   assert.equal(noConv.missingTask, false);
   assert.equal(noConv.next.thread, undefined);
+});
+
+test('目标无在途分工时显示需核对，不混入已归档或仍运行的分工', () => {
+  const blocked = { phase: 'blocked' };
+  assert.equal(goalNeedsCheck([blocked, {phase:'delivered'}]), true);
+  assert.equal(goalNeedsCheck([{...blocked, archived:true}]), false);
+  for (const phase of ['running', 'queued', 'checking', 'waiting'])
+    assert.equal(goalNeedsCheck([blocked, {phase}]), false);
 });

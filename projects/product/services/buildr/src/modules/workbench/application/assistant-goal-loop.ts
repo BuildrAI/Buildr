@@ -40,7 +40,7 @@ summary 是完整工作台记录，不是主聊增量。feedback 是本轮已发
 
 const taskRules = `本次仅复核 focus 指定任务的分工，不是验收整个目标。siblings 只供辨认依赖，不能操作。独立结果充分就 deliver，不因其他任务未结束返回 wait。有独立价值的结果及时反馈；仅内部中间证据无须单独答复时可加 notify:false。须人决定或确实受阻才 wait。若必须等另一在途任务的新证据或复核结论，返回 verdict:"defer"、dependsOn:对应任务ID 和 summary:依赖原因，不向用户提问。已取回的依赖见 dependency。`;
 const goalRules = `补充不撤销旧要求。逐项对照原话、持续要求及直接介入，用户否定过的成果须有后续针对性证据或用户明确改变要求。不要把可选建议当授权，也不要把未批准方案当作问题已解决。整体体验被否定后只改文字不代表整体达成；仍可安全推进则补办，需体验则交付预览并保留待验收。
-选择 finish、archive 或归档批次 deliver 时必须附 coverage:[{"key":"coverageKeys 中的原值","status":"met|superseded|open","basis":"针对该项的实际成果及验证，或用户明确替代依据，或具体缺口"}]，每个键恰好一次（消息 ID 对应 original，数组从 0 开始）。同一来源有任一有效要求未满足即 open，不能收尾归档。工程回执不能单独证明原要求；需预览则 deliver 且 retention:acceptance，不设 archiveReady。本次综合核对全部分工及共同结果。已单项反馈的内容见 feedback，仍需核验整体一致性和缺口。withdrawn 为取消或已归档的分工，不能据此推断原要求已满足。wait 时若仅一项需要人决定，task 指明该项。`;
+选择 finish、archive 或归档批次 deliver 时必须附 coverage:[{"key":"coverageKeys 中的原值","status":"met|superseded|open","basis":"针对该项的实际成果及验证，或用户明确替代依据，或具体缺口"}]，每个键恰好一次（消息 ID 对应 original，数组从 0 开始）。同一来源有任一有效要求未满足即 open，不能收尾归档。formalTasks 表示本次执行关联的工程任务，核对其与实施回报的对应关系；后续明确的实施要求可取代早期仅调查限制，保留未被取代的要求。工程回执不能单独证明原要求；需预览则 deliver 且 retention:acceptance，不设 archiveReady。本次综合核对全部分工及共同结果。已单项反馈的内容见 feedback，仍需核验整体一致性和缺口。withdrawn 为取消或已归档的分工，不能据此推断原要求已满足。wait 时若仅一项需要人决定，task 指明该项。`;
 
 // Keep the existing single reviewer for a complete set. Otherwise review only the
 // ready assignment: unrelated live runs are neither evidence nor action targets.
@@ -164,8 +164,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
       false,
       invalid.status === 'failed' ? '原执行失败，请核对执行对话。' : '原执行未确认受理或完成，请核对执行对话。',
     );
-  const progressOnly = !partial && goal.revision !== newest.goalRevision &&
-    goals.onlyProgressSince(goal.id, newest.goalRevision, goal.revision);
+  const change = !partial && goal.revision !== newest.goalRevision &&
+    goals.reviewChange(goal.id, newest.goalRevision, goal.revision, peers.flatMap(j => j.links));
+  const reviewable = goal.revision === newest.goalRevision || !!change;
   const ids = [...new Set(peers.flatMap((j) => j.sources))];
   const messages = store.events(ids).sort((a, b) => a.at - b.at);
   const instructions = store.instructions(goal.id);
@@ -189,7 +190,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
     }));
   const coverageKeys = partial ? [] : [
     'expected',
-    ...(progressOnly ? ['progress'] : []),
+    ...(change ? ['progress'] : []),
+    ...(change === 'linked' ? ['formalTasks'] : []),
     ...messages.map((m) => m.id),
     ...instructions.flatMap((text, i) => messages.some((m) => m.text === text) ? [] : [`instructions[${i}]`]),
     ...peers.flatMap((j, i) => [
@@ -229,7 +231,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
     dependency: dependency && { task: dependency.id, phase: dependency.phase, receipt: getReceipt(dependency) },
     lifecycle: lifecycle && { id: lifecycle.id, mode: lifecycle.mode, userRequested: lifecycle.userRequested, batchConfirmed, reconciled: lifecycle.reconciled },
     revision: goal.revision,
-    progressOnly,
+    progressOnly: change === 'progress',
+    formalTasks: change === 'linked' ? goal.formalTasks : undefined,
     goal: goal.title,
     goalId: goal.id,
     status: goal.status,
@@ -460,7 +463,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     if (lifecycle && lifecycle.mode !== 'idle' && batchConfirmed && !lifecycle.reconciled &&
         verdict === 'wait' && !decision.needsUser && !decision.retention &&
         peers.some(j => j.lifecycle?.run) && !peers.some(j => j.requests.length || store.superseded(j, new Set(j.lifecycle?.coveredSources))) &&
-        !goal.attention && goal.delivery !== 'keep' && (goal.revision === newest.goalRevision || progressOnly)) {
+        !goal.attention && goal.delivery !== 'keep' && reviewable) {
       store.settle(inbox.stamp, roster, peers.map(j => ({...j,
         lifecycle: { ...j.lifecycle!, reconciled: true }, detail: '本批回执已齐，正在复核剩余缺口。',
       })), { ...note, text: '' });
@@ -506,7 +509,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         return finish(false, summary, '仍有待确认或保留事项，未自动收尾归档。');
       if (!lifecycle?.userRequested && (goal.attention || goal.delivery === 'keep'))
         return finish(false, summary, '目标仍需保留或等待确认，未自动收尾归档。');
-      if (goal.revision !== newest.goalRevision && !progressOnly)
+      if (!reviewable)
         return await rejected('目标范围或要求已变化，请核对最新版本。');
       if (messages.length !== ids.length || !coversGoal(coverageKeys, decision.coverage))
         return finish(false, '整体要求缺少达成依据。', '尚未核实全部要求，已保留目标，未自动收尾归档。');

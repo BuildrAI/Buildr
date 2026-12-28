@@ -1,3 +1,4 @@
+import { goalNeedsCheck } from './assistant-view-state';
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
 import { useEffect, useState } from 'react';
@@ -29,6 +30,12 @@ import { WorkMaterialsSection } from '../components/WorkMaterialsSection';
 import { ExecutionSessionSection } from '../components/ExecutionSessionSection';
 import { FormalTaskSection } from '../components/FormalTaskSection';
 import { endpoint, get, post, problem, phase, type Goal, type Job, type Message, type Workspace } from './api';
+
+function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
+  if (task.status === 'active' && !task.attention && !task.delivery && goalNeedsCheck(jobs))
+    return <div className="task-compact-status"><span className="workbench-attention-label decision">需核对</span></div>;
+  return <WorkStatus task={task} />;
+}
 
 type Props = {
   jump(id: string): void;
@@ -364,7 +371,7 @@ export function GoalPanel(props: Props) {
                     <span className="goal-zero">0</span>
                   )}
                   <WorkspaceBadges task={item} />
-                  <WorkStatus task={item} />
+                  <GoalStatus task={item} jobs={rows} />
                   <time>{time(Math.max(Date.parse(item.updatedAt), last?.updated ?? 0))}</time>
                   <Button aria-label="补充" className="goal-add" type="link" size="small" loading={reference?.id === item.id} disabled={props.busy || !!reference} onClick={() => setReference(item)}>
                     补充
@@ -399,7 +406,7 @@ export function GoalPanel(props: Props) {
         <>
           <div className="goal-heading">
             <h3>{goal.title}</h3>
-            <WorkStatus task={goal} />
+            <GoalStatus task={goal} jobs={list} />
             <WorkspaceBadges task={goal} />
           </div>
           {!canEdit(goal) && list.length > 0 && (
