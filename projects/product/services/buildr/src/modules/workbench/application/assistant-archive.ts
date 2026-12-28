@@ -5,7 +5,7 @@ import { diagnostic, requireThat, type Job } from './assistant-contract.ts';
 
 // No transaction spans Harness and the two workbench stores. Keep compensation
 // conditional on exactly the revisions returned by our own visibility writes.
-export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string, reviewedRevision: number, covered: ReadonlySet<string>, answer?: string, reported: ExecutionReceipt[] = [], readings?: import('../domain/assistant.ts').Reading[]) {
+export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string, reviewedRevision: number, covered: ReadonlySet<string>, answer?: string, reported: ExecutionReceipt[] = [], readings?: import('../domain/assistant.ts').Reading[], resolvedBlocker = false) {
   const {
     goals,
     store,
@@ -22,7 +22,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     const goal = goals.read(first.goal);
     const all = store.jobs().filter((j) => j.goal === goal.id);
     requireThat(goal.status === 'active', '目标已不是进行中状态，未归档。', 409);
-    requireThat(goal.attention?.kind !== 'decision', '目标仍有待决定事项，未归档。', 409);
+    requireThat(goal.attention?.kind !== 'decision' || (resolvedBlocker && first.lifecycle?.userRequested && first.lifecycle.mode === 'finish'), '目标仍有待决定事项，未归档。', 409);
     requireThat(first.lifecycle?.userRequested || (!goal.attention && goal.delivery !== 'keep'), '目标仍待验收或要求保留，未归档。', 409);
     // goal.executionSessions holds external Cindy partner session links (with optional deviceId),
     // not Buildr Harness j.conversation IDs; preserve them as history without blocking archive.

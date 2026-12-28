@@ -512,7 +512,8 @@ function prepareJobs(
     const a = group[0]!;
     const old = targets.get(key);
     const workspaceIds = [...new Set([...(old?.workspaceIds ?? []), ...group.map((item) => item.scope)])];
-    const target = old
+    // A closeout attempt must not clear retention or attention before success.
+    const target = old && options?.finish ? old : old
       ? goals.update(old.id, {
           expectedRevision: old.revision,
           workspaceIds,
@@ -538,6 +539,7 @@ function prepareJobs(
     requireThat(!material || material.workspaceId === a.scope, '资料不属于选定的工作空间。');
     const prompt = buildMainDispatchPrompt({
       instruction: a.brief,
+      pendingReason: options?.finish ? target.attention?.reason : undefined,
       isFresh: !prior,
       review,
       finish: !!options?.finish,
@@ -735,17 +737,21 @@ export async function planBatch(
         '请明确要收尾的目标，未执行归档。',
         409,
       );
-      const plans = [...selected.entries()].map(([id, { mode, finishTasks }]) => {
+      const skipped: string[] = [];
+      const plans = [...selected.entries()].flatMap(([id, { mode, finishTasks }]) => {
         const goal = goals.read(id);
         const peers = store.jobs().filter((j) => j.goal === id && !j.archived && !j.replacedBy && !j.cancelled);
-        validateGoalLifecycle({
-          goal,
-          peers,
-          mode,
-          expectedGoalRevision: decision.revisions.get(id)!,
-          allowedPhases: ['delivered', 'blocked', 'running', 'restored'],
-          checkPeer: (j) => decision.jobs.get(j.id)?.version === j.version,
-        });
+        try {
+          validateGoalLifecycle({
+            goal, peers, mode, userRequested: true,
+            expectedGoalRevision: decision.revisions.get(id)!,
+            allowedPhases: ['delivered', 'blocked', 'running', 'restored'],
+            checkPeer: j => decision.jobs.get(j.id)?.version === j.version && !!goal.workspaceIds?.includes(j.scope),
+          });
+        } catch (error) {
+          skipped.push(diagnostic(error));
+          return [];
+        }
         const actions = selectFinishTasks(goal, peers, mode, finishTasks).map((j) => ({
           kind: 'continue' as const,
           scope: j.scope,
@@ -755,10 +761,10 @@ export async function planBatch(
           expected: goal.expected,
           brief: DEFAULT_FINISH_BRIEF,
         }));
-        return { id, mode, goal, peers, actions };
+        return [{ id, mode, goal, peers, actions }];
       });
       const summary =
-        plans.length === 1
+        !plans.length ? '' : plans.length === 1
           ? `已受理「${plans[0]!.goal.title}」：${plans[0]!.actions.length} 个原任务排队收尾，共核对 ${plans[0]!.peers.length} 个任务。`
           : `已受理 ${plans.length} 个目标收尾：${plans.map((p) => `「${p.goal.title}」（${p.actions.length} 个任务排队，共核对 ${p.peers.length} 个）`).join('；')}。`;
       store.batch(
@@ -798,7 +804,7 @@ export async function planBatch(
               }),
             );
           }
-          if (plans.length === 1) {
+          if (selected.size === 1 && plans.length === 1) {
             for (const e of batch) {
               e.input!.instructionGoal = plans[0]!.id;
               e.goal = plans[0]!.id;
@@ -807,10 +813,11 @@ export async function planBatch(
           return updates;
         },
         {
-          role: 'notice',
-          ...(plans.length === 1 ? { goal: plans[0]!.id } : {}),
-          text: summary,
+          role: skipped.length ? 'assistant' : 'notice',
+          ...(selected.size === 1 ? { goal: [...selected.keys()][0] } : {}),
+          text: [summary, ...skipped].filter(Boolean).join('\n'),
         },
+        [], selected.size > 1,
       );
       return;
     }

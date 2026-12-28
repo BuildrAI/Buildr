@@ -99,6 +99,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       const conversation = views.get(id);
       conversation.revision = randomUUID();
       conversation.run = { ...conversation.run, id: randomUUID(), status: 'completed' };
+      if (controls.closeoutResult) controls.finals = { [conversation.run.id]: controls.closeoutResult };
       if (controls.lostSend) throw new Error('connection lost');
       return { conversation };
     },
@@ -3688,4 +3689,69 @@ for (const mode of ['success', 'repair', 'invalid', 'offline', 'stale']) test(`�
   assert.match(app.view().jobs[0].detail!, /本机安装/);
   if (mode === 'invalid' || mode === 'offline') assert.match(message, /任务详情/);
   else assert.deepEqual(message.split('\n\n'), [result,'一份未提交的文稿挡住了更新。','请确认能否暂时移出文稿，更新后再恢复。']);
+});
+
+for (const scenario of ['decision', 'resolved', 'archive', 'acceptance', 'keep', 'manual', 'stale', 'oldQuote'] as const)
+  test(`生命周期重核保留现场：${scenario}`, async t => {
+    const { app, input, steps, controls, views, calls, goals, prompts } = fixture(t);
+    app.accept(input('实施并交付')); await steps(2);
+    const job = app.view().jobs[0]!, v = views.get(job.conversation!);
+    v.run.status = 'completed'; v.revision = randomUUID(); v.entries.push({sequence:2,kind:'tool'});
+    controls.review = scenario === 'keep' ? { retention: 'keep' } : scenario === 'acceptance' ? {} :
+      { verdict: 'wait', needsUser: true, summary: '原环境不可用，等待核对' };
+    await steps(7);
+    if (scenario === 'manual') goals.changeStatus(job.goal, {expectedRevision:goals.read(job.goal).revision,
+      status:'decision', reason:'原环境不可用，等待核对；由我决定'});
+    controls.closeoutResult = '现场验证：原环境已恢复，运行版本一致';
+    const goal = goals.read(job.goal);
+    const archive = scenario === 'archive';
+    controls.actions = []; controls.lifecycle = { goal: goal.id, mode: archive ? 'archive' : 'finish' };
+    controls.review = { archiveReady: goal.attention?.kind === 'decision', ...(scenario !== 'decision' && {
+      resolvedBlocker: { revision: goal.revision - Number(scenario === 'stale'), kind:'external',
+        quote: scenario === 'oldQuote' ? '已核对，见文档第 3 节' : controls.closeoutResult },
+    }) };
+    app.accept({...input(archive ? '仅归档' : '收尾', []), routing:'task', goal:goal.id, goalRevision:goal.revision});
+    await steps(10);
+    const current = goals.read(job.goal);
+    assert.equal(calls.length, archive ? 1 : 2);
+    if (goal.attention?.kind === 'decision') {
+      assert.ok(prompts.some(p => p.includes('"userRequested":true') && p.includes('原环境不可用')));
+      if (!archive) assert.match(calls[1].text, /原环境不可用/);
+    }
+    assert.equal(current.status, scenario === 'resolved' ? 'completed' : 'active');
+    if (scenario !== 'resolved') {
+      assert.deepEqual(current.attention, goal.attention);
+      assert.equal(current.delivery, goal.delivery);
+      assert.ok(!v.archived);
+    }
+  });
+
+for (const follow of [true, false]) test(`进展更新后按复核版本推进，不覆盖用户进展：${follow}`, async t => {
+  const { app, input, steps, views, goals, calls, controls } = fixture(t);
+  app.accept(input('实施后核对')); await steps(2);
+  const job = app.view().jobs[0]!, v = views.get(job.conversation!);
+  goals.update(job.goal, {expectedRevision:goals.read(job.goal).revision,progress:'用户保留的进展'});
+  v.run.status = 'completed'; v.revision = randomUUID();
+  controls.review = follow ? { verdict:'follow', safe:true, brief:'补验证' } : { retention:'idle' };
+  await steps(3);
+  if (follow) assert.equal(calls.length,2);
+  else assert.equal(goals.read(job.goal).delivery,'idle');
+  assert.equal(goals.read(job.goal).progress,'用户保留的进展');
+});
+
+test('批量收尾隔离暂停目标并明确原因', async t => {
+  const {app,input,steps,views,controls,goals,action,scope,other}=fixture(t);
+  for (const id of [scope,other]) {
+    controls.actions=[{...action(id),title:id===scope?'正常目标':'暂停目标'}];
+    app.accept(input('分别执行',[id]));await steps(2);
+  }
+  for(const v of views.values()){v.run.status='completed';v.revision=randomUUID();}
+  await steps(10);
+  const jobs=app.view().jobs, paused=jobs.find(j=>j.scope===other)!;
+  await app.control({action:'pause',id:paused.id,version:paused.version});
+  controls.actions=[]; controls.lifecycles=jobs.map(j=>({goal:j.goal,mode:'finish'}));controls.review={archiveReady:true};
+  app.accept(input('都收尾',[scope,other]));await steps(16);
+  assert.equal(goals.read(jobs.find(j=>j.scope===scope)!.goal).status,'completed');
+  assert.equal(goals.read(paused.goal).status,'active');
+  assert.ok(app.view().messages.some(m=>m.role==='assistant' && /暂停目标.*已暂停/.test(m.text)));
 });

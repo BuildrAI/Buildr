@@ -145,8 +145,12 @@ test('validateGoalLifecycle 与 buildLifecycleUpdates 守住版本/状态边界�
         expectedGoalRevision: 2,
         allowedPhases: ['delivered'],
       }),
-    /不可用、待核对或范围外/,
+    /有待决定事项/,
   );
+  const request = { goal, mode: 'finish' as const, userRequested: true, expectedGoalRevision: 2, allowedPhases: ['delivered'] as const };
+  assert.throws(() => validateGoalLifecycle({...request, peers:[b], expectedGoalRevision:1}), /版本已变化/);
+  assert.throws(() => validateGoalLifecycle({...request, peers:[{...b, paused:true}]}), /已暂停/);
+  assert.throws(() => validateGoalLifecycle({...request, peers:[{...b, priorRequest:'old'}]}), /派发尚未确认/);
   assert.throws(
     () =>
       validateGoalLifecycle({

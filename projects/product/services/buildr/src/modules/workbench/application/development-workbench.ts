@@ -166,6 +166,7 @@ type StoredWorkTask = Omit<WorkTask, 'formalTasks' | 'materials' | 'workspaces'>
   // Old records without a baseline cannot prove that earlier edits were progress only.
   progressBase?: number;
   linkReviewBase?: number;
+  manualDecision?: true;
   creationFingerprint?: string;
   formalTaskKeys?: FormalTaskKey[];
   materials?: StoredWorkMaterial[];
@@ -367,7 +368,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   }
 
   function publicTask(rawStored: StoredWorkTask, local = true): WorkTask {
-    const { progressBase: _base, linkReviewBase: _linkBase, creationFingerprint: _request, formalTaskKeys, materials, nextStep, attention, executionSessions, workspaceIds: _wsIds, ...stored } = rawStored;
+    const { progressBase: _base, linkReviewBase: _linkBase, manualDecision: _manual, creationFingerprint: _request, formalTaskKeys, materials, nextStep, attention, executionSessions, workspaceIds: _wsIds, ...stored } = rawStored;
     const { names } = workspaceCatalog();
     const formalTasks = formalTaskKeys?.length
       ? formalTaskKeys.map(key => {
@@ -646,6 +647,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
 
   function saveUpdate(current: StoredWorkTask, task: StoredWorkTask): WorkTask {
     if (task.status !== 'active' || task.attention || task.delivery === current.delivery) delete task.delivery;
+    if (task.attention?.kind !== 'decision') delete task.manualDecision;
     if (JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
     const scope = ({ progress, progressMessage, ...rest }: StoredWorkTask) => JSON.stringify(rest);
     const progressOnly = scope(task) === scope(current);
@@ -731,6 +733,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       materials: updateMaterials(current.materials, value),
       ...(resultSummary ? { result: { summary: resultSummary } } : {}),
     };
+    if (value.attention !== undefined && attention?.kind === 'decision') task.manualDecision = source ? undefined : true;
     if (value.progress !== undefined) {
       if (source) task.progressMessage = source;
       else delete task.progressMessage;
@@ -749,6 +752,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
         return saveUpdate(current, {
           ...current,
           status: 'active',
+          manualDecision: status === 'decision' ? true : undefined,
           attention: applyAttention(undefined, { kind: status, reason }, 'active'),
         });
       case 'completed':
@@ -794,5 +798,9 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     if (current.formalTaskKeys.every(key => links.some(link =>
       link.workspaceId === key.workspaceId && link.taskId === key.taskId))) return 'linked';
   }
-  return { reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  function reviewableDecision(id: string, revision: number) {
+    const current = readStored(id);
+    return current.revision === revision && current.attention?.kind === 'decision' && !current.manualDecision;
+  }
+  return { reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

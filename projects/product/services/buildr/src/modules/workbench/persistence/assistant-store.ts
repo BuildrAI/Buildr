@@ -420,6 +420,7 @@ export function assistantStore(root: () => string) {
       work: () => Job[],
       note?: Partial<Event> & { text: string },
       held: Job[] = [],
+      multiGoal = false,
     ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
@@ -431,7 +432,7 @@ export function assistantStore(root: () => string) {
         const created = work();
         const targets = new Set(created.map((j) => j.goal));
         const owner =
-          targets.size === 1
+          !multiGoal && targets.size === 1
             ? created[0]!.goal
             : events.find((event) => event.input?.instructionGoal)?.input?.instructionGoal;
         if (owner) {

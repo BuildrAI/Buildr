@@ -58,34 +58,26 @@ export function validateGoalLifecycle(input: {
   mode: GoalLifecycleMode;
   expectedGoalRevision: number;
   allowedPhases: readonly Job['phase'][];
+  userRequested?: boolean;
   checkPeer?: (job: Job) => boolean;
 }) {
   const { goal, peers, mode, expectedGoalRevision, allowedPhases, checkPeer } = input;
-  requireThat(
-    goal.status === 'active' &&
-      goal.revision === expectedGoalRevision &&
-      goal.attention?.kind !== 'decision' &&
-      peers.length > 0 &&
-      peers.every(
-        (j) =>
-          (checkPeer ? checkPeer(j) : true) &&
-          j.conversation &&
-          j.run &&
-          !j.paused &&
-          !j.stopping &&
-          !j.requests.length &&
-          allowedPhases.includes(j.phase) &&
-          !j.priorRequest &&
-          (!j.lifecycle || j.phase === 'blocked'),
-      ),
-    `目标「${goal.title}」有不可用、待核对或范围外的执行，未开始归档。`,
-    409,
-  );
-  requireThat(
-    !(mode === 'archive' && peers.some((j) => j.phase === 'running')),
-    `目标「${goal.title}」仍有执行中任务，未归档。`,
-    409,
-  );
+  const check = (ok: unknown, reason: string) => requireThat(ok, `目标「${goal.title}」${reason}，未启动${mode === 'finish' ? '收尾' : '归档'}。`, 409);
+  check(goal.status === 'active', '已不在进行中');
+  check(goal.revision === expectedGoalRevision, '版本已变化');
+  check(input.userRequested || goal.attention?.kind !== 'decision', '有待决定事项');
+  check(peers.length, '没有可核对的执行');
+  for (const job of peers) {
+    check(!checkPeer || checkPeer(job), '执行版本已变化或不在本次范围');
+    check(job.conversation && job.run, '缺少原执行会话或轮次');
+    check(!job.paused, '执行已暂停');
+    check(!job.stopping, '正在停止执行');
+    check(!job.requests.length, '有未回答的执行请求');
+    check(!job.priorRequest, '上一条派发尚未确认');
+    check(!job.lifecycle || job.phase === 'blocked', '已有收尾批次');
+    check(mode !== 'archive' || job.phase !== 'running', '仍有执行中任务');
+    check(allowedPhases.includes(job.phase), '执行尚未就绪');
+  }
 }
 
 export function buildLifecycleUpdates(input: {

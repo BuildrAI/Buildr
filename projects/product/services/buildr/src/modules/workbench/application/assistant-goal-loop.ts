@@ -90,6 +90,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const goal = goals.read(trigger.goal);
   const note = { goal: goal.id, task: leader.id, role: 'notice' as const };
   const newest = roster.reduce((a, b) => (a.goalRevision > b.goalRevision ? a : b));
+  const change = !partial && goal.revision !== newest.goalRevision &&
+    goals.reviewChange(goal.id, newest.goalRevision, goal.revision, peers.flatMap(j => j.links));
+  const reviewable = goal.revision === newest.goalRevision || !!change;
   const { current, previous } = feedbackFor(store, roster);
   const freshJobs = peers.filter((job) => !current.has(job.id));
   let affected = leader;
@@ -114,7 +117,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       detail: peers.length === 1 ? text : j.result?.slice(-1200) || j.detail || text,
       goalSummary: partial ? undefined : text,
       summaryMessage: !partial && reply ? messageId : undefined,
-      goalRevision: deliver && !partial ? newest.goalRevision : j.goalRevision,
+      goalRevision: deliver && !partial ? (reviewable ? goal.revision : newest.goalRevision) : j.goalRevision,
       failures: 0,
       closeout: undefined,
       closedRevision: undefined,
@@ -143,7 +146,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
           const saved = goals.update(goal.id, {
             expectedRevision: goal.revision,
             attention: needsUser ? { kind: 'decision', reason: text.slice(0, 1000) } : null,
-          });
+          }, undefined, messageId);
           for (const change of changes) change.goalRevision = saved.revision;
         } else if (
           !deliver &&
@@ -174,9 +177,6 @@ export async function reviewGoal(host: Host, trigger: Job) {
       false,
       invalid.status === 'failed' ? '原执行失败，请核对执行对话。' : '原执行未确认受理或完成，请核对执行对话。',
     );
-  const change = !partial && goal.revision !== newest.goalRevision &&
-    goals.reviewChange(goal.id, newest.goalRevision, goal.revision, peers.flatMap(j => j.links));
-  const reviewable = goal.revision === newest.goalRevision || !!change;
   const ids = [...new Set(peers.flatMap((j) => j.sources))];
   const messages = store.events(ids).sort((a, b) => a.at - b.at);
   const instructions = store.instructions(goal.id);
@@ -205,6 +205,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const coverageKeys = partial ? [] : [
     'expected',
     ...(change ? ['progress'] : []),
+    ...(lifecycle?.userRequested && goal.attention ? ['attention'] : []),
     ...(change === 'linked' ? ['formalTasks'] : []),
     ...messages.map((m) => m.id),
     ...instructions.flatMap((text, i) => messages.some((m) => m.text === text) ? [] : [`instructions[${i}]`]),
@@ -546,9 +547,17 @@ export async function reviewGoal(host: Host, trigger: Job) {
       return await report(false, summary);
     }
     async function archiveWithReport() {
+      // Only evidence from a newly dispatched closeout may retire an obsolete blocker.
+      const proof = decision.resolvedBlocker;
+      const resolved = goal.attention?.kind === 'decision' && lifecycle?.userRequested === true &&
+        lifecycle.mode === 'finish' && batchConfirmed === true && proof?.revision === goal.revision &&
+        goals.reviewableDecision(goal.id, goal.revision) && proof.kind === 'external' && typeof proof.quote === 'string' && !!proof.quote.trim() &&
+        receipts.some((r, i) => peers[i]?.lifecycle?.request && r?.final.includes(proof.quote));
+      if (goal.attention?.kind === 'decision' && !resolved)
+        return finish(false, summary, '尚未确认原待决定事项已解除，未归档。' + goal.attention.reason);
       const answer = await report(true, summary, undefined, true);
       if (!answer) return;
-      const error = await archiveGoal(host, peers, inbox.stamp, summary, goal.revision, covered, answer, peers.flatMap(j => getReceipt(j) ?? []).concat(cited), materials);
+      const error = await archiveGoal(host, peers, inbox.stamp, summary, goal.revision, covered, answer, peers.flatMap(j => getReceipt(j) ?? []).concat(cited), materials, resolved);
       if (error) {
         if (store.inbox().stamp !== inbox.stamp) {
           store.settle(
@@ -717,7 +726,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     if (decision.safe !== true) return await rejected('未确认可以在原授权内安全接续。');
     if (typeof brief !== 'string' || !brief.trim() || brief.length > 3000)
       return await rejected('补办分工为空或过长。');
-    if (goal.revision !== newest.goalRevision || goal.attention) return await rejected('目标已变化或有待处理事项。');
+    if (!reviewable || (change && verdict !== 'follow') || goal.attention) return await rejected('目标已变化或有待处理事项。');
     const reason = pendingReason();
     if (reason) return await blockedNext(reason);
     if (receipts.some((r) => r?.status !== 'completed' || !r.final.trim()))
