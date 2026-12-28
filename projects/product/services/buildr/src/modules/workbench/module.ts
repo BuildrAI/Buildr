@@ -1,3 +1,6 @@
+import { botInstances } from './application/bot-instances.ts';
+import { botInstancesHttp } from './interfaces/bot-instances.ts';
+import { createBotV2 } from './application/bot-v2.ts';
 import { createAssistant } from './application/assistant.ts';
 import type { AssistantPort } from './application/assistant-contract.ts';
 import { lstatSync, realpathSync } from 'node:fs';
@@ -31,7 +34,7 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
         tasks,
         projects: workspace.readProjectRegistryRecord,
       }) });
-      const development = createDevelopmentWorkbench(dataRoot, ({ workspaceId, taskId }) => {
+      const makeGoals = (root: () => string) => createDevelopmentWorkbench(root, ({ workspaceId, taskId }) => {
         const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
         const { record } = tasks.inspect(source.rootPath, taskId);
         return { workspaceName: source.workspace.workspace.name, title: record.title, status: record.status };
@@ -59,15 +62,21 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
         }
         return Array.from(seen, ([id, name]) => ({ id, name }));
       });
-      const assistant = createAssistant(dataRoot,development,() => requires[WORKSPACE_APPLICATION]
+      const development = makeGoals(dataRoot);
+      const options = [() => requires[WORKSPACE_APPLICATION]
         .listRegisteredWorkspaces().workspaces.filter((entry:any) => entry.status === 'ready').map((entry:any) => entry.workspace?.id).filter(Boolean),connect,
         () => Object.fromEntries(requires[WORKSPACE_APPLICATION].listRegisteredWorkspaces().workspaces
           .filter((entry:any)=>entry.workspace?.id && entry.status === 'ready').map((entry:any)=>[entry.workspace.id,entry.workspace.name])),
         () => Object.fromEntries(requires[WORKSPACE_APPLICATION].listRegisteredWorkspaces().workspaces
           .filter((entry:any)=>entry.workspace?.id && entry.status === 'ready' && typeof entry.workspace.description === 'string')
-          .map((entry:any)=>[entry.workspace.id,entry.workspace.description.slice(0,240)])));
-      return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: { ...application,assistant } }, contributions: {
-        http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development,undefined,assistant)],
+          .map((entry:any)=>[entry.workspace.id,entry.workspace.description.slice(0,240)]))] as const;
+      const assistant = createAssistant(dataRoot,development,...options);
+      const bots = botInstances(dataRoot,(root,id)=>{
+        const goals = makeGoals(root);
+        return { goals, assistant:createBotV2(id,root,goals,...options) };
+      });
+      return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: { ...application,assistant,bots } }, contributions: {
+        http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development,undefined,assistant), botInstancesHttp(bots)],
         cli: [...createWorkbenchCliContributions(application), developmentWorkbenchCli(development, verifyWebOrigin)],
       } });
     },

@@ -7,7 +7,11 @@ import type { Event, Input, Job, ExecutionReceipt } from '../domain/assistant.ts
 import { retention, type Metric, applyInstruction, isGoalHint, requireThat } from '../domain/assistant.ts';
 
 /** Only orchestration lives here. Goals and conversation histories have their own owners. */
-export function assistantStore(root: () => string) {
+export function assistantStore(root: () => string, lane?: 'answer' | 'decision' | 'execution') {
+  // A durable hand-off belongs to exactly one queue. Unanswered inputs must
+  // never be visible to a decision, even as a hint about later instructions.
+  const queue = lane === 'answer' ? " AND json_extract(body,'$.answered') IS NOT 1"
+    : lane ? " AND json_extract(body,'$.answered')=1" : '';
   const filename = () => path.join(root(), 'assistant.sqlite');
   function use<T>(write: boolean, fn: (db: DatabaseSync) => T): T {
     const file = filename();
@@ -52,9 +56,12 @@ export function assistantStore(root: () => string) {
       .map(decode<Job>);
   const hasReceipts = (db: DatabaseSync) =>
     !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_receipts'").get();
-  // Monotonic across both sources. A receipt racing an in-flight plan invalidates it.
-  const stamp = (db: DatabaseSync) =>
-    Number(db.prepare('SELECT max(seq) AS n FROM messages WHERE digest IS NOT NULL').get()!.n ?? 0) +
+  // Arrival invalidates a pending external action or report, not a foreground
+  // reply. Only the relay can provide new content to a decision in progress.
+  const latestInput = (db: DatabaseSync) =>
+    Number(db.prepare('SELECT max(seq) AS n FROM messages WHERE digest IS NOT NULL').get()!.n ?? 0);
+  const stamp = (db: DatabaseSync) => lane === 'answer' ? 0 :
+    (lane === 'decision' ? 0 : latestInput(db)) +
     (hasReceipts(db) ? Number(db.prepare('SELECT max(rowid) AS n FROM assistant_receipts').get()!.n ?? 0) : 0);
   function goalRows(db: DatabaseSync, goal: string, before: number, limit: number) {
     return db.prepare(`SELECT m.id,m.seq,m.body FROM messages m
@@ -77,6 +84,10 @@ export function assistantStore(root: () => string) {
     requireThat(result.changes, '执行任务已变化，请重新核对。', 409);
   }
   return {
+    lane,
+    currentInput(event: Event) {
+      return !lane || use(false,db=>latestInput(db)===event.seq);
+    },
     recordMetric(event: Metric) {
       use(true, db => {
         const at = Date.now();
@@ -381,7 +392,7 @@ export function assistantStore(root: () => string) {
     history(before: number, after: number) {
       return use(false, (db) =>
         db
-          .prepare('SELECT seq,body FROM messages WHERE seq<? AND seq>=? AND pending=0 ORDER BY seq DESC LIMIT 100')
+          .prepare(`SELECT seq,body FROM messages WHERE seq<? AND seq>=? AND ${lane === 'answer' ? "(pending=0 OR json_extract(body,'$.answered')=1)" : 'pending=0'} ORDER BY seq DESC LIMIT 100`)
           .all(before, after)
           .map((row) => ({ ...decode<Event>(row), seq: Number(row.seq) })),
       );
@@ -410,7 +421,7 @@ export function assistantStore(root: () => string) {
       return use(false, (db) => ({
         stamp: stamp(db),
         events: db
-          .prepare('SELECT seq,body FROM messages WHERE pending=1 ORDER BY seq LIMIT 9')
+          .prepare(`SELECT seq,body FROM messages WHERE pending=1${queue} ORDER BY seq LIMIT 9`)
           .all()
           .map((row) => ({ ...decode<Event>(row), seq: Number(row.seq) })),
       }));
@@ -430,7 +441,7 @@ export function assistantStore(root: () => string) {
         if (note) checkAnswer(note);
         // work() can mutate the independent goal store. Check every pending
         // message under the write lock before permitting that side effect.
-        const pending = db.prepare('SELECT 1 FROM messages WHERE id=? AND pending=1');
+        const pending = db.prepare(`SELECT 1 FROM messages WHERE id=? AND pending=1${queue}`);
         if (events.some((event) => !pending.get(event.id))) return false;
         for (const job of held) save(db, job);
         const created = work();
@@ -445,6 +456,9 @@ export function assistantStore(root: () => string) {
             owner,
             `answer:${events[0]!.id}`,
           );
+        }
+        if (lane === 'answer' && !done && note && events[0]?.answered) {
+          for (const event of events) { event.answered = true; event.forwardedAt = Date.now(); event.relay = events[0]!.id; }
         }
         for (const event of events)
           requireThat(

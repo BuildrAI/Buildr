@@ -69,7 +69,7 @@ export async function beginControl(
     '目标或任务已变化、范围不完整或执行结果未知，未控制。',
     409,
   );
-  const current = () => store.inbox().stamp === stamp && goals.read(goal).revision === revision;
+  const current = () => store.currentInput(event) && store.inbox().stamp === stamp && goals.read(goal).revision === revision;
   if (action !== 'cancel') {
     const paused = action === 'pause';
     const active = jobs.filter((j) => !j.cancelled);
@@ -116,7 +116,7 @@ export async function settleControl(
   const current = () => {
     const inbox = store.inbox();
     return (
-      inbox.stamp === stamp &&
+      store.currentInput(event) && inbox.stamp === stamp &&
       inbox.events.length === 1 &&
       inbox.events[0]?.id === event.id &&
       goals.read(goal).revision === revision

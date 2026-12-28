@@ -65,6 +65,9 @@ export type Event = {
   lastError?: string;
   retryAt?: number;
   answered?: boolean;
+  forwardedAt?: number;
+  relay?: string;
+  steering?: string;
 };
 export type ExecutionReceipt = {
   // Observation time, not the time the model produced the answer. Absent on older receipts.
@@ -189,5 +192,6 @@ export type Usage = { input?: number; output?: number; cached?: number; reusedBy
 export type Metric = { role: Role } & (
   | { kind: 'call'; usage: Usage }
   | { kind: 'window'; reason: 'initial' | 'identityChanged' | 'rewind' | 'budget' | 'refill' | 'delta'; compact: boolean }
+  | { kind:'duration'; queued:number; elapsed:number; failed:boolean }
   | { kind: 'clear' }
 );

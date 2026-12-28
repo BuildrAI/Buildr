@@ -1,4 +1,5 @@
-import test, { type TestContext } from 'node:test';
+import { createBotV2 } from '../../src/modules/workbench/application/bot-v2.ts';
+import register, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -10,6 +11,12 @@ import { assistantStore } from '../../src/modules/workbench/persistence/assistan
 import { developmentWorkbenchHttp } from '../../src/modules/workbench/interfaces/development-workbench.ts';
 import { loadTaskCloseoutRules } from '../../src/modules/workbench/application/assistant-rules.ts';
 
+// Reuse user-level assertions and real SQLite fixtures, not a forked copy of V1 tests.
+const second = new WeakSet<TestContext>();
+function test(name: string, run: (t: TestContext) => void | Promise<void>) {
+  register(name, run);
+  register('V2 · '+name, {timeout:8000}, t=>{ second.add(t); return run(t); });
+}
 function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWorkbench>[1]) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -120,6 +127,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
     },
   };
   const port: any = {
+    get subscribe() { return controls.subscribe; },
     conversations: c,
     connections: { list: async () => ({ connections: controls.connections ?? [] }) },
     catalog: async () => ({
@@ -206,8 +214,10 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       });
     },
   };
+  const instance=randomUUID();
+  const create = second.has(t) ? createBotV2.bind(undefined,instance) : createAssistant;
   const open = () =>
-    createAssistant(
+    create(
       () => root,
       goals,
       () => [scope, other],
@@ -316,7 +326,7 @@ test('同一目标补充要求：续办调查与同步，另派一个任务合�
   assert.ok(calls.slice(1).find(call => call.sameRunOnly)?.text.includes(investigation));
   assert.ok(calls.slice(1).find(call => !call.sameRunOnly)?.text.includes(fixes));
 });
-test('决策期间改口使旧决定作废；越界决定三次失败不派发', async (t) => {
+register('决策期间改口使旧决定作废；越界决定三次失败不派发', async (t) => {
   const { app, input, controls, steps, calls, action, other, prompts } = fixture(t);
   app.accept(input());
   controls.interrupt = () => {
@@ -605,7 +615,7 @@ test('自动收尾三次失败后停止，不能重复送达或冲掉目标状�
   assert.equal(app.view().jobs[0].phase, 'delivered');
 });
 
-test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不连接外部账号', async (t) => {
+register('真实 Harness 无工具网关、首发草稿与附件回执贯通，不连接外部账号', async (t) => {
   const { createAgentService } = await import('@buildr-ai/buildr-harness');
   const { fake, connected } = await import('../../../buildr-harness/test/support/conversations-fixture.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-harness-'));
@@ -2467,7 +2477,7 @@ test('决策模型认为收尾目标不明确时正常澄清，不抛停止调�
   assert.ok(!app.view().messages.some(m=>m.text.includes('已停止本批调度')));
 });
 
-for (const reused of [false,true]) test(`旧归档仅封存未变化的原会话：${reused}`, async t => {
+for (const reused of [false,true]) register(`旧归档仅封存未变化的原会话：${reused}`, async t => {
   const {app, input, steps, root, views} = fixture(t);
   app.accept(input()); await steps(2);
   const v = [...views.values()][0];
@@ -4386,4 +4396,35 @@ for (const mode of ['ok', 'offline', 'changed']) test(`旧发布决定未解除�
     assert.ok(!app.view().messages.some(m => m.text === body));
     assert.doesNotMatch(last.text,/尚未公开发布|内部核对|三端已公开/);
   }
+});
+
+register('V2 实时订阅推进派发、回报、复核、重启，全程不调用单步或轮询', {timeout:8000}, async t=>{
+  second.add(t);
+  const {app, input, controls, calls, views, open} = fixture(t);
+  const { EventEmitter, on } = await import('node:events');
+  const reports = new EventEmitter();
+  let watching=0;
+  controls.subscribe=async (_:string, id:string)=>{
+    const end = new AbortController();
+    watching++;
+    return { events:on(reports,id,{signal:end.signal}), close(){if(!end.signal.aborted){end.abort();watching--;}} };
+  };
+  const wait=async(condition:()=>boolean)=>{
+    const until=Date.now()+3000;
+    while(!condition() && Date.now()<until) await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(condition(),JSON.stringify(app.view().jobs.map(j=>[j.phase,j.detail])));
+  };
+  t.after(()=>app.stop());
+  app.start();app.accept(input('核对说明并交付'));
+  await wait(()=>watching===1 && calls.length===1);
+  const v=[...views.values()][0];
+  v.run.status='completed';v.revision=randomUUID();
+  reports.emit(v.id,{});reports.emit(v.id,{});
+  await wait(()=>app.view().jobs[0]?.phase==='delivered');
+  assert.equal(app.view().messages.filter(m=>m.text==='第 3 节有依据。').length,1);
+  app.stop();assert.equal(watching,0);
+  const next=open();t.after(()=>next.stop());next.start();
+  await wait(()=>watching===1);
+  assert.equal(next.view().jobs.length,1);
+  assert.equal(calls.length,1);
 });

@@ -3,7 +3,7 @@ import type { assistantWindows } from './assistant-window.ts';
 import { createHash } from 'node:crypto';
 import type { AgentOperations, CatalogModel } from '@buildr-ai/buildr-harness';
 import type { createDevelopmentWorkbench } from './development-workbench.ts';
-import { requireThat, type Selection, type FileInput, type Input } from '../domain/assistant.ts';
+import { requireThat, type Event, type Selection, type FileInput, type Input } from '../domain/assistant.ts';
 export { requireThat, type Selection, type FileInput, type Input, type Event, type Job } from '../domain/assistant.ts';
 import { workTaskId } from './development-workbench.ts';
 
@@ -15,6 +15,9 @@ export type AssistantPort = {
   catalog(): Promise<{ models: CatalogModel[] }>;
   connections: Pick<AgentOperations['connections'], 'list'>;
   generate: AgentOperations['models']['generate'];
+  subscribe?: AgentOperations['conversations']['subscribe'];
+  instance?: string;
+  onDecision?: (batch: Event[]) => void;
   conversations: Pick<
     AgentOperations['conversations'],
     | 'update'
@@ -273,6 +276,8 @@ export async function generate(
     : undefined;
   let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = {};
   const text = await requestGeneration(port, {
+    ...(port.instance && model.provider === 'native-codex' && pick.connection === 'codex' && !imageDataUrls?.length
+      ? { restricted: { instance:port.instance, role:role === 'answer' ? 'answer' as const : 'decision' as const } } : {}),
     onUsage: (value) => {
       usage = value;
     },

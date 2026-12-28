@@ -34,7 +34,7 @@ export function afterStop(store: AssistantStore, goals: Goals, job: Job, view?: 
   const source = store.inbox().events.find((e) => e.control?.tasks.some((t) => t.id === job.id));
   if (
     job.stopContext &&
-    (job.stopContext.message !== source?.id ||
+    ((source && !store.currentInput(source)) || job.stopContext.message !== source?.id ||
       job.stopContext.run !== job.run ||
       job.stopContext.revision !== goal.revision)
   ) {

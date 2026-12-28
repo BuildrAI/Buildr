@@ -58,3 +58,62 @@ test('V2 HTTP 无授权不创建，陌生实例不回退，受理回执只属于
   assert.equal((await call(`/${a}/assistant/messages`, input))?.status, 202);
   for (const id of [a,b]) assert.deepEqual((await call(`/${id}/assistant/receipt`))?.body, {id:input.id,accepted:id===a});
 });
+
+import { createBotV2 } from '../../src/modules/workbench/application/bot-v2.ts';
+import { assistantStore } from '../../src/modules/workbench/persistence/assistant-store.ts';
+import { setImmediate as turn } from 'node:timers/promises';
+async function until(condition:()=>boolean) {
+  const end=Date.now()+3000;
+  while (!condition() && Date.now()<end) await turn();
+  assert.ok(condition(),'没有收到预期事件');
+}
+for (const behavior of ['queue','steer','ended','unknown']) {
+  test(`V2 独立答复、转述与原轮结算：${behavior}`, async t=>{
+    const { root } = setup(t), scope=randomUUID(), id=randomUUID();
+    const goals=createDevelopmentWorkbench(()=>root);
+    const first=Promise.withResolvers<void>();
+    const order:string[]=[];
+    const selection={model:'a::m',identity:'identity',connection:'codex'};
+    let original='';
+    const app=createBotV2(id,()=>root,goals,()=>[scope],async()=>({
+      catalog: async()=>({models:[{id:'a::m',accountId:'a',modelId:'m',accountIdentity:'identity',available:true,
+        provider:behavior==='queue'?'test':'native-codex'}]}),
+      connections:{list:async()=>({connections:[{id:'codex',enabled:true,configPath:'fixture',capabilities:{text:true}}]})},
+      conversations:{},
+      async generate(input:any){
+        if (behavior!=='queue') assert.equal(input.restricted?.instance,id);
+        if(input.conversationId.includes(':answer:')) {order.push('answer');return '完整答复';}
+        if(input.restricted?.steerRun){
+          assert.equal(original,input.restricted.steerRun);
+          assert.match(input.prompt,/修改要求/); order.push('append');
+          if(behavior==='unknown') throw Error('lost');
+          return behavior==='ended'?'not-active':`accepted:${input.runId}`;
+        }
+        order.push('decision');
+        if(!original) {original=input.runId;await first.promise;}
+        return JSON.stringify({actions:[],answerOnly:true,state:[]});
+      },
+    } as any),()=>({[scope]:'scope'}));
+    t.after(()=>{first.resolve();app.stop();});
+    const send=(text:string)=>app.accept({...message(text),mode:'auto',assistant:selection,executor:selection,scopes:[scope]});
+    app.start();send('开始核对'); await until(()=>!!original);send('修改要求');
+    await until(()=>app.view().messages.filter(m=>m.role==='assistant').length===2);
+    if (behavior!=='queue') await until(()=>order.includes('append'));
+    assert.deepEqual(order.slice(0,3),['answer','decision','answer']);
+    first.resolve();await until(()=>app.view().pending===0);
+    assert.equal(order.filter(v=>v==='decision').length,['ended','queue'].includes(behavior)?2:1);
+    assert.equal(app.view().jobs.length,0);
+    assert.equal(app.view().messages.some(m=>m.text.includes('未确认')),behavior==='unknown');
+    assert.equal(assistantStore(()=>root,'decision').inbox().events.length,0);
+  });
+}
+
+test('大量空闲 V2 只登记身份，重启不创建运行时',t=>{
+  const {root}=setup(t);
+  let calls=0;
+  const bots=botInstances(()=>root,()=>{calls++;throw Error('idle');});
+  for(let i=0;i<100;i++) bots.create(randomUUID());
+  bots.start();bots.stop();bots.start();bots.stop();
+  assert.equal(calls,0);
+  assert.equal(bots.list().length,100);
+});

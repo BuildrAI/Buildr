@@ -152,7 +152,7 @@ async function send(host: Host, job: Job) {
     const source = inbox.events[0];
     requireThat(goals.canArchiveSession(job.goal, job.conversation!, []), '原会话仍被其他目标使用，未清理。',409);
     if (job.cleanup.message) {
-      requireThat(inbox.events.length === 1 && source?.id === job.cleanup.message && source.control, '取消要求已变化。',409);
+      requireThat(inbox.events.length === 1 && source?.id === job.cleanup.message && source.control && store.currentInput(source), '取消要求已变化。',409);
       const peers = source.control.tasks.map(t => store.get(t.id));
       if (peers.some(p => p.stopping) || peers.find(p => !p.cancelled)?.id !== job.id) return;
     } else if (inbox.events.length) return;

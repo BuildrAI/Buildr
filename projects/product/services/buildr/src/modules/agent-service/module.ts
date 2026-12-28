@@ -209,7 +209,7 @@ export function createAgentServiceModule(options: { readLocalInstance?(): unknow
       });
       const assistantPort = async () => {
         const ops = await resolve();
-        return { conversations:ops.conversations, connections:ops.connections, catalog:() => ops.models.catalog.list(), generate:ops.models.generate };
+        return { conversations:ops.conversations, subscribe:ops.conversations.subscribe, connections:ops.connections, catalog:() => ops.models.catalog.list(), generate:ops.models.generate };
       };
       return { provides: { [AGENT_SERVICE_APPLICATION]: { start, close, assistantPort, status:async()=>(await connect()).lifecycle.status(), runtimeStatus, generate: async (input: Parameters<AgentOperations['models']['generate']>[0]) => (await resolve()).models.generate(input) } }, contributions: { cli: createAgentCliContributions(options.readLocalInstance), http: [agentHttp, programmaticHttp] }, lifecycle: { start: async () => { void maintainHostConnection(); }, stop: close } };
     },

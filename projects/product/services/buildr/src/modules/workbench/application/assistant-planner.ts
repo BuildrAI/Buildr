@@ -693,11 +693,19 @@ export async function planBatch(
   names: Record<string, string> = {},
   descriptions: Record<string, string> = {},
 ) {
-  const { stamp, events } = store.inbox();
+  const { stamp, events }: {stamp:number; events:Event[]} = store.inbox();
   if (!events.length) return;
-  const batch = batchOf(events),
+  const batch = store.lane === 'decision' ? events.filter(e => (e.relay ?? e.id) === (events[0]!.relay ?? events[0]!.id))
+    : store.lane === 'answer' && (controlIntent(events[0]!.input!) || quotedCancellation(events[0]!.input!))
+      ? events.slice(0,1) : batchOf(events),
     first = batch[0]!,
     input = first.input!;
+  if (store.lane === 'decision' && first.steering) {
+    store.batch(stamp,events.filter(e=>e.steering===first.steering),true,()=>[],{
+      role:'notice',visible:true,text:'追加轮次未能确认，已保留原消息，未重新派发。',quoteId:first.id,
+    });
+    return;
+  }
   if (first.control) {
     return settleControl(store, goals, control, first, stamp, next => {
       const job = store.get(next.id);
@@ -713,7 +721,7 @@ export async function planBatch(
     });
   }
   // A bare cancel on the selected goal is already fully addressed. No model inference or fallback dispatch.
-  if (input.goal && quotedCancellation(input)) {
+  if (store.lane !== 'answer' && input.goal && quotedCancellation(input)) {
     try {
       requireThat(events.length === 1 && input.goalRevision !== undefined, '有更新的要求，未执行旧取消。', 409);
       const visible = store.jobs().filter(j => j.goal === input.goal && input.scopes.includes(j.scope) && Object.hasOwn(names,j.scope));
@@ -734,7 +742,7 @@ export async function planBatch(
     const models = (await port.catalog().finally(port.activity?.('thinking'))).models;
     const model = choice(models, input.assistant, true);
     activeModel = model;
-    const later = events.slice(batch.length);
+    const later = store.lane === 'answer' ? [] : events.slice(batch.length);
     const windows = port.windows ?? assistantWindows();
     answer = first.answered ? store.events([`answer:${first.id}`])[0]!.text : undefined;
     const direct = input.mode === 'chat' || (!input.catalog && !input.scopes.length) || (!input.executor && !restoreContext(input) && !intent);
@@ -784,7 +792,8 @@ export async function planBatch(
       )
         return;
     }
-    if (direct) return;
+    if (direct || store.lane === 'answer') return;
+    port.onDecision?.(batch);
     const decision = context(store, goals, batch, model, later, names, windows, descriptions, answer);
     const donePlanning = port.activity?.('decision');
     const result = jsonResult(
@@ -799,6 +808,9 @@ export async function planBatch(
         decision.channel,
       ).finally(donePlanning)).raw,
     );
+    for (const added of batch.slice(1)) {
+      if (!events.some(e => e.id === added.id)) events.push(added);
+    }
     const rawLifecycles = Array.isArray(result?.lifecycles)
       ? result.lifecycles
       : result?.lifecycle
@@ -1101,6 +1113,7 @@ export async function planBatch(
       held,
     );
   } catch (error) {
+    if (store.lane === 'answer') delete first.answered;
     first.failures = (first.failures ?? 0) + 1;
     const reason = diagnostic(error);
     const code = String((error as { code?: string })?.code ?? '');

@@ -1,0 +1,187 @@
+import { assistantCore } from './assistant.ts';
+import { assistantStore } from '../persistence/assistant-store.ts';
+import { planBatch } from './assistant-planner.ts';
+import { advance } from './assistant-execution.ts';
+import { blocksGoal } from '../domain/assistant.ts';
+import type { AssistantPort, Job } from './assistant-contract.ts';
+import { botSessions } from './bot-sessions.ts';
+
+/** No timer on an idle instance. Each lane owns a single consumer; the
+ * execution lane observes exact conversation events and reconciles by id. */
+export function createBotV2(instance: string, ...args: Parameters<typeof assistantCore>) {
+  const [root, goals, scopes, , names = () => ({}), descriptions = () => ({})] = args;
+  const core = assistantCore(...args);
+  const { app, changed, problem } = core;
+  const answer = assistantStore(root, 'answer');
+  const decision = assistantStore(root, 'decision');
+  const execution = assistantStore(root, 'execution');
+  let lifetime = new AbortController();
+  let sessions = botSessions(instance, decision, lifetime.signal);
+  const ready = async (planning=false) => {
+    const clear = planning ? core.activity('thinking') : undefined;
+    try { return sessions.bind(await core.ready()); } finally { clear?.(); }
+  };
+  let running = false;
+  // Explicit stepping is also used by offline verification. Capture the roster
+  // before planning so callers can observe a queued action before dispatch.
+  async function step() {
+    if (running) { wake(); await Promise.all([...active.values()]); return; }
+    const roster = execution.jobs().filter(observable);
+    const events = execution.inbox().events;
+    const cycle = async () => {
+      if (answer.inbox().events.length) await planBatch(answer,goals,await ready(true),app.restore,app.control,names(),descriptions());
+      if (decision.inbox().events.length) await planBatch(decision,goals,await ready(true),app.restore,app.control,names(),descriptions());
+    };
+    let slots=4-roster.filter(j=>['sending','running','unknown'].includes(j.phase)).length;
+    const work = [cycle()];
+    for (const job of roster) {
+      if (active.has(job.id)) continue;
+      if (job.phase==='queued' && !job.cleanup && (answer.inbox().events.length || blocksGoal(events,job.goal) || (!job.conversation && slots-- <= 0))) continue;
+      work.push(launch(job.id,()=>progress(job),()=>wakeJob(job.id))!);
+    }
+    await Promise.all(work);
+    changed();
+  }
+  const active = new Map<string, Promise<void>>();
+  const alarms = new Map<string, NodeJS.Timeout>();
+  const watches = new Map<string, {close():void}>();
+  const dirty = new Set<string>();
+  function cancel(key:string) {
+    clearTimeout(alarms.get(key)); alarms.delete(key);
+  }
+  function later(key:string, ms:number, wake:()=>void) {
+    if (!running || alarms.has(key)) return;
+    const timer = setTimeout(()=>{alarms.delete(key); wake();}, ms);
+    timer.unref(); alarms.set(key,timer);
+  }
+  function launch(key:string, work:()=>Promise<void>, again:()=>void) {
+    if (active.has(key)) { dirty.add(key); return; }
+    cancel(key);
+    const signal = lifetime.signal;
+    const task = Promise.resolve().then(work).catch(error=>{
+      if (!signal.aborted) { problem(error); changed(); later(key,5000,again); }
+    }).finally(()=>{
+      active.delete(key);
+      if (dirty.delete(key) && running) again();
+    });
+    active.set(key,task);
+    return task;
+  }
+  function wakeLane(store: typeof answer) {
+    if (!running) return;
+    const key = store.lane!;
+    const wake = () => wakeLane(store);
+    launch(key, async()=>{
+      const first = store.inbox().events[0];
+      if (!first) return;
+      const wait = (first.retryAt ?? 0) - Date.now();
+      if (wait > 0) { later(key,wait,wake); return; }
+      const port = await ready(true);
+      if (!running) return;
+      const start = Date.now();
+      await planBatch(store,goals,port,app.restore,app.control,names(),descriptions());
+      if (!running) return;
+      const next = store.inbox().events[0];
+      changed();
+      if (store === answer && next?.id !== first.id) {
+        sessions.forwarded(); wakeLane(decision);
+      }
+      if (store === decision) syncJobs();
+      if (next) {
+        if (next.id === first.id && next.control) later(key,1500,wake);
+        else dirty.add(key);
+      }
+      const queued = start - (first.forwardedAt ?? first.at);
+      try { store.recordMetric({ kind:'duration', role:store === answer ? 'answer' : 'decision',
+        queued:Math.max(0,queued), elapsed:Date.now()-start, failed:!!next && next.id===first.id }); } catch { /* diagnostics only */ }
+    },wake);
+  }
+  const observable = (job:Job) => !job.archived && !job.paused && !job.replacedBy && (!job.cancelled || job.stopping);
+  async function watch(job: Job, port: AssistantPort) {
+    if (!job.conversation || !port.subscribe || watches.has(job.id) || !running) return;
+    const signal = lifetime.signal;
+    const watch = { close: () => {} };
+    watches.set(job.id,watch);
+    try {
+      const subscription = await port.subscribe(job.scope, job.conversation);
+      watch.close = () => subscription.close();
+      if (signal.aborted || watches.get(job.id)!==watch) return;
+      wakeJob(job.id); // close the snapshot -> subscription gap
+      for await (const event of subscription.events) {
+        if (signal.aborted || watches.get(job.id)!==watch) break;
+        if (event) wakeJob(job.id);
+      }
+    } catch { /* bounded reconnection below */ }
+    finally {
+      watch.close();
+      if (watches.get(job.id)===watch) {
+        watches.delete(job.id);
+        later(job.id,5000,()=>wakeJob(job.id));
+      }
+    }
+  }
+  function retire(id:string) {
+    const watch = watches.get(id); watches.delete(id); watch?.close(); cancel(id);
+  }
+  async function progress(job: Job, port?:AssistantPort) {
+    await advance({store:execution,goals,port:port ?? await ready(),scopes,names,descriptions},job);
+  }
+  function wakeJob(id:string) {
+    if (!running) return;
+    const wake = () => wakeJob(id);
+    launch(id,async()=>{
+      const job = execution.get(id);
+      if (!observable(job) || ['completed','abandoned'].includes(goals.read(job.goal).status)) return retire(id);
+      if (job.phase === 'queued' && !job.cleanup && blocksGoal(execution.inbox().events,job.goal)) return;
+      const port = await ready();
+      if (!running) return;
+      const before = job.version;
+      await progress(job,port);
+      if (!running) return;
+      const latest = execution.get(id);
+      if (!observable(latest)) return retire(id);
+      void watch(latest,port);
+      if (before !== latest.version) {
+        changed();
+        if (latest.phase==='queued' || latest.phase==='checking') dirty.add(id);
+        if (decision.inbox().events[0]?.control) wakeLane(decision);
+        if (job.phase !== latest.phase || latest.phase === 'delivered') syncJobs(false);
+      }
+      if (latest.phase==='unknown' || latest.phase==='sending' || latest.missingSince ||
+          (!port.subscribe && ['running','waiting'].includes(latest.phase)) || (latest.phase==='checking' && before===latest.version))
+        later(id,latest.missingSince ? 30000 : 3000,wake);
+    },wake);
+  }
+  function syncJobs(all=true) {
+    if (!running) return;
+    const jobs=execution.jobs();
+    let slots=4-jobs.filter(j=>observable(j) && ['sending','running','unknown'].includes(j.phase)).length;
+    for (const j of jobs) {
+      if (!observable(j)) { retire(j.id); continue; }
+      if (j.phase==='queued' && !j.conversation && !j.cleanup && slots--<=0) continue;
+      if (all || j.phase==='queued' || j.phase==='checking') wakeJob(j.id);
+    }
+  }
+  function wake() {
+    if (!running) return;
+    wakeLane(answer); wakeLane(decision); syncJobs();
+  }
+  return {
+    ...app,
+    accept(input:Parameters<typeof app.accept>[0]) { const receipt=app.accept(input); wakeLane(answer); return receipt; },
+    async control(...input:Parameters<typeof app.control>) { try { return await app.control(...input); } finally { changed(); syncJobs(); } },
+    async restore(...input:Parameters<typeof app.restore>) { try { return await app.restore(...input); } finally { changed(); syncJobs(); } },
+    start() {
+      if (running) return;
+      if (lifetime.signal.aborted) { lifetime = new AbortController(); sessions = botSessions(instance,decision,lifetime.signal); }
+      running=true; core.resume(); wake();
+    },
+    stop() {
+      running=false; lifetime.abort(); app.stop();
+      for (const id of watches.keys()) retire(id);
+      for (const key of alarms.keys()) cancel(key);
+      dirty.clear();
+    },
+    step,
+  };
+}

@@ -15,6 +15,7 @@ type Row = { message: ReturnType<typeof messageFacts>; seq: number; size: number
 type Window = { identity: string; through: number; rows: Row[]; start: number; limited: boolean };
 const counters = () => ({
   calls: 0,
+  timings: 0, queueMs: 0, processingMs: 0, incomplete: 0,
   input: 0,
   output: 0,
   outputMissing: 0,
@@ -36,6 +37,7 @@ function countersByRole() {
 function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
   const s = stats[event.role];
   const reason = (key: string) => { s.reasons[key] = (s.reasons[key] ?? 0) + 1; };
+  if (event.kind === 'duration') { s.timings++; s.queueMs+=event.queued; s.processingMs+=event.elapsed; if (event.failed) s.incomplete++; return; }
   if (event.kind === 'clear') { reason('stopped'); return; }
   if (event.kind === 'window') {
     reason(event.reason);

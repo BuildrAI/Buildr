@@ -18,7 +18,11 @@ export type AssistantAction = {
   request?: string;
   answer?: unknown;
 };
-export function createAssistant(
+export function createAssistant(...args: Parameters<typeof assistantCore>) {
+  return assistantCore(...args).app;
+}
+
+export function assistantCore(
   root: () => string,
   goals: Goals,
   scopes: () => string[],
@@ -500,7 +504,7 @@ export function createAssistant(
       problem(error);
     }
   }
-  return {
+  const app = {
     timeline: store.timeline,
     location: store.location,
     view,
@@ -557,4 +561,5 @@ export function createAssistant(
       await Promise.all([planning, ...polling.values()]);
     },
   };
+  return { app, ready, changed, problem, activity, resume: () => { stopped = false; } };
 }
