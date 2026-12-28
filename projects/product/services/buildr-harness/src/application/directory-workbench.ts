@@ -67,7 +67,7 @@ const operations = {
   'commit-context': ['repositoryId','worktreeId'],
   'commit-changes': ['repositoryId','worktreeId','expectedRevision','message','mode'],
   'commit-push': ['repositoryId','worktreeId','expectedHead','expectedPushRevision'],
-  'commit-message': ['repositoryId','worktreeId','expectedRevision','modelAccountId','modelId','accountIdentity','accountRevision','label','serviceTier','reasoningEffort'],
+  'commit-message': ['repositoryId','worktreeId','expectedRevision','modelAccountId','modelId','accountIdentity','accountRevision','label','serviceTier','reasoningEffort','harnessId'],
   'commit-message-run': ['runId'],
   'commit-message-cancel': ['runId'],
   'discard-context': ['repositoryId','worktreeId','path'],
@@ -573,6 +573,7 @@ export function createDirectoryWorkbench(
         if (!generation) throw codeFailure('code_generation_unavailable', '当前环境未启用提交说明生成服务。', 503);
         const directory = scope();
         const target = gitTarget();
+        if (input.harnessId !== undefined && (typeof input.harnessId !== 'string' || !input.harnessId)) throw invalid();
         if (['modelAccountId','modelId','accountIdentity','accountRevision','label'].some(key => typeof input[key] !== 'string' || !input[key])) throw invalid();
         const commitMessageApp = createCodeCommitMessageApplication({
           commitSnapshot: (_root, location, options) => commitApp.commitSnapshot('', location, options),
@@ -588,6 +589,7 @@ export function createDirectoryWorkbench(
           accountIdentity: input.accountIdentity,
           accountRevision: input.accountRevision,
           label: input.label,
+          ...(input.harnessId ? {harnessId: input.harnessId} : {}),
           ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),
           ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
         });

@@ -599,7 +599,7 @@ export async function planBatch(
   let answer: string | undefined;
   try {
     const models = (await port.catalog().finally(port.activity?.('thinking'))).models;
-    const model = choice(models, input.assistant);
+    const model = choice(models, input.assistant, true);
     activeModel = model;
     const later = events.slice(batch.length);
     const windows = port.windows ?? assistantWindows();

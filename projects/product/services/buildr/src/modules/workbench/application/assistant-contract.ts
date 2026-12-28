@@ -45,7 +45,7 @@ function selection(value: Selection, execution = false): Selection {
     value &&
       key(value.model) &&
       key(value.identity) &&
-      (!execution || key(value.connection)) &&
+      ((!execution && value.connection === undefined) || key(value.connection)) &&
       (value.serviceTier === undefined || key(value.serviceTier)) &&
       (value.effort === undefined || key(value.effort)),
     '请选择可用的模型和执行组合。',
@@ -55,7 +55,7 @@ function selection(value: Selection, execution = false): Selection {
     identity: value.identity,
     ...(value.serviceTier ? { serviceTier: value.serviceTier } : {}),
     ...(value.effort ? { effort: value.effort } : {}),
-    ...(execution ? { connection: value.connection } : {}),
+    ...(value.connection ? { connection: value.connection } : {}),
   };
 }
 export type Incoming = Omit<Input, 'file' | 'files'> & { file?: FileInput; files?: FileInput[] };
@@ -168,6 +168,18 @@ export function incoming(raw: Incoming): Input {
     ...(mode !== 'chat' && (!automatic || raw.executor) ? { executor: selection(raw.executor!, true) } : {}),
   };
 }
+type Connections = Awaited<ReturnType<AssistantPort['connections']['list']>>['connections'];
+export function compatibleExecutors(m: CatalogModel, connections: Connections) {
+  return connections.filter(c => {
+    if (!c.enabled || c.sendGate?.state === 'paused' || !c.capabilities.text) return false;
+    if (m.sharing?.kind === 'executor-exclusive' && !m.sharing.executors.includes(c.id)) return false;
+    const declared = m.executorCompatibility?.find(item => item.connectionId === c.id);
+    if (declared) return declared.compatible;
+    const native = c.modelPolicy?.native;
+    if (native?.sourceProviders.includes(m.provider)) return native.binding !== 'gateway-lease' || m.inference !== 'none';
+    return !native?.exclusive && (!c.modelPolicy || !!c.modelPolicy.gateway) && m.inference !== 'none';
+  });
+}
 export function canGenerate(m: CatalogModel) {
   return m.available && m.inference !== 'none' && m.sharing?.kind !== 'executor-exclusive';
 }
@@ -185,10 +197,10 @@ export function chatIssue(model: CatalogModel) {
   if (modelBudget(model) < promptReserve + 256)
     return `当前窗口只有 ${model.contextWindow} tokens，连短消息也发不出。请另选模型，或在账号设置核对窗口大小（500K 是 50 万）。`;
 }
-export function choice(models: CatalogModel[], pick: Selection) {
+export function choice(models: CatalogModel[], pick: Selection, chat = false) {
   const m = models.find((m) => m.id === pick.model && m.accountIdentity === pick.identity);
   requireThat(
-    m?.available && (pick.connection || canGenerate(m)),
+    m?.available && m.enabled !== false && (pick.connection || canGenerate(m)),
     '所选账号已变化、模型不可用或不支持无工具答复；未切换其他模型。',
     409,
   );
@@ -201,7 +213,7 @@ export function choice(models: CatalogModel[], pick: Selection) {
       : Math.min(tier.contextWindow, m.contextWindowOverride ?? tier.contextWindow),
     reasoningEfforts: tier.reasoningEfforts ?? m.reasoningEfforts,
   } : m;
-  if (!pick.connection) {
+  if (chat || !pick.connection) {
     const issue = chatIssue(selected);
     requireThat(!issue, issue ?? '', 409);
   }
@@ -229,6 +241,11 @@ export async function generate(
   metric: 'answer' | 'decision' | 'check' = role,
 ) {
   requireThat(canGenerate(model), '助手需要支持无工具生成的模型。');
+  if (pick.connection) {
+    const { connections } = await port.connections.list();
+    requireThat(compatibleExecutors(model, connections).some(c => c.id === pick.connection),
+      '主聊 Harness 不可用或与模型不兼容，请重新选择。', 409);
+  }
   const runId = crypto.randomUUID();
   requireThat(Buffer.byteLength(prompt) <= modelBudget(model), '主聊上下文超出模型容量，未派发。', 409);
   const key = channel
@@ -245,7 +262,7 @@ export async function generate(
     accountId: model.accountId,
     expectedIdentity: pick.identity,
     modelId: model.modelId,
-    agentId: 'buildr-assistant',
+    agentId: pick.connection ?? 'buildr-assistant',
     conversationId: `assistant:${role}:${runId}`,
     ...(key ? { promptCacheKey: key } : {}),
     runId,

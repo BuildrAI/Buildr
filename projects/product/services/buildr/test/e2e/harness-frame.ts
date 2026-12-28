@@ -15,7 +15,7 @@ const productMode=(page: import('playwright-core').Page, mode: 'Agent'|'工作�
 async function openGoals(page: import('playwright-core').Page) {
   const panel = page.locator('.bot-workbench-tabs');
   if (!await panel.isVisible()) {
-    await page.locator('.bot-main .bot-bar').getByRole('button', { name: /工作台$/ }).click();
+    await page.locator('.bot-main .bot-bar').getByRole('button', { name: '目标', exact: true }).click();
   }
   await panel.getByRole('tab', { name: '目标', exact: true }).click();
 }
@@ -86,7 +86,7 @@ try{
   assert.equal(await landing.locator('.goal-reference').count(),0);
   assert.equal(await landing.getByLabel('给助手发消息').inputValue(),'助手未发草稿');
   assert.equal(await landing.locator('.goal-entry').filter({hasText:'助手接续目标'}).isVisible(),true);
-  await landing.getByRole('button',{name:'收起工作台',exact:true}).click();
+  await landing.getByRole('button',{name:'收起目标',exact:true}).click();
   assert.equal(await landing.getByRole('textbox',{name:'对话输入',exact:true,includeHidden:true}).inputValue(),'窄屏根入口草稿');
   await productMode(landing,'工作空间').click();
   assert.equal(await landing.locator('.development-engineering-region').isVisible(),true);
@@ -499,7 +499,7 @@ async function assistantJourney(url: string, scope: string) {
             async infer({ body, context }) {
               const role = context.conversationId.split(':')[1];
               roles.push(role);
-              assert.equal(context.agentId, 'buildr-assistant');
+              assert.equal(context.agentId, 'codex');
               assert.equal((body.tools as unknown[] | undefined)?.length ?? 0, 0);
               const request = JSON.stringify(body.input);
               const picture = request.includes(png);
@@ -587,7 +587,9 @@ async function assistantJourney(url: string, scope: string) {
       '.ac-model-list-popup:visible .ant-select-item-option:not(.ant-select-item-option-disabled)',
     );
     await model.click();
-    await page.locator('.ac-model-picker:visible').waitFor({ state: 'hidden' });
+    await page.locator('.ac-harness-list button[aria-pressed=true]').waitFor();
+    await page.locator('.bot-model-settings strong').first().click();
+    await page.locator('.ac-model-picker:visible').waitFor({state:'hidden'});
     await page.locator('#assistant-executor').click();
     await page.locator('.ac-model-picker:visible').click();
     await model.and(page.locator('[title*="500,000"]')).click();
@@ -603,7 +605,7 @@ async function assistantJourney(url: string, scope: string) {
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     }, png);
     await page.locator('.bot-main img[alt="paste.png"][src]').evaluate((el: HTMLImageElement) => el.decode());
-    if (await page.locator('.goal-board').isVisible()) await page.getByLabel('收起工作台').click();
+    if (await page.locator('.goal-board').isVisible()) await page.getByLabel('收起目标').click();
     await page.setViewportSize({ width: 390, height: 845 });
     await page.locator('.ac-panel[data-can-split-history=false]').waitFor();
     await send.click();
@@ -664,7 +666,7 @@ async function assistantJourney(url: string, scope: string) {
     await reference.waitFor({ state: 'detached' });
     assert.equal(await input.inputValue(), '补充核查说明');
     await page.setViewportSize({ width: 390, height: 845 });
-    await page.getByRole('button', { name: '收起工作台' }).waitFor();
+    await page.getByRole('button', { name: '收起目标' }).waitFor();
     const originalGoal = assistant.view().jobs[0]!.goal;
     await add.click();
     await reference.waitFor();

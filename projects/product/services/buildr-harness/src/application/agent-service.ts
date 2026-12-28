@@ -311,7 +311,15 @@ export function createAgentService(options: AgentServiceOptions) {
     preserveWaitingQuestions: (scope:string,id:string,requestId:string) => conversations.preserveWaitingQuestions(scope,id,requestId),
     dispatchWaitingHandoff: (scope:string,id:string,requestId:string) => conversations.dispatchWaitingHandoff(scope,id,requestId),
     revokeModel: (id: string) => models.invalidate(id),
-    models: { startRefreshing, generate: models.generate, accounts: {...models.accounts,check:checkModelAccount,list:async(input:{refresh?:boolean;includeDisabled?:boolean}={})=>{if(input.refresh===true)await discover();return models.accounts.list(input);}}, catalog: {list:async(input:{refresh?:boolean}={})=>{if(input.refresh===true)await discover();return cachedCatalog();}} },
+    models: { startRefreshing, generate: async (input: Parameters<typeof models.generate>[0] & {harnessId?:string}) => {
+      const {harnessId, ...request} = input;
+      if (harnessId !== undefined) {
+        const c = connections.get(harnessId);
+        if (c.id !== request.agentId || !c.enabled || c.sendGate?.state === 'paused' || !c.capabilities.text)
+          throw new AgentServiceError('agent_model_harness_unavailable','所选 Harness 不可用，请重新选择。',409);
+      }
+      return models.generate(request);
+    }, accounts: {...models.accounts,check:checkModelAccount,list:async(input:{refresh?:boolean;includeDisabled?:boolean}={})=>{if(input.refresh===true)await discover();return models.accounts.list(input);}}, catalog: {list:async(input:{refresh?:boolean}={})=>{if(input.refresh===true)await discover();return cachedCatalog();}} },
     connections: {
       list: () => ({ connections: connections.list() }),
       programUpdates: () => withUpgrades(programUpdates.list()),

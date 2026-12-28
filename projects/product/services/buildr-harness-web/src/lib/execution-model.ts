@@ -7,6 +7,7 @@ export type ExecutionServiceTier = {id: string; label: string; reasoningEfforts?
 export const executionModelPreferenceKey = 'buildr.execution-model';
 
 export type ExecutionModelSource = {
+  executorCompatibility?: {connectionId:string;compatible:boolean}[];
   accountId: string;
   modelId: string;
   label: string;
@@ -29,6 +30,8 @@ export type ExecutionModelSource = {
 };
 
 export type ExecutionModelOption = {
+  harnesses?: {id:string;label:string}[];
+  harnessId?:string;
   key: string;
   label: string;
   available: boolean;
@@ -88,7 +91,7 @@ export function selectedExecutionModel(options: readonly ExecutionModelOption[],
 }
 
 /** Preferences are scoped to the actual account identity, never the conversation. */
-export function executionModelDetailKey(model: ExecutionModelOption, kind: 'reasoning-effort' | 'service-tier'): string {
+export function executionModelDetailKey(model: ExecutionModelOption, kind: 'reasoning-effort' | 'service-tier' | 'harness'): string {
   return `${executionModelPreferenceKey}.${kind}:${encodeURIComponent(JSON.stringify([model.accountId, model.accountIdentity, model.modelId]))}`;
 }
 

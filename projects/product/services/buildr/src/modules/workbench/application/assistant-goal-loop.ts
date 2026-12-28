@@ -273,7 +273,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     })),
   };
   try {
-    const model = choice((await port.catalog()).models, newest.assistant);
+    const model = choice((await port.catalog()).models, newest.assistant, true);
     const prompt =
       reviewRules +
       '\n' +

@@ -38,7 +38,12 @@ function remember(key: string, value: string) {
 export function useExecutionModelChoice(options: ExecutionModelOption[]) {
   useSyncExternalStore(subscribe, () => revision, () => 0);
   const model = selectedExecutionModel(options, readRemembered(executionModelPreferenceKey));
-  return executionModelWithPreferences(model, model && readRemembered(executionModelDetailKey(model, 'service-tier')), model && readRemembered(executionModelDetailKey(model, 'reasoning-effort')));
+  const saved = model && readRemembered(executionModelDetailKey(model, 'harness'));
+  const route = model?.harnesses?.find(item => item.id === saved);
+  const choice = executionModelWithPreferences(model, model && readRemembered(executionModelDetailKey(model, 'service-tier')), model && readRemembered(executionModelDetailKey(model, 'reasoning-effort')));
+  if (!choice || !saved) return choice;
+  return {...choice, harnessId: saved, available: choice.available && !!route,
+    label: `${choice.label} · ${route?.label ?? 'Harness 不可用'}`};
 }
 
 type Props = {
@@ -55,6 +60,10 @@ export function ExecutionModelSelect({ id, options, disabled = false, pending = 
   const accelerated = isAcceleratedTier(selected?.serviceTiers, tier?.id, defaultTier);
   return <div className="execution-model-select">
     <ModelPicker compact popupPlacement="bottomLeft" id={id + '-model-menu'} selectedKey={selected?.key ?? ''} modelLabel={selected ? '执行模型：' + selected.label : '选择执行模型'} defaultLabel="选择执行模型"
+      harness={selected && (selected.harnesses?.length || selected.harnessId) ? {
+        options: [{id:'',label:'直接生成'}, ...selected.harnesses ?? []], selected:selected.harnessId ?? '',
+        select:id=>remember(executionModelDetailKey(selected,'harness'),id),
+      } : undefined}
       groups={executionModelGroups(options)} reasoning={executionModelReasoning(selected)} disabled={disabled || pending} unavailable={disabled || pending}
       tierSwitchable={!!selected?.serviceTiers && selected.serviceTiers.length > 1} tierDisabled={disabled || pending || !selected?.available} tierLabel={tier?.label} accelerated={accelerated}
       onSelectModel={key => {if (options.some(option => option.key === key && option.available)) remember(executionModelPreferenceKey, key);}}

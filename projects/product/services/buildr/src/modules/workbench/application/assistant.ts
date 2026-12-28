@@ -3,7 +3,7 @@ import { validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-har
 import { workTaskId } from './development-workbench.ts';
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, Incoming, Goals, Job } from './assistant-contract.ts';
-import { activityPriority, chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
+import { activityPriority, compatibleExecutors, chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { planBatch } from './assistant-planner.ts';
 import { bindDirectory } from './assistant-routing.ts';
@@ -115,7 +115,7 @@ export function createAssistant(
     const [{ models }, { connections }] = await Promise.all([port.catalog(), port.connections.list()]);
     return {
       models: models
-        .filter((m) => m.available)
+        .filter((m) => m.available && m.enabled !== false)
         .map((m) => ({
           id: m.id,
           modelId: m.modelId,
@@ -135,17 +135,7 @@ export function createAssistant(
           defaultServiceTier: m.defaultServiceTier,
           serviceTiers: m.serviceTiers,
           efforts: m.reasoningEfforts ?? [],
-          executors: connections
-            .filter((c) => {
-              if (!c.enabled || c.sendGate?.state === 'paused' || !c.capabilities.text) return false;
-              const declared = m.executorCompatibility?.find((item) => item.connectionId === c.id);
-              if (declared) return declared.compatible;
-              if (m.sharing?.kind === 'executor-exclusive') return m.sharing.executors.includes(c.id);
-              return (
-                c.modelPolicy?.native?.sourceProviders.includes(m.provider) ||
-                (!c.modelPolicy?.native?.exclusive && !!c.modelPolicy?.gateway && m.inference !== 'none')
-              );
-            })
+          executors: compatibleExecutors(m, connections)
             .map((c) => ({ id: c.id, label: c.label })),
         })),
     };

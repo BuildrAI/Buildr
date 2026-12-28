@@ -67,7 +67,7 @@ export type CodeDiscardContext = { source:WorkbenchLocation; revision:string; pa
 export type CodeDiscardChanges = { source:WorkbenchLocation; status:'succeeded'|'partial'; paths:string[]; message:string };
 
 export type GenerationRun = { id:string; modelAccountId:string; modelId:string; label:string; accountRevision:string; status:'running'|'succeeded'|'failed'|'cancelled'; output:unknown; error:{code:string;message:string}|null };
-export type ModelSelection = { id:string; label:string; modelAccountId:string; modelId:string; accountIdentity:string; accountRevision:string; serviceTier?:string; reasoningEffort?:string };
+export type ModelSelection = {harnessId?:string; id:string; label:string; modelAccountId:string; modelId:string; accountIdentity:string; accountRevision:string; serviceTier?:string; reasoningEffort?:string };
 export type CommitContext = { source:WorkbenchLocation; revision:string; head:string|null; branch:string|null; hasChanges:boolean; fileCount:number; push:{revision:string;target:string|null;available:boolean;reason:string|null;ahead:number} };
 export type PushRetry = { expectedHead:string; expectedPushRevision:string };
 export type GitMutationResult = {

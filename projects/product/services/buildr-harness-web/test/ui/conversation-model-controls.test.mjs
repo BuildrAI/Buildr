@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {conversationReasoningSelection,nextServiceTier,officialConversationChoice,tierReasoningEffort} from '../../src/features/agent-conversations/conversation-options.ts';
+import {modelHarnesses,conversationReasoningSelection,nextServiceTier,officialConversationChoice,tierReasoningEffort} from '../../src/features/agent-conversations/conversation-options.ts';
 const connection={models:[
   {id:'first',label:'First',isDefault:true,defaultReasoningEffort:'high',reasoningEfforts:[{id:'low',label:'Low'},{id:'high',label:'High'}]},
   {id:'second',label:'Second',defaultReasoningEffort:'medium',reasoningEfforts:[{id:'medium',label:'Medium'}]},
@@ -73,4 +73,14 @@ test('GPT 持续档按原始标识排在极致之后，不把描述当档位名'
  assert.equal(result.label,'持续');
  assert.equal(tierReasoningEffort({reasoningEfforts},[],'persistent'),'persistent');
  assert.equal(tierReasoningEffort({reasoningEfforts:reasoningEfforts.slice(1)},[],'persistent'),undefined);
+});
+
+test('模型决定兼容 Harness，排除暂停、未准备与不支持的执行组合',()=>{
+ const ready={enabled:true,configPath:'fixture',capabilities:{text:true}};
+ const connections=[{...ready,id:'first'},{...ready,id:'second'},{...ready,id:'paused',sendGate:{state:'paused'}},{...ready,id:'off',enabled:false},{...ready,id:'missing',configPath:''}];
+ const ids=model=>modelHarnesses(connections,{available:true,...model}).map(c=>c.id);
+ assert.deepEqual(ids({}),['first','second']);
+ assert.deepEqual(ids({executorCompatibility:[{connectionId:'first',compatible:false}]}),['second']);
+ assert.deepEqual(ids({sharing:{kind:'executor-exclusive',executors:['first']}}),['first']);
+ assert.deepEqual(ids({enabled:false}),[]);
 });

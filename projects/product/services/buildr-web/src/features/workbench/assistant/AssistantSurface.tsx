@@ -9,8 +9,9 @@ import { AssistantReply } from './AssistantReply';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Dropdown, Input, Modal, Popover, Select } from 'antd';
+import { Alert, Button, Dropdown, Input, Modal, Popover } from 'antd';
 import {
+  AimOutlined,
   ArrowLeftOutlined,
   ArrowUpOutlined,
   BarChartOutlined,
@@ -148,7 +149,7 @@ function initialOptions(saved: Options, models: Model[]): Options {
       m.identity === recent.modelAccountIdentity &&
       m.modelId === recent.model,
   );
-  return match ? { ...saved, assistant: { model: match.id, identity: match.identity } } : saved;
+  return match ? { ...saved, assistant: { model: match.id, identity: match.identity, connection: (match.executors.find(e => e.id === recent.connectionId) ?? match.executors[0])?.id } } : saved;
 }
 function sourceName(m: Model) {
   return m.provider ? catalogSourceName({ ...m, accountLabel: m.account }) : m.account;
@@ -211,7 +212,10 @@ function ModelChoice({
   return (
     <>
       <HarnessModelPicker
-        resetKey={model?.id || ''}
+        harness={model && value && (execution || model.chat) ? {
+          options: model.executors, selected: value.connection,
+          select: connection => select({ ...value, connection }),
+        } : undefined}
         selectedKey={model?.id || ''}
         modelLabel={model ? modelName(model) : (execution ? '选择执行模型' : '选择主聊模型')}
         popupPlacement={composer ? 'topRight' : 'bottomLeft'}
@@ -234,26 +238,13 @@ function ModelChoice({
         onSelectModel={(id) => {
           const m = models.find((item) => item.id === id);
           if (!m || !(execution ? m.executors.length : m.chat)) return;
-          select({ model: id, identity: m.identity, serviceTier: m.defaultServiceTier, connection: execution ? m.executors[0]?.id : undefined });
+          select({ model: id, identity: m.identity, serviceTier: m.defaultServiceTier, connection: (m.executors.find(e => e.id === value?.connection) ?? m.executors[0])?.id });
         }}
         onSelectEffort={(effort) => {
           if (value && model) select({ ...value, effort });
         }}
       />
       {!composer && tier && <span className="bot-tier-value">服务档位：{tier.label}</span>}
-      {execution && model && value && (
-        <div className="bot-executor-field">
-          <label htmlFor="assistant-connection">执行方</label>
-          <Select
-            id="assistant-connection"
-            aria-label="执行方"
-            disabled={busy}
-            value={value.connection}
-            options={model.executors.map((e) => ({ value: e.id, label: e.label }))}
-            onChange={(connection) => select({ ...value, connection })}
-          />
-        </div>
-      )}
     </>
   );
 }
@@ -633,6 +624,8 @@ function Assistant({
   );
   const chatError =
     selectedModel?.issue ||
+    (selectedModel && options.assistant?.connection && !selectedModel.executors.some(e => e.id === options.assistant?.connection)
+      ? '原主聊 Harness 不可用，请重新选择。' : '') ||
     (options.assistant?.serviceTier && selectedModel &&
       !selectedModel.serviceTiers?.some((tier) => tier.id === options.assistant?.serviceTier)
       ? '主聊服务档位已变化，请重新选择。' : '') ||
@@ -889,9 +882,7 @@ function Assistant({
             </Button>
           )}
           {!panelOpen && (
-            <Button type="text" size="small" onClick={() => setPanelOpen(true)}>
-              {name}工作台
-            </Button>
+            <Button type="text" size="small" aria-label="目标" title="目标" icon={<AimOutlined />} onClick={() => setPanelOpen(true)} />
           )}
           <Button
             type="text"
@@ -1092,7 +1083,7 @@ function Assistant({
             type="link"
             size="small"
             disabled={busy}
-            onClick={() => selectAssistant({ model: suggestion.id, identity: suggestion.identity })}
+            onClick={() => selectAssistant({ model: suggestion.id, identity: suggestion.identity, connection: suggestion.executors[0]?.id })}
           >
             使用 {suggestion.label}
             {suggestion.images ? ' · 可看图' : ''}
@@ -1264,17 +1255,17 @@ function Assistant({
     };
   };
 
-  const workbenchTitle = `${name}工作台`;
+  const workbenchTitle = name;
   const workbenchPane = (
     <aside className="bot-panel" aria-label={workbenchTitle}>
       <header className="bot-bar bot-workbench-header">
-        <b title={workbenchTitle}>{workbenchTitle}</b>
+        <b title={workbenchTitle}><AimOutlined aria-hidden /> {workbenchTitle}</b>
         <Button
           className="bot-panel-close"
           type="text"
           size="small"
-          aria-label="收起工作台"
-          title="收起工作台"
+          aria-label="收起目标"
+          title="收起目标"
           icon={<CloseOutlined />}
           onClick={() => setPanelOpen(false)}
         />
@@ -1453,7 +1444,7 @@ function Assistant({
         minSecond={300}
         secondHidden={!panelOpen}
         storageKey={ratioStorageKey}
-        separatorLabel="调整助手与工作台宽度"
+        separatorLabel="调整助手与目标宽度"
         first={mainPane}
         second={workbenchPane}
       />

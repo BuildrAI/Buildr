@@ -115,7 +115,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
   };
   const port: any = {
     conversations: c,
-    connections: { list: async () => ({ connections: [] }) },
+    connections: { list: async () => ({ connections: controls.connections ?? [] }) },
     catalog: async () => ({
       models: [
         {
@@ -131,8 +131,9 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
         },
       ],
     }),
-    async generate({ conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier }: any) {
+    async generate({ agentId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier }: any) {
       controls.observeActivity?.();
+      controls.generatedAgents?.push(agentId);
       controls.generatedTiers?.push(serviceTier);
       controls.imagesSeen?.push(imageDataUrls);
       controls.keys?.push([conversationId, promptCacheKey]);
@@ -197,15 +198,19 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
 test('主聊生成和任务派发使用各自选择的服务档位', async (t) => {
   const { app, input, controls, calls, steps } = fixture(t);
   controls.tiers = [{ id: 'default', label: '标准' }, { id: 'priority', label: '快速' }];
+  controls.connections = [{ id: 'dsh', enabled: true, capabilities: { text: true } }];
+  controls.generatedAgents = [];
   controls.generatedTiers = [];
   const req = input();
   app.accept({
     ...req,
-    assistant: { ...req.assistant, serviceTier: 'priority' },
+    assistant: { ...req.assistant, connection: 'dsh', serviceTier: 'priority' },
     executor: { ...req.executor, serviceTier: 'default' },
   });
   await steps(2);
   assert.deepEqual([...new Set(controls.generatedTiers)], ['priority']);
+  assert.deepEqual([...new Set(controls.generatedAgents)], ['dsh']);
+  assert.equal(calls[0].connectionId, 'codex');
   assert.equal(calls[0].serviceTier, 'default');
 });
 for (const tier of ['priority', 'default']) {
@@ -545,7 +550,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
             async cancelLogin() {},
             async close() {},
             async infer({ body, context }) {
-              assert.equal(context.agentId, 'buildr-assistant');
+              assert.equal(context.agentId, 'codex');
               assert.equal((body.tools as unknown[] | undefined)?.length ?? 0, 0);
               assert.ok(!JSON.stringify(body).includes('ATTACHMENT_CONTENT'));
               const role = context.conversationId.split(':')[1];
@@ -618,7 +623,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
   );
   const model = (await app.choices()).models[0]!;
   assert.ok(model.chat && model.executors.some((e) => e.id === 'codex'));
-  const assistant = { model: model.id, identity: model.identity };
+  const assistant = { model: model.id, identity: model.identity, connection: 'codex' };
   app.accept({
     id: randomUUID(),
     text: '检查说明',

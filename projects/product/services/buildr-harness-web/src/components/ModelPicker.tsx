@@ -9,12 +9,13 @@ type Props={
   selectedKey:string; modelLabel:string; defaultLabel?:string; groups:ModelPickerGroup[];
   reasoning:ModelPickerReasoning; disabled:boolean; unavailable:boolean;
   tierSwitchable:boolean; tierDisabled:boolean; tierLabel?:string; accelerated:boolean;
+  harness?: {options: {id:string;label:string}[]; selected?:string; select(id:string):void};
   resetKey?:string; compact?:boolean; id?:string; popupPlacement?:'topRight'|'bottomLeft';
   onSelectModel(key:string):void; onSelectEffort(id:string):void; onCycleTier():void;
 };
 
 /** Controlled model UI only: callers own catalog, choice, preferences and business context. */
-export function ModelPicker({selectedKey,modelLabel,defaultLabel='默认模型',groups,reasoning,disabled,unavailable,tierSwitchable,tierDisabled,tierLabel,accelerated,resetKey,compact=false,id,popupPlacement='topRight',onSelectModel,onSelectEffort,onCycleTier}:Props){
+export function ModelPicker({harness,selectedKey,modelLabel,defaultLabel='默认模型',groups,reasoning,disabled,unavailable,tierSwitchable,tierDisabled,tierLabel,accelerated,resetKey,compact=false,id,popupPlacement='topRight',onSelectModel,onSelectEffort,onCycleTier}:Props){
   const [open,setOpen]=useState(false),[query,setQuery]=useState(''),[modelListOpen,setModelListOpen]=useState(false);
   // Corner placements flip but do not shift by default; keep menus inside narrow viewports.
   const popupAlign={overflow:{adjustX:true,adjustY:true,shiftX:true}};
@@ -44,6 +45,7 @@ export function ModelPicker({selectedKey,modelLabel,defaultLabel='默认模型',
   },[open]);
   const selectEffort=(index:number)=>{const effort=reasoning.options[index];if(effort)onSelectEffort(effort.id);};
   const visibleGroups=filterModelGroups(groups,query);
+  const harnessLabel=harness?.options.find(item=>item.id===harness.selected)?.label;
   const controls=<div ref={controlsRef} className="ac-model-controls" role="dialog" aria-label="模型与推理强度设置" onKeyDown={event=>{
     if(event.key==='Escape'){event.stopPropagation();setOpen(false);setModelListOpen(false);setQuery('');trigger.current?.focus();}
   }}>
@@ -68,12 +70,20 @@ export function ModelPicker({selectedKey,modelLabel,defaultLabel='默认模型',
         </button>)}
       </div></div>:reasoning.options.length?<div className="ac-effort-list" role="radiogroup" aria-label="思考深度" onKeyDown={event=>{if(!['ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(event.key)||disabled)return;event.preventDefault();const next=(Math.max(0,reasoning.index)+(event.key==='ArrowDown'||event.key==='ArrowRight'?1:-1)+reasoning.options.length)%reasoning.options.length;selectEffort(next);event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();}}>{reasoning.options.map((effort,index)=><Button key={effort.id} role="radio" tabIndex={index===Math.max(0,reasoning.index)?0:-1} aria-checked={index===reasoning.index} type="text" className={index===reasoning.index?'is-selected':''} disabled={disabled} onClick={()=>selectEffort(index)}><span>{reasoningEffortLabel(effort)}</span>{index===reasoning.index&&<CheckOutlined aria-hidden="true"/>}</Button>)}</div>:<p className="ac-effort-unavailable">此模型未提供可调节的推理强度</p>}
     </div>
+    {harness&&<div className="ac-harness-list" role="group" aria-label="Harness">
+      <span>Harness</span>
+      {harness.options.map(item=><Button key={item.id} type="text" size="small" aria-pressed={harness.selected===item.id} disabled={disabled} onClick={()=>harness.select(item.id)}>
+        <span>{item.label}</span>{harness.selected===item.id&&<CheckOutlined aria-hidden/>}
+      </Button>)}
+      {!harness.options.length&&<span>暂无可用 Harness</span>}
+    </div>}
   </div>;
   return <Popover rootClassName="ac-panel-popup ac-model-popover" trigger="click" placement={popupPlacement} align={popupAlign} destroyOnHidden open={open&&!unavailable} onOpenChange={next=>{setOpen(next&&!unavailable);if(!next){setModelListOpen(false);setQuery('');}}} content={controls}>
     <Button ref={trigger} id={id} type="text" size="small" className={compact?'execution-model-trigger':'ac-model-trigger'} aria-label={compact?'选择执行模型':'模型与推理强度'} aria-haspopup="dialog" aria-expanded={open&&!unavailable}
-      title={modelLabel+(tierLabel?` · ${tierLabel}`:'')+(reasoning.options.length?` · ${reasoning.label}${reasoning.inherited?'（默认）':''}`:'')} disabled={unavailable}>
+      title={modelLabel+(harnessLabel?` · ${harnessLabel}`:'')+(tierLabel?` · ${tierLabel}`:'')+(reasoning.options.length?` · ${reasoning.label}${reasoning.inherited?'（默认）':''}`:'')} disabled={unavailable}>
       {!compact&&accelerated&&<ThunderboltFilled className="ac-tier-mark" aria-hidden="true"/>}
       {!compact&&<span className="ac-model-label">{modelLabel}</span>}
+      {!compact&&harnessLabel&&<span className="ac-harness-label">{harnessLabel}</span>}
       {!compact&&reasoning.options.length>0&&<span className="ac-model-effort">{reasoning.label}</span>}
       <DownOutlined/>
     </Button>

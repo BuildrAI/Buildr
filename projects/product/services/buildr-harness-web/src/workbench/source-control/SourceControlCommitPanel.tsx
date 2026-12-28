@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { Alert, Button, Dropdown, Input, Space, Spin, Tooltip } from 'antd';
 import { CheckOutlined, DownOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import { modelHarnesses } from '../../features/agent-conversations/conversation-options';
+import type {ConnectionView} from '../../features/agent-conversations/types';
 import { executionModelOptions, type ExecutionModelSource } from '../../lib/execution-model';
 import { AgentActionControl } from '../../components/AgentActionControl';
 import { useExecutionModelChoice } from '../../components/ExecutionModelSelect';
@@ -23,12 +25,13 @@ export type SourceControlCommitPanelProps = {
   worktree: SourceControlWorktree;
   actions: SourceControlActions;
   version: string;
+  connections?: ConnectionView[];
   modelCatalog: ExecutionModelSource[];
   modelsLoading?: boolean;
   modelError?: string;
 };
 
-export function SourceControlCommitPanel({ active = true, workspaceId, repository, worktree, actions, version, modelCatalog, modelsLoading = false, modelError = '' }: SourceControlCommitPanelProps) {
+export function SourceControlCommitPanel({ active = true, workspaceId, repository, worktree, actions, version, modelCatalog, connections, modelsLoading = false, modelError = '' }: SourceControlCommitPanelProps) {
   const source: CodeActionSource = { workspaceId, repositoryId: repository.id, worktreeId: worktree.worktreeId, branch: worktree.branch };
   const key = actionSourceKey(source), state = actions.state(source);
   const textarea = useRef<TextAreaRef>(null);
@@ -49,7 +52,11 @@ export function SourceControlCommitPanel({ active = true, workspaceId, repositor
   const [feedback, setFeedback] = useState(''), [menuOpen, setMenuOpen] = useState(false);
   const context = state.context, generating = Boolean(state.generation), writing = Boolean(state.gitPending);
   useEffect(() => { if (active && !repository.cached) { void actions.observe(source); setFeedback(''); } }, [active, actions, key, version, repository.cached]);
-  const options = useMemo(() => executionModelOptions(modelCatalog), [modelCatalog]);
+  const options = useMemo(() => executionModelOptions(modelCatalog).map(option => {
+    const model = modelCatalog.find(m => m.accountId === option.accountId && m.modelId === option.modelId);
+    const harnesses = model?.provider && connections ? modelHarnesses(connections, {...model, provider:model.provider}) : [];
+    return {...option, harnesses: harnesses.map(({id,label}) => ({id,label}))};
+  }), [modelCatalog, connections]);
   const nextExecutor = useExecutionModelChoice(options);
   const executor = state.generation ? { key: state.generation.modelKey, label: state.generation.label, available: true } : nextExecutor;
   const scope = `${repository.name} · ${worktree.isMain ? '主工作树' : worktree.name} ${worktree.branch || worktree.head?.slice(0, 8) || ''}；全部未提交变更，包含已暂存、未暂存和未跟踪。`;
@@ -71,7 +78,7 @@ export function SourceControlCommitPanel({ active = true, workspaceId, repositor
   const generationPhase = state.generation?.phase === 'cancelling' ? '正在取消…' : state.generation?.phase === 'running' ? '正在生成…' : '正在准备…';
   return <section className="source-control-commit-panel" aria-label="提交变更" data-source-commit-key={key}>
     <div className="source-control-message-input"><Input.TextArea key={key} ref={textarea} id="commit-message-text" aria-label="提交说明内容" title={provenance ? `${provenance}；${scope}` : scope} placeholder="提交说明" value={state.text} disabled={generating || writing} onChange={event => { actions.setText(source, event.target.value); setFeedback(''); }} autoSize={{ minRows: expandedMessage ? 6 : 1, maxRows: 12 }} />
-      <AgentActionControl id="generate-commit-message" label={state.generatedBy ? '重新生成提交说明' : '生成提交说明'} executor={executor} options={options} disabled={!ready || noChanges || writing} pending={generating} onAction={() => { if (nextExecutor) void actions.generate(source, { id: nextExecutor.key, label: nextExecutor.label, modelAccountId: nextExecutor.accountId, modelId: nextExecutor.modelId, accountIdentity: nextExecutor.accountIdentity, accountRevision: nextExecutor.accountRevision, serviceTier: nextExecutor.serviceTier, reasoningEffort: nextExecutor.reasoningEffort }); }} />
+      <AgentActionControl id="generate-commit-message" label={state.generatedBy ? '重新生成提交说明' : '生成提交说明'} executor={executor} options={options} disabled={!ready || noChanges || writing} pending={generating} onAction={() => { if (nextExecutor) void actions.generate(source, { id: nextExecutor.key, label: nextExecutor.label, modelAccountId: nextExecutor.accountId, modelId: nextExecutor.modelId, harnessId: nextExecutor.harnessId, accountIdentity: nextExecutor.accountIdentity, accountRevision: nextExecutor.accountRevision, serviceTier: nextExecutor.serviceTier, reasoningEffort: nextExecutor.reasoningEffort }); }} />
     </div>
     {generating && <div className="source-control-generation-status" role="status"><Spin size="small" /><span>{generationPhase}</span><Button id="cancel-commit-message" size="small" type="text" onClick={() => void actions.cancel(source)}>{state.generation?.phase === 'cancelling' ? '重试取消' : '取消'}</Button></div>}
     <div className="source-control-commit-actions"><Space.Compact className="source-control-commit-split" size="small">

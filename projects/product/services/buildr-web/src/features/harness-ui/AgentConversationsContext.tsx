@@ -2,7 +2,7 @@ import type {HarnessConversationCommand} from '../../../../buildr-harness-web/sr
 import {createContext,useContext,useState,useRef,useCallback,type ReactNode} from 'react';
 import {readOptionalPreference,writeOptionalPreference} from '../../lib/optional-preferences';
 import {agentConversationsApi} from './api/agent-conversations-api';
-import type {CatalogModel,ConversationView} from './types';
+import type {CatalogModel,ConnectionView,ConversationView} from './types';
 import {applyAssociationResult} from './conversation-associations';
 export type TextConversationActionInput={workspaceId:string;cwd:string;text:string};
 export type TextConversationActionResult={status:'started';conversation:ConversationView}|{status:'recovering';reason:'existing-submission'|'submission-unknown';conversation?:ConversationView;message:string}|{status:'unavailable'|'failed'|'busy';message:string};
@@ -107,11 +107,12 @@ function useIntegration(){
  const [side,setSide]=useState<'left'|'right'>(()=>readOptionalPreference('buildr.agent-conversation-side')==='left'?'left':'right');
  const [width,setWidth]=useState<number>(()=>{const saved=Number(readOptionalPreference('buildr.agent-conversation-width'));return Number.isFinite(saved)&&saved>0?Math.min(800,Math.max(560,saved)):620;});
  const [conversation,setConversation]=useState<ConversationView|null>(null),[command,setCommand]=useState<ConversationCommand|null>(null),[sequence,setSequence]=useState(0);
+ const [connections,setConnections]=useState<ConnectionView[]>([]);
  const [modelCatalog,setModelCatalog]=useState<CatalogModel[]>([]),[modelCatalogReady,setModelCatalogReady]=useState(false),[modelCatalogError,setModelCatalogError]=useState('');
  const pending=useRef(new Map<string,{resolve:(result:TextConversationActionResult)=>void;timer:ReturnType<typeof setTimeout>}>());
  const dispatchCommand=useCallback((value:ConversationCommand)=>{setCommand(value);setSequence(value=>value+1);},[]);
  const issue=useCallback((value:ConversationCommand)=>{dispatchCommand(value);setOpen(true);},[dispatchCommand,setOpen]);
- const refreshModelCatalog=useCallback(async()=>{try{const result=await agentConversationsApi.modelCatalog();setModelCatalog(result.models);setModelCatalogReady(result.hasSnapshot??true);setModelCatalogError(result.diagnostic??'');}catch(error){setModelCatalogError(error instanceof Error?error.message:'模型读取失败。');}},[]);
+ const refreshModelCatalog=useCallback(async()=>{try{const [result,ready]=await Promise.all([agentConversationsApi.modelCatalog(),agentConversationsApi.connections().catch(()=>({connections:[]}))]);setConnections(ready.connections);setModelCatalog(result.models);setModelCatalogReady(result.hasSnapshot??true);setModelCatalogError(result.diagnostic??'');}catch(error){setModelCatalogError(error instanceof Error?error.message:'模型读取失败。');}},[]);
  const openConversation=useCallback(async(workspaceId:string,conversationId:string,options?:{preserveVisibility?:boolean;preserveHistoryView?:boolean;preserveSurface?:boolean})=>{if(!fullRef.current)setView('conversation');issue({action:'open',workspaceId,conversationId,...(options?.preserveSurface?{preserveSurface:true}:{})});},[issue,setView]);
  const newConversation=useCallback((options?:{scope?:{workspaceId:string;taskId?:string}|null})=>{if(!fullRef.current)setView('conversation');setOpen(true);if(options?.scope?.workspaceId)issue({action:'new',...options.scope});else issue({action:'new'});},[issue,setOpen,setView]);
  const startTextConversation=useCallback((input:TextConversationActionInput)=>new Promise<TextConversationActionResult>(resolve=>{
@@ -121,7 +122,7 @@ function useIntegration(){
  const reply=useCallback((id:string,result:TextConversationActionResult)=>{const request=pending.current.get(id);if(!request)return;clearTimeout(request.timer);pending.current.delete(id);if(result.status==='started'||result.status==='recovering')setOpen(true);request.resolve(result);},[setOpen]);
  const apply=useCallback((value:ConversationView,observedRevision:string)=>setConversation(current=>applyAssociationResult(current,value,observedRevision)),[]);
  const openHistory=useCallback((_workspaceId?:string|null)=>{setView('history');issue({action:'history'});},[issue,setView]);
- return {side,setSide,width,setWidth,connections:[] as {provider:string;label?:string}[],locateParticipation:async(workspaceId:string,conversationId:string,_runId:string)=>openConversation(workspaceId,conversationId),api:agentConversationsApi,open,setOpen,full,setFull,view,setView,settings,setSettings:(value:boolean)=>{setSettingsState(value);if(value)issue({action:'settings'});},openQuotaSettings:()=>{setSettingsState(true);issue({action:'quota'});},conversation,setConversation,scope:conversation?{workspaceId:conversation.workspaceId,conversationId:conversation.id}:null,command,sequence,issue,reply,newConversation,openConversation,openHistory,openGlobal:()=>{setOpen(true);},toggle:()=>setOpen(value=>!value),toggleView:(next:'conversation'|'history')=>{if(next==='history')openHistory();else{setView(next);setOpen(value=>!value);}},apply,modelCatalog,modelCatalogReady,modelCatalogError,refreshModelCatalog,startTextConversation};
+ return {side,setSide,width,setWidth,connections,locateParticipation:async(workspaceId:string,conversationId:string,_runId:string)=>openConversation(workspaceId,conversationId),api:agentConversationsApi,open,setOpen,full,setFull,view,setView,settings,setSettings:(value:boolean)=>{setSettingsState(value);if(value)issue({action:'settings'});},openQuotaSettings:()=>{setSettingsState(true);issue({action:'quota'});},conversation,setConversation,scope:conversation?{workspaceId:conversation.workspaceId,conversationId:conversation.id}:null,command,sequence,issue,reply,newConversation,openConversation,openHistory,openGlobal:()=>{setOpen(true);},toggle:()=>setOpen(value=>!value),toggleView:(next:'conversation'|'history')=>{if(next==='history')openHistory();else{setView(next);setOpen(value=>!value);}},apply,modelCatalog,modelCatalogReady,modelCatalogError,refreshModelCatalog,startTextConversation};
 }
 export type AgentConversationsContextValue=ReturnType<typeof useIntegration>;
 const Context=createContext<AgentConversationsContextValue|null>(null);

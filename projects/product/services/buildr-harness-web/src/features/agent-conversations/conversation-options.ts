@@ -22,6 +22,7 @@ export function catalogModelCompatibility(connection:CompatibilityTarget,item:Co
     if(item.sharing?.kind==='executor-exclusive'&&!item.sharing.executors.includes(connectionId)){
       return {compatible:false,reasonCode:'agent_model_source_unsupported',reason:item.sharing.reason};
     }
+    if(isNative&&native?.binding==='gateway-lease'&&item.inference==='none')return {compatible:false};
     if(!isNative&&native?.exclusive){
       const label=connection.label||connectionId;
       return {compatible:false,reasonCode:'agent_model_source_unsupported',reason:`${label} Agent 暂不支持选择其他供应商的模型，请改用 ${label} 原生模型。`};
@@ -31,6 +32,13 @@ export function catalogModelCompatibility(connection:CompatibilityTarget,item:Co
     }
   }
   return {compatible:true};
+}
+
+export function modelHarnesses(connections:ConnectionView[], model:CompatibilityModel & Pick<CatalogModel,'available'|'enabled'>) {
+  if(!model.available||model.enabled===false)return [];
+  return connections.filter(c=>c.enabled&&c.configPath&&c.capabilities?.text!==false&&c.sendGate?.state!=='paused'&&
+    (model.sharing?.kind!=='executor-exclusive'||model.sharing.executors.includes(c.id))&&
+    catalogModelCompatibility(c,model).compatible);
 }
 
 export function magpieModelLabel(label:string):string { return label.endsWith(' · Magpie')?label:label+' · Magpie'; }
