@@ -1,3 +1,4 @@
+import { pendingCards } from './assistant-view-state';
 import { chooseAssistantModel, assistantModelIssue } from './model-choice';
 import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
 import { cacheCaption, type CacheRates } from './cache-caption';
@@ -901,7 +902,8 @@ function Assistant({
       await post('control', { id: item.id, version: item.version, action, request, answer });
     });
   const tasks = state.jobs.filter((j) => !!j.archived === archive).sort((a, b) => b.updated - a.updated);
-  const waitingTaskCount = state.jobs.filter((j) => !j.archived && j.requests.length > 0).length;
+  const cards = pendingCards(state.jobs);
+  const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
   const chooseJob = async (item: Job) => {
     const target = await get<Goal>('tasks/' + item.goal);
     select(target);
@@ -1036,25 +1038,27 @@ function Assistant({
           closeReading();
         }} />}
       {!preview && unread && <Button onClick={() => { markTail(undefined); resumeFollowing(); }}>查看新消息 ↓</Button>}
-      {state.jobs.some((j) => j.requests.length && !j.archived) && (
+      {cards.length > 0 && (
         <div className="bot-requests">
-          {state.jobs
-            .filter((j) => !j.archived)
-            .flatMap((item) =>
-              item.requests.map((request) => (
-                <div key={item.id + request.id}>
-                  <button className="bot-source" onClick={() => openTask(item)}>
-                    {names[item.scope]} · {item.title} ↗
-                  </button>
-                  <HarnessRequestCard
-                    request={request}
-                    provider={item.connection}
-                    busy={busy || !!item.stopping}
-                    onReply={(answer) => void control(item, 'reply', request.id, answer)}
-                  />
+          {cards.map(({item, request, key}) => (
+            <div key={key}>
+              <button className="bot-source" onClick={() => openTask(item)}>
+                {names[item.scope]} · {item.title} ↗
+              </button>
+              {request.kind === 'question' && (
+                <div className="bot-question-context">
+                  {item.questionTask && <div>任务：{item.questionTask}</div>}
+                  {request.progress || (!request.description && '本次提问未附进展说明。')}
                 </div>
-              )),
-            )}
+              )}
+              <HarnessRequestCard
+                request={request}
+                provider={item.connection}
+                busy={busy || !!item.stopping}
+                onReply={(answer) => void control(item, 'reply', request.id, answer)}
+              />
+            </div>
+          ))}
         </div>
       )}
       {outbox.error && <Alert type="warning" message={outbox.error} />}

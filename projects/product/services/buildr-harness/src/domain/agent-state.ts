@@ -144,6 +144,8 @@ export interface StoredConversation {
     executionRef?: ExecutionRef;
     /** Exact execution whose durable terminal evidence was reconciled, not model text. */
     persistedEnd?: string;
+    /** Native question handles are scoped to this execution, never to the workspace. */
+    closedQuestions?: string[];
     nativeInputItemId?: string;
     accepted: boolean;
     supplement?: boolean;

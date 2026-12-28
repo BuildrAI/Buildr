@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { attachmentLimits } from '../domain/attachment-intake.ts';
 import { executionLog,diagnosticCode } from '../storage/execution-log.ts';
 import { lowestReasoningEffort, titleAbortError } from '../executors/model-title.ts';
@@ -16,7 +17,7 @@ import { normalizeSendDraft } from '../domain/send-draft.ts';
 import { reconcileLegacySupersededRuns } from '../domain/superseded-runs.ts';
 import { blocksExecution, interactionPolicy } from '../domain/interaction-policy.ts';
 import { ConversationAttachments, attachmentRevision, MAX_IMAGE_BYTES, MAX_VISUAL_INPUTS } from './conversation-attachments.ts';
-import type { AttachmentInput } from '../contracts.ts';
+import type { AttachmentInput, ExecutorRequest, ExecutionRef } from '../contracts.ts';
 import { continuationDraft, continuationPrompt, releasedContinuation, stoppedContinuation } from '../domain/conversation-continuation.ts';
 import { waitingHandoffQuestions, waitingQuestionText } from '../domain/waiting-question-handoff.ts';
 import { ConversationReadModel, type ConversationReadState } from '../persistence/conversation-read-model.ts';
@@ -1828,13 +1829,10 @@ export class ConversationApplication {
     } else if (event.type === 'request') {
       if (run.supersededBy || event.request.kind === 'question' && run.questionsEndedBy) return;
       if (!attempt.executionRef) fail('agent_native_request_unbound', '原生交互尚未取得执行身份，不能安全回应。', 409);
-      const existing = record.view.requests.find(request => record.requests[request.id]?.nativeId === event.request.id && request.runId === runId);
-      if (!existing) {
-        const requestId = randomUUID();
-        record.requests[requestId] = { nativeId: event.request.id, executionRef: attempt.executionRef };
-        record.view.requests.push({ ...event.request, description: event.request.description ?? '', id: requestId, conversationId: id, workspaceId, participantId: participant.id, runId, generation: this.options.generation });
+      if (!this.recordRequest(record, run, event.request, attempt.executionRef)) return;
+      if (run.status !== 'stopping' && (blocksExecution(event.request) || run.status === 'waiting-question')) {
+        run.status = this.waitingStatus(record, run.id) ?? 'running';
       }
-      if (blocksExecution(event.request) && run.status !== 'stopping') run.status = this.waitingStatus(record, run.id) ?? run.status;
     } else if (event.type === 'request-resolved') {
       const resolved = record.view.requests.filter(request => request.runId === runId && record.requests[request.id]?.nativeId === event.requestId);
       if (!resolved.length) return;
@@ -1897,8 +1895,34 @@ export class ConversationApplication {
       });
     }).catch(()=>{}).finally(()=>this.participationWork.delete(key));
   }
+  private recordRequest(record: StoredConversation, run: RunView, request: ExecutorRequest, executionRef: ExecutionRef) {
+    const { view } = record;
+    if (request.kind === 'question' && record.attempts.find(a => a.runId === run.id)?.closedQuestions?.includes(request.id)) return false;
+    const index = view.requests.findIndex(r => r.runId === run.id && record.requests[r.id]?.nativeId === request.id);
+    const previous = view.requests[index];
+    const next = { ...request, description: request.description ?? '', id: previous?.id ?? randomUUID(),
+      conversationId: view.id, workspaceId: view.workspaceId, participantId: run.participantId, runId: run.id, generation: run.generation };
+    // Compare the same persisted, provider-normalized shape. A changed question is
+    // a new answer target even when the executor reuses its native handle.
+    normalizeQuestionCapabilities({view: {requests: [next]}, participants: record.participants});
+    if (previous && isDeepStrictEqual(previous, JSON.parse(JSON.stringify(next)))) return false;
+    if (previous && (previous.kind === 'question' || next.kind === 'question')) {
+      delete record.requests[previous.id];
+      next.id = randomUUID();
+    }
+    record.requests[next.id] = { nativeId: request.id, executionRef };
+    if (previous) view.requests[index] = next;
+    else view.requests.push(next);
+    return true;
+  }
+
   private retireQuestions(record: StoredConversation, requests = record.view.requests.filter(request => request.runId === record.view.run?.id)): void {
     for (const request of requests) {
+      const binding = record.requests[request.id];
+      if (binding && request.kind === 'question') {
+        const attempt = record.attempts.find(a => a.runId === request.runId);
+        if (attempt) (attempt.closedQuestions ??= []).push(binding.nativeId);
+      }
       const id = 'retired-question-' + request.id;
       if (!record.view.entries.some(entry => entry.id === id || entry.id === 'waiting-question-'+request.runId+'-'+request.id || entry.id === 'reply-'+request.id || entry.id.startsWith('reply-'+request.id+'-'))) record.view.entries.push({id, sequence:(record.view.entries.at(-1)?.sequence ?? 0)+1, kind:'notice', role:'system', runId:request.runId, participantId:request.participantId, createdAt:this.options.now(), text:JSON.stringify({请求标识:request.id,问题:request.title,说明:request.description,问题列表:request.questions,选项:request.options,状态:'原问题等待已结束；没有通过此卡片提交的回答不构成同意。',授权性质:'只保留原问题，不补造答复或授权。'})});
     }
@@ -1956,14 +1980,7 @@ export class ConversationApplication {
       if (attempt?.executionRef && !run.supersededBy && ['running', 'waiting'].includes(observation.status)) {
         for (const request of observation.requests) {
           if (request.kind === 'question' && run.questionsEndedBy) continue;
-          const existing = record.view.requests.find(value => value.runId === run.id && record.requests[value.id]?.nativeId === request.id);
-          if (existing) {
-            Object.assign(existing, request, { description: request.description ?? '', id: existing.id, conversationId: record.view.id, workspaceId: record.view.workspaceId, participantId: run.participantId, runId: run.id, generation: run.generation });
-            continue;
-          }
-          const id = randomUUID();
-          record.requests[id] = { nativeId: request.id, executionRef: attempt.executionRef };
-          record.view.requests.push({ ...request, description: request.description ?? '', id, conversationId: record.view.id, workspaceId: record.view.workspaceId, participantId: run.participantId, runId: run.id, generation: run.generation });
+          this.recordRequest(record, run, request, attempt.executionRef);
         }
       }
     }
@@ -3394,7 +3411,7 @@ export class ConversationApplication {
     catch(error){const latest=this.load(workspaceId,id);const answer=latest.view.entries.find(e=>e.id===replyId);if(answer){answer.status='unknown';this.save(latest);}throw error;}
     const owned = this.ownedRun(workspaceId, id, input.runId);
     const record = owned?.record;
-    if (record && owned) { const answer=record.view.entries.find(e=>e.id===replyId);if(answer)answer.status='accepted';delete record.requests[requestId]; record.view.requests = record.view.requests.filter(value => value.id !== requestId); if (['waiting-approval', 'waiting-question'].includes(owned.run.status)) owned.run.status = this.waitingStatus(record, owned.run.id) ?? 'running'; this.save(record); }
+    if (record && owned) { const answer=record.view.entries.find(e=>e.id===replyId);if(answer)answer.status='accepted';this.retireQuestions(record, record.view.requests.filter(value => value.id === requestId)); if (['waiting-approval', 'waiting-question'].includes(owned.run.status)) owned.run.status = this.waitingStatus(record, owned.run.id) ?? 'running'; this.save(record); }
     return this.read(workspaceId, id,{compactTools:true});
     } finally { this.repliesInFlight.delete(requestId); this.scheduleSourceRelease(workspaceId, id); }
   }

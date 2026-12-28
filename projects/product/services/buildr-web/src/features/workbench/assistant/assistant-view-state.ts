@@ -166,3 +166,20 @@ export function blockedReview(goal: {id: string; revision: number; attention?: {
   return messages.find(m => m.id === job.summaryMessage && m.role === 'assistant' &&
     m.goal === goal.id && m.task === job.id)?.text;
 }
+
+// Requests are a live projection, not additional timeline events.
+export function pendingCards(jobs: Job[]) {
+  const cards = new Map<string, {item: Job; request: Job['requests'][number]}>();
+  for (const item of jobs) {
+    if (item.archived || item.replacedBy || item.cancelled) continue;
+    for (const request of item.requests) {
+      if (request.workspaceId !== item.scope || request.conversationId !== item.conversation) continue;
+      const identity = JSON.stringify([item.id, item.scope, item.conversation, request.runId,
+        request.participantId, request.generation, request.id]);
+      cards.set(identity, {item, request});
+    }
+  }
+  return [...cards].map(([identity, {item, request}]) => ({item, request,
+    key: JSON.stringify([identity, request.kind, request.title, request.description, request.questions, request.options]),
+  }));
+}

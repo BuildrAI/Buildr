@@ -650,6 +650,34 @@ test('child conversations freeze all prior rounds and never replay inherited mes
   }finally{await f.close();}
 });
 
+test('replayed question keeps its card; a changed native question replaces the old answer target', async () => {
+  const local = fake('local', {question:true}), f = fixture([local.executor]);
+  try {
+    await connected(f.service,'local');
+    const c = f.service.conversations, chat = await c.create('workspace-one',{});
+    send(f.service,chat.id,'local','核对范围');
+    const read = () => c.read('workspace-one',chat.id);
+    const first = await waitUntil(read, v => !!v.requests.length);
+    const update = (title:string) => local.sends[0].onEvent({type:'request',request:{id:'question-one',kind:'question',title}});
+    update('新的范围？');
+    const changed = await waitUntil(read, v => v.requests[0]?.title === '新的范围？');
+    assert.notEqual(changed.requests[0].id, first.requests[0].id);
+    assert.equal(changed.requests[0].questions, undefined);
+    update('新的范围？');
+    const current = read();
+    assert.deepEqual(current.requests, changed.requests);
+    assert.equal(current.revision, changed.revision);
+    const {runId,participantId,generation} = first.requests[0];
+    await assert.rejects(c.reply('workspace-one',chat.id,first.requests[0].id,{expectedRevision:current.revision,runId,participantId,generation,answer:'旧答案'}));
+    assert.deepEqual(local.replies,[]);
+    local.sends[0].onEvent({type:'request-resolved',requestId:'question-one'});
+    assert.equal(read().requests.length,0);
+    update('新的范围？');
+    assert.equal(read().requests.length,0);
+    assert.equal(read().run?.status,'running');
+  } finally { await f.close(); }
+});
+
 test('child creation from a waiting parent preserves the parent control and treats questions as background',async()=>{
   const waiting=fake('parent',{question:true}),other=fake('child'),f=fixture([waiting.executor,other.executor]);
   try{

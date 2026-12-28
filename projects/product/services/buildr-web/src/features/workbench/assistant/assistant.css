@@ -207,6 +207,16 @@
   max-height: 40%;
   border-top: 1px solid var(--bot-line);
 }
+.bot-question-context {
+  margin-bottom: 8px;
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+.bot-requests > div + div {
+  border-top: 1px solid var(--bot-line);
+  margin-top: 16px;
+  padding-top: 16px;
+}
 .bot-welcome {
   text-align: center;
   margin-top: 24%;

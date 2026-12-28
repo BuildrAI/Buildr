@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  pendingCards,
   goalNeedsCheck,
   assistantRatioStorageKey,
   assistantViewStorageKey,
@@ -130,4 +131,17 @@ test('阻塞目标仅展示同版本同任务的本轮复核答复', async () =>
   assert.equal(blockedReview({...goal,revision:3},job,[message]),undefined);
   assert.equal(blockedReview(goal,job,[{...message,task:'other'}]),undefined);
   assert.equal(blockedReview(goal,job,[]),undefined);
+});
+
+test('主聊原卡片只显示当前身份，重复轮询保留草稿，换题重置，答后撤下', () => {
+  const request = {id:'q',kind:'question',runId:'r',generation:'g',participantId:'p',workspaceId:'w',conversationId:'c',title:'范围？'};
+  const job = {id:'a',scope:'w',conversation:'c',requests:[request,request]};
+  const other = {...job,id:'b',conversation:'d',requests:[{...request,conversationId:'d'}]};
+  const cards = pendingCards([job,other,{...job,id:'x',archived:true},{...job,id:'y',cancelled:true},
+    {...job,id:'z',scope:'elsewhere'},{...job,id:'old',replacedBy:'a'}]);
+  assert.deepEqual(cards.map(c=>c.item.id),['a','b']);
+  assert.notEqual(cards[0].key,cards[1].key);
+  assert.equal(pendingCards([{...job,version:2}])[0].key,cards[0].key);
+  assert.notEqual(pendingCards([{...job,requests:[{...request,options:[{id:'one',label:'本次'}]}]}])[0].key,cards[0].key);
+  assert.deepEqual(pendingCards([{...job,requests:[]},other]),[cards[1]]);
 });

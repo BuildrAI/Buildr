@@ -78,6 +78,11 @@ export function buildTaskCloseoutNote() {
   return loadTaskCloseoutRules();
 }
 
+const questionGuidance = {
+  title: '需要用户决定时',
+  content: '仅在必要时用原生问题。提问前紧邻发一条简短公开说明，以“决策背景：”开头，说明任务、已核实的进展、为何受阻和必要风险；未知直说。题面写清要决定什么及原因，选项说明具体影响，不代答。',
+};
+
 export function buildMainDispatchPrompt(input: {
   instruction: string;
   pendingReason?: string;
@@ -145,7 +150,7 @@ export function buildMainDispatchPrompt(input: {
   } else if (input.review) {
     sections.push({ title: '本轮边界', content: '独立复核：只读检查，不改动成果。' });
   }
-  return formatDispatchPrompt(input.instruction, kind, sections);
+  return formatDispatchPrompt(input.instruction, kind, [...sections, questionGuidance]);
 }
 
 export function buildFollowDispatchPrompt(input: {
@@ -206,5 +211,5 @@ export function buildFollowDispatchPrompt(input: {
         .join('\n'),
     });
   }
-  return formatDispatchPrompt(input.instruction, kind, sections);
+  return formatDispatchPrompt(input.instruction, kind, [...sections, questionGuidance]);
 }

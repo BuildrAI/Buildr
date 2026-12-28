@@ -118,7 +118,7 @@ export type Job = {
   revision?: string;
   goalRevision: number;
   detail?: string;
-  requests: PendingRequestView[];
+  requests: (PendingRequestView & { progress?: string })[];
   links: NonNullable<ConversationView['taskLinks']>;
   attempts: number;
   closings: number;

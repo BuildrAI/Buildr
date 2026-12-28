@@ -38,7 +38,22 @@ function observe(job: Job, view: ConversationView) {
   }
   job.run = view.run?.id;
   if (job.cleanup) job.cleanup.observedTool ||= view.entries.some(e => e.runId === job.cleanup?.run && e.kind === 'tool');
-  job.requests = view.requests;
+  job.requests = view.requests.map(request => {
+    if (request.kind !== 'question' || request.workspaceId !== job.scope || request.conversationId !== view.id) return request;
+    const prior = job.requests.find(r => r.id === request.id && r.runId === request.runId &&
+      r.generation === request.generation && r.participantId === request.participantId);
+    // Freeze at first observation: later activity may belong to another pending question.
+    if (prior) return { ...request, progress: prior.progress };
+    if (view.requests.filter(r => r.kind === 'question' && r.runId === request.runId).length !== 1) return request;
+    const entry = view.entries.findLast(e => e.runId === request.runId && !e.parentToolId && !e.subagent &&
+      !e.thinking && (e.kind === 'message' || e.role === 'user' || e.id?.startsWith('retired-question-')));
+    if (!entry || entry.role !== 'assistant' || entry.participantId !== request.participantId ||
+        entry.kind !== 'message' || entry.status === 'failed') return request;
+    const text = entry.text.trim();
+    if (!text.startsWith('决策背景：') || request.description?.includes(text) ||
+        (job.requests.some(r => r.runId === request.runId) && entry.sequence <= job.lastSequence)) return request;
+    return { ...request, progress: text.length > 360 ? text.slice(0, 360) + '…' : text };
+  });
   job.links = view.taskLinks ?? [];
   // A tool can mutate external state even if it did not report a file change.
   job.changedFiles ||=
@@ -419,7 +434,7 @@ export async function advance(host: Host, job: Job) {
       if (changed) {
         job.phase = view.requests.length ? 'waiting' : 'running';
         job.detail = view.requests[0]?.title || '正在核对取消收尾。';
-        store.save(job,view.requests.length ? job.detail : undefined);
+        store.save(job);
       }
       return;
     }

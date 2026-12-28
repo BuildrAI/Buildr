@@ -34,7 +34,8 @@ export type Job = {
   version: number;
   phase: string;
   detail?: string;
-  requests: HarnessRequest[];
+  questionTask?: string;
+  requests: (HarnessRequest & { progress?: string })[];
   links: { workspaceId: string; taskId: string }[];
   paused?: boolean;
   canRecheck?: boolean;

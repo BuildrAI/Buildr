@@ -153,7 +153,10 @@ export function createAssistant(
   }
   function view(before?: number) {
     const { messages, jobs, pending, earlier, thinking } = store.view(before);
-    const titles = goals.titles([...new Set(messages.flatMap(m => [m.goal, m.input?.goal].filter((id): id is string => !!id)))]);
+    const titles = goals.titles([...new Set([
+      ...messages.flatMap(m => [m.goal, m.input?.goal].filter((id): id is string => !!id)),
+      ...jobs.filter(j => j.requests.length).map(j => j.goal),
+    ])]);
     return {
       messages: messages.map(({ input, lastError: _lastError, ...event }) => ({
         ...event,
@@ -192,6 +195,9 @@ export function createAssistant(
           ...job
         }) => ({
           ...job,
+          questionTask: job.requests.some(r => r.kind === 'question')
+            ? [titles.get(job.goal), priorRequest ? priorAssignment : assignment].filter((text, i, all) => text && text !== job.title && all.indexOf(text) === i)
+                .map(text => text!.length > 180 ? text!.slice(0, 180) + '…' : text).join(' · ') : undefined,
           canRecheck:
             job.executionCompleted &&
             !job.paused &&
@@ -371,7 +377,7 @@ export function createAssistant(
       const req = job.requests.find((r) => r.id === input.request);
       requireThat(
         input.action === 'reply' &&
-          !job.stopping &&
+          !job.stopping && !job.cancelled && !job.replacedBy &&
           req &&
           job.conversation &&
           req.conversationId === job.conversation &&
@@ -383,7 +389,7 @@ export function createAssistant(
       const c = (await connect()).conversations;
       const current = await c.read(job.scope, job.conversation);
       requireThat(
-        current.revision === job.revision &&
+        current.revision === job.revision && store.get(job.id).version === job.version &&
           current.requests.some(
             (r) =>
               r.id === req.id &&
@@ -394,13 +400,21 @@ export function createAssistant(
         '原问题已变化，未提交回答。',
         409,
       );
-      await c.reply(job.scope, job.conversation, req.id, {
+      const after = await c.reply(job.scope, job.conversation, req.id, {
         expectedRevision: job.revision,
         runId: req.runId,
         participantId: req.participantId,
         generation: req.generation,
         answer: input.answer,
       });
+      // Retire only the confirmed card. Leave revision and new entries for normal polling.
+      if (after?.id === job.conversation && after.workspaceId === job.scope &&
+          !after.requests.some(r => r.id === req.id) && store.get(job.id).version === job.version) {
+        job.requests = job.requests.filter(r => r.id !== req.id);
+        job.detail = job.requests[0]?.title || '已回答，正在核对执行状态。';
+        if (!job.requests.length && job.phase === 'waiting' && !after.pendingSend) job.phase = 'running';
+        store.save(job);
+      }
     }
     return { id: job.id };
   }

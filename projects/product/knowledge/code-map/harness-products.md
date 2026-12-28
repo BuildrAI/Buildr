@@ -26,7 +26,7 @@
 [助手的协作方式](../docs/flows/development-bot-handoff.md)由网页宿主组合，不属于独立 Harness 的工程任务管理。以下路径相对产品根。
 
 - **组合入口**
-  - [助手页面](../../services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx)：主聊、截图、两项模型设置及原问题；通过 [Harness 宿主接口](../../services/buildr-harness-web/src/integration/ConversationHost.tsx) 固定入口，从[会话组件公开入口](../../services/buildr-harness-web/src/conversation.ts)复用选模器。
+  - [助手页面](../../services/buildr-web/src/features/workbench/assistant/AssistantSurface.tsx)：主聊、截图、两项模型设置及原问题；[主聊卡片](../../services/buildr-web/src/features/workbench/assistant/assistant-view-state.ts)按执行身份去重，随原问题展示目标、分工及同轮公开决策说明，不另发长期通知；通过 [Harness 宿主接口](../../services/buildr-harness-web/src/integration/ConversationHost.tsx) 固定入口，从[会话组件公开入口](../../services/buildr-harness-web/src/conversation.ts)复用选模器。
   - [目标面板](../../services/buildr-web/src/features/workbench/assistant/GoalPanel.tsx)和[工程证据](../../services/buildr-web/src/features/workbench/assistant/EngineeringEvidence.tsx)：复用[原开发工作台](../../services/buildr-web/src/features/workbench/pages/DevelopmentWorkbenchPage.tsx)的筛选、编辑、决策和验收，在总览、任务、资料、进展中呈现真实记录。
 - **工作台应用**
   - [工作台接口](../../services/buildr/src/modules/workbench/interfaces/development-workbench.ts)和[调度入口](../../services/buildr/src/modules/workbench/application/assistant.ts)：校验网页读写权限，收件并按原身份控制执行。[任务归属](../../services/buildr/src/modules/workbench/application/assistant-routing.ts)根据原任务、资料、要求和目标关联核对每项去向，不使用页面筛选。

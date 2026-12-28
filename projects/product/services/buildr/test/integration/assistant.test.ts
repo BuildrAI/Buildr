@@ -109,6 +109,10 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
     },
     async reply(_: string, id: string, req: string, answer: any) {
       calls.push({ id, req, answer });
+      const view = views.get(id);
+      view.requests = view.requests.filter((r: any) => r.id !== req);
+      view.revision = randomUUID();
+      return structuredClone(view);
     },
     async stopAll(_: string, id: string, body: any) {
       calls.push({ id, ...body });
@@ -327,6 +331,41 @@ test('首次提交回执丢失后重启按原请求对账，结果只交付一�
   assert.equal(recovered.view().jobs[0].phase, 'delivered');
   assert.equal(calls.length, 1);
   assert.equal(recovered.view().messages.filter((e) => e.text === '第 3 节有依据。').length, 1);
+});
+test('主聊按任务展示当轮决策背景，重复观察不播报，换题与回答撤下旧说明', async t => {
+  const {app, scope, other, controls, action, input, steps, calls, views} = fixture(t);
+  controls.actions = [action(), action(other)];
+  app.accept(input('分别检查', [scope,other]));
+  await steps(2);
+  assert.match(calls[0].text,/决策背景：.*进展.*风险/);
+  const before = app.view().messages.length;
+  for (const v of views.values()) {
+    const identity = {runId:v.run.id, participantId:'p', generation:'g'};
+    v.requests = [{...identity,id:'same',kind:'question',title:'发布吗？',description:'发布后外部可见',workspaceId:v.workspaceId,conversationId:v.id}];
+    const message = {...identity,role:'assistant',kind:'message',sequence:2,text:'决策背景：已检查'+v.workspaceId};
+    v.entries.push(message,{...message,sequence:3,thinking:true,text:'决策背景：私有'},
+      {...message,sequence:4,runId:'other',text:'决策背景：旧轮'});
+    v.revision = randomUUID();
+  }
+  await steps(3);
+  const [a,b] = app.view().jobs;
+  for (const job of [a,b]) {
+    assert.equal(job.questionTask,'完善说明');
+    assert.equal(job.requests.length,1);
+    assert.equal(job.requests[0].progress,'决策背景：已检查'+job.scope);
+  }
+  assert.equal(app.view().messages.length,before);
+  const v = views.get(a.conversation!);
+  v.requests[0] = {...v.requests[0],id:'new',title:'改为内部发布？',description:''};
+  v.revision = randomUUID();
+  await assert.rejects(app.control({action:'reply',id:a.id,version:a.version,request:'same',answer:'旧'}),/已变化/);
+  await steps(2);
+  const updated = app.view().jobs.find(j => j.id === a.id)!;
+  assert.equal(updated.requests[0].progress,undefined);
+  await app.control({action:'reply',id:a.id,version:updated.version,request:'new',answer:'否'});
+  assert.equal(calls.at(-1).id,a.conversation);
+  assert.equal(app.view().jobs.find(j => j.id === a.id)!.requests.length,0);
+  assert.deepEqual(app.view().jobs.find(j => j.id === b.id)!.requests,b.requests);
 });
 test('审批仅允许原卡片，等待不扣次数，过期不答复', async (t) => {
   const { app, steps, calls, input, views } = fixture(t);
