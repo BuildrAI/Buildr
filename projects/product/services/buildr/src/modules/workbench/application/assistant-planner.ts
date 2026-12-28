@@ -1,3 +1,4 @@
+import { beginControl, settleControl, controlRules, controlIntent, type Control } from './assistant-control.ts';
 import { readReport, readingRules } from './assistant-reading.ts';
 import { applyRestore, restoreCandidates, restoreContext, type Restore } from './assistant-restore.ts';
 import { buildMainDispatchPrompt } from './assistant-dispatch-prompt.ts';
@@ -85,8 +86,8 @@ function context(
   const goal = input.goal ? goals.read(input.goal) : undefined;
   if (goal) requireThat(goal.revision === input.goalRevision, '目标已变化，未采用旧版本派发。请核对最新目标。', 409);
   const canRestore = batch.length === 1 && !later.length && restoreContext(input);
-  const questionRule = goal?.attention?.kind === 'decision' || (!goal || isGoalHint(input)) && input.catalog
-    ? '先核对本批用户原话是否已回答或纠正此前的待决要求。仅当本批用户指令明确取代整个待决问题并派发时附 supersedes:{goal:目标ID,revision:版本号,message:本批对应消息ID}，消息列入 instructionIds。无关追加、引用、审批不得解除。\n' : '';
+  const questionRule = (controlIntent(input) ? controlRules + '\n' : '') + (goal?.attention?.kind === 'decision' || (!goal || isGoalHint(input)) && input.catalog
+    ? '先核对本批用户原话是否已回答或纠正此前的待决要求。仅当本批用户指令明确取代整个待决问题并派发时附 supersedes:{goal:目标ID,revision:版本号,message:本批对应消息ID}，消息列入 instructionIds。无关追加、引用、审批不得解除。\n' : '');
   const reserve = publicAnswer === undefined ? promptReserve :
     Math.max(promptReserve, Buffer.byteLength(rules + plan + questionRule + loadGoalCloseoutRules()) + 32);
   const budget = modelBudget(model) - reserve - (canRestore ? Buffer.byteLength(restoreRules) + 24 : 0);
@@ -464,7 +465,7 @@ function prepareJobs(
   goals: Goals,
   batch: Event[],
   actions: Action[],
-  ctx: ReturnType<typeof context>,
+  ctx: Pick<ReturnType<typeof context>, 'focus' | 'jobs' | 'revisions'> & { data: Pick<ReturnType<typeof context>['data'], 'instructions' | 'workspaceNames'> },
   existing: Job[],
   readInstructions: AssistantStore['instructions'],
   options?: { finish?: boolean; resolvedGoal?: string },
@@ -600,6 +601,7 @@ export async function planBatch(
   goals: Goals,
   port: AssistantPort,
   restore: Restore,
+  control: Control,
   names: Record<string, string> = {},
   descriptions: Record<string, string> = {},
 ) {
@@ -608,6 +610,21 @@ export async function planBatch(
   const batch = batchOf(events),
     first = batch[0]!,
     input = first.input!;
+  if (first.control) {
+    return settleControl(store, goals, control, first, stamp, next => {
+      const job = store.get(next.id);
+      const goal = goals.read(job.goal);
+      requireThat(job.goal === next.goal && job.version === next.version && goal.revision === next.revision && !job.stopping && !job.replacedBy &&
+        !job.paused && !job.cancelled && !job.archived, '原任务已变化。', 409);
+      input.instructionGoal = goal.id;
+      const action: Action = { kind:'continue', goal:goal.id, task:job.id, scope:job.scope, title:job.title, expected:goal.expected, brief:next.brief };
+      return prepareJobs(goals, [first], [action], {
+        focus: goal.id, jobs:new Map([[job.id, job]]), revisions:new Map([[goal.id, goal.revision]]),
+        data:{instructions:store.instructions(goal.id), workspaceNames:names},
+      }, store.jobs(), store.instructions, {resolvedGoal: next.resolved ? goal.id : undefined});
+    });
+  }
+  const intent = controlIntent(input);
   if (first.retryAt && first.retryAt > Date.now() && events.length === 1) return;
   delete first.retryAt;
   let activeModel: CatalogModel | undefined;
@@ -619,7 +636,7 @@ export async function planBatch(
     const later = events.slice(batch.length);
     const windows = port.windows ?? assistantWindows();
     answer = first.answered ? store.events([`answer:${first.id}`])[0]!.text : undefined;
-    const direct = input.mode === 'chat' || (!input.catalog && !input.scopes.length) || (!input.executor && !restoreContext(input));
+    const direct = input.mode === 'chat' || (!input.catalog && !input.scopes.length) || (!input.executor && !restoreContext(input) && !intent);
     const guidance =
       input.mode === 'chat'
         ? '本条只在主聊阅读，不派发。'
@@ -631,8 +648,8 @@ export async function planBatch(
     if (!first.answered) {
       const ctx = context(store, goals, batch, model, later, names, windows, descriptions);
       const body = payload(ctx.data);
-      const done = port.activity?.('answer');
-      const generated = await generate(
+      const done = intent ? undefined : port.activity?.('answer');
+      const generated = intent ? '收到，我先核对控制对象和当前状态。' : await generate(
         port,
         model,
         input.assistant,
@@ -656,7 +673,7 @@ export async function planBatch(
         !store.batch(stamp, batch, direct, () => [], {
           id: `answer:${first.id}`,
           role: 'assistant',
-          text, readings,
+          text: answer, readings,
           scopes: input.scopes,
           goal: isGoalHint(input) ? undefined : input.goal,
           task: input.task,
@@ -685,6 +702,32 @@ export async function planBatch(
       : result?.lifecycle
         ? [result.lifecycle]
         : [];
+    if (result?.control != null) {
+      try {
+        requireThat(events.length === 1 && !result.restore && !rawLifecycles.length && !result.question &&
+          !result.answerOnly && !result.holdTasks?.length, '请单独明确要控制的工作。', 409);
+        const actions: Action[] = result.actions ?? [];
+        validate(actions, input, decision);
+        const a = actions[0];
+        const job = a?.task && decision.jobs.get(a.task);
+        requireThat(!a || (actions.length === 1 && a.kind === 'continue' && job && !job.stopping && !job.replacedBy &&
+          job.goal !== result.control.goal && !input.files && !input.file && /继续|接续|续办|推进|\bcontinue\b/i.test(input.text) &&
+          store.get(job.id).version === job.version && goals.read(job.goal).revision === decision.revisions.get(job.goal)),
+          '仅可同时接续另一明确的原任务。', 409);
+        const r = result.supersedes;
+        requireThat(!r || (job && r.goal === job.goal && r.message === first.id && r.revision === decision.revisions.get(job.goal) &&
+          result.instructionIds?.includes(first.id) && goals.read(job.goal).attention?.kind === 'decision'), '未核实原决定。', 409);
+        await beginControl(store, goals, control, first, stamp, result.control, decision.jobs, decision.revisions,
+          job && a ? {id: job.id, goal:job.goal, version: job.version, revision: decision.revisions.get(job.goal)!, brief:a.brief, resolved: !!r} : undefined);
+      } catch (error) {
+        store.batch(stamp, [first], true, () => [], {text: diagnostic(error) + '未继续派发，请核对任务状态。'});
+      }
+      return;
+    }
+    if (intent && (!result?.question || result.actions?.length) && !result?.restore && /目标|任务|跟进/.test(input.text)) {
+      store.batch(stamp, [first], true, () => [], {text:'未取得明确控制决定，未发起操作。请指定目标或任务。'});
+      return;
+    }
     if (result?.restore != null) {
       await applyRestore(store, restore, batch, stamp, decision.data.restorable ?? [], result,
         !result.lifecycle && !rawLifecycles.length && !later.length && batch.length === 1);

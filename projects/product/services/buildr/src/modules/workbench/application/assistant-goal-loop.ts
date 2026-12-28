@@ -1,3 +1,4 @@
+import { blocksGoal } from '../domain/assistant.ts';
 import { readingRules, readReport } from './assistant-reading.ts';
 import { archiveGoal } from './assistant-archive.ts';
 import { randomUUID } from 'node:crypto';
@@ -55,7 +56,7 @@ const goalRules = `补充不撤销旧要求。逐项对照原话、持续要求�
 export async function reviewGoal(host: Host, trigger: Job) {
   const { store, goals, port } = host;
   const inbox = store.inbox();
-  if (inbox.events.length) return;
+  if (blocksGoal(inbox.events, trigger.goal)) return;
   const jobs = store.jobs().filter((j) => j.goal === trigger.goal);
   const roster = jobs.filter((j) => !j.archived && !j.cancelled && !j.replacedBy);
   const lifecycle = roster.find((j) => j.lifecycle)?.lifecycle;

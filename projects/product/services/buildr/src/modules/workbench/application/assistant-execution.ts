@@ -1,3 +1,4 @@
+import { blocksGoal } from '../domain/assistant.ts';
 import { randomUUID } from 'node:crypto';
 import type { ConversationView } from '@buildr-ai/buildr-harness';
 import type { Job } from './assistant-contract.ts';
@@ -122,7 +123,7 @@ async function send(host: Host, job: Job) {
     }
   }
   const inbox = store.inbox();
-  if (inbox.events.length) return;
+  if (blocksGoal(inbox.events, job.goal)) return;
   requireThat(!store.superseded(job, new Set(job.lifecycle?.coveredSources)), '本批之后收到新的相关要求，旧决定未派发，请按最新要求核对。');
   const goal = goals.read(job.goal);
   requireThat(
@@ -234,7 +235,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
     .filter((item) => item.goal === job.goal && !item.archived && !item.replacedBy && !item.cancelled);
   if (
     !siblings.every((item) => item.phase === 'delivered' && !item.paused && !item.stopping) ||
-    store.inbox().events.length
+    blocksGoal(store.inbox().events, job.goal)
   )
     return;
   // A pause can end, or the last outstanding job can disappear, without a new receipt.
@@ -278,7 +279,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
     )
       return;
     const inbox = store.inbox();
-    if (inbox.events.length) return;
+    if (blocksGoal(inbox.events, job.goal)) return;
     const id = randomUUID();
     store.settle(
       inbox.stamp,

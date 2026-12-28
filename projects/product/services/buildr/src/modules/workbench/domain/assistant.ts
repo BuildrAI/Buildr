@@ -33,8 +33,20 @@ export function isGoalHint(input: Input) {
   return !!input.goal && !!input.catalog && input.mode === 'auto' && !input.task && !input.material &&
     !input.file && !input.files?.length && !input.attachmentIds?.length && !input.previousTasks;
 }
+// Once the planner has claimed a cancellation, only those two goals depend on its receipt.
+export function blocksGoal(events: Event[], goal: string) {
+  return events.some(({control}) => !control || control.goal === goal || control.next?.goal === goal);
+}
 export type Reading = {title:string;path:string;after?:string;dense?:boolean} | {title:string;markdown:string};
+export type WorkControl = {
+  goal: string;
+  revision: number;
+  whole: boolean;
+  tasks: Pick<Job, 'id' | 'conversation' | 'run'>[];
+  next?: { id: string; goal: string; version: number; revision: number; brief: string; resolved: boolean };
+};
 export type Event = {
+  control?: WorkControl;
   readings?: Reading[];
   reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };
   quote?: string;

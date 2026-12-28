@@ -112,6 +112,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
     },
     async stopAll(_: string, id: string, body: any) {
       calls.push({ id, ...body });
+      if (controls.lostStop) throw new Error('lost stop receipt');
     },
   };
   const port: any = {
@@ -159,6 +160,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
         return JSON.stringify({
           supersedes: controls.supersedes,
           answerOnly: controls.answerOnly,
+          control: controls.control,
           restore: controls.restore,
           lifecycle:controls.lifecycle,
           lifecycles:controls.lifecycles,
@@ -3824,3 +3826,108 @@ for (const scenario of ['clear', 'replace', 'gap', 'unrelated', 'manual', 'stale
     else if (scenario === 'race') assert.equal(current.attention?.reason, '新的人工决定');
     else assert.deepEqual(current.attention, original.attention);
   });
+
+test('主聊取消重复目标后才接续原任务，重启只观察停止一次', async t => {
+  const {app,input,action,steps,controls,calls,views,goals,open} = fixture(t);
+  app.accept(input('原任务'));
+  await steps(2);
+  const original = app.view().jobs[0]!;
+  app.accept(input('重复工作'));
+  await steps(2);
+  const duplicate = app.view().jobs.find(j => j.id !== original.id)!;
+  const message = {...input('在原目标和任务继续推进，取消新目标和任务', []),routing:'task' as const};
+  controls.control = {action:'cancel', message:message.id, goal:duplicate.goal};
+  controls.actions = [{...action(), kind:'continue', goal:original.goal, task:original.id}];
+  app.accept(message);
+  await steps(2);
+  assert.equal(calls.length,3);
+  assert.equal(calls[2].id,duplicate.conversation);
+  assert.equal(goals.read(duplicate.goal).status,'active');
+  const restarted = open();
+  await restarted.step();
+  assert.equal(calls.length,3);
+  const v = views.get(duplicate.conversation!);
+  v.run.status='stopped'; v.revision=randomUUID();
+  for(let n=0;n<3;n++) await restarted.step();
+  assert.equal(goals.read(duplicate.goal).status,'abandoned');
+  assert.ok(v.archived);
+  assert.equal(calls.length,4);
+  assert.equal(restarted.view().jobs.find(j=>j.id===original.id)?.conversation,original.conversation);
+});
+
+test('主聊控制核对授权、暂停恢复跟进和单项取消，不关闭目标', async t => {
+  const {app,input,steps,controls,calls,views,goals} = fixture(t);
+  app.accept(input()); await steps(2);
+  const job = app.view().jobs[0]!;
+  controls.actions=[];
+  async function request(text:string, action:string) {
+    const message=input(text);
+    controls.control={action,message:message.id,goal:job.goal,task:job.id};
+    app.accept(message); await steps(2);
+  }
+  await request('不要取消任务','cancel');
+  await request('为什么取消任务？','cancel');
+  await request('暂停任务跟进','pause');
+  assert.ok(app.view().jobs[0]?.paused);
+  await request('恢复任务跟进','resume');
+  assert.ok(!app.view().jobs[0]?.paused);
+  assert.equal(calls.length,1);
+  await request('取消这个任务','cancel');
+  assert.equal(calls.length,2);
+  views.get(job.conversation!).run.status='stopped';
+  await steps(2);
+  assert.ok(app.view().jobs[0]?.cancelled);
+  assert.equal(goals.read(job.goal).status,'active');
+});
+
+test('停止回执丢失不重发，用户改变要求后不再关闭目标', async t => {
+  const {app,input,steps,controls,calls,views,goals} = fixture(t);
+  app.accept(input()); await steps(2);
+  const job = app.view().jobs[0]!;
+  controls.actions=[];
+  controls.lostStop=true;
+  const request=input('取消这个目标');
+  controls.control={message:request.id,action:'cancel',goal:job.goal};
+  app.accept(request); await steps(3);
+  assert.equal(calls.length,2);
+  assert.ok(app.view().jobs[0]?.stopping);
+  app.accept({...input('先不要关闭目标'),mode:'chat'});
+  await steps(2);
+  views.get(job.conversation!).run.status='stopped';
+  await steps(3);
+  assert.equal(calls.length,2);
+  assert.equal(goals.read(job.goal).status,'active');
+});
+
+test('模型不能扩大单项取消范围，也不能跳过取消只派发', async t => {
+  const {app,input,steps,controls,calls,action,goals} = fixture(t);
+  app.accept(input()); await steps(2);
+  const job = app.view().jobs[0]!;
+  for (const text of ['取消这个任务','修复取消任务功能','取消这个目标，继续原任务']) {
+    const request=input(text);
+    controls.control=text.startsWith('取消这个目标') ? undefined : {message:request.id,action:'cancel',goal:job.goal};
+    controls.actions=controls.control ? [] : [{...action(),kind:'continue',goal:job.goal,task:job.id}];
+    app.accept(request); await steps(2);
+  }
+  assert.equal(calls.length,1);
+  assert.equal(goals.read(job.goal).status,'active');
+});
+
+test('主聊跨空间取消目标，所有会话停止后才关闭', async t => {
+  const {app,input,steps,controls,calls,views,action,scope,other,goals} = fixture(t);
+  const ask = (text:string) => ({...input(text,[]),routing:'task' as const});
+  controls.actions=[action(scope),action(other)];
+  app.accept(ask('检查两处文档')); await steps(2);
+  const [a,b]=app.view().jobs;
+  const request=ask('取消整个目标');
+  controls.actions=[];
+  controls.control={message:request.id,action:'cancel',goal:a.goal};
+  app.accept(request); await steps(2);
+  assert.equal(calls.length,4);
+  views.get(a.conversation!).run.status='stopped'; await steps(2);
+  assert.equal(goals.read(a.goal).status,'active');
+  assert.ok(!views.get(a.conversation!).archived);
+  views.get(b.conversation!).run.status='stopped'; await steps(2);
+  assert.equal(goals.read(a.goal).status,'abandoned');
+  assert.ok(views.get(b.conversation!).archived);
+});

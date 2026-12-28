@@ -1,3 +1,4 @@
+import { blocksGoal } from '../domain/assistant.ts';
 import { assistantWindows } from './assistant-window.ts';
 import { validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
 import { workTaskId } from './development-workbench.ts';
@@ -233,7 +234,7 @@ export function createAssistant(
     }
     return goal;
   }
-  async function control(input: AssistantAction) {
+  async function control(input: AssistantAction, currentInput = () => true) {
     requireThat(input && typeof input.id === 'string', '请选择执行任务。');
     const job = store.get(input.id);
     requireThat(job.version === input.version && !job.archived, '执行任务已变化，请核对。', 409);
@@ -298,6 +299,7 @@ export function createAssistant(
       );
       const c = (await connect()).conversations;
       const current = job.conversation ? await c.read(job.scope, job.conversation) : undefined;
+      requireThat(currentInput(), '控制要求已变化。', 409);
       // Stop finalization can advance the revision after the last poll. A cancelled
       // job is no longer polled. Only allow archival of that same terminal run,
       // with no subsequent entries; never relax the guard on a stop or reply.
@@ -432,7 +434,7 @@ export function createAssistant(
         const prepared = activity('thinking');
         planning = ready()
           .finally(prepared)
-          .then((port) => (stopped ? undefined : planBatch(store, goals, port, restore, names(), descriptions())))
+          .then((port) => (stopped ? undefined : planBatch(store, goals, port, restore, control, names(), descriptions())))
           .catch(problem)
           .finally(() => {
             planning = undefined;
@@ -458,7 +460,7 @@ export function createAssistant(
       for (let n = 0; n < jobs.length && polling.size < 4; n++) {
         const job = jobs[cursor++ % jobs.length]!;
         if (polling.has(job.id)) continue;
-        if (job.phase === 'queued' && (inbox.events.length || (!job.conversation && slots-- <= 0))) continue;
+        if (job.phase === 'queued' && (blocksGoal(inbox.events, job.goal) || (!job.conversation && slots-- <= 0))) continue;
         if (!job.stopping && (job.closeout || job.phase === 'blocked') && !inbox.events.length) {
           const last = observed.get(job.id) ?? 0;
           if (Date.now() - last < 30000 && timer) continue;
