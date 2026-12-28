@@ -69,10 +69,12 @@ declare global {
   }
 }
 
-/** Only explicit browser-viewable file URLs opt out of the source reader on desktop. */
-export function browserFileLink(url?: string) {
+/** Preserve encoded filenames and select the viewer before consulting the desktop bridge. */
+export function chatFileTarget(url?: string) {
   if (!url) return null;
   const path = localFilePath(url.split('#', 1)[0]);
-  if (!path || !/\.(?:html?|png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(path)) return null;
-  return {url, path, image: !/\.html?$/i.test(path)};
+  if (!path) return null;
+  if (/\.html?$/i.test(path)) return {kind: 'html' as const, url, path};
+  if (/\.(?:png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(path)) return {kind: 'image' as const, url, path};
+  return null;
 }

@@ -4,7 +4,7 @@ import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 
-const supported = /\.(?:html?|png|jpe?g|gif|webp|avif|bmp|ico)$/i;
+const supported = /\.html?$/i;
 export function browserFile(value: unknown) {
   if (typeof value !== 'string' || !/^file:\/\/(?:localhost)?\/(?!\/)/i.test(value) ||
       /[\\?\x00-\x1f\x7f]|%2f|%5c/i.test(value)) return null;
