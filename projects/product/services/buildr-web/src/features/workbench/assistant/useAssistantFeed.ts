@@ -11,7 +11,7 @@ function highlightMessage(node: HTMLElement) {
     { opacity: reduced ? [1, 1] : [0, 1, 0] },
     {
       pseudoElement: '::before',
-      duration: reduced ? 1400 : 360,
+      duration: reduced ? 1400 : 800,
       iterations: reduced ? 1 : 2,
       easing: 'ease-in-out',
     },
