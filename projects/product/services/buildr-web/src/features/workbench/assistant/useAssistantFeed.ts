@@ -7,10 +7,14 @@ import { locateFeed, type Destination, mergeFeed, type Page } from './feed-pages
 function highlightMessage(node: HTMLElement) {
   // A one-shot animation cannot restart when a hidden pane becomes visible again.
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const mark = { opacity: 1 };
   return node.animate(
-    reduced ? [mark, mark] : [mark, { ...mark, offset: 0.35, easing: 'ease-out' }, { opacity: 0 }],
-    { pseudoElement: '::before', duration: 1400 },
+    { opacity: reduced ? [1, 1] : [0, 1, 0] },
+    {
+      pseudoElement: '::before',
+      duration: reduced ? 1400 : 360,
+      iterations: reduced ? 1 : 2,
+      easing: 'ease-in-out',
+    },
   );
 }
 
