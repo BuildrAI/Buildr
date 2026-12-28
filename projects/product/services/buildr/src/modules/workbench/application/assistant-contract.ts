@@ -177,9 +177,12 @@ export function incoming(raw: Incoming): Input {
   };
 }
 type Connections = Awaited<ReturnType<AssistantPort['connections']['list']>>['connections'];
+function gemini(m: CatalogModel) {
+  return [m.modelId,m.label].some(value => /(?:^|\/)gemini(?=[\s\d_.-]|$)/i.test(value ?? ''));
+}
 export function compatibleExecutors(m: CatalogModel, connections: Connections) {
   return connections.filter(c => {
-    if (/(^|\/)gemini(?:[-_.]|$)/i.test(m.modelId) && c.id !== 'antigravity') return false;
+    if (gemini(m) && c.id !== 'antigravity') return false;
     if (!c.enabled || !c.configPath || c.sendGate?.state === 'paused' || !c.capabilities.text) return false;
     if (m.sharing?.kind === 'executor-exclusive' && !m.sharing.executors.includes(c.id)) return false;
     const declared = m.executorCompatibility?.find(item => item.connectionId === c.id);
@@ -205,7 +208,7 @@ export function modelBudget(model: CatalogModel) {
 // Reserves space for semantic rules, plan schema, and resource-loaded closeout rules.
 export const promptReserve = 7680;
 export function chatIssue(model: CatalogModel, connection?: string) {
-  if (/(^|\/)gemini(?:[-_.]|$)/i.test(model.modelId) && !nativeChat(model)) return 'Gemini 仅支持通过 Antigravity 使用，请选择 Google AI 账号。';
+  if (gemini(model) && !nativeChat(model)) return 'Gemini 仅支持通过 Antigravity 使用，请选择 Google AI 账号。';
   if (!canGenerate(model) && !(nativeChat(model) && connection === 'antigravity')) return '此账号只能在执行对话中使用。请为主聊选择其他模型。';
   if (modelBudget(model) < promptReserve + 256)
     return `当前窗口只有 ${model.contextWindow} tokens，连短消息也发不出。请另选模型，或在账号设置核对窗口大小（500K 是 50 万）。`;
@@ -241,7 +244,7 @@ export function choice(models: CatalogModel[], pick: Selection, chat = false) {
         (m.sharing?.kind !== 'executor-exclusive' || m.sharing.executors.includes(pick.connection)),
       '所选执行方与模型不兼容。',
     );
-  return chat && nativeChat(selected) ? { ...selected, images: false } : selected;
+  return selected;
 }
 export async function generate(
   port: AssistantPort,

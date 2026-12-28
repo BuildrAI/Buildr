@@ -1,3 +1,4 @@
+import type { IsolatedGenerationInput } from '../../contracts.ts';
 import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -65,7 +66,7 @@ function selectTitleModelId(
 
 /** Isolated auxiliary sessions reject tool events and permission requests. Only titles may downgrade. */
 export async function generateAntigravityAuxiliary(options: {
-  input: ExecutorTitleInput | {identity:string; model:string; reasoningEffort?:string; prompt:string; signal:AbortSignal};
+  input: ExecutorTitleInput | IsolatedGenerationInput;
   configure?: (handle:Pick<ConversationProcessHandle,'client'|'sessionPayload'>,id:string)=>Promise<void>;
   owner: unknown;
   provider: string;
@@ -157,6 +158,7 @@ export async function generateAntigravityAuxiliary(options: {
     });
     auxClient = aux.client;
     auxClientClose = aux.close;
+    if (chat && input.images?.length && !aux.handshake.image) throw new Error('Antigravity 当前会话不支持图片，未发送。');
     input.signal.addEventListener('abort', abortHandler, { once: true });
     if (input.signal.aborted) throw titleAbortError(input.signal);
 
@@ -234,7 +236,7 @@ export async function generateAntigravityAuxiliary(options: {
       Promise.race([
         aux.client.request('session/prompt', {
           sessionId: auxSessionId,
-          prompt: [{ type: 'text', text: promptText }],
+          prompt: [{ type: 'text', text: promptText }, ...(chat ? input.images ?? [] : [])],
         }, timeout),
         streamFault,
       ]),

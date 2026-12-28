@@ -56,7 +56,8 @@
 .ac-route-row>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ac-route-option button{border:0;background:transparent;color:var(--soft-primary,#397d74);font:inherit;cursor:pointer;min-height:32px;min-width:34px;border-radius:6px;justify-content:center}
 .ac-route-option button:hover,.ac-route-option button[aria-expanded=true],.ac-route-option button[aria-pressed=true]{background:var(--ant-color-primary-bg,#e7efec)}
-.ac-row-routes{padding:3px 0 3px 8px;display:grid;gap:2px;white-space:normal;max-height:168px;overflow:auto}
+.ac-row-routes[popover]{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(174px,calc(100vw - 16px));padding:5px;white-space:normal;max-height:min(215px,calc(100dvh - 16px));overflow:auto;overscroll-behavior:contain;border:1px solid var(--soft-line,#d8e1dc);border-radius:10px;background:var(--soft-surface,#fff);box-shadow:0 6px 22px #263b3029;font-size:var(--font-size-body,14px)}
+.ac-row-routes:popover-open{display:grid;gap:2px}
 .ac-row-routes button{justify-content:flex-start;font-weight:400;padding-inline:9px}
 .ac-row-routes small{color:var(--soft-muted,#66736f)}
 .ac-row-routes .anticon{margin-left:auto}

@@ -97,3 +97,17 @@ test('按目标模型排序，不补造兼容连接',()=>{
  assert.equal(ids('anthropic','claude',gateway)[0],'claude-code');
  assert.deepEqual(ids('custom','gpt-6',['dsh']),['dsh']);
 });
+
+test('同族模型按标识选择已兼容的默认连接，独占策略优先于品牌',()=>{
+ const connections=['claude-code','codex','dsh','qoder','qoder-cn','antigravity'].map(id=>({id,enabled:true,configPath:'fixture',capabilities:{text:true}}));
+ const alias=(modelId,label)=>modelHarnesses(connections,{available:true,modelId,label,provider:'magpie'})[0]?.id;
+ assert.equal(alias('qoder-cn/dfmodel','DeepSeek-Flash'),'dsh');
+ assert.equal(alias('qoder-cn/qmodel_latest','Qwen4-Max'),'qoder');
+ const first=(modelId,provider='magpie',sharing)=>modelHarnesses(connections,{available:true,modelId,provider,sharing})[0]?.id;
+ assert.equal(first('openai/GPT-6.3'),'codex');
+ assert.equal(first('deepseek/DeepSeek-V4','custom'),'dsh');
+ assert.equal(first('alibaba/Qwen3.5-Plus'),'qoder');
+ assert.equal(first('Qwen3','native-qoder-cn'),'qoder-cn');
+ assert.equal(first('google/gemini-helium','custom',{kind:'executor-exclusive',executors:['codex']}),undefined);
+ assert.equal(first('Qwen3','custom',{kind:'executor-exclusive',executors:['dsh']}),'dsh');
+});

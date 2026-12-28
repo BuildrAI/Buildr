@@ -133,7 +133,7 @@ export function createAssistant(
             name: m.label,
             window: m.contextWindow,
             inputBudget: modelBudget(m) - promptReserve,
-            images: !nativeChat(m) && m.images,
+            images: m.images && (!nativeChat(m) || connections.some(c => c.id === 'antigravity' && c.capabilities.images && !issue)),
             defaultEffort: m.defaultReasoningEffort,
             defaultServiceTier: m.defaultServiceTier,
             serviceTiers: m.serviceTiers,

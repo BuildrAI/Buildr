@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useLayoutEffect,useEffect,useRef,useState} from 'react';
 import {Button,Input,Popover,Select,Slider} from 'antd';
 import {ControlOutlined,CheckOutlined,DownOutlined,SearchOutlined,ThunderboltFilled,ThunderboltOutlined} from '@ant-design/icons';
 import {filterModelGroups,reasoningEffortLabel,type ModelPickerGroup} from '../lib/model-picker.ts';
@@ -19,8 +19,44 @@ export function ModelPicker({harness,selectedKey,modelLabel,defaultLabel='默认
   const [open,setOpen]=useState(false),[query,setQuery]=useState(''),[modelListOpen,setModelListOpen]=useState(false);
   const [expanded,setExpanded]=useState<string>();
   useEffect(()=>{setExpanded(undefined);},[modelListOpen,query,resetKey]);
-  useEffect(()=>{
-    if(expanded)modelPopup.current?.querySelector('.ac-row-routes')?.scrollIntoView({block:'nearest'});
+  const flyout=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    const menu=flyout.current;
+    const anchor=modelPopup.current?.querySelector<HTMLElement>('.ac-route-row button[aria-expanded=true]');
+    if(!expanded||!menu||!anchor)return;
+    menu.showPopover();
+    const position=()=>{
+      const rect=anchor.getBoundingClientRect();
+      const list=modelPopup.current!.getBoundingClientRect();
+      const {width,height}=menu.getBoundingClientRect();
+      const x=list.right+12+width<=innerWidth-8?list.right+12:
+        list.left-width-12>=8?list.left-width-12:innerWidth-width-8;
+      const y=x<list.right&&x+width>list.left?(rect.bottom+height+12<=innerHeight?rect.bottom+4:rect.top-height-4):rect.top;
+      menu.style.left=`${Math.max(8,x)}px`;
+      menu.style.top=`${Math.max(8,Math.min(y,innerHeight-height-8))}px`;
+    };
+    position();
+    const frame=requestAnimationFrame(position);
+    const dismiss=(event:Event)=>{
+      if(menu.contains(event.target as Node)||anchor.contains(event.target as Node))return;
+      setExpanded(undefined);
+    };
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape')return;
+      event.preventDefault();event.stopPropagation();setExpanded(undefined);anchor.focus({preventScroll:true});
+    };
+    document.addEventListener('pointerdown',dismiss,true);
+    document.addEventListener('scroll',dismiss,true);
+    document.addEventListener('keydown',escape,true);
+    window.addEventListener('resize',position);
+    return()=>{
+      cancelAnimationFrame(frame);
+      document.removeEventListener('pointerdown',dismiss,true);
+      document.removeEventListener('scroll',dismiss,true);
+      document.removeEventListener('keydown',escape,true);
+      window.removeEventListener('resize',position);
+      if(menu.isConnected)menu.hidePopover();
+    };
   },[expanded]);
   // Corner placements flip but do not shift by default; keep menus inside narrow viewports.
   const popupAlign={overflow:{adjustX:true,adjustY:true,shiftX:true}};
@@ -76,7 +112,7 @@ export function ModelPicker({harness,selectedKey,modelLabel,defaultLabel='默认
               onMouseDown={e=>e.preventDefault()} onKeyDown={e=>{if(e.key!=='Escape')e.stopPropagation();}}
               onClick={e=>{e.stopPropagation();setExpanded(shown?undefined:key);}}><ControlOutlined/></button>
           </div>
-          {shown&&<div className="ac-row-routes" role="group" aria-label="Harness" onMouseDown={e=>e.preventDefault()}
+          {shown&&<div ref={flyout} popover="manual" className="ac-row-routes" role="group" aria-label="Harness" onMouseDown={e=>e.preventDefault()}
             onKeyDown={e=>{if(e.key!=='Escape')e.stopPropagation();}} onClick={e=>e.stopPropagation()}>
             {routes.map((route,index)=><button type="button" key={route.id} aria-pressed={key===selectedKey&&route.id===harness.selected}
               onClick={()=>{harness.select(key,route.id);closeModelList();}}>{route.label}{index===0&&<small>默认</small>}

@@ -282,7 +282,14 @@ test('5.1: D7 Google personal account status table, default model enablement, ex
     signal:AbortSignal.timeout(15000),prompt:'isolated answer'};
   assert.match(await h.service.models.generate(request), /isolated answer/);
   await assert.rejects(h.service.models.generate({...request,expectedIdentity:'changed'}),/原生账号/);
-  await h.setControl({scenario:'normal'});
+  const expectedPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC';
+  await h.setControl({expectedPng});
+  const visual = {...request,runId:randomUUID(),imageDataUrls:['data:image/png;base64,'+expectedPng]};
+  assert.equal(await h.service.models.generate(visual), '#008000');
+  await assert.rejects(h.service.models.generate({...visual,imageDataUrls:['data:image/png;base64,YQ==']}));
+  await h.setControl({noImage:true});
+  await assert.rejects(h.service.models.generate({...visual,runId:randomUUID()}),/不支持图片/);
+  await h.setControl({scenario:'normal',noImage:false,expectedPng:null});
 
   // Row 2b: Pro tier -> ready ("Google AI Pro")
   await h.setAuth({

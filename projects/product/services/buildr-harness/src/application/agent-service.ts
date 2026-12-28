@@ -1,3 +1,4 @@
+import { imageBytes } from '../domain/attachment-intake.ts';
 import { HarnessSystemPromptSettings } from './system-prompt.ts';
 import {createProgrammaticAccess} from './programmatic-access.ts';
 import { ProgrammaticPushback } from './programmatic-pushback.ts';
@@ -325,14 +326,30 @@ export function createAgentService(options: AgentServiceOptions) {
             model.sharing?.kind !== 'executor-exclusive' || !model.sharing.executors.includes(harnessId) ||
             model.accountIdentity !== request.expectedIdentity || !request.conversationId || !request.runId ||
             (request.expectedRevision && model.accountRevision !== request.expectedRevision) ||
-            request.serviceTier || request.imageDataUrl || request.imageDataUrls?.length ||
+            request.serviceTier ||
             (request.reasoningEffort && !model.reasoningEfforts?.some(e=>e.id===request.reasoningEffort)))
-          throw new AgentServiceError('agent_model_harness_unavailable','请核对原生账号与模型，此连接主聊仅支持文本。',409);
+          throw new AgentServiceError('agent_model_harness_unavailable','请核对原生账号、模型和推理档位。',409);
+        const urls = request.imageDataUrls ?? (request.imageDataUrl === undefined ? [] : [request.imageDataUrl]);
+        const caps = connections.get(harnessId).capabilities;
+        if (!Array.isArray(urls) || urls.length > 9 || (request.imageDataUrls && request.imageDataUrl !== undefined) ||
+            (urls.length && (!model.images || !caps.images)))
+          throw new AgentServiceError('model_image_invalid','当前模型或连接不支持所选图片，未发送。',409);
+        let total = 0;
+        const images = urls.map(url => {
+          const match = typeof url === 'string' && (total += url.length) <= 32 * 1024 * 1024 &&
+            /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(url);
+          if (!match) throw new AgentServiceError('model_image_invalid','图片格式或大小不符合要求。',400);
+          const mimeType = match[1]!, data = match[2]!;
+          const bytes = imageBytes({mimeType,bytes:Buffer.from(data,'base64')});
+          if (bytes.length > (caps.maxImageBytes ?? 8*1024*1024) || bytes.toString('base64') !== data)
+            throw new AgentServiceError('model_image_invalid','图片过大或编码无效。',400);
+          return {type:'image' as const,mimeType,data};
+        });
         return connections.useProgram(harnessId, async () => {
           const runtime = await connections.runtime(harnessId,undefined,true);
           if (!runtime.generateIsolatedText) throw new AgentServiceError('agent_model_harness_unavailable','此连接无法生成独立答复。',409);
           return runtime.generateIsolatedText({identity:model.accountIdentity,model:model.modelId,reasoningEffort:request.reasoningEffort,
-            prompt:request.prompt,signal:request.signal});
+            prompt:request.prompt,images,signal:request.signal});
         });
       }
       return models.generate(request);

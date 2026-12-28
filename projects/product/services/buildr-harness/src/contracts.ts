@@ -290,6 +290,14 @@ export class ExecutorObservationLost extends Error {
     this.scope = scope;
   }
 }
+export interface IsolatedGenerationInput {
+  identity: string;
+  model: string;
+  reasoningEffort?: string;
+  prompt: string;
+  images?: {type:'image'; mimeType:string; data:string}[];
+  signal: AbortSignal;
+}
 export interface AgentRuntime {
   systemPrompt?: HarnessSystemPromptSnapshot;
   /** Exact adapter configuration metadata; absent means not observed, never inferred. */
@@ -310,7 +318,7 @@ export interface AgentRuntime {
   models(): Promise<AgentModel[]>;
   /** Private fixed-upstream model bridge; never exposed over host HTTP. */
   requestModel?(path: string, init?: RequestInit, expectedIdentity?: string): Promise<Response>;
-  generateIsolatedText?(input: { identity:string; model:string; reasoningEffort?:string; prompt:string; signal:AbortSignal }): Promise<string>;
+  generateIsolatedText?(input: IsolatedGenerationInput): Promise<string>;
   modelIdentity?(): Promise<string>;
   modelQuota?(): Promise<import('./model-access/contracts.ts').ModelQuotaObservation>;
   inspectModelSource?(options?: { forceFresh?: boolean }): Promise<ExecutorModelSourceObservation>;

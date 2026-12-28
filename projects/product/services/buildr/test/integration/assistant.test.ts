@@ -125,6 +125,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
           accountIdentity: 'identity',
           available: true,
           serviceTiers: controls.tiers,
+          provider: controls.provider, sharing: controls.sharing,
           inference: controls.inference,
           contextWindow: controls.window,
           images: controls.images,
@@ -1601,6 +1602,23 @@ test('未指定空间时仍能读附件，越界编号或跨空间转交不能�
   await steps(3);
   assert.equal(calls.length, 0);
   assert.equal(app.view().jobs.length, 0);
+});
+
+test('Google 原生主聊按连接和目录声明看图，上传字节送入选定连接', async t=>{
+  const {app,input,controls,steps}=fixture(t);
+  const capabilities={text:true,images:false};
+  Object.assign(controls,{images:true,imagesSeen:[],generatedAgents:[],provider:'native-antigravity',inference:'none',
+    sharing:{kind:'executor-exclusive',executors:['antigravity']},connections:[{id:'antigravity',enabled:true,configPath:'fixture',modelPolicy:{native:{sourceProviders:['native-antigravity'],binding:'account-identity'}},capabilities}]});
+  assert.equal((await app.choices()).models[0].images,false);
+  capabilities.images=true;
+  assert.equal((await app.choices()).models[0].images,true);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC','base64');
+  const id=randomUUID(), req=input('查看图片',[]);
+  app.upload(id,'test.png','image/png',png,png.length);
+  app.accept({...req,mode:'chat',assistant:{...req.assistant,connection:'antigravity'},attachmentIds:[id]});
+  await steps(2);
+  assert.deepEqual(controls.imagesSeen[0],['data:image/png;base64,'+png.toString('base64')]);
+  assert.deepEqual([...new Set(controls.generatedAgents)],['antigravity']);
 });
 
 test('独立上传绑定一次：缩图和长文片段用于双通道，执行读取同一原件', async (t) => {

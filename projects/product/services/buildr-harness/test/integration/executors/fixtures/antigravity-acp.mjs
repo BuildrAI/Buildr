@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Sanitized Antigravity CLI (agy 1.5.8) ACP fixture: newline-delimited JSON-RPC over stdio, no network, no real credentials.
+import { inflateSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -308,6 +309,13 @@ async function runPrompt(id, params) {
   }
   const parts = Array.isArray(params.prompt) ? params.prompt : [];
   const text = parts.filter(part => part?.type === 'text').map(part => String(part.text ?? '')).join('');
+  let pixel;
+  if (control().expectedPng) {
+    const image = parts.find(part => part.type === 'image');
+    if (image?.mimeType !== 'image/png' || image.data !== control().expectedPng) return fail(id,-32602,'wrong image bytes');
+    // Controlled 1x1 RGB PNG, one IDAT chunk and filter 0.
+    pixel = inflateSync(Buffer.from(image.data,'base64').subarray(41,53)).subarray(1).toString('hex');
+  }
   const imageCount = parts.filter(part => part?.type === 'image').length;
   const activeScenario = scenario();
   appendLog('fixture-prompts.jsonl', { sessionId, text, imageCount });
@@ -384,7 +392,7 @@ async function runPrompt(id, params) {
   if (activeScenario === 'background-supplement' && !text.includes('[[buildr:background-continuation]]')) {
     if (control().supplementDelay) await new Promise(resolve => setTimeout(resolve, control().supplementDelay));
     if (turnState.cancelled) return;
-    const finalText = `后台追加已执行：${text}（图片 ${imageCount}）${turnState.steers.map(item => item.text).join(' / ')}`;
+    const finalText = pixel ? `#${pixel}` : `后台追加已执行：${text}（图片 ${imageCount}）${turnState.steers.map(item => item.text).join(' / ')}`;
     notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk',
       messageId: `msg-${randomUUID()}`, content: { type: 'text', text: finalText } } });
     appendTranscript(sessionId, { type: 'turn_complete', promptId: userMessageId,
@@ -1102,7 +1110,7 @@ function handleMessage(message) {
         loadSession: true,
         promptCapabilities: activeScenario === 'missing-prompt-capability'
           ? undefined
-          : { image: true, audio: false, embeddedContext: true },
+          : { image: !control().noImage, audio: false, embeddedContext: true },
         sessionCapabilities,
         auth: { logout: {} },
         _meta: {

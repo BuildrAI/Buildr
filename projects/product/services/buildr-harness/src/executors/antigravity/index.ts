@@ -1,3 +1,4 @@
+import type { IsolatedGenerationInput } from '../../contracts.ts';
 import { antigravityModelVariant } from '../../domain/antigravity-model.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -2482,7 +2483,7 @@ export class AntigravityRuntime implements AntigravityAccountInspectorRuntime {
     return undefined;
   }
 
-  async generateIsolatedText(input: {identity:string; model:string; reasoningEffort?:string; prompt:string; signal:AbortSignal}) {
+  async generateIsolatedText(input: IsolatedGenerationInput) {
     if (this.closedFlag) throw new Error('agent_transport_closed');
     return generateAntigravityAuxiliary({
       input, owner:this, provider:PROVIDER, configRoot:this.configRoot, bindingIdentity:this.bindingIdentity,
