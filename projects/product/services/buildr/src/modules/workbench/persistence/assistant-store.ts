@@ -541,6 +541,7 @@ export function assistantStore(root: () => string) {
       beforeSave?: () => void,
       background?: ReadonlySet<string>,
       reported: ExecutionReceipt[] = [],
+      onlyUnreported = false,
     ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
@@ -559,6 +560,10 @@ export function assistantStore(root: () => string) {
           })
         )
           return false;
+        if (onlyUnreported) {
+          if (reported.some(r => db.prepare('SELECT 1 FROM assistant_reports WHERE task=? AND conversation=? AND run=?')
+            .get(r.task, r.conversation, r.run))) return false;
+        }
         beforeSave?.();
         for (const job of updates) save(db, job);
         if (note.text) {

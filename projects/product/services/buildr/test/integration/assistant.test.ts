@@ -3931,3 +3931,53 @@ test('主聊跨空间取消目标，所有会话停止后才关闭', async t => 
   assert.equal(goals.read(a.goal).status,'abandoned');
   assert.ok(views.get(b.conversation!).archived);
 });
+
+test('双角色按预算重载结果，保留原话和当前回报，不改变历史来源索引', async () => {
+  const { resultWindow } = await import('../../src/modules/workbench/application/assistant-window.ts');
+  for (const source of ['goal_review', 'goal_report']) {
+    const data = { source, original: [{text:'撤回写入授权'}], tasks:[{receipt:{assignment:'只读', final:'本次原文'}}],
+      previousReceipts:[{feedback:'已答复',excerpt:'历史'.repeat(500)}, {excerpt:'未报告'}] };
+    const small = resultWindow('规则', data, 800);
+    assert.ok(small.compact && Buffer.byteLength(small.prompt) <= 800);
+    const checkpoint = JSON.parse(small.prompt.split('\n').at(-1)!);
+    assert.deepEqual(checkpoint.tasks, data.tasks);
+    assert.deepEqual(checkpoint.original, data.original);
+    assert.equal(checkpoint.previousReceipts[1].excerpt, '未报告');
+    assert.equal(resultWindow('规则', data, 8000).prompt, '规则\n' + JSON.stringify(data));
+  }
+});
+
+for (const legacy of [false, true]) test(`必要证据超限，原轮只反馈一次，重启不重派：legacy=${legacy}`, async t => {
+  const { root, app, input, steps, views, controls, open, calls, goals, prompts } = fixture(t);
+  const request = input('只读对照两种投标方式');
+  app.accept(request);
+  await steps(2);
+  const v = [...views.values()][0];
+  const original = '逐笔对照'.repeat(9000) + '末尾证据';
+  controls.finals = { [v.run.id]: original };
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  const store = assistantStore(() => root);
+  const id = app.view().jobs[0].id;
+  const goal = goals.read(store.get(id).goal);
+  goals.update(goal.id, {expectedRevision:goal.revision,attention:{kind:'decision',reason:'另待确认'}});
+  await steps(1);
+  const job = store.get(id);
+  assert.equal(job.phase, 'checking');
+  if (legacy) {
+    const detail = '已停止自动跟进。目标证据超过模型窗口，保留原回报，请分项核对。 请核对原结果。';
+    store.save({...job,phase:'blocked',checkedRun:job.run,detail}, detail);
+  } else await steps(1);
+  for (const instance of [open(),open()]) {
+    await instance.step();
+    const messages = instance.view().messages.filter(m => m.role === 'assistant' && m.readings?.length);
+    assert.equal(messages.length,1);
+    assert.equal(messages[0].quoteId,request.id);
+    assert.match(messages[0].text,/执行已完成/);
+    assert.deepEqual(messages[0].readings,[{title:`${job.title} · 执行原文`,markdown:original}]);
+    assert.equal(store.reportHistory(goal.id,[id]).length,1);
+    assert.equal(goals.read(goal.id).attention?.reason,'另待确认');
+  }
+  assert.equal(calls.length,1);
+  assert.equal(prompts.length,2);
+});

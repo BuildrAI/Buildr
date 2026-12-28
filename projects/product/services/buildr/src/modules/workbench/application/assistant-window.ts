@@ -82,6 +82,9 @@ export function assistantWindows(history?: {
         hitRate: s.reportedInput ? s.cached / s.reportedInput : null,
       }]));
     },
+    result(role: Role, compact: boolean) {
+      emit({ kind: 'window', role, reason: compact ? 'budget' : 'refill', compact });
+    },
     record(role: Role, { input, output, cached, reusedBytes, reset }: Usage) {
       emit({ kind: 'call', role, usage: { input, output, cached, reusedBytes, reset } });
     },
@@ -140,4 +143,39 @@ export function assistantWindows(history?: {
         .map(({ message }) => message);
     },
   };
+}
+
+// Rebuild from the current durable checkpoint for every result event. Only
+// background may shrink. Never shift receipt indexes or clip a live requirement.
+type ResultContext = {
+  source?: string;
+  earlierFeedback?: string[];
+  alreadySaid?: string[];
+  workspaceDescriptions?: Record<string, string>;
+  previousReceipts?: { feedback?: string; excerpt: string }[];
+  tasks?: { assignment?: string; receipt?: { assignment?: string } }[];
+};
+export function resultWindow(rules: string, data: ResultContext, budget: number) {
+  const encode = (value: ResultContext) => rules + '\n' + JSON.stringify(value);
+  let prompt = encode(data);
+  if (Buffer.byteLength(prompt) <= budget) return { prompt, compact: false };
+  const reduced = {
+    ...data,
+    workspaceDescriptions: undefined,
+    earlierFeedback: data.earlierFeedback?.slice(-1),
+    tasks: data.tasks?.map(task => task.receipt && task.assignment === task.receipt.assignment
+      ? { ...task, receipt: { ...task.receipt, assignment: undefined } } : task),
+  };
+  // Keep unreported evidence intact. Incremental output is still checked against the original.
+  for (const size of [480, 120, 0]) {
+    prompt = encode({
+      ...reduced,
+      alreadySaid: data.alreadySaid?.slice(-2),
+      previousReceipts: data.previousReceipts?.map(row => !row.feedback ? row : {
+        ...row, feedback: row.feedback.slice(0, 120), excerpt: row.excerpt.length <= size ? row.excerpt : row.excerpt.slice(0, size) + '…',
+      }),
+    });
+    if (Buffer.byteLength(prompt) <= budget) break;
+  }
+  return { prompt, compact: true };
 }

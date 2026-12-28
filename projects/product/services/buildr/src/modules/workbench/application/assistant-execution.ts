@@ -326,6 +326,30 @@ function closeout(host: Host, job: Job, view: ConversationView) {
     } else store.save(job);
   }
 }
+// Older releases marked the run checked but left only a hidden failure notice.
+// Recover only this terminal failure, never intentionally silent intermediate work.
+function recoverReport(host: Host, job: Job) {
+  const { store, goals } = host;
+  if (!job.run || job.priorRequest || job.lastReport?.run === job.run ||
+      !job.detail?.startsWith('已停止自动跟进。') || job.taskDelivery?.run === job.run) return;
+  const inbox = store.inbox();
+  if (inbox.events.length) return;
+  const goal = goals.read(job.goal);
+  if (goal.status !== 'active' || !goal.workspaceIds?.includes(job.scope) || !host.scopes().includes(job.scope)) return;
+  const r = store.receipt(job, job.run);
+  if (!r || r.status !== 'completed' || !r.final.trim() || r.goal !== job.goal || r.scope !== job.scope ||
+      r.run !== job.run || r.task !== job.id || r.conversation !== job.conversation || !r.requests.includes(job.request)) return;
+  const roster = store.jobs().filter(j => j.goal === job.goal && !j.archived && !j.cancelled && !j.replacedBy);
+  if (!roster.some(j => j.id === job.id && j.version === job.version)) return;
+  const messageId = randomUUID();
+  const quote = store.events(r.sources).sort((a,b) => b.at - a.at)[0];
+  store.settle(inbox.stamp, roster, [{ ...job, lastReport: { run: r.run, messageId } }], {
+    id: messageId, task: job.id, goal: job.goal, role: 'assistant',
+    text: `「${job.title}」执行已完成，之前未能自动核对。补发完整执行原文，目标状态未改变。`,
+    quoteId: quote?.id, quote: quote?.text.slice(0, 160),
+    readings: [{ title: `${job.title} · 执行原文`, markdown: r.final }],
+  }, undefined, undefined, [r], true);
+}
 export async function advance(host: Host, job: Job) {
   const { store, port } = host;
   try {
@@ -417,7 +441,8 @@ export async function advance(host: Host, job: Job) {
       if (changed) {
         job.idleReview = false;
         store.save(job);
-      } else closeout(host, job, view);
+      } else if (job.phase === 'blocked' && run.status === 'completed' && run.accepted) recoverReport(host, job);
+      else closeout(host, job, view);
       return;
     }
     if (run.status === 'stopped') return report(store, job, '原执行已停止，未自动继续。');

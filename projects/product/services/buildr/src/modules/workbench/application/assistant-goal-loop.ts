@@ -6,7 +6,7 @@ import type { AssistantPort, Goals, Job } from './assistant-contract.ts';
 import { choice, diagnostic, generate, modelBudget, requireThat } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 import { jsonResult } from './assistant-planner.ts';
-import { messageFacts } from './assistant-window.ts';
+import { messageFacts, resultWindow } from './assistant-window.ts';
 import { buildFollowDispatchPrompt } from './assistant-dispatch-prompt.ts';
 import {
   DEFAULT_FINISH_BRIEF,
@@ -177,6 +177,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
       reported.flatMap(j => getReceipt(j) ?? []).concat(cited),
     );
   }
+  const ids = [...new Set(peers.flatMap((j) => j.sources))];
+  const messages = store.events(ids).sort((a, b) => a.at - b.at);
+  const instructions = store.instructions(goal.id);
   if (goal.status !== 'active' || peers.some((j) => !goal.workspaceIds?.includes(j.scope)))
     return finish(false, '目标或执行范围已变化，保留原回报，未自动继续。');
   const receipts = peers.map(getReceipt);
@@ -187,9 +190,6 @@ export async function reviewGoal(host: Host, trigger: Job) {
       false,
       invalid.status === 'failed' ? '原执行失败，请核对执行对话。' : '原执行未确认受理或完成，请核对执行对话。',
     );
-  const ids = [...new Set(peers.flatMap((j) => j.sources))];
-  const messages = store.events(ids).sort((a, b) => a.at - b.at);
-  const instructions = store.instructions(goal.id);
   const allowed = host.scopes();
   const names = host.names();
   const catalog = Object.fromEntries(allowed.filter((id) => Object.hasOwn(names, id)).map((id) => [id, names[id]]));
@@ -297,29 +297,34 @@ export async function reviewGoal(host: Host, trigger: Job) {
       detail: j.detail,
     })),
   };
+  // A receipt is evidence of execution, never approval of the whole goal.
+  function originals(reason: string, targets = freshJobs, detail = reason) {
+    const completed = targets.filter(j => {
+      const r = getReceipt(j);
+      return !j.priorRequest && r?.status === 'completed' && r.final.trim() &&
+        r.scope === j.scope && r.goal === goal.id && j.conversation === r.conversation && r.run === j.run;
+    });
+    materials = completed.map(j => ({ title: `${j.title} · 执行原文`, markdown: getReceipt(j)!.final }));
+    const text = completed.length ? `执行已完成，完整回报见下方原文。${reason}` : reason;
+    return finish(false, detail, text, completed);
+  }
   try {
     const model = choice((await port.catalog()).models, newest.assistant, true);
-    const prompt =
-      reviewRules +
-      '\n' +
-      (partial ? taskRules : loadGoalCloseoutRules() + '\n' + goalRules) +
+    const resultRequest = async (role: 'decision' | 'answer', rules: string, data: Parameters<typeof resultWindow>[1]) => {
+      const metric = role === 'decision' ? 'check' : 'answer';
+      const budget = modelBudget(model);
+      const { prompt, compact } = resultWindow(rules, data, budget);
+      port.windows?.result(metric, compact);
+      requireThat(Buffer.byteLength(prompt) <= budget, '必要证据超过本次可用窗口，未依据不完整材料继续。', 409);
+      return generate(port, model, newest.assistant, role, prompt, undefined,
+        JSON.stringify([goal.id, goal.workspaceIds]), metric);
+    };
+    const rules = reviewRules + '\n' + (partial ? taskRules : loadGoalCloseoutRules() + '\n' + goalRules) +
       (lifecycle ? '\n' + loadAssistantRule('archive-review.md') :
-        !partial && goal.attention?.kind === 'decision' ? '\n' + blockerRules : '') +
-      '\n' +
-      JSON.stringify(evidence);
-    requireThat(Buffer.byteLength(prompt) <= modelBudget(model), '目标证据超过模型窗口，保留原回报，请分项核对。', 409);
+        !partial && goal.attention?.kind === 'decision' ? '\n' + blockerRules : '');
     const doneChecking = port.activity?.('check');
     const decision = jsonResult(
-      await generate(
-        port,
-        model,
-        newest.assistant,
-        'decision',
-        prompt,
-        undefined,
-        JSON.stringify([goal.id, 'goal_review']),
-        'check',
-      ).finally(doneChecking),
+      await resultRequest('decision', rules, evidence).finally(doneChecking),
     );
     const { verdict, summary } = decision ?? {};
     requireThat(
@@ -371,8 +376,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
         const done = port.activity?.('report');
         let reply: string | undefined;
         try {
-          const write = (repair = '') => generate(port, model, newest.assistant, 'answer',
-            [reportRules, blockedRules, partial ? '只说明当前分工，不推断整个目标。' : '', repair, JSON.stringify(context)].join('\n'));
+          const write = (repair = '') => resultRequest('answer',
+            [reportRules, blockedRules, partial ? '只说明当前分工，不推断整个目标。' : '', repair].join('\n'), context);
           reply = blockedText(await write(), summary);
           if (!reply && (await unchanged()))
             reply = blockedText(await write('请重新组织为三个不同的短句，只返回指定 JSON，不复制复核材料。'), summary);
@@ -382,7 +387,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
           done?.();
         }
         if (!(await unchanged())) return;
-        return finish(false, facts, reply || `「${partial ? affected.title : goal.title}」还没能完整交付。暂时无法整理答复，请打开任务详情查看原因和下一步。`);
+        if (!reply) return originals('暂时无法整理答复，请查看任务详情中的待核对事项。', freshJobs, facts);
+        return finish(false, facts, reply);
       }
       const closing = deliver && (!!lifecycle || archive);
       const acceptance = deliver && !partial && !delivery && !archive;
@@ -451,7 +457,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       let reply: string | undefined;
       try {
         const write = (repair = '') =>
-          generate(port, model, newest.assistant, 'answer', guidance + repair + '\n' + JSON.stringify(data));
+          resultRequest('answer', guidance + repair, data);
         const paths = (deliver ? selected.map(t => t.receipt) : [reason ? getReceipt(affected) : undefined]).flatMap(r => r?.files ?? []);
         const parse = (value: string) => {
           const result = readReport(value, paths, incremental, deliver ? sources : undefined);
@@ -476,6 +482,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
       } finally {
         done?.();
       }
+      if (!reply && !deliver) {
+        if (await unchanged()) return originals('暂时无法整理答复，后续未继续。', freshJobs, facts);
+        return;
+      }
       if (!reply) {
         materials = deliver ? selected.flatMap(({ title, receipt }) =>
           receipt?.status === 'completed' && receipt.final.trim()
@@ -484,8 +494,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       if (!(await unchanged())) return;
       if (archive && reply) return reply;
       if (deliver && (delivery || archive) && !reply) {
-        finish(false, missingReport, missingReport);
-        return;
+        return originals(missingReport, covered);
       }
       finish(
         deliver,
@@ -878,7 +887,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     if (store.get(leader.id).version !== leader.version || store.inbox().stamp !== inbox.stamp) return;
     leader.failures++;
     if (leader.failures >= 3 || (error as { status?: number }).status === 409)
-      return finish(false, `已停止自动跟进。${diagnostic(error)} 请核对原结果。`);
+      return originals(`已停止自动跟进。${diagnostic(error)} 请核对原结果。`);
     store.save(leader, undefined, false, inbox.stamp);
   }
 }
