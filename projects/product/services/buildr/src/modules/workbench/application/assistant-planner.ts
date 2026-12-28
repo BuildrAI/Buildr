@@ -450,7 +450,7 @@ function validate(actions: Action[], input: Input, ctx: ReturnType<typeof contex
           current.scope === a.scope &&
           current.goal === a.goal &&
           current.conversation &&
-          !current.archived && !current.paused &&
+          !current.archived && !current.paused && !current.cleanup &&
           !current.cancelled &&
           !['unknown', 'sending', 'queued'].includes(current.phase),
         '原执行不可接续，未另建对话。',
@@ -880,7 +880,7 @@ export async function planBatch(
             live.direct === before.direct &&
             live.request === before.request &&
             !live.paused &&
-            !live.stopping &&
+            !live.stopping && !live.cleanup &&
             !live.replacedBy &&
             !live.cancelled &&
             !live.archived &&

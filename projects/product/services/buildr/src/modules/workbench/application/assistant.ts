@@ -1,3 +1,4 @@
+import { afterStop } from './assistant-cancel-cleanup.ts';
 import { blocksGoal } from '../domain/assistant.ts';
 import { assistantWindows } from './assistant-window.ts';
 import { validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
@@ -169,6 +170,8 @@ export function createAssistant(
       issue,
       jobs: jobs.map(
         ({
+          cleanup,
+          stopContext,
           prompt,
           assignment,
           selection,
@@ -226,7 +229,7 @@ export function createAssistant(
       requireThat(goals.read(job.goal).revision === goal.revision, '目标已变化。', 409);
       const detail = '用户已恢复原会话，等待新要求。' + (restored.nativeArchiveNotice ?? '');
       store.save({...job, revision:restored.revision, goalRevision:goal.revision, archived:false, sealed:false,
-        cancelled:false, paused:false, phase:'restored', checkedRun:job.run, closeout:undefined, closedRevision:undefined,
+        cleanup:undefined, cancelled:false, paused:false, phase:'restored', checkedRun:job.run, closeout:undefined, closedRevision:undefined,
         priorRequest:undefined, lifecycle:undefined, idleReview:false, attempts:0, failures:0, closings:0, detail}, detail);
     } catch (error) {
       await c.update(job.scope, v.id, {expectedRevision:restored.revision, archived:true, hidden:true});
@@ -238,6 +241,7 @@ export function createAssistant(
     requireThat(input && typeof input.id === 'string', '请选择执行任务。');
     const job = store.get(input.id);
     requireThat(job.version === input.version && !job.archived, '执行任务已变化，请核对。', 409);
+    requireThat(!job.cleanup || job.cancelled || input.action === 'reply' || (input.action === 'cancel' && job.phase === 'blocked'), '正在核对取消收尾，请先处理原会话。', 409);
     if (input.action === 'recheck') {
       const goal = reviewableGoal(job);
       const inbox = store.inbox();
@@ -326,6 +330,8 @@ export function createAssistant(
               r &&
               (!['stopped', 'failed', 'completed'].includes(r.status) || r.tools.some((t) => t.status !== 'completed')),
           ));
+      requireThat(input.action !== 'cancel' || !job.cancelled, '任务已取消。', 409);
+      requireThat(!job.cleanup || !busy, '清理执行仍在进行，未重发。', 409);
       if (input.action === 'archive') {
         requireThat(
           !busy && ['delivered', 'cancelled', 'blocked', 'restored'].includes(job.phase),
@@ -348,16 +354,18 @@ export function createAssistant(
           throw error;
         }
       } else if (current && busy) {
+        job.stopContext = {
+          message: store.inbox().events.find(e => e.control?.tasks.some(t => t.id === job.id))?.id,
+          run: job.run,
+          revision: goals.read(job.goal).revision,
+        };
         job.stopping = randomUUID();
         job.paused = false;
         job.detail = '已请求停止，等待原对话确认。';
         store.save(job, job.detail);
         await c.stopAll(job.scope, current.id, { expectedRevision: current.revision, clientRequestId: job.stopping });
       } else {
-        job.cancelled = true;
-        job.phase = 'cancelled';
-        job.detail = '已取消助手任务，未删除成果。';
-        store.save(job, job.detail);
+        afterStop(store, goals, job, current);
       }
     } else {
       const req = job.requests.find((r) => r.id === input.request);
@@ -460,7 +468,7 @@ export function createAssistant(
       for (let n = 0; n < jobs.length && polling.size < 4; n++) {
         const job = jobs[cursor++ % jobs.length]!;
         if (polling.has(job.id)) continue;
-        if (job.phase === 'queued' && (blocksGoal(inbox.events, job.goal) || (!job.conversation && slots-- <= 0))) continue;
+        if (job.phase === 'queued' && !job.cleanup && (blocksGoal(inbox.events, job.goal) || (!job.conversation && slots-- <= 0))) continue;
         if (!job.stopping && (job.closeout || job.phase === 'blocked') && !inbox.events.length) {
           const last = observed.get(job.id) ?? 0;
           if (Date.now() - last < 30000 && timer) continue;

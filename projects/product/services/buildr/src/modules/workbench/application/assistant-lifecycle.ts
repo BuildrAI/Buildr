@@ -94,6 +94,7 @@ export function validateGoalLifecycle(input: {
     check(!checkPeer || checkPeer(job), '执行版本已变化或不在本次范围');
     check(job.conversation && job.run, '缺少原执行会话或轮次');
     check(!job.paused, '执行已暂停');
+    check(!job.cleanup, '正在核对取消收尾');
     check(!job.stopping, '正在停止执行');
     check(!job.requests.length, '有未回答的执行请求');
     check(!job.priorRequest, '上一条派发尚未确认');

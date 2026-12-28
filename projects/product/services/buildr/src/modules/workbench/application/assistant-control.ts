@@ -57,7 +57,7 @@ export async function beginControl(
       jobs.every(
         (j) =>
           visible.get(j.id)?.version === j.version &&
-          !j.replacedBy &&
+          !j.replacedBy && (!j.cleanup || j.cancelled || (action === 'cancel' && j.phase === 'blocked')) &&
           j.id !== next?.id &&
           !['sending', 'unknown'].includes(j.phase) &&
           (!j.stopping || action === 'cancel'),
@@ -127,15 +127,16 @@ export async function settleControl(
         job.goal === goal &&
           !job.replacedBy &&
           job.conversation === t.conversation &&
-          job.run === t.run &&
-          (job.stopping || job.cancelled),
+          (job.run === t.run || (job.cleanup?.message === event.id && job.cleanup.original === t.run)) &&
+          (job.stopping || job.cancelled || (job.cleanup?.message === event.id && job.phase !== 'blocked')),
         '未确认原任务取消，未重发停止。',
         409,
       );
       return job;
     });
-    if (jobs.some((j) => j.stopping)) return;
-    outcome = '已取消指定任务，保留已有成果。';
+    if (jobs.some((j) => j.stopping || !j.cancelled)) return;
+    const note = jobs.some(j => j.cleanup) ? '已按取消收尾回执处理。' : '未发现需要清理的执行资源。';
+    outcome = '已取消指定任务。' + note;
     if (whole) {
       for (const job of jobs)
         if (!job.archived) {
@@ -146,9 +147,9 @@ export async function settleControl(
       const closed = goals.update(goal, {
         expectedRevision: revision,
         status: 'abandoned',
-        result: { summary: '用户明确取消，已保留已有成果。' },
+        result: { summary: '用户明确取消。' + note },
       });
-      outcome = `已取消目标「${closed.title}」及关联任务，保留已有成果。`;
+      outcome = `已取消目标「${closed.title}」及关联任务。${note}`;
     }
     store.batch(stamp, [event], true, () => (next ? resume(next) : []), {
       text: outcome + (next ? '原任务已排队续办。' : ''),

@@ -3981,3 +3981,97 @@ for (const legacy of [false, true]) test(`必要证据超限，原轮只反馈�
   assert.equal(calls.length,1);
   assert.equal(prompts.length,2);
 });
+
+test('取消收尾：有工具痕迹先停再核对，问题未答不归档，按正式回答保留', async t => {
+  const {app,input,steps,controls,calls,views,goals,scope} = fixture(t);
+  app.accept(input()); await steps(2);
+  const job = app.view().jobs[0]!;
+  const v = views.get(job.conversation!);
+  v.entries.push({kind:'tool',sequence:2,runId:v.run.id});
+  const request=input('取消这个目标');
+  controls.actions=[];
+  controls.control={message:request.id,action:'cancel',goal:job.goal};
+  app.accept(request); await steps(2);
+  assert.equal(calls.length,2);
+  v.run.status='stopped'; v.revision=randomUUID();
+  await steps(2);
+  assert.equal(calls.length,3);
+  const cleanup=calls.at(-1);
+  assert.match(cleanup.text,/必须用原生提问/);
+  assert.match(cleanup.text,/取消这个目标/);
+  assert.equal(app.view().jobs[0]?.revision,v.revision);
+  v.run.status='running'; v.revision=randomUUID();
+  v.entries.push({kind:'tool',sequence:3,runId:v.run.id});
+  v.requests=[{workspaceId:scope,conversationId:v.id,runId:v.run.id,id:'decision',participantId:'p',generation:'g',title:'有未处理文件，如何处置？'}];
+  await steps(3);
+  const pending=app.view().jobs[0]!;
+  assert.equal(pending.phase,'waiting');
+  assert.equal(pending.requests.length,1);
+  assert.ok(!pending.cancelled && !v.archived);
+  assert.equal(goals.read(job.goal).status,'active');
+  await app.control({id:job.id,version:pending.version,action:'reply',request:'decision',answer:'保留现场'});
+  assert.equal(calls.at(-1).answer.answer,'保留现场');
+  v.requests=[]; v.run.status='completed'; v.revision=randomUUID();
+  controls.finals={[v.run.id]:`按要求保留工作树。\nCANCEL_CLEANUP:${cleanup.clientRequestId}:retained`};
+  await steps(3);
+  assert.equal(goals.read(job.goal).status,'abandoned');
+  assert.ok(v.archived);
+  assert.equal(calls.length,4);
+});
+
+for (const result of ['cleaned','missing','stale','no-tools','lost']) {
+  test(`菜单取消收尾核对本轮清理结果：${result}`, async t => {
+    const {app,input,steps,controls,calls,views,open}=fixture(t);
+    app.accept(input()); await steps(2);
+    const job=app.view().jobs[0]!;
+    const v=views.get(job.conversation!);
+    v.entries.push({kind:'tool',sequence:2,runId:v.run.id});
+    v.run.status='completed';
+    controls.lostSend=result==='lost';
+    await app.control({id:job.id,version:job.version,action:'cancel'});
+    await steps(1);
+    const cleanup=calls.at(-1);
+    assert.match(cleanup.text,/菜单取消，未指定改动处置/);
+    if(result!=='no-tools') v.entries.push({kind:'tool',sequence:3,runId:v.run.id});
+    controls.finals={[v.run.id]:result==='missing'?'已完成':`已检查独占资源。\nCANCEL_CLEANUP:${result==='stale'?'old':cleanup.clientRequestId}:cleaned`};
+    const restarted=open();
+    for(let i=0;i<3;i++)await restarted.step();
+    assert.equal(calls.length,2);
+    const final=restarted.view().jobs[0]!;
+    assert.equal(final.phase,result==='cleaned'?'cancelled':result==='lost'?'unknown':'blocked');
+    assert.equal(!!final.cancelled,result==='cleaned');
+  });
+}
+
+test('停止期间新要求撤回清理，不以菜单取消重启', async t => {
+  const {app,input,steps,controls,calls,views,goals}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!;
+  const v=views.get(job.conversation!);
+  v.entries.push({kind:'tool',sequence:2,runId:v.run.id});
+  const req=input('取消目标，放弃本任务修改并清理工作树');
+  controls.actions=[];
+  controls.control={message:req.id,goal:job.goal,action:'cancel'};
+  app.accept(req); await steps(2);
+  app.accept({...input('先保留，不要清理'),mode:'chat'}); await steps(2);
+  v.run.status='stopped'; v.revision=randomUUID(); await steps(4);
+  assert.equal(calls.length,2);
+  assert.equal(goals.read(job.goal).status,'active');
+  assert.ok(!v.archived);
+});
+
+test('主聊只说停止执行，不授予清理工作树权限',async t=>{
+  const {app,input,steps,controls,calls,views,goals}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!;
+  const v=views.get(job.conversation!);
+  v.entries.push({kind:'tool',sequence:2,runId:v.run.id});
+  const req=input('停止这个任务');
+  controls.actions=[];
+  controls.control={message:req.id,goal:job.goal,task:job.id,action:'cancel'};
+  app.accept(req); await steps(2);
+  v.run.status='stopped'; v.revision=randomUUID(); await steps(4);
+  assert.equal(calls.length,2);
+  assert.equal(goals.read(job.goal).status,'active');
+  assert.ok(!v.archived);
+});

@@ -83,6 +83,7 @@ export type ExecutionReceipt = {
   files: string[];
 };
 export type Job = {
+  cleanup?: { original?: string; message?: string; request: string; run?: string; result?: string; links: Job['links']; observedTool?: boolean };
   assignedRevision?: number;
   replacedBy?: string;
   goalSummary?: string;
@@ -129,6 +130,7 @@ export type Job = {
   progressRevision?: number;
   changedFiles?: boolean;
   stopping?: string;
+  stopContext?: { message?: string; run?: string; revision: number };
   paused?: boolean;
   archived?: boolean;
   sealed?: boolean;

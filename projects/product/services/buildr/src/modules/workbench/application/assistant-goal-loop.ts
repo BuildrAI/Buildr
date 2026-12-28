@@ -60,7 +60,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const jobs = store.jobs().filter((j) => j.goal === trigger.goal);
   const roster = jobs.filter((j) => !j.archived && !j.cancelled && !j.replacedBy);
   const lifecycle = roster.find((j) => j.lifecycle)?.lifecycle;
-  const ready = (j: Job) => !j.paused && !j.stopping;
+  const ready = (j: Job) => !j.paused && !j.stopping && !j.cleanup;
   const pending = roster.filter((j) => ready(j) && j.phase === 'checking');
   if (!pending.length) return;
   const getReceipt = (j: Job) => (j.run ? store.receipt(j, j.run) : undefined);
@@ -534,7 +534,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       const other = roster.find((j) => j.id === decision.dependsOn);
       if (
         !other ||
-        other.stopping ||
+        other.stopping || other.cleanup ||
         !['queued', 'sending', 'running', 'waiting', 'unknown', 'checking'].includes(other.phase)
       )
         return await rejected('没有可等待的在途任务，请核对依赖。');

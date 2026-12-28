@@ -1,3 +1,4 @@
+import { afterStop, finishCleanup, holdCleanup } from './assistant-cancel-cleanup.ts';
 import { blocksGoal } from '../domain/assistant.ts';
 import { randomUUID } from 'node:crypto';
 import type { ConversationView } from '@buildr-ai/buildr-harness';
@@ -36,6 +37,7 @@ function observe(job: Job, view: ConversationView) {
     job.waitingFor = undefined;
   }
   job.run = view.run?.id;
+  if (job.cleanup) job.cleanup.observedTool ||= view.entries.some(e => e.runId === job.cleanup?.run && e.kind === 'tool');
   job.requests = view.requests;
   job.links = view.taskLinks ?? [];
   // A tool can mutate external state even if it did not report a file change.
@@ -62,6 +64,11 @@ function observe(job: Job, view: ConversationView) {
   return direct.length > 0;
 }
 function receipt(store: AssistantStore, job: Job, view: ConversationView) {
+  if (job.cleanup) {
+    bound(job, view);
+    if (!view.run || view.run.id === job.cleanup.original) return holdCleanup(store,job,'未能核实清理轮次。');
+    job.cleanup.run = view.run.id;
+  }
   observe(job, view);
   job.acceptedAction = { kind: job.supplement ? 'supplement' : job.priorRequest ? 'continue' : 'start', run: job.run };
   job.runRequests = [...new Set([...(job.runRequests ?? []), job.request])];
@@ -88,6 +95,8 @@ async function reconcile(host: Host, job: Job) {
     }
     return;
   }
+  if (job.cleanup && (!('runId' in found) || found.runId !== found.conversation.run?.id))
+    return holdCleanup(store,job,'清理请求与当前轮次不一致。');
   receipt(store, job, found.conversation);
 }
 async function send(host: Host, job: Job) {
@@ -101,6 +110,7 @@ async function send(host: Host, job: Job) {
   requireThat(job.selection.connection && host.scopes().includes(job.scope), '工作空间或执行组合不可用。');
   const current = job.conversation ? bound(job, await c.read(job.scope, job.conversation)) : undefined;
   if (current) {
+    if (job.cleanup) requireThat(!active(current) && current.revision === job.revision, '清理前原会话已变化。',409);
     if (job.attempts > 0)
       requireThat(current.revision === job.revision && !active(current), '复核后原执行已变化，未发送旧补办决定。', 409);
     requireThat(
@@ -123,8 +133,21 @@ async function send(host: Host, job: Job) {
     }
   }
   const inbox = store.inbox();
-  if (blocksGoal(inbox.events, job.goal)) return;
-  requireThat(!store.superseded(job, new Set(job.lifecycle?.coveredSources)), '本批之后收到新的相关要求，旧决定未派发，请按最新要求核对。');
+  if (job.cleanup) {
+    const source = inbox.events[0];
+    requireThat(goals.canArchiveSession(job.goal, job.conversation!, []), '原会话仍被其他目标使用，未清理。',409);
+    if (job.cleanup.message) {
+      requireThat(inbox.events.length === 1 && source?.id === job.cleanup.message && source.control, '取消要求已变化。',409);
+      const peers = source.control.tasks.map(t => store.get(t.id));
+      if (peers.some(p => p.stopping) || peers.find(p => !p.cancelled)?.id !== job.id) return;
+    } else if (inbox.events.length) return;
+    requireThat(job.links.every(link => !goals.related(link).tasks.some(t => t.id !== job.goal && ['active','todo'].includes(String(t.status)))),
+      '关联工程任务仍被其他目标使用，已保留现场。',409);
+    requireThat(current && !store.jobs().some(other => other.id !== job.id && !other.cancelled && !other.archived &&
+      other.links.some(l => job.links.some(k => k.taskId === l.taskId && k.workspaceId === l.workspaceId))),
+      '关联工程任务仍被其他任务使用，已保留现场。',409);
+  } else if (blocksGoal(inbox.events, job.goal)) return;
+  requireThat(job.cleanup || !store.superseded(job, new Set(job.lifecycle?.coveredSources)), '本批之后收到新的相关要求，旧决定未派发，请按最新要求核对。');
   const goal = goals.read(job.goal);
   requireThat(
     goal.revision === job.goalRevision && goal.status === 'active' && goal.workspaceIds?.includes(job.scope),
@@ -354,6 +377,7 @@ export async function advance(host: Host, job: Job) {
   const { store, port } = host;
   try {
     if (job.archived || job.paused || job.cancelled || job.replacedBy) return;
+    if (job.cleanup && job.phase === 'blocked') return;
     if (job.phase === 'sending' || job.phase === 'unknown') return await reconcile(host, job);
     if (job.phase === 'queued') return await send(host, job);
     if (!job.conversation) return;
@@ -370,6 +394,18 @@ export async function advance(host: Host, job: Job) {
     }
     const run = view.run;
     if (!run) return;
+    if (job.cleanup) {
+      if (run.id !== job.cleanup.run) return holdCleanup(store,job,'原执行已变化。');
+      const changed = job.revision !== view.revision;
+      observe(job,view);
+      if (!active(view) && !view.requests.length && !view.pendingSend) return await finishCleanup(host,job,view);
+      if (changed) {
+        job.phase = view.requests.length ? 'waiting' : 'running';
+        job.detail = view.requests[0]?.title || '正在核对取消收尾。';
+        store.save(job,view.requests.length ? job.detail : undefined);
+      }
+      return;
+    }
     if (!job.stopping && !active(view)) {
       // A user can complete several runs in the task before the next poll. Only
       // use entry IDs to locate an original final reply; never infer acceptance.
@@ -386,6 +422,11 @@ export async function advance(host: Host, job: Job) {
     const changed = view.revision !== job.revision;
     const previousRun = job.run;
     const direct = observe(job, view);
+    if (job.stopping && (previousRun !== run.id || direct)) {
+      job.stopping = undefined;
+      job.stopContext = undefined;
+      return report(store,job,'停止期间执行已变化，未清理。');
+    }
     if (direct && job.lifecycle) job.lifecycle = undefined;
     if (direct || run.id !== job.checkedRun) {
       if (job.closedRevision && job.delivery && !job.lifecycle && (direct || run.id !== previousRun)) {
@@ -403,14 +444,7 @@ export async function advance(host: Host, job: Job) {
     }
     if (job.stopping) {
       if (!active(view) && !view.requests.length && !view.pendingSend) {
-        job.stopping = undefined;
-        job.cancelled = true;
-        job.phase = 'cancelled';
-        job.detail =
-          run.status === 'stopped'
-            ? '原执行已停止。已生效的操作不会撤销。'
-            : '已取消跟进，原执行已结束。已生效的操作不会撤销。';
-        store.save(job, job.detail);
+        afterStop(store, host.goals, job, view);
       } else if (changed) {
         job.detail = '停止尚未确认，将继续核对原执行，不重发。';
         store.save(job);
@@ -462,10 +496,13 @@ export async function advance(host: Host, job: Job) {
   } catch (error) {
     if (store.get(job.id).version !== job.version) return;
     const text = diagnostic(error);
+    if (job.cleanup && !['sending','unknown','queued'].includes(job.phase) && ++job.failures >= 3)
+      return holdCleanup(store,job,text);
     if (job.phase === 'queued') return report(store, job, text);
-    if (job.detail !== text) {
+    if (job.detail !== text || job.cleanup) {
+      const changed = job.detail !== text;
       job.detail = text;
-      store.save(job, text);
+      store.save(job, changed ? text : undefined);
     }
   }
 }
