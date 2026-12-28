@@ -266,6 +266,35 @@ test('同一目标跨空间：稳定收件、独立对话、直接续办和原�
   assert.equal(calls[2]?.sameRunOnly, true, JSON.stringify(app.view()));
   assert.equal(app.view().jobs[0].conversation, a.conversation);
 });
+test('同一目标补充要求：续办调查与同步，另派一个任务合办两处小修复', async (t) => {
+  const { app, input, controls, steps, calls, action, goals, prompts } = fixture(t);
+  controls.actions = [{ ...action(), title: '竞拍异常', brief: '排查接口' }];
+  app.accept(input('排查竞拍接口'));
+  await steps(2);
+  const [prior] = app.view().jobs;
+  const goal = prior.goal;
+  const investigation = '继续调查接口并修复同步，依赖接口时等上线再验证';
+  const fixes = '合办出价高亮和独立投标适配';
+  controls.actions = [
+    { ...action(), goal, kind: 'continue', task: prior.id, brief: investigation },
+    { ...action(), goal, taskTitle: '竞拍展示修复', brief: fixes },
+  ];
+  prompts.length = 0;
+  app.accept({ ...input('继续排查接口，修复同步并按依赖验证，同时修好高亮和独立投标'),
+    goal, goalRevision: goals.read(goal).revision });
+  await steps(3);
+  const plans = prompts.filter(p => p.includes('并行收益'));
+  assert.equal(plans.length, 1);
+  assert.match(plans[0], /actions.*依赖.*耗时.*续办和新建/s);
+  const jobs = app.view().jobs;
+  assert.equal(jobs.length, 2);
+  assert.ok(jobs.every(job => job.goal === goal && job.scope === prior.scope));
+  assert.equal(jobs.find(job => job.id === prior.id)?.conversation, prior.conversation);
+  assert.notEqual(jobs.find(job => job.id !== prior.id)?.conversation, prior.conversation);
+  assert.equal(calls.length, 3);
+  assert.ok(calls.slice(1).find(call => call.sameRunOnly)?.text.includes(investigation));
+  assert.ok(calls.slice(1).find(call => !call.sameRunOnly)?.text.includes(fixes));
+});
 test('决策期间改口使旧决定作废；越界决定三次失败不派发', async (t) => {
   const { app, input, controls, steps, calls, action, other, prompts } = fixture(t);
   app.accept(input());
