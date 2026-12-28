@@ -520,7 +520,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
         header={({mode, onModeChange}) => <AppShellHeader primaryNavigation="rail" developmentTopbar modeNavigation={
           <nav className="development-mode-navigation" aria-label={cindyEmbed ? '主导航' : '产品模式'}>
             {!cindyEmbed && <button type="button" aria-current={mode === 'agent' ? 'page' : undefined}
-              onClick={() => onModeChange('agent')}>Agent</button>}
+              onClick={() => onModeChange('agent')}>智能体</button>}
             {cindyEmbed && <Link to={workbenchDestination} aria-current={mode === 'workbench' ? 'page' : undefined}
               onClick={event => {
                 if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {

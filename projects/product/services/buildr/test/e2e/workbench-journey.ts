@@ -244,7 +244,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     await workbenchPage.locator(`[data-workspace-filter="${workspaceFilterId}"]`).click();
     await workbenchPage.locator(`[data-workspace-filter="${workspaceFilterId}"][aria-pressed="true"]`).waitFor();
     const topbar = workbenchPage.locator('.development-topbar');
-    assert.equal(await topbar.getByRole('button', { name: 'Agent', exact: true }).count(), 0);
+    assert.equal(await topbar.getByRole('button', { name: '智能体', exact: true }).count(), 0);
     const topWorkspace = topbar.getByRole('button', { name: '工作空间', exact: true });
     const currentMode = workbenchPage.locator('[aria-current="page"]');
     await topWorkbench.and(currentMode).waitFor();

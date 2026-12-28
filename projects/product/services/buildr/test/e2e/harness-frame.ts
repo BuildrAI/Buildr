@@ -11,7 +11,7 @@ import {AGENT_SERVICE_APPLICATION} from '../../src/modules/agent-service/module.
 import {createLocalWorkspaceServer} from '../../src/web/http/server.ts';
 import {stopAgentProcess} from '@buildr-ai/buildr-harness';
 import {launchTestBrowser} from './browser-launch.ts';
-const productMode=(page: import('playwright-core').Page, mode: 'Agent'|'工作空间')=>page.getByRole('navigation',{name:'产品模式',exact:true}).getByRole('button',{name:mode,exact:true});
+const productMode=(page: import('playwright-core').Page, mode: '智能体'|'工作空间')=>page.getByRole('navigation',{name:'产品模式',exact:true}).getByRole('button',{name:mode,exact:true});
 async function openGoals(page: import('playwright-core').Page) {
   const panel = page.locator('.bot-workbench-tabs');
   if (!await panel.isVisible()) {
@@ -42,6 +42,22 @@ try{
  const {url,initialWorkspaceId}=await activeApp.ready;
  const port=Number(new URL(url).port);
  const unauthorized=await fetch(url+'/harness/');assert.equal(unauthorized.status,403,'frame entry requires its navigation cookie');
+ const catalog=await browser.newPage({viewport:{width:1440,height:1000}});
+ try {
+  await catalog.goto(url+'/?catalog=1');
+  await productMode(catalog,'工作空间').and(catalog.locator('[aria-current=page]')).waitFor();
+  await productMode(catalog,'智能体').click();
+  const rail=catalog.locator('.ac-collapsed-rail .ac-all-conversations');
+  const list=catalog.locator('.ac-focus-history-pane');
+  for(const expanded of [true,false]){
+   await rail.click();
+   await list.waitFor({state:expanded?'visible':'hidden'});
+   await catalog.reload();
+   await productMode(catalog,'智能体').and(catalog.locator('[aria-current=page]')).waitFor();
+   await rail.waitFor();
+   assert.equal(await list.isVisible(),expanded,'刷新保留从目录进入智能体后的列表选择');
+  }
+ } finally { await catalog.close(); }
  const landing=await browser.newPage({viewport:{width:1440,height:1000}});
  try{
   await landing.goto(url+'/');
@@ -61,14 +77,14 @@ try{
   assert.equal(Math.round((await landing.locator('.development-conversation-slot').boundingBox())!.width),688);
   await landing.locator('.development-engineering-region .app-shell').evaluate(node=>node.setAttribute('data-engineering-identity','retained'));
   if(process.env.BUILDR_SCREENSHOT_DIR)await landing.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'harness-development-mounted.png')});
-  await productMode(landing,'Agent').click();
+  await productMode(landing,'智能体').click();
   assert.equal(await landing.locator('.development-engineering-region').isVisible(),false);
   await productMode(landing,'工作空间').click();
   assert.equal(await landing.locator('.development-engineering-region .app-shell').getAttribute('data-engineering-identity'),'retained');
   assert.equal(await landing.locator('.harness-conversation-surface').getAttribute('data-root-frame'),'retained');
   assert.equal(await landingInput.inputValue(),'根入口未发送草稿');
   await landing.setViewportSize({width:390,height:844});
-  await productMode(landing,'Agent').click();
+  await productMode(landing,'智能体').click();
   await landingInput.fill('窄屏根入口草稿');
   await landing.getByRole('button',{name:'查看对话列表',exact:true}).click();
   await landing.locator('.ac-pinned-surface').click();
@@ -125,7 +141,7 @@ try{
  const input=frame.getByRole('textbox',{name:'对话输入',exact:true});await input.fill('不会发送的验收草稿');
  // Forged protocol/source must not switch or submit the actual conversation.
  await page.evaluate(()=>window.postMessage({protocol:'buildr.harness-frame/v1',event:'selection',workspaceId:'forged',conversationId:'forged'},location.origin));
- await productMode(page,'Agent').click();await page.locator('.development-harness-frame.is-full').waitFor();if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-harness-focused.png')});assert.equal(await page.locator('.harness-conversation-surface').getAttribute('data-acceptance-identity'),'retained');assert.equal(await input.inputValue(),'不会发送的验收草稿');
+ await productMode(page,'智能体').click();await page.locator('.development-harness-frame.is-full').waitFor();if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-harness-focused.png')});assert.equal(await page.locator('.harness-conversation-surface').getAttribute('data-acceptance-identity'),'retained');assert.equal(await input.inputValue(),'不会发送的验收草稿');
  await productMode(page,'工作空间').click();await page.locator('.development-harness-frame.is-full').waitFor({state:'hidden'});assert.equal(await input.inputValue(),'不会发送的验收草稿');
  await frame.getByRole('button',{name:'更多对话操作',exact:true}).click();await frame.getByText('收起对话',{exact:true}).click();await page.locator('#agent-conversation-panel').waitFor({state:'hidden'});if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-harness-collapsed.png')});assert.equal(await page.locator('#agent-conversation-panel').isVisible(),false);assert.equal(await page.locator('.development-harness-rail').count(),0);assert.equal(await page.locator('.ac-collapsed-rail').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);assert.equal(await page.locator('.development-conversation-slot').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);await page.reload();await page.locator('.ac-collapsed-rail').waitFor({state:'visible'});assert.equal(await page.locator('#agent-conversation-panel').isVisible(),false);assert.equal(await page.locator('.development-conversation-slot').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);await page.locator('.harness-conversation-surface').evaluate((node:HTMLElement)=>{node.dataset.acceptanceIdentity='retained';});
  const collapsedRail=page.locator('.ac-collapsed-rail');
@@ -208,7 +224,7 @@ try{
  await page.locator('#task-more-actions').click();await page.locator('#task-edit-action').click();
  await page.locator('#task-edit-title').fill('工作环境隐藏后保留的草稿');
  // Exercise an external shell visibility transition while the modal owns pointer focus.
- await productMode(page,'Agent').evaluate((node:HTMLButtonElement)=>node.click());
+ await productMode(page,'智能体').evaluate((node:HTMLButtonElement)=>node.click());
  await page.locator('#task-edit-title').waitFor({state:'hidden'});
  await productMode(page,'工作空间').click();
  await page.locator('#task-edit-title').waitFor({state:'visible'});
@@ -275,7 +291,7 @@ try{
   const chunk='x'.repeat(1_000_000);
   for(let i=0;i<16;i+=1){try{localStorage.setItem(`buildr:source-control-cache:v1:fill-${i}`,chunk);}catch{break;}}
  });
- await productMode(page,'Agent').click();
+ await productMode(page,'智能体').click();
  await page.locator('.development-harness-frame.is-full').waitFor();
  await frame.locator('.ac-collapsed-rail .ac-all-conversations').click();
  await frame.locator('.ac-focus-history-pane').waitFor({state:'visible'});
@@ -408,14 +424,14 @@ try{
  await productMode(page,'工作空间').and(page.locator('[aria-current="page"]')).waitFor();
  await page.locator('#agent-conversation-panel').getByRole('link',{name:'工程任务',exact:true}).click();
  await waitForLinkedTask();
- await productMode(page,'Agent').click();
+ await productMode(page,'智能体').click();
  const stream=page.locator('#agent-conversation-panel .ac-stream');
  await stream.evaluate(node=>{node.scrollTop=120;});
  const readingTop=await stream.evaluate(node=>node.scrollTop);assert.ok(readingTop>0);
  await productMode(page,'工作空间').click();
  await productMode(page,'工作空间').and(page.locator('[aria-current="page"]')).waitFor();
- await productMode(page,'Agent').click();
- await productMode(page,'Agent').and(page.locator('[aria-current="page"]')).waitFor();
+ await productMode(page,'智能体').click();
+ await productMode(page,'智能体').and(page.locator('[aria-current="page"]')).waitFor();
  assert.equal(await stream.evaluate(node=>node.scrollTop),readingTop,'switching the product mode preserves stream reading position');
  await page.unrouteAll({behavior:'wait'});
  await page.evaluate(()=>{

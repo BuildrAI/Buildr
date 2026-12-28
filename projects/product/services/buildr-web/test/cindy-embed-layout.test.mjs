@@ -82,7 +82,7 @@ test('AppShellHeader keeps development-topbar chrome with Cindy workbench and st
   assert.match(embeddedHtml, /class="topbar-identity"/);
   assert.match(embeddedHtml, /<a href="\/development-workbench\?embed=cindy">工作台<\/a>/);
   assert.match(embeddedHtml, /<button type="button" aria-current="page">工作空间<\/button>/);
-  assert.doesNotMatch(embeddedHtml, />Agent</);
+  assert.doesNotMatch(embeddedHtml, />智能体</);
   assert.doesNotMatch(embeddedHtml, /产品模式/);
 
   const standaloneHtml = renderToStaticMarkup(React.createElement(AppShellHeader, {
@@ -90,7 +90,7 @@ test('AppShellHeader keeps development-topbar chrome with Cindy workbench and st
     modeNavigation: React.createElement(
       'nav',
       { className: 'development-mode-navigation', 'aria-label': '产品模式' },
-      React.createElement('button', { type: 'button' }, 'Agent'),
+      React.createElement('button', { type: 'button' }, '智能体'),
       React.createElement('a', { href: '/development-workbench' }, '工作台'),
       React.createElement('button', { type: 'button', 'aria-current': 'page' }, '工作空间'),
     ),
@@ -98,7 +98,7 @@ test('AppShellHeader keeps development-topbar chrome with Cindy workbench and st
   assert.match(standaloneHtml, /class="topbar development-topbar"/);
   assert.match(standaloneHtml, /class="topbar-identity"/);
   assert.match(standaloneHtml, /development-mode-navigation/);
-  assert.match(standaloneHtml, />Agent</);
+  assert.match(standaloneHtml, />智能体</);
   assert.match(standaloneHtml, /工作台/);
   assert.match(standaloneHtml, /工作空间/);
 });
