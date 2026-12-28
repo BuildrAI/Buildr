@@ -140,6 +140,7 @@ try {
       version,
     }),
   );
+  fs.copyFileSync(path.join(root, 'file-preload.cjs'), path.join(app, 'file-preload.cjs'));
   buildSync({
     entryPoints: [path.join(root, 'standalone.ts')],
     outfile: path.join(app, 'index.cjs'),

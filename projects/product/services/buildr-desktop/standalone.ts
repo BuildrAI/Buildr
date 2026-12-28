@@ -1,3 +1,4 @@
+import {bindBrowserFiles} from './file-handoff.ts';
 import { performUpdate } from './desktop-updater.ts';
 import { prepareUpdate } from './update.ts';
 import { app, BrowserWindow, dialog, Menu, nativeTheme, shell, protocol } from 'electron';
@@ -369,10 +370,12 @@ else {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
+        preload: path.join(__dirname, 'file-preload.cjs'),
         partition: 'persist:candidate',
       },
     });
     const page = win.webContents;
+    bindBrowserFiles(win, url => Boolean(backend) && localPage(url));
     page.session.protocol.handle('buildr', (req) => localResponse(source, backend, req));
     page.session.setPermissionRequestHandler((_w, _p, done) => done(false));
     page.setWindowOpenHandler(({ url }) => {

@@ -1,3 +1,4 @@
+import {bindBrowserFiles} from './file-handoff.ts';
 import {app, BrowserWindow, Menu, dialog, shell} from 'electron';
 import {execFile, spawn} from 'node:child_process';
 import fs from 'node:fs';
@@ -68,9 +69,11 @@ function createWindow() {
     width: 1440, height: 920, minWidth: 860, minHeight: 580, show: false,
     backgroundColor: '#f7f8fa', title: app.name,
     webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true,
+      preload: path.join(__dirname, 'file-preload.cjs'),
       partition: 'persist:daily'},
   });
   const page = win.webContents;
+  bindBrowserFiles(win, permitted);
   page.on('will-prevent-unload', () => { quitting = false; });
   page.setWindowOpenHandler(({url}) => {
     openExternal(url);

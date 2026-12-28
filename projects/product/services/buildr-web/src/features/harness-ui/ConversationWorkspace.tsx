@@ -98,7 +98,7 @@ export function ConversationWorkspace({defaultWorkspaceId, workspaces, headerAct
           ? await readExplorerFile(observed.workspaceId, located.target, signal, {editorFile:codeApi.editorFile,file:codeApi.explorerFile})
           : await readLocalFile(located.absolute, observed.cwd, signal);
         signal.throwIfAborted();
-        setPreviewFile({path:located.absolute,value:{...value,path:located.kind==='repo'&&!/\.html?$/i.test(path)?located.absolute:value.path},fragment,line});
+        setPreviewFile({path:located.absolute,value:{...value,path:located.kind==='repo'&&!/\.html?$/i.test(path)?located.absolute:value.path},fragment,line,fileUrl:!literal&&/^file:/i.test(reference)&&/\.html?$/i.test(path)?reference:undefined});
         return false;
       } finally {
         if (opening.current === request) opening.current = null;

@@ -2948,3 +2948,18 @@ Agent Service MUST 统一轮次与问题接续语义，Adapter MUST 只映射其
 #### Scenario: 聚合来源模型
 - **WHEN** 目录标识或型号表明目标为 GPT、DeepSeek、Qwen 或 Gemini
 - **THEN** 在可用项内分别优先 Codex、DSH、对应 Qoder，Gemini 仅允许 Antigravity，不突破独占限制
+
+### Requirement: 聊天本机文件的外部浏览器交接
+桌面聊天对用户点击的本机 `file://` HTML 与常见位图链接 MUST 在受信主窗口经原生确认后仅向系统默认浏览器交接普通文件地址。系统 MUST NOT 放宽内部来源读取、通用导航或外链协议策略。无此能力时 MUST 保留受控预览，失败时提供原始地址及手动打开提示。
+
+#### Scenario: 本机临时原型
+- **WHEN** 用户点击工作区外临时 HTML 或 PNG 并确认
+- **THEN** 桌面将本机文件地址交给默认浏览器，不向聊天返回文件内容
+
+#### Scenario: 取消或非法目标
+- **WHEN** 用户取消、目标为远程主机、网络共享、目录或程序
+- **THEN** 不发起外部打开
+
+#### Scenario: 普通网页无法预览
+- **WHEN** 浏览器没有桌面能力且内部预览被拒绝
+- **THEN** 提供可复制的 file URL 和在文件所在机器的浏览器地址栏打开的说明

@@ -57,3 +57,13 @@ test('conversation links open Markdown headings without including the fragment i
  ])assert.deepEqual(conversationFileLink(reference,false),{path});
  assert.deepEqual(conversationFileLink('/a/notes.md#heading',true),{path:'/a/notes.md#heading'});
 });
+
+test('chat browser candidates preserve authored URLs and decode the file component exactly once',async()=>{
+ const {browserFileLink,localFilePath}=await import('../../src/lib/localFileLink.ts');
+ const url='file:///var/folders/demo/desktop%20%23.html#view';
+ assert.deepEqual(browserFileLink(url),{url,path:'/var/folders/demo/desktop #.html',image:false});
+ const image='file://localhost/tmp/preview%2520%23.png';
+ assert.deepEqual(browserFileLink(image),{url:image,path:'/tmp/preview%20#.png',image:true});
+ for(const value of [undefined,'/tmp/desktop.html','file:///tmp/a.md#L4','file:///tmp/b.js#x.html','file:///tmp/open.app','file://host/tmp/preview.png'])assert.equal(browserFileLink(value),null);
+ for(const value of ['file:////host/preview.png','file:///%2fhost/share.png','file:///tmp/%09.png'])assert.equal(localFilePath(value),null);
+});

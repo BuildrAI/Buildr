@@ -133,7 +133,11 @@ function appendInline(parent, tokens, doc, linkOptions) {
         link.className = 'markdown-relative-link';
         link.setAttribute('data-markdown-href', resolved.localFile ? resolved.href : destination);
         const fileUrl = resolved.localFile && markdownDestination(destination);
-        if (fileUrl && /^file:/i.test(fileUrl)) link.setAttribute('data-markdown-file-url', fileUrl);
+        if (fileUrl && /^file:/i.test(fileUrl)) {
+          // Never let auxiliary clicks navigate the host to a decoded absolute path.
+          link.setAttribute('href', '#');
+          link.setAttribute('data-markdown-file-url', fileUrl);
+        }
         link.setAttribute('title', `${resolved.localFile ? '本地文件' : '相对路径'}：${resolved.href}`);
       }
       appendInline(link, token.tokens, doc, linkOptions);

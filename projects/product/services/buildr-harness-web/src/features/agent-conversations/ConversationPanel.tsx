@@ -31,6 +31,7 @@ import { copyConversationIdTitle } from './conversation-activity.ts';
 import { parseDispatchContext } from './dispatch-context.ts';
 import { useAgentConversations } from './AgentConversationsContext.tsx';
 import {useEarlierConversationEntries} from './useEarlierConversationEntries.ts';
+import {browserFileHint, browserFileLink} from '../../lib/localFileLink.ts';
 import {conversationImageSource,conversationImageLinkSource} from './conversation-markdown-images.ts';
 import { ConversationImagePreview } from './ConversationImagePreview.tsx';
 import {FOCUS_HISTORY_DEFAULT_WIDTH, FOCUS_HISTORY_MIN_WIDTH, canSplitFocusHistory, clampFocusHistoryWidth, focusHistoryMaxWidth, needsConversationObservation, conversationObservationFeedback, carryExpandedProcessBlocks, conversationContinuationText, conversationRecoveryAction, canCloseUncertainConversation, canContinueConversation, canSettleRetainedRun} from './conversation-state.ts';
@@ -365,14 +366,24 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     fileOpenRequest.current=request;
     const stillCurrent=()=>!request.signal.aborted&&fileOpenRequest.current===request&&context.isSelectionCurrent(selection);
     setFileLinkFailure(null);
+    const target=browserFileLink(fileUrl);
     try{
-      const image=literal?null:conversationImageLinkSource(chat.cwd,path);
-      if(image){setOpeningFile(null);setImageLink({selection,reference:path,load:signal=>loadImage(image,signal)});return;}
+      if(target && window.buildrOpenBrowserFile){
+        const result=await window.buildrOpenBrowserFile(target.url);
+        if(result==='failed')throw new Error('无法用默认浏览器打开，请检查文件是否存在或可用。');
+        return;
+      }
+      // file: URLs were already decoded. Do not split encoded # or decode % twice.
+      const image=target?.image?target.path:literal?null:conversationImageLinkSource(chat.cwd,path);
+      if(image){setOpeningFile(null);setImageLink({selection,reference:target?.url??path,load:signal=>loadImage(image,signal)});return;}
       if(!host.openFile)throw new Error('此入口未提供来源文件打开，请复制路径核对。');
       setOpeningFile(selection);
       const shouldExitFull=await host.openFile(chat,fileUrl??path,literal,request.signal);
       if(stillCurrent()&&shouldExitFull!==false)context.setFull(false);
-    }catch(failure){if(stillCurrent())setFileLinkFailure({selection,reference:path,message:failure instanceof Error?failure.message:'无法打开来源文件。'});}
+    }catch(failure){
+      const reason=failure instanceof Error?failure.message:'无法打开来源文件。';
+      if(stillCurrent())setFileLinkFailure({selection,reference:target?.url??path,message:target?`${reason} ${browserFileHint}`:reason});
+    }
     finally{if(stillCurrent()){fileOpenRequest.current=null;setOpeningFile(null);}}
   };
   const findFileAction=chat&&host.findExplorerFile?async(reference:string,signal:AbortSignal)=>{

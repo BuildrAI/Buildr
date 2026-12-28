@@ -3,7 +3,7 @@ import { Alert, Button, Modal, Segmented } from 'antd';
 import type { ConversationFilePreview, HarnessFileContent } from '../directory-files.tsx';
 import { CopyButton } from './CopyButton.tsx';
 import { MarkdownReader } from './MarkdownReader.tsx';
-import {htmlPreviewAddress} from '../lib/localFileLink.ts';
+import {browserFileHint,htmlPreviewAddress} from '../lib/localFileLink.ts';
 import './local-file-preview-modal.css';
 
 export function LocalFilePreviewBody({ path, value, fragment, line }: { path: string; value: HarnessFileContent; fragment?: string; line?:number }) {
@@ -101,9 +101,10 @@ export function LocalFilePreviewModal({ file, onClose }: { file: ConversationFil
     >
       {file && (
         <>
+          {file.fileUrl && <p>{browserFileHint}</p>}
           <div className="local-file-preview-meta">
-            <code className="local-file-preview-path">{fullPath}</code>
-            <CopyButton type="text" text={fullPath} ariaLabel="复制文件路径" failureMessage="复制失败，请手动复制文件路径。" />
+            <code className="local-file-preview-path">{file.fileUrl ?? fullPath}</code>
+            <CopyButton type="text" text={file.fileUrl ?? fullPath} ariaLabel={file.fileUrl ? "复制文件链接" : "复制文件路径"} failureMessage="复制失败，请手动复制文件路径。" />
           </div>
           <LocalFilePreviewBody path={fullPath} value={file.value} fragment={file.fragment} line={file.line} />
         </>

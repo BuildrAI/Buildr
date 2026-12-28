@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Space, Spin } from 'antd';
+import {browserFileHint} from '../../lib/localFileLink.ts';
 import { CopyButton } from '../../components/CopyButton.tsx';
 
 type Props = { href?: string; load?: (signal: AbortSignal) => Promise<string>; reference: string; onClose(): void };
@@ -43,6 +44,7 @@ export function ConversationImagePreview({ href, load, reference, onClose }: Pro
       <Button type="primary" onClick={onClose}>关闭预览</Button>
     </Space>}
   >
+    {/^file:/i.test(reference) && <p>{browserFileHint}</p>}
     {showReference && <div className="ac-linked-image-reference"><code>{reference}</code><CopyButton type="text" text={reference} ariaLabel="复制图片路径" failureMessage="复制失败，请手动复制图片路径。"/></div>}
     {failed ? <Alert type="warning" showIcon message={failure||"图片暂时无法读取，可能已被移动、删除或超过大小限制。"} action={<Button size="small" onClick={() => { setLoading(true); setFailed(false); setFailure(''); setLocalSource(''); setRetry(value => value + 1); }}>重新加载</Button>}/> :
       <Spin spinning={loading}><div className="ac-linked-image-preview" data-actual-size={actualSize ? 'true' : undefined}>{source&&<img key={retry} src={previewSource?.href??source} alt="对话引用的图片" onLoad={() => setLoading(false)} onError={() => { setLoading(false); setFailed(true); }}/>}</div></Spin>}
