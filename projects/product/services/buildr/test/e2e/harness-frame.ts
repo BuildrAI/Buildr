@@ -488,7 +488,7 @@ try{
 
  await page.close();
  await assistantJourney(restarted.url,initialWorkspaceId);
- assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'passed',checks:['assistant-chat-image-dispatch','authenticated-surface','same-complete-component','workspace-selection','embedded-focused-draft-retention','expanded-and-collapsed-reload-preference','focus-history-reload-persistence','split-mode-reload-persistence','quota-eviction-preference-persistence','new-conversation-workspace-keeps-history','embedded-rail-exits-history-only','stream-diagram-fit-no-scrollbars','mermaid-top-layer-zoom-preview','no-window-bridge-execution','settings-in-surface','development-task-association-and-navigation','in-place-restart-session-recovery','collapsed-unique-rail-peek-and-quota','split-history-group-new-and-back','split-drawer-closes-on-external-nav','split-left-right-dock-persistence'],realModelCalls:0}));
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'passed',checks:['assistant-v2-switch-draft-send','assistant-chat-image-dispatch','authenticated-surface','same-complete-component','workspace-selection','embedded-focused-draft-retention','expanded-and-collapsed-reload-preference','focus-history-reload-persistence','split-mode-reload-persistence','quota-eviction-preference-persistence','new-conversation-workspace-keeps-history','embedded-rail-exits-history-only','stream-diagram-fit-no-scrollbars','mermaid-top-layer-zoom-preview','no-window-bridge-execution','settings-in-surface','development-task-association-and-navigation','in-place-restart-session-recovery','collapsed-unique-rail-peek-and-quota','split-history-group-new-and-back','split-drawer-closes-on-external-nav','split-left-right-dock-persistence'],realModelCalls:0}));
 }finally{await browser.close();await activeApp.shutdown();await runtimeProvide(runtime,AGENT_SERVICE_APPLICATION).close();await stopAgentProcess({dataRoot:process.env.BUILDR_APP_DATA_DIR!,mode:'stop-owned'});}
 
 // Serve the production UI and real inbox. Only the downstream model and executor are local fixtures.
@@ -498,7 +498,7 @@ async function assistantJourney(url: string, scope: string) {
   const ex = fake('codex');
   Object.assign(ex.executor.descriptor.capabilities, { permissionModes: ['default', 'full-access'] });
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC';
-  const roles: string[] = [];
+  const roles: string[] = [], instanceRoles: string[] = [];
   const service = createAgentService({
     dataRoot: path.join(root!, 'assistant-profile'),
     executors: [ex.executor],
@@ -527,7 +527,7 @@ async function assistantJourney(url: string, scope: string) {
             async close() {},
             async infer({ body, context }) {
               const role = context.conversationId.split(':')[1];
-              roles.push(role);
+              (JSON.stringify(body.input).includes('新助手单独收到') ? instanceRoles : roles).push(role);
               assert.equal(context.agentId, 'codex');
               assert.equal((body.tools as unknown[] | undefined)?.length ?? 0, 0);
               const request = JSON.stringify(body.input);
@@ -592,6 +592,7 @@ async function assistantJourney(url: string, scope: string) {
         conversations: service.conversations,
       }) as unknown as Awaited<ReturnType<typeof original>>;
     assistant.start();
+    runtimeProvide(runtime, WORKBENCH_APPLICATION).bots.start();
     await page.goto(url + '/');
     await page.evaluate(
       (saved) =>
@@ -648,9 +649,24 @@ async function assistantJourney(url: string, scope: string) {
     };
     const firstBot=await newBot();
     assert.equal(await page.getByText('你好，已收到消息',{exact:true}).count(),0);
+    await page.locator('#assistant-settings').click();
+    await page.locator('#assistant-model').click();
+    await page.locator('.ac-model-picker:visible').click();
+    await availableModel.click();
+    await page.getByRole('dialog',{name:'助手设置',exact:true}).getByRole('button',{name:/完\s*成/}).click();
+    await page.getByRole('dialog',{name:'助手设置',exact:true}).waitFor({state:'hidden'});
+    await input.fill('新助手单独收到');
+    const receiptV2=page.waitForResponse(r=>r.request().method()==='POST' && r.url().includes('/agent-bot-v2/instances/') && r.url().endsWith('/assistant/messages'));
+    await input.press('Enter');
+    const responseV2=await receiptV2;
+    assert.equal(responseV2.status(),202);
+    const messageV2=responseV2.request().postDataJSON().id;
+    assert.equal(assistant.accepted(messageV2),false);
+    await page.getByText('你好，已收到消息',{exact:true}).waitFor();
     await input.fill('仅属于甲的草稿');
     const secondBot=await newBot();
     assert.notEqual(firstBot,secondBot);
+    assert.equal(await page.getByText('新助手单独收到',{exact:true}).count(),0);
     assert.equal(await input.inputValue(),'');
     await input.fill('仅属于乙的草稿');
     await chooseBot(firstBot);
@@ -708,6 +724,7 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(ex.sends.length, 1);
     assert.match(ex.sends[0].text, /核对说明/);
     assert.equal(ex.sends[0].permissionMode, 'full-access');
+    assert.deepEqual(instanceRoles, ['answer','decision']);
     assert.deepEqual(roles, ['answer', 'decision', 'answer', 'decision', 'answer', 'decision', 'decision', 'answer']);
     await page.getByRole('button',{name:'目标列表',exact:true}).click();
     const row = page.locator('.goal-entry').filter({hasText:'测试目标'});
@@ -793,6 +810,7 @@ async function assistantJourney(url: string, scope: string) {
       .getByRole('button', { name: '引用目标：测试目标', exact: true }).click();
     await page.getByRole('heading', { name: '测试目标', exact: true }).waitFor();
   } finally {
+    runtimeProvide(runtime, WORKBENCH_APPLICATION).bots.stop();
     assistant.stop();
     app.assistantPort = original;
     await page.close();

@@ -14,106 +14,291 @@ function setup(t: TestContext) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const build = (where: () => string) => {
     const goals = createDevelopmentWorkbench(where);
-    return { goals, assistant: createAssistant(where, goals, () => [], async () => { throw Error('offline'); }) };
+    return {
+      goals,
+      assistant: createAssistant(
+        where,
+        goals,
+        () => [],
+        async () => {
+          throw Error('offline');
+        },
+      ),
+    };
   };
   const reopen = () => botInstances(() => root, build);
   return { root, v1: build(() => root), bots: reopen(), reopen };
 }
-const message = (text: string, id = randomUUID()) => ({ id, text, mode: 'chat' as const, scopes: [], assistant: { model: 'a::m', identity: 'identity' } });
+const message = (text: string, id = randomUUID()) => ({
+  id,
+  text,
+  mode: 'chat' as const,
+  scopes: [],
+  assistant: { model: 'a::m', identity: 'identity' },
+});
 
-test('V2 实例、原助手和重启后的消息及工作台不串用', t => {
+test('V2 实例、原助手和重启后的消息及工作台不串用', (t) => {
   const { bots, reopen, v1, root } = setup(t);
-  const a = randomUUID(), b = randomUUID(), id = randomUUID();
+  const a = randomUUID(),
+    b = randomUUID(),
+    id = randomUUID();
   assert.throws(() => bots.open(a));
   assert.throws(() => bots.create('../'));
-  bots.create(a); bots.create(b); bots.create(a);
+  bots.create(a);
+  bots.create(b);
+  bots.create(a);
   const link = randomUUID();
   symlinkSync(root, path.join(root, 'agent-bot-v2', link), 'dir');
   assert.throws(() => bots.open(link));
   assert.deepEqual(bots.list(), [a, b].sort());
   const goal = bots.open(a).goals.create({ title: '独立目标', expected: '只在 A 展示' });
-  for (const [app, text] of [[v1, '原版'], [bots.open(a), '甲'], [bots.open(b), '乙']] as const) app.assistant.accept(message(text, id));
+  for (const [app, text] of [
+    [v1, '原版'],
+    [bots.open(a), '甲'],
+    [bots.open(b), '乙'],
+  ] as const)
+    app.assistant.accept(message(text, id));
   bots.stop();
   const restored = reopen();
   assert.equal(restored.open(a).goals.read(goal.id).title, '独立目标');
   assert.throws(() => restored.open(b).goals.read(goal.id));
   assert.throws(() => v1.goals.read(goal.id));
-  for (const [app, text] of [[v1, '原版'], [restored.open(a), '甲'], [restored.open(b), '乙']] as const) {
-    assert.deepEqual(app.assistant.view().messages.map(m => m.text), [text]);
+  for (const [app, text] of [
+    [v1, '原版'],
+    [restored.open(a), '甲'],
+    [restored.open(b), '乙'],
+  ] as const) {
+    assert.deepEqual(
+      app.assistant.view().messages.map((m) => m.text),
+      [text],
+    );
   }
 });
 
-test('V2 HTTP 无授权不创建，陌生实例不回退，受理回执只属于原实例', async t => {
+test('V2 HTTP 无授权不创建，陌生实例不回退，受理回执只属于原实例', async (t) => {
   const { bots } = setup(t);
   const api = botInstancesHttp(bots);
-  const a = randomUUID(), b = randomUUID(), input = message('测试');
-  const call = (suffix: string, body?: unknown, allowed = true) => api.handleTopLevel({
-    request: { method: body ? 'POST' : 'GET' }, pathname: '/api/v1/agent-bot-v2/instances' + suffix,
-    searchParams: new URLSearchParams({id:input.id}), authorizeRead() {}, authorizeWrite() { if (!allowed) throw Error('拒绝'); }, readJsonBody: async () => body,
-  });
-  await assert.rejects(call('', {id:a}, false), /拒绝/);
+  const a = randomUUID(),
+    b = randomUUID(),
+    input = message('测试');
+  const call = (suffix: string, body?: unknown, allowed = true) =>
+    api.handleTopLevel({
+      request: { method: body ? 'POST' : 'GET' },
+      pathname: '/api/v1/agent-bot-v2/instances' + suffix,
+      searchParams: new URLSearchParams({ id: input.id }),
+      authorizeRead() {},
+      authorizeWrite() {
+        if (!allowed) throw Error('拒绝');
+      },
+      readJsonBody: async () => body,
+    });
+  await assert.rejects(call('', { id: a }, false), /拒绝/);
   assert.deepEqual(bots.list(), []);
   await assert.rejects(call(`/${a}/assistant/state`));
-  for (const id of [a,b]) await call('', {id});
+  for (const id of [a, b]) await call('', { id });
   assert.equal((await call(`/${a}/assistant/messages`, input))?.status, 202);
-  for (const id of [a,b]) assert.deepEqual((await call(`/${id}/assistant/receipt`))?.body, {id:input.id,accepted:id===a});
+  for (const id of [a, b])
+    assert.deepEqual((await call(`/${id}/assistant/receipt`))?.body, { id: input.id, accepted: id === a });
 });
 
 import { createBotV2 } from '../../src/modules/workbench/application/bot-v2.ts';
 import { assistantStore } from '../../src/modules/workbench/persistence/assistant-store.ts';
 import { setImmediate as turn } from 'node:timers/promises';
-async function until(condition:()=>boolean) {
-  const end=Date.now()+3000;
-  while (!condition() && Date.now()<end) await turn();
-  assert.ok(condition(),'没有收到预期事件');
+async function until(condition: () => boolean) {
+  const end = Date.now() + 3000;
+  while (!condition() && Date.now() < end) await turn();
+  assert.ok(condition(), '没有收到预期事件');
 }
-for (const behavior of ['queue','steer','ended','unknown']) {
-  test(`V2 独立答复、转述与原轮结算：${behavior}`, async t=>{
-    const { root } = setup(t), scope=randomUUID(), id=randomUUID();
-    const goals=createDevelopmentWorkbench(()=>root);
-    const first=Promise.withResolvers<void>();
-    const order:string[]=[];
-    const selection={model:'a::m',identity:'identity',connection:'codex'};
-    let original='';
-    const app=createBotV2(id,()=>root,goals,()=>[scope],async()=>({
-      catalog: async()=>({models:[{id:'a::m',accountId:'a',modelId:'m',accountIdentity:'identity',available:true,
-        provider:behavior==='queue'?'test':'native-codex'}]}),
-      connections:{list:async()=>({connections:[{id:'codex',enabled:true,configPath:'fixture',capabilities:{text:true}}]})},
-      conversations:{},
-      async generate(input:any){
-        if (behavior!=='queue') assert.equal(input.restricted?.instance,id);
-        if(input.conversationId.includes(':answer:')) {order.push('answer');return '完整答复';}
-        if(input.restricted?.steerRun){
-          assert.equal(original,input.restricted.steerRun);
-          assert.match(input.prompt,/修改要求/); order.push('append');
-          if(behavior==='unknown') throw Error('lost');
-          return behavior==='ended'?'not-active':`accepted:${input.runId}`;
-        }
-        order.push('decision');
-        if(!original) {original=input.runId;await first.promise;}
-        return JSON.stringify({actions:[],answerOnly:true,state:[]});
-      },
-    } as any),()=>({[scope]:'scope'}));
-    t.after(()=>{first.resolve();app.stop();});
-    const send=(text:string)=>app.accept({...message(text),mode:'auto',assistant:selection,executor:selection,scopes:[scope]});
-    app.start();send('开始核对'); await until(()=>!!original);send('修改要求');
-    await until(()=>app.view().messages.filter(m=>m.role==='assistant').length===2);
-    if (behavior!=='queue') await until(()=>order.includes('append'));
-    assert.deepEqual(order.slice(0,3),['answer','decision','answer']);
-    first.resolve();await until(()=>app.view().pending===0);
-    assert.equal(order.filter(v=>v==='decision').length,['ended','queue'].includes(behavior)?2:1);
-    assert.equal(app.view().jobs.length,0);
-    assert.equal(app.view().messages.some(m=>m.text.includes('未确认')),behavior==='unknown');
-    assert.equal(assistantStore(()=>root,'decision').inbox().events.length,0);
+for (const behavior of ['queue', 'steer', 'ended', 'unknown', 'multiple', 'no-steer']) {
+  test(`V2 独立答复、转述与原轮结算：${behavior}`, async (t) => {
+    const { root } = setup(t),
+      scope = randomUUID(),
+      id = randomUUID();
+    const goals = createDevelopmentWorkbench(() => root);
+    const first = Promise.withResolvers<void>();
+    const order: string[] = [];
+    const selection = { model: 'a::m', identity: 'identity', connection: 'codex' };
+    let original = '';
+    const app = createBotV2(
+      id,
+      () => root,
+      goals,
+      () => [scope],
+      async () =>
+        ({
+          catalog: async () => ({
+            models: [
+              {
+                id: 'a::m',
+                accountId: 'a',
+                modelId: 'm',
+                accountIdentity: 'identity',
+                available: true,
+                provider: behavior === 'queue' ? 'test' : 'native-codex',
+              },
+            ],
+          }),
+          connections: {
+            list: async () => ({
+              connections: [
+                {
+                  id: 'codex',
+                  enabled: true,
+                  configPath: 'fixture',
+                  capabilities: {
+                    text: true,
+                    restrictedSessions: { providers: ['native-codex'], steer: behavior !== 'no-steer' },
+                  },
+                },
+              ],
+            }),
+          },
+          conversations: {},
+          async generate(input: any) {
+            if (behavior !== 'queue') assert.equal(input.restricted?.instance, id);
+            if (input.conversationId.includes(':answer:')) {
+              order.push('answer');
+              return '完整答复';
+            }
+            if (input.restricted?.steerRun) {
+              assert.equal(original, input.restricted.steerRun);
+              assert.match(input.prompt, /修改要求/);
+              order.push('append');
+              if (behavior === 'unknown') throw Error('lost');
+              return behavior === 'ended' ? 'not-active' : `accepted:${input.runId}`;
+            }
+            order.push('decision');
+            if (!original) {
+              original = input.runId;
+              await first.promise;
+            }
+            return JSON.stringify({ actions: [], answerOnly: true, state: [] });
+          },
+        }) as any,
+      () => ({ [scope]: 'scope' }),
+    );
+    t.after(() => {
+      first.resolve();
+      app.stop();
+    });
+    const send = (text: string) =>
+      app.accept({ ...message(text), mode: 'auto', assistant: selection, executor: selection, scopes: [scope] });
+    app.start();
+    send('开始核对');
+    await until(() => !!original);
+    send('修改要求');
+    await until(() => app.view().messages.filter((m) => m.role === 'assistant').length === 2);
+    if (!['queue', 'no-steer'].includes(behavior)) await until(() => order.includes('append'));
+    if (behavior === 'multiple') {
+      send('继续修改要求');
+      await until(() => order.filter((v) => v === 'append').length === 2);
+    }
+    assert.deepEqual(order.slice(0, 3), ['answer', 'decision', 'answer']);
+    first.resolve();
+    await until(() => app.view().pending === 0);
+    assert.equal(
+      order.filter((v) => v === 'decision').length,
+      ['ended', 'queue', 'no-steer'].includes(behavior) ? 2 : 1,
+    );
+    assert.equal(app.view().jobs.length, 0);
+    assert.equal(
+      app.view().messages.some((m) => m.text.includes('未确认')),
+      behavior === 'unknown',
+    );
+    assert.equal(assistantStore(() => root, 'decision').inbox().events.length, 0);
   });
 }
 
-test('大量空闲 V2 只登记身份，重启不创建运行时',t=>{
-  const {root}=setup(t);
-  let calls=0;
-  const bots=botInstances(()=>root,()=>{calls++;throw Error('idle');});
-  for(let i=0;i<100;i++) bots.create(randomUUID());
-  bots.start();bots.stop();bots.start();bots.stop();
-  assert.equal(calls,0);
-  assert.equal(bots.list().length,100);
+test('大量空闲 V2 只登记身份，重启不创建运行时', (t) => {
+  const { root } = setup(t);
+  let calls = 0;
+  const bots = botInstances(
+    () => root,
+    () => {
+      calls++;
+      throw Error('idle');
+    },
+  );
+  for (let i = 0; i < 100; i++) bots.create(randomUUID());
+  bots.start();
+  bots.stop();
+  bots.start();
+  bots.stop();
+  assert.equal(calls, 0);
+  assert.equal(bots.list().length, 100);
+});
+
+import { botCapacity } from '../../src/modules/workbench/application/bot-capacity.ts';
+test('共享账号为答复预留容量，原轮追加不抢名额，已撤回的等待不重放', async () => {
+  const wait = Promise.withResolvers<void>();
+  const seen: string[] = [];
+  const limit = botCapacity();
+  const generate = limit(async (input) => {
+    seen.push(input.runId);
+    if (input.runId.startsWith('slow')) await wait.promise;
+    return 'ok';
+  });
+  const abort = new AbortController();
+  const call = (runId: string, role = 'decision', signal = new AbortController().signal) =>
+    generate({
+      accountId: 'a',
+      modelId: 'm',
+      runId,
+      conversationId: `assistant:${role}:${runId}`,
+      agentId: 'fixture',
+      prompt: 'test',
+      signal,
+      ...(runId === 'append'
+        ? { restricted: { instance: randomUUID(), role: 'decision' as const, steerRun: 'slow0' } }
+        : {}),
+    });
+  const slow = [0, 1, 2].map((n) => call('slow' + n));
+  const cancelled = call('cancelled', 'decision', abort.signal);
+  const queued = call('queued');
+  abort.abort();
+  await assert.rejects(cancelled);
+  await call('answer', 'answer');
+  await call('append');
+  assert.deepEqual(seen, ['slow0', 'slow1', 'slow2', 'answer', 'append']);
+  wait.resolve();
+  await Promise.all([...slow, queued]);
+  assert.equal(seen.at(-1), 'queued');
+});
+
+test('原轮追加检查点尚未核实，恢复不重发、不派发', async (t) => {
+  const { root } = setup(t),
+    store = assistantStore(() => root, 'answer');
+  const where = () => root;
+  let generated = 0;
+  const app = createBotV2(
+    randomUUID(),
+    where,
+    createDevelopmentWorkbench(where),
+    () => [],
+    async () =>
+      ({
+        generate: async () => {
+          generated++;
+          return '不应调用';
+        },
+      }) as any,
+  );
+  t.after(() => app.stop());
+  app.accept(message('第一条'));
+  app.accept(message('更正'));
+  const { stamp, events } = store.inbox();
+  const steering = randomUUID();
+  for (const e of events) {
+    e.steering = steering;
+    e.answered = true;
+  }
+  assert.equal(
+    store.batch(stamp, events, false, () => [], { text: '检查点' }),
+    true,
+  );
+  app.start();
+  await until(() => app.view().pending === 0);
+  assert.equal(generated, 0);
+  assert.equal(app.view().jobs.length, 0);
+  assert.match(app.view().messages.at(-1)!.text, /追加轮次未能确认/);
 });

@@ -6,7 +6,9 @@ export function assistantScope(profile: string, id: string) {
   if (id && !validInstance(id)) throw Error('助手标识无效。');
   const suffix = id ? `:v2:${id}` : '';
   return {
-    id, profile: profile + suffix, suffix,
+    id,
+    profile: profile + suffix,
+    suffix,
     endpoint: id ? `${instancesPath}/${id}/` : '/api/v1/development-workbench/',
     prefs: 'buildr.assistant.choices:' + profile + suffix,
   };

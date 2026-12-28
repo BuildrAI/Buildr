@@ -20,8 +20,12 @@ export function botInstances(dataRoot: () => string, build: (root: () => string,
   }
   function list() {
     const base = directory();
-    return base ? readdirSync(base, { withFileTypes: true }).filter(d => d.isDirectory() && workTaskId.test(d.name))
-      .map(d => d.name).sort() : [];
+    return base
+      ? readdirSync(base, { withFileTypes: true })
+          .filter((d) => d.isDirectory() && workTaskId.test(d.name))
+          .map((d) => d.name)
+          .sort()
+      : [];
   }
   function locate(id: string, create = false) {
     if (typeof id !== 'string' || !workTaskId.test(id)) throw workTaskError('助手实例标识无效。');
@@ -46,9 +50,22 @@ export function botInstances(dataRoot: () => string, build: (root: () => string,
     return bot;
   }
   return {
-    list, open,
-    create(id: string) { locate(id, true); return { id }; },
-    bindings() { return [...instances.values()].flatMap(bot => bot.assistant.bindings()); },
+    list,
+    open,
+    create(id: string) {
+      locate(id, true);
+      return { id };
+    },
+    bindings() {
+      return [...instances.values()].flatMap((bot) => {
+        try {
+          return bot.assistant.bindings();
+        } catch {
+          console.warn('无法核对该助手的执行归属。');
+          return [];
+        }
+      });
+    },
     start() {
       if (running) return;
       running = true;
@@ -56,7 +73,9 @@ export function botInstances(dataRoot: () => string, build: (root: () => string,
       for (const id of list()) {
         try {
           if (lstatSync(path.join(locate(id), 'assistant.sqlite'), { throwIfNoEntry: false })) open(id);
-        } catch { console.warn('助手实例恢复失败，请在对应助手中核对。'); }
+        } catch {
+          console.warn('助手实例恢复失败，请在对应助手中核对。');
+        }
       }
     },
     stop() {

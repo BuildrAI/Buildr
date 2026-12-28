@@ -17,6 +17,7 @@ export type AssistantPort = {
   generate: AgentOperations['models']['generate'];
   subscribe?: AgentOperations['conversations']['subscribe'];
   instance?: string;
+  onSteerSupport?: (available:boolean) => void;
   onDecision?: (batch: Event[]) => void;
   conversations: Pick<
     AgentOperations['conversations'],
@@ -261,9 +262,13 @@ export async function generate(
   metric: 'answer' | 'decision' | 'check' = role,
 ) {
   requireThat(canGenerate(model) || (nativeChat(model) && pick.connection === 'antigravity'), '助手需要支持无工具生成的模型。');
+  let restricted = false;
   if (pick.connection) {
     const { connections } = await port.connections.list();
-    requireThat(compatibleExecutors(model, connections).some(c => c.id === pick.connection),
+    const selected = compatibleExecutors(model, connections).find(c=>c.id===pick.connection);
+    restricted = !!selected?.capabilities.restrictedSessions?.providers.includes(model.provider);
+    port.onSteerSupport?.(restricted && selected?.capabilities.restrictedSessions?.steer === true);
+    requireThat(selected,
       '主聊 Harness 不可用或与模型不兼容，请重新选择。', 409);
   }
   const runId = crypto.randomUUID();
@@ -276,7 +281,7 @@ export async function generate(
     : undefined;
   let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = {};
   const text = await requestGeneration(port, {
-    ...(port.instance && model.provider === 'native-codex' && pick.connection === 'codex' && !imageDataUrls?.length
+    ...(port.instance && restricted && role !== 'check' && !imageDataUrls?.length
       ? { restricted: { instance:port.instance, role:role === 'answer' ? 'answer' as const : 'decision' as const } } : {}),
     onUsage: (value) => {
       usage = value;

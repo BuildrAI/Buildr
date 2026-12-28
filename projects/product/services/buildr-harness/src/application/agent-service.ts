@@ -327,7 +327,9 @@ export function createAgentService(options: AgentServiceOptions) {
         const { instance, role, steerRun } = restricted;
         const model = models.catalog.list().models.find(m => m.accountId === request.accountId && m.modelId === request.modelId);
         const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-        if (harnessId !== 'codex' || !model?.available || model.enabled === false || model.provider !== 'native-codex' ||
+        const support = harnessId && connections.descriptor(harnessId)?.capabilities.restrictedSessions;
+        if (!harnessId || !support || !model?.available || model.enabled === false || !support.providers.includes(model.provider) ||
+            (steerRun !== undefined && !support.steer) ||
             model.accountIdentity !== request.expectedIdentity || request.expectedRevision && request.expectedRevision !== model.accountRevision ||
             !uuid.test(instance) || !uuid.test(request.runId) || !['answer','decision'].includes(role) ||
             request.conversationId !== `assistant:${role}:${request.runId}` ||
@@ -338,10 +340,10 @@ export function createAgentService(options: AgentServiceOptions) {
         const selected = model.serviceTiers?.find(t => t.id === tier);
         if (tier && !selected || request.reasoningEffort && !(selected?.reasoningEfforts ?? model.reasoningEfforts)?.some(e=>e.id===request.reasoningEffort))
           throw new AgentServiceError('agent_session_invalid','受限会话档位不可用。',409);
-        const key = JSON.stringify([instance, role, model.accountId, model.accountIdentity, model.modelId, tier, request.reasoningEffort]);
+        const key = JSON.stringify([harnessId,instance, role, request.promptCacheKey, model.accountId, model.accountIdentity, model.modelId, tier, request.reasoningEffort]);
         return connections.useProgram(harnessId, async () => {
           try {
-            return await restrictedPool.generate(model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
+            return await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
               effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun });
           } catch {
             throw new AgentServiceError('agent_session_unconfirmed','原生会话结果未核实，没有重发或派发。',409);

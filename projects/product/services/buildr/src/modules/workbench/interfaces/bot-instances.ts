@@ -22,7 +22,10 @@ export function botInstancesHttp(bots: Bots) {
         return null;
       }
       if (!pathname.startsWith(base + '/')) return null;
-      const match = /^([a-f0-9-]{36})\/((?:assistant\/[^/]+|tasks(?:\/[a-f0-9-]{36}(?:\/status|\/materials\/[a-f0-9-]{36})?)?))$/.exec(pathname.slice(base.length + 1));
+      const match =
+        /^([a-f0-9-]{36})\/((?:assistant\/[^/]+|tasks(?:\/[a-f0-9-]{36}(?:\/status|\/materials\/[a-f0-9-]{36})?)?))$/.exec(
+          pathname.slice(base.length + 1),
+        );
       if (!match) return null;
       // Resolve only after the same authorization that protects the underlying action.
       if (request.method === 'GET') ctx.authorizeRead();

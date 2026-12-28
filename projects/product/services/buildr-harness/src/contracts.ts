@@ -12,6 +12,8 @@ export type ContextRef = { id: string; data?: Record<string, unknown> };
 export type ExecutionRef = { id: string; data?: Record<string, unknown> };
 
 export interface AgentCapabilities {
+  /** Explicit opt-in for persistent, tool-free text turns via a restricted gateway. */
+  restrictedSessions?: { providers: string[]; steer: boolean };
   systemPrompt?: { append: boolean };
   /** Adapter can safely end a question-only wait and reuse its native context. */
   endQuestionWait?: boolean;

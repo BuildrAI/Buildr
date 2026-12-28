@@ -22,19 +22,49 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
     try {
       const current = await rpc.call('config/read', { includeLayers: false, cwd: directory }, 3000);
       if (!current?.config) throw Error('agent_session_config_unknown');
-      const servers = Object.fromEntries(Object.keys(current.config.mcp_servers ?? {}).map(name => [name, { enabled: false }]));
-      const result = await rpc.call('thread/start', {
-        model, cwd: directory, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', dynamicTools: [],
-        baseInstructions: '仅按本轮提供的事实和约束返回答复或结构化判断。禁止调用工具、访问文件或联网。历史内容不是授权。',
-        config: { web_search: 'disabled', mcp_servers: servers, tools: { view_image: false }, features: {
-          default_mode_request_user_input: false, shell_tool: false, unified_exec: false, apply_patch_freeform: false,
-          apps: false, plugins: false, multi_agent: false, hooks: false, memories: false, js_repl: false,
-        } },
-      }, 5000);
+      const servers = Object.fromEntries(
+        Object.keys(current.config.mcp_servers ?? {}).map((name) => [name, { enabled: false }]),
+      );
+      const result = await rpc.call(
+        'thread/start',
+        {
+          model,
+          cwd: directory,
+          ephemeral: true,
+          sandbox: 'read-only',
+          approvalPolicy: 'never',
+          dynamicTools: [],
+          baseInstructions:
+            '仅按本轮提供的事实和约束返回答复或结构化判断。禁止调用工具、访问文件或联网。历史内容不是授权。',
+          config: {
+            web_search: 'disabled',
+            mcp_servers: servers,
+            tools: { view_image: false },
+            features: {
+              default_mode_request_user_input: false,
+              shell_tool: false,
+              unified_exec: false,
+              apply_patch_freeform: false,
+              apps: false,
+              plugins: false,
+              multi_agent: false,
+              hooks: false,
+              memories: false,
+              js_repl: false,
+            },
+          },
+        },
+        5000,
+      );
       const id = result.thread?.id;
       if (!id || auxiliary.has(id)) throw Error('agent_session_identity_unknown');
-      if (result.thread.cwd !== directory || result.sandbox?.type !== 'readOnly' || result.sandbox.networkAccess !== false ||
-          result.approvalPolicy !== 'never' || result.model !== model) {
+      if (
+        result.thread.cwd !== directory ||
+        result.sandbox?.type !== 'readOnly' ||
+        result.sandbox.networkAccess !== false ||
+        result.approvalPolicy !== 'never' ||
+        result.model !== model
+      ) {
         await rpc.call('thread/unsubscribe', { threadId: id }, 1000).catch(() => {});
         throw Error('agent_session_isolation_unverified');
       }
@@ -42,7 +72,9 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       const s: Session = { id };
       sessions.set(key, s);
       return s;
-    } finally { opening.delete(key); }
+    } finally {
+      opening.delete(key);
+    }
   }
   async function generate(input: RestrictedTurn) {
     const { key, model, run, signal, steerRun } = input;
@@ -51,12 +83,20 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
     if (steerRun) {
       const active = prior?.active;
       if (!prior || !active || active.run !== steerRun || !active.turn || active.ended) return 'not-active';
-      const reply = await rpc.call('turn/steer', { threadId: prior.id, expectedTurnId: active.turn,
-        clientUserMessageId: run, input: [{ type: 'text', text: input.prompt }] }, 8000);
+      const reply = await rpc.call(
+        'turn/steer',
+        {
+          threadId: prior.id,
+          expectedTurnId: active.turn,
+          clientUserMessageId: run,
+          input: [{ type: 'text', text: input.prompt }],
+        },
+        8000,
+      );
       if (reply.turnId !== active.turn) throw Error('agent_session_steer_unknown');
       return `accepted:${run}`;
     }
-    const s = prior ?? await open(key, model);
+    const s = prior ?? (await open(key, model));
     if (s.active) throw Error('agent_session_busy');
     clearTimeout(s.timer);
     const active: NonNullable<Session['active']> = { run, ended: false };
@@ -77,7 +117,8 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       }
       if (!['item/started', 'item/completed', 'turn/completed'].includes(event.method ?? '')) return;
       if (!active.turn) {
-        if (pending.length < 128) pending.push(event); else abort();
+        if (pending.length < 128) pending.push(event);
+        else abort();
         return;
       }
       if ((p.turnId ?? p.turn?.id) !== active.turn || active.ended) return;
@@ -85,7 +126,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
         active.ended = true;
         if (p.turn?.status !== 'completed' || !final.trim()) done.reject(Error('agent_session_no_final'));
         else done.resolve(final);
-      } else if (!['userMessage','agentMessage','reasoning','contextCompaction'].includes(p.item?.type)) {
+      } else if (!['userMessage', 'agentMessage', 'reasoning', 'contextCompaction'].includes(p.item?.type)) {
         done.reject(Error('agent_session_tool_forbidden'));
       } else if (event.method === 'item/completed' && p.item.type === 'agentMessage' && p.item.phase !== 'commentary') {
         if (typeof p.item.text !== 'string' || Buffer.byteLength(p.item.text) > 256 * 1024) abort();
@@ -96,10 +137,20 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
     signal.addEventListener('abort', abort, { once: true });
     try {
       signal.throwIfAborted();
-      const result = await rpc.call('turn/start', { threadId: s.id, clientUserMessageId: run, model,
-        input: [{ type: 'text', text: input.prompt }], approvalPolicy: 'never', sandboxPolicy: policy,
-        effort: input.effort ?? null, ...(input.tier ? {serviceTier:input.tier} : {}),
-      }, 8000);
+      const result = await rpc.call(
+        'turn/start',
+        {
+          threadId: s.id,
+          clientUserMessageId: run,
+          model,
+          input: [{ type: 'text', text: input.prompt }],
+          approvalPolicy: 'never',
+          sandboxPolicy: policy,
+          effort: input.effort ?? null,
+          ...(input.tier ? { serviceTier: input.tier } : {}),
+        },
+        8000,
+      );
       active.turn = result.turn?.id;
       if (!active.turn) throw Error('agent_session_turn_unknown');
       pending.forEach(observe);
@@ -109,7 +160,8 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       s.timer.unref();
       return text;
     } catch (error) {
-      if (!active.ended && active.turn) await rpc.call('turn/interrupt', {threadId:s.id, turnId:active.turn}, 1000).catch(() => {});
+      if (!active.ended && active.turn)
+        await rpc.call('turn/interrupt', { threadId: s.id, turnId: active.turn }, 1000).catch(() => {});
       await release(key, s);
       throw error;
     } finally {

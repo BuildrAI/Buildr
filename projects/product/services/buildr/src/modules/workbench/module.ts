@@ -1,3 +1,4 @@
+import {botCapacity} from './application/bot-capacity.ts';
 import { botInstances } from './application/bot-instances.ts';
 import { botInstancesHttp } from './interfaces/bot-instances.ts';
 import { createBotV2 } from './application/bot-v2.ts';
@@ -71,9 +72,14 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
           .filter((entry:any)=>entry.workspace?.id && entry.status === 'ready' && typeof entry.workspace.description === 'string')
           .map((entry:any)=>[entry.workspace.id,entry.workspace.description.slice(0,240)]))] as const;
       const assistant = createAssistant(dataRoot,development,...options);
+      const limit = botCapacity();
+      const connectBot = async () => {
+        const port = await connect();
+        return {...port,generate:limit(port.generate)};
+      };
       const bots = botInstances(dataRoot,(root,id)=>{
         const goals = makeGoals(root);
-        return { goals, assistant:createBotV2(id,root,goals,...options) };
+        return { goals, assistant:createBotV2(id,root,goals,options[0],connectBot,options[2],options[3]) };
       });
       return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: { ...application,assistant,bots } }, contributions: {
         http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development,undefined,assistant), botInstancesHttp(bots)],
