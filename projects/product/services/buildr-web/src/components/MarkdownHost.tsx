@@ -1,4 +1,3 @@
-import '../../../buildr-harness-web/src/lib/markdownMath.css';
 import { useEffect, useRef, useState } from 'react';
 import { renderMarkdown, type MarkdownRenderOptions } from '../markdown';
 import { bindMarkdownDiagramPreviews, type MarkdownDiagramTarget } from '../lib/markdownDiagramPreviews';

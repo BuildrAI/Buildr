@@ -3,7 +3,7 @@ import { Alert, Button, Modal, Spin, Tooltip } from 'antd';
 import { FileTextOutlined, PictureOutlined, FilePdfOutlined, FileExcelOutlined, CodeOutlined } from '@ant-design/icons';
 import { api, type ApiError } from '../../../api';
 import type { HarnessFileContent } from '../../../../../buildr-harness-web/src/conversation';
-import { LocalFilePreviewBody } from '../../../../../buildr-harness-web/src/components/LocalFilePreviewModal';
+import { LocalFilePreviewBody } from '../../../../../buildr-harness-web/src/conversation';
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import type { Message, Reading } from './api';
 import './reading.css';

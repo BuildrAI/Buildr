@@ -23,6 +23,8 @@ export default defineConfig({
     outDir: '../buildr/web-dist',
     emptyOutDir: true,
     assetsDir: 'assets',
+    // Keep fonts same-origin even when they fall below Vite’s inline threshold.
+    assetsInlineLimit: file => /\.(?:woff2?|ttf)$/i.test(file) ? false : undefined,
     chunkSizeWarningLimit: 1024,
     rollupOptions: {
       input: {

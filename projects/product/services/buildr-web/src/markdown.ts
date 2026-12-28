@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { mathExtensions, renderFormula } from '../../buildr-harness-web/src/lib/markdownMath.ts';
+import { mathExtensions, renderFormula } from '../../buildr-harness-web/src/workbench-model.ts';
 import { Lexer, Marked } from 'marked';
 import { decodeHTML } from 'entities';
 import { markdownDestination } from './lib/markdownDestination.ts';

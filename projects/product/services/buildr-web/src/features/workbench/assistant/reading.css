@@ -64,7 +64,7 @@
   min-width: 0;
   height: 32px;
   padding: 0 8px;
-  font-size: 13px;
+  font-size: var(--font-size-secondary);
   line-height: 18px;
   border: 1px solid #e7ebef;
   border-radius: 6px;
@@ -79,7 +79,7 @@
 }
 .bot-artifact > .anticon {
   flex: none;
-  font-size: 16px;
+  font-size: var(--icon-size-regular);
   color: #517899;
 }
 .bot-artifact > :is(.anticon-file-excel, .anticon-picture) { color: #367665; }

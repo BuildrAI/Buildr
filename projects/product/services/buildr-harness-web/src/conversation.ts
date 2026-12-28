@@ -4,7 +4,7 @@ export {HarnessConversationSurface} from './integration/HarnessConversationSurfa
 export type {HarnessConversationCommand} from './integration/HarnessConversationSurface';
 export type {HarnessConversationHost} from './integration/ConversationHost';
 export type {HarnessDirectoryFiles,HarnessFileContent,ConversationFilePreview} from './directory-files';
-export {LocalFilePreviewModal} from './components/LocalFilePreviewModal';
+export {LocalFilePreviewModal, LocalFilePreviewBody} from './components/LocalFilePreviewModal';
 export {htmlFileLink,conversationFileLink} from './lib/localFileLink';
 
 export {ConversationRequest as HarnessRequestCard} from './features/agent-conversations/ConversationRequest';
@@ -16,3 +16,4 @@ export {modelPickerReasoning,isAcceleratedTier,nextServiceTier,tierReasoningEffo
 export {ConversationComposer} from './features/agent-conversations/ConversationComposer';
 export {ImageThumbnail} from './features/agent-conversations/ConversationImageInput';
 export {attachmentMimeType,imageSelectionError,assistantAttachmentAccept,conversationDocumentTypes} from './features/agent-conversations/conversation-images';
+export { modelRoutes } from './lib/model-routes';

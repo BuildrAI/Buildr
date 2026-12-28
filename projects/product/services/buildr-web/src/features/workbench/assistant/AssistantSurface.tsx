@@ -1,4 +1,4 @@
-import { modelRoutes } from '../../../../../buildr-harness-web/src/lib/model-routes';
+import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
 import { cacheCaption, type CacheRates } from './cache-caption';
 import { PendingOperation, pendingOperations, reconcileOperations, readyGeneration } from './api';
 import {exited,reconnecting} from '../../../../../buildr-harness-web/src/http.ts';
