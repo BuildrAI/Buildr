@@ -13,40 +13,107 @@
   margin-bottom: 0;
 }
 .bot-materials button {
+  box-sizing: border-box;
   font: inherit;
-  font-size: 0.92em;
   color: inherit;
   cursor: pointer;
-  background: #f6f8fa;
-  border: 1px solid #dae1e9;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  padding: 8px 12px;
-  gap: 8px;
   max-width: 100%;
-  overflow-wrap: anywhere;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 8px;
   text-align: left;
 }
-.bot-materials button:hover {
-  background: #edf4ff;
-  border-color: #99bbe7;
-}
-.bot-materials button:has(.bot-thumb) {
-  flex-direction: column;
-  padding: 5px;
-  width: min(210px, 100%);
+.bot-materials button:focus-visible {
+  outline: 2px solid #3678ad;
+  outline-offset: 2px;
 }
 .bot-thumb {
-  width: 100%;
-  height: 118px;
   display: grid;
   place-items: center;
+  width: 100%;
+  height: 100%;
+  color: #547990;
 }
 .bot-thumb img {
-  max-width: 100%;
-  height: 118px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   object-fit: contain;
+  border-radius: 6px;
+}
+.bot-materials .bot-illustration {
+  width: 164px;
+  height: 88px;
+  cursor: zoom-in;
+}
+.bot-materials .bot-illustration.is-dense {
+  width: 256px;
+  height: 144px;
+}
+.bot-illustration:hover {
+  outline: 1px solid #d7e5ed;
+}
+.bot-materials .bot-artifact {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 208px;
+  height: 56px;
+  padding: 8px;
+  border: 1px solid #e7ebef;
+  background: #f8fafb;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+.bot-materials .bot-artifact:hover {
+  border-color: #c5d9e5;
+  background: #eff6fa;
+}
+.bot-artifact > :is(.bot-thumb, .anticon) {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  font-size: 21px;
+  color: #517899;
+  background: #eaf0f6;
+  border-radius: 6px;
+}
+.bot-artifact > .bot-thumb {
+  background: white;
+}
+.bot-artifact > .anticon-file-excel {
+  color: #367665;
+  background: #e4f3ec;
+}
+.bot-artifact > .anticon-file-pdf {
+  color: #a65349;
+  background: #faefed;
+}
+.bot-artifact > .anticon-code {
+  color: #755c92;
+  background: #f0ecf7;
+}
+.bot-artifact-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 19px;
+}
+.bot-artifact-info > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bot-artifact-info small {
+  font-size: 12px;
+  line-height: 16px;
+  color: #647483;
 }
 .bot-reading-title {
   padding-right: 38px;
@@ -79,6 +146,9 @@
   object-fit: contain;
   max-width: none;
 }
+.bot-materials .bot-artifact:not(:only-child) {
+  width: clamp(180px, calc(50% - 4px), 208px);
+}
 @media (max-width: 700px) {
   .bot-reading .ant-modal {
     width: 100% !important;
@@ -102,18 +172,16 @@
     height: 100%;
     padding: 4px;
   }
-  .bot-materials button:has(.bot-thumb) {
-    flex: 1 1 120px;
+  .bot-reading-title > span {
+    flex-basis: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-height: 22dvh;
+    overflow: auto;
+  }
+  .bot-materials .bot-artifact {
+    flex: 1 1 155px;
+    max-width: 100%;
     min-width: 0;
   }
-}
-
-.bot-materials:has(.bot-thumb):has(.anticon-file-text)::before {
-  content: '';
-  flex-basis: 100%;
-  height: 0;
-  order: -1;
-}
-.bot-materials button:has(.bot-thumb) {
-  order: -2;
 }

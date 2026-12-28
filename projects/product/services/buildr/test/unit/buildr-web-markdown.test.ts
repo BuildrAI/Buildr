@@ -767,3 +767,18 @@ test('renderMarkdown 在表格单元格与正文中渲染无属性 br 换行并�
     assert.equal(unexpectedDivs.length, 0, `${input} -> div`);
   }
 });
+
+test('两种阅读入口保留数学分隔符，跳过代码、转义及普通价格', async () => {
+  for (const { renderMarkdown } of [await loadRenderer(), await import('../../../buildr-harness-web/src/markdown.ts')]) {
+    const root = renderMarkdown([
+      '价格 $20 到 $40，行内 \\(x_1\\) 和 $y^2$，转义 \\$z\\$。',
+      '', '\\[', '\\frac{a}{b}', '\\]', '', '$$a+b$$', '', '`$ignored$`', '', '```', '\\[x\\]', '```',
+    ].join('\n'));
+    assert.equal(root.querySelectorAll('span').filter((el: HTMLElement) => el.className.includes('md-math')).length, 4);
+    assert.equal(root.querySelectorAll('span').filter((el: HTMLElement) => el.className.includes('md-display')).length, 2);
+    assert.match(textOf(root), /价格 \$20 到 \$40/);
+    assert.match(textOf(root), /\$ignored\$/);
+    const broken = renderMarkdown('\\[\\notARealCommand{x}\\]');
+    assert.equal(textOf(broken), '\\[\\notARealCommand{x}\\]');
+  }
+});

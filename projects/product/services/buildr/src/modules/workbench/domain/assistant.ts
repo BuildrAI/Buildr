@@ -33,7 +33,7 @@ export function isGoalHint(input: Input) {
   return !!input.goal && !!input.catalog && input.mode === 'auto' && !input.task && !input.material &&
     !input.file && !input.files?.length && !input.attachmentIds?.length && !input.previousTasks;
 }
-export type Reading = {title:string;path:string;after?:string} | {title:string;markdown:string};
+export type Reading = {title:string;path:string;after?:string;dense?:boolean} | {title:string;markdown:string};
 export type Event = {
   readings?: Reading[];
   reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };

@@ -1,0 +1,24 @@
+@import 'katex/dist/katex.min.css';
+.md-math {
+  max-width: 100%;
+  min-width: 0;
+}
+.md-math.md-display {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+.md-math .katex-display {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+}
+.md-math .katex {
+  font-size: 1.08em;
+}
+.md-math-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

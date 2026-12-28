@@ -4,7 +4,7 @@ import { api } from '../../../api';
 import type { HarnessRequest } from '../../../../../buildr-harness-web/src/conversation';
 import type { WorkTask } from '../pages/DevelopmentWorkbenchPage';
 
-export type Reading = {title:string;path?:string;after?:string;markdown?:string};
+export type Reading = {title:string;path?:string;after?:string;dense?:boolean;markdown?:string};
 export type Message = {
   readings?: Reading[];
   goalTitle?: string;

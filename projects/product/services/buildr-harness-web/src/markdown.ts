@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { mathExtensions, renderFormula } from './lib/markdownMath.ts';
 import { Lexer, Marked } from 'marked';
 import { decodeHTML } from 'entities';
 import { markdownDestination } from './lib/markdownDestination.ts';
@@ -112,7 +113,8 @@ function linkFallback(doc, tokens, destination, reason, linkOptions) {
 
 function appendInline(parent, tokens, doc, linkOptions) {
   for (const token of tokens) {
-    if (['strong', 'em', 'del'].includes(token.type)) {
+    if (token.type === 'formula') parent.append(renderFormula(doc, token));
+    else if (['strong', 'em', 'del'].includes(token.type)) {
       const element = doc.createElement(token.type);
       appendInline(element, token.tokens, doc, linkOptions);
       parent.append(element);
@@ -224,7 +226,7 @@ function cjkStrongMatch(source: string) {
 // Adapt only that valid spelling; leave all other syntax to its normal lexer.
 const markdownParser = new Marked({
   gfm: true,
-  extensions: [{
+  extensions: [...mathExtensions, {
     name: 'cjkStrong',
     level: 'inline',
     start(source) { return source.indexOf('**'); },
@@ -463,7 +465,8 @@ function completeCodeFence(token) {
 function appendBlocks(parent, tokens, doc, options, linkOptions, tight = false) {
   for (const token of tokens) {
     if (token.type === 'space' || token.type === 'def') continue;
-    if (token.type === 'code') {
+    if (token.type === 'formula') parent.append(renderFormula(doc, token));
+    else if (token.type === 'code') {
       parent.append(createCodeBlock(token.lang?.split(/\s+/)[0] || '', token.text, doc, options.sourcePath, completeCodeFence(token)));
     } else if (token.type === 'heading') {
       const level = Math.min(Math.max(token.depth + (options.headingOffset || 0), 1), 6);

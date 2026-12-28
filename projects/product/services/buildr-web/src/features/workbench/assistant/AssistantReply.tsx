@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Modal, Spin } from 'antd';
-import { FileTextOutlined, PictureOutlined } from '@ant-design/icons';
+import { Alert, Button, Modal, Spin, Tooltip } from 'antd';
+import { FileTextOutlined, PictureOutlined, FilePdfOutlined, FileExcelOutlined, CodeOutlined } from '@ant-design/icons';
 import { api, type ApiError } from '../../../api';
 import type { HarnessFileContent } from '../../../../../buildr-harness-web/src/conversation';
 import { LocalFilePreviewBody } from '../../../../../buildr-harness-web/src/components/LocalFilePreviewModal';
@@ -72,6 +72,19 @@ function ThumbImage({ path }: { path: string }) {
   return value?.kind === 'image' ? <img alt="" src={value.content} /> : <PictureOutlined />;
 }
 
+function materialType(item: Reading) {
+  const path = item.path?.toLowerCase() ?? '';
+  if (bitmap.test(path))
+    return { label: path.split('.').pop()!.toUpperCase() + ' 图片', icon: <Thumb path={item.path!} /> };
+  if (/\.html?$/.test(path)) return { label: 'HTML 页面', icon: <CodeOutlined /> };
+  if (path.endsWith('.pdf')) return { label: 'PDF 文档', icon: <FilePdfOutlined /> };
+  if (/\.(xlsx?|csv)$/.test(path)) return { label: '数据表', icon: <FileExcelOutlined /> };
+  return {
+    label: item.markdown || /\.(md|markdown)$/.test(path) ? 'Markdown 文档' : '文件',
+    icon: <FileTextOutlined />,
+  };
+}
+
 export function AssistantReply({ event, open }: { event: Message; open: (p: Preview) => void }) {
   const { text, readings = [] } = event;
   const links = new Map<number, number[]>();
@@ -111,12 +124,25 @@ export function AssistantReply({ event, open }: { event: Message; open: (p: Prev
                 <div className="bot-materials">
                   {links.get(end)!.map((index) => {
                     const item = readings[index];
-                    const image = item.path && bitmap.test(item.path);
+                    const { label, icon } = materialType(item);
+                    const inline = end !== text.length;
                     return (
-                      <button key={index} onClick={() => show(index)} type="button" title={item.path || item.title}>
-                        {image ? <Thumb path={item.path!} /> : <FileTextOutlined />}
-                        <span>{item.title}</span>
-                      </button>
+                      <Tooltip key={index} title={item.title} trigger={['hover', 'focus']} mouseEnterDelay={0.35}>
+                        <button
+                          aria-label={item.title}
+                          className={inline ? 'bot-illustration' + (item.dense ? ' is-dense' : '') : 'bot-artifact'}
+                          onClick={() => show(index)}
+                          type="button"
+                        >
+                          {icon}
+                          {!inline && (
+                            <span className="bot-artifact-info">
+                              <span>{item.title}</span>
+                              <small>{label}</small>
+                            </span>
+                          )}
+                        </button>
+                      </Tooltip>
                     );
                   })}
                 </div>

@@ -1,3 +1,4 @@
+import '../lib/markdownMath.css';
 import {useConversationHost} from '../integration/ConversationHost';
 import { useEffect, useRef, useState } from 'react';
 import { renderMarkdown, type MarkdownRenderOptions } from '../markdown.ts';
