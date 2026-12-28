@@ -46,7 +46,7 @@ export function saveDraft(profile: string, value: Draft) {
 const start = localStore('buildr-assistant-drafts', 'files', (db) =>
   db.createObjectStore('files').createIndex('saved', 'saved'),
 );
-export async function changeFiles(add: Attachment[], remove: string[]) {
+export async function changeFiles(add: Attachment[], remove: string[], suffix = '') {
   const records = await Promise.all(add.map(async ({id, file}) => ({
     id, bytes: await file.arrayBuffer(), name: file.name, type: file.type, lastModified: file.lastModified,
   })));
@@ -55,8 +55,8 @@ export async function changeFiles(add: Attachment[], remove: string[]) {
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error);
     const store = tx.objectStore('files');
-    for (const id of remove) store.delete(id);
-    for (const {id, ...record} of records) store.put(record, id);
+    for (const id of remove) store.delete(suffix + id);
+    for (const {id, ...record} of records) store.put(record, suffix + id);
   });
 }
 
@@ -83,13 +83,13 @@ export async function snapshotFiles(items: Attachment[]) {
   return { available, missing };
 }
 
-async function readFiles(refs: FileRef[]) {
+async function readFiles(refs: FileRef[], suffix = '') {
   const tx = await start('readonly');
   const results = await Promise.allSettled(
     refs.map(
       (ref) =>
         new Promise<Attachment>((resolve, reject) => {
-          const req = tx.objectStore('files').get(ref.id);
+          const req = tx.objectStore('files').get(suffix + ref.id);
           req.onerror = () => reject(req.error);
           req.onsuccess = () => {
             const record = req.result;
@@ -113,14 +113,14 @@ async function readFiles(refs: FileRef[]) {
 }
 
 // Keep successful reads even if the next transaction fails. Never retry a write.
-export async function restoreFiles(refs: FileRef[], load = readFiles) {
+export async function restoreFiles(refs: FileRef[], load = readFiles, suffix = '') {
   const recovered = new Map<string, Attachment>();
   let missing = refs;
   let transient = false;
   for (let attempt = 0; attempt < 3 && missing.length; attempt++) {
     if (attempt) await new Promise(resolve => setTimeout(resolve, 100 * attempt));
     try {
-      const result = await load(missing);
+      const result = await load(missing,suffix);
       for (const item of result.available) recovered.set(item.id, item);
       missing = result.missing;
       transient = false;
@@ -128,5 +128,5 @@ export async function restoreFiles(refs: FileRef[], load = readFiles) {
       transient = true;
     }
   }
-  return {available: refs.flatMap(ref => recovered.get(ref.id) ?? []), missing, transient};
+  return {available: refs.flatMap(ref => recovered.get(suffix + ref.id) ?? []), missing, transient};
 }

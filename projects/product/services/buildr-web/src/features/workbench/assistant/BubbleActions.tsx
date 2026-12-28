@@ -1,11 +1,13 @@
 import { CopyOutlined, CommentOutlined, AimOutlined } from '@ant-design/icons';
 import { App } from 'antd';
-import { get, problem, type Message } from './api';
+import {useBot} from './BotPicker';
+type Get=ReturnType<typeof useBot>['get'];
+import { problem, type Message } from './api';
 
 // Only this page can resolve the random clipboard marker. No session headers,
 // file URLs, or durable attachment identifiers leave the application.
-let copied: { token: string; source: Message } | undefined;
-async function original(source: Message, index: number) {
+let copied: { get:Get; token: string; source: Message } | undefined;
+async function original(get:Get, source: Message, index: number) {
   const attachment = source.attachments![index]!;
   const { data } = await get<{ data: string }>(
     `assistant/attachment?message=${encodeURIComponent(source.id)}&index=${index}`,
@@ -15,12 +17,12 @@ async function original(source: Message, index: number) {
   for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   return new File([bytes], attachment.name, { type: attachment.mimeType });
 }
-export function copiedBubble(data: DataTransfer) {
-  if (!copied || !data.getData('text/html').includes(copied.token)) return;
+export function copiedBubble(data: DataTransfer, get:Get) {
+  if (!copied || copied.get!==get || !data.getData('text/html').includes(copied.token)) return;
   const { source } = copied;
   return async () => {
     const files: File[] = [];
-    for (let i = 0; i < source.attachments!.length; i++) files.push(await original(source, i));
+    for (let i = 0; i < source.attachments!.length; i++) files.push(await original(get, source, i));
     return { text: source.text, files };
   };
 }
@@ -36,7 +38,7 @@ async function png(file: File) {
     bitmap.close();
   }
 }
-async function copy(source: Message, message: ReturnType<typeof App.useApp>['message']) {
+async function copy(get:Get, source: Message, message: ReturnType<typeof App.useApp>['message']) {
   const files = source.attachments ?? [];
   if (!files.length) {
     await navigator.clipboard.writeText(source.text);
@@ -55,7 +57,7 @@ async function copy(source: Message, message: ReturnType<typeof App.useApp>['mes
   const write = () => navigator.clipboard.write([new ClipboardItem(formats)]);
   let image = files.length === 1 && files[0]!.mimeType.startsWith('image/');
   try {
-    if (image) formats['image/png'] = original(source, 0).then(png);
+    if (image) formats['image/png'] = original(get, source, 0).then(png);
     try {
       await write();
     } catch (e) {
@@ -64,7 +66,7 @@ async function copy(source: Message, message: ReturnType<typeof App.useApp>['mes
       image = false;
       await write();
     }
-    copied = { token, source };
+    copied = { get, token, source };
     message.success(image ? '已复制文字和图片，可在本页粘贴原件' : '本页粘贴可恢复全部附件，其他应用仅含文字和文件名');
   } catch {
     await navigator.clipboard.writeText(text);
@@ -82,6 +84,7 @@ export function BubbleActions({
   reply: (summary: string) => void;
   inspect: () => void;
 }) {
+  const {get}=useBot();
   const { message } = App.useApp();
   return (
     <footer className="bubble-actions">
@@ -89,7 +92,7 @@ export function BubbleActions({
         className="bubble-tool"
         aria-label="复制消息"
         title="复制"
-        onClick={() => void copy(item, message).catch((e) => message.error(problem(e)))}
+        onClick={() => void copy(get, item, message).catch((e) => message.error(problem(e)))}
       >
         <CopyOutlined />
       </button>

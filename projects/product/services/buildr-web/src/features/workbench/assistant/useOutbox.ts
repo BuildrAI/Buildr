@@ -1,8 +1,10 @@
+import {useBot} from './BotPicker';
 import { useEffect, useRef, useState } from 'react';
-import { received, sendMessage, uploadAttachment, type Message } from './api';
+import { type Message } from './api';
 import { deliver, enqueueOrSend, nextPending, lifetime, outbox, type Pending } from './outbox';
 
 export function useOutbox(profile: string, refresh: () => Promise<void>, messages: Message[]) {
+  const {received,sendMessage,uploadAttachment}=useBot();
   const latest = useRef(refresh);
   latest.current = refresh;
   const [box] = useState(() => outbox(profile));

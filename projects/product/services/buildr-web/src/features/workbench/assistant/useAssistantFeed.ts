@@ -1,6 +1,7 @@
+import {useBot} from './BotPicker';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { get, type State } from './api';
+import { type State } from './api';
 import { alignFeed, observeFeedLayout, trackFeedScroll } from './feed-scroll';
 import { locateFeed, type Destination, mergeFeed, type Page } from './feed-pages';
 
@@ -19,6 +20,7 @@ function highlightMessage(node: HTMLElement) {
 }
 
 export function useAssistantFeed(state: State, active: boolean) {
+  const {get}=useBot();
   const scroll = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const position = useRef({ following: true, top: 0 });

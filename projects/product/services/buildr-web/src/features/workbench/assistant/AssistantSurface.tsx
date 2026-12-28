@@ -1,8 +1,9 @@
+import { BotPicker, useBot, botLabel } from './BotPicker';
 import { pendingCards } from './assistant-view-state';
 import { chooseAssistantModel, assistantModelIssue } from './model-choice';
 import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
 import { cacheCaption, type CacheRates } from './cache-caption';
-import { PendingOperation, pendingOperations, reconcileOperations, readyGeneration } from './api';
+import { PendingOperation, readyGeneration } from './api';
 import {exited,reconnecting} from '../../../../../buildr-harness-web/src/http.ts';
 import { readDraft, saveDraft, changeFiles, restoreFiles, snapshotFiles, type Attachment, type Draft } from './draft';
 import { checkReceipt, queued } from './outbox';
@@ -58,11 +59,8 @@ import {
   type AssistantWorkbenchTab,
 } from './assistant-view-state';
 import {
-  get,
-  post,
   phase,
   problem,
-  received,
   type Binding,
   type Combo,
   type Goal,
@@ -75,12 +73,8 @@ import { bridgeFeed } from './feed-pages';
 import { useAssistantFeed } from './useAssistantFeed';
 import './assistant.css';
 
-function webProfile(): string {
-  return typeof document === 'undefined'
-    ? 'local'
-    : document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content') || 'local';
-}
 function CacheCaption({ visible, revision }: { visible: boolean; revision?: string }) {
+  const {get}=useBot();
   const [rates, setRates] = useState<CacheRates>();
   useEffect(() => {
     if (!visible) return;
@@ -120,8 +114,7 @@ function CacheCaption({ visible, revision }: { visible: boolean; revision?: stri
   );
 }
 
-const prefs = 'buildr.assistant.choices:' + webProfile();
-const ratioStorageKey = assistantRatioStorageKey(webProfile());
+
 
 function readSessionStorage(): Storage | undefined {
   if (typeof window === 'undefined') return undefined;
@@ -133,7 +126,7 @@ function readSessionStorage(): Storage | undefined {
 }
 
 type Options = { assistant?: Combo; executor?: Combo };
-function readOptions(): Options {
+function readOptions(prefs: string): Options {
   try {
     const { assistant, executor } = JSON.parse(readOptionalPreference(prefs) || '{}');
     return { assistant, executor };
@@ -263,11 +256,17 @@ export function useAssistantSurface(
   _current: string | null,
   host: HostContext,
 ): HarnessConversationHost['workSurface'] {
+  const {id, prefs, profile, get, switching}=useBot();
   const [label, rename] = useState(() => readOptionalPreference(prefs + ':name') || '');
-  const name = label.trim() || '助手';
+  const name = label.trim() || botLabel(id);
   const [initialView] = useState(() => {
     const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches;
-    return readAssistantViewState(readSessionStorage(), webProfile(), !narrow);
+    const initial=readAssistantViewState(readSessionStorage(), profile, !narrow);
+    if (switching) {
+      initial.state={...initial.state,active:true};
+      writeAssistantViewState(readSessionStorage(),profile,initial.state);
+    }
+    return initial;
   });
   const [viewState, setViewState] = useState<AssistantViewState>(initialView.state);
   const viewStateRef = useRef(viewState);
@@ -279,7 +278,7 @@ export function useAssistantSurface(
       viewStateRef.current = next;
       persistedRef.current = true;
       setViewState(next);
-      writeAssistantViewState(readSessionStorage(), webProfile(), next);
+      writeAssistantViewState(readSessionStorage(), profile, next);
     },
     [],
   );
@@ -385,7 +384,7 @@ export function useAssistantSurface(
     };
   }, [refresh, visible]);
 
-  const outbox = useOutbox(webProfile(), refresh, state.messages);
+  const outbox = useOutbox(profile, refresh, state.messages);
   const waiting = bindings.filter((b) => b.waiting).length;
   const openTask = useCallback(
     (job?: Job) => {
@@ -505,11 +504,13 @@ function Assistant({
   refresh,
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
-  const [saved] = useState(() => readDraft(webProfile()));
+  const {profile, prefs, get, post, received, pendingOperations, reconcileOperations, suffix}=useBot();
+  const ratioStorageKey=assistantRatioStorageKey(profile);
+  const [saved] = useState(() => readDraft(profile));
   const [reply, setReply] = useState(saved.reply);
   const [goal, choose] = useState(saved.goal);
   const [models, update] = useState<Model[]>([]),
-    [options, configure] = useState<Options>(readOptions),
+    [options, configure] = useState<Options>(()=>readOptions(prefs)),
     [loaded, setLoaded] = useState(false),
     [catalogVersion, reloadCatalog] = useState(0),
     [settings, setSettings] = useState(false),
@@ -536,7 +537,7 @@ function Assistant({
   useEffect(() => {
     if (!unrestored.length) return;
     let live = true;
-    void restoreFiles(unrestored).then(items => {
+    void restoreFiles(unrestored, undefined, suffix).then(items => {
       if (!live) return;
       attach(prev => [...prev, ...items.available]);
       markUnavailable(prev => [...prev, ...items.missing]);
@@ -594,7 +595,7 @@ function Assistant({
   ]);
   const persistDraft = (value: Draft) => {
     const memoryOnly = value.files.filter(f => volatile.current.has(f.id));
-    return saveDraft(webProfile(), memoryOnly.length ? {
+    return saveDraft(profile, memoryOnly.length ? {
       ...value, files: value.files.filter(f => !volatile.current.has(f.id)),
       unavailable: [...(value.unavailable ?? []), ...memoryOnly],
     } : value);
@@ -608,7 +609,7 @@ function Assistant({
     const removed = persisted.current.filter(old => !next.some(ref => ref.id === old.id));
     persisted.current = next;
     for (const ref of removed) volatile.current.delete(ref.id);
-    if (removed.length) void changeFiles([], removed.map(ref => ref.id)).catch(() => {});
+    if (removed.length) void changeFiles([], removed.map(ref => ref.id), suffix).catch(() => {});
   }, [text, files, unrestored, unavailable, goal, reply, material, review, continuing, working]);
 
   const setPanelOpen = useCallback(
@@ -709,7 +710,7 @@ function Assistant({
     try {
       const result = await snapshotFiles(incoming);
       if (result.available.length) {
-        try { await changeFiles(result.available, []); }
+        try { await changeFiles(result.available, [], suffix); }
         catch { for (const f of result.available) volatile.current.add(f.id); }
         attach(prev => [...prev, ...result.available]);
       }
@@ -918,6 +919,7 @@ function Assistant({
     <section className="bot-main">
       <header className="bot-bar">
         <b title={name}>{name}</b>
+        <BotPicker disabled={busy || files.some(file => volatile.current.has(file.id))}/>
         <div className="bot-line">
           {failed && (
             <Button type="link" size="small" onClick={retry}>
@@ -1096,7 +1098,7 @@ function Assistant({
         className="bot-composer"
         onPasteCapture={(e) => {
           if (!(e.target instanceof HTMLTextAreaElement) || busy) return;
-          const restore = copiedBubble(e.clipboardData);
+          const restore = copiedBubble(e.clipboardData, get);
           if (!restore) return;
           e.preventDefault();
           e.stopPropagation();

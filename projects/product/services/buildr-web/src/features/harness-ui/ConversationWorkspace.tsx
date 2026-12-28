@@ -1,3 +1,4 @@
+import {BotProvider} from '../workbench/assistant/BotPicker';
 import {useAssistantSurface} from '../workbench/assistant/AssistantSurface';
 import {useCallback, useMemo, useRef, useState, type ReactNode} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
@@ -41,7 +42,10 @@ function readLocalFile(path:string,cwd:string,signal?:AbortSignal){
 }
 
 type Workspace = {id: string; name: string; rootPath: string};
-export function ConversationWorkspace({defaultWorkspaceId, workspaces, headerAction}: {defaultWorkspaceId: string | null; workspaces: Workspace[]; headerAction?: ReactNode}) {
+export function ConversationWorkspace(props: Parameters<typeof BoundWorkspace>[0]) {
+  return <BotProvider><BoundWorkspace {...props}/></BotProvider>;
+}
+function BoundWorkspace({defaultWorkspaceId, workspaces, headerAction}: {defaultWorkspaceId: string | null; workspaces: Workspace[]; headerAction?: ReactNode}) {
   const context = useAgentConversations();
   const navigate = useNavigate(), location = useLocation();
   const [previewFile, setPreviewFile] = useState<ConversationFilePreview | null>(null);

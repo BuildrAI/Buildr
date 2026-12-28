@@ -1,3 +1,4 @@
+import {useBot} from './BotPicker';
 import { blockedReview, goalNeedsCheck } from './assistant-view-state';
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
@@ -29,7 +30,7 @@ import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import { WorkMaterialsSection } from '../components/WorkMaterialsSection';
 import { ExecutionSessionSection } from '../components/ExecutionSessionSection';
 import { FormalTaskSection } from '../components/FormalTaskSection';
-import { endpoint, get, post, problem, phase, type Goal, type Job, type Message, type Workspace } from './api';
+import { problem, phase, type Goal, type Job, type Message, type Workspace } from './api';
 
 function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
   if (task.status === 'active' && !task.attention && !task.delivery && goalNeedsCheck(jobs))
@@ -65,6 +66,7 @@ const time = (at: string | number) =>
   });
 const overviewTabs = ['总览', '任务', '资料', '进展'] as const;
 export function GoalPanel(props: Props) {
+  const {endpoint,get,post}=useBot();
   const { id, inspect, jobs, messages, workspaces, focus, open, target, onUpdated } = props;
   const [workspace, setWorkspace] = useState('all'),
     [q, query] = useState(''),

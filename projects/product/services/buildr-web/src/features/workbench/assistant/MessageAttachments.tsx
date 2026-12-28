@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ImageThumbnail, conversationDocumentTypes } from '../../../../../buildr-harness-web/src/conversation';
-import { get } from './api';
+import {useBot} from './BotPicker';
 
 type AttachmentMeta = { name: string; mimeType: string; size?: number };
 
@@ -25,7 +25,7 @@ function storeCachedFile(key: string, file: File) {
   }
 }
 
-async function fetchAttachment(messageId: string, index: number, meta: AttachmentMeta, signal?: AbortSignal) {
+async function fetchAttachment(get:ReturnType<typeof useBot>['get'], messageId: string, index: number, meta: AttachmentMeta, signal?: AbortSignal) {
   const { data } = await get<{ data: string }>(
     `assistant/attachment?message=${encodeURIComponent(messageId)}&index=${index}`,
     signal,
@@ -45,7 +45,8 @@ function StoredAttachment({
   index: number;
   meta: AttachmentMeta;
 }) {
-  const cacheKey = `${messageId}:${index}`;
+  const {get,endpoint}=useBot();
+  const cacheKey = `${endpoint}:${messageId}:${index}`;
   const isImage = meta.mimeType.startsWith('image/');
   const target = useRef<HTMLDivElement>(null);
   const [file, setFile] = useState<File | undefined>(() => (isImage ? readCachedFile(cacheKey) : undefined));
@@ -67,7 +68,7 @@ function StoredAttachment({
     const load = () => {
       if (started) return;
       started = true;
-      void fetchAttachment(messageId, index, meta, controller.signal)
+      void fetchAttachment(get, messageId, index, meta, controller.signal)
         .then((loaded) => {
           storeCachedFile(cacheKey, loaded);
           if (active) setFile(loaded);

@@ -615,10 +615,11 @@ async function assistantJourney(url: string, scope: string) {
     const model = page.locator(
       '.ac-model-list-popup:visible .ant-select-item-option:not(.ant-select-item-option-disabled)',
     );
-    await model.click();
+    const availableModel=model.and(page.locator('[title*="500,000"]'));
+    await availableModel.click();
     await page.locator('.ac-model-picker:visible').click();
-    await model.getByRole('button', {name:/的 Harness/}).click();
-    await model.locator('.ac-row-routes button[aria-pressed=true]').click();
+    await availableModel.getByRole('button', {name:/的 Harness/}).click();
+    await availableModel.locator('.ac-row-routes button[aria-pressed=true]').click();
     await page.locator('.bot-model-settings strong').first().click();
     await page.locator('.ac-model-picker:visible').waitFor({state:'hidden'});
     await page.locator('#assistant-executor').click();
@@ -630,6 +631,37 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(await input.inputValue(), '你好');
     await input.press('Enter');
     await page.getByText('你好，已收到消息', { exact: true }).waitFor();
+    const picker = page.getByRole('button', {name:'切换助手'});
+    const chooseBot = async (label: string | RegExp) => {
+      await picker.click();
+      await page.getByRole('menuitem',{name:label}).click();
+    };
+    const newBot = async () => {
+      const created=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/agent-bot-v2/instances'));
+      await chooseBot('创建 V2 助手');
+      const response=await created;
+      assert.equal(response.status(),201);
+      const id=(await response.json()).id;
+      const name='助手 V2 · '+id.slice(0,6);
+      await page.locator('.bot-main .bot-bar b').filter({hasText:name}).waitFor();
+      return name;
+    };
+    const firstBot=await newBot();
+    assert.equal(await page.getByText('你好，已收到消息',{exact:true}).count(),0);
+    await input.fill('仅属于甲的草稿');
+    const secondBot=await newBot();
+    assert.notEqual(firstBot,secondBot);
+    assert.equal(await input.inputValue(),'');
+    await input.fill('仅属于乙的草稿');
+    await chooseBot(firstBot);
+    await page.locator('.bot-main .bot-bar b').filter({hasText:firstBot}).waitFor();
+    assert.equal(await input.inputValue(),'仅属于甲的草稿');
+    await page.reload();
+    await page.locator('.bot-main .bot-bar b').filter({hasText:firstBot}).waitFor();
+    assert.equal(await input.inputValue(),'仅属于甲的草稿');
+    await chooseBot(/助手 · V1/);
+    await page.getByText('你好，已收到消息', {exact:true}).waitFor();
+    assert.equal(await input.inputValue(),'');
     await input.evaluate((el, data) => {
       const dt = new DataTransfer();
       dt.items.add(new File([Uint8Array.from(atob(data), (x) => x.charCodeAt(0))], 'paste.png', { type: 'image/png' }));

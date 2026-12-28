@@ -145,3 +145,17 @@ test('主聊原卡片只显示当前身份，重复轮询保留草稿，换题�
   assert.notEqual(pendingCards([{...job,requests:[{...request,options:[{id:'one',label:'本次'}]}]}])[0].key,cards[0].key);
   assert.deepEqual(pendingCards([{...job,requests:[]},other]),[cards[1]]);
 });
+
+import {assistantScope} from '../src/features/workbench/assistant/instance.ts';
+test('原助手与同配置 V2 实例各自绑定请求、草稿与视图，未知标识不可落到原助手',()=>{
+  const ids=['',crypto.randomUUID(),crypto.randomUUID()];
+  const scopes=ids.map(id=>assistantScope('dev',id));
+  assert.equal(scopes[0].endpoint,'/api/v1/development-workbench/');
+  assert.equal(scopes[0].prefs,'buildr.assistant.choices:dev');
+  for(const key of ['profile','endpoint','prefs','suffix'])assert.equal(new Set(scopes.map(scope=>scope[key])).size,3);
+  assert.throws(()=>assistantScope('dev','../'));
+  const store=memoryStorage();
+  writeAssistantViewState(store,scopes[1].profile,{...defaultAssistantViewState(true),active:true});
+  assert.equal(readAssistantViewState(store,scopes[1].profile,true).state.active,true);
+  assert.equal(readAssistantViewState(store,scopes[2].profile,true).persisted,false);
+});
