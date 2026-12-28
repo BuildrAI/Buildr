@@ -615,7 +615,7 @@ test('自动收尾三次失败后停止，不能重复送达或冲掉目标状�
   assert.equal(app.view().jobs[0].phase, 'delivered');
 });
 
-register('真实 Harness 无工具网关、首发草稿与附件回执贯通，不连接外部账号', async (t) => {
+test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不连接外部账号', async (t) => {
   const { createAgentService } = await import('@buildr-ai/buildr-harness');
   const { fake, connected } = await import('../../../buildr-harness/test/support/conversations-fixture.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-harness-'));
@@ -709,7 +709,8 @@ register('真实 Harness 无工具网关、首发草稿与附件回执贯通，�
     expectedRevision: checked.revision,
     models: [{ id: 'local', enabled: true }],
   });
-  const app = createAssistant(
+  const create = second.has(t) ? createBotV2.bind(undefined, randomUUID()) : createAssistant;
+  const app = create(
     () => root,
     createDevelopmentWorkbench(() => root),
     () => [scope],
