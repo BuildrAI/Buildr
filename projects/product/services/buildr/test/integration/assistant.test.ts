@@ -158,7 +158,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
         controls.interrupt?.();
         return JSON.stringify({
-          supersedes: controls.supersedes,
+          attention: controls.attention,
           answerOnly: controls.answerOnly,
           control: controls.control,
           restore: controls.restore,
@@ -1447,6 +1447,7 @@ test('同一空间的目标指令独立于滚动背景，恢复最新事实，�
   assert.notEqual(keys[0][1], keys.at(-2)[1]);
   for (const value of [...prompts.slice(-2), calls.at(-1).text])
     assert.doesNotMatch(value, /XK14|WV97|已初始化|甲目标/);
+  controls.attention = [{ goal: a.id, revision: goals.read(a.id).revision, result: 'kept' }];
   app.accept(ask(a.id, '重新核对甲'));
   await steps(2);
   assert.match(calls.at(-1).text, /XK14[\s\S]*WV97/);
@@ -3388,11 +3389,54 @@ for (const mode of ['resolve', 'unrelated', 'stale'] as const) test(`待决问�
   const msg = { ...input(mode === 'unrelated' ? '检查别的事项' : '撤销改造后交付'), goal: g.id, goalRevision: g.revision };
   controls.actions = [{ ...action(), goal: g.id }];
   controls.ids = [msg.id];
-  if (mode !== 'unrelated') controls.supersedes = { goal: g.id, revision: g.revision - Number(mode === 'stale'), message: msg.id };
+  controls.attention = mode === 'unrelated'
+    ? [{ goal: g.id, revision: g.revision, result: 'kept' }]
+    : [{ goal: g.id, revision: g.revision - Number(mode === 'stale'), result: 'resolved', message: msg.id }];
   app.accept(msg);
   await steps(2);
   assert.equal(calls.length, mode === 'stale' ? 0 : 1);
   assert.equal(goals.read(g.id).attention?.kind, mode === 'resolve' ? undefined : 'decision');
+});
+
+test('待决目标未说明本批结论时决策无效并反馈重试，不派发', async (t) => {
+  const { app, input, action, controls, goals, scope, steps, calls, prompts } = fixture(t);
+  const goal = goals.create({ title: '改造任务', expected: '交付', workspaceIds: [scope], requestId: 'task', status: 'active' });
+  const g = goals.update(goal.id, { expectedRevision: goal.revision, attention: { kind: 'decision', reason: '是否保留' } });
+  const msg = { ...input('撤销改造后交付'), goal: g.id, goalRevision: g.revision };
+  controls.actions = [{ ...action(), goal: g.id }];
+  controls.ids = [msg.id];
+  controls.attention = undefined;
+  app.accept(msg);
+  await steps(3);
+  assert.equal(calls.length, 0);
+  assert.equal(goals.read(g.id).attention?.kind, 'decision');
+  const decisionPrompts = prompts.filter((p) => p.includes('只返回 JSON'));
+  assert.equal(decisionPrompts.length, 3);
+  assert.match(decisionPrompts[1]!, /"previousFailure":"目标「改造任务」仍处于待决定/);
+});
+
+test('主聊答复待决定并续办派发后，发布完成即可正常收尾归档', async (t) => {
+  const { app, input, action, controls, steps, goals, views } = fixture(t);
+  app.accept(input('发布前核对'));
+  await steps(2);
+  const job = app.view().jobs[0]!;
+  const view = views.get(job.conversation!)!;
+  view.run.status = 'completed';
+  view.revision = randomUUID();
+  controls.review = { verdict: 'wait', needsUser: true, summary: '等待确认是否发布' };
+  await steps(6);
+  const waiting = goals.read(job.goal);
+  assert.equal(waiting.attention?.kind, 'decision');
+  const answer = { ...input('发布', []), routing: 'task' as const, goal: job.goal, goalRevision: waiting.revision };
+  controls.actions = [{ ...action(), kind: 'continue', goal: job.goal, task: job.id }];
+  controls.ids = [answer.id];
+  controls.attention = [{ goal: job.goal, revision: waiting.revision, result: 'resolved', message: answer.id }];
+  controls.review = { verdict: 'archive', archiveReady: true };
+  app.accept(answer);
+  await steps(10);
+  const done = goals.read(job.goal);
+  assert.equal(done.attention, undefined);
+  assert.equal(done.status, 'completed');
 });
 
 test('决策限流三次后重启恢复，答复与派发均只发生一次', async t => {
@@ -3814,6 +3858,7 @@ for (const scenario of ['clear', 'replace', 'gap', 'unrelated', 'manual', 'stale
     };
     controls.actions = [{ ...action(), kind: 'continue', goal: j.goal, task: j.id }];
     controls.ids = [msg.id];
+    controls.attention = [{ goal: j.goal, revision: original.revision, result: 'kept' }];
     controls.closeoutResult = '已核对开发环境恢复，页面正常';
     const replace = scenario === 'replace';
     controls.review = {

@@ -87,7 +87,7 @@ function context(
   if (goal) requireThat(goal.revision === input.goalRevision, '目标已变化，未采用旧版本派发。请核对最新目标。', 409);
   const canRestore = batch.length === 1 && !later.length && restoreContext(input);
   const questionRule = (controlIntent(input) ? controlRules + '\n' : '') + (goal?.attention?.kind === 'decision' || (!goal || isGoalHint(input)) && input.catalog
-    ? '先核对本批用户原话是否已回答或纠正此前的待决要求。仅当本批用户指令明确取代整个待决问题并派发时附 supersedes:{goal:目标ID,revision:版本号,message:本批对应消息ID}，消息列入 instructionIds。无关追加、引用、审批不得解除。\n' : '');
+    ? '本批作用到的目标若仍带待决定事项（goals 中 attention 为 decision 或带 decisionReason），必须由你根据上下文判断用户原话是否解答或取代了那个待决问题，并在 attention 数组中给出结论 {"goal":"目标ID","revision":版本号,"result":"resolved|kept","message":"本批对应消息ID"}：resolved 表示已解答或取代（message 必填，并列入 instructionIds 且按它派发），kept 表示本批没有解答、待决定保留；不能省略。\n' : '');
   const reserve = publicAnswer === undefined ? promptReserve :
     Math.max(promptReserve, Buffer.byteLength(rules + plan + questionRule + loadGoalCloseoutRules()) + 32);
   const budget = modelBudget(model) - reserve - (canRestore ? Buffer.byteLength(restoreRules) + 24 : 0);
@@ -597,6 +597,56 @@ function prepareJobs(
     };
   });
 }
+// A waiting decision is durable state: the workbench lists it and the auto-archive
+// guard refuses to close the goal while it is set. Once this batch acts on such a
+// goal the model must state what it concluded about the open question; only an
+// explicit resolved conclusion clears it, and an unanswered question stays put.
+function decideAttention(
+  goals: Goals,
+  revisions: Map<string, number>,
+  result: any,
+  batch: Event[],
+  later: Event[],
+  actions: Action[],
+  targets: ReadonlySet<string>,
+) {
+  const raw = result.attention;
+  requireThat(
+    raw === undefined ||
+      (Array.isArray(raw) && raw.every((item: unknown) => !!item && typeof item === 'object' && !Array.isArray(item))),
+    '待决定处置的格式无效。',
+  );
+  const items = (raw === undefined ? [] : raw) as Array<Record<string, unknown>>;
+  const pending = [...targets].filter((id) => goals.read(id).attention?.kind === 'decision');
+  const seen = new Set<string>();
+  let resolved: string | undefined;
+  for (const item of items) {
+    const id = typeof item.goal === 'string' ? item.goal : '';
+    requireThat(pending.includes(id) && !seen.has(id), '待决定处置不属于本批作用到的待决目标。');
+    seen.add(id);
+    requireThat(
+      Number.isInteger(item.revision) && revisions.get(id) === item.revision,
+      '待决定目标的版本与当前不一致，未采用旧判断。',
+      409,
+    );
+    requireThat(item.result === 'resolved' || item.result === 'kept', '待决定处置必须为 resolved 或 kept。');
+    if (item.result === 'kept') continue;
+    const message = typeof item.message === 'string' ? item.message : '';
+    requireThat(
+      !resolved && !later.length && actions.length > 0 &&
+        actions.every((action) => action.goal === id && action.kind !== 'review') &&
+        !!message && Array.isArray(result.instructionIds) && result.instructionIds.includes(message) &&
+        batch.some((event) => event.id === message),
+      '未能核对原问题与新的用户要求，未替换决定。',
+      409,
+    );
+    resolved = id;
+  }
+  for (const id of pending)
+    if (!seen.has(id))
+      requireThat(false, `目标「${goals.read(id).title}」仍处于待决定，必须根据上下文在 attention 中说明本批的结论（resolved 或 kept）。`);
+  return resolved;
+}
 export async function planBatch(
   store: AssistantStore,
   goals: Goals,
@@ -728,11 +778,11 @@ export async function planBatch(
           job.goal !== result.control.goal && !input.files && !input.file && /继续|接续|续办|推进|\bcontinue\b/i.test(input.text) &&
           store.get(job.id).version === job.version && goals.read(job.goal).revision === decision.revisions.get(job.goal)),
           '仅可同时接续另一明确的原任务。', 409);
-        const r = result.supersedes;
-        requireThat(!r || (job && r.goal === job.goal && r.message === first.id && r.revision === decision.revisions.get(job.goal) &&
-          result.instructionIds?.includes(first.id) && goals.read(job.goal).attention?.kind === 'decision'), '未核实原决定。', 409);
+        const controlTargets = new Set<string>();
+        for (const item of actions) if (item.goal) controlTargets.add(item.goal);
+        const resolvedGoal = decideAttention(goals, decision.revisions, result, [first], later, actions, controlTargets);
         await beginControl(store, goals, control, first, stamp, result.control, decision.jobs, decision.revisions,
-          job && a ? {id: job.id, goal:job.goal, version: job.version, revision: decision.revisions.get(job.goal)!, brief:a.brief, resolved: !!r} : undefined);
+          job && a ? {id: job.id, goal:job.goal, version: job.version, revision: decision.revisions.get(job.goal)!, brief:a.brief, resolved: !!resolvedGoal} : undefined);
       } catch (error) {
         store.batch(stamp, [first], true, () => [], {text: diagnostic(error) + '未继续派发，请核对任务状态。'});
       }
@@ -924,15 +974,10 @@ export async function planBatch(
         held.push({ ...prior, phase: 'blocked', checkedRun: prior.run, detail: '新要求已搁置原派发。' });
       }
     }
-    const resolution = result.supersedes;
-    if (resolution != null) {
-      requireThat(!later.length && result.actions.length > 0 &&
-        result.actions.every((a: Action) => a.goal === resolution.goal && a.kind !== 'review') &&
-        decision.revisions.get(resolution.goal) === resolution.revision && Number.isInteger(resolution.revision) &&
-        goals.read(resolution.goal).attention?.kind === 'decision' &&
-        Array.isArray(result.instructionIds) && result.instructionIds.includes(resolution.message) &&
-        batch.some(e => e.id === resolution.message), '未能核对原问题与新的用户要求，未替换决定。', 409);
-    }
+    const decisionTargets = new Set<string>();
+    for (const a of result.actions as Action[]) if (a.goal) decisionTargets.add(a.goal);
+    if (typeof result.instructionGoal === 'string' && result.instructionGoal) decisionTargets.add(result.instructionGoal);
+    const resolvedGoal = decideAttention(goals, decision.revisions, result, batch, later, result.actions, decisionTargets);
     let clarification;
     if (!result.actions.length && typeof result.question === 'string' && result.question.trim()) {
       const done = port.activity?.('answer');
@@ -970,7 +1015,7 @@ export async function planBatch(
       batch,
       true,
       () => {
-        const jobs = prepareJobs(goals, batch, result.actions, decision, store.jobs(), store.instructions, { resolvedGoal: resolution?.goal });
+        const jobs = prepareJobs(goals, batch, result.actions, decision, store.jobs(), store.instructions, { resolvedGoal });
         const owners = new Set(jobs.map((j) => j.goal));
         const owner =
           owners.size === 1
