@@ -221,3 +221,10 @@ ChatGPT API 来源 MUST 排除嵌入、语音、转写、实时、图片生成�
 - **WHEN** 旧存储中同一个单账号内置供应商存在一个可用账号和一个失效重复账号
 - **THEN** 系统 MUST 保留可用账号并清理失效账号及其私有凭据目录
 - **AND** 重新读取 MUST 只返回保留的账号，MUST NOT 每次启动重复清理
+
+### Requirement: Astra 6.3 视觉能力
+ChatGPT API SHALL 识别 GPT-6.3-Astra 的图片输入能力。
+
+#### Scenario: 旧账号加载
+- **WHEN** 旧目录将 gpt-6.3-astra 或其日期快照标为未知能力
+- **THEN** 恢复图片能力并保留账号身份和用户偏好，不推断其他未知型号

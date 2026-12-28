@@ -10,12 +10,12 @@ type Props={
   reasoning:ModelPickerReasoning; disabled:boolean; unavailable:boolean;
   tierSwitchable:boolean; tierDisabled:boolean; tierLabel?:string; accelerated:boolean;
   harness?: {options(key:string): {id:string;label:string}[]; selected?:string; select(key:string,id:string):void};
-  resetKey?:string; compact?:boolean; id?:string; popupPlacement?:'topRight'|'bottomLeft';
+  onOpen?():void; resetKey?:string; compact?:boolean; id?:string; popupPlacement?:'topRight'|'bottomLeft';
   onSelectModel(key:string):void; onSelectEffort(id:string):void; onCycleTier():void;
 };
 
 /** Controlled model UI only: callers own catalog, choice, preferences and business context. */
-export function ModelPicker({harness,selectedKey,modelLabel,defaultLabel='默认模型',groups,reasoning,disabled,unavailable,tierSwitchable,tierDisabled,tierLabel,accelerated,resetKey,compact=false,id,popupPlacement='topRight',onSelectModel,onSelectEffort,onCycleTier}:Props){
+export function ModelPicker({onOpen,harness,selectedKey,modelLabel,defaultLabel='默认模型',groups,reasoning,disabled,unavailable,tierSwitchable,tierDisabled,tierLabel,accelerated,resetKey,compact=false,id,popupPlacement='topRight',onSelectModel,onSelectEffort,onCycleTier}:Props){
   const [open,setOpen]=useState(false),[query,setQuery]=useState(''),[modelListOpen,setModelListOpen]=useState(false);
   const [expanded,setExpanded]=useState<string>();
   useEffect(()=>{setExpanded(undefined);},[modelListOpen,query,resetKey]);
@@ -131,7 +131,7 @@ export function ModelPicker({harness,selectedKey,modelLabel,defaultLabel='默认
       </div></div>:reasoning.options.length?<div className="ac-effort-list" role="radiogroup" aria-label="思考深度" onKeyDown={event=>{if(!['ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(event.key)||disabled)return;event.preventDefault();const next=(Math.max(0,reasoning.index)+(event.key==='ArrowDown'||event.key==='ArrowRight'?1:-1)+reasoning.options.length)%reasoning.options.length;selectEffort(next);event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();}}>{reasoning.options.map((effort,index)=><Button key={effort.id} role="radio" tabIndex={index===Math.max(0,reasoning.index)?0:-1} aria-checked={index===reasoning.index} type="text" className={index===reasoning.index?'is-selected':''} disabled={disabled} onClick={()=>selectEffort(index)}><span>{reasoningEffortLabel(effort)}</span>{index===reasoning.index&&<CheckOutlined aria-hidden="true"/>}</Button>)}</div>:<p className="ac-effort-unavailable">此模型未提供可调节的推理强度</p>}
     </div>
   </div>;
-  return <Popover rootClassName="ac-panel-popup ac-model-popover" trigger="click" placement={popupPlacement} align={popupAlign} destroyOnHidden open={open&&!unavailable} onOpenChange={next=>{setOpen(next&&!unavailable);if(!next){setModelListOpen(false);setQuery('');}}} content={controls}>
+  return <Popover rootClassName="ac-panel-popup ac-model-popover" trigger="click" placement={popupPlacement} align={popupAlign} destroyOnHidden open={open&&!unavailable} onOpenChange={next=>{if(next&&!unavailable)onOpen?.();setOpen(next&&!unavailable);if(!next){setModelListOpen(false);setQuery('');}}} content={controls}>
     <Button ref={trigger} id={id} type="text" size="small" className={compact?'execution-model-trigger':'ac-model-trigger'} aria-label={compact?'选择执行模型':'模型与推理强度'} aria-haspopup="dialog" aria-expanded={open&&!unavailable}
       title={modelLabel+(harnessLabel?` · ${harnessLabel}`:'')+(tierLabel?` · ${tierLabel}`:'')+(reasoning.options.length?` · ${reasoning.label}${reasoning.inherited?'（默认）':''}`:'')} disabled={unavailable}>
       {!compact&&accelerated&&<ThunderboltFilled className="ac-tier-mark" aria-hidden="true"/>}

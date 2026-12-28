@@ -1,3 +1,4 @@
+import { openAIBaseModelId, openAIModelOffering } from './providers/openai-api-models.ts';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { mkdir, chmod, lstat, readFile, rename, rm, writeFile, unlink } from 'node:fs/promises';
@@ -113,6 +114,16 @@ export class ModelAccessApplication {
           delete view.connectionId;
           view.status = 'not-authenticated'; view.models = []; delete view.quota; delete view.accountLabel; delete view.observedAt; delete view.loginAttempt;
           row.revision = randomUUID(); migrated = true;
+        }
+        // Older API lists cached Astra as an unknown text-only model. Preferences
+        // are applied separately, after the provider facts have been restored.
+        if (!this.metadataReadOnly && view.provider === 'openai') {
+          for (const model of view.models) {
+            if (model.images || openAIBaseModelId(model.id) !== 'gpt-6.3-astra') continue;
+            Object.assign(model, openAIModelOffering(model.id, model.label));
+            view.revision = randomUUID();
+            migrated = true;
+          }
         }
         if(view.sourceEnabled!==undefined&&typeof view.sourceEnabled!=='boolean')throw new Error('invalid-source-preference');
         if(view.custom!==undefined){try{view.custom=normalizeCustomConfiguration(view.custom);}catch{throw new Error('invalid-custom-config');}}

@@ -17,6 +17,8 @@ interface OpenAIModelProfile {
  * Unknown models stay conservative instead of inheriting a family guess.
  */
 const PROFILES: Record<string, OpenAIModelProfile> = {
+  // GPT-6.3 Astra checked 2026-12-28; medium is the picker default.
+  'gpt-6.3-astra': { label: 'GPT-6.3-Astra', contextWindow: 1_050_000, maxOutputTokens: 128_000, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' },
   'gpt-6.2-astra': { label: 'GPT-6.2-Astra', contextWindow: 1_050_000, maxOutputTokens: 128_000, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' },
   'gpt-6.2-sol': { label: 'GPT-6.2-Sol', contextWindow: 1_050_000, maxOutputTokens: 128_000, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' },
   'gpt-6.1-sol': { label: 'GPT-6.1-Sol', contextWindow: 1_050_000, maxOutputTokens: 128_000, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' },

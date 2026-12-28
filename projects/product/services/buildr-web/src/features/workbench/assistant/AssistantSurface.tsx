@@ -1,3 +1,4 @@
+import { chooseAssistantModel, assistantModelIssue } from './model-choice';
 import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
 import { cacheCaption, type CacheRates } from './cache-caption';
 import { PendingOperation, pendingOperations, reconcileOperations, readyGeneration } from './api';
@@ -172,6 +173,7 @@ function ModelChoice({
   models,
   value,
   select,
+  onOpen,
   composer = false,
   execution = false,
   busy,
@@ -179,6 +181,7 @@ function ModelChoice({
   models: Model[];
   value?: Combo;
   select(v: Combo): void;
+  onOpen?(): void;
   composer?: boolean;
   execution?: boolean;
   busy: boolean;
@@ -189,26 +192,21 @@ function ModelChoice({
     { id: string; label: string; options: { label: string; value: string; disabled: boolean; title?: string }[] }
   >();
   for (const m of models) {
-    if (execution && !m.executors.length) continue;
     if (!groups.has(m.accountId)) groups.set(m.accountId, { id: m.accountId, label: sourceName(m), options: [] });
-    const issue = execution ? undefined : m.issue;
+    const issue = assistantModelIssue(m, execution);
     const capacity = m.window ? ` · ${m.window.toLocaleString()} tokens` : '';
     const description = m.name + (!execution && m.images ? ' · 可看图' : '') + capacity;
     groups.get(m.accountId)!.options.push({
       value: m.id,
       label: m.name,
-      disabled: !!issue,
+      disabled: false,
       title: issue || description,
     });
   }
   function choose(id: string, requested?: string) {
     const m = models.find(item => item.id === id);
-    if (!m || !(execution ? m.executors.length : m.chat)) return;
-    const routes = m.executors;
-    if (requested && !routes.some(route => route.id === requested)) return;
-    const connection = requested ?? routes[0]?.id;
-    select(m === model && value ? { ...value, connection } :
-      { model: id, identity: m.identity, serviceTier: m.defaultServiceTier, connection });
+    const next = m && chooseAssistantModel(m, value, requested);
+    if (next) select(next);
   }
   const tiers = model?.serviceTiers;
   const tierId = value?.serviceTier ?? model?.defaultServiceTier;
@@ -222,6 +220,7 @@ function ModelChoice({
   return (
     <>
       <HarnessModelPicker
+        onOpen={onOpen}
         harness={{
           options: key => models.find(item => item.id === key)?.executors ?? [],
           selected: value?.connection,
@@ -659,7 +658,9 @@ function Assistant({
     (m) => m.id === options.assistant?.model && m.identity === options.assistant.identity,
   );
   const chatError =
-    selectedModel?.issue ||
+    (selectedModel && assistantModelIssue(selectedModel, false)) ||
+    (selectedModel?.provider === 'native-antigravity' && !options.assistant?.connection
+      ? '请重新选择此模型以绑定 Antigravity。' : '') ||
     (selectedModel && options.assistant?.connection && !selectedModel.executors.some(e => e.id === options.assistant?.connection)
       ? '原主聊 Harness 不可用，请重新选择。' : '') ||
     (options.assistant?.serviceTier && selectedModel &&
@@ -847,7 +848,7 @@ function Assistant({
       if (!loaded) throw Error(modelIssue || '模型正在加载，请稍后发送。');
       if (job && mode === 'auto' && (job.cancelled || job.archived || job.paused))
         throw Error('原任务已暂停或结束，请重新选择。');
-      if (!assistant) {
+      if (!assistant || chatError) {
         setSettings(true);
         throw Error(chatError || '请先选择主聊模型。');
       }
@@ -1237,6 +1238,7 @@ function Assistant({
             <CacheCaption visible={active && !state.activity} revision={state.activityRevision} />
             <ModelChoice
               composer
+              onOpen={() => reloadCatalog(v => v + 1)}
               busy={busy || !loaded}
               models={models}
               value={options.assistant}
@@ -1559,7 +1561,7 @@ function Assistant({
                 }}
               />
             </div>
-            {!executor && <Alert type="warning" message="尚无可用执行组合，仍可使用主聊。" />}
+            {!executor && <Alert type="warning" message="当前任务模型没有可用的 Harness，请检查连接或重新选择。仍可使用主聊。" />}
           </section>
         </div>
       </Drawer>
