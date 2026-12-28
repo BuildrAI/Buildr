@@ -39,6 +39,7 @@ export type Job = {
   paused?: boolean;
   canRecheck?: boolean;
   executionCompleted?: boolean;
+  summaryMessage?: string;
   cancelled?: boolean;
   archived?: boolean;
   replacedBy?: string;

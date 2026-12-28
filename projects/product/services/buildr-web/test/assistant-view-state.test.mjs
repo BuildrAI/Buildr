@@ -120,3 +120,14 @@ test('目标无在途分工时显示需核对，不混入已归档或仍运行�
   for (const phase of ['running', 'queued', 'checking', 'waiting'])
     assert.equal(goalNeedsCheck([blocked, {phase}]), false);
 });
+
+test('阻塞目标仅展示同版本同任务的本轮复核答复', async () => {
+  const { blockedReview } = await import('../src/features/workbench/assistant/assistant-view-state.ts');
+  const goal = {id:'g',revision:2,attention:{kind:'decision'}};
+  const job = {id:'j',goal:'g',goalRevision:2,phase:'blocked',summaryMessage:'m',executionCompleted:true};
+  const message = {id:'m',goal:'g',task:'j',role:'assistant',text:'更新已成功，需确认型号'};
+  assert.equal(blockedReview(goal,job,[message]),message.text);
+  assert.equal(blockedReview({...goal,revision:3},job,[message]),undefined);
+  assert.equal(blockedReview(goal,job,[{...message,task:'other'}]),undefined);
+  assert.equal(blockedReview(goal,job,[]),undefined);
+});

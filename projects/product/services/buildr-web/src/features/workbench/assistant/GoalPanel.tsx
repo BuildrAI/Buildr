@@ -1,4 +1,4 @@
-import { goalNeedsCheck } from './assistant-view-state';
+import { blockedReview, goalNeedsCheck } from './assistant-view-state';
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
 import { useEffect, useState } from 'react';
@@ -311,7 +311,7 @@ export function GoalPanel(props: Props) {
               const brief =
                 (item.delivery || item.attention?.kind === 'acceptance') && item.progress
                   ? item.progress
-                  : item.attention?.reason ||
+                  : blockedReview(item, last, messages) || item.attention?.reason ||
                     (last && detail && `${phase(last)} · ${detail}`) ||
                     item.progress ||
                     item.nextStep ||
@@ -443,7 +443,7 @@ export function GoalPanel(props: Props) {
                     <h4>{goal.result ? '目标结论' : '最新进展'}</h4>
                     <WorkbenchMarkdown
                       text={
-                        goal.result?.summary || (goal.attention && goal.progress) || latest?.detail || goal.progress
+                        goal.result?.summary || blockedReview(goal, latest, messages) || (goal.attention && goal.progress) || latest?.detail || goal.progress
                       }
                       maxHeight={220}
                     />

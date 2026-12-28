@@ -181,7 +181,6 @@ export function createAssistant(
           priorAssignment,
           lifecycle,
           readOnlyRun,
-          summaryMessage,
           goalSummary,
           taskDelivery,
           lastReport,

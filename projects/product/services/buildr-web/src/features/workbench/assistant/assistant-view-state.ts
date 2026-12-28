@@ -1,3 +1,4 @@
+import type { Job, Message } from './api';
 export type AssistantWorkbenchTab = 'goals' | 'tasks';
 
 export type AssistantThreadRef = {
@@ -156,4 +157,12 @@ export function goalNeedsCheck(jobs: readonly { phase: string; archived?: boolea
   const current = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy);
   return current.some(j => j.phase === 'blocked' && !j.paused) &&
     current.every(j => !j.stopping && ['blocked', 'delivered', 'restored'].includes(j.phase));
+}
+
+// The original decision remains actionable. Never substitute a neighbouring reply.
+export function blockedReview(goal: {id: string; revision: number; attention?: {kind: string} | null}, job: Job | undefined, messages: Message[]) {
+  if (goal.attention?.kind !== 'decision' || !job?.executionCompleted || job.phase !== 'blocked' ||
+      !job.summaryMessage || job.goal !== goal.id || job.goalRevision !== goal.revision) return;
+  return messages.find(m => m.id === job.summaryMessage && m.role === 'assistant' &&
+    m.goal === goal.id && m.task === job.id)?.text;
 }
