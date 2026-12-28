@@ -1,3 +1,4 @@
+import { useReloadField, useReloadView } from '../../../lib/reload-view';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Empty, Form, Input, Select, Typography } from 'antd';
@@ -39,11 +40,16 @@ export function TasksPage() {
   const preferences = useWorkbenchPreferences(workspaceId);
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const [pendingPin, setPendingPin] = useState<string>();
-  const restorePosition = useRef(loadTaskListPosition(location.pathname + location.search));
+  const saved = useReloadView('tasks:scroll', (): {top: number; count: number} => {
+    const host = taskListScrollHost();
+    return {top: host instanceof Window ? window.scrollY : host.scrollTop, count: tasks.length};
+  }) as {top: number; count: number} | undefined;
+  const restorePosition = useRef(saved && Number.isFinite(saved.top) && Number.isSafeInteger(saved.count)
+    ? saved : loadTaskListPosition(location.pathname + location.search));
   const navigate = useNavigate();
   const href = (path: string) => workspaceHref(workspaceId, path);
 
-  const [q, setQ] = useState(searchParams.get('q') || '');
+  const [q, setQ] = useReloadField<string>('tasks:input', searchParams.get('q') || '');
   const query = searchParams.get('q') || '';
   const updateFilters = useCallback((values: Record<string, string>) => {
     const next = new URLSearchParams(searchParams);
@@ -142,7 +148,11 @@ export function TasksPage() {
     host.scrollTo({ top: position.top });
     restorePosition.current = null;
   }, [tasks.length, loading, hasMore, loadingMore, loadMoreError, loadMore]);
-  useEffect(() => setQ(query), [query]);
+  const previousQuery = useRef(query);
+  useEffect(() => {
+    if (previousQuery.current !== query) setQ(query);
+    previousQuery.current = query;
+  }, [query]);
   const prefetchTaskId = hasMore && visibleTasks.length >= 40
     ? visibleTasks[Math.max(0, visibleTasks.length - 11)]?.record.taskId
     : undefined;

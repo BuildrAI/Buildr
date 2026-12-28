@@ -1,4 +1,5 @@
-import {useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
+import {useReloadField, useReloadView} from '../lib/reload-view';
+import {useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {useLocation, useNavigate, type Location} from 'react-router-dom';
 import {Button} from 'antd';
 import {ApartmentOutlined, CloseOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
@@ -28,10 +29,13 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
 }) {
   const context = useAgentConversations();
   const location = useLocation(), navigate = useNavigate();
-  const [toolsOpen, setToolsOpen] = useState(false);
-  const [launcher, setLauncher] = useState(true);
-  const [tabs, setTabs] = useState<Tool[]>([]);
-  const [tool, setTool] = useState<Tool>();
+  const [toolsOpen, setToolsOpen] = useReloadField<boolean>('agent:tools', false);
+  const [launcher, setLauncher] = useReloadField<boolean>('agent:launcher', true);
+  const savedTabs = useReloadView('agent:tabs', (): Tool[] => tabs);
+  const [tabs, setTabs] = useState<Tool[]>(() => Array.isArray(savedTabs)
+    ? savedTabs.filter((id): id is Tool => typeof id === 'string' && Object.hasOwn(tools, id)) : []);
+  const activeTool = useReloadView('agent:active', (): Tool | undefined => tool);
+  const [tool, setTool] = useState<Tool | undefined>(() => tabs.find(id => id === activeTool));
   const management = useRef<Location | null>(null), toolLocations = useRef<Partial<Record<Tool, Location>>>({});
   const previous = useRef(location);
   const workspaceLocation = useRef<Location | null>(null);
@@ -79,6 +83,20 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     }
   }, [location, workspaceId, workbench, workbenchRoute, toolsOpen, launcher, routeTool, context.setFull]);
 
+  // Keep the catalog as the underlying page. Replace only our mode parameter,
+  // without adding Back steps or losing the router's state and fragment.
+  useEffect(() => {
+    if (workspaceOnly || location.pathname !== '/' || window.location.search !== location.search) return;
+    const params = new URLSearchParams(location.search);
+    if (params.get('catalog') !== '1') return;
+    const focus = workbench ? 'agent' : null;
+    if (params.get('mode') === focus || (!focus && params.get('mode') !== 'agent')) return;
+    if (focus) params.set('mode', focus);
+    else params.delete('mode');
+    expectedToolRoute.current = location.pathname;
+    navigate({pathname: location.pathname, search: params.toString(), hash: location.hash}, {replace: true, state: location.state});
+  }, [workspaceOnly, location, workbench, navigate]);
+
   const go = (entry: Location) => {
     expectedToolRoute.current = entry.pathname;
     navigate(withCindyEmbed(entry.pathname + entry.search + entry.hash, workspaceOnly), {state: entry.state});
@@ -104,7 +122,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     if (entry?.pathname === '/development-workbench') {
       if (workspaceLocation.current) go(workspaceLocation.current);
       else navigate(withCindyEmbed('/?catalog=1', workspaceOnly));
-    } else if (entry && entry.key !== location.key) {
+    } else if (entry && entry.key !== location.key && !(entry.pathname === '/' && location.pathname === '/')) {
       go(entry);
     }
   };

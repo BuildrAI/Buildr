@@ -1,3 +1,4 @@
+import { useReloadField } from '../../../lib/reload-view';
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, App, Button, Empty, Select, Spin, Tag } from 'antd';
 import { CloseOutlined, FolderOutlined, InfoCircleOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -47,7 +48,7 @@ export function CodeExplorerPage() {
   const viewActive=useContext(WorkspaceViewActiveContext);
   const location=useLocation(),navigate=useNavigate(),{message}=App.useApp();
   const state=useCodeExplorer(workspaceId||'',workspace?.rootPath,viewActive,location.state?.codeEntry?location.key:undefined,Boolean(location.state?.codeEntry?.observationId));
-  const [host,setHost]=useState<HTMLDivElement|null>(null),[treeHidden,setTreeHidden]=useState(()=>window.innerWidth<680);
+  const [host,setHost]=useState<HTMLDivElement|null>(null),[treeHidden,setTreeHidden]=useReloadField<boolean>('explorer:treeHidden',window.innerWidth<680);
   const [sourcePickerOpen,setSourcePickerOpen]=useState(false);
   const [processed,setProcessed]=useState(''),[media,setMedia]=useState<Record<string,string>>({});
   const [selection,setSelection]=useState<{key:string;lines:[number,number]|null}>({key:'',lines:null});

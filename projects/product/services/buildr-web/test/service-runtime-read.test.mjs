@@ -9,6 +9,7 @@ const hooked = parent => parent?.endsWith('/components/WorkspaceReadCache.tsx') 
 registerHooks({
   resolve(specifier, context, next) {
     if (context.parentURL?.endsWith('/workspace/components/AssetHome.tsx') || context.parentURL?.endsWith('/service/pages/ServicesPage.tsx')) {
+      if (specifier.endsWith('/reload-view')) return facade('export const useReloadView=()=>undefined, useReloadField=(_,value)=>globalThis.__runtimeHooks.useState(value);');
       if (specifier === 'react') return facade(['useCallback', 'useContext', 'useEffect', 'useMemo', 'useRef', 'useState'].map(name => `export const ${name}=(...args)=>globalThis.__runtimeHooks.${name}(...args);`).join('\n') + '\nexport const createContext=value=>({cacheContext:true,defaultValue:value});');
       if (specifier.endsWith('.css')) return facade('');
       if (specifier.endsWith('/useServiceRuntime') || specifier.endsWith('/service-runtime/model')) return next(new URL(specifier + '.ts', context.parentURL).href, context);

@@ -1,7 +1,8 @@
+import { WorkEnvironmentVisibleContext } from '../../../app/work-environment-visibility';
 import { workspacePreparationApi } from '../api/workspace-preparation-api';
 import { AddWorkspaceDialog } from '../components/AddWorkspaceDialog';
 import type { WorkspacePreparation } from '../api/workspace-preparation-api';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { App, Button, Space, Tag } from 'antd';
 import { useAppShell } from '../../../app/AppShellContext';
@@ -20,7 +21,7 @@ export function WorkspacesPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const cindyEmbed = useCindyEmbed();
-  const stayOnCatalog = searchParams.get('catalog') === '1';
+  const stayOnCatalog = !useContext(WorkEnvironmentVisibleContext) || searchParams.get('catalog') === '1';
   const { openAgentAction, setBreadcrumbParts, openWorkspaceSettings, workspaceRegistryRevision, refreshWorkspaceRegistry } = useAppShell();
   const onOpenWorkspace = useCallback((workspaceId: string, replace: boolean) => {
     navigate(withCindyEmbed(workspaceHomePath(workspaceId), cindyEmbed), { replace });

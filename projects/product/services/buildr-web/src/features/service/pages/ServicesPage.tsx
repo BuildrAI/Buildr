@@ -1,3 +1,4 @@
+import { useReloadField, useReloadView } from '../../../lib/reload-view';
 import { AssetDeleteDialog } from '../../workspace/components/AssetDeleteDialog';
 import { useAssetList } from '../../workspace/components/useAssetList';
 import { Alert, App, Select, Tag, Tooltip } from 'antd';
@@ -33,9 +34,11 @@ export function ServicesPage() {
   const [actionError, setActionError] = useState('');
   const [deleting, setDeleting] = useState<string | null>(null);
   const [starting, setStarting] = useState<{ code: string; name: string } | null>(null);
-  const [onlyRunning, setOnlyRunning] = useState(false);
-  const [projectFilter, setProjectFilter] = useState<string[]>([]);
-  const [onlyFrequent, setOnlyFrequent] = useState(false), [savingFrequent, setSavingFrequent] = useState(''), [preparing, setPreparing] = useState('');
+  const [onlyRunning, setOnlyRunning] = useReloadField<boolean>('services:running', false);
+  const projects = useReloadView('services:projects', (): string[] => projectFilter);
+  const [projectFilter, setProjectFilter] = useState<string[]>(() => Array.isArray(projects)
+    ? projects.filter(id => typeof id === 'string') : []);
+  const [onlyFrequent, setOnlyFrequent] = useReloadField<boolean>('services:frequent', false), [savingFrequent, setSavingFrequent] = useState(''), [preparing, setPreparing] = useState('');
   const catalog = useAssetCatalog(Boolean(editing || creating)), data = catalog.data, list = listing.data;
   const runtime = useServiceRuntimeOverview(workspaceId);
   const configuration = useRuntimeConfiguration();

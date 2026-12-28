@@ -1,10 +1,11 @@
+import { useReloadField } from '../../../lib/reload-view';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { InstallationInfoDialog } from '../../installation/components/InstallationInfoDialog';
 import { SkillRegistrationDrawer } from '../components/SkillRegistrationDrawer';
 import { SkillRemoveDialog } from '../components/SkillRemoveDialog';
 import { useResourcePreview } from '../../../app/resource-preview';
 import { ResourceDirectory } from '../../../components/ResourceDirectory';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { workspaceHref } from '../../../lib/labels';
 import { WorkspaceStage } from '../../../components/WorkspaceStage';
 import { useWorkspacePageTabs } from '../../../app/pageTabs';
@@ -36,7 +37,7 @@ export function SkillsPage({ previewId }: { previewId?: string }) {
   return <WorkspaceSkills key={workspaceId} previewId={previewId} />;
 }
 function WorkspaceSkills({ previewId }: { previewId?: string }) {
-  const navigate = useNavigate(), params = useParams();
+  const location = useLocation(), navigate = useNavigate(), params = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const skillId = previewId ?? params.skillId;
   const view: 'manifest' | 'effective' = searchParams.get('view') === 'effective' ? 'effective' : 'manifest';
@@ -44,7 +45,7 @@ function WorkspaceSkills({ previewId }: { previewId?: string }) {
     const updated = new URLSearchParams(searchParams);
     if (next === 'effective') updated.set('view', 'effective');
     else updated.delete('view');
-    setSearchParams(updated);
+    setSearchParams(updated, { state: location.state });
   };
   const { workspaceId, workspace, setBreadcrumbParts } = useAppShell();
   const { message } = App.useApp();
@@ -57,15 +58,15 @@ function WorkspaceSkills({ previewId }: { previewId?: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const [query, setQuery] = useState('');
-  const [source, setSource] = useState('');
+  const [query, setQuery] = useReloadField<string>('skills:query', '');
+  const [source, setSource] = useReloadField<string>('skills:source', '');
   const [effectiveList, setEffectiveList] = useState<EffectiveSkillsList | null>(null);
   const [effectiveLoading, setEffectiveLoading] = useState(false);
   const [effectiveError, setEffectiveError] = useState('');
   const [effectiveRetry, setEffectiveRetry] = useState(0);
-  const [effectiveQuery, setEffectiveQuery] = useState('');
-  const [effectiveScope, setEffectiveScope] = useState<'' | EffectiveSkillSummary['scope']>('');
-  const [effectiveState, setEffectiveState] = useState<EffectiveSkillStateFilter>('');
+  const [effectiveQuery, setEffectiveQuery] = useReloadField<string>('skills:effectiveQuery', '');
+  const [effectiveScope, setEffectiveScope] = useReloadField<'' | EffectiveSkillSummary['scope']>('skills:effectiveScope', '');
+  const [effectiveState, setEffectiveState] = useReloadField<EffectiveSkillStateFilter>('skills:effectiveState', '');
   const [effectiveDrawerId, setEffectiveDrawerId] = useState<string | null>(null);
   const selected = skills.find(skill => skill.id === skillId) || null;
   useEffect(() => { tabs.register({ key: selected ? `skill:${selected.id}` : 'dir:skills', kind: selected ? 'svc' : 'dir', title: selected?.title || '技能目录', path: href(selected?.id) }); }, [selected?.id, selected?.title, workspaceId]);

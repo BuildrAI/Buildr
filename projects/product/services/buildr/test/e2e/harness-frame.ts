@@ -56,7 +56,20 @@ try{
    await productMode(catalog,'智能体').and(catalog.locator('[aria-current=page]')).waitFor();
    await rail.waitFor();
    assert.equal(await list.isVisible(),expanded,'刷新保留从目录进入智能体后的列表选择');
+   // Desktop reconnect loads the current URL as a new document, not a browser reload.
+   await catalog.goto(catalog.url());
+   await catalog.locator('[aria-label="产品模式"] [aria-current=page]').waitFor();
+   assert.equal(await catalog.locator('[aria-label="产品模式"] [aria-current=page]').innerText(),'智能体');
+   await rail.waitFor();
+   assert.equal(await list.isVisible(),expanded,'同地址重连保留列表选择');
   }
+  await catalog.getByRole('button',{name:'打开对话工作区',exact:true}).click();
+  await catalog.reload();
+  await catalog.getByRole('button',{name:'收起对话工作区',exact:true}).click();
+  await productMode(catalog,'工作空间').click();
+  await catalog.waitForURL(url+'/?catalog=1');
+  await catalog.reload();
+  await productMode(catalog,'工作空间').and(catalog.locator('[aria-current=page]')).waitFor();
  } finally { await catalog.close(); }
  const landing=await browser.newPage({viewport:{width:1440,height:1000}});
  try{

@@ -1,4 +1,5 @@
-import { useState, type ReactNode, type HTMLAttributes } from 'react';
+import { useReloadField } from '../lib/reload-view';
+import { type ReactNode, type HTMLAttributes } from 'react';
 import { useResourcePreview } from '../app/resource-preview';
 import { useLocation } from 'react-router-dom';
 import { Link } from 'react-router-dom';
@@ -23,7 +24,7 @@ type Props<T extends object> = {
 /** Resource directories share one visual and interaction contract; callers supply business fields. */
 export function ResourceDirectory<T extends object>(props: Props<T>) {
   const previews = useResourcePreview(), location = useLocation();
-  const [localQuery, setLocalQuery] = useState('');
+  const [localQuery, setLocalQuery] = useReloadField<string>('directory:' + (props.searchId || props.noun), '');
   const query = props.query ?? localQuery;
   const setQuery = props.onQueryChange ?? setLocalQuery;
   const rows = props.data.filter(item => (props.searchText?.(item) ?? `${props.name(item)} ${props.summary(item)}`).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));

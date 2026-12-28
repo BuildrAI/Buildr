@@ -1,3 +1,4 @@
+import { useReloadView } from '../../../lib/reload-view';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TaskReadingTab, TaskReadTarget } from '../components/taskWorkContent';
 import { createTaskReadingHistory, type TaskReadingSnapshot } from '../task-reading-history';
@@ -8,7 +9,13 @@ const empty = (): TaskReadingSnapshot => ({ selected: 'requirements', choices: {
 /** Reading choices belong to this task view, independently of the recorded execution stage. */
 export function useTaskReadingState(taskId: string, workspaceId: string | null = null, restoreHistory = false, navigation?: { key: string; taskBriefId?: string }) {
   const identity = JSON.stringify([workspaceId, taskId]);
-  const initial = useRef((restoreHistory && (history.read(workspaceId, taskId, navigation?.key) || history.read(workspaceId, taskId))) || empty());
+  const saved = useReloadView('task:' + identity, (): TaskReadingSnapshot => {
+    remember();
+    return { selected, choices, positions: positions.current, trail: [] };
+  }) as TaskReadingSnapshot | undefined;
+  const restored = saved && ['requirements','design','implementation','closeout','changes','local-runtime'].includes(saved.selected)
+    && saved.choices && saved.positions && Array.isArray(saved.trail) ? saved : null;
+  const initial = useRef<TaskReadingSnapshot>((restoreHistory && (restored || history.read(workspaceId, taskId, navigation?.key) || history.read(workspaceId, taskId))) || empty());
   const [selected, setSelected] = useState<TaskReadingTab>(initial.current.selected);
   const [choices, setChoices] = useState<Record<string, string>>(initial.current.choices);
   const [trail, setTrail] = useState<TaskReadTarget[]>(initial.current.trail);

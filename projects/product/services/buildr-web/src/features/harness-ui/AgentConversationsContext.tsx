@@ -1,5 +1,6 @@
+import {useLocation} from 'react-router-dom';
 import type {HarnessConversationCommand} from '../../../../buildr-harness-web/src/conversation';
-import {createContext,useContext,useState,useRef,useCallback,type ReactNode} from 'react';
+import {useLayoutEffect,createContext,useContext,useState,useRef,useCallback,type ReactNode} from 'react';
 import {readOptionalPreference,writeOptionalPreference} from '../../lib/optional-preferences';
 import {agentConversationsApi} from './api/agent-conversations-api';
 import type {CatalogModel,ConnectionView,ConversationView} from './types';
@@ -9,7 +10,7 @@ export type TextConversationActionResult={status:'started';conversation:Conversa
 export type ConversationCommand=HarnessConversationCommand;
 type PanelView = 'conversation' | 'history';
 type PanelState = { open: boolean; full: boolean; view: PanelView };
-type SessionPanelState = { open?: boolean; full?: boolean; view?: PanelView; pathname?: string; catalog?: boolean };
+type SessionPanelState = { open?: boolean; full?: boolean; view?: PanelView; pathname?: string; search?: string; hash?: string };
 
 const PANEL_OPEN_KEY = 'buildr.harness-panel-open';
 const PANEL_FULL_KEY = 'buildr.harness-panel-full';
@@ -27,7 +28,7 @@ function readSessionPanelState(): SessionPanelState {
     const parsed = JSON.parse(sessionStorage.getItem(panelSessionStateKey()) || 'null');
     if (!parsed || typeof parsed !== 'object') return {};
     return {
-      catalog: parsed.catalog === true,
+      search: parsed.search, hash: parsed.hash,
       ...(typeof parsed.pathname === 'string' ? { pathname: parsed.pathname } : {}),
       ...(typeof parsed.open === 'boolean' ? { open: parsed.open } : {}),
       ...(typeof parsed.full === 'boolean' ? { full: parsed.full } : {}),
@@ -40,7 +41,7 @@ function readSessionPanelState(): SessionPanelState {
 
 function writeSessionPanelState(state: PanelState): void {
   try {
-    sessionStorage.setItem(panelSessionStateKey(), JSON.stringify({...state, pathname: window.location.pathname, catalog: isCatalogEntry()}));
+    sessionStorage.setItem(panelSessionStateKey(), JSON.stringify({...state, pathname: window.location.pathname, search: window.location.search, hash: window.location.hash}));
   } catch { /* In-memory state stays intact if sessionStorage is unavailable. */ }
 }
 
@@ -51,16 +52,17 @@ function readInitialPanelState(): PanelState {
   const fullRaw = readOptionalPreference(PANEL_FULL_KEY);
   const viewRaw = readOptionalPreference(PANEL_VIEW_KEY);
   const catalogEntry = isCatalogEntry();
-  // Explicit catalog navigation wins, but reloading after switching modes is not navigation.
-  const reloadCatalog = catalogEntry && session.catalog && session.full &&
-    (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
+  // The desktop may load the current URL as a new navigation rather than a reload.
+  const agentEntry = catalogEntry && new URLSearchParams(window.location.search).get('mode') === 'agent';
   const conversationEntry = window.location.pathname === '/' && !catalogEntry;
   const legacyFull = readOptionalPreference(`buildr.agent-conversation.full:${profile}`);
   const explicitOpen = session.open ?? (openRaw === 'true' ? true : openRaw === 'false' ? false : undefined);
   const rawFull = session.full ?? (fullRaw === 'true' ? true : fullRaw === 'false' ? false : legacyFull === null ? conversationEntry : legacyFull === 'true');
   // A saved workbench mode applies to its own page, not unrelated engineering deep links.
-  const full = (!catalogEntry || !!reloadCatalog) && explicitOpen !== false && rawFull && (conversationEntry || session.pathname === window.location.pathname);
-  const open = explicitOpen ?? full;
+  const samePage = session.pathname === window.location.pathname &&
+    (session.search ?? '') === window.location.search && (session.hash ?? '') === window.location.hash;
+  const full = agentEntry || (!catalogEntry && explicitOpen !== false && rawFull && (conversationEntry || samePage));
+  const open = full || (explicitOpen ?? false);
   const candidateView: PanelView = session.view ?? (viewRaw === 'history' || (viewRaw === null && readOptionalPreference(`buildr.agent-conversation.focus-history:${profile}`) === 'true') ? 'history' : 'conversation');
   return { open, full, view: open && full && candidateView === 'history' ? 'history' : 'conversation' };
 }
@@ -71,6 +73,11 @@ function useIntegration(){
  const [open,setOpenState]=useState(initialPanel.current.open);
  const [full,setFullState]=useState(initialPanel.current.full);
  const [view,setViewState]=useState<PanelView>(initialPanel.current.view);
+ const location=useLocation();
+ useLayoutEffect(()=>{
+  if (window.location.pathname === location.pathname && window.location.search === location.search)
+   writeSessionPanelState({open,full,view});
+ },[location,open,full,view]);
  const openRef=useRef(open);
  const fullRef=useRef(full);
  const viewRef=useRef<PanelView>(view);
