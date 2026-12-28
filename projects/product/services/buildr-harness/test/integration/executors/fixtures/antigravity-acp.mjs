@@ -1233,7 +1233,17 @@ function handleMessage(message) {
       mkdirSync(join(cliRoot, 'brain', sessionId, '.system_generated', 'logs'), { recursive: true });
     }
     appendLog('fixture-sessions.jsonl', { method: 'session/new', sessionId, cwd: params.cwd, appendPrompt, skipPermissions });
-    result(id, buildSessionPayload(session, auth));
+    const payload = buildSessionPayload(session, auth);
+    const ctrl = control();
+    if (ctrl.catalogSequence?.length) {
+      const [issue, ...catalogSequence] = ctrl.catalogSequence;
+      writeJson(controlFile, { ...ctrl, catalogSequence });
+      if (issue === 'missing') delete payload.models;
+      if (issue === 'invalid') payload.models.availableModels = [{ modelId: ' ' }];
+      if (issue === 'empty' || issue === 'switch') payload.models.availableModels = [];
+      if (issue === 'switch') writeJson(keyringFile, { ...auth, email: 'other@example.com' });
+    }
+    result(id, payload);
     return;
   }
 

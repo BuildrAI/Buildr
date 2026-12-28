@@ -585,9 +585,16 @@ export class AntigravityRuntime implements AntigravityAccountInspectorRuntime {
     }));
   }
 
+  private checkCatalog(probe: AntigravityAccountProbeResult): void {
+    if (probe.catalogIssue) {
+      throw new AgentServiceError('agent_model_catalog_' + probe.catalogIssue, probe.diagnostic!, 409);
+    }
+  }
+
   async modelIdentity(): Promise<string> {
     if (this.nativeSource?.accountIdentity) return this.nativeSource.accountIdentity;
     const probe = await this.coordinator.probeAccount();
+    this.checkCatalog(probe);
     if (probe.status !== 'ready' || !probe.accountIdentity) {
       throw new AgentServiceError('agent_account_unauthenticated', probe.diagnostic ?? 'Google 个人账号尚未就绪。', 409);
     }
@@ -617,6 +624,7 @@ export class AntigravityRuntime implements AntigravityAccountInspectorRuntime {
 
   private async verifyLiveAccountIdentity(boundIdentity?: string): Promise<AntigravityAccountProbeResult> {
     const probe = await this.coordinator.probeAccount();
+    this.checkCatalog(probe);
     if (probe.status !== 'ready' || !probe.accountIdentity || probe.identityUnconfirmed) {
       throw new AgentServiceError(
         'agent_model_source_changed',
@@ -912,7 +920,18 @@ export class AntigravityRuntime implements AntigravityAccountInspectorRuntime {
     if (!handle) {
       throw new ExecutorInputRejected('Antigravity 会话进程未就绪，请重试。');
     }
-    await this.applyModelAndEffort(handle, input.contextRef.id, input.model, input.reasoningEffort);
+    await this.configureBeforeInput(handle, input);
+  }
+
+  private async configureBeforeInput(handle: ConversationProcessHandle, input: Pick<ExecutorSendInput, 'contextRef' | 'model' | 'reasoningEffort'>) {
+    try {
+      await this.applyModelAndEffort(handle, input.contextRef.id, input.model, input.reasoningEffort);
+    } catch (error) {
+      if (error instanceof AgentServiceError && error.code.startsWith('agent_model_catalog_')) {
+        throw Object.assign(new ExecutorInputRejected(`${error.code}: ${error.message}`), { code: error.code });
+      }
+      throw error;
+    }
   }
 
   private async preparePromptParts(
@@ -991,8 +1010,8 @@ export class AntigravityRuntime implements AntigravityAccountInspectorRuntime {
       });
     } catch (error) {
       if (error instanceof ExecutorInputRejected) throw error;
-      if (error instanceof AgentServiceError && error.code === 'agent_model_source_changed') {
-        throw Object.assign(new ExecutorInputRejected(`agent_model_source_changed: ${error.message}`), { code: error.code });
+      if (error instanceof AgentServiceError && (error.code === 'agent_model_source_changed' || error.code.startsWith('agent_model_catalog_'))) {
+        throw Object.assign(new ExecutorInputRejected(`${error.code}: ${error.message}`), { code: error.code });
       }
       throw new ExecutorInputRejected(error instanceof Error ? error.message : 'Antigravity 会话校验未通过。');
     }
@@ -1003,7 +1022,7 @@ export class AntigravityRuntime implements AntigravityAccountInspectorRuntime {
     }
 
     const promptParts = await this.preparePromptParts(input.text, input.images, handle.handshake.image);
-    await this.applyModelAndEffort(handle, input.contextRef.id, input.model, input.reasoningEffort);
+    await this.configureBeforeInput(handle, input);
 
     const contextId = input.contextRef.id;
     const executionId = randomUUID();

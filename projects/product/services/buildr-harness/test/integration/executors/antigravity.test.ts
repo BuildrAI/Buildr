@@ -597,3 +597,47 @@ test('antigravity generateTitle runs isolated, downgrades orchestrator to lightw
     /agent_title_output_invalid/,
   );
 });
+
+for (const issue of ['recover', 'empty', 'invalid', 'missing', 'switch'] as const) {
+  test(`Antigravity isolated generation: bounded catalog recovery (${issue})`, async t => {
+    const models = [{modelId:'gemini-flash',name:'Flash'}, {modelId:'gemini-pro',name:'Pro'}];
+    const h = await createHarness(t, {scenario:'background-supplement', models},
+      {authenticated:true, methodId:'oauth-personal', email:'assistant@example.com'});
+    const rt = await h.openRuntime();
+    const identity = await rt.modelIdentity!();
+    await h.setControl({catalogSequence: issue === 'recover' ? ['empty','missing'] : [issue,issue,issue]});
+    // Expire the initial good observation so generation exercises real preflight.
+    await new Promise(resolve => setTimeout(resolve, 2600));
+    const input = {identity, model:'gemini-pro',prompt:'hello',signal:AbortSignal.timeout(20000)};
+    const sessions = async () => (await h.readFixtureJsonl('fixture-sessions.jsonl')).filter(r=>r.method==='session/new').length;
+    const before = await sessions();
+    if (issue === 'recover') {
+      assert.ok(await rt.generateIsolatedText!(input));
+      assert.equal(await sessions()-before,4);
+      assert.ok((await h.readFixtureJsonl('fixture-configs.jsonl')).some(r=>r.modelId==='gemini-pro'||r.value==='gemini-pro'));
+    } else {
+      await assert.rejects(rt.generateIsolatedText!(input), { code: issue === 'switch' ? 'agent_model_source_changed' : `agent_model_catalog_${issue}` });
+      assert.equal(await sessions()-before,issue === 'switch'?2:3);
+      if (issue !== 'switch') assert.equal(await rt.modelIdentity!(),identity,'failed catalog not cached');
+    }
+    assert.equal((await h.readFixtureJsonl('fixture-prompts.jsonl')).length, issue === 'recover'?1:0);
+  });
+}
+
+test('Antigravity cancellation during passive catalog recovery never sends the waiting prompt', async t => {
+  const h = await createHarness(t, {scenario:'background-supplement'},
+    {authenticated:true, methodId:'oauth-personal', email:'assistant@example.com'});
+  const rt = await h.openRuntime();
+  const identity = await rt.modelIdentity!();
+  await h.setControl({catalogSequence:['empty']});
+  const signal = new AbortController();
+  const probe = rt.inspectModelSource!({forceFresh:true});
+  const before = (await h.readFixtureJsonl('fixture-sessions.jsonl')).length;
+  for(let i=0;i<50 && (await h.readFixtureJsonl('fixture-sessions.jsonl')).length===before;i++)
+    await new Promise(resolve => setTimeout(resolve,10));
+  const answer = rt.generateIsolatedText!({identity, model:'gemini-2.5-pro',prompt:'cancel me',signal:signal.signal});
+  signal.abort();
+  await assert.rejects(answer);
+  assert.equal((await probe).status,'ready');
+  assert.equal((await h.readFixtureJsonl('fixture-prompts.jsonl')).length,0);
+});
