@@ -196,6 +196,12 @@ export function assistantStore(root: () => string) {
           requireThat(prior.digest === digest, '同一消息身份对应不同内容。', 409);
           return;
         }
+        if (input.recentReading) {
+          const { message, index } = input.recentReading;
+          const row = db.prepare('SELECT body FROM messages WHERE id=? AND pending=0').get(message);
+          const source = row && decode<Event>(row);
+          requireThat(source?.role === 'assistant' && source.readings?.[index], '阅读材料已不可用，请清除阅读背景。', 409);
+        }
         let reference: Event['reference'];
         if (input.replyTo) {
           const row = db.prepare('SELECT body FROM messages WHERE id=? AND pending=0').get(input.replyTo);
@@ -206,6 +212,11 @@ export function assistantStore(root: () => string) {
             '引用消息不可用，请重新引用。',
             409,
           );
+          if (input.readingIndex !== undefined) {
+            const item = original.readings?.[input.readingIndex];
+            requireThat(item && original.role === 'assistant', '引用材料已不可用。', 409);
+            original.text += `\n引用材料：${item.title}\n` + ('markdown' in item ? item.markdown : `仅文件引用，未读取正文：${item.path}`);
+          }
           reference = {
             id: original.id,
             role: original.role,
@@ -517,6 +528,7 @@ export function assistantStore(root: () => string) {
       observed: Job[],
       updates: Job[],
       note: {
+        readings?: Event["readings"];
         id?: string;
         goal: string;
         task: string;

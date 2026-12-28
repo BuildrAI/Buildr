@@ -1,7 +1,7 @@
 import type { Job } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 
-export const missingReport = '工作已有结果，但暂时无法整理答复，请查看任务详情。';
+export const missingReport = '工作已有结果，但暂时无法整理答复。请以原始执行回报为准，尚未确认整体验收。';
 
 // Only follow pointers written with a successful reply. Acceptance, progress, a
 // public acknowledgement or an internal review alone never prove notification.

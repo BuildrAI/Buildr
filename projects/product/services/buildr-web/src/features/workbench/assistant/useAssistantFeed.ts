@@ -156,5 +156,10 @@ export function useAssistantFeed(state: State, active: boolean) {
     const el = scroll.current;
     if (active && el) alignFeed(el, position.current);
   }
-  return { jump, revealed, hint, scroll, content, onScroll, resumeFollowing, events: page.messages, failed, retry: load };
+  function pauseFollowing(){
+    const following = position.current.following;
+    position.current.following = false;
+    return following;
+  }
+  return { pauseFollowing, jump, revealed, hint, scroll, content, onScroll, resumeFollowing, events: page.messages, failed, retry: load };
 }

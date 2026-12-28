@@ -6,7 +6,7 @@ import { readDraft, saveDraft, changeFiles, restoreFiles, snapshotFiles, type At
 import { checkReceipt, queued } from './outbox';
 import { useOutbox } from './useOutbox';
 import { observeRead, outage } from './recovery';
-import { AssistantReply } from './AssistantReply';
+import { AssistantReply, ReadingPreview, type Preview } from './AssistantReply';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -549,15 +549,32 @@ function Assistant({
       live = false;
     };
   }, [saved]);
-  const { scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
+  const [preview, openPreview] = useState<Preview>();
+  const followed = useRef(false);
+  const [readingTail, markTail] = useState<number>();
+  const { pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
     useAssistantFeed(state, active);
+  const unread = readingTail !== undefined && events.some(e => e.role !== 'notice' && e.seq > readingTail);
+  const [continuing, resume] = useState(saved.continuing);
+  const [recent, remember] = useState<{ message: string; index: number; title: string }>();
+  useEffect(() => { remember(undefined); }, [active, goal?.id, continuing, reply, material, review]);
+  const closeReading = (loaded = false) => {
+    if (loaded && preview?.index !== undefined && !text && !files.length && !reply && !material && !review && !continuing &&
+        (!goal || events.some(e => e.id === preview.message && e.goal === goal.id))) {
+      remember({ message: preview.message, index: preview.index, title: preview.item.title });
+    }
+    openPreview(undefined);
+    if (!unread) {
+      markTail(undefined);
+      if (followed.current) resumeFollowing();
+    }
+  };
   const [source, readSource] = useState<{ text: string; id: string }[]>(),
     [evidenceModalJobId, setEvidenceModalJobId] = useState<string>();
   const attempt = useRef(saved.attempt),
     root = useRef<HTMLDivElement>(null),
     initialLayoutResolved = useRef(wasPersisted);
   const [referencing, setReferencing] = useState(false);
-  const [continuing, resume] = useState(saved.continuing);
   const staged = useRef(saved.staged ?? {});
   const current: Draft = {
     staged: staged.current,
@@ -834,7 +851,10 @@ function Assistant({
         mode,
         routing: 'task',
         scopes: [],
+        recentReading: recent && !reply && !files.length && !material && !continuing && !review
+          ? { message: recent.message, index: recent.index } : undefined,
         replyTo: reply?.id,
+        readingIndex: reply?.readingIndex,
         goal: goal?.id,
         goalRevision: goal?.revision,
         material,
@@ -858,6 +878,8 @@ function Assistant({
         storageFail(!saveDraft(webProfile(), { ...current, attempt: attempt.current }));
       });
       writeOptionalPreference(prefs, JSON.stringify(options));
+      remember(undefined);
+      markTail(undefined);
       resumeFollowing();
       clearSent();
       requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
@@ -937,7 +959,12 @@ function Assistant({
                     </button>
                   )}
                   <div className="bubble-content">
-                    {event.role === 'assistant' ? <AssistantReply text={event.text} /> : event.text}
+                    {event.role === 'assistant' ? <AssistantReply event={event} open={p=>{
+                      remember(undefined);
+                      followed.current = pauseFollowing();
+                      markTail(readingTail ?? events.at(-1)?.seq ?? 0);
+                      openPreview(p);
+                    }} /> : event.text}
                   </div>
                   {event.attachments?.length ? (
                     <MessageAttachments messageId={event.id} attachments={event.attachments} />
@@ -983,6 +1010,13 @@ function Assistant({
           ))}
         </div>
       </div>
+      {preview && <ReadingPreview key={preview.index ?? preview.item.path} preview={preview} change={openPreview}
+        close={closeReading} unread={unread}
+        quote={preview.index === undefined || busy || referencing || reply || goal || continuing || material || review ? undefined : () => {
+          setReply({ id: preview.message, summary: preview.item.title, readingIndex: preview.index });
+          closeReading();
+        }} />}
+      {!preview && unread && <Button onClick={() => { markTail(undefined); resumeFollowing(); }}>查看新消息 ↓</Button>}
       {state.jobs.some((j) => j.requests.length && !j.archived) && (
         <div className="bot-requests">
           {state.jobs
@@ -1060,6 +1094,12 @@ function Assistant({
           });
         }}
       >
+        {recent && !reply && !files.length && (
+          <div className="bot-line goal-reference message-preview">
+            <span className="preview-text">本次阅读背景：{recent.title}</span>
+            <Button size="small" type="text" aria-label="清除阅读背景" icon={<CloseOutlined />} onClick={() => remember(undefined)} />
+          </div>
+        )}
         {reply && (
           <div className="bot-line goal-reference message-preview">
             <CommentOutlined aria-hidden="true" />

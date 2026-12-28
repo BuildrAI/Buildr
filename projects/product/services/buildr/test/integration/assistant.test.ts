@@ -998,7 +998,8 @@ test('增量整理漏项或伪造证据不发布，重试限一次且不重派',
   await steps(6);
   assert.equal(attempts, 2);
   assert.equal(calls.length, 3);
-  assert.match(app.view().messages.at(-1)!.text, /查看任务详情/);
+  assert.match(app.view().messages.at(-1)!.text, /暂时无法整理答复/);
+  assert.ok(app.view().messages.at(-1)!.readings?.length);
   assert.doesNotMatch(JSON.stringify(app.view().messages), /未核实的推测|内部摘要不能直接展示/);
   assert.notEqual(goal().attention?.kind, 'acceptance');
 });
@@ -2215,7 +2216,8 @@ test('整理答复失败不泄露决策摘要或重发任务', async (t) => {
   controls.onReport = () => { throw new Error('offline'); };
   await steps(5);
   assert.equal(app.view().jobs[0].phase, 'delivered');
-  assert.match(app.view().messages.at(-1)!.text, /查看任务详情/);
+  assert.match(app.view().messages.at(-1)!.text, /暂时无法整理答复/);
+  assert.ok(app.view().messages.at(-1)!.readings?.length);
   assert.equal(calls.length, 1);
   assert.equal(app.view().activity, undefined);
 });
@@ -3552,4 +3554,56 @@ test('连续未报的开发成果随验收答复交付，仅读取的历史轮�
   const history = assistantStore(() => root).reportHistory(job.goal, [job.id]);
   assert.deepEqual(history.map(r => r.run).sort(), [first, view.run.id].sort());
   assert.ok(history.every(r => r.message.text === text));
+});
+
+test('主聊按执行轮交付插图和独立长文，追问引用服务器保存的材料', async t => {
+  const {app,controls,steps,input,views}=fixture(t);
+  const path='/reports/trend.png';
+  const chart={title:'趋势图',path,after:'转化下降。'};
+  const document={title:'统计说明',markdown:'# 统计说明\n\n尚未验证生产数据。'};
+  const text='转化下降。\n\n仍需核对样本。';
+  controls.report=JSON.stringify({text,readings:[chart,chart,{title:'未确认',path:'/other.png'},document]});
+  app.accept(input('请分析趋势')); await steps(2);
+  const v=[...views.values()][0];
+  v.entries.push({sequence:2,kind:'tool',runId:v.run.id,presentedFiles:[{path}]});
+  v.run.status='completed';v.revision=randomUUID();await steps(5);
+  const msg=app.view().messages.at(-1)!;
+  assert.equal(msg.text,text);
+  assert.deepEqual(msg.readings,[chart,document]);
+  app.accept({...input('第二段呢？'),replyTo:msg.id,readingIndex:1});
+  assert.match(app.view().messages.at(-1)!.reference!.text,/尚未验证生产数据/);
+});
+
+test('阅读背景只传递本次所读材料，不生成显式引用或继承原目标', async t => {
+  const { app, input, root, prompts, steps } = fixture(t);
+  const store = assistantStore(() => root);
+  const message = randomUUID();
+  store.settle(store.inbox().stamp, [], [], {
+    id: message, goal: 'demo', task: 'sample', role: 'assistant', text: '两份报告',
+    readings: [{ title: '甲', markdown: '不选的样本' }, { title: '乙', markdown: '乙的抽检数为37' }],
+  });
+  app.accept({ ...input('刚才的抽检数？'), mode: 'chat', recentReading: { message, index: 1 } });
+  assert.equal(app.view().messages.at(-1)?.reference, undefined);
+  await steps(2);
+  assert.match(prompts[0], /乙的抽检数为37/);
+  assert.doesNotMatch(prompts[0], /不选的样本/);
+  app.accept({ ...input('你好'), mode: 'chat' });
+  await steps(2);
+  assert.doesNotMatch(prompts.at(-1)!, /乙的抽检数为37/);
+});
+
+test('主聊用本轮执行原文交付长方案，拒绝跨任务来源', async t => {
+  const { app, input, controls, steps, views } = fixture(t);
+  app.accept(input('完整评估方案'));
+  await steps(2);
+  const [job] = app.view().jobs;
+  const v = views.get(job.conversation!);
+  const markdown = '# 结果\n\n' + '未随机分组。'.repeat(2000);
+  controls.finals = { [v.run.id]: markdown };
+  controls.report = JSON.stringify({ text: '不能认定因果。', readings: [
+    { title: '错误', sourceTask: 'unknown' }, { title: '完整方案', sourceTask: job.id },
+  ] });
+  v.run.status = 'completed'; v.revision = randomUUID();
+  await steps(5);
+  assert.deepEqual(app.view().messages.at(-1)!.readings, [{ title: '完整方案', markdown }]);
 });

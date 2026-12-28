@@ -3,6 +3,8 @@ import type { ConversationView, PendingRequestView } from '@buildr-ai/buildr-har
 export type Selection = { model: string; identity: string; serviceTier?: string; effort?: string; connection?: string };
 export type FileInput = { name: string; mimeType: string; data: string };
 export type Input = {
+  recentReading?: { message: string; index: number };
+  readingIndex?: number;
   replyTo?: string;
   id: string;
   text: string;
@@ -31,7 +33,9 @@ export function isGoalHint(input: Input) {
   return !!input.goal && !!input.catalog && input.mode === 'auto' && !input.task && !input.material &&
     !input.file && !input.files?.length && !input.attachmentIds?.length && !input.previousTasks;
 }
+export type Reading = {title:string;path:string;after?:string} | {title:string;markdown:string};
 export type Event = {
+  readings?: Reading[];
   reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };
   quote?: string;
   quoteId?: string;

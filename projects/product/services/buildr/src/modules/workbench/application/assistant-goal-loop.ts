@@ -1,3 +1,4 @@
+import { readingRules, readReport } from './assistant-reading.ts';
 import { archiveGoal } from './assistant-archive.ts';
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, Goals, Job } from './assistant-contract.ts';
@@ -94,6 +95,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   let delivery: Job['delivery'];
   let needsUser = false;
   let cited: NonNullable<ReturnType<typeof getReceipt>>[] = [];
+  let materials: ReturnType<typeof readReport>['readings'];
   function finish(deliver: boolean, text: string, reply?: string, reported: Job[] = []) {
     const messageId = randomUUID();
     const changes = (deliver || lifecycle ? peers : [affected]).map((j) => ({
@@ -126,6 +128,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
             task: affected.id,
             role: 'assistant',
             text: reply,
+            readings: materials,
             quoteId: messages.at(-1)?.id,
             quote: messages.at(-1)?.text.slice(0, 160),
           }
@@ -340,7 +343,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const correction = typeof decision.correction === 'string' ? decision.correction.trim().slice(0, 2000) : '';
     const backlog = !partial && prior.some(r => !r.feedback && r.status === 'completed');
     const recap = !partial && decision.recap === true;
-    async function report(deliver: boolean, facts: string, reason?: string, archive = false) {
+    async function report(deliver: boolean, facts: string, reason?: string, archive = false, incomplete = false) {
       const closing = deliver && (!!lifecycle || archive);
       const acceptance = deliver && !partial && !delivery && !archive;
       const whole = closing || acceptance || recap || backlog;
@@ -393,7 +396,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
               }),
       };
       const guidance = [
-        reportRules,
+        reportRules, readingRules,
+        incomplete ? '交付受阻。说清实际成果、哪些未交付和具体原因，合并重复缺口，不复述内部检查清单。' : '',
         deliver && whole ? deliveryRules : '',
         trackHistory ? coverageRules : '',
         closing ? '结合收尾前回报与本次核对，简述实际成果、如何查看和限制，不重复已反馈细节，不用工程清理或归档通知代替成果。' : '',
@@ -409,9 +413,16 @@ export async function reviewGoal(host: Host, trigger: Job) {
       try {
         const write = (repair = '') =>
           generate(port, model, newest.assistant, 'answer', guidance + repair + '\n' + JSON.stringify(data));
-        const raw = await write();
+        const paths = (deliver ? selected.map(t => t.receipt) : [reason ? getReceipt(affected) : undefined]).flatMap(r => r?.files ?? []);
+        const parse = (value: string) => {
+          const result = readReport(value, paths, incremental, deliver ? sources : undefined);
+          materials = result.readings;
+          return result.text;
+        };
+        const original = await write();
+        const raw = parse(original);
         if (trackHistory) {
-          const result = deliveryText(raw, prior.length);
+          const result = deliveryText(original, prior.length);
           reply = result.text;
           if (reply) cited = result.indexes.map(i => selectedHistory[i].r).filter(r => r.status === 'completed');
         } else reply = incremental ? renderUpdate(raw, sources, previous, !!correction) : raw.trim();
@@ -419,14 +430,23 @@ export async function reviewGoal(host: Host, trigger: Job) {
           const retry = await write(
             '\n上次格式、覆盖或去重不合要求。请为每项选择旧答复未提及、原回报和新正文中均出现的 anchor。不要遗漏分工；没有任务时只写新增结论。',
           );
-          reply = renderUpdate(retry, sources, previous, !!correction);
+          reply = renderUpdate(parse(retry), sources, previous, !!correction);
         }
       } catch {
         /* Reporting must not retry a decision or invalidate delivery evidence. */
       } finally {
         done?.();
       }
+      if (!reply) {
+        materials = deliver ? selected.flatMap(({ title, receipt }) =>
+          receipt?.status === 'completed' && receipt.final.trim()
+            ? [{ title: `${title} · 执行原文`, markdown: receipt.final }] : []) : undefined;
+      }
       if (!(await unchanged())) return;
+      if (incomplete) {
+        if (!reply) reply = facts;
+        else if (!reply.includes('交付受阻')) reply = `交付受阻。${reply}`;
+      }
       if (archive && reply) return reply;
       if (deliver && (delivery || archive) && !reply) {
         finish(false, missingReport, missingReport);
@@ -498,7 +518,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       if (missing.length) {
         needsUser = decision.needsUser === true;
         const facts = `部分完成，交付受阻。仍缺少：${missing.join('、').slice(0, 900)}。\n${summary}`;
-        return finish(false, facts, facts);
+        return await report(false, facts, undefined, false, true);
       }
     }
     if (verdict === 'wait') {
@@ -509,7 +529,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     async function archiveWithReport() {
       const answer = await report(true, summary, undefined, true);
       if (!answer) return;
-      const error = await archiveGoal(host, peers, inbox.stamp, summary, goal.revision, covered, answer, peers.flatMap(j => getReceipt(j) ?? []).concat(cited));
+      const error = await archiveGoal(host, peers, inbox.stamp, summary, goal.revision, covered, answer, peers.flatMap(j => getReceipt(j) ?? []).concat(cited), materials);
       if (error) {
         if (store.inbox().stamp !== inbox.stamp) {
           store.settle(
