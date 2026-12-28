@@ -3175,6 +3175,30 @@ test('按目标跨页读取动态和最新位置共用只读授权，剔除其�
   assert.deepEqual(app.timeline(goal, latest.messages.at(-1)!.seq).messages.map(m => m.seq), [1]);
 });
 
+test('主聊补充收尾：答复和决策均收到本条引用，最近聊天不覆盖引用，重启后仍可定位', async t => {
+  const { app, input, steps, views, controls, goals, prompts, open, scope } = fixture(t);
+  controls.review = { noChanges: true };
+  app.accept(input('修复模型选择')); await steps(2);
+  const v = [...views.values()][0]; v.run.status = 'completed'; v.revision = randomUUID();
+  await steps(6);
+  const a = goals.read(app.view().jobs[0]!.goal);
+  const b = goals.create({title:'阅读体验',expected:'压缩附件',workspaceIds:[scope],requestId:'reading'});
+  app.accept({...input('核对阅读体验', []),mode:'chat',goal:b.id,goalRevision:b.revision}); await steps(2);
+  const msg = {...input('收尾', []),routing:'task' as const,goal:a.id,goalRevision:a.revision};
+  const ref = {id:a.id, title:a.title, revision:a.revision};
+  controls.actions=[]; controls.lifecycle={goal:a.id,mode:'archive'}; controls.review={archiveReady:true};
+  const offset=prompts.length;
+  app.accept(msg);
+  assert.deepEqual(app.view().messages.find(e=>e.id===msg.id)?.goalReference,ref);
+  await steps(9);
+  const turns=prompts.slice(offset).filter(p=>p.includes('"current":[') && p.includes(msg.id));
+  assert.equal(turns.length,2);
+  for(const p of turns) assert.deepEqual(JSON.parse(p.split('\n').at(-1)!).current[0].goalReference,ref);
+  assert.deepEqual(open().view().messages.find(e=>e.id===msg.id)?.goalReference,ref);
+  assert.equal(goals.read(a.id).status,'completed');
+  assert.equal(goals.read(b.id).revision,b.revision);
+});
+
 test('普通目标提示不锁定归属；失败后另一个目标承接，不污染原要求或阻止交付', async t => {
   const { app, input, controls, action, steps, goals, views, root, calls, prompts, scope } = fixture(t);
   app.accept(input('修复热更新'));
@@ -3187,6 +3211,7 @@ test('普通目标提示不锁定归属；失败后另一个目标承接，不�
   app.accept(failed);
   await steps(1);
   assert.equal(app.view().messages.find(e => e.id === failed.id)?.goal, undefined);
+  assert.equal(app.view().messages.find(e => e.id === failed.id)?.goalReference?.id, job.goal);
   delete controls.interrupt;
   controls.actions = [{ ...action(), goal: target.id }];
   const retry = ask();
@@ -3197,6 +3222,7 @@ test('普通目标提示不锁定归属；失败后另一个目标承接，不�
   const store = assistantStore(() => root);
   assert.equal(store.superseded(store.get(job.id)), false);
   assert.equal(store.events([retry.id])[0]!.goal, target.id);
+  assert.equal(app.view().messages.find(e => e.id === retry.id)?.goalReference?.id, job.goal);
   assert.deepEqual(store.instructions(target.id), [retry.text]);
   const v = views.get(job.conversation!);
   v.run.status = 'completed';

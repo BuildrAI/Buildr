@@ -151,10 +151,12 @@ export function createAssistant(
   }
   function view(before?: number) {
     const { messages, jobs, pending, earlier, thinking } = store.view(before);
-    const titles = goals.titles([...new Set(messages.flatMap((m) => (m.goal ? [m.goal] : [])))]);
+    const titles = goals.titles([...new Set(messages.flatMap(m => [m.goal, m.input?.goal].filter((id): id is string => !!id)))]);
     return {
       messages: messages.map(({ input, lastError: _lastError, ...event }) => ({
         ...event,
+        // A quoted goal belongs to the input even if planning fails or routes elsewhere.
+        goalReference: input?.goal ? { id: input.goal, revision: input.goalRevision, title: titles.get(input.goal) } : undefined,
         goalTitle: event.goal ? titles.get(event.goal) : undefined,
         attachments: input?.files ?? (input?.file ? [input.file] : undefined),
         fileName: input?.files?.map((f) => f.name).join('、') ?? input?.file?.name,

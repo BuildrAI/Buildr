@@ -699,6 +699,7 @@ async function assistantJourney(url: string, scope: string) {
     assert.ok(received, '重试后服务端收到同一条消息');
     assert.equal(received.text, '补充核查说明');
     assert.equal(received.goal, undefined, '普通补充仅携带目标提示，未确定归属时不得自动绑定');
+    assert.deepEqual(received.goalReference, { id: originalGoal, revision: sent.goalRevision, title: '测试目标' });
     await reference.waitFor({ state: 'detached' });
     assert.equal(await search.inputValue(), '测试目标');
     assert.equal(await input.inputValue(), '下一条普通消息');
@@ -709,6 +710,10 @@ async function assistantJourney(url: string, scope: string) {
     assert.ok(response2.ok(), `${response2.status()} ${await response2.text()}`);
     for (const key of ['goal', 'goalRevision', 'task', 'material']) assert.equal(ordinary[key], undefined);
     assert.equal(ordinary.mode, 'auto');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('.bot-message.user').filter({ hasText: '补充核查说明' })
+      .getByRole('button', { name: '引用目标：测试目标', exact: true }).click();
+    await page.getByRole('heading', { name: '测试目标', exact: true }).waitFor();
   } finally {
     assistant.stop();
     app.assistantPort = original;

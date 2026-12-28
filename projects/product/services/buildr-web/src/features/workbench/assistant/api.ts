@@ -8,6 +8,7 @@ export type Reading = {title:string;path?:string;after?:string;dense?:boolean;ma
 export type Message = {
   readings?: Reading[];
   goalTitle?: string;
+  goalReference?: { id: string; revision?: number; title?: string };
   reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };
   attachments?: { name: string; mimeType: string; size?: number }[];
   quote?: string;

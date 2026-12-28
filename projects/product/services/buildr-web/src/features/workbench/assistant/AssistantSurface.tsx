@@ -947,6 +947,14 @@ function Assistant({
             .map((event) => (
               <div key={event.id} data-message-id={event.id} className={'bubble-row ' + event.role}>
                 <article className={'bot-message ' + event.role}>
+                  {event.goalReference && (
+                    <button type="button" className="bot-quote" title="查看引用目标" onClick={() => {
+                      inspectGoal(event.goalReference!.id);
+                      switchTab('goals');
+                    }}>
+                      引用目标：{event.goalReference.title || '目标不可用'}
+                    </button>
+                  )}
                   {event.reference && (
                     <button type="button" className="bot-quote" title="定位原消息" onClick={() => locate({ id: event.reference!.id })}>
                       {event.reference.role === 'user' ? '你' : '助手'}：{event.reference.text}{' '}
