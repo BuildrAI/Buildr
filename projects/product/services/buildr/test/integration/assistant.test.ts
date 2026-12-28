@@ -859,7 +859,7 @@ test('选择器先交付、设置后交付：复核保留全部事实，重启�
   assert.equal(app.view().messages.at(-1)?.text, first);
   const reboot = open();
   controls.summary = '完整内部摘要：选择器和设置均验证通过';
-  controls.review = { update: '联合验证 116 项通过。' };
+  controls.review = { retention: 'keep', update: '联合验证 116 项通过。' };
   const writes: any[] = [];
   controls.write = (data: any) => {
     writes.push(data);
@@ -882,29 +882,33 @@ test('选择器先交付、设置后交付：复核保留全部事实，重启�
   assert.doesNotMatch(JSON.stringify(writes), /仅旧回执|完整内部摘要/);
   assert.deepEqual(reboot.view().messages.slice(-2).map((m) => m.text), [first, second + '\n\n联合验证 116 项通过。']);
   assert.equal(goals.read(a.goal).progress, controls.summary);
-  assert.equal(goals.read(a.goal).attention?.kind, 'acceptance');
+  assert.equal(goals.read(a.goal).delivery, 'keep');
   assert.equal(calls.length, 2);
   assert.ok(!('lastReport' in reboot.view().jobs[0]));
 });
 
-test('已有反馈后仅确认旧结论：不生成答复或内部通知，仍整体登记待验收', async (t) => {
+test('已有分项反馈后进入待验收：不能静默，完整交付一次', async (t) => {
   const { jobs, app, complete, steps, controls, open, goal, reviews } = await parallelWork(t);
   complete(0);
   await steps(4);
   const before = app.view().messages;
   let writes = 0;
-  controls.onReport = () => writes++;
+  controls.onReport = (data: any) => { writes++; controls.last = data; };
   controls.review = { notify: false, summary: '两边复核一致，无新结论' };
   complete(1);
   await steps(5);
   const reboot = open();
   await reboot.step();
-  assert.deepEqual(reboot.view().messages, before);
+  assert.equal(reboot.view().messages.length, before.length + 1);
+  assert.equal(controls.last.mode, 'result');
+  assert.equal(controls.last.stage, '待验收');
+  assert.equal(controls.last.tasks.length, 2);
+  assert.ok(controls.last.alreadySaid.length);
   assert.ok(reboot.view().jobs.every((j) => j.phase === 'delivered'));
   assert.equal(reviews().length, 2);
   assert.equal(goal().attention?.kind, 'acceptance');
   assert.equal(goal().progress, controls.review.summary);
-  assert.equal(writes, 0);
+  assert.equal(writes, 1);
   assert.equal(jobs.length, 2);
 });
 
@@ -967,9 +971,12 @@ test('整体交付后续办：已发答复只作背景，新轮明确更正且�
   const next = views.get(job.conversation!).run.id;
   assert.notEqual(next, job.run);
   controls.finals = { [next]: '复查发现只接通普通对话' };
+  controls.report = '复查发现只接通普通对话。更正：助手入口尚未接通。';
   await steps(5);
   assert.deepEqual(controls.last.alreadySaid, [before]);
   assert.equal(controls.last.tasks[0].receipt.run, next);
+  assert.equal(controls.last.correction, controls.review.correction);
+  assert.equal(controls.last.previousReceipts[0].feedback, before);
   assert.match(app.view().messages.at(-1)!.text, /只接通普通对话[\s\S]*更正：助手入口尚未接通/);
   app.accept({ ...input('请完整总结已有成果'), mode: 'chat', goal: job.goal, goalRevision: goal().revision });
   await steps(2);
@@ -983,18 +990,17 @@ test('增量整理漏项或伪造证据不发布，重试限一次且不重派',
   complete(0);
   await steps(3);
   let attempts = 0;
-  controls.write = () => JSON.stringify({ items: ++attempts === 1 ? [] : jobs.slice(1).map((j) => ({
+  controls.write = () => JSON.stringify({ items: ++attempts === 1 ? [] : jobs.slice(1, 2).map((j) => ({
     task: j.id, text: '未核实的推测', anchor: '未核实的推测',
   })) });
   controls.summary = '内部摘要不能直接展示';
   complete(1);
-  complete(2);
   await steps(6);
   assert.equal(attempts, 2);
   assert.equal(calls.length, 3);
   assert.match(app.view().messages.at(-1)!.text, /查看任务详情/);
   assert.doesNotMatch(JSON.stringify(app.view().messages), /未核实的推测|内部摘要不能直接展示/);
-  assert.equal(goal().attention?.kind, 'acceptance');
+  assert.notEqual(goal().attention?.kind, 'acceptance');
 });
 
 test('增量重写前有新输入：不再生成、不发布也不登记旧反馈', async (t) => {
@@ -1023,6 +1029,7 @@ test('旧版单项内联答复重启后只作为去重背景，不再次展开�
   const old = store.get(jobs[0].id);
   store.save({ ...old, lastReport: undefined, taskDelivery: { run: old.run!, feedback: controls.report } });
   const reboot = open();
+  controls.review = { retention: 'keep' };
   controls.finals = { [jobs[1].run!]: '新增支持右侧抽屉' };
   controls.onReport = (data: any) => { controls.last = data; };
   complete(1);
@@ -1982,7 +1989,7 @@ test('历史截图不决定当前归属：答复、决策和目标复核保留�
   assert.equal(review.tasks[0].receipt.receivedAt, r.receivedAt);
   assert.ok(Date.parse(r.receivedAt!));
   assert.equal(review.original[0].id, first.id);
-  assert.match(prompts.at(-1)!, /不宣布目标状态/);
+  assert.match(prompts.at(-1)!, /不替用户验收/);
   const goal = goals.read(j.goal);
   assert.equal(goal.attention?.kind, 'acceptance');
   assert.equal(goal.status, 'active');
@@ -3505,3 +3512,44 @@ for (const kind of ['linked', 'other', 'scope', 'removed', 'missing', 'recheck',
     if (closed) assert.ok(prompts.some(p => p.includes('"taskId":"proof"') && p.includes('已自举')));
     assert.equal(calls.length, kind === 'finish' ? 2 : 1);
   });
+
+
+test('连续未报的开发成果随验收答复交付，仅读取的历史轮不登记，重启可查', async t => {
+  const { app, root, input, steps, views, controls, prompts } = fixture(t);
+  app.accept(input('开发长文独立阅读并验证'));
+  await steps(2);
+  const job = app.view().jobs[0];
+  const view = views.get(job.conversation!);
+  view.run.status = 'completed';
+  view.revision = randomUUID();
+  const first = view.run.id;
+  controls.finals = { [first]: '长文可独立打开，仅在预览可用' };
+  controls.verdict = 'follow';
+  for (let i = 0; i < 6 && view.run.id === first; i++) await steps(1);
+  const second = view.run.id;
+  assert.notEqual(second, first);
+  controls.finals[second] = '旧样例已撤销';
+  for (let i = 0; i < 6 && view.run.id === second; i++) await steps(1);
+  assert.notEqual(view.run.id, second);
+  controls.finals[view.run.id] = '验证：模拟转化率从6%到9%';
+  controls.verdict = 'deliver';
+  controls.review = { retention: 'acceptance', notify: false };
+  const text = '预览已支持独立阅读，请体验长文打开效果。';
+  controls.write = (data: any) => {
+    controls.last = data;
+    return JSON.stringify({ text, coverage: [
+      { index: data.previousReceipts.findIndex((r: any) => r.run === first), quote: '预览已支持独立阅读' },
+      { index: 0, quote: '未在正文出现' }, { index: 99, quote: text },
+    ] });
+  };
+  await steps(5);
+  assert.equal(controls.last.stage, '待验收');
+  assert.equal(controls.last.previousReceipts.length, 2);
+  assert.ok(controls.last.previousReceipts.every((r: any) => !r.feedback));
+  assert.match(controls.last.previousReceipts[1].excerpt, /长文可独立打开/);
+  assert.match(prompts.at(-1)!, /不要复述内部摘要、逐轮流水账、测试题答案/);
+  assert.equal(app.view().messages.at(-1)?.text, text);
+  const history = assistantStore(() => root).reportHistory(job.goal, [job.id]);
+  assert.deepEqual(history.map(r => r.run).sort(), [first, view.run.id].sort());
+  assert.ok(history.every(r => r.message.text === text));
+});

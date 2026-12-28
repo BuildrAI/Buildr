@@ -30,6 +30,8 @@ export function assistantStore(root: () => string) {
         CREATE TABLE IF NOT EXISTS operation_receipts(id TEXT PRIMARY KEY, action TEXT NOT NULL, confirmed INTEGER NOT NULL, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS assistant_receipts(task TEXT NOT NULL, conversation TEXT NOT NULL, run TEXT NOT NULL,
           body TEXT NOT NULL, PRIMARY KEY(task,conversation,run));
+        CREATE TABLE IF NOT EXISTS assistant_reports(task TEXT, conversation TEXT, run TEXT,
+          message TEXT REFERENCES messages(id) ON DELETE CASCADE, PRIMARY KEY(task,conversation,run,message));
         CREATE TABLE IF NOT EXISTS assistant_metrics(at INTEGER NOT NULL, body TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS assistant_metrics_time ON assistant_metrics(at);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, version INTEGER, conversation TEXT UNIQUE, body TEXT NOT NULL)`);
@@ -457,6 +459,17 @@ export function assistantStore(root: () => string) {
           .map(row => ({ position: Number(row.position), receipt: decode<ExecutionReceipt>(row) }));
       });
     },
+    reportHistory(goal: string, ids: string[]) {
+      return use(false, (db) => {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_reports'").get()) return [];
+        return db.prepare(`SELECT r.task,r.conversation,r.run,m.body FROM assistant_reports r
+          JOIN messages m ON m.id=r.message WHERE r.task IN (SELECT value FROM json_each(?))
+          AND json_extract(m.body,'$.goal')=? AND json_extract(m.body,'$.role')='assistant'
+          ORDER BY m.seq DESC LIMIT 128`).all(JSON.stringify(ids), goal).map(row => ({
+            task: String(row.task), conversation: String(row.conversation), run: String(row.run), message: decode<Event>(row),
+          }));
+      });
+    },
     receipts(ids: string[], limit = 32) {
       if (!ids.length) return [];
       return use(false, (db) =>
@@ -514,6 +527,7 @@ export function assistantStore(root: () => string) {
       },
       beforeSave?: () => void,
       background?: ReadonlySet<string>,
+      reported: ExecutionReceipt[] = [],
     ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
@@ -537,6 +551,10 @@ export function assistantStore(root: () => string) {
         if (note.text) {
           // Do not commit a job's feedback pointer if the corresponding result was not inserted.
           requireThat(append(db, note).changes, '答复已变化。', 409);
+          for (const r of reported) {
+            requireThat(note.role === 'assistant' && note.id && r.goal === note.goal, '汇报来源已变化。', 409);
+            db.prepare('INSERT INTO assistant_reports VALUES (?,?,?,?)').run(r.task, r.conversation, r.run, note.id);
+          }
         }
         return true;
       });

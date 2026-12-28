@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import type { ExecutionReceipt } from '../domain/assistant.ts';
 import type { Host } from './assistant-goal-loop.ts';
 import { diagnostic, requireThat, type Job } from './assistant-contract.ts';
 
 // No transaction spans Harness and the two workbench stores. Keep compensation
 // conditional on exactly the revisions returned by our own visibility writes.
-export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string, reviewedRevision: number, covered: ReadonlySet<string>, answer?: string) {
+export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string, reviewedRevision: number, covered: ReadonlySet<string>, answer?: string, reported: ExecutionReceipt[] = []) {
   const {
     goals,
     store,
@@ -135,7 +136,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
           progress: summary.slice(0, 3000),
           nextStep: '',
         }, messageId);
-      }),
+      }, undefined, reported),
       '归档期间收到新要求，未结束目标。',
       409,
     );
