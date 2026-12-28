@@ -26,3 +26,14 @@ test('Harness marks external Markdown links for its desktop host and keeps docum
   assert.equal(links[2]['data-markdown-href'], 'report.md');
   assert.ok(!Object.hasOwn(links[2], 'data-harness-web-link'));
 });
+
+test('消息裸链接不包含右括号、中文标点与后续正文', () => {
+  const url = 'http://127.0.0.1:4458/';
+  const tail = '），模型独立选择、右侧浮窗及其他模型默认 Codex';
+  const [paragraph] = renderMarkdown(`（${url}${tail}`, document).children;
+  const [before, link, ...after] = paragraph.children;
+  assert.equal(before, '（');
+  assert.equal(link.attributes.href, url);
+  assert.deepEqual(link.children, [url]);
+  assert.equal(after.join(''), tail);
+});

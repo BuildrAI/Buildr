@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { bareUrl } from './lib/markdownBareUrl.ts';
 import { mathExtensions, renderFormula } from './lib/markdownMath.ts';
 import { Lexer, Marked } from 'marked';
 import { decodeHTML } from 'entities';
@@ -237,6 +238,7 @@ const markdownParser = new Marked({
     },
   }],
   tokenizer: {
+    url: bareUrl,
     html(source: string) {
       if (HTML_BREAK_LINE.test(source)) return undefined;
       return false;

@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { mathExtensions, renderFormula } from '../../buildr-harness-web/src/workbench-model.ts';
+import { bareUrl, mathExtensions, renderFormula } from '../../buildr-harness-web/src/workbench-model.ts';
 import { Lexer, Marked } from 'marked';
 import { decodeHTML } from 'entities';
 import { markdownDestination } from './lib/markdownDestination.ts';
@@ -243,6 +243,7 @@ const markdownParser = new Marked({
     },
   }],
   tokenizer: {
+    url: bareUrl,
     html(source: string) {
       if (HTML_BREAK_LINE.test(source)) return undefined;
       return false;

@@ -782,3 +782,19 @@ test('两种阅读入口保留数学分隔符，跳过代码、转义及普通�
     assert.equal(textOf(broken), '\\[\\notARealCommand{x}\\]');
   }
 });
+
+test('renderMarkdown 只在裸网址的正文边界断开，不截断路径、查询或显式链接', async () => {
+  const { renderMarkdown } = await loadRenderer();
+  const url = 'https://example.test/文档/a(b)?q=中文&sort=asc#top';
+  for (const suffix of ['', '），正文', ')继续', '。下一句', '、其他', '】详情', '；备注', '！结束']) {
+    const root = renderMarkdown(`${url}${suffix}`);
+    const link = root.querySelector('a');
+    assert.equal(link.getAttribute('href'), url, suffix);
+    assert.equal(link.textContent, url, suffix);
+    assert.equal(root.textContent, url + suffix);
+  }
+  const root = renderMarkdown(`https://example.test，${url}。[说明](https://example.test/甲，乙)`);
+  assert.deepEqual(root.querySelectorAll('a').map((a: any) => a.getAttribute('href')),
+    ['https://example.test', url, 'https://example.test/甲，乙']);
+  assert.equal(root.textContent, `https://example.test，${url}。说明`);
+});
