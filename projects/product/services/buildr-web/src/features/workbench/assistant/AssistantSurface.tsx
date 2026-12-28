@@ -523,32 +523,28 @@ function Assistant({
     [goalIssue, goalFail] = useState(''),
     [modelIssue, modelFail] = useState('');
   const [unrestored, pendingFiles] = useState(saved.files);
-  const [missing, setMissing] = useState(false);
+  const [unavailable, markUnavailable] = useState(saved.unavailable ?? []);
+  const [transient, setTransient] = useState(false);
   const [storageIssue, storageFail] = useState(false);
-  const [fileIssue, fileFail] = useState(false);
+  const volatile = useRef(new Set<string>());
+  const fileIssue = files.some(f => volatile.current.has(f.id));
   const inFlight = useRef(false);
   const reading = useRef(false);
   const [preparing, prepare] = useState(false);
-  const busy = preparing || working || (!!unrestored.length && !missing);
+  const busy = preparing || working || !!unrestored.length;
+  const missing = !!unavailable.length;
   useEffect(() => {
-    if (!saved.files.length) return;
+    if (!unrestored.length) return;
     let live = true;
-    void restoreFiles(saved.files).then(
-      (items) => {
-        if (live) {
-          attach(items.available);
-          pendingFiles(items.missing);
-          setMissing(items.missing.length > 0);
-        }
-      },
-      () => {
-        if (live) setMissing(true);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [saved]);
+    void restoreFiles(unrestored).then(items => {
+      if (!live) return;
+      attach(prev => [...prev, ...items.available]);
+      markUnavailable(prev => [...prev, ...items.missing]);
+      setTransient(items.transient);
+      pendingFiles([]);
+    });
+    return () => { live = false; };
+  }, [unrestored]);
   const [preview, openPreview] = useState<Preview>();
   const followed = useRef(false);
   const [readingTail, markTail] = useState<number>();
@@ -578,6 +574,7 @@ function Assistant({
   const staged = useRef(saved.staged ?? {});
   const current: Draft = {
     staged: staged.current,
+    unavailable: missing ? unavailable : undefined,
     text,
     files: [...files.map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size })), ...unrestored],
     goal,
@@ -588,16 +585,31 @@ function Assistant({
   };
   const snapshot = JSON.stringify([
     text,
-    current.files.map((f) => f.id),
+    [...current.files, ...unavailable].map((f) => f.id),
     goal?.id,
     reply?.id,
     material,
     review,
     continuing,
   ]);
+  const persistDraft = (value: Draft) => {
+    const memoryOnly = value.files.filter(f => volatile.current.has(f.id));
+    return saveDraft(webProfile(), memoryOnly.length ? {
+      ...value, files: value.files.filter(f => !volatile.current.has(f.id)),
+      unavailable: [...(value.unavailable ?? []), ...memoryOnly],
+    } : value);
+  };
+  const persisted = useRef([...saved.files, ...(saved.unavailable ?? [])]);
   useLayoutEffect(() => {
-    storageFail(!saveDraft(webProfile(), { ...current, attempt: attempt.current }));
-  }, [text, files, unrestored, goal, reply, material, review, continuing, working]);
+    const next = [...current.files, ...unavailable];
+    const ok = persistDraft({ ...current, attempt: attempt.current });
+    storageFail(!ok);
+    if (!ok) return;
+    const removed = persisted.current.filter(old => !next.some(ref => ref.id === old.id));
+    persisted.current = next;
+    for (const ref of removed) volatile.current.delete(ref.id);
+    if (removed.length) void changeFiles([], removed.map(ref => ref.id)).catch(() => {});
+  }, [text, files, unrestored, unavailable, goal, reply, material, review, continuing, working]);
 
   const setPanelOpen = useCallback(
     (open: boolean) => updateViewState((prev) => ({ ...prev, panelOpen: open })),
@@ -694,10 +706,12 @@ function Assistant({
     prepare(true);
     try {
       const result = await snapshotFiles(incoming);
-      attach(prev => [...prev, ...result.available]);
-      pendingFiles(result.missing);
-      setMissing(result.missing.length > 0);
-      void changeFiles(result.available, []).catch(() => fileFail(true));
+      if (result.available.length) {
+        try { await changeFiles(result.available, []); }
+        catch { for (const f of result.available) volatile.current.add(f.id); }
+        attach(prev => [...prev, ...result.available]);
+      }
+      if (result.missing.length) markUnavailable(prev => [...prev, ...result.missing]);
     } finally {
       reading.current = false;
       prepare(false);
@@ -792,17 +806,12 @@ function Assistant({
       await refresh();
     }
   };
-  const clearSent = () => {
+  const clearSent = (keepMissing = false) => {
     attempt.current = undefined;
     staged.current = {};
-    if (current.files.length)
-      void changeFiles(
-        [],
-        current.files.map((f) => f.id),
-      ).catch(() => fileFail(true));
     pendingFiles([]);
-    setMissing(false);
-    fileFail(false);
+    if (!keepMissing) markUnavailable([]);
+    volatile.current.clear();
     draft('');
     attach([]);
     select();
@@ -816,23 +825,24 @@ function Assistant({
     const prior = attempt.current;
     if (!active || busy || !prior) return;
     let live = true;
-    void received(prior.id)
+    const queuedHere = outbox.items.some(item => item.id === prior.id);
+    void (queuedHere ? Promise.resolve(true) : received(prior.id))
       .then((ok) => {
         if (!live || !ok || inFlight.current || prior !== attempt.current) return;
-        if (prior.snapshot === snapshot) clearSent();
+        if (prior.snapshot === snapshot) clearSent(prior.keepMissing);
         else {
           attempt.current = undefined;
-          saveDraft(webProfile(), current);
-          fail('上一条已送达，已保留后续修改。');
+          persistDraft(current);
+          fail(queuedHere ? '上一条已进入待发队列，已保留后续修改。' : '上一条已送达，已保留后续修改。');
         }
       })
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [active, busy, state, snapshot]);
-  const submit = () => {
-    if (reading.current || unrestored.length || referencing || (!text.trim() && !files.length)) return;
+  }, [active, busy, state, snapshot, outbox.items]);
+  const submit = (keepMissing = false) => {
+    if (reading.current || unrestored.length || (missing && !keepMissing) || referencing || (!text.trim() && !files.length)) return;
     return perform(async () => {
       if (!loaded) throw Error(modelIssue || '模型正在加载，请稍后发送。');
       if (job && mode === 'auto' && (job.cancelled || job.archived || job.paused))
@@ -866,22 +876,22 @@ function Assistant({
       const key = JSON.stringify(body);
       const prior = attempt.current;
       if (prior && (await checkReceipt(() => received(prior.id)))) {
-        if (prior.snapshot === snapshot) return clearSent();
+        if (prior.snapshot === snapshot) return clearSent(prior.keepMissing);
         attempt.current = undefined;
         throw Error('上一条已送达，请确认是否发送修改后的内容。');
       }
       if (prior?.snapshot === snapshot && prior.key !== key)
         throw Error('发送配置或目标版本已变化，请核对并修改草稿后再发送。');
       const id = prior?.key === key ? prior.id : crypto.randomUUID();
-      await outbox.enqueue(queued(id, body, files), () => {
-        attempt.current = { id, key, snapshot };
-        storageFail(!saveDraft(webProfile(), { ...current, attempt: attempt.current }));
-      });
+      // Persist the identity before handing ownership to the queue, not just on direct send.
+      attempt.current = { id, key, snapshot, keepMissing };
+      storageFail(!persistDraft({ ...current, attempt: attempt.current }));
+      await outbox.enqueue(queued(id, body, files), () => {});
       writeOptionalPreference(prefs, JSON.stringify(options));
       remember(undefined);
       markTail(undefined);
       resumeFollowing();
-      clearSent();
+      clearSent(keepMissing);
       requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
     });
   };
@@ -1050,24 +1060,16 @@ function Assistant({
       {storageIssue && <Alert type="warning" message="无法保存草稿，刷新前请复制内容。" />}
       {fileIssue && !!files.length && <Alert type="warning" message="无法保存附件，刷新后需重新添加。" />}
       {missing && (
-        <Alert
-          type="warning"
-          message={'附件无法读取，请移除后重新添加：' + unrestored.map((f) => f.name).join('、')}
-          action={
-            <Button
-              onClick={() => {
-                void changeFiles(
-                  [],
-                  unrestored.map((f) => f.id),
-                ).catch(() => {});
-                pendingFiles([]);
-                setMissing(false);
-              }}
-            >
-              移除未恢复附件
-            </Button>
-          }
-        />
+        <div className="bot-line" role="status">
+          <span>{transient ? '暂时无法读取' : '待恢复附件'}：{unavailable.map(f => f.name).join('、')}</span>
+          <Button size="small" disabled={busy} onClick={() => {
+            pendingFiles(unavailable);
+            markUnavailable([]);
+          }}>重试读取</Button>
+          <Button size="small" disabled={busy} onClick={() => markUnavailable([])}>移除未恢复附件</Button>
+          {(text.trim() || files.length > 0) && <Button size="small" disabled={busy || referencing || !loaded || !!chatError}
+            onClick={() => void submit(true)}>仅发送可用内容</Button>}
+        </div>
       )}
       {unconfirmed > 0 && <Alert type="warning" message={`${unconfirmed} 项操作结果尚未确认，正在核对回执，请勿重复操作。`} />}
       {issue && <Alert type="warning" message={issue} />}
@@ -1200,13 +1202,12 @@ function Assistant({
         <ConversationComposer
           images={files}
           materialDisabled={busy}
-          addDisabled={busy || !!material || missing}
+          addDisabled={busy || !!material}
           addLabel="添加附件"
           attachmentAccept={assistantAttachmentAccept}
           onAdd={acceptFiles}
           onBlocked={() => fail('正在发送，请稍后再添加附件。')}
           onRemove={(id) => {
-            void changeFiles([], [id]).catch(() => fileFail(true));
             delete staged.current[id];
             void post('discard', { id }).catch((e) => e instanceof PendingOperation ? setUnconfirmed(pendingOperations()) : fail(problem(e)));
             attach((prev) => prev.filter((f) => f.id !== id));

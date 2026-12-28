@@ -261,3 +261,35 @@ test('降级初查断连后恢复，已受理不再发，未受理只发一次',
     assert.equal(sends,accepted ? 0 : 1);
   }
 });
+
+import { restoreFiles } from '../src/features/workbench/assistant/draft.ts';
+test('主聊附件临时中断只重读缺件，不覆盖已恢复的文件，保留原序', async () => {
+  const refs = ['first','second'].map(id => ({ id, name:'image.png', size:1, mimeType:'image/png' }));
+  const calls = [];
+  const result = await restoreFiles(refs, async pending => {
+    calls.push(pending.map(r => r.id));
+    if (calls.length === 2) throw Error('temporarily unavailable');
+    const file = pending.at(-1);
+    return {available:[{...file, file:new File(['x'],file.name)}], missing:pending.slice(0,-1)};
+  });
+  assert.deepEqual(calls, [['first','second'], ['first'], ['first']]);
+  assert.deepEqual(result.available.map(f=>f.id), ['first','second']);
+  assert.deepEqual(result.missing, []);
+});
+test('未恢复附件与正常草稿分开；刷新不再循环读取，移除后不复活', async t => {
+  const storage = new Map();
+  globalThis.sessionStorage = {getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  t.after(()=>delete globalThis.sessionStorage);
+  const ref = {id:'lost',name:'image.png',size:1,mimeType:'image/png'};
+  let reads = 0;
+  const result = await restoreFiles([ref],async missing=>{reads++;return {available:[],missing};});
+  assert.equal(reads,3);
+  saveDraft('test',{text:'',review:false,files:[],unavailable:result.missing});
+  for (let i=0;i<4;i++) {
+    const draft=readDraft('test');
+    assert.deepEqual(draft.files,[]);
+    assert.deepEqual(draft.unavailable,[ref]);
+  }
+  saveDraft('test',{text:'',review:false,files:[]});
+  assert.equal(storage.size,0);
+});

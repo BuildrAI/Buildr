@@ -2,10 +2,11 @@ import { localStore } from './localStore.ts';
 import type { Goal } from './api';
 export type Attachment = { id: string; file: File; name: string; size: number; mimeType: string };
 export type FileRef = Omit<Attachment, 'file'>;
-export type Attempt = { key: string; id: string; snapshot: string };
+export type Attempt = { key: string; id: string; snapshot: string; keepMissing?: boolean };
 export type Draft = {
   text: string;
   files: FileRef[];
+  unavailable?: FileRef[];
   goal?: Goal;
   material?: string;
   continuing?: string;
@@ -21,6 +22,7 @@ export function readDraft(profile: string): Draft {
     if (
       typeof value?.text === 'string' &&
       Array.isArray(value.files) &&
+      (value.unavailable === undefined || (Array.isArray(value.unavailable) && value.unavailable.every((f: FileRef) => typeof f?.id === 'string' && typeof f.name === 'string'))) &&
       value.files.every((f: FileRef) => typeof f?.id === 'string' && typeof f.name === 'string')
     )
       return value;
@@ -31,7 +33,7 @@ export function readDraft(profile: string): Draft {
 }
 export function saveDraft(profile: string, value: Draft) {
   try {
-    if (value.text || value.files.length || value.attempt) sessionStorage.setItem(key + profile, JSON.stringify(value));
+    if (value.text || value.files.length || value.unavailable?.length || value.attempt) sessionStorage.setItem(key + profile, JSON.stringify(value));
     else sessionStorage.removeItem(key + profile);
     return true;
   } catch {
@@ -40,28 +42,24 @@ export function saveDraft(profile: string, value: Draft) {
 }
 
 // Never put original bytes into synchronous Web Storage. Session entries only
-// reference random file ids. Sweep leftovers from closed tabs on the next open.
+// reference random file ids. Age alone cannot prove a different tab has released a file.
 const start = localStore('buildr-assistant-drafts', 'files', (db) =>
   db.createObjectStore('files').createIndex('saved', 'saved'),
 );
 export async function changeFiles(add: Attachment[], remove: string[]) {
+  const records = await Promise.all(add.map(async ({id, file}) => ({
+    id, bytes: await file.arrayBuffer(), name: file.name, type: file.type, lastModified: file.lastModified,
+  })));
   const tx = await start('readwrite');
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error);
     const store = tx.objectStore('files');
     for (const id of remove) store.delete(id);
-    for (const { id, file } of add) store.put({ file, saved: Date.now() }, id);
-    const old = store.index('saved').openCursor(IDBKeyRange.upperBound(Date.now() - 86400000));
-    old.onsuccess = () => {
-      const cursor = old.result;
-      if (cursor) {
-        cursor.delete();
-        cursor.continue();
-      }
-    };
+    for (const {id, ...record} of records) store.put(record, id);
   });
 }
+
 // A File selected from disk can lose its backing path while its thumbnail remains visible.
 export async function snapshotFile(file: File) {
   try {
@@ -85,7 +83,7 @@ export async function snapshotFiles(items: Attachment[]) {
   return { available, missing };
 }
 
-export async function restoreFiles(refs: FileRef[]) {
+async function readFiles(refs: FileRef[]) {
   const tx = await start('readonly');
   const results = await Promise.allSettled(
     refs.map(
@@ -94,7 +92,11 @@ export async function restoreFiles(refs: FileRef[]) {
           const req = tx.objectStore('files').get(ref.id);
           req.onerror = () => reject(req.error);
           req.onsuccess = () => {
-            const file = req.result?.file;
+            const record = req.result;
+            // Existing drafts use File, new drafts own the bytes, not a backing file handle.
+            const file = record?.bytes instanceof ArrayBuffer && typeof record.name === 'string'
+              ? new File([record.bytes], record.name, {type: record.type, lastModified: record.lastModified})
+              : record?.file;
             if (file instanceof File && file.name === ref.name && file.size === ref.size) resolve({ ...ref, file });
             else reject(Error('附件不可用'));
           };
@@ -108,4 +110,23 @@ export async function restoreFiles(refs: FileRef[]) {
   });
   const { available, missing } = await snapshotFiles(items);
   return { available, missing: [...absent, ...missing] };
+}
+
+// Keep successful reads even if the next transaction fails. Never retry a write.
+export async function restoreFiles(refs: FileRef[], load = readFiles) {
+  const recovered = new Map<string, Attachment>();
+  let missing = refs;
+  let transient = false;
+  for (let attempt = 0; attempt < 3 && missing.length; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 100 * attempt));
+    try {
+      const result = await load(missing);
+      for (const item of result.available) recovered.set(item.id, item);
+      missing = result.missing;
+      transient = false;
+    } catch {
+      transient = true;
+    }
+  }
+  return {available: refs.flatMap(ref => recovered.get(ref.id) ?? []), missing, transient};
 }

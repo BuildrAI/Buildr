@@ -622,12 +622,29 @@ async function assistantJourney(url: string, scope: string) {
       dt.items.add(new File([Uint8Array.from(atob(data), (x) => x.charCodeAt(0))], 'paste.png', { type: 'image/png' }));
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     }, png);
-    await page.locator('.bot-main img[alt="paste.png"][src]').evaluate((el: HTMLImageElement) => el.decode());
+    const pasted = page.locator('.bot-composer img[alt="paste.png"][src]');
+    const verifyPaste = async () => {
+      await pasted.evaluate((el: HTMLImageElement) => el.decode());
+      assert.equal(await pasted.getAttribute('src'), 'data:image/png;base64,' + png);
+      assert.equal(await page.getByText(/待恢复附件|附件无法读取|暂时无法读取/).count(), 0);
+    };
+    await verifyPaste();
+    await productMode(page,'工作空间').click();
+    await productMode(page,'智能体').click();
+    await verifyPaste();
+    for (let i = 0; i < 3; i++) {
+      await page.reload();
+      await verifyPaste();
+    }
     if (await page.locator('.goal-board').isVisible()) await page.getByLabel('收起目标').click();
     await page.setViewportSize({ width: 390, height: 845 });
     await page.locator('.ac-panel[data-can-split-history=false]').waitFor();
     await send.click();
     await page.getByText('已收到图像', { exact: true }).waitFor();
+    await page.reload();
+    await page.getByText('已收到图像', { exact: true }).waitFor();
+    assert.equal(await pasted.count(), 0);
+    assert.equal(await page.getByText(/待恢复附件|附件无法读取|暂时无法读取/).count(), 0);
     assert.equal(ex.sends.length, 0);
     await page.setViewportSize({ width: 1440, height: 920 });
     await input.fill('请在嵌套网页验收核对说明');
