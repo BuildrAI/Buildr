@@ -166,8 +166,20 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       }
       if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
         controls.interrupt?.();
+        const state = controls.state ?? (() => {
+          const data = JSON.parse(prompt.split('\n').at(-1)!);
+          const acted = new Set<string>();
+          for (const item of controls.actions ?? []) if (item?.goal) acted.add(item.goal);
+          for (const item of controls.actions ?? []) if (!item?.goal && data.selectedGoal) acted.add(data.selectedGoal);
+          if (controls.owner) acted.add(controls.owner);
+          if (controls.lifecycle?.goal) acted.add(controls.lifecycle.goal);
+          for (const item of controls.lifecycles ?? []) if (item?.goal) acted.add(item.goal);
+          return (data.goals ?? []).map((g: any) => ({
+            goal: g.id, revision: g.revision, next: acted.has(g.id) ? 'active' : g.state,
+          }));
+        })();
         return JSON.stringify({
-          attention: controls.attention,
+          state,
           answerOnly: controls.answerOnly,
           control: controls.control,
           restore: controls.restore,
@@ -1450,7 +1462,7 @@ test('同一空间的目标指令独立于滚动背景，恢复最新事实，�
   const ask = (goal: string, text: string) => ({ ...input(text), goal, goalRevision: goals.read(goal).revision });
   controls.actions = [];
   controls.keys = [];
-  controls.window = 16000;
+  controls.window = 17000;
   for (const text of ['XK14：可以开发，不得发布', 'WV97：撤回开发，只读核对']) {
     const msg = ask(a.id, text);
     controls.ids = [msg.id];
@@ -1478,7 +1490,9 @@ test('同一空间的目标指令独立于滚动背景，恢复最新事实，�
     assert.doesNotMatch(JSON.stringify(d.recent), /XK14|背景0：/);
     assert.equal(d.goals[0].progress, '已初始化');
     assert.equal(d.goals[0].nextStep, '查证资料');
-    assert.equal(d.goals[0].attention.reason, '确定范围');
+    assert.equal(d.goals[0].state, 'decision');
+    assert.equal(d.goals[0].reason, '确定范围');
+    assert.deepEqual(d.goals[0].next, ['decision', 'active']);
   }
   assert.equal(data(-1).publicAnswer, '我来核对范围。');
   assert.equal(data(-2).publicAnswer, undefined);
@@ -1493,7 +1507,7 @@ test('同一空间的目标指令独立于滚动背景，恢复最新事实，�
   assert.notEqual(keys[0][1], keys.at(-2)[1]);
   for (const value of [...prompts.slice(-2), calls.at(-1).text])
     assert.doesNotMatch(value, /XK14|WV97|已初始化|甲目标/);
-  controls.attention = [{ goal: a.id, revision: goals.read(a.id).revision, result: 'kept' }];
+  controls.state = [{ goal: a.id, revision: goals.read(a.id).revision, next: 'decision' }];
   app.accept(ask(a.id, '重新核对甲'));
   await steps(2);
   assert.match(calls.at(-1).text, /XK14[\s\S]*WV97/);
@@ -2116,7 +2130,7 @@ test('历史截图不决定当前归属：答复、决策和目标复核保留�
     assert.equal(data.receipts[0].receivedAt, r.receivedAt);
     assert.deepEqual(data.receipts[0].sources, [first.id]);
     assert.equal(data.tasks[0].run, j.run);
-    assert.equal(data.goals[0].attention, 'acceptance');
+    assert.equal(data.goals[0].state, 'acceptance');
     assert.equal(data.goals[0].updatedAt, goal.updatedAt);
     assert.ok(
       recent.some((m: any) => m.id === first.id && m.goal === j.goal && m.recordedAt === review.original[0].recordedAt),
@@ -2679,6 +2693,7 @@ test('归档期间收到新消息时给出明确暂缓原因，不再笼统报�
   const goal = goals.read(app.view().jobs[0]!.goal);
   controls.lifecycle = { goal: goal.id, mode: 'finish' };
   controls.actions = [];
+  controls.state = [{ goal: goal.id, revision: goal.revision, next: 'acceptance' }];
   controls.review = { archiveReady: true };
   controls.onVisibility = (hidden: boolean) => {
     if (hidden) app.accept({ ...input('等等先别归档'), mode: 'chat', goal: goal.id, goalRevision: goal.revision });
@@ -2813,7 +2828,7 @@ test('决策校验失败时重试会反馈具体原因，最终停机通过助�
 test('两空间二十目标反复压缩和重启，答复与决策只恢复当前目标要求', async (t) => {
   const { goals, input, controls, scope, other, prompts, calls, open } = fixture(t);
   controls.actions = [];
-  controls.window = 16000;
+  controls.window = 17000;
   const targets = Array.from({ length: 20 }, (_, i) => {
     const title = `目标-${i}`;
     const space = i % 2 ? scope : other;
@@ -3444,9 +3459,9 @@ for (const mode of ['resolve', 'unrelated', 'stale'] as const) test(`待决问�
   const msg = { ...input(mode === 'unrelated' ? '检查别的事项' : '撤销改造后交付'), goal: g.id, goalRevision: g.revision };
   controls.actions = [{ ...action(), goal: g.id }];
   controls.ids = [msg.id];
-  controls.attention = mode === 'unrelated'
-    ? [{ goal: g.id, revision: g.revision, result: 'kept' }]
-    : [{ goal: g.id, revision: g.revision - Number(mode === 'stale'), result: 'resolved', message: msg.id }];
+  controls.state = mode === 'unrelated'
+    ? [{ goal: g.id, revision: g.revision, next: 'decision' }]
+    : [{ goal: g.id, revision: g.revision - Number(mode === 'stale'), next: 'active', message: msg.id }];
   app.accept(msg);
   await steps(2);
   assert.equal(calls.length, mode === 'stale' ? 0 : 1);
@@ -3460,14 +3475,14 @@ test('待决目标未说明本批结论时决策无效并反馈重试，不派�
   const msg = { ...input('撤销改造后交付'), goal: g.id, goalRevision: g.revision };
   controls.actions = [{ ...action(), goal: g.id }];
   controls.ids = [msg.id];
-  controls.attention = undefined;
+  controls.state = [];
   app.accept(msg);
   await steps(3);
   assert.equal(calls.length, 0);
   assert.equal(goals.read(g.id).attention?.kind, 'decision');
   const decisionPrompts = prompts.filter((p) => p.includes('只返回 JSON'));
   assert.equal(decisionPrompts.length, 3);
-  assert.match(decisionPrompts[1]!, /"previousFailure":"目标「改造任务」仍处于待决定/);
+  assert.match(decisionPrompts[1]!, /"previousFailure":"目标「改造任务」必须在 state 中给出下一状态/);
 });
 
 test('主聊答复待决定并续办派发后，发布完成即可正常收尾归档', async (t) => {
@@ -3485,7 +3500,7 @@ test('主聊答复待决定并续办派发后，发布完成即可正常收尾�
   const answer = { ...input('发布', []), routing: 'task' as const, goal: job.goal, goalRevision: waiting.revision };
   controls.actions = [{ ...action(), kind: 'continue', goal: job.goal, task: job.id }];
   controls.ids = [answer.id];
-  controls.attention = [{ goal: job.goal, revision: waiting.revision, result: 'resolved', message: answer.id }];
+  controls.state = [{ goal: job.goal, revision: waiting.revision, next: 'active', message: answer.id }];
   controls.review = { verdict: 'archive', archiveReady: true };
   app.accept(answer);
   await steps(10);
@@ -3843,7 +3858,9 @@ for (const scenario of ['decision', 'resolved', 'archive', 'acceptance', 'keep',
         quote: scenario === 'oldQuote' ? '已核对，见文档第 3 节' : controls.closeoutResult },
     }) };
     if (goal.attention?.kind === 'decision')
-      controls.attention = [{ goal: goal.id, revision: goal.revision, result: 'kept' }];
+      controls.state = [{ goal: goal.id, revision: goal.revision, next: 'decision' }];
+    else if (goal.attention?.kind === 'acceptance')
+      controls.state = [{ goal: goal.id, revision: goal.revision, next: 'acceptance' }];
     app.accept({...input(archive ? '仅归档' : '收尾', []), routing:'task', goal:goal.id, goalRevision:goal.revision});
     await steps(10);
     const current = goals.read(job.goal);
@@ -3875,7 +3892,7 @@ test('主聊明确收尾并要求取代待决定时解除标记并完成归档',
   controls.actions = [];
   controls.lifecycle = { goal: job.goal, mode: 'finish' };
   controls.ids = [];
-  controls.attention = [{ goal: job.goal, revision: waiting.revision, result: 'resolved' }];
+  controls.state = [{ goal: job.goal, revision: waiting.revision, next: 'active' }];
   controls.review = { archiveReady: true };
   controls.closeoutResult = '发布记录与验证均已完成';
   app.accept(request);
@@ -3883,6 +3900,25 @@ test('主聊明确收尾并要求取代待决定时解除标记并完成归档',
   const done = goals.read(job.goal);
   assert.equal(done.attention, undefined);
   assert.equal(done.status, 'completed');
+});
+
+test('主聊要求保留时目标转为保留状态，重新推进后恢复进行中', async (t) => {
+  const { app, input, action, controls, steps, goals } = fixture(t);
+  app.accept(input('核对说明'));
+  await steps(2);
+  const job = app.view().jobs[0]!;
+  const goal = goals.read(job.goal);
+  assert.equal(goal.delivery, undefined);
+  controls.actions = [{ ...action(), kind: 'continue', goal: job.goal, task: job.id }];
+  controls.state = [{ goal: job.goal, revision: goal.revision, next: 'keep' }];
+  app.accept({ ...input('先保留这个目标'), goal: job.goal, goalRevision: goal.revision });
+  await steps(2);
+  const kept = goals.read(job.goal);
+  assert.equal(kept.delivery, 'keep');
+  controls.state = [{ goal: job.goal, revision: kept.revision, next: 'active' }];
+  app.accept({ ...input('继续推进'), goal: job.goal, goalRevision: kept.revision });
+  await steps(2);
+  assert.equal(goals.read(job.goal).delivery, undefined);
 });
 
 for (const follow of [true, false]) test(`进展更新后按复核版本推进，不覆盖用户进展：${follow}`, async t => {
@@ -3942,7 +3978,7 @@ for (const scenario of ['clear', 'replace', 'gap', 'unrelated', 'manual', 'stale
     };
     controls.actions = [{ ...action(), kind: 'continue', goal: j.goal, task: j.id }];
     controls.ids = [msg.id];
-    controls.attention = [{ goal: j.goal, revision: original.revision, result: 'kept' }];
+    controls.state = [{ goal: j.goal, revision: original.revision, next: 'decision' }];
     controls.closeoutResult = '已核对开发环境恢复，页面正常';
     const replace = scenario === 'replace';
     controls.review = {
@@ -4318,7 +4354,7 @@ for (const mode of ['ok', 'offline', 'changed']) test(`旧发布决定未解除�
   const command = {...input('收尾', []), routing:'task' as const, goal: goal.id, goalRevision: goal.revision};
   controls.actions = [];
   controls.lifecycle = {goal:goal.id, mode:'finish'};
-  controls.attention = [{goal:goal.id,revision:goal.revision,result:'kept'}];
+  controls.state = [{goal:goal.id,revision:goal.revision,next:'decision'}];
   controls.closeoutResult = '三端已公开，下载校验通过';
   controls.review = {verdict:'deliver',archiveReady:true,summary:'内部核对已完成'};
   const body = '**三端已发布**，下载校验通过。\n\n工作台仍保留历史确认记录，未归档。';
