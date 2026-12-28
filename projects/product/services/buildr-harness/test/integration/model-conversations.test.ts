@@ -4,6 +4,7 @@ import {mkdtempSync,mkdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {createNativeExecutors} from '../../src/executors/index.ts';
 import {createAgentService} from '../../src/index.ts';
 import type {AgentExecutor,ExecutorItem,ExecutorOpenOptions} from '../../src/contracts.ts';
 import type {ModelOffering,ModelProvider} from '../../src/model-access/contracts.ts';
@@ -175,4 +176,67 @@ test('the current executor rejects unverified Devin model-source combinations be
       else prepare();
     }
   }finally{await service.close();rmSync(root,{recursive:true,force:true});}
+});
+
+for (const agent of ['codex','dsh','claude-code']) test(`${agent}: gateway speed follows each turn without replacing the native thread`, async () => {
+  const root=mkdtempSync(join(tmpdir(),'buildr-turn-speed-'));
+  const contexts=new Set<string>(), aliases=new Set<string>(), tiers:unknown[]=[], texts:string[]=[];
+  const capabilities={text:true,images:false,approval:false,questions:false,stop:true,resume:true,maxInputBytes:65536};
+  const {modelPolicy}=createNativeExecutors().find(item=>item.descriptor.id===agent)!.descriptor;
+  const protocol=modelPolicy!.gateway!.protocol;
+  assert.equal(protocol,agent==='claude-code'?'anthropic-messages':'responses');
+  const executor:AgentExecutor={descriptor:{id:agent,label:agent,capabilities,modelPolicy},async open({gateway}){
+    let execution='';
+    return {bindingIdentity:gateway?.identity??'native',capabilities,inspectAccount:async()=>({status:'ready'}),models:async()=>[],beginLogin:async()=>{},cancelLogin:async()=>{},
+      async createContext(){const id=randomUUID();contexts.add(id);return {id};},
+      async resumeContext({contextRef}){assert.ok(contexts.has(contextRef.id));},readHistory:async()=>[],
+      async send(input){
+        assert.ok(gateway);aliases.add(gateway.models[0]!.id);texts.push(input.text);
+        execution=input.clientRequestId;input.onEvent({type:'accepted',executionRef:{id:execution}});
+        const body=agent==='claude-code'?{messages:[{role:'user',content:input.text}],max_tokens:32}:{input:input.text};
+        const result=await fetch(gateway.baseUrl+(agent==='claude-code'?'/messages':'/responses'),{method:'POST',headers:{authorization:'Bearer '+gateway.apiKey,'content-type':'application/json'},
+          body:JSON.stringify({...body,model:gateway.models[0]!.id,service_tier:'stale'})});
+        assert.equal(result.status,200,await result.text());
+        input.onEvent({type:'item',item:{id:execution,kind:'message',role:'assistant',text:'ok',status:'completed'}});
+        input.onEvent({type:'completed',status:'completed'});
+      },observe:async()=>({status:'idle',executionRef:{id:execution},tools:[]}),reply:async()=>{},stop:async()=>({status:'stopped',tools:[]}),close:async()=>{}};
+  }};
+  const model:ModelOffering={id:'shared',label:'Shared',images:false,tools:true,contextWindow:64000,defaultServiceTier:'default',serviceTiers:[{id:'default',label:'标准'},{id:'priority',label:'快速'},{id:'wide',label:'大窗口',contextWindow:128000}]};
+  const provider:ModelProvider={id:'fixture',label:'Fixture',async open(){return {protocol,inspect:async()=>({status:'ready',models:[model]}),beginLogin:async()=>{},cancelLogin:async()=>{},
+    async infer(input){tiers.push(input.body.service_tier);return Response.json({id:'test',output:[],content:[]});},close:async()=>{}};}};
+  const service=createAgentService({dataRoot:root,executors:[executor],modelProviders:[provider],resolveWorkspace:()=>({rootPath:root}),assertTask(){}});
+  try {
+    await service.connections.connect(agent,{expectedRevision:'unconfigured'});
+    const added=await service.models.accounts.add({provider:'fixture'}),checked=await service.models.accounts.check(added.id);
+    await service.models.accounts.preferences(added.id,{expectedRevision:checked.revision,models:[{id:model.id,enabled:true}]});
+    const chat=await service.conversations.create('workspace',{}),read=()=>service.conversations.read('workspace',chat.id);
+    const draft=(serviceTier:string)=>({expectedRevision:read().revision,connectionId:agent,modelAccountId:added.id,model:model.id,serviceTier,text:'turn '+tiers.length});
+    const sequence=agent==='dsh'?['priority','default','priority','default']:['default','priority','priority','default'];
+    for(const serviceTier of sequence){
+      const input=draft(serviceTier),preview=service.conversations.prepareSend('workspace',chat.id,input);
+      assert.equal(preview.switching,false);assert.equal(preview.participantId,read().run?.participantId);
+      service.conversations.send('workspace',chat.id,{...input,clientRequestId:randomUUID()});
+      for(let i=0;i<200&&read().run?.status!=='completed';i++)await new Promise(resolve=>setTimeout(resolve,5));
+      assert.equal(read().run?.status,'completed',read().run?.diagnostic);assert.equal(read().run?.serviceTier,serviceTier);
+    }
+    assert.deepEqual(tiers,sequence);assert.deepEqual(texts,sequence.map((_,i)=>'turn '+i));
+    assert.equal(aliases.size,1);assert.equal(contexts.size,1);assert.equal(read().participants.length,1);
+    assert.ok(!read().entries.some(entry=>entry.kind==='handoff'));
+    const wide=service.conversations.prepareSend('workspace',chat.id,draft('wide'));
+    assert.equal(wide.switching,true);assert.equal(wide.participantId,undefined);
+    // Simulate a pre-upgrade conversation with separate standard and fast contexts.
+    const fast=model.serviceTiers![1]!;
+    fast.reasoningEfforts=[{id:'high',label:'High'}];
+    await service.models.accounts.check(added.id);
+    const split=draft('priority'),switching=service.conversations.prepareSend('workspace',chat.id,split);
+    assert.equal(switching.switching,true);
+    service.conversations.send('workspace',chat.id,{...split,previewToken:switching.token,clientRequestId:randomUUID()});
+    for(let i=0;i<200&&read().run?.status!=='completed';i++)await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(read().run?.status,'completed',read().run?.diagnostic);
+    assert.equal(read().participants.length,2);
+    delete fast.reasoningEfforts;
+    await service.models.accounts.check(added.id);
+    const back=service.conversations.prepareSend('workspace',chat.id,draft('default'));
+    assert.equal(back.switching,false);assert.equal(back.participantId,read().run?.participantId);
+  } finally {await service.close();rmSync(root,{recursive:true,force:true});}
 });

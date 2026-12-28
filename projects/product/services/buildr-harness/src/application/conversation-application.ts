@@ -10,7 +10,7 @@ import { pendingConversationSummary } from '../domain/pending-summary.ts';
 import {conversationWorkObjectLinks,setConversationWorkObjectLinks,sameWorkObject,conversationTaskLinks,setConversationTaskLinks,sameTaskLink} from '../domain/conversation-task-links.ts';
 import type {ConversationWorkObjectLink,ConversationTaskLink} from '../contracts.ts';
 import { presentedFilesForEntry, needsLegacyPresentedFilesRead, normalizePresentedFiles } from '../domain/presented-files.ts';
-import { modelLeaseIdentity } from '../model-access/model-preferences.ts';
+import { compatibleLeaseConfigurations, modelLeaseIdentity } from '../model-access/model-preferences.ts';
 import { answerAttachmentIds, resolveQuestionAnswer, questionAnswerDisplay, normalizeQuestionCapabilities } from '../domain/question-answer.ts';
 import { normalizeSendDraft } from '../domain/send-draft.ts';
 import { reconcileLegacySupersededRuns } from '../domain/superseded-runs.ts';
@@ -363,6 +363,7 @@ export class ConversationApplication {
       expectedIdentity: participant.modelAccountIdentity,
       modelId: participant.modelId!,
       serviceTier: participant.serviceTier,
+      leaseConfiguration: participant.modelLeaseConfiguration,
       reasoningEffort: record.view.run?.id === runId ? record.view.run?.reasoningEffort : undefined,
       conversationId: record.view.id,
       agentId: participant.connectionId,
@@ -1306,7 +1307,21 @@ export class ConversationApplication {
     if(input.serviceTier&&!source)fail('agent_model_tier_unavailable','原生默认模型不支持此共享服务档位。',409);
     input.serviceTier=source?(boundModel as ModelOffering|undefined)?.defaultServiceTier:undefined;
     const modelConfig=source&&selectedModel?modelConfiguration(selectedModel as ModelOffering,input.serviceTier):undefined;
-    const configuration=Boolean(source&&runtimeTraits?.configurationIncludesPermission?.includes(source.provider))?hash({model:modelConfig,permission:input.permissionMode}):modelConfig;
+    const scopedConfiguration = (model: string | undefined) => source && runtimeTraits?.configurationIncludesPermission?.includes(source.provider)
+      ? hash({model,permission:input.permissionMode}) : model;
+    const configuration = scopedConfiguration(modelConfig);
+    const previous = record.participants.find(value=>value.id===record.view.run?.participantId) ?? record.participants.at(-1);
+    const compatible = source && selectedModel && input.serviceTier && resolveExecutionModelPath(descriptor,source)==='gateway'
+      ? compatibleLeaseConfigurations(selectedModel as ModelOffering,input.serviceTier) : [];
+    const matchesConfiguration = (value: StoredParticipant) => {
+      if (value.serviceTier === input.serviceTier && value.modelConfiguration === configuration) return true;
+      if (!value.serviceTier || !compatible.length) return false;
+      const offering = selectedModel as ModelOffering;
+      if (!offering.serviceTiers?.some(tier => tier.id === value.serviceTier) ||
+          !compatible.includes(modelConfiguration(offering,value.serviceTier))) return false;
+      const pinned = value.modelLeaseConfiguration ?? value.modelConfiguration;
+      return pinned !== undefined && compatible.includes(pinned) && scopedConfiguration(pinned) === value.modelConfiguration;
+    };
     input.reasoningEffort ??= boundModel?.defaultReasoningEffort;
     if (input.reasoningEffort && !boundModel?.reasoningEfforts?.some(effort => effort.id === input.reasoningEffort)) fail('agent_reasoning_unavailable', '该思考深度不在所选模型的可用目录中。', 409);
     if (!connection.capabilities.text) fail('agent_capability_unavailable', '此接入尚不支持文本输入。', 409);
@@ -1324,10 +1339,11 @@ export class ConversationApplication {
           this.options.modelAccess?.resolveModelAlias(source.id, value.modelId) === input.model
         ))),
     );
-    const exactLatest = record.participants.findLast(value => !value.historical && value.systemPromptVersion?.revision === promptVersion && value.connectionId === input.connectionId && value.modelAccountId === input.modelAccountId && (value.modelId === input.model && (!input.modelAccountId || value.modelAccountIdentity === source?.identity && value.modelConfiguration===configuration)
+    const matchesTarget = (value: StoredParticipant) => !value.historical && value.systemPromptVersion?.revision === promptVersion && value.connectionId === input.connectionId && value.modelAccountId === input.modelAccountId && (value.modelId === input.model && (!input.modelAccountId || value.modelAccountIdentity === source?.identity && matchesConfiguration(value))
       || source && value.modelAccountIdentity === source.identity && value.modelId && input.model
         && resolveLegacyVariant(value.modelId)?.family === input.model
-        && (!input.modelAccountId || value.modelConfiguration === configuration)));
+        && (!input.modelAccountId || matchesConfiguration(value)));
+    const exactLatest = previous && matchesTarget(previous) ? previous : record.participants.findLast(matchesTarget);
     const latest = exactLatest ?? record.participants.findLast(
       value => !value.historical && value.systemPromptVersion?.revision === promptVersion && matchesUnattributedNative(value),
     );
@@ -1340,7 +1356,7 @@ export class ConversationApplication {
     const replacingQuestion = Boolean(connection.capabilities.endQuestionWait && latest && current?.participantId === latest.id && current.generation === this.options.generation &&
       !record.attempts.find(attempt => attempt.runId === current.id)?.questionReleaseRequested &&
       current.accepted && (current.permissionMode ?? 'default') === input.permissionMode && current.model === input.model &&
-      current.serviceTier === input.serviceTier && current.reasoningEffort === input.reasoningEffort &&
+      current.reasoningEffort === input.reasoningEffort &&
       !current.tools.some(tool => tool.status !== 'completed') &&
       record.view.requests.some(request => request.runId === current.id && request.kind === 'question') &&
       !record.view.requests.some(request => request.runId === current.id && request.kind !== 'question') &&
@@ -1389,7 +1405,6 @@ export class ConversationApplication {
     const participant = held || isolatedContinuation || policyChangedContinuation || accountConfigMigratedContinuation ? undefined : latest;
     const through = record.view.entries.at(-1)?.sequence ?? record.view.childOf?.throughSequence ?? 0;
     const changes = handoffEntries([...(record.inheritedContext?.entries??[]),...record.view.entries],participant?.deliveredThrough??0).map(handoffEntry);
-    const previous = record.participants.find(value=>value.id===record.view.run?.participantId) ?? record.participants.at(-1);
     // Native context identity governs control and history, never whether the user changed execution choice.
     // Reasoning effort and permission mode are per-turn parameters: every executor receives them with the new
     // input, so changing either alone reuses the execution combination instead of organizing a user-visible handoff.
@@ -1401,7 +1416,7 @@ export class ConversationApplication {
       ),
     );
     const switching = modelChanged || Boolean(previous && !equivalentUnattributedPrevious && (
-      previous.connectionId !== input.connectionId || previous.serviceTier !== input.serviceTier
+      previous.connectionId !== input.connectionId || (previous.serviceTier !== input.serviceTier && exactLatest !== previous)
     ));
     const history = changes.map(entry => ({sequence:entry.sequence,role:entry.role,provider:entry.provider,text:entry.kind==='tool'?`${entry.name??'工具'} · ${entry.status??'结果未知'}（具体内容见本地来源）`:entry.text.length>4096?entry.text.slice(0,4096)+'…（完整原文见本地来源）':entry.text}));
     const maxInputBytes=receivingBudget(connection.capabilities.maxInputBytes,boundModel&&'contextWindow' in boundModel?boundModel.contextWindow:undefined,boundModel&&'maxOutputTokens' in boundModel?boundModel.maxOutputTokens:undefined);
@@ -1553,7 +1568,12 @@ export class ConversationApplication {
       if(prompt)participant.systemPromptVersion={revision:prompt.revision,enabled:prompt.enabled,text:prompt.text};
       record.participants.push(participant);
     }
-    if (participant.modelAccountId) participant.modelLeaseConfiguration ??= prepared.modelLeaseConfiguration;
+    if (participant.modelAccountId) {
+      // Keep the original gateway key even for a legacy participant without a separate lease field.
+      participant.modelLeaseConfiguration ??= participant.serviceTier !== prepared.draft.serviceTier
+        ? participant.modelConfiguration : prepared.modelLeaseConfiguration;
+      participant.serviceTier = prepared.draft.serviceTier;
+    }
     const run: RunView = { id: randomUUID(), participantId: participant.id, provider: participant.provider, generation: this.options.generation, status: 'starting', accepted: false, tools: [], modelAccountId: prepared.draft.modelAccountId, modelAccountIdentity: prepared.preview.modelAccountIdentity, modelSourceLabel: prepared.preview.modelSourceLabel, model: prepared.draft.model, serviceTier:prepared.draft.serviceTier,reasoningEffort: prepared.draft.reasoningEffort, permissionMode: prepared.draft.permissionMode, startedAt: this.options.now(), updatedAt: this.options.now() };
     const append = (entry: Omit<ConversationEntry, 'sequence' | 'createdAt'>) => { record.view.entries.push({ ...entry, sequence: (record.view.entries.at(-1)?.sequence ?? record.view.childOf?.throughSequence ?? 0) + 1, createdAt: this.options.now() }); };
     if (prepared.preview.switching) append({ id: randomUUID(), kind: 'handoff', role: 'system', text: `交给 ${connection.label} · ${prepared.draft.model??'默认模型'}`, participantId: participant.id, provider: participant.provider, runId:run.id, status:'sending', handoff:prepared.preview.handoff&&handoffReceipt(prepared.preview.handoff) });

@@ -168,7 +168,7 @@ export function resolveNativeExecutionAccountId(
 }
 
 /**
- * 执行目标是否变化只看智能体、来源账号、模型与档位（按原生账号与系列模型归一）。
+ * 同一共享模型的兼容档位按轮切换，不更换执行目标。
  * 思考深度与权限都是单轮参数：原原生会话可以用新强度或新授权接收下一条要求，不构成换人交接。
  */
 export function executionTargetChanges(
@@ -205,12 +205,21 @@ export function executionTargetChanges(
   const choiceSource=catalog.find(item=>item.accountId===choiceAccountId&&item.modelId===restoredChoice.model);
   const runTier=run.serviceTier??runSource?.defaultServiceTier;
   const choiceTier=choice.serviceTier??choiceSource?.defaultServiceTier;
+  const tierCapabilities = (id?:string) => {
+    const tier=runSource?.serviceTiers?.find(item=>item.id===id);
+    if(!tier||!runSource)return;
+    const window=tier.contextWindow??runSource.contextWindow;
+    return JSON.stringify([window===undefined?runSource.contextWindowOverride:Math.min(runSource.contextWindowOverride??window,tier.contextWindow??runSource.reportedContextWindow??window),
+      tier.defaultReasoningEffort,tier.reasoningEfforts?.map(item=>item.id).sort()]);
+  };
+  const compatibleTier=runSource && runSource===choiceSource && run.modelAccountId && runSource.inference!=='none' &&
+    tierCapabilities(runTier)!==undefined && tierCapabilities(runTier)===tierCapabilities(choiceTier);
   const agentChanged=participantConnectionId!==choice.connectionId;
   const hasExplicitChoiceTarget=Boolean(restoredChoice.model)||(!options&&(choice.model!==undefined||choice.modelAccountId!==undefined||choice.serviceTier!==undefined));
   const modelChanged=hasExplicitChoiceTarget&&(
     restoredRun.model!==restoredChoice.model||
     runAccountId!==choiceAccountId||
-    runTier!==choiceTier
+    (runTier!==choiceTier&&!compatibleTier)
   );
   return {agentChanged,modelChanged,changed:agentChanged||modelChanged};
 }
@@ -229,10 +238,15 @@ export function conversationRunIdentity(run:ConversationRun,connection:Connectio
   const restored=restoreModelSeriesChoice(run,catalog);
   const shared=catalog.find(model=>model.accountId===restored.modelAccountId&&model.modelId===restored.model);
   const model=shared?catalogSourceName(shared)+' / '+shared.label:selectedConversationModel(connection,run.model)?.label||run.model;
-  // Report the recorded selection, never today's default or an upstream speed guarantee.
-  const tier=run.serviceTier && (shared?.serviceTiers?.find(item=>item.id===run.serviceTier)?.label || run.serviceTier);
   const agent=connection?.provider===run.provider&&connection.label?connection.label:executionAgentName(run.provider);
-  return [agent,model,tier && `请求档位：${tier}`].filter(Boolean).join(' · ');
+  return [agent,model].filter(Boolean).join(' · ');
+}
+
+export function conversationRunTier(run:ConversationRun,catalog:CatalogModel[]):string|undefined {
+  if(!run.serviceTier)return;
+  const restored=restoreModelSeriesChoice(run,catalog);
+  const source=catalog.find(item=>item.accountId===restored.modelAccountId&&item.modelId===restored.model);
+  return source?.serviceTiers?.find(item=>item.id===run.serviceTier)?.label||run.serviceTier;
 }
 
 /** A legacy native choice must bind its own catalog source before selecting a tier. */

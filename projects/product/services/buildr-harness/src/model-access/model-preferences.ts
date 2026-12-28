@@ -29,3 +29,16 @@ export function modelConfiguration(model:ModelOffering,tier?:string):string {
   const selected=selectedOffering(model,tier);
   return JSON.stringify([selected.defaultServiceTier??'',selected.contextWindow??null]);
 }
+
+/** A gateway alias is pinned to its original configuration. Only the requested
+ * speed may vary, never the native window or the executor's effort catalog. */
+export function compatibleLeaseConfigurations(model: ModelOffering, tier?: string): string[] {
+  const selected = selectedOffering(model, tier);
+  const capabilities = (value: ModelOffering) => JSON.stringify([
+    value.contextWindow, value.defaultReasoningEffort, value.reasoningEfforts?.map(item => item.id).sort(),
+  ]);
+  const expected = capabilities(selected);
+  return [modelConfiguration(model, tier), ...(model.serviceTiers ?? [])
+    .filter(item => item.id !== selected.defaultServiceTier && capabilities(selectedOffering(model, item.id)) === expected)
+    .map(item => modelConfiguration(model, item.id))];
+}

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { lstatSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { ModelAccessError, type CatalogModel, type CustomProviderConfig, type CustomProviderConfigureInput, type CustomProviderDiscoveryInput, type CustomProviderDiscoveryResult, type ModelAccessOptions, type ModelAccountAddInput, type ModelAccountView, type ModelGatewayLease, type ModelLeaseInput, type ModelOffering, type ModelProvider, type ModelProviderObservation, type ModelProviderRuntime, type ModelProtocol, type ProtocolJson } from './contracts.ts';
-import { effectiveModel, modelContextLimit, selectedOffering, modelConfiguration, modelLeaseIdentity } from './model-preferences.ts';
+import { effectiveModel, modelContextLimit, selectedOffering, compatibleLeaseConfigurations, modelConfiguration, modelLeaseIdentity } from './model-preferences.ts';
 import type {ModelPreference,ModelPreferenceUpdate} from './contracts.ts';
 import { customProtocolLabel, normalizeCustomBaseUrl, normalizeCustomConfiguration, normalizeCustomLabel, normalizeCustomProtocol } from './providers/custom.ts';
 import { translateRequest, translateResponse, type OpaqueReasoning } from './protocols.ts';
@@ -862,10 +862,21 @@ export class ModelAccessApplication {
     }
     const model = this.view(account).models.find(model => model.id === this.resolveModelAlias(input.accountId, input.modelId));
     if(model?.enabled===false)throw new ModelAccessError('model_disabled','所选模型已停用，请重新选择。');
-    const offering=model?selectedOffering(model,input.serviceTier):undefined; if (!offering) throw new ModelAccessError('model_unavailable', '所选模型不在账号当前目录中。');
+    if (!model) throw new ModelAccessError('model_unavailable', '所选模型不在账号当前目录中。');
+    const offering = selectedOffering(model,input.serviceTier);
     const quotaFailure = modelQuotaFailure(account, offering, Date.parse(this.now)); if (quotaFailure) throw quotaFailure;
-    const identity = modelLeaseIdentity(account.id,account.identity,input.modelId,input.conversationId,input.agentId,modelConfiguration(offering,input.serviceTier));
-    const existing = this.leasesByIdentity.get(identity); if (existing) { this.updateRun(identity,input.runId); existing.input.reasoningEffort = input.reasoningEffort; return structuredClone(existing.view); }
+    const configuration = input.leaseConfiguration ?? modelConfiguration(model, input.serviceTier);
+    if (input.leaseConfiguration !== undefined && !compatibleLeaseConfigurations(model, input.serviceTier).includes(configuration))
+      throw new ModelAccessError('model_binding_mismatch','模型档位与原会话能力不兼容。',409);
+    const identity = modelLeaseIdentity(account.id,account.identity,input.modelId,input.conversationId,input.agentId,configuration);
+    const existing = this.leasesByIdentity.get(identity);
+    if (existing) {
+      this.updateRun(identity,input.runId);
+      existing.input.reasoningEffort = input.reasoningEffort;
+      existing.input.serviceTier = input.serviceTier;
+      existing.view.offering = structuredClone(offering);
+      return structuredClone(existing.view);
+    }
     const baseUrl = await this.start(), token = randomBytes(32).toString('base64url'); await this.encryptionKey();
     const view: ModelGatewayLease = { identity, baseUrl: baseUrl + '/v1', apiKey: token, model: `buildr-${identity.slice(0,32)}`, offering: structuredClone(offering), accountId: account.id, accountLabel: account.accountLabel || account.label, provider: account.provider };
     const lease: LeaseRecord = { view, input: { ...input, expectedIdentity: account.identity }, tokenHash: digest(token), requests: new Map() }; this.leasesByToken.set(lease.tokenHash,lease); this.leasesByIdentity.set(identity,lease); return structuredClone(view);
@@ -964,20 +975,21 @@ export class ModelAccessApplication {
       if (req.method === 'GET' && (pathname === '/v1/models' || pathname === '/models')) { this.json(res,200,{object:'list',data:[{id:lease.view.model,object:'model',owned_by:account.provider}]}); return; }
       const protocols: Record<string,ModelProtocol> = {'/v1/responses':'responses','/v1/chat/completions':'chat-completions','/v1/messages':'anthropic-messages'};
       const protocol = protocols[pathname]; if (req.method !== 'POST' || !protocol) throw new ModelAccessError('model_route_missing','模型接口不存在。',404);
+      const binding={...lease.input}, offering=lease.view.offering;
       const body = await this.body(req); if (body.model !== lease.view.model) throw new ModelAccessError('model_binding_mismatch','本机凭据不允许调用所请求的模型。',403);
-      if(lease.cancelledRun===lease.input.runId)throw new ModelAccessError('model_run_stopped','本轮已停止，不再发出模型请求。',409);
-      const binding={...lease.input};lease.requests.set(controller,binding.runId);
+      if(binding.runId!==lease.input.runId || lease.cancelledRun===binding.runId)throw new ModelAccessError('model_run_stopped','本轮已停止，不再发出模型请求。',409);
+      lease.requests.set(controller,binding.runId);
       const runtime = await this.runtime(account.id), opaque = this.opaque(await this.encryptionKey(),lease.view.identity);
       const upstreamProtocol = runtime.protocolForModel?.(binding.modelId) ?? runtime.protocol;
       if (upstreamProtocol === 'gemini') opaque.toolSignatures = lease.toolSignatures ??= new Map();
       controller.signal.throwIfAborted();
-      const quotaFailure = modelQuotaFailure(account, lease.view.offering, Date.parse(this.now)); if (quotaFailure) throw quotaFailure;
+      const quotaFailure = modelQuotaFailure(account, offering, Date.parse(this.now)); if (quotaFailure) throw quotaFailure;
       requestId = randomUUID();
       diagnostic = {provider:account.provider,conversationId:binding.conversationId,runId:binding.runId};
       phase = 'request-translation';
       const translated = translateRequest(body,protocol,upstreamProtocol,opaque); translated.model = binding.modelId;
       // Capability ceiling only: leave native output defaults and context budgeting intact.
-      const limit=lease.view.offering.maxOutputTokens;
+      const limit=offering.maxOutputTokens;
       if(limit)for(const key of ['max_tokens','max_completion_tokens','max_output_tokens'])if(typeof translated[key]==='number'&&translated[key]>limit)translated[key]=limit;
       delete translated.service_tier;if(binding.serviceTier)translated.service_tier=binding.serviceTier;
       if (upstreamProtocol === 'chat-completions' && Array.isArray(translated.messages)) {
