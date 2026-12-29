@@ -560,3 +560,32 @@ test('精简答复只用于无资料、无在办工作的单条消息，稳定�
   assert.match(calls[2]!.prefix,/在办事项/);
   assert.ok(!calls[2]!.prefix.startsWith(calls[0]!.prefix));
 });
+
+test('V2 活动可按需附带同一实例的公开状态，旧客户端只收到变化标志', async t => {
+  const { bots } = setup(t), api = botInstancesHttp(bots);
+  const a = randomUUID(), b = randomUUID();
+  bots.create(a); bots.create(b);
+  const assistant = bots.open(a).assistant;
+  const revision = assistant.view().activityRevision;
+  const { EventEmitter } = await import('node:events');
+  const socket = new EventEmitter();
+  const query = async (include: boolean, authorizeRead = () => {}) => (await api.handleTopLevel({
+    pathname: `/api/v1/agent-bot-v2/instances/${a}/assistant/activity`,
+    request: { method: 'GET', socket }, authorizeRead,
+    searchParams: new URLSearchParams({ revision, ...(include ? { includeState: '1' } : {}) }),
+  }))?.body;
+  await assert.rejects(query(true, () => { throw Error('拒绝'); }), /拒绝/);
+  const pending = query(true);
+  bots.open(b).assistant.accept(message('乙消息'));
+  assistant.accept(message('甲消息'));
+  assert.deepEqual(await pending, { changed: true, state: assistant.view() });
+  assert.deepEqual(await query(false), { changed: true });
+  assert.equal(socket.listenerCount('close'), 0);
+  assert.deepEqual(assistant.view().messages.map(m => m.text), ['甲消息']);
+  let authorized = true;
+  const revoked = query(true, () => { if (!authorized) throw Error('已失效'); });
+  authorized = false;
+  await assert.rejects(revoked, /已失效/);
+  assert.equal(socket.listenerCount('close'), 0);
+  bots.stop();
+});

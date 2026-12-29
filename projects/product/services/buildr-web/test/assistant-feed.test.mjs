@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeFeed, bridgeFeed, locateFeed } from '../src/features/workbench/assistant/feed-pages.ts';
+import { mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
 import { observeFeedLayout, trackFeedScroll } from '../src/features/workbench/assistant/feed-scroll.ts';
 
 const page = (...ids) => ({ earlier: ids[0] !== 1, messages: ids.map((seq) => ({ seq })) });
@@ -112,4 +112,59 @@ test('reading and a near-bottom quote jump hold their position until scrolling b
   view.scrollHeight += 500;
   resize();
   assert.equal(view.scrollTop, 4975);
+});
+
+function fixture(t, snapshots = true) {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const exit = new AbortController(), reads = [], waits = [];
+  t.after(() => exit.abort());
+  const poll = followFeed({signal:exit.signal, snapshots, visible:true, hidden:()=>false,
+    read(snapshot) {
+      const next = Promise.withResolvers();
+      reads.push({snapshot,...next});
+      return next.promise;
+    },
+    wait(revision, signal) {
+      const next = Promise.withResolvers();
+      waits.push({revision,signal,...next});
+      return next.promise;
+    },
+  });
+  return {poll,exit,reads,waits};
+}
+
+test('回执刷新与活动查询交错：只监听最后一次读到的状态，迟到的活动和读结果均无效', async t => {
+  const {poll,reads,waits,exit} = fixture(t);
+  const first = poll(); reads[0].resolve('first'); await first;
+  const receipt = poll(undefined,true);
+  const retry = poll(undefined,true);
+  reads[2].resolve('accepted'); await retry;
+  reads[1].resolve('old'); await receipt;
+  assert.deepEqual(waits.map(w=>w.revision), ['first','accepted']);
+  assert.ok(waits[0].signal.aborted);
+  waits[0].resolve({changed:true,state:page(1)});
+  waits[1].resolve({changed:true,state:page(1,2)});
+  await Promise.resolve();
+  assert.equal(reads.length,4);
+  assert.deepEqual(reads[3].snapshot,page(1,2));
+  reads[3].resolve('answered'); await Promise.resolve();
+  assert.equal(waits.at(-1).revision,'answered');
+  exit.abort();
+  waits.at(-1).resolve({changed:true,state:page(1,2,3)});
+  await Promise.resolve(); t.mock.timers.tick(5000);
+  assert.equal(reads.length,4);
+});
+
+test('变化通知未带状态时补读，断联由定时查询接续而非重发消息', async t => {
+  const {poll,reads,waits} = fixture(t);
+  const init = poll(); reads[0].resolve('initial'); await init;
+  waits[0].resolve({changed:true}); await Promise.resolve();
+  assert.equal(reads[1].snapshot,undefined);
+  reads[1].resolve('changed'); await Promise.resolve();
+  waits[1].reject(Error('offline')); await Promise.resolve();
+  t.mock.timers.tick(2001);
+  assert.equal(reads.length,3);
+  assert.equal(reads[2].snapshot,undefined);
+  reads[2].resolve('reconnected'); await Promise.resolve();
+  assert.equal(waits.at(-1).revision,'reconnected');
 });

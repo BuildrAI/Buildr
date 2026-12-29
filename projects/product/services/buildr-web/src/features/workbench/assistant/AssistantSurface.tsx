@@ -69,7 +69,7 @@ import {
   type State,
   type Workspace,
 } from './api';
-import { bridgeFeed } from './feed-pages';
+import { bridgeFeed, followFeed } from './feed-pages';
 import { useAssistantFeed } from './useAssistantFeed';
 import './assistant.css';
 
@@ -297,7 +297,7 @@ export function useAssistantSurface(
   const connection = useMemo(()=>outage(visible?'state':'bindings',fail,reconnecting),[visible]);
   const activityRevision = useRef<string | undefined>(undefined);
   const refreshing=useRef<AbortController|null>(null);
-  const refresh = useCallback(async () => {
+  const load = useCallback(async (snapshot?: State) => {
     if(exited.aborted)return;
     refreshing.current?.abort();
     refreshing.current=new AbortController();
@@ -306,7 +306,7 @@ export function useAssistantSurface(
     activityRevision.current = undefined;
     try {
       if (visible) {
-        const next = await get<State>('assistant/state', signal);
+        const next = snapshot ?? await get<State>('assistant/state', signal);
         if (generation.current !== seq) return;
         const feed = await bridgeFeed(next, lastSeen.current, (before) =>
           get<State>('assistant/state?before=' + before, signal),
@@ -345,44 +345,40 @@ export function useAssistantSurface(
       if (seq !== generation.current) return;
       connection(e);
     }
-  }, [visible, updateViewState, host.openConversation, connection]);
+  }, [visible, updateViewState, host.openConversation, connection, get]);
+  // A send receipt can race the change wake-up. On V2 they must both
+  // re-arm the same subscription, never cancel its read behind its back.
+  const activeRefresh = useRef<(() => Promise<void>) | undefined>(undefined);
+  const refresh = useCallback(() => activeRefresh.current?.() ?? load(), [load]);
   useEffect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, exited]);
-    let timer: number;
-    const poll = async () => {
-      if (signal.aborted) return;
-      if (!document.hidden) await refresh();
-      if (signal.aborted) return;
-      const revision = activityRevision.current;
-      const delay = visible ? 2000 : 15000;
-      const wake = () => {
-        clearTimeout(timer);
-        void poll();
-      };
-      const wait = new AbortController();
-      timer = window.setTimeout(() => {
-        wait.abort();
-        void poll();
-      }, delay);
-      if (visible && !document.hidden && revision) {
-        try {
-          const result = await get<{ changed: boolean }>('assistant/activity?revision=' + encodeURIComponent(revision),
-            AbortSignal.any([signal, wait.signal]));
-          if (result.changed && !signal.aborted && !wait.signal.aborted) wake();
-        } catch {
-          // A missing or interrupted notification leaves the state poll scheduled.
-        }
-      }
-    };
+    const poll = followFeed({
+      signal, visible, hidden: () => document.hidden,
+      read: async snapshot => {
+        await load(snapshot);
+        return activityRevision.current;
+      },
+      wait: (revision, signal) => get('assistant/activity?revision=' + encodeURIComponent(revision) +
+        (id ? '&includeState=1' : ''), signal),
+      snapshots: !!id,
+    });
+    const resume = () => { if (!document.hidden) void poll(); };
+    if (id && visible) {
+      activeRefresh.current = () => poll(undefined, true);
+      document.addEventListener('visibilitychange', resume);
+      window.addEventListener('online', resume);
+    }
     void poll();
     return () => {
       controller.abort();
       generation.current++;
       refreshing.current?.abort();
-      clearTimeout(timer);
+      activeRefresh.current = undefined;
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', resume);
     };
-  }, [refresh, visible]);
+  }, [load, visible, id, get]);
 
   const outbox = useOutbox(profile, refresh, state.messages);
   const waiting = bindings.filter((b) => b.waiting).length;

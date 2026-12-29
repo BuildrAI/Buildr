@@ -32,7 +32,7 @@ export function botInstancesHttp(bots: Bots) {
       else if (request.method === 'POST' && match[2] === 'assistant/attachments') ctx.authorizeMutation();
       else ctx.authorizeWrite();
       const { goals, assistant } = bots.open(match[1]!);
-      const handler = developmentWorkbenchHttp(goals, undefined, assistant);
+      const handler = developmentWorkbenchHttp(goals, undefined, assistant, { activityState: true });
       return handler.handleTopLevel({ ...ctx, pathname: '/api/v1/development-workbench/' + match[2] });
     },
   };

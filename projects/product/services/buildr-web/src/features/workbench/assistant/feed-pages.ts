@@ -41,3 +41,35 @@ export async function locateFeed(page: Page, target: Destination,
   if (!result.messages.some(m => m.seq === position.seq && m.id === position.id)) return null;
   return { page: result, id: position.id };
 }
+
+// Own the read, the next wait and its fallback together. A superseded read
+// cannot clear a newer timer or leave the latest revision without a listener.
+export function followFeed(options: {
+  signal: AbortSignal; visible: boolean; hidden(): boolean; snapshots: boolean;
+  read(snapshot?: State): Promise<string | undefined>;
+  wait(revision: string, signal: AbortSignal): Promise<{ changed: boolean; state?: State }>;
+}) {
+  const { signal, visible, hidden, read, wait, snapshots } = options;
+  let cycle: AbortController | undefined;
+  signal.addEventListener('abort', () => cycle?.abort(), { once: true });
+  async function poll(snapshot?: State, manual = false) {
+    if (signal.aborted) return;
+    cycle?.abort();
+    cycle = new AbortController();
+    const current = cycle.signal;
+    const revision = manual || !hidden() ? await read(snapshot) : undefined;
+    if (current.aborted) return;
+    const timer = setTimeout(() => void poll(), visible ? 2000 : 15000);
+    current.addEventListener('abort', () => clearTimeout(timer), { once: true });
+    if (!visible || hidden() || !revision) return;
+    const start = performance.now();
+    void wait(revision, current).then(result => {
+      if (current.aborted) return;
+      if (result.changed) void poll(snapshots ? result.state : undefined);
+      // Normal server timeout is 1.8s. Reconcile immediately instead of
+      // leaving a blind interval; never spin on an early empty response.
+      else if (snapshots && performance.now() - start >= 1500) void poll();
+    }, () => { /* Disconnected or older server: the state timer still runs. */ });
+  }
+  return poll;
+}

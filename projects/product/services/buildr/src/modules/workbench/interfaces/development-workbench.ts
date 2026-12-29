@@ -19,7 +19,8 @@ function readListQuery(searchParams: URLSearchParams): Record<string, string | n
   return { ...query, limit: Number(limit) };
 }
 
-export function developmentWorkbenchHttp(application: Application, cindy = cindyWorkbenchAction, assistant?: ReturnType<typeof createAssistant>) {
+export function developmentWorkbenchHttp(application: Application, cindy = cindyWorkbenchAction, assistant?: ReturnType<typeof createAssistant>,
+  options?: { activityState: boolean }) {
   return {
     id: 'development-workbench.http',
     async handleTopLevel({ request, pathname, searchParams, trustedOrigin, webProfile, authorizeRead, authorizeWrite, authorizeMutation, readBinaryBody, readJsonBody }: any) {
@@ -83,7 +84,16 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
             const close = () => abort.abort();
             request.socket.once('close', close);
             try {
-              return { status: 200, body: await assistant.waitForActivity(revision, abort.signal) };
+              const activity = await assistant.waitForActivity(revision, abort.signal);
+              if (activity.changed && options?.activityState && searchParams.get('includeState') === '1') {
+                // Coalesce synchronous phase transitions and the commit after generation.
+                await new Promise<void>(resolve => setImmediate(resolve));
+                if (!abort.signal.aborted) {
+                  authorizeRead();
+                  return { status: 200, body: { ...activity, state: assistant.view() } };
+                }
+              }
+              return { status: 200, body: activity };
             } finally {
               request.socket.off('close', close);
             }
