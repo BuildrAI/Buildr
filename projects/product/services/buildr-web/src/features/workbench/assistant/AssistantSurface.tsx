@@ -1,4 +1,4 @@
-import { BotPicker, useBot, botLabel } from './BotPicker';
+import { BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
 import { pendingCards } from './assistant-view-state';
 import { chooseAssistantModel, assistantModelIssue } from './model-choice';
 import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
@@ -424,6 +424,7 @@ export function useAssistantSurface(
         {waiting > 0 && <small>{waiting} 待处理</small>}
       </>
     ),
+    renderEntries: open => <BotPicker active={visible} name={name} waiting={waiting} open={open} />,
     active: visible,
     open() {
       host.setOpen(true);
@@ -505,6 +506,7 @@ function Assistant({
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
   const {profile, prefs, get, post, received, pendingOperations, reconcileOperations, suffix}=useBot();
+  const setBlocked = useBotSwitchGuard();
   const ratioStorageKey=assistantRatioStorageKey(profile);
   const [saved] = useState(() => readDraft(profile));
   const [reply, setReply] = useState(saved.reply);
@@ -533,6 +535,10 @@ function Assistant({
   const reading = useRef(false);
   const [preparing, prepare] = useState(false);
   const busy = preparing || working || !!unrestored.length;
+  useLayoutEffect(() => {
+    setBlocked(busy || fileIssue);
+    return () => setBlocked(false);
+  }, [busy, fileIssue, setBlocked]);
   const missing = !!unavailable.length;
   useEffect(() => {
     if (!unrestored.length) return;
@@ -919,7 +925,6 @@ function Assistant({
     <section className="bot-main">
       <header className="bot-bar">
         <b title={name}>{name}</b>
-        <BotPicker disabled={busy || files.some(file => volatile.current.has(file.id))}/>
         <div className="bot-line">
           {failed && (
             <Button type="link" size="small" onClick={retry}>

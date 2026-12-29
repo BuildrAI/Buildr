@@ -1,0 +1,44 @@
+.bot-directory {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  min-width: 0;
+  background: var(--soft-surface, #fff);
+  padding-block: 4px;
+}
+.bot-directory .ac-history-groups-heading {
+  margin: 0 0 4px;
+}
+.bot-directory-rows {
+  position: relative;
+  overflow: auto;
+  max-height: 32vh;
+}
+.bot-directory-rows .ac-pinned-surface {
+  position: static;
+  width: 100%;
+  padding: 7px 9px;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 500;
+  text-align: left;
+}
+.bot-directory-rows .ac-pinned-surface:is(:hover, [aria-pressed='true']) {
+  background: var(--soft-primary-bg, #eaf5ef);
+  color: var(--soft-primary, #166944);
+}
+.bot-directory-rows .ac-pinned-surface:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.bot-directory-rows small {
+  color: var(--soft-muted);
+  white-space: nowrap;
+}
+.bot-directory-name {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

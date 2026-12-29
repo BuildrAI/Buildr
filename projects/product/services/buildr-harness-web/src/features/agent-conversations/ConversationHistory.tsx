@@ -285,6 +285,11 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
     return Boolean(result&&!result.busy&&!result.error&&result.total!==undefined);
   });
   const empty=groupsSettled&&visibleGroups.every(id=>groupResults.values[id]?.total===0);
+  const openSurface = () => {
+    context.setSettings(false);
+    if (!keepHistoryOpen) context.setView('conversation');
+    surface?.open();
+  };
   return <section className="ac-history" aria-label="对话列表" hidden={hiddenBySettings}>
     <div className="ac-history-body">
       <div className="ac-history-toolbar">
@@ -306,11 +311,8 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
       </div>
       {filter&&<div className="ac-execution-filter"><span>执行中 · {filter.kind==='model'?modelName(filter.value):filter.value}</span><Button type="link" size="small" onClick={()=>setFilter(null)}>清除筛选</Button></div>}
       {error&&<Alert type="warning" showIcon message={error} action={<Button size="small" onClick={retry}>重试</Button>}/>}
-      {surface && <button type="button" className="ac-pinned-surface" aria-pressed={surface.active} onClick={() => {
-        context.setSettings(false);
-        if (!keepHistoryOpen) context.setView('conversation');
-        surface.open();
-      }}>{surface.entry}</button>}
+      {surface && (surface.renderEntries ? surface.renderEntries(openSurface) :
+        <button type="button" className="ac-pinned-surface" aria-pressed={surface.active} onClick={openSurface}>{surface.entry}</button>)}
       <div className="ac-history-groups-heading"><strong>对话</strong><Button type="text" size="small" onClick={()=>setHidden(value=>!value)}>{hidden?'返回最近':'隐藏与归档'}</Button></div>
       {preferenceError&&<Alert type="warning" showIcon message={preferenceError}/>}
       {visibleGroups.map(sortGroup)}

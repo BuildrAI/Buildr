@@ -604,7 +604,22 @@ async function assistantJourney(url: string, scope: string) {
       { model: tiny.id, identity: tiny.accountIdentity },
     );
     await page.locator('.ac-collapsed-rail .ac-all-conversations').click();
-    await page.locator('.ac-pinned-surface').click();
+    const directory=page.getByRole('navigation',{name:'助手列表'});
+    const chooseBot = (label: string | RegExp) => directory.getByRole('button',{name:label}).click();
+    const newBot = async (name:string) => {
+      await chooseBot('创建 V2 助手');
+      const dialog = page.getByRole('dialog',{name:'创建助手'});
+      await dialog.getByLabel('助手名称').fill(name);
+      const created=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/agent-bot-v2/instances'));
+      await dialog.getByRole('button',{name:/创\s*建/}).click();
+      assert.equal((await created).status(),201);
+      await page.locator('.bot-main .bot-bar b').filter({hasText:name}).waitFor();
+      await directory.getByRole('button',{name,pressed:true}).waitFor();
+      return name;
+    };
+    await newBot('独立助手');
+    await chooseBot(/助手\s*V1/);
+    await page.locator('.bot-main .bot-bar b').filter({hasText:/^助手$/}).waitFor();
     const send = page.getByRole('button', { name: '发送给助手' }),
       input = page.getByLabel('给助手发消息');
     await input.fill('你好');
@@ -632,22 +647,7 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(await input.inputValue(), '你好');
     await input.press('Enter');
     await page.getByText('你好，已收到消息', { exact: true }).waitFor();
-    const picker = page.getByRole('button', {name:'切换助手'});
-    const chooseBot = async (label: string | RegExp) => {
-      await picker.click();
-      await page.getByRole('menuitem',{name:label}).click();
-    };
-    const newBot = async () => {
-      const created=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/agent-bot-v2/instances'));
-      await chooseBot('创建 V2 助手');
-      const response=await created;
-      assert.equal(response.status(),201);
-      const id=(await response.json()).id;
-      const name='助手 V2 · '+id.slice(0,6);
-      await page.locator('.bot-main .bot-bar b').filter({hasText:name}).waitFor();
-      return name;
-    };
-    const firstBot=await newBot();
+    const firstBot=await newBot('创作助手');
     assert.equal(await page.getByText('你好，已收到消息',{exact:true}).count(),0);
     await page.locator('#assistant-settings').click();
     await page.locator('#assistant-model').click();
@@ -664,7 +664,7 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(assistant.accepted(messageV2),false);
     await page.getByText('你好，已收到消息',{exact:true}).waitFor();
     await input.fill('仅属于甲的草稿');
-    const secondBot=await newBot();
+    const secondBot=await newBot('游戏开发助手');
     assert.notEqual(firstBot,secondBot);
     assert.equal(await page.getByText('新助手单独收到',{exact:true}).count(),0);
     assert.equal(await input.inputValue(),'');
@@ -675,7 +675,18 @@ async function assistantJourney(url: string, scope: string) {
     await page.reload();
     await page.locator('.bot-main .bot-bar b').filter({hasText:firstBot}).waitFor();
     assert.equal(await input.inputValue(),'仅属于甲的草稿');
-    await chooseBot(/助手 · V1/);
+    await chooseBot(secondBot);
+    await page.locator('.bot-main .bot-bar b').filter({hasText:secondBot}).waitFor();
+    assert.equal(await input.inputValue(),'仅属于乙的草稿');
+    await page.locator('#assistant-settings').click();
+    await page.getByLabel('助手显示名称').fill(firstBot);
+    await page.getByRole('dialog',{name:'助手设置',exact:true}).getByRole('button',{name:/完\s*成/}).click();
+    await page.getByRole('dialog',{name:'助手设置',exact:true}).waitFor({state:'hidden'});
+    await directory.getByRole('button',{name:/创作助手.*[a-f0-9]{6}/,pressed:false}).click();
+    await directory.getByRole('button',{name:/创作助手.*[a-f0-9]{6}/,pressed:true}).waitFor();
+    await page.getByText('新助手单独收到',{exact:true}).waitFor();
+    assert.equal(await input.inputValue(),'仅属于甲的草稿');
+    await chooseBot(/助手\s*V1/);
     await page.getByText('你好，已收到消息', {exact:true}).waitFor();
     assert.equal(await input.inputValue(),'');
     await input.evaluate((el, data) => {
