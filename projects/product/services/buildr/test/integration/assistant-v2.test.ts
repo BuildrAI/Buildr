@@ -635,6 +635,8 @@ test('V2 单项分工只需一次决策，原话原样交给所选执行模型�
   assert.deepEqual(job.sources, [input.id]);
   assert.ok(job.prompt.includes(input.text));
   assert.equal(goals.read(job.goal).expected, job.assignment);
+  assert.equal(job.prompt.split(job.assignment!).length, 2, '快捷分工不在目标背景中重复预期');
+  assert.equal(Object.hasOwn(app.view().jobs[0]!, 'promptGoalDigest'), false);
   assert.deepEqual(store.instructions(job.goal), [input.text]);
 });
 

@@ -117,6 +117,7 @@ export type Job = {
   review: boolean;
   request: string;
   prompt: string;
+  promptGoalDigest?: string;
   phase: 'restored' | 'queued' | 'sending' | 'running' | 'waiting' | 'checking' | 'delivered' | 'blocked' | 'unknown' | 'cancelled';
   conversation?: string;
   run?: string;

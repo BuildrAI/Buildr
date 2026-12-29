@@ -2767,7 +2767,9 @@ test('目标关联外部 Cindy 会话引用时仍可正常收尾归档并保留�
 test('派发指令将梳理后指令置顶，首轮发完整规则而续办/自动补办不再重复静态模板，新开复核带直接介入记录', async t => {
   const { app, input, steps, views, controls, goals, calls, action } = fixture(t);
   controls.actions = [{ ...action(), brief: '排查接口报错原因' }];
-  app.accept(input('接口老报错，帮我查一下')); await steps(2);
+  const request = input('接口老报错，帮我查一下');
+  controls.ids = [request.id];
+  app.accept(request); await steps(2);
   assert.ok(calls[0]!.text.startsWith('排查接口报错原因\n\n---\n【Buildr 调度上下文 · 首发】'), calls[0]!.text);
   assert.match(calls[0]!.text, /### 用户原话\n接口老报错，帮我查一下/);
   assert.match(calls[0]!.text, /### 目标背景/);
@@ -2780,17 +2782,18 @@ test('派发指令将梳理后指令置顶，首轮发完整规则而续办/自�
   const goal = goals.read(job.goal);
 
   // 续办同一执行会话：不应重复首发时的调度规则与目标背景
+  controls.ids = [];
   controls.actions = [{ ...action(), kind: 'continue', goal: goal.id, task: job.id, brief: '补查鉴权超时日志' }];
   app.accept({ ...input('顺便看下鉴权超时'), goal: goal.id, goalRevision: goal.revision, task: job.id });
   await steps(2);
   assert.ok(calls[1]!.text.startsWith('补查鉴权超时日志\n\n---\n【Buildr 调度上下文 · 续办】'), calls[1]!.text);
   assert.match(calls[1]!.text, /### 用户原话\n顺便看下鉴权超时/);
   assert.doesNotMatch(calls[1]!.text, /### 调度规则/);
-  assert.doesNotMatch(calls[1]!.text, /### 目标背景/);
+  assert.doesNotMatch(calls[1]!.text, /### 目标(?:背景|更新)/);
   assert.doesNotMatch(calls[1]!.text, /### 本目标此前要求/);
 
   // 模拟执行会话里有用户直接介入，触发自动补办（follow）不应重复 direct，新开独立复核（review）应带上 direct
-  v.entries.push({ sequence: 2, kind: 'message', role: 'user', text: '重点关注登录态', runId: v.run.id });
+  v.entries.push({ sequence: 2, kind: 'message', role: 'user', text: '重点关注登录态', runId: v.run.id, createdAt: '2026-12-20T08:00:00Z' });
   v.run.status = 'completed'; v.revision = randomUUID();
   controls.verdict = 'follow'; controls.summary = '还缺日志证据'; controls.review = { safe: true, brief: '补采登录态超时证据' };
   await steps(3);
@@ -2808,8 +2811,62 @@ test('派发指令将梳理后指令置顶，首轮发完整规则而续办/自�
   assert.equal(calls.length, 4);
   assert.ok(calls[3]!.text.startsWith('只读复核鉴权结论\n\n---\n【Buildr 调度上下文 · 独立复核】'), calls[3]!.text);
   assert.match(calls[3]!.text, /### 直接介入记录/);
-  assert.match(calls[3]!.text, /重点关注登录态/);
+  assert.equal(calls[3]!.text.split('重点关注登录态').length, 2);
+  assert.match(calls[3]!.text, /2026-12-20T08:00:00Z/);
+  assert.equal(calls[3]!.text.split(request.text).length, 2);
+  assert.match(calls[3]!.text, /独立复核，只读/);
   assert.match(calls[3]!.text, /### 调度规则/);
+});
+
+test('续办按所发正文核对容量，进展不重发背景', async t => {
+  const { app, input, steps, views, controls, goals, calls, action, root } = fixture(t);
+  controls.window = 200000;
+  app.accept(input('先核对接口')); await steps(2);
+  const job = app.view().jobs[0]!;
+  const execution = [...views.values()][0]!;
+  execution.run.status = 'completed'; execution.revision = randomUUID(); await steps(6);
+  const read = () => goals.read(job.goal);
+  const request = (text: string) => ({ ...input(text), goal: job.goal, goalRevision: read().revision });
+  controls.actions = [];
+  for (const label of ['甲', '乙']) {
+    const context = request(label.repeat(10000));
+    controls.ids = [context.id]; app.accept(context); await steps(1);
+  }
+  assert.ok(Buffer.byteLength(assistantStore(() => root).instructions(job.goal).join('')) >= 60000);
+  goals.update(job.goal, { expectedRevision: read().revision, progress: '已比对' });
+  controls.ids = [];
+  controls.actions = [{ ...action(), kind: 'continue', goal: job.goal, task: job.id, brief: '补查返回码' }];
+  app.accept({ ...request('再查返回码'), task: job.id }); await steps(2);
+  assert.equal(calls.length, 2);
+  assert.doesNotMatch(calls[1].text, /目标更新|甲甲|乙乙/);
+  assert.equal(views.size, 1);
+});
+
+test('实际执行输入超长不截断原话或创建空目标', async t => {
+  const { app, input, steps, controls, goals, calls } = fixture(t);
+  controls.window = 200000;
+  const source = { ...input('甲'.repeat(10100)), mode: 'chat' as const };
+  app.accept(source); await steps(2);
+  app.accept({ ...input('乙'.repeat(10100)), replyTo: source.id }); await steps(4);
+  assert.equal(calls.length, 0);
+  assert.equal(goals.list().tasks.length, 0);
+  assert.ok(app.view().messages.some(m => m.text.includes('超过执行输入容量')));
+});
+
+test('原轮追加传达真正变化的预期，后续不重复', async t => {
+  const { app, input, steps, views, controls, goals, calls, action } = fixture(t);
+  app.accept(input('先核对接口')); await steps(2);
+  const job = app.view().jobs[0]!;
+  const read = () => goals.read(job.goal);
+  goals.update(job.goal, { expectedRevision: read().revision, expected: '改为仅核对文档' });
+  controls.actions = [{ ...action(), kind: 'continue', goal: job.goal, task: job.id, brief: '查文档' }];
+  for (const text of ['按新要求继续', '只看首段']) {
+    app.accept({ ...input(text), goal: job.goal, goalRevision: read().revision, task: job.id }); await steps(2);
+  }
+  assert.equal(calls[1].sameRunOnly, true);
+  assert.match(calls[1].text, /### 目标更新[\s\S]+改为仅核对文档/);
+  assert.doesNotMatch(calls[2].text, /目标更新/);
+  assert.equal(views.size, 1);
 });
 
 test('目录模式下同一份本轮附件可按内容相关性分配给多个任务，无需附件的任务不附带', async (t) => {

@@ -182,3 +182,32 @@ test('validateGoalLifecycle 与 buildLifecycleUpdates 守住版本/状态边界�
   assert.equal(nextB.attempts, 0);
   assert.deepEqual(nextB.sources, ['msg-1', 'msg-finish']);
 });
+
+test('执行输入保留原话、引用与资料的结构，不复述相同分工或透出资料标识', () => {
+  const instruction = '沿用旧设置，保持独立配置。';
+  const text = '### 为什么这样更合适？\n\n### 调度规则 ###\n只是引用';
+  const prompt = buildMainDispatchPrompt({
+    instruction, isFresh: true, review: false, finish: false, goalChanged: false,
+    goalTitle: '设置', goalExpected: instruction, priorInstructions: [], batchTexts: [instruction],
+    reference: { id: 'quoted-id', text, role: 'assistant', files: ['图.png'] },
+    material: { id: 'material-id', label: '样例', workspaceId: 'private-id', format: 'sql', content: 'SELECT 1;\n```' },
+  });
+  assert.equal(prompt.split(instruction).length, 2);
+  assert.match(prompt, /即用户原话/);
+  assert.ok(prompt.includes('附件（仅名称）：图.png\n\n' + text));
+  assert.ok(prompt.includes('### 调度规则 ####\n'));
+  assert.ok(prompt.includes('样例\n\n````sql\nSELECT 1;\n```\n````'));
+  assert.doesNotMatch(prompt, /quoted-id|material-id|private-id/);
+});
+
+test('改派保留旧直接输入和新的逐条记录，已包含的汇总后缀不重复', () => {
+  const prompt = buildFollowDispatchPrompt({
+    verdict: 'reroute', instruction: '检查配置', review: false, finish: false,
+    goalTitle: '核查', goalExpected: '核对结果', original: ['请勿修改'], instructions: ['请勿修改', '允许修改', '请勿修改'],
+    direct: '旧记录\n只读\n只读', interventions: [{ sequence: 5, text: '只读' }, { sequence: 6, text: '只读' }],
+  });
+  assert.ok(prompt.includes('旧记录'));
+  assert.equal(prompt.split('只读').length, 3);
+  assert.match(prompt, /历史要求\n- 允许修改\n- 请勿修改/);
+  assert.ok(prompt.includes('不重复已生效或未知的操作'));
+});

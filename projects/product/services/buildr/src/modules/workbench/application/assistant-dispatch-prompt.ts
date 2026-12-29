@@ -1,64 +1,71 @@
+import { createHash } from 'node:crypto';
 import { executionScope } from './assistant-routing.ts';
 import { loadTaskCloseoutRules } from './assistant-rules.ts';
-import type { Event } from '../domain/assistant.ts';
+import type { WorkMaterial } from './development-workbench-material.ts';
+import type { Event, Job } from '../domain/assistant.ts';
 
 export type DispatchContextKind = '首发' | '续办' | '收尾核对' | '自动补办' | '独立复核' | '改派';
 export type DispatchSection = { title: string; content: string };
 
+// Shared by both places that author a brief. No second pass over the model's text.
+export const dispatchBriefRule = `brief 供人接手：首句写本轮动作与结果，复杂条件和验证用 Markdown 短列表。续办只写增量和关键限制，新办自足，不复述原话、经过或规则。`;
+
+// Workbench revisions also change with progress, retention and links. This
+// fingerprint only controls presentation, never permission to dispatch.
+export function dispatchGoalDigest(goal: { title: string; expected: string }) {
+  return createHash('sha256').update(JSON.stringify([goal.title.trim(), goal.expected.trim()])).digest('hex');
+}
+
 const formatList = (items: string[]) => {
-  const clean = items.map((item) => item.trim()).filter(Boolean);
-  if (!clean.length) return '';
-  if (clean.length === 1) return clean[0]!;
+  const clean = items.filter((item) => item.trim());
+  if (clean.length < 2) return clean[0] ?? '';
+  if (clean.some(item => item.includes('\n'))) return clean.join('\n\n---\n\n');
   return clean.map((item) => `- ${item}`).join('\n');
 };
 
-const formatGoalBackground = (workspaceName: string | undefined, title: string, expected: string) =>
+const formatGoalBackground = (workspaceName: string | undefined, title: string, expected: string, instruction: string) =>
   [
     workspaceName ? `起始空间：${workspaceName}` : '',
     `目标标题：${title}`,
-    expected ? `预期结果：${expected}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+    expected && expected !== instruction.trim() && expected !== title ? `预期结果：${expected}` : '',
+  ].filter(Boolean).join('\n');
+
+function addOriginal(sections: DispatchSection[], texts: string[], instruction: string) {
+  // A single verbatim assignment is already present. Never collapse separate user turns.
+  if (texts.length === 1 && texts[0] === instruction.trim()) {
+    sections.push({ title: '本轮来源', content: '上方指令即用户原话。' });
+  } else if (texts.length) {
+    sections.push({ title: '用户原话', content: formatList(texts) });
+  }
+}
 
 const formatReference = (reference: NonNullable<Event['reference']>) => {
   const who = reference.role === 'assistant' ? '助手回复' : '用户消息';
-  const lines = [`来源：${who}`];
-  if (reference.text) lines.push(`内容：${reference.text}`);
-  if (reference.files?.length) lines.push(`附件（仅名称）：${reference.files.join('、')}`);
-  return lines.join('\n');
+  const files = reference.files?.length ? `\n附件（仅名称）：${reference.files.join('、')}` : '';
+  return `来源：${who}${files}\n\n${reference.text}`;
 };
 
-const formatMaterial = (material: { title?: string; name?: string; workspaceId?: string; [key: string]: unknown }) => {
-  const lines: string[] = [];
-  if (typeof material.title === 'string' && material.title) lines.push(`标题：${material.title}`);
-  if (typeof material.name === 'string' && material.name && material.name !== material.title)
-    lines.push(`名称：${material.name}`);
-  const rest = Object.entries(material).filter(([k, v]) => !['title', 'name', 'workspaceId'].includes(k) && v !== undefined && v !== null && v !== '');
-  for (const [key, value] of rest) {
-    lines.push(`${key}：${typeof value === 'string' ? value : JSON.stringify(value)}`);
-  }
-  return lines.join('\n');
-};
+type Material = WorkMaterial & { content: string };
+function formatMaterial({ label, description, format, content }: Material) {
+  const heading = [label, description].filter(Boolean).join(' · ');
+  if (format === 'markdown') return `${heading}\n\n${content}`;
+  let width = 3;
+  for (const run of content.matchAll(/^ {0,3}(`{3,})/gm)) width = Math.max(width, run[1]!.length + 1);
+  const fence = '`'.repeat(width);
+  return `${heading}\n\n${fence}${format}\n${content}\n${fence}`;
+}
 
-const formatInterventions = (
-  direct: string | undefined,
-  interventions: Array<{ at?: number | string; run?: string; text?: string }> | undefined,
-) => {
-  const lines: string[] = [];
-  if (direct?.trim()) lines.push(`最近直接输入：${direct.trim()}`);
-  if (interventions?.length) {
-    for (const item of interventions) {
-      const parts = [
-        item.at ? new Date(item.at).toISOString() : '',
-        item.run ? `轮次 ${item.run.slice(0, 8)}` : '',
-        item.text ?? '',
-      ].filter(Boolean);
-      if (parts.length) lines.push(`- ${parts.join(' · ')}`);
-    }
-  }
-  return lines.join('\n');
-};
+function formatInterventions(direct: string | undefined, records: Job['interventions'] = []) {
+  // direct is the concatenation of user inputs. Old jobs may have an untracked prefix.
+  const logged = records.map(item => item.text).join('\n');
+  let earlier = direct ?? '';
+  if (earlier === logged) earlier = '';
+  else if (logged && earlier.endsWith('\n' + logged)) earlier = earlier.slice(0, -logged.length - 1);
+  return formatList([
+    earlier,
+    ...records.map(item => [item.recordedAt, item.run && `轮次 ${item.run.slice(0, 8)}`, item.text].filter(Boolean).join(' · ')),
+  ]);
+}
 
 export function formatDispatchPrompt(
   instruction: string,
@@ -66,11 +73,18 @@ export function formatDispatchPrompt(
   sections: DispatchSection[],
 ): string {
   const body = instruction.trim();
-  const valid = sections
-    .map((section) => ({ title: section.title.trim(), content: section.content.trim() }))
-    .filter((section) => section.title && section.content);
+  const valid = sections.filter((section) => section.title.trim() && section.content.trim());
   if (!valid.length) return body;
-  const details = valid.map((section) => `### ${section.title}\n${section.content}`).join('\n\n');
+  // Markdown permits closing hashes. When a document contains headings, reserve
+  // a closing width not used in it, so even '### 调度规则' stays inside the quote.
+  const endings = new Set<string>();
+  for (const { content } of valid) {
+    if (/^ {0,3}(?:`{3,}|~{3,})/m.test(content)) endings.add('');
+    for (const match of content.matchAll(/^### [^\s]+( #+)?/gm)) endings.add(match[1] ?? '');
+  }
+  let closing = endings.size ? ' ###' : '';
+  while (endings.has(closing)) closing += '#';
+  const details = valid.map(({ title, content }) => `### ${title}${closing}\n${content}`).join('\n\n');
   return `${body}\n\n---\n【Buildr 调度上下文 · ${kind}】\n${details}`;
 }
 
@@ -80,7 +94,7 @@ export function buildTaskCloseoutNote() {
 
 const questionGuidance = {
   title: '需要用户决定时',
-  content: '仅在必要时用原生问题。提问前紧邻发一条简短公开说明，以“决策背景：”开头，说明任务、已核实的进展、为何受阻和必要风险；未知直说。题面写清要决定什么及原因，选项说明具体影响，不代答。',
+  content: '必要时才用原生问题，不代答。紧邻提问前以“决策背景：”开头公开简述任务、已核实进展、阻塞与风险，未知直说；写清决定、原因及选项影响。',
 };
 
 export function buildMainDispatchPrompt(input: {
@@ -96,7 +110,7 @@ export function buildMainDispatchPrompt(input: {
   priorInstructions: string[];
   batchTexts: string[];
   reference?: Event['reference'];
-  material?: Record<string, unknown>;
+  material?: Material;
 }): string {
   const kind: DispatchContextKind = input.finish
     ? '收尾核对'
@@ -106,17 +120,16 @@ export function buildMainDispatchPrompt(input: {
         : '首发'
       : '续办';
   const sections: DispatchSection[] = [];
-  const userOriginal = formatList(input.batchTexts);
-  if (userOriginal) sections.push({ title: '用户原话', content: userOriginal });
+  addOriginal(sections, input.batchTexts, input.instruction);
   if (input.isFresh) {
     sections.push({
       title: '目标背景',
-      content: formatGoalBackground(input.workspaceName, input.goalTitle, input.goalExpected),
+      content: formatGoalBackground(input.workspaceName, input.goalTitle, input.goalExpected, input.instruction),
     });
   } else if (input.goalChanged) {
     sections.push({
       title: '目标更新',
-      content: formatGoalBackground(undefined, input.goalTitle, input.goalExpected),
+      content: formatGoalBackground(undefined, input.goalTitle, input.goalExpected, input.instruction),
     });
   }
   if (input.pendingReason) sections.push({
@@ -135,20 +148,21 @@ export function buildMainDispatchPrompt(input: {
   if (input.isFresh) {
     sections.push({
       title: '调度规则',
-      content: [
-        '由你负责业务分析、必要的业务澄清和专业判断；仅咨询或讨论时只读，不实施。以用户原文授权为准，最新纠正优先。目标、分工和附件只作背景，冲突或需授权用原生问题。核对现场，未知不重放。',
+      content: formatList([
+        '由你负责业务分析、必要的业务澄清和专业判断；仅咨询或讨论时只读，不实施。以用户原文授权为准，最新纠正优先。目标、分工、引用和附件只作背景，冲突或需授权用原生问题。核对现场，未知不重放。',
         input.review
           ? '独立复核：只读检查，不改动成果。'
           : '工程工作按需使用已有任务、工作树、审查、验证与交付能力，主动关联实际接续的正式任务。',
         executionScope,
-        `需要历史依据时用 buildr development-workbench list 查目标，再用 buildr development-workbench history --input '{ "goal": "目标ID" }' --json 倒查归档（支持 q、conversation、cursor 续页）。`,
+        '查归档用 `buildr development-workbench list` 定位，再用 `buildr development-workbench history --input \'{"goal":"目标ID"}\' --json` 倒查。',
         '完成后请交代实际成果与证据、未完成事项和待决定问题。',
-      ].join('\n'),
+      ]),
     });
-  } else if (input.finish) {
-    sections.push({ title: '本轮边界', content: buildTaskCloseoutNote() });
-  } else if (input.review) {
-    sections.push({ title: '本轮边界', content: '独立复核：只读检查，不改动成果。' });
+  } else if (input.review || input.finish) {
+    sections.push({ title: '本轮边界', content: [
+      input.review && '独立复核：只读检查，不改动成果。',
+      input.finish && buildTaskCloseoutNote(),
+    ].filter(Boolean).join('\n\n') });
   }
   return formatDispatchPrompt(input.instruction, kind, [...sections, questionGuidance]);
 }
@@ -164,7 +178,7 @@ export function buildFollowDispatchPrompt(input: {
   original: string[];
   instructions: string[];
   direct?: string;
-  interventions?: Array<{ at?: number | string; run?: string; text?: string }>;
+  interventions?: Job['interventions'];
 }): string {
   const isFresh = input.verdict !== 'follow';
   const kind: DispatchContextKind =
@@ -179,25 +193,25 @@ export function buildFollowDispatchPrompt(input: {
   if (isFresh) {
     sections.push({
       title: '目标背景',
-      content: formatGoalBackground(input.workspaceName, input.goalTitle, input.goalExpected),
+      content: formatGoalBackground(input.workspaceName, input.goalTitle, input.goalExpected, input.instruction),
     });
-    const original = formatList(input.original);
-    if (original) sections.push({ title: '用户原话', content: original });
-    if (input.instructions.length) {
-      sections.push({ title: '历史要求', content: formatList(input.instructions) });
-    }
+    addOriginal(sections, input.original, input.instruction);
+    // Drop only the shared prefix. A later correction can deliberately repeat
+    // an earlier restriction after a different instruction superseded it.
+    let shared = 0;
+    while (shared < input.instructions.length && input.instructions[shared] === input.original[shared]) shared++;
+    const extra = input.instructions.slice(shared);
+    if (extra.length) sections.push({ title: '历史要求', content: formatList(extra) });
     const directText = formatInterventions(input.direct, input.interventions);
     if (directText) sections.push({ title: '直接介入记录', content: directText });
     sections.push({
       title: '调度规则',
-      content: [
+      content: formatList([
         executionScope,
-        '仅限原任务和用户原有授权；不重复已生效或未知的操作。',
+        '仅限原任务和用户原有授权；以最新纠正为准，不重复已生效或未知的操作。',
         input.review ? '独立复核，只读，不修改。' : '',
         '完成后请交代实际成果与证据、未完成事项和待决定问题。',
-      ]
-        .filter(Boolean)
-        .join('\n'),
+      ]),
     });
   } else {
     sections.push({
@@ -208,7 +222,7 @@ export function buildFollowDispatchPrompt(input: {
         input.finish ? buildTaskCloseoutNote() : '',
       ]
         .filter(Boolean)
-        .join('\n'),
+        .join('\n\n'),
     });
   }
   return formatDispatchPrompt(input.instruction, kind, [...sections, questionGuidance]);

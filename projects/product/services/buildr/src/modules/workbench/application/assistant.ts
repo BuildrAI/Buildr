@@ -183,6 +183,7 @@ export function assistantCore(
           cleanup,
           stopContext,
           prompt,
+          promptGoalDigest,
           assignment,
           selection,
           assistant,
