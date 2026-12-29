@@ -454,3 +454,54 @@ test('没有上下文的继续：已问过归属时不再补系统通知',async 
   await app.step();assert.deepEqual(calls,['answer','decision','answer']);
   assert.deepEqual(app.view().messages.map(m=>m.role),['user','assistant']);assert.equal(app.view().pending,0);
 });
+
+for (const mode of ['chat', 'auto'] as const) {
+  test(`V2 一次性材料不进入后续原生线程，普通输入仍复用：${mode}`, async (t) => {
+    const { root } = setup(t);
+    const scope = randomUUID();
+    const pick = { model: 'a::m', identity: 'identity', connection: 'runtime' };
+    const requests: { role: string; visibility: string; prompt: string }[] = [];
+    const app = createBotV2(
+      randomUUID(), () => root, createDevelopmentWorkbench(() => root), () => [scope],
+      async () => ({
+        catalog: async () => ({ models: [{
+          id: pick.model, accountId: 'a', modelId: 'm', accountIdentity: pick.identity, available: true, provider: 'example',
+        }] }),
+        connections: { list: async () => ({ connections: [{
+          id: pick.connection, configPath: 'fixture', enabled: true,
+          capabilities: { text: true, restrictedSessions: { providers: ['example'], steer: true } },
+        }] }) },
+        conversations: {},
+        async generate({ restricted, prompt }: any) {
+          requests.push({ role: restricted.role, visibility: restricted.visibility, prompt });
+          if (restricted.role === 'decision') return '{"actions":[],"state":[],"answerOnly":true}';
+          return JSON.stringify({
+            text: '已收到', needsDecision: true, readings: [{ title: '详情', markdown: '一次性阅读正文' }],
+          });
+        },
+      }) as any,
+    );
+    t.after(() => app.stop());
+    async function send(extra = {}) {
+      app.accept({ ...message('请核对'), mode, scopes: [scope], assistant: pick, executor: pick, ...extra });
+      await app.step();
+      assert.equal(app.view().pending, 0);
+    }
+    await send();
+    const original = app.view().messages.at(-1)!.id;
+    const file = { name: 'a.txt', mimeType: 'text/plain', data: Buffer.from('仅本条附件原文').toString('base64') };
+    await send({ files: [file] });
+    await send({ files: [file] });
+    await send({ recentReading: { message: original, index: 0 } });
+    await send();
+    for (const role of mode === 'auto' ? ['answer', 'decision'] : ['answer']) {
+      const turns = requests.filter(r => r.role === role);
+      assert.equal(turns.length, 5);
+      assert.match(turns[1]!.prompt, /仅本条附件原文/);
+      assert.match(turns[3]!.prompt, /一次性阅读正文/);
+      assert.doesNotMatch(turns[4]!.prompt, /仅本条附件原文|一次性阅读正文/);
+      assert.equal(turns[0]!.visibility, turns[4]!.visibility);
+      assert.equal(new Set(turns.map(r => r.visibility)).size, 4);
+    }
+  });
+}

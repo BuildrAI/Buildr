@@ -352,7 +352,16 @@ export function context(
       return !scopes?.length || eligible(scopes);
     },
   );
-  return { data, stateRule, jobs, revisions, imageDataUrls, focus, visibility: JSON.stringify([focus, directory, shared, input.task, input.previousTasks, input.mode]), channel: JSON.stringify([focus, input.scopes]) };
+  // Omitting a document from the next prompt cannot retract it from a native
+  // thread. A temporary grant belongs to this input, not to the whole Bot.
+  const temporary = input.file || input.files || input.attachmentIds || input.material || input.recentReading || input.replyTo;
+  const visibility = JSON.stringify([
+    focus, directory, shared, input.task, input.previousTasks, input.mode, temporary ? input.id : null,
+  ]);
+  return {
+    data, stateRule, jobs, revisions, imageDataUrls, focus, visibility,
+    channel: JSON.stringify([focus, input.scopes]),
+  };
 }
 // Complete JSON blocks stay identical while the final turn changes. Never split
 // a quoted user message. Literal newlines in user text are escaped by JSON.

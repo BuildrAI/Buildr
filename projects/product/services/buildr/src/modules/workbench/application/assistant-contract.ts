@@ -239,7 +239,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  snapshot?: { visibility: string },
+  thread?: { visibility: string; incremental: boolean },
 ) {
   const connections = pick.connection ? (await port.connections.list()).connections : [];
   const route = generationPolicy(model, connections).resolve(pick.connection, {
@@ -262,9 +262,10 @@ export async function generate(
     ...(port.instance && route.mode === 'restricted'
       ? { restricted: {
           instance: port.instance, role: role === 'answer' ? 'answer' as const : 'decision' as const,
-          // Unscoped fallback explanations cannot inherit another goal's history.
-          visibility: createHash('sha256').update(snapshot?.visibility ?? channel ?? runId).digest('hex'),
-          ...(snapshot ? { stablePrefix: prompt.lastIndexOf('\n\n') + 2 } : {}),
+          // A full snapshot still needs an explicit visibility boundary.
+          // Unscoped explanations cannot inherit another goal's history.
+          visibility: createHash('sha256').update(thread?.visibility ?? channel ?? runId).digest('hex'),
+          ...(thread?.incremental ? { stablePrefix: prompt.lastIndexOf('\n\n') + 2 } : {}),
         } } : {}),
     onUsage: (value) => {
       usage = value;

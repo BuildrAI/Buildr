@@ -104,7 +104,7 @@ export async function publishAnswer(store: AssistantStore, goals: Goals, port: A
       '\n' +
       payload(ctx.data, session && continuous),
     ctx.imageDataUrls,
-    ctx.channel, 'answer', continuous ? {visibility:ctx.visibility} : undefined,
+    ctx.channel, 'answer', { visibility: ctx.visibility, incremental: continuous },
   ).finally(done);
   const message = generated ? generated.reply() : { role: 'notice' as const, text: '正在核对控制对象和状态。' };
   const {text} = message;

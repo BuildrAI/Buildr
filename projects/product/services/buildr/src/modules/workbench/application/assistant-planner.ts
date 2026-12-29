@@ -399,7 +399,7 @@ async function processWork(
         session => rules + '\n' + plan + '\n' + decision.stateRule + loadGoalCloseoutRules() + '\n' +
           (decision.data.restorable ? restoreRules : '') + payload(decision.data, continuous && session),
         decision.imageDataUrls,
-        decision.channel, 'decision', continuous ? {visibility:decision.visibility} : undefined,
+        decision.channel, 'decision', { visibility: decision.visibility, incremental: continuous },
       ).finally(donePlanning)).raw,
     );
     for (const added of batch.slice(1)) {
