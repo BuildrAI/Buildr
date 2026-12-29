@@ -42,3 +42,17 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.bot-directory-dot {
+  flex: 0 0 8px;
+  height: 8px;
+  align-self: center;
+  margin-inline-start: auto;
+  border-radius: 50%;
+  background: #347de2;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bot-directory-dot.is-new { animation: bot-dot-pulse 550ms ease-in-out 2; }
+}
+@keyframes bot-dot-pulse {
+  50% { transform: scale(1.3); }
+}

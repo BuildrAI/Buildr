@@ -1025,3 +1025,17 @@ test('V2 关闭时仍在等待账号容量，下一宿主接续待答复输入�
   assert.equal(f.calls.length, 1);
   assert.equal(f.app.view().messages.at(-1)?.role, 'assistant');
 });
+
+test('列表摘要隔离实例，仅返回提醒序号，不启动助手或返回正文', t => {
+  const {root, bots} = setup(t);
+  const a = randomUUID(), b = randomUUID();
+  bots.create(a); bots.create(b);
+  const store = assistantStore(() => path.join(root, 'agent-bot-v2', a));
+  assert.deepEqual(bots.alertHeads([a,b]), {[a]:0,[b]:0});
+  store.restoreResult('1', 'goal', '确认', true);
+  assert.equal(bots.alertHeads([a])[a], 0);
+  store.restoreResult('2', 'goal', '异常', false);
+  store.restoreResult('3', 'goal', '确认', true);
+  assert.deepEqual(bots.alertHeads([a,b]), {[a]:2,[b]:0});
+  assert.equal(bots.alertHeads([a])[a], 2);
+});

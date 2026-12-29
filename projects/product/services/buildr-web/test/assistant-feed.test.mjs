@@ -211,3 +211,19 @@ test('日常记录不打扰，确认只显示，异常与答复共用 NEW 和阅
   assert.equal(alertsReader(failure), true);
   assert.equal(firstNewOutput({ messages:[{...notice,seq:2}, {...confirmation,seq:3}, failure] },1),'failure');
 });
+
+import { advance } from '../src/features/workbench/assistant/bot-unread.ts';
+test('列表未读基线独立，连续消息不重新闪动，旧响应不倒退', () => {
+  const baseline = advance(undefined, 10, undefined, 1);
+  assert.equal(baseline.since, undefined);
+  const first = advance(baseline, 11, undefined, 2);
+  const more = advance(first, 13, undefined, 3);
+  assert.equal(more.since, 2);
+  const behind = advance(more, 0, 12, 4);
+  assert.equal(behind.since, 2);
+  const read = advance(behind, 0, 13, 5);
+  assert.equal(read.since, undefined);
+  assert.deepEqual(advance(read, 11, 10, 6), read);
+  assert.equal(advance(read, 14, undefined, 7).since, 7);
+  assert.equal(advance(undefined, 14, 10, 7).since, 7);
+});

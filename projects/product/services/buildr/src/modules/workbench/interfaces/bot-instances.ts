@@ -11,7 +11,8 @@ export function botInstancesHttp(bots: Bots) {
       if (pathname === base) {
         if (request.method === 'GET') {
           ctx.authorizeRead();
-          return { status: 200, body: { ids: bots.list() } };
+          const ids = bots.list();
+          return { status: 200, body: ctx.searchParams.get('alerts') === '1' ? { ids, alerts: bots.alertHeads(ids) } : { ids } };
         }
         if (request.method === 'POST') {
           ctx.authorizeWrite();

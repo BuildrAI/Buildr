@@ -1,4 +1,5 @@
-import { createContext, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { advance, type Progress } from './bot-unread';
+import { useCallback, createContext, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App, Button, Input, Modal } from 'antd';
 import { RobotOutlined, PlusOutlined } from '@ant-design/icons';
 import './bot-list.css';
@@ -8,6 +9,10 @@ import { assistantClient, problem } from './api';
 import { assistantScope, instancesPath, validInstance } from './instance';
 
 type Directory = {
+  reading: string;
+  setReading: (key: string) => void;
+  dots: Map<string, Progress>;
+  observe: (id: string, alert: number, read?: number) => void;
   ids: string[];
   setIds: (ids: string[]) => void;
   blocked: boolean;
@@ -29,6 +34,23 @@ function profile() {
 export function BotProvider({ children }: { children: ReactNode }) {
   const [ids, setIds] = useState<string[]>([]);
   const [blocked, setBlocked] = useState(false);
+  const [reading, setReading] = useState('');
+  const [dots, setDots] = useState(new Map<string, Progress>());
+  const observe = useCallback((id: string, alert: number, read?: number) => {
+    if (!validInstance(id) || !Number.isSafeInteger(alert) || alert < 0) return;
+    const storageKey = 'buildr.assistant.dot:' + assistantScope(profile(), id).profile;
+    const saved = readOptionalPreference(storageKey, () => sessionStorage);
+    const baseline = saved && /^\d+$/.test(saved) ? Number(saved) : undefined;
+    const now = Date.now();
+    if (baseline === undefined || (read !== undefined && read > baseline))
+      writeOptionalPreference(storageKey, String(read ?? alert), () => sessionStorage);
+    setDots(current => {
+      const old = current.get(id);
+      const next = advance(old, alert, read ?? baseline, now);
+      if (old && old.seen === next.seen && old.latest === next.latest) return current;
+      return new Map(current).set(id, next);
+    });
+  }, []);
   const key = 'buildr.assistant.selected:' + profile();
   const [current, set] = useState(() => {
     const id = readOptionalPreference(key, () => sessionStorage);
@@ -49,7 +71,7 @@ export function BotProvider({ children }: { children: ReactNode }) {
     [current, key],
   );
   return (
-    <DirectoryContext.Provider value={{ ids, setIds, blocked, setBlocked }}>
+    <DirectoryContext.Provider value={{ ids, setIds, blocked, setBlocked, dots, observe, reading, setReading }}>
       <BotContext.Provider value={context} key={current.id}>
         {children}
       </BotContext.Provider>
@@ -65,13 +87,17 @@ export function botLabel(id: string) {
 export function useBotSwitchGuard() {
   return useContext(DirectoryContext)!.setBlocked;
 }
+export function useBotObserver() {
+  const { observe, setReading } = useContext(DirectoryContext)!;
+  return { observe, setReading };
+}
 async function readBots(signal?: AbortSignal) {
-  const result = (await api(instancesPath, {
+  const result = (await api(instancesPath + '?alerts=1', {
     headers: { 'x-buildr-session': '' },
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
-  })) as { ids: string[] };
+  })) as { ids: string[]; alerts?: Record<string, number> };
   if (!Array.isArray(result.ids) || !result.ids.every(validInstance)) throw Error('助手列表无法核实。');
-  return result.ids;
+  return result;
 }
 export function BotPicker({
   active,
@@ -85,8 +111,9 @@ export function BotPicker({
   open: () => void;
 }) {
   const { id, select } = useBot();
-  const { ids, setIds, blocked } = useContext(DirectoryContext)!;
+  const { ids, setIds, blocked, dots, observe, reading } = useContext(DirectoryContext)!;
   const { message } = App.useApp();
+  const [mounted] = useState(() => Date.now());
   const [draft, edit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, fail] = useState(false);
@@ -98,22 +125,31 @@ export function BotPicker({
     const retry = () => refresh((n) => n + 1);
     window.addEventListener('focus', retry);
     window.addEventListener('online', retry);
-    readBots(controller.signal)
-      .then((rows) => {
-        if (!controller.signal.aborted) {
-          setIds(rows);
-          fail(false);
+    let timer: number;
+    async function poll() {
+      try {
+        const { ids, alerts } = await readBots(controller.signal);
+        if (controller.signal.aborted) return;
+        setIds(ids);
+        for (const key of ids) {
+          const seq = alerts?.[key];
+          if (seq !== undefined) observe(key, seq);
         }
-      })
-      .catch(() => {
+        fail(false);
+      } catch {
         if (!controller.signal.aborted) fail(true);
-      });
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(poll, document.hidden ? 30000 : 5000);
+      }
+    }
+    void poll();
     return () => {
+      window.clearTimeout(timer);
       controller.abort();
       window.removeEventListener('focus', retry);
       window.removeEventListener('online', retry);
     };
-  }, [revision, setIds]);
+  }, [revision, setIds, observe]);
   useEffect(() => {
     const row = current.current;
     if (row?.parentElement) {
@@ -141,7 +177,7 @@ export function BotPicker({
       })) as { id: string };
       if (reply.id !== next) throw Error('创建回执不匹配。');
     } catch (error) {
-      if (!(await readBots().catch(() => [] as string[])).includes(next)) {
+      if (!(await readBots().then(result => result.ids).catch(() => [] as string[])).includes(next)) {
         message.error('未能确认创建结果，请核对助手列表。' + problem(error));
         refresh((n) => n + 1);
         inFlight.current = false;
@@ -154,7 +190,10 @@ export function BotPicker({
     setIds([...new Set([...ids, next])]);
     enter(next);
   }
-  const rows = [...new Set(['', ...ids, id])].map((key) => ({ key, title: key === id ? name : botLabel(key) }));
+  const rows = [...new Set(['', ...ids, id])].map(key => ({
+    key, title: key === id ? name : botLabel(key),
+    since: key === reading ? undefined : dots.get(key)?.since,
+  }));
   const counts = new Map<string, number>();
   for (const row of rows) counts.set(row.title, (counts.get(row.title) ?? 0) + 1);
   return (
@@ -172,7 +211,7 @@ export function BotPicker({
         />
       </div>
       <div className="bot-directory-rows">
-        {rows.map(({ key, title }) => (
+        {rows.map(({ key, title, since }) => (
           <button
             key={key}
             ref={active && key === id ? current : null}
@@ -187,6 +226,10 @@ export function BotPicker({
             <span className="bot-directory-name">{title}</span>
             {!key ? <small>V1</small> : counts.get(title)! > 1 && <small>{key.slice(0, 6)}</small>}
             {key === id && waiting > 0 && <small>{waiting} 待处理</small>}
+            {since !== undefined && (
+              <span role="img" aria-label="有新消息" className={'bot-directory-dot' +
+                (since >= mounted ? ' is-new' : '')} />
+            )}
           </button>
         ))}
       </div>

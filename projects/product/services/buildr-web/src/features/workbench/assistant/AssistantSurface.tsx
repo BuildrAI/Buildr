@@ -1,4 +1,5 @@
-import { BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
+import { atFeedBottom } from './feed-scroll';
+import { useBotObserver, BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
 import { pendingCards } from './assistant-view-state';
 import { parseOptions, type Options, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue } from './model-choice';
 import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
@@ -550,6 +551,36 @@ function Assistant({
   const [readingTail, markTail] = useState<number>();
   const { showLatest, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
     useAssistantFeed(state, active);
+  const { observe: observeBot, setReading } = useBotObserver();
+  useLayoutEffect(() => {
+    if (!botId || !jobsLoaded || !active || preview || showLatest) return;
+    const sync = () => setReading(document.hidden ? '' : botId);
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      document.removeEventListener('visibilitychange', sync);
+      setReading('');
+    };
+  }, [active, botId, jobsLoaded, preview, setReading, showLatest]);
+  const displayedTail = events.at(-1)?.seq ?? 0;
+  useLayoutEffect(() => {
+    if (!botId || !jobsLoaded || !active || preview) return;
+    const update = () => {
+      const view = scroll.current;
+      if (!view?.clientHeight || document.hidden) return;
+      if (atFeedBottom(view)) observeBot(botId, 0, displayedTail);
+      else {
+        const alert = events.slice().reverse().find(alertsReader);
+        if (alert) observeBot(botId, alert.seq);
+      }
+    };
+    const frame = requestAnimationFrame(update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [active, botId, displayedTail, events, jobsLoaded, observeBot, preview, scroll, showLatest]);
   const newOutput = useNewOutput(botId ? profile : '', active, jobsLoaded ? state : undefined);
   const unread = readingTail !== undefined && events.some(e => e.seq > readingTail && alertsReader(e));
   const [continuing, resume] = useState(saved.continuing);

@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { workTaskError, workTaskId } from './development-workbench.ts';
 import type { createAssistant } from './assistant.ts';
+import { assistantStore } from '../persistence/assistant-store.ts';
 import type { Goals } from './assistant-contract.ts';
 
 export type Bot = { assistant: ReturnType<typeof createAssistant> & { drain?(): Promise<void> }; goals: Goals };
@@ -10,6 +11,7 @@ export type Bots = ReturnType<typeof botInstances>;
 /** The directory is the registration. There are no user-defined types or mutable aliases. */
 export function botInstances(dataRoot: () => string, build: (root: () => string, id: string) => Bot) {
   const instances = new Map<string, Bot>();
+  const alerts = new Map<string, { through: number; latest: number }>();
   let running = false;
   function directory(create = false) {
     const base = path.join(dataRoot(), 'agent-bot-v2');
@@ -51,6 +53,20 @@ export function botInstances(dataRoot: () => string, build: (root: () => string,
   }
   return {
     list,
+    alertHeads(ids: string[]) {
+      const heads: Record<string, number> = {};
+      for (const id of ids) {
+        try {
+          const root = locate(id);
+          const file = path.join(root, 'assistant.sqlite');
+          if (!lstatSync(file, { throwIfNoEntry: false })) { heads[id] = 0; continue; }
+          const cursor = assistantStore(() => root).latestAlert(alerts.get(root));
+          alerts.set(root, cursor);
+          heads[id] = cursor.latest;
+        } catch { /* A missing observation must not clear this or other assistants. */ }
+      }
+      return heads;
+    },
     open,
     create(id: string) {
       locate(id, true);

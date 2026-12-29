@@ -100,6 +100,21 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
   }
   return {
     lane,
+    // New notices explicitly opt in to chat; confirmations aren't alerts.
+    latestAlert(previous = { through: 0, latest: 0 }) {
+      return use(false, db => {
+        const rows = db.prepare(`SELECT seq, body FROM messages WHERE seq>? ORDER BY seq DESC`);
+        let through = previous.through;
+        for (const row of rows.iterate(previous.through)) {
+          through = Math.max(through, Number(row.seq));
+          const event = decode<Event>(row);
+          if (event.role === 'assistant' || (event.role === 'notice' && event.visible && !event.confirmation &&
+              !(event.confirmation === undefined && /^已完成并归档 \d+ 个执行会话，历史保留。$/.test(event.text))))
+            return { through, latest: Number(row.seq) };
+        }
+        return { through, latest: previous.latest };
+      });
+    },
     currentInput(event: Event) {
       return !lane || use(false,db=>latestInput(db)===event.seq);
     },
