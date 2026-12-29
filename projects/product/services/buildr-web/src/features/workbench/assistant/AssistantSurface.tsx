@@ -549,11 +549,11 @@ function Assistant({
   const [preview, openPreview] = useState<Preview>();
   const followed = useRef(false);
   const [readingTail, markTail] = useState<number>();
-  const { showLatest, placeUnread, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
+  const { showLatest, awayFromBottom, placeUnread, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
     useAssistantFeed(state, active);
   const { observe: observeBot, setReading } = useBotObserver();
   useLayoutEffect(() => {
-    if (!botId || !jobsLoaded || !active || preview || showLatest) return;
+    if (!botId || !jobsLoaded || !active || preview || awayFromBottom) return;
     const sync = () => setReading(document.hidden ? '' : botId);
     sync();
     document.addEventListener('visibilitychange', sync);
@@ -561,7 +561,7 @@ function Assistant({
       document.removeEventListener('visibilitychange', sync);
       setReading('');
     };
-  }, [active, botId, jobsLoaded, preview, setReading, showLatest]);
+  }, [active, botId, jobsLoaded, preview, setReading, awayFromBottom]);
   const displayedTail = events.at(-1)?.seq ?? 0;
   useLayoutEffect(() => {
     if (!botId || !jobsLoaded || !active || preview) return;
@@ -580,9 +580,9 @@ function Assistant({
       cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', update);
     };
-  }, [active, botId, displayedTail, events, jobsLoaded, observeBot, preview, scroll, showLatest]);
+  }, [active, botId, displayedTail, events, jobsLoaded, observeBot, preview, scroll, awayFromBottom]);
   const { marker: newOutput, count: newCount } = useNewOutput(
-    botId ? profile : '', active, jobsLoaded ? state : undefined, events, showLatest || !!preview, scroll, placeUnread,
+    botId ? profile : '', active, jobsLoaded ? state : undefined, events, awayFromBottom || !!preview, scroll, placeUnread,
   );
   const unread = readingTail !== undefined && events.some(e => e.seq > readingTail && alertsReader(e));
   const [continuing, resume] = useState(saved.continuing);

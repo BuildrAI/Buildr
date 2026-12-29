@@ -18,6 +18,13 @@ export function observeFeedLayout(view: HTMLElement, content: HTMLElement, posit
   return () => observer.disconnect();
 }
 
+// The button can disappear before the reader reaches the actual end.
+export function latestButtonVisible(gap: number, visible: boolean) {
+  if (gap > 48) return true;
+  if (gap < 16) return false;
+  return visible;
+}
+
 export function atFeedBottom(view: HTMLElement) {
   return view.scrollHeight - view.clientHeight - view.scrollTop <= 1;
 }

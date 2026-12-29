@@ -2,7 +2,7 @@ import {useBot} from './BotPicker';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { type State } from './api';
-import { atFeedBottom, alignUnread, alignFeed, observeFeedLayout, trackFeedScroll } from './feed-scroll';
+import { latestButtonVisible, atFeedBottom, alignUnread, alignFeed, observeFeedLayout, trackFeedScroll } from './feed-scroll';
 import { locateFeed, type Destination, mergeFeed, type Page } from './feed-pages';
 
 function highlightMessage(node: HTMLElement) {
@@ -22,8 +22,12 @@ function highlightMessage(node: HTMLElement) {
 export function useAssistantFeed(state: State, active: boolean) {
   const {get, id}=useBot();
   const [showLatest, setShowLatest] = useState(false);
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
   function updateLatest(el: HTMLElement) {
-    if (id && el.clientHeight) setShowLatest(!atFeedBottom(el));
+    if (!id || !el.clientHeight) return;
+    setAwayFromBottom(!atFeedBottom(el));
+    const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+    setShowLatest(visible => latestButtonVisible(gap, visible));
   }
   const scroll = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -180,5 +184,5 @@ export function useAssistantFeed(state: State, active: boolean) {
     position.current.following = false;
     return following;
   }
-  return { showLatest, placeUnread, pauseFollowing, jump, revealed, hint, scroll, content, onScroll, resumeFollowing, events: page.messages, failed, retry: load };
+  return { showLatest, awayFromBottom, placeUnread, pauseFollowing, jump, revealed, hint, scroll, content, onScroll, resumeFollowing, events: page.messages, failed, retry: load };
 }

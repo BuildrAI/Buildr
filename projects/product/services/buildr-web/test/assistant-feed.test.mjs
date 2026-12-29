@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { alertsReader, inChat, readingBatch, mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
-import { alignFeed, alignUnread, observeFeedLayout, trackFeedScroll } from '../src/features/workbench/assistant/feed-scroll.ts';
+import { latestButtonVisible, atFeedBottom, alignFeed, alignUnread, observeFeedLayout, trackFeedScroll } from '../src/features/workbench/assistant/feed-scroll.ts';
 
 const firstNewOutput = (page, tail) => readingBatch({tail, count:0}, page.messages, false, true).marker;
 const page = (...ids) => ({ earlier: ids[0] !== 1, messages: ids.map((seq) => ({ seq })) });
@@ -269,4 +269,16 @@ test('进入时对齐 NEW，异步排版不抢回底部；短内容已到底则�
   assert.equal(top, 300);
   alignUnread(view, marker(1200), position);
   assert.deepEqual(position, {following:true,top:900});
+});
+
+
+test('返回底部按钮在 16–48px 含边界保持显隐，不提前判为已读', () => {
+  let visible = false;
+  for (const [gap, expected] of [[0,false],[16,false],[30,false],[48,false],[48.5,true],
+    [48,true],[30,true],[16,true],[15.5,false],[30,false],[60,true],[0,false]]) {
+    visible = latestButtonVisible(gap, visible);
+    assert.equal(visible, expected, `gap=${gap}`);
+  }
+  assert.equal(atFeedBottom({scrollHeight:1000,clientHeight:400,scrollTop:585}), false);
+  assert.equal(atFeedBottom({scrollHeight:1000,clientHeight:400,scrollTop:599}), true);
 });
