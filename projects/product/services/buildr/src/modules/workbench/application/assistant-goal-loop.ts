@@ -517,8 +517,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
         incremental
           ? incrementalRules
           : recap && deliver
-            ? '按用户要求完整回顾所有分工的结果和限制，详情放 readings。'
-            : trackHistory ? '' : '无材料时直接回答，有材料时返回含 text 和 readings 的 JSON。',
+            ? '按用户要求完整回顾所有分工的结果和限制。'
+            : trackHistory ? '' : '默认直接回答，决定附文后才返回含 text 和 readings 的 JSON。',
       ].join('\n');
       const done = port.activity?.('report');
       let reply: Answer | undefined;

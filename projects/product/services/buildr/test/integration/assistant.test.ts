@@ -3900,7 +3900,7 @@ test('阅读背景只传递本次所读材料，不生成显式引用或继承�
   app.accept({ ...input('给我报告'), mode: 'chat' });
   await steps(1);
   delete controls.chat;
-  assert.match(prompts[0], /内容过长或复杂[\s\S]*"readings":\[\{"title":.*"markdown"/);
+  assert.match(prompts[0], /默认只用气泡回答.*独立阅读价值[\s\S]*"readings":\[\{"title":.*"markdown"/);
   const message = app.view().messages.at(-1)!.id;
   prompts.length = 0;
   app.accept({ ...input('刚才的抽检数？'), mode: 'chat', recentReading: { message, index: 1 } });
@@ -3928,7 +3928,7 @@ test('主聊用本轮执行原文交付长方案，拒绝跨任务来源', async
   await steps(5);
   const reports = prompts.filter(p => p.includes('"source":"goal_report"'));
   assert.equal(reports.length, 1);
-  assert.match(reports[0]!, /内容过长或复杂[\s\S]*receipt.files[\s\S]*sourceTask[\s\S]*"markdown"/);
+  assert.match(reports[0]!, /默认只用气泡回答.*独立阅读价值.*不要仅因调查复杂、执行回报长或已有材料就附文[\s\S]*决定附文后才[\s\S]*receipt.files[\s\S]*sourceTask[\s\S]*"markdown"/);
   assert.deepEqual(app.view().messages.at(-1)!.readings, [{ title: '完整方案', markdown }]);
 });
 

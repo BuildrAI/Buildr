@@ -2,14 +2,14 @@ import type { Reading } from '../domain/assistant.ts';
 
 // Keep the same reading guidance even on the short V2 route. Only result
 // reports have trusted receipt files or task originals to reference.
-export const readingRules = `普通交流直接回答，不强制附文。内容过长或复杂（如分析、审查、对比、方案、统计）时，同次答复用简明气泡和可预览文档：气泡独立说清结论、关键依据、影响、风险、限制、未验证项和待决定事项，保留条件和估计；细节、长表和完整论证放文档，不重复、不按字数截断。遵循用户明确的格式要求。`;
+export const readingRules = `默认只用气泡回答。解释、澄清、连续追问或状态确认能直接答清就不附文，不重复打包已有材料。只有用户明确要求完整材料，或简明气泡放不下必要细节且这些细节有独立阅读价值时，才在同次答复附可预览文档。不要仅因调查复杂、执行回报长或已有材料就附文。气泡独立说清结论、关键依据、影响、风险、限制、未验证项和待决定事项，保留条件和估计；附文时把细节、长表和完整论证放文档，不重复、不按字数截断。遵循用户明确的格式要求。`;
 
 export const markdownReading = `{"title":"简短具体的主题","markdown":"仅据已知内容整理的独立详细正文"}`;
 
-export const reportReadings = `有材料时在同一 JSON 的 text 旁加 readings 数组，保留其他必需字段。按以下顺序选用，不附过程文件或重复链接：
+export const reportReadings = `不附文时省略 readings。决定附文后才在同一 JSON 的 text 旁加 readings 数组，保留其他必需字段。按以下顺序选用，不附过程文件或重复链接：
 1. 优先复用本批 receipt.files 中的成果 {"title":"成果名称","path":"本轮原样绝对路径"}。解释图用 after 指定紧邻段末的唯一原文，密集图可加 dense:true；独立成果省略 after。大量图表精选代表并附完整报告。
 2. 交付时若本轮 receipt.final 已是完整方案、报告或长文，用 {"title":"主题","sourceTask":"对应 task 的原值"} 引用，不改写原文。
-3. 无现成材料时用 ${markdownReading}，忠实整理，不添加事实。`;
+3. 无现成材料时可用 ${markdownReading}，忠实整理，不添加事实。`;
 
 export function readReport(raw: string, paths: string[], incremental = false, originals = new Map<string, string>()): { text: string; readings?: Reading[] } {
   const text = raw.trim();

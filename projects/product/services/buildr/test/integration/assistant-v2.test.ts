@@ -565,8 +565,8 @@ test('精简答复只用于无资料、无在办工作的单条消息，稳定�
   await send('询问已有进度');
   assert.equal(calls.length,3);
   for (const {prefix} of calls) {
-    assert.match(prefix, /内容过长或复杂.*气泡和可预览文档/);
-    assert.match(prefix, /"needsDecision":true,"readings":\[\{"title":.*"markdown"/);
+    assert.match(prefix, /默认只用气泡回答.*连续追问.*独立阅读价值.*可预览文档/);
+    assert.match(prefix, /"needsDecision":true\}.*决定附文后才追加 "readings":\[\{"title":.*"markdown"/);
     assert.doesNotMatch(prefix, /sourceTask/);
   }
   assert.match(calls[0]!.prefix,/needsDecision/);
