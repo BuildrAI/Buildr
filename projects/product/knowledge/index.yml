@@ -126,6 +126,10 @@ documentSections:
         title: "Buildr 怎样实现"
         summary: "理解各服务（Service）、模块协作、运行和写入保护。"
       - location: scope
+        path: docs/plans/agent-build-workbench.md
+        title: "Buildr 产品与架构方向：从智能体协作到领域工作台"
+        summary: "ABW 演进规划：两种工作模式与单、多工作空间，Development 插件化的五阶段路线和第一阶段发布说明核对。"
+      - location: scope
         path: knowledge/docs/architecture/external-connections.md
         title: "外部系统连接"
         summary: "理解声明、实例、账号和专业操作的分工与共同边界。"
@@ -291,6 +295,10 @@ objects:
   - id: product-overview
     title: Buildr 整体认识
     summary: 从业务目的、主要职责及目标、方法、成果三组关系理解 Buildr，按具体问题继续探索。
+  - id: product-direction
+    parent: product-overview
+    title: 产品与架构方向（规划）
+    summary: 理解 ABW 的双向协作、领域工作台与插件边界，以及先从发布说明核对开始的理由。
   - id: system-structure
     title: 系统组成
     summary: 从业务目标与实现的关系、可复用工作方法两条线理解 Buildr 的主要组成。
@@ -337,6 +345,12 @@ objects:
     title: 智能体接入与执行
     summary: 内部对话与单次生成共用智能体和模型配置；服务运行配置复用首条文本提交，外部桌面关联已退役。
 artifacts:
+  - id: agent-build-workbench
+    title: Buildr 产品与架构方向：从智能体协作到领域工作台
+    kind: document
+    path: docs/plans/agent-build-workbench.md
+    objects: [product-direction]
+    sources: [overview-positioning-spec, assistant-product-spec, bot-v2-spec, workbench-session-continuity-spec, development-workbench-application, harness-directory-workbench-source]
   - id: harness-products-article
     title: Harness 与 Development 实现边界
     kind: document
