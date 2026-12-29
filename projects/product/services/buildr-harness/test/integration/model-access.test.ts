@@ -480,7 +480,11 @@ test('single generation uses the selected account without tools or persistent co
  try{
   const added=await access.accounts.add({provider:'fixture'}),ready=await checkEnabled(access,added.id);
   const input={accountId:ready.id,modelId:model.id,expectedIdentity:ready.identity,expectedRevision:ready.revision,agentId:'commit-message',conversationId:'temporary-1',runId:'run-1',prompt:'only supplied material',signal:new AbortController().signal};
-  assert.equal(await access.generate(input),'{"commitMessage":"ok"}');
+  let sample: import('../../src/contracts.ts').TurnTimings | undefined;
+  assert.equal(await access.generate({...input, onUsage: u => { sample = u.timings; }}),'{"commitMessage":"ok"}');
+  assert.ok(sample && sample.gatewayArrivalMs! >= 0 && sample.gatewayReadyMs! >= 0 && sample.providerReturnMs! >= 0);
+  assert.ok(sample.gatewayMs! >= sample.providerReturnMs!);
+  assert.equal(sample.providerFirstTextMs, undefined);
   assert.deepEqual(inputs[0].body.tools,[]);assert.deepEqual(inputs[0].body.messages,[{role:'user',content:'only supplied material'}]);assert.equal(inputs[0].modelId,model.id);
   await assert.rejects(access.generate({...input,expectedIdentity:'other'}),/来源已变化/);assert.equal(inputs.length,1);
   await access.generate({...input,conversationId:'temporary-2',runId:'run-2'});assert.equal(inputs[1].context.conversationId,'temporary-2');
@@ -860,4 +864,36 @@ test('legacy variant preference migration preserves disabled state, inherits ena
     await access.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('同一受限租约按轮观测首个上游请求，不把空白、推理或上一轮算作首段正文', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'buildr-restricted-metrics-'));
+  const access = createModelAccess({ root, providers: [provider(async ({ body, context }) => {
+    assert.deepEqual(body.tools, []);
+    return frames([
+      { type: 'response.reasoning_text.delta', delta: 'private' },
+      { type: 'response.output_text.delta', delta: context.runId === 'one' ? '正文' : ' ' },
+      { type: 'response.completed', response: { output: [] } },
+    ]);
+  }, 'responses')] });
+  t.after(async () => { await access.close(); await rm(root, { recursive: true, force: true }); });
+  const account = await checkEnabled(access, (await access.accounts.add({provider:'fixture'})).id);
+  const input = { accountId: account.id, modelId: model.id, agentId: 'codex', conversationId: 'restricted', textOnly: true };
+  async function observe(runId: string) {
+    const timings: import('../../src/contracts.ts').TurnTimings = {};
+    const lease = await access.leases.create({ ...input, runId }, timings);
+    const response = await fetch(lease.baseUrl + '/responses', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + lease.apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: lease.model, stream: true, input: [], tools: [{type:'web_search'}] }),
+    });
+    assert.match(await response.text(), /response.completed/);
+    assert.ok(timings.gatewayMs! >= timings.providerReturnMs! && timings.gatewayReadyMs! >= 0);
+    assert.ok(Object.values(timings).every(v => Number.isSafeInteger(v) && v >= 0));
+    return { id: lease.identity, timings };
+  }
+  const a = await observe('one'), saved = { ...a.timings }, b = await observe('two');
+  assert.equal(a.id, b.id);
+  assert.ok(a.timings.providerFirstTextMs! >= a.timings.providerReturnMs!);
+  assert.equal(b.timings.providerFirstTextMs, undefined);
+  assert.deepEqual(a.timings, saved);
 });

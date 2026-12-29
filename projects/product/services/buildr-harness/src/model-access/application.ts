@@ -49,7 +49,10 @@ function conflict(actual: string, expected: string | undefined) { if (expected !
 interface Stored { version: 1; accounts: ModelAccountView[]; preferences?:Record<string,Record<string,ModelPreference>>; removedProviders?:string[] }
 export type GenerationUsage = { nativeReusedBytes?:number; timings?:import('../contracts.ts').TurnTimings; input?:number; output?:number; cached?:number; reusedBytes?:number; reset?:boolean };
 type GenerationInput = ModelLeaseInput & { imageDataUrl?: string; imageDataUrls?: string[]; prompt: string; signal: AbortSignal; reasoningEffort?: string; onUsage?:(usage:GenerationUsage)=>void };
-interface LeaseRecord { view: ModelGatewayLease; input: ModelLeaseInput; tokenHash: string; requests: Map<AbortController,string>; toolSignatures?: Map<string,string>; cancelledRun?:string; streamFailure?:{code:string;message:string;runId:string} }
+type TurnTimings = import('../contracts.ts').TurnTimings;
+interface LeaseRecord {
+  sample?: { run: string; start: number; timings: TurnTimings };
+  view: ModelGatewayLease; input: ModelLeaseInput; tokenHash: string; requests: Map<AbortController,string>; toolSignatures?: Map<string,string>; cancelledRun?:string; streamFailure?:{code:string;message:string;runId:string} }
 
 /** Owns metadata and local routes. Upstream credentials stay inside provider runtimes. */
 export class ModelAccessApplication {
@@ -851,7 +854,9 @@ export class ModelAccessApplication {
     if (account.models.some(model => model.id === modelId)) return undefined;
     return this.providers.get(account.provider)?.legacyModelVariant?.(modelId);
   }
-  async createLease(input: ModelLeaseInput): Promise<ModelGatewayLease> {
+  async createLease(input: ModelLeaseInput, timings?: TurnTimings): Promise<ModelGatewayLease> {
+    // Internal observation, never a wire field on a caller-supplied lease.
+    const sample = timings && { run: input.runId, start: performance.now(), timings };
     await this.ready; const account = this.current(input.accountId);
     if(account.sourceEnabled===false)throw new ModelAccessError('model_source_disabled','所选模型来源已停用，请重新启用或选择其他来源。');
     conflict(account.revision,input.expectedRevision);
@@ -884,6 +889,7 @@ export class ModelAccessApplication {
     const existing = this.leasesByIdentity.get(identity);
     if (existing) {
       this.updateRun(identity,input.runId);
+      existing.sample = sample;
       existing.input.reasoningEffort = input.reasoningEffort;
       existing.input.serviceTier = input.serviceTier;
       existing.view.offering = structuredClone(offering);
@@ -891,11 +897,12 @@ export class ModelAccessApplication {
     }
     const baseUrl = await this.start(), token = randomBytes(32).toString('base64url'); await this.encryptionKey();
     const view: ModelGatewayLease = { identity, baseUrl: baseUrl + '/v1', apiKey: token, model: `buildr-${identity.slice(0,32)}`, offering: structuredClone(offering), accountId: account.id, accountLabel: account.accountLabel || account.label, provider: account.provider };
-    const lease: LeaseRecord = { view, input: { ...input, expectedIdentity: account.identity }, tokenHash: digest(token), requests: new Map() }; this.leasesByToken.set(lease.tokenHash,lease); this.leasesByIdentity.set(identity,lease); return structuredClone(view);
+    const lease: LeaseRecord = { sample, view, input: { ...input, expectedIdentity: account.identity }, tokenHash: digest(token), requests: new Map() }; this.leasesByToken.set(lease.tokenHash,lease); this.leasesByIdentity.set(identity,lease); return structuredClone(view);
   }
   async generate(input: GenerationInput): Promise<string> {
     input.signal.throwIfAborted();
-    const lease = await this.createLease(input);
+    const timings: TurnTimings = {};
+    const lease = await this.createLease(input, input.onUsage ? timings : undefined);
     try {
       input.signal.throwIfAborted();
       const efforts = lease.offering.reasoningEfforts;
@@ -931,7 +938,7 @@ export class ModelAccessApplication {
         throw new ModelAccessError('model_generation_output_invalid','模型未返回完整的纯文本结果。',502);
       }
       const tokens=result.usage?.prompt_tokens, output=result.usage?.completion_tokens, cached=result.usage?.prompt_tokens_details?.cached_tokens;
-      try { input.onUsage?.({input:Number.isSafeInteger(tokens)&&tokens>0?tokens:undefined,
+      try { input.onUsage?.({timings,input:Number.isSafeInteger(tokens)&&tokens>0?tokens:undefined,
         output:Number.isSafeInteger(output)&&output>=0?output:undefined,
         cached:Number.isSafeInteger(cached)&&cached>=0&&cached<=tokens?cached:undefined}); } catch { /* telemetry cannot invalidate an answer */ }
       return message.content;
@@ -966,6 +973,7 @@ export class ModelAccessApplication {
   private async body(req: IncomingMessage): Promise<ProtocolJson> { const chunks: Buffer[] = []; let size = 0; for await (const chunk of req) { const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); size += value.length; if (size > 64 * 1024 * 1024) throw new ModelAccessError('model_request_too_large','模型输入超过本机限制。',413); chunks.push(value); } try { const value: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('object'); return value as ProtocolJson; } catch { throw new ModelAccessError('model_request_invalid','模型请求不是有效 JSON 对象。',400); } }
   private json(res: ServerResponse, status: number, value: unknown) { res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'}); res.end(JSON.stringify(value)); }
   private async handle(req: IncomingMessage,res: ServerResponse) {
+    const arrived = performance.now();
     const controller = new AbortController(),upstreamController=new AbortController(); let lease: LeaseRecord | undefined;
     let phase = 'request', requestId: string | undefined, upstreamHttpStatus: number | undefined;
     let diagnostic: Record<string, unknown> | undefined;
@@ -991,6 +999,13 @@ export class ModelAccessApplication {
       const body = await this.body(req); if (body.model !== lease.view.model) throw new ModelAccessError('model_binding_mismatch','本机凭据不允许调用所请求的模型。',403);
       if(binding.runId!==lease.input.runId || lease.cancelledRun===binding.runId)throw new ModelAccessError('model_run_stopped','本轮已停止，不再发出模型请求。',409);
       lease.requests.set(controller,binding.runId);
+      // Consume at most one sample. A late stream retains its original target.
+      const sample = lease.sample?.run === binding.runId ? lease.sample : undefined;
+      const timings = sample?.timings;
+      if (sample) {
+        delete lease.sample;
+        sample.timings.gatewayArrivalMs = Math.round(arrived - sample.start);
+      }
       const runtime = await this.runtime(account.id), opaque = this.opaque(await this.encryptionKey(),lease.view.identity);
       const upstreamProtocol = runtime.protocolForModel?.(binding.modelId) ?? runtime.protocol;
       if (upstreamProtocol === 'gemini') opaque.toolSignatures = lease.toolSignatures ??= new Map();
@@ -1012,7 +1027,11 @@ export class ModelAccessApplication {
         diagnostic.toolResultCount = translated.messages.filter(message => object(message).role === 'tool').length;
       }
       phase = 'provider-request';
+      const sent = performance.now();
+      if (timings) timings.gatewayReadyMs = Math.round(sent - arrived);
       const upstream = await runtime.infer({body:translated,modelId:binding.modelId,providerIdentity:binding.expectedIdentity,reasoningEffort:binding.reasoningEffort,signal:AbortSignal.any([controller.signal,upstreamController.signal]),context:{accountId:account.id,agentId:binding.agentId,conversationId:binding.conversationId,runId:binding.runId,requestId,...(binding.promptCacheKey ? {promptCacheKey:binding.promptCacheKey} : {})}});
+      // Some adapters return headers, others aggregate a complete response.
+      if (timings) timings.providerReturnMs = Math.round(performance.now() - sent);
       upstreamHttpStatus = upstream.status;
       phase = 'provider-response';
       if (!upstream.ok) {
@@ -1023,7 +1042,9 @@ export class ModelAccessApplication {
         let detail: unknown; try { if (size <= 8192) detail = object(JSON.parse(body)).error; } catch { /* Non-JSON error bodies stay private. */ }
         throw upstreamFailure(detail, upstream.status);
       }
-      const guarded=guardToolArgumentStream(binding.textOnly ? restrictedResponse(upstream, this.providers.get(account.provider)?.transportMetadata) : upstream,upstreamProtocol,error=>{if(binding.textOnly)reportFailure(error,'restricted-stream');lease!.streamFailure={...modelFailure(error),runId:binding.runId};upstreamController.abort();});
+      const guarded=guardToolArgumentStream(binding.textOnly ? restrictedResponse(upstream,
+        this.providers.get(account.provider)?.transportMetadata,
+        timings && (() => { timings.providerFirstTextMs = Math.round(performance.now() - sent); })) : upstream,upstreamProtocol,error=>{if(binding.textOnly)reportFailure(error,'restricted-stream');lease!.streamFailure={...modelFailure(error),runId:binding.runId};upstreamController.abort();});
       phase = 'response-translation';
       const response = await translateResponse(guarded,upstreamProtocol,protocol,{reportCache:typeof (binding as GenerationInput).onUsage==='function',model:lease.view.model,stream:body.stream===true,request:body,opaque,signal:controller.signal,onStreamError:error=>reportFailure(error,'response-stream')});
       if (!response.body) throw new ModelAccessError('model_response_empty','模型服务返回空响应。',502);
@@ -1036,7 +1057,11 @@ export class ModelAccessApplication {
         ?setInterval(()=>{if(betweenFrames&&!controller.signal.aborted&&!res.destroyed&&!res.writableEnded&&!res.writableNeedDrain)res.write('event: ping\ndata: {"type":"ping"}\n\n');},10000):undefined;
       heartbeat?.unref();
       try { while (!controller.signal.aborted) {
-        const chunk = await reader.read(); if (chunk.done) break;
+        const chunk = await reader.read();
+        if (chunk.done) {
+          if (timings && !controller.signal.aborted) timings.gatewayMs = Math.round(performance.now() - arrived);
+          break;
+        }
         // HTTP chunks can end inside a JSON token. A ping is safe only after
         // an SSE frame delimiter; keep only the bounded byte suffix.
         frameTail=(frameTail+Buffer.from(chunk.value.subarray(-4)).toString('latin1')).slice(-4);
@@ -1084,7 +1109,7 @@ export function createModelAccess(options: ModelAccessOptions) {
     activity: () => application.activity(),
     freezeMetadata: (value = true) => application.freezeMetadata(value),
     generate: (input: GenerationInput) => application.generate(input),
-    leases: { rebindReasoning:(from:string,to:string,value:string)=>application.rebindReasoning(from,to,value), stopRun:(conversationId:string,runId:string)=>application.stopRun(conversationId,runId), streamFailure:(conversationId:string,runId:string)=>application.streamFailure(conversationId,runId), hasActiveRequests:(identity:string)=>application.hasActiveRequests(identity), create: (input:ModelLeaseInput) => application.createLease(input), release: (identity:string) => application.release(identity), updateRun:(identity:string,runId:string)=>application.updateRun(identity,runId) },
+    leases: { rebindReasoning:(from:string,to:string,value:string)=>application.rebindReasoning(from,to,value), stopRun:(conversationId:string,runId:string)=>application.stopRun(conversationId,runId), streamFailure:(conversationId:string,runId:string)=>application.streamFailure(conversationId,runId), hasActiveRequests:(identity:string)=>application.hasActiveRequests(identity), create: (input:ModelLeaseInput, timings?:TurnTimings) => application.createLease(input,timings), release: (identity:string) => application.release(identity), updateRun:(identity:string,runId:string)=>application.updateRun(identity,runId) },
     releaseIdleRuntimes: () => application.releaseIdleRuntimes(),
     close: () => application.close(),
   };

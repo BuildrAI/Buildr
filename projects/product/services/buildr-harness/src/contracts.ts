@@ -301,7 +301,11 @@ export interface IsolatedGenerationInput {
   signal: AbortSignal;
 }
 /** Offsets and durations only. Missing samples must not be reported as zero. */
-export type TurnTimings = Partial<Record<'runtimeMs' | 'threadMs' | 'firstTextMs' | 'turnMs', number>>;
+export type TurnTimings = Partial<Record<
+  | 'harnessMs' | 'runtimeMs' | 'threadMs' | 'firstTextMs' | 'turnMs'
+  // First gateway request only. Arrival is relative to lease preparation;
+  // ready and completion are relative to arrival. Provider times start at infer.
+  | 'gatewayArrivalMs' | 'gatewayReadyMs' | 'providerReturnMs' | 'providerFirstTextMs' | 'gatewayMs', number>>;
 export type RestrictedTurn = {
   timings?: TurnTimings;
   stablePrefix?: number;

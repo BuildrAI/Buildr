@@ -29,6 +29,7 @@ export function botCapacity() {
       request.signal.throwIfAborted();
       // A steer belongs to a turn which already holds its slot.
       if (request.restricted?.steerRun) return generate(request);
+      const waiting = performance.now();
       const id = request.accountId;
       const foreground = request.conversationId.startsWith('assistant:answer:');
       await new Promise<void>((resolve, reject) => {
@@ -56,7 +57,13 @@ export function botCapacity() {
       });
       try {
         request.signal.throwIfAborted();
-        return await generate(request);
+        const capacityMs = Math.round(performance.now() - waiting);
+        const observe = request.onUsage;
+        if (!observe) return await generate(request);
+        return await generate({ ...request, onUsage(usage) {
+          const timings = { ...usage.timings, capacityMs };
+          observe({ ...usage, timings });
+        } });
       } finally {
         active--;
         const account = accounts.get(id)!;

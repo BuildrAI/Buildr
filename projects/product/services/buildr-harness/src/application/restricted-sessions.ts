@@ -38,7 +38,7 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
         serviceTier: turn.tier,
         reasoningEffort: turn.effort,
         textOnly: true,
-      });
+      }, turn.timings);
       let session = sessions.get(key);
       if (session && session.identity !== lease.identity) {
         await release(key, session);

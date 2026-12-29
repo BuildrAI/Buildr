@@ -306,7 +306,7 @@ test('原轮追加检查点尚未核实，恢复不重发、不派发', async (t
 import { assistantWindows } from '../../src/modules/workbench/application/assistant-window.ts';
 test('诊断区分缺样、零值与嵌套的首段输出，排除模型正文', () => {
   const windows = assistantWindows();
-  windows.record('answer', { timings: { generationMs: 12, firstTextMs: 0, secret: '不得保留' } as any });
+  windows.record('answer', { timings: { generationMs: 12, firstTextMs: 0, providerFirstTextMs: 4, gatewayReadyMs: 0, gatewayMs: 7, providerReturnMs: -1, secret: '不得保留' } as any });
   windows.record('answer', { timings: { generationMs: 6 } });
   const stats = windows.diagnostics().answer!.stages;
   assert.deepEqual(stats.generationMs, { samples: 2, totalMs: 18, lastMs: 6 });
@@ -314,6 +314,10 @@ test('诊断区分缺样、零值与嵌套的首段输出，排除模型正文',
   assert.equal(stats.firstTextMs!.lastMs, 0);
   assert.equal(stats.threadMs, undefined);
   assert.equal(stats.secret, undefined);
+  assert.equal(stats.providerFirstTextMs!.lastMs, 4);
+  assert.equal(stats.gatewayMs!.samples, 1);
+  assert.equal(stats.gatewayReadyMs!.lastMs, 0);
+  assert.equal(stats.providerReturnMs, undefined);
 });
 
 function routed(t: TestContext, answer: (text: string) => string, block?: Promise<void>) {
@@ -505,3 +509,19 @@ for (const mode of ['chat', 'auto'] as const) {
     }
   });
 }
+
+test('生成名额等待与 Harness 处理时间分别计量，只在原用量回调上附加', async () => {
+  const windows = assistantWindows();
+  const generate = botCapacity()(async request => {
+    request.onUsage?.({ timings: { harnessMs: 9, gatewayArrivalMs: 3, providerReturnMs: 1 } });
+    return 'ok';
+  });
+  await generate({ accountId: 'a', modelId: 'm', runId: 'r', agentId: 'test', conversationId: 'assistant:answer:r',
+    prompt: 'p', signal: new AbortController().signal, onUsage: u => windows.record('answer', u) });
+  const result = windows.diagnostics().answer!;
+  assert.equal(result.calls, 1);
+  assert.equal(result.stages.capacityMs!.samples, 1);
+  assert.equal(result.stages.harnessMs!.lastMs, 9);
+  assert.equal(result.stages.gatewayArrivalMs!.lastMs, 3);
+  assert.equal(result.stages.providerReturnMs!.lastMs, 1);
+});

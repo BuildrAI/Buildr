@@ -13,6 +13,10 @@ export function messageFacts(event: Event) {
 }
 type Row = { message: ReturnType<typeof messageFacts>; seq: number; size: number };
 type Window = { identity: string; through: number; rows: Row[]; start: number; limited: boolean };
+const stages = [
+  'generationMs', 'capacityMs', 'harnessMs', 'runtimeMs', 'threadMs', 'firstTextMs', 'turnMs',
+  'gatewayArrivalMs', 'gatewayReadyMs', 'providerReturnMs', 'providerFirstTextMs', 'gatewayMs',
+] as const;
 const counters = () => ({
   calls: 0,
   stages: {} as Record<string, { samples: number; totalMs: number; lastMs: number }>,
@@ -59,7 +63,7 @@ function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
     return;
   }
   const u = event.usage;
-  for (const name of ['generationMs', 'runtimeMs', 'threadMs', 'firstTextMs', 'turnMs'] as const) sample(name, u.timings?.[name]);
+  for (const name of stages) sample(name, u.timings?.[name]);
   s.calls++;
   if (u.nativeReusedBytes !== undefined) { s.nativeSamples++; s.nativeReusedBytes += u.nativeReusedBytes; }
   s.reusedBytes += u.reusedBytes ?? 0;
@@ -102,9 +106,12 @@ export function assistantWindows(history?: {
       emit({ kind: 'window', role, reason: compact ? 'budget' : 'refill', compact });
     },
     record(role: Role, { input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage) {
-      const { generationMs, runtimeMs, threadMs, firstTextMs, turnMs } = timings ?? {};
-      emit({ kind: 'call', role, usage: { input, output, cached, reusedBytes, reset, nativeReusedBytes,
-        timings: { generationMs, runtimeMs, threadMs, firstTextMs, turnMs } } });
+      const measured: NonNullable<Usage['timings']> = {};
+      for (const key of stages) {
+        const ms = timings?.[key];
+        if (ms !== undefined && Number.isSafeInteger(ms) && ms >= 0) measured[key] = ms;
+      }
+      emit({ kind: 'call', role, usage: { input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
     },
     recent(
       role: Role,

@@ -318,7 +318,12 @@ export function createAgentService(options: AgentServiceOptions) {
     models: { startRefreshing, generate: async (input: Parameters<typeof models.generate>[0] & {
       harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; visibility?: string; stablePrefix?: number; steerRun?: string };
     }) => {
+      const started = performance.now();
       const {harnessId, restricted, ...request} = input;
+      const observe = request.onUsage;
+      if (observe) request.onUsage = usage => observe({ ...usage, timings: {
+        ...usage.timings, harnessMs: Math.round(performance.now() - started),
+      } });
       if (harnessId !== undefined) {
         const c = connections.get(harnessId);
         if (c.id !== request.agentId || !c.enabled || c.sendGate?.state === 'paused' || !c.capabilities.text)
