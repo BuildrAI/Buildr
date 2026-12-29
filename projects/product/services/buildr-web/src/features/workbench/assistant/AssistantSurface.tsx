@@ -1,6 +1,6 @@
 import { BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
 import { pendingCards } from './assistant-view-state';
-import { chooseAssistantModel, assistantModelIssue } from './model-choice';
+import { parseOptions, type Options, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue } from './model-choice';
 import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
 import { cacheCaption, type CacheRates } from './cache-caption';
 import { PendingOperation, readyGeneration } from './api';
@@ -25,7 +25,8 @@ import {
   RobotOutlined,
   SettingOutlined,
 } from '@ant-design/icons';
-import { Drawer } from 'antd';
+import { Drawer, Select } from 'antd';
+import { reasoningEffortLabel } from '../../../lib/model-picker';
 import { EngineeringEvidence } from './EngineeringEvidence';
 import {
   HarnessModelPicker,
@@ -125,16 +126,7 @@ function readSessionStorage(): Storage | undefined {
   }
 }
 
-type Options = { assistant?: Combo; executor?: Combo };
-function readOptions(prefs: string): Options {
-  try {
-    const { assistant, executor } = JSON.parse(readOptionalPreference(prefs) || '{}');
-    return { assistant, executor };
-  } catch {
-    return {};
-  }
-}
-function initialOptions(saved: Options, models: Model[]): Options {
+function initialOptions(saved: Options, models: Model[], v2: boolean): Options {
   if (saved.assistant) return saved;
   const recent = readConversationModelPreference();
   if (!recent?.modelAccountId || !recent.modelAccountIdentity) return saved;
@@ -145,7 +137,7 @@ function initialOptions(saved: Options, models: Model[]): Options {
       m.identity === recent.modelAccountIdentity &&
       m.modelId === recent.model,
   );
-  return match ? { ...saved, assistant: { model: match.id, identity: match.identity, connection: (match.executors.find(e => e.id === recent.connectionId) ?? match.executors[0])?.id } } : saved;
+  return match ? { ...saved, assistant: mainChoice(match, { model: match.id, identity: match.identity, connection: (match.executors.find(e => e.id === recent.connectionId) ?? match.executors[0])?.id }, v2) } : saved;
 }
 function sourceName(m: Model) {
   return m.provider ? catalogSourceName({ ...m, accountLabel: m.account }) : m.account;
@@ -198,10 +190,10 @@ function ModelChoice({
       title: issue || description,
     });
   }
-  function choose(id: string, requested?: string) {
-    const m = models.find(item => item.id === id);
+  function choose(key: string, requested?: string) {
+    const m = models.find(item => item.id === key);
     const next = m && chooseAssistantModel(m, value, requested);
-    if (next) select(next);
+    if (m && next) select(mainChoice(m, next, !!id && !execution && !value, value));
   }
   const tiers = model?.serviceTiers;
   const tierId = value?.serviceTier ?? model?.defaultServiceTier;
@@ -237,7 +229,7 @@ function ModelChoice({
           if (!model || !value) return;
           const serviceTier = nextServiceTier(tiers, value.serviceTier, model.defaultServiceTier);
           const next = tiers?.find((item) => item.id === serviceTier);
-          select({ ...value, serviceTier, effort: tierReasoningEffort(next, model.efforts, value.effort) });
+          select(mainChoice(model, { ...value, serviceTier, effort: tierReasoningEffort(next, model.efforts, value.effort) }, false, value));
         }}
         reasoning={reasoning}
         onSelectModel={id => choose(id)}
@@ -509,7 +501,7 @@ function Assistant({
   const [reply, setReply] = useState(saved.reply);
   const [goal, choose] = useState(saved.goal);
   const [models, update] = useState<Model[]>([]),
-    [options, configure] = useState<Options>(()=>readOptions(prefs)),
+    [options, configure] = useState<Options>(()=>parseOptions(readOptionalPreference(prefs))),
     [loaded, setLoaded] = useState(false),
     [catalogVersion, reloadCatalog] = useState(0),
     [settings, setSettings] = useState(false),
@@ -662,6 +654,9 @@ function Assistant({
   const selectedModel = models.find(
     (m) => m.id === options.assistant?.model && m.identity === options.assistant.identity,
   );
+  const decisionOptions = botId && assistant && options.assistant ? availableEfforts(assistant, options.assistant) : [];
+  const decision = options.assistant?.decisionEffort;
+  const invalidDecision = !!botId && !!decision && !decisionOptions.some(item => item.id === decision);
   const chatError =
     (selectedModel && assistantModelIssue(selectedModel, false)) ||
     (selectedModel?.requiresConnection && !options.assistant?.connection
@@ -671,6 +666,7 @@ function Assistant({
     (options.assistant?.serviceTier && selectedModel &&
       !selectedModel.serviceTiers?.some((tier) => tier.id === options.assistant?.serviceTier)
       ? '主聊服务档位已变化，请重新选择。' : '') ||
+    (invalidDecision ? '原决策推理强度不可用，请重新选择。' : '') ||
     (loaded && !models.some((m) => m.chat)
       ? '没有可用于主聊的模型。请在账号设置启用可用模型。'
       : loaded && options.assistant && !selectedModel
@@ -757,7 +753,7 @@ function Assistant({
     return observeRead('choices',signal=>get<{models:Model[]}>('assistant/choices',signal),v=>{
       const ranked = v.models.map(m => ({ ...m, executors: modelRoutes(m, m.executors) }));
       update(ranked);
-      configure(previous=>initialOptions(previous,ranked));
+      configure(previous=>initialOptions(previous,ranked,!!botId));
       setLoaded(true);
     },modelFail,reconnecting,0,readyGeneration);
   }, [active, settings, catalogVersion]);
@@ -1552,6 +1548,17 @@ function Assistant({
               value={options.assistant}
               select={selectAssistant}
             />
+            {options.assistant && (decisionOptions.length > 0 || invalidDecision) && (
+              <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 10}}>
+                决策推理强度
+                <Select aria-label="决策推理强度" style={{minWidth: 132}} disabled={busy || !settingsReady}
+                  value={decision ?? ''} onChange={(value: string) => {
+                    if (options.assistant) selectAssistant({...options.assistant, decisionEffort: value || undefined});
+                  }} options={[{value: '', label: '跟随答复'}, ...decisionOptions.map(item => ({
+                    value: item.id, label: reasoningEffortLabel(item),
+                  }))]} />
+              </div>
+            )}
             {chatError && <Alert type="warning" message={chatError} />}
           </section>
           <section>

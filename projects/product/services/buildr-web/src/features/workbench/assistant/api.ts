@@ -65,7 +65,7 @@ export type State = {
 };
 export type Goal = WorkTask;
 export type Workspace = { id: string; name: string };
-export type Combo = { model: string; identity: string; serviceTier?: string; connection?: string; effort?: string };
+export type Combo = { model: string; identity: string; serviceTier?: string; connection?: string; effort?: string; decisionEffort?: string };
 type Option = { id: string; label: string };
 export type Model = Option & {
   modelId: string;

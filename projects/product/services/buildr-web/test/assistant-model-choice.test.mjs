@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chooseAssistantModel, assistantModelIssue} from '../src/features/workbench/assistant/model-choice.ts';
+import {parseOptions, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue} from '../src/features/workbench/assistant/model-choice.ts';
 import {modelRoutes} from '../../buildr-harness-web/src/lib/model-routes.ts';
 
 const codex = {id:'codex'}, google = {id:'antigravity'};
@@ -23,4 +23,23 @@ test('a missing route does not prevent model selection or retain Codex; direct c
   for(const execution of [true,false]) assert.match(assistantModelIssue(row,execution),/Antigravity/);
   assert.equal(assistantModelIssue({provider:'openai',chat:true,executors:[]},false),undefined);
   assert.equal(chooseAssistantModel({...gemini,executors:[google]},choice).connection,'antigravity');
+});
+
+test('V2 initial, restored, follow and tier-specific decision effort', () => {
+  const efforts = ['low','medium'].map(id => ({id,label:id}));
+  const model = {...gemini,efforts,executors:[],serviceTiers:[{id:'fast',reasoningEfforts:[]}]};
+  const legacy = chooseAssistantModel(model);
+  assert.equal(mainChoice(model,legacy,false),legacy);
+  assert.deepEqual(parseOptions(JSON.stringify({assistant:legacy})).assistant, {model:legacy.model, identity:legacy.identity});
+  const restored = parseOptions(JSON.stringify({assistant:mainChoice(model,legacy,true),executor:prior}));
+  assert.deepEqual(restored.executor,prior);
+  const saved = restored.assistant;
+  assert.equal(saved.effort,'low');
+  assert.equal(saved.decisionEffort,'medium');
+  assert.deepEqual(mainChoice(model,chooseAssistantModel(model,saved),false,saved).decisionEffort,'medium');
+  const follow = JSON.parse(JSON.stringify({...saved,decisionEffort:undefined}));
+  assert.equal(mainChoice(model,follow,false,follow).decisionEffort,undefined);
+  assert.equal(mainChoice(model,{...saved,serviceTier:'fast'},false,saved).decisionEffort,undefined);
+  assert.deepEqual(availableEfforts(model,{serviceTier:'fast'}),[]);
+  assert.equal(mainChoice({...model,efforts:[]},legacy,true).decisionEffort,undefined);
 });

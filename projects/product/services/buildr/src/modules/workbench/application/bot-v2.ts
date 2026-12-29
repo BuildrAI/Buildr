@@ -276,7 +276,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     },
     accept(input: Parameters<typeof app.accept>[0]) {
       later('delivery', 1500, reconcileDelivery);
-      const receipt = app.accept(input);
+      const receipt = core.acceptV2(input);
       wakeLane(answer);
       return receipt;
     },

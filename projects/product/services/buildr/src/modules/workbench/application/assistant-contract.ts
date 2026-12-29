@@ -45,7 +45,7 @@ export function diagnostic(error: unknown): string {
       ? '模型响应超时，未确认结果。'
       : '助手暂时无法核对服务结果，请检查接入与后台状态。';
 }
-function selection(value: Selection, execution = false): Selection {
+function selection(value: Selection, execution = false, v2 = false): Selection {
   const key = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length < 512;
   requireThat(
     value &&
@@ -53,19 +53,21 @@ function selection(value: Selection, execution = false): Selection {
       key(value.identity) &&
       ((!execution && value.connection === undefined) || key(value.connection)) &&
       (value.serviceTier === undefined || key(value.serviceTier)) &&
-      (value.effort === undefined || key(value.effort)),
+      (value.effort === undefined || key(value.effort)) &&
+      (!v2 || value.decisionEffort === undefined || key(value.decisionEffort)),
     '请选择可用的模型和执行组合。',
   );
   return {
     model: value.model,
     identity: value.identity,
     ...(value.serviceTier ? { serviceTier: value.serviceTier } : {}),
+    ...(v2 && value.decisionEffort ? { decisionEffort: value.decisionEffort } : {}),
     ...(value.effort ? { effort: value.effort } : {}),
     ...(value.connection ? { connection: value.connection } : {}),
   };
 }
 export type Incoming = Omit<Input, 'file' | 'files'> & { file?: FileInput; files?: FileInput[] };
-export function incoming(raw: Incoming): Input {
+export function incoming(raw: Incoming, v2 = false): Input {
   requireThat(
     raw &&
       typeof raw.id === 'string' &&
@@ -169,7 +171,7 @@ export function incoming(raw: Incoming): Input {
     task,
     ...(automatic ? { routing: 'task' as const } : {}),
     ...(refs ? { attachmentIds: refs } : {}),
-    assistant: selection(raw.assistant),
+    assistant: selection(raw.assistant, false, v2),
     material,
     ...(files
       ? {
@@ -241,6 +243,9 @@ export async function generate(
   metric: 'answer' | 'decision' | 'check' = role,
   thread?: { visibility: string; incremental: boolean },
 ) {
+  const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
+  requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
+    '推理强度已不可用，请重新选择。', 409);
   const connections = pick.connection ? (await port.connections.list()).connections : [];
   const route = generationPolicy(model, connections).resolve(pick.connection, {
     images: !!imageDataUrls?.length, session: !!port.instance && role !== 'check',
@@ -279,7 +284,7 @@ export async function generate(
     ...(key ? { promptCacheKey: key } : {}),
     runId,
     serviceTier: pick.serviceTier,
-    reasoningEffort: pick.effort,
+    reasoningEffort,
     signal: AbortSignal.timeout(90000),
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,

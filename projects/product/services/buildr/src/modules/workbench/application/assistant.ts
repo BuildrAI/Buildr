@@ -69,8 +69,8 @@ export function assistantCore(
     stopped = false,
     issue = '';
   const polling = new Map<string, Promise<void>>();
-  const accept = (raw: Incoming) => {
-    const input = incoming(raw);
+  const accept = (raw: Incoming, v2 = false) => {
+    const input = incoming(raw, v2);
     const chunks = (raw.files ?? (raw.file ? [raw.file] : [])).map(({ data }) => {
       const bytes = Buffer.from(data, 'base64');
       requireThat(bytes.length && bytes.toString('base64') === data, '附件为空或编码无效。');
@@ -513,7 +513,7 @@ export function assistantCore(
     view,
     waitForActivity,
     choices,
-    accept,
+    accept: (raw: Incoming) => accept(raw),
     attachment: (message: string, index: number) => store.attachment(message, index),
     operationReceipt: store.operationReceipt,
     operation: store.operation,
@@ -564,5 +564,5 @@ export function assistantCore(
       await Promise.all([planning, ...polling.values()]);
     },
   };
-  return { app, ready, changed, problem, activity, resume: () => { stopped = false; } };
+  return { app, acceptV2: (raw: Incoming) => accept(raw, true), ready, changed, problem, activity, resume: () => { stopped = false; } };
 }

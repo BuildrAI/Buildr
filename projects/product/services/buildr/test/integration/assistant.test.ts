@@ -147,7 +147,8 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
         },
       ],
     }),
-    async generate({ agentId, harnessId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier }: any) {
+    async generate({ agentId, harnessId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier, reasoningEffort }: any) {
+      controls.efforts?.push([conversationId.split(':')[1], reasoningEffort]);
       controls.observeActivity?.();
       if (controls.generatedAgents) assert.equal(harnessId, agentId);
       controls.generatedAgents?.push(agentId);
@@ -231,6 +232,29 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
     assert.equal(app.view().issue, '');
   }
   return { app, root, goals, input, action, scope, other, views, calls, prompts, controls, steps, open };
+}
+for (const decisionEffort of [undefined, 'medium']) {
+  test(`主聊推理分工：${decisionEffort ?? '跟随答复'}，重开后复核和汇报沿用快照`, async t => {
+    const {app, input, controls, calls, views, open} = fixture(t);
+    controls.tiers = [{id:'default', reasoningEfforts:['low','medium','high'].map(id => ({id,label:id}))}];
+    controls.efforts = [];
+    const req = input();
+    app.accept({...req, assistant:{...req.assistant, serviceTier:'default', effort:'low', decisionEffort},
+      executor:{...req.executor, serviceTier:'default', effort:'high'}});
+    app.stop();
+    const restored = open();
+    t.after(() => restored.stop());
+    await restored.step();
+    await restored.step();
+    const decision = second.has(t) && decisionEffort || 'low';
+    assert.deepEqual(controls.efforts, [['answer','low'],['decision',decision]]);
+    assert.equal(calls[0].reasoningEffort,'high');
+    const view = [...views.values()][0];
+    view.run.status = 'completed';
+    view.revision = randomUUID();
+    for (let i=0;i<5;i++) await restored.step();
+    assert.deepEqual(controls.efforts.slice(2), [['decision',decision],['answer','low']]);
+  });
 }
 test('主聊生成和任务派发使用各自选择的服务档位', async (t) => {
   const { app, input, controls, calls, steps } = fixture(t);

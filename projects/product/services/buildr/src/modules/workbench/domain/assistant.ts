@@ -1,6 +1,6 @@
 import type { ConversationView, PendingRequestView } from '@buildr-ai/buildr-harness';
 
-export type Selection = { model: string; identity: string; serviceTier?: string; effort?: string; connection?: string };
+export type Selection = { model: string; identity: string; serviceTier?: string; effort?: string; decisionEffort?: string; connection?: string };
 export type FileInput = { name: string; mimeType: string; data: string };
 export type Input = {
   recentReading?: { message: string; index: number };
