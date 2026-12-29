@@ -17,6 +17,8 @@ export type AssistantPort = {
   connections: Pick<AgentOperations['connections'], 'list'>;
   generate: AgentOperations['models']['generate'];
   generateBackground?: AgentOperations['models']['generate'];
+  lifetime?: AbortSignal;
+  onSubmit?: (run: string, claim: () => void) => void;
   subscribe?: AgentOperations['conversations']['subscribe'];
   instance?: string;
   onSteerSupport?: (available:boolean) => void;

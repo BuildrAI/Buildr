@@ -201,6 +201,29 @@ test('LocalSessionAdapter refreshes from root entry and synchronizes tokens acro
   assert.equal(secondary.writeHeaders()['x-buildr-session'], 'token-3');
 });
 
+test('V2 消息与回执跟随原助手，不受当前工作空间切换影响', async t => {
+  const base = '/api/v1/agent-bot-v2/instances';
+  const bot = `${base}/19e398dc-91bc-4775-95c9-31bf182ae8b4/assistant`;
+  let current = 'space-a';
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(url);
+    assert.equal(init.headers.get('x-buildr-session'), 'session');
+    return Response.json({});
+  });
+  const client = createApiClient({
+    getWorkspaceId: () => current,
+    sessionAdapter: { writeHeaders: () => ({ 'x-buildr-session': 'session' }) },
+  });
+  const read = { headers: { 'x-buildr-session': '' } };
+  await client(base, read);
+  await client(`${bot}/messages`, { method: 'POST', body: '{}' });
+  current = 'space-b';
+  await client(`${bot}/receipt?id=original`, read);
+  await client('/api/v1/tasks', read);
+  assert.deepEqual(calls, [base, `${bot}/messages`, `${bot}/receipt?id=original`, '/api/v1/workspaces/space-b/tasks']);
+});
+
 test('formal task backlinks keep their application endpoint inside a workspace', async t => {
   const url = '/api/v1/development-workbench/formal-task-links?workspaceId=other&taskId=shared';
   t.mock.method(globalThis, 'fetch', async (resource, init) => {

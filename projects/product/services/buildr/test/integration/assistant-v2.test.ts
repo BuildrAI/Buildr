@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
+import { EventEmitter, on } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -228,7 +229,7 @@ test('大量空闲 V2 只登记身份，重启不创建运行时', (t) => {
   assert.equal(bots.list().length, 100);
 });
 
-import { botCapacity } from '../../src/modules/workbench/application/bot-capacity.ts';
+import { botCapacity, scheduledPort } from '../../src/modules/workbench/application/bot-capacity.ts';
 test('共享账号为答复预留容量，原轮追加不抢名额，已撤回的等待不重放', async () => {
   const wait = Promise.withResolvers<void>();
   const seen: string[] = [];
@@ -592,7 +593,7 @@ test('V2 活动可按需附带同一实例的公开状态，旧客户端只收�
 
 import type { AssistantPort, Job } from '../../src/modules/workbench/application/assistant-contract.ts';
 
-function decisionFixture(t: TestContext, spaces = 1) {
+function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity()) {
   const { root } = setup(t), scope = randomUUID(), id = randomUUID();
   const scopes = [scope, ...Array.from({length: spaces - 1}, () => randomUUID())];
   const goals = createDevelopmentWorkbench(() => root);
@@ -606,13 +607,13 @@ function decisionFixture(t: TestContext, spaces = 1) {
     conversations: {},
     generate: async () => JSON.stringify({standalone:1, title:'菜单核查', work:'只读核查菜单并给出结论'}),
   } as unknown as AssistantPort;
-  const app = createBotV2(id, () => root, goals, () => scopes, async () => ({...port,
+  const app = createBotV2(id, () => root, goals, () => scopes, async () => scheduledPort({...port,
     async generate(request) {
       calls.push(request);
       if (request.restricted?.role === 'answer') return '{"text":"我会核对。","needsDecision":true}';
       return port.generate(request);
     },
-  }), () => Object.fromEntries(scopes.map((s,i) => [s,'空间'+i])));
+  }, limit), () => Object.fromEntries(scopes.map((s,i) => [s,'空间'+i])));
   t.after(() => app.stop());
   const input = {...message('核对菜单，不修改。'), mode:'auto' as const, routing:'task' as const, assistant:pick, executor:pick};
   return {app, store, goals, pick, input, scope, scopes, calls, port};
@@ -792,4 +793,233 @@ test('停止实例后不启动排队的回执复核，原始证据仍可读', as
   await stepping;
   assert.equal(calls,1);
   assert.equal(f.store.receipts(receipts.map(r=>r.job.id)).length,receipts.length);
+});
+
+// Exercise live job subscriptions: the visibility writes made by archiveGoal
+// notify the same app before the last version check, not just after step().
+for (const race of ['自身通知', '外部变更', '主聊新输入'])
+  test(`V2 双任务收尾通知：${race}`, async (t) => {
+    const external = race !== '自身通知';
+    const f = decisionFixture(t),
+      a = receiptFor(f),
+      b = receiptFor(f, 1, a.goal);
+    const reviews = randomUUID(),
+      events = new EventEmitter();
+    const input = { ...message('核对两份图纸'), assistant: f.pick };
+    f.app.accept(input);
+    await f.app.step();
+    const views = new Map<string, typeof a.view & { archived: boolean; hidden: boolean }>(
+      [a, b].map(r => [r.view.id, { ...r.view, archived: false, hidden: false }]),
+    );
+    for (const r of [a, b]) {
+      r.job.sources = [input.id];
+      r.job.lifecycle = { id: reviews, mode: 'finish', userRequested: true, run: r.job.run };
+      assert.ok(r.collect());
+    }
+    let checks = 0;
+    let answeredDuringArchive = false;
+    const writes: boolean[] = [];
+    f.port.subscribe = (async (_scope: string, id: string) => {
+      const end = new AbortController();
+      return { events: on(events, id, { signal: end.signal }), close: () => end.abort() };
+    }) as unknown as AssistantPort['subscribe'];
+    f.port.conversations = {
+      read: async (_scope: string, id: string) => structuredClone(views.get(id)),
+      update: async (
+        _scope: string,
+        id: string,
+        change: { expectedRevision: string; archived: boolean; hidden: boolean },
+      ) => {
+        const v = views.get(id)!;
+        assert.equal(v.revision, change.expectedRevision);
+        writes.push(change.archived);
+        Object.assign(v, { archived: change.archived, hidden: change.hidden, revision: randomUUID() });
+        const response = structuredClone(v);
+        events.emit(id, {});
+        await turn();
+        if (id === b.view.id && change.archived) {
+          if (race === '外部变更') views.get(a.view.id)!.revision = randomUUID();
+          if (race === '主聊新输入') {
+            const follow = { ...message('还有一处需要核对'), assistant: f.pick };
+            f.app.accept(follow);
+            await until(() =>
+              f.app.view().messages.some((m) => m.id === 'answer:' + follow.id && m.role === 'assistant'),
+            );
+            answeredDuringArchive = true;
+          }
+        }
+        return response;
+      },
+    } as unknown as AssistantPort['conversations'];
+    f.port.generate = async () => {
+      if (++checks > 1) throw Object.assign(Error('重复复核'), { status: 409 });
+      await until(() => events.listenerCount(b.view.id) > 0);
+      return JSON.stringify({
+        verdict: 'deliver',
+        summary: '两项已完成',
+        archiveReady: true,
+        missingRequired: [],
+        coverage: ['expected', input.id].map((key) => ({ key, status: 'met', basis: '两份回报均已核对' })),
+      });
+    };
+    f.app.start();
+    await until(() => f.store.jobs().every((j) => j.phase !== 'checking') || checks > 1);
+    assert.equal(checks, 1, JSON.stringify(writes));
+    assert.equal(answeredDuringArchive, race === '主聊新输入');
+    assert.equal(f.goals.read(a.goal.id).status, external ? 'active' : 'completed');
+    assert.equal(f.store.jobs().filter((j) => j.archived).length, external ? 0 : 2);
+    if (external) {
+      assert.equal(
+        f.store.jobs().every((j) => j.phase === 'blocked'),
+        true,
+      );
+      assert.equal(writes.filter(Boolean).length, 2);
+    } else assert.deepEqual(writes, [true, true]);
+  });
+
+test('V2 核对连接中断明确区分复核与汇报，保留执行结果', async (t) => {
+  const f = decisionFixture(t),
+    r = receiptFor(f);
+  assert.ok(r.collect());
+  f.port.conversations = { read: async () => r.view } as unknown as AssistantPort['conversations'];
+  f.port.generate = async () => {
+    throw Object.assign(Error('生成连接中断，未确认结果，不自动重发。'), {
+      code: 'agent_operation_result_unknown',
+      status: 409,
+    });
+  };
+  await f.app.step();
+  assert.equal(f.store.get(r.job.id).phase, 'blocked');
+  assert.ok(f.store.receipt(r.job, r.view.run.id));
+  const note = f.app.view().messages.at(-1)!;
+  assert.match(note.text, /复核.*(中断|未确认)/);
+  assert.doesNotMatch(note.text, /暂时无法整理答复/);
+  assert.equal(note.role, 'notice');
+});
+
+const screenshot = {
+  name: 'screen.png',
+  mimeType: 'image/png',
+  data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC',
+};
+
+test('V2 后台复核未结束时接收带图交办，关闭只等待前台答复，重启后按序转述', async (t) => {
+  const f = decisionFixture(t),
+    r = receiptFor(f);
+  const answer = Promise.withResolvers<void>(),
+    review = Promise.withResolvers<void>();
+  t.after(() => {
+    answer.resolve();
+    review.resolve();
+  });
+  const list = f.port.catalog;
+  f.port.catalog = async () => ({ models: (await list()).models.map((m) => ({ ...m, images: true })) });
+  f.port.conversations = { read: async () => r.view } as unknown as AssistantPort['conversations'];
+  assert.ok(r.collect());
+  f.port.generate = async (req) => {
+    if (req.prompt.includes('goal_review')) {
+      await review.promise;
+      return JSON.stringify({ verdict: 'deliver', retention: 'idle', summary: '已核对' });
+    }
+    if (req.conversationId.startsWith('assistant:answer:')) {
+      await answer.promise;
+      req.signal.throwIfAborted();
+      return JSON.stringify({ text: '收到图片', needsDecision: true });
+    }
+    return JSON.stringify({ actions: [], answerOnly: true, state: [] });
+  };
+  f.app.start();
+  await until(() => f.app.view().activity === 'check');
+  f.app.accept({ ...f.input, text: '查一下这张图', files: [screenshot] });
+  await until(() => f.calls.some((c) => !!c.imageDataUrls?.length));
+  assert.equal(f.app.view().messages.at(-1)?.role, 'user');
+  const draining = f.app.drain(500);
+  answer.resolve();
+  await draining;
+  assert.equal(f.app.view().messages.at(-1)?.text, '收到图片');
+  assert.equal(f.app.view().pending, 1);
+  assert.equal(f.calls.length, 2);
+  f.app.stop();
+  review.resolve();
+  await turn();
+  f.app.start();
+  await until(() => !f.app.view().pending);
+  assert.equal(
+    f.calls.filter((c) => c.imageDataUrls?.length && c.conversationId.startsWith('assistant:answer:')).length,
+    1,
+  );
+  assert.equal(
+    f.calls.filter((c) => c.imageDataUrls?.length && c.conversationId.startsWith('assistant:decision:')).length,
+    1,
+  );
+});
+
+test('V2 已送出的生成超过关闭期限：通知未确认，重启不重发，下一条仍可答复', async (t) => {
+  const f = decisionFixture(t);
+  f.port.generate = async (req) => {
+    await new Promise<void>((resolve) => req.signal.addEventListener('abort', () => resolve(), { once: true }));
+    req.signal.throwIfAborted();
+    return '未送达';
+  };
+  f.app.start();
+  const list = f.port.catalog;
+  f.port.catalog = async () => ({ models: (await list()).models.map((m) => ({ ...m, images: true })) });
+  f.app.accept({ ...message('看图'), assistant: f.pick, files: [screenshot] });
+  await until(() => f.calls.length === 1);
+  await f.app.drain(5);
+  f.app.stop();
+  await turn();
+  assert.match(f.app.view().messages.at(-1)!.text, /答复.*未确认/);
+  f.port.generate = async () => '接续正常';
+  f.app.start();
+  f.app.accept({ ...message('还在吗'), assistant: f.pick });
+  await until(() => !f.app.view().pending);
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.app.view().messages.at(-1)?.role, 'assistant');
+});
+
+test('V2 关闭时仍在等待账号容量，下一宿主接续待答复输入且只请求一次', async (t) => {
+  const limit = botCapacity(),
+    f = decisionFixture(t, 1, limit);
+  const lease = Promise.withResolvers<void>();
+  let occupied = 0;
+  const hold = limit(async () => {
+    occupied++;
+    await lease.promise;
+    return '占用';
+  });
+  const blockers = Array.from({ length: 4 }, () =>
+    hold({
+      accountId: 'a',
+      modelId: 'm',
+      runId: randomUUID(),
+      conversationId: 'assistant:answer:' + randomUUID(),
+      agentId: 'test',
+      prompt: 'hold',
+      signal: new AbortController().signal,
+    }),
+  );
+  try {
+    await until(() => occupied === 4);
+    f.app.start();
+    f.app.accept({ ...message('保留这条消息'), assistant: f.pick });
+    await until(() => f.app.view().activity === 'answer');
+    await turn();
+    await f.app.drain(5);
+    f.app.stop();
+    await turn();
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.app.view().pending, 1);
+    assert.deepEqual(
+      f.app.view().messages.map((m) => m.role),
+      ['user'],
+    );
+  } finally {
+    lease.resolve();
+    await Promise.all(blockers);
+  }
+  f.app.start();
+  await until(() => !f.app.view().pending);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.app.view().messages.at(-1)?.role, 'assistant');
 });

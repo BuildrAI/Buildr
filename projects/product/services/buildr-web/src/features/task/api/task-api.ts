@@ -87,6 +87,13 @@ function typed<T>(request: Promise<unknown>): Promise<T> {
 
 export function createTaskClient(client: ApiClient) {
   return Object.freeze({
+    relatedWorkbenchTasks(workspaceId: string, taskId: string, options: ReadOptions = {}):
+      Promise<{ tasks: { id: string; title: string; status: string }[] }> {
+      const query = new URLSearchParams({ workspaceId, taskId });
+      return typed(client(`/api/v1/development-workbench/formal-task-links?${query}`, {
+        ...options, headers: { 'x-buildr-session': '' },
+      }));
+    },
     list(input: TaskListRequest = {}, options: ReadOptions = {}, workspaceId?: string | null): Promise<TaskListResponse> {
       const prefix = workspaceId ? `/api/v1/workspaces/${encodeURIComponent(workspaceId)}` : '/api/v1';
       return typed(client(`${prefix}/tasks${queryString(input)}`, options));

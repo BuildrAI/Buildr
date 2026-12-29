@@ -211,8 +211,30 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       else reviewing--;
     }
   }
+  // Archive writes emit conversation events before the batch is committed.
+  // Coalesce observers, never the archive's own live reads or user actions.
+  const archives = new Map<string, Set<string>>();
+  function beginArchive(goal: string) {
+    if (archives.has(goal)) throw Error('本目标正在归档。');
+    const deferred = new Set<string>();
+    archives.set(goal, deferred);
+    return () => {
+      archives.delete(goal);
+      for (const id of deferred) wakeJob(id);
+    };
+  }
+  function deferObservation(job: Job) {
+    const deferred = archives.get(job.goal);
+    if (!deferred) return false;
+    deferred.add(job.id);
+    return true;
+  }
   async function progress(job: Job, port?: AssistantPort) {
-    await advance({ store: execution, goals, port: port ?? (await ready()), scopes, names, descriptions }, job, review);
+    if (deferObservation(job)) return;
+    await advance({
+      store: execution, goals, port: port ?? (await ready()), scopes, names, descriptions,
+      beginArchive, deferObservation,
+    }, job, review);
   }
   function wakeJob(id: string) {
     if (!running) return;
@@ -323,6 +345,22 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       running = true;
       core.resume();
       wake();
+    },
+    // Normal host handoff only. Stop launching work but let an active reply
+    // commit its durable relay. Do not wait for unrelated goal reviews.
+    async drain(timeoutMs = 8000) {
+      running = false;
+      const front = [active.get('answer'), active.get('decision')].filter(Boolean);
+      if (!front.length) return;
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(front),
+          new Promise<void>(resolve => { timer = setTimeout(resolve, timeoutMs); }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
     },
     stop() {
       running = false;

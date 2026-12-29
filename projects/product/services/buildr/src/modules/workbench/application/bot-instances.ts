@@ -4,7 +4,7 @@ import { workTaskError, workTaskId } from './development-workbench.ts';
 import type { createAssistant } from './assistant.ts';
 import type { Goals } from './assistant-contract.ts';
 
-export type Bot = { assistant: ReturnType<typeof createAssistant>; goals: Goals };
+export type Bot = { assistant: ReturnType<typeof createAssistant> & { drain?(): Promise<void> }; goals: Goals };
 export type Bots = ReturnType<typeof botInstances>;
 
 /** The directory is the registration. There are no user-defined types or mutable aliases. */
@@ -77,6 +77,10 @@ export function botInstances(dataRoot: () => string, build: (root: () => string,
           console.warn('助手实例恢复失败，请在对应助手中核对。');
         }
       }
+    },
+    async drain() {
+      running = false;
+      await Promise.all([...instances.values()].map(bot => bot.assistant.drain?.()));
     },
     stop() {
       running = false;

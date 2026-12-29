@@ -87,6 +87,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     return v;
   }
   let writing = false;
+  const release = host.beginArchive?.(first.goal);
   try {
     guard();
     const views = await Promise.all(sessions.map(check));
@@ -152,5 +153,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
         }
       }
     return `未确认目标归档。${diagnostic(error)}${uncertain ? '部分会话状态待核对，未重放。' : ''}`;
+  } finally {
+    release?.();
   }
 }

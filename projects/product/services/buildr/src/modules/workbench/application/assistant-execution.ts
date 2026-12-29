@@ -421,6 +421,8 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
       if (complete.revision !== view.revision) return;
       view.entries = complete.entries;
     }
+    // The read can have crossed the start of a sibling's archive writes.
+    if (host.deferObservation?.(job)) return;
     const run = view.run;
     if (!run) return;
     if (job.cleanup) {
@@ -527,6 +529,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
     }
     await review(host, job);
   } catch (error) {
+    if (host.deferObservation?.(job)) return;
     if (store.get(job.id).version !== job.version) return;
     const text = diagnostic(error);
     if (job.cleanup && !['sending','unknown','queued'].includes(job.phase) && ++job.failures >= 3)

@@ -126,6 +126,7 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
     } catch { console.warn('旧智能体接入清理未完成，其他功能可继续使用。'); }
   }, closeResources: async () => {
     registry.provide(WORKBENCH_APPLICATION).assistant.stop();
+    await registry.provide(WORKBENCH_APPLICATION).bots.drain();
     registry.provide(WORKBENCH_APPLICATION).bots.stop();
     await registry.provide(CODE_SOURCE_CONTROL_OBSERVATIONS).close();
     registry.provide(CODE_GENERATION_APPLICATION).close();

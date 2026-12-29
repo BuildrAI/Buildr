@@ -91,3 +91,22 @@ export function botCapacity() {
   }
   return bind;
 }
+
+// Each batch gets a fresh port. Local queueing is not a submission. Keep the
+// checkpoint out of the Harness payload and never claim an in-turn steer.
+export function scheduledPort(port: AssistantPort, limit: ReturnType<typeof botCapacity>): AssistantPort {
+  let pending: { run: string; claim(): void } | undefined;
+  return {
+    ...port,
+    onSubmit(run, claim) { pending = { run, claim }; },
+    generate: limit(request => {
+      if (pending && !request.restricted?.steerRun) {
+        if (pending.run !== request.runId) throw Error('生成批次已变化。');
+        pending.claim();
+        pending = undefined;
+      }
+      return port.generate(request);
+    }),
+    generateBackground: limit(port.generate, 'receipt'),
+  };
+}

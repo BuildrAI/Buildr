@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react';
 import { Alert } from 'antd';
 import { Link } from 'react-router-dom';
-import { api } from '../../../api';
+import { taskApi } from '../api/task-api';
 import { WorkspaceViewActiveContext } from '../../../app/pageTabs';
 import { useCindyEmbed, withCindyEmbed } from '../../../app/cindy-embed';
 import { taskStatusLabel } from '../../../lib/taskLabels';
@@ -18,12 +18,9 @@ export function RelatedWorkbenchTasks({ workspaceId, taskId, refreshToken }: {
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
-    const query = new URLSearchParams({ workspaceId, taskId });
-    void api('/api/v1/development-workbench/formal-task-links?' + query, {
-      signal: controller.signal, headers: { 'x-buildr-session': '' },
-    }).then(result => {
+    void taskApi.relatedWorkbenchTasks(workspaceId, taskId, { signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
-      setTasks((result as { tasks: WorkbenchTask[] }).tasks);
+      setTasks(result.tasks);
       setError('');
     }).catch(cause => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '读取失败，请刷新任务。');

@@ -50,7 +50,10 @@ export function checkpoint(port: AssistantPort, store: AssistantStore, stamp: nu
   if (!store.lane) return port;
   return { ...port, generate: request => {
     request.signal.throwIfAborted();
-    requireThat(store.claimGeneration(stamp, batch, request.runId), '消息状态已变化，未重新发送。', 409);
+    port.lifetime?.throwIfAborted();
+    const claim = () => requireThat(store.claimGeneration(stamp, batch, request.runId), '消息状态已变化，未重新发送。', 409);
+    if (port.onSubmit) port.onSubmit(request.runId, claim);
+    else claim();
     return port.generate(request);
   } };
 }
@@ -130,9 +133,13 @@ export async function publishAnswer(store: AssistantStore, goals: Goals, port: A
 export async function planFailure(store: AssistantStore, port: AssistantPort, stamp: number, batch: Event[],
   error: unknown, activeModel?: CatalogModel, answer?: string) {
   const first = batch[0]!, input = first.input!;
+  // Leave unclaimed input pending for the next host, never clear a sent run.
+  if (port.lifetime?.aborted && !first.inFlight && !first.steering) return;
   if (store.lane === 'answer') delete first.answered;
   first.failures = (first.failures ?? 0) + 1;
-  const reason = diagnostic(error);
+  const reason = port.lifetime?.aborted && first.inFlight
+    ? `服务切换或关闭时${first.answered ? '决策' : '答复'}中断，结果未确认，未自动重发。`
+    : diagnostic(error);
   const code = String((error as { code?: string })?.code ?? '');
   const status = (error as { status?: number })?.status;
   console.warn(
@@ -148,7 +155,7 @@ export async function planFailure(store: AssistantStore, port: AssistantPort, st
   );
   // Only tool-free generation can produce these codes; never retry an execution receipt.
   const transient = code === 'model_rate_limited' || code === 'model_service_unavailable';
-  const unknown = !!store.lane && (code === 'agent_operation_result_unknown' || code === 'agent_session_unconfirmed' ||
+  const unknown = !!store.lane && ((!!first.inFlight && port.lifetime?.aborted) || code === 'agent_operation_result_unknown' || code === 'agent_session_unconfirmed' ||
     (error instanceof Error && ['AbortError','TimeoutError'].includes(error.name)) || (!!first.inFlight && !code));
   const stop = unknown || first.failures >= (transient ? 5 : 3) || status === 409 ||
     code === 'model_access_denied' || code === 'model_quota_exhausted';

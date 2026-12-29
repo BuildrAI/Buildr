@@ -37,6 +37,8 @@ export type Host = {
   store: AssistantStore;
   goals: Goals;
   port: AssistantPort;
+  beginArchive?(goal: string): () => void;
+  deferObservation?(job: Job): boolean;
   scopes(): string[];
   names(): Record<string, string>;
   descriptions(): Record<string, string>;
@@ -907,6 +909,13 @@ export async function reviewGoal(host: Host, trigger: Job) {
   } catch (error) {
     if (store.get(leader.id).version !== leader.version || store.inbox().stamp !== inbox.stamp ||
         goals.read(goal.id).revision !== goal.revision) return;
+    if (store.lane === 'execution' && (
+      port.lifetime?.aborted || (error as { code?: string }).code === 'agent_operation_result_unknown' ||
+      (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name))
+    )) {
+      const reason = '复核中断，结果未确认。原执行回报已保留，未自动重发。请在任务详情核对后选择「重新复核」。';
+      return finish(false, reason, undefined, [], reason);
+    }
     leader.failures++;
     if (leader.failures >= 3 || (error as { status?: number }).status === 409)
       return unavailable(`复核未完成。${diagnostic(error)} 请核对原结果。`);

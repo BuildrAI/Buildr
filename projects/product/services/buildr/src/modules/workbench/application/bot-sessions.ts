@@ -72,7 +72,8 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
         let closed = false;
         const append = async () => {
           const { stamp, events } = decisions.inbox();
-          if (closed || failed || current.some((e, i) => events[i]?.id !== e.id)) return;
+          if (closed || failed || current[0]?.inFlight !== request.runId ||
+              current.some((e, i) => events[i]?.id !== e.id)) return;
           const group = batchOf(events);
           for (const next of group.slice(current.length)) {
             if (
@@ -137,6 +138,7 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
     return {
       ...port,
       instance,
+      lifetime: signal,
       generate,
       onSteerSupport: (available) => {
         canSteer = available;

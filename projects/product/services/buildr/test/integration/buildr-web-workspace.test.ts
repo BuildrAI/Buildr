@@ -78,13 +78,18 @@ test('React App 路由覆盖 workspace 深链并回退未知路径', () => {
 });
 
 test('API client 通过 LocalSessionAdapter 为写请求附加 session，并拒绝 filesystem path 字段语义', () => {
-  const client: any = read('../buildr-web/src/api/client.ts');
+  const scoped = read('../buildr-web/src/api/client.ts');
+  const client = read('../buildr-harness-web/src/api/client.ts');
+  assert.match(scoped, /createApiClient as createLocalApiClient.*buildr-harness-web\/src\/http\.ts/);
+  assert.match(scoped, /createLocalApiClient\(options\)/);
+  assert.match(scoped, /client\(scopedResource\(resource, options\), init\)/);
+  assert.doesNotMatch(scoped, /document\.|querySelector|\bfetch\(/);
   const adapter: any = read('../buildr-web/src/api/LocalSessionAdapter.ts');
   const session: any = read('src/web/http/session.ts');
   assert.match(adapter, /x-buildr-session/);
   assert.match(adapter, /meta\[name="buildr-session"\]/);
   assert.match(client, /sessionAdapter\.writeHeaders/);
-  assert.match(client, /if \(init\.body[\s\S]{0,160}?\['GET', 'HEAD'\]\.includes[\s\S]{0,160}?sessionAdapter\.writeHeaders\(\)/);
+  assert.match(client, /if \(\s*init\.body[\s\S]{0,160}?\['GET', 'HEAD'\]\.includes[\s\S]{0,160}?sessionAdapter\.writeHeaders\(\)/);
   assert.match(client, /error\.code = body\.error\?\.code/);
   assert.match(client, /error\.details = body\.error\?\.details/);
   assert.doesNotMatch(client, /document\.|querySelector/);
