@@ -919,7 +919,7 @@ artifacts:
     kind: document
     path: knowledge/docs/flows/agent-bot-v2.md
     objects: [bot-development-mode]
-    sources: [assistant-product-spec, bot-v2-scheduler, bot-v2-sessions, assistant-surface]
+    sources: [assistant-product-spec, bot-v2-spec, bot-v2-scheduler, bot-v2-sessions, assistant-surface]
   - id: development-bot-handoff-architecture
     title: Buildr Agent Bot：从主聊到执行
     kind: diagram
@@ -1646,6 +1646,11 @@ sources:
     kind: spec
     path: openspec/specs/agent-bot/spec.md
     summary: 目标与执行任务的关系、授权范围、跟进及交付边界。
+  - id: bot-v2-spec
+    title: V2 实例、转述与受限会话
+    kind: spec
+    path: openspec/specs/agent-bot-v2/spec.md
+    summary: 核对工作归属、消息顺序、追加与恢复边界。
   - id: bot-v2-scheduler
     title: V2 实例内的答复、决策与执行调度
     kind: code
