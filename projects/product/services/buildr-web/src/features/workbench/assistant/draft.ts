@@ -128,5 +128,5 @@ export async function restoreFiles(refs: FileRef[], load = readFiles, suffix = '
       transient = true;
     }
   }
-  return {available: refs.flatMap(ref => recovered.get(suffix + ref.id) ?? []), missing, transient};
+  return {available: refs.flatMap(ref => recovered.get(ref.id) ?? []), missing, transient};
 }

@@ -293,3 +293,12 @@ test('未恢复附件与正常草稿分开；刷新不再循环读取，移除�
   saveDraft('test',{text:'',review:false,files:[]});
   assert.equal(storage.size,0);
 });
+
+test('V2 draft storage scopes keys, not recovered file identities', async () => {
+  const ref = {id:'original', name:'notes.txt', size:1, mimeType:'text/plain'};
+  const result = await restoreFiles([ref], async (_refs, suffix) => {
+    assert.equal(suffix, ':v2:owner');
+    return {available:[{...ref, file:new File(['x'],ref.name)}], missing:[]};
+  }, ':v2:owner');
+  assert.equal(await result.available[0].file.text(), 'x');
+});

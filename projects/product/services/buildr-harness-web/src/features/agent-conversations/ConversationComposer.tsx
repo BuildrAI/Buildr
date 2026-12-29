@@ -6,6 +6,7 @@ import { conversationAttachmentAccept } from './conversation-images.ts';
 
 type Props = {
   images: Omit<DraftImage, 'revision'>[];
+  attachmentMenu?: ComponentProps<typeof ConversationImageInput>['attachmentMenu'];
   attachmentAccept?: string;
   addLabel?: string;
   showAdd?: boolean;
@@ -21,11 +22,11 @@ type Props = {
 };
 
 /** Shared composition surface; its caller owns upload, submission and execution effects. */
-export function ConversationComposer({ images, attachmentAccept=conversationAttachmentAccept, addLabel, showAdd=true, materialDisabled, addDisabled, uploading, input, access, execution, onAdd, onRemove, onBlocked }: Props) {
+export function ConversationComposer({ images, attachmentMenu, attachmentAccept=conversationAttachmentAccept, addLabel, showAdd=true, materialDisabled, addDisabled, uploading, input, access, execution, onAdd, onRemove, onBlocked }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   const showToolbar = showAdd || Boolean(access) || Boolean(execution);
   const showAccess = showAdd || Boolean(access);
-  return <ConversationImageInput images={images} disabled={materialDisabled} onAdd={onAdd} onRemove={onRemove} onBlocked={onBlocked}>
+  return <ConversationImageInput attachmentMenu={attachmentMenu} images={images} disabled={materialDisabled} onAdd={onAdd} onRemove={onRemove} onBlocked={onBlocked}>
     <Input.TextArea {...input} />
     {showToolbar && <div className="ac-compose-toolbar">
       {showAccess && <div className="ac-compose-access">

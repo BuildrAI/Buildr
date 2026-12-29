@@ -26,7 +26,7 @@ export function copiedBubble(data: DataTransfer, get:Get) {
     return { text: source.text, files };
   };
 }
-async function png(file: File) {
+export async function png(file: File) {
   const bitmap = await createImageBitmap(file);
   try {
     const canvas = document.createElement('canvas');

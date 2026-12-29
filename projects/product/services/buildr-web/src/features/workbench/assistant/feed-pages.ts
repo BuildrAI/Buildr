@@ -73,3 +73,8 @@ export function followFeed(options: {
   }
   return poll;
 }
+
+export function firstNewOutput(page: Page, tail: number | undefined) {
+  if (tail === undefined) return;
+  return page.messages.find(message => message.seq > tail && message.role === 'assistant')?.id;
+}

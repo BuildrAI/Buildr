@@ -2,7 +2,7 @@ import {useBot} from './BotPicker';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { type State } from './api';
-import { alignFeed, observeFeedLayout, trackFeedScroll } from './feed-scroll';
+import { atFeedBottom, alignFeed, observeFeedLayout, trackFeedScroll } from './feed-scroll';
 import { locateFeed, type Destination, mergeFeed, type Page } from './feed-pages';
 
 function highlightMessage(node: HTMLElement) {
@@ -20,7 +20,11 @@ function highlightMessage(node: HTMLElement) {
 }
 
 export function useAssistantFeed(state: State, active: boolean) {
-  const {get}=useBot();
+  const {get, id}=useBot();
+  const [showLatest, setShowLatest] = useState(false);
+  function updateLatest(el: HTMLElement) {
+    if (id && el.clientHeight) setShowLatest(!atFeedBottom(el));
+  }
   const scroll = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const position = useRef({ following: true, top: 0 });
@@ -72,6 +76,7 @@ export function useAssistantFeed(state: State, active: boolean) {
       if (!node) return setHint('原消息已不可用。');
       node.scrollIntoView({ block: node.offsetHeight > scroll.current!.clientHeight ? 'start' : 'center', behavior: 'instant' });
       position.current.top = scroll.current!.scrollTop;
+      updateLatest(scroll.current!);
       highlight.current?.cancel();
       const animation = highlightMessage(node);
       highlight.current = animation;
@@ -133,7 +138,7 @@ export function useAssistantFeed(state: State, active: boolean) {
   useLayoutEffect(() => {
     const el = scroll.current;
     if (!active || !el || !content.current) return;
-    return observeFeedLayout(el, content.current, position.current);
+    return observeFeedLayout(el, content.current, position.current, () => updateLatest(el));
   }, [active]);
 
   const tail = page.messages.at(-1)?.seq;
@@ -154,18 +159,22 @@ export function useAssistantFeed(state: State, active: boolean) {
   function onScroll() {
     const el = scroll.current;
     if (!active || !el?.clientHeight) return;
-    const up = trackFeedScroll(el, position.current);
+    const up = trackFeedScroll(el, position.current, !!id);
+    updateLatest(el);
     if (up && !failed && el.scrollTop <= el.clientHeight) void load();
   }
   function resumeFollowing() {
     position.current.following = true;
     const el = scroll.current;
-    if (active && el) alignFeed(el, position.current);
+    if (active && el) {
+      alignFeed(el, position.current);
+      updateLatest(el);
+    }
   }
   function pauseFollowing(){
     const following = position.current.following;
     position.current.following = false;
     return following;
   }
-  return { pauseFollowing, jump, revealed, hint, scroll, content, onScroll, resumeFollowing, events: page.messages, failed, retry: load };
+  return { showLatest, pauseFollowing, jump, revealed, hint, scroll, content, onScroll, resumeFollowing, events: page.messages, failed, retry: load };
 }

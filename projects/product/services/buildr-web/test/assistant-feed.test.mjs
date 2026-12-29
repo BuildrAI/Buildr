@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
+import { firstNewOutput, mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
 import { observeFeedLayout, trackFeedScroll } from '../src/features/workbench/assistant/feed-scroll.ts';
 
 const page = (...ids) => ({ earlier: ids[0] !== 1, messages: ids.map((seq) => ({ seq })) });
@@ -167,4 +167,31 @@ test('变化通知未带状态时补读，断联由定时查询接续而非重�
   assert.equal(reads[2].snapshot,undefined);
   reads[2].resolve('reconnected'); await Promise.resolve();
   assert.equal(waits.at(-1).revision,'reconnected');
+});
+
+test('NEW starts at the first new assistant output, not user input or internal notices', () => {
+  const feed = { messages: ['assistant', 'user', 'notice', 'assistant', 'assistant'].map(
+    (role, i) => ({ role, seq: i + 1, id: `m${i + 1}` })) };
+  assert.equal(firstNewOutput(feed, undefined), undefined);
+  assert.equal(firstNewOutput(feed, 0), 'm1');
+  assert.equal(firstNewOutput(feed, 1), 'm4');
+  assert.equal(firstNewOutput(feed, 5), undefined);
+});
+
+test('V2 history stays paused even when scrolling down close to the bottom', t => {
+  const { view, position, resize } = feedLayout(t);
+  view.scrollHeight = 3000;
+  resize();
+  view.scrollTop -= 120;
+  trackFeedScroll(view, position, true);
+  view.scrollTop += 100;
+  trackFeedScroll(view, position, true);
+  view.scrollHeight += 200;
+  resize();
+  assert.equal(view.scrollTop, 2155);
+  view.scrollTop = view.scrollHeight;
+  trackFeedScroll(view, position, true);
+  view.scrollHeight += 100;
+  resize();
+  assert.equal(view.scrollTop, 2475);
 });

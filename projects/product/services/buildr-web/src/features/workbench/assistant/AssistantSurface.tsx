@@ -10,12 +10,15 @@ import { checkReceipt, queued } from './outbox';
 import { useOutbox } from './useOutbox';
 import { observeRead, outage } from './recovery';
 import { AssistantReply, ReadingPreview, type Preview } from './AssistantReply';
+import { copyDraftFile, pastedDraftFile } from './draft-clipboard';
+import { useNewOutput, readTail } from './useNewOutput';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Input, Modal, Popover } from 'antd';
 import {
   AimOutlined,
+  ArrowDownOutlined,
   ArrowLeftOutlined,
   ArrowUpOutlined,
   BarChartOutlined,
@@ -286,7 +289,8 @@ export function useAssistantSurface(
 
   const visible = viewState.active && host.open && host.full;
   const generation = useRef(0);
-  const lastSeen = useRef<number | undefined>(undefined);
+  const [initialTail] = useState(() => id ? readTail(profile) : undefined);
+  const lastSeen = useRef(initialTail);
   const connection = useMemo(()=>outage(visible?'state':'bindings',fail,reconnecting),[visible]);
   const activityRevision = useRef<string | undefined>(undefined);
   const refreshing=useRef<AbortController|null>(null);
@@ -544,8 +548,9 @@ function Assistant({
   const [preview, openPreview] = useState<Preview>();
   const followed = useRef(false);
   const [readingTail, markTail] = useState<number>();
-  const { pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
+  const { showLatest, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
     useAssistantFeed(state, active);
+  const newOutput = useNewOutput(botId ? profile : '', active, jobsLoaded ? state : undefined);
   const unread = readingTail !== undefined && events.some(e => (e.role !== 'notice' || e.visible) && e.seq > readingTail);
   const [continuing, resume] = useState(saved.continuing);
   const [recent, remember] = useState<{ message: string; index: number; title: string }>();
@@ -685,6 +690,39 @@ function Assistant({
         models.find((m) => m.chat && m.images) ??
         models.find((m) => m.chat && !image))
       : undefined;
+  function removeFile(id: string) {
+    delete staged.current[id];
+    void post('discard', { id }).catch((e) => e instanceof PendingOperation ? setUnconfirmed(pendingOperations()) : fail(problem(e)));
+    attach(prev => prev.filter(f => f.id !== id));
+    fail('');
+  }
+  async function transferFile(id: string, cut: boolean) {
+    const item = files.find(f => f.id === id);
+    if (!item || busy || inFlight.current) return;
+    inFlight.current = true;
+    prepare(true);
+    try {
+      await copyDraftFile(item);
+      if (cut) removeFile(id);
+      else fail('');
+    } catch {
+      fail('无法写入剪贴板，附件已保留。');
+    } finally {
+      inFlight.current = false;
+      prepare(false);
+      requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus({preventScroll:true}));
+    }
+  }
+  async function pasteFile(file: Promise<File>) {
+    prepare(true);
+    try {
+      await acceptFiles([await file]);
+    } catch {
+      fail('无法读取剪贴板附件，请检查剪贴板权限。');
+    } finally {
+      prepare(false);
+    }
+  }
   const acceptFiles = async (added: File[]) => {
     const incoming = added.map((file) => ({
       file,
@@ -959,6 +997,7 @@ function Assistant({
             .filter((event) => event.id === revealed || event.visible || event.role !== 'notice' || (!event.task && !event.goal))
             .map((event) => (
               <div key={event.id} data-message-id={event.id} className={'bubble-row ' + event.role}>
+                {event.id === newOutput && <div className="bot-new-output" role="separator" aria-label="新消息">NEW</div>}
                 <article className={'bot-message ' + event.role}>
                   {event.goalReference && (
                     <button type="button" className="bot-quote" title="查看引用目标" onClick={() => {
@@ -1037,7 +1076,7 @@ function Assistant({
           setReply({ id: preview.message, summary: preview.item.title, readingIndex: preview.index });
           closeReading();
         }} />}
-      {!preview && unread && <Button onClick={() => { markTail(undefined); resumeFollowing(); }}>查看新消息 ↓</Button>}
+      {!botId && !preview && unread && <Button onClick={() => { markTail(undefined); resumeFollowing(); }}>查看新消息 ↓</Button>}
       {cards.length > 0 && (
         <div className="bot-requests">
           {cards.map(({item, request, key}) => (
@@ -1078,24 +1117,38 @@ function Assistant({
       )}
       {unconfirmed > 0 && <Alert type="warning" message={`${unconfirmed} 项操作结果尚未确认，正在核对回执，请勿重复操作。`} />}
       {issue && <Alert type="warning" message={issue} />}
-      {state.activity && !error && (
-        <div role="status" className="bot-activity">
-          {
-            {
+      {(botId || (state.activity && !error)) && (
+        <div className={botId ? 'bot-activity bot-activity-strip' : 'bot-activity'}>
+          <span role="status">
+            {!error && state.activity && {
               waiting: '等待处理…',
               thinking: '正在思考…',
               decision: '正在安排工作…',
               check: '正在核对结果…',
               answer: '正在生成回答…',
               report: '正在整理结果…',
-            }[state.activity]
-          }
+            }[state.activity]}
+          </span>
+          {botId && !preview && showLatest && (
+            <Button size="small" shape={unread ? 'round' : 'circle'} icon={<ArrowDownOutlined />}
+              title="返回底部" aria-label="返回底部"
+              onClick={() => { markTail(undefined); resumeFollowing(); }}>
+              {unread ? '查看新消息' : null}
+            </Button>
+          )}
         </div>
       )}
       <div
         className="bot-composer"
         onPasteCapture={(e) => {
           if (!(e.target instanceof HTMLTextAreaElement) || busy) return;
+          const file = botId && pastedDraftFile(e.clipboardData);
+          if (file) {
+            e.preventDefault();
+            e.stopPropagation();
+            void pasteFile(file);
+            return;
+          }
           const restore = copiedBubble(e.clipboardData, get);
           if (!restore) return;
           e.preventDefault();
@@ -1212,12 +1265,11 @@ function Assistant({
           attachmentAccept={assistantAttachmentAccept}
           onAdd={acceptFiles}
           onBlocked={() => fail('正在发送，请稍后再添加附件。')}
-          onRemove={(id) => {
-            delete staged.current[id];
-            void post('discard', { id }).catch((e) => e instanceof PendingOperation ? setUnconfirmed(pendingOperations()) : fail(problem(e)));
-            attach((prev) => prev.filter((f) => f.id !== id));
-            fail('');
-          }}
+          onRemove={removeFile}
+          attachmentMenu={botId ? id => ({
+            items: [{ key: 'cut', label: '剪切' }, { key: 'copy', label: '复制' }],
+            onClick: ({key}) => void transferFile(id, key === 'cut'),
+          }) : undefined}
           input={{
             'aria-label': '给助手发消息',
             variant: 'borderless',
