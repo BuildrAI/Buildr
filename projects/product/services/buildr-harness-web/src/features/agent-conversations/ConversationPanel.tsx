@@ -327,7 +327,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       context.setView('conversation');
     hadSurfaceSplit.current = !!(focusSplit && workSurface?.active && context.view==='history');
   },[focusSplit,workSurface?.active,context.full,context.view,context.setView]);
-  const showSurface = workSurface?.active && context.full && !showFocusSettings && (context.view !== 'history' || focusSplit);
+  const showSurface = workSurface?.active && (context.full || workSurface.displayInSidebar) && !showFocusSettings && (context.view !== 'history' || focusSplit);
   const showThread = showSurface && workSurface?.thread && chat?.workspaceId === workSurface.thread.workspaceId && chat?.id === workSurface.thread.conversationId;
   const threadSlot = showSurface ? workSurface?.threadSlot ?? null : null;
   const conversationVisible=(!showSurface || !!showThread)&&!showFocusSettings&&isConversationViewVisible(context.open,context.view,focusSplit);

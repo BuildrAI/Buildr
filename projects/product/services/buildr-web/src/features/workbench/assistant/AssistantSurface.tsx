@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { AssistantWorkArea } from '../../../app/AssistantWorkArea';
 import { DiscussionDialog, type DiscussionEntry } from './DiscussionDialog';
 import { atFeedBottom } from './feed-scroll';
 import { useBotObserver, BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
@@ -16,7 +18,7 @@ import { copyDraftFile, pastedDraftFile } from './draft-clipboard';
 import { useNewOutput, readTail } from './useNewOutput';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Input, Modal } from 'antd';
 import {
   AimOutlined,
@@ -245,7 +247,10 @@ export function useAssistantSurface(
   const [missingTaskNotice, setMissingTaskNotice] = useState('');
   const [threadSlot, setThreadSlot] = useState<HTMLElement | null>(null);
 
-  const visible = viewState.active && host.open && host.full;
+  const area = useContext(AssistantWorkArea);
+  const register = area?.register, reveal = area?.reveal;
+  const active = viewState.active && (!!area || (host.open && host.full));
+  const visible = active && (host.open || !!area?.selected);
   const generation = useRef(0);
   const [initialTail] = useState(() => id ? readTail(profile) : undefined);
   const lastSeen = useRef(initialTail);
@@ -340,6 +345,7 @@ export function useAssistantSurface(
   const openTask = useCallback(
     (job?: Job) => {
       setMissingTaskNotice('');
+      if (!job?.discussion) reveal?.();
       if (!job) {
         updateViewState(({ taskId: _taskId, thread: _thread, ...rest }) => rest);
         return;
@@ -361,11 +367,32 @@ export function useAssistantSurface(
         });
       }
     },
-    [host.openConversation, updateViewState],
+    [host.openConversation, updateViewState, reveal],
   );
 
   const activeThread =
     viewState.panelOpen && viewState.tab === 'tasks' ? viewState.thread : undefined;
+
+  const discussion = viewState.panelOpen && viewState.tab === 'tasks' &&
+    state.jobs.some(job => job.id === viewState.taskId && !!job.discussion);
+  const pendingCount = new Set(pendingCards(state.jobs).map(card => card.item.id)).size;
+  useLayoutEffect(() => {
+    if (!register) return;
+    register({
+      active, name, discussion, threadScope: activeThread?.workspaceId, waiting: pendingCount, ratioKey: assistantRatioStorageKey(profile),
+      tab: viewState.panelOpen ? viewState.tab : undefined,
+      select(tab) {
+        host.setOpen(true);
+        host.setView('conversation');
+        visit(true);
+        updateViewState(prev => ({...prev, active: true, panelOpen: true, tab}));
+        reveal?.();
+      },
+      hide() { updateViewState(prev => ({...prev, panelOpen: false})); },
+    });
+    return () => register(null);
+  }, [register, reveal, active, name, discussion, pendingCount, profile, viewState.panelOpen,
+      viewState.tab, activeThread?.workspaceId, host.setOpen, host.setView, updateViewState]);
 
   return {
     entry: (
@@ -376,10 +403,12 @@ export function useAssistantSurface(
       </>
     ),
     renderEntries: open => <BotPicker active={visible} name={name} waiting={waiting} open={open} />,
-    active: visible,
+    active,
+    displayInSidebar: !!area,
     open() {
       host.setOpen(true);
-      host.setFull(true);
+      if (!area) host.setFull(true);
+      else if (host.full && !active) reveal?.();
       updateViewState((prev) => ({ ...prev, active: true }));
       visit(true);
     },
@@ -392,7 +421,8 @@ export function useAssistantSurface(
     content: opened && (
       <Assistant
         outbox={outbox}
-        active={visible}
+        active={visible && host.open}
+        focused={discussion}
         currentWorkspace={_current}
         workspaces={workspaces.filter((w) => w.id !== '@default')}
         state={state}
@@ -423,6 +453,7 @@ type Props = {
   label: string;
   rename(value: string): void;
   active: boolean;
+  focused: boolean;
   currentWorkspace: string | null;
   workspaces: Workspace[];
   state: State;
@@ -444,6 +475,7 @@ function Assistant({
   label,
   rename,
   active,
+  focused,
   currentWorkspace,
   workspaces,
   state,
@@ -510,7 +542,8 @@ function Assistant({
   const [preview, openPreview] = useState<Preview>();
   const followed = useRef(false);
   const [readingTail, markTail] = useState<number>();
-  const focused = panelOpen && tab === 'tasks' && state.jobs.some(item => item.id === detailTaskId && !!item.discussion);
+  const area = useContext(AssistantWorkArea);
+  const reveal = area?.reveal;
   const readingChat = active && !focused;
   const { showLatest, awayFromBottom, placeUnread, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
     useAssistantFeed(state, readingChat);
@@ -610,8 +643,11 @@ function Assistant({
     if ((root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
   });
   const switchTab = useCallback(
-    (next: AssistantWorkbenchTab) => updateViewState((prev) => ({ ...prev, panelOpen: true, tab: next })),
-    [updateViewState],
+    (next: AssistantWorkbenchTab) => {
+      reveal?.();
+      updateViewState(prev => ({ ...prev, panelOpen: true, tab: next }));
+    },
+    [updateViewState, reveal],
   );
   const inspectGoal = useCallback(
     (nextGoalId?: string) => {
@@ -789,7 +825,7 @@ function Assistant({
     const surface = root.current;
     if (!active || !surface) return;
     // Choose the initial layout only once when no view state has been persisted yet.
-    if (!initialLayoutResolved.current) {
+    if (!area && !initialLayoutResolved.current) {
       const observer = new ResizeObserver(([entry]) => {
         const width = entry?.contentRect.width;
         if (!width) return;
@@ -925,7 +961,7 @@ function Assistant({
     perform(async () => {
       await post('control', { id: item.id, version: item.version, action, request, answer });
     });
-  const tasks = state.jobs.filter((j) => !!j.archived === archive).sort((a, b) => b.updated - a.updated);
+  const tasks = state.jobs.filter(j => !!j.archived === archive && (!area || !currentWorkspace || j.scope === currentWorkspace)).sort((a, b) => b.updated - a.updated);
   const cards = pendingCards(state.jobs);
   const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
   const chooseJob = async (item: Job) => {
@@ -995,9 +1031,10 @@ function Assistant({
           <Dropdown trigger={['click']} menu={{items: discussionMenu}}>
             <Button size="small" type="text" disabled={busy} aria-label="深度讨论" icon={<CommentOutlined aria-hidden />}>深度讨论</Button>
           </Dropdown>
-          {!panelOpen && (
-            <Button type="text" size="small" aria-label="目标" title="目标" icon={<AimOutlined />} onClick={() => setPanelOpen(true)} />
+          {(area ? !area.selected : !panelOpen) && (
+            <Button type="text" size="small" aria-label="目标" title="目标" icon={<AimOutlined />} onClick={() => area ? switchTab('goals') : setPanelOpen(true)} />
           )}
+          {area && !area.selected && area.headerAction}
           <Button
             type="text"
             id="assistant-settings"
@@ -1413,65 +1450,7 @@ function Assistant({
   };
 
   const workbenchTitle = name;
-  const workbenchPane = (
-    <aside className="bot-panel" aria-label={workbenchTitle}>
-      <header className="bot-bar bot-workbench-header">
-        <b title={workbenchTitle}><AimOutlined aria-hidden /> {workbenchTitle}</b>
-        <Button
-          className="bot-panel-close"
-          type="text"
-          size="small"
-          aria-label="收起目标"
-          title="收起目标"
-          icon={<CloseOutlined />}
-          onClick={() => setPanelOpen(false)}
-        />
-      </header>
-      <div role="tablist" aria-label={workbenchTitle} className="goal-tabs bot-workbench-tabs">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'goals'}
-          onClick={() => switchTab('goals')}
-        >
-          目标
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'tasks'}
-          onClick={() => switchTab('tasks')}
-        >
-          任务
-          {waitingTaskCount > 0 && <small>{waitingTaskCount}</small>}
-        </button>
-      </div>
-      <div className="bot-workbench-body" hidden={tab !== 'goals'} role="tabpanel" aria-label="目标">
-        <GoalPanel
-          jump={id => locate({ id })}
-          busy={busy}
-          setReferencing={setReferencing}
-          id={viewGoal}
-          inspect={inspectGoal}
-          jobs={state.jobs}
-          messages={events}
-          focus={openTask}
-          open={openTask}
-          workspaces={workspaces}
-          target={(next, materialId, independent) => {
-            if (materialId && files.length) return fail('请先移除待发送附件。');
-            select(next);
-            resume(undefined);
-            setReview(!!independent);
-            refer(materialId);
-            if (viewGoal && (root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
-            requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
-          }}
-          onUpdated={(next) => {
-            if (next.id === goal?.id) select(['active', 'todo'].includes(next.status) ? next : undefined);
-          }}
-        />
-      </div>
+  const taskPane = (
       <div className="bot-workbench-body" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
@@ -1548,6 +1527,7 @@ function Assistant({
           </div>
           {focused && detailJob && <div className="bot-discussion-bar">
             <Button type="text" size="small" aria-label="返回主聊" icon={<ArrowLeftOutlined aria-hidden />} onClick={returnToChat}>返回主聊</Button>
+            {area?.headerAction}
             <small>{detailJob.discussion?.handedOff ? '已交办 · 在主聊查看进展' : '讨论内容不自动同步到主聊'}</small>
             {!detailJob.discussion?.handedOff && !detailJob.archived && <Button type="primary" size="small"
               disabled={busy || detailJob.phase !== 'restored' || !!unconfirmed}
@@ -1596,17 +1576,83 @@ function Assistant({
           </div>
         </div>
       </div>
+  );
+  const workbenchPane = (
+    <aside className="bot-panel" aria-label={workbenchTitle}>
+      {!area && <><header className="bot-bar bot-workbench-header">
+        <b title={workbenchTitle}><AimOutlined aria-hidden /> {workbenchTitle}</b>
+        <Button
+          className="bot-panel-close"
+          type="text"
+          size="small"
+          aria-label="收起目标"
+          title="收起目标"
+          icon={<CloseOutlined />}
+          onClick={() => setPanelOpen(false)}
+        />
+      </header>
+      <div role="tablist" aria-label={workbenchTitle} className="goal-tabs bot-workbench-tabs">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'goals'}
+          onClick={() => switchTab('goals')}
+        >
+          目标
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'tasks'}
+          onClick={() => switchTab('tasks')}
+        >
+          任务
+          {waitingTaskCount > 0 && <small>{waitingTaskCount}</small>}
+        </button>
+      </div></>}
+      <div className="bot-workbench-body" hidden={tab !== 'goals'} role="tabpanel" aria-label="目标">
+        <GoalPanel
+          scope={area ? currentWorkspace : null}
+          jump={id => locate({ id })}
+          busy={busy}
+          setReferencing={setReferencing}
+          id={viewGoal}
+          inspect={inspectGoal}
+          jobs={state.jobs}
+          messages={events}
+          focus={openTask}
+          open={openTask}
+          workspaces={workspaces}
+          target={(next, materialId, independent) => {
+            if (materialId && files.length) return fail('请先移除待发送附件。');
+            select(next);
+            resume(undefined);
+            setReview(!!independent);
+            refer(materialId);
+            if (viewGoal && (root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
+            requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
+          }}
+          onUpdated={(next) => {
+            if (next.id === goal?.id) select(['active', 'todo'].includes(next.status) ? next : undefined);
+          }}
+        />
+      </div>
+      {(!area || !focused) && taskPane}
     </aside>
   );
 
   return (
     <div
-      className={'bot-work' + (panelOpen ? ' with-panel' : '') + (tab === 'tasks' && detailTaskId ? ' with-task-detail' : '')}
+      className={'bot-work' + (!area && panelOpen ? ' with-panel' : '') + (tab === 'tasks' && detailTaskId ? ' with-task-detail' : '')}
       ref={root}
       aria-label="助手模式"
     >
       {hint && <small className="bot-locate-status" role="status">{hint}</small>}
-      <ResizablePanels
+      {area ? <>
+        <div className="bot-primary" hidden={focused}>{mainPane}</div>
+        {focused && <aside className="bot-panel" aria-label="深度讨论">{taskPane}</aside>}
+        {area.target && createPortal(workbenchPane, area.target)}
+      </> : <ResizablePanels
         className="bot-split"
         direction="horizontal"
         initialRatio={ASSISTANT_DEFAULT_RATIO}
@@ -1618,7 +1664,7 @@ function Assistant({
         separatorLabel="调整助手与目标宽度"
         first={mainPane}
         second={workbenchPane}
-      />
+      />}
       {discussion && <DiscussionDialog entry={discussion} workspaces={workspaces} busy={busy}
         error={unconfirmed ? '正在核对上次操作，请勿重复提交。' : issue}
         close={() => { if (!busy) { setDiscussion(undefined); fail(''); } }} submit={submitDiscussion} />}

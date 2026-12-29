@@ -1,20 +1,25 @@
 import {useReloadField, useReloadView} from '../lib/reload-view';
-import {useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {useLocation, useNavigate, type Location} from 'react-router-dom';
 import {Button} from 'antd';
-import {ApartmentOutlined, CloseOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
+import {AimOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
+import {FOCUS_SPLIT_MIN_PANEL_WIDTH} from '../../../buildr-harness-web/src/conversation';
 import {WorkspacePanelIcon} from '../../../buildr-harness-web/src/shell';
+import {ResizablePanels} from '../components/ResizablePanels';
 import {useAgentConversations} from '../features/harness-ui/AgentConversationsContext';
+import {ASSISTANT_DEFAULT_RATIO} from '../features/workbench/assistant/assistant-view-state';
+import {AssistantWorkArea, type AssistantDock} from './AssistantWorkArea';
+import {canUseFiles, moduleDestination, moduleForPath, modules, restoredTabs, type AreaView, type WorkModule} from './work-area';
 import {withCindyEmbed} from './cindy-embed';
 import {WorkEnvironmentVisibleContext} from './work-environment-visibility';
 import {toggleDesktopRightSidebar, useDesktopNativeSidebar} from './dsh-desktop';
 import './development-harness-shell.css';
 
 const tools = {
+  development: {title: '软件开发', icon: <CodeOutlined />},
   explorer: {title: '资源管理器', icon: <FolderOpenOutlined />},
   'source-control': {title: '源代码管理', icon: <ApartmentOutlined />},
 };
-type Tool = keyof typeof tools;
 type Mode = 'agent' | 'workbench' | 'workspace';
 type HeaderLayout = {mode: Mode; onModeChange(mode: Mode): void};
 
@@ -29,154 +34,158 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
 }) {
   const context = useAgentConversations();
   const location = useLocation(), navigate = useNavigate();
-  const [toolsOpen, setToolsOpen] = useReloadField<boolean>('agent:tools', false);
-  const [launcher, setLauncher] = useReloadField<boolean>('agent:launcher', true);
-  const savedTabs = useReloadView('agent:tabs', (): Tool[] => tabs);
-  const [tabs, setTabs] = useState<Tool[]>(() => Array.isArray(savedTabs)
-    ? savedTabs.filter((id): id is Tool => typeof id === 'string' && Object.hasOwn(tools, id)) : []);
-  const activeTool = useReloadView('agent:active', (): Tool | undefined => tool);
-  const [tool, setTool] = useState<Tool | undefined>(() => tabs.find(id => id === activeTool));
-  const management = useRef<Location | null>(null), toolLocations = useRef<Partial<Record<Tool, Location>>>({});
-  const previous = useRef(location);
-  const workspaceLocation = useRef<Location | null>(null);
-  const modeTransition = useRef(false);
-  const lastWorkspace = useRef(workspaceId);
-  const expectedToolRoute = useRef<string | null>(null);
   const desktopSidebar = useDesktopNativeSidebar();
-  const workbench = !workspaceOnly && context.open && context.full;
-  const workbenchRoute = location.pathname === '/development-workbench';
-  const effectiveToolsOpen = toolsOpen && !desktopSidebar;
-  const scopeId = context.conversation?.workspaceId;
-  const codePath = workspaceId ? `/workspaces/${workspaceId}/code/` : '';
-  const fileScopeReady = Boolean(workspaceId && (!scopeId || scopeId === workspaceId));
-  const routeTool = codePath && location.pathname.startsWith(codePath) ? Object.keys(tools).find(key => codePath + key === location.pathname) as Tool | undefined : undefined;
-  const showCode = workbench && effectiveToolsOpen && !launcher && fileScopeReady && Boolean(routeTool);
-  const showEngineering = !workbench || showCode;
+  const shared = !workspaceOnly && !desktopSidebar;
+  const agent = !workspaceOnly && context.open && context.full;
+  const legacyPage = location.pathname === '/development-workbench';
+  const workspaceLocation = useRef<Location | null>(null);
+  const current = moduleForPath(workspaceId, location.pathname);
+  const [expanded, expand] = useReloadField<boolean>('agent:tools', false);
+  const [view, setView] = useReloadField<AreaView>('work-area:view', agent ? 'assistant' : 'module');
+  const [assistant, register] = useState<AssistantDock | null>(null);
+  const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  const reveal = useCallback(() => {setView('assistant'); expand(false);}, [setView, expand]);
+  const launch = useCallback(() => {setView('launcher'); expand(true);}, [setView, expand]);
+  const assistantTab = shared && assistant?.active && !assistant.discussion && view === 'assistant' ? assistant.tab : undefined;
+  const open = !agent || (shared && (expanded || !!assistantTab));
+  const scope = assistant?.active ? assistant.threadScope : context.conversation?.workspaceId;
+  const filesReady = canUseFiles(workspaceId, scope, agent);
+  const allowed = (id: WorkModule) => id === 'development' || filesReady;
+  const home = shared && !assistantTab && (view === 'launcher' || !allowed(current));
+  const showEngineering = open && !home && !assistantTab;
 
+  // Keep locations in memory, scoped by actual workspace. Do not serialize router state (file opens,
+  // previews, etc.) as preferences or commit a tab change before the navigation guard accepts it.
+  const locations = useRef(new Map<string | null, Partial<Record<WorkModule, Location>>>());
+  const saved = useReloadView('work-area:tabs:' + workspaceId, (): WorkModule[] => tabs);
+  const [tabs, setTabs] = useState(() => restoredTabs(saved, workspaceId, current, view === 'launcher'));
+  const previous = useRef({location, workspaceId});
   useLayoutEffect(() => {
-    const changedWorkspace = lastWorkspace.current !== workspaceId;
-    const changedRoute = previous.current.pathname !== location.pathname || previous.current.search !== location.search;
-    previous.current = location;
-    const fromMode = modeTransition.current;
-    modeTransition.current = false;
-    if (!workbench && !workbenchRoute) workspaceLocation.current = location;
-    if (changedWorkspace) {
-      lastWorkspace.current = workspaceId;
-      management.current = null;
-      toolLocations.current = {};
-      expectedToolRoute.current = null;
-      setTabs([]);setTool(undefined);setLauncher(true);setToolsOpen(false);
-      context.setFull(false);
-      return;
-    }
-    if (!workbench) { management.current = location; expectedToolRoute.current = null; return; }
-    if (changedRoute && !fromMode && expectedToolRoute.current !== location.pathname && !(toolsOpen && routeTool)) {
-      management.current = location;
-      context.setFull(false);
-      return;
-    }
-    expectedToolRoute.current = null;
-    if (toolsOpen && !launcher && routeTool && !fromMode) {
-      toolLocations.current[routeTool] = location;
-      setTool(routeTool);
-      setTabs(old => old.includes(routeTool) ? old : [...old, routeTool]);
-    }
-  }, [location, workspaceId, workbench, workbenchRoute, toolsOpen, launcher, routeTool, context.setFull]);
+    if (!legacyPage) workspaceLocation.current = location;
+    const before = previous.current;
+    previous.current = {location, workspaceId};
+    const changedScope = workspaceId !== before.workspaceId;
+    if (changedScope) setTabs([current]);
+    if (!shared) return;
+    const pages = locations.current.get(workspaceId) ?? {};
+    pages[current] = location;
+    locations.current.set(workspaceId, pages);
+    if (before.location.key === location.key) return;
+    // Replacing the catalog's layout marker is not a new work object.
+    if (before.location.pathname === '/' && location.pathname === '/' &&
+        new URLSearchParams(before.location.search).get('catalog') === new URLSearchParams(location.search).get('catalog')) return;
+    setTabs(old => old.includes(current) ? old : [...old, current]);
+    // A remembered page may itself have come from a workspace selection. Reopening
+    // it within this scope is a module activation, not another scope change.
+    if (changedScope && location.state?.workAreaScope && view !== 'launcher') return;
+    setView('module');
+    if (agent) expand(true);
+  }, [agent, location, workspaceId, legacyPage, current, shared, view, setView, expand]);
 
-  // Keep the catalog as the underlying page. Replace only our mode parameter,
-  // without adding Back steps or losing the router's state and fragment.
   useEffect(() => {
     if (workspaceOnly || location.pathname !== '/' || window.location.search !== location.search) return;
     const params = new URLSearchParams(location.search);
     if (params.get('catalog') !== '1') return;
-    const focus = workbench ? 'agent' : null;
+    const focus = agent ? 'agent' : null;
     if (params.get('mode') === focus || (!focus && params.get('mode') !== 'agent')) return;
     if (focus) params.set('mode', focus);
     else params.delete('mode');
-    expectedToolRoute.current = location.pathname;
     navigate({pathname: location.pathname, search: params.toString(), hash: location.hash}, {replace: true, state: location.state});
-  }, [workspaceOnly, location, workbench, navigate]);
+  }, [workspaceOnly, location, agent, navigate]);
 
-  const go = (entry: Location) => {
-    expectedToolRoute.current = entry.pathname;
-    navigate(withCindyEmbed(entry.pathname + entry.search + entry.hash, workspaceOnly), {state: entry.state});
-  };
   const selectMode = (mode: Mode) => {
-    if (mode === 'workbench') {
-      if (workbench) context.setFull(false);
+    if (!workspaceOnly) {
+      context.setFull(mode === 'agent');
+    } else if (mode === 'workspace' && legacyPage) {
+      const last = workspaceLocation.current;
+      if (last) navigate(withCindyEmbed(last.pathname + last.search + last.hash, true), {state: last.state});
+      else navigate(withCindyEmbed('/?catalog=1', true));
+    }
+  };
+  const activate = (id: WorkModule) => {
+    if (!allowed(id)) return;
+    if (id === current) {
+      setTabs(old => old.includes(id) ? old : [...old, id]);
+      setView('module');
+      expand(true);
       return;
     }
-    if (mode === 'agent') {
-      if (workspaceOnly || workbench) return;
-      modeTransition.current = true;
-      management.current = location;
-      context.setFull(true);
-      const entry = tool && toolLocations.current[tool];
-      if (toolsOpen && !launcher && fileScopeReady && entry && entry.key !== location.key) go(entry);
-      return;
-    }
-    if (!workbench && !workbenchRoute) return;
-    modeTransition.current = true;
-    if (workbench) context.setFull(false);
-    const entry = workbench ? management.current : location;
-    if (entry?.pathname === '/development-workbench') {
-      if (workspaceLocation.current) go(workspaceLocation.current);
-      else navigate(withCindyEmbed('/?catalog=1', workspaceOnly));
-    } else if (entry && entry.key !== location.key && !(entry.pathname === '/' && location.pathname === '/')) {
-      go(entry);
-    }
+    const to = moduleDestination(workspaceId, id, locations.current.get(workspaceId)?.[id]);
+    if (to) navigate(to, {state: 'state' in to ? to.state : null});
   };
-  const activateTool = (id: Tool) => {
-    if (!fileScopeReady || !codePath) return;
-    setTabs(previous => previous.includes(id) ? previous : [...previous, id]);
-    setTool(id);setLauncher(false);
-    if (routeTool !== id) {
-      const entry = toolLocations.current[id];
-      if (entry) go(entry);
-      else { expectedToolRoute.current = codePath + id; navigate(codePath + id); }
-    }
+  const close = (id: WorkModule) => {
+    setTabs(old => old.filter(tab => tab !== id));
+    if (id === current && !assistantTab) launch();
   };
-  const closeTool = (id: Tool) => {
-    const next = tabs.filter(tab => tab !== id);
-    if (id === tool) {
-      const successor = next[Math.min(tabs.indexOf(id), next.length - 1)];
-      if (successor) activateTool(successor);
-      else {setTool(undefined);setLauncher(true);}
-    }
-    setTabs(next);
+  const collapse = () => {
+    if (assistantTab) assistant?.hide();
+    expand(false);
   };
-  const label = effectiveToolsOpen ? '收起对话工作区' : '打开对话工作区';
-  const headerAction = workbench ? (desktopSidebar
+  const title = (id: WorkModule) => id === 'development' && !workspaceId
+    ? legacyPage ? '目标管理' : '软件开发 · 空间目录' : tools[id].title;
+  const toggle = () => {
+    if (open) collapse();
+    else if (view === 'assistant') launch();
+    else expand(true);
+  };
+  const label = open ? '收起对话工作区' : '打开对话工作区';
+  const headerAction = agent ? (desktopSidebar
     ? <Button type="text" className="harness-workspace-toggle" title="切换 DSH 工作区侧栏" aria-label="切换 DSH 工作区侧栏"
       icon={<WorkspacePanelIcon open={false}/>} onClick={toggleDesktopRightSidebar} />
     : <Button type="text" className="harness-workspace-toggle" title={label} aria-label={label}
-      aria-expanded={effectiveToolsOpen} aria-controls="development-conversation-workspace" icon={<WorkspacePanelIcon open={effectiveToolsOpen}/>} onClick={() => setToolsOpen(open => !open)} />) : null;
+      aria-expanded={open} aria-controls="development-conversation-workspace" icon={<WorkspacePanelIcon open={open}/>}
+      onClick={toggle} />) : null;
 
-  return <div className={'development-work-environment-shell app-shell' + (workbench ? ' is-workbench' : ' is-workspace')
-    + (workspaceOnly ? ' is-workspace-only' : '') + (workbench && effectiveToolsOpen ? ' has-workbench-tools' : '') + (!context.open ? ' is-conversation-collapsed' : '') + (context.side === 'left' ? ' is-conversation-left' : '')}
+  // Make space for the history pane only while it is pinned; never save that temporary minimum.
+  const minChat = context.view === 'history' ? FOCUS_SPLIT_MIN_PANEL_WIDTH + 52 : 360;
+  const chat = <div className="development-conversation-slot" hidden={workspaceOnly}>
+    <AssistantWorkArea.Provider value={shared ? {target, selected: !!assistantTab, register, reveal, headerAction} : null}>
+      {conversation(headerAction)}
+    </AssistantWorkArea.Provider>
+  </div>;
+  const workArea = <section className="development-engineering-region" id="development-conversation-workspace"
+    aria-label={agent ? '对话工作区' : '工作台'} hidden={!open}>
+    {shared && <header className="harness-workspace-bar">
+      {assistant?.active && <div role="tablist" aria-label={assistant.name + '工作台'} className="bot-workbench-tabs">
+        <button type="button" role="tab" aria-selected={assistantTab === 'goals'} onClick={() => assistant.select('goals')}>目标</button>
+        <button type="button" role="tab" aria-selected={assistantTab === 'tasks'} onClick={() => assistant.select('tasks')}>任务{assistant.waiting > 0 && <small>{assistant.waiting}</small>}</button>
+      </div>}
+      <div className="harness-workspace-tabs" aria-label="已打开的工作区模块">{tabs.map(id => {
+        const active = showEngineering && id === current;
+        return <div key={id} className={'harness-workspace-tab' + (active ? ' is-active' : '')}>
+          <button type="button" className="development-tool-tab" disabled={!allowed(id)} aria-label={title(id)} aria-pressed={active}
+            onClick={() => activate(id)}>{tools[id].icon}<span>{title(id)}</span></button>
+          <Button type="text" size="small" aria-label={'关闭' + title(id) + '标签'} icon={<CloseOutlined/>} onClick={() => close(id)} />
+        </div>;
+      })}</div>
+      <Button className="harness-workspace-add" type="text" size="small" aria-label="打开工作区模块" title="打开工作区模块" aria-expanded={home} icon={<PlusOutlined/>} onClick={launch} />
+      {agent && <Button size="small" type="text" title={assistantTab ? '收起目标' : '收起工作区'} aria-label={assistantTab ? '收起目标' : '收起工作区'} icon={<CloseOutlined/>} onClick={collapse} />}
+    </header>}
+    {home && <div className="harness-workspace-home">
+      <h2>{workspaceName || (workspaceId ? '工作区' : '全部工作空间')}</h2>
+      <p>{!workspaceId ? '从目录选择工作空间后，即可浏览项目、文件和 Git 变更。' : filesReady ? '选择要查看的工作内容。' : '对话来源与当前空间不同。请切换工作空间，或进入「工作台」独立浏览文件和 Git。'}</p>
+      <nav aria-label="工作区内容">{modules.map(id => <button key={id} type="button" disabled={!allowed(id)} onClick={() => activate(id)}>
+        <span aria-hidden="true">{tools[id].icon}</span><strong>{title(id)}</strong>{tabs.includes(id) && <small>已打开</small>}
+      </button>)}
+        {assistant && !assistant.active && <button type="button" onClick={() => assistant.select('goals')}><AimOutlined/><strong>切到{assistant.name}</strong><small>目标与任务</small></button>}
+      </nav>
+    </div>}
+    <div className="development-assistant-slot" ref={setTarget} hidden={!assistantTab}/>
+    <div className="development-engineering-content" hidden={!showEngineering}>
+      <WorkEnvironmentVisibleContext.Provider value={showEngineering}>{children(showEngineering)}</WorkEnvironmentVisibleContext.Provider>
+    </div>
+  </section>;
+  const mode = workspaceOnly ? (legacyPage ? 'workbench' : 'workspace') : (agent ? 'agent' : 'workbench');
+  return <div className={'development-work-environment-shell app-shell' + (agent ? ' is-workbench' : ' is-workspace')
+    + (workspaceOnly ? ' is-workspace-only' : '') + (agent && open ? ' has-workbench-tools' : '')
+    + (assistantTab ? ' has-assistant-panel' : '') + (!context.open ? ' is-conversation-collapsed' : '') + (context.side === 'left' ? ' is-conversation-left' : '')}
     style={{'--development-conversation-width': `${context.width}px`} as CSSProperties}>
-    {header({mode: workbench ? 'agent' : workbenchRoute ? 'workbench' : 'workspace', onModeChange: selectMode})}
+    {header({mode, onModeChange: selectMode})}
     <div className="development-shell-body">
-      <div className="development-conversation-slot" hidden={workspaceOnly || (workbenchRoute && !workbench)}>{conversation(headerAction)}</div>
-      <section className="development-engineering-region" id="development-conversation-workspace" aria-label={workbench ? '对话工作区' : '工作空间管理'} hidden={workbench && !effectiveToolsOpen}>
-        {workbench && effectiveToolsOpen && <><header className="harness-workspace-bar">
-          {tabs.length ? <div className="harness-workspace-tabs" aria-label="已打开的工作区模块">{tabs.map(id => <div key={id} className={'harness-workspace-tab' + (!launcher && id === tool ? ' is-active' : '')}>
-            <button type="button" className="development-tool-tab" aria-label={tools[id].title} aria-pressed={!launcher && id === tool} onClick={() => activateTool(id)}>{tools[id].icon}<span>{tools[id].title}</span></button>
-            <Button type="text" size="small" aria-label={'关闭' + tools[id].title + '标签'} icon={<CloseOutlined/>} onClick={() => closeTool(id)} />
-          </div>)}</div> : <span className="harness-workspace-view-label">工作区</span>}
-          <Button className="harness-workspace-add" type="text" size="small" aria-label="打开工作区模块" title="打开工作区模块" aria-expanded={launcher} icon={<PlusOutlined/>} onClick={() => setLauncher(true)} />
-          {workspaceName && <span className="harness-workspace-location">{workspaceName}</span>}
-        </header>
-        {!showCode && <div className="harness-workspace-home">
-          <h2>对话工作区</h2><p>{fileScopeReady ? '在同一工作空间里浏览文件、查看变更。' : '请在顶栏选择与对话相同的工作空间。'}</p>
-          <nav aria-label="工作区内容">{(Object.keys(tools) as Tool[]).map(id => <button key={id} type="button" disabled={!fileScopeReady} onClick={() => activateTool(id)}>
-            <span aria-hidden="true">{tools[id].icon}</span><strong>{tools[id].title}</strong>{tabs.includes(id) && <small>已打开</small>}
-          </button>)}</nav>
-        </div>}</>}
-        <div className="development-engineering-content" hidden={!showEngineering}>
-          <WorkEnvironmentVisibleContext.Provider value={showEngineering}>{children(showEngineering)}</WorkEnvironmentVisibleContext.Provider>
-        </div>
-      </section>
+      <ResizablePanels className="work-area-split" first={chat} second={workArea} firstHidden={workspaceOnly} secondHidden={!open}
+        minFirst={minChat} minSecond={320} initialRatio={assistantTab ? ASSISTANT_DEFAULT_RATIO : 0.52}
+        storageKey={assistantTab ? assistant?.ratioKey : 'buildr.work-area.ratio'}
+        separatorLabel={assistantTab ? '调整助手与目标宽度' : '调整对话与工作区宽度'}/>
     </div>
   </div>;
 }

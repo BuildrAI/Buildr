@@ -23,10 +23,32 @@
 .development-conversation-slot .ac-collapsed-rail{background:var(--cindy-workspace-sidebar, #fff)}
 .is-workbench .development-conversation-slot{flex:1}
 .development-work-environment-shell .development-conversation-slot[hidden] { display: none; }
-.has-workbench-tools .development-engineering-region{flex:0 1 49%;border-inline-start:1px solid var(--soft-line);background:var(--soft-surface)}
+.development-shell-body>.work-area-split>.resizable-panels-pane{display:flex;overflow:hidden}
+/* Outside agent focus, the existing conversation dock owns order, width, and its divider. */
+.is-workspace .development-shell-body>.work-area-split,
+.is-workspace .development-shell-body>.work-area-split>.resizable-panels-pane{display:contents}
+.is-workspace .development-shell-body>.work-area-split>.resizable-panels-divider{display:none}
+.development-assistant-slot,.bot-primary{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden}
+.development-assistant-slot{--bot-line:var(--soft-line,#e1e8e4);font-size:var(--font-size-body);color:var(--soft-ink)}
+.development-assistant-slot[hidden],.bot-primary[hidden]{display:none}
+.development-engineering-region>.harness-workspace-bar{background:var(--soft-surface);min-width:0;padding-inline:8px;overflow-x:auto;scrollbar-width:thin}
+.development-engineering-region>.harness-workspace-bar .bot-workbench-tabs{display:flex;flex:none;gap:4px;padding:0;background:none}
+.development-engineering-region .bot-workbench-tabs>button{cursor:pointer;border:none;border-bottom:2px solid transparent;padding:7px;background:none;color:var(--soft-muted);font:inherit;white-space:nowrap}
+.development-engineering-region .bot-workbench-tabs>button[aria-selected=true]{border-color:var(--soft-primary);color:var(--soft-ink);font-weight:600}
+.development-engineering-region .bot-workbench-tabs small{margin-inline-start:4px;color:var(--soft-primary)}
+.development-engineering-region .harness-workspace-tabs{flex:1}
+.development-engineering-region .harness-workspace-tab>.development-tool-tab{min-width:0;padding-inline:6px;white-space:nowrap}
+.development-engineering-region .harness-workspace-home{overflow:auto;justify-content:safe center}
+.development-engineering-region :is(.development-tool-tab,.harness-workspace-home button):disabled{opacity:.55;cursor:not-allowed}
+.has-workbench-tools .development-engineering-region{flex:1;border-inline-start:1px solid var(--soft-line);background:var(--soft-surface)}
 .has-workbench-tools .harness-workspace-home{flex:1;min-height:0}
-.has-workbench-tools .development-engineering-content .primary-navigation,.has-workbench-tools .development-engineering-content .workspace-page-tabs{display:none}
+.has-workbench-tools .development-engineering-content>.area-code .primary-navigation,.has-workbench-tools .development-engineering-content>.area-code .workspace-page-tabs{display:none}
 .development-harness-frame.in-shell,.development-harness-frame.in-shell.is-full{position:relative;inset:auto;flex:1;width:100%!important;max-width:none;height:100%;min-height:0;overflow:visible}
+/* Keep the workspace usable below the preferred desktop dock width. */
+@media(min-width:761px) and (max-width:1200px){
+  .development-work-environment-shell.is-workspace .development-conversation-slot{max-width:50%}
+  .development-work-environment-shell.is-workspace .harness-conversation-surface>.ac-panel:not(.is-peeking){min-width:0;flex:1}
+}
 @media(max-width:1050px){.development-topbar .preview-identity{display:none}.development-topbar .brand-link strong{display:none}.development-topbar .workspace-switcher .context-label{display:none}}
 @media(max-width:760px){
   .app-shell.development-work-environment-shell:not(.is-workspace-only) > .development-topbar{gap:5px;padding-inline:6px}
@@ -36,11 +58,24 @@
   .development-work-environment-shell:not(.is-workspace-only) > .development-topbar .development-mode-navigation{gap:0}.development-work-environment-shell:not(.is-workspace-only) > .development-topbar .development-mode-navigation > :is(a, button){padding-inline:5px}
   .development-work-environment-shell:not(.is-workspace-only) > .development-topbar #open-agent-action{font-size:0}.development-work-environment-shell:not(.is-workspace-only) > .development-topbar #open-agent-action .anticon{font-size:var(--icon-size-regular)}
   .development-work-environment-shell .development-shell-body{flex-direction:column-reverse}
+  .development-shell-body>.work-area-split,.development-shell-body>.work-area-split>.resizable-panels-pane{display:contents}
+  .development-shell-body>.work-area-split>.resizable-panels-divider{display:none}
+  .development-engineering-region .harness-workspace-tab>.development-tool-tab .anticon{display:none}
+  .development-engineering-region .harness-workspace-tabs{min-width:88px}
+  .development-engineering-region .harness-workspace-home{padding:8px}
+  .development-engineering-region .harness-workspace-home nav{gap:6px}
+  .has-assistant-panel.is-workbench .development-shell-body{flex-direction:column-reverse}
+  .has-assistant-panel.is-workbench .development-engineering-region{flex:1 1 60%}
+  .has-assistant-panel.is-workbench .development-conversation-slot{flex:1 1 40%}
   .development-work-environment-shell.is-workbench .development-shell-body{flex-direction:column}
   .development-work-environment-shell .development-conversation-slot{flex:1}.development-work-environment-shell.is-conversation-collapsed .development-conversation-slot{flex:0 0 52px}
   .has-workbench-tools .development-engineering-region{flex:0 0 48%;border-inline-start:0;border-top:1px solid var(--soft-line)}
   .development-work-environment-shell .harness-conversation-surface{flex-direction:column}
-  .development-work-environment-shell .harness-conversation-surface>.ac-panel{width:100%!important;max-width:100%;flex:1;min-height:0}
+  .development-work-environment-shell .harness-conversation-surface>.ac-panel{position:relative;inset:auto;width:100%!important;max-width:100%;flex:1;min-height:0}
+  .development-work-environment-shell:not(.is-workspace-only)>.development-topbar .topbar-actions{flex:none;flex-wrap:nowrap}
+  .development-work-environment-shell.has-workbench-tools .bot-feed:has(.bot-welcome){display:flex;align-items:safe center;justify-content:center}
+  .development-work-environment-shell.has-workbench-tools .bot-welcome{margin-top:0}
+  .development-work-environment-shell.has-workbench-tools .bot-welcome :is(.anticon,h2){display:none}
   .development-work-environment-shell .harness-conversation-surface>.ac-divider{display:none}
   .development-work-environment-shell .harness-conversation-surface>.ac-collapsed-rail{display:flex;order:-1;flex-direction:row;width:100%;height:52px;padding:6px 8px;border-left:0;border-right:0;border-bottom:1px solid var(--soft-line)}
   .development-work-environment-shell .harness-conversation-surface>.ac-collapsed-rail>.ac-quota-entry{margin-top:0;margin-left:auto}

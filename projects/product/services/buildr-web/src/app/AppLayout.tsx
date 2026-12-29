@@ -420,7 +420,8 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
   const workbenchDestination = embedPath(`/development-workbench${workbenchFilters}`);
 
   const switchWorkspace = (id: string | null) => {
-    navigate(embedPath(id ? `/workspaces/${id}/tasks` : '/?catalog=1'));
+    if (!cindyEmbed && id && id === workspaceId) return;
+    navigate(embedPath(id ? `/workspaces/${id}/tasks` : '/?catalog=1'), {state: {workAreaScope: true}});
   };
 
   const workspaceMenuItems = [
@@ -527,8 +528,8 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
                   onModeChange('workbench');
                 }
               }}>工作台</Link>}
-            <button type="button" aria-current={mode === 'workspace' ? 'page' : undefined}
-              onClick={() => onModeChange('workspace')}>工作空间</button>
+            <button type="button" aria-current={mode === (cindyEmbed ? 'workspace' : 'workbench') ? 'page' : undefined}
+              onClick={() => onModeChange(cindyEmbed ? 'workspace' : 'workbench')}>{cindyEmbed ? '工作空间' : '工作台'}</button>
           </nav>
         } isGlobal={isGlobal} brandHref={embedPath(isGlobal ? '/' : workspaceHref('/tasks'))} development={webProfile === 'development'}
           workspaceName={isGlobal ? '全部工作空间' : (workspace?.name || '正在读取…')} workspaceMenuItems={workspaceMenuItems}
@@ -536,7 +537,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
           workspaceDestination={{to:workspaceDestination.current.path,state:workspaceDestination.current.state}} actions={<>
             {!isGlobal ? <WorkbenchSearch key={workspaceId} /> : null}
             {!isGlobal ? <Button className="shell-menu-toggle" aria-label="打开导航菜单" icon={<MenuOutlined />} onClick={() => setNavigationOpen(true)} /> : null}
-            {desktopMode && desktopSidebar && mode === 'workspace' ? <Button type="text" className="harness-workspace-toggle" title="切换 DSH 工作区侧栏" aria-label="切换 DSH 工作区侧栏" icon={<WorkspacePanelIcon open={false} />} onClick={toggleDesktopRightSidebar} /> : null}
+            {desktopMode && desktopSidebar && mode === (cindyEmbed ? 'workspace' : 'workbench') ? <Button type="text" className="harness-workspace-toggle" title="切换 DSH 工作区侧栏" aria-label="切换 DSH 工作区侧栏" icon={<WorkspacePanelIcon open={false} />} onClick={toggleDesktopRightSidebar} /> : null}
             <InstallationInfoDialog open={installationInfoOpen} onClose={() => setInstallationInfoOpen(false)} />
             <UpdateEntry ref={updateEntryRef} enabled={webProfile !== 'desktop'} checkOnly={Boolean(preview)} openAgentAction={openAgentAction} onCompleted={webProfile === 'development' ? devUpdateCompleted : undefined} />
             <Dropdown

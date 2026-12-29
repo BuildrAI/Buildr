@@ -91,8 +91,7 @@ test('AppShellHeader keeps development-topbar chrome with Cindy workbench and st
       'nav',
       { className: 'development-mode-navigation', 'aria-label': '产品模式' },
       React.createElement('button', { type: 'button' }, '智能体'),
-      React.createElement('a', { href: '/development-workbench' }, '工作台'),
-      React.createElement('button', { type: 'button', 'aria-current': 'page' }, '工作空间'),
+      React.createElement('button', { type: 'button', 'aria-current': 'page' }, '工作台'),
     ),
   }));
   assert.match(standaloneHtml, /class="topbar development-topbar"/);

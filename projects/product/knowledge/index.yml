@@ -128,7 +128,7 @@ documentSections:
       - location: scope
         path: docs/plans/agent-build-workbench.md
         title: "Buildr 产品与架构方向：从智能体协作到领域工作台"
-        summary: "ABW 演进规划：两种工作模式与单、多工作空间，Development 插件化的五阶段路线和第一阶段发布说明核对。"
+        summary: "ABW 演进规划：两种工作模式与单、多工作空间，五阶段路线；先统一工作模式与工作台框架，再梳理领域能力和插件边界。"
       - location: scope
         path: knowledge/docs/architecture/external-connections.md
         title: "外部系统连接"
@@ -298,7 +298,7 @@ objects:
   - id: product-direction
     parent: product-overview
     title: 产品与架构方向（规划）
-    summary: 理解 ABW 的双向协作、领域工作台与插件边界，以及先从发布说明核对开始的理由。
+    summary: 理解 ABW 的双向协作、领域工作台与插件边界，以及先统一工作现场再拆分领域能力的理由。
   - id: system-structure
     title: 系统组成
     summary: 从业务目标与实现的关系、可复用工作方法两条线理解 Buildr 的主要组成。
@@ -356,13 +356,13 @@ artifacts:
     kind: document
     path: knowledge/docs/architecture/harness-products.md
     objects: [agent-integration, system-structure]
-    sources: [agent-service-public-source, harness-directory-host-source, harness-local-workspaces-source, harness-directory-workbench-source, harness-explorer-source, harness-source-control-source, harness-runtime-activation-source, harness-ui-host-source, harness-web-shell-source, harness-cli-source]
+    sources: [agent-service-public-source, harness-directory-host-source, harness-local-workspaces-source, harness-directory-workbench-source, harness-explorer-source, harness-source-control-source, harness-runtime-activation-source, harness-ui-host-source, abw-work-area, harness-web-shell-source, harness-cli-source]
   - id: harness-products-map
     title: 双产品代码地图
     kind: code-map
     path: knowledge/code-map/harness-products.md
     objects: [agent-integration, system-structure]
-    sources: [agent-service-public-source, harness-directory-host-source, harness-local-workspaces-source, harness-directory-workbench-source, harness-explorer-source, harness-source-control-source, harness-runtime-activation-source, harness-ui-host-source, harness-web-shell-source, harness-cli-source, assistant-surface, assistant-discussion, assistant-context, bot-v2-decision-loop, bot-v2-review]
+    sources: [agent-service-public-source, harness-directory-host-source, harness-local-workspaces-source, harness-directory-workbench-source, harness-explorer-source, harness-source-control-source, harness-runtime-activation-source, harness-ui-host-source, abw-work-area, harness-web-shell-source, harness-cli-source, assistant-surface, assistant-discussion, assistant-context, bot-v2-decision-loop, bot-v2-review]
   - id: product-release-flow
     title: Buildr 发布
     kind: document
@@ -1794,6 +1794,11 @@ sources:
     kind: code
     path: services/buildr/src/modules/workbench/application/assistant-execution.ts
     summary: 核对目标、执行回执和待答事项，保留交付与验收的区别。
+  - id: abw-work-area
+    title: 组合网页的双模式与共享工作区
+    kind: code
+    path: services/buildr-web/src/app/DevelopmentHarnessShell.tsx
+    summary: 复用原对话、助手与工程页面，按范围切换模块和工作重心。
   - id: assistant-surface
     title: 助手主聊和执行详情
     kind: code
@@ -1807,8 +1812,8 @@ sources:
   - id: harness-ui-host-source
     title: Harness 共享界面窄宿主接口
     kind: code
-    path: services/buildr-harness-ui/src/host.tsx
-    summary: 明确任务、参与和文件适配，不依赖 Development 私有实现。
+    path: services/buildr-harness-web/src/integration/ConversationHost.tsx
+    summary: 为宿主提供可选的工作界面、侧边对话、对象和布局适配，不依赖 Development 私有实现。
   - id: harness-web-shell-source
     title: Harness 独立目录壳
     kind: code

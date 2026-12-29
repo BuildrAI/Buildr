@@ -18,6 +18,8 @@ export type HarnessConversationHost = {
   diagramRendererPath?: string;
   /** A host-owned pinned workspace may display the existing live thread alongside it. */
   workSurface?: {
+    /** Explicit opt-in: the host keeps its live surface when the conversation is docked. */
+    displayInSidebar?: boolean;
     entry: ReactNode;
     renderEntries?(open: () => void): ReactNode;
     content: ReactNode; active: boolean; open(): void; dismiss(): void;

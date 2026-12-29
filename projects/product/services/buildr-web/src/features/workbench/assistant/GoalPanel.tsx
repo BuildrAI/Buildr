@@ -39,6 +39,7 @@ function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
 }
 
 type Props = {
+  scope: string | null;
   jump(id: string): void;
   busy: boolean;
   setReferencing(value: boolean): void;
@@ -68,13 +69,22 @@ const overviewTabs = ['总览', '任务', '资料', '进展'] as const;
 export function GoalPanel(props: Props) {
   const {endpoint,get,post}=useBot();
   const { id, inspect, jobs, messages, workspaces, focus, open, target, onUpdated } = props;
-  const [workspace, setWorkspace] = useState('all'),
+  const scope = props.scope || 'all';
+  const [workspace, setWorkspace] = useState(scope),
     [q, query] = useState(''),
     [status, filter] = useState<'live' | 'delivered' | 'review' | 'todo' | 'closed'>('live');
   const [page, show] = useState<WorkList>(),
     [cursor, more] = useState(''),
     [tick, reload] = useState(0),
     [loading, load] = useState(false);
+  // A top-level scope change updates the next list, not the identity of an open goal or draft.
+  const [lastScope, rememberScope] = useState(scope);
+  if (lastScope !== scope) {
+    rememberScope(scope);
+    setWorkspace(scope);
+    more('');
+    show(undefined);
+  }
   const [panelIssue, panelFail] = useState('');
   const [error, fail] = useState(''),
     [detail, read] = useState<Goal>(),
