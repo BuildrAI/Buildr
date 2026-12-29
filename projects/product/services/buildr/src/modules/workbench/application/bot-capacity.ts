@@ -4,19 +4,23 @@ type Generate = AssistantPort['generate'];
 type Request = Parameters<Generate>[0];
 type Waiting = { request: Request; foreground: boolean; admit: () => void };
 
-/** Shared by one V2 host. Keep one slot free for a reply. Among eligible
- * requests FIFO prevents an active foreground conversation starving work. */
+/** Shared by one V2 host. Keep one slot free for a reply. Prefer at most
+ * three replies in a row while background work is eligible. FIFO per class. */
 export function botCapacity() {
   const queue: Waiting[] = [];
-  const accounts = new Map<string, number>();
-  let active = 0;
+  const accounts = new Map<string, {total: number; background: number}>();
+  let active = 0, background = 0, burst = 0;
   function pump() {
     while (active < 8) {
-      const index = queue.findIndex(
-        ({ request, foreground }) =>
-          (foreground || active < 7) && (accounts.get(request.accountId) ?? 0) < (foreground ? 4 : 3),
-      );
+      const first = (foreground: boolean) => queue.findIndex(item => {
+        if (item.foreground !== foreground) return false;
+        const account = accounts.get(item.request.accountId);
+        return (account?.total ?? 0) < 4 && (foreground || (background < 7 && (account?.background ?? 0) < 3));
+      });
+      const reply = first(true), work = first(false);
+      const index = reply >= 0 && (work < 0 || burst < 3) ? reply : work;
       if (index === -1) return;
+      burst = index === reply && work >= 0 ? burst + 1 : 0;
       queue.splice(index, 1)[0]!.admit();
     }
   }
@@ -26,14 +30,18 @@ export function botCapacity() {
       // A steer belongs to a turn which already holds its slot.
       if (request.restricted?.steerRun) return generate(request);
       const id = request.accountId;
+      const foreground = request.conversationId.startsWith('assistant:answer:');
       await new Promise<void>((resolve, reject) => {
         const item: Waiting = {
           request,
-          foreground: request.conversationId.startsWith('assistant:answer:'),
+          foreground,
           admit() {
             request.signal.removeEventListener('abort', cancel);
             active++;
-            accounts.set(id, (accounts.get(id) ?? 0) + 1);
+            const account = accounts.get(id) ?? {total:0, background:0};
+            account.total++;
+            if (!foreground) { account.background++; background++; }
+            accounts.set(id, account);
             resolve();
           },
         };
@@ -51,9 +59,9 @@ export function botCapacity() {
         return await generate(request);
       } finally {
         active--;
-        const left = accounts.get(id)! - 1;
-        if (left) accounts.set(id, left);
-        else accounts.delete(id);
+        const account = accounts.get(id)!;
+        if (!foreground) { account.background--; background--; }
+        if (!--account.total) accounts.delete(id);
         pump();
       }
     };

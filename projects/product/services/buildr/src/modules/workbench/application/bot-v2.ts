@@ -5,7 +5,7 @@ import { decideBatch } from './assistant-planner.ts';
 import { advance } from './assistant-execution.ts';
 import { blocksGoal } from '../domain/assistant.ts';
 import type { AssistantPort, Job } from './assistant-contract.ts';
-import { botSessions } from './bot-sessions.ts';
+import { botSessions, planningPort } from './bot-sessions.ts';
 
 /** No timer on an idle instance. Each lane owns a single consumer; the
  * execution lane observes exact conversation events and reconciles by id. */
@@ -21,7 +21,8 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   const ready = async (planning = false) => {
     const clear = planning ? core.activity('thinking') : undefined;
     try {
-      return sessions.bind(await core.ready());
+      const port = await core.ready();
+      return sessions.bind(planning ? planningPort(port) : port);
     } finally {
       clear?.();
     }

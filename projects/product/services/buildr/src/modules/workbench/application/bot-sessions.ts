@@ -6,6 +6,26 @@ import { requireThat, type AssistantPort, type Event } from './assistant-contrac
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 import { messageFacts } from './assistant-window.ts';
 
+// The snapshot can be consumed once, by this batch only. Later operations
+// refresh against the live port; no timeout grants stale account access.
+export function planningPort(port: AssistantPort): AssistantPort {
+  let routes: ReturnType<AssistantPort['connections']['list']> | undefined;
+  return {
+    ...port,
+    catalog() {
+      const catalog = port.catalog();
+      routes = Promise.resolve().then(() => port.connections.list());
+      void routes.catch(() => {}); // A direct route may not need the connection snapshot.
+      return catalog;
+    },
+    connections: { list() {
+      const current = routes;
+      routes = undefined;
+      return current ?? port.connections.list();
+    } },
+  };
+}
+
 type Generate = AssistantPort['generate'];
 /** Serialize access to each role, not to the whole assistant. Reports use
  * the answer thread, and goal reviews use the decision thread. */

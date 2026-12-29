@@ -408,3 +408,28 @@ test('模型超时没有失败回执时不自动补发', async t=>{
   assert.deepEqual(calls,['answer']);assert.equal(app.view().pending,0);
   assert.match(app.view().messages.at(-1)!.text,/未确认/);
 });
+
+import { planningPort } from '../../src/modules/workbench/application/bot-sessions.ts';
+test('同批模型和连接并行准备，下一次读取不沿用旧身份',async()=>{
+  const catalog=Promise.withResolvers<{models:never[]}>();let reads=0;
+  const port=planningPort({catalog:()=>catalog.promise,connections:{list:async()=>{reads++;return {connections:[]};}}} as any);
+  const promise=port.catalog();await turn();assert.equal(reads,1);
+  catalog.resolve({models:[]});await promise;await port.connections.list();assert.equal(reads,1);
+  await port.connections.list();assert.equal(reads,2);
+});
+test('同一账号前台连续排满仍能让后台推进，两个类别各自保序', async()=>{
+  const gates = Array.from({length:4},()=>Promise.withResolvers<void>());
+  const seen:string[]=[];
+  const generate=botCapacity()(async req=>{
+    seen.push(req.runId);
+    if(req.runId.startsWith('hold')) await gates[Number(req.runId.slice(4))]!.promise;
+    return 'ok';
+  });
+  const call=(runId:string,role='answer')=>generate({runId,accountId:'a',modelId:'m',agentId:'mock',prompt:'p',
+    conversationId:`assistant:${role}:${runId}`,signal:new AbortController().signal});
+  const active=gates.map((_,i)=>call('hold'+i));await turn();
+  const queued=[call('work','decision'),...['1','2','3','4','5'].map(id=>call(id))];
+  gates[0]!.resolve();await Promise.all(queued);
+  assert.deepEqual(seen.slice(4),['1','2','3','work','4','5']);
+  for(const gate of gates)gate.resolve();await Promise.all(active);
+});
