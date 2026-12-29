@@ -617,7 +617,7 @@ test('a proven continuation after a question answer retains the original run and
   }finally{await f.close();}
 });
 
-test('request snapshots require exact execution identity and preserve public request bindings', async () => {
+test('request snapshots require exact execution identity and preserve bindings only for unchanged questions', async () => {
   const native = fake('local', { question: true }), f = fixture([native.executor]);
   try {
     await connected(f.service, 'local');
@@ -627,13 +627,20 @@ test('request snapshots require exact execution identity and preserve public req
     const input = native.sends[0], context = [...native.contexts.values()][0];
     input.onEvent({ type: 'observation', observation: { status: 'running', tools: [], executionRef: { id: 'another-execution' }, requests: [] } });
     assert.equal(f.service.conversations.read('workspace-one', chat.id).requests[0].id, waiting.requests[0].id);
-    input.onEvent({ type: 'observation', observation: { status: 'running', tools: [], executionRef: context.observation.executionRef, requests: [{ id: 'question-one', kind: 'question', title: '仍待回答', blocking: false, generation: 'foreign', runId: 'foreign' } as any] } });
+    const { title, questions } = waiting.requests[0];
+    input.onEvent({ type: 'observation', observation: { status: 'waiting', tools: [], executionRef: context.observation.executionRef, requests: [{ id: 'question-one', kind: 'question', title, questions }] } });
+    assert.equal(f.service.conversations.read('workspace-one', chat.id).requests[0].id, waiting.requests[0].id);
+    const changed = { id: 'question-one', kind: 'question' as const, title: '仍待回答', blocking: false, generation: 'foreign', runId: 'foreign' };
+    const replay = () => input.onEvent({ type: 'observation', observation: { status: 'running', tools: [], executionRef: context.observation.executionRef, requests: [changed] } });
+    replay();
     const current = f.service.conversations.read('workspace-one', chat.id);
-    assert.equal(current.requests[0].id, waiting.requests[0].id);
+    assert.notEqual(current.requests[0].id, waiting.requests[0].id);
     assert.equal(current.requests[0].generation, current.run!.generation);
     assert.equal(current.requests[0].runId, current.run!.id);
     assert.equal(current.requests[0].blocking, false);
     assert.equal(current.run!.status, 'running');
+    replay();
+    assert.deepEqual(f.service.conversations.read('workspace-one', chat.id).requests, current.requests);
   } finally { await f.close(); }
 });
 

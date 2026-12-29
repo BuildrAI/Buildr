@@ -3,7 +3,7 @@ import { nativePreview } from '../native-process.ts';
 import { codexItem } from './items.ts';
 import { codexLatestTurn, codexThreadMetadata, codexTurnItems, type CodexRpc } from './pagination.ts';
 
-type Child = { parent: string; root: string; executionId: string; marker: ExecutorItem };
+type Child = { parent: string; root: string; executionId: string; marker: ExecutorItem; turnId?:string };
 function state(value: unknown): SubagentDispatch['status'] {
   switch (value) {
     case 'running': case 'pendingInit': return 'running';
@@ -27,6 +27,20 @@ export class CodexSubagents {
     for (const key of this.waits.keys()) if (key.startsWith(`${thread}:`)) this.waits.delete(key);
   }
   owner(id: string) { return this.children.get(id); }
+  pending(root:string, executionId:string) {
+    return [...this.children].filter(([,c])=>c.root===root && c.executionId===executionId && c.marker.subagent?.status==='running');
+  }
+  // Thread completion and return to the parent are separate facts. Never settle
+  // a newer child turn with a stale notification or a history read racing a wait.
+  childTurn(id:string, turn:{id?:string;status?:string}): ExecutorItem | undefined {
+    const child=this.children.get(id);
+    if (!child || !turn?.id || child.marker.subagent?.status!=='running' || child.turnId && child.turnId!==turn.id) return;
+    child.turnId=turn.id;
+    const status=state(turn.status);
+    if (!['completed','failed','stopped'].includes(status)) return;
+    child.marker={...child.marker,subagent:{...child.marker.subagent,status}};
+    return child.marker;
+  }
   observe(thread: string, executionId: string, item: any, active: boolean): ExecutorItem[] {
     if (item?.type !== 'collabAgentToolCall' || item.senderThreadId !== thread || typeof item.id !== 'string' || !Array.isArray(item.receiverThreadIds)) return [];
     const parent = this.children.get(thread);
@@ -57,6 +71,7 @@ export class CodexSubagents {
       const prior = child.marker.subagent!;
       // A historical spawn that was still running is not current evidence.
       const status = next === 'unknown' || next === 'running' && !active ? prior.status : next;
+      if (status==='running' && prior.status!=='running') child.turnId=undefined;
       const terminal = ['completed','failed','stopped'].includes(next);
       const text = terminal && typeof detail?.message==='string' ? nativePreview(detail.message) : status==='running' ? '' : child.marker.text;
       child.marker = {...child.marker,text,subagent:{...prior,status,returned:status==='running'?undefined:prior.returned || item.tool==='wait' && item.status==='completed' && terminal || undefined}};
@@ -74,14 +89,19 @@ export class CodexSubagents {
   async read(rpc: CodexRpc, id: string, cwd: string): Promise<ExecutorItem[]> {
     const child = this.children.get(id);
     if (!child) return [];
+    const original=child.marker;
     const thread = await codexThreadMetadata(rpc,id,cwd);
     const turn = await codexLatestTurn(rpc,id);
-    if (!turn || typeof turn.id !== 'string') return [];
+    if (!turn || typeof turn.id !== 'string' || child.turnId && child.turnId !== turn.id) return [];
     const items=await codexTurnItems(rpc,id,turn.id,{maxPages:3});
+    if (child.turnId && child.turnId !== turn.id) return [];
+    if (original===child.marker && turn.status==='inProgress') this.childTurn(id,turn);
     const label = typeof thread.agentNickname==='string' && thread.agentNickname.trim() ? thread.agentNickname.trim().slice(0,140) : child.marker.subagent!.label;
-    child.marker={...child.marker,subagent:{...child.marker.subagent!,label}};
     // A read can race with a new live update. It enriches process and name,
     // never replaces a newer parent-side status or result with old history.
-    return [child.marker,...items.flatMap(item=>this.project(id,item,turn.status))];
+    const details = items.flatMap(item=>this.project(id,item,turn.status));
+    if (label === child.marker.subagent!.label) return details;
+    child.marker={...child.marker,subagent:{...child.marker.subagent!,label}};
+    return [child.marker,...details];
   }
 }

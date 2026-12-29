@@ -463,8 +463,9 @@ async function readConversation(owner: ConversationQuery): Promise<void> {
           owner.commandIds.add(message.uuid);
           tool.taskPending = false; tool.status = 'completed';
           const output = await taskOutput(state, tool);
-          if (output) {
-            const text = nativePreview([state.toolDetails.get(tool.id), output].filter(Boolean).join('\n\n'));
+          if (output || status === 'failed') {
+            const receipt = state.toolDetails.get(tool.id);
+            const text = nativePreview([qoderTaskResult(receipt,{status}) ?? receipt, output].filter(Boolean).join('\n\n'));
             emit(state, { type: 'item', item: { id: tool.id, kind: 'tool', nativeTool: true, role: 'system', text, executionId: state.id, status: status === 'failed' ? 'failed' : 'completed' } });
           }
           emit(state, { type: 'observation', observation: observe(state) }); continue;
@@ -563,7 +564,7 @@ async function readConversation(owner: ConversationQuery): Promise<void> {
         const byTask = [...state.tools.values()].find(tool => tool.taskId === message.task_id);
         const byTool = typeof message.tool_use_id === 'string' ? state.tools.get(message.tool_use_id) : undefined;
         const tool = byTask ?? byTool;
-        if (tool && (!message.tool_use_id || tool.id === message.tool_use_id) && (!tool.taskPending || !tool.taskId || tool.taskId === message.task_id)) {
+        if (tool && (!message.tool_use_id || tool.id === message.tool_use_id) && (!tool.taskId || tool.taskId === message.task_id)) {
           tool.taskPending = false; tool.status = 'completed';
           const receipt = state.toolDetails.get(tool.id);
           const output = await taskOutput(state, tool);

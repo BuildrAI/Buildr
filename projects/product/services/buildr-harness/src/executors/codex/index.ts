@@ -455,6 +455,7 @@ class CodexRuntime implements AgentRuntime {
     }
     if (this.turns.get(input.contextRef.id)?.terminal === undefined && this.turns.has(input.contextRef.id)) throw new Error('agent_native_turn_active');
     const previous = this.turns.get(input.contextRef.id);
+    if (previous && this.subagents.pending(previous.contextId,previous.id).length) throw new ExecutorInputRejected('agent_native_turn_active');
     let done!: () => void; let reject!: (error: Error) => void;
     const ended = new Promise<void>((resolve, fail) => { done = resolve; reject = fail; }); ended.catch(() => {});
     const turn: ActiveTurn = { contextId: input.contextRef.id, id: '', input, tools: new Map([...(previous?.tools ?? [])].filter(([,tool]) => tool.status !== 'completed')), pending: new Map(), texts: new Map(), done, reject, accepted: false, buffered: [] };
@@ -508,7 +509,14 @@ class CodexRuntime implements AgentRuntime {
         for (const value of this.subagents.observe(contextId,child.executionId,item,true)) emit(value);
         for (const value of this.subagents.project(contextId,item,active?'inProgress':'completed')) emit(value);
       }
-      if (message.method==='turn/completed') this.readSubagent(rootTurn,contextId);
+      if (message.method==='turn/started' || message.method==='turn/completed') {
+        const marker=this.subagents.childTurn(contextId,message.params.turn);
+        if (marker) {
+          emit(marker);
+          rootTurn.input.onEvent({type:'observation',observation:this.activeObservation(rootTurn)});
+        }
+        if (message.method==='turn/completed') this.readSubagent(rootTurn,contextId);
+      }
       return;
     }
     const turn = this.turns.get(contextId);
@@ -584,7 +592,11 @@ class CodexRuntime implements AgentRuntime {
         }
       }
       else if (item?.type === 'fileChange' || item?.type === 'mcpToolCall') turn.tools.set(item.id, { id: item.id, label: item.type === 'fileChange' ? '修改文件' : String(item.tool ?? '工具'), status: message.method === 'item/completed' ? 'completed' : 'running', executionId: turn.id });
-      for (const safe of codexItem(item, turn.id, message.method === 'item/completed' ? 'completed' : 'inProgress')) emit({ type: 'item', item: safe });
+      for (const safe of codexItem(item, turn.id, message.method === 'item/completed' ? 'completed' : 'inProgress')) {
+        if (item.type === 'imageGeneration') turn.tools.set(item.id,{id:item.id,label:'生成图片',executionId:turn.id,
+          status:safe.status==='running'?'running':safe.status==='unknown'?'unknown':'completed'});
+        emit({type:'item',item:safe});
+      }
       emit({ type: 'observation', observation: this.activeObservation(turn) });
     }
     if (message.method === 'turn/completed') {
@@ -603,15 +615,18 @@ class CodexRuntime implements AgentRuntime {
     }
   }
   private activeObservation(turn: ActiveTurn): ExecutorObservation {
+    const children = this.subagents.pending(turn.contextId,turn.id);
     const tools = [...turn.tools.values()].map(({ processId, executionId, ...tool }) => ({ ...tool, canStop: Boolean(processId) && tool.status === 'running' }));
+    for (const [,child] of children) tools.push({id:child.marker.subagent!.key,label:child.marker.subagent!.label,
+      status:this.rpc.closed?'unknown':'running',canStop:false});
     const requests = [...turn.pending].flatMap(([id, pending]) => codexRequest(id, pending.method, pending.params) ?? []);
-    const canContinue = turn.terminal === 'completed' && !turn.pending.size && tools.some(tool => tool.status === 'running') && [...turn.tools.values()].every(tool => tool.status === 'completed' || tool.status === 'running' && Boolean(tool.processId));
-    return { waitingSubagents:turn.terminal?[]:this.subagents.waiting(turn.contextId), contextCompaction: turn.terminal ? null : turn.contextCompaction ?? null, canContinue, status: turn.terminal ? tools.some(tool => tool.status === 'running') ? 'tools-active' : tools.some(tool => tool.status === 'unknown') ? 'unknown' : turn.terminal === 'stopped' ? 'stopped' : 'idle' : requests.some(blocksExecution) ? 'waiting' : 'running', executionRef: this.rpc.executionRef(turn.id, turn.contextId, this.bindingIdentity, [...turn.tools.values()].some(tool => Boolean(tool.processId) && tool.status !== 'completed')), tools, requests, ...(turn.terminal === 'failed' && turn.diagnostic ? { diagnostic: turn.diagnostic } : {}) };
+    const canContinue = !children.length && turn.terminal === 'completed' && !turn.pending.size && tools.some(tool => tool.status === 'running') && [...turn.tools.values()].every(tool => tool.status === 'completed' || tool.status === 'running' && Boolean(tool.processId));
+    return { ...(children.length ? {backgroundWork:true}:{}), waitingSubagents:turn.terminal?[]:this.subagents.waiting(turn.contextId), contextCompaction: turn.terminal ? null : turn.contextCompaction ?? null, canContinue, status: turn.terminal ? tools.some(tool => tool.status === 'running') ? 'tools-active' : tools.some(tool => tool.status === 'unknown') ? 'unknown' : turn.terminal === 'stopped' ? 'stopped' : 'idle' : requests.some(blocksExecution) ? 'waiting' : 'running', executionRef: this.rpc.executionRef(turn.id, turn.contextId, this.bindingIdentity, children.length>0 || [...turn.tools.values()].some(tool => Boolean(tool.processId) && tool.status !== 'completed')), tools, requests, ...(turn.terminal === 'failed' && turn.diagnostic ? { diagnostic: turn.diagnostic } : {}) };
   }
   async observe({ contextRef, executionRef, knownItems }: { contextRef: ContextRef; executionRef?: ExecutionRef; knownItems?: readonly ExecutorItem[] }): Promise<ExecutorObservation> {
     this.reference(contextRef);
     const turn = this.turns.get(contextRef.id);
-    if (turn && (!executionRef || executionRef.id === turn.id)) { if (turn.terminal) await this.refreshTerminals(turn); return this.activeObservation(turn); }
+    if (turn && (!executionRef || executionRef.id === turn.id)) { if (turn.terminal) { await this.refreshTerminals(turn); await this.refreshChildren(turn); } return this.activeObservation(turn); }
     const thread = await codexThreadMetadata(this.rpc, contextRef.id);
     const exact = executionRef ? await codexFindTurn(this.rpc, contextRef.id, executionRef.id) : await codexLatestTurn(this.rpc, contextRef.id);
     if (!exact) return { status: 'unknown', tools: [], diagnostic: 'codex_turn_not_observed' };
@@ -626,7 +641,20 @@ class CodexRuntime implements AgentRuntime {
         unsettled = unsettled.filter(tool => !received.has(tool.id)); }
       catch { return { status: 'unknown', executionRef: { id: exact.id }, tools: [], diagnostic: 'codex_recovery_history_unconfirmed' }; }
     }
-    return { status: exact.status === 'inProgress' ? 'unknown' : exact.status === 'interrupted' ? 'stopped' : 'idle', executionRef: executionRef ?? { id: exact.id }, tools: [...new Map([...unsettled, ...exactItems.filter((item: any) => ['commandExecution', 'fileChange', 'mcpToolCall'].includes(item.type) && !['completed', 'failed', 'declined'].includes(item.status)).map((item: any) => ({ id: item.id, label: item.type === 'mcpToolCall' ? String(item.tool ?? '工具') : '命令', status: 'unknown' as const, canStop: false }))].map(tool => [tool.id, tool])).values()] };
+    // A historical running marker alone is not liveness. Without a verified
+    // terminal receipt, do not promote it to a completed cold execution.
+    const history = new CodexSubagents();
+    for (const item of exactItems) history.observe(contextRef.id,exact.id,item,true);
+    for (const [,child] of history.pending(contextRef.id,exact.id)) {
+      const {key,label}=child.marker.subagent!;
+      if (knownItems?.some(item=>item.executionId===exact.id && item.subagent?.key===key &&
+        ['completed','failed','stopped'].includes(item.subagent.status))) continue;
+      unsettled.push({id:key,label,status:'unknown',canStop:false});
+    }
+    for (const item of exactItems) if (item.type==='imageGeneration' && codexItem(item,exact.id,exact.status)[0]?.status==='unknown') {
+      unsettled.push({id:item.id,label:'生成图片',status:'unknown',canStop:false});
+    }
+    return { status: exact.status === 'inProgress' || unsettled.length && exact.status === 'completed' ? 'unknown' : exact.status === 'interrupted' ? 'stopped' : 'idle', executionRef: executionRef ?? { id: exact.id }, tools: [...new Map([...unsettled, ...exactItems.filter((item: any) => ['commandExecution', 'fileChange', 'mcpToolCall'].includes(item.type) && !['completed', 'failed', 'declined'].includes(item.status)).map((item: any) => ({ id: item.id, label: item.type === 'mcpToolCall' ? String(item.tool ?? '工具') : '命令', status: 'unknown' as const, canStop: false }))].map(tool => [tool.id, tool])).values()] };
   }
   async canRelease({contextRef,executionRef}:{contextRef:ContextRef;executionRef:ExecutionRef}):Promise<boolean|{executionState:'ended'|'unknown'}>{
     this.reference(contextRef);
@@ -634,12 +662,12 @@ class CodexRuntime implements AgentRuntime {
     if(turn&&turn.id!==executionRef.id||this.auxiliary.size||this.login)return false;
     const exited=this.rpc.child.exitCode!==null||this.rpc.child.signalCode!==null;
     if(!exited&&[...this.turns.values()].some(value=>value.pending.size||!value.terminal&&value.id!==executionRef.id))return false;
-    if(turn?.pending.size)return false;
+    if(turn?.pending.size || turn && !exited && this.subagents.pending(turn.contextId,turn.id).length)return false;
     if(turn?.terminal&&!this.rpc.closed)await this.refreshTerminals(turn);
     // A PTY handle cannot retain this backend after its control process has gone.
     // The command may continue independently: preserve unknown execution/results.
     const ref=turn&&!exited?this.rpc.executionRef(turn.id,turn.contextId,this.bindingIdentity,[...turn.tools.values()].some(tool=>Boolean(tool.processId)&&tool.status!=='completed')):{...executionRef,data:executionRef.data?{...executionRef.data,backgroundWork:false}:undefined};
-    return this.rpc.control.releaseExecution(ref,contextRef.id,this.bindingIdentity,{ended:Boolean(turn?.terminal),executionState:turn?.terminal&&[...turn.tools.values()].every(tool=>tool.status==='completed')?'ended':'unknown',channelClosed:this.rpc.closed});
+    return this.rpc.control.releaseExecution(ref,contextRef.id,this.bindingIdentity,{ended:Boolean(turn?.terminal),executionState:turn?.terminal&&!this.subagents.pending(turn.contextId,turn.id).length&&[...turn.tools.values()].every(tool=>tool.status==='completed')?'ended':'unknown',channelClosed:this.rpc.closed});
   }
   async reply({ contextRef, executionRef, requestId, answer }: { contextRef: ContextRef; executionRef: ExecutionRef; requestId: string; answer: unknown }): Promise<void> {
     this.reference(contextRef); const turn = this.turns.get(contextRef.id); const pending = turn?.pending.get(requestId);
@@ -672,6 +700,7 @@ class CodexRuntime implements AgentRuntime {
     const requests = [...turn.pending].map(([id, pending]) => codexRequest(id, pending.method, pending.params));
     if (this.turns.get(input.contextRef.id) !== turn || turn.terminal || !requests.length ||
         requests.some(request => !request || request.kind !== 'question' || !input.requestIds.includes(request.id)) ||
+        this.subagents.pending(turn.contextId,turn.id).length ||
         [...turn.tools.values()].some(tool => tool.status !== 'completed')) return;
     // Question-only model interruption is deliberately not stop(): no background
     // terminal clean/terminate request may be issued by this primitive.
@@ -693,12 +722,31 @@ class CodexRuntime implements AgentRuntime {
     // observation ahead of cancellation. Unknown observations retain identity.
     const selected = [...turn.tools.values()].filter(tool => (toolId ? tool.status === 'running' && tool.id === toolId : tool.status !== 'completed'));
     if (toolId && !selected.some(tool => tool.processId)) throw new Error('codex_exact_tool_stop_unavailable');
-    const [interrupted] = await Promise.allSettled([interrupt,...selected.filter(tool=>tool.processId).map(async tool => {
+    const [interrupted] = await Promise.allSettled([interrupt,...(!toolId?[this.refreshChildren(turn,true)]:[]),...selected.filter(tool=>tool.processId).map(async tool => {
       try { await this.rpc.call('thread/backgroundTerminals/terminate', { threadId: contextRef.id, processId: tool.processId }, 4000); }
       catch { tool.status = 'unknown'; }
     })]);
     if(interrupted!.status==='rejected')throw interrupted.reason;
     return await this.observe({ contextRef, executionRef });
+  }
+  private async refreshChildren(turn:ActiveTurn, stop=false): Promise<void> {
+    if (this.rpc.closed) return;
+    const pending=this.subagents.pending(turn.contextId,turn.id);
+    await Promise.allSettled(pending.map(async ([id,child])=>{
+      const original=child.marker;
+      await codexThreadMetadata(this.rpc,id,turn.input.cwd);
+      const native=await codexLatestTurn(this.rpc,id);
+      if (!native?.id || this.turns.get(turn.contextId)!==turn || child.marker.subagent?.status!=='running' ||
+          (child.turnId ? child.turnId!==native.id : child.marker!==original)) return;
+      const marker=this.subagents.childTurn(id,native);
+      if (marker) {
+        turn.input.onEvent({type:'item',item:marker});
+        turn.input.onEvent({type:'observation',observation:this.activeObservation(turn)});
+        this.readSubagent(turn,id);
+      } else if (stop && native.status==='inProgress' && child.turnId===native.id) {
+        await this.rpc.call('turn/interrupt',{threadId:id,turnId:native.id},5000);
+      }
+    }));
   }
   private async refreshTerminals(turn: ActiveTurn): Promise<void> {
     const ownCommands = [...turn.tools.values()].filter(tool => tool.processId);
@@ -719,7 +767,7 @@ class CodexRuntime implements AgentRuntime {
   async close(): Promise<void> {
     await this.restricted?.close();
     await this.cancelLogin();
-    const active = [...this.turns.values()].filter(turn => !turn.terminal || [...turn.tools.values()].some(tool => tool.status === 'running'));
+    const active = [...this.turns.values()].filter(turn => !turn.terminal || this.subagents.pending(turn.contextId,turn.id).length || [...turn.tools.values()].some(tool => tool.status === 'running'));
     await bounded(Promise.allSettled(active.map(turn => this.stop({ contextRef: turn.input.contextRef, executionRef: { id: turn.id } }))), 2500).catch(() => {});
     for (const turn of active) if (!turn.terminal) turn.reject(new Error('agent_native_process_closed'));
     await this.rpc.close();

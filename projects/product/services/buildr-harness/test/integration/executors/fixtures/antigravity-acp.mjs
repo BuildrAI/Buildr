@@ -509,6 +509,37 @@ async function runPrompt(id, params) {
     return;
   }
 
+  if (activeScenario.startsWith('child-image-')) {
+    const child = randomUUID(), parentRoot = join(cliRoot,'brain',sessionId,'.system_generated');
+    const root = join(cliRoot,'brain',child), log = join(root,'.system_generated','logs','transcript_full.jsonl');
+    const input = {TypeName:'image-generator',Role:'Illustrator',Prompt:'draw a cover'};
+    const append = (file, row) => {
+      mkdirSync(dirname(file),{recursive:true});
+      writeFileSync(file,JSON.stringify({source:'MODEL',status:'DONE',...row})+'\n',{flag:'a'});
+    };
+    const parent = join(parentRoot,'logs','transcript_full.jsonl');
+    const parallel=activeScenario.endsWith('error');
+    append(parent,{step_index:2,type:'PLANNER_RESPONSE',tool_calls:[{name:'invoke_subagent',args:input},...(parallel?[{name:'run_command'}]:[])]});
+    append(parent,{step_index:3,type:'GENERIC',content:`Created the following subagent:\n${JSON.stringify({conversationId:child})}`});
+    writeJson(join(parentRoot,'subagents',child+'.json'),{conversationId:child,spawnStepIndex:parallel?4:3,state:'SUBAGENT_STATE_ALIVE',subagentDescriptor:{typeName:input.TypeName,role:input.Role}});
+    append(log,{step_index:1,type:'PLANNER_RESPONSE',tool_calls:[{name:'read_file'}]});
+    append(log,{step_index:2,type:'GENERIC',content:'reference.jpg'});
+    append(log,{step_index:3,type:'PLANNER_RESPONSE',tool_calls:[{name:'generate_image'}]});
+    notify('session/update',{sessionId,update:{sessionUpdate:'tool_call',toolCallId:'spawn',title:'Run invoke_subagent',kind:'other',rawInput:input,status:'pending'}});
+    notify('session/update',{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId:'spawn',status:'completed'}});
+    finishActivePrompt({userMessageId,stopReason:'end_turn'});
+    if (activeScenario.endsWith('stop')) return;
+    setTimeout(()=>{
+      if (activeScenario.endsWith('error')) append(log,{step_index:4,type:'GENERIC',status:'ERROR',error:'MODEL_CAPACITY_EXHAUSTED private-error-body'});
+      else {
+        const image = join(root,'cover.png');
+        writeFileSync(image, Buffer.from('89504e470d0a1a0a','hex'));
+        append(log,{step_index:4,type:'GENERIC',content:`Generated image is saved at ${image}.`});
+      }
+    },50);
+    return;
+  }
+
   if (activeScenario === 'disconnect') {
     notify('session/update', {
       sessionId,

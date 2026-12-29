@@ -40,3 +40,9 @@ export function claudeReturnedTool(tasks: Iterable<{runId?:string;kind?:string;t
   const matches=[...tasks].filter(task=>task.runId===origin.runId);
   return matches.length===1 && matches[0].kind==='local_agent' ? matches[0].toolId : undefined;
 }
+
+/** A still-running native model phase outlives the last task's removal.
+ * Do not switch to a timer while this positive wait evidence is present. */
+export function claudeChildHandoff(phase: string | undefined, waiting: boolean, active: boolean) {
+  return waiting && !active && (phase === 'running' || phase === 'requires_action');
+}

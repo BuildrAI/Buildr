@@ -7,6 +7,7 @@ import {
   qoderCnBackgroundLaunch,
   qoderCnFinishedTurns,
   qoderCnTaskNotification,
+  qoderCnSettledTask,
   qoderCnTaskStopReceipt,
 } from '../../src/executors/qoder-cn/transcript.ts';
 import { qoderBackgroundOutput } from '../../src/executors/qoder/background-output.ts';
@@ -98,4 +99,14 @@ test('qoderBackgroundOutput reads qoder-cn tempRoot task output and rejects mism
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('Qoder CN only settles a unique launch with consistent identities and terminal status',()=>{
+  const launches=new Map([['one','alpha'],['two','beta']]);
+  const n={id:'n',toolUseId:'one',taskId:'alpha',status:'completed'};
+  assert.equal(qoderCnSettledTask(n,launches)?.status,'completed');
+  assert.equal(qoderCnSettledTask({...n,status:'failed'},launches)?.status,'failed');
+  for(const bad of [{taskId:'unknown'},{toolUseId:'two'},{taskId:'beta'},{status:undefined},{status:'running'}])
+    assert.equal(qoderCnSettledTask({...n,...bad},launches),undefined);
+  assert.equal(qoderCnSettledTask(n,launches.set('three','alpha')),undefined);
 });
