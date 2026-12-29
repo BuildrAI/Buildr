@@ -78,11 +78,13 @@ export function BubbleActions({
   disabled,
   reply,
   inspect,
+  discuss,
 }: {
   item: Message;
   disabled: boolean;
   reply: (summary: string) => void;
   inspect: () => void;
+  discuss?: () => void;
 }) {
   const {get}=useBot();
   const { message } = App.useApp();
@@ -102,6 +104,7 @@ export function BubbleActions({
       }}>
         <CommentOutlined />
       </button>
+      {discuss && <button className="bubble-goal" disabled={disabled} onClick={discuss}>深入讨论</button>}
       {item.goal && item.goalTitle && (
         <button className="bubble-goal" title={item.goalTitle} onClick={inspect}>
           <AimOutlined />

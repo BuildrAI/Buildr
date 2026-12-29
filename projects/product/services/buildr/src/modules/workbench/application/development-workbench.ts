@@ -691,10 +691,12 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     return { items, nextCursor: rows.length > limit ? rows[limit - 1]!.position : null };
   }
   function guardAssistant(current: StoredWorkTask, closing: boolean) {
-    const related = assistantStore(dataRoot).jobs().filter(j => j.goal === current.id);
+    const related = assistantStore(dataRoot).managedJobs().filter(j => j.goal === current.id);
     if (!related.length) return;
     if (current.status === 'completed' || current.status === 'abandoned')
       throw workTaskError('该助手目标已结束，仅可查阅。请新建目标。', 409);
+    if (closing && related.some(j => j.discussion && !j.archived))
+      throw workTaskError('请先在助手任务中归档深度讨论，再结束目标。', 409);
     if (closing && related.some(j => !j.archived || (j.conversation && !j.sealed)))
       throw workTaskError('请在助手中收尾归档该目标，不能跳过执行会话核对。', 409);
   }
@@ -781,7 +783,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   }
   function restoreGoal(id: string, revision: number) {
     const current = readForUpdate(id, revision);
-    const jobs = assistantStore(dataRoot).jobs().filter(j => j.goal === id);
+    const jobs = assistantStore(dataRoot).managedJobs().filter(j => j.goal === id);
     if (!['completed','abandoned'].includes(current.status) || !jobs.length || jobs.some(j => !j.archived || (j.conversation && !j.sealed)))
       throw workTaskError('目标未结束或原会话尚未确认归档，未恢复。', 409);
     return saveUpdate(current, { ...current, status:'active', attention:undefined });

@@ -1069,3 +1069,34 @@ button.bot-quote {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.bot-work .bot-discussion-badge,
+.goal-peek .bot-discussion-badge {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #dbf1e9;
+  color: #145541;
+  font-size: var(--font-size-secondary);
+  font-weight: 500;
+  vertical-align: 1px;
+  line-height: 1.5;
+}
+.bot-discussion-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 14px;
+  background: #fff;
+  border-bottom: 1px solid var(--bot-line);
+}
+.bot-discussion-bar small { flex: 1; }
+.bot-discussion-form { display: grid; gap: 12px; padding: 8px 0; }
+.bot-discussion-form small, .bot-discussion-reference { color: #52635e; line-height: 1.6; }
+.bot-discussion-reference { padding: 8px 12px; border-left: 3px solid #6ba48f; background: #f5f9f7; overflow-wrap: anywhere; }
+
+/* A handed-off discussion is a reading surface, not a second execution composer. */
+.bot-task-thread-slot[data-discussion-history] .ac-composer { display: none; }
+.bot-work .bot-split > .resizable-panels-first[hidden] { display: none; }

@@ -488,7 +488,7 @@ try{
 
  await page.close();
  await assistantJourney(restarted.url,initialWorkspaceId);
- assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'passed',checks:['assistant-v2-switch-draft-send','assistant-chat-image-dispatch','authenticated-surface','same-complete-component','workspace-selection','embedded-focused-draft-retention','expanded-and-collapsed-reload-preference','focus-history-reload-persistence','split-mode-reload-persistence','quota-eviction-preference-persistence','new-conversation-workspace-keeps-history','embedded-rail-exits-history-only','stream-diagram-fit-no-scrollbars','mermaid-top-layer-zoom-preview','no-window-bridge-execution','settings-in-surface','development-task-association-and-navigation','in-place-restart-session-recovery','collapsed-unique-rail-peek-and-quota','split-history-group-new-and-back','split-drawer-closes-on-external-nav','split-left-right-dock-persistence'],realModelCalls:0}));
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'passed',checks:['assistant-discussion-open-return','assistant-v2-switch-draft-send','assistant-chat-image-dispatch','authenticated-surface','same-complete-component','workspace-selection','embedded-focused-draft-retention','expanded-and-collapsed-reload-preference','focus-history-reload-persistence','split-mode-reload-persistence','quota-eviction-preference-persistence','new-conversation-workspace-keeps-history','embedded-rail-exits-history-only','stream-diagram-fit-no-scrollbars','mermaid-top-layer-zoom-preview','no-window-bridge-execution','settings-in-surface','development-task-association-and-navigation','in-place-restart-session-recovery','collapsed-unique-rail-peek-and-quota','split-history-group-new-and-back','split-drawer-closes-on-external-nav','split-left-right-dock-persistence'],realModelCalls:0}));
 }finally{await browser.close();await activeApp.shutdown();await runtimeProvide(runtime,AGENT_SERVICE_APPLICATION).close();await stopAgentProcess({dataRoot:process.env.BUILDR_APP_DATA_DIR!,mode:'stop-owned'});}
 
 // Serve the production UI and real inbox. Only the downstream model and executor are local fixtures.
@@ -746,6 +746,30 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(await entry.locator('b').innerText(), jobTitle);
     await input.hover();
     await page.locator('.goal-peek').waitFor({state:'hidden'});
+    // Start a real managed conversation from the existing report, not a second main-chat message.
+    const beforeDiscussion = assistant.view().messages.map((m: {id: string}) => m.id);
+    await report.hover();
+    await report.locator('..').getByRole('button', {name:'深入讨论'}).click();
+    const discussion = page.getByRole('dialog', {name:'深度讨论', exact:true});
+    await discussion.locator('textarea').fill('有哪些备选阅读方式？');
+    const opening = page.waitForResponse(r => r.url().endsWith('/assistant/discussion') && r.request().method() === 'POST');
+    await discussion.getByRole('button', {name:'开始讨论'}).click();
+    const opened = await opening;
+    assert.ok(opened.ok(), await opened.text());
+    await page.locator('.bot-discussion-bar').getByRole('button', {name:'交给助手执行'}).waitFor();
+    await page.waitForFunction(() => !!document.querySelector('.bot-discussion-bar .ant-btn-primary:enabled'));
+    assert.equal(await input.isVisible(), false);
+    assert.ok(assistant.view().jobs.some((j: {discussion?: unknown; conversation?: string; phase: string}) => j.discussion && j.conversation && j.phase === 'restored'));
+    await page.getByRole('button', {name:'返回主聊', exact:true}).click();
+    await input.waitFor();
+    assert.deepEqual(assistant.view().messages.map((m: {id: string}) => m.id), beforeDiscussion);
+    await openGoals(page);
+    await row.getByRole('button', {name:'测试目标 的 2 个任务', exact:true}).hover();
+    await page.locator('.goal-peek').getByRole('button', {name:'查看深度讨论：测试目标', exact:true}).click();
+    await page.getByRole('button', {name:'返回主聊', exact:true}).click();
+    await input.waitFor();
+    assert.deepEqual(assistant.view().messages.map((m: {id: string}) => m.id), beforeDiscussion);
+    await openGoals(page);
     // Test transport retries against a stable goal, not a concurrent automatic review.
     assistant.stop();
     const search = page.getByLabel('搜索目标');

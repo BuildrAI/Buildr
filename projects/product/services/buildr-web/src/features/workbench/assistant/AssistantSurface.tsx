@@ -1,3 +1,4 @@
+import { DiscussionDialog, type DiscussionEntry } from './DiscussionDialog';
 import { atFeedBottom } from './feed-scroll';
 import { useBotObserver, BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
 import { pendingCards } from './assistant-view-state';
@@ -351,7 +352,7 @@ export function useAssistantSurface(
         panelOpen: true,
         tab: 'tasks',
         taskId: job.id,
-        ...(job.archived ? { archive: true } : {}),
+        archive: !!job.archived,
         ...(nextThread ? { thread: nextThread } : {}),
       }));
       if (nextThread) {
@@ -392,6 +393,7 @@ export function useAssistantSurface(
       <Assistant
         outbox={outbox}
         active={visible}
+        currentWorkspace={_current}
         workspaces={workspaces.filter((w) => w.id !== '@default')}
         state={state}
         jobsLoaded={jobsLoaded}
@@ -421,6 +423,7 @@ type Props = {
   label: string;
   rename(value: string): void;
   active: boolean;
+  currentWorkspace: string | null;
   workspaces: Workspace[];
   state: State;
   jobsLoaded: boolean;
@@ -441,6 +444,7 @@ function Assistant({
   label,
   rename,
   active,
+  currentWorkspace,
   workspaces,
   state,
   jobsLoaded,
@@ -458,6 +462,7 @@ function Assistant({
   const {id: botId, profile, prefs, get, post, received, pendingOperations, reconcileOperations, suffix}=useBot();
   const setBlocked = useBotSwitchGuard();
   const ratioStorageKey=assistantRatioStorageKey(profile);
+  const [discussion, setDiscussion] = useState<DiscussionEntry>();
   const [saved] = useState(() => readDraft(profile));
   const [reply, setReply] = useState(saved.reply);
   const [goal, choose] = useState(saved.goal);
@@ -505,11 +510,13 @@ function Assistant({
   const [preview, openPreview] = useState<Preview>();
   const followed = useRef(false);
   const [readingTail, markTail] = useState<number>();
+  const focused = panelOpen && tab === 'tasks' && state.jobs.some(item => item.id === detailTaskId && !!item.discussion);
+  const readingChat = active && !focused;
   const { showLatest, awayFromBottom, placeUnread, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
-    useAssistantFeed(state, active);
+    useAssistantFeed(state, readingChat);
   const { observe: observeBot, setReading } = useBotObserver();
   useLayoutEffect(() => {
-    if (!botId || !jobsLoaded || !active || preview || awayFromBottom) return;
+    if (!botId || !jobsLoaded || !readingChat || preview || awayFromBottom) return;
     const sync = () => setReading(document.hidden ? '' : botId);
     sync();
     document.addEventListener('visibilitychange', sync);
@@ -517,10 +524,10 @@ function Assistant({
       document.removeEventListener('visibilitychange', sync);
       setReading('');
     };
-  }, [active, botId, jobsLoaded, preview, setReading, awayFromBottom]);
+  }, [readingChat, botId, jobsLoaded, preview, setReading, awayFromBottom]);
   const displayedTail = events.at(-1)?.seq ?? 0;
   useLayoutEffect(() => {
-    if (!botId || !jobsLoaded || !active || preview) return;
+    if (!botId || !jobsLoaded || !readingChat || preview) return;
     const update = () => {
       const view = scroll.current;
       if (!view?.clientHeight || document.hidden) return;
@@ -536,9 +543,9 @@ function Assistant({
       cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', update);
     };
-  }, [active, botId, displayedTail, events, jobsLoaded, observeBot, preview, scroll, awayFromBottom]);
+  }, [readingChat, botId, displayedTail, events, jobsLoaded, observeBot, preview, scroll, awayFromBottom]);
   const { marker: newOutput, count: newCount } = useNewOutput(
-    botId ? profile : '', active, jobsLoaded ? state : undefined, events, awayFromBottom || !!preview, scroll, placeUnread,
+    botId ? profile : '', readingChat, jobsLoaded ? state : undefined, events, awayFromBottom || !!preview, scroll, placeUnread,
   );
   const unread = readingTail !== undefined && events.some(e => e.seq > readingTail && alertsReader(e));
   const [continuing, resume] = useState(saved.continuing);
@@ -930,6 +937,50 @@ function Assistant({
     else requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
   };
 
+  const discussions = state.jobs.filter(j => j.discussion && !j.archived && !j.cancelled).sort((a,b) => b.updated - a.updated);
+  const startDiscussion = (entry: DiscussionEntry) => {
+    fail('');
+    if (entry.action === 'open' && !entry.workspace) {
+      entry = { ...entry, workspace: workspaces.find(w => w.id === currentWorkspace)?.id };
+    }
+    setDiscussion(entry);
+  };
+  const returnToChat = () => {
+    updateViewState(({taskId: _task, thread: _thread, ...rest}) => ({...rest, panelOpen: false}));
+  };
+  const submitDiscussion = (question: string, workspace: string) => void perform(async () => {
+    if (!discussion || unconfirmed) return;
+    if (!assistant || chatError || (!executor && discussion.action !== 'ask')) {
+      throw Error(chatError || '请先在助手设置中选择主聊模型和任务模型。');
+    }
+    const action = discussion.action;
+    const selected = discussion.action === 'open' ? discussion.goal : undefined;
+    const currentGoal = selected ? await get<Goal>('tasks/' + selected) : undefined;
+    const result = await post('discussion', {
+      id: crypto.randomUUID(), text: question, action, assistant: options.assistant, executor: executionChoice,
+      ...(discussion.action === 'open'
+        ? {scope: workspace, source: discussion.source?.id, goal: currentGoal?.id, goalRevision: currentGoal?.revision}
+        : {task: discussion.job.id, version: discussion.job.version}),
+    }) as { id: string };
+    setDiscussion(undefined);
+    if (discussion.initial === text && question === text && !files.length && !material && !reply && !goal) draft('');
+    if (action === 'handoff' || action === 'ask') { returnToChat(); return; }
+    const updated = await get<State>('assistant/state');
+    const target = updated.jobs.find(j => j.id === result.id && j.discussion);
+    if (!target) throw Error('请从任务列表核对讨论，勿重复提交。');
+    openTask(target);
+  });
+  const discussionMenu = [
+    { key: 'new', label: '新建深度讨论', onClick: () => startDiscussion({action:'open', initial: text}) },
+    ...discussions.map(item => ({ key: item.id, label: item.title.slice(0, 26), children: [
+      { key: 'visit-' + item.id, label: '查看讨论', onClick: () => openTask(item) },
+      { key: 'ask-' + item.id, label: '在主聊提问', onClick: () => startDiscussion({action:'ask', job:item, initial:text}) },
+      ...(!item.discussion?.handedOff && item.phase === 'restored' ? [
+        { key: 'more-' + item.id, label: '带着问题继续讨论', onClick: () => startDiscussion({action:'continue', job:item, initial:text}) },
+        { key: 'execute-' + item.id, label: '交给助手执行', onClick: () => startDiscussion({action:'handoff', job:item, initial:text}) },
+      ] : []),
+    ]})),
+  ];
   const pending = outbox.items.filter(item => !events.some(event => event.id === item.id));
   const mainPane = (
     <section className="bot-main">
@@ -941,6 +992,9 @@ function Assistant({
               历史加载失败，重试
             </Button>
           )}
+          <Dropdown trigger={['click']} menu={{items: discussionMenu}}>
+            <Button size="small" type="text" disabled={busy} aria-label="深度讨论" icon={<CommentOutlined aria-hidden />}>深度讨论</Button>
+          </Dropdown>
           {!panelOpen && (
             <Button type="text" size="small" aria-label="目标" title="目标" icon={<AimOutlined />} onClick={() => setPanelOpen(true)} />
           )}
@@ -1022,6 +1076,13 @@ function Assistant({
                 {event.role !== 'notice' && (
                   <BubbleActions
                     item={event}
+                    discuss={() => {
+                      const existing = discussions.find(j => !j.discussion?.handedOff && (j.discussion?.source === event.id || (event.goal && j.goal === event.goal)));
+                      if (existing) return openTask(existing);
+                      const owner = state.jobs.find(j => j.goal === event.goal && event.goal && !j.archived && !j.cancelled);
+                      startDiscussion({action:'open', source:event, goal:owner?.goal, workspace:owner?.scope,
+                        initial: text || (event.role === 'user' ? event.text : '请围绕这条回复继续深入讨论。')});
+                    }}
                     disabled={busy || referencing}
                     inspect={() => {
                       inspectGoal(event.goal);
@@ -1296,10 +1357,10 @@ function Assistant({
 
   const taskActionsMenu = (item: Job) => {
     const items = [
-      { key: 'source', label: '要求原文' },
+      ...(!item.discussion ? [{ key: 'source', label: '要求原文' }, ...(!item.archived && !item.cancelled ? [{ key:'discuss', label:'深入讨论' }] : [])] : []),
       { key: 'goal', label: '所属目标' },
       { key: 'evidence', label: '详情与证据' },
-      ...(!item.archived && !item.cancelled && !item.stopping
+      ...(!item.discussion && !item.archived && !item.cancelled && !item.stopping
         ? [
             ...(item.conversation ? [{ key: 'continue', label: '指定续办' }] : []),
             ...(item.canRecheck ? [{ key: 'recheck', label: '重新复核' }] : []),
@@ -1315,7 +1376,9 @@ function Assistant({
     return {
       items,
       onClick: ({ key }: { key: string }) => {
-        if (key === 'source') {
+        if (key === 'discuss') {
+          startDiscussion({action:'open', goal:item.goal, workspace:item.scope, initial:text || item.title});
+        } else if (key === 'source') {
           void perform(async () => readSource(await get('assistant/sources?id=' + item.id)));
         } else if (key === 'goal') {
           inspectGoal(item.goal);
@@ -1413,6 +1476,7 @@ function Assistant({
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
           <div className="bot-task-toolbar">
+            {!archive && <Button size="small" disabled={busy} onClick={() => startDiscussion({action:'open'})}>新建深度讨论</Button>}
             <span>{archive ? '已归档任务' : '当前任务'} · {tasks.length}</span>
             <Button type="text" size="small" onClick={() => setArchive(!archive)}>
               {archive ? '返回当前' : '查看归档'}
@@ -1434,6 +1498,7 @@ function Assistant({
               <div key={item.id} className="bot-task">
                 <button type="button" className="bot-row" onClick={() => openTask(item)}>
                   <b>
+                    {item.discussion && <span className="bot-discussion-badge">深度讨论</span>}
                     {item.review ? '复核 · ' : ''}
                     {item.title}
                   </b>
@@ -1461,6 +1526,7 @@ function Assistant({
             </Button>
             <div className="bot-task-detail-title">
               <strong title={detailJob?.title}>
+                {detailJob?.discussion && <span className="bot-discussion-badge">深度讨论</span>}
                 {detailJob ? `${detailJob.review ? '复核 · ' : ''}${detailJob.title}` : '任务详情'}
               </strong>
               {detailJob && (
@@ -1480,6 +1546,14 @@ function Assistant({
               对话
             </button>
           </div>
+          {focused && detailJob && <div className="bot-discussion-bar">
+            <Button type="text" size="small" aria-label="返回主聊" icon={<ArrowLeftOutlined aria-hidden />} onClick={returnToChat}>返回主聊</Button>
+            <small>{detailJob.discussion?.handedOff ? '已交办 · 在主聊查看进展' : '讨论内容不自动同步到主聊'}</small>
+            {!detailJob.discussion?.handedOff && !detailJob.archived && <Button type="primary" size="small"
+              disabled={busy || detailJob.phase !== 'restored' || !!unconfirmed}
+              onClick={() => startDiscussion({action:'handoff', job:detailJob})}>交给助手执行</Button>}
+          </div>}
+          {focused && issue && !discussion && <Alert type="warning" message={issue} />}
           {detailJob?.paused && <Alert type="info" message="已暂停助手跟进，原执行可能仍在进行。" />}
           {detailJob?.idleReview && (
             <Alert className="bot-task-notice" type="info" message="已静置满 24 小时，可复核是否归档。" />
@@ -1516,6 +1590,7 @@ function Assistant({
             <div
               ref={onThreadSlotChange}
               className="bot-task-thread-slot"
+              data-discussion-history={detailJob?.discussion?.handedOff ? true : undefined}
               hidden={!detailJob?.conversation}
             />
           </div>
@@ -1537,12 +1612,16 @@ function Assistant({
         initialRatio={ASSISTANT_DEFAULT_RATIO}
         minFirst={300}
         minSecond={300}
+        firstHidden={focused}
         secondHidden={!panelOpen}
         storageKey={ratioStorageKey}
         separatorLabel="调整助手与目标宽度"
         first={mainPane}
         second={workbenchPane}
       />
+      {discussion && <DiscussionDialog entry={discussion} workspaces={workspaces} busy={busy}
+        error={unconfirmed ? '正在核对上次操作，请勿重复提交。' : issue}
+        close={() => { if (!busy) { setDiscussion(undefined); fail(''); } }} submit={submitDiscussion} />}
       <Drawer
         title="助手设置"
         aria-label="助手设置"

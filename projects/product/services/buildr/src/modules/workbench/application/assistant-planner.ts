@@ -1,3 +1,4 @@
+import { readDiscussion } from './assistant-discussion.ts';
 import { beginControl, settleControl, type Control } from './assistant-control.ts';
 import { localOnly, publishAnswer, planFailure, recoverGeneration, checkpoint } from './assistant-reply.ts';
 import { applyRestore, type Restore } from './assistant-restore.ts';
@@ -122,7 +123,7 @@ function prepareJobs(
   ctx: Pick<ReturnType<typeof context>, 'focus' | 'jobs' | 'revisions'> & { data: Pick<ReturnType<typeof context>['data'], 'instructions' | 'workspaceNames'> },
   existing: Job[],
   readInstructions: AssistantStore['instructions'],
-  options?: { finish?: boolean; nextStates?: ReadonlyMap<string, GoalState> },
+  options?: { finish?: boolean; nextStates?: ReadonlyMap<string, GoalState>; discussionCreatedGoal?: boolean },
 ) {
   const input = batch[0]!.input!;
   const first = actions[0];
@@ -136,9 +137,12 @@ function prepareJobs(
   );
   const source = input.material ? goals.readMaterial(input.goal!, input.material) : undefined;
   // Build exactly what will be sent before creating/transitioning the goal.
-  // Neither status nor workspace membership changes its title or expected result.
+  // Only replace the unedited discussion placeholder, never an existing goal's expectation.
   const batchTexts = batch.map(item => item.text);
-  const goal = old ?? first;
+  const expected = old?.revision === 1 && options?.discussionCreatedGoal && input.discussion
+    ? input.text.trim().length <= 10000 ? input.text.trim() : '按主聊本次交办的完整原话实施。'
+    : undefined;
+  const goal = old ? { ...old, expected: expected ?? old.expected } : first;
   const promptGoalDigest = dispatchGoalDigest(goal);
   const history = old && actions.some(a => !a.task)
     ? (old.id === ctx.focus ? ctx.data.instructions : readInstructions(old.id)) : [];
@@ -159,6 +163,7 @@ function prepareJobs(
       goalExpected: goal.expected.trim(),
       priorInstructions: prior ? [] : history,
       batchTexts,
+      discussion: input.discussion,
       reference: batch[0]?.reference,
       material: source,
     });
@@ -170,6 +175,7 @@ function prepareJobs(
   const target = old && options?.finish ? old : old
     ? goals.update(old.id, {
         expectedRevision: old.revision,
+        expected,
         workspaceIds,
         status: 'active',
         ...(options?.nextStates?.get(old.id) === 'active' ? { attention: null } : {}),
@@ -440,6 +446,13 @@ async function processWork(
       : result?.lifecycle
         ? [result.lifecycle]
         : [];
+    if (input.discussion) {
+      requireThat(!result.control && !result.restore && !rawLifecycles.length && !result.holdTasks?.length && batch.length === 1,
+        '讨论交办不能替代控制、审批或归档。', 409);
+      const { task, version, revision } = input.discussion;
+      const current = await readDiscussion(store, port, task, version, true);
+      requireThat(current.job.goal === input.goal && current.view.revision === revision, '讨论已变化，未交办旧方案。', 409);
+    }
     if (result?.control != null) {
       try {
         requireThat(events.length === 1 && !result.restore && !rawLifecycles.length && !result.question &&
@@ -708,7 +721,10 @@ async function processWork(
       batch,
       true,
       () => {
-        const jobs = prepareJobs(goals, batch, result.actions, decision, store.jobs(), store.instructions, { nextStates });
+        const discussion = input.discussion && store.get(input.discussion.task);
+        if (input.discussion) requireThat(discussion?.version === input.discussion.version, '讨论已变化，未派发。', 409);
+        const jobs = prepareJobs(goals, batch, result.actions, decision, store.jobs(), store.instructions,
+          { nextStates, discussionCreatedGoal: discussion?.discussion?.createdGoal });
         for (const id of decisionTargets) {
           const goal = goals.read(id);
           const moved = applyGoalState(goals, goal, nextStates.get(id));

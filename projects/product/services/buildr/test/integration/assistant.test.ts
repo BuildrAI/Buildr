@@ -4757,3 +4757,175 @@ register('V2 归档写入未确认时已发布成果不撤销，不重复派发�
   assert.equal(next.view().jobs[0]!.phase,'blocked');
   assert.equal(goals.read(next.view().jobs[0]!.goal).status,'active');
 });
+
+async function discussionFixture(t: TestContext) {
+  const f = fixture(t);
+  const { app, input, scope, views, steps } = f;
+  const { id } = await app.discuss({ ...input('如何设计专注阅读？'), action: 'open', scope });
+  await steps(2);
+  const job = () => app.view().jobs.find(j => j.id === id)!;
+  assert.ok(job().discussion);
+  assert.ok(job().conversation, job().detail);
+  const thread = views.get(job().conversation!);
+  function finish() {
+    thread.revision = randomUUID();
+    thread.entries.push({ sequence: thread.entries.length + 1, role: 'assistant', kind: 'message', text: '讨论结论：墨绿书签' });
+    thread.run.status = 'completed';
+  }
+  const request = (action: 'ask' | 'handoff' | 'continue', text: string) => ({
+    ...input(text), action, task: id, version: job().version,
+  });
+  return { ...f, job, thread, finish, request };
+}
+
+test('深度讨论：多轮、提问和重新进入不触发主聊或目标复核，其他执行独立交付', async t => {
+  const {app, thread, finish, request, calls, steps, prompts, job, input, open, views} = await discussionFixture(t);
+  assert.equal(calls[0].permissionMode, 'default');
+  thread.requests = [{ id: 'r', kind: 'approval', title: '原生请求' }];
+  thread.revision = randomUUID();
+  await steps(1);
+  assert.deepEqual(job().requests, []);
+  await assert.rejects(app.discuss(request('handoff', '还没确定')), /先等讨论/);
+  thread.requests = [];
+  finish();
+  await steps(2);
+  assert.equal(job().phase, 'restored');
+  await app.discuss(request('continue', '再考虑窄屏'));
+  thread.entries.push({ sequence: 3, role: 'user', kind: 'message', text: '再考虑窄屏' });
+  finish();
+  await steps(4);
+  assert.equal(calls.length, 2);
+  assert.equal(prompts.length, 0);
+  assert.deepEqual(app.view().messages, []);
+  assert.equal(open().view().jobs[0]!.discussion?.handedOff, undefined);
+  app.accept(input('另一项独立调查'));
+  await steps(3);
+  const work = views.get(app.view().jobs.find(j => !j.discussion)!.conversation!);
+  work.revision = randomUUID();
+  work.run.status = 'completed';
+  await steps(6);
+  assert.ok(app.view().messages.some(m => m.role === 'assistant'));
+  assert.equal(app.view().jobs.find(j => !j.discussion)?.phase, 'delivered');
+  assert.doesNotMatch(JSON.stringify(prompts), /墨绿书签|再考虑窄屏/);
+});
+
+test('深度讨论：启动回执丢失时只在任务核对，接续原目标不改写用户预期', async t => {
+  const {app, input, scope, goals, steps, controls, views, calls, action} = fixture(t);
+  const goal = goals.create({title: '阅读设置', expected: '保留既有书签', workspaceIds: [scope], status:'active'});
+  controls.lost = true;
+  const {id} = await app.discuss({...input('讨论配色'), action:'open', scope, goal:goal.id, goalRevision:goal.revision});
+  await steps(1);
+  assert.equal(app.view().jobs[0]?.phase, 'unknown');
+  assert.deepEqual(app.view().messages, []);
+  controls.lost = false;
+  await steps(1);
+  const view = views.get(id);
+  view.run.status = 'completed';
+  view.revision = randomUUID();
+  await steps(2);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(app.view().messages, []);
+  controls.actions = [{...action(), goal:goal.id}];
+  await app.discuss({...input('按讨论实现配色'), action:'handoff', task:id, version:app.view().jobs[0]!.version});
+  await steps(3);
+  assert.equal(calls.length, 2);
+  assert.equal(goals.read(goal.id).expected, '保留既有书签');
+});
+
+test('深度讨论：按需查阅不执行，整次交办可分工但不回放讨论，拒绝重复交办', async t => {
+  const {app, finish, request, calls, steps, prompts, job, action, controls, views, goals} = await discussionFixture(t);
+  finish();
+  await steps(2);
+  await app.discuss(request('ask', '上次选了哪个颜色？'));
+  await steps(2);
+  assert.match(prompts.at(-1)!, /墨绿书签/);
+  assert.equal(calls.length, 1);
+  const goal = job().goal;
+  controls.actions = [{ ...action(), goal, brief:'处理书签颜色' }, { ...action(), goal, brief:'处理窄屏' }];
+  const handoff = request('handoff', '实施已确定的书签与窄屏方案');
+  await app.discuss(handoff);
+  await assert.rejects(app.discuss({...handoff, id:randomUUID()}), /请勿重复交办/);
+  await steps(4);
+  assert.equal(job().discussion?.handedOff, handoff.id, JSON.stringify(app.view().messages));
+  assert.equal(goals.read(goal).expected, handoff.text);
+  assert.equal(calls.length, 3);
+  for (const call of calls.slice(1)) {
+    assert.match(call.text, /墨绿书签/);
+    assert.doesNotMatch(call.text, /【Buildr 深度讨论】/);
+  }
+  assert.ok(app.view().jobs.every(j => j.goal === goal));
+  await assert.rejects(app.discuss(request('handoff', '再来一次')), /已交办/);
+  for (const j of app.view().jobs.filter(j => !j.discussion)) {
+    const v = views.get(j.conversation!);
+    v.revision = randomUUID(); v.run.status = 'completed';
+  }
+  await steps(9);
+  assert.ok(app.view().jobs.filter(j => !j.discussion).every(j => j.phase === 'delivered'));
+  assert.doesNotMatch(JSON.stringify(app.view().messages), /墨绿书签/);
+});
+
+test('深度讨论：决策期间原对话更新或其他实例引用均不能派发旧方案', async t => {
+  const {app, finish, request, calls, steps, job, controls, thread} = await discussionFixture(t);
+  finish();
+  await steps(2);
+  const handoff = request('handoff', '按讨论执行');
+  const foreign = fixture(t);
+  await assert.rejects(foreign.app.discuss(handoff), /不存在/);
+  await app.discuss(handoff);
+  controls.interrupt = () => { thread.revision = randomUUID(); };
+  await steps(4);
+  assert.equal(job().discussion?.handedOff, undefined);
+  assert.equal(calls.length, 1);
+});
+
+test('深度讨论：交办入队后只查询讨论不会搁置已确定的执行', async t => {
+  const {app, finish, request, steps, job, calls} = await discussionFixture(t);
+  finish();
+  await steps(2);
+  await app.discuss(request('handoff', '实现已确定的书签'));
+  await steps(1);
+  assert.ok(job().discussion?.handedOff);
+  assert.equal(app.view().jobs.find(j => !j.discussion)?.phase, 'queued');
+  await app.discuss(request('ask', '上次为什么选绿？'));
+  await steps(4);
+  assert.equal(calls.length, 2);
+  assert.equal(app.view().jobs.find(j => !j.discussion)?.phase, 'running');
+});
+
+test('深度讨论：过期目标不交办，同一问题重新打开保持已有任务与讨论', async t => {
+  const {app, finish, request, steps, job, goals, calls, open} = await discussionFixture(t);
+  finish();
+  await steps(2);
+  const original = job();
+  goals.update(original.goal, { expectedRevision: original.goalRevision, expected: '只研究另一份资料' });
+  await assert.rejects(app.discuss(request('handoff', '按旧方案实施')), /目标要求已更新/);
+  const reopened = open();
+  await reopened.step();
+  assert.equal(reopened.view().jobs[0]?.conversation, original.conversation);
+  assert.ok(reopened.view().jobs[0]?.discussion);
+  assert.equal(calls.length, 1);
+});
+
+test('深度讨论：交办后随目标封存，但不算作执行回执或第二项成果', async t => {
+  const {app, finish, request, steps, job, goals, calls, views, controls, action, thread} = await discussionFixture(t);
+  finish();
+  await steps(2);
+  const goal = job().goal;
+  assert.throws(() => goals.update(goal, {expectedRevision: goals.read(goal).revision,
+    status: 'completed', result: {summary: '提前关闭'}}), /先在助手任务中归档深度讨论/);
+  controls.actions = [{...action(), goal}];
+  await app.discuss(request('handoff', '核对书签后归档'));
+  await steps(4);
+  const worker = app.view().jobs.find(j => !j.discussion)!;
+  const result = views.get(worker.conversation!);
+  result.run.status = 'completed';
+  result.revision = randomUUID();
+  controls.verdict = 'archive';
+  controls.review = {archiveReady: true, summary: '核对无误，直接归档。'};
+  await steps(7);
+  assert.equal(goals.read(goal).status, 'completed', JSON.stringify(app.view().messages));
+  assert.ok(job().archived && job().sealed && thread.hidden && thread.archived);
+  assert.equal(calls.length, 2);
+  assert.ok(app.view().messages.some(m => m.text.includes('归档 1 个执行会话')));
+  assert.doesNotMatch(JSON.stringify(app.view().messages), /墨绿书签/);
+});

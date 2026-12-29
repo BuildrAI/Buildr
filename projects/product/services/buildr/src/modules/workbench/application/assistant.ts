@@ -1,5 +1,6 @@
 import { afterStop } from './assistant-cancel-cleanup.ts';
-import { blocksGoal } from '../domain/assistant.ts';
+import { discuss, type DiscussionAction } from './assistant-discussion.ts';
+import { blocksGoal, type DiscussionEvidence } from '../domain/assistant.ts';
 import { assistantWindows } from './assistant-window.ts';
 import { generationPolicy, validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
 import { workTaskId } from './development-workbench.ts';
@@ -69,8 +70,9 @@ export function assistantCore(
     stopped = false,
     issue = '';
   const polling = new Map<string, Promise<void>>();
-  const accept = (raw: Incoming, v2 = false) => {
+  const accept = (raw: Incoming, v2 = false, evidence?: DiscussionEvidence) => {
     const input = incoming(raw, v2);
+    if (evidence) input.discussion = evidence;
     const chunks = (raw.files ?? (raw.file ? [raw.file] : [])).map(({ data }) => {
       const bytes = Buffer.from(data, 'base64');
       requireThat(bytes.length && bytes.toString('base64') === data, '附件为空或编码无效。');
@@ -107,7 +109,7 @@ export function assistantCore(
       if (input.task) {
         const job = store.get(input.task);
         requireThat(
-          (!job.archived || input.mode === 'chat') && job.goal === input.goal && input.scopes.length === 1 && job.scope === input.scopes[0],
+          !job.discussion && (!job.archived || input.mode === 'chat') && job.goal === input.goal && input.scopes.length === 1 && job.scope === input.scopes[0],
           '执行范围与原任务不一致。',
           409,
         );
@@ -233,6 +235,7 @@ export function assistantCore(
     if (input.task === undefined) return goals.restoreGoal(input.goal, input.revision);
     const job = store.get(input.task);
     const goal = goals.read(input.goal);
+    requireThat(!job.discussion?.handedOff, '已交办的讨论仅供查阅，请在主聊继续跟进。', 409);
     requireThat(goal.status === 'active' && goal.revision === input.revision && job.goal === goal.id &&
       job.archived && job.sealed && !job.replacedBy && job.version === input.version && job.conversation &&
       job.revision && goal.workspaceIds?.includes(job.scope) && scopes().includes(job.scope), '请先恢复目标，并核对原会话。', 409);
@@ -245,7 +248,7 @@ export function assistantCore(
     requireThat(restored.archived === false && restored.id === v.id && restored.workspaceId === job.scope, '未确认原会话恢复。', 409);
     try {
       requireThat(goals.read(job.goal).revision === goal.revision, '目标已变化。', 409);
-      const detail = '用户已恢复原会话，等待新要求。' + (restored.nativeArchiveNotice ?? '');
+      const detail = (job.discussion ? '已恢复深度讨论。' : '用户已恢复原会话，等待新要求。') + (restored.nativeArchiveNotice ?? '');
       store.save({...job, revision:restored.revision, goalRevision:goal.revision, archived:false, sealed:false,
         cleanup:undefined, cancelled:false, paused:false, phase:'restored', checkedRun:job.run, closeout:undefined, closedRevision:undefined,
         priorRequest:undefined, lifecycle:undefined, idleReview:false, attempts:0, failures:0, closings:0, detail}, detail);
@@ -260,6 +263,7 @@ export function assistantCore(
     const job = store.get(input.id);
     requireThat(job.version === input.version && !job.archived, '执行任务已变化，请核对。', 409);
     requireThat(!job.cleanup || job.cancelled || input.action === 'reply' || (input.action === 'cancel' && job.phase === 'blocked'), '正在核对取消收尾，请先处理原会话。', 409);
+    requireThat(!job.discussion || input.action === 'archive', '请在原讨论中处理问题或停止讨论。', 409);
     if (input.action === 'recheck') {
       const goal = reviewableGoal(job);
       const inbox = store.inbox();
@@ -475,7 +479,7 @@ export function assistantCore(
             changed();
           });
       }
-      const roster = store.jobs();
+      const roster = store.managedJobs();
       const closed = new Set<string>();
       for (const goal of new Set(roster.filter(j => !j.archived).map(j => j.goal))) {
         if (['completed','abandoned'].includes(goals.read(goal).status)) closed.add(goal);
@@ -512,7 +516,15 @@ export function assistantCore(
       problem(error);
     }
   }
+  const discussion = async (raw: DiscussionAction, v2: boolean) => {
+    const port = await connect();
+    const result = await discuss(raw, store, goals, port, scopes(), names(), v2,
+      (message, evidence) => accept(message, v2, evidence));
+    changed();
+    return result;
+  };
   const app = {
+    discuss: (raw: DiscussionAction) => discussion(raw, false),
     timeline: store.timeline,
     location: store.location,
     view,
@@ -569,5 +581,5 @@ export function assistantCore(
       await Promise.all([planning, ...polling.values()]);
     },
   };
-  return { app, acceptV2: (raw: Incoming) => accept(raw, true), ready, changed, problem, activity, resume: () => { stopped = false; } };
+  return { app, discussion, acceptV2: (raw: Incoming) => accept(raw, true), ready, changed, problem, activity, resume: () => { stopped = false; } };
 }

@@ -15,13 +15,19 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
   const history = store
     .jobs()
     .filter((j) => j.goal === first.goal && (j.archived || j.cancelled || j.replacedBy) && j.conversation);
-  const sessions = [...peers, ...history];
+  // A handed-off discussion is a conversation to seal, not a worker or a receipt.
+  const discussions = store.managedJobs().filter(j => j.goal === first.goal && j.discussion?.handedOff &&
+    j.conversation && !j.archived);
+  const executionCount = peers.length + history.length;
+  const sessions = [...peers, ...history, ...discussions];
   let plan = first.archivePlan;
   const changed = new Map<Job, string>();
   const wasHidden = new Set<Job>();
   const guard = () => {
     const goal = goals.read(first.goal);
-    const all = store.jobs().filter((j) => j.goal === goal.id);
+    const all = store.managedJobs().filter((j) => j.goal === goal.id);
+    requireThat(!all.some(j => j.discussion && !j.archived && !j.discussion.handedOff),
+      '目标下仍有未交办的深度讨论，请先核对并归档讨论。', 409);
     requireThat(goal.status === 'active', '目标已不是进行中状态，未归档。', 409);
     requireThat(goal.attention?.kind !== 'decision' || (resolvedBlocker && first.lifecycle?.userRequested && first.lifecycle.mode === 'finish'), '目标仍有待决定事项，未归档。', 409);
     requireThat(first.lifecycle?.userRequested || (!goal.attention && goal.delivery !== 'keep'), '目标仍待验收或要求保留，未归档。', 409);
@@ -32,6 +38,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
       all.every(
         (j) =>
           sessions.some((p) => p.id === j.id && p.version === j.version) ||
+          (j.discussion && j.archived && j.sealed) ||
           (!j.conversation && (j.archived || j.cancelled || j.replacedBy)),
       ),
       '目标下的执行任务列表或版本已变化，未归档。',
@@ -127,7 +134,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     }
     await Promise.all(sessions.map(check));
     const goal = guard();
-    const updates = peers.map((j) => ({
+    const updates: Job[] = peers.map((j) => ({
       ...j,
       revision: changed.get(j) ?? j.revision,
       archived: true,
@@ -150,12 +157,15 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
         detail: '历史执行已归档',
         goalSummary: summary,
       });
+    for (const j of discussions) updates.push({
+      ...j, revision: changed.get(j) ?? j.revision, archived: true, sealed: true, detail: '深度讨论已归档',
+    });
     const messageId = plan?.message ?? randomUUID();
     const requestedArchive = first.lifecycle?.userRequested && first.lifecycle.mode === 'archive' ? goal.title : undefined;
     const note = plan ? {role:'notice' as const,goal:goal.id,task:first.id,visible:!!requestedArchive,confirmation:!!requestedArchive,
       noticeSummary:requestedArchive ? `已归档目标「${requestedArchive}」。` : undefined,
-      text:`已完成并归档 ${sessions.length} 个执行会话，历史保留。`}
-      : {id:messageId,goal:goal.id,task:first.id,...answer!,archiveCount:sessions.length,requestedArchive,readings};
+      text:`已完成并归档 ${executionCount} 个执行会话，历史保留。`}
+      : {id:messageId,goal:goal.id,task:first.id,...answer!,archiveCount:executionCount,requestedArchive,readings};
     requireThat(
       store.settle(stamp, peers, updates, note, () => {
         goals.completeArchived(goal.id, {

@@ -38,7 +38,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       await Promise.all([...active.values()]);
       return;
     }
-    const roster = execution.jobs().filter(observable);
+    const roster = execution.managedJobs().filter(observable);
     const events = execution.inbox().events;
     const cycle = async () => {
       if (answer.inbox().events.length)
@@ -281,7 +281,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   }
   function syncJobs(affectedGoal?: string) {
     if (!running) return;
-    const jobs = execution.jobs();
+    const jobs = execution.managedJobs();
     let slots = 4 - jobs.filter((j) => observable(j) && ['sending', 'running', 'unknown'].includes(j.phase)).length;
     for (const j of jobs) {
       if (!observable(j)) {
@@ -319,6 +319,10 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       const receipt = core.acceptV2(input);
       wakeLane(answer);
       return receipt;
+    },
+    async discuss(input: Parameters<typeof app.discuss>[0]) {
+      try { return await core.discussion(input, true); }
+      finally { wake(); }
     },
     async control(...input: Parameters<typeof app.control>) {
       try {

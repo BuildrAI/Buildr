@@ -207,14 +207,16 @@ export function GoalPanel(props: Props) {
     items.map((j) => (
       <div key={j.id} className="goal-job">
         <button type="button" className="bot-row" onClick={() => focus(j)}>
-          <b>{j.title}</b>
+          <b>{j.discussion && <span className="bot-discussion-badge">深度讨论</span>}{j.title}</b>
           <small>
             {names[j.scope] || '工作空间不可用'} · {phase(j)}
           </small>
           {j.detail && <span>{j.detail}</span>}
         </button>
-        {goal?.status === 'active' && j.archived && j.conversation && !j.replacedBy && (
-          <Popconfirm title="恢复此执行会话？" description="允许助手在后续要求中调度此会话，不重发原指令。" okText="确认恢复" cancelText="取消" onConfirm={() => restore(j)}>
+        {goal?.status === 'active' && j.archived && j.conversation && !j.replacedBy && !j.discussion?.handedOff && (
+          <Popconfirm title={j.discussion ? '恢复此深度讨论？' : '恢复此执行会话？'}
+            description={j.discussion ? '回到原讨论，不交办或重发。' : '允许助手在后续要求中调度此会话，不重发原指令。'}
+            okText="确认恢复" cancelText="取消" onConfirm={() => restore(j)}>
             <Button type="link" size="small" disabled={props.busy || restoring}>恢复会话</Button>
           </Popconfirm>
         )}
@@ -334,7 +336,7 @@ export function GoalPanel(props: Props) {
                       content={
                         <div className="goal-peek">
                           {rows.map((row) => {
-                            const action = row.conversation ? '进入对话' : '查看任务';
+                            const action = row.discussion ? '查看深度讨论' : row.conversation ? '进入对话' : '查看任务';
                             const summary = taskDetail(row);
                             return (
                               <button
@@ -344,7 +346,7 @@ export function GoalPanel(props: Props) {
                                 title={action}
                                 onClick={() => (row.conversation ? open(row) : focus(row))}
                               >
-                                <b>{row.title}</b>
+                                <b>{row.discussion && <span className="bot-discussion-badge">深度讨论</span>}{row.title}</b>
                                 <span className="goal-peek-meta">
                                   <small>{names[row.scope] || '工作空间不可用'}</small>
                                   {phase(row)}
@@ -363,7 +365,7 @@ export function GoalPanel(props: Props) {
                         className="goal-count"
                         type="text"
                         size="small"
-                        aria-label={`${item.title} 的 ${rows.length} 个执行任务`}
+                        aria-label={`${item.title} 的 ${rows.length} 个${rows.some(j => j.discussion) ? '任务' : '执行任务'}`}
                       >
                         <UnorderedListOutlined />
                         {rows.length}
@@ -473,7 +475,7 @@ export function GoalPanel(props: Props) {
             )}
             {tab === '任务' && (
               <>
-                <h4>执行任务</h4>
+                <h4>{list.some(j => j.discussion) ? '讨论与执行任务' : '执行任务'}</h4>
                 {list.length ? taskList(list) : <p>还没有执行任务。</p>}
                 <FormalTaskSection key={goal.id} tasks={goal.formalTasks} revision={goal.revision} onUpdate={update} />
                 {!!goal.executionSessions?.length && (

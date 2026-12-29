@@ -59,6 +59,12 @@ function observe(job: Job, view: ConversationView) {
   job.changedFiles ||=
     view.entries.some((e) => e.kind === 'tool' || e.presentedFiles?.length) || !!view.nextEntryCursor;
 
+  if (job.discussion) {
+    job.lastSequence = view.entries.at(-1)?.sequence ?? job.lastSequence;
+    // Questions belong to the live conversation, not the main chat cards.
+    job.requests = [];
+    return false;
+  }
   const direct = view.entries.filter(
     (e) =>
       e.sequence > job.lastSequence &&
@@ -91,7 +97,7 @@ function receipt(store: AssistantStore, job: Job, view: ConversationView) {
   job.priorSources = undefined;
   job.priorAssignment = undefined;
   job.phase = view.requests.length ? 'waiting' : 'running';
-  job.detail = view.requests[0]?.title || '已提交至执行对话，等待执行反馈。';
+  job.detail = job.discussion ? '讨论中' : view.requests[0]?.title || '已提交至执行对话，等待执行反馈。';
   store.save(job);
 }
 async function reconcile(host: Host, job: Job) {
@@ -179,7 +185,7 @@ async function send(host: Host, job: Job) {
     requireThat(!others.some(other => other.links.some(l => links.some(k =>
       k.taskId === l.taskId && k.workspaceId === l.workspaceId))), '关联工程任务仍被其他任务使用，已保留现场。', 409);
   } else if (blocksGoal(inbox.events, job.goal)) return;
-  requireThat(job.cleanup || !store.superseded(job, new Set(job.lifecycle?.coveredSources)), '本批之后收到新的相关要求，旧决定未派发，请按最新要求核对。');
+  requireThat(job.discussion || job.cleanup || !store.superseded(job, new Set(job.lifecycle?.coveredSources)), '本批之后收到新的相关要求，旧决定未派发，请按最新要求核对。');
   const goal = goals.read(job.goal);
   requireThat(
     goal.revision === job.goalRevision && goal.status === 'active' && goal.workspaceIds?.includes(job.scope),
@@ -231,7 +237,7 @@ async function send(host: Host, job: Job) {
       const result = await c.startDraft(job.scope, job.id, {
         ...input,
         assistantManaged: true,
-        permissionMode: 'full-access',
+        permissionMode: job.discussion ? 'default' : 'full-access',
         expectedDraftRevision: staged!.revision,
         attachmentIds: staged!.images.map((i) => i.id),
       });
@@ -433,6 +439,18 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
       if (changed) {
         job.phase = view.requests.length ? 'waiting' : 'running';
         job.detail = view.requests[0]?.title || '正在核对取消收尾。';
+        store.save(job);
+      }
+      return;
+    }
+    if (job.discussion && !job.stopping) {
+      if (job.revision === view.revision && job.phase === 'restored') return;
+      const phase = active(view) || view.pendingSend || view.requests.length ? 'running' : 'restored';
+      if (job.revision !== view.revision || job.phase !== phase) {
+        observe(job, view);
+        job.phase = phase;
+        job.detail = job.discussion.handedOff ? '已交办，后续进展在主聊反馈。' :
+          view.requests.length ? '讨论中有待答请求' : phase === 'running' ? '讨论中' : '可继续讨论';
         store.save(job);
       }
       return;

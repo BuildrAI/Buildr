@@ -106,9 +106,10 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
         } else if (request.method === 'POST') {
           authorizeWrite();
           if (action === 'messages') return { status:202, body:assistant.accept(await readJsonBody(17*1024*1024)) };
-          if (['restore', 'control', 'discard'].includes(action)) {
+          if (['restore', 'control', 'discard', 'discussion'].includes(action)) {
             const input = await readJsonBody(action === 'discard' ? 512 : action === 'restore' ? 4096 : 131072);
             const perform = async () => action === 'discard' ? assistant.discard(String(input.id))
+              : action === 'discussion' ? assistant.discuss(input)
               : action === 'restore' ? assistant.restore(input) : assistant.control(input);
             const id = request.headers?.['x-buildr-operation'];
             return {status: 200, body: id === undefined ? await perform() : await assistant.operation(id, action, perform)};

@@ -289,6 +289,11 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           };
         }
         verify();
+        if (input.discussion && input.mode !== 'chat') {
+          requireThat(!db.prepare(`SELECT 1 FROM messages WHERE pending=1 AND
+            json_extract(body,'$.input.discussion.task')=? AND json_extract(body,'$.input.mode')='auto'`)
+            .get(input.discussion.task), '讨论已提交，等待决策，请勿重复交办。', 409);
+        }
         if (input.attachmentIds) {
           let total = 0;
           input.files = input.attachmentIds.map((id) => {
@@ -307,7 +312,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         // when a newer instruction arrives before the dispatch claim.
         for (const job of jobs(db)) {
           if (
-            job.phase !== 'queued' ||
+            job.discussion || (input.discussion && input.mode === 'chat') || job.phase !== 'queued' ||
             (input.catalog && !input.task && (!input.goal || isGoalHint(input))) ||
             (input.previousTasks
               ? !input.previousTasks.includes(job.id)
@@ -352,6 +357,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         for (const row of rows) {
           const event = decode<Event>(row);
           const next = event.input!;
+          if (next.discussion && next.mode === 'chat') continue;
           // Only committed goal-wide instructions reviewed against a completed sibling
           // receipt count. Never suppress a targeted or unassigned intervention.
           if (covered?.has(event.id) && event.goal === job.goal && next.instructionGoal === job.goal &&
@@ -456,6 +462,15 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           .map((row) => decode<Event>(row).text),
       );
     },
+    sourceMessage(id: string) {
+      return use(false, db => {
+        const row = db.prepare('SELECT body FROM messages WHERE id=? AND pending=0').get(id);
+        requireThat(row, '引用消息尚未处理完或已不可用。', 409);
+        const event = decode<Event>(row);
+        requireThat(event.role !== 'notice', '不能引用内部通知。');
+        return event;
+      });
+    },
     events(ids: string[]) {
       return use(false, (db) =>
         ids.map((id) => decode<Event>(db.prepare('SELECT body FROM messages WHERE id=?').get(id)!)),
@@ -516,8 +531,21 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         // message under the write lock before permitting that side effect.
         const pending = db.prepare(`SELECT 1 FROM messages WHERE id=? AND pending=1${queue} AND json_extract(body,'$.inFlight') IS ?`);
         if (events.some((event) => !pending.get(event.id, event.inFlight ?? null))) return false;
+        const evidence = events[0]?.input?.discussion;
+        let discussion: Job | undefined;
+        if (evidence && done && events[0]?.input?.mode === 'auto') {
+          const row = db.prepare('SELECT body FROM jobs WHERE id=? AND version=?').get(evidence.task, evidence.version);
+          if (row) discussion = decode<Job>(row);
+        }
         for (const job of held) save(db, job);
         const created = work();
+        if (evidence && created.length) {
+          requireThat(discussion?.discussion && !discussion.discussion.handedOff && discussion.revision === evidence.revision &&
+            created.every(job => job.goal === discussion!.goal), '讨论已变化，未派发。', 409);
+          discussion.discussion.handedOff = events[0]!.id;
+          discussion.detail = '已交办，后续进展在主聊反馈。';
+          save(db, discussion);
+        }
         const targets = new Set(created.map((j) => j.goal));
         const owner = multiGoal ? undefined :
           targets.size === 1
@@ -643,7 +671,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
         requireThat(!reviewGoal || reviewGoal === note.goal, '目标复核归属不符。', 409);
-        const current = jobs(db).filter((j) => j.goal === note.goal && !j.archived && !j.cancelled && !j.replacedBy);
+        const current = jobs(db).filter((j) => !j.discussion && j.goal === note.goal && !j.archived && !j.cancelled && !j.replacedBy);
         if (
           current.length !== observed.length ||
           !current.every((j) => {
@@ -685,12 +713,14 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         return true;
       });
     },
-    jobs: () => use(false, jobs),
+    // Only execution assignments participate in planning, receipt review and delivery.
+    jobs: () => use(false, db => jobs(db).filter(job => !job.discussion)),
+    managedJobs: () => use(false, jobs),
     bindings: () =>
       use(false, (db) =>
         db
           .prepare(
-            `SELECT json_extract(body,'$.scope') AS scope, conversation, CASE WHEN json_extract(body,'$.archived') IS NOT 1 AND json_array_length(body,'$.requests')>0 THEN 1 ELSE 0 END AS waiting FROM jobs WHERE conversation IS NOT NULL`,
+            `SELECT json_extract(body,'$.scope') AS scope, conversation, CASE WHEN json_extract(body,'$.archived') IS NOT 1 AND json_extract(body,'$.discussion') IS NULL AND json_array_length(body,'$.requests')>0 THEN 1 ELSE 0 END AS waiting FROM jobs WHERE conversation IS NOT NULL`,
           )
           .all(),
       ),
@@ -705,7 +735,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       return use(true, (db) => {
         if (expected !== undefined && stamp(db) !== expected) return false;
         save(db, job);
-        if (text) append(db, { text, role: 'notice', visible: display === 'alert', task: job.id, goal: job.goal });
+        // Discussion diagnostics stay in task detail, including uncertain start receipts.
+        if (text && !job.discussion) append(db, { text, role: 'notice', visible: display === 'alert', task: job.id, goal: job.goal });
         return true;
       });
     },

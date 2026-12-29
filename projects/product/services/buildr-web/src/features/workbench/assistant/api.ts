@@ -27,6 +27,7 @@ export type Message = {
 };
 export type Binding = { scope: string; conversation: string; waiting: boolean };
 export type Job = {
+  discussion?: { source?: string; handedOff?: string };
   id: string;
   title: string;
   goal: string;
@@ -105,7 +106,7 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
   function persist() {
     try { sessionStorage.setItem(receiptKey, JSON.stringify([...pending])); } catch { /* memory only */ }
   }
-  async function post(route: 'control' | 'discard' | 'restore', body: unknown) {
+  async function post(route: 'control' | 'discard' | 'restore' | 'discussion', body: unknown) {
     const id = crypto.randomUUID();
     pending.add(id);
     persist();
@@ -180,7 +181,9 @@ export const phase = (job: Job) =>
       ? '停止待确认'
       : job.paused
         ? '已暂停跟进'
-        : (
+        : job.discussion && (job.phase === 'restored' || job.phase === 'running')
+          ? job.discussion.handedOff ? '已交办' : job.phase === 'running' ? '讨论中' : '可继续讨论'
+          : (
             {
               restored: '等待新要求',
               queued: '待派发',

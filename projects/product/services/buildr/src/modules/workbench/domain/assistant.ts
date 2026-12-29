@@ -2,7 +2,10 @@ import type { ConversationView, PendingRequestView } from '@buildr-ai/buildr-har
 
 export type Selection = { model: string; identity: string; serviceTier?: string; effort?: string; decisionEffort?: string; connection?: string };
 export type FileInput = { name: string; mimeType: string; data: string };
+// Set only by the assistant after reading the exact conversation. Never trust a client transcript.
+export type DiscussionEvidence = { task: string; version: number; revision: string; title: string; excerpt: string; truncated: boolean };
 export type Input = {
+  discussion?: DiscussionEvidence;
   replyTo?: string;
   id: string;
   text: string;
@@ -28,7 +31,7 @@ export type Input = {
 };
 // Only unpinned catalogue text can be routed independently of the UI context.
 export function isGoalHint(input: Input) {
-  return !!input.goal && !!input.catalog && input.mode === 'auto' && !input.task && !input.material &&
+  return !input.discussion && !!input.goal && !!input.catalog && input.mode === 'auto' && !input.task && !input.material &&
     !input.file && !input.files?.length && !input.attachmentIds?.length && !input.previousTasks;
 }
 // Once the planner has claimed a cancellation, only those two goals depend on its receipt.
@@ -92,6 +95,7 @@ export type ExecutionReceipt = {
   files: string[];
 };
 export type Job = {
+  discussion?: { source?: string; createdGoal?: boolean; handedOff?: string };
   cleanup?: { original?: string; message?: string; request: string; run?: string; result?: string; links: Job['links']; observedTool?: boolean };
   assignedRevision?: number;
   replacedBy?: string;
