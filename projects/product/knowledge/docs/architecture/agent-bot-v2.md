@@ -122,12 +122,12 @@ flowchart TD
 
 这里的**复核**是决策会话拿执行回报对照最新要求，判断能交付什么、还缺什么。不是审查聊天气泡，也不代替执行者做测试或替用户验收。假设有 32 个目标先后交回结果，用户又交办一项独立工作。两条用户队列的顺序不变，但新交办不必等前面 32 次复核逐一结束。
 
-“前台”指用户发来消息，“后台”指执行任务交回结果，和你正看哪个页面无关。按角色共用受限会话时，旧结果的核对会让新分工等，旧结果的汇报会让新答复等。现在这两类来源分开排队，仍由原来的两个角色处理。
+“前台”指用户发来消息，“后台”指执行任务交回结果，和你正看哪个页面无关。每个实例只有一个决策调度器，交办和复核轮流使用它；即时答复与后台汇报分别运行，不占用决策轮。
 
 | 路径 | 如何安排 | 如何保护工作 |
 | --- | --- | --- |
-| 用户答复与转述 | 答复和决策各自按序使用前台会话 | 只有符合条件的转述才能追加到用户决策原轮 |
-| 回执复核与汇报 | 仍由决策角色复核、答复角色汇报，使用独立的后台会话范围 | 回执先保存，每个实例最多同时准备和处理两份复核，允许一边汇报一边复核；其余等到有位置才整理证据 |
+| 用户答复与转述 | 即时答复按序转述；交办可等当前决策轮，但不必等所有复核 | 只有符合条件的转述才能追加到用户决策原轮 |
+| 回执复核与汇报 | 复核是同一调度器的一轮决策，汇报使用独立答复上下文 | 回执先保存，每个实例最多同时准备和处理两份复核，允许一边汇报一边复核；其余等到有位置才整理证据 |
 | 应用结果 | 复核检查本目标的回执变化；明确独立的新分工不依赖其他目标回执 | 涉及旧工作的普通决定仍保守核对。新用户输入可能是更正，不能仅因另一项复核已开始就忽略它 |
 
 模型账号仍有并发上限。后台不能用尽前台名额，交办也不能占掉最后一个答复名额。都符合条件时，连续优先放行三次答复后给其他工作一次机会；在这些工作中，连续优先放行三次用户决策后给后台一次机会。原轮追加沿用原轮名额，不抢占已发出的请求。
@@ -151,7 +151,7 @@ flowchart TD
 ### 怎样选择路径？
 
 1. 先核实选中的账号身份、模型、连接程序和可用能力。当前 Codex 连接声明对 `native-codex` 提供者支持受限会话和原轮追加。仅仅模型名字相似，或者机器上安装了 Codex，都不足以判定支持。
-2. 可用的 V2 文本答复和决策请求优先进入受限线程。实例、角色、连接、上下文范围、账号身份、模型及档位等共同限定复用范围。相同模型下，答复和决策不共用线程，后台复核和汇报也不占用前台线程。主聊可单独选择决策推理强度，复核沿用决策强度，汇报沿用答复强度；未指定决策强度时跟随答复。
+2. 可用的 V2 文本答复和决策请求优先进入受限线程。实例、角色、连接、上下文范围、账号身份、模型及档位等共同限定复用范围。相同模型下，答复和决策不共用线程，复核和交办共用决策调度，但按可见范围隔离原生上下文。主聊可单独选择决策推理强度，复核沿用决策强度，汇报沿用答复强度；未指定决策强度时跟随答复。
 3. 没有这种能力、携带图片或属于专门检查请求时，不走该原生文本线程。若选定组合有合适的无工具生成能力，就用兼容路径；不满足要求则说明不可用，不暗换账号、模型或权限。
 4. 已经送出的请求发生超时，不等同于事先知道能力不支持。前者可能已受理，要核对结果，不能自动再发一遍。
 
@@ -184,7 +184,7 @@ sequenceDiagram
     end
 ```
 
-如果“文档也先只读”到达时决策还在运行，系统先核对队首批次、工作范围、追加能力和原轮身份。符合条件才把更正追加到**那一轮**。暂停、取消等控制意图，以及不能拆开的消息组，不作为普通单条补充直接塞入原轮。
+如果“文档也先只读”到达时决策还在运行，系统先核对队首批次、工作范围、追加能力和原轮身份。启动后两秒把已转述且相容的补充集中追加至多一次，不延长窗口；原轮提前结束就直接处理下一批。暂停、取消等控制意图，以及不能拆开的消息组，不作为普通单条补充直接塞入原轮。
 
 | 观察到的结果 | 系统如何处理 |
 | --- | --- |
@@ -285,7 +285,7 @@ sequenceDiagram
 - [收件存储](../../../services/buildr/src/modules/workbench/persistence/assistant-store.ts)、[调度](../../../services/buildr/src/modules/workbench/application/bot-v2.ts)、[容量分配](../../../services/buildr/src/modules/workbench/application/bot-capacity.ts)：查看队列条件、唤醒和等待。
 - [答复与分流](../../../services/buildr/src/modules/workbench/application/assistant-reply.ts)、[决策与校验](../../../services/buildr/src/modules/workbench/application/assistant-planner.ts)、[工作快照](../../../services/buildr/src/modules/workbench/application/assistant-context.ts)：区分用户沟通、业务决定和事实来源。
 - [能力协商](../../../services/buildr-harness/src/model-access/generation-policy.ts)、[受限会话](../../../services/buildr-harness/src/restricted-session.ts)、[增量核验](../../../services/buildr-harness/src/application/turn-snapshot.ts)：定位连接选择、原轮身份与上下文重建。
-- [生成路径选择](../../../services/buildr/src/modules/workbench/application/assistant-contract.ts)、[决策追加](../../../services/buildr/src/modules/workbench/application/bot-sessions.ts)、[受限会话池](../../../services/buildr-harness/src/application/restricted-sessions.ts)：核对复用、追加及释放。
+- [生成路径选择](../../../services/buildr/src/modules/workbench/application/assistant-contract.ts)、[决策追加](../../../services/buildr/src/modules/workbench/application/bot-decision-loop.ts)、[受限会话池](../../../services/buildr-harness/src/application/restricted-sessions.ts)：核对复用、追加及释放。
 - [受限会话池](../../../services/buildr-harness/src/application/restricted-sessions.ts)与[原生程序适配](../../../services/buildr-harness/src/executors/codex/index.ts)：核对受限用途和登录存储的选择。
 - [原生线程](../../../services/buildr-harness/src/executors/codex/restricted.ts)、[模型网关](../../../services/buildr-harness/src/model-access/application.ts)、[请求与响应过滤](../../../services/buildr-harness/src/model-access/restricted-responses.ts)：核对工具隔离的实际执行点。
 - [耗时统计](../../../services/buildr/src/modules/workbench/application/assistant-window.ts)、[活动响应](../../../services/buildr/src/modules/workbench/interfaces/development-workbench.ts)和[页面监听](../../../services/buildr-web/src/features/workbench/assistant/feed-pages.ts)：区分模型等待与页面送达。

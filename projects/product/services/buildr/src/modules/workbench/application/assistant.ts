@@ -198,6 +198,8 @@ export function assistantCore(
           releaseEvidence,
           readOnlyRun,
           goalSummary,
+          reviewError,
+          archivePlan,
           taskDelivery,
           lastReport,
           waitingFor,

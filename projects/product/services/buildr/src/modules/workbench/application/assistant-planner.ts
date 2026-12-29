@@ -10,6 +10,7 @@ import {
   type GoalLifecycleMode,
 } from './assistant-lifecycle.ts';
 import { loadGoalCloseoutRules } from './assistant-rules.ts';
+import { restoreContext } from './assistant-restore.ts';
 import { batchOf, context, payload, rules, plan, restoreRules, goalStateNext, goalStateOf, type GoalState } from './assistant-context.ts';
 export { goalStateOf, type GoalState } from './assistant-context.ts';
 import { assistantWindows } from './assistant-window.ts';
@@ -319,8 +320,13 @@ async function processWork(
 ) {
   const { stamp, events }: {stamp:number; events:Event[]} = store.inbox();
   if (!events.length) return;
-  const batch = store.lane === 'decision' ? events.filter(e => (e.relay ?? e.id) === (events[0]!.relay ?? events[0]!.id))
-    : batchOf(events),
+  const head = events[0]!;
+  const relay = events.filter(e => (e.relay ?? e.id) === (head.relay ?? head.id));
+  const compatible = batchOf(events);
+  const safe = !events.slice(compatible.length).some(e => e.relay && e.relay === compatible.at(-1)?.relay) &&
+    compatible.every(e => !e.input?.attachmentIds && !restoreContext(e.input!) && !e.inFlight && !e.steering && !e.control && !e.lastError && !e.retryAt &&
+      !controlIntent(e.input!) && !quotedCancellation(e.input!));
+  const batch = store.lane === 'decision' ? (safe ? compatible : relay) : compatible,
     first = batch[0]!,
     input = first.input!;
   if (store.lane === 'decision' && first.steering) {
@@ -382,6 +388,9 @@ async function processWork(
       batch.length === 1 && !later.length && !first.lastError && !intent && !revisionOf(input.text) &&
       !input.goal && !input.task && !input.previousTasks && !input.file && !input.files && !input.attachmentIds &&
       !input.replyTo && !input.material && !input.recentReading && !decision.data.restorable && decision.data.scopes.length > 0;
+    const split = continuous && !input.goal && !input.task && !input.previousTasks && !input.material && !input.file &&
+      !input.files && !input.replyTo && !input.recentReading && input.mode === 'auto' && !!input.executor;
+    const protocol = split ? '多条 current（含追加）若分别是独立新目标，改用 {"decisions":[{"events":["消息id"],"scope":"空间ID","title":"目标","work":"分工与预期"}]}，逐项覆盖本批所有 id，不能遗漏或重复，也不能据此续办或控制。scope 取自 scopes，按 workspaceNames 对应，不能要求用户提供内部 ID。其他情况用原格式。\n' : '';
     const donePlanning = port.activity?.('decision');
     const raw = jsonResult(
       (await generate(
@@ -393,16 +402,40 @@ async function processWork(
           const closeout = loadGoalCloseoutRules();
           const full = rules + '\n' + plan + '\n' + decision.stateRule + closeout + '\n' +
             (decision.data.restorable ? restoreRules : '');
-          const data = payload(decision.data, continuous && session);
-          if (!simple) return full + data;
+          const data = payload(decision.data, continuous && session && !first.lastError);
+          if (!simple) return full + protocol + data;
           const format = standaloneFormat(decision.data);
-          const prompt = (decision.revisions.size ? full : initialPlan + '\n') + format + '\n' + data;
+          const prompt = (decision.revisions.size ? full : initialPlan + '\n') + format + '\n' + protocol + data;
           return Buffer.byteLength(prompt) <= modelBudget(model) ? prompt : full + data;
         },
         decision.imageDataUrls,
-        decision.channel, 'decision', { visibility: decision.visibility, incremental: continuous },
+        decision.channel, 'decision', { visibility: decision.visibility, incremental: continuous && !first.lastError },
       ).finally(donePlanning)).raw,
     );
+    if (store.lane && raw && Object.hasOwn(raw, 'decisions')) {
+      requireThat(split && Object.keys(raw).length === 1 && Array.isArray(raw.decisions) && raw.decisions.length >= 2 &&
+        raw.decisions.length <= batch.length, '只有多条独立交办可以分别创建目标。');
+      choice(models, input.executor!);
+      const remaining = new Set(batch.map(e => e.id));
+      const groups: { rows: Event[]; action: Action }[] = [];
+      for (const item of raw.decisions) {
+        requireThat(item && Object.keys(item).every(k => ['events','scope','title','work'].includes(k)) &&
+          Array.isArray(item.events) && item.events.length && item.events.every((id: string) => remaining.delete(id)),
+          '独立交办必须逐项对应 current 消息，事件标识不可重复或越界。');
+        const rows = batch.filter(e => item.events.includes(e.id));
+        const action: Action = {kind:'new', scope:item.scope, title:item.title, brief:item.work, expected:item.work};
+        validate([action], input, decision);
+        groups.push({ rows, action });
+      }
+      requireThat(!remaining.size, '独立交办遗漏了消息：' + [...remaining].join('、'));
+      groups.sort((a,b) => a.rows[0]!.seq! - b.rows[0]!.seq!);
+      store.batch(stamp, batch, true, () => groups.flatMap(({rows, action}) => {
+        const jobs = prepareJobs(goals, rows, [action], decision, [], store.instructions);
+        for (const row of rows) row.goal = row.input!.instructionGoal = jobs[0]!.goal;
+        return jobs;
+      }), undefined, [], true);
+      return;
+    }
     const standalone = !!store.lane && raw != null && Object.hasOwn(raw, 'standalone');
     if (standalone) {
       requireThat(simple && batch.length === 1 && Object.keys(raw).length === 3 &&

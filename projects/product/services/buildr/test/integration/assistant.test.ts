@@ -4584,8 +4584,11 @@ for (const stage of ['复核', '汇报']) {
         const index = data.previousReceipts?.findIndex((r: any) => r.run === fix.run && r.excerpt === result);
         return index >= 0 ? JSON.stringify({ text: result, coverage: [{ index, quote: result }] }) : '无原成果';
       };
-      app.accept({ ...input('按方案实施'), replyTo: ref });
-      await wait(() => app.view().jobs[0].phase === 'queued');
+      const relay = { ...input('按方案实施'), replyTo: ref };
+      app.accept(relay);
+      await wait(() => app.view().messages.some(m=>m.id==='answer:'+relay.id));
+      if (stage === '汇报') await wait(() => app.view().jobs[0].phase === 'queued');
+      else assert.equal(app.view().jobs[0].phase,'checking');
       gate.resolve();
       await wait(() => app.view().jobs[1].phase === 'delivered' && app.view().jobs[0].phase === 'running');
       assert.equal(goal().status, 'active');
@@ -4690,4 +4693,40 @@ register('V2 实时订阅推进派发、回报、复核、重启，全程不调�
   await wait(()=>watching===1);
   assert.equal(next.view().jobs.length,1);
   assert.equal(calls.length,1);
+});
+
+for (const stage of ['decision','report','change'] as const) register(`V2 服务交接：${stage} 后重开只办理剩余动作`,async t=>{
+  second.add(t);
+  const {app,open,steps,input,views,controls,prompts,calls,goals}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values();v.run.status='completed';v.revision=randomUUID();v.run.resourcesReleased=true;
+  controls.review={verdict:'archive',archiveReady:true};controls.report='只读核查结果：共八项';
+  controls[stage==='report'?'onReport':'onReview']=()=>{void (app as ReturnType<typeof createBotV2>).drain(1)};
+  await steps(2);app.stop();delete controls.onReport;delete controls.onReview;
+  assert.ok(!v.archived);
+  const job=app.view().jobs[0]!;
+  if(stage==='change') goals.update(job.goal,{expectedRevision:job.goalRevision,expected:'新增验收要求'});
+  const next=open();t.after(()=>next.stop());
+  for(let n=0;n<4;n++) await next.step();
+  assert.equal(calls.length,1);
+  if(stage==='change') {assert.ok(!v.archived);return}
+  assert.ok(v.archived);
+  for(const kind of ['goal_review','goal_report'])assert.equal(prompts.filter(p=>p.includes(`"source":"${kind}"`)).length,1);
+  assert.equal(next.view().messages.filter(m=>m.text===controls.report).length,1);
+  assert.equal(goals.read(job.goal).status,'completed');
+});
+
+register('V2 归档写入未确认时已发布成果不撤销，不重复派发和写入',async t=>{
+  second.add(t);
+  const {app,open,steps,input,views,controls,calls,goals}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values();v.run.status='completed';v.revision=randomUUID();
+  controls.review={verdict:'archive',archiveReady:true};controls.report='只读核查结果：共九项';
+  let writes=0;
+  controls.onVisibility=()=>{writes++;assert.ok(app.view().messages.some(m=>m.text===controls.report));throw Error('lost')};
+  await steps(4);app.stop();const next=open();t.after(()=>next.stop());await next.step();
+  assert.equal(calls.length,1);assert.equal(writes,1);
+  assert.equal(next.view().messages.filter(m=>m.text===controls.report).length,1);
+  assert.equal(next.view().jobs[0]!.phase,'blocked');
+  assert.equal(goals.read(next.view().jobs[0]!.goal).status,'active');
 });

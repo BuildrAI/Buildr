@@ -94,6 +94,11 @@ export type Job = {
   assignedRevision?: number;
   replacedBy?: string;
   goalSummary?: string;
+  reviewError?: string;
+  archivePlan?: {
+    message: string; revision: number; stamp: number; covered: string[]; resolved: boolean;
+    members: {id:string; version:number; run?:string; conversation?:string; operation:string}[];
+  };
   summaryMessage?: string;
   // A result message can cover several tasks. A later run keeps the link as context only.
   lastReport?: { run: string; messageId: string };

@@ -23,12 +23,13 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     const clear = planning ? core.activity('thinking') : undefined;
     try {
       const port = await core.ready();
-      return planning ? sessions.bind(planningPort(port)) : sessions.bind(port, true);
+      return planning ? sessions.bind(planningPort(port)) : sessions.bind({ ...port, draining: () => draining }, true);
     } finally {
       clear?.();
     }
   };
   let running = false;
+  let draining = false;
   // Explicit stepping is also used by offline verification. Capture the roster
   // before planning so callers can observe a queued action before dispatch.
   async function step() {
@@ -138,7 +139,6 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         changed();
         if (store === answer && next?.id !== first.id) {
           if (decision.inbox().events.some(event => event.relay === first.id)) {
-            sessions.forwarded();
             wakeLane(decision);
           } else syncJobs();
         }
@@ -204,7 +204,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     if (reviewing < 2) reviewing++;
     else await new Promise<void>(resolve => waiting.push(resolve));
     try {
-      if (!signal.aborted) await reviewGoal({ ...host, store: assistantStore(root, 'execution', job.goal) }, job);
+      if (!signal.aborted && !draining) await reviewGoal({ ...host, store: assistantStore(root, 'execution', job.goal) }, job);
     } finally {
       const next = waiting.shift();
       if (next) next();
@@ -233,7 +233,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     if (deferObservation(job)) return;
     await advance({
       store: execution, goals, port: port ?? (await ready()), scopes, names, descriptions,
-      beginArchive, deferObservation,
+      beginArchive, deferObservation, published: changed,
     }, job, review);
   }
   function wakeJob(id: string) {
@@ -342,6 +342,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         lifetime = new AbortController();
         sessions = botSessions(instance, decision, lifetime.signal);
       }
+      draining = false;
       running = true;
       core.resume();
       wake();
@@ -350,7 +351,11 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     // commit its durable relay. Do not wait for unrelated goal reviews.
     async drain(timeoutMs = 8000) {
       running = false;
+      draining = true;
       const front = [active.get('answer'), active.get('decision')].filter(Boolean);
+      // With no foreground call, use the same bounded grace to retain a
+      // returned result. Never start a fresh background turn during handoff.
+      if (!front.length) front.push(...active.values());
       if (!front.length) return;
       let timer: NodeJS.Timeout | undefined;
       try {

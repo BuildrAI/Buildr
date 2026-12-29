@@ -96,17 +96,18 @@ export function botCapacity() {
 // checkpoint out of the Harness payload and never claim an in-turn steer.
 export function scheduledPort(port: AssistantPort, limit: ReturnType<typeof botCapacity>): AssistantPort {
   let pending: { run: string; claim(): void } | undefined;
+  const submit: Generate = request => {
+    if (pending && !request.restricted?.steerRun) {
+      if (pending.run !== request.runId) throw Error('生成批次已变化。');
+      pending.claim();
+      pending = undefined;
+    }
+    return port.generate(request);
+  };
   return {
     ...port,
     onSubmit(run, claim) { pending = { run, claim }; },
-    generate: limit(request => {
-      if (pending && !request.restricted?.steerRun) {
-        if (pending.run !== request.runId) throw Error('生成批次已变化。');
-        pending.claim();
-        pending = undefined;
-      }
-      return port.generate(request);
-    }),
-    generateBackground: limit(port.generate, 'receipt'),
+    generate: limit(submit),
+    generateBackground: limit(submit, 'receipt'),
   };
 }

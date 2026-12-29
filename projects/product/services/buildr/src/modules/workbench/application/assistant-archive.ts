@@ -5,7 +5,7 @@ import { diagnostic, requireThat, type Job } from './assistant-contract.ts';
 
 // No transaction spans Harness and the two workbench stores. Keep compensation
 // conditional on exactly the revisions returned by our own visibility writes.
-export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string, reviewedRevision: number, covered: ReadonlySet<string>, answer: import('../domain/assistant-answer.ts').Answer, reported: ExecutionReceipt[] = [], readings?: import('../domain/assistant.ts').Reading[], resolvedBlocker = false) {
+export async function archiveGoal(host: Host, peers: Job[], stamp: number, summary: string, reviewedRevision: number, covered: ReadonlySet<string>, answer: import('../domain/assistant-answer.ts').Answer | undefined, reported: ExecutionReceipt[] = [], readings?: import('../domain/assistant.ts').Reading[], resolvedBlocker = false) {
   const {
     goals,
     store,
@@ -16,6 +16,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     .jobs()
     .filter((j) => j.goal === first.goal && (j.archived || j.cancelled || j.replacedBy) && j.conversation);
   const sessions = [...peers, ...history];
+  let plan = first.archivePlan;
   const changed = new Map<Job, string>();
   const wasHidden = new Set<Job>();
   const guard = () => {
@@ -91,12 +92,35 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
   try {
     guard();
     const views = await Promise.all(sessions.map(check));
+    guard();
+    if (store.lane === 'execution') {
+      if (answer) {
+        // Report the confirmed work, not an archive success. Commit the
+        // remaining intent and all receipt links together with that bubble.
+        const message = randomUUID();
+        plan = {message, revision: reviewedRevision, stamp, covered:[...covered], resolved:resolvedBlocker,
+          members:sessions.map(j=>({id:j.id, version:j.version + Number(peers.includes(j)),
+            conversation:j.conversation, run:j.run, operation:randomUUID()}))};
+        const pending = peers.map(j=>({...j, archivePlan:j===first ? plan : undefined,
+          lastReport:{run:j.run!,messageId:message},goalSummary:summary,summaryMessage:message}));
+        requireThat(store.settle(stamp,peers,pending,{...answer,id:message,goal:first.goal,task:first.id,readings},
+          undefined,undefined,reported),'成果依据变化，未提交归档。',409);
+        pending.forEach((j,i)=>Object.assign(peers[i]!,j,{version:j.version+1}));
+        host.published?.();
+      }
+      requireThat(plan && plan.members.length === sessions.length && sessions.every(j=>plan!.members.some(m=>
+        m.id===j.id && m.version===j.version && m.conversation===j.conversation && m.run===j.run)) &&
+        store.events([plan.message]).some(m=>m.role==='assistant' && m.goal===first.goal && m.task===first.id),
+        '已汇报的归档依据变化，未重放。',409);
+      if (host.port.draining?.() || host.port.lifetime?.aborted) return;
+    }
     for (const [i, j] of sessions.entries()) {
       if (views[i]!.archived) continue;
       if (views[i]!.hidden) wasHidden.add(j);
       guard();
       writing = true;
-      const v = await c.update(j.scope, j.conversation!, { expectedRevision: j.revision!, hidden: true, archived: true });
+      const write = () => c.update(j.scope, j.conversation!, { expectedRevision: j.revision!, hidden: true, archived: true });
+      const v = plan ? await store.operation(plan.members.find(m=>m.id===j.id)!.operation,'archive',write) : await write();
       requireThat(v.archived && v.hidden && v.workspaceId === j.scope && v.id === j.conversation, '未确认会话归档结果。', 409);
       changed.set(j, v.revision);
       writing = false;
@@ -126,10 +150,14 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
         detail: '历史执行已归档',
         goalSummary: summary,
       });
-    const messageId = randomUUID();
+    const messageId = plan?.message ?? randomUUID();
+    const requestedArchive = first.lifecycle?.userRequested && first.lifecycle.mode === 'archive' ? goal.title : undefined;
+    const note = plan ? {role:'notice' as const,goal:goal.id,task:first.id,visible:!!requestedArchive,confirmation:!!requestedArchive,
+      noticeSummary:requestedArchive ? `已归档目标「${requestedArchive}」。` : undefined,
+      text:`已完成并归档 ${sessions.length} 个执行会话，历史保留。`}
+      : {id:messageId,goal:goal.id,task:first.id,...answer!,archiveCount:sessions.length,requestedArchive,readings};
     requireThat(
-      store.settle(stamp, peers, updates, { id: messageId, goal: goal.id, task: first.id, ...answer, archiveCount: sessions.length,
-        requestedArchive: first.lifecycle?.userRequested && first.lifecycle.mode === 'archive' ? goal.title : undefined, readings }, () => {
+      store.settle(stamp, peers, updates, note, () => {
         goals.completeArchived(goal.id, {
           expectedRevision: goal.revision,
           status: 'completed',
@@ -137,7 +165,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
           progress: summary.slice(0, 3000),
           nextStep: '',
         }, messageId);
-      }, undefined, reported),
+      }, undefined, plan ? [] : reported),
       '归档期间收到新要求，未结束目标。',
       409,
     );

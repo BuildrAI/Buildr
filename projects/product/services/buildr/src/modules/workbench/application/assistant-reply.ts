@@ -161,6 +161,10 @@ export async function planFailure(store: AssistantStore, port: AssistantPort, st
   const stop = unknown || first.failures >= (transient ? 5 : 3) || status === 409 ||
     code === 'model_access_denied' || code === 'model_quota_exhausted';
   if (transient && !stop) first.retryAt = Date.now() + 2000 * 2 ** (first.failures - 1);
+  if (!stop && store.lane === 'decision' && first.steering && code === 'development_workbench_assistant_invalid') {
+    // The model returned a definite but invalid response. Retry the whole group, not the original steer.
+    for (const e of batch) { delete e.steering; e.relay = first.id; }
+  }
   if (!stop) first.lastError = reason;
   else delete first.lastError;
   let explanation: import('../domain/assistant-answer.ts').Answer | undefined;

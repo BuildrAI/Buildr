@@ -164,6 +164,7 @@ for (const behavior of ['queue', 'steer', 'ended', 'unknown', 'multiple', 'no-st
             if (input.restricted?.steerRun) {
               assert.equal(original, input.restricted.steerRun);
               assert.match(input.prompt, /修改要求/);
+              if (behavior === 'multiple') assert.match(input.prompt,/继续修改要求/);
               order.push('append');
               if (behavior === 'unknown') throw Error('lost');
               return behavior === 'ended' ? 'not-active' : `accepted:${input.runId}`;
@@ -189,17 +190,23 @@ for (const behavior of ['queue', 'steer', 'ended', 'unknown', 'multiple', 'no-st
     await until(() => !!original);
     send('修改要求');
     await until(() => app.view().messages.filter((m) => m.role === 'assistant').length === 2);
-    if (!['queue', 'no-steer'].includes(behavior)) await until(() => order.includes('append'));
+
     if (behavior === 'multiple') {
       send('继续修改要求');
-      await until(() => order.filter((v) => v === 'append').length === 2);
+      await until(() => app.view().messages.filter(m => m.role==='assistant').length === 3);
+    }
+    if (!['queue','no-steer'].includes(behavior)) await until(() => order.includes('append'));
+    if (behavior === 'multiple') {
+      send('截止后追加');
+      await until(() => app.view().messages.filter(m => m.role==='assistant').length === 4);
+      assert.equal(order.filter(v=>v==='append').length,1);
     }
     assert.deepEqual(order.slice(0, 3), ['answer', 'decision', 'answer']);
     first.resolve();
     await until(() => app.view().pending === 0);
     assert.equal(
       order.filter((v) => v === 'decision').length,
-      ['ended', 'queue', 'no-steer'].includes(behavior) ? 2 : 1,
+      ['ended', 'queue', 'no-steer','multiple'].includes(behavior) ? 2 : 1,
     );
     assert.equal(app.view().jobs.length, 0);
     assert.equal(
@@ -736,7 +743,7 @@ test('同账号的后台复核和汇报不能占满转述、答复名额；连�
   await Promise.all(held);
 });
 
-test('复核即使正在占用受限轮次，用户转述也能先保存新工作，复核结束后仍有进展',async t=>{
+test('复核占用决策轮时先答复，下一轮优先交办，积压回执仍有进展',async t=>{
   const f=decisionFixture(t), gate=Promise.withResolvers<void>();
   const receipts=Array.from({length:6},(_,i)=>receiptFor(f,i));
   for(const r of receipts)assert.ok(r.collect());
@@ -757,10 +764,14 @@ test('复核即使正在占用受限轮次，用户转述也能先保存新工�
   f.app.start();
   await until(()=>checks===1);
   f.app.accept(f.input);
-  await until(()=>f.app.view().jobs.some(j=>j.title==='菜单核查'));
+  await until(()=>f.app.view().messages.some(m=>m.id==='answer:'+f.input.id));
+  assert.equal(f.calls.filter(r=>r.restricted?.role==='decision').length,1);
   assert.equal(checks,1);
+  gate.resolve();
+  await until(()=>f.app.view().jobs.some(j=>j.title==='菜单核查'));
   const decisions=f.calls.filter(r=>r.restricted?.role==='decision');
-  assert.equal(decisions.length,2);
+  assert.ok(decisions.length>=2);
+  assert.ok(!decisions[1]!.prompt.includes('goal_review'));
   assert.notEqual(decisions[0]!.restricted!.visibility,decisions[1]!.restricted!.visibility);
   gate.resolve();
   await until(()=>receipts.every(r=>f.store.get(r.job.id).phase==='delivered'));
@@ -1048,4 +1059,67 @@ test('列表摘要隔离实例，仅返回提醒序号，不启动助手或返�
   store.restoreResult('3', 'goal', '确认', true);
   assert.deepEqual(bots.alertHeads([a,b]), {[a]:2,[b]:0});
   assert.equal(bots.alertHeads([a])[a], 2);
+});
+
+for (const invalid of [false,true]) test(`同批独立要求按原话归属，交叉标识先纠错再办理：${invalid}`, async t=>{
+  const f=decisionFixture(t);
+  const a={...f.input,text:'只核对苹果数量'}, b={...f.input,id:randomUUID(),text:'另查下次船期'};
+  let rounds=0;
+  f.port.generate=async request=>{
+    rounds++;
+    if(rounds>1) assert.match(request.prompt,/previousFailure.*不可重复/);
+    return JSON.stringify({decisions:[
+      {events:[invalid && rounds===1?a.id:b.id],title:'航运',scope:f.scope,work:'核对船期'},
+      {events:[a.id],title:'库存',scope:f.scope,work:'核对苹果'},
+    ]});
+  };
+  f.app.accept(a); f.app.accept(b); await f.app.step();
+  if(invalid){assert.equal(f.store.jobs().length,0);assert.equal(f.app.view().pending,2);await f.app.step()}
+  const jobs=f.store.jobs();
+  assert.deepEqual(jobs.map(j=>j.sources),[[a.id],[b.id]]);
+  assert.notEqual(jobs[0]!.goal,jobs[1]!.goal);
+  assert.doesNotMatch(jobs[0]!.prompt,/船期/);
+  assert.doesNotMatch(jobs[1]!.prompt,/苹果/);
+  assert.deepEqual(jobs.map(j=>f.store.instructions(j.goal)),[[a.text],[b.text]]);
+  assert.equal(f.app.view().pending,0);
+});
+
+test('两份相容回执仅一次原轮追加，按目标而非返回位置关联决定',async t=>{
+  const f=decisionFixture(t), a=receiptFor(f), b=receiptFor(f,1);
+  for(const r of [a,b]) assert.ok(r.collect());
+  f.port.conversations={read:async(_:string,id:string)=>id===a.view.id?a.view:b.view} as unknown as AssistantPort['conversations'];
+  const gate=Promise.withResolvers<void>();
+  let checks=0,steers=0;
+  f.port.generate=async request=>{
+    if(request.restricted?.steerRun){
+      steers++; assert.match(request.prompt,new RegExp(b.goal.id));
+      setImmediate(gate.resolve);return 'accepted:'+request.runId;
+    }
+    checks++;
+    await gate.promise;
+    return JSON.stringify({decisions:[b,a].map(r=>({goalId:r.goal.id,result:{verdict:'deliver',retention:r===a?'keep':'idle',summary:r.goal.id}}))});
+  };
+  const safety=setTimeout(gate.resolve,4000);t.after(()=>clearTimeout(safety));
+  await f.app.step();
+  assert.deepEqual([checks,steers],[1,1]);
+  assert.deepEqual(f.store.jobs().map(j=>j.delivery),['keep','idle']);
+});
+
+test('补办遗漏安全判断时不派发，带错误纠正后只接续原执行一次',async t=>{
+  const f=decisionFixture(t), r=receiptFor(f);
+  r.job.sources=[f.input.id];
+  f.app.accept({...f.input,mode:"chat"});
+  await f.app.step();
+  assert.ok(r.collect());
+  f.port.conversations={read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  let calls=0;
+  f.port.generate=async request=>{
+    if(++calls===2) assert.match(request.prompt,/缺少 safe/);
+    return JSON.stringify({verdict:'follow',task:r.job.id,summary:'还缺统计',brief:'只读补查件数',safe:calls===2?true:undefined});
+  };
+  await f.app.step();
+  assert.equal(f.store.jobs()[0]?.phase,'checking');
+  await f.app.step();
+  assert.deepEqual(f.store.jobs().map(j=>[j.phase,j.conversation,j.attempts]),[['queued',r.view.id,1]]);
+  assert.equal(calls,2);
 });

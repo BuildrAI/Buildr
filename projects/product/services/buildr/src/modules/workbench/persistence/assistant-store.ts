@@ -38,6 +38,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           body TEXT NOT NULL, PRIMARY KEY(task,conversation,run));
         CREATE TABLE IF NOT EXISTS assistant_reports(task TEXT, conversation TEXT, run TEXT,
           message TEXT REFERENCES messages(id) ON DELETE CASCADE, PRIMARY KEY(task,conversation,run,message));
+        CREATE TABLE IF NOT EXISTS goal_turns(task TEXT, version INTEGER, stage TEXT, basis TEXT, run TEXT, result TEXT,
+          PRIMARY KEY(task,version,stage,basis));
         CREATE TABLE IF NOT EXISTS assistant_metrics(at INTEGER NOT NULL, body TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS assistant_metrics_time ON assistant_metrics(at);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, version INTEGER, conversation TEXT UNIQUE, body TEXT NOT NULL)`);
@@ -90,13 +92,16 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     return db.prepare('INSERT OR IGNORE INTO messages (id,body) VALUES (?,?)').run(event.id, JSON.stringify(event));
   }
   function save(db: DatabaseSync, job: Job) {
-    const body = JSON.stringify({ ...job, version: job.version + 1, updated: Date.now() });
+    const plan = job.archivePlan;
+    const archivePlan = plan?.members.some(m => m.id === job.id && m.version === job.version + 1) ? plan : undefined;
+    const body = JSON.stringify({ ...job, archivePlan, version: job.version + 1, updated: Date.now() });
     const result = job.version
       ? db
           .prepare('UPDATE jobs SET version=version+1,conversation=?,body=? WHERE id=? AND version=?')
           .run(job.conversation ?? null, body, job.id, job.version)
       : db.prepare('INSERT INTO jobs VALUES (?,1,?,?)').run(job.id, job.conversation ?? null, body);
     requireThat(result.changes, '执行任务已变化，请重新核对。', 409);
+    db.prepare('DELETE FROM goal_turns WHERE task=? AND version<=?').run(job.id, job.version);
   }
   return {
     lane,
@@ -117,6 +122,32 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     },
     currentInput(event: Event) {
       return !lane || use(false,db=>latestInput(db)===event.seq);
+    },
+    // Raw, tool-free model output is a checkpoint, not a published message
+    // or an authorization. Re-run the normal parser and all commit guards.
+    turn(job: Job, stage: 'decision' | 'answer', basis: string) {
+      requireThat(lane === 'execution' && job.goal === reviewGoal, '决策检查点归属不符。');
+      const key = [job.id, job.version, stage, basis] as const;
+      return {
+        read: () => use(false, db => {
+          if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_turns'").get()) return;
+          return db.prepare('SELECT result FROM goal_turns WHERE task=? AND version=? AND stage=? AND basis=?').get(...key) as {result:string|null}|undefined;
+        }),
+        claim: (run:string, expected:number) => use(true, db => {
+          requireThat(stamp(db) === expected && db.prepare('SELECT 1 FROM jobs WHERE id=? AND version=?').get(job.id,job.version),
+            '决策依据已变化。',409);
+          requireThat(db.prepare('INSERT OR IGNORE INTO goal_turns(task,version,stage,basis,run) VALUES(?,?,?,?,?)').run(...key,run).changes,
+            '本轮生成已提交，未重复请求。',409);
+        }),
+        releaseUnsent: (run:string) => use(true, db => {
+          requireThat(db.prepare('DELETE FROM goal_turns WHERE task=? AND version=? AND stage=? AND basis=? AND run=? AND result IS NULL')
+            .run(...key,run).changes, '未确认追加状态。',409);
+        }),
+        complete: (run:string, result:string) => use(true, db => {
+          requireThat(db.prepare('UPDATE goal_turns SET result=? WHERE task=? AND version=? AND stage=? AND basis=? AND run=? AND result IS NULL')
+            .run(result,...key,run).changes, '已返回的结果不属于当前工作版本。',409);
+        }),
+      };
     },
     recordMetric(event: Metric) {
       use(true, db => {
@@ -500,8 +531,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         for (const job of held) save(db, job);
         const created = work();
         const targets = new Set(created.map((j) => j.goal));
-        const owner =
-          !multiGoal && targets.size === 1
+        const owner = multiGoal ? undefined :
+          targets.size === 1
             ? created[0]!.goal
             : events.find((event) => event.input?.instructionGoal)?.input?.instructionGoal;
         if (owner) {
@@ -613,6 +644,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         visible?: boolean;
         archiveCount?: number;
         requestedArchive?: string;
+        confirmation?: boolean;
+        noticeSummary?: string;
       },
       beforeSave?: () => void,
       background?: ReadonlySet<string>,

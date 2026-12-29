@@ -18,12 +18,15 @@ export type AssistantPort = {
   generate: AgentOperations['models']['generate'];
   generateBackground?: AgentOperations['models']['generate'];
   lifetime?: AbortSignal;
+  reusedTurn?: () => boolean;
+  draining?: () => boolean;
   onSubmit?: (run: string, claim: () => void) => void;
   subscribe?: AgentOperations['conversations']['subscribe'];
   instance?: string;
-  onSteerSupport?: (available:boolean) => void;
+  onSteerSupport?: (available:boolean, budget:number) => void;
   onDecision?: (batch: Event[]) => void;
-  onReview?: (current: () => boolean) => void;
+  onReview?: (current: () => boolean, scope?: string) => void;
+  onJoin?: (lease: {claim():void; release():void}) => void;
   conversations: Pick<
     AgentOperations['conversations'],
     | 'update'
@@ -255,7 +258,7 @@ export async function generate(
     images: !!imageDataUrls?.length, session: !!port.instance && role !== 'check',
   });
   requireThat(!route.reason, route.reason ?? '', 409);
-  port.onSteerSupport?.(route.steer);
+  port.onSteerSupport?.(route.steer, modelBudget(model));
   const prompt = typeof compose === 'string' ? compose : compose(route.mode === 'restricted');
   const runId = crypto.randomUUID();
   requireThat(Buffer.byteLength(prompt) <= modelBudget(model), '主聊上下文超出模型容量，未派发。', 409);
@@ -293,6 +296,6 @@ export async function generate(
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
   });
-  port.windows?.record(metric, { ...usage, timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) } });
+  if (!port.reusedTurn?.()) port.windows?.record(metric, { ...usage, timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) } });
   return text;
 }

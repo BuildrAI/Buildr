@@ -19,7 +19,7 @@ Bot 向 **Buildr Harness** 请求能力，Harness 再对接原生程序和模型
 
 ## “只看中文版”到达时，会发生什么？
 
-补充先经过答复，再有序转述。宿主核实队首仍是原批次、范围和设置相容、原轮仍在运行、连接支持追加，才尝试送到**这一次用户交办的决策轮**。它不会发给碰巧也在做决策的后台复核，更不会直接发给专业执行。暂停、取消走控制流程；共用一个答复气泡的一组消息不能拆出一句单独追加。
+空闲时有待办立即开始。原轮开始两秒后最多尝试一次追加，不因新输入延长；提前完成不等计时器。补充先经过答复，再有序转述。宿主核实队首仍是原批次、范围和设置相容、原轮仍在运行、连接支持追加，才尝试送到**这一次用户交办的决策轮**。它不会发给碰巧也在做决策的后台复核，更不会直接发给专业执行。暂停、取消走控制流程；共用一个答复气泡的一组消息不能拆出一句单独追加。
 
 | 现场 | 处理方式 |
 | --- | --- |
@@ -40,4 +40,4 @@ Bot 向 **Buildr Harness** 请求能力，Harness 再对接原生程序和模型
 
 主聊保存输入与生成答复是两个时点。后台正在复核时，带图片的新消息也能先收件、走自己的答复流程。正常切换服务时，宿主会给在途前台请求留出有限时间。仍在本地排队、明确没有送出的输入能接续；请求已经交给生成服务却无法确认结果时，主聊保留原消息、给出提示，不自动重发。此时应先查有没有对应任务和执行记录，不能把“已收件”当成“已开工”，也不能只凭同时显示的核对提示认定是旧工作挡住了新消息。
 
-**实现依据：** [能力选择](../../../services/buildr-harness/src/model-access/generation-policy.ts)、[受限会话身份](../../../services/buildr-harness/src/application/agent-service.ts)与[原轮回执](../../../services/buildr-harness/src/restricted-session.ts)说明 Harness 如何接续；[Bot 追加条件](../../../services/buildr/src/modules/workbench/application/bot-sessions.ts)、[网关过滤](../../../services/buildr-harness/src/model-access/restricted-responses.ts)、[提交前核对](../../../services/buildr/src/modules/workbench/application/assistant-goal-loop.ts)及[V2 规范](../../../openspec/specs/agent-bot-v2/spec.md)界定权限与结果。
+**实现依据：** [能力选择](../../../services/buildr-harness/src/model-access/generation-policy.ts)、[受限会话身份](../../../services/buildr-harness/src/application/agent-service.ts)与[原轮回执](../../../services/buildr-harness/src/restricted-session.ts)说明 Harness 如何接续；[Bot 追加条件](../../../services/buildr/src/modules/workbench/application/bot-decision-loop.ts)、[网关过滤](../../../services/buildr-harness/src/model-access/restricted-responses.ts)、[提交前核对](../../../services/buildr/src/modules/workbench/application/assistant-goal-loop.ts)及[V2 规范](../../../openspec/specs/agent-bot-v2/spec.md)界定权限与结果。
