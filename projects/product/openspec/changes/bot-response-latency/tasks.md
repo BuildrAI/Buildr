@@ -11,4 +11,4 @@
 
 ## 3. 当前认知
 
-- [ ] 3.1 更新 projects/product/knowledge/docs/architecture/agent-bot-v2.md 的等待与送达说明，检查引用。对照已有代码地图和双队列图；角色、边界和术语不变时保留原图和名称。
+- [x] 3.1 更新 projects/product/knowledge/docs/architecture/agent-bot-v2.md 的等待与送达说明，检查引用。对照已有代码地图和双队列图；角色、边界和术语不变时保留原图和名称。
