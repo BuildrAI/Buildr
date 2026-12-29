@@ -1,6 +1,7 @@
 import { assistantCore } from './assistant.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
-import { planBatch } from './assistant-planner.ts';
+import { answerBatch } from './assistant-reply.ts';
+import { decideBatch } from './assistant-planner.ts';
 import { advance } from './assistant-execution.ts';
 import { blocksGoal } from '../domain/assistant.ts';
 import type { AssistantPort, Job } from './assistant-contract.ts';
@@ -38,9 +39,9 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     const events = execution.inbox().events;
     const cycle = async () => {
       if (answer.inbox().events.length)
-        await planBatch(answer, goals, await ready(true), app.restore, app.control, names(), descriptions());
+        await answerBatch(answer, goals, await ready(true), names(), descriptions());
       if (decision.inbox().events.length)
-        await planBatch(decision, goals, await ready(true), app.restore, app.control, names(), descriptions());
+        await decideBatch(decision, goals, await ready(true), app.restore, app.control, names(), descriptions());
     };
     let slots = 4 - roster.filter((j) => ['sending', 'running', 'unknown'].includes(j.phase)).length;
     const work = [cycle()];
@@ -127,13 +128,16 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           preparedMs ??= Date.now() - start;
           return generate(request);
         };
-        await planBatch(store, goals, port, app.restore, app.control, names(), descriptions());
+        if (store === answer) await answerBatch(store, goals, port, names(), descriptions());
+        else await decideBatch(store, goals, port, app.restore, app.control, names(), descriptions());
         if (!running) return;
         const next = store.inbox().events[0];
         changed();
         if (store === answer && next?.id !== first.id) {
-          sessions.forwarded();
-          wakeLane(decision);
+          if (decision.inbox().events.some(event => event.relay === first.id)) {
+            sessions.forwarded();
+            wakeLane(decision);
+          } else syncJobs();
         }
         if (store === decision) syncJobs();
         if (next) {

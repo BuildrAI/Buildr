@@ -1,6 +1,6 @@
 import { openRestrictedSession } from '@buildr-ai/buildr-harness';
 import { createHash, randomUUID } from 'node:crypto';
-import { batchOf } from './assistant-planner.ts';
+import { batchOf } from './assistant-context.ts';
 import { controlIntent } from './assistant-control.ts';
 import { requireThat, type AssistantPort, type Event } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';

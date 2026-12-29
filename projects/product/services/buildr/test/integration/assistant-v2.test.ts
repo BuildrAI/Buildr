@@ -315,3 +315,61 @@ test('诊断区分缺样、零值与嵌套的首段输出，排除模型正文',
   assert.equal(stats.threadMs, undefined);
   assert.equal(stats.secret, undefined);
 });
+
+function routed(t: TestContext, answer: (text: string) => string, block?: Promise<void>) {
+  const { root } = setup(t), scope = randomUUID(), calls: string[] = [];
+  const pick = { model:'a::m', identity:'identity', connection:'generic' };
+  const app = createBotV2(randomUUID(), () => root, createDevelopmentWorkbench(() => root), () => [scope], async () => ({
+    catalog: async () => ({models:[{id:pick.model,accountId:'a',modelId:'m',accountIdentity:'identity',available:true,provider:'other'}]}),
+    connections:{ list:async () => ({connections:[{id:pick.connection,enabled:true,configPath:'fixture',capabilities:{text:true}}]}) },
+    conversations:{},
+    async generate(input: any) {
+      const role = input.conversationId.split(':')[1];
+      calls.push(role);
+      if (role === 'answer') return answer(input.prompt);
+      await block;
+      return JSON.stringify({actions:[],answerOnly:true,state:[]});
+    },
+  }) as any, () => ({ [scope]: 'scope' }));
+  const send = (text: string, mode:'auto'|'chat'='auto') => app.accept({ ...message(text),mode,assistant:pick,
+    ...(mode === 'auto' ? {scopes:[scope],executor:pick} : {}) });
+  t.after(() => app.stop());
+  return {app,calls,send,root};
+}
+for (const [title,raw,decision] of [
+  ['纯问候','{"text":"早上好","needsDecision":false}',false],
+  ['混合交办','{"text":"我来核对","needsDecision":true}',true],
+  ['旧格式','早上好',true], ['缺少分流','{"text":"收到"}',true],
+  ['错误类型','{"text":"收到","needsDecision":"false"}',true],
+  ['矛盾字段','{"text":"收到","needsDecision":false,"actions":[]}',true],
+  ['撤回「旧要求」','{"text":"收到","needsDecision":false}',true],
+  ['恢复归档目标','{"text":"收到","needsDecision":false}',true],
+] as const) test(`同轮分流：${title}`,async t => {
+  const {app,calls,send,root} = routed(t, prompt => { assert.match(prompt,/needsDecision/); return raw; });
+  send(title);
+  await app.step();
+  assert.deepEqual(calls,decision?['answer','decision']:['answer']);
+  const v=app.view();
+  assert.equal(v.pending,0);
+  assert.equal(v.jobs.length,0);
+  assert.equal(v.messages.filter(m=>m.role==='assistant').length,1);
+  assert.doesNotMatch(v.messages.at(-1)!.text,/needsDecision/);
+  for (const lane of ['answer','decision'] as const) assert.equal(assistantStore(()=>root,lane).inbox().events.length,0);
+});
+test('仅主聊拒绝转述；同批交办不能被单一免决策标志吞掉',async t => {
+  const {app,calls,send}=routed(t,prompt=>JSON.stringify({text:'收到',needsDecision:!prompt.includes('needsDecision')}));
+  send('只聊天','chat'); await app.step();
+  assert.deepEqual(calls,['answer']);
+  send('查一下'); send('早上好'); await app.step();
+  assert.deepEqual(calls,['answer','answer','decision']);
+});
+test('旧决策仍运行时问候独立结算，不追加也不等决策',async t => {
+  const gate=Promise.withResolvers<void>();
+  const {app,calls,send}=routed(t,prompt=>JSON.stringify({text:'收到',needsDecision:!prompt.includes('早上好')}),gate.promise);
+  t.after(()=>gate.resolve()); app.start(); send('检查说明');
+  await until(()=>calls.includes('decision'));
+  send('早上好'); await until(()=>app.view().messages.filter(m=>m.role==='assistant').length===2);
+  assert.equal(app.view().pending,1);
+  gate.resolve();await until(()=>!app.view().pending);
+  assert.deepEqual(calls,['answer','decision','answer']);
+});
