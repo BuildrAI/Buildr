@@ -103,6 +103,7 @@ test('拒绝工具和审批请求，出错线程不得复用', async () => {
   assert.equal(f.calls.filter(([name]) => name === 'thread/unsubscribe').length, 2);
 });
 
+import { codexTransportMetadata } from '../../src/model-access/providers/codex.ts';
 import { restrictedResponse, withoutTools } from '../../src/model-access/restricted-responses.ts';
 test('网关不向模型声明内置工具，分片或最终返回的工具不能进入原生进程', async () => {
   const request = { tools: [{ name: 'goals' }, { name: 'view_image' }, { name: 'message_user' }], tool_choice: 'auto' };
@@ -127,11 +128,36 @@ test('受限文本流丢弃 Codex 元数据，保留后续正文，未知事件�
   const source = (events: object[]) => restrictedResponse(new Response(
     events.map(event => `data: ${JSON.stringify(event)}\r\n\r\n`).join(''),
     { headers: { 'content-type': 'text/event-stream' } },
-  )).text();
+  ), codexTransportMetadata).text();
   const text = {type:'response.output_text.delta',delta:'你好'};
   const meta = ['codex.response.metadata','response.metadata','codex.rate_limits'].map(type =>
     ({type, item:{type:'function_call',name:'private'}}));
   assert.equal(await source([...meta, text]), `data: ${JSON.stringify(text)}\n\n`);
   await assert.rejects(source([...meta, {type:'response.unknown'}, text]), /只接受文本/);
   await assert.rejects(source([...meta, {type:'response.output_item.done',item:{type:'function_call'}}]), /只接受文本/);
+});
+
+import { openRestrictedSession } from '../../src/restricted-session.ts';
+test('受限轮次的观察、精确中断、追加绑定和关闭不跨角色', async () => {
+  const session = openRestrictedSession('bot','decision', new AbortController().signal);
+  const states: string[] = [];
+  session.subscribe(state => states.push(state.phase));
+  const input = { runId: 'one', conversationId: 'assistant:decision:one', signal:new AbortController().signal,
+    restricted: {instance:'bot',role:'decision',visibility:'a'.repeat(64)} } as any;
+  const running = session.startTurn(async req => {
+    if (req.restricted?.steerRun) {
+      assert.equal(req.restricted.visibility,input.restricted.visibility);
+      return `accepted:${req.runId}`;
+    }
+    return new Promise((_,reject) => req.signal.addEventListener('abort', () => reject(Error('stopped'))));
+  },input);
+  assert.equal(await session.steerTurn('other','two','more'),'not-active');
+  assert.equal(await session.steerTurn('one','two','more'),'accepted');
+  assert.equal(session.interrupt('other'),false);
+  assert.equal(session.interrupt('one'),true);
+  await assert.rejects(running,/stopped/);
+  session.close();
+  assert.equal(session.observe().phase,'closed');
+  await assert.rejects(session.startTurn(async ()=>'invalid',input));
+  assert.deepEqual(states,['running','unconfirmed','closed']);
 });

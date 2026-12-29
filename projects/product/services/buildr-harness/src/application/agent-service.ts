@@ -316,7 +316,7 @@ export function createAgentService(options: AgentServiceOptions) {
     dispatchWaitingHandoff: (scope:string,id:string,requestId:string) => conversations.dispatchWaitingHandoff(scope,id,requestId),
     revokeModel: (id: string) => models.invalidate(id),
     models: { startRefreshing, generate: async (input: Parameters<typeof models.generate>[0] & {
-      harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; steerRun?: string };
+      harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; visibility?: string; steerRun?: string };
     }) => {
       const {harnessId, restricted, ...request} = input;
       if (harnessId !== undefined) {
@@ -325,13 +325,14 @@ export function createAgentService(options: AgentServiceOptions) {
           throw new AgentServiceError('agent_model_harness_unavailable','所选 Harness 不可用，请重新选择。',409);
       }
       if (restricted) {
-        const { instance, role, steerRun } = restricted;
+        const { instance, role, steerRun, visibility } = restricted;
         const model = models.catalog.list().models.find(m => m.accountId === request.accountId && m.modelId === request.modelId);
         const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
         const support = harnessId && connections.descriptor(harnessId)?.capabilities.restrictedSessions;
         if (!harnessId || !support || !model?.available || model.enabled === false || !support.providers.includes(model.provider) ||
             (steerRun !== undefined && !support.steer) ||
             model.accountIdentity !== request.expectedIdentity || request.expectedRevision && request.expectedRevision !== model.accountRevision ||
+            (visibility !== undefined && (typeof visibility !== 'string' || !/^[a-f0-9]{64}$/.test(visibility))) ||
             !uuid.test(instance) || !uuid.test(request.runId) || !['answer','decision'].includes(role) ||
             request.conversationId !== `assistant:${role}:${request.runId}` ||
             steerRun !== undefined && (role !== 'decision' || !uuid.test(steerRun)) ||
@@ -341,7 +342,9 @@ export function createAgentService(options: AgentServiceOptions) {
         const selected = model.serviceTiers?.find(t => t.id === tier);
         if (tier && !selected || request.reasoningEffort && !(selected?.reasoningEfforts ?? model.reasoningEfforts)?.some(e=>e.id===request.reasoningEffort))
           throw new AgentServiceError('agent_session_invalid','受限会话档位不可用。',409);
-        const key = JSON.stringify([harnessId,instance, role, request.promptCacheKey, model.accountId, model.accountIdentity, model.modelId, tier, request.reasoningEffort]);
+        // Legacy clients use the old partition, never share a new logical session.
+        const partition = visibility === undefined ? ['legacy', request.promptCacheKey] : ['scope', visibility];
+        const key = JSON.stringify([harnessId, instance, role, partition, model.accountId, model.accountIdentity, model.modelId, tier, request.reasoningEffort]);
         return connections.useProgram(harnessId, async () => {
           try {
             const timings: import('../contracts.ts').TurnTimings = {};

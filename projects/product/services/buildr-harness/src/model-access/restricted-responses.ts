@@ -25,7 +25,7 @@ function checkItem(item: any) {
 }
 
 /** Never forward a partial, not-yet-validated SSE frame to the native process. */
-export function restrictedResponse(source: Response): Response {
+export function restrictedResponse(source: Response, discard: readonly string[] = []): Response {
   if (!source.body || !source.headers.get('content-type')?.includes('text/event-stream')) {
     void source.body?.cancel().catch(() => {});
     invalid();
@@ -48,9 +48,8 @@ export function restrictedResponse(source: Response): Response {
             .trim();
           if (!data || data === '[DONE]') continue;
           const event = JSON.parse(data);
-          // Codex interleaves transport metadata with Responses events. Discard
-          // the entire frame: no metadata, nested actions or raw payload goes to the agent.
-          if (event.type === 'codex.response.metadata' || event.type === 'response.metadata' || event.type === 'codex.rate_limits') continue;
+          // Discard metadata wholesale, never pass through its nested payload.
+          if (discard.includes(event.type)) continue;
           if (
             !/^response\.(?:created|queued|in_progress|completed|failed|incomplete|(?:output_item|content_part|reasoning_summary_part)\.(?:added|done)|(?:output_text|refusal|reasoning_text|reasoning_summary_text)\.(?:delta|done))$/.test(
               event.type,

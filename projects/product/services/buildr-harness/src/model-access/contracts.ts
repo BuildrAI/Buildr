@@ -167,6 +167,8 @@ export interface ModelProviderRuntime {
   close(): Promise<void>;
 }
 export interface ModelProvider {
+  /** These event names are discarded completely, not exempted from tool checks. */
+  readonly transportMetadata?: readonly string[];
   readonly id: string;
   readonly label: string;
   readonly connectionId?: string;

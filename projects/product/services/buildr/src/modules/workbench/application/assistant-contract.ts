@@ -258,7 +258,11 @@ export async function generate(
   const started = performance.now();
   const text = await requestGeneration(port, {
     ...(port.instance && route.mode === 'restricted'
-      ? { restricted: { instance:port.instance, role:role === 'answer' ? 'answer' as const : 'decision' as const } } : {}),
+      ? { restricted: {
+          instance: port.instance, role: role === 'answer' ? 'answer' as const : 'decision' as const,
+          // Unscoped fallback explanations cannot inherit another goal's history.
+          visibility: createHash('sha256').update(channel ?? runId).digest('hex'),
+        } } : {}),
     onUsage: (value) => {
       usage = value;
     },

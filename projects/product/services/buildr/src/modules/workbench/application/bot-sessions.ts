@@ -1,3 +1,4 @@
+import { openRestrictedSession } from '@buildr-ai/buildr-harness';
 import { createHash, randomUUID } from 'node:crypto';
 import { batchOf } from './assistant-planner.ts';
 import { controlIntent } from './assistant-control.ts';
@@ -9,13 +10,13 @@ type Generate = AssistantPort['generate'];
 /** Serialize access to each role, not to the whole assistant. Reports use
  * the answer thread, and goal reviews use the decision thread. */
 export function botSessions(instance: string, decisions: AssistantStore, signal: AbortSignal) {
+  const roles = { answer: openRestrictedSession(instance, 'answer', signal), decision: openRestrictedSession(instance, 'decision', signal) };
   const tails = new Map<string, Promise<void>>();
   let extend: (() => void) | undefined;
   function bind(port: AssistantPort): AssistantPort {
     let batch: Event[] | undefined;
     let canSteer = false;
     const generate: Generate = async (request) => {
-      const role = request.conversationId.includes(':answer:') ? 'answer' : 'decision';
       const bound = {
         ...request,
         signal: AbortSignal.any([signal, request.signal]),
@@ -27,13 +28,15 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
             .slice(0, 32),
       };
       if (!request.restricted) return port.generate(bound);
+      const role = request.restricted.role;
+      const session = roles[role];
       const prior = tails.get(role);
       const gate = Promise.withResolvers<void>();
       tails.set(role, gate.promise);
       try {
         await prior;
         signal.throwIfAborted();
-        if (role !== 'decision' || !batch || !canSteer) return await port.generate(bound);
+        if (role !== 'decision' || !batch || !canSteer) return await session.startTurn(port.generate, bound);
         const current = batch;
         let pending = Promise.resolve();
         let failed = false;
@@ -60,15 +63,9 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
             for (const item of current) item.steering = request.runId;
             if (!decisions.batch(stamp, [...current, next], false, () => [])) break;
             current.push(next);
-            const result = await port.generate({
-              ...bound,
-              runId,
-              conversationId: `assistant:decision:${runId}`,
-              restricted: { instance, role, steerRun: request.runId },
-              prompt:
-                '答复会话转述的追加要求，按序并入 current，按最新更正返回一个最终决定。\n' +
-                JSON.stringify(messageFacts(next)),
-            });
+            const result = await session.steerTurn(request.runId, runId,
+              '答复会话转述的追加要求，按序并入 current，按最新更正返回一个最终决定。\n' +
+              JSON.stringify(messageFacts(next)));
             if (result === 'not-active') {
               current.pop();
               delete next.steering;
@@ -81,7 +78,6 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
               );
               break;
             }
-            requireThat(result === `accepted:${runId}`, '未核实追加回执。', 409);
           }
         };
         extend = () => {
@@ -92,7 +88,7 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
         const initialSize = current.length;
         let result: string | undefined;
         try {
-          result = await port.generate(bound);
+          result = await session.startTurn(port.generate, bound);
         } finally {
           closed = true;
           extend = undefined;
