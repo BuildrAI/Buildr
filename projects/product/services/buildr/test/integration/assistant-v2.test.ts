@@ -1242,3 +1242,31 @@ test('V2 增量直答的新增证据必须对应本任务原文和用户气泡�
     assert.equal(f.store.view().messages.some(m=>m.text==='新增颜色为蓝色。'),valid);
   }
 });
+
+for (const allowed of [true, false]) test(`V2 自动归档后仅保留当前可见的最终公开气泡：${allowed}`,async t=>{
+  const f=decisionFixture(t,2),r=receiptFor(f);
+  f.app.accept({...f.input,mode:'chat'});await f.app.step();
+  r.job.sources=[f.input.id]; assert.ok(r.collect());
+  const view={...r.view,archived:false,hidden:false};
+  f.port.conversations={read:async()=>structuredClone(view),update:async()=>{
+    Object.assign(view,{revision:randomUUID(),archived:true,hidden:true});return structuredClone(view);
+  }} as unknown as AssistantPort['conversations'];
+  const summary='苹果库存为 87 件。';
+  f.port.generate=async()=>JSON.stringify({verdict:'archive',summary,publish:'result',archiveReady:true,
+    readings:[{title:'不带入预览标题',sourceTask:r.job.id}],
+    coverage:['expected',f.input.id].map(key=>({key,status:'met',basis:'已核实'}))});
+  await f.app.step();
+  assert.equal(f.goals.read(r.goal.id).status,'completed');
+  assert.ok(f.store.get(r.job.id).archived);
+  if (!allowed) f.scopes.shift();
+  f.port.generate=async()=>JSON.stringify({actions:[],state:[],answerOnly:true});
+  f.app.accept({...f.input,id:randomUUID(),text:'还有多少件？'});
+  await f.app.step();
+  assert.deepEqual(f.calls.slice(-2).map(c=>c.restricted?.role),['answer','decision']);
+  for(const c of f.calls.slice(-2)){
+    assert.equal(c.prompt.includes(summary),allowed);
+    for(const privateValue of [r.job.id,r.goal.id,'不带入预览标题',r.view.run.id]) assert.ok(!c.prompt.includes(privateValue));
+  }
+  assert.equal(f.goals.read(r.goal.id).status,'completed');
+  assert.equal(f.store.jobs().length,1);
+});

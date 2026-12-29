@@ -316,7 +316,18 @@ export function context(
     used += size;
   }
   space -= used;
+  // Closing a goal removes its executable state, not the public conclusion.
+  // Recall only the linked final bubble as ordinary chat, never the archived
+  // IDs, evidence, files or quote. All contributing scopes must remain visible.
+  const closed = new Map<string, Job>();
+  if (store.lane && shared && !hint && !input.previousTasks) {
+    const outside = new Set(roster.filter(j => !directory.includes(j.scope)).map(j => j.goal));
+    for (const job of roster) {
+      if (job.archived && job.summaryMessage && !outside.has(job.goal)) closed.set(job.id, job);
+    }
+  }
   const identity = JSON.stringify([
+    [...closed.values()].map(j => [j.id, j.summaryMessage]),
     shared,
     input.assistant,
     focus,
@@ -330,7 +341,14 @@ export function context(
     identity,
     batch[0]!.seq!,
     space,
-    store.history,
+    (before, after) => store.history(before, after).map(event => {
+      const job = event.task && closed.get(event.task);
+      if (job && job.goal === event.goal && event.id === job.summaryMessage && event.role === 'assistant') {
+        const { id, at, seq, role, text, scopes } = event;
+        return { id, at, seq, role, text, scopes };
+      }
+      return event;
+    }),
     (event) => {
       if (event.role === 'notice' && !event.goal) return false;
       if (
