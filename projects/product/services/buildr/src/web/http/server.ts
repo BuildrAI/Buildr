@@ -116,7 +116,10 @@ export function createLocalWorkspaceServer(runtime: any, {
   const server = http.createServer((request: any, response: any) => {
     Promise.resolve().then(() => {
       const pathname=new URL(request.url,'http://localhost').pathname;
-      const business=pathname.startsWith('/api/')&&!['/api/v1/health','/api/v1/development/status','/api/v1/app/quit','/api/v1/app/quit-instance','/api/v1/app/restart','/api/v1/app/restart-status'].includes(pathname);
+      // Only the resident host starts the V2 queues and owns their wakeups and
+      // activity listeners. API generations must not accept work into a dormant copy.
+      const residentBot = pathname === '/api/v1/agent-bot-v2/instances' || pathname.startsWith('/api/v1/agent-bot-v2/instances/');
+      const business=!residentBot&&pathname.startsWith('/api/')&&!['/api/v1/health','/api/v1/development/status','/api/v1/app/quit','/api/v1/app/quit-instance','/api/v1/app/restart','/api/v1/app/restart-status'].includes(pathname);
       if(apiChild&&(!business||request.headers['x-buildr-gate']!==apiChild.gate)){response.writeHead(403).end();return;}
       if(generations&&business&&!closing)return generations.forward(request,response,origin);
       return routeRequest(request,response);

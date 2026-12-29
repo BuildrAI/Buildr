@@ -98,6 +98,33 @@ try{
       if (!result.ok) throw Error(`discard: ${result.status}`);
       return id;
     });
+    // A missing account must produce a terminal notice. No model, polling step,
+    // manual assistant startup or second submission is needed to wake the queue.
+    const botId = await page.evaluate(() => crypto.randomUUID());
+    const checkWake = async (index: number) => {
+      const result = await page.evaluate(async ({botId,index}) => {
+        const base = '/api/v1/agent-bot-v2/instances';
+        const headers = {'x-buildr-session':document.querySelector('meta[name="buildr-session"]')!.getAttribute('content')!, 'content-type':'application/json'};
+        const post = async (url:string, body:unknown) => (await fetch(url,{method:'POST',headers,body:JSON.stringify(body)})).status;
+        if (index===1 && await post(base,{id:botId})!==201) throw Error('V2 create failed');
+        const endpoint = `${base}/${botId}/assistant/`;
+        const id = crypto.randomUUID();
+        const status = await post(endpoint+'messages',{id,text:'你好',mode:'chat',scopes:[],assistant:{model:'missing::offline',identity:'missing'}});
+        if (status!==202) throw Error(`V2 accept: ${status}`);
+        const deadline = Date.now()+8000;
+        for (;;) {
+          const state = await (await fetch(endpoint+'state',{headers})).json();
+          if (!state.pending || Date.now()>=deadline) return {
+            pending:state.pending, messages:state.messages.length, jobs:state.jobs.length,
+            original:state.messages.filter((m:{id:string})=>m.id===id).length,
+            notices:state.messages.filter((m:{role:string})=>m.role==='notice').length,
+          };
+          await new Promise(resolve=>setTimeout(resolve,100));
+        }
+      },{botId,index});
+      assert.deepEqual(result,{pending:0,messages:2*index,jobs:0,original:1,notices:index},'V2 accepted input must wake the resident consumer');
+    };
+    await checkWake(1);
     const first = reads.length;
     await page.waitForTimeout(3400);
     assert.equal(reads.length,first,'no same-generation retry');
@@ -112,11 +139,12 @@ try{
       return (await fetch('/api/v1/development-workbench/assistant/operation-receipt?id='+id, {headers:{'x-buildr-session':token}})).json();
     },operation);
     assert.deepEqual(receipt,{id:operation,confirmed:true});
+    await checkWake(2);
     assert.equal(await warning.count(),0);
     assert.equal(await page.evaluate(previous => previous === document.documentElement, navigation), true);
     assert.equal(read(instanceFile).pid,initial.pid);
     assert.deepEqual(errors, [], 'the source page must mount without browser errors');
-    console.log(JSON.stringify({status: 'passed', checks: ['development-browser-hmr', 'frontend-no-backend-restart','cross-generation-operation-receipt','idle-two-api-updates','no-same-generation-retry'], origin}));
+    console.log(JSON.stringify({status: 'passed', checks: ['v2-wake-before-and-after-api-switch','development-browser-hmr', 'frontend-no-backend-restart','cross-generation-operation-receipt','idle-two-api-updates','no-same-generation-retry'], origin}));
   } else {
     const firstSnapshot=read(statusFile).current;
     const backend=path.join(controller.root,'src/web/http/session.ts'),original=fs.readFileSync(backend,'utf8');
