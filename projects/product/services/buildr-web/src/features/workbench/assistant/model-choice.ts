@@ -10,8 +10,7 @@ export function chooseAssistantModel(model: Model, current?: Combo, requested?: 
 }
 
 export function assistantModelIssue(model: Model, execution: boolean) {
-  if (model.provider === 'native-antigravity' && !model.executors.length)
-    return '此模型需要 Antigravity，请检查连接后刷新模型。';
+  if (model.routeIssue) return model.routeIssue;
   if (execution) return model.executors.length ? undefined : '没有可用的 Harness。';
   return model.issue || (!model.chat ? '此模型暂不可用于主聊。' : undefined);
 }

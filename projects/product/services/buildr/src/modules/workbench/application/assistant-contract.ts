@@ -1,3 +1,4 @@
+import { generationPolicy } from '@buildr-ai/buildr-harness';
 import { requestGeneration } from '../domain/assistant-answer.ts';
 import type { assistantWindows } from './assistant-window.ts';
 import { createHash } from 'node:crypto';
@@ -181,28 +182,6 @@ export function incoming(raw: Incoming): Input {
     ...(mode !== 'chat' && (!automatic || raw.executor) ? { executor: selection(raw.executor!, true) } : {}),
   };
 }
-type Connections = Awaited<ReturnType<AssistantPort['connections']['list']>>['connections'];
-function gemini(m: CatalogModel) {
-  return [m.modelId,m.label].some(value => /(?:^|\/)gemini(?=[\s\d_.-]|$)/i.test(value ?? ''));
-}
-export function compatibleExecutors(m: CatalogModel, connections: Connections) {
-  return connections.filter(c => {
-    if (gemini(m) && c.id !== 'antigravity') return false;
-    if (!c.enabled || !c.configPath || c.sendGate?.state === 'paused' || !c.capabilities.text) return false;
-    if (m.sharing?.kind === 'executor-exclusive' && !m.sharing.executors.includes(c.id)) return false;
-    const declared = m.executorCompatibility?.find(item => item.connectionId === c.id);
-    if (declared) return declared.compatible;
-    const native = c.modelPolicy?.native;
-    if (native?.sourceProviders.includes(m.provider)) return native.binding !== 'gateway-lease' || m.inference !== 'none';
-    return !native?.exclusive && (!c.modelPolicy || !!c.modelPolicy.gateway) && m.inference !== 'none';
-  });
-}
-export function nativeChat(m: CatalogModel) {
-  return m.provider === 'native-antigravity' && m.sharing?.kind === 'executor-exclusive' && m.sharing.executors.includes('antigravity');
-}
-export function canGenerate(m: CatalogModel) {
-  return m.available && m.inference !== 'none' && m.sharing?.kind !== 'executor-exclusive';
-}
 export function modelBudget(model: CatalogModel) {
   // Conservative byte allowance, reserving output and protocol space.
   return Math.min(
@@ -213,15 +192,15 @@ export function modelBudget(model: CatalogModel) {
 // Reserves space for semantic rules, plan schema, and resource-loaded closeout rules.
 export const promptReserve = 7680;
 export function chatIssue(model: CatalogModel, connection?: string) {
-  if (gemini(model) && !nativeChat(model)) return 'Gemini 仅支持通过 Antigravity 使用，请选择 Google AI 账号。';
-  if (!canGenerate(model) && !(nativeChat(model) && connection === 'antigravity')) return '此账号只能在执行对话中使用。请为主聊选择其他模型。';
+  const reason = generationPolicy(model).issue(connection);
+  if (reason) return reason;
   if (modelBudget(model) < promptReserve + 256)
     return `当前窗口只有 ${model.contextWindow} tokens，连短消息也发不出。请另选模型，或在账号设置核对窗口大小（500K 是 50 万）。`;
 }
 export function choice(models: CatalogModel[], pick: Selection, chat = false) {
   const m = models.find((m) => m.id === pick.model && m.accountIdentity === pick.identity);
   requireThat(
-    m?.available && m.enabled !== false && (pick.connection || canGenerate(m)),
+    m?.available && m.enabled !== false && (pick.connection || generationPolicy(m).direct),
     '所选账号已变化、模型不可用或不支持无工具答复；未切换其他模型。',
     409,
   );
@@ -261,16 +240,12 @@ export async function generate(
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
 ) {
-  requireThat(canGenerate(model) || (nativeChat(model) && pick.connection === 'antigravity'), '助手需要支持无工具生成的模型。');
-  let restricted = false;
-  if (pick.connection) {
-    const { connections } = await port.connections.list();
-    const selected = compatibleExecutors(model, connections).find(c=>c.id===pick.connection);
-    restricted = !!selected?.capabilities.restrictedSessions?.providers.includes(model.provider);
-    port.onSteerSupport?.(restricted && selected?.capabilities.restrictedSessions?.steer === true);
-    requireThat(selected,
-      '主聊 Harness 不可用或与模型不兼容，请重新选择。', 409);
-  }
+  const connections = pick.connection ? (await port.connections.list()).connections : [];
+  const route = generationPolicy(model, connections).resolve(pick.connection, {
+    images: !!imageDataUrls?.length, session: !!port.instance && role !== 'check',
+  });
+  requireThat(!route.reason, route.reason ?? '', 409);
+  port.onSteerSupport?.(route.steer);
   const runId = crypto.randomUUID();
   requireThat(Buffer.byteLength(prompt) <= modelBudget(model), '主聊上下文超出模型容量，未派发。', 409);
   const key = channel
@@ -282,7 +257,7 @@ export async function generate(
   let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = {};
   const started = performance.now();
   const text = await requestGeneration(port, {
-    ...(port.instance && restricted && role !== 'check' && !imageDataUrls?.length
+    ...(port.instance && route.mode === 'restricted'
       ? { restricted: { instance:port.instance, role:role === 'answer' ? 'answer' as const : 'decision' as const } } : {}),
     onUsage: (value) => {
       usage = value;

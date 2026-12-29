@@ -1,11 +1,11 @@
 import { afterStop } from './assistant-cancel-cleanup.ts';
 import { blocksGoal } from '../domain/assistant.ts';
 import { assistantWindows } from './assistant-window.ts';
-import { validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
+import { generationPolicy, validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
 import { workTaskId } from './development-workbench.ts';
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, Incoming, Goals, Job } from './assistant-contract.ts';
-import { activityPriority, compatibleExecutors, nativeChat, chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
+import { activityPriority, chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { planBatch } from './assistant-planner.ts';
 import { bindDirectory } from './assistant-routing.ts';
@@ -123,8 +123,9 @@ export function assistantCore(
       models: models
         .filter((m) => m.available && m.enabled !== false)
         .map((m) => {
-          const executors = compatibleExecutors(m, connections).map(({id,label})=>({id,label}));
-          const issue = chatIssue(m, executors.find(e=>e.id==='antigravity')?.id);
+          const policy = generationPolicy(m, connections);
+          const executors = policy.routes.map(({id,label})=>({id,label}));
+          const issue = policy.routeIssue ?? chatIssue(m, policy.required);
           return {
             id: m.id,
             modelId: m.modelId,
@@ -139,7 +140,9 @@ export function assistantCore(
             name: m.label,
             window: m.contextWindow,
             inputBudget: modelBudget(m) - promptReserve,
-            images: m.images && (!nativeChat(m) || connections.some(c => c.id === 'antigravity' && c.capabilities.images && !issue)),
+            requiresConnection: !!policy.required,
+            routeIssue: policy.routeIssue,
+            images: !issue && policy.resolve(policy.required, { images: false, session: false }).images,
             defaultEffort: m.defaultReasoningEffort,
             defaultServiceTier: m.defaultServiceTier,
             serviceTiers: m.serviceTiers,

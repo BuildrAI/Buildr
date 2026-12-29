@@ -71,6 +71,8 @@ export type Model = Option & {
   modelId: string;
   identity: string;
   chat: boolean;
+  requiresConnection?: boolean;
+  routeIssue?: string;
   accountId: string;
   account: string;
   provider: string;

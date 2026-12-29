@@ -667,8 +667,8 @@ function Assistant({
   );
   const chatError =
     (selectedModel && assistantModelIssue(selectedModel, false)) ||
-    (selectedModel?.provider === 'native-antigravity' && !options.assistant?.connection
-      ? '请重新选择此模型以绑定 Antigravity。' : '') ||
+    (selectedModel?.requiresConnection && !options.assistant?.connection
+      ? '请重新选择此模型以绑定所需连接。' : '') ||
     (selectedModel && options.assistant?.connection && !selectedModel.executors.some(e => e.id === options.assistant?.connection)
       ? '原主聊 Harness 不可用，请重新选择。' : '') ||
     (options.assistant?.serviceTier && selectedModel &&

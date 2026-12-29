@@ -16,7 +16,7 @@ test('switching from Codex uses only Gemini routes, not old options or an incomp
 });
 
 test('a missing route does not prevent model selection or retain Codex; direct chat still works', () => {
-  const row = {...gemini,executors:[],chat:false,issue:'不可发送'};
+  const row = {...gemini,executors:[],chat:false,issue:'不可发送',routeIssue:'此模型需要 Antigravity，请检查连接后刷新模型。'};
   const choice = chooseAssistantModel(row,prior);
   assert.equal(choice.model,row.id);
   assert.equal(choice.connection,undefined);
