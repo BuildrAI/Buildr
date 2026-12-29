@@ -250,7 +250,7 @@ export function useAssistantSurface(
   const area = useContext(AssistantWorkArea);
   const register = area?.register, reveal = area?.reveal;
   const active = viewState.active && (!!area || (host.open && host.full));
-  const visible = active && (host.open || !!area?.selected);
+  const visible = active && (host.open || !!area?.assistantTabSelected);
   const generation = useRef(0);
   const [initialTail] = useState(() => id ? readTail(profile) : undefined);
   const lastSeen = useRef(initialTail);
@@ -382,9 +382,12 @@ export function useAssistantSurface(
       active, name, discussion, threadScope: activeThread?.workspaceId, waiting: pendingCount, ratioKey: assistantRatioStorageKey(profile),
       tab: viewState.panelOpen ? viewState.tab : undefined,
       select(tab) {
-        host.setOpen(true);
-        host.setView('conversation');
-        visit(true);
+        // Only entering the assistant should change the conversation pane, not switching its tabs.
+        if (!active || !host.open) {
+          host.setOpen(true);
+          host.setView('conversation');
+          visit(true);
+        }
         updateViewState(prev => ({...prev, active: true, panelOpen: true, tab}));
         reveal?.();
       },
@@ -392,7 +395,7 @@ export function useAssistantSurface(
     });
     return () => register(null);
   }, [register, reveal, active, name, discussion, pendingCount, profile, viewState.panelOpen,
-      viewState.tab, activeThread?.workspaceId, host.setOpen, host.setView, updateViewState]);
+      viewState.tab, activeThread?.workspaceId, host.open, host.setOpen, host.setView, updateViewState]);
 
   return {
     entry: (
@@ -1031,10 +1034,10 @@ function Assistant({
           <Dropdown trigger={['click']} menu={{items: discussionMenu}}>
             <Button size="small" type="text" disabled={busy} aria-label="深度讨论" icon={<CommentOutlined aria-hidden />}>深度讨论</Button>
           </Dropdown>
-          {(area ? !area.selected : !panelOpen) && (
+          {!(area?.open ?? panelOpen) && <>
             <Button type="text" size="small" aria-label="目标" title="目标" icon={<AimOutlined />} onClick={() => area ? switchTab('goals') : setPanelOpen(true)} />
-          )}
-          {area && !area.selected && area.headerAction}
+            {area?.headerAction}
+          </>}
           <Button
             type="text"
             id="assistant-settings"

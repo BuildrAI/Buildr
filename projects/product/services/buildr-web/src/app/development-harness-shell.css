@@ -64,12 +64,10 @@
   .development-engineering-region .harness-workspace-tabs{min-width:88px}
   .development-engineering-region .harness-workspace-home{padding:8px}
   .development-engineering-region .harness-workspace-home nav{gap:6px}
-  .has-assistant-panel.is-workbench .development-shell-body{flex-direction:column-reverse}
-  .has-assistant-panel.is-workbench .development-engineering-region{flex:1 1 60%}
-  .has-assistant-panel.is-workbench .development-conversation-slot{flex:1 1 40%}
   .development-work-environment-shell.is-workbench .development-shell-body{flex-direction:column}
   .development-work-environment-shell .development-conversation-slot{flex:1}.development-work-environment-shell.is-conversation-collapsed .development-conversation-slot{flex:0 0 52px}
   .has-workbench-tools .development-engineering-region{flex:0 0 48%;border-inline-start:0;border-top:1px solid var(--soft-line)}
+  .has-assistant-split .development-engineering-region{flex-basis:60%}
   .development-work-environment-shell .harness-conversation-surface{flex-direction:column}
   .development-work-environment-shell .harness-conversation-surface>.ac-panel{position:relative;inset:auto;width:100%!important;max-width:100%;flex:1;min-height:0}
   .development-work-environment-shell:not(.is-workspace-only)>.development-topbar .topbar-actions{flex:none;flex-wrap:nowrap}

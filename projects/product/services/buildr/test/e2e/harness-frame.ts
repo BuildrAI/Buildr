@@ -766,12 +766,21 @@ async function assistantJourney(url: string, scope: string) {
     await page.getByRole('button',{name:'目标列表',exact:true}).click();
     const row = page.locator('.goal-entry').filter({hasText:'测试目标'});
     await row.getByRole('button', { name: '测试目标 的 1 个执行任务', exact: true }).hover();
-    const jobTitle = assistant.view().jobs[0]!.title;
+    const {id: jobId, title: jobTitle} = assistant.view().jobs[0]!;
     const entry = page.locator('.goal-peek').getByRole('button', { name: `进入对话：${jobTitle}`, exact: true });
     await entry.waitFor();
     assert.equal(await entry.locator('b').innerText(), jobTitle);
     await input.hover();
     await page.locator('.goal-peek').waitFor({state:'hidden'});
+    // The report can appear one poll before closeout advances the goal revision.
+    // Start the discussion against the settled goal, not a stale revision.
+    const closeout = AbortSignal.timeout(15000);
+    for (;;) {
+      const state = assistant.view();
+      if (state.jobs.some((job: {id: string; closedRevision?: number}) => job.id === jobId && job.closedRevision)) break;
+      assert.ok(!closeout.aborted, '执行回报尚未登记到目标');
+      await assistant.waitForActivity(state.activityRevision, closeout);
+    }
     // Start a real managed conversation from the existing report, not a second main-chat message.
     const beforeDiscussion = assistant.view().messages.map((m: {id: string}) => m.id);
     await report.hover();
@@ -837,13 +846,34 @@ async function assistantJourney(url: string, scope: string) {
     // The developer tab was originally selected via the workspace switcher. Coming back from
     // another module and a goal should activate it once, preserving the assistant's own filters.
     const workspacePane = page.locator('.development-engineering-region');
+    const split = page.getByRole('separator',{name:'调整助手与工作区宽度',exact:true});
+    const originalSplit = await split.getAttribute('aria-valuenow');
+    await split.press('ArrowRight');
+    const adjusted = await split.getAttribute('aria-valuenow');
+    assert.notEqual(adjusted, originalSplit);
     await workspacePane.getByRole('button',{name:'打开工作区模块'}).click();
     await workspacePane.getByRole('navigation',{name:'工作区内容'}).getByRole('button',{name:/源代码管理/}).click();
     await page.waitForURL(u=>u.pathname.endsWith('/code/source-control'));
+    assert.equal(await split.getAttribute('aria-valuenow'), adjusted, 'Git 沿用当前助手的分栏');
     await openGoals(page);
+    const tasksTab = workspacePane.locator('.bot-workbench-tabs').getByRole('tab',{name:/^任务/});
+    await tasksTab.click();
     await workspacePane.locator('.development-tool-tab',{hasText:'软件开发'}).click();
     await page.waitForURL(u=>u.pathname==='/workspaces/'+scope+'/tasks');
     await workspacePane.locator('.development-engineering-content').waitFor();
+    assert.equal(await split.getAttribute('aria-valuenow'), adjusted, '从任务进入软件开发不切换分栏偏好');
+    assert.equal(await input.inputValue(), '补充核查说明');
+    const historyPane = page.locator('.ac-focus-history-pane');
+    const historyToggle = page.locator('.ac-collapsed-rail .ac-all-conversations');
+    await historyToggle.click();
+    await historyPane.waitFor();
+    await tasksTab.click();
+    assert.ok(await historyPane.isVisible(), '切回助手标签不收起对话列表');
+    await historyToggle.click();
+    await historyPane.waitFor({state:'hidden'});
+    // The shell releases the history minimum after the conversation reports the closed list.
+    await split.and(page.locator(`[aria-valuenow="${adjusted}"]`)).waitFor();
+    await workspacePane.locator('.development-tool-tab',{hasText:'软件开发'}).click();
     await productMode(page,'工作台').click();
     await openGoals(page);
     assert.equal(await search.inputValue(), '测试目标');

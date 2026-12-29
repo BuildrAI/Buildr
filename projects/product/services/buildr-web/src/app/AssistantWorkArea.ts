@@ -16,7 +16,8 @@ export type AssistantDock = {
 
 export const AssistantWorkArea = createContext<{
   target: HTMLElement | null;
-  selected: boolean;
+  open: boolean;
+  assistantTabSelected: boolean;
   register(dock: AssistantDock | null): void;
   reveal(): void;
   headerAction: ReactNode;

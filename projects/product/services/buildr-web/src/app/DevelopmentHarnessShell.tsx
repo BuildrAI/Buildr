@@ -46,9 +46,11 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   const reveal = useCallback(() => {setView('assistant'); expand(false);}, [setView, expand]);
   const launch = useCallback(() => {setView('launcher'); expand(true);}, [setView, expand]);
-  const assistantTab = shared && assistant?.active && !assistant.discussion && view === 'assistant' ? assistant.tab : undefined;
+  // The conversation owns the split. Changing the work-area tab only swaps its contents.
+  const activeAssistant = shared && assistant?.active ? assistant : null;
+  const assistantTab = activeAssistant && !activeAssistant.discussion && view === 'assistant' ? activeAssistant.tab : undefined;
   const open = !agent || (shared && (expanded || !!assistantTab));
-  const scope = assistant?.active ? assistant.threadScope : context.conversation?.workspaceId;
+  const scope = activeAssistant ? activeAssistant.threadScope : context.conversation?.workspaceId;
   const filesReady = canUseFiles(workspaceId, scope, agent);
   const allowed = (id: WorkModule) => id === 'development' || filesReady;
   const home = shared && !assistantTab && (view === 'launcher' || !allowed(current));
@@ -139,16 +141,16 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   // Make space for the history pane only while it is pinned; never save that temporary minimum.
   const minChat = context.view === 'history' ? FOCUS_SPLIT_MIN_PANEL_WIDTH + 52 : 360;
   const chat = <div className="development-conversation-slot" hidden={workspaceOnly}>
-    <AssistantWorkArea.Provider value={shared ? {target, selected: !!assistantTab, register, reveal, headerAction} : null}>
+    <AssistantWorkArea.Provider value={shared ? {target, open, assistantTabSelected: !!assistantTab, register, reveal, headerAction} : null}>
       {conversation(headerAction)}
     </AssistantWorkArea.Provider>
   </div>;
   const workArea = <section className="development-engineering-region" id="development-conversation-workspace"
     aria-label={agent ? '对话工作区' : '工作台'} hidden={!open}>
     {shared && <header className="harness-workspace-bar">
-      {assistant?.active && <div role="tablist" aria-label={assistant.name + '工作台'} className="bot-workbench-tabs">
-        <button type="button" role="tab" aria-selected={assistantTab === 'goals'} onClick={() => assistant.select('goals')}>目标</button>
-        <button type="button" role="tab" aria-selected={assistantTab === 'tasks'} onClick={() => assistant.select('tasks')}>任务{assistant.waiting > 0 && <small>{assistant.waiting}</small>}</button>
+      {activeAssistant && <div role="tablist" aria-label={activeAssistant.name + '工作台'} className="bot-workbench-tabs">
+        <button type="button" role="tab" aria-selected={assistantTab === 'goals'} onClick={() => activeAssistant.select('goals')}>目标</button>
+        <button type="button" role="tab" aria-selected={assistantTab === 'tasks'} onClick={() => activeAssistant.select('tasks')}>任务{activeAssistant.waiting > 0 && <small>{activeAssistant.waiting}</small>}</button>
       </div>}
       <div className="harness-workspace-tabs" aria-label="已打开的工作区模块">{tabs.map(id => {
         const active = showEngineering && id === current;
@@ -178,14 +180,14 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   const mode = workspaceOnly ? (legacyPage ? 'workbench' : 'workspace') : (agent ? 'agent' : 'workbench');
   return <div className={'development-work-environment-shell app-shell' + (agent ? ' is-workbench' : ' is-workspace')
     + (workspaceOnly ? ' is-workspace-only' : '') + (agent && open ? ' has-workbench-tools' : '')
-    + (assistantTab ? ' has-assistant-panel' : '') + (!context.open ? ' is-conversation-collapsed' : '') + (context.side === 'left' ? ' is-conversation-left' : '')}
+    + (agent && open && activeAssistant ? ' has-assistant-split' : '') + (!context.open ? ' is-conversation-collapsed' : '') + (context.side === 'left' ? ' is-conversation-left' : '')}
     style={{'--development-conversation-width': `${context.width}px`} as CSSProperties}>
     {header({mode, onModeChange: selectMode})}
     <div className="development-shell-body">
       <ResizablePanels className="work-area-split" first={chat} second={workArea} firstHidden={workspaceOnly} secondHidden={!open}
-        minFirst={minChat} minSecond={320} initialRatio={assistantTab ? ASSISTANT_DEFAULT_RATIO : 0.52}
-        storageKey={assistantTab ? assistant?.ratioKey : 'buildr.work-area.ratio'}
-        separatorLabel={assistantTab ? '调整助手与目标宽度' : '调整对话与工作区宽度'}/>
+        minFirst={minChat} minSecond={320} initialRatio={activeAssistant ? ASSISTANT_DEFAULT_RATIO : 0.52}
+        storageKey={activeAssistant?.ratioKey ?? 'buildr.work-area.ratio'}
+        separatorLabel={activeAssistant ? '调整助手与工作区宽度' : '调整对话与工作区宽度'}/>
     </div>
   </div>;
 }
