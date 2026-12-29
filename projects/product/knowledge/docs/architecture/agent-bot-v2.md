@@ -125,6 +125,8 @@ flowchart TD
 
 **一次性资料不能靠下一轮“少发一点”来隔离。** 比如把一份表格发给助手，只问第二栏的颜色。即使下次请求没有附表，沿用读过表格的原生线程，模型仍可能看到其他栏。为此，带附件、目标资料、消息引用或临时阅读背景的输入，在使用原生线程时按本条消息单独隔离，答复和决策都遵守这个范围。下一条普通消息可以接回原来的聊天线程，看到已公开的答复，但不会因此继承整份原件。
 
+**启动原生会话不等于要登录两次。** 受限会话使用的模型账号由 Harness 网关核验。以 Codex 为例，专用辅助进程使用临时凭据存储，不再为第一次答复额外等待持久登录的远端设置。它仍走原来的网关和连接目录，也没有更换用户选中的账号、模型、推理强度或档位。这个选择依据是受限会话池声明的用途，不是模型有没有工具。普通工作会话和原生登录不变。
+
 线程不是永久记忆。当前受限会话池约两分钟空闲后释放运行资源。重启、账号变化或线程失效时，宿主仍要从持久记录重新提供有效要求、任务进度和证据。用户曾经说过“不要发布”，不能只指望模型依稀记得。
 
 ## 5. 改口时，原轮追加保证了什么？
@@ -218,7 +220,7 @@ sequenceDiagram
 | --- | --- | --- |
 | 宿主队列与生成 | 消息收件或转述后排队多久；连接、目录和上下文准备多久；生成中有多少时间在等并发名额 | 不能把整个生成时长都归给模型 |
 | Buildr Harness | 处理生成、准备运行时和线程的耗时；从准备模型绑定到请求到达网关的间隔 | 复用线程不等于命中提供者缓存 |
-| 模型网关 | 从收到请求到调用提供者、到读完转发流的耗时；从调用提供者到适配器返回、到受限流首次通过校验的非空正文 | 有的适配器在收到响应头时返回，有的先聚合全文。等待包含网络，不是纯推理耗时 |
+| 模型网关 | 从收到请求到调用提供者、到观察到完成的耗时（受限流以通过校验的成功完成事件为准，聚合响应以读完为准）；从调用提供者到适配器返回、到受限流首次通过校验的非空正文 | 有的适配器在收到响应头时返回，有的先聚合全文。等待包含网络，不是纯推理耗时 |
 | 原生程序 | 启动一轮到观察首段非空文本和整轮结束的耗时；没有增量时可能直到最终正文才可见 | 首段不是用户看到的气泡 |
 | 托管页面实测 | 用浏览器同一时钟记录发送、收到状态和完整气泡进入页面；用固定延迟重现通知与回执竞争 | 不跨进程直接相减各自的单调时钟，也不把进入页面等同于屏幕硬件完成绘制 |
 
@@ -242,6 +244,7 @@ sequenceDiagram
 - [答复与分流](../../../services/buildr/src/modules/workbench/application/assistant-reply.ts)、[决策与校验](../../../services/buildr/src/modules/workbench/application/assistant-planner.ts)、[工作快照](../../../services/buildr/src/modules/workbench/application/assistant-context.ts)：区分用户沟通、业务决定和事实来源。
 - [能力协商](../../../services/buildr-harness/src/model-access/generation-policy.ts)、[受限会话](../../../services/buildr-harness/src/restricted-session.ts)、[增量核验](../../../services/buildr-harness/src/application/turn-snapshot.ts)：定位连接选择、原轮身份与上下文重建。
 - [生成路径选择](../../../services/buildr/src/modules/workbench/application/assistant-contract.ts)、[决策追加](../../../services/buildr/src/modules/workbench/application/bot-sessions.ts)、[受限会话池](../../../services/buildr-harness/src/application/restricted-sessions.ts)：核对复用、追加及释放。
+- [受限会话池](../../../services/buildr-harness/src/application/restricted-sessions.ts)与[原生程序适配](../../../services/buildr-harness/src/executors/codex/index.ts)：核对受限用途和登录存储的选择。
 - [原生线程](../../../services/buildr-harness/src/executors/codex/restricted.ts)、[模型网关](../../../services/buildr-harness/src/model-access/application.ts)、[请求与响应过滤](../../../services/buildr-harness/src/model-access/restricted-responses.ts)：核对工具隔离的实际执行点。
 - [耗时统计](../../../services/buildr/src/modules/workbench/application/assistant-window.ts)、[活动响应](../../../services/buildr/src/modules/workbench/interfaces/development-workbench.ts)和[页面监听](../../../services/buildr-web/src/features/workbench/assistant/feed-pages.ts)：区分模型等待与页面送达。
 - [执行推进](../../../services/buildr/src/modules/workbench/application/assistant-execution.ts)和[专项验证案例](../../../services/buildr/test/integration/assistant-v2.test.ts)：从真实状态和异常场景追踪结果。

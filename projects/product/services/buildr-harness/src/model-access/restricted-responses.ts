@@ -25,7 +25,8 @@ function checkItem(item: any) {
 }
 
 /** Never forward a partial, not-yet-validated SSE frame to the native process. */
-export function restrictedResponse(source: Response, discard: readonly string[] = [], firstText?: () => void): Response {
+export function restrictedResponse(source: Response, discard: readonly string[] = [],
+  observe?: { firstText(): void; completed(): void }): Response {
   if (!source.body || !source.headers.get('content-type')?.includes('text/event-stream')) {
     void source.body?.cancel().catch(() => {});
     invalid();
@@ -58,10 +59,10 @@ export function restrictedResponse(source: Response, discard: readonly string[] 
             invalid();
           if (event.item || event.type.startsWith('response.output_item.')) checkItem(event.item);
           for (const item of event.response?.output ?? []) checkItem(item);
-          if (firstText && event.type === 'response.output_text.delta' && typeof event.delta === 'string' && event.delta.trim()) {
-            firstText();
-            firstText = undefined;
-          }
+          if (event.type === 'response.output_text.delta' && typeof event.delta === 'string' && event.delta.trim())
+            observe?.firstText();
+          // Native consumers may close as soon as this frame is delivered.
+          if (event.type === 'response.completed' && event.response?.status === 'completed') observe?.completed();
           next.enqueue(encoder.encode('data: ' + JSON.stringify(event) + '\n\n'));
         }
         if (buffer.length > 8 * 1024 * 1024) invalid();

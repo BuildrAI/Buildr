@@ -179,8 +179,12 @@ class CodexRuntime implements AgentRuntime {
       const values = { web_search: 'disabled', model_provider: 'buildr-models', model: model.id, review_model: model.id, model_catalog_json: catalog, 'model_providers.buildr-models.name': 'Buildr', 'model_providers.buildr-models.base_url': gateway.baseUrl.replace(/\/$/, ''), 'model_providers.buildr-models.env_key': 'BUILDR_MODEL_GATEWAY_KEY', 'model_providers.buildr-models.wire_api': 'responses', 'model_providers.buildr-models.requires_openai_auth': false, 'model_providers.buildr-models.supports_websockets': false, ...(model.contextWindow ? { model_context_window: model.contextWindow } : {}) };
       for (const [key, value] of Object.entries(values)) overrides.push('-c', `${key}=${JSON.stringify(value)}`);
     }
+    // A restricted lease authenticates at the gateway. Do not load the
+    // shared interactive login or wait for its remote settings on first use.
+    // Keep CODEX_HOME and normal account / work-thread behavior unchanged.
+    const credentials = gateway?.restrictedGeneration ? 'ephemeral' : 'file';
     // Stdio EOF lets app-server drain work and shut down its threads before exit.
-    const rpc = new NativeRpc(launch.command, [...launch.prefix, 'app-server', '--listen', 'stdio://', '-c', 'cli_auth_credentials_store="file"', ...overrides], { cwd: options.configRoot, env, stdinGraceMs: 6000, diagnostics:options.diagnostics?event=>options.diagnostics!({...event,provider:'codex'}):undefined });
+    const rpc = new NativeRpc(launch.command, [...launch.prefix, 'app-server', '--listen', 'stdio://', '-c', `cli_auth_credentials_store="${credentials}"`, ...overrides], { cwd: options.configRoot, env, stdinGraceMs: 6000, diagnostics:options.diagnostics?event=>options.diagnostics!({...event,provider:'codex'}):undefined });
     const runtime = new CodexRuntime(binding.identity, rpc, join(temporary, 'title-requests'));
     runtime.interaction = { ...conversationInteraction, developerInstructions: (options.interaction ?? interactionPolicy).instructions + '\n必要提问使用 request_user_input。' };
     runtime.participationInstruction = instructionParticipation('interaction-policy',runtime.interaction.developerInstructions);
@@ -425,7 +429,7 @@ class CodexRuntime implements AgentRuntime {
   }
   private restricted?: ReturnType<typeof restrictedThreads>;
   async restrictedTurn(input: import('../../contracts.ts').RestrictedTurn) {
-    if (!this.gateway || gatewayModel(this.gateway).id !== input.model || gatewayModel(this.gateway).tools !== false)
+    if (!this.gateway?.restrictedGeneration || gatewayModel(this.gateway).id !== input.model || gatewayModel(this.gateway).tools !== false)
       throw Error('agent_session_account_changed');
     const directory = join(this.titleDirectory, 'restricted');
     await privateDirectories(directory);

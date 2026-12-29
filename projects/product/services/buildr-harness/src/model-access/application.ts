@@ -1042,9 +1042,16 @@ export class ModelAccessApplication {
         let detail: unknown; try { if (size <= 8192) detail = object(JSON.parse(body)).error; } catch { /* Non-JSON error bodies stay private. */ }
         throw upstreamFailure(detail, upstream.status);
       }
-      const guarded=guardToolArgumentStream(binding.textOnly ? restrictedResponse(upstream,
-        this.providers.get(account.provider)?.transportMetadata,
-        timings && (() => { timings.providerFirstTextMs = Math.round(performance.now() - sent); })) : upstream,upstreamProtocol,error=>{if(binding.textOnly)reportFailure(error,'restricted-stream');lease!.streamFailure={...modelFailure(error),runId:binding.runId};upstreamController.abort();});
+      const source = binding.textOnly ? restrictedResponse(upstream, this.providers.get(account.provider)?.transportMetadata,
+        timings && {
+          firstText() { timings.providerFirstTextMs ??= Math.round(performance.now() - sent); },
+          completed() { timings.gatewayMs ??= Math.round(performance.now() - arrived); },
+        }) : upstream;
+      const guarded = guardToolArgumentStream(source, upstreamProtocol, error => {
+        if (binding.textOnly) reportFailure(error, 'restricted-stream');
+        lease!.streamFailure = { ...modelFailure(error), runId: binding.runId };
+        upstreamController.abort();
+      });
       phase = 'response-translation';
       const response = await translateResponse(guarded,upstreamProtocol,protocol,{reportCache:typeof (binding as GenerationInput).onUsage==='function',model:lease.view.model,stream:body.stream===true,request:body,opaque,signal:controller.signal,onStreamError:error=>reportFailure(error,'response-stream')});
       if (!response.body) throw new ModelAccessError('model_response_empty','模型服务返回空响应。',502);
@@ -1059,7 +1066,7 @@ export class ModelAccessApplication {
       try { while (!controller.signal.aborted) {
         const chunk = await reader.read();
         if (chunk.done) {
-          if (timings && !controller.signal.aborted) timings.gatewayMs = Math.round(performance.now() - arrived);
+          if (timings && !binding.textOnly && !controller.signal.aborted) timings.gatewayMs = Math.round(performance.now() - arrived);
           break;
         }
         // HTTP chunks can end inside a JSON token. A ping is safe only after

@@ -460,3 +460,27 @@ if (process.env.BUILDR_CODEX_FORK_EXECUTABLE) test('real Codex resumes a real tu
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('只有显式受限网关使用临时登录存储，普通无工具模型和原生登录仍复用原目录', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'buildr-restricted-login-'));
+  t.after(() => rm(root, {recursive:true,force:true}));
+  const executable = join(root,'codex.mjs'), shared = join(root,'shared'), home = join(shared,'codex-home');
+  await mkdir(home,{recursive:true});
+  await writeFile(join(home,'auth.json'),'original');
+  const source = (await readFile(new URL('./fixtures/codex-cli.mjs', import.meta.url),'utf8'))
+    .replace("if(m.method==='initialize'){", `if(m.method==='initialize'){
+      fs.writeFileSync(path.join(process.env.CODEX_HOME,'mode.txt'),process.argv.filter(v=>v.startsWith('cli_auth_credentials_store=')).join(','));`);
+  await writeFile(executable,source);
+  const model = { ...lease.models[0]!, tools:false };
+  const options = { connectionId:'codex', executable, nativeAccountConfigRoot:shared, environment:{PATH:process.env.PATH ?? ''} };
+  for (const mode of ['restricted','gateway','native'] as const) {
+    const runtime = await createCodexExecutor().open({ ...options, configRoot:join(root,mode),
+      gateway:mode==='native' ? undefined : {...lease,models:[model],restrictedGeneration:mode==='restricted' ? true : undefined} });
+    try {
+      assert.equal(await readFile(join(home,'mode.txt'),'utf8'),`cli_auth_credentials_store="${mode==='restricted'?'ephemeral':'file'}"`);
+      assert.equal(await readFile(join(home,'auth.json'),'utf8'),'original');
+    } finally { await runtime.close(); }
+  }
+  await assert.rejects(createCodexExecutor().open({ ...options, configRoot:join(root,'invalid'),
+    gateway:{...lease,models:[{...model, tools:true}],restrictedGeneration:true} }), /agent_gateway_lease_invalid/);
+});

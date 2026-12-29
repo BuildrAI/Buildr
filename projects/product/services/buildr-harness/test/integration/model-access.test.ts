@@ -873,7 +873,7 @@ test('同一受限租约按轮观测首个上游请求，不把空白、推理�
     return frames([
       { type: 'response.reasoning_text.delta', delta: 'private' },
       { type: 'response.output_text.delta', delta: context.runId === 'one' ? '正文' : ' ' },
-      { type: 'response.completed', response: { output: [] } },
+      { type: 'response.completed', response: { status: 'completed', output: [] } },
     ]);
   }, 'responses')] });
   t.after(async () => { await access.close(); await rm(root, { recursive: true, force: true }); });

@@ -48,6 +48,7 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
         try {
           const runtime = await connections.runtime(connection, {
             identity: lease.identity,
+            restrictedGeneration: true,
             baseUrl: lease.baseUrl,
             apiKey: lease.apiKey,
             models: [{ ...lease.offering, id: lease.model, tools: false, vision: false, isDefault: true }],

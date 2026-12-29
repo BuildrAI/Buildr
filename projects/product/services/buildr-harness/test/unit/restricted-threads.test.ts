@@ -183,3 +183,17 @@ test('只在同一已完成线程续发匹配前缀，事实变化、压缩和�
   assert.equal(await send('a','新规则'),'新规则\n\n当前消息');
   assert.equal(await send('b','新规则'),'新规则\n\n当前消息');
 });
+
+test('受限流按合规的完成帧计时，不等待连接关闭，也不接受携带工具的完成帧', async () => {
+  let finished = 0;
+  const observe = { firstText() {}, completed() { finished++; } };
+  const frame = (output: object[]) => `data: ${JSON.stringify({type:'response.completed',response:{status:'completed',output}})}\n\n`;
+  const headers = { 'content-type':'text/event-stream' };
+  const pending = new ReadableStream<Uint8Array>({start(c) { c.enqueue(new TextEncoder().encode(frame([]))); }});
+  const reader = restrictedResponse(new Response(pending, {headers}), [], observe).body!.getReader();
+  assert.equal((await reader.read()).done, false);
+  assert.equal(finished,1);
+  await reader.cancel();
+  await assert.rejects(restrictedResponse(new Response(frame([{type:'function_call'}]),{headers}),[],observe).text());
+  assert.equal(finished,1);
+});

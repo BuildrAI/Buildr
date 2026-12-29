@@ -119,6 +119,8 @@ export interface ModelGatewayConfiguration {
   nativeModel?: { provider: ProviderId; id: string; accountIdentity: string };
   /** Participant-persisted native home base (the dir containing codex-home/dsh-home). Shared per connection for new participants; the original lease root for pre-existing ones. */
   nativeHomeRoot?: string;
+  /** Dedicated text-only auxiliary runtime; not implied by a model lacking tools. */
+  restrictedGeneration?: true;
 }
 export interface ExecutorNativeSource {
   accountId: string;
