@@ -377,6 +377,7 @@ test('首次提交回执丢失后重启按原请求对账，结果只交付一�
   app.accept(input());
   await steps(2);
   assert.equal(app.view().jobs[0].phase, 'unknown');
+  assert.equal(app.view().messages.at(-1)!.visible, true);
   const recovered = open();
   await recovered.step();
   const job = recovered.view().jobs[0];
@@ -641,6 +642,7 @@ test('自动收尾三次失败后停止，不能重复送达或冲掉目标状�
   await steps(9);
   assert.equal(count, 3);
   assert.match(app.view().messages.at(-1)!.text, /三次收尾/);
+  assert.equal(app.view().messages.at(-1)!.visible, true);
   assert.equal(app.view().jobs[0].phase, 'delivered');
 });
 
@@ -2443,6 +2445,7 @@ for(const text of ['可以收尾归档吗？','不要归档','仅归档','确认
  if(text==='确认收尾') controls.onVisibility=(hidden:boolean)=>{if(hidden)app.accept({...input('暂停归档'),mode:'chat',goal:goal.id,goalRevision:goal.revision})};
  app.accept(input(text));await steps(8);
  const success=['仅归档','收尾归档'].includes(text);
+ if(success) assert.equal(app.view().messages.at(-1)!.confirmation, text==='仅归档');
  assert.equal(calls.length,1);assert.equal(goals.read(goal.id).status,success?'completed':'active');assert.equal(!!v.hidden,success);
 });
 
@@ -2548,6 +2551,7 @@ test('主聊一次恢复原目标和任务，不重放，后续新要求仍进�
   assert.equal(v.archived,false);
   assert.equal(calls.length,1);
   assert.match(app.view().messages.at(-1)!.text,/已恢复任务/);
+  assert.equal(app.view().messages.at(-1)!.confirmation, true);
   app.accept(message);await steps(2);
   assert.equal(calls.length,1);
   controls.restore=undefined;
@@ -2597,6 +2601,7 @@ test('恢复原会话回执丢失时，重启不重放', async t => {
   await steps(3);
   assert.equal(v.archived, false);
   assert.match(app.view().messages.at(-1)!.text, /已恢复目标.*未确认.*任务/);
+  assert.equal(app.view().messages.at(-1)!.confirmation, false);
   const reboot = open();
   reboot.accept(message);
   await reboot.step();
@@ -3158,6 +3163,7 @@ for (const outcome of ['acceptance', 'missing', 'offline', 'ready']) test(`工�
     assert.equal(answer.text, controls.report);
     assert.equal(notice.role, 'notice');
     assert.match(notice.text, /已完成并归档/);
+    assert.equal(notice.visible, false);
   }
 });
 

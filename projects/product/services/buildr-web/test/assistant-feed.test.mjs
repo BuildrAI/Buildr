@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { firstNewOutput, mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
+import { alertsReader, inChat, firstNewOutput, mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
 import { observeFeedLayout, trackFeedScroll } from '../src/features/workbench/assistant/feed-scroll.ts';
 
 const page = (...ids) => ({ earlier: ids[0] !== 1, messages: ids.map((seq) => ({ seq })) });
@@ -194,4 +194,20 @@ test('V2 history stays paused even when scrolling down close to the bottom', t =
   view.scrollHeight += 100;
   resize();
   assert.equal(view.scrollTop, 2475);
+});
+
+test('日常记录不打扰，确认只显示，异常与答复共用 NEW 和阅读提醒', () => {
+  const notice = { role: 'notice', text: '已完成并归档 1 个执行会话，历史保留。', visible: true };
+  const confirmation = { ...notice, confirmation: true, text: '已暂停跟进' };
+  const failure = { ...notice, task: 't', text: '未确认目标归档。', id: 'failure', seq: 4 };
+  for (const event of [notice, { role:'notice', text:'已受理 2 个目标收尾：甲、乙。' },
+      { role:'notice', visible:false, text:'排队' }]) {
+    assert.equal(inChat(event), false);
+    assert.equal(alertsReader(event), false);
+  }
+  assert.equal(inChat(confirmation), true);
+  assert.equal(alertsReader(confirmation), false);
+  assert.equal(inChat(failure), true);
+  assert.equal(alertsReader(failure), true);
+  assert.equal(firstNewOutput({ messages:[{...notice,seq:2}, {...confirmation,seq:3}, failure] },1),'failure');
 });

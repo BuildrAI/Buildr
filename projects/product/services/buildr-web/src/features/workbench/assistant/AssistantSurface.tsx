@@ -73,7 +73,7 @@ import {
   type State,
   type Workspace,
 } from './api';
-import { bridgeFeed, followFeed } from './feed-pages';
+import { alertsReader, bridgeFeed, followFeed, inChat } from './feed-pages';
 import { useAssistantFeed } from './useAssistantFeed';
 import './assistant.css';
 
@@ -551,7 +551,7 @@ function Assistant({
   const { showLatest, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
     useAssistantFeed(state, active);
   const newOutput = useNewOutput(botId ? profile : '', active, jobsLoaded ? state : undefined);
-  const unread = readingTail !== undefined && events.some(e => (e.role !== 'notice' || e.visible) && e.seq > readingTail);
+  const unread = readingTail !== undefined && events.some(e => e.seq > readingTail && alertsReader(e));
   const [continuing, resume] = useState(saved.continuing);
   const [recent, remember] = useState<{ message: string; index: number; title: string }>();
   useEffect(() => { remember(undefined); }, [active, goal?.id, continuing, reply, material, review]);
@@ -994,7 +994,7 @@ function Assistant({
             </div>
           )}
           {events
-            .filter((event) => event.id === revealed || event.visible || event.role !== 'notice' || (!event.task && !event.goal))
+            .filter((event) => event.id === revealed || inChat(event))
             .map((event) => (
               <div key={event.id} data-message-id={event.id} className={'bubble-row ' + event.role}>
                 {event.id === newOutput && <div className="bot-new-output" role="separator" aria-label="新消息">NEW</div>}
@@ -1024,7 +1024,14 @@ function Assistant({
                       followed.current = pauseFollowing();
                       markTail(readingTail ?? events.at(-1)?.seq ?? 0);
                       openPreview(p);
-                    }} /> : event.role === 'notice' ? <span role="status">系统通知：{event.text}</span> : event.text}
+                    }} /> : event.role === 'notice' ? <span role="status">
+                      {!event.confirmation && <strong className="bot-warning">请注意：</strong>}{event.noticeSummary ?? event.text}
+                      {!event.confirmation && event.task && state.jobs.some(j => j.id === event.task) ? (
+                        <Button type="link" size="small" onClick={() => openTask(state.jobs.find(j => j.id === event.task))}>查看任务</Button>
+                      ) : !event.confirmation && event.goal && (
+                        <Button type="link" size="small" onClick={() => { inspectGoal(event.goal); switchTab('goals'); }}>查看目标</Button>
+                      )}
+                    </span> : event.text}
                   </div>
                   {event.attachments?.length ? (
                     <MessageAttachments messageId={event.id} attachments={event.attachments} />
@@ -1501,6 +1508,7 @@ function Assistant({
               对话
             </button>
           </div>
+          {detailJob?.paused && <Alert type="info" message="已暂停助手跟进，原执行可能仍在进行。" />}
           {detailJob?.idleReview && (
             <Alert className="bot-task-notice" type="info" message="已静置满 24 小时，可复核是否归档。" />
           )}

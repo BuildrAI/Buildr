@@ -79,7 +79,7 @@ export async function beginControl(
       [event],
       true,
       () => [],
-      { text: paused ? '已暂停助手跟进；原对话仍可工作。' : '已恢复助手跟进，将核对原执行。' },
+      { visible: true, confirmation: true, goal, text: paused ? '已暂停助手跟进；原对话仍可工作。' : '已恢复助手跟进，将核对原执行。' },
       active.map((j) => ({ ...j, paused })),
     );
     return;
@@ -159,9 +159,10 @@ export async function settleControl(
       outcome = `已取消目标「${closed.title}」及关联任务。${note}`;
     }
     store.batch(stamp, [event], true, () => (next ? resume(next) : []), {
+      visible: true, confirmation: true, goal,
       text: outcome + (next ? '原任务已排队续办。' : ''),
     });
   } catch (error) {
-    store.batch(stamp, [event], true, () => [], { text: outcome + diagnostic(error) + (next ? '未派发续办。' : '') });
+    store.batch(stamp, [event], true, () => [], { visible: true, goal, text: outcome + diagnostic(error) + '请核对任务状态。' + (next ? '未派发续办。' : '') });
   }
 }

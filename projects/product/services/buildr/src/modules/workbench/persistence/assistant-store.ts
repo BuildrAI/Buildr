@@ -86,6 +86,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
   function append(db: DatabaseSync, item: Partial<Event> & { text: string }) {
     checkAnswer(item);
     const event = { id: randomUUID(), at: Date.now(), role: 'notice', ...item };
+    if (event.role === 'notice') event.visible ??= false;
     return db.prepare('INSERT OR IGNORE INTO messages (id,body) VALUES (?,?)').run(event.id, JSON.stringify(event));
   }
   function save(db: DatabaseSync, job: Job) {
@@ -426,8 +427,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         ids.map((id) => decode<Event>(db.prepare('SELECT body FROM messages WHERE id=?').get(id)!)),
       );
     },
-    restoreResult(message: string, goal: string, text: string) {
-      use(true, db => append(db, { id: `restore:${message}`, role: 'notice', visible: true, goal, text, quoteId: message }));
+    restoreResult(message: string, goal: string, text: string, confirmation: boolean) {
+      use(true, db => append(db, { id: `restore:${message}`, role: 'notice', visible: true, confirmation, goal, text, quoteId: message }));
     },
     // Commit before crossing the process boundary. A crash after this point
     // is ambiguous, never proof that a new turn may be sent.
@@ -596,6 +597,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         role: 'assistant' | 'notice';
         visible?: boolean;
         archiveCount?: number;
+        requestedArchive?: string;
       },
       beforeSave?: () => void,
       background?: ReadonlySet<string>,
@@ -631,7 +633,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           // Do not commit a job's feedback pointer if the corresponding result was not inserted.
           requireThat(append(db, note).changes, '答复已变化。', 409);
           if (note.archiveCount !== undefined) append(db, {
-            role: 'notice', visible: true, goal: note.goal, task: note.task,
+            role: 'notice', visible: !!note.requestedArchive, confirmation: !!note.requestedArchive, goal: note.goal, task: note.task,
+            noticeSummary: note.requestedArchive ? `已归档目标「${note.requestedArchive}」。` : undefined,
             text: `已完成并归档 ${note.archiveCount} 个执行会话，历史保留。`,
           });
           for (const r of reported) {
@@ -658,11 +661,11 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         return decode<Job>(row);
       });
     },
-    save(job: Job, text?: string, expected?: number) {
+    save(job: Job, text?: string, expected?: number, display?: 'alert') {
       return use(true, (db) => {
         if (expected !== undefined && stamp(db) !== expected) return false;
         save(db, job);
-        if (text) append(db, { text, role: 'notice', task: job.id, goal: job.goal });
+        if (text) append(db, { text, role: 'notice', visible: display === 'alert', task: job.id, goal: job.goal });
         return true;
       });
     },

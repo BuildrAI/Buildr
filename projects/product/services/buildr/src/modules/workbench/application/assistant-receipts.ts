@@ -66,7 +66,7 @@ export async function collect(
       job.phase = "blocked";
       job.checkedRun = runId;
       job.detail = `连续三次读取回报失败，请核对原执行。${diagnostic(error)}`;
-      store.save(job, job.detail);
+      store.save(job, job.detail, undefined, 'alert');
     } else store.save(job);
     return false;
   }

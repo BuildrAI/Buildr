@@ -339,6 +339,7 @@
   font-size: var(--font-size-secondary);
   color: #65776f;
 }
+.bot-message .bot-warning { color: #995209; }
 .bot-message.notice {
   padding: 6px 10px;
   border-left: 2px solid #bfd7c9;

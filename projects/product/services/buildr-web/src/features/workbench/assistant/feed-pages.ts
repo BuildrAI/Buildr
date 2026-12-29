@@ -74,7 +74,20 @@ export function followFeed(options: {
   return poll;
 }
 
+// Historical events predate explicit visibility and confirmation flags.
+export function inChat(message: State['messages'][number]) {
+  if (message.role !== 'notice') return true;
+  if (message.confirmation === undefined && /^已完成并归档 \d+ 个执行会话，历史保留。$/.test(message.text)) return false;
+  if (message.visible !== undefined) return message.visible;
+  if (!message.text || message.goal || message.task) return false;
+  return message.text !== '正在核对控制对象和状态。' && !/^已受理 \d+ 个目标收尾：[^\n]+。$/.test(message.text);
+}
+
+export function alertsReader(message: State['messages'][number]) {
+  return message.role === 'assistant' || (message.role === 'notice' && inChat(message) && !message.confirmation);
+}
+
 export function firstNewOutput(page: Page, tail: number | undefined) {
   if (tail === undefined) return;
-  return page.messages.find(message => message.seq > tail && message.role === 'assistant')?.id;
+  return page.messages.find(message => message.seq > tail && alertsReader(message))?.id;
 }

@@ -325,7 +325,7 @@ async function processWork(
     input = first.input!;
   if (store.lane === 'decision' && first.steering) {
     store.batch(stamp,events.filter(e=>e.steering===first.steering),true,()=>[],{
-      role:'notice',visible:true,text:'追加轮次未能确认，已保留原消息，未重新派发。',quoteId:first.id,
+      role:'notice',visible:true,text:'追加轮次未能确认，已保留原消息，未重新派发。请核对原任务状态。',quoteId:first.id,
     });
     return;
   }
@@ -353,7 +353,7 @@ async function processWork(
         {message:first.id, goal:input.goal, action:'cancel'},
         new Map(visible.map(j => [j.id,j])), new Map([[input.goal,input.goalRevision]]));
     } catch (error) {
-      store.batch(stamp, [first], true, () => [], {text: diagnostic(error)});
+      store.batch(stamp, [first], true, () => [], {visible: true, text: diagnostic(error) + '请核对目标和任务状态。'});
     }
     return;
   }
@@ -441,12 +441,12 @@ async function processWork(
         await beginControl(store, goals, control, first, stamp, result.control, decision.jobs, decision.revisions,
           job && a ? {id: job.id, goal:job.goal, version: job.version, revision: decision.revisions.get(job.goal)!, brief:a.brief, resolved: nextStates.get(job.goal) === 'active'} : undefined);
       } catch (error) {
-        store.batch(stamp, [first], true, () => [], {text: diagnostic(error) + '未继续派发，请核对任务状态。'});
+        store.batch(stamp, [first], true, () => [], {visible: true, text: diagnostic(error) + '未继续派发，请核对任务状态。'});
       }
       return;
     }
     if (intent && (!result?.question || result.actions?.length) && !result?.restore && /目标|任务|跟进/.test(input.text)) {
-      store.batch(stamp, [first], true, () => [], {text:'未取得明确控制决定，未发起操作。请指定目标或任务。'});
+      store.batch(stamp, [first], true, () => [], {visible: true, text:'未取得明确控制决定，未发起操作。请指定目标或任务。'});
       return;
     }
     if (result?.restore != null) {
@@ -547,7 +547,7 @@ async function processWork(
             checkPeer: j => decision.jobs.get(j.id)?.version === j.version && !!goal.workspaceIds?.includes(j.scope),
           });
         } catch (error) {
-          skipped.push(diagnostic(error));
+          skipped.push(`「${goal.title}」未受理：${diagnostic(error)}`);
           return [];
         }
         const actions = selectFinishTasks(goal, peers, mode, finishTasks).map((j) => ({
@@ -619,6 +619,7 @@ async function processWork(
           role: 'notice', visible: !!skipped.length,
           ...(selected.size === 1 ? { goal: [...selected.keys()][0] } : {}),
           text: [summary, ...skipped].filter(Boolean).join('\n'),
+          noticeSummary: skipped.length ? [...skipped, '请核对未受理的目标。'].join('\n') : undefined,
         },
         [], selected.size > 1,
       );
@@ -680,7 +681,7 @@ async function processWork(
     }
     if (!clarification && !result.actions.length && !held.length && !result.instructionGoal &&
         result.answerOnly !== true && !(store.lane === 'decision' && typeof result.question === 'string' && result.question.trim()) && !later.length) {
-      clarification = { role: 'notice' as const, goal: isGoalHint(input) ? undefined : input.goal,
+      clarification = { role: 'notice' as const, visible: true, goal: isGoalHint(input) ? undefined : input.goal,
         scopes: input.scopes, quoteId: first.id, quote: first.text.slice(0, 160),
         text: '本条未派发执行。若需修改多个目标，请分别在对应目标中补充要求。' };
     }

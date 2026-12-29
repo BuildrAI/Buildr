@@ -106,7 +106,7 @@ async function reconcile(host: Host, job: Job) {
     if (job.phase !== 'unknown') {
       job.phase = 'unknown';
       job.detail = '原请求是否送达仍未知；已保留现场，不重发。';
-      store.save(job, job.detail);
+      store.save(job, job.detail + ' 请在任务详情核对。', undefined, 'alert');
     }
     return;
   }
@@ -266,14 +266,14 @@ async function send(host: Host, job: Job) {
     const status = (error as { status?: number }).status;
     job.phase = submitted && !(status && status >= 400 && status < 500) ? 'unknown' : 'blocked';
     job.detail = diagnostic(error) + (job.phase === 'unknown' ? ' 原请求待核对，不自动重发。' : ' 已保留输入。');
-    store.save(job, job.detail);
+    store.save(job, (job.phase === 'unknown' ? '请核对原请求，勿重复提交。' : '未能开始执行，请核对任务设置。') + job.detail, undefined, 'alert');
   }
 }
 function report(store: AssistantStore, job: Job, text: string) {
   job.detail = text;
   job.phase = 'blocked';
   job.checkedRun = job.run;
-  store.save(job, text);
+  store.save(job, text + ' 请在任务详情核对原执行。', undefined, 'alert');
 }
 /** Completion is a user decision. Only project a goal delivery if every
  * sibling has delivered and the original target has not been edited. */
@@ -357,7 +357,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
   const prior = siblings.find((s) => s.closedRevision === goal.revision && s.closeout === 'recorded');
   if (goal.status !== 'active' || (!prior && (goal.revision !== job.goalRevision || goal.attention))) {
     job.closeout = 'manual';
-    store.save(job, '目标已变化或已有待处理事项，保留原记录，请核对本次交付。');
+    store.save(job, '目标已变化或已有待处理事项，保留原记录，请核对本次交付。', undefined, 'alert');
     return;
   }
   const manageProgress = !goal.progress || siblings.some((s) => s.progressRevision === goal.revision);
@@ -377,7 +377,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
     job.closings++;
     if (job.closings >= 3) {
       job.closeout = 'manual';
-      store.save(job, `三次收尾登记未完成，交付仍可查，未代替验收。${diagnostic(error)}`);
+      store.save(job, `三次收尾登记未完成，交付仍可查，未代替验收。请核对目标状态。${diagnostic(error)}`, undefined, 'alert');
     } else store.save(job);
   }
 }
@@ -493,7 +493,8 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
         (run.status === 'unknown' ? '执行结果未知，等待核对，不重发。' : '执行中');
       const phase = view.requests.length || view.pendingSend || run.status === 'unknown' ? 'waiting' : 'running';
       if (changed || job.phase !== phase || job.detail !== detail) {
-        const notify = direct
+        const uncertain = run.status === 'unknown' && !view.requests.length && job.detail !== detail;
+        const notify = uncertain ? `执行结果未确认，请核对任务，勿重复提交。${run.diagnostic ?? ''}` : direct
           ? `执行对话有新要求：${job.direct}`
           : phase === 'waiting' && !view.requests.length && job.detail !== detail
             ? detail
@@ -501,7 +502,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
         job.phase = phase;
         job.detail = detail;
         job.idleReview = false;
-        store.save(job, notify);
+        store.save(job, notify, undefined, uncertain ? 'alert' : undefined);
       }
       return;
     }

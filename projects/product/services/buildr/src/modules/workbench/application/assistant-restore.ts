@@ -124,6 +124,7 @@ export async function applyRestore(
     return;
   const current = () => store.inbox().stamp === stamp;
   const notes: string[] = [];
+  let confirmed = false;
   let checking = `目标「${goal.title}」及所选任务`;
   try {
     requireThat(current() && selected.every((j) => store.get(j.id).version === j.version), '输入或原任务已变化。', 409);
@@ -137,9 +138,10 @@ export async function applyRestore(
       await restore({ goal: goal.id, revision, task: task.id, version: task.version }, current);
       notes.push(`已恢复任务「${task.title}」的原会话。`);
     }
+    confirmed = true;
     notes.push(selected.length ? '未发送执行指令，等待新要求。' : '原任务会话仍归档。');
   } catch (error) {
     notes.push(`未确认${checking}的恢复结果，已停止后续恢复，请核对原记录。${diagnostic(error)}`);
   }
-  store.restoreResult(first.id, goal.id, notes.join(''));
+  store.restoreResult(first.id, goal.id, notes.join(''), confirmed);
 }

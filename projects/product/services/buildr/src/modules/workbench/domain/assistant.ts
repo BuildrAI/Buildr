@@ -47,6 +47,8 @@ export type WorkControl = {
 };
 export type Event = {
   visible?: boolean;
+  confirmation?: boolean;
+  noticeSummary?: string;
   control?: WorkControl;
   readings?: Reading[];
   reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };

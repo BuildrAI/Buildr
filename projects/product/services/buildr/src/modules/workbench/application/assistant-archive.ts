@@ -128,7 +128,8 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
       });
     const messageId = randomUUID();
     requireThat(
-      store.settle(stamp, peers, updates, { id: messageId, goal: goal.id, task: first.id, ...answer, archiveCount: sessions.length, readings }, () => {
+      store.settle(stamp, peers, updates, { id: messageId, goal: goal.id, task: first.id, ...answer, archiveCount: sessions.length,
+        requestedArchive: first.lifecycle?.userRequested && first.lifecycle.mode === 'archive' ? goal.title : undefined, readings }, () => {
         goals.completeArchived(goal.id, {
           expectedRevision: goal.revision,
           status: 'completed',

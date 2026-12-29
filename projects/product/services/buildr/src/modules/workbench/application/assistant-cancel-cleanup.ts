@@ -73,7 +73,8 @@ export function afterStop(store: AssistantStore, goals: Goals, job: Job, view?: 
 export function holdCleanup(store: AssistantStore, job: Job, reason: string) {
   job.phase = 'blocked';
   job.detail = `取消收尾未确认，未继续归档或续办。${reason}`;
-  store.save(job, job.detail);
+  // Main-chat cancellation reports its own combined outcome.
+  store.save(job, job.detail, undefined, job.cleanup?.message ? undefined : 'alert');
 }
 
 export async function finishCleanup(host: Host, job: Job, view: ConversationView) {
