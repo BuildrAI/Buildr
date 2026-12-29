@@ -82,6 +82,18 @@ documentSections:
         title: "Agent Bot V2：从一段主聊到多项工作的产品与架构"
         summary: "从交办到交付，理解助手实例、目标、双队列、原生会话、工具隔离与异常恢复。"
       - location: scope
+        path: knowledge/docs/flows/agent-bot-v2-review.md
+        title: "Agent Bot V2：收到执行回执后，复核什么？"
+        summary: "用两个端的导出入口说明回执、单项与整体复核、补查、汇报及验收的区别。"
+      - location: scope
+        path: knowledge/docs/architecture/agent-bot-v2-queues.md
+        title: "Agent Bot V2：双队列与有序转述，谁在等谁？"
+        summary: "区分前后台排队和决定过期：新交办、其他目标回执和用户改口对谁有影响？"
+      - location: scope
+        path: knowledge/docs/architecture/agent-bot-v2-sessions.md
+        title: "Agent Bot V2：原生 Agent Session 与 Steer 追加，谁来校验权限和版本？"
+        summary: "沿一次改口理解 Buildr Harness、原生会话、原轮追加、权限与版本校验和中断恢复。"
+      - location: scope
         path: knowledge/docs/flows/agent-bot-v2.md
         title: "Agent Bot V2：交办后改口，助手怎样接着做？"
         summary: "通过一次交办、改口和切换助手，区分消息确认、决策追加与实际写入。"
@@ -291,7 +303,7 @@ objects:
     summary: 关键过程、人的决定、实际成果与完成记录的区别，以及普通完成和显式组合结束的边界。
   - id: bot-development-mode
     title: Buildr Agent Bot
-    summary: 从主聊到执行对话，理解助手、目标工作台和 Harness 的分工，以及后续探索方向。
+    summary: 从主聊到执行对话，理解目标工作台、答复和决策的分工，以及如何核实每项工作的结果。
   - id: data-design
     title: 数据全景与领域设计
     summary: 从业务含义、身份、关联、存储和修改约束理解全部数据领域，不把本机事实误当缓存。
@@ -924,6 +936,24 @@ artifacts:
     path: knowledge/docs/architecture/agent-bot-v2.md
     objects: [bot-development-mode]
     sources: [bot-v2-spec, assistant-product-spec, bot-v2-scheduler, bot-v2-sessions, assistant-planning, assistant-model-selection, bot-v2-thread, bot-v2-guard]
+  - id: agent-bot-v2-review
+    title: Agent Bot V2：收到执行回执后，复核什么？
+    kind: document
+    path: knowledge/docs/flows/agent-bot-v2-review.md
+    objects: [bot-development-mode]
+    sources: [assistant-product-spec, bot-v2-spec, assistant-coordination, bot-v2-receipts, bot-v2-review, assistant-surface]
+  - id: agent-bot-v2-queues
+    title: Agent Bot V2：双队列与有序转述，谁在等谁？
+    kind: document
+    path: knowledge/docs/architecture/agent-bot-v2-queues.md
+    objects: [bot-development-mode]
+    sources: [bot-v2-spec, bot-v2-scheduler, bot-v2-sessions, bot-v2-capacity, bot-v2-reply, bot-v2-store, assistant-planning, assistant-surface]
+  - id: agent-bot-v2-sessions
+    title: Agent Bot V2：原生 Agent Session 与 Steer 追加，谁来校验权限和版本？
+    kind: document
+    path: knowledge/docs/architecture/agent-bot-v2-sessions.md
+    objects: [bot-development-mode]
+    sources: [bot-v2-spec, bot-v2-sessions, bot-v2-native, assistant-model-selection, bot-v2-thread, bot-v2-guard, bot-v2-store, bot-v2-review]
   - id: agent-bot-v2-flow
     title: Agent Bot V2：交办后改口，助手怎样接着做？
     kind: document
@@ -1681,6 +1711,30 @@ sources:
     kind: code
     path: services/buildr/src/modules/workbench/application/bot-sessions.ts
     summary: 区分角色与实例，核对决策追加条件和回执。
+  - id: bot-v2-capacity
+    title: V2 前台与后台的并发名额
+    kind: code
+    path: services/buildr/src/modules/workbench/application/bot-capacity.ts
+  - id: bot-v2-reply
+    title: 完整答复与转述判断
+    kind: code
+    path: services/buildr/src/modules/workbench/application/assistant-reply.ts
+  - id: bot-v2-receipts
+    title: 按原执行轮次采集回执
+    kind: code
+    path: services/buildr/src/modules/workbench/application/assistant-receipts.ts
+  - id: bot-v2-review
+    title: 单项和整体复核、汇报与补办
+    kind: code
+    path: services/buildr/src/modules/workbench/application/assistant-goal-loop.ts
+  - id: bot-v2-store
+    title: 收件顺序、回执范围和版本校验
+    kind: code
+    path: services/buildr/src/modules/workbench/persistence/assistant-store.ts
+  - id: bot-v2-native
+    title: 受限会话与原轮追加回执
+    kind: code
+    path: services/buildr-harness/src/restricted-session.ts
   - id: assistant-planning
     title: 主聊答复与分工决策
     kind: code
