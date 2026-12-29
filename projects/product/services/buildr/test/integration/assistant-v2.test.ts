@@ -525,3 +525,38 @@ test('生成名额等待与 Harness 处理时间分别计量，只在原用量�
   assert.equal(result.stages.gatewayArrivalMs!.lastMs, 3);
   assert.equal(result.stages.providerReturnMs!.lastMs, 1);
 });
+
+test('精简答复只用于无资料、无在办工作的单条消息，稳定部分不包含当前原文', async t => {
+  const { root } = setup(t), scope = randomUUID(), goals = createDevelopmentWorkbench(() => root);
+  const pick = { model:'a::m', identity:'identity', connection:'runtime' };
+  const calls: { prefix:string; turn:string }[] = [];
+  const app = createBotV2(randomUUID(), () => root, goals, () => [scope], async () => ({
+    catalog:async () => ({models:[{id:pick.model, accountId:'a', modelId:'m', accountIdentity:pick.identity, available:true, provider:'example'}]}),
+    connections:{list:async () => ({connections:[{id:pick.connection, enabled:true, configPath:'fixture',
+      capabilities:{text:true, restrictedSessions:{providers:['example'],steer:true}}}]})},
+    conversations:{},
+    generate:async ({prompt,restricted}:any) => {
+      assert.equal(restricted.role,'answer');
+      calls.push({prefix:prompt.slice(0,restricted.stablePrefix), turn:prompt.slice(restricted.stablePrefix)});
+      return '{"text":"已知事实","needsDecision":false}';
+    },
+  }) as any, () => ({[scope]: "测试空间"}));
+  t.after(() => app.stop());
+  const send = async (text:string) => {
+    app.accept({ ...message(text), mode:'auto', scopes:[], routing:'task', assistant:pick, executor:pick });
+    await app.step();
+  };
+  await send('甲问候');
+  await send('乙问候');
+  goals.create({title:'在办事项', expected:'需要检查的内容', workspaceIds:[scope], status:'active'});
+  await send('询问已有进度');
+  assert.equal(calls.length,3);
+  assert.match(calls[0]!.prefix,/needsDecision/);
+  assert.doesNotMatch(calls[0]!.prefix,/甲问候/);
+  assert.match(calls[0]!.turn,/甲问候/);
+  assert.ok(calls[1]!.prefix.startsWith(calls[0]!.prefix));
+  assert.match(calls[1]!.prefix,/甲问候/);
+  assert.match(calls[1]!.turn,/乙问候/);
+  assert.match(calls[2]!.prefix,/在办事项/);
+  assert.ok(!calls[2]!.prefix.startsWith(calls[0]!.prefix));
+});
