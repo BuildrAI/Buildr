@@ -63,6 +63,9 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
   // reply. Only the relay can provide new content to a decision in progress.
   const latestInput = (db: DatabaseSync) =>
     Number(db.prepare('SELECT max(seq) AS n FROM messages WHERE digest IS NOT NULL').get()!.n ?? 0);
+  const unanswered = (db: DatabaseSync) => !!db
+    .prepare(`SELECT 1 FROM messages WHERE pending=1 AND json_extract(body,'$.answered') IS NOT 1 LIMIT 1`)
+    .get();
   // A review consumes evidence from exactly one goal. Keep the input fence
   // global: an unassigned correction may still change that goal's authority.
   const stamp = (db: DatabaseSync) => {
@@ -393,9 +396,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
                 WHERE task=? AND conversation=? AND run=? AND json_extract(body,'$.status')='completed'
                 AND length(trim(json_extract(body,'$.final')))>0`).get(job.id, job.conversation ?? '', job.run),
           })),
-          thinking: !!db
-            .prepare(`SELECT 1 FROM messages WHERE pending=1 AND json_extract(body,'$.answered') IS NOT 1 LIMIT 1`)
-            .get(),
+          thinking: unanswered(db),
           pending: Number(db.prepare('SELECT count(*) AS n FROM messages WHERE pending=1').get()!.n),
         };
       });
@@ -447,6 +448,9 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     inbox() {
       return use(false, (db) => ({
         stamp: stamp(db),
+        // On recovery the input stamp may already include a correction
+        // not yet relayed. Fence reviews without exposing its content.
+        awaitingRelay: !!reviewGoal && unanswered(db),
         events: db
           .prepare(`SELECT seq,body FROM messages WHERE pending=1${queue} ORDER BY seq LIMIT 9`)
           .all()

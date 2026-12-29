@@ -194,6 +194,7 @@ export function assistantCore(
           priorSources,
           priorAssignment,
           lifecycle,
+          releaseEvidence,
           readOnlyRun,
           goalSummary,
           taskDelivery,

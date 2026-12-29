@@ -121,6 +121,7 @@ export type Job = {
   conversation?: string;
   run?: string;
   revision?: string;
+  releaseEvidence?: string;
   goalRevision: number;
   detail?: string;
   requests: (PendingRequestView & { progress?: string })[];

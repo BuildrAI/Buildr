@@ -1,6 +1,30 @@
 import type { ConversationView } from "@buildr-ai/buildr-harness";
+import { createHash } from "node:crypto";
 import { diagnostic, requireThat, type Job } from "./assistant-contract.ts";
 import type { Host } from "./assistant-goal-loop.ts";
+
+// Release updates the conversation revision and activity clock after the
+// terminal result. Keep the run clock, tools, entries, links and controls.
+// This is a one-way equivalence check, never a substitute for a write CAS.
+export const reviewPageSize = 80;
+function reviewEvidence(view: ConversationView) {
+  const { revision, updatedAt, activity, run, ...snapshot } = view;
+  if (!run?.accepted || run.status !== "completed" || view.pendingSend ||
+      view.requests.length || view.retainedRuns?.length || view.stopRequest ||
+      run.tools.some(t => t.status !== "completed")) return;
+  return createHash("sha256").update(JSON.stringify({
+    ...snapshot, run: { ...run, resourcesReleased: undefined },
+  })).digest("hex");
+}
+
+export function rememberRelease(job: Job, view: ConversationView) {
+  job.releaseEvidence = view.run?.resourcesReleased ? undefined : reviewEvidence(view);
+}
+
+export function onlyReleased(job: Job, view: ConversationView) {
+  return !!job.releaseEvidence && view.run?.resourcesReleased === true &&
+    job.run === view.run.id && job.releaseEvidence === reviewEvidence(view);
+}
 
 // Never infer a final result from a progress message or from a new turn starting.
 export async function collect(
@@ -72,6 +96,7 @@ export async function collect(
     current.accepted &&
     reply.finalReply.trim();
   if (current) {
+    if (store.lane === "execution") rememberRelease(job, view);
     job.phase = "checking";
     job.checkedRun = undefined;
     job.result = reply.finalReply;

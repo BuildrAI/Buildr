@@ -2,6 +2,7 @@ import type { Answer } from '../domain/assistant-answer.ts';
 import { blocksGoal } from '../domain/assistant.ts';
 import { readingRules, readReport } from './assistant-reading.ts';
 import { archiveGoal } from './assistant-archive.ts';
+import { onlyReleased, reviewPageSize } from './assistant-receipts.ts';
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, Goals, Job } from './assistant-contract.ts';
 import { choice, diagnostic, generate, modelBudget, requireThat } from './assistant-contract.ts';
@@ -56,9 +57,16 @@ const goalRules = `补充不撤销旧要求。逐项对照原话、持续要求�
 export async function reviewGoal(host: Host, trigger: Job) {
   const { store, goals, port } = host;
   const inbox = store.inbox();
-  if (blocksGoal(inbox.events, trigger.goal)) return;
+  if (inbox.awaitingRelay || blocksGoal(inbox.events, trigger.goal)) return;
   const jobs = store.jobs().filter((j) => j.goal === trigger.goal);
   const roster = jobs.filter((j) => !j.archived && !j.cancelled && !j.replacedBy);
+  // A closeout binds the whole roster. A normal continuation or addition
+  // has no such binding. Retire the obsolete batch in the review snapshot,
+  // including on restart; settlement persists only the jobs it actually
+  // reviews. Never rewrite a sibling's in-flight dispatch or its receipt.
+  if (store.lane === 'execution' && roster.some(j => !j.lifecycle)) {
+    for (const j of roster) j.lifecycle = undefined;
+  }
   const lifecycle = roster.find((j) => j.lifecycle)?.lifecycle;
   const ready = (j: Job) => !j.paused && !j.stopping && !j.cleanup;
   const pending = roster.filter((j) => ready(j) && j.phase === 'checking');
@@ -349,6 +357,12 @@ export async function reviewGoal(host: Host, trigger: Job) {
       for (const j of dependency?.phase === 'delivered' ? [...peers, dependency] : peers) {
         if (!j.conversation) continue;
         const v = await port.conversations.read(j.scope, j.conversation, { limit: 1, compactTools: true });
+        if (v.revision !== j.revision && store.lane === 'execution' && j.releaseEvidence && v.run?.resourcesReleased) {
+          const latest = await port.conversations.read(j.scope, j.conversation, { limit: reviewPageSize, compactTools: true });
+          if (latest.revision !== v.revision || !onlyReleased(j, latest)) return;
+          j.revision = latest.revision;
+          j.releaseEvidence = undefined;
+        }
         if (
           v.id !== j.conversation ||
           v.workspaceId !== j.scope ||
@@ -374,7 +388,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
       ? reviewBlocker(goal, peers, receipts, decision.resolvedBlocker, batchConfirmed) : undefined;
     const update = typeof decision.update === 'string' ? decision.update.trim().slice(0, 2000) : '';
     const correction = typeof decision.correction === 'string' ? decision.correction.trim().slice(0, 2000) : '';
-    const backlog = !partial && prior.some(r => !r.feedback && r.status === 'completed');
+    // A closeout receipt may only say "verified". Include the original
+    // unreported work, already scoped to this assignment by historyIds.
+    const backlog = (!partial || store.lane === 'execution') &&
+      prior.some(r => !r.feedback && r.status === 'completed');
     const recap = !partial && decision.recap === true;
     const workbench = {
       status: goal.status, revision: goal.revision, updatedAt: goal.updatedAt,
@@ -461,7 +478,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
       };
       const guidance = [
         reportRules, readingRules,
-        deliver && whole ? deliveryRules : '',
+        deliver && whole && !partial ? deliveryRules : '',
+        partial && trackHistory ? '结合本任务尚未汇报的历史回报说明实际成果，不能只说收尾核对完成。' : '',
         trackHistory ? coverageRules : '',
         archiveBlocked ? '本次工作台未归档。先说明对应执行的实际结果及可核实入口，再单独说明未归档的原因，不把历史待决定当成当前交付失败，不要求重复执行。' : '',
         closing ? '归档尚未提交，不预告成功。结合收尾前回报与本次核对，简述实际成果、如何查看和限制，不重复已反馈细节，不用工程清理或归档通知代替成果。' : '',
@@ -639,7 +657,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       readOnly = !partial && decision.noChanges === true && receipts.every((r) => r && !r.files.length);
       if (
         !lifecycle &&
-        (partial || (delivery && !backlog)) &&
+        (partial || delivery) && !backlog &&
         !recap &&
         !correction &&
         !update &&

@@ -106,7 +106,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       calls.push(body);
       const conversation = views.get(id);
       conversation.revision = randomUUID();
-      conversation.run = { ...conversation.run, id: randomUUID(), status: 'completed' };
+      conversation.run = { ...conversation.run, id: randomUUID(), status: controls.continuing ? 'running' : 'completed' };
       if (controls.closeoutResult) controls.finals = { [conversation.run.id]: controls.closeoutResult };
       if (controls.lostSend) throw new Error('connection lost');
       return { conversation };
@@ -156,6 +156,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       controls.imagesSeen?.push(imageDataUrls);
       controls.keys?.push([conversationId, promptCacheKey]);
       prompts.push(prompt);
+      if (controls.beforeGeneration) await controls.beforeGeneration(prompt);
       if (conversationId.includes(':answer:')) {
         if (prompt.includes('刚才对这条用户消息的调度未能继续')) {
           const data = JSON.parse(prompt.split('\n').at(-1)!);
@@ -4422,6 +4423,150 @@ for (const mode of ['ok', 'offline', 'changed']) test(`旧发布决定未解除�
     assert.ok(!app.view().messages.some(m => m.text === body));
     assert.doesNotMatch(last.text,/尚未公开发布|内部核对|三端已公开/);
   }
+});
+
+for (const stage of ['复核', '汇报']) {
+  register(`V2 ${stage}时只释放资源，沿用判断并按最新版本归档`, async t => {
+    second.add(t);
+    const { app, input, steps, controls, views, calls, prompts, goals } = fixture(t);
+    app.accept(input());
+    await steps(2);
+    const [v] = views.values();
+    v.run.status = 'completed';
+    v.revision = randomUUID();
+    controls.review = { verdict: 'archive', archiveReady: true };
+    controls[stage === '复核' ? 'onReview' : 'onReport'] = () => {
+      if (v.run.resourcesReleased) return;
+      v.run.resourcesReleased = true;
+      v.revision = randomUUID();
+      v.updatedAt = new Date().toISOString();
+    };
+    await steps(6);
+    assert.equal(prompts.filter(p => p.includes('"source":"goal_review"')).length, 1);
+    assert.equal(prompts.filter(p => p.includes('"source":"goal_report"')).length, 1);
+    assert.equal(calls.length, 1);
+    assert.ok(v.archived);
+    assert.equal(goals.read(app.view().jobs[0].goal).status, 'completed');
+  });
+
+  register(`V2 收尾${stage}期间续办另一项：先汇报原成果，重启后按新分工归档`, { timeout: 8000 }, async t => {
+    second.add(t);
+    const { app, jobs, complete, controls, steps, calls, view, reviews, goal, input, action, open, root } = await parallelWork(t);
+    const [plan, fix] = jobs;
+    const result = '图片粘贴后可以直接输入';
+    controls.finals = { [plan.run!]: '建议调整设置', [fix.run!]: result };
+    controls.report = '可以独立设置。';
+    complete(0);
+    await steps(3);
+    const ref = app.view().messages.at(-1)!.id;
+    controls.review = { verdict: 'finish', finishTasks: [fix.id] };
+    controls.closeoutResult = '收尾核对完成';
+    complete(1);
+    await steps(4);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(app.view().jobs.map(j => j.phase), ['checking', 'checking']);
+    const gate = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    controls.review = { verdict: 'deliver', archiveReady: true };
+    controls.beforeGeneration = (prompt: string) => {
+      if (prompt.includes(stage === '复核' ? '"source":"goal_review"' : '"source":"goal_report"')) {
+        delete controls.beforeGeneration;
+        entered.resolve();
+        return gate.promise;
+      }
+    };
+    const wait = async (condition: () => boolean) => {
+      const until = Date.now() + 2500;
+      while (!condition() && Date.now() < until) await new Promise(resolve => setImmediate(resolve));
+      assert.ok(condition(), JSON.stringify(app.view().jobs.map(j => [j.phase, j.detail])));
+    };
+    try {
+      app.start();
+      await entered.promise;
+      delete controls.closeoutResult;
+      controls.continuing = true;
+      controls.actions = [{ ...action(), kind: 'continue', goal: plan.goal, task: plan.id }];
+      controls.write = (data: any) => {
+        if (data.tasks.length !== 1) return '过期的整体验收';
+        const index = data.previousReceipts?.findIndex((r: any) => r.run === fix.run && r.excerpt === result);
+        return index >= 0 ? JSON.stringify({ text: result, coverage: [{ index, quote: result }] }) : '无原成果';
+      };
+      app.accept({ ...input('按方案实施'), replyTo: ref });
+      await wait(() => app.view().jobs[0].phase === 'queued');
+      gate.resolve();
+      await wait(() => app.view().jobs[1].phase === 'delivered' && app.view().jobs[0].phase === 'running');
+      assert.equal(goal().status, 'active');
+      assert.equal(reviews().at(-1).focus, fix.id);
+      assert.ok(!app.view().messages.some(m => m.text === '过期的整体验收'));
+      assert.equal(app.view().messages.filter(m => m.text === result).length, 1);
+      assert.ok(assistantStore(() => root).jobs().every(j => !j.lifecycle));
+    } finally {
+      gate.resolve();
+      app.stop();
+    }
+    const next = open();
+    await next.step();
+    assert.equal(next.view().messages.filter(m => m.text === result).length, 1);
+    delete controls.write;
+    controls.finals = { [view(0).run.id]: '设置已生效' };
+    controls.review = { verdict: 'archive', archiveReady: true };
+    controls.report = '设置与粘贴均可使用。';
+    complete(0);
+    for (let n = 0; n < 5; n++) await next.step();
+    assert.equal(reviews().at(-1).lifecycle, undefined);
+    assert.equal(goal().status, 'completed');
+    assert.equal(calls.length, 4);
+  });
+}
+
+register('V2 恢复收尾时尚未转述的新要求使旧判断等待，追加分工后独立汇报', async t => {
+  second.add(t);
+  const { app, input, action, steps, views, calls, controls, open, prompts } = fixture(t);
+  app.accept(input('调整焦点'));
+  await steps(2);
+  const [job] = app.view().jobs;
+  const v = views.get(job.conversation!);
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.finals = { [v.run.id]: '粘贴焦点已修复' };
+  controls.closeoutResult = '验证通过';
+  controls.review = { verdict: 'finish' };
+  await steps(4);
+  assert.equal(app.view().jobs[0].phase, 'checking');
+  const count = () => prompts.filter(p => p.includes('"source":"goal_review"')).length;
+  const before = count();
+  controls.actions = [{ ...action(), goal: job.goal, brief: '核对设置' }];
+  controls.review = { verdict: 'deliver', archiveReady: true, notify: false };
+  controls.report = '粘贴焦点已修复并通过验证';
+  app.accept(input('同一目标再核对设置'));
+  const next = open();
+  await next.step();
+  assert.equal(count(), before);
+  for (let n = 0; n < 4; n++) await next.step();
+  assert.deepEqual(next.view().jobs.map(j => j.phase), ['delivered', 'running']);
+  assert.equal(next.view().messages.filter(m => m.text === controls.report).length, 1);
+  assert.equal(calls.length, 3);
+  assert.ok(!v.archived);
+});
+
+register('V2 释放同时出现用户介入，不采用旧归档判断', async t => {
+  second.add(t);
+  const { app, input, steps, controls, views } = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const [v] = views.values();
+  v.run.status = 'completed';
+  v.revision = randomUUID();
+  controls.review = { verdict: 'archive', archiveReady: true };
+  controls.onReview = () => {
+    v.run.resourcesReleased = true;
+    v.revision = randomUUID();
+    v.entries.push({ sequence: 2, kind: 'message', role: 'user', text: '先不要归档', runId: v.run.id });
+  };
+  await steps(2);
+  assert.ok(!v.archived);
+  assert.equal(app.view().jobs[0].phase, 'checking');
+  assert.equal(app.view().messages.length, 2);
 });
 
 register('V2 实时订阅推进派发、回报、复核、重启，全程不调用单步或轮询', {timeout:8000}, async t=>{

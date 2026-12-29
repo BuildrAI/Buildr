@@ -5,7 +5,7 @@ import type { ConversationView } from '@buildr-ai/buildr-harness';
 import type { Job } from './assistant-contract.ts';
 import { choice, diagnostic, requireThat } from './assistant-contract.ts';
 import { reviewGoal, type Host } from './assistant-goal-loop.ts';
-import { collect } from './assistant-receipts.ts';
+import { collect, onlyReleased, rememberRelease, reviewPageSize } from './assistant-receipts.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 
 const finished = (status: string) => ['completed', 'failed', 'stopped'].includes(status);
@@ -412,7 +412,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
     if (!job.conversation) return;
     const view = bound(
       job,
-      await port.conversations.read(job.scope, job.conversation, { limit: 80, compactTools: true }),
+      await port.conversations.read(job.scope, job.conversation, { limit: reviewPageSize, compactTools: true }),
     );
     // A busy thread may have produced more than one page since the last poll.
     // Only backfill the gap when we actually missed a range.
@@ -448,7 +448,10 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
         if (id && id !== run.id && (await collect(host, job, view, id, true))) return;
       }
     }
-    const changed = view.revision !== job.revision;
+    // A sibling may be reviewing this receipt. Don't churn its job version
+    // under that reviewer; it will adopt the released revision at settlement.
+    const release = store.lane === 'execution' && job.phase === 'checking' && onlyReleased(job, view);
+    const changed = view.revision !== job.revision && !release;
     const previousRun = job.run;
     const direct = observe(job, view);
     if (job.stopping && (previousRun !== run.id || direct)) {
@@ -515,6 +518,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
       return;
     }
     if (direct || job.phase !== 'checking' || changed) {
+      if (store.lane === 'execution') rememberRelease(job, view);
       job.phase = 'checking';
       job.detail = '正在核对实际结果';
       job.checkedRun = undefined;
