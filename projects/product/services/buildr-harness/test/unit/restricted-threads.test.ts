@@ -115,3 +115,17 @@ test('网关不向模型声明内置工具，分片或最终返回的工具不�
     await assert.rejects(reply(event).text(), /只接受文本/);
   assert.match(await reply({ type: 'response.output_text.delta', delta: 'hello' }).text(), /hello/);
 });
+
+
+test('受限文本流丢弃 Codex 元数据，保留后续正文，未知事件仍拒绝', async () => {
+  const source = (events: object[]) => restrictedResponse(new Response(
+    events.map(event => `data: ${JSON.stringify(event)}\r\n\r\n`).join(''),
+    { headers: { 'content-type': 'text/event-stream' } },
+  )).text();
+  const text = {type:'response.output_text.delta',delta:'你好'};
+  const meta = ['codex.response.metadata','response.metadata','codex.rate_limits'].map(type =>
+    ({type, item:{type:'function_call',name:'private'}}));
+  assert.equal(await source([...meta, text]), `data: ${JSON.stringify(text)}\n\n`);
+  await assert.rejects(source([...meta, {type:'response.unknown'}, text]), /只接受文本/);
+  await assert.rejects(source([...meta, {type:'response.output_item.done',item:{type:'function_call'}}]), /只接受文本/);
+});

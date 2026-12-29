@@ -11,7 +11,7 @@ import { presentConnection } from './connection-presentation.ts';
 import { createDefaultModelProviders } from '../model-access/providers/index.ts';
 import { createModelAccess } from '../model-access/application.ts';
 import { readRetiredGoogleAiProxySources } from '../model-access/retire-google-ai-proxy.ts';
-import { executionLog } from '../storage/execution-log.ts';
+import { diagnosticCode, executionLog } from '../storage/execution-log.ts';
 import path from 'node:path';
 import process from 'node:process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -107,10 +107,11 @@ export function createAgentService(options: AgentServiceOptions) {
     if (provider.backgroundRefresh === false) noBackgroundRefreshProviders.add(provider.id);
   }
   const autoInspectProviders = new Set(providerList.filter(provider => provider.autoInspect).map(provider => provider.id));
+  const diagnostics = executionLog(root, generation);
   const models = createModelAccess({
     root: path.join(root, 'model-access'),
     executors: () => connections.descriptors(),
-    diagnostics: executionLog(root, generation),
+    diagnostics,
     providers: providerList,
     retire: readRetiredGoogleAiProxySources(root),
     environment: executorEnvironment(options.environment ?? process.env),
@@ -345,7 +346,8 @@ export function createAgentService(options: AgentServiceOptions) {
           try {
             return await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
               effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun });
-          } catch {
+          } catch (error) {
+            diagnostics({event:'restricted-session-failed',provider:model.provider,runId:request.runId,phase:role,code:diagnosticCode(error)});
             throw new AgentServiceError('agent_session_unconfirmed','原生会话结果未核实，没有重发或派发。',409);
           }
         });

@@ -48,6 +48,9 @@ export function restrictedResponse(source: Response): Response {
             .trim();
           if (!data || data === '[DONE]') continue;
           const event = JSON.parse(data);
+          // Codex interleaves transport metadata with Responses events. Discard
+          // the entire frame: no metadata, nested actions or raw payload goes to the agent.
+          if (event.type === 'codex.response.metadata' || event.type === 'response.metadata' || event.type === 'codex.rate_limits') continue;
           if (
             !/^response\.(?:created|queued|in_progress|completed|failed|incomplete|(?:output_item|content_part|reasoning_summary_part)\.(?:added|done)|(?:output_text|refusal|reasoning_text|reasoning_summary_text)\.(?:delta|done))$/.test(
               event.type,
