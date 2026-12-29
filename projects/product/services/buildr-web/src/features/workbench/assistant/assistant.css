@@ -994,26 +994,43 @@ button.bot-quote {
   position:absolute; top:8px; left:50%; transform:translateX(-50%); z-index:5;
   padding:6px 12px; background:white; box-shadow:0 2px 10px #26342e25; border-radius:8px; pointer-events:none;
 }
-/* Use the existing row gap without changing scroll height or jump offsets. */
-.bubble-row:has(> .bot-new-output) { position: relative; }
 .bot-new-output {
-  position: absolute;
-  inset: -14px 0 auto;
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: var(--font-size-secondary);
-  font-weight: 600;
-  line-height: 14px;
-  letter-spacing: .08em;
-  color: #5288ed;
+  gap: 10px;
+  margin: 0 4px 14px;
   pointer-events: none;
+}
+.bot-new-output > span {
+  padding: 0 8px;
+  border-radius: 10px;
+  background: #edf5ff;
+  color: #416b9c;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: .06em;
 }
 .bot-new-output::before, .bot-new-output::after {
   content: '';
   flex: 1;
   height: 1px;
-  background: #bfd6fa;
+  background: linear-gradient(to right, transparent, #b8d4f4);
+}
+.bot-new-output::after {
+  transform: scaleX(-1);
+}
+.bot-latest-anchor {
+  position: relative;
+  flex: 0 0 0;
+  z-index: 1;
+}
+.bot-latest-anchor > .ant-btn {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  translate: -50% 0;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 14%);
 }
 .bot-activity-strip {
   flex: 0 0 30px;

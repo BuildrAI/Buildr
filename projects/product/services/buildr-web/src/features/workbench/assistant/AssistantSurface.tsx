@@ -997,7 +997,9 @@ function Assistant({
             .filter((event) => event.id === revealed || inChat(event))
             .map((event) => (
               <div key={event.id} data-message-id={event.id} className={'bubble-row ' + event.role}>
-                {event.id === newOutput && <div className="bot-new-output" role="separator" aria-label="新消息">NEW</div>}
+                {event.id === newOutput && <div className="bot-new-output" role="separator" aria-label="新消息">
+                  <span>NEW</span>
+                </div>}
                 <article className={'bot-message ' + event.role}>
                   {event.goalReference && (
                     <button type="button" className="bot-quote" title="查看引用目标" onClick={() => {
@@ -1077,6 +1079,15 @@ function Assistant({
           ))}
         </div>
       </div>
+      {botId && !preview && showLatest && (
+        <div className="bot-latest-anchor">
+          <Button size="small" shape={unread ? 'round' : 'circle'} icon={<ArrowDownOutlined />}
+            title="返回底部" aria-label="返回底部"
+            onClick={() => { markTail(undefined); resumeFollowing(); }}>
+            {unread ? '查看新消息' : null}
+          </Button>
+        </div>
+      )}
       {preview && <ReadingPreview key={preview.index ?? preview.item.path} preview={preview} change={openPreview}
         close={closeReading} unread={unread}
         quote={preview.index === undefined || busy || referencing || reply || goal || continuing || material || review ? undefined : () => {
@@ -1136,13 +1147,6 @@ function Assistant({
               report: '正在整理结果…',
             }[state.activity]}
           </span>
-          {botId && !preview && showLatest && (
-            <Button size="small" shape={unread ? 'round' : 'circle'} icon={<ArrowDownOutlined />}
-              title="返回底部" aria-label="返回底部"
-              onClick={() => { markTail(undefined); resumeFollowing(); }}>
-              {unread ? '查看新消息' : null}
-            </Button>
-          )}
         </div>
       )}
       <div
