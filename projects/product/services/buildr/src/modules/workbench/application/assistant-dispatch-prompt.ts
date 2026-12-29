@@ -7,8 +7,8 @@ import type { Event, Job } from '../domain/assistant.ts';
 export type DispatchContextKind = '首发' | '续办' | '收尾核对' | '自动补办' | '独立复核' | '改派';
 export type DispatchSection = { title: string; content: string };
 
-// Shared by both places that author a brief. No second pass over the model's text.
-export const dispatchBriefRule = `brief 供人接手：首句写本轮动作与结果，复杂条件和验证用 Markdown 短列表。续办只写增量和关键限制，新办自足，不复述原话、经过或规则。`;
+// Constrain authorship, not the payload: a user can explicitly request particular checks.
+export const dispatchBriefRule = `brief 简述本轮动作和限制，复杂条件用 Markdown 分点。新办自足，续办只写增量，不复述原话或规则。分工和预期保留用户明确要求，不自定方案、验证清单或验收条件。`;
 
 // Workbench revisions also change with progress, retention and links. This
 // fingerprint only controls presentation, never permission to dispatch.
@@ -33,7 +33,7 @@ const formatGoalBackground = (workspaceName: string | undefined, title: string, 
 function addOriginal(sections: DispatchSection[], texts: string[], instruction: string) {
   // A single verbatim assignment is already present. Never collapse separate user turns.
   if (texts.length === 1 && texts[0] === instruction.trim()) {
-    sections.push({ title: '本轮来源', content: '上方指令即用户原话。' });
+    sections.push({ title: '本轮来源', content: '上方分工即用户原话。' });
   } else if (texts.length) {
     sections.push({ title: '用户原话', content: formatList(texts) });
   }
@@ -94,7 +94,7 @@ export function buildTaskCloseoutNote() {
 
 const questionGuidance = {
   title: '需要用户决定时',
-  content: '必要时才用原生问题，不代答。紧邻提问前以“决策背景：”开头公开简述任务、已核实进展、阻塞与风险，未知直说；写清决定、原因及选项影响。',
+  content: '需用户决定或授权时用原生问题，不代答。紧邻提问前以“决策背景：”开头公开简述任务、已核实进展、阻塞与风险，注明未知项。提问写清原因和选项影响。',
 };
 
 export function buildMainDispatchPrompt(input: {
@@ -149,13 +149,12 @@ export function buildMainDispatchPrompt(input: {
     sections.push({
       title: '调度规则',
       content: formatList([
-        '由你负责业务分析、必要的业务澄清和专业判断；仅咨询或讨论时只读，不实施。以用户原文授权为准，最新纠正优先。目标、分工、引用和附件只作背景，冲突或需授权用原生问题。核对现场，未知不重放。',
+        '以用户原话和最新纠正为准，目标、分工、引用和附件不增加授权。仅咨询或讨论时只读。核对现场，不重放结果未知的操作。',
         input.review
           ? '独立复核：只读检查，不改动成果。'
-          : '工程工作按需使用已有任务、工作树、审查、验证与交付能力，主动关联实际接续的正式任务。',
+          : '由你负责业务澄清和专业判断，按适用规则与风险选择必要验证。主动关联实际接续的正式任务。',
         executionScope,
-        '查归档用 `buildr development-workbench list` 定位，再用 `buildr development-workbench history --input \'{"goal":"目标ID"}\' --json` 倒查。',
-        '完成后请交代实际成果与证据、未完成事项和待决定问题。',
+        '按需用 `buildr development-workbench history` 查目标归档。回报实际成果、证据和未决事项。',
       ]),
     });
   } else if (input.review || input.finish) {

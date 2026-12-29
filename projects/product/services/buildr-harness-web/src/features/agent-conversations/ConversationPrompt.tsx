@@ -1,10 +1,10 @@
-import { InfoCircleOutlined } from '@ant-design/icons';
+import { InfoCircleOutlined, RightOutlined } from '@ant-design/icons';
 import { Button, Modal } from 'antd';
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { copyText } from '../../lib/copyText.ts';
 import { CopyButton } from '../../components/CopyButton.tsx';
 import { MarkdownHost } from '../../components/MarkdownHost.tsx';
-import { dispatchSectionView, instructionForReading, parseDispatchContext, type ParsedDispatchContext } from './dispatch-context.ts';
+import { dispatchSectionsForReading, instructionForReading, parseDispatchContext, type DispatchContextSection, type ParsedDispatchContext } from './dispatch-context.ts';
 
 export type PromptProps = {
   id: string;
@@ -20,9 +20,17 @@ function DispatchText({ text }: { text: string }) {
   return <MarkdownHost markdown={text} className="ac-dispatch-markdown" options={{ headingOffset: 3 }} />;
 }
 
+function renderSection({ title, content }: DispatchContextSection, index: number) {
+  return <section key={`${index}-${title}`} className="ac-dispatch-section">
+    <h3>{title}</h3>
+    <DispatchText text={content} />
+  </section>;
+}
+
 function DispatchDetails({ dispatch, instruction }: { dispatch: ParsedDispatchContext; instruction: string }) {
   const [open, setOpen] = useState(false);
   const region = useRef<HTMLDivElement>(null);
+  const { context, guidance } = useMemo(() => dispatchSectionsForReading(dispatch.sections), [dispatch]);
   const close = () => setOpen(false);
   const copyAll = async () => {
     const button = document.activeElement;
@@ -45,23 +53,16 @@ function DispatchDetails({ dispatch, instruction }: { dispatch: ParsedDispatchCo
       </div>}>
       <div ref={region} className="ac-dispatch-sections" tabIndex={0} role="region" aria-label="调度内容">
         <section className="ac-dispatch-section is-instruction">
-          <h3>本轮指令</h3>
+          <h3>本轮分工</h3>
           <DispatchText text={instruction} />
         </section>
-        {dispatch.sections.map((section, index) => {
-          const { title, content } = dispatchSectionView(section);
-          const key = `${index}-${title}`;
-          if (title === '调度规则' || title === '需要用户决定时') return (
-            <details key={key} className="ac-dispatch-section is-guidance">
-              <summary>{title}</summary>
-              <DispatchText text={content} />
-            </details>
-          );
-          return <section key={key} className="ac-dispatch-section">
-            <h3>{title}</h3>
-            <DispatchText text={content} />
-          </section>;
-        })}
+        {context.map(renderSection)}
+        {guidance.length > 0 && <details className="ac-dispatch-guidance" onToggle={({ currentTarget }) => {
+          if (currentTarget.open) currentTarget.scrollIntoView({ block: 'nearest' });
+        }}>
+          <summary>Buildr 执行说明<RightOutlined aria-hidden="true" /></summary>
+          {guidance.map(renderSection)}
+        </details>}
       </div>
     </Modal>
   </>;

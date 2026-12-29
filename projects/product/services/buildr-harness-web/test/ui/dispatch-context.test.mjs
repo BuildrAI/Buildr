@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseDispatchContext, dispatchSectionView, instructionForReading } from '../../src/features/agent-conversations/dispatch-context.ts';
+import { parseDispatchContext, dispatchSectionView, dispatchSectionsForReading, instructionForReading } from '../../src/features/agent-conversations/dispatch-context.ts';
 
 test('parseDispatchContext splits structured assistant dispatch prompts into instruction and sections', () => {
   const text = [
@@ -34,6 +34,31 @@ test('parseDispatchContext returns null for ordinary direct user messages and le
 });
 
 const marker = '\n\n---\n【Buildr 调度上下文 · 续办】\n';
+test('只合并末尾的固定说明，用户要求的验证和本轮边界可直接读，完整交接不变', () => {
+  const raw = '按要求验证' + marker + '### 用户原话\n用手机验证并给截图\n\n### 本轮边界\n只读\n\n### 调度规则\n不代答\n\n### 需要用户决定时\n先说明';
+  const parsed = parseDispatchContext(raw);
+  const { context, guidance } = dispatchSectionsForReading(parsed.sections);
+  assert.deepEqual(context, [
+    { title: '用户原话', content: '用手机验证并给截图' },
+    { title: '本轮边界', content: '只读' },
+  ]);
+  assert.deepEqual(guidance, [
+    { title: '执行约定', content: '不代答' },
+    { title: '提问方式', content: '先说明' },
+  ]);
+  assert.equal(parsed.raw, raw);
+  assert.equal(parsed.sections[2].title, '调度规则');
+});
+
+test('续办只有提问说明也可收起；不折叠旧消息中间同名栏目，不生成空说明', () => {
+  const earlier = [{ title: '调度规则', content: '示例' }, { title: '本轮边界', content: '只读' }];
+  assert.deepEqual(dispatchSectionsForReading(earlier), { context: earlier, guidance: [] });
+  const question = { title: '需要用户决定时', content: '决策背景' };
+  assert.deepEqual(dispatchSectionsForReading([...earlier, question]), {
+    context: earlier, guidance: [{ title: '提问方式', content: '决策背景' }],
+  });
+});
+
 test('旧引用中的标题、表格和列表仍属于同一份引用，展示与复制分离', () => {
   const quote = '**结论**\n\n| 模型 | 强度 |\n|---|---|\n| 答复 | 低 |\n\n### 为什么这样更合适？\n- 速度\n\n```md\n\n### 调度规则\n示例\n```';
   const raw = '按约定继续' + marker + '### 引用原消息\n来源：助手回复\n内容：' + quote + '\n\n### 需要用户决定时\n先说明';

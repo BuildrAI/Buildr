@@ -60,6 +60,20 @@ export function dispatchSectionView(section: DispatchContextSection): DispatchCo
   return source ? { title: `引用原消息 · ${source[1]}`, content: section.content.slice(source[0].length) } : section;
 }
 
+/** Only fold the fixed suffix. Keep turn-specific limits and earlier sections in place. */
+export function dispatchSectionsForReading(sections: DispatchContextSection[]) {
+  let start = sections.length;
+  if (sections[start - 1]?.title === '需要用户决定时') start--;
+  if (sections[start - 1]?.title === '调度规则') start--;
+  return {
+    context: sections.slice(0, start).map(dispatchSectionView),
+    guidance: sections.slice(start).map(({ title, content }) => ({
+      title: title === '调度规则' ? '执行约定' : '提问方式',
+      content,
+    })),
+  };
+}
+
 /** Only group complete sentences of unformatted prose for reading. Never edit the payload or copied text. */
 export function instructionForReading(text: string): string {
   if (text.length < 120 || /[\n`*_~#\[\]<>|\\$]|^\s*(?:[-+]|\d+[.)])\s/.test(text)) return text;

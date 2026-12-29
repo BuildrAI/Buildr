@@ -343,6 +343,8 @@ test('同一目标补充要求：续办调查与同步，另派一个任务合�
   const plans = prompts.filter(p => p.includes('并行收益'));
   assert.equal(plans.length, 1);
   assert.match(plans[0], /actions.*依赖.*耗时.*续办和新建/s);
+  assert.match(plans[0], /分工和预期保留用户明确要求，不自定方案、验证清单或验收条件/);
+  assert.doesNotMatch(plans[0], /复杂条件和验证用/);
   const jobs = app.view().jobs;
   assert.equal(jobs.length, 2);
   assert.ok(jobs.every(job => job.goal === goal && job.scope === prior.scope));
@@ -350,6 +352,7 @@ test('同一目标补充要求：续办调查与同步，另派一个任务合�
   assert.notEqual(jobs.find(job => job.id !== prior.id)?.conversation, prior.conversation);
   assert.equal(calls.length, 3);
   assert.ok(calls.slice(1).find(call => call.sameRunOnly)?.text.includes(investigation));
+  assert.match(calls.slice(1).find(call => call.sameRunOnly)!.text, /### 用户原话\n继续排查接口，修复同步并按依赖验证/);
   assert.ok(calls.slice(1).find(call => !call.sameRunOnly)?.text.includes(fixes));
 });
 register('决策期间改口使旧决定作废；越界决定三次失败不派发', async (t) => {
@@ -2765,7 +2768,7 @@ test('目标关联外部 Cindy 会话引用时仍可正常收尾归档并保留�
 });
 
 test('派发指令将梳理后指令置顶，首轮发完整规则而续办/自动补办不再重复静态模板，新开复核带直接介入记录', async t => {
-  const { app, input, steps, views, controls, goals, calls, action } = fixture(t);
+  const { app, input, steps, views, controls, goals, calls, action, prompts } = fixture(t);
   controls.actions = [{ ...action(), brief: '排查接口报错原因' }];
   const request = input('接口老报错，帮我查一下');
   controls.ids = [request.id];
@@ -2774,6 +2777,8 @@ test('派发指令将梳理后指令置顶，首轮发完整规则而续办/自�
   assert.match(calls[0]!.text, /### 用户原话\n接口老报错，帮我查一下/);
   assert.match(calls[0]!.text, /### 目标背景/);
   assert.match(calls[0]!.text, /### 调度规则/);
+  assert.match(calls[0]!.text, /仅咨询或讨论时只读.*\n.*按适用规则与风险选择必要验证/);
+  assert.doesNotMatch(calls[0]!.text, /### 验证/);
 
   const v = [...views.values()][0]!;
   v.run.status = 'completed'; v.revision = randomUUID();
@@ -2788,6 +2793,7 @@ test('派发指令将梳理后指令置顶，首轮发完整规则而续办/自�
   await steps(2);
   assert.ok(calls[1]!.text.startsWith('补查鉴权超时日志\n\n---\n【Buildr 调度上下文 · 续办】'), calls[1]!.text);
   assert.match(calls[1]!.text, /### 用户原话\n顺便看下鉴权超时/);
+  assert.match(calls[1]!.text, /决策背景：.*进展.*风险/);
   assert.doesNotMatch(calls[1]!.text, /### 调度规则/);
   assert.doesNotMatch(calls[1]!.text, /### 目标(?:背景|更新)/);
   assert.doesNotMatch(calls[1]!.text, /### 本目标此前要求/);
@@ -2799,6 +2805,8 @@ test('派发指令将梳理后指令置顶，首轮发完整规则而续办/自�
   await steps(3);
   assert.equal(calls.length, 3);
   assert.ok(calls[2]!.text.startsWith('补采登录态超时证据\n\n---\n【Buildr 调度上下文 · 自动补办】'), calls[2]!.text);
+  const review = prompts.find(p => p.includes('"source":"goal_review"'));
+  assert.match(review!, /核对必要证据.*自拟的验证方式.*missingRequired.*补办/);
   assert.doesNotMatch(calls[2]!.text, /### 调度规则/);
   assert.doesNotMatch(calls[2]!.text, /### 直接介入记录/);
   assert.doesNotMatch(calls[2]!.text, /重点关注登录态/);

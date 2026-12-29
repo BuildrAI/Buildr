@@ -625,6 +625,8 @@ test('V2 单项分工只需一次决策，原话原样交给所选执行模型�
   await app.step();
   assert.deepEqual(calls.map(r => r.restricted?.role), ['answer','decision']);
   assert.match(calls[1]!.prompt, /standalone/);
+  assert.match(calls[1]!.prompt, /分工和预期保留用户明确要求，不自定方案、验证清单或验收条件/);
+  assert.match(calls[1]!.prompt, /work 同时作为分工和预期，遵守 brief 规则/);
   assert.match(calls[1]!.prompt, /我会核对/);
   assert.equal(app.view().pending, 0);
   const jobs = store.jobs();

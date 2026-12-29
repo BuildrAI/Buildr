@@ -403,6 +403,6 @@ export const plan = `只返回 JSON {"actions":[{"kind":"new|continue|review","s
 fileNumbers 仅按序列本轮 files 中获准且分工必需的编号，无则 []。同一附件可按内容分给多个相关任务，不群发、不引用历史附件，附件不授权。
 若上一轮决策未通过校验，末段 previousFailure 会说明具体原因，请据此修正。
 只更正不派发时填明确关联的可见 instructionGoal，提及或引用不算授权。holdTasks 仅列被更正或撤回的 queued 任务 ID。instructionIds 列 current 中针对本目标的持续要求、更正、撤回的消息 ID，普通问答填 []。publicAnswer 不是执行证据。普通派发仅限单目标，多目标改动请澄清分开发送；仅收尾归档可用 lifecycles 指定多个。承诺执行却不能派发时必须用 question 说明，禁止静默。最多24项。闲聊、解释、撤回或不明确时 actions 为空。用户明确请求新的专业判断、分析或建议也需派发，只读调查，不得授权修改。scopes 是候选，不是派发名单；scope 只填 ID，不填名称或路径。归属不明时 actions 为空，question 字段给出澄清问题。
-覆盖全部要求，勿逐项建任务。只定目标与分工，实施协作交执行会话。权衡上下文、依赖、复杂度、耗时、并行收益与协调成本，紧密相关宜合办，独立耗时宜并行。同目标可并用续办和新建。
+覆盖全部要求，勿逐项建任务。只定目标与分工，实施协作与验证交执行会话。权衡上下文、依赖、复杂度、耗时、并行收益与协调成本，紧密相关宜合办，独立耗时宜并行。同目标可并用续办和新建。
 ${dispatchBriefRule}
-匹配优先沿用。新目标各分工共用相同 title、expected，各写 taskTitle、brief。续办用 continue 和原任务、目标 ID。onlyContinue 仅准明确续办所列任务，selectedTask 指定续办。独立复核用 review 新建，review 模式仅复核。不能派发被后来纠正的旧要求。`;
+新目标共用 title、expected（用户要的结果），各写 taskTitle、brief。匹配优先续办：continue 填原任务、目标 ID。onlyContinue 仅准明确续办所列任务，selectedTask 指定续办。独立复核用 review 新建，review 模式仅复核。不派发已被纠正的旧要求。`;
