@@ -1,4 +1,4 @@
-import { firstNewOutput } from './feed-pages';
+import { readingBatch, type ReadingBatch } from './feed-pages';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
 import type { State } from './api';
@@ -9,15 +9,14 @@ export function readTail(profile: string) {
   return value && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
 }
 
-export function useNewOutput(profile: string, active: boolean, state?: State) {
-  const [marker, mark] = useState<string>();
+export function useNewOutput(profile: string, active: boolean, state: State | undefined, messages: State['messages'], paused: boolean) {
+  const [batch, update] = useState<ReadingBatch>(() => ({ tail: profile ? readTail(profile) : undefined, count: 0 }));
   const returning = useRef(true);
   const previous = useRef<State | undefined>(undefined);
   useLayoutEffect(() => {
     if (!profile) return;
     function leave() {
       returning.current = true;
-      mark(undefined);
     }
     if (!active) return leave();
     const visibility = () => { if (document.hidden) leave(); };
@@ -26,14 +25,16 @@ export function useNewOutput(profile: string, active: boolean, state?: State) {
   }, [profile, active]);
   useLayoutEffect(() => {
     // A retained surface shows its old state before the first successful poll.
-    if (!profile || !state || previous.current === state) return;
+    if (!profile || !state || !active || document.hidden) return;
+    if (returning.current && previous.current === state) return;
     previous.current = state;
-    if (!active || document.hidden) return;
-    if (returning.current) {
-      returning.current = false;
-      mark(firstNewOutput(state, readTail(profile)));
-    }
-    writeOptionalPreference(key(profile), String(state.messages.at(-1)?.seq ?? 0), () => sessionStorage);
-  }, [profile, active, state]);
-  return marker;
+    const resumed = returning.current;
+    returning.current = false;
+    update(old => {
+      const next = readingBatch(old, messages, paused, resumed);
+      return old.tail === next.tail && old.marker === next.marker && old.count === next.count ? old : next;
+    });
+    if (!paused) writeOptionalPreference(key(profile), String(messages.at(-1)?.seq ?? 0), () => sessionStorage);
+  }, [profile, active, state, messages, paused]);
+  return batch;
 }

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alertsReader, inChat, firstNewOutput, mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
+import { alertsReader, inChat, readingBatch, mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
 import { observeFeedLayout, trackFeedScroll } from '../src/features/workbench/assistant/feed-scroll.ts';
 
+const firstNewOutput = (page, tail) => readingBatch({tail, count:0}, page.messages, false, true).marker;
 const page = (...ids) => ({ earlier: ids[0] !== 1, messages: ids.map((seq) => ({ seq })) });
 
 test('recent polls preserve the displaced boundary, edited messages and end of history', () => {
@@ -226,4 +227,31 @@ test('列表未读基线独立，连续消息不重新闪动，旧响应不倒�
   assert.deepEqual(advance(read, 11, 10, 6), read);
   assert.equal(advance(read, 14, undefined, 7).since, 7);
   assert.equal(advance(undefined, 14, 10, 7).since, 7);
+});
+
+test('历史阅读只数本批提醒，连续消息固定 NEW，到底清零保留起点，下一批替换', () => {
+  const reply = seq => ({ seq, id: `m${seq}`, role: 'assistant' });
+  const rows = [reply(5)];
+  const initial = readingBatch({ count: 0 }, rows, false, true);
+  assert.equal(initial.marker, undefined);
+  rows.push({seq:6,role:'user'}, {seq:7,role:'notice',visible:false},
+    {seq:8,role:'notice',text:'已暂停',visible:true,confirmation:true});
+  const silent = readingBatch(initial, rows, true, false);
+  assert.deepEqual(silent, initial);
+  rows.push(reply(9));
+  const first = readingBatch(silent, rows, true, false);
+  assert.deepEqual(first, {tail:5,marker:'m9',count:1});
+  rows.unshift(reply(4));
+  rows.push(reply(10), {seq:11,id:'error',role:'notice',visible:true,text:'失败'});
+  const more = readingBatch(first, rows, true, false);
+  assert.deepEqual(more, {tail:5,marker:'m9',count:3});
+  assert.deepEqual(readingBatch(more, rows, true, true), more);
+  const caught = readingBatch(more, rows, false, false);
+  assert.deepEqual(caught, {tail:11,marker:'m9',count:0});
+  rows.push(reply(12));
+  const live = readingBatch(caught, rows, false, false);
+  assert.deepEqual(live, {tail:12,marker:'m9',count:0});
+  assert.deepEqual(readingBatch(live, rows, true, false), live);
+  rows.push(reply(13));
+  assert.deepEqual(readingBatch(live, rows, true, false), {tail:12,marker:'m13',count:1});
 });

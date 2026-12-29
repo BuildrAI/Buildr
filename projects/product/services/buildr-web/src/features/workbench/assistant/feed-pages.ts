@@ -87,7 +87,22 @@ export function alertsReader(message: State['messages'][number]) {
   return message.role === 'assistant' || (message.role === 'notice' && inChat(message) && !message.confirmation);
 }
 
-export function firstNewOutput(page: Page, tail: number | undefined) {
-  if (tail === undefined) return;
-  return page.messages.find(message => message.seq > tail && alertsReader(message))?.id;
+export type ReadingBatch = { tail?: number; marker?: string; count: number };
+
+// Keep the visible boundary after catching up, but start counting from the new tail.
+export function readingBatch(previous: ReadingBatch, messages: Page['messages'], paused: boolean, returning: boolean): ReadingBatch {
+  const end = messages.at(-1)?.seq ?? 0;
+  let count = 0;
+  let marker = previous.marker;
+  if (previous.tail !== undefined && (paused || returning)) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i]!;
+      if (message.seq <= previous.tail) break;
+      if (alertsReader(message)) {
+        marker = message.id;
+        count++;
+      }
+    }
+  }
+  return { tail: paused ? previous.tail ?? end : end, marker, count: paused ? count : 0 };
 }

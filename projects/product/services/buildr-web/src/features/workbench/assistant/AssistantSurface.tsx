@@ -581,7 +581,9 @@ function Assistant({
       document.removeEventListener('visibilitychange', update);
     };
   }, [active, botId, displayedTail, events, jobsLoaded, observeBot, preview, scroll, showLatest]);
-  const newOutput = useNewOutput(botId ? profile : '', active, jobsLoaded ? state : undefined);
+  const { marker: newOutput, count: newCount } = useNewOutput(
+    botId ? profile : '', active, jobsLoaded ? state : undefined, events, showLatest || !!preview,
+  );
   const unread = readingTail !== undefined && events.some(e => e.seq > readingTail && alertsReader(e));
   const [continuing, resume] = useState(saved.continuing);
   const [recent, remember] = useState<{ message: string; index: number; title: string }>();
@@ -1112,10 +1114,10 @@ function Assistant({
       </div>
       {botId && !preview && showLatest && (
         <div className="bot-latest-anchor">
-          <Button size="small" shape={unread ? 'round' : 'circle'} icon={<ArrowDownOutlined />}
-            title="返回底部" aria-label="返回底部"
+          <Button size="small" shape={newCount ? 'round' : 'circle'} icon={<ArrowDownOutlined />}
+            title="返回底部" aria-label={newCount ? `返回底部，${newCount} 条新消息` : '返回底部'}
             onClick={() => { markTail(undefined); resumeFollowing(); }}>
-            {unread ? '查看新消息' : null}
+            {newCount ? `${newCount} 条新消息` : null}
           </Button>
         </div>
       )}
