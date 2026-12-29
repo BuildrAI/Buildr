@@ -469,17 +469,40 @@
 .bot-evidence .bot-line {
   justify-content: space-between;
 }
-.bot-composer .bot-cache-caption,
-.bot-cache-summary > div {
-  color: var(--soft-muted, #64746c);
+.bot-composer .ac-compose-execution > .bot-cache-caption.ant-btn {
+  width: 40px;
+  gap: 3px;
+  padding: 0;
+}
+.bot-cache-ring {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+.bot-cache-ring.empty {
+  box-sizing: border-box;
+  border: 1.5px dashed var(--soft-muted, #64746c);
+  border-radius: 50%;
 }
 .bot-cache-summary {
   font-size: var(--font-size-secondary, 12px);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.bot-cache-summary > div {
-  margin-bottom: 4px;
+.bot-cache-heading, .bot-cache-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bot-cache-heading { margin-bottom: 6px; }
+.bot-cache-row { line-height: 1.9; }
+.bot-cache-summary .bot-cache-secondary {
+  color: var(--soft-muted, #64746c);
+  margin-left: auto;
+  padding-left: 8px;
 }
 .bot-composer .ac-compose-execution > .ac-model-trigger {
   width: auto;

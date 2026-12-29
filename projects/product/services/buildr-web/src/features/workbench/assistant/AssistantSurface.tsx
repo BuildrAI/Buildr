@@ -3,7 +3,7 @@ import { useBotObserver, BotPicker, useBot, botLabel, useBotSwitchGuard } from '
 import { pendingCards } from './assistant-view-state';
 import { parseOptions, type Options, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue } from './model-choice';
 import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
-import { cacheCaption, type CacheRates } from './cache-caption';
+import { CacheCaption } from './CacheCaption';
 import { PendingOperation, readyGeneration } from './api';
 import {exited,reconnecting} from '../../../../../buildr-harness-web/src/http.ts';
 import { readDraft, saveDraft, changeFiles, restoreFiles, snapshotFiles, type Attachment, type Draft } from './draft';
@@ -16,13 +16,12 @@ import { useNewOutput, readTail } from './useNewOutput';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Dropdown, Input, Modal, Popover } from 'antd';
+import { Alert, Button, Dropdown, Input, Modal } from 'antd';
 import {
   AimOutlined,
   ArrowDownOutlined,
   ArrowLeftOutlined,
   ArrowUpOutlined,
-  BarChartOutlined,
   CloseOutlined,
   CommentOutlined,
   EllipsisOutlined,
@@ -77,49 +76,6 @@ import {
 import { alertsReader, bridgeFeed, followFeed, inChat } from './feed-pages';
 import { useAssistantFeed } from './useAssistantFeed';
 import './assistant.css';
-
-function CacheCaption({ visible, revision }: { visible: boolean; revision?: string }) {
-  const {get}=useBot();
-  const [rates, setRates] = useState<CacheRates>();
-  useEffect(() => {
-    if (!visible) return;
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, exited]);
-    let timer: number;
-    let request = 0;
-    async function refreshRates() {
-      const current = ++request;
-      window.clearTimeout(timer);
-      if (signal.aborted || document.hidden) return;
-      const next = await get<CacheRates>('assistant/diagnostics?range=1h', signal).catch(() => undefined);
-      if (signal.aborted || current !== request) return;
-      setRates(next);
-      timer = window.setTimeout(refreshRates, 60000);
-    }
-    void refreshRates();
-    document.addEventListener('visibilitychange', refreshRates, { signal });
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [visible, revision]);
-  return (
-    <Popover
-      placement="top"
-      trigger={window.matchMedia('(hover: hover)').matches ? ['hover', 'click'] : 'click'}
-      content={
-        <div className="bot-cache-summary">
-          <div>最近一小时缓存命中率</div>
-          <strong>{cacheCaption(rates)}</strong>
-        </div>
-      }
-    >
-      <Button type="text" size="small" className="bot-cache-caption" aria-label="查看最近一小时缓存命中率" icon={<BarChartOutlined />} />
-    </Popover>
-  );
-}
-
-
 
 function readSessionStorage(): Storage | undefined {
   if (typeof window === 'undefined') return undefined;
@@ -1314,7 +1270,7 @@ function Assistant({
           }}
           access={null}
           execution={<>
-            <CacheCaption visible={active && !state.activity} revision={state.activityRevision} />
+            <CacheCaption visible={active} revision={state.activityRevision} />
             <ModelChoice
               composer
               onOpen={() => reloadCatalog(v => v + 1)}

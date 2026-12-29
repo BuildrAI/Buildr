@@ -1,7 +1,7 @@
-type Sample = { hitRate?: number | null; reportedInput?: number; cached?: number; cacheMissing?: number };
+type Sample = { calls?: number; hitRate?: number | null; reportedInput?: number; cached?: number; cacheMissing?: number };
 export type CacheRates = { answer?: Sample; decision?: Sample; check?: Sample };
 
-function percent(...samples: (Sample | undefined)[]) {
+function summarize(...samples: (Sample | undefined)[]) {
   let input = 0,
     cached = 0,
     partial = false;
@@ -25,11 +25,23 @@ function percent(...samples: (Sample | undefined)[]) {
   }
   // Older hosts may only report the rate for the primary role.
   const rate = input ? cached / input : samples[0]?.reportedInput === undefined ? samples[0]?.hitRate : null;
-  return typeof rate === 'number' && rate >= 0 && rate <= 1
-    ? `${Math.round(rate * 100)}%${partial ? '（部分）' : ''}`
-    : '--';
+  const percent = typeof rate === 'number' && rate >= 0 && rate <= 1 ? Math.round(rate * 100) : null;
+  const hasCalls = partial || samples.some(s => s?.calls && s.calls > 0);
+  return {
+    ...(percent === null && { missing: hasCalls ? '未报告用量' : samples.some(s => s?.calls === 0) ? '暂无调用' : '暂无数据' }),
+    percent,
+    label: percent === null ? '--' : `${percent}%${partial ? '（部分）' : ''}`,
+    tokens: input ? `${cached.toLocaleString('zh-CN')} / ${input.toLocaleString('zh-CN')}` : undefined,
+  };
+}
+
+export function cacheRows(rates?: CacheRates) {
+  return [
+    { role: '答复', ...summarize(rates?.answer) },
+    { role: '决策', ...summarize(rates?.decision, rates?.check) },
+  ];
 }
 
 export function cacheCaption(rates?: CacheRates) {
-  return `答复 ${percent(rates?.answer)}　决策 ${percent(rates?.decision, rates?.check)}`;
+  return cacheRows(rates).map(row => `${row.role} ${row.label}`).join('　');
 }
