@@ -300,7 +300,10 @@ export interface IsolatedGenerationInput {
   images?: {type:'image'; mimeType:string; data:string}[];
   signal: AbortSignal;
 }
+/** Offsets and durations only. Missing samples must not be reported as zero. */
+export type TurnTimings = Partial<Record<'runtimeMs' | 'threadMs' | 'firstTextMs' | 'turnMs', number>>;
 export type RestrictedTurn = {
+  timings?: TurnTimings;
   key: string; run: string; steerRun?: string; identity: string; model: string;
   prompt: string; effort?: string; tier?: string; signal: AbortSignal;
 };

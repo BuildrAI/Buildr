@@ -302,3 +302,16 @@ test('原轮追加检查点尚未核实，恢复不重发、不派发', async (t
   assert.equal(app.view().jobs.length, 0);
   assert.match(app.view().messages.at(-1)!.text, /追加轮次未能确认/);
 });
+
+import { assistantWindows } from '../../src/modules/workbench/application/assistant-window.ts';
+test('诊断区分缺样、零值与嵌套的首段输出，排除模型正文', () => {
+  const windows = assistantWindows();
+  windows.record('answer', { timings: { generationMs: 12, firstTextMs: 0, secret: '不得保留' } as any });
+  windows.record('answer', { timings: { generationMs: 6 } });
+  const stats = windows.diagnostics().answer!.stages;
+  assert.deepEqual(stats.generationMs, { samples: 2, totalMs: 18, lastMs: 6 });
+  assert.equal(stats.firstTextMs!.samples, 1);
+  assert.equal(stats.firstTextMs!.lastMs, 0);
+  assert.equal(stats.threadMs, undefined);
+  assert.equal(stats.secret, undefined);
+});

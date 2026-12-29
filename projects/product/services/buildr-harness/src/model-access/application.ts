@@ -47,7 +47,7 @@ const selectionModels = (models: ModelOffering[]) => models.map(model => ({
 })).sort(byId);
 function conflict(actual: string, expected: string | undefined) { if (expected !== undefined && expected !== actual) throw new ModelAccessError('model_revision_conflict', '模型供应商已变化，请刷新后重试。'); }
 interface Stored { version: 1; accounts: ModelAccountView[]; preferences?:Record<string,Record<string,ModelPreference>>; removedProviders?:string[] }
-export type GenerationUsage = { input?:number; output?:number; cached?:number; reusedBytes?:number; reset?:boolean };
+export type GenerationUsage = { timings?:import('../contracts.ts').TurnTimings; input?:number; output?:number; cached?:number; reusedBytes?:number; reset?:boolean };
 type GenerationInput = ModelLeaseInput & { imageDataUrl?: string; imageDataUrls?: string[]; prompt: string; signal: AbortSignal; reasoningEffort?: string; onUsage?:(usage:GenerationUsage)=>void };
 interface LeaseRecord { view: ModelGatewayLease; input: ModelLeaseInput; tokenHash: string; requests: Map<AbortController,string>; toolSignatures?: Map<string,string>; cancelledRun?:string; streamFailure?:{code:string;message:string;runId:string} }
 

@@ -188,10 +188,10 @@ export function applyInstruction(active: string[], event: Event) {
 
 export const retention = 7 * 86400000;
 export type Role = 'answer' | 'decision' | 'check';
-export type Usage = { input?: number; output?: number; cached?: number; reusedBytes?: number; reset?: boolean };
+export type Usage = { timings?:import('@buildr-ai/buildr-harness').TurnTimings & { generationMs?:number }; input?: number; output?: number; cached?: number; reusedBytes?: number; reset?: boolean };
 export type Metric = { role: Role } & (
   | { kind: 'call'; usage: Usage }
   | { kind: 'window'; reason: 'initial' | 'identityChanged' | 'rewind' | 'budget' | 'refill' | 'delta'; compact: boolean }
-  | { kind:'duration'; queued:number; elapsed:number; failed:boolean }
+  | { kind:'duration'; readyMs?:number; preparedMs?:number; queued:number; elapsed:number; failed:boolean }
   | { kind: 'clear' }
 );

@@ -23,6 +23,7 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
       return previous.runtime.restrictedTurn({ ...turn, model: previous.model });
     }
     if (busy.has(key)) throw new AgentServiceError('agent_session_busy', '受限会话仍在工作。', 409);
+    const started = performance.now();
     busy.add(key);
     clearTimeout(previous?.timer);
     try {
@@ -58,6 +59,7 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
           throw error;
         }
       }
+      if (turn.timings) turn.timings.runtimeMs = Math.round(performance.now() - started);
       session.run = run;
       if (!session.runtime.restrictedTurn) throw Error('agent_session_unsupported');
       return await session.runtime.restrictedTurn({ ...turn, model: session.model });

@@ -36,9 +36,10 @@ function fixture() {
   const sessions = restrictedThreads(rpc, '/isolated', new Set());
   const emit = (method: string, data: object, id?: number) =>
     listeners.forEach((f) => f({ method, id, params: { threadId: `s${thread}`, turnId: `t${turn}`, ...data } }));
+  const timings: import('../../src/contracts.ts').TurnTimings = {};
   const generate = (key: string, run: string, steerRun?: string) =>
     sessions.generate({
-      key,
+      key, timings,
       run,
       steerRun,
       model: 'model',
@@ -51,7 +52,7 @@ function fixture() {
     emit('item/completed', { item: { type: 'agentMessage', phase: 'final_answer', text: '答案' } });
     emit('turn/completed', { turn: { id: `t${turn}`, status: 'completed' } });
   };
-  return { sessions, emit, calls, writes, generate, finish };
+  return { sessions, emit, calls, writes, generate, finish, timings };
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 test('受限原生线程复用、分离、精确追加、只提交最终正文', async (t) => {
@@ -69,8 +70,13 @@ test('受限原生线程复用、分离、精确追加、只提交最终正文',
   assert.equal(await f.generate('decision', 'r2', 'other'), 'not-active');
   assert.equal(await f.generate('decision', 'r2', 'r1'), 'accepted:r2');
   assert.equal(f.calls.at(-1)![1].expectedTurnId, 't1');
+  f.emit('item/agentMessage/delta', { turnId: 'different', delta: '无关' });
+  assert.equal(f.timings.firstTextMs, undefined);
+  f.emit('item/agentMessage/delta', { delta: '有效' });
+  assert.ok(Number.isFinite(f.timings.firstTextMs));
   f.finish();
   assert.equal(await first, '答案');
+  assert.ok(f.timings.turnMs! >= f.timings.firstTextMs!);
   assert.equal(await f.generate('decision', 'r3', 'r1'), 'not-active');
   for (const key of ['decision', 'answer', 'other']) {
     const next = f.generate(key, 'next');

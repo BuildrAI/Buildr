@@ -96,7 +96,13 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       if (reply.turnId !== active.turn) throw Error('agent_session_steer_unknown');
       return `accepted:${run}`;
     }
+    const openingAt = performance.now();
     const s = prior ?? (await open(key, model));
+    const start = performance.now();
+    if (input.timings) input.timings.threadMs = Math.round(start - openingAt);
+    function firstText() {
+      if (input.timings) input.timings.firstTextMs ??= Math.round(performance.now() - start);
+    }
     if (s.active) throw Error('agent_session_busy');
     clearTimeout(s.timer);
     const active: NonNullable<Session['active']> = { run, ended: false };
@@ -115,13 +121,17 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
         done.reject(Error('agent_session_tool_forbidden'));
         return;
       }
-      if (!['item/started', 'item/completed', 'turn/completed'].includes(event.method ?? '')) return;
+      if (!['item/started', 'item/completed', 'turn/completed', 'item/agentMessage/delta'].includes(event.method ?? '')) return;
       if (!active.turn) {
         if (pending.length < 128) pending.push(event);
         else abort();
         return;
       }
       if ((p.turnId ?? p.turn?.id) !== active.turn || active.ended) return;
+      if (event.method === 'item/agentMessage/delta') {
+        if (typeof p.delta === 'string' && p.delta.trim()) firstText();
+        return;
+      }
       if (event.method === 'turn/completed') {
         active.ended = true;
         if (p.turn?.status !== 'completed' || !final.trim()) done.reject(Error('agent_session_no_final'));
@@ -130,7 +140,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
         done.reject(Error('agent_session_tool_forbidden'));
       } else if (event.method === 'item/completed' && p.item.type === 'agentMessage' && p.item.phase !== 'commentary') {
         if (typeof p.item.text !== 'string' || Buffer.byteLength(p.item.text) > 256 * 1024) abort();
-        else final = p.item.text;
+        else { final = p.item.text; if (final.trim()) firstText(); }
       }
     };
     const remove = rpc.onMessage(observe);
@@ -158,6 +168,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       signal.throwIfAborted();
       s.timer = setTimeout(() => void release(key, s), 300000);
       s.timer.unref();
+      if (input.timings) input.timings.turnMs = Math.round(performance.now() - start);
       return text;
     } catch (error) {
       if (!active.ended && active.turn)

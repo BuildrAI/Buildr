@@ -117,9 +117,16 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           later(key, wait, wake);
           return;
         }
+        const start = Date.now();
         const port = await ready(true);
         if (!running) return;
-        const start = Date.now();
+        const readyMs = Date.now() - start;
+        let preparedMs: number | undefined;
+        const generate = port.generate;
+        port.generate = request => {
+          preparedMs ??= Date.now() - start;
+          return generate(request);
+        };
         await planBatch(store, goals, port, app.restore, app.control, names(), descriptions());
         if (!running) return;
         const next = store.inbox().events[0];
@@ -138,7 +145,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           store.recordMetric({
             kind: 'duration',
             role: store === answer ? 'answer' : 'decision',
-            queued: Math.max(0, queued),
+            readyMs, preparedMs, queued: Math.max(0, queued),
             elapsed: Date.now() - start,
             failed: !!next && next.id === first.id,
           });

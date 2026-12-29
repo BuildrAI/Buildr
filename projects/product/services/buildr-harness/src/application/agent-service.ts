@@ -344,8 +344,11 @@ export function createAgentService(options: AgentServiceOptions) {
         const key = JSON.stringify([harnessId,instance, role, request.promptCacheKey, model.accountId, model.accountIdentity, model.modelId, tier, request.reasoningEffort]);
         return connections.useProgram(harnessId, async () => {
           try {
-            return await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
-              effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun });
+            const timings: import('../contracts.ts').TurnTimings = {};
+            const text = await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
+              effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun, timings });
+            try { request.onUsage?.({timings}); } catch { /* observer failure is not a failed turn */ }
+            return text;
           } catch (error) {
             diagnostics({event:'restricted-session-failed',provider:model.provider,runId:request.runId,phase:role,code:diagnosticCode(error)});
             throw new AgentServiceError('agent_session_unconfirmed','原生会话结果未核实，没有重发或派发。',409);

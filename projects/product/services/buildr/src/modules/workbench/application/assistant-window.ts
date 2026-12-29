@@ -15,6 +15,7 @@ type Row = { message: ReturnType<typeof messageFacts>; seq: number; size: number
 type Window = { identity: string; through: number; rows: Row[]; start: number; limited: boolean };
 const counters = () => ({
   calls: 0,
+  stages: {} as Record<string, { samples: number; totalMs: number; lastMs: number }>,
   timings: 0, queueMs: 0, processingMs: 0, incomplete: 0,
   input: 0,
   output: 0,
@@ -37,7 +38,17 @@ function countersByRole() {
 function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
   const s = stats[event.role];
   const reason = (key: string) => { s.reasons[key] = (s.reasons[key] ?? 0) + 1; };
-  if (event.kind === 'duration') { s.timings++; s.queueMs+=event.queued; s.processingMs+=event.elapsed; if (event.failed) s.incomplete++; return; }
+  function sample(name: string, ms?: number) {
+    if (ms === undefined || !Number.isSafeInteger(ms) || ms < 0) return;
+    const stats = s.stages[name] ??= { samples: 0, totalMs: 0, lastMs: 0 };
+    stats.samples++; stats.totalMs += ms; stats.lastMs = ms;
+  }
+  if (event.kind === 'duration') {
+    sample('readyMs', event.readyMs);
+    sample('preparedMs', event.preparedMs);
+    sample('queueMs', event.queued);
+    sample('processingMs', event.elapsed);
+    s.timings++; s.queueMs+=event.queued; s.processingMs+=event.elapsed; if (event.failed) s.incomplete++; return; }
   if (event.kind === 'clear') { reason('stopped'); return; }
   if (event.kind === 'window') {
     reason(event.reason);
@@ -47,6 +58,7 @@ function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
     return;
   }
   const u = event.usage;
+  for (const name of ['generationMs', 'runtimeMs', 'threadMs', 'firstTextMs', 'turnMs'] as const) sample(name, u.timings?.[name]);
   s.calls++;
   s.reusedBytes += u.reusedBytes ?? 0;
   if (u.reset) { s.resets++; reason('transportWindowMiss'); }
@@ -87,8 +99,10 @@ export function assistantWindows(history?: {
     result(role: Role, compact: boolean) {
       emit({ kind: 'window', role, reason: compact ? 'budget' : 'refill', compact });
     },
-    record(role: Role, { input, output, cached, reusedBytes, reset }: Usage) {
-      emit({ kind: 'call', role, usage: { input, output, cached, reusedBytes, reset } });
+    record(role: Role, { input, output, cached, reusedBytes, reset, timings }: Usage) {
+      const { generationMs, runtimeMs, threadMs, firstTextMs, turnMs } = timings ?? {};
+      emit({ kind: 'call', role, usage: { input, output, cached, reusedBytes, reset,
+        timings: { generationMs, runtimeMs, threadMs, firstTextMs, turnMs } } });
     },
     recent(
       role: Role,

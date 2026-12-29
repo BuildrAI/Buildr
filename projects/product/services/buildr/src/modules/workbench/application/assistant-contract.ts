@@ -280,6 +280,7 @@ export async function generate(
         .slice(0, 32)
     : undefined;
   let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = {};
+  const started = performance.now();
   const text = await requestGeneration(port, {
     ...(port.instance && restricted && role !== 'check' && !imageDataUrls?.length
       ? { restricted: { instance:port.instance, role:role === 'answer' ? 'answer' as const : 'decision' as const } } : {}),
@@ -300,6 +301,6 @@ export async function generate(
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
   });
-  port.windows?.record(metric, usage);
+  port.windows?.record(metric, { ...usage, timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) } });
   return text;
 }
