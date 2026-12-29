@@ -1,6 +1,6 @@
 import type { Answer } from '../domain/assistant-answer.ts';
 import { blocksGoal } from '../domain/assistant.ts';
-import { readingRules, readReport } from './assistant-reading.ts';
+import { readingRules, readReport, reportReadings } from './assistant-reading.ts';
 import { archiveGoal } from './assistant-archive.ts';
 import { onlyReleased, reviewPageSize } from './assistant-receipts.ts';
 import { randomUUID } from 'node:crypto';
@@ -480,7 +480,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
               }),
       };
       const guidance = [
-        reportRules, readingRules,
+        reportRules, readingRules, reportReadings,
         deliver && whole && !partial ? deliveryRules : '',
         partial && trackHistory ? '结合本任务尚未汇报的历史回报说明实际成果，不能只说收尾核对完成。' : '',
         trackHistory ? coverageRules : '',
@@ -490,8 +490,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
         incremental
           ? incrementalRules
           : recap && deliver
-            ? '按用户要求完整回顾所有分工和限制。'
-            : trackHistory ? '' : '直接返回一条自然简洁的用户消息。',
+            ? '按用户要求完整回顾所有分工的结果和限制，详情放 readings。'
+            : trackHistory ? '' : '无材料时直接回答，有材料时返回含 text 和 readings 的 JSON。',
       ].join('\n');
       const done = port.activity?.('report');
       let reply: Answer | undefined;

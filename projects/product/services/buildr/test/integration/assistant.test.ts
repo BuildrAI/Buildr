@@ -998,7 +998,8 @@ test('选择器先交付、设置后交付：复核保留全部事实，重启�
     const item = writes.length === 1
       ? { task: b.id, text: '闪电间距已经调整为 10px。', anchor: '10px' }
       : { task: b.id, text: second, anchor: '设置抽屉' };
-    return JSON.stringify({ text: second + '\n\n' + data.update, items: [item], conclusion: data.update });
+    return JSON.stringify({ text: second + '\n\n' + data.update, items: [item], conclusion: data.update,
+      readings: [{ title: '设置说明', sourceTask: b.id }] });
   };
   views.get(b.conversation!).run.status = 'completed';
   for (let i = 0; i < 6; i++) await reboot.step();
@@ -1007,6 +1008,8 @@ test('选择器先交付、设置后交付：复核保留全部事实，重启�
   assert.equal(review.tasks[0].feedback, first);
   assert.equal(writes.length, 2);
   assert.equal(writes[0].mode, 'incremental');
+  assert.match(prompts.at(-1)!, /增量答复[\s\S]*同级加 readings/);
+  assert.deepEqual(reboot.view().messages.at(-1)?.readings, [{ title: '设置说明', markdown: first + second }]);
   assert.deepEqual(writes[0].alreadySaid, [first]);
   assert.deepEqual(writes[0].tasks.map((j: any) => j.title), ['助手设置与输入框']);
   assert.match(writes[0].tasks[0].assignment, /双向同步/);
@@ -3852,7 +3855,7 @@ test('连续未报的开发成果随验收答复交付，仅读取的历史轮�
   const text = '预览已支持独立阅读，请体验长文打开效果。';
   controls.write = (data: any) => {
     controls.last = data;
-    return JSON.stringify({ text, coverage: [
+    return JSON.stringify({ text, readings: [{ title: '预览说明', markdown: '仅在预览环境可用。' }], coverage: [
       { index: data.previousReceipts.findIndex((r: any) => r.run === first), quote: '预览已支持独立阅读' },
       { index: 0, quote: '未在正文出现' }, { index: 99, quote: text },
     ] });
@@ -3863,6 +3866,8 @@ test('连续未报的开发成果随验收答复交付，仅读取的历史轮�
   assert.ok(controls.last.previousReceipts.every((r: any) => !r.feedback));
   assert.match(controls.last.previousReceipts[1].excerpt, /长文可独立打开/);
   assert.match(prompts.at(-1)!, /不要复述内部摘要、逐轮流水账、测试题答案/);
+  assert.match(prompts.at(-1)!, /coverage.*同级加 readings/);
+  assert.deepEqual(app.view().messages.at(-1)?.readings, [{ title: '预览说明', markdown: '仅在预览环境可用。' }]);
   assert.equal(app.view().messages.at(-1)?.text, text);
   const history = assistantStore(() => root).reportHistory(job.goal, [job.id]);
   assert.deepEqual(history.map(r => r.run).sort(), [first, view.run.id].sort());
@@ -3895,6 +3900,7 @@ test('阅读背景只传递本次所读材料，不生成显式引用或继承�
   app.accept({ ...input('给我报告'), mode: 'chat' });
   await steps(1);
   delete controls.chat;
+  assert.match(prompts[0], /内容过长或复杂[\s\S]*"readings":\[\{"title":.*"markdown"/);
   const message = app.view().messages.at(-1)!.id;
   prompts.length = 0;
   app.accept({ ...input('刚才的抽检数？'), mode: 'chat', recentReading: { message, index: 1 } });
@@ -3908,7 +3914,7 @@ test('阅读背景只传递本次所读材料，不生成显式引用或继承�
 });
 
 test('主聊用本轮执行原文交付长方案，拒绝跨任务来源', async t => {
-  const { app, input, controls, steps, views } = fixture(t);
+  const { app, input, controls, steps, views, prompts } = fixture(t);
   app.accept(input('完整评估方案'));
   await steps(2);
   const [job] = app.view().jobs;
@@ -3920,6 +3926,9 @@ test('主聊用本轮执行原文交付长方案，拒绝跨任务来源', async
   ] });
   v.run.status = 'completed'; v.revision = randomUUID();
   await steps(5);
+  const reports = prompts.filter(p => p.includes('"source":"goal_report"'));
+  assert.equal(reports.length, 1);
+  assert.match(reports[0]!, /内容过长或复杂[\s\S]*receipt.files[\s\S]*sourceTask[\s\S]*"markdown"/);
   assert.deepEqual(app.view().messages.at(-1)!.readings, [{ title: '完整方案', markdown }]);
 });
 

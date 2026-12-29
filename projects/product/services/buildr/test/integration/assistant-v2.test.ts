@@ -531,6 +531,8 @@ test('精简答复只用于无资料、无在办工作的单条消息，稳定�
   const { root } = setup(t), scope = randomUUID(), goals = createDevelopmentWorkbench(() => root);
   const pick = { model:'a::m', identity:'identity', connection:'runtime' };
   const calls: { prefix:string; turn:string }[] = [];
+  const long = '条件和依据。'.repeat(500);
+  const detail = { title: '条件对比', markdown: long };
   const app = createBotV2(randomUUID(), () => root, goals, () => [scope], async () => ({
     catalog:async () => ({models:[{id:pick.model, accountId:'a', modelId:'m', accountIdentity:pick.identity, available:true, provider:'example'}]}),
     connections:{list:async () => ({connections:[{id:pick.connection, enabled:true, configPath:'fixture',
@@ -539,7 +541,8 @@ test('精简答复只用于无资料、无在办工作的单条消息，稳定�
     generate:async ({prompt,restricted}:any) => {
       assert.equal(restricted.role,'answer');
       calls.push({prefix:prompt.slice(0,restricted.stablePrefix), turn:prompt.slice(restricted.stablePrefix)});
-      return '{"text":"已知事实","needsDecision":false}';
+      if (calls.length === 2) return JSON.stringify({ text: long, needsDecision: false });
+      return JSON.stringify({ text: '已知事实', needsDecision: false, readings: [detail] });
     },
   }) as any, () => ({[scope]: "测试空间"}));
   t.after(() => app.stop());
@@ -548,10 +551,17 @@ test('精简答复只用于无资料、无在办工作的单条消息，稳定�
     await app.step();
   };
   await send('甲问候');
+  assert.deepEqual(app.view().messages.at(-1)?.readings, [detail]);
   await send('乙问候');
+  assert.equal(app.view().messages.at(-1)?.text, long, '长正文不触发截断或重新生成');
   goals.create({title:'在办事项', expected:'需要检查的内容', workspaceIds:[scope], status:'active'});
   await send('询问已有进度');
   assert.equal(calls.length,3);
+  for (const {prefix} of calls) {
+    assert.match(prefix, /内容过长或复杂.*气泡和可预览文档/);
+    assert.match(prefix, /"needsDecision":true,"readings":\[\{"title":.*"markdown"/);
+    assert.doesNotMatch(prefix, /sourceTask/);
+  }
   assert.match(calls[0]!.prefix,/needsDecision/);
   assert.doesNotMatch(calls[0]!.prefix,/甲问候/);
   assert.match(calls[0]!.turn,/甲问候/);

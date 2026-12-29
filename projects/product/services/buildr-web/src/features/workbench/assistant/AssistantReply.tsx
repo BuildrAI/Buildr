@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Modal, Spin, Tooltip } from 'antd';
-import { FileTextOutlined, PictureOutlined, FilePdfOutlined, FileExcelOutlined, CodeOutlined } from '@ant-design/icons';
+import { RightOutlined, FileTextOutlined, PictureOutlined, FilePdfOutlined, FileExcelOutlined, CodeOutlined } from '@ant-design/icons';
 import { api, type ApiError } from '../../../api';
 import type { HarnessFileContent } from '../../../../../buildr-harness-web/src/conversation';
 import { LocalFilePreviewBody } from '../../../../../buildr-harness-web/src/conversation';
@@ -80,6 +80,16 @@ function materialIcon(path = '') {
   return <FileTextOutlined />;
 }
 
+function DocumentIcon() {
+  return (
+    <svg className="bot-document-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 6C9 4 5.5 4 2 5v14c3.5-1 7-1 10 1 3-2 6.5-2 10-1V5c-3.5-1-7-1-10 1Zm0 0v14" />
+      <path d="M5 9q2-.5 4 .3M15 9.3q2-.8 4-.3M5 12.5q2-.5 4 .3" />
+    </svg>
+  );
+}
+
 export function AssistantReply({ event, open }: { event: Message; open: (p: Preview) => void }) {
   const { text, readings = [] } = event;
   const links = new Map<number, number[]>();
@@ -120,11 +130,12 @@ export function AssistantReply({ event, open }: { event: Message; open: (p: Prev
                   {links.get(end)!.map((index) => {
                     const item = readings[index];
                     const inline = end !== text.length && item.path && bitmap.test(item.path);
+                    const isDocument = !!item.markdown || /\.(?:md|markdown|txt)$/i.test(item.path ?? '');
                     return (
                       <Tooltip key={index} title={item.title} trigger={['hover', 'focus']} mouseEnterDelay={0.35}>
                         <button
                           aria-label={item.title}
-                          className={inline ? 'bot-illustration' + (item.dense ? ' is-dense' : '') : 'bot-artifact'}
+                          className={inline ? 'bot-illustration' + (item.dense ? ' is-dense' : '') : isDocument ? 'bot-artifact bot-document' : 'bot-artifact'}
                           onClick={() => show(index)}
                           type="button"
                         >
@@ -132,8 +143,9 @@ export function AssistantReply({ event, open }: { event: Message; open: (p: Prev
                             <Thumb path={item.path} />
                           ) : (
                             <>
-                              {materialIcon(item.path)}
+                              {isDocument ? <DocumentIcon /> : materialIcon(item.path)}
                               <span className="bot-artifact-info">{item.title}</span>
+                              {isDocument && <RightOutlined className="bot-document-arrow" aria-hidden="true" />}
                             </>
                           )}
                         </button>
