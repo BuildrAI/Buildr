@@ -180,6 +180,7 @@ function ModelChoice({
   execution?: boolean;
   busy: boolean;
 }) {
+  const { id } = useBot();
   const model = models.find((m) => m.id === value?.model && m.identity === value.identity);
   const groups = new Map<
     string,
@@ -244,7 +245,7 @@ function ModelChoice({
           if (value && model) select({ ...value, effort });
         }}
       />
-      {!composer && tier && <span className="bot-tier-value">服务档位：{tier.label}</span>}
+      {!id && !composer && tier && <span className="bot-tier-value">服务档位：{tier.label}</span>}
     </>
   );
 }
@@ -501,7 +502,7 @@ function Assistant({
   refresh,
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
-  const {profile, prefs, get, post, received, pendingOperations, reconcileOperations, suffix}=useBot();
+  const {id: botId, profile, prefs, get, post, received, pendingOperations, reconcileOperations, suffix}=useBot();
   const setBlocked = useBotSwitchGuard();
   const ratioStorageKey=assistantRatioStorageKey(profile);
   const [saved] = useState(() => readDraft(profile));
@@ -1226,7 +1227,7 @@ function Assistant({
             variant: 'borderless',
             autoSize: { minRows: 2, maxRows: 9 },
             value: text,
-            disabled: busy,
+            disabled: botId ? working || !!unrestored.length : busy,
             onChange: (e) => draft(e.target.value),
             placeholder: job
               ? '补充要求或说明需要调整的地方'
