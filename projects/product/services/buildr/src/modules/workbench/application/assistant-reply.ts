@@ -26,7 +26,7 @@ export function localOnly(input: Input) {
 function canSettle(batch: Event[], raw: string) {
   const input = batch[0]!.input!;
   if (batch.length !== 1 || input.mode !== 'auto' || input.goal || input.task || input.previousTasks ||
-      input.replyTo || input.material || input.file || input.files || input.attachmentIds || input.recentReading ||
+      input.replyTo || input.material || input.file || input.files || input.attachmentIds ||
       controlIntent(input) || restoreContext(input) || revisionOf(input.text)) return false;
   try {
     const reply = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
@@ -96,9 +96,9 @@ export async function publishAnswer(store: AssistantStore, goals: Goals, port: A
           : '助手会自动判断是否派发。归属明确时不要要求用户再选空间、模型或重复确认。';
   const ctx = context(store, goals, batch, model, later, names, windows, descriptions);
   const continuous = route && !ctx.imageDataUrls.length;
-  const simple = continuous && batch.length === 1 && !input.replyTo && !input.recentReading &&
+  const simple = continuous && batch.length === 1 && !input.replyTo &&
     !input.task && !input.previousTasks && !ctx.data.goals.length && !ctx.data.tasks.length && !ctx.data.receipts.length &&
-    !ctx.data.recentReading && !ctx.data.restorable && !ctx.data.instructions.length &&
+    !ctx.data.restorable && !ctx.data.instructions.length &&
     !ctx.data.goalHint && !ctx.data.selectedGoal && !batch.some(e => e.reference || e.input?.files || e.input?.file || e.input?.material);
   const done = intent ? undefined : port.activity?.('answer');
   const generated = intent ? undefined : await generate(

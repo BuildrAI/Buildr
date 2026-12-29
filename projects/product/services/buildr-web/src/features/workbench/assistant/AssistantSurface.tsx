@@ -586,13 +586,7 @@ function Assistant({
   );
   const unread = readingTail !== undefined && events.some(e => e.seq > readingTail && alertsReader(e));
   const [continuing, resume] = useState(saved.continuing);
-  const [recent, remember] = useState<{ message: string; index: number; title: string }>();
-  useEffect(() => { remember(undefined); }, [active, goal?.id, continuing, reply, material, review]);
-  const closeReading = (loaded = false) => {
-    if (loaded && preview?.index !== undefined && !text && !files.length && !reply && !material && !review && !continuing &&
-        (!goal || events.some(e => e.id === preview.message && e.goal === goal.id))) {
-      remember({ message: preview.message, index: preview.index, title: preview.item.title });
-    }
+  const closeReading = () => {
     openPreview(undefined);
     if (!unread) {
       markTail(undefined);
@@ -934,10 +928,7 @@ function Assistant({
         mode,
         routing: 'task',
         scopes: [],
-        recentReading: recent && !reply && !files.length && !material && !continuing && !review
-          ? { message: recent.message, index: recent.index } : undefined,
         replyTo: reply?.id,
-        readingIndex: reply?.readingIndex,
         goal: goal?.id,
         goalRevision: goal?.revision,
         material,
@@ -961,7 +952,6 @@ function Assistant({
       storageFail(!persistDraft({ ...current, attempt: attempt.current }));
       await outbox.enqueue(queued(id, body, files), () => {});
       writeOptionalPreference(prefs, JSON.stringify(options));
-      remember(undefined);
       markTail(undefined);
       resumeFollowing();
       clearSent(keepMissing);
@@ -1055,7 +1045,6 @@ function Assistant({
                   )}
                   <div className="bubble-content">
                     {event.role === 'assistant' ? <AssistantReply event={event} open={p=>{
-                      remember(undefined);
                       followed.current = pauseFollowing();
                       markTail(readingTail ?? events.at(-1)?.seq ?? 0);
                       openPreview(p);
@@ -1122,11 +1111,7 @@ function Assistant({
         </div>
       )}
       {preview && <ReadingPreview key={preview.index ?? preview.item.path} preview={preview} change={openPreview}
-        close={closeReading} unread={unread}
-        quote={preview.index === undefined || busy || referencing || reply || goal || continuing || material || review ? undefined : () => {
-          setReply({ id: preview.message, summary: preview.item.title, readingIndex: preview.index });
-          closeReading();
-        }} />}
+        close={closeReading} unread={unread} />}
       {!botId && !preview && unread && <Button onClick={() => { markTail(undefined); resumeFollowing(); }}>查看新消息 ↓</Button>}
       {cards.length > 0 && (
         <div className="bot-requests">
@@ -1206,12 +1191,6 @@ function Assistant({
           });
         }}
       >
-        {recent && !reply && !files.length && (
-          <div className="bot-line goal-reference message-preview">
-            <span className="preview-text">本次阅读背景：{recent.title}</span>
-            <Button size="small" type="text" aria-label="清除阅读背景" icon={<CloseOutlined />} onClick={() => remember(undefined)} />
-          </div>
-        )}
         {reply && (
           <div className="bot-line goal-reference message-preview">
             <CommentOutlined aria-hidden="true" />

@@ -468,7 +468,7 @@ test('没有上下文的继续：已问过归属时不再补系统通知',async 
 });
 
 for (const mode of ['chat', 'auto'] as const) {
-  test(`V2 一次性材料不进入后续原生线程，普通输入仍复用：${mode}`, async (t) => {
+  test(`V2 附件独立隔离，旧预览字段不改变普通输入的线程：${mode}`, async (t) => {
     const { root } = setup(t);
     const scope = randomUUID();
     const pick = { model: 'a::m', identity: 'identity', connection: 'runtime' };
@@ -510,10 +510,11 @@ for (const mode of ['chat', 'auto'] as const) {
       const turns = requests.filter(r => r.role === role);
       assert.equal(turns.length, 5);
       assert.match(turns[1]!.prompt, /仅本条附件原文/);
-      assert.match(turns[3]!.prompt, /一次性阅读正文/);
+      assert.doesNotMatch(turns[3]!.prompt, /一次性阅读正文|recentReading/);
+      assert.equal(turns[3]!.visibility, turns[0]!.visibility);
       assert.doesNotMatch(turns[4]!.prompt, /仅本条附件原文|一次性阅读正文/);
       assert.equal(turns[0]!.visibility, turns[4]!.visibility);
-      assert.equal(new Set(turns.map(r => r.visibility)).size, 4);
+      assert.equal(new Set(turns.map(r => r.visibility)).size, 3);
     }
   });
 }

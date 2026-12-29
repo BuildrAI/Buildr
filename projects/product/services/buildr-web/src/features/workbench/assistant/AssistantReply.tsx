@@ -165,13 +165,11 @@ export function ReadingPreview({
   preview,
   change,
   close,
-  quote,
   unread,
 }: {
   preview: Preview;
   change: (p: Preview) => void;
-  close: (loaded: boolean) => void;
-  quote?: () => void;
+  close: () => void;
   unread: boolean;
 }) {
   const { item, message, index, gallery = [], items = [] } = preview;
@@ -208,7 +206,7 @@ export function ReadingPreview({
       width="min(1120px,94vw)"
       wrapClassName="bot-reading"
       footer={null}
-      onCancel={() => close(!!value && value.kind !== 'unsupported')}
+      onCancel={close}
       title={
         <div className="bot-reading-title">
           <span>{item.title}</span>
@@ -236,7 +234,6 @@ export function ReadingPreview({
               </Button>
             </>
           )}
-          {quote && value && <Button onClick={quote}>引用材料</Button>}
         </div>
       }
     >
@@ -288,7 +285,7 @@ export function ReadingPreview({
                 el.scrollLeft === p.left &&
                 Math.hypot(p.x - e.clientX, p.y - e.clientY) < 5
               )
-                close(true);
+                close();
             }}
           />
         ) : (

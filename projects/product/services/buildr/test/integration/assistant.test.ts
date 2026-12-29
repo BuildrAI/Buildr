@@ -3874,7 +3874,7 @@ test('连续未报的开发成果随验收答复交付，仅读取的历史轮�
   assert.ok(history.every(r => r.message.text === text));
 });
 
-test('主聊按执行轮交付插图和独立长文，追问引用服务器保存的材料', async t => {
+test('主聊按执行轮交付插图和独立长文，普通引用不追加预览正文', async t => {
   const {app,controls,steps,input,views}=fixture(t);
   const path='/reports/trend.png';
   const chart={title:'趋势图',path,after:'转化下降。'};
@@ -3889,10 +3889,10 @@ test('主聊按执行轮交付插图和独立长文，追问引用服务器保�
   assert.equal(msg.text,text);
   assert.deepEqual(msg.readings,[chart,document]);
   app.accept({...input('第二段呢？'),replyTo:msg.id,readingIndex:1});
-  assert.match(app.view().messages.at(-1)!.reference!.text,/尚未验证生产数据/);
+  assert.equal(app.view().messages.at(-1)!.reference!.text, text);
 });
 
-test('阅读背景只传递本次所读材料，不生成显式引用或继承原目标', async t => {
+test('旧客户端的阅读背景不再注入材料或生成引用', async t => {
   const { app, input, controls, prompts, steps } = fixture(t);
   controls.chat = JSON.stringify({ text: '两份报告', readings: [
     { title: '甲', markdown: '不选的样本' }, { title: '乙', markdown: '乙的抽检数为37' },
@@ -3906,7 +3906,7 @@ test('阅读背景只传递本次所读材料，不生成显式引用或继承�
   app.accept({ ...input('刚才的抽检数？'), mode: 'chat', recentReading: { message, index: 1 } });
   assert.equal(app.view().messages.at(-1)?.reference, undefined);
   await steps(2);
-  assert.match(prompts[0], /乙的抽检数为37/);
+  assert.doesNotMatch(prompts[0], /乙的抽检数为37|recentReading/);
   assert.doesNotMatch(prompts[0], /不选的样本/);
   app.accept({ ...input('你好'), mode: 'chat' });
   await steps(2);

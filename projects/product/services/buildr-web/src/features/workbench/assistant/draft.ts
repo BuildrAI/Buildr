@@ -11,7 +11,7 @@ export type Draft = {
   material?: string;
   continuing?: string;
   review: boolean;
-  reply?: { id: string; summary: string; readingIndex?: number };
+  reply?: { id: string; summary: string };
   attempt?: Attempt;
   staged?: Record<string, number>;
 };

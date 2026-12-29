@@ -92,12 +92,6 @@ export function incoming(raw: Incoming, v2 = false): Input {
       new Set(raw.scopes).size === raw.scopes.length,
     '请选择有效的工作空间。',
   );
-  if (raw.recentReading !== undefined) {
-    const ref = raw.recentReading;
-    requireThat(!raw.replyTo && ref && typeof ref.message === 'string' && ref.message.length > 0 &&
-      ref.message.length <= 128 && Number.isSafeInteger(ref.index) && ref.index >= 0, '阅读背景无效。');
-  }
-  if (raw.readingIndex !== undefined) requireThat(raw.replyTo && Number.isSafeInteger(raw.readingIndex) && raw.readingIndex >= 0, '材料引用无效。');
   if (raw.replyTo !== undefined)
     requireThat(typeof raw.replyTo === 'string' && !!raw.replyTo && raw.replyTo.length <= 128, '引用消息无效。');
   const { id, text, mode, scopes, goal, goalRevision, task, file, material } = raw;
@@ -172,8 +166,6 @@ export function incoming(raw: Incoming, v2 = false): Input {
     scopes,
     goal,
     goalRevision,
-    ...(raw.recentReading ? { recentReading: { message: raw.recentReading.message, index: raw.recentReading.index } } : {}),
-    ...(raw.readingIndex !== undefined ? { readingIndex: raw.readingIndex } : {}),
     ...(raw.replyTo ? { replyTo: raw.replyTo } : {}),
     task,
     ...(automatic ? { routing: 'task' as const } : {}),

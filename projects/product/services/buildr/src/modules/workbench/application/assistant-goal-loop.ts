@@ -330,7 +330,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     // Check once more after a local session wait, before spending a model
     // turn. This is not a substitute for unchanged() or the commit checks.
     const sharedScope = !partial && !goal.attention && !lifecycle && goal.workspaceIds?.length === 1 &&
-      !messages.some(m => m.reference || m.input?.material || m.input?.file || m.input?.files || m.input?.attachmentIds || m.input?.recentReading) &&
+      !messages.some(m => m.reference || m.input?.material || m.input?.file || m.input?.files || m.input?.attachmentIds) &&
       !peers.some(j => j.direct || j.interventions?.length || j.recheckRun) ? goal.workspaceIds[0] : undefined;
     port.onReview?.(() => store.inbox().stamp === inbox.stamp &&
       store.get(leader.id).version === leader.version && goals.read(goal.id).revision === goal.revision, sharedScope);

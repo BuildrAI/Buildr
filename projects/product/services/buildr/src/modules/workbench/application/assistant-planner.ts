@@ -387,9 +387,9 @@ async function processWork(
     const simple = continuous && input.mode === 'auto' && input.catalog && input.executor &&
       batch.length === 1 && !later.length && !first.lastError && !intent && !revisionOf(input.text) &&
       !input.goal && !input.task && !input.previousTasks && !input.file && !input.files && !input.attachmentIds &&
-      !input.replyTo && !input.material && !input.recentReading && !decision.data.restorable && decision.data.scopes.length > 0;
+      !input.replyTo && !input.material && !decision.data.restorable && decision.data.scopes.length > 0;
     const split = continuous && !input.goal && !input.task && !input.previousTasks && !input.material && !input.file &&
-      !input.files && !input.replyTo && !input.recentReading && input.mode === 'auto' && !!input.executor;
+      !input.files && !input.replyTo && input.mode === 'auto' && !!input.executor;
     const protocol = split ? '多条 current（含追加）若分别是独立新目标，改用 {"decisions":[{"events":["消息id"],"scope":"空间ID","title":"目标","work":"分工与预期"}]}，逐项覆盖本批所有 id，不能遗漏或重复，也不能据此续办或控制。scope 取自 scopes，按 workspaceNames 对应，不能要求用户提供内部 ID。其他情况用原格式。\n' : '';
     const donePlanning = port.activity?.('decision');
     const raw = jsonResult(
