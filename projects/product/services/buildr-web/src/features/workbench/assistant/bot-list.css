@@ -42,8 +42,20 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.bot-directory-status {
+  display: grid;
+  grid-template-columns: 4.8em 8px;
+  align-items: center;
+  justify-items: end;
+  gap: 9px;
+  flex: none;
+}
+.bot-directory .ac-history-groups-heading .bot-directory-retry {
+  color: #995209;
+  margin-inline-start: auto;
+}
 .bot-directory-dot {
-  flex: 0 0 8px;
+  width: 8px;
   height: 8px;
   align-self: center;
   margin-inline-start: auto;

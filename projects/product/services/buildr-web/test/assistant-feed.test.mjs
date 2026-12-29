@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { alertsReader, inChat, readingBatch, mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
-import { observeFeedLayout, trackFeedScroll } from '../src/features/workbench/assistant/feed-scroll.ts';
+import { alignFeed, alignUnread, observeFeedLayout, trackFeedScroll } from '../src/features/workbench/assistant/feed-scroll.ts';
 
 const firstNewOutput = (page, tail) => readingBatch({tail, count:0}, page.messages, false, true).marker;
 const page = (...ids) => ({ earlier: ids[0] !== 1, messages: ids.map((seq) => ({ seq })) });
@@ -254,4 +254,19 @@ test('历史阅读只数本批提醒，连续消息固定 NEW，到底清零保�
   assert.deepEqual(readingBatch(live, rows, true, false), live);
   rows.push(reply(13));
   assert.deepEqual(readingBatch(live, rows, true, false), {tail:12,marker:'m13',count:1});
+});
+
+test('进入时对齐 NEW，异步排版不抢回底部；短内容已到底则继续跟随', () => {
+  let top = 800;
+  const view = { clientHeight: 400, scrollHeight: 1200, getBoundingClientRect: () => ({top:100}),
+    get scrollTop() { return top; }, set scrollTop(value) { top = Math.max(0, Math.min(value, this.scrollHeight-this.clientHeight)); } };
+  const marker = offset => ({getBoundingClientRect: () => ({top:100+offset-top})});
+  const position = {following:true, top};
+  alignUnread(view, marker(312), position);
+  assert.deepEqual(position, {following:false,top:300});
+  view.scrollHeight += 100;
+  alignFeed(view, position);
+  assert.equal(top, 300);
+  alignUnread(view, marker(1200), position);
+  assert.deepEqual(position, {following:true,top:900});
 });

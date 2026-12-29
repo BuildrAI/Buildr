@@ -1,7 +1,7 @@
 import { advance, type Progress } from './bot-unread';
 import { useCallback, createContext, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App, Button, Input, Modal } from 'antd';
-import { RobotOutlined, PlusOutlined } from '@ant-design/icons';
+import { RobotOutlined, PlusOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import './bot-list.css';
 import { api } from '../../../api';
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
@@ -116,7 +116,8 @@ export function BotPicker({
   const [mounted] = useState(() => Date.now());
   const [draft, edit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, fail] = useState(false);
+  const [failures, setFailures] = useState(0);
+  const [loaded, setLoaded] = useState(ids.length > 0);
   const [revision, refresh] = useState(0);
   const inFlight = useRef(false);
   const current = useRef<HTMLButtonElement>(null);
@@ -135,9 +136,10 @@ export function BotPicker({
           const seq = alerts?.[key];
           if (seq !== undefined) observe(key, seq);
         }
-        fail(false);
+        setLoaded(true);
+        setFailures(0);
       } catch {
-        if (!controller.signal.aborted) fail(true);
+        if (!controller.signal.aborted) setFailures(n => Math.min(3, n + 1));
       } finally {
         if (!controller.signal.aborted) timer = window.setTimeout(poll, document.hidden ? 30000 : 5000);
       }
@@ -200,6 +202,11 @@ export function BotPicker({
     <nav className="bot-directory" aria-label="助手列表">
       <div className="ac-history-groups-heading">
         <strong>助手</strong>
+        {loaded && failures >= 3 && (
+          <Button type="text" size="small" className="bot-directory-retry"
+            title="助手列表同步失败，点击重试" aria-label="助手列表同步失败，点击重试"
+            icon={<ExclamationCircleOutlined />} onClick={() => refresh(n => n + 1)} />
+        )}
         <Button
           type="text"
           size="small"
@@ -224,18 +231,21 @@ export function BotPicker({
           >
             <RobotOutlined />
             <span className="bot-directory-name">{title}</span>
-            {!key ? <small>V1</small> : counts.get(title)! > 1 && <small>{key.slice(0, 6)}</small>}
-            {key === id && waiting > 0 && <small>{waiting} 待处理</small>}
-            {since !== undefined && (
-              <span role="img" aria-label="有新消息" className={'bot-directory-dot' +
-                (since >= mounted ? ' is-new' : '')} />
-            )}
+            {key && counts.get(title)! > 1 && <small>{key.slice(0, 6)}</small>}
+            <span className="bot-directory-status">
+              <small>{key === id && waiting > 0 ? `${waiting} 待处理` : null}</small>
+              {!key && <small>V1</small>}
+              {since !== undefined && (
+                <span role="img" aria-label="有新消息" className={'bot-directory-dot' +
+                  (since >= mounted ? ' is-new' : '')} />
+              )}
+            </span>
           </button>
         ))}
       </div>
-      {failed && (
+      {!loaded && failures > 0 && (
         <Button size="small" type="link" onClick={() => refresh((n) => n + 1)}>
-          助手列表未更新，重试
+          助手列表加载失败，重试
         </Button>
       )}
       <Modal

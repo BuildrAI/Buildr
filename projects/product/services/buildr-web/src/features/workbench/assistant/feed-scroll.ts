@@ -33,3 +33,11 @@ export function trackFeedScroll(view: HTMLElement, position: FeedPosition, exact
   position.top = top;
   return up;
 }
+
+// Only move the feed, not the surrounding workbench or the document.
+export function alignUnread(view: HTMLElement, marker: HTMLElement, position: FeedPosition) {
+  position.following = false;
+  view.scrollTop += marker.getBoundingClientRect().top - view.getBoundingClientRect().top - 12;
+  position.top = view.scrollTop;
+  position.following = atFeedBottom(view);
+}

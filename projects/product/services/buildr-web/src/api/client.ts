@@ -13,7 +13,7 @@ function scopedResource(resource: string, options: { getWorkspaceId: () => strin
     resource === '/api/v1/development/status' ||
     resource.startsWith('/api/v1/development-workbench/') ||
     // The resident Bot owns the outbox receipts even after the user switches workspaces.
-    resource === '/api/v1/agent-bot-v2/instances' ||
+    resource.split('?', 1)[0] === '/api/v1/agent-bot-v2/instances' ||
     resource.startsWith('/api/v1/agent-bot-v2/instances/') ||
     resource.startsWith('/api/v1/app/') ||
     resource.startsWith('/api/v1/update/') ||

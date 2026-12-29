@@ -2,7 +2,7 @@ import {useBot} from './BotPicker';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { type State } from './api';
-import { atFeedBottom, alignFeed, observeFeedLayout, trackFeedScroll } from './feed-scroll';
+import { atFeedBottom, alignUnread, alignFeed, observeFeedLayout, trackFeedScroll } from './feed-scroll';
 import { locateFeed, type Destination, mergeFeed, type Page } from './feed-pages';
 
 function highlightMessage(node: HTMLElement) {
@@ -163,6 +163,10 @@ export function useAssistantFeed(state: State, active: boolean) {
     updateLatest(el);
     if (up && !failed && el.scrollTop <= el.clientHeight) void load();
   }
+  function placeUnread(view: HTMLElement, marker: HTMLElement) {
+    alignUnread(view, marker, position.current);
+    updateLatest(view);
+  }
   function resumeFollowing() {
     position.current.following = true;
     const el = scroll.current;
@@ -176,5 +180,5 @@ export function useAssistantFeed(state: State, active: boolean) {
     position.current.following = false;
     return following;
   }
-  return { showLatest, pauseFollowing, jump, revealed, hint, scroll, content, onScroll, resumeFollowing, events: page.messages, failed, retry: load };
+  return { showLatest, placeUnread, pauseFollowing, jump, revealed, hint, scroll, content, onScroll, resumeFollowing, events: page.messages, failed, retry: load };
 }

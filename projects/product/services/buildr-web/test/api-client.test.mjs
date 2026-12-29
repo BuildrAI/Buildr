@@ -217,11 +217,12 @@ test('V2 消息与回执跟随原助手，不受当前工作空间切换影响',
   });
   const read = { headers: { 'x-buildr-session': '' } };
   await client(base, read);
+  await client(`${base}?alerts=1`, read);
   await client(`${bot}/messages`, { method: 'POST', body: '{}' });
   current = 'space-b';
   await client(`${bot}/receipt?id=original`, read);
   await client('/api/v1/tasks', read);
-  assert.deepEqual(calls, [base, `${bot}/messages`, `${bot}/receipt?id=original`, '/api/v1/workspaces/space-b/tasks']);
+  assert.deepEqual(calls, [base, `${base}?alerts=1`, `${bot}/messages`, `${bot}/receipt?id=original`, '/api/v1/workspaces/space-b/tasks']);
 });
 
 test('formal task backlinks keep their application endpoint inside a workspace', async t => {

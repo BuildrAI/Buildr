@@ -549,7 +549,7 @@ function Assistant({
   const [preview, openPreview] = useState<Preview>();
   const followed = useRef(false);
   const [readingTail, markTail] = useState<number>();
-  const { showLatest, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
+  const { showLatest, placeUnread, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
     useAssistantFeed(state, active);
   const { observe: observeBot, setReading } = useBotObserver();
   useLayoutEffect(() => {
@@ -582,7 +582,7 @@ function Assistant({
     };
   }, [active, botId, displayedTail, events, jobsLoaded, observeBot, preview, scroll, showLatest]);
   const { marker: newOutput, count: newCount } = useNewOutput(
-    botId ? profile : '', active, jobsLoaded ? state : undefined, events, showLatest || !!preview,
+    botId ? profile : '', active, jobsLoaded ? state : undefined, events, showLatest || !!preview, scroll, placeUnread,
   );
   const unread = readingTail !== undefined && events.some(e => e.seq > readingTail && alertsReader(e));
   const [continuing, resume] = useState(saved.continuing);

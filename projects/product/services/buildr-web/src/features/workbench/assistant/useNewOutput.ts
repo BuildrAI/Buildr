@@ -1,15 +1,20 @@
 import { readingBatch, type ReadingBatch } from './feed-pages';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
 import type { State } from './api';
 
 const key = (profile: string) => 'buildr.assistant.read:' + profile;
 export function readTail(profile: string) {
-  const value = readOptionalPreference(key(profile), () => sessionStorage);
+  const value = readOptionalPreference(key(profile), () => sessionStorage)
+    ?? readOptionalPreference('buildr.assistant.dot:' + profile, () => sessionStorage);
   return value && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
 }
 
-export function useNewOutput(profile: string, active: boolean, state: State | undefined, messages: State['messages'], paused: boolean) {
+export function useNewOutput(
+  profile: string, active: boolean, state: State | undefined, messages: State['messages'], paused: boolean,
+  scroll: RefObject<HTMLDivElement | null>, placeUnread: (view: HTMLElement, marker: HTMLElement) => void,
+) {
+  const [locating, locate] = useState(false);
   const [batch, update] = useState<ReadingBatch>(() => ({ tail: profile ? readTail(profile) : undefined, count: 0 }));
   const returning = useRef(true);
   const previous = useRef<State | undefined>(undefined);
@@ -17,6 +22,7 @@ export function useNewOutput(profile: string, active: boolean, state: State | un
     if (!profile) return;
     function leave() {
       returning.current = true;
+      locate(false);
     }
     if (!active) return leave();
     const visibility = () => { if (document.hidden) leave(); };
@@ -30,11 +36,30 @@ export function useNewOutput(profile: string, active: boolean, state: State | un
     previous.current = state;
     const resumed = returning.current;
     returning.current = false;
-    update(old => {
-      const next = readingBatch(old, messages, paused, resumed);
-      return old.tail === next.tail && old.marker === next.marker && old.count === next.count ? old : next;
-    });
-    if (!paused) writeOptionalPreference(key(profile), String(messages.at(-1)?.seq ?? 0), () => sessionStorage);
-  }, [profile, active, state, messages, paused]);
+    // Freeze the old cursor until the NEW element has actually been placed.
+    const next = readingBatch(batch, messages, paused || resumed || locating, resumed);
+    if (resumed && next.count) {
+      locate(true);
+    }
+    const result = resumed && !next.count && !paused ? readingBatch(batch, messages, false, false) : next;
+    if (batch.tail !== result.tail || batch.marker !== result.marker || batch.count !== result.count) update(result);
+    if (result.tail !== undefined && !locating && !(resumed && next.count))
+      writeOptionalPreference(key(profile), String(result.tail), () => sessionStorage);
+  }, [profile, active, state, messages, paused, locating, batch]);
+  useLayoutEffect(() => {
+    const view = scroll.current;
+    if (!locating || !active || !view || !batch.marker) return;
+    const place = () => {
+      if (!view.clientHeight || document.hidden) return;
+      const marker = view.querySelector<HTMLElement>('.bot-new-output');
+      if (!marker) return;
+      placeUnread(view, marker);
+      locate(false);
+    };
+    const observer = new ResizeObserver(place);
+    observer.observe(view);
+    place();
+    return () => observer.disconnect();
+  }, [locating, active, scroll, placeUnread, batch.marker]);
   return batch;
 }
