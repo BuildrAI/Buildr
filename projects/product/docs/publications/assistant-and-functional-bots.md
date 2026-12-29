@@ -2,10 +2,12 @@
 id: assistant-and-functional-bots
 title: 我们需要的是一个团队，还是一个助手？
 kind: product-article
-status: draft
+status: published
+published_at: 2026-12-29
 targets:
   - platform: mowen
-    status: planned
+    status: published
+    url: https://note.mowen.cn/detail/ned19nz0j7pzd78lRgdZb
   - platform: wechat
     status: planned
   - platform: local-app
