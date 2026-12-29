@@ -161,3 +161,25 @@ test('受限轮次的观察、精确中断、追加绑定和关闭不跨角色',
   await assert.rejects(session.startTurn(async ()=>'invalid',input));
   assert.deepEqual(states,['running','unconfirmed','closed']);
 });
+
+test('只在同一已完成线程续发匹配前缀，事实变化、压缩和线程切换都重发快照', async t => {
+  const f=fixture(); t.after(()=>f.sessions.close());
+  async function send(key:string, prefix:string, compact=false) {
+    const prompt=prefix+'\n\n当前消息';
+    let reused=-1;
+    const next=f.sessions.generate({key,run:'r'+f.calls.length,model:'m',identity:'self',prompt,
+      stablePrefix:prefix.length+2,onReuse: n=>{reused=n;},signal:new AbortController().signal});
+    await tick();
+    const text=f.calls.at(-1)![1].input[0].text;
+    if(compact) f.emit('item/completed',{item:{type:'contextCompaction'}});
+    f.finish(); await next;
+    assert.equal(reused,Buffer.byteLength(prompt)-Buffer.byteLength(text));
+    return text;
+  }
+  assert.equal(await send('a','规则'),'规则\n\n当前消息');
+  assert.equal(await send('a','规则\n\n增量'),'增量\n\n当前消息');
+  assert.equal(await send('a','新规则'),'新规则\n\n当前消息');
+  assert.equal(await send('a','新规则',true),'当前消息');
+  assert.equal(await send('a','新规则'),'新规则\n\n当前消息');
+  assert.equal(await send('b','新规则'),'新规则\n\n当前消息');
+});

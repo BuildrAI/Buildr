@@ -316,7 +316,7 @@ export function createAgentService(options: AgentServiceOptions) {
     dispatchWaitingHandoff: (scope:string,id:string,requestId:string) => conversations.dispatchWaitingHandoff(scope,id,requestId),
     revokeModel: (id: string) => models.invalidate(id),
     models: { startRefreshing, generate: async (input: Parameters<typeof models.generate>[0] & {
-      harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; visibility?: string; steerRun?: string };
+      harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; visibility?: string; stablePrefix?: number; steerRun?: string };
     }) => {
       const {harnessId, restricted, ...request} = input;
       if (harnessId !== undefined) {
@@ -348,9 +348,12 @@ export function createAgentService(options: AgentServiceOptions) {
         return connections.useProgram(harnessId, async () => {
           try {
             const timings: import('../contracts.ts').TurnTimings = {};
+            let nativeReusedBytes: number | undefined;
             const text = await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
-              effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun, timings });
-            try { request.onUsage?.({timings}); } catch { /* observer failure is not a failed turn */ }
+              effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun, timings,
+              stablePrefix: visibility && !steerRun ? restricted.stablePrefix : undefined,
+              onReuse: bytes => { nativeReusedBytes = bytes; } });
+            try { request.onUsage?.({timings,nativeReusedBytes}); } catch { /* observer failure is not a failed turn */ }
             return text;
           } catch (error) {
             diagnostics({event:'restricted-session-failed',provider:model.provider,runId:request.runId,phase:role,code:diagnosticCode(error)});

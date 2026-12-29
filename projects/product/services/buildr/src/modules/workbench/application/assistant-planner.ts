@@ -387,6 +387,7 @@ async function processWork(
     if (localOnly(input)) return;
     port.onDecision?.(batch);
     const decision = context(store, goals, batch, model, later, names, windows, descriptions, answer);
+    const continuous = store.lane === 'decision' && !decision.imageDataUrls.length;
     const donePlanning = port.activity?.('decision');
     const result = jsonResult(
       (await generate(
@@ -395,9 +396,9 @@ async function processWork(
         input.assistant,
         'decision',
         rules + '\n' + plan + '\n' + decision.stateRule + loadGoalCloseoutRules() + '\n' +
-          (decision.data.restorable ? restoreRules : '') + payload(decision.data),
+          (decision.data.restorable ? restoreRules : '') + payload(decision.data, continuous),
         decision.imageDataUrls,
-        decision.channel,
+        decision.channel, 'decision', continuous ? {visibility:decision.visibility} : undefined,
       ).finally(donePlanning)).raw,
     );
     for (const added of batch.slice(1)) {

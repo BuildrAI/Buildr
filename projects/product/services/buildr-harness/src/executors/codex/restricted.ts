@@ -1,8 +1,10 @@
 import { bounded, type NativeRpc, type RpcMessage } from '../native-process.ts';
 import type { RestrictedTurn } from '../../contracts.ts';
 
+import { turnSnapshot, type ThreadAnchor } from '../../application/turn-snapshot.ts';
+
 type Transport = Pick<NativeRpc, 'call' | 'onMessage' | 'write'>;
-type Session = { id: string; timer?: NodeJS.Timeout; active?: { run: string; turn?: string; ended: boolean } };
+type Session = { id: string; anchor?: ThreadAnchor; timer?: NodeJS.Timeout; active?: { run: string; turn?: string; ended: boolean } };
 const policy = { type: 'readOnly', networkAccess: false };
 
 /** Ephemeral native threads survive turns but cannot be resumed as work threads. */
@@ -107,6 +109,8 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
     clearTimeout(s.timer);
     const active: NonNullable<Session['active']> = { run, ended: false };
     s.active = active;
+    const snapshot = turnSnapshot(input.prompt, input.stablePrefix, s.anchor);
+    let compacted = false;
     let final = '';
     const pending: RpcMessage[] = [];
     const done = Promise.withResolvers<string>();
@@ -128,6 +132,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
         return;
       }
       if ((p.turnId ?? p.turn?.id) !== active.turn || active.ended) return;
+      if (p.item?.type === 'contextCompaction') compacted = true;
       if (event.method === 'item/agentMessage/delta') {
         if (typeof p.delta === 'string' && p.delta.trim()) firstText();
         return;
@@ -153,7 +158,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
           threadId: s.id,
           clientUserMessageId: run,
           model,
-          input: [{ type: 'text', text: input.prompt }],
+          input: [{ type: 'text', text: snapshot.prompt }],
           approvalPolicy: 'never',
           sandboxPolicy: policy,
           effort: input.effort ?? null,
@@ -168,6 +173,8 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       signal.throwIfAborted();
       s.timer = setTimeout(() => void release(key, s), 300000);
       s.timer.unref();
+      s.anchor = compacted ? undefined : snapshot.next;
+      input.onReuse?.(snapshot.saved);
       if (input.timings) input.timings.turnMs = Math.round(performance.now() - start);
       return text;
     } catch (error) {

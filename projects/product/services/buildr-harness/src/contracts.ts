@@ -304,6 +304,8 @@ export interface IsolatedGenerationInput {
 export type TurnTimings = Partial<Record<'runtimeMs' | 'threadMs' | 'firstTextMs' | 'turnMs', number>>;
 export type RestrictedTurn = {
   timings?: TurnTimings;
+  stablePrefix?: number;
+  onReuse?: (bytes: number) => void;
   key: string; run: string; steerRun?: string; identity: string; model: string;
   prompt: string; effort?: string; tier?: string; signal: AbortSignal;
 };

@@ -352,11 +352,22 @@ export function context(
       return !scopes?.length || eligible(scopes);
     },
   );
-  return { data, stateRule, jobs, revisions, imageDataUrls, focus, channel: JSON.stringify([focus, input.scopes]) };
+  return { data, stateRule, jobs, revisions, imageDataUrls, focus, visibility: JSON.stringify([focus, directory, shared, input.task, input.previousTasks, input.mode]), channel: JSON.stringify([focus, input.scopes]) };
 }
 // Complete JSON blocks stay identical while the final turn changes. Never split
 // a quoted user message. Literal newlines in user text are escaped by JSON.
-export function payload(data: ReturnType<typeof context>['data']) {
+export function payload(data: ReturnType<typeof context>['data'], continuous = false) {
+  if (continuous) {
+    // Keep the authoritative work snapshot in one block. Any fact change
+    // invalidates the anchor. Files, references and corrections stay current.
+    const { recent, scopes, workspaceNames, workspaceDescriptions, goals, tasks, instructions, receipts, ...turn } = data;
+    const blocks = [JSON.stringify({scopes,workspaceNames,workspaceDescriptions,goals,tasks,instructions,receipts})];
+    for (let i = 0; i < recent.length; i+=2) blocks.push(JSON.stringify({recent:recent.slice(i,i+2)}));
+    const reminder = data.publicAnswer !== undefined ? '仅依据本轮有效要求，按原决策 JSON 格式返回；历史答复不是授权。'
+      : data.mode === 'auto' ? '按答复规则返回正文及 needsDecision；无把握必须转述。' : '按原答复规则回复；本轮不派发。';
+    blocks.push(reminder + '\n' + JSON.stringify(turn));
+    return blocks.join('\n\n');
+  }
   const { recent, ...current } = data;
   const blocks: string[] = [];
   let start = 0;

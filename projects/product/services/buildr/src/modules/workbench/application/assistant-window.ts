@@ -25,6 +25,7 @@ const counters = () => ({
   reportedInput: 0,
   cached: 0,
   cacheMissing: 0,
+  nativeReusedBytes: 0, nativeSamples: 0,
   reusedBytes: 0,
   resets: 0,
   anchors: 0,
@@ -60,6 +61,7 @@ function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
   const u = event.usage;
   for (const name of ['generationMs', 'runtimeMs', 'threadMs', 'firstTextMs', 'turnMs'] as const) sample(name, u.timings?.[name]);
   s.calls++;
+  if (u.nativeReusedBytes !== undefined) { s.nativeSamples++; s.nativeReusedBytes += u.nativeReusedBytes; }
   s.reusedBytes += u.reusedBytes ?? 0;
   if (u.reset) { s.resets++; reason('transportWindowMiss'); }
   if (u.output === undefined) s.outputMissing++;
@@ -99,9 +101,9 @@ export function assistantWindows(history?: {
     result(role: Role, compact: boolean) {
       emit({ kind: 'window', role, reason: compact ? 'budget' : 'refill', compact });
     },
-    record(role: Role, { input, output, cached, reusedBytes, reset, timings }: Usage) {
+    record(role: Role, { input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage) {
       const { generationMs, runtimeMs, threadMs, firstTextMs, turnMs } = timings ?? {};
-      emit({ kind: 'call', role, usage: { input, output, cached, reusedBytes, reset,
+      emit({ kind: 'call', role, usage: { input, output, cached, reusedBytes, reset, nativeReusedBytes,
         timings: { generationMs, runtimeMs, threadMs, firstTextMs, turnMs } } });
     },
     recent(
