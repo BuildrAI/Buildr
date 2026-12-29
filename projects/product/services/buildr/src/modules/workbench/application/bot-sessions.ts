@@ -27,13 +27,22 @@ export function planningPort(port: AssistantPort): AssistantPort {
 }
 
 type Generate = AssistantPort['generate'];
-/** Serialize access to each role, not to the whole assistant. Reports use
- * the answer thread, and goal reviews use the decision thread. */
+/** User relays and goal receipts have distinct visibility and turns. Only
+ * the former may receive steer. Neither queue owns the other one's tail. */
 export function botSessions(instance: string, decisions: AssistantStore, signal: AbortSignal) {
-  const roles = { answer: openRestrictedSession(instance, 'answer', signal), decision: openRestrictedSession(instance, 'decision', signal) };
-  const tails = new Map<string, Promise<void>>();
+  const pair = () => ({
+    answer: openRestrictedSession(instance, 'answer', signal),
+    decision: openRestrictedSession(instance, 'decision', signal),
+  });
+  const user = pair(), receipts = pair();
+  const tails = new Map<ReturnType<typeof openRestrictedSession>, Promise<void>>();
   let extend: (() => void) | undefined;
-  function bind(port: AssistantPort): AssistantPort {
+  function bind(port: AssistantPort, background = false): AssistantPort {
+    let currentReview: (() => boolean) | undefined;
+    const start: Generate = background ? request => {
+      requireThat(!currentReview || currentReview(), '待复核工作已变化。', 409);
+      return (port.generateBackground ?? port.generate)(request);
+    } : port.generate;
     let batch: Event[] | undefined;
     let canSteer = false;
     const generate: Generate = async (request) => {
@@ -47,16 +56,16 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
             .digest('hex')
             .slice(0, 32),
       };
-      if (!request.restricted) return port.generate(bound);
+      if (!request.restricted) return start(bound);
       const role = request.restricted.role;
-      const session = roles[role];
-      const prior = tails.get(role);
+      const session = (background ? receipts : user)[role];
+      const prior = tails.get(session);
       const gate = Promise.withResolvers<void>();
-      tails.set(role, gate.promise);
+      tails.set(session, gate.promise);
       try {
         await prior;
         signal.throwIfAborted();
-        if (role !== 'decision' || !batch || !canSteer) return await session.startTurn(port.generate, bound);
+        if (background || role !== 'decision' || !batch || !canSteer) return await session.startTurn(start, bound);
         const current = batch;
         let pending = Promise.resolve();
         let failed = false;
@@ -108,7 +117,7 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
         const initialSize = current.length;
         let result: string | undefined;
         try {
-          result = await session.startTurn(port.generate, bound);
+          result = await session.startTurn(start, bound);
         } finally {
           closed = true;
           extend = undefined;
@@ -122,7 +131,7 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
         return result;
       } finally {
         gate.resolve();
-        if (tails.get(role) === gate.promise) tails.delete(role);
+        if (tails.get(session) === gate.promise) tails.delete(session);
       }
     };
     return {
@@ -132,6 +141,7 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
       onSteerSupport: (available) => {
         canSteer = available;
       },
+      onReview: current => { currentReview = current; },
       onDecision: (events) => {
         batch = events;
       },

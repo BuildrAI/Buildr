@@ -402,7 +402,7 @@ function recoverReport(host: Host, job: Job) {
     task: job.id, goal: job.goal, role: 'notice', visible: true, text: detail,
   });
 }
-export async function advance(host: Host, job: Job) {
+export async function advance(host: Host, job: Job, review = reviewGoal) {
   const { store, port } = host;
   try {
     if (job.archived || job.paused || job.cancelled || job.replacedBy) return;
@@ -521,7 +521,7 @@ export async function advance(host: Host, job: Job) {
       store.save(job, direct ? `执行对话有新要求：${job.direct}` : undefined);
       return;
     }
-    await reviewGoal(host, job);
+    await review(host, job);
   } catch (error) {
     if (store.get(job.id).version !== job.version) return;
     const text = diagnostic(error);

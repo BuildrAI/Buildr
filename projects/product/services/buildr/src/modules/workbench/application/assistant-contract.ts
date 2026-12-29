@@ -16,10 +16,12 @@ export type AssistantPort = {
   catalog(): Promise<{ models: CatalogModel[] }>;
   connections: Pick<AgentOperations['connections'], 'list'>;
   generate: AgentOperations['models']['generate'];
+  generateBackground?: AgentOperations['models']['generate'];
   subscribe?: AgentOperations['conversations']['subscribe'];
   instance?: string;
   onSteerSupport?: (available:boolean) => void;
   onDecision?: (batch: Event[]) => void;
+  onReview?: (current: () => boolean) => void;
   conversations: Pick<
     AgentOperations['conversations'],
     | 'update'

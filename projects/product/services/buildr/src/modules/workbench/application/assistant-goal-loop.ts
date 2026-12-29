@@ -301,6 +301,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
     return finish(delivered, detail, undefined, [], '暂时无法整理答复。原回报已保留，可在任务详情查看并核对后重新复核。');
   }
   try {
+    // Check once more after a local session wait, before spending a model
+    // turn. This is not a substitute for unchanged() or the commit checks.
+    port.onReview?.(() => store.inbox().stamp === inbox.stamp &&
+      store.get(leader.id).version === leader.version && goals.read(goal.id).revision === goal.revision);
     const model = choice((await port.catalog()).models, newest.assistant, true);
     // Restore only feedback linked to this goal and the selected receipt set.
     // The durable rows are bounded and in descending sequence, as for chat history.
@@ -323,7 +327,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       if (prepared.compact || metric === 'check' || !feedback.length) port.windows?.result(metric, prepared.compact);
       requireThat(Buffer.byteLength(prompt) <= budget, '必要证据超过本次可用窗口，未依据不完整材料继续。', 409);
       return generate(port, model, newest.assistant, role, prompt, undefined,
-        JSON.stringify([goal.id, goal.workspaceIds]), metric);
+        JSON.stringify(port.instance ? ['receipt', goal.id, goal.workspaceIds] : [goal.id, goal.workspaceIds]), metric);
     };
     const rules = reviewRules + '\n' + (partial ? taskRules : loadGoalCloseoutRules() + '\n' + goalRules) +
       (lifecycle ? '\n' + loadAssistantRule('archive-review.md') :

@@ -75,7 +75,7 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
       const limit = botCapacity();
       const connectBot = async () => {
         const port = await connect();
-        return {...port,generate:limit(port.generate)};
+        return { ...port, generate: limit(port.generate), generateBackground: limit(port.generate, 'receipt') };
       };
       const bots = botInstances(dataRoot,(root,id)=>{
         const goals = makeGoals(root);

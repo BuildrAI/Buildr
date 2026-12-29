@@ -2,46 +2,63 @@ import type { AssistantPort } from './assistant-contract.ts';
 
 type Generate = AssistantPort['generate'];
 type Request = Parameters<Generate>[0];
-type Waiting = { request: Request; foreground: boolean; admit: () => void };
+type Class = 'answer' | 'decision' | 'receipt';
+type Waiting = { request: Request; kind: Class; admit: () => void };
+type Counts = { total: number; work: number; receipts: number };
+const empty = (): Counts => ({ total: 0, work: 0, receipts: 0 });
 
-/** Shared by one V2 host. Keep one slot free for a reply. Prefer at most
- * three replies in a row while background work is eligible. FIFO per class. */
+// Shared by one V2 host. Receipts (including reports) cannot take the last
+// decision slot, and neither kind of work can take the last answer slot.
 export function botCapacity() {
   const queue: Waiting[] = [];
-  const accounts = new Map<string, {total: number; background: number}>();
-  let active = 0, background = 0, burst = 0;
+  const accounts = new Map<string, Counts>();
+  const active = empty();
+  let answers = 0, decisions = 0;
   function pump() {
-    while (active < 8) {
-      const first = (foreground: boolean) => queue.findIndex(item => {
-        if (item.foreground !== foreground) return false;
+    while (active.total < 8) {
+      const first = (kind: Class) => queue.findIndex(item => {
+        if (item.kind !== kind) return false;
         const account = accounts.get(item.request.accountId);
-        return (account?.total ?? 0) < 4 && (foreground || (background < 7 && (account?.background ?? 0) < 3));
+        if ((account?.total ?? 0) >= 4) return false;
+        if (kind === 'answer') return true;
+        if (active.work >= 7 || (account?.work ?? 0) >= 3) return false;
+        return kind === 'decision' || (active.receipts < 6 && (account?.receipts ?? 0) < 2);
       });
-      const reply = first(true), work = first(false);
-      const index = reply >= 0 && (work < 0 || burst < 3) ? reply : work;
+      // FIFO within each class. Bound overtaking at both choices; an
+      // ineligible request never consumes a fairness turn.
+      const reply = first('answer'), plan = first('decision'), review = first('receipt');
+      const work = plan >= 0 && (review < 0 || decisions < 3) ? plan : review;
+      const index = reply >= 0 && (work < 0 || answers < 3) ? reply : work;
       if (index === -1) return;
-      burst = index === reply && work >= 0 ? burst + 1 : 0;
+      answers = index === reply && work >= 0 ? answers + 1 : 0;
+      if (index === work) decisions = index === plan && review >= 0 ? decisions + 1 : 0;
       queue.splice(index, 1)[0]!.admit();
     }
   }
-  function bind(generate: Generate): Generate {
+  function bind(generate: Generate, source: 'user' | 'receipt' = 'user'): Generate {
     return async (request) => {
       request.signal.throwIfAborted();
       // A steer belongs to a turn which already holds its slot.
       if (request.restricted?.steerRun) return generate(request);
       const waiting = performance.now();
       const id = request.accountId;
-      const foreground = request.conversationId.startsWith('assistant:answer:');
+      const kind = source === 'receipt' ? 'receipt' :
+        request.conversationId.startsWith('assistant:answer:') ? 'answer' : 'decision';
+      const count = (account: Counts, delta: number) => {
+        for (const counts of [active, account]) {
+          counts.total += delta;
+          if (kind !== 'answer') counts.work += delta;
+          if (kind === 'receipt') counts.receipts += delta;
+        }
+      };
       await new Promise<void>((resolve, reject) => {
         const item: Waiting = {
           request,
-          foreground,
+          kind,
           admit() {
             request.signal.removeEventListener('abort', cancel);
-            active++;
-            const account = accounts.get(id) ?? {total:0, background:0};
-            account.total++;
-            if (!foreground) { account.background++; background++; }
+            const account = accounts.get(id) ?? empty();
+            count(account, 1);
             accounts.set(id, account);
             resolve();
           },
@@ -65,10 +82,9 @@ export function botCapacity() {
           observe({ ...usage, timings });
         } });
       } finally {
-        active--;
         const account = accounts.get(id)!;
-        if (!foreground) { account.background--; background--; }
-        if (!--account.total) accounts.delete(id);
+        count(account, -1);
+        if (!account.total) accounts.delete(id);
         pump();
       }
     };

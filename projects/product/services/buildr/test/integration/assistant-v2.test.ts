@@ -664,8 +664,8 @@ for (const example of ['ambiguous', 'foreign', 'mixed', 'missing', 'pinned', 'ba
   });
 }
 
-function receiptFor(f:ReturnType<typeof decisionFixture>, index = 0) {
-  const goal = f.goals.create({title:'图纸'+index,expected:'核对图纸',status:'active',workspaceIds:[f.scope]});
+function receiptFor(f:ReturnType<typeof decisionFixture>, index = 0, existing?:ReturnType<typeof f.goals.read>) {
+  const goal = existing ?? f.goals.create({title:'图纸'+index,expected:'核对图纸',status:'active',workspaceIds:[f.scope]});
   const conversation=randomUUID(), run=randomUUID(), revision=randomUUID();
   const job: Job = { id:randomUUID(), version:0, title:'校对'+index, goal:goal.id, scope:f.scope, goalRevision:goal.revision,
     selection:f.pick, assistant:f.pick, review:false, sources:[], request:randomUUID(), prompt:'核对图纸', phase:'checking',
@@ -696,4 +696,98 @@ for (const independent of [true,false]) test(`生成中插入回执：${independ
   assert.equal(f.store.receipts([receipt.job.id]).length,1);
   assert.equal(f.goals.read(receipt.goal.id).revision,receipt.goal.revision);
   assert.equal(f.calls.length,2);
+});
+
+test('同账号的后台复核和汇报不能占满转述、答复名额；连续交办也给复核机会', async () => {
+  const capacity=botCapacity(), seen:string[]=[];
+  const gates=Array.from({length:4},()=>Promise.withResolvers<void>());
+  const invoke:AssistantPort['generate']=async req=>{
+    seen.push(req.runId);
+    if(req.runId.startsWith('hold'))await gates[Number(req.runId.slice(4))]!.promise;
+    return 'ok';
+  };
+  const call=(runId:string, role='decision', receipt=false)=>capacity(invoke,receipt?'receipt':'user')({runId,
+    accountId:'a',modelId:'m',agentId:'fixture',conversationId:`assistant:${role}:${runId}`,prompt:'',signal:new AbortController().signal});
+  const held=[call('hold0','decision',true),call('hold1','answer',true)];
+  const queued=call('report','answer',true);
+  held.push(call('hold2'),call('hold3','answer'));
+  await turn();
+  assert.deepEqual(seen,['hold0','hold1','hold2','hold3']);
+  const work=['1','2','3','4','5'].map(id=>call(id));
+  gates[0]!.resolve();
+  await Promise.all([...work,queued]);
+  assert.deepEqual(seen.slice(4),['1','2','3','report','4','5']);
+  for(const gate of gates)gate.resolve();
+  await Promise.all(held);
+});
+
+test('复核即使正在占用受限轮次，用户转述也能先保存新工作，复核结束后仍有进展',async t=>{
+  const f=decisionFixture(t), gate=Promise.withResolvers<void>();
+  const receipts=Array.from({length:6},(_,i)=>receiptFor(f,i));
+  for(const r of receipts)assert.ok(r.collect());
+  const reads=new Map(receipts.map(r=>[r.view.id,r.view]));
+  let sends=0;
+  f.port.conversations={read:async (_:string,id:string)=>reads.get(id),readDraft:async()=>{
+    sends++; throw Error('isolated execution');
+  }} as unknown as AssistantPort['conversations'];
+  let checks=0;
+  const generate=f.port.generate;
+  f.port.generate=async request=>{
+    if(!request.prompt.includes('goal_review'))return generate(request);
+    checks++;
+    await gate.promise;
+    return JSON.stringify({verdict:'deliver',retention:'idle',summary:'已核对',notify:false,missingRequired:[]});
+  };
+  t.after(()=>gate.resolve());
+  f.app.start();
+  await until(()=>checks===1);
+  f.app.accept(f.input);
+  await until(()=>f.app.view().jobs.some(j=>j.title==='菜单核查'));
+  assert.equal(checks,1);
+  const decisions=f.calls.filter(r=>r.restricted?.role==='decision');
+  assert.equal(decisions.length,2);
+  assert.notEqual(decisions[0]!.restricted!.visibility,decisions[1]!.restricted!.visibility);
+  gate.resolve();
+  await until(()=>receipts.every(r=>f.store.get(r.job.id).phase==='delivered'));
+  assert.equal(f.store.jobs().length,receipts.length+1);
+  assert.equal(sends,1);
+  assert.ok(checks <= receipts.length+1, 'queued stale reviews must not spend a model turn');
+});
+
+for (const same of [true,false]) test(`复核等待期间新回执只使原目标的证据过期：${same?'同目标':'另一目标'}`, async t=>{
+  const f=decisionFixture(t), a=receiptFor(f), b=receiptFor(f,1,same?a.goal:undefined);
+  assert.ok(a.collect());
+  f.port.conversations={read:async ()=>a.view} as unknown as AssistantPort['conversations'];
+  let checks=0;
+  f.port.generate=async ()=>{
+    checks++;
+    assert.ok(b.collect());
+    return JSON.stringify({verdict:'deliver',retention:'idle',summary:'已核对',notify:false,missingRequired:[]});
+  };
+  await f.app.step();
+  assert.equal(checks,1);
+  assert.equal(f.store.get(a.job.id).phase,same?'checking':'delivered');
+  assert.equal(f.store.get(b.job.id).phase,'checking');
+  assert.equal(f.store.receipts([a.job.id,b.job.id]).length,2);
+});
+
+test('停止实例后不启动排队的回执复核，原始证据仍可读', async t=>{
+  const f=decisionFixture(t), gate=Promise.withResolvers<void>();
+  const receipts=Array.from({length:5},(_,i)=>receiptFor(f,i));
+  for(const r of receipts)assert.ok(r.collect());
+  f.port.conversations={read:async (_:string,id:string)=>receipts.find(r=>r.view.id===id)!.view} as unknown as AssistantPort['conversations'];
+  let calls=0;
+  f.port.generate=async request=>{
+    calls++;
+    await gate.promise;
+    request.signal.throwIfAborted();
+    return '';
+  };
+  const stepping=f.app.step();
+  await until(()=>calls===1);
+  f.app.stop();
+  gate.resolve();
+  await stepping;
+  assert.equal(calls,1);
+  assert.equal(f.store.receipts(receipts.map(r=>r.job.id)).length,receipts.length);
 });

@@ -7,7 +7,8 @@ import type { Event, Input, Job, ExecutionReceipt } from '../domain/assistant.ts
 import { retention, type Metric, applyInstruction, isGoalHint, requireThat } from '../domain/assistant.ts';
 
 /** Only orchestration lives here. Goals and conversation histories have their own owners. */
-export function assistantStore(root: () => string, lane?: 'answer' | 'decision' | 'execution') {
+export function assistantStore(root: () => string, lane?: 'answer' | 'decision' | 'execution', reviewGoal?: string) {
+  requireThat(reviewGoal === undefined || (lane === 'execution' && !!reviewGoal), '复核范围不匹配。');
   // A durable hand-off belongs to exactly one queue. Unanswered inputs must
   // never be visible to a decision, even as a hint about later instructions.
   const queue = lane === 'answer' ? " AND json_extract(body,'$.answered') IS NOT 1"
@@ -40,6 +41,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         CREATE TABLE IF NOT EXISTS assistant_metrics(at INTEGER NOT NULL, body TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS assistant_metrics_time ON assistant_metrics(at);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, version INTEGER, conversation TEXT UNIQUE, body TEXT NOT NULL)`);
+      if (write && lane === 'execution')
+        db.exec("CREATE INDEX IF NOT EXISTS receipts_by_goal ON assistant_receipts(json_extract(body,'$.goal'))");
       if (write) db.exec('BEGIN IMMEDIATE');
       const result = fn(db);
       if (write) db.exec('COMMIT');
@@ -60,9 +63,17 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
   // reply. Only the relay can provide new content to a decision in progress.
   const latestInput = (db: DatabaseSync) =>
     Number(db.prepare('SELECT max(seq) AS n FROM messages WHERE digest IS NOT NULL').get()!.n ?? 0);
-  const stamp = (db: DatabaseSync) => lane === 'answer' ? 0 :
-    (lane === 'decision' ? 0 : latestInput(db)) +
-    (hasReceipts(db) ? Number(db.prepare('SELECT max(rowid) AS n FROM assistant_receipts').get()!.n ?? 0) : 0);
+  // A review consumes evidence from exactly one goal. Keep the input fence
+  // global: an unassigned correction may still change that goal's authority.
+  const stamp = (db: DatabaseSync) => {
+    if (lane === 'answer') return 0;
+    const input = lane === 'decision' ? 0 : latestInput(db);
+    if (!hasReceipts(db)) return input;
+    const latest = reviewGoal === undefined
+      ? db.prepare('SELECT max(rowid) AS n FROM assistant_receipts').get()
+      : db.prepare("SELECT max(rowid) AS n FROM assistant_receipts WHERE json_extract(body,'$.goal')=?").get(reviewGoal);
+    return input + Number(latest!.n ?? 0);
+  };
   function goalRows(db: DatabaseSync, goal: string, before: number, limit: number) {
     return db.prepare(`SELECT m.id,m.seq,m.body FROM messages m
       LEFT JOIN jobs j ON j.id=json_extract(m.body,'$.task')
@@ -589,6 +600,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
+        requireThat(!reviewGoal || reviewGoal === note.goal, '目标复核归属不符。', 409);
         const current = jobs(db).filter((j) => j.goal === note.goal && !j.archived && !j.cancelled && !j.replacedBy);
         if (
           current.length !== observed.length ||

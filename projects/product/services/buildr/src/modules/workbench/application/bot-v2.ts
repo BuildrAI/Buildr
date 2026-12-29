@@ -3,6 +3,7 @@ import { assistantStore } from '../persistence/assistant-store.ts';
 import { answerBatch } from './assistant-reply.ts';
 import { decideBatch } from './assistant-planner.ts';
 import { advance } from './assistant-execution.ts';
+import { reviewGoal, type Host } from './assistant-goal-loop.ts';
 import { blocksGoal } from '../domain/assistant.ts';
 import type { AssistantPort, Job } from './assistant-contract.ts';
 import { botSessions, planningPort } from './bot-sessions.ts';
@@ -22,7 +23,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     const clear = planning ? core.activity('thinking') : undefined;
     try {
       const port = await core.ready();
-      return sessions.bind(planning ? planningPort(port) : port);
+      return planning ? sessions.bind(planningPort(port)) : sessions.bind(port, true);
     } finally {
       clear?.();
     }
@@ -193,8 +194,25 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     watch?.close();
     cancel(id);
   }
+  // Bound snapshots, not receipt collection. A check and a report can overlap;
+  // everyone else waits before taking a possibly stale snapshot or starting
+  // the generation timeout. reviewGoal rechecks the leader and its version.
+  const waiting: Array<() => void> = [];
+  let reviewing = 0;
+  async function review(host: Host, job: Job) {
+    const signal = lifetime.signal;
+    if (reviewing < 2) reviewing++;
+    else await new Promise<void>(resolve => waiting.push(resolve));
+    try {
+      if (!signal.aborted) await reviewGoal({ ...host, store: assistantStore(root, 'execution', job.goal) }, job);
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else reviewing--;
+    }
+  }
   async function progress(job: Job, port?: AssistantPort) {
-    await advance({ store: execution, goals, port: port ?? (await ready()), scopes, names, descriptions }, job);
+    await advance({ store: execution, goals, port: port ?? (await ready()), scopes, names, descriptions }, job, review);
   }
   function wakeJob(id: string) {
     if (!running) return;
@@ -215,7 +233,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         if (!observable(latest)) {
           retire(id);
           changed();
-          syncJobs(false);
+          syncJobs(latest.goal);
           if (decision.inbox().events[0]?.control) wakeLane(decision);
           return;
         }
@@ -224,7 +242,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           changed();
           if (latest.phase === 'queued' || latest.phase === 'checking') dirty.add(id);
           if (decision.inbox().events[0]?.control) wakeLane(decision);
-          if (oldPhase !== latest.phase || latest.phase === 'delivered') syncJobs(false);
+          if (oldPhase !== latest.phase || latest.phase === 'delivered') syncJobs(latest.goal);
         }
         if (
           latest.phase === 'unknown' ||
@@ -239,7 +257,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       wake,
     );
   }
-  function syncJobs(all = true) {
+  function syncJobs(affectedGoal?: string) {
     if (!running) return;
     const jobs = execution.jobs();
     let slots = 4 - jobs.filter((j) => observable(j) && ['sending', 'running', 'unknown'].includes(j.phase)).length;
@@ -249,7 +267,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         continue;
       }
       if (j.phase === 'queued' && !j.conversation && !j.cleanup && slots-- <= 0) continue;
-      if (all || j.phase === 'queued' || j.phase === 'checking') wakeJob(j.id);
+      if (!affectedGoal || j.phase === 'queued' || (j.phase === 'checking' && j.goal === affectedGoal)) wakeJob(j.id);
     }
   }
   // Receipt recovery is bounded to this instance. A second delivery while a
