@@ -578,7 +578,8 @@ test('精简答复只用于无资料、无在办工作的单条消息，稳定�
   assert.ok(calls[1]!.prefix.startsWith(calls[0]!.prefix));
   assert.match(calls[1]!.prefix,/甲问候/);
   assert.match(calls[1]!.turn,/乙问候/);
-  assert.match(calls[2]!.prefix,/在办事项/);
+  assert.doesNotMatch(calls[2]!.prefix,/在办事项/);
+  assert.match(calls[2]!.turn,/在办事项/);
   assert.ok(!calls[2]!.prefix.startsWith(calls[0]!.prefix));
 });
 
@@ -1145,4 +1146,99 @@ test('补办遗漏安全判断时不派发，带错误纠正后只接续原执�
   await f.app.step();
   assert.deepEqual(f.store.jobs().map(j=>[j.phase,j.conversation,j.attempts]),[['queued',r.view.id,1]]);
   assert.equal(calls,2);
+});
+
+test('V2 一次判断交付公开摘要与本轮原文，后续答复和交办都能接上且不重复发布', async t => {
+  const f = decisionFixture(t), r = receiptFor(f);
+  assert.ok(r.collect());
+  f.port.conversations = { read: async () => r.view } as unknown as AssistantPort['conversations'];
+  const summary = '目标尺寸已经核实，详见校对说明。';
+  f.port.generate = async () => JSON.stringify({verdict:'deliver',retention:'idle',summary,publish:'result',
+    readings:[{title:'校对说明',sourceTask:r.job.id}]});
+  await f.app.step();
+  await f.app.step();
+  assert.equal(f.calls.length,1);
+  assert.equal(f.store.get(r.job.id).phase,'delivered');
+  const m = f.store.view().messages.at(-1)!;
+  assert.equal(m.text,summary);
+  assert.deepEqual(m.readings,[{title:'校对说明',markdown:'已核对'}]);
+  assert.equal(f.store.reportHistory(r.goal.id,[r.job.id]).length,1);
+  f.app.accept({...f.input,text:'另外查一下新菜单'});
+  f.port.generate = async () => JSON.stringify({standalone:1,title:'菜单',work:'查看新菜单'});
+  await f.app.step();
+  for(const c of f.calls.slice(1)) assert.ok(c.prompt.includes(summary));
+  assert.equal(f.calls.length,3);
+  assert.equal(f.store.view().messages.filter(m=>m.text===summary).length,1);
+});
+
+for (const variant of ['private','foreign','path','generated','stale']) test(`V2 不把无效回执摘要或预览当成公开答复：${variant}`,async t=>{
+  const f=decisionFixture(t), r=receiptFor(f);
+  assert.ok(r.collect());
+  f.port.conversations={read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate=async()=>{
+    if(variant==='stale')r.view.revision=randomUUID();
+    const ref=variant==='foreign'?{sourceTask:randomUUID()}:variant==='path'?{path:'/not-in-receipt'}:{markdown:'不应重写'};
+    return JSON.stringify({verdict:'deliver',summary:'不应直接发布',retention:'idle',
+      ...(variant==='private'?{}:{publish:'result',readings:variant==='stale'?undefined:[{title:'详情',...ref}]})});
+  };
+  await f.app.step();
+  assert.ok(!f.store.view().messages.some(m=>m.text==='不应直接发布'||m.readings?.length));
+  assert.equal(f.calls.length,variant==='stale'?1:2);
+});
+
+for (const mode of ['milestone','silent','denied']) test(`V2 自主补办不按步骤播报，关键成果只说一次且不作交付：${mode}`,async t=>{
+  const f=decisionFixture(t),r=receiptFor(f);
+  f.app.accept({...f.input,mode:'chat'});await f.app.step();
+  r.job.sources=[f.input.id];assert.ok(r.collect());
+  f.port.conversations={read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  const summary='尺寸已核清，仍缺材料核验。';
+  f.port.generate=async()=>JSON.stringify({verdict:'follow',task:r.job.id,summary,safe:mode!=='denied',brief:'核验材料',
+    publish:mode==='silent'?undefined:'milestone'});
+  await f.app.step();
+  const job=f.store.get(r.job.id);
+  assert.equal(job.phase,mode==='denied'?'blocked':'queued');
+  if(mode!=='denied'){
+    assert.equal(job.lastReport,undefined);
+    assert.equal(f.store.reportHistory(r.goal.id,[r.job.id]).length,0);
+    const run=randomUUID();r.view.run.id=run;
+    assert.ok(f.store.collect({...job,run,phase:'checking',priorRequest:undefined},{task:job.id,goal:job.goal,scope:f.scope,
+      conversation:r.view.id,run,assignment:'核验材料',status:'completed',sources:job.sources,requests:[],steps:[],files:[],final:'材料待核清'}));
+    await f.app.step();
+    assert.equal(f.store.get(job.id).attempts,2);
+  }
+  assert.equal(f.store.view().messages.filter(m=>m.text===summary).length,mode==='milestone'?1:0);
+});
+
+test('同范围新状态只更新尾部，不改写已公开历史，答复和交办均不沿用旧版本', async t=>{
+  const f=decisionFixture(t);
+  const g=f.goals.create({title:'图纸',expected:'复核',status:'active',workspaceIds:[f.scope]});
+  f.port.generate=async()=>JSON.stringify({actions:[],state:[],answerOnly:true});
+  f.app.accept(f.input);await f.app.step();
+  f.goals.update(g.id,{expectedRevision:g.revision,progress:'校对进入第二阶段'});
+  f.app.accept({...f.input,id:randomUUID(),text:'再看看进度'});await f.app.step();
+  assert.equal(f.calls.length,4);
+  for(const i of [0,1]){
+    const a=f.calls[i]!,b=f.calls[i+2]!;
+    assert.ok(b.prompt.startsWith(a.prompt.slice(0,a.restricted!.stablePrefix)));
+    assert.ok(b.prompt.slice(b.restricted!.stablePrefix).includes('校对进入第二阶段'));
+    assert.ok(b.prompt.slice(0,b.restricted!.stablePrefix).includes(f.input.text));
+  }
+});
+
+test('V2 增量直答的新增证据必须对应本任务原文和用户气泡，否则回到整理路径',async t=>{
+  for(const valid of [true,false]){
+    const f=decisionFixture(t), r=receiptFor(f);
+    assert.ok(r.collect());
+    f.port.conversations={read:async()=>r.view} as unknown as AssistantPort['conversations'];
+    f.port.generate=async()=>JSON.stringify({verdict:'deliver',summary:'尺寸已核清。',publish:'result',retention:'keep'});
+    await f.app.step();
+    const job=f.store.get(r.job.id),run=randomUUID();r.view.run.id=run;
+    assert.ok(f.store.collect({...job,run,phase:'checking'},{task:job.id,goal:job.goal,scope:f.scope,
+      conversation:r.view.id,run,assignment:'复核颜色',status:'completed',sources:[],requests:[],steps:[],files:[],final:'新增颜色为蓝色'}));
+    f.port.generate=async()=>JSON.stringify({verdict:'deliver',summary:'新增颜色为蓝色。',publish:'result',retention:'keep',
+      anchors:[{task:valid?job.id:randomUUID(),anchor:'蓝色'}]});
+    await f.app.step();
+    assert.deepEqual(f.calls.map(c=>c.restricted?.role),valid?['decision','decision']:['decision','decision','answer','answer']);
+    assert.equal(f.store.view().messages.some(m=>m.text==='新增颜色为蓝色。'),valid);
+  }
 });

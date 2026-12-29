@@ -51,6 +51,7 @@ export type GenerationUsage = { nativeReusedBytes?:number; timings?:import('../c
 type GenerationInput = ModelLeaseInput & { imageDataUrl?: string; imageDataUrls?: string[]; prompt: string; signal: AbortSignal; reasoningEffort?: string; onUsage?:(usage:GenerationUsage)=>void };
 type TurnTimings = import('../contracts.ts').TurnTimings;
 interface LeaseRecord {
+  usage?: { run: string; record: (value: unknown) => void };
   sample?: { run: string; start: number; timings: TurnTimings };
   view: ModelGatewayLease; input: ModelLeaseInput; tokenHash: string; requests: Map<AbortController,string>; toolSignatures?: Map<string,string>; cancelledRun?:string; streamFailure?:{code:string;message:string;runId:string} }
 
@@ -854,8 +855,9 @@ export class ModelAccessApplication {
     if (account.models.some(model => model.id === modelId)) return undefined;
     return this.providers.get(account.provider)?.legacyModelVariant?.(modelId);
   }
-  async createLease(input: ModelLeaseInput, timings?: TurnTimings): Promise<ModelGatewayLease> {
+  async createLease(input: ModelLeaseInput, timings?: TurnTimings, record?: (value: unknown) => void): Promise<ModelGatewayLease> {
     // Internal observation, never a wire field on a caller-supplied lease.
+    const usage = record && { run: input.runId, record };
     const sample = timings && { run: input.runId, start: performance.now(), timings };
     await this.ready; const account = this.current(input.accountId);
     if(account.sourceEnabled===false)throw new ModelAccessError('model_source_disabled','所选模型来源已停用，请重新启用或选择其他来源。');
@@ -890,6 +892,7 @@ export class ModelAccessApplication {
     if (existing) {
       this.updateRun(identity,input.runId);
       existing.sample = sample;
+      existing.usage = usage;
       existing.input.reasoningEffort = input.reasoningEffort;
       existing.input.serviceTier = input.serviceTier;
       existing.view.offering = structuredClone(offering);
@@ -897,7 +900,7 @@ export class ModelAccessApplication {
     }
     const baseUrl = await this.start(), token = randomBytes(32).toString('base64url'); await this.encryptionKey();
     const view: ModelGatewayLease = { identity, baseUrl: baseUrl + '/v1', apiKey: token, model: `buildr-${identity.slice(0,32)}`, offering: structuredClone(offering), accountId: account.id, accountLabel: account.accountLabel || account.label, provider: account.provider };
-    const lease: LeaseRecord = { sample, view, input: { ...input, expectedIdentity: account.identity }, tokenHash: digest(token), requests: new Map() }; this.leasesByToken.set(lease.tokenHash,lease); this.leasesByIdentity.set(identity,lease); return structuredClone(view);
+    const lease: LeaseRecord = { sample, usage, view, input: { ...input, expectedIdentity: account.identity }, tokenHash: digest(token), requests: new Map() }; this.leasesByToken.set(lease.tokenHash,lease); this.leasesByIdentity.set(identity,lease); return structuredClone(view);
   }
   async generate(input: GenerationInput): Promise<string> {
     input.signal.throwIfAborted();
@@ -1001,6 +1004,7 @@ export class ModelAccessApplication {
       lease.requests.set(controller,binding.runId);
       // Consume at most one sample. A late stream retains its original target.
       const sample = lease.sample?.run === binding.runId ? lease.sample : undefined;
+      const usage = lease.usage?.run === binding.runId ? lease.usage : undefined;
       const timings = sample?.timings;
       if (sample) {
         delete lease.sample;
@@ -1043,9 +1047,12 @@ export class ModelAccessApplication {
         throw upstreamFailure(detail, upstream.status);
       }
       const source = binding.textOnly ? restrictedResponse(upstream, this.providers.get(account.provider)?.transportMetadata,
-        timings && {
-          firstText() { timings.providerFirstTextMs ??= Math.round(performance.now() - sent); },
-          completed() { timings.gatewayMs ??= Math.round(performance.now() - arrived); },
+        {
+          firstText() { if (timings) timings.providerFirstTextMs ??= Math.round(performance.now() - sent); },
+          completed(tokens) {
+            if (timings) timings.gatewayMs ??= Math.round(performance.now() - arrived);
+            usage?.record(tokens);
+          },
         }) : upstream;
       const guarded = guardToolArgumentStream(source, upstreamProtocol, error => {
         if (binding.textOnly) reportFailure(error, 'restricted-stream');
@@ -1116,7 +1123,7 @@ export function createModelAccess(options: ModelAccessOptions) {
     activity: () => application.activity(),
     freezeMetadata: (value = true) => application.freezeMetadata(value),
     generate: (input: GenerationInput) => application.generate(input),
-    leases: { rebindReasoning:(from:string,to:string,value:string)=>application.rebindReasoning(from,to,value), stopRun:(conversationId:string,runId:string)=>application.stopRun(conversationId,runId), streamFailure:(conversationId:string,runId:string)=>application.streamFailure(conversationId,runId), hasActiveRequests:(identity:string)=>application.hasActiveRequests(identity), create: (input:ModelLeaseInput, timings?:TurnTimings) => application.createLease(input,timings), release: (identity:string) => application.release(identity), updateRun:(identity:string,runId:string)=>application.updateRun(identity,runId) },
+    leases: { rebindReasoning:(from:string,to:string,value:string)=>application.rebindReasoning(from,to,value), stopRun:(conversationId:string,runId:string)=>application.stopRun(conversationId,runId), streamFailure:(conversationId:string,runId:string)=>application.streamFailure(conversationId,runId), hasActiveRequests:(identity:string)=>application.hasActiveRequests(identity), create: (input:ModelLeaseInput, timings?:TurnTimings, record?:(value:unknown)=>void) => application.createLease(input,timings,record), release: (identity:string) => application.release(identity), updateRun:(identity:string,runId:string)=>application.updateRun(identity,runId) },
     releaseIdleRuntimes: () => application.releaseIdleRuntimes(),
     close: () => application.close(),
   };

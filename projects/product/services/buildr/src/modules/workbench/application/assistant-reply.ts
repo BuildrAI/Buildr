@@ -92,8 +92,8 @@ export async function publishAnswer(store: AssistantStore, goals: Goals, port: A
           ? '控制和恢复无需新执行模型；需要派发时提醒在模型设置中配置执行模型。'
           : '助手会自动判断是否派发。归属明确时不要要求用户再选空间、模型或重复确认。';
   const ctx = context(store, goals, batch, model, later, names, windows, descriptions);
-  const continuous = route && !ctx.imageDataUrls.length;
-  const simple = continuous && batch.length === 1 && !input.replyTo &&
+  const continuous = store.lane === 'answer' && !ctx.imageDataUrls.length;
+  const simple = continuous && route && batch.length === 1 && !input.replyTo &&
     !input.task && !input.previousTasks && !ctx.data.goals.length && !ctx.data.tasks.length && !ctx.data.receipts.length &&
     !ctx.data.restorable && !ctx.data.instructions.length &&
     !ctx.data.goalHint && !ctx.data.selectedGoal && !batch.some(e => e.reference || e.input?.files || e.input?.file || e.input?.material);

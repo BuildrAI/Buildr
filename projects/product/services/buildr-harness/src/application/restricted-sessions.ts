@@ -15,7 +15,7 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
     models.leases.release(session.identity);
     await connections.releaseGatewayRuntime(session.runtime).catch(() => {});
   }
-  async function generate(connection: string, accountId: string, turn: RestrictedTurn) {
+  async function generate(connection: string, accountId: string, turn: RestrictedTurn, record?: (value: unknown) => void) {
     const { key, run, steerRun } = turn;
     const previous = sessions.get(key);
     if (steerRun) {
@@ -38,7 +38,7 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
         serviceTier: turn.tier,
         reasoningEffort: turn.effort,
         textOnly: true,
-      }, turn.timings);
+      }, turn.timings, record);
       let session = sessions.get(key);
       if (session && session.identity !== lease.identity) {
         await release(key, session);

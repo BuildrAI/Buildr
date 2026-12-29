@@ -26,12 +26,13 @@ function checkItem(item: any) {
 
 /** Never forward a partial, not-yet-validated SSE frame to the native process. */
 export function restrictedResponse(source: Response, discard: readonly string[] = [],
-  observe?: { firstText(): void; completed(): void }): Response {
+  observe?: { firstText(): void; completed(usage?: unknown): void }): Response {
   if (!source.body || !source.headers.get('content-type')?.includes('text/event-stream')) {
     void source.body?.cancel().catch(() => {});
     invalid();
   }
   let buffer = '';
+  let completed = false;
   const encoder = new TextEncoder();
   const stream = source.body.pipeThrough(new TextDecoderStream()).pipeThrough(
     new TransformStream<string, Uint8Array>({
@@ -62,7 +63,10 @@ export function restrictedResponse(source: Response, discard: readonly string[] 
           if (event.type === 'response.output_text.delta' && typeof event.delta === 'string' && event.delta.trim())
             observe?.firstText();
           // Native consumers may close as soon as this frame is delivered.
-          if (event.type === 'response.completed' && event.response?.status === 'completed') observe?.completed();
+          if (!completed && event.type === 'response.completed' && event.response?.status === 'completed') {
+            completed = true;
+            observe?.completed(event.response.usage);
+          }
           next.enqueue(encoder.encode('data: ' + JSON.stringify(event) + '\n\n'));
         }
         if (buffer.length > 8 * 1024 * 1024) invalid();
@@ -73,4 +77,27 @@ export function restrictedResponse(source: Response, discard: readonly string[] 
     }),
   );
   return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
+}
+
+// A native turn may span several provider requests (including a steer). Keep
+// only the provider's counters, never the frame, token estimates or thread totals.
+export function restrictedUsage() {
+  let input = 0, output = 0, cached = 0;
+  let completeInput = true, completeOutput = true, completeCache = true;
+  return {
+    record(usage: unknown) {
+      const u = usage as { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number } } | null;
+      const i = u?.input_tokens, o = u?.output_tokens, c = u?.input_tokens_details?.cached_tokens;
+      if (i !== undefined && Number.isSafeInteger(i) && i > 0) input += i;
+      else completeInput = false;
+      if (o !== undefined && Number.isSafeInteger(o) && o >= 0) output += o;
+      else completeOutput = false;
+      if (c !== undefined && Number.isSafeInteger(c) && c >= 0 && i !== undefined && c <= i) cached += c;
+      else completeCache = false;
+    },
+    read() {
+      if (!completeInput || !input || !Number.isSafeInteger(input)) return {};
+      return { input, cached: completeCache ? cached : undefined, output: completeOutput && Number.isSafeInteger(output) ? output : undefined };
+    },
+  };
 }

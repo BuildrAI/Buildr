@@ -1,3 +1,4 @@
+import { restrictedUsage } from '../model-access/restricted-responses.ts';
 import { restrictedSessions } from './restricted-sessions.ts';
 import { imageBytes } from '../domain/attachment-intake.ts';
 import { HarnessSystemPromptSettings } from './system-prompt.ts';
@@ -353,12 +354,13 @@ export function createAgentService(options: AgentServiceOptions) {
         return connections.useProgram(harnessId, async () => {
           try {
             const timings: import('../contracts.ts').TurnTimings = {};
+            const tokens = restrictedUsage();
             let nativeReusedBytes: number | undefined;
             const text = await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
               effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun, timings,
               stablePrefix: visibility && !steerRun ? restricted.stablePrefix : undefined,
-              onReuse: bytes => { nativeReusedBytes = bytes; } });
-            try { request.onUsage?.({timings,nativeReusedBytes}); } catch { /* observer failure is not a failed turn */ }
+              onReuse: bytes => { nativeReusedBytes = bytes; } }, tokens.record);
+            try { request.onUsage?.({timings,nativeReusedBytes,...tokens.read()}); } catch { /* observer failure is not a failed turn */ }
             return text;
           } catch (error) {
             diagnostics({event:'restricted-session-failed',provider:model.provider,runId:request.runId,phase:role,code:diagnosticCode(error)});

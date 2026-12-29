@@ -142,11 +142,12 @@ test('受限轮次的观察、精确中断、追加绑定和关闭不跨角色',
   const session = openRestrictedSession('bot','decision', new AbortController().signal);
   const states: string[] = [];
   session.subscribe(state => states.push(state.phase));
-  const input = { runId: 'one', conversationId: 'assistant:decision:one', signal:new AbortController().signal,
+  const input = { onUsage() {}, runId: 'one', conversationId: 'assistant:decision:one', signal:new AbortController().signal,
     restricted: {instance:'bot',role:'decision',visibility:'a'.repeat(64)} } as any;
   const running = session.startTurn(async req => {
     if (req.restricted?.steerRun) {
       assert.equal(req.restricted.visibility,input.restricted.visibility);
+      assert.equal(req.onUsage,undefined);
       return `accepted:${req.runId}`;
     }
     return new Promise((_,reject) => req.signal.addEventListener('abort', () => reject(Error('stopped'))));
@@ -196,4 +197,20 @@ test('受限流按合规的完成帧计时，不等待连接关闭，也不接�
   await reader.cancel();
   await assert.rejects(restrictedResponse(new Response(frame([{type:'function_call'}]),{headers}),[],observe).text());
   assert.equal(finished,1);
+});
+
+import { restrictedUsage } from '../../src/model-access/restricted-responses.ts';
+test('原生网关只计当前请求的合规完成帧，跨追加按实际输入加权且不猜缺失值', async () => {
+  const usage = restrictedUsage();
+  async function emit(input: number, cached?: number) {
+    const frame = JSON.stringify({type:'response.completed',response:{status:'completed',output:[],usage:{input_tokens:input,output_tokens:6,input_tokens_details:{cached_tokens:cached}}}});
+    const source = new Response(`data: ${frame}\n\ndata: ${frame}\n\n`, {headers:{'content-type':'text/event-stream'}});
+    await restrictedResponse(source, [], {firstText(){}, completed:usage.record}).text();
+  }
+  assert.deepEqual(usage.read(),{});
+  await emit(100,0); await emit(300,240);
+  assert.deepEqual(usage.read(),{input:400,cached:240,output:12});
+  await emit(150);assert.equal(usage.read().cached,undefined);
+  const invalid = restrictedUsage();invalid.record({input_tokens:100,input_tokens_details:{cached_tokens:101}});
+  assert.equal(invalid.read().cached,undefined);
 });

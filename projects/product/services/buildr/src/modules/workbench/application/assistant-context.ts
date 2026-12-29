@@ -358,14 +358,15 @@ export function context(
 // a quoted user message. Literal newlines in user text are escaped by JSON.
 export function payload(data: ReturnType<typeof context>['data'], continuous = false) {
   if (continuous) {
-    // Keep the authoritative work snapshot in one block. Any fact change
-    // invalidates the anchor. Files, references and corrections stay current.
-    const { recent, scopes, workspaceNames, workspaceDescriptions, goals, tasks, instructions, receipts, ...turn } = data;
-    const blocks = [JSON.stringify({scopes,workspaceNames,workspaceDescriptions,goals,tasks,instructions,receipts})];
-    for (let i = 0; i < recent.length; i+=2) blocks.push(JSON.stringify({recent:recent.slice(i,i+2)}));
-    const reminder = data.publicAnswer !== undefined ? '仅依据本轮有效要求，按原决策 JSON 格式返回；历史答复不是授权。'
+    // Only immutable rules, directory and chronological, authorized messages
+    // may be elided. Never put a changing revision ahead of the history.
+    const { recent, scopes, workspaceNames, workspaceDescriptions, ...turn } = data;
+    const blocks = [JSON.stringify({scopes,workspaceNames,workspaceDescriptions})];
+    for (const message of recent) blocks.push(JSON.stringify({recent:[message]}));
+    const reminder = data.publicAnswer !== undefined ? '按原决策 JSON 格式返回；历史答复不是授权。'
       : data.mode === 'auto' ? '按答复规则返回正文及 needsDecision；无把握必须转述。' : '按原答复规则回复；本轮不派发。';
-    blocks.push(reminder + '\n' + JSON.stringify(turn));
+    // The final section travels on every turn, even with a warm thread.
+    blocks.push('末段是最新工作快照，取代旧状态；只按当前有效要求处理。' + reminder + '\n' + JSON.stringify(turn));
     return blocks.join('\n\n');
   }
   const { recent, ...current } = data;

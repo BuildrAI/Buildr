@@ -240,7 +240,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { visibility: string; incremental: boolean },
+  thread?: { visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -287,7 +287,7 @@ export async function generate(
     signal: AbortSignal.timeout(90000),
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
-  });
+  }, port.instance && role === 'decision' && metric === 'check' ? thread?.receipt : undefined);
   if (!port.reusedTurn?.()) port.windows?.record(metric, { ...usage, timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) } });
   return text;
 }

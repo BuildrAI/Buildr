@@ -58,7 +58,8 @@ export function openRestrictedSession(instance: string, role: Role, lifetime: Ab
         return 'not-active';
       const { request, generate } = active;
       const result = await generate({
-        ...request, runId, prompt, conversationId: `assistant:${role}:${runId}`,
+        // Only the main turn reports usage. The steer is an acknowledgement.
+        ...request, runId, prompt, onUsage: undefined, conversationId: `assistant:${role}:${runId}`,
         restricted: { ...request.restricted!, steerRun: expectedRun },
       });
       if (result === 'not-active') return result;

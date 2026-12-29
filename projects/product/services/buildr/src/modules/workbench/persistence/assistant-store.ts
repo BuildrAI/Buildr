@@ -667,7 +667,11 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         for (const job of updates) save(db, job);
         if (note.text) {
           // Do not commit a job's feedback pointer if the corresponding result was not inserted.
-          requireThat(append(db, note).changes, '答复已变化。', 409);
+          // A follow-up may share an earlier milestone. INSERT OR IGNORE and
+          // the job transition are one transaction; no delivery pointer uses it.
+          const milestone = reviewGoal && note.role === 'assistant' && !reported.length && note.quoteId &&
+            note.id === `milestone:${reviewGoal}:${note.quoteId}` && updates.some(j => j.phase === 'queued');
+          requireThat(append(db, note).changes || milestone, '答复已变化。', 409);
           if (note.archiveCount !== undefined) append(db, {
             role: 'notice', visible: !!note.requestedArchive, confirmation: !!note.requestedArchive, goal: note.goal, task: note.task,
             noticeSummary: note.requestedArchive ? `已归档目标「${note.requestedArchive}」。` : undefined,

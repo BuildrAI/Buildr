@@ -70,9 +70,9 @@ function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
   if (u.reset) { s.resets++; reason('transportWindowMiss'); }
   if (u.output === undefined) s.outputMissing++;
   else s.output += u.output;
-  if (u.input === undefined) { s.inputMissing++; s.cacheMissing++; return; }
+  if (u.input === undefined || !Number.isSafeInteger(u.input) || u.input <= 0) { s.inputMissing++; s.cacheMissing++; return; }
   s.input += u.input;
-  if (u.cached === undefined || u.cached > u.input) { s.cacheMissing++; return; }
+  if (u.cached === undefined || !Number.isSafeInteger(u.cached) || u.cached < 0 || u.cached > u.input) { s.cacheMissing++; return; }
   s.reportedInput += u.input;
   s.cached += u.cached;
 }
