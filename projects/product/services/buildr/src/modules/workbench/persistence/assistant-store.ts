@@ -443,7 +443,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       }));
     },
     batch(
-      expected: number,
+      expected: number | 'standalone',
       events: Event[],
       done: boolean,
       work: () => Job[],
@@ -452,7 +452,14 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       multiGoal = false,
     ) {
       return use(true, (db) => {
-        if (stamp(db) !== expected) return false;
+        // Only an explicitly independent new goal has no receipt dependencies.
+        // Its durable relay and generation claim are still mandatory under lock.
+        if (expected === 'standalone') {
+          const event = events[0];
+          requireThat(lane === 'decision' && done && events.length === 1 && event?.inFlight &&
+            !event.steering && !event.control && !event.input?.goal && !event.input?.task &&
+            !held.length && !multiGoal && !note, '独立分工的转述范围已变化。', 409);
+        } else if (stamp(db) !== expected) return false;
         requireThat(events.every(e => e.role === 'user'), '只能处理用户输入。');
         if (note) checkAnswer(note);
         // work() can mutate the independent goal store. Check every pending

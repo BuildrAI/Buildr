@@ -589,3 +589,111 @@ test('V2 活动可按需附带同一实例的公开状态，旧客户端只收�
   assert.equal(socket.listenerCount('close'), 0);
   bots.stop();
 });
+
+import type { AssistantPort, Job } from '../../src/modules/workbench/application/assistant-contract.ts';
+
+function decisionFixture(t: TestContext, spaces = 1) {
+  const { root } = setup(t), scope = randomUUID(), id = randomUUID();
+  const scopes = [scope, ...Array.from({length: spaces - 1}, () => randomUUID())];
+  const goals = createDevelopmentWorkbench(() => root);
+  const store = assistantStore(() => root, 'execution');
+  const pick = { model: 'a::m', identity: 'identity', connection: 'runtime' };
+  const calls: Parameters<AssistantPort['generate']>[0][] = [];
+  const port = {
+    catalog: async () => ({ models: [{id:pick.model, accountId:'a', modelId:'m', accountIdentity:pick.identity, available:true, provider:'example'}] }),
+    connections: { list: async () => ({ connections: [{id:pick.connection, enabled:true, configPath:'fixture',
+      capabilities:{text:true, restrictedSessions:{providers:['example'],steer:true}}}] }) },
+    conversations: {},
+    generate: async () => JSON.stringify({standalone:1, title:'菜单核查', work:'只读核查菜单并给出结论'}),
+  } as unknown as AssistantPort;
+  const app = createBotV2(id, () => root, goals, () => scopes, async () => ({...port,
+    async generate(request) {
+      calls.push(request);
+      if (request.restricted?.role === 'answer') return '{"text":"我会核对。","needsDecision":true}';
+      return port.generate(request);
+    },
+  }), () => Object.fromEntries(scopes.map((s,i) => [s,'空间'+i])));
+  t.after(() => app.stop());
+  const input = {...message('核对菜单，不修改。'), mode:'auto' as const, routing:'task' as const, assistant:pick, executor:pick};
+  return {app, store, goals, pick, input, scope, scopes, calls, port};
+}
+
+test('V2 单项分工只需一次决策，原话原样交给所选执行模型并保留为有效要求', async t => {
+  const {app, store, goals, pick, input, scope, calls} = decisionFixture(t);
+  app.accept(input);
+  await app.step();
+  assert.deepEqual(calls.map(r => r.restricted?.role), ['answer','decision']);
+  assert.match(calls[1]!.prompt, /standalone/);
+  assert.match(calls[1]!.prompt, /我会核对/);
+  assert.equal(app.view().pending, 0);
+  const jobs = store.jobs();
+  assert.equal(jobs.length, 1);
+  const job = jobs[0]!;
+  assert.equal(job.phase, 'queued');
+  assert.equal(job.scope, scope);
+  assert.deepEqual(job.selection, pick);
+  assert.deepEqual(job.sources, [input.id]);
+  assert.ok(job.prompt.includes(input.text));
+  assert.equal(goals.read(job.goal).expected, job.assignment);
+  assert.deepEqual(store.instructions(job.goal), [input.text]);
+});
+
+test('多个空间只接受明确身份，任务和目标绑定仍由宿主核对', async t => {
+  const {app, input, port, scopes, store, goals} = decisionFixture(t, 2);
+  const old = goals.create({title:'已有工作',expected:'保持原样',workspaceIds:scopes,status:'active'});
+  port.generate = async () => JSON.stringify({standalone:scopes[1], title:'菜单核查', work:'只读核查菜单'});
+  app.accept(input);
+  await app.step();
+  assert.equal(store.jobs()[0]!.scope, scopes[1]);
+  assert.notEqual(store.jobs()[0]!.goal, old.id);
+  assert.equal(goals.read(old.id).revision, old.revision);
+});
+
+for (const example of ['ambiguous', 'foreign', 'mixed', 'missing', 'pinned', 'batch'] as const) {
+  test(`独立分工不能绕过完整决定或扩大范围：${example}`, async t => {
+    const {app, goals, input, port, store, scope} = decisionFixture(t, example === 'ambiguous' ? 2 : 1);
+    const old = goals.create({title:'旧目标',expected:'不改变',workspaceIds:[scope],status:'active'});
+    port.generate = async () => JSON.stringify({standalone:example === 'foreign' ? randomUUID() : 1,
+      title:'核查',work:example === 'missing' ? '' : '检查', ...(example === 'mixed' ? {actions:[]} : {})});
+    app.accept({...input, ...(example === 'pinned' ? {goal:old.id, goalRevision:old.revision} : {})});
+    if (example === 'batch') app.accept({...input, id:randomUUID()});
+    await app.step();
+    assert.equal(store.jobs().length,0);
+    assert.equal(goals.list({status:'open'}).tasks.length,1);
+    assert.equal(goals.read(old.id).revision,old.revision);
+  });
+}
+
+function receiptFor(f:ReturnType<typeof decisionFixture>, index = 0) {
+  const goal = f.goals.create({title:'图纸'+index,expected:'核对图纸',status:'active',workspaceIds:[f.scope]});
+  const conversation=randomUUID(), run=randomUUID(), revision=randomUUID();
+  const job: Job = { id:randomUUID(), version:0, title:'校对'+index, goal:goal.id, scope:f.scope, goalRevision:goal.revision,
+    selection:f.pick, assistant:f.pick, review:false, sources:[], request:randomUUID(), prompt:'核对图纸', phase:'checking',
+    requests:[], links:[], attempts:0, closings:0, failures:0, updated:Date.now(), lastSequence:0, conversation,run,revision };
+  const view = { id:conversation, workspaceId:f.scope,revision,requests:[],entries:[],run:{id:run,status:'completed',accepted:true,tools:[]} };
+  const collect=()=>f.store.collect(job,{task:job.id, goal:goal.id,scope:f.scope,conversation,run,
+    assignment:job.title,status:'completed',sources:[],requests:[],final:'已核对',steps:[],files:[]});
+  return {job,goal,view,collect};
+}
+
+for (const independent of [true,false]) test(`生成中插入回执：${independent?'独立分工照常保存':'不使用涉及原目标的过期决定'}`,async t=>{
+  const f=decisionFixture(t), receipt=receiptFor(f);
+  f.port.generate=async()=>{
+    assert.ok(receipt.collect());
+    return JSON.stringify(independent ? {standalone:1,title:'菜单',work:'核查菜单'} : {
+      actions:[{kind:'new', goal:receipt.goal.id, scope:f.scope, title:'图纸',expected:'核对图纸',brief:'补查'}],
+      state:[{goal:receipt.goal.id,revision:receipt.goal.revision,next:'active'}],
+    });
+  };
+  f.app.accept(f.input);
+  await f.app.step();
+  const queued=f.store.jobs().filter(j=>j.phase==='queued');
+  assert.equal(queued.length,independent?1:0);
+  if(independent){
+    assert.notEqual(queued[0]!.goal,receipt.goal.id);
+    assert.equal(f.app.view().pending,0);
+  }
+  assert.equal(f.store.receipts([receipt.job.id]).length,1);
+  assert.equal(f.goals.read(receipt.goal.id).revision,receipt.goal.revision);
+  assert.equal(f.calls.length,2);
+});
