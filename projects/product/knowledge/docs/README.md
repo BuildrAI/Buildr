@@ -18,6 +18,7 @@
 | --- | --- |
 | 怎样接续工作、判断成果并保留方法？ | [从讨论到交付](architecture/task-system.md) · [技能（Skill）体系](architecture/buildr-skill-system.md) · [知识维护](architecture/knowledge-maintenance.md) |
 | 助手如何跨空间协作？为什么能执行的账号不一定能主聊？ | [Buildr Agent Bot：一个助手，多个目标](flows/development-bot-handoff.md) |
+| 助手怎样一边答复一边组织工作？ | [Agent Bot V2：从一段主聊到多项工作的产品与架构](architecture/agent-bot-v2.md) |
 | 如何分开两段工作？改口后去哪里确认结果？ | [Agent Bot V2：交办后改口，助手怎样接着做？](flows/agent-bot-v2.md) |
 | 怎样管理外部系统账号并执行专业操作？ | [外部系统连接](architecture/external-connections.md) |
 | Buildr 怎样接入 Codex、DSH、Qoder，并复用统一模型生成提交说明？ | [接入方式与职责](architecture/agent-integration.md) · [提交说明怎样生成](architecture/agent-integration-generation.md) |

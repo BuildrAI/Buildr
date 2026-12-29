@@ -78,6 +78,10 @@ documentSections:
         title: "Buildr Agent Bot：一个助手，多个目标"
         summary: "看助手如何跨空间分工，区分主聊模型和执行器，了解现有限制、领域化目标工作台与后验式工作方法。"
       - location: scope
+        path: knowledge/docs/architecture/agent-bot-v2.md
+        title: "Agent Bot V2：从一段主聊到多项工作的产品与架构"
+        summary: "从交办到交付，理解助手实例、目标、双队列、原生会话、工具隔离与异常恢复。"
+      - location: scope
         path: knowledge/docs/flows/agent-bot-v2.md
         title: "Agent Bot V2：交办后改口，助手怎样接着做？"
         summary: "通过一次交办、改口和切换助手，区分消息确认、决策追加与实际写入。"
@@ -914,6 +918,12 @@ artifacts:
     path: knowledge/docs/flows/development-bot-handoff.md
     objects: [bot-development-mode]
     sources: [assistant-product-spec, assistant-planning, assistant-model-selection, model-single-generation-source, antigravity-model-source, assistant-window-input, workbench-session-continuity-spec, development-workbench-application, assistant-coordination, assistant-surface, bot-handoff-delivery-spec]
+  - id: agent-bot-v2-architecture
+    title: Agent Bot V2：从一段主聊到多项工作的产品与架构
+    kind: document
+    path: knowledge/docs/architecture/agent-bot-v2.md
+    objects: [bot-development-mode]
+    sources: [bot-v2-spec, assistant-product-spec, bot-v2-scheduler, bot-v2-sessions, assistant-planning, assistant-model-selection, bot-v2-thread, bot-v2-guard]
   - id: agent-bot-v2-flow
     title: Agent Bot V2：交办后改口，助手怎样接着做？
     kind: document
@@ -1646,6 +1656,16 @@ sources:
     kind: spec
     path: openspec/specs/agent-bot/spec.md
     summary: 目标与执行任务的关系、授权范围、跟进及交付边界。
+  - id: bot-v2-thread
+    title: Codex 受限原生线程
+    kind: code
+    path: services/buildr-harness/src/executors/codex/restricted.ts
+    summary: 核对临时线程、只读策略、追加轮次与最终结果。
+  - id: bot-v2-guard
+    title: 受限模型请求与返回过滤
+    kind: code
+    path: services/buildr-harness/src/model-access/restricted-responses.ts
+    summary: 清理工具声明并核对流式事件与输出项。
   - id: bot-v2-spec
     title: V2 实例、转述与受限会话
     kind: spec
