@@ -165,7 +165,7 @@ export function assistantCore(
       ...jobs.filter(j => j.requests.length).map(j => j.goal),
     ])]);
     return {
-      messages: messages.map(({ input, lastError: _lastError, ...event }) => ({
+      messages: messages.map(({ input, lastError: _lastError, inFlight: _inFlight, ...event }) => ({
         ...event,
         // A quoted goal belongs to the input even if planning fails or routes elsewhere.
         goalReference: input?.goal ? { id: input.goal, revision: input.goalRevision, title: titles.get(input.goal) } : undefined,

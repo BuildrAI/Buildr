@@ -1,5 +1,5 @@
 import { quotedCancellation, beginControl, settleControl, controlIntent, type Control } from './assistant-control.ts';
-import { localOnly, publishAnswer, planFailure } from './assistant-reply.ts';
+import { localOnly, publishAnswer, planFailure, recoverGeneration, checkpoint } from './assistant-reply.ts';
 import { applyRestore, type Restore } from './assistant-restore.ts';
 import { buildMainDispatchPrompt } from './assistant-dispatch-prompt.ts';
 import {
@@ -340,6 +340,7 @@ async function processWork(
     });
     return;
   }
+  if (store.lane && !first.control && recoverGeneration(store, stamp, events)) return;
   if (first.control) {
     return settleControl(store, goals, control, first, stamp, next => {
       const job = store.get(next.id);
@@ -391,7 +392,7 @@ async function processWork(
     const donePlanning = port.activity?.('decision');
     const result = jsonResult(
       (await generate(
-        port,
+        checkpoint(port, store, stamp, batch),
         model,
         input.assistant,
         'decision',

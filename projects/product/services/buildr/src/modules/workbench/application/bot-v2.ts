@@ -131,6 +131,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         if (store === answer) await answerBatch(store, goals, port, names(), descriptions());
         else await decideBatch(store, goals, port, app.restore, app.control, names(), descriptions());
         if (!running) return;
+        if (store === answer) later('relay', 1500, reconcileDelivery);
         const next = store.inbox().events[0];
         changed();
         if (store === answer && next?.id !== first.id) {
@@ -250,6 +251,15 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       if (all || j.phase === 'queued' || j.phase === 'checking') wakeJob(j.id);
     }
   }
+  // Receipt recovery is bounded to this instance. A second delivery while a
+  // consumer is running is handled by its dirty flag, never a parallel turn.
+  function reconcileDelivery() {
+    if (!running) return;
+    for (const store of [answer, decision]) {
+      const key = store.lane!;
+      if (!active.has(key) && !alarms.has(key) && store.inbox().events.length) wakeLane(store);
+    }
+  }
   function wake() {
     if (!running) return;
     wakeLane(answer);
@@ -258,7 +268,13 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   }
   return {
     ...app,
+    view(before?: number) {
+      const state = app.view(before);
+      if (state.pending && running) reconcileDelivery();
+      return state;
+    },
     accept(input: Parameters<typeof app.accept>[0]) {
+      later('delivery', 1500, reconcileDelivery);
       const receipt = app.accept(input);
       wakeLane(answer);
       return receipt;

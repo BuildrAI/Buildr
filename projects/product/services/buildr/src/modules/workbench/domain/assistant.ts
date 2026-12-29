@@ -68,6 +68,7 @@ export type Event = {
   forwardedAt?: number;
   relay?: string;
   steering?: string;
+  inFlight?: string;
 };
 export type ExecutionReceipt = {
   // Observation time, not the time the model produced the answer. Absent on older receipts.

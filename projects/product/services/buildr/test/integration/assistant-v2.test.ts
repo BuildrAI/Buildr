@@ -373,3 +373,38 @@ test('旧决策仍运行时问候独立结算，不追加也不等决策',async 
   gate.resolve();await until(()=>!app.view().pending);
   assert.deepEqual(calls,['answer','decision','answer']);
 });
+
+for (const lane of ['answer','decision'] as const) test(`重启遇到未确认的${lane}请求：只结算原批，不重放，也不吞新输入`, async t => {
+  const {root,send,calls,app}=routed(t,()=>'{"text":"新答复","needsDecision":false}');
+  send('原请求');
+  const out=assistantStore(()=>root,'answer');
+  if(lane==='decision') {
+    const {stamp,events}=out.inbox();events[0]!.answered=true;
+    assert.ok(out.batch(stamp,events,false,()=>[],{text:'转述'}));
+  }
+  const store=assistantStore(()=>root,lane);
+  const {stamp,events}=store.inbox();
+  assert.ok(store.claimGeneration(stamp,events,randomUUID()));
+  assert.equal(store.claimGeneration(stamp,events,randomUUID()),false);
+  app.start(); await until(()=>!app.view().pending);
+  assert.deepEqual(calls,[]);
+  assert.match(app.view().messages.at(-1)!.text,/未确认/);
+  send('新消息'); await until(()=>!app.view().pending);
+  assert.deepEqual(calls,['answer']);
+});
+test('消息落盘后漏唤醒，查看当前实例能补偿，重复读取不会重放',async t=>{
+  const {root,app,calls}=routed(t,()=>'正常答复');
+  app.start(); await turn();
+  const other=createAssistant(()=>root,createDevelopmentWorkbench(()=>root),()=>[],async()=>{throw Error('offline');});
+  other.accept(message('孤立事件'));
+  assert.equal(app.view().pending,1);
+  app.view(); app.view();
+  await until(()=>!app.view().pending);
+  assert.deepEqual(calls,['answer']);
+});
+test('模型超时没有失败回执时不自动补发', async t=>{
+  const {send,app,calls}=routed(t,()=>{throw new DOMException('timeout','TimeoutError');});
+  send('工作要求'); await app.step(); await app.step();
+  assert.deepEqual(calls,['answer']);assert.equal(app.view().pending,0);
+  assert.match(app.view().messages.at(-1)!.text,/未确认/);
+});

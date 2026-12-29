@@ -417,6 +417,22 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     restoreResult(message: string, goal: string, text: string) {
       use(true, db => append(db, { id: `restore:${message}`, role: 'notice', visible: true, goal, text, quoteId: message }));
     },
+    // Commit before crossing the process boundary. A crash after this point
+    // is ambiguous, never proof that a new turn may be sent.
+    claimGeneration(expected: number, events: Event[], run: string) {
+      requireThat(lane === 'answer' || lane === 'decision', '只能登记答复或决策轮。');
+      const claimed = use(true, db => {
+        if (stamp(db) !== expected) return false;
+        const available = db.prepare(`SELECT 1 FROM messages WHERE id=? AND pending=1${queue}
+          AND json_extract(body,'$.inFlight') IS NULL AND json_extract(body,'$.steering') IS NULL`);
+        if (!events.every(event => available.get(event.id))) return false;
+        const claim = db.prepare(`UPDATE messages SET body=json_set(body,'$.inFlight',?) WHERE id=?`);
+        for (const event of events) claim.run(run, event.id);
+        return true;
+      });
+      if (claimed) for (const event of events) event.inFlight = run;
+      return claimed;
+    },
     inbox() {
       return use(false, (db) => ({
         stamp: stamp(db),
@@ -441,8 +457,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         if (note) checkAnswer(note);
         // work() can mutate the independent goal store. Check every pending
         // message under the write lock before permitting that side effect.
-        const pending = db.prepare(`SELECT 1 FROM messages WHERE id=? AND pending=1${queue}`);
-        if (events.some((event) => !pending.get(event.id))) return false;
+        const pending = db.prepare(`SELECT 1 FROM messages WHERE id=? AND pending=1${queue} AND json_extract(body,'$.inFlight') IS ?`);
+        if (events.some((event) => !pending.get(event.id, event.inFlight ?? null))) return false;
         for (const job of held) save(db, job);
         const created = work();
         const targets = new Set(created.map((j) => j.goal));
@@ -457,6 +473,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
             `answer:${events[0]!.id}`,
           );
         }
+        const clearClaim = done || note || events[0]?.control || (events[0]?.lastError && !events[0]?.steering);
         if (lane === 'answer' && !done && note && events[0]?.answered) {
           for (const event of events) { event.answered = true; event.forwardedAt = Date.now(); event.relay = events[0]!.id; }
         }
@@ -464,7 +481,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           requireThat(
             event.role === 'user' && db
               .prepare('UPDATE messages SET body=?,pending=? WHERE id=? AND pending=1')
-              .run(JSON.stringify(event), done ? 0 : 1, event.id).changes,
+              .run(JSON.stringify(clearClaim && event.inFlight ? { ...event, inFlight: undefined } : event), done ? 0 : 1, event.id).changes,
             '消息已处理。',
             409,
           );
