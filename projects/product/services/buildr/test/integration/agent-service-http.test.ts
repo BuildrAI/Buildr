@@ -755,12 +755,14 @@ test('draft image HTTP is authenticated and never creates a conversation or bind
   response=await fetch(endpoint+'/attachments/'+original.id,{headers:readHeaders});assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'video/mp4');assert.deepEqual(Buffer.from(await response.arrayBuffer()),recording);
   response=await fetch(endpoint+'/attachments/'+original.id,{method:'DELETE',headers:{...readHeaders,origin:url,'content-type':'application/json'},body:JSON.stringify({expectedRevision:video.revision})});assert.equal(response.status,200);assert.deepEqual((await response.json()).images,[]);
   response=await fetch(endpoint,{headers:readHeaders});let documents=await response.json();
-  for(let i=0;i<9;i++) {
+  for(let i=0;i<20;i++) {
     response=await fetch(endpoint+'/attachments',{method:'POST',headers:{...headers,'content-type':'text/markdown','x-buildr-image-name':encodeURIComponent(`说明${i}.md`),'x-buildr-draft-revision':documents.revision},body:'# 文档'});
     assert.equal(response.status,201);documents=await response.json();
   }
-  assert.equal(documents.images.length,9);
-  response=await fetch(endpoint+'/attachments',{method:'POST',headers:{...headers,'content-type':'text/markdown','x-buildr-image-name':'ten.md','x-buildr-draft-revision':documents.revision},body:'extra'});assert.equal(response.status,413);
+  assert.equal(documents.images.length,20);
+  response=await fetch(endpoint+'/attachments',{method:'POST',headers:{...headers,'content-type':'text/markdown','x-buildr-image-name':'overflow.md','x-buildr-draft-revision':documents.revision},body:'extra'});assert.equal(response.status,413);
+  const retained=await (await fetch(endpoint,{headers:readHeaders})).json();
+  assert.deepEqual(retained.images,documents.images);
   response=await fetch(endpoint+'/attachments/'+documents.images[0].id,{headers:readHeaders});assert.equal(response.status,200);
   assert.match(response.headers.get('content-disposition')!,/^attachment;/);assert.equal(await response.text(),'# 文档');
   assert.equal(fs.existsSync(path.join(base,'agent-profile/agent-service/conversations.sqlite')),false);

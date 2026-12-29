@@ -433,3 +433,24 @@ test('同一账号前台连续排满仍能让后台推进，两个类别各自�
   assert.deepEqual(seen.slice(4),['1','2','3','work','4','5']);
   for(const gate of gates)gate.resolve();await Promise.all(active);
 });
+
+test('没有上下文的继续：已问过归属时不再补系统通知',async t=>{
+  const {root}=setup(t),scope=randomUUID(),calls:string[]=[];
+  const pick={model:'a::m',identity:'identity',connection:'generic'};
+  const app=createBotV2(randomUUID(),()=>root,createDevelopmentWorkbench(()=>root),()=>[scope],async()=>({
+    catalog:async()=>({models:[{id:pick.model,accountId:'a',modelId:'m',accountIdentity:'identity',available:true}]}),
+    connections:{list:async()=>({connections:[{id:pick.connection,enabled:true,configPath:'fixture',capabilities:{text:true}}]})},
+    conversations:{},generate:async(req:any)=>{
+      calls.push(req.conversationId.split(':')[1]);
+      if(calls.length===1) return '{"text":"请问继续哪一项工作？","needsDecision":true}';
+      if(calls.length===2){
+        assert.deepEqual(JSON.parse(req.prompt.split('\n').at(-1)).scopes,[scope]);
+        return '{"actions":[],"question":"请指明工作","state":[]}';
+      }
+      return '-';
+    },
+  }) as any);
+  t.after(()=>app.stop());app.accept({...message('继续'),mode:'auto',scopes:[scope],assistant:pick,executor:pick});
+  await app.step();assert.deepEqual(calls,['answer','decision','answer']);
+  assert.deepEqual(app.view().messages.map(m=>m.role),['user','assistant']);assert.equal(app.view().pending,0);
+});

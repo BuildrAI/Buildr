@@ -235,7 +235,7 @@ export async function generate(
   model: CatalogModel,
   pick: Selection,
   role: 'answer' | 'decision' | 'check',
-  prompt: string,
+  compose: string | ((session: boolean) => string),
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
@@ -247,6 +247,7 @@ export async function generate(
   });
   requireThat(!route.reason, route.reason ?? '', 409);
   port.onSteerSupport?.(route.steer);
+  const prompt = typeof compose === 'string' ? compose : compose(route.mode === 'restricted');
   const runId = crypto.randomUUID();
   requireThat(Buffer.byteLength(prompt) <= modelBudget(model), '主聊上下文超出模型容量，未派发。', 409);
   const key = channel

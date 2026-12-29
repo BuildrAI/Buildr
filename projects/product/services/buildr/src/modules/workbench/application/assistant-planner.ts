@@ -396,8 +396,8 @@ async function processWork(
         model,
         input.assistant,
         'decision',
-        rules + '\n' + plan + '\n' + decision.stateRule + loadGoalCloseoutRules() + '\n' +
-          (decision.data.restorable ? restoreRules : '') + payload(decision.data, continuous),
+        session => rules + '\n' + plan + '\n' + decision.stateRule + loadGoalCloseoutRules() + '\n' +
+          (decision.data.restorable ? restoreRules : '') + payload(decision.data, continuous && session),
         decision.imageDataUrls,
         decision.channel, 'decision', continuous ? {visibility:decision.visibility} : undefined,
       ).finally(donePlanning)).raw,
@@ -660,7 +660,7 @@ async function processWork(
       clarification = await clarify();
     }
     if (!clarification && !result.actions.length && !held.length && !result.instructionGoal &&
-        result.answerOnly !== true && !later.length) {
+        result.answerOnly !== true && !(store.lane === 'decision' && typeof result.question === 'string' && result.question.trim()) && !later.length) {
       clarification = { role: 'notice' as const, goal: isGoalHint(input) ? undefined : input.goal,
         scopes: input.scopes, quoteId: first.id, quote: first.text.slice(0, 160),
         text: '本条未派发执行。若需修改多个目标，请分别在对应目标中补充要求。' };
