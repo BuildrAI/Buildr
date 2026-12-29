@@ -725,7 +725,7 @@ test('复核即使正在占用受限轮次，用户转述也能先保存新工�
   const f=decisionFixture(t), gate=Promise.withResolvers<void>();
   const receipts=Array.from({length:6},(_,i)=>receiptFor(f,i));
   for(const r of receipts)assert.ok(r.collect());
-  const reads=new Map(receipts.map(r=>[r.view.id,r.view]));
+  const reads = new Map<string, (typeof receipts)[number]['view']>(receipts.map(r => [r.view.id, r.view]));
   let sends=0;
   f.port.conversations={read:async (_:string,id:string)=>reads.get(id),readDraft:async()=>{
     sends++; throw Error('isolated execution');
