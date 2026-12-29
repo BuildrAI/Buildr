@@ -173,6 +173,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
           });
           return controls.report ?? data.actionResult?.reason ?? data.facts;
         }
+        if (controls.operation) return JSON.stringify({text:'我会核对。',needsDecision:true,operation:controls.operation});
         return controls.chat ?? '我来核对范围。';
       }
       if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
@@ -1621,15 +1622,18 @@ test('目标指令更正后重启，撤回不变成反向授权，原文仍可�
   controls.ids = [first.id];
   app.accept(first);
   await steps(1);
-  controls.ids = [];
-  app.accept(ask('撤回「只读核对」，改为只看文档'));
+  const change = ask('撤回「只读核对」，改为只看文档');
+  controls.ids = [change.id];
+  app.accept(change);
   await steps(1);
   const store = assistantStore(() => root);
-  assert.deepEqual(store.instructions(g.id), ['只看文档']);
+  assert.deepEqual(store.instructions(g.id), [first.text, change.text]);
   const next = open();
-  next.accept(ask('撤回「只看文档」'));
+  const withdraw = ask('撤回「只看文档」');
+  controls.ids = [withdraw.id];
+  next.accept(withdraw);
   await next.step();
-  assert.deepEqual(store.instructions(g.id), []);
+  assert.deepEqual(store.instructions(g.id), [first.text, change.text, withdraw.text]);
   assert.equal(store.events([first.id])[0].text, first.text);
   assert.match(prompts.at(-1)!, /撤回不代表反向授权/);
 });
@@ -2547,9 +2551,11 @@ async function archivedFixture(t: TestContext, multiple = false) {
 test('主聊一次恢复原目标和任务，不重放，后续新要求仍进入原会话', async t => {
   const {app,input,steps,controls,goals,closed,job,v,calls,prompts,action}=await archivedFixture(t);
   const message={...input('恢复完善说明目标和原任务',[]),routing:'task' as const, executor:undefined};
+  controls.operation='restoreTasks';
   controls.restore={message:message.id,goal:closed.id,tasks:[job.id]};
   app.accept(message);await steps(5);
-  assert.ok(prompts.slice(-2).every(p=>p.includes('"restorable":[{"id":"'+closed.id)));
+  assert.ok(prompts.at(-1)!.includes('"restorable":[{"id":"'+closed.id));
+  assert.ok(!prompts.at(-2)!.includes('"restorable"'));
   assert.equal(goals.read(closed.id).status,'active');
   assert.equal(v.archived,false);
   assert.equal(calls.length,1);
@@ -2557,6 +2563,7 @@ test('主聊一次恢复原目标和任务，不重放，后续新要求仍进�
   assert.equal(app.view().messages.at(-1)!.confirmation, true);
   app.accept(message);await steps(2);
   assert.equal(calls.length,1);
+  controls.operation=undefined;
   controls.restore=undefined;
   controls.actions=[{...action(),kind:'continue',goal:closed.id,task:job.id}];
   app.accept(input('继续修改'));await steps(3);
@@ -2565,19 +2572,20 @@ test('主聊一次恢复原目标和任务，不重放，后续新要求仍进�
 
 test('主聊拒绝否定、越界、混合派发和错误身份，只恢复目标后可补恢复任务', async t => {
   const {app,input,steps,controls,goals,closed,job,v,calls,other,action}=await archivedFixture(t);
-  async function request(text: string, tasks: string[], scopes?: Parameters<typeof input>[1]) {
+  async function request(text: string, tasks: string[], scopes?: Parameters<typeof input>[1], operation = 'restoreTasks') {
     const message=input(text,scopes);
+    controls.operation=operation;
     controls.restore={message:message.id,goal:closed.id,tasks};
     app.accept(message);await steps(3);
   }
-  await request('不要恢复原目标',[job.id]);
+  await request('不要恢复原目标',[job.id],undefined,'');
   await request('恢复原任务',[job.id],[other]);
   await request('恢复原任务',[randomUUID()]);
   controls.actions=[action()];await request('恢复并派发',[job.id]);controls.actions=[];
   assert.equal(goals.read(closed.id).status,'completed');
-  await request('只恢复原目标，不要恢复任务',[job.id]);
+  await request('只恢复原目标，不要恢复任务',[job.id],undefined,'restoreGoal');
   assert.equal(goals.read(closed.id).status,'completed');
-  await request('只恢复原目标，不要恢复任务',[]);
+  await request('只恢复原目标，不要恢复任务',[],undefined,'restoreGoal');
   assert.equal(goals.read(closed.id).status,'active');assert.ok(v.archived);
   await request('恢复原任务',[job.id]);
   assert.equal(v.archived,false);assert.equal(calls.length,1);
@@ -2586,6 +2594,7 @@ test('主聊拒绝否定、越界、混合派发和错误身份，只恢复目�
 test('同一目标只解封点名的任务，其余会话继续归档', async t => {
   const {app,input,steps,controls,closed,job,views,calls,scope,other}=await archivedFixture(t,true);
   const message=input('恢复原目标和第一个任务',[scope,other]);
+  controls.operation='restoreTasks';
   controls.restore={message:message.id,goal:closed.id,tasks:[job.id]};
   app.accept(message);await steps(5);
   assert.equal(views.size,2);
@@ -2596,6 +2605,7 @@ test('同一目标只解封点名的任务，其余会话继续归档', async t 
 test('恢复原会话回执丢失时，重启不重放', async t => {
   const { app, input, steps, controls, closed, job, v, calls, open } = await archivedFixture(t);
   const message = input('恢复原目标与任务');
+  controls.operation='restoreTasks';
   controls.restore = { message: message.id, goal: closed.id, tasks: [job.id] };
   controls.lostRestore = true;
   let writes = 0;
@@ -2615,6 +2625,7 @@ test('恢复原会话回执丢失时，重启不重放', async t => {
 test('主聊恢复中原会话版本冲突保留目标，不重试', async t => {
   const {app,input,steps,controls,goals,closed,job,v,calls}=await archivedFixture(t);
   const message=input('恢复原目标与任务');
+  controls.operation='restoreTasks';
   controls.restore={message:message.id,goal:closed.id,tasks:[job.id]};
   const revision=v.revision;v.revision=randomUUID();
   app.accept(message);await steps(3);
@@ -3888,7 +3899,8 @@ test('主聊按执行轮交付插图和独立长文，普通引用不追加预�
   const msg=app.view().messages.at(-1)!;
   assert.equal(msg.text,text);
   assert.deepEqual(msg.readings,[chart,document]);
-  app.accept({...input('第二段呢？'),replyTo:msg.id,readingIndex:1});
+  const legacyReply = { ...input('第二段呢？'), replyTo: msg.id, readingIndex: 1 };
+  app.accept(legacyReply);
   assert.equal(app.view().messages.at(-1)!.reference!.text, text);
 });
 
@@ -3903,7 +3915,8 @@ test('旧客户端的阅读背景不再注入材料或生成引用', async t => 
   assert.match(prompts[0], /默认只用气泡回答.*独立阅读价值[\s\S]*"readings":\[\{"title":.*"markdown"/);
   const message = app.view().messages.at(-1)!.id;
   prompts.length = 0;
-  app.accept({ ...input('刚才的抽检数？'), mode: 'chat', recentReading: { message, index: 1 } });
+  const legacyMessage = { ...input('刚才的抽检数？'), mode: 'chat' as const, recentReading: { message, index: 1 } };
+  app.accept(legacyMessage);
   assert.equal(app.view().messages.at(-1)?.reference, undefined);
   await steps(2);
   assert.doesNotMatch(prompts[0], /乙的抽检数为37|recentReading/);
@@ -4160,6 +4173,7 @@ test('主聊取消重复目标后才接续原任务，重启只观察停止一�
   await steps(2);
   const duplicate = app.view().jobs.find(j => j.id !== original.id)!;
   const message = {...input('在原目标和任务继续推进，取消新目标和任务', []),routing:'task' as const};
+  controls.operation='cancelGoalAndContinue';
   controls.control = {action:'cancel', message:message.id, goal:duplicate.goal};
   controls.actions = [{...action(), kind:'continue', goal:original.goal, task:original.id}];
   app.accept(message);
@@ -4184,13 +4198,14 @@ test('主聊控制核对授权、暂停恢复跟进和单项取消，不关闭�
   app.accept(input()); await steps(2);
   const job = app.view().jobs[0]!;
   controls.actions=[];
-  async function request(text:string, action:string) {
+  async function request(text:string, action:string, operation = action+'Task') {
     const message=input(text);
+    controls.operation=operation;
     controls.control={action,message:message.id,goal:job.goal,task:job.id};
     app.accept(message); await steps(2);
   }
-  await request('不要取消任务','cancel');
-  await request('为什么取消任务？','cancel');
+  await request('不要取消任务','cancel','');
+  await request('为什么取消任务？','cancel','');
   await request('暂停任务跟进','pause');
   assert.ok(app.view().jobs[0]?.paused);
   await request('恢复任务跟进','resume');
@@ -4211,6 +4226,7 @@ test('停止回执丢失不重发，用户改变要求后不再关闭目标', as
   controls.actions=[];
   controls.lostStop=true;
   const request=input('取消这个目标');
+  controls.operation='cancelGoal';
   controls.control={message:request.id,action:'cancel',goal:job.goal};
   app.accept(request); await steps(3);
   assert.equal(calls.length,2);
@@ -4227,9 +4243,10 @@ test('模型不能扩大单项取消范围，也不能跳过取消只派发', as
   const {app,input,steps,controls,calls,action,goals} = fixture(t);
   app.accept(input()); await steps(2);
   const job = app.view().jobs[0]!;
-  for (const text of ['取消这个任务','修复取消任务功能','取消这个目标，继续原任务']) {
+  for (const [text,operation] of [['取消这个任务','cancelTask'],['修复取消任务功能',''],['取消这个目标，继续原任务','cancelGoalAndContinue']] as const) {
     const request=input(text);
-    controls.control=text.startsWith('取消这个目标') ? undefined : {message:request.id,action:'cancel',goal:job.goal};
+    controls.operation=operation;
+    controls.control=operation==='cancelGoalAndContinue' ? undefined : {message:request.id,action:'cancel',goal:job.goal};
     controls.actions=controls.control ? [] : [{...action(),kind:'continue',goal:job.goal,task:job.id}];
     app.accept(request); await steps(2);
   }
@@ -4245,6 +4262,7 @@ test('主聊跨空间取消目标，所有会话停止后才关闭', async t => 
   const [a,b]=app.view().jobs;
   const request=ask('取消整个目标');
   controls.actions=[];
+  controls.operation='cancelGoal';
   controls.control={message:request.id,action:'cancel',goal:a.goal};
   app.accept(request); await steps(2);
   assert.equal(calls.length,4);
@@ -4314,6 +4332,7 @@ test('取消收尾：有工具痕迹先停再核对，问题未答不归档，�
   v.entries.push({kind:'tool',sequence:2,runId:v.run.id});
   const request=input('取消这个目标');
   controls.actions=[];
+  controls.operation='cancelGoal';
   controls.control={message:request.id,action:'cancel',goal:job.goal};
   app.accept(request); await steps(2);
   assert.equal(calls.length,2);
@@ -4375,6 +4394,7 @@ test('停止期间新要求撤回清理，不以菜单取消重启', async t => 
   v.entries.push({kind:'tool',sequence:2,runId:v.run.id});
   const req=input('取消目标，放弃本任务修改并清理工作树');
   controls.actions=[];
+  controls.operation='cancelGoal';
   controls.control={message:req.id,goal:job.goal,action:'cancel'};
   app.accept(req); await steps(2);
   app.accept({...input('先保留，不要清理'),mode:'chat'}); await steps(2);
@@ -4392,17 +4412,21 @@ test('主聊只说停止执行，不授予清理工作树权限',async t=>{
   v.entries.push({kind:'tool',sequence:2,runId:v.run.id});
   const req=input('停止这个任务');
   controls.actions=[];
-  controls.control={message:req.id,goal:job.goal,task:job.id,action:'cancel'};
+  controls.operation='stopTask';
+  controls.control={message:req.id,goal:job.goal,task:job.id,action:'stop'};
   app.accept(req); await steps(2);
   v.run.status='stopped'; v.revision=randomUUID(); await steps(4);
   assert.equal(calls.length,2);
   assert.equal(goals.read(job.goal).status,'active');
   assert.ok(!v.archived);
+  assert.equal(app.view().pending, 0);
+  assert.match(app.view().messages.at(-1)!.text, /任务和现场已保留/);
+  assert.ok(!app.view().jobs[0]!.cancelled);
 });
 
 for (const mode of ['shared', 'mixed', 'retry']) {
   test(`引用重复目标取消，保留原目标的工程任务：${mode}`, async t => {
-    const { app, input, steps, scope, goals, calls, views, prompts } = fixture(t, () =>
+    const { app, input, steps, scope, goals, calls, views, prompts, controls } = fixture(t, () =>
       ({ workspaceName: '隔离', title: '共享工程', status: 'active' }));
     const link = { workspaceId: scope, taskId: 'proof' };
     const old = goals.create({ title: '原目标', expected: '原任务', status: 'active', workspaceIds: [scope], requestId: randomUUID() });
@@ -4418,6 +4442,9 @@ for (const mode of ['shared', 'mixed', 'retry']) {
     async function cancel() {
       const msg = { ...input(mode === 'mixed' ? '取消目标' : '取消', []), routing: 'task' as const, goal: j.goal, goalRevision: goals.read(j.goal).revision };
 
+      controls.operation='cancelGoal';
+      controls.control={message:msg.id,action:'cancel',goal:j.goal};
+      controls.actions=[];
       const accepted = await http.handleTopLevel({
         pathname: '/api/v1/development-workbench/assistant/messages',
         request: {method: 'POST'}, authorizeWrite() {}, readJsonBody: async () => msg,
@@ -4434,7 +4461,7 @@ for (const mode of ['shared', 'mixed', 'retry']) {
       await cancel();
       await steps(4);
     }
-    assert.equal(prompts.length, before);
+    assert.ok(prompts.length >= before + 2);
     assert.equal(calls.filter(c => c.id === v.id).length, 1);
     assert.equal(calls.length, 2);
     assert.deepEqual(goals.read(old.id), original);

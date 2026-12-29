@@ -1,30 +1,11 @@
 import type { AssistantAction } from './assistant.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
-import { diagnostic, requireThat, type Event, type Goals, type Job, type Input } from './assistant-contract.ts';
-import { isGoalHint, type WorkControl } from '../domain/assistant.ts';
+import { diagnostic, requireThat, type Event, type Goals, type Job } from './assistant-contract.ts';
+import type { WorkControl } from '../domain/assistant.ts';
 
 export type Control = (input: AssistantAction, current: () => boolean) => Promise<unknown>;
-type Request = { message: string; action: 'cancel' | 'pause' | 'resume'; goal: string; task?: string };
-export const controlRules = `仅 current 明确要求控制已有工作时返回 control:{message:本条消息ID,action:"cancel|pause|resume",goal:可见目标ID,task:指定任务ID}。整目标才省略 task。pause/resume 只暂停/恢复跟进，不停止执行或恢复归档。取消目标及其任务只填整目标 cancel。通常 actions:[]；明确取消重复工作并继续原任务时，同时填一个不同原任务的 continue，brief 只写续办内容。不得用派发代替控制。引用、否定、提问、开发取消功能均不是控制授权。不明确请用 question 澄清。`;
-
-// Only expose a matching operation for direct requests. The model must still resolve intent and target.
-export function controlIntent(input: Input) {
-  if (input.mode !== 'auto' || input.previousTasks || input.material) return;
-  const text = input.text.replace(/[“「‘"《][^”」’"》]*[”」’"》]/gu, '');
-  if (
-    /不要|不用|无需|暂不|不能|不可|不取消|不停止|别(?:再)?(?:取消|停止|暂停|恢复)|为什么|为啥|为何|怎么|如何|是否|是不是|了吗|能否|例如|比如|[?？]|(?:开发|实现|修复|添加|支持|提供).*(取消|暂停|恢复)|(?:取消|暂停|恢复).*(功能|能力|按钮|接口|菜单)|\b(?:don't|do not|why|how)\b/i.test(
-      text,
-    )
-  )
-    return;
-  if (/(?:取消(?!归档|引用)|停止|终止|撤销)(?!要求|指令|跟进)|\b(?:cancel|stop)\b/i.test(text)) return 'cancel';
-  if (/暂停|\bpause\b/i.test(text)) return 'pause';
-  if (/恢复.*跟进|继续跟进|\bresume tracking\b/i.test(text)) return 'resume';
-}
-
-export function quotedCancellation(input: Input) {
-  return isGoalHint(input) && !input.replyTo && /^(?:取消|取消目标|取消这个目标)[。！!]?$/u.test(input.text.trim());
-}
+type Request = { message: string; action: 'stop' | 'cancel' | 'pause' | 'resume'; goal: string; task?: string };
+export const controlRules = `仅 current 明确要求控制已有工作时返回 control:{message:本条消息ID,action:"stop|cancel|pause|resume",goal:可见目标ID,task:指定任务ID}。整目标才省略 task。pause/resume 只暂停/恢复跟进，不停止执行或恢复归档。取消目标及其任务只填整目标 cancel。只停执行时填 stop 和 task，宿主按 stopTask 保留现场。通常 actions:[]；明确取消重复工作并继续原任务时，同时填一个不同原任务的 continue，brief 只写续办内容。不得用派发代替控制。引用、否定、提问、开发取消功能均不是控制授权。不明确请用 question 澄清。`;
 
 export async function beginControl(
   store: AssistantStore,
@@ -42,12 +23,13 @@ export async function beginControl(
   const revision = revisions.get(goal);
   requireThat(
     request.message === event.id &&
-      action &&
-      controlIntent(input) === action &&
+      input.mode === 'auto' && !input.previousTasks && !input.material &&
+      ['stop', 'cancel', 'pause', 'resume'].includes(action) &&
+      event.operation === `${action}${task === undefined ? 'Goal' : 'Task'}${next ? 'AndContinue' : ''}` &&
       revision !== undefined &&
-      (!input.goal || isGoalHint(input) || input.goal === goal) &&
+      (!input.goal || input.goal === goal) &&
       (!input.task || task === input.task) &&
-      (task === undefined ? /目标|\bgoal\b/i.test(input.text) || (quotedCancellation(input) && goal === input.goal) : typeof task === 'string' && task.length > 0) &&
+      (task === undefined || (typeof task === 'string' && task.length > 0)) &&
       (!next || action === 'cancel'),
     '未核实本条控制授权，请明确动作和对象。',
     409,
@@ -61,6 +43,7 @@ export async function beginControl(
       jobs.every(
         (j) =>
           visible.get(j.id)?.version === j.version &&
+          (action !== 'stop' || (!!j.run && !!j.conversation && !j.cancelled && ['running', 'waiting'].includes(j.phase))) &&
           !j.replacedBy && (!j.cleanup || j.cancelled || (action === 'cancel' && j.phase === 'blocked')) &&
           j.id !== next?.id &&
           !['sending', 'unknown'].includes(j.phase) &&
@@ -70,7 +53,7 @@ export async function beginControl(
     409,
   );
   const current = () => store.currentInput(event) && store.inbox().stamp === stamp && goals.read(goal).revision === revision;
-  if (action !== 'cancel') {
+  if (action === 'pause' || action === 'resume') {
     const paused = action === 'pause';
     const active = jobs.filter((j) => !j.cancelled);
     requireThat(active.length, '没有可切换跟进的任务。', 409);
@@ -97,7 +80,7 @@ export async function beginControl(
     if (job.cancelled || job.stopping) continue;
     requireThat(current(), '控制要求已变化。', 409);
     try {
-      await control({ action, id: job.id, version: job.version }, current);
+      await control({ action: 'cancel', id: job.id, version: job.version }, current);
     } catch (error) {
       if (!store.get(job.id).stopping) throw error;
     }
@@ -132,14 +115,22 @@ export async function settleControl(
           !job.replacedBy &&
           job.conversation === t.conversation &&
           (job.run === t.run || (job.cleanup?.message === event.id && job.cleanup.original === t.run)) &&
-          (job.stopping || job.cancelled || (job.cleanup?.message === event.id && job.phase !== 'blocked')),
+          (job.stopping || (event.operation === 'stopTask' && job.stoppedFor === event.id) || job.cancelled || (job.cleanup?.message === event.id && job.phase !== 'blocked')),
         job.cleanup?.message === event.id && job.phase === 'blocked' && job.detail
           ? `取消尚未完成：${job.detail}` : '未确认原任务取消，未重发停止。',
         409,
       );
       return job;
     });
-    if (jobs.some((j) => j.stopping || !j.cancelled)) return;
+    if (jobs.some(j => j.stopping)) return;
+    if (event.operation === 'stopTask') {
+      requireThat(jobs.length === 1 && jobs[0]!.stoppedFor === event.id, '停止结果未确认。', 409);
+      store.batch(stamp, [event], true, () => [], {
+        visible: true, confirmation: true, goal, text: '原执行已结束，任务和现场已保留。',
+      });
+      return;
+    }
+    if (jobs.some(j => !j.cancelled)) return;
     const note = jobs.some(j => j.cleanup?.result === 'shared')
       ? '其他目标仍在使用的工程任务、工作树和改动已保留。'
       : jobs.some(j => j.cleanup) ? '已按取消收尾回执处理。' : '未发现需要清理的执行资源。';

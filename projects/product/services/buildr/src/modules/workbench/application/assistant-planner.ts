@@ -1,4 +1,4 @@
-import { quotedCancellation, beginControl, settleControl, controlIntent, type Control } from './assistant-control.ts';
+import { beginControl, settleControl, type Control } from './assistant-control.ts';
 import { localOnly, publishAnswer, planFailure, recoverGeneration, checkpoint } from './assistant-reply.ts';
 import { applyRestore, type Restore } from './assistant-restore.ts';
 import { buildMainDispatchPrompt, dispatchBriefRule, dispatchGoalDigest } from './assistant-dispatch-prompt.ts';
@@ -10,11 +10,10 @@ import {
   type GoalLifecycleMode,
 } from './assistant-lifecycle.ts';
 import { loadGoalCloseoutRules } from './assistant-rules.ts';
-import { restoreContext } from './assistant-restore.ts';
 import { batchOf, context, payload, rules, plan, restoreRules, goalStateNext, goalStateOf, type GoalState } from './assistant-context.ts';
 export { goalStateOf, type GoalState } from './assistant-context.ts';
 import { assistantWindows } from './assistant-window.ts';
-import { isGoalHint, revisionOf } from '../domain/assistant.ts';
+import { isGoalHint } from '../domain/assistant.ts';
 import { randomUUID } from 'node:crypto';
 import type { CatalogModel } from '@buildr-ai/buildr-harness';
 import type { AssistantPort, Event, Goals, Input, Job } from './assistant-contract.ts';
@@ -324,8 +323,7 @@ async function processWork(
   const relay = events.filter(e => (e.relay ?? e.id) === (head.relay ?? head.id));
   const compatible = batchOf(events);
   const safe = !events.slice(compatible.length).some(e => e.relay && e.relay === compatible.at(-1)?.relay) &&
-    compatible.every(e => !e.input?.attachmentIds && !restoreContext(e.input!) && !e.inFlight && !e.steering && !e.control && !e.lastError && !e.retryAt &&
-      !controlIntent(e.input!) && !quotedCancellation(e.input!));
+    compatible.every(e => !e.input?.attachmentIds && !e.operation && !e.inFlight && !e.steering && !e.control && !e.lastError && !e.retryAt);
   const batch = store.lane === 'decision' ? (safe ? compatible : relay) : compatible,
     first = batch[0]!,
     input = first.input!;
@@ -350,20 +348,6 @@ async function processWork(
       }, store.jobs(), store.instructions, {nextStates: new Map(next.resolved ? [[goal.id, 'active' as GoalState]] : [])});
     });
   }
-  // A bare cancel on the selected goal is already fully addressed. No model inference or fallback dispatch.
-  if (input.goal && quotedCancellation(input)) {
-    try {
-      requireThat(events.length === 1 && input.goalRevision !== undefined, '有更新的要求，未执行旧取消。', 409);
-      const visible = store.jobs().filter(j => j.goal === input.goal && input.scopes.includes(j.scope) && Object.hasOwn(names,j.scope));
-      await beginControl(store, goals, control, first, stamp,
-        {message:first.id, goal:input.goal, action:'cancel'},
-        new Map(visible.map(j => [j.id,j])), new Map([[input.goal,input.goalRevision]]));
-    } catch (error) {
-      store.batch(stamp, [first], true, () => [], {visible: true, text: diagnostic(error) + '请核对目标和任务状态。'});
-    }
-    return;
-  }
-  const intent = controlIntent(input);
   if (first.retryAt && first.retryAt > Date.now() && events.length === 1) return;
   delete first.retryAt;
   let activeModel: CatalogModel | undefined;
@@ -385,10 +369,10 @@ async function processWork(
     const decision = context(store, goals, batch, model, later, names, windows, descriptions, answer);
     const continuous = store.lane === 'decision' && !decision.imageDataUrls.length;
     const simple = continuous && input.mode === 'auto' && input.catalog && input.executor &&
-      batch.length === 1 && !later.length && !first.lastError && !intent && !revisionOf(input.text) &&
+      batch.length === 1 && !later.length && !first.lastError && !first.operation &&
       !input.goal && !input.task && !input.previousTasks && !input.file && !input.files && !input.attachmentIds &&
       !input.replyTo && !input.material && !decision.data.restorable && decision.data.scopes.length > 0;
-    const split = continuous && !input.goal && !input.task && !input.previousTasks && !input.material && !input.file &&
+    const split = continuous && !first.operation && !input.goal && !input.task && !input.previousTasks && !input.material && !input.file &&
       !input.files && !input.replyTo && input.mode === 'auto' && !!input.executor;
     const protocol = split ? '多条 current（含追加）若分别是独立新目标，改用 {"decisions":[{"events":["消息id"],"scope":"空间ID","title":"目标","work":"分工与预期"}]}，逐项覆盖本批所有 id，不能遗漏或重复，也不能据此续办或控制。scope 取自 scopes，按 workspaceNames 对应，不能要求用户提供内部 ID。其他情况用原格式。\n' : '';
     const donePlanning = port.activity?.('decision');
@@ -465,7 +449,7 @@ async function processWork(
         const a = actions[0];
         const job = a?.task && decision.jobs.get(a.task);
         requireThat(!a || (actions.length === 1 && a.kind === 'continue' && job && !job.stopping && !job.replacedBy &&
-          job.goal !== result.control.goal && !input.files && !input.file && /继续|接续|续办|推进|\bcontinue\b/i.test(input.text) &&
+          job.goal !== result.control.goal && !input.files && !input.file &&
           store.get(job.id).version === job.version && goals.read(job.goal).revision === decision.revisions.get(job.goal)),
           '仅可同时接续另一明确的原任务。', 409);
         const controlTargets = new Set<string>();
@@ -478,8 +462,8 @@ async function processWork(
       }
       return;
     }
-    if (intent && (!result?.question || result.actions?.length) && !result?.restore && /目标|任务|跟进/.test(input.text)) {
-      store.batch(stamp, [first], true, () => [], {visible: true, text:'未取得明确控制决定，未发起操作。请指定目标或任务。'});
+    if (first.operation && !result?.restore && (!result?.question || result.actions?.length || rawLifecycles.length || result.holdTasks?.length)) {
+      store.batch(stamp, batch, true, () => [], { visible: true, text: '未取得一致的控制决定，未执行操作。请明确对象和范围。' });
       return;
     }
     if (result?.restore != null) {
@@ -745,7 +729,6 @@ async function processWork(
         if (owner)
           for (const event of batch) {
             if (
-              (input.goal === owner && revisionOf(event.text)) ||
               (Array.isArray(result.instructionIds)
                 ? result.instructionIds.includes(event.id)
                 : !!input.goal || !!jobs.length)

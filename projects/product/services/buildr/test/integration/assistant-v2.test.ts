@@ -349,13 +349,15 @@ function routed(t: TestContext, answer: (text: string) => string, block?: Promis
   return {app,calls,send,root};
 }
 for (const [title,raw,decision] of [
+  ['那就取消吧','{"text":"取消预览特殊逻辑，保留展示。","needsDecision":true}',true],
+  ['停止','{"text":"这是界面文案。","needsDecision":false}',false],
   ['纯问候','{"text":"早上好","needsDecision":false}',false],
   ['混合交办','{"text":"我来核对","needsDecision":true}',true],
   ['旧格式','早上好',true], ['缺少分流','{"text":"收到"}',true],
   ['错误类型','{"text":"收到","needsDecision":"false"}',true],
   ['矛盾字段','{"text":"收到","needsDecision":false,"actions":[]}',true],
-  ['撤回「旧要求」','{"text":"收到","needsDecision":false}',true],
-  ['恢复归档目标','{"text":"收到","needsDecision":false}',true],
+  ['撤回「旧要求」','{"text":"收到","needsDecision":false}',false],
+  ['恢复归档目标','{"text":"收到","needsDecision":false}',false],
 ] as const) test(`同轮分流：${title}`,async t => {
   const {app,calls,send,root} = routed(t, prompt => { assert.match(prompt,/needsDecision/); return raw; });
   send(title);
@@ -636,6 +638,26 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity()) {
   const input = {...message('核对菜单，不修改。'), mode:'auto' as const, routing:'task' as const, assistant:pick, executor:pick};
   return {app, store, goals, pick, input, scope, scopes, calls, port};
 }
+
+test('引用设计答复说那就取消吧：决策前主聊已答复，按设计修改排队而非停止', async t => {
+  const {app, store, input, scope, calls, port} = decisionFixture(t);
+  app.accept({...input, mode:'chat', executor:undefined, text:'无需为预览设计特殊逻辑'});
+  await app.step();
+  const prior = app.view().messages.at(-1)!;
+  const id = randomUUID();
+  port.generate = async () => {
+    const reply = app.view().messages.at(-1)!;
+    assert.equal(reply.role, 'assistant');
+    assert.equal(reply.id, `answer:${id}`);
+    assert.equal(store.jobs().length, 0);
+    return JSON.stringify({actions:[{kind:'new',scope,title:'预览',expected:'保留展示',brief:'移除预览特殊逻辑'}], instructionIds:[id]});
+  };
+  app.accept({...input,id,replyTo:prior.id,text:'那就取消吧'});
+  await app.step();
+  assert.deepEqual(calls.slice(-2).map(r => r.restricted?.role), ['answer','decision']);
+  assert.equal(store.jobs()[0]?.phase, 'queued');
+  assert.equal(store.jobs()[0]?.assignment, '移除预览特殊逻辑');
+});
 
 test('V2 单项分工只需一次决策，原话原样交给所选执行模型并保留为有效要求', async t => {
   const {app, store, goals, pick, input, scope, calls} = decisionFixture(t);

@@ -1,30 +1,10 @@
-import { diagnostic, requireThat, type Event, type Goals, type Input, type Job } from './assistant-contract.ts';
+import { diagnostic, requireThat, type Event, type Goals, type Job } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 
 export type Restore = (
   input: { goal: string; revision: number; task?: string; version?: number },
   current?: () => boolean,
 ) => Promise<ReturnType<Goals['read']>>;
-
-// Only current user text can open this capability. The planner still has to
-// distinguish a request from a question, example, correction or unrelated work.
-export function restoreContext(input: Input) {
-  return (
-    input.mode === 'auto' &&
-    !input.task &&
-    !input.material &&
-    !input.previousTasks &&
-    input.text
-      .split(/[，,。；;！？!?\n]/)
-      .some(
-        (part) =>
-          /恢复|还原|解封|取消归档|撤销归档|重新开启|重新打开|重开|\b(?:restore|unarchive|reopen)\b/i.test(part) &&
-          !/(?:不要|不用|别|禁止|无需|暂不|没有|为什么|为何|如何|怎么).*(?:恢复|还原|解封|归档|重开)|\b(?:don't|do not|why|how)\b/i.test(
-            part,
-          ),
-      )
-  );
-}
 
 type Candidate = {
   id: string;
@@ -36,7 +16,6 @@ type Candidate = {
 };
 export function restoreCandidates(
   summaries: ReturnType<Goals['list']>['tasks'],
-  text: string,
   roster: Job[],
   directory: string[],
   focus: string | undefined,
@@ -50,9 +29,8 @@ export function restoreCandidates(
     group.push(j);
     grouped.set(j.goal, group);
   }
-  const named = (item: (typeof summaries)[number]) => Number(text.includes(item.title) || text.includes(item.id));
   for (const { id, title, revision, status, workspaceIds, updatedAt } of summaries.sort(
-    (a, b) => named(b) - named(a) || b.updatedAt.localeCompare(a.updatedAt),
+    (a, b) => b.updatedAt.localeCompare(a.updatedAt),
   )) {
     const group = grouped.get(id);
     if (!group?.every((j) => directory.includes(j.scope))) continue;
@@ -98,7 +76,7 @@ export async function applyRestore(
     !Array.isArray(ids) ||
     ids.length !== new Set(ids).size ||
     ids.some((id) => !goal.tasks.some((j) => j.id === id)) ||
-    (ids.length && /只恢复(?:原)?目标|(?:不要|不用|别|无需|暂不)恢复.{0,8}(?:任务|会话)/.test(first.text)) ||
+    first.operation !== (ids.length ? 'restoreTasks' : 'restoreGoal') ||
     (!ids.length && goal.status === 'active') ||
     result.question ||
     result.instructionGoal ||

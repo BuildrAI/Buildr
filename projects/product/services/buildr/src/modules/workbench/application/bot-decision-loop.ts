@@ -1,9 +1,7 @@
 import { receiptBatches, type ReceiptTurn } from './bot-receipt-batch.ts';
 import { openRestrictedSession } from '@buildr-ai/buildr-harness';
 import { randomUUID } from 'node:crypto';
-import { restoreContext } from './assistant-restore.ts';
 import { batchOf } from './assistant-context.ts';
-import { controlIntent, quotedCancellation } from './assistant-control.ts';
 import { requireThat, type Event } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 import { messageFacts } from './assistant-window.ts';
@@ -31,9 +29,7 @@ export function decisionLoop(instance: string, store: AssistantStore, signal: Ab
     if (
       !batch ||
       !canSteer ||
-      batch.some((e) => e.lastError || e.retryAt || e.input?.attachmentIds || restoreContext(e.input!)) ||
-      controlIntent(batch[0]!.input!) ||
-      quotedCancellation(batch[0]!.input!)
+      batch.some((e) => e.lastError || e.retryAt || e.input?.attachmentIds || e.operation)
     )
       return session.startTurn(start, input);
     const original = batch.length;
@@ -53,9 +49,7 @@ export function decisionLoop(instance: string, store: AssistantStore, signal: Ab
           e.lastError ||
           e.retryAt ||
           e.input?.attachmentIds ||
-          restoreContext(e.input!) ||
-          controlIntent(e.input!) ||
-          quotedCancellation(e.input!)
+          e.operation
         )
           break;
         additions.push(e);

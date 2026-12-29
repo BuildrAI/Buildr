@@ -23,14 +23,6 @@ export function afterStop(store: AssistantStore, goals: Goals, job: Job, view?: 
   if (possible && !job.conversation && (job.links.length || job.changedFiles)) {
     return holdCleanup(store, job, '无法核实原执行对话。');
   }
-  if (!possible || !job.conversation) {
-    job.stopContext = undefined;
-    job.cancelled = true;
-    job.phase = 'cancelled';
-    job.detail = '已取消任务，未发现需要处理的执行资源。';
-    store.save(job, job.detail);
-    return;
-  }
   const source = store.inbox().events.find((e) => e.control?.tasks.some((t) => t.id === job.id));
   if (
     job.stopContext &&
@@ -42,9 +34,25 @@ export function afterStop(store: AssistantStore, goals: Goals, job: Job, view?: 
     return holdCleanup(store, job, '停止期间要求或对象已变化，保留现场。');
   }
   job.stopContext = undefined;
-  // The legacy planner also routes “stop” through cancel. It is not permission to remove resources.
-  if (source && !/取消(?!归档|引用)|\bcancel\b/i.test(source.text.replace(/[“「‘"《][^”」’"》]*[”」’"》]/gu, ''))) {
+  if (source?.operation === 'stopTask') {
+    job.stoppedFor = source.id;
+    if (view?.run?.status === 'stopped') job.checkedRun = job.run;
+    job.phase = 'blocked';
+    job.detail = '原执行已结束，任务和现场已保留。';
+    store.save(job, job.detail);
+    return;
+  }
+  if (source && !['cancelGoal','cancelTask','cancelGoalAndContinue','cancelTaskAndContinue'].includes(source.operation ?? '')) {
+    job.stopContext = undefined;
     return holdCleanup(store, job, '原执行已停止，未明确取消，已保留现场。');
+  }
+  if (!possible || !job.conversation) {
+    job.stopContext = undefined;
+    job.cancelled = true;
+    job.phase = 'cancelled';
+    job.detail = '已取消任务，未发现需要处理的执行资源。';
+    store.save(job, job.detail);
+    return;
   }
   const request = randomUUID();
   job.cleanup = { original: job.run, message: source?.id, request, links };

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Event, Input, Job, ExecutionReceipt } from '../domain/assistant.ts';
-import { retention, type Metric, applyInstruction, isGoalHint, requireThat } from '../domain/assistant.ts';
+import { retention, type Metric, isGoalHint, requireThat } from '../domain/assistant.ts';
 
 /** Only orchestration lives here. Goals and conversation histories have their own owners. */
 export function assistantStore(root: () => string, lane?: 'answer' | 'decision' | 'execution', reviewGoal?: string) {
@@ -453,8 +453,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         AND json_extract(body,'$.input.instructionGoal')=? ORDER BY seq`,
           )
           .all(goal)
-          .map((row) => decode<Event>(row))
-          .reduce(applyInstruction, [] as string[]),
+          .map((row) => decode<Event>(row).text),
       );
     },
     events(ids: string[]) {
