@@ -492,9 +492,11 @@ async function processWork(
       const ids = new Set<string>(
         (Array.isArray(result?.actions) ? result.actions : []).map((a: Action) => a.goal).filter(Boolean),
       );
+      requireThat(batch.length === 1 && !input.task, '请在目标层级单独发送收尾请求。', 409);
+      // Host-created finish actions select no fileNumbers. Legacy files and materials transfer implicitly.
       requireThat(
-        batch.length === 1 && !input.task && !input.material && !input.files && !input.file,
-        '请明确要收尾的目标，未执行归档。',
+        !input.material && !input.file,
+        '请将资料转交与目标收尾分开发送，本次未收尾。',
         409,
       );
       const selected = new Map<string, { mode: GoalLifecycleMode; finishTasks?: unknown }>();
@@ -511,17 +513,21 @@ async function processWork(
           id &&
             decision.revisions.has(id) &&
             (!input.goal || input.goal === id) &&
-            (!decision.focus || (rawLifecycles.length === 1 && decision.focus === id)) &&
-            (mode === 'finish' || mode === 'archive') &&
+            (!decision.focus || (rawLifecycles.length === 1 && decision.focus === id)),
+          '收尾目标未匹配当前可见或选定的目标，请核对后重试。',
+          409,
+        );
+        requireThat(
+          (mode === 'finish' || mode === 'archive') &&
             (!prev || (prev.mode === mode && JSON.stringify(prev.finishTasks) === JSON.stringify(item.finishTasks))),
-          '请明确要收尾的目标，未执行归档。',
+          '收尾方式无效或同一目标的决定冲突，未执行归档。',
           409,
         );
         selected.set(id, { mode, finishTasks: item.finishTasks });
       }
       requireThat(
         !ids.size || (selected.size === 1 && ids.size === 1 && selected.has([...ids][0]!)),
-        '请明确要收尾的目标，未执行归档。',
+        '派发与收尾的目标不一致，请分开发送。',
         409,
       );
       // A closeout request acts on the goal too: the model must choose its next state

@@ -2690,7 +2690,7 @@ test('引用已归档目标的助手消息时保持自动调度并由决策会�
   assert.ok(created && created.goal !== archivedGoal.id);
 });
 
-test('多个目标通过 lifecycles 一次受理收尾并分别完成归档', async t => {
+for (const screenshot of [false, true]) test(`多个目标通过 lifecycles 一次受理收尾并分别完成归档（${screenshot ? '截图' : '文字'}）`, async t => {
   const { app, input, steps, views, controls, goals, action, scope, other, prompts } = fixture(t);
   // 依次创建并交付两个独立目标
   controls.actions = [{ ...action(scope), title: '目标一', expected: '结果一', taskTitle: '任务一' }];
@@ -2711,7 +2711,20 @@ test('多个目标通过 lifecycles 一次受理收尾并分别完成归档', as
     { goal: g2!.id, mode: 'finish' },
   ];
   controls.review = { archiveReady: true };
-  app.accept(input('都收尾了', [scope, other])); await steps(18);
+  const text = screenshot ? '图中两个目标如果已经完成了，那就收尾归档吧' : '都收尾了';
+  const request = input(text, [scope, other]);
+  if (screenshot) {
+    const id = randomUUID();
+    const png = Buffer.from('89504e470d0a1a0a', 'hex');
+    app.upload(id, '目标.png', 'image/png', png, png.length);
+    Object.assign(controls, { images: true, imagesSeen: [], uploads: [] });
+    app.accept({ ...request, attachmentIds: [id] });
+    await steps(18);
+    assert.deepEqual(controls.imagesSeen.slice(0, 2), Array(2).fill(['data:image/png;base64,' + png.toString('base64')]));
+    assert.deepEqual(controls.uploads, []);
+  } else {
+    app.accept(request); await steps(18);
+  }
   assert.equal(goals.read(g1!.id).status, 'completed');
   assert.equal(goals.read(g2!.id).status, 'completed');
   assert.ok([...views.values()].every((v) => v.archived && v.hidden));
@@ -2719,7 +2732,7 @@ test('多个目标通过 lifecycles 一次受理收尾并分别完成归档', as
   assert.ok(notice, '应输出包含两个目标的多目标收尾受理提示');
   assert.match(notice.text, new RegExp(g1!.title));
   assert.match(notice.text, new RegExp(g2!.title));
-  assert.equal(app.view().messages.find((m) => m.text === '都收尾了')?.goal, undefined, '多目标收尾消息不应只挂到单个目标');
+  assert.equal(app.view().messages.find((m) => m.text === text)?.goal, undefined, '多目标收尾消息不应只挂到单个目标');
   assert.ok(prompts.some((p) => p.includes('结合 recent 最近讨论的上下文理解「收尾」「归档」等简短指代')));
 });
 
