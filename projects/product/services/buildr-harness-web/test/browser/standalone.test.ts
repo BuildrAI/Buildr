@@ -742,13 +742,15 @@ test('standalone nests visible child conversations in reminders and history', {t
   assert.equal(await layoutPage.locator(`.ac-panel[data-conversation-id="${layoutParent.id}"]`).count(), 0, 'expanding does not open the parent');
   await toggle.click();
   assert.equal(await child.count(), 0);
+  await history.getByRole('button', {name:'搜索对话', exact:true}).click();
   const search = history.getByRole('textbox', {name:'搜索对话'});
-  await search.fill(layoutChild.id);
+  await layoutPage.keyboard.insertText(layoutChild.id);
   await child.waitFor();
   assert.equal(await toggle.count(), 0, 'search does not add a nonmatching parent');
   await search.clear();
   await toggle.waitFor();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await history.getByRole('button', {name:'关闭对话搜索'}).click();
   await toggle.click();
   await child.click();
   await layoutPage.locator(`.ac-panel[data-conversation-id="${layoutChild.id}"]`).waitFor();

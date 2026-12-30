@@ -284,7 +284,8 @@ test('对话列表将子对话展开按钮置于标题后方且不产生嵌套�
   assert.match(headingMatch[1], /<button type="button" class="ac-history-row-open"[^>]*><strong>父对话标题<\/strong><\/button><button type="button" class="ac-history-child-toggle"/);
   assert.match(html, /aria-description="Codex · GPT-5"/);
   assert.doesNotMatch(html, /<strong>对话列表<\/strong>|<small[^>]*>Codex · GPT-5/);
-  assert.match(html, /class="scoped-search-picker"/);
+  assert.match(html, /<strong>对话<\/strong><button\b[^>]*aria-label="搜索对话"/);
+  assert.doesNotMatch(html, /<input\b[^>]*aria-label="搜索对话"|class="scoped-search-picker"/);
   assert.doesNotMatch(html, /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*<button\b/, '不应出现 button 嵌套 button');
 });
 

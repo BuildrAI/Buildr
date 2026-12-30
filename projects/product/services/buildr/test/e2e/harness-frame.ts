@@ -163,11 +163,13 @@ try{
  assert.equal(await page.locator('.development-harness-rail').count(),0);
  assert.equal(await page.locator('.development-conversation-slot').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);
  const frame=page;
+ const historyList=page.getByRole('region',{name:'对话列表',exact:true});
  const openConversation=async(id:string)=>{
   const target=page.locator('.ac-history-list .ac-history-row-main[data-conversation-id="'+id+'"]:visible');
-  const search=page.getByRole('textbox',{name:'搜索对话',exact:true});
-  if(!await search.isVisible())await page.locator('.ac-collapsed-rail .ac-all-conversations').click();
-  await search.waitFor();await search.fill('');
+  if(!await historyList.isVisible())await page.locator('.ac-collapsed-rail .ac-all-conversations').click();
+  await historyList.waitFor();
+  const closeSearch=historyList.getByRole('button',{name:'关闭对话搜索',exact:true});
+  if(await closeSearch.isVisible())await closeSearch.click();
   await target.first().click();
  };
 
@@ -312,8 +314,9 @@ try{
  const staleFrameRes=await fetch(url+'/harness/',{headers:{cookie:'buildr-frame='+oldFrameToken}});
  assert.equal(staleFrameRes.status,403,'stale frame cookie remains rejected on direct /harness/ navigation');
  await frame.locator('.ac-collapsed-rail .ac-all-conversations').click();
- const recoveredHistoryRead=page.waitForResponse(response=>response.request().method()==='GET'&&response.url().includes('/api/v1/app/agent-service/conversations')&&response.url().includes('query=')&&response.status()===200);
- await frame.getByRole('textbox',{name:'搜索对话',exact:true}).fill('恢复核验');
+ await historyList.getByRole('button',{name:'搜索对话',exact:true}).click();
+ const recoveredHistoryRead=page.waitForResponse(response=>response.request().method()==='GET'&&response.url().includes('/api/v1/app/agent-service/conversations')&&new URL(response.url()).searchParams.get('query')==='恢复核验'&&response.status()===200);
+ await historyList.getByRole('textbox',{name:'搜索对话',exact:true}).fill('恢复核验');
  await recoveredHistoryRead;
  assert.equal(await frame.getByText(/Buildr Web session 已失效/).count(),0);
  await openConversation(conversation.id);
@@ -851,6 +854,13 @@ async function assistantJourney(url: string, scope: string) {
     assert.deepEqual(assistant.view().messages.map((m: {id: string}) => m.id), beforeDiscussion);
     const historyBar = page.locator('.ac-history-toggle:visible');
     await historyBar.click();
+    const conversations = page.getByRole('region', {name:'对话列表', exact:true});
+    await conversations.getByRole('button', {name:'搜索对话', exact:true}).click();
+    const conversationSearch = conversations.getByRole('textbox', {name:'搜索对话', exact:true});
+    await conversationSearch.fill('不存在的普通对话');
+    await conversations.getByText('没有匹配的对话', {exact:true}).waitFor();
+    await conversationSearch.press('Escape');
+    assert.equal(await historyBar.getAttribute('aria-expanded'), 'false', '搜索不修改普通对话的折叠偏好');
     await chooseBot('独立助手');
     await directory.getByRole('button',{name:'独立助手',pressed:true}).waitFor();
     const returning = page.waitForRequest(r => r.method() === 'GET' && new URL(r.url()).pathname === source);
