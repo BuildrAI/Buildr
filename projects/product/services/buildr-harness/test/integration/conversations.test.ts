@@ -1,3 +1,4 @@
+import { AGENT_SERVICE_HTTP_SCHEMAS, AGENT_SERVICE_HTTP_VALIDATORS } from "../../src/interfaces/http/agent-service-http-contracts.ts";
 import Ajv2020 from 'ajv/dist/2020.js';
 import { AGENT_OPERATION_SCHEMAS } from '../../src/operation-schemas.ts';
 import { codexItem } from '../../src/executors/codex/items.ts';
@@ -1168,4 +1169,33 @@ test('web submission receipt and upload identity stay scoped to the original con
     assert.equal((await receipt(clientRequestId)).body.conversation.id,chat.id);
     assert.deepEqual((await receipt(randomUUID())).body,{found:false});
   }finally{await f.close();}
+});
+
+test('history pages omit legacy cache aggregates without dropping native session snapshots', async t => {
+  const f = fixture([fake('codex').executor]);
+  t.after(() => f.close());
+  const scope = 'workspace-one';
+  const service = f.service.conversations;
+  await connected(f.service, 'codex');
+  for (let i = 0; i < 2; i++) {
+    const chat = await service.create(scope, {});
+    send(f.service, chat.id, 'codex', 'history');
+    await waitUntil(() => service.read(scope, chat.id), view => view.run?.status === 'completed');
+  }
+  const db = new DatabaseSync(path.join(f.options.dataRoot, 'agent-service/conversations.sqlite'));
+  try {
+    db.exec(`UPDATE conversations SET summary=json_set(summary,
+      '$.cacheUsage',json_object('input',50,'cached',20,'missing',1),
+      '$.sessionCache',json_object('input',10,'cached',8))`);
+  } finally { db.close(); }
+  const first = await service.listAll([scope], {limit:1});
+  assert.ok(first.nextCursor);
+  const second = await service.listAll([scope], {limit:1,cursor:first.nextCursor});
+  assert.notEqual(first.conversations[0]!.id, second.conversations[0]!.id);
+  for (const page of [first, second]) {
+    const row = page.conversations[0]!;
+    assert.equal('cacheUsage' in row, false);
+    assert.deepEqual(row.sessionCache, {input:10,cached:8});
+    assert.ok(AGENT_SERVICE_HTTP_VALIDATORS.validate(AGENT_SERVICE_HTTP_SCHEMAS.conversations.$id, JSON.parse(JSON.stringify(page))).valid);
+  }
 });

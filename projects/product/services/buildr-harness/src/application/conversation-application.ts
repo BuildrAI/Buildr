@@ -94,6 +94,11 @@ const conversationSummary = (view: ConversationView): ConversationSummaryView =>
 type ConversationListInput = { taskId?: string; workspaceIds?: string[]; cursor?: string; limit?: number; hidden?: boolean; query?: string; active?: boolean; attention?: boolean; fields?: 'summary' };
 type ConversationListResult<T> = { conversations: T[]; nextCursor?: string; activityCounts: ConversationActivityCounts };
 
+// Persisted details and independently stored list summaries can both predate sessionCache.
+function omitLegacyCache(view: ConversationView): void {
+  Reflect.deleteProperty(view, 'cacheUsage');
+}
+
 export class ConversationApplication {
   readonly drafts: ConversationDrafts;
   private readonly stops: ConversationStops;
@@ -698,8 +703,7 @@ export class ConversationApplication {
     }
     // Historical tool output can be large; clone only the page that will be sent.
     const view = structuredClone({ ...record.view, entries: page.reverse(), nextEntryCursor: start > 0 ? entries[start]!.sequence : record.view.nextEntryCursor });
-    // Older persisted conversation views contain a request-derived aggregate.
-    Reflect.deleteProperty(view, 'cacheUsage');
+    omitLegacyCache(view);
     view.entries = view.entries.map(entry => {
       if(entry.input===undefined)delete entry.input;
       const live = this.liveTools.get(entry.id);
@@ -893,6 +897,7 @@ export class ConversationApplication {
     const excludeConversations=input.excludeConversations?.filter(item=>item.workspaceId&&item.id).sort((a,b)=>a.workspaceId.localeCompare(b.workspaceId)||a.id.localeCompare(b.id));
     const result=this.options.repository.querySummaries(workspaceIds,{...input,excludeConversations,draftConversationIds:[...new Set(input.draftConversationIds??[])].sort(),generation:this.options.generation,query:input.query?.trim().slice(0,200),limit:bounded(input.limit,30,100)},this.options.generationAlive);
     for(const view of result.conversations){
+      omitLegacyCache(view);
       if(view.titleState?.status==='generating'&&!this.titleWork.has(view.id))view.titleState={status:'failed',reason:STALE_TITLE_REASON};
       if(view.run&&view.run.generation!==this.options.generation&&!this.options.generationAlive?.(view.run.generation)&&BUSY_STATES.has(view.run.status)){view.run.status='unknown';if(view.run.diagnostic!==BACKGROUND_CONTINUATION_LIMIT_DIAGNOSTIC)view.run.interrupted=true;}
     }
