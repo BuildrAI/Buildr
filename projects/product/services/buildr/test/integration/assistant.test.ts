@@ -51,6 +51,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       if(body.hidden && controls.fail===id)throw new Error('lost');
       controls.onVisibility?.(body.hidden);
       Object.assign(v,{hidden:body.hidden,archived:body.archived,revision:randomUUID()});
+      if (controls.afterVisibility) await controls.afterVisibility(v);
       if (!body.archived && controls.lostRestore) throw new Error('lost restore response');
       return structuredClone(v);
     },
@@ -5034,4 +5035,57 @@ test('深度讨论：首发附件独立绑定且不可重复使用，不污染�
   assert.deepEqual(calls[0].attachmentIds,['img0']);
   assert.equal(app.view().jobs.length,1);
   assert.deepEqual(app.view().messages,[]);
+});
+
+for (const manual of [false,true]) register(`V2 讨论归档回执前收到自身变更通知：${manual ? '菜单' : '主聊'}`, {timeout:8000}, async t => {
+  second.add(t);
+  const {app, input, controls, job, finish, steps, thread, root, goals, open} = await discussionFixture(t, !manual);
+  finish(); await steps(2);
+  const store = assistantStore(() => root);
+  const original = store.get(job().id);
+  if (!manual) store.save({...original, discussion:{createdGoal:true}});
+  const reports = new EventEmitter();
+  const watching = Promise.withResolvers<void>();
+  controls.subscribe = async (_:string, id:string) => {
+    const end = new AbortController();
+    watching.resolve();
+    return { events:on(reports,id,{signal:end.signal}), close:()=>end.abort() };
+  };
+  let writes = 0;
+  controls.afterVisibility = async (v:any) => {
+    writes++;
+    reports.emit(v.id,{}); reports.emit(v.id,{});
+    await new Promise(resolve=>setImmediate(resolve));
+  };
+  t.after(()=>app.stop());
+  app.start(); await watching.promise;
+  if (manual) await app.control({action:'archive',id:original.id,version:job().version});
+  else {
+    controls.operation='closeDiscussion'; controls.closeDiscussion=true;
+    app.accept({...input('收尾',[]),routing:'task',goal:original.goal,goalRevision:original.goalRevision});
+    const until = Date.now()+3000;
+    while (Date.now()<until && !app.view().messages.some(m=>m.role==='notice')) await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(app.view().messages.some(m=>m.text.includes('已归档讨论')),JSON.stringify(app.view().messages.map(m=>m.text)));
+    assert.equal(goals.read(original.goal).status,'completed');
+  }
+  assert.equal(writes,1);
+  assert.equal(thread.archived,true);
+  app.stop(); const next=open(); t.after(()=>next.stop());
+  assert.ok(next.view().jobs.find(j=>j.id===original.id)?.archived);
+  assert.equal(store.get(original.id).revision,thread.revision);
+});
+
+register('V2 讨论归档期间另一个写入者更新任务，保留新版本并还原会话可见性', async t => {
+  second.add(t);
+  const {app, controls, job, finish, steps, thread, root} = await discussionFixture(t);
+  finish(); await steps(2);
+  const store = assistantStore(() => root);
+  const original = store.get(job().id);
+  controls.afterVisibility = async (v:any) => {
+    if (v.archived) store.save({...original, detail:'其他写入'});
+  };
+  await assert.rejects(app.control({action:'archive',id:original.id,version:original.version}), /执行任务已变化/);
+  assert.equal(thread.archived,false);
+  assert.equal(store.get(original.id).detail,'其他写入');
+  assert.ok(!store.get(original.id).archived);
 });

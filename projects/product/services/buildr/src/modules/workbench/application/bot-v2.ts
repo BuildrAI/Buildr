@@ -50,7 +50,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       if (answer.inbox().events.length)
         await answerBatch(answer, goals, await ready(true), names(), descriptions());
       if (decision.inbox().events.length)
-        await decideBatch(decision, goals, await ready(true), app.restore, app.control, names(), descriptions());
+        await decideBatch(decision, goals, await ready(true), app.restore, control, names(), descriptions());
       await temporaryStep();
     };
     const canStart = startSlots(roster);
@@ -167,7 +167,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           return result;
         };
         if (store === answer) await answerBatch(store, goals, port, names(), descriptions());
-        else await decideBatch(store, goals, port, app.restore, app.control, names(), descriptions());
+        else await decideBatch(store, goals, port, app.restore, control, names(), descriptions());
         if (!running) return;
         if (store === answer) later('relay', 1500, reconcileDelivery);
         const next = store.inbox().events[0];
@@ -258,8 +258,20 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       for (const id of deferred) wakeJob(id);
     };
   }
+  // A standalone discussion has no goal. Never suspend all standalone
+  // discussions together, or let our own visibility event advance its version.
+  async function control(...args: Parameters<typeof app.control>) {
+    const input = args[0];
+    if (input.action !== 'archive' || !execution.get(input.id).discussion) return app.control(...args);
+    const release = beginArchive(`discussion:${input.id}`);
+    try {
+      return await app.control(...args);
+    } finally {
+      release();
+    }
+  }
   function deferObservation(job: Job) {
-    const deferred = archives.get(job.goal);
+    const deferred = archives.get(job.goal) ?? archives.get(`discussion:${job.id}`);
     if (!deferred) return false;
     deferred.add(job.id);
     return true;
@@ -371,7 +383,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     },
     async control(...input: Parameters<typeof app.control>) {
       try {
-        return await app.control(...input);
+        return await control(...input);
       } finally {
         changed();
         syncJobs();
