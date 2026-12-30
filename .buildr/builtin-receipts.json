@@ -441,11 +441,11 @@
       "type": "skill",
       "id": "task-worktree",
       "target": "skills/buildr/task-worktree",
-      "integrity": "sha256-0593d4f04615c8ef76cb2456e973fecbd7d590077d2703cf9ce705b6b86280a4",
+      "integrity": "sha256-e63735133671dec51db5c1cc09a5469ce488d1c74779d72dcde99cac1c33529c",
       "files": [
         {
           "path": "SKILL.md",
-          "integrity": "sha256-90469bc53516a6b5afcd6412559c33804cb289d24a3f1f00f98fcbafea07ce69"
+          "integrity": "sha256-cc91bc7d9c4bd9f0204e068936353b7b2939c2dd5f2f3f3da66511652f482090"
         }
       ]
     },
