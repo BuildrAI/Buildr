@@ -137,6 +137,7 @@
 .ac-history-search-icon.anticon{width:var(--icon-size-regular);height:var(--icon-size-regular);justify-content:center;font-size:var(--icon-size-label)}
 .ac-history-archive{margin-inline-start:auto}
 .ac-history-body[data-split]{overflow:hidden}
+.ac-history-body[data-split=closed]{padding-bottom:12px}
 .ac-history-body[data-split] .ac-history-heading{flex:none;margin-top:auto;border-top:1px solid var(--soft-border,#ddd);padding-block:3px;padding-inline-end:24px;gap:1px}
 .ac-history-body[data-split] .ac-history-search-icon{transform:translateY(1.5px)}
 .ac-history-body[data-split] .ac-history-archive{font-size:var(--font-size-secondary)}
