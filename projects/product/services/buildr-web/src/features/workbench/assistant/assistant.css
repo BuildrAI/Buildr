@@ -140,7 +140,6 @@
   color: var(--soft-primary);
   font-size: var(--font-size-secondary);
 }
-button.bot-task-name:hover strong,
 .bot-task-goal:hover span:last-child {
   text-decoration: underline;
 }
