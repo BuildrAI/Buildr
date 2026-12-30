@@ -2,14 +2,16 @@ import {useReloadField, useReloadView} from '../lib/reload-view';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {useLocation, useNavigate, type Location} from 'react-router-dom';
 import {Button} from 'antd';
-import {AimOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
+import {FullscreenOutlined, FullscreenExitOutlined, AimOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
 import {FOCUS_SPLIT_MIN_PANEL_WIDTH} from '../../../buildr-harness-web/src/conversation';
 import {WorkspacePanelIcon} from '../../../buildr-harness-web/src/shell';
 import {ResizablePanels} from '../components/ResizablePanels';
 import {useAgentConversations} from '../features/harness-ui/AgentConversationsContext';
 import {ASSISTANT_DEFAULT_RATIO} from '../features/workbench/assistant/assistant-view-state';
 import {AssistantWorkArea, type AssistantDock} from './AssistantWorkArea';
-import {canUseFiles, moduleDestination, moduleForPath, modules, restoredTabs, type AreaView, type WorkModule} from './work-area';
+import {AgentLauncher} from './AgentLauncher';
+import {WORKSPACE_ROOT_REPOSITORY_ID} from '../features/code/code-file-read';
+import {adjacentModule, canUseFiles, moduleDestination, moduleForPath, modules, restoredTabs, type AreaView, type WorkModule} from './work-area';
 import {withCindyEmbed} from './cindy-embed';
 import {WorkEnvironmentVisibleContext} from './work-environment-visibility';
 import {toggleDesktopRightSidebar, useDesktopNativeSidebar} from './dsh-desktop';
@@ -50,6 +52,13 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   const activeAssistant = shared && assistant?.active ? assistant : null;
   const assistantTab = activeAssistant && !activeAssistant.discussion && view === 'assistant' ? activeAssistant.tab : undefined;
   const open = !agent || (shared && (expanded || !!assistantTab));
+  const [maximized, maximize] = useState(false);
+  const strip = useRef<HTMLDivElement>(null);
+  const pendingClose = useRef<{id: WorkModule; token: string} | null>(null);
+  useLayoutEffect(() => {
+    if (!open || !agent) maximize(false);
+    else strip.current?.querySelector('[aria-selected=true], .is-active')?.scrollIntoView({inline:'nearest', block:'nearest'});
+  }, [open, agent, view, current, assistantTab, maximized]);
   const scope = activeAssistant ? activeAssistant.threadScope : context.conversation?.workspaceId;
   const filesReady = canUseFiles(workspaceId, scope, agent);
   const allowed = (id: WorkModule) => id === 'development' || filesReady;
@@ -76,7 +85,13 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     // Replacing the catalog's layout marker is not a new work object.
     if (before.location.pathname === '/' && location.pathname === '/' &&
         new URLSearchParams(before.location.search).get('catalog') === new URLSearchParams(location.search).get('catalog')) return;
-    setTabs(old => old.includes(current) ? old : [...old, current]);
+    const closing = pendingClose.current;
+    pendingClose.current = null;
+    setTabs(old => {
+      const kept = !changedScope && closing && location.state?.agentClose === closing.token
+        ? old.filter(id => id !== closing.id) : old;
+      return kept.includes(current) ? kept : [...kept, current];
+    });
     // A remembered page may itself have come from a workspace selection. Reopening
     // it within this scope is a module activation, not another scope change.
     if (changedScope && location.state?.workAreaScope && view !== 'launcher') return;
@@ -119,7 +134,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
       else navigate(withCindyEmbed('/?catalog=1', true));
     }
   };
-  const activate = (id: WorkModule) => {
+  const activate = (id: WorkModule, closing?: WorkModule) => {
     if (!allowed(id)) return;
     if (id === current) {
       setTabs(old => old.includes(id) ? old : [...old, id]);
@@ -128,21 +143,37 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
       return;
     }
     const to = moduleDestination(workspaceId, id, locations.current.get(workspaceId)?.[id]);
-    if (to) navigate(to, {state: 'state' in to ? to.state : null});
+    if (!to) return;
+    const state = 'state' in to ? to.state : null;
+    if (closing) {
+      const token = crypto.randomUUID();
+      pendingClose.current = {id: closing, token};
+      navigate(to, {state: {...state, agentClose: token}});
+    } else navigate(to, {state});
   };
   const close = (id: WorkModule) => {
+    if (agent && showEngineering && id === current) {
+      const next = adjacentModule(tabs, id, allowed);
+      if (next) return activate(next, id);
+    }
     setTabs(old => old.filter(tab => tab !== id));
     if (id === current && !assistantTab) launch();
   };
+  const lastAssistant = useRef<{key: string; tab: NonNullable<AssistantDock['tab']>} | null>(null);
   const collapse = () => {
-    if (assistantTab) assistant?.hide();
+    if (activeAssistant && assistantTab) {
+      lastAssistant.current = {key: activeAssistant.ratioKey, tab: assistantTab};
+      activeAssistant.hide();
+    }
     expand(false);
   };
   const title = (id: WorkModule) => id === 'development' && !workspaceId
     ? legacyPage ? '目标管理' : '软件开发 · 空间目录' : tools[id].title;
   const toggle = () => {
     if (open) collapse();
-    else if (view === 'assistant') launch();
+    else if (view === 'assistant' && activeAssistant && !activeAssistant.discussion && lastAssistant.current?.key === activeAssistant.ratioKey) {
+      activeAssistant.select(lastAssistant.current.tab);
+    } else if (view === 'assistant') launch();
     else expand(true);
   };
   const label = open ? '收起对话工作区' : '打开对话工作区';
@@ -164,9 +195,13 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
       {conversation(headerAction)}
     </AssistantWorkArea.Provider>
   </div>;
-  const workArea = <section className="development-engineering-region" id="development-conversation-workspace"
-    aria-label={agent ? '对话工作区' : '工作台'} hidden={!open}>
-    {shared && <header className="harness-workspace-bar">
+  const closeLauncher = () => {
+    const next = tabs.includes(current) && allowed(current) ? current : tabs.find(allowed);
+    if (next) activate(next);
+    else collapse();
+  };
+  const sizeLabel = maximized ? '还原分栏' : '放大工作区';
+  const tabItems = <>
       {activeAssistant && <div role="tablist" aria-label={activeAssistant.name + '工作台'} className="bot-workbench-tabs">
         <button type="button" role="tab" aria-selected={assistantTab === 'goals'} onClick={() => activeAssistant.select('goals')}>目标</button>
         <button type="button" role="tab" aria-selected={assistantTab === 'tasks'} onClick={() => activeAssistant.select('tasks')}>任务{activeAssistant.waiting > 0 && <small>{activeAssistant.waiting}</small>}</button>
@@ -178,18 +213,36 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
             onClick={() => activate(id)}>{tools[id].icon}<span>{title(id)}</span></button>
           <Button type="text" size="small" aria-label={'关闭' + title(id) + '标签'} icon={<CloseOutlined/>} onClick={() => close(id)} />
         </div>;
-      })}</div>
-      <Button className="harness-workspace-add" type="text" size="small" aria-label="打开工作区模块" title="打开工作区模块" aria-expanded={home} icon={<PlusOutlined/>} onClick={launch} />
-      {agent && <Button size="small" type="text" title={assistantTab ? '收起目标' : '收起工作区'} aria-label={assistantTab ? '收起目标' : '收起工作区'} icon={<CloseOutlined/>} onClick={collapse} />}
-    </header>}
-    {home && <div className="harness-workspace-home">
-      <h2>{workspaceName || (workspaceId ? '工作区' : '全部工作空间')}</h2>
-      <p>{!workspaceId ? '从目录选择工作空间后，即可浏览项目、文件和 Git 变更。' : filesReady ? '选择要查看的工作内容。' : '对话来源与当前空间不同。请切换工作空间，或进入「工作台」独立浏览文件和 Git。'}</p>
-      <nav aria-label="工作区内容">{modules.map(id => <button key={id} type="button" disabled={!allowed(id)} onClick={() => activate(id)}>
+      })}
+        {agent && home && <div className="harness-workspace-tab is-active">
+          <button type="button" className="development-tool-tab" aria-pressed="true" onClick={launch}><PlusOutlined/>新标签页</button>
+          <Button type="text" size="small" aria-label="关闭新标签页" icon={<CloseOutlined/>} onClick={closeLauncher}/>
+        </div>}
+      </div>
+  </>;
+  const cards = <nav aria-label="工作区内容">{modules.map(id => <button key={id} type="button" disabled={!allowed(id)} onClick={() => activate(id)}>
         <span aria-hidden="true">{tools[id].icon}</span><strong>{title(id)}</strong>{tabs.includes(id) && <small>已打开</small>}
       </button>)}
         {assistant && !assistant.active && <button type="button" onClick={() => assistant.select('goals')}><AimOutlined/><strong>切到{assistant.name}</strong><small>目标与任务</small></button>}
-      </nav>
+      </nav>;
+  const workArea = <section className="development-engineering-region" id="development-conversation-workspace"
+    aria-label={agent ? '对话工作区' : '工作台'} hidden={!open}>
+    {shared && <header className="harness-workspace-bar">
+      {agent ? <div ref={strip} className="agent-tab-strip">{tabItems}</div> : tabItems}
+      <Button className="harness-workspace-add" type="text" size="small" aria-label="打开工作区模块" title={agent ? '新建标签页' : '打开工作区模块'} aria-expanded={home} icon={<PlusOutlined/>} onClick={launch} />
+      {agent && <Button className="agent-panel-size" size="small" type="text" title={sizeLabel} aria-label={sizeLabel}
+        icon={maximized ? <FullscreenExitOutlined/> : <FullscreenOutlined/>} onClick={() => maximize(!maximized)}/>}
+      {agent && <Button size="small" type="text" title={assistantTab ? '收起目标' : '收起工作区'} aria-label={assistantTab ? '收起目标' : '收起工作区'} icon={<CloseOutlined/>} onClick={collapse} />}
+    </header>}
+    {home && agent && open && <AgentLauncher key={filesReady ? workspaceId : null} workspaceId={filesReady ? workspaceId : null}
+      hint={workspaceId ? '对话来源与当前空间不同，请先切换工作空间。' : '选择工作空间后即可搜索文件。'}
+      openFile={path => navigate(`/workspaces/${workspaceId}/code/explorer`, {state: {revealFileTree:true, codeEntry: {
+        file:{repositoryId:WORKSPACE_ROOT_REPOSITORY_ID, path}, from:{pathname:location.pathname, search:location.search, hash:location.hash}
+      }}})}>{cards}</AgentLauncher>}
+    {home && !agent && <div className="harness-workspace-home">
+      <h2>{workspaceName || (workspaceId ? '工作区' : '全部工作空间')}</h2>
+      <p>{!workspaceId ? '从目录选择工作空间后，即可浏览项目、文件和 Git 变更。' : filesReady ? '选择要查看的工作内容。' : '对话来源与当前空间不同。请切换工作空间，或进入「工作台」独立浏览文件和 Git。'}</p>
+      {cards}
     </div>}
     <div className="development-assistant-slot" ref={setTarget} hidden={!assistantTab}/>
     <div className="development-engineering-content" hidden={!showEngineering}>
@@ -203,7 +256,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     style={{'--development-conversation-width': `${context.width}px`} as CSSProperties}>
     {header({mode, onModeChange: selectMode})}
     <div className="development-shell-body">
-      <ResizablePanels className="work-area-split" first={chat} second={workArea} firstHidden={workspaceOnly} secondHidden={!open}
+      <ResizablePanels className="work-area-split" first={chat} second={workArea} firstHidden={workspaceOnly || (agent && open && maximized)} secondHidden={!open}
         onAxisSizeChange={setAvailableWidth} minFirst={minChat} minSecond={workMinimum} initialRatio={activeAssistant ? ASSISTANT_DEFAULT_RATIO : 0.52}
         storageKey={activeAssistant?.ratioKey ?? 'buildr.work-area.ratio'}
         separatorLabel={activeAssistant ? '调整助手与工作区宽度' : '调整对话与工作区宽度'}/>

@@ -1072,7 +1072,6 @@ function Assistant({
           </Dropdown>
           {!(area?.open ?? panelOpen) && <>
             <Button type="text" size="small" aria-label="目标" title="目标" icon={<AimOutlined />} onClick={() => area ? switchTab('goals') : setPanelOpen(true)} />
-            {area?.headerAction}
           </>}
           <Button
             type="text"
@@ -1084,6 +1083,7 @@ function Assistant({
             icon={<SettingOutlined />}
             onClick={() => setSettings(true)}
           />
+          {area?.headerAction}
         </div>
       </header>
       {[error,state.issue,modelIssue,goalIssue].map((message,index)=>message && <Alert key={index} type="warning" message={message} />)}

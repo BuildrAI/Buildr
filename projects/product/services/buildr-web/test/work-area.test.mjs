@@ -27,3 +27,17 @@ test('only a concrete workspace can supply files; a different active conversatio
   assert.equal(canUseFiles('a',undefined,true),true);
   assert.equal(canUseFiles('b','a',false),true);
 });
+
+import {adjacentModule, launcherAddress} from '../src/app/work-area.ts';
+test('close selects the next accessible tab, then the previous, then launcher', () => {
+  const tabs = ['development','explorer','source-control'];
+  assert.equal(adjacentModule(tabs,'explorer',()=>true),'source-control');
+  assert.equal(adjacentModule(tabs,'explorer',id=>id==='development'),'development');
+  assert.equal(adjacentModule(tabs,'development',()=>false),undefined);
+});
+test('explicit web addresses are distinct from filenames and unsafe addresses', () => {
+  assert.equal(launcherAddress(' https://example.org '),'https://example.org/');
+  assert.equal(launcherAddress('http://localhost:8080/test'),'http://localhost:8080/test');
+  assert.equal(launcherAddress('src/app.ts'),undefined);
+  for (const value of ['javascript:alert(1)','file:///a','https://','https://a:b@example.org']) assert.equal(launcherAddress(value),null);
+});
