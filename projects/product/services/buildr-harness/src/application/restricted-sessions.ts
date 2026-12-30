@@ -28,18 +28,20 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
     clearTimeout(previous?.timer);
     try {
       if (previous?.runtime.closed) await release(key, previous);
+      const partition = createHash('sha256').update(key).digest('hex');
+      const affinity = turn.keepWarm ? partition.slice(0, 32) : turn.promptCacheKey;
       const lease = await models.leases.create({
         accountId,
         expectedIdentity: turn.identity,
         modelId: turn.model,
         runId: run,
         agentId: connection,
-        conversationId: 'restricted:' + createHash('sha256').update(key).digest('hex'),
+        conversationId: 'restricted:' + partition,
         serviceTier: turn.tier,
         reasoningEffort: turn.effort,
         // Affinity never identifies an executable context; the lease still
         // belongs to the exact visibility partition and account above.
-        ...(turn.promptCacheKey && /^[a-f0-9]{32}$/.test(turn.promptCacheKey) ? {promptCacheKey:turn.promptCacheKey} : {}),
+        ...(affinity && /^[a-f0-9]{32}$/.test(affinity) ? {promptCacheKey:affinity} : {}),
         textOnly: true,
       }, turn.timings, record);
       let session = sessions.get(key);

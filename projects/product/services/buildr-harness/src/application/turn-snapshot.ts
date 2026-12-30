@@ -1,15 +1,22 @@
 import { createHash } from 'node:crypto';
 
-// This checkpoint lives on the provider's actual thread, not the logical
-// handle or IPC cache. It retains no message text. The last block always travels.
-export type ThreadAnchor = { chars: number; digest: string; turns: number };
-const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+// Only completed turns on this native thread may supply checkpoints. Keep no text.
+export type ThreadAnchor = { blocks: string[]; turns: number };
 export function turnSnapshot(prompt: string, prefix: number | undefined, anchor?: ThreadAnchor) {
   if (!prefix || prefix >= prompt.length || !Number.isSafeInteger(prefix) || prefix <= 2 ||
       prompt.slice(prefix - 2, prefix) !== '\n\n') return { prompt, saved: 0, next: undefined };
-  const reuse = anchor && anchor.turns < 8 && prefix >= anchor.chars &&
-    prompt.slice(anchor.chars - 2, anchor.chars) === '\n\n' && digest(prompt.slice(0, anchor.chars)) === anchor.digest;
-  const next = { chars: prefix, digest: digest(prompt.slice(0, prefix)), turns: reuse ? anchor.turns + 1 : 1 };
-  return { prompt: reuse ? prompt.slice(anchor.chars) : prompt,
-    saved: reuse ? Buffer.byteLength(prompt.slice(0, anchor.chars)) : 0, next };
+  const blocks: string[] = [];
+  let start = 0, matched = 0;
+  // Bound checkpoint storage even for unusually fragmented prompts. The last
+  // checkpoint covers the entire remaining stable region, never the live turn.
+  while (start < prefix) {
+    const end = blocks.length === 127 ? prefix : Math.min(prefix, prompt.indexOf('\n\n', start) + 2);
+    if (end <= start) return { prompt, saved: 0, next: undefined };
+    const hash = createHash('sha256').update(prompt.slice(start, end), 'utf16le').digest('hex');
+    if (start === matched && anchor && anchor.turns < 8 && anchor.blocks[blocks.length] === hash) matched = end;
+    blocks.push(hash);
+    start = end;
+  }
+  const next = { blocks, turns: matched && anchor ? anchor.turns + 1 : 1 };
+  return { prompt: prompt.slice(matched), saved: Buffer.byteLength(prompt.slice(0, matched)), next };
 }

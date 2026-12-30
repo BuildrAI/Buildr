@@ -123,7 +123,9 @@ class CodexRuntime implements ModelProviderRuntime {
       const item = record(items[0]);
       const parts = Array.isArray(item.content) ? item.content : [];
       const first = record(parts[0]);
-      if (items.length === 1 && item.role === 'user' && first.type === 'input_text' && typeof first.text === 'string') {
+      // A native thread replays its original first item on later turns. Do not
+      // split it only on the first request, breaking the provider prefix.
+      if (!input.context.conversationId.startsWith('restricted:') && items.length === 1 && item.role === 'user' && first.type === 'input_text' && typeof first.text === 'string') {
         const blocks = first.text.split('\n\n');
         if (blocks.length > 1 && blocks.length <= 128) body.input = blocks.map((text,index) => ({
           role:'user', content:[{type:'input_text',text}, ...(index === blocks.length-1 ? parts.slice(1) : [])],

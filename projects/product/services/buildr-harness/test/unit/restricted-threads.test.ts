@@ -184,6 +184,12 @@ test('只在同一已完成线程续发匹配前缀，事实变化、压缩和�
   assert.equal(await send('a','新规则',true),'当前消息');
   assert.equal(await send('a','新规则'),'新规则\n\n当前消息');
   assert.equal(await send('b','新规则'),'新规则\n\n当前消息');
+  await send('c','规则\n\n目录\n\n历史一\n\n历史二');
+  assert.equal(await send('c','规则\n\n目录\n\n历史二'),'历史二\n\n当前消息');
+  assert.equal(await send('c','规则\n\n目录\n\n更正'),'更正\n\n当前消息');
+  assert.equal(await send('c','规则\n\n目录'),'当前消息');
+  for (let i=0;i<4;i++) assert.equal(await send('c','规则\n\n目录'),'当前消息');
+  assert.equal(await send('c','规则\n\n目录'),'规则\n\n目录\n\n当前消息');
 });
 
 test('受限流按合规的完成帧计时，不等待连接关闭，也不接受携带工具的完成帧', async () => {
