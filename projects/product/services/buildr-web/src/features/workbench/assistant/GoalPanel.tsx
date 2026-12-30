@@ -474,7 +474,7 @@ export function GoalPanel(props: Props) {
                 </div>
             ) },
             { key: 'history', label: '目标记录', children: (
-              <GoalHistory key={goal.id} goal={goal} jobs={list} messages={messages} open={open} visible={props.visible && tab === 'history'} tick={tick} />
+              <GoalHistory jump={props.jump} key={goal.id} goal={goal} jobs={list} messages={messages} open={open} visible={props.visible && tab === 'history'} tick={tick} />
             ) },
           ]} />
         </>

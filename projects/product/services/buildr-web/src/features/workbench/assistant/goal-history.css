@@ -23,8 +23,12 @@
   scrollbar-width: thin;
 }
 .goal-stream .bot-message {
+  cursor: pointer;
   margin-bottom: 3px;
   overflow-wrap: anywhere;
+}
+.goal-bubble .bot-message:hover {
+  outline: 1px solid #59978b;
 }
 .goal-bubble footer {
   display: flex;

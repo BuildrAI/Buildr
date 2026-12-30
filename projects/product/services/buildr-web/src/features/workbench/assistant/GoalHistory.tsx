@@ -13,12 +13,13 @@ type Props = {
   jobs: Job[];
   messages: Message[];
   open(job: Job): void;
+  jump(id: string): void;
   visible: boolean;
   tick: number;
 };
 const stages = { active: '进行中', todo: '待办', completed: '已完成', abandoned: '已取消' };
 
-export function GoalHistory({ goal, jobs, messages, open, visible, tick }: Props) {
+export function GoalHistory({ goal, jobs, messages, open, jump, visible, tick }: Props) {
   const { get } = useBot();
   const [mine, filter] = useState(false);
   const [page, setPage] = useState<Page>();
@@ -151,13 +152,26 @@ export function GoalHistory({ goal, jobs, messages, open, visible, tick }: Props
             {entries[index - 1]?.day !== day && <div className="goal-marker">{day}</div>}
             {message && (
               <div className={'goal-bubble ' + message.role}>
-                <div className={'bot-message ' + message.role}>
+                <div
+                  className={'bot-message ' + message.role}
+                  title="定位主聊原消息"
+                  onClick={(event) => {
+                    const target = event.target as Element;
+                    if (event.defaultPrevented || !event.currentTarget.contains(target) ||
+                        target.closest('a, button, input, textarea, select, summary, [role="button"], .bot-message-attachments')) return;
+                    const selection = window.getSelection();
+                    if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return;
+                    jump(message.id);
+                  }}
+                >
                   {message.role === 'user' ? message.text : <WorkbenchMarkdown text={message.text} />}
                   {message.attachments && <MessageAttachments messageId={message.id} attachments={message.attachments} />}
                 </div>
                 <footer>
                   <span>{message.role === 'user' ? '我' : '助手'}</span>
-                  {new Date(at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}
+                  <button type="button" title="定位主聊原消息" onClick={() => jump(message.id)}>
+                    {new Date(at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}
+                  </button>
                   {related.map((j) => (
                     <button key={j.id} type="button" onClick={() => open(j)}>
                       {j.summaryMessage === message.id && j.phase === 'delivered' ? '已交付 · ' : ''}
