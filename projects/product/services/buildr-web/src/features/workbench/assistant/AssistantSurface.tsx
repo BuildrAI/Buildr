@@ -1521,11 +1521,12 @@ function Assistant({
           focus={openTask}
           open={openTask}
           workspaces={workspaces}
-          target={(next, materialId, independent) => {
+          target={(next, materialId, linkText) => {
             if (materialId && files.length) return fail('请先移除待发送附件。');
             select(next);
             resume(undefined);
-            setReview(!!independent);
+            setReview(false);
+            if (linkText) draft(current => current ? `${current}\n${linkText}` : linkText);
             refer(materialId);
             if (!area && viewGoal && (root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
             requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());

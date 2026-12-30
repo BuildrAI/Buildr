@@ -40,8 +40,22 @@ export function goalEntries(
       changes.push({ revision: goal.revision, at: goal.updatedAt, stage: goal.status, outcome: goal.result.summary });
     }
     const start = earlier ? (history.at(-1)?.at ?? Infinity) : 0;
-    for (const change of changes) {
+    const replies = rows.filter(row => row.message?.role === 'assistant');
+    for (const original of changes) {
+      let change = original;
       const at = Date.parse(change.at);
+      if (change.attention?.kind === 'acceptance') {
+        const reason = change.attention.reason.trim();
+        const repeated = reason && replies.some(row => {
+          if (!row.message?.text?.trim().includes(reason)) return false;
+          const delivery = row.related.find(job => job.summaryMessage === row.key);
+          return delivery?.goalRevision === original.revision || Math.abs(row.at - at) <= 60_000;
+        });
+        if (repeated) {
+          if (!change.description && !change.stage && !change.response && !change.outcome) continue;
+          change = { ...change, attention: undefined };
+        }
+      }
       if (at >= start) rows.push({ key: 'revision:' + change.revision, day: day(at), at, change, related: [] });
     }
   }

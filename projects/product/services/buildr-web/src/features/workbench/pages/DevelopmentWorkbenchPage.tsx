@@ -443,7 +443,7 @@ export function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose, g
   const [saving, setSaving] = useState(false);
   const [requestId] = useState(() => globalThis.crypto.randomUUID());
 
-  const needsReason = mode === 'edit' && task?.status === 'active' && attentionMode !== 'none';
+  const needsReason = !goal && mode === 'edit' && task?.status === 'active' && attentionMode !== 'none';
   const canSave = title.trim() && expected.trim() && (!needsReason || attentionReason.trim());
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -461,7 +461,7 @@ export function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose, g
         title,
         expected,
         ...workspaceField,
-        ...(mode === 'edit' ? { progress, nextStep, ...attentionField } : {}),
+        ...(!goal && mode === 'edit' ? { progress, nextStep, ...attentionField } : {}),
       };
       const input = task ? { expectedRevision: task.revision, ...payload } : { requestId, ...payload };
       const saved = await api(task ? taskEndpoint(task.id) : endpoint, {
@@ -485,7 +485,7 @@ export function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose, g
           options={registeredWorkspaces.map(({ id, name }) => ({ value: id, label: name }))}
           onChange={values => setWorkspaceIds(values)} />
       </label>
-      {mode === 'edit' && <>
+      {!goal && mode === 'edit' && <>
         <label>进展<Input.TextArea maxLength={10000} rows={3} placeholder="概括当前现状与主要变化，支持 Markdown 要点，直接覆写收敛" value={progress} onChange={event => setProgress(event.target.value)} /></label>
         <label>下一步<Input.TextArea maxLength={10000} rows={2} placeholder="当前待办与下一步动作（与验收/决策说明相同可留空）" value={nextStep} onChange={event => setNextStep(event.target.value)} /></label>
         {task?.status === 'active' && <>
@@ -589,7 +589,7 @@ export function DetailAttentionCard({ task, onCommit, acceptanceMode }: {
       <WorkbenchMarkdown text={attention.reason} />
       {acceptanceMode && <p className="bot-muted">{acceptanceMode === 'archive'
         ? '还有任务未归档。如已通过，请在主聊中要求助手收尾归档。'
-        : '通过后将保存验收结论并完成目标。'}退回仅恢复为进行中，不会自动派工。需继续处理时，请使用「补充要求」。</p>}
+        : '通过后将保存验收结论并完成目标。'}退回仅恢复为进行中，不会自动派工。需继续处理时，请点击「引用」并在主聊说明要求。</p>}
     </div>
     {error && <Alert type="error" showIcon message={error} />}
     {intent === null ? <div className="development-action-buttons">

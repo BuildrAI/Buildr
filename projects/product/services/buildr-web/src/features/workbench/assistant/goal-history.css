@@ -92,13 +92,17 @@
   color: #245849;
   overflow-wrap: anywhere;
 }
-.goal-resources {
-  margin-top: 18px;
+.goal-related {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
 }
-.goal-resources summary {
-  cursor: pointer;
-  color: #44665b;
-  padding-block: 8px;
+.goal-related small, .goal-change .goal-acceptance {
+  color: #66766e;
+  overflow-wrap: anywhere;
 }
 @container goal-history (max-width:360px) {
 

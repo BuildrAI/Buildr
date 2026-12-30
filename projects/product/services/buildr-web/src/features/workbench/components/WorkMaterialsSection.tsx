@@ -39,7 +39,9 @@ function legacyLinkHref(href: string): string | undefined {
 
 const materialFormats = { markdown: 'Markdown', sql: 'SQL', text: '文本' };
 
-function WorkLinkRow({ link }: { link: WorkLink }) {
+type MaterialReference = { disabled: boolean; nameOnly: boolean; local(material: WorkMaterial): void; link(text: string): void };
+
+function WorkLinkRow({ link, reference }: { link: WorkLink; reference?: MaterialReference }) {
   const titleId = useId();
   const metaId = useId();
   const href = legacyLinkHref(link.href);
@@ -60,10 +62,13 @@ function WorkLinkRow({ link }: { link: WorkLink }) {
       aria-labelledby={titleId} aria-describedby={metaId}>
       {copy}<ExportOutlined className="development-material-indicator" aria-hidden />
     </a> : <div className="development-material-target">{copy}</div>}
+    {reference && href && <Button size="small" type="link" disabled={reference.disabled}
+      onClick={() => reference.link(`${link.label}：${href}`)}>引用</Button>}
   </li>;
 }
 
-function LocalMaterialRow({ taskUrl, material, taskWorkspaceIds, workspaceNames, expanded, saving, onToggle, onExpand, onEdit, onRemove }: {
+function LocalMaterialRow({ taskUrl, material, taskWorkspaceIds, workspaceNames, expanded, saving, onToggle, onExpand, onEdit, onRemove, reference }: {
+  reference?: MaterialReference;
   taskUrl: string;
   material: WorkMaterial;
   taskWorkspaceIds: readonly string[];
@@ -100,6 +105,7 @@ function LocalMaterialRow({ taskUrl, material, taskWorkspaceIds, workspaceNames,
         {expanded ? <UpOutlined className="development-material-indicator" aria-hidden />
           : <DownOutlined className="development-material-indicator" aria-hidden />}
       </button>
+      {reference ? <Button size="small" type="link" disabled={reference.disabled} onClick={() => reference.local(material)}>{reference.nameOnly ? '引用名称' : '引用'}</Button> :
       <WorkDetailMenu label={`资料操作 ${material.label}`} disabled={saving} menu={{
         items: [{ key: 'expand', label: '放大阅读' }, { key: 'edit', label: '编辑资料' }, { key: 'remove', label: '移除关联', danger: true }],
         onClick: ({ key }) => {
@@ -107,7 +113,7 @@ function LocalMaterialRow({ taskUrl, material, taskWorkspaceIds, workspaceNames,
           else if (key === 'edit') onEdit();
           else onRemove();
         },
-      }} />
+      }} />}
     </div>
     {expanded && <WorkMaterialPreview taskUrl={taskUrl} material={material} onExpand={onExpand} />}
   </li>;
@@ -134,17 +140,18 @@ function WorkMaterialPreview({ taskUrl, material, onExpand }: { taskUrl: string;
   </div>;
 }
 
-export function WorkMaterialsSection({ taskUrl, links = [], materials = [], taskWorkspaceIds = [], workspaceNames = {}, revision, onUpdate }: {
+export function WorkMaterialsSection({ taskUrl, links = [], materials = [], taskWorkspaceIds = [], workspaceNames = {}, revision, onUpdate, reference }: {
+  reference?: MaterialReference;
   taskUrl: string;
   links?: WorkLink[];
   materials?: WorkMaterial[];
   taskWorkspaceIds?: string[];
   workspaceNames?: Record<string, string>;
   revision: number;
-  onUpdate(observed: number, change: WorkMaterialChange): Promise<void>;
+  onUpdate?(observed: number, change: WorkMaterialChange): Promise<void>;
 }) {
   const { modal } = App.useApp();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(!!reference);
   const [selected, setSelected] = useState<string>();
   const [showAll, setShowAll] = useState(false);
   const [expandedModal, setExpandedModal] = useState<WorkMaterial | null>(null);
@@ -175,7 +182,7 @@ export function WorkMaterialsSection({ taskUrl, links = [], materials = [], task
   }
 
   async function update(observed: number, change: WorkMaterialChange) {
-    if (saving) return;
+    if (saving || !onUpdate) return;
     setSaving(true);
     setError('');
     try {
@@ -214,26 +221,27 @@ export function WorkMaterialsSection({ taskUrl, links = [], materials = [], task
   const { visible, hidden, total } = partitionWorkMaterials(materials, links, DEFAULT_VISIBLE_MATERIALS);
   const displayed = showAll ? [...visible, ...hidden] : visible;
 
-  return <section className="development-dock-section" aria-label="任务资料">
+  const heading = reference ? '成果与资料' : '任务资料';
+  return <section className="development-dock-section" aria-label={heading}>
     <div className="development-section-heading">
       <h3 className="development-dock-title">
         <button type="button" className="development-disclosure-row" aria-expanded={expanded}
           onClick={() => setExpanded(value => !value)}>
           {expanded ? <DownOutlined aria-hidden /> : <RightOutlined aria-hidden />}
-          <span>任务资料</span>
+          <span>{heading}</span>
           {total > 0
             ? <span className="development-section-count">{total}</span>
             : <span className="development-section-muted">暂无</span>}
         </button>
       </h3>
-      <Button type="link" size="small" icon={<PlusOutlined />} disabled={saving} onClick={() => edit()}>添加资料</Button>
+      {!reference && <Button type="link" size="small" icon={<PlusOutlined />} disabled={saving} onClick={() => edit()}>添加资料</Button>}
     </div>
     {!form && error && <Alert type="error" showIcon message={error} />}
     {expanded && (total === 0 ? <p className="development-material-meta">暂无关联资料</p> : <>
       <ul className="development-materials">
         {displayed.map(entry => entry.kind === 'link'
-          ? <WorkLinkRow key={`link:${entry.item.label}:${entry.item.href}`} link={entry.item} />
-          : <LocalMaterialRow key={entry.item.id} taskUrl={taskUrl} material={entry.item}
+          ? <WorkLinkRow reference={reference} key={`link:${entry.item.label}:${entry.item.href}`} link={entry.item} />
+          : <LocalMaterialRow reference={reference} key={entry.item.id} taskUrl={taskUrl} material={entry.item}
             taskWorkspaceIds={taskWorkspaceIds} workspaceNames={workspaceNames}
             expanded={selected === entry.item.id} saving={saving}
             onToggle={() => setSelected(selected === entry.item.id ? undefined : entry.item.id)}

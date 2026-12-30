@@ -10,13 +10,14 @@ import {
 
 type SessionForm = { revision: number; existing?: WorkSession; label: string; sessionId: string; deviceId: string };
 
-export function ExecutionSessionSection({ sessions = [], placements, pullRequests, revision, onUpdate, onOpenSession, opening }: {
+export function ExecutionSessionSection({ sessions = [], placements, pullRequests, revision, onUpdate, onOpenSession, opening, readOnly }: {
   sessions?: WorkSession[];
   placements?: ReadonlyMap<string, WorkSessionPlacement>;
   pullRequests?: ReadonlyMap<string, readonly WorkbenchPullRequest[]>;
   revision: number;
   opening?: boolean;
-  onUpdate(observed: number, change: SessionChange): Promise<void>;
+  readOnly?: boolean;
+  onUpdate?(observed: number, change: SessionChange): Promise<void>;
   onOpenSession?(session: WorkSession): void | Promise<void>;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -33,7 +34,7 @@ export function ExecutionSessionSection({ sessions = [], placements, pullRequest
   }
 
   async function update(observed: number, change: SessionChange) {
-    if (saving) return;
+    if (saving || !onUpdate) return;
     setSaving(true);
     setError('');
     try {
@@ -85,7 +86,7 @@ export function ExecutionSessionSection({ sessions = [], placements, pullRequest
           {!expanded && hasActivePr && <span className="development-dock-badge">PR 跟进中</span>}
         </button>
       </h3>
-      <Button type="link" size="small" disabled={saving || sessions.length >= 12} onClick={() => edit()}>关联会话</Button>
+      {!readOnly && <Button type="link" size="small" disabled={saving || sessions.length >= 12} onClick={() => edit()}>关联会话</Button>}
     </div>
     {!form && error && <Alert type="error" showIcon message={error} />}
     {expanded && (total > 0 ? (
@@ -110,7 +111,7 @@ export function ExecutionSessionSection({ sessions = [], placements, pullRequest
             <div className="development-work-actions">
               {onOpenSession && <Button type="link" size="small" disabled={saving || opening || unavailable}
                 onClick={() => void onOpenSession(session)}>打开会话</Button>}
-              <WorkDetailMenu label={`会话操作 ${label}`} disabled={saving} menu={{
+              {!readOnly && <WorkDetailMenu label={`会话操作 ${label}`} disabled={saving} menu={{
                 items: [
                   { key: 'rename', label: '改显示名' },
                   { key: 'remove', label: '解除关联', danger: true },
@@ -119,7 +120,7 @@ export function ExecutionSessionSection({ sessions = [], placements, pullRequest
                   if (key === 'rename') edit(session);
                   else if (key === 'remove') void update(revision, { removeExecutionSession: { sessionId, deviceId } });
                 },
-              }} />
+              }} />}
             </div>
           </li>;
         })}

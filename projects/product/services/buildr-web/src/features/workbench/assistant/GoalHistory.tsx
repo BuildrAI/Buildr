@@ -178,9 +178,12 @@ export function GoalHistory({ goal, jobs, messages, open, visible, tick }: Props
                     <p>{change.description.after}</p>
                   </details>
                 )}
-                {change.attention && (
+                {change.attention?.kind === 'acceptance' && (
+                  <div className="goal-acceptance">已提交成果，等待确认 · {change.attention.reason}</div>
+                )}
+                {change.attention?.kind === 'decision' && (
                   <details>
-                    <summary>{change.attention.kind === 'decision' ? '提出决策事项' : '提交验收'}</summary>
+                    <summary>提出决策事项</summary>
                     <p>{change.attention.reason}</p>
                   </details>
                 )}

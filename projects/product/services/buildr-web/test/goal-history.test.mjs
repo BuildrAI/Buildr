@@ -24,3 +24,18 @@ test('旧结论只在仍处于终态时补显一次，计划不是交付', () =>
   assert.equal(entries({...goal,goalChanges:[entries(goal)[0].change]}).length,1);
   assert.equal(goalEntries(goal,[],[],[],true,false).length,0);
 });
+
+test('交付消息已包含验收说明时仅隐藏重复事件，不丢同版本变更或其他轮次', () => {
+  const attention = {kind:'acceptance', reason:'已完成双标签'};
+  const event = {revision:2, at:new Date(1000).toISOString(), attention};
+  const reply = {id:'a', at:990, seq:1, role:'assistant', text:'已完成双标签，请查看', goal:'g'};
+  const entries = (change, message) => goalEntries({id:'g', goalChanges:[change]},[],[message],[],false,false);
+  assert.deepEqual(entries(event, reply).map(row => row.key), ['a']);
+  const description = {before:'旧',after:'新'};
+  const update = entries({...event, description},reply)[1].change;
+  assert.equal(update.attention, undefined);
+  assert.deepEqual(update.description, description);
+  for (const extra of [{goal:'other'}, {role:'user'}, {visible:false}, {text:'另一项交付'}, {at:90000}]) {
+    assert.equal(entries(event,{...reply,...extra}).find(row => row.change).change.attention, attention);
+  }
+});
