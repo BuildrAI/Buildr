@@ -1013,27 +1013,36 @@ function Assistant({
   const returnToChat = () => {
     updateViewState(({taskId: _task, thread: _thread, ...rest}) => ({...rest, panelOpen: false}));
   };
-  const submitDiscussion = (question: string, workspace: string) => void perform(async () => {
-    if (!discussion || unconfirmed) return;
-    if (!assistant || chatError || (!executor && discussion.action !== 'ask')) {
+  const submitDiscussion = (question: string, workspace: string, entry = discussion, expectedTask?: string) => void perform(async () => {
+    if (!entry || unconfirmed) return;
+    if (!assistant || chatError || (!executor && entry.action !== 'ask')) {
       throw Error(chatError || '请先在助手设置中选择主聊模型和任务模型。');
     }
-    const action = discussion.action;
-    const selected = discussion.action === 'open' ? discussion.goal : undefined;
+    const action = entry.action;
+    const selected = entry.action === 'open' ? entry.goal : undefined;
     const currentGoal = selected ? await get<Goal>('tasks/' + selected) : undefined;
+    const currentJob = entry.action === 'continue' ? state.jobs.find(j => j.id === entry.job.id) : undefined;
+    if (entry.action === 'continue' && currentJob?.phase !== 'restored') throw Error('请等原讨论结束后再发送追问。');
+    const requestId = crypto.randomUUID();
     const result = await post('discussion', {
-      id: crypto.randomUUID(), text: question, action, assistant: options.assistant, executor: executionChoice,
-      ...(discussion.action === 'open'
-        ? {scope: workspace, source: discussion.source?.id, goal: currentGoal?.id, goalRevision: currentGoal?.revision}
-        : {task: discussion.job.id, version: discussion.job.version}),
+      id: requestId, text: question, action, assistant: options.assistant, executor: executionChoice,
+      ...(entry.action === 'open'
+        ? {scope: workspace, expectedTask, source: entry.source?.id, goal: currentGoal?.id, goalRevision: currentGoal?.revision}
+        : {task: entry.job.id, version: currentJob?.version ?? entry.job.version}),
     }) as { id: string };
     setDiscussion(undefined);
-    if (discussion.initial === text && question === text && !files.length && !material && !reply && !goal) draft('');
+    const reused = action === 'open' && result.id !== requestId;
+    if (!reused && entry.initial === text && question === text && !files.length && !material && !reply && !goal) draft('');
     if (action === 'handoff' || action === 'ask') { returnToChat(); return; }
     const updated = await get<State>('assistant/state');
     const target = updated.jobs.find(j => j.id === result.id && j.discussion);
     if (!target) throw Error('请从任务列表核对讨论，勿重复提交。');
     openTask(target);
+    if (reused && entry.action === 'open' && question !== (entry.source?.role === 'user'
+      ? entry.source.text : '请围绕这条回复继续深入讨论。')) {
+      setDiscussion({action:'continue', job:target, initial:question});
+      fail('已接入原讨论，追问尚未发送。请等本轮结束后继续。');
+    }
   });
   const discussionMenu = [
     { key: 'new', label: '新建深度讨论', onClick: () => startDiscussion({action:'open', initial: text}) },
@@ -1143,9 +1152,17 @@ function Assistant({
                   <BubbleActions
                     item={event}
                     discuss={() => {
-                      const existing = discussions.find(j => !j.discussion?.handedOff && (j.discussion?.source === event.id || (event.goal && j.goal === event.goal)));
+                      const origin = event.role === 'assistant' && event.id.startsWith('answer:') ? event.id.slice(7) : event.id;
+                      const matches = (j: Job) => j.sources?.includes(origin) || j.sources?.includes(event.id) || j.discussion?.source === event.id;
+                      const existing = discussions.find(j => !j.discussion?.handedOff && matches(j));
                       if (existing) return openTask(existing);
-                      const owner = state.jobs.find(j => j.goal === event.goal && event.goal && !j.archived && !j.cancelled);
+                      const ready = state.jobs.find(j => j.consultation && !j.archived && !j.cancelled && matches(j));
+                      if (ready) {
+                        const initial = event.role === 'user' ? event.text : '请围绕这条回复继续深入讨论。';
+                        return submitDiscussion(initial, ready.scope, {action:'open', source:event, goal:ready.goal, initial}, ready.id);
+                      }
+                      const owner = state.jobs.find(j => !j.archived && !j.cancelled && matches(j)) ??
+                        state.jobs.find(j => j.goal === event.goal && event.goal && !j.archived && !j.cancelled);
                       startDiscussion({action:'open', source:event, goal:owner?.goal, workspace:owner?.scope,
                         initial: text || (event.role === 'user' ? event.text : '请围绕这条回复继续深入讨论。')});
                     }}
@@ -1491,7 +1508,7 @@ function Assistant({
                   {jobModel(detailJob, models)}
                 </small>
                 {detailJob.detail && <p>{detailJob.detail}</p>}
-                {!detailJob.detail && <p className="bot-muted">该任务暂未绑定执行对话。</p>}
+                {!detailJob.detail && <p className="bot-muted">{detailJob.discussion ? '正在准备讨论，接入后会自动显示对话。' : '该任务暂未绑定执行对话。'}</p>}
                 {detailJob.links.map((link) => (
                   <EngineeringEvidence
                     key={link.workspaceId + ':' + link.taskId}

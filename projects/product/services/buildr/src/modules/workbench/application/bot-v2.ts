@@ -4,7 +4,7 @@ import { answerBatch } from './assistant-reply.ts';
 import { decideBatch } from './assistant-planner.ts';
 import { advance } from './assistant-execution.ts';
 import { reviewGoal, type Host } from './assistant-goal-loop.ts';
-import { blocksGoal } from '../domain/assistant.ts';
+import { startSlots, blocksGoal } from '../domain/assistant.ts';
 import type { AssistantPort, Job } from './assistant-contract.ts';
 import { botSessions, planningPort } from './bot-sessions.ts';
 
@@ -46,14 +46,14 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       if (decision.inbox().events.length)
         await decideBatch(decision, goals, await ready(true), app.restore, app.control, names(), descriptions());
     };
-    let slots = 4 - roster.filter((j) => ['sending', 'running', 'unknown'].includes(j.phase)).length;
+    const canStart = startSlots(roster);
     const work = [cycle()];
     for (const job of roster) {
       if (active.has(job.id)) continue;
       if (
         job.phase === 'queued' &&
         !job.cleanup &&
-        (answer.inbox().events.length || blocksGoal(events, job.goal) || (!job.conversation && slots-- <= 0))
+        (answer.inbox().events.length || blocksGoal(events, job.goal) || !canStart(job))
       )
         continue;
       work.push(
@@ -282,13 +282,13 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   function syncJobs(affectedGoal?: string) {
     if (!running) return;
     const jobs = execution.managedJobs();
-    let slots = 4 - jobs.filter((j) => observable(j) && ['sending', 'running', 'unknown'].includes(j.phase)).length;
+    const canStart = startSlots(jobs.filter(observable));
     for (const j of jobs) {
       if (!observable(j)) {
         retire(j.id);
         continue;
       }
-      if (j.phase === 'queued' && !j.conversation && !j.cleanup && slots-- <= 0) continue;
+      if (j.phase === 'queued' && !canStart(j)) continue;
       if (!affectedGoal || j.phase === 'queued' || (j.phase === 'checking' && j.goal === affectedGoal)) wakeJob(j.id);
     }
   }

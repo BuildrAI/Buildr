@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import type { ConversationView } from '@buildr-ai/buildr-harness';
 import { requireThat, type DiscussionEvidence, type Job, type Selection } from '../domain/assistant.ts';
@@ -8,7 +9,7 @@ import { workTaskId } from './development-workbench.ts';
 export type DiscussionAction = {
   id: string; text: string; assistant: Selection; executor?: Selection;
 } & (
-  | { action: 'open'; scope: string; source?: string; goal?: string; goalRevision?: number }
+  | { action: 'open'; scope: string; source?: string; expectedTask?: string; goal?: string; goalRevision?: number }
   | { action: 'ask' | 'handoff' | 'continue'; task: string; version: number }
 );
 
@@ -22,7 +23,7 @@ function excerpt(view: ConversationView, opening: string) {
     if (e.kind !== 'message' || e.subagent || e.thinking || e.parentToolId ||
         (e.role !== 'assistant' && e.role !== 'user') || !e.text) continue;
     // The discussion-only host instructions do not travel to an execution session.
-    const text = e.role === 'user' && e.text === opening ? opening.slice(guidance.length).trimStart() : e.text;
+    const text = e.role === 'user' && e.text === opening && opening.startsWith(guidance) ? opening.slice(guidance.length).trimStart() : e.text;
     const line = `${e.role === 'user' ? '用户' : '助手'}：${text}`;
     if (Buffer.byteLength(line) > remaining) {
       truncated = true;
@@ -61,29 +62,68 @@ export async function discuss(
   if (raw.action === 'open') {
     const scope = raw.scope;
     requireThat(scopes.includes(scope) && input.executor?.connection, '请选择可用的工作空间和任务模型。');
-    choice((await port.catalog()).models, input.executor);
-    const source = raw.source ? store.sourceMessage(raw.source) : undefined;
-    const previous = raw.goal ? goals.read(raw.goal) : undefined;
-    requireThat(!previous || (previous.status === 'active' && previous.revision === raw.goalRevision &&
-      previous.workspaceIds?.includes(scope)), '目标已变化或工作空间不匹配，请刷新。', 409);
-    requireThat(!previous || !store.managedJobs().some(j => j.goal === previous.id && !j.archived && !j.cancelled &&
-      !j.replacedBy && (j.stopping || !['restored','delivered','blocked'].includes(j.phase) || j.requests.length)),
-      '目标仍在推进，请先核实并停止相关执行，或等待执行结束。', 409);
-    const question = input.text.trim();
-    const prompt = [guidance, source && `引用主聊${source.role === 'user' ? '用户消息' : '助手回复'}（仅作背景）：\n${source.text}`,
-      `讨论问题：\n${question}`].filter(Boolean).join('\n\n');
-    requireThat(Buffer.byteLength(prompt) <= 60000, '引用内容过长，请缩小范围。');
-    const title = previous?.title ?? question.slice(0, 64);
-    requireThat(!store.managedJobs().some(j => j.id === input.id), '讨论已受理，请从任务列表打开。', 409);
-    const goal = previous ?? goals.create({ title, expected: `明确方案：${title}`, workspaceIds: [scope],
-      status: 'active', requestId: `discussion:${input.id}` });
-    const job: Job = { id: input.id, title, version: 0, scope, workspaceName: names[scope], goal: goal.id,
-      goalRevision: goal.revision, discussion: { source: source?.id, createdGoal: !previous && goal.revision === 1 },
-      prompt, sources: source ? [source.id] : [],
-      selection: input.executor, assistant: input.assistant, review: false, request: randomUUID(), phase: 'queued',
-      attempts: 0, failures: 0, closings: 0, lastSequence: 0, requests: [], links: [], updated: Date.now() };
-    store.save(job);
-    return { id: job.id };
+    const selection = input.executor;
+    choice((await port.catalog()).models, selection);
+    // The public answer can precede its decision. Never race that decision by
+    // starting a second draft. Release the database between observations.
+    const deadline = Date.now() + 20000;
+    for (;;) {
+      const result = store.openDiscussion(raw.source, (jobs, source, original) => {
+        const aliases = [...new Set([source?.id, original?.id].filter((id): id is string => !!id))];
+        const live = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy);
+        const existing = live.find(j => j.discussion && !j.discussion.handedOff &&
+          (aliases.includes(j.discussion.source!) || j.sources.some(id => aliases.includes(id))));
+        const related = live.filter(j => !j.discussion && j.sources.some(id => aliases.includes(id)));
+        const candidate = existing ?? related.find(j => j.consultation);
+        requireThat(raw.expectedTask === undefined || candidate?.id === raw.expectedTask,
+          '原分工已变化，请刷新后查看，未另开讨论。', 409);
+        if (candidate) {
+          requireThat(candidate.scope === scope && (!raw.goal || raw.goal === candidate.goal) &&
+            !candidate.stopping && !candidate.paused, '原讨论的空间或状态已变化，请从任务列表核对。', 409);
+          if (existing) return { existing: existing.id };
+          if (candidate.phase === 'sending') return;
+          const goal = goals.read(candidate.goal);
+          requireThat(related.length === 1 && candidate.sources.length === 1 && !candidate.cleanup &&
+            !candidate.lifecycle && !candidate.attempts && !candidate.priorRequest && !candidate.direct &&
+            goal.status === 'active' && goal.workspaceIds?.includes(scope) && goal.revision === candidate.goalRevision &&
+            (!raw.goal || goal.revision === raw.goalRevision) && ['queued','running','waiting','unknown','delivered'].includes(candidate.phase),
+            '原分工已变化，请在原任务中核对，未另开讨论。', 409);
+          delete candidate.consultation;
+          candidate.discussion = { source: source!.id };
+          candidate.requests = [];
+          if (candidate.phase === 'delivered') candidate.phase = 'restored';
+          if (candidate.phase === 'waiting') candidate.phase = 'running';
+          if (candidate.phase === 'running') candidate.detail = '讨论中';
+          if (candidate.phase === 'restored') candidate.detail = '可继续讨论';
+          return { job: candidate };
+        }
+        requireThat(!related.some(j => !['delivered','restored','blocked'].includes(j.phase)),
+          '这条消息已有执行任务，请先查看原任务，未重复派发。', 409);
+        const previous = raw.goal ? goals.read(raw.goal) : undefined;
+        requireThat(!previous || (previous.status === 'active' && previous.revision === raw.goalRevision &&
+          previous.workspaceIds?.includes(scope)), '目标已变化或工作空间不匹配，请刷新。', 409);
+        requireThat(!previous || !jobs.some(j => j.goal === previous.id && !j.archived && !j.cancelled &&
+          !j.replacedBy && (j.stopping || !['restored','delivered','blocked'].includes(j.phase) || j.requests.length)),
+          '目标仍在推进，请先核实并停止相关执行，或等待执行结束。', 409);
+        const question = input.text.trim();
+        const prompt = [guidance, original && original.id !== source?.id && `主聊原问题（仅作背景）：\n${original.text}`, source && `引用主聊${source.role === 'user' ? '用户消息' : '助手回复'}（仅作背景）：\n${source.text}`,
+          `讨论问题：\n${question}`].filter(Boolean).join('\n\n');
+        requireThat(Buffer.byteLength(prompt) <= 60000, '引用内容过长，请缩小范围。');
+        const title = previous?.title ?? (original?.text || question).slice(0, 64);
+        requireThat(!jobs.some(j => j.id === input.id), '讨论已受理，请从任务列表打开。', 409);
+        const goal = previous ?? goals.create({ title, expected: `明确方案：${title}`, workspaceIds: [scope],
+          status: 'active', requestId: `discussion:${input.id}` });
+        const job: Job = { id: input.id, title, version: 0, scope, workspaceName: names[scope], goal: goal.id,
+          goalRevision: goal.revision, discussion: { source: source?.id, createdGoal: !previous && goal.revision === 1 },
+          prompt, sources: aliases,
+          selection, assistant: input.assistant, review: false, request: randomUUID(), phase: 'queued',
+          attempts: 0, failures: 0, closings: 0, lastSequence: 0, requests: [], links: [], updated: Date.now() };
+        return { job };
+      });
+      if (result) return result;
+      requireThat(Date.now() < deadline, '助手仍在处理这条消息，未另开讨论。请稍后从原消息进入。', 409);
+      await wait(250);
+    }
   }
   requireThat(typeof raw.task === 'string' && workTaskId.test(raw.task) && Number.isSafeInteger(raw.version), '请核对讨论任务。');
   const initial = store.get(raw.task);

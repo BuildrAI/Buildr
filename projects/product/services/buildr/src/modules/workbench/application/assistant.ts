@@ -1,6 +1,6 @@
 import { afterStop } from './assistant-cancel-cleanup.ts';
 import { discuss, type DiscussionAction } from './assistant-discussion.ts';
-import { blocksGoal, type DiscussionEvidence } from '../domain/assistant.ts';
+import { startSlots, blocksGoal, type DiscussionEvidence } from '../domain/assistant.ts';
 import { assistantWindows } from './assistant-window.ts';
 import { generationPolicy, validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
 import { workTaskId } from './development-workbench.ts';
@@ -495,11 +495,11 @@ export function assistantCore(
       }
       const jobs = roster
         .filter((j) => !closed.has(j.goal) && !j.archived && !j.replacedBy && !j.paused && (!j.cancelled || j.stopping));
-      let slots = 4 - jobs.filter((j) => ['sending', 'running', 'unknown'].includes(j.phase)).length;
-      for (let n = 0; n < jobs.length && polling.size < 4; n++) {
+      const canStart = startSlots(jobs);
+      for (let n = 0; n < jobs.length && polling.size < 5; n++) {
         const job = jobs[cursor++ % jobs.length]!;
         if (polling.has(job.id)) continue;
-        if (job.phase === 'queued' && !job.cleanup && (blocksGoal(inbox.events, job.goal) || (!job.conversation && slots-- <= 0))) continue;
+        if (job.phase === 'queued' && !job.cleanup && (blocksGoal(inbox.events, job.goal) || !canStart(job))) continue;
         if (!job.stopping && (job.closeout || job.phase === 'blocked') && !inbox.events.length) {
           const last = observed.get(job.id) ?? 0;
           if (Date.now() - last < 30000 && timer) continue;

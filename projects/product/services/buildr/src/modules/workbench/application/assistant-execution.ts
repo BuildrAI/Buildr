@@ -237,7 +237,7 @@ async function send(host: Host, job: Job) {
       const result = await c.startDraft(job.scope, job.id, {
         ...input,
         assistantManaged: true,
-        permissionMode: job.discussion ? 'default' : 'full-access',
+        permissionMode: job.discussion || job.consultation ? 'default' : 'full-access',
         expectedDraftRevision: staged!.revision,
         attachmentIds: staged!.images.map((i) => i.id),
       });

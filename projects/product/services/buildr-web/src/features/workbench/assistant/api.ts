@@ -27,6 +27,8 @@ export type Message = {
 };
 export type Binding = { scope: string; conversation: string; waiting: boolean };
 export type Job = {
+  sources?: string[];
+  consultation?: boolean;
   discussion?: { source?: string; handedOff?: string };
   id: string;
   title: string;
@@ -187,7 +189,7 @@ export const phase = (job: Job) =>
           : (
             {
               restored: '等待新要求',
-              queued: '待派发',
+              queued: job.discussion ? '准备讨论' : '待派发',
               sending: '提交中',
               running: '执行中',
               waiting: '等待处理',

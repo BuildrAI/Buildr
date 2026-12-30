@@ -500,13 +500,25 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           .map((row) => decode<Event>(row).text),
       );
     },
-    sourceMessage(id: string) {
-      return use(false, db => {
-        const row = db.prepare('SELECT body FROM messages WHERE id=? AND pending=0').get(id);
-        requireThat(row, '引用消息尚未处理完或已不可用。', 409);
-        const event = decode<Event>(row);
-        requireThat(event.role !== 'notice', '不能引用内部通知。');
-        return event;
+    // Resolve both sides of a bubble and claim its job under the planner's write lock.
+    openDiscussion(id: string | undefined, select: (jobs: Job[], source?: Event, original?: Event) => { job: Job } | { existing: string } | undefined) {
+      return use(true, db => {
+        let source: Event | undefined, original: Event | undefined;
+        if (id) {
+          const read = db.prepare('SELECT body,pending FROM messages WHERE id=?');
+          const row = read.get(id);
+          requireThat(row, '引用消息已不可用。', 409);
+          source = decode<Event>(row);
+          requireThat(source.role !== 'notice', '不能引用内部通知。');
+          const origin = source.role === 'assistant' && id.startsWith('answer:') ? read.get(id.slice(7)) : row;
+          if (row.pending || origin?.pending) return;
+          if (origin) original = decode<Event>(origin);
+        }
+        const selected = select(jobs(db), source, original);
+        if (!selected) return;
+        if ('existing' in selected) return { id: selected.existing };
+        save(db, selected.job);
+        return { id: selected.job.id };
       });
     },
     events(ids: string[]) {

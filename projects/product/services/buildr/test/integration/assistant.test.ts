@@ -4954,3 +4954,77 @@ test('深度讨论：交办后随目标封存，但不算作执行回执或第�
   assert.ok(app.view().messages.some(m => m.text.includes('归档 1 个执行会话')));
   assert.doesNotMatch(JSON.stringify(app.view().messages), /墨绿书签/);
 });
+
+test('深度讨论：气泡接续同源只读分工，保留会话且不重复启动或回报', async t => {
+  const {app, input, action, controls, calls, scope, steps, views} = fixture(t);
+  const question = input('目标详情应当展示哪些资料？');
+  controls.actions = [{...action(), consultation:true}];
+  app.accept(question);
+  await steps(2);
+  const original = app.view().jobs[0]!;
+  assert.equal(calls[0].permissionMode, 'default');
+  const before = app.view().messages.length;
+  for (const source of ['answer:' + question.id, question.id]) {
+    const result = await app.discuss({...input('深入讨论'), action:'open', source, scope});
+    assert.equal(result.id, original.id);
+  }
+  const thread = views.get(original.conversation!);
+  thread.run.status = 'completed';
+  thread.revision = randomUUID();
+  await steps(2);
+  assert.equal(app.view().jobs.length, 1);
+  assert.equal(app.view().jobs[0]?.conversation, original.conversation);
+  assert.equal(app.view().jobs[0]?.phase, 'restored');
+  assert.equal(calls.length, 1);
+  assert.equal(app.view().messages.length, before);
+});
+
+test('深度讨论：普通任务满载时从两侧气泡同时进入，携带原问题只发一次', async t => {
+  const {app, input, calls, scope, steps} = fixture(t);
+  for (let i=0;i<4;i++) { app.accept(input('独立工作'+i)); await steps(2); }
+  assert.equal(calls.length, 4);
+  const question = {...input('目标页的信息结构'), mode:'chat' as const};
+  app.accept(question);
+  await steps(1);
+  const [a,b] = await Promise.all(['answer:' + question.id, question.id].map(source =>
+    app.discuss({...input('深入讨论'), action:'open', source, scope})));
+  assert.equal(a!.id,b!.id);
+  await steps(2);
+  assert.equal(calls.length, 5);
+  assert.match(calls[4].text,/目标页的信息结构/);
+  assert.equal(app.view().jobs.filter(j=>j.discussion).length,1);
+});
+
+test('深度讨论：原消息决策期间点击，不抢建目标或转换实施分工', async t => {
+  const {app,input,scope,steps,calls} = fixture(t);
+  const question = input('实施方案');
+  app.accept(question);
+  const opening = app.discuss({...input('深入讨论'), action:'open', source:question.id, scope});
+  const rejected = assert.rejects(opening, /已有执行任务/);
+  await steps(2);
+  await rejected;
+  assert.equal(app.view().jobs.length,1);
+  assert.ok(!app.view().jobs[0]?.discussion);
+  assert.equal(calls.length,1);
+});
+
+test('深度讨论：满载时在回复和决策之间点击，接管排队分工而非另建', async t => {
+  const {app,input,scope,steps,calls,controls,action} = fixture(t);
+  for (let i=0;i<4;i++) { app.accept(input('独立工作'+i)); await steps(2); }
+  const question = input('目标详情设计建议');
+  controls.actions = [{...action(), consultation:true}];
+  let opening: Promise<{id:string}> | undefined;
+  controls.beforeGeneration = (prompt:string) => {
+    if (prompt.includes('consultation:true')) opening = app.discuss({...input('深入讨论'), action:'open', source:'answer:'+question.id, scope});
+  };
+  app.accept(question);
+  await steps(1);
+  const queued = app.view().jobs.find(j => j.sources.includes(question.id))!;
+  assert.equal(queued.phase,'queued');
+  assert.equal((await opening)?.id, queued.id);
+  await steps(2);
+  assert.equal(calls.length, 5);
+  assert.equal(app.view().jobs.length, 5);
+  assert.equal(app.view().jobs.find(j => j.discussion)?.id,queued.id);
+  await assert.rejects(app.discuss({...input('深入讨论'),action:'open',source:question.id,scope,expectedTask:randomUUID()}),/原分工已变化/);
+});
