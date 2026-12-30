@@ -488,22 +488,23 @@
   border-radius: 50%;
 }
 .bot-cache-summary {
+  min-width: 128px;
   font-size: var(--font-size-secondary, 12px);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.bot-cache-heading, .bot-cache-row {
+.bot-cache-heading { margin-bottom: 6px; }
+.bot-cache-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  line-height: 1.9;
 }
-.bot-cache-heading { margin-bottom: 6px; }
-.bot-cache-row { line-height: 1.9; }
-.bot-cache-summary .bot-cache-secondary {
-  color: var(--soft-muted, #64746c);
+.bot-cache-row > :last-child {
   margin-left: auto;
   padding-left: 8px;
 }
+.bot-cache-summary .bot-cache-secondary { color: var(--soft-muted, #64746c); }
 .bot-composer .ac-compose-execution > .ac-model-trigger {
   width: auto;
   flex: 0 1 auto;

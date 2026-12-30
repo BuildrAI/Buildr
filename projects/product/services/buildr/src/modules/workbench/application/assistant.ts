@@ -558,6 +558,7 @@ export function assistantCore(
     control,
     restore,
     diagnostics: windows.diagnostics,
+    cacheTotals: store.cacheTotals,
     bindings: store.bindings,
     sources: (id: string) => store.events(store.get(id).sources).map(({ id, text, at }) => ({ id, text, at })),
     start() {

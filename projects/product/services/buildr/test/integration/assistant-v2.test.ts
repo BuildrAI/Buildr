@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { EventEmitter, on } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAssistant } from '../../src/modules/workbench/application/assistant.ts';
@@ -105,6 +106,52 @@ test('V2 HTTP 无授权不创建，陌生实例不回退，受理回执只属于
 import { createBotV2 } from '../../src/modules/workbench/application/bot-v2.ts';
 import { assistantStore } from '../../src/modules/workbench/persistence/assistant-store.ts';
 import { setImmediate as turn } from 'node:timers/promises';
+
+test('缓存累计只读接续旧库，首次清理前纳入复核，跨实例和重启不重算', async t => {
+  const { root, bots, reopen } = setup(t);
+  const a = randomUUID(), b = randomUUID();
+  bots.create(a);
+  bots.create(b);
+  const directory = (id: string) => path.join(root, 'agent-bot-v2', id);
+  const file = (id: string) => path.join(directory(id), 'assistant.sqlite');
+  const query = (id: string, authorizeRead = () => {}) => botInstancesHttp(bots).handleTopLevel({
+    request: { method: 'GET' }, pathname: `/api/v1/agent-bot-v2/instances/${id}/assistant/cache-totals`,
+    searchParams: new URLSearchParams(), authorizeRead,
+  });
+  const empty = { calls: 0, reportedInput: 0, cached: 0, cacheMissing: 0 };
+  await assert.rejects(query(a, () => { throw Error('denied'); }), /denied/);
+  assert.deepEqual((await query(b))?.body, { answer: empty, decision: empty });
+  assert.equal(existsSync(file(b)), false);
+
+  const db = new DatabaseSync(file(a));
+  try {
+    db.exec('CREATE TABLE assistant_metrics(at INTEGER NOT NULL, body TEXT NOT NULL)');
+    db.prepare('INSERT INTO assistant_metrics VALUES (?,?)').run(Date.now() - 8 * 86400000,
+      JSON.stringify({ kind: 'call', role: 'check', usage: { input: 7448, cached: 0, nativeReusedBytes: 32000 } }));
+  } finally { db.close(); }
+  const before = readFileSync(file(a));
+  const old = { answer: empty, decision: { ...empty, calls: 1, reportedInput: 7448 } };
+  assert.deepEqual((await query(a))?.body, old);
+  assert.deepEqual(readFileSync(file(a)), before);
+
+  const writer = assistantStore(() => directory(a), 'answer');
+  writer.recordMetric({ kind: 'clear', role: 'answer' });
+  assert.equal(bots.open(a).assistant.diagnostics('7d').check!.calls, 0);
+  assert.deepEqual((await query(a))?.body, old);
+  writer.recordMetric({ kind: 'call', role: 'answer', usage: { input: 100, cached: 10 } });
+  writer.recordMetric({ kind: 'call', role: 'answer', usage: { input: 200 } });
+  const planner = assistantStore(() => directory(a), 'decision');
+  planner.recordMetric({ kind: 'call', role: 'decision', usage: { input: 2552, cached: 1000 } });
+  planner.recordMetric({ kind: 'call', role: 'check', usage: { input: 5, cached: 6 } });
+  const expected = {
+    answer: { calls: 2, reportedInput: 100, cached: 10, cacheMissing: 1 },
+    decision: { calls: 3, reportedInput: 10000, cached: 1000, cacheMissing: 1 },
+  };
+  assert.deepEqual((await query(a))?.body, expected);
+  assert.deepEqual(reopen().open(a).assistant.cacheTotals(), expected);
+  assert.deepEqual((await query(b))?.body, { answer: empty, decision: empty });
+});
+
 async function until(condition: () => boolean) {
   const end = Date.now() + 3000;
   while (!condition() && Date.now() < end) await turn();
@@ -1108,7 +1155,7 @@ for (const invalid of [false,true]) test(`同批独立要求按原话归属，�
   assert.equal(f.app.view().pending,0);
 });
 
-test('两份相容回执仅一次原轮追加，按目标而非返回位置关联决定',async t=>{
+for (const joined of [true, false]) test(`两份相容回执按目标关联决定，按实际轮次统计用量：${joined ? '合并' : '未合并'}`,async t=>{
   const f=decisionFixture(t), a=receiptFor(f), b=receiptFor(f,1);
   for(const r of [a,b]) assert.ok(r.collect());
   f.port.conversations={read:async(_:string,id:string)=>id===a.view.id?a.view:b.view} as unknown as AssistantPort['conversations'];
@@ -1117,15 +1164,19 @@ test('两份相容回执仅一次原轮追加，按目标而非返回位置关�
   f.port.generate=async request=>{
     if(request.restricted?.steerRun){
       steers++; assert.match(request.prompt,new RegExp(b.goal.id));
-      setImmediate(gate.resolve);return 'accepted:'+request.runId;
+      setImmediate(gate.resolve);return joined ? 'accepted:'+request.runId : 'not-active';
     }
     checks++;
     await gate.promise;
+    request.onUsage?.({ input: 100, cached: 72 });
+    if (!joined) return JSON.stringify({verdict:'deliver',retention:checks===1?'keep':'idle',summary:'已核对'});
     return JSON.stringify({decisions:[b,a].map(r=>({goalId:r.goal.id,result:{verdict:'deliver',retention:r===a?'keep':'idle',summary:r.goal.id}}))});
   };
   const safety=setTimeout(gate.resolve,4000);t.after(()=>clearTimeout(safety));
   await f.app.step();
-  assert.deepEqual([checks,steers],[1,1]);
+  const calls = joined ? 1 : 2;
+  assert.deepEqual([checks,steers],[calls,1]);
+  assert.deepEqual(f.app.cacheTotals().decision, { calls, reportedInput: 100 * calls, cached: 72 * calls, cacheMissing: 0 });
   assert.deepEqual(f.store.jobs().map(j=>j.delivery),['keep','idle']);
 });
 

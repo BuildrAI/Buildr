@@ -4,7 +4,25 @@ import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Event, Input, Job, ExecutionReceipt } from '../domain/assistant.ts';
-import { retention, type Metric, isGoalHint, requireThat } from '../domain/assistant.ts';
+import { cacheCounters, countCacheUsage, retention, type Metric, isGoalHint, requireThat } from '../domain/assistant.ts';
+
+const cacheTotals = () => ({ answer: cacheCounters(), decision: cacheCounters() });
+type CacheTotals = ReturnType<typeof cacheTotals>;
+
+function addCall(totals: CacheTotals, event: Metric) {
+  if (event.kind === 'call') countCacheUsage(totals[event.role === 'check' ? 'decision' : event.role], event.usage);
+}
+
+// A pre-upgrade store has only the retained diagnostics. Never guess what
+// has already been pruned or mix duration/window events into the call count.
+function retainedCacheTotals(db: DatabaseSync) {
+  const totals = cacheTotals();
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_metrics'").get()) {
+    for (const row of db.prepare('SELECT body FROM assistant_metrics').iterate())
+      addCall(totals, JSON.parse(String(row.body)) as Metric);
+  }
+  return totals;
+}
 
 /** Only orchestration lives here. Goals and conversation histories have their own owners. */
 export function assistantStore(root: () => string, lane?: 'answer' | 'decision' | 'execution', reviewGoal?: string) {
@@ -42,6 +60,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           PRIMARY KEY(task,version,stage,basis));
         CREATE TABLE IF NOT EXISTS assistant_metrics(at INTEGER NOT NULL, body TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS assistant_metrics_time ON assistant_metrics(at);
+        CREATE TABLE IF NOT EXISTS assistant_cache_totals(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, version INTEGER, conversation TEXT UNIQUE, body TEXT NOT NULL)`);
       if (write && lane === 'execution')
         db.exec("CREATE INDEX IF NOT EXISTS receipts_by_goal ON assistant_receipts(json_extract(body,'$.goal'))");
@@ -152,8 +171,27 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     recordMetric(event: Metric) {
       use(true, db => {
         const at = Date.now();
+        // Seed once, before the first prune (which may not be a call). The
+        // existing IMMEDIATE transaction serializes writers across lanes.
+        const row = db.prepare('SELECT body FROM assistant_cache_totals WHERE id=1').get();
+        if (!row || event.kind === 'call') {
+          const totals = row ? decode<CacheTotals>(row) : retainedCacheTotals(db);
+          addCall(totals, event);
+          db.prepare('INSERT OR REPLACE INTO assistant_cache_totals(id,body) VALUES (1,?)').run(JSON.stringify(totals));
+        }
         db.prepare('DELETE FROM assistant_metrics WHERE at < ?').run(at - retention);
         db.prepare('INSERT INTO assistant_metrics(at,body) VALUES (?,?)').run(at, JSON.stringify(event));
+      });
+    },
+    cacheTotals() {
+      return use(false, db => {
+        // Read a single snapshot even if another instance is upgrading.
+        db.exec('BEGIN');
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_cache_totals'").get()) {
+          const row = db.prepare('SELECT body FROM assistant_cache_totals WHERE id=1').get();
+          if (row) return decode<CacheTotals>(row);
+        }
+        return retainedCacheTotals(db);
       });
     },
     readMetrics(from: number, through: number, visit: (event: Metric) => void) {

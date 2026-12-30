@@ -69,6 +69,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
               throw workTaskError('请提供一个目标或消息标识。');
             return { status: 200, body: { location: assistant.location(goal ? { goal } : { id: id! }) } };
           }
+          if (action === 'cache-totals') return { status: 200, body: assistant.cacheTotals() };
           if (action === 'diagnostics') {
             const range = searchParams.get('range') ?? '7d';
             if (range !== '1h' && range !== 'today' && range !== '7d') throw workTaskError('请选择最近一小时、今天或最近七天。');

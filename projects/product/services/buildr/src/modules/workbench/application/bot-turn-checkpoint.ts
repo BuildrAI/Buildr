@@ -52,10 +52,16 @@ export function checkpointTurn(
       };
       if (stage === 'decision' && port.onSubmit)
         port.onJoin?.({
-          claim,
+          claim() {
+            claim();
+            // The original turn reports the combined provider usage. Its
+            // second receipt is not another call with missing counters.
+            reused = true;
+          },
           release: () => {
             turn.releaseUnsent(request.runId);
             submitted = false;
+            reused = false;
           },
         });
       if (port.onSubmit) port.onSubmit(request.runId, claim);

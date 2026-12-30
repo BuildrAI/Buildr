@@ -1,4 +1,4 @@
-import { retention, type Event, type Usage, type Role, type Metric } from '../domain/assistant.ts';
+import { cacheCounters, countCacheUsage, retention, type Event, type Usage, type Role, type Metric } from '../domain/assistant.ts';
 
 export function messageFacts(event: Event) {
   return {
@@ -18,7 +18,7 @@ const stages = [
   'gatewayArrivalMs', 'gatewayReadyMs', 'providerReturnMs', 'providerFirstTextMs', 'gatewayMs',
 ] as const;
 const counters = () => ({
-  calls: 0,
+  ...cacheCounters(),
   stages: {} as Record<string, { samples: number; totalMs: number; lastMs: number }>,
   timings: 0, queueMs: 0, processingMs: 0, incomplete: 0,
   input: 0,
@@ -26,9 +26,6 @@ const counters = () => ({
   outputMissing: 0,
   reasons: {} as Record<string, number>,
   inputMissing: 0,
-  reportedInput: 0,
-  cached: 0,
-  cacheMissing: 0,
   nativeReusedBytes: 0, nativeSamples: 0,
   reusedBytes: 0,
   resets: 0,
@@ -64,17 +61,14 @@ function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
   }
   const u = event.usage;
   for (const name of stages) sample(name, u.timings?.[name]);
-  s.calls++;
+  const input = countCacheUsage(s, u);
   if (u.nativeReusedBytes !== undefined) { s.nativeSamples++; s.nativeReusedBytes += u.nativeReusedBytes; }
   s.reusedBytes += u.reusedBytes ?? 0;
   if (u.reset) { s.resets++; reason('transportWindowMiss'); }
   if (u.output === undefined) s.outputMissing++;
   else s.output += u.output;
-  if (u.input === undefined || !Number.isSafeInteger(u.input) || u.input <= 0) { s.inputMissing++; s.cacheMissing++; return; }
-  s.input += u.input;
-  if (u.cached === undefined || !Number.isSafeInteger(u.cached) || u.cached < 0 || u.cached > u.input) { s.cacheMissing++; return; }
-  s.reportedInput += u.input;
-  s.cached += u.cached;
+  if (input === undefined) s.inputMissing++;
+  else s.input += input;
 }
 export function assistantWindows(history?: {
   recordMetric(event: Metric): void;

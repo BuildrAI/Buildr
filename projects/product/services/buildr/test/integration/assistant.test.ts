@@ -147,7 +147,8 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
         },
       ],
     }),
-    async generate({ agentId, harnessId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier, reasoningEffort }: any) {
+    async generate({ agentId, harnessId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier, reasoningEffort, onUsage }: any) {
+      if (controls.usage) onUsage(controls.usage.shift());
       controls.efforts?.push([conversationId.split(':')[1], reasoningEffort]);
       controls.observeActivity?.();
       if (controls.generatedAgents) assert.equal(harnessId, agentId);
@@ -3532,6 +3533,24 @@ test('主聊生成优先于尚未结束的回报，生成结束恢复整理提�
   assert.ok(!app.view().messages.some(m => m.text === '旧汇报不应发布'));
 });
 
+test('缓存累计只统计答复、交办、复核、汇报的实际生成，不计执行或重复观察', async t => {
+  const { app, input, controls, views, steps, open } = fixture(t);
+  controls.usage = [
+    { input: 10, cached: 0 }, { input: 100, cached: 0 },
+    { input: 300, cached: 240 }, { input: 90, cached: 50 },
+  ];
+  app.accept(input());
+  await steps(2);
+  const view = [...views.values()][0];
+  view.run.status = 'completed';
+  view.revision = randomUUID();
+  await steps(5);
+  assert.deepEqual(open().cacheTotals(), {
+    answer: { calls: 2, reportedInput: 100, cached: 50, cacheMissing: 0 },
+    decision: { calls: 2, reportedInput: 400, cached: 240, cacheMissing: 0 },
+  });
+});
+
 test('助手用量在独立实例和重启之间共享，按本地今天和滚动范围加权，缺报不算零', async t => {
   const { root, open, goals } = fixture(t);
   const { assistantWindows } = await import('../../src/modules/workbench/application/assistant-window.ts');
@@ -3550,6 +3569,7 @@ test('助手用量在独立实例和重启之间共享，按本地今天和滚�
   writer.recent('answer', 'other', 3, 100, () => [], () => true);
   writer.clear();
   assert.equal(reader.diagnostics('1h').answer!.hitRate, null);
+  assert.deepEqual(reader.cacheTotals().answer, { calls: 4, reportedInput: 401, cached: 101, cacheMissing: 1 });
   assert.equal(reader.diagnostics('today').answer!.hitRate, 0);
   const http = developmentWorkbenchHttp(goals, undefined, reader);
   const query = (range: string, authorizeRead = () => {}) => http.handleTopLevel({

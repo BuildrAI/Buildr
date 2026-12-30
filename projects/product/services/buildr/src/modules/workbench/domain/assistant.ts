@@ -185,6 +185,25 @@ export function requireThat(condition: unknown, reason: string, status = 400): a
 export const retention = 7 * 86400000;
 export type Role = 'answer' | 'decision' | 'check';
 export type Usage = { nativeReusedBytes?: number; timings?:import('@buildr-ai/buildr-harness').TurnTimings & { generationMs?:number; capacityMs?:number }; input?: number; output?: number; cached?: number; reusedBytes?: number; reset?: boolean };
+export const cacheCounters = () => ({ calls: 0, reportedInput: 0, cached: 0, cacheMissing: 0 });
+
+// Only paired counters contribute to a rate. Diagnostics can still report
+// the full input count when the provider omitted the cache breakdown.
+export function countCacheUsage(stats: ReturnType<typeof cacheCounters>, { input, cached }: Usage) {
+  stats.calls++;
+  if (input === undefined || !Number.isSafeInteger(input) || input <= 0) {
+    stats.cacheMissing++;
+    return;
+  }
+  if (cached === undefined || !Number.isSafeInteger(cached) || cached < 0 || cached > input) {
+    stats.cacheMissing++;
+  } else {
+    stats.reportedInput += input;
+    stats.cached += cached;
+  }
+  return input;
+}
+
 export type Metric = { role: Role } & (
   | { kind: 'call'; usage: Usage }
   | { kind: 'window'; reason: 'initial' | 'identityChanged' | 'rewind' | 'budget' | 'refill' | 'delta'; compact: boolean }

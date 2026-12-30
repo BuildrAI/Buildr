@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Popover, Progress, theme } from 'antd';
 import { exited } from '../../../../../buildr-harness-web/src/http.ts';
 import { useBot } from './BotPicker';
-import { cacheCaption, cacheRows, type CacheRates } from './cache-caption';
+import { cacheRows, type CacheTotals } from './cache-caption';
 
 function Ring({ percent, color }: { percent: number | null; color: string }) {
   return (
@@ -17,8 +17,7 @@ function Ring({ percent, color }: { percent: number | null; color: string }) {
 export function CacheCaption({ visible, revision }: { visible: boolean; revision?: string }) {
   const { get } = useBot();
   const { token } = theme.useToken();
-  const [rates, setRates] = useState<CacheRates>();
-  const [failed, setFailed] = useState(false);
+  const [totals, setTotals] = useState<CacheTotals | null>();
   const refresh = useRef<() => void>(() => {});
   useEffect(() => {
     if (!visible) return;
@@ -36,12 +35,11 @@ export function CacheCaption({ visible, revision }: { visible: boolean; revision
         return;
       }
       pending = true;
-      const next = await get<CacheRates>('assistant/diagnostics?range=1h',
-        AbortSignal.any([signal, AbortSignal.timeout(10000)])).catch(() => undefined);
+      const next = await get<CacheTotals>('assistant/cache-totals',
+        AbortSignal.any([signal, AbortSignal.timeout(10000)])).catch(() => null);
       if (signal.aborted) return;
       pending = false;
-      setRates(next);
-      setFailed(!next);
+      setTotals(next ?? null);
       timer = window.setTimeout(load, again ? 250 : 60000);
       again = false;
     }
@@ -62,7 +60,7 @@ export function CacheCaption({ visible, revision }: { visible: boolean; revision
     return () => window.clearTimeout(timer);
   }, [revision]);
 
-  const rows = cacheRows(rates).map(row => ({ ...row, color: row.role === '答复' ? token.colorPrimary : token.purple }));
+  const rows = cacheRows(totals).map(row => ({ ...row, color: row.role === '答复' ? token.colorPrimary : token.purple }));
   return (
     <Popover
       placement="top"
@@ -70,18 +68,17 @@ export function CacheCaption({ visible, revision }: { visible: boolean; revision
       onOpenChange={open => { if (open) refresh.current(); }}
       content={
         <div className="bot-cache-summary">
-          <div className="bot-cache-heading"><strong>模型缓存命中率</strong><span className="bot-cache-secondary">最近一小时</span></div>
+          <div className="bot-cache-heading"><strong>模型缓存命中率</strong></div>
           {rows.map(row => (
-            <div key={row.role} className="bot-cache-row">
-              <Ring {...row} />{row.role}<strong>{row.label}</strong>
-              <span className="bot-cache-secondary">{failed ? '读取失败' : !rates ? '读取中' : row.tokens ?? row.missing}</span>
+            <div key={row.role} className="bot-cache-row" title={row.tokens}>
+              <Ring {...row} />{row.role}
+              {row.percent === null ? <span className="bot-cache-secondary">{row.label}</span> : <strong>{row.label}</strong>}
             </div>
           ))}
-          {rows.some(row => row.tokens) && <div className="bot-cache-secondary" style={{ textAlign: 'right' }}>缓存输入 / 已报告输入 Token</div>}
         </div>
       }
     >
-      <Button type="text" size="small" className="bot-cache-caption" aria-label={`查看最近一小时缓存命中率：${cacheCaption(rates)}`}>
+      <Button type="text" size="small" className="bot-cache-caption" aria-label={`模型缓存命中率：${rows.map(row => `${row.role} ${row.label}`).join('，')}`}>
         {rows.map(row => <Ring key={row.role} {...row} />)}
       </Button>
     </Popover>
