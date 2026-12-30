@@ -518,11 +518,12 @@ function appendNote(existing: string, prefix: string, note: string) {
   return existing.trim() ? `${existing.trim()}\n${line}` : line;
 }
 
-export function DetailAttentionCard({ task, onCommit, acceptanceMode }: {
-  acceptanceMode?: 'archive' | 'ready';
+export function DetailAttentionCard({ task, onCommit, goalMode }: {
+  goalMode?: 'decision' | 'archive' | 'ready';
   task: WorkTask;
   onCommit(patch: Record<string, unknown>): Promise<void>;
 }) {
+  const acceptanceMode = goalMode === 'decision' ? undefined : goalMode;
   const attention = task.attention!;
   const isDecision = attention.kind === 'decision';
   const [intent, setIntent] = useState<'primary' | 'reject' | null>(null);
@@ -583,9 +584,9 @@ export function DetailAttentionCard({ task, onCommit, acceptanceMode }: {
     }
   }
 
-  return <section className={'development-action-card ' + attention.kind} aria-label={isDecision ? '等待你决策' : '等待你验收确认'}>
+  const content = <>
     <div className="development-action-copy">
-      {!acceptanceMode && <strong>{isDecision ? '等待你决策' : '等待你验收确认'}</strong>}
+      {!goalMode && <strong>{isDecision ? '等待你决策' : '等待你验收确认'}</strong>}
       <WorkbenchMarkdown text={attention.reason} />
       {acceptanceMode && <p className="bot-muted">{acceptanceMode === 'archive'
         ? '还有任务未归档。如已通过，请在主聊中要求助手收尾归档。'
@@ -607,6 +608,10 @@ export function DetailAttentionCard({ task, onCommit, acceptanceMode }: {
         </Button>
       </div>
     </form>}
+  </>;
+  if (goalMode === 'decision') return <div className="goal-decision-form">{content}</div>;
+  return <section className={'development-action-card ' + attention.kind} aria-label={isDecision ? '等待你决策' : '等待你验收确认'}>
+    {content}
   </section>;
 }
 

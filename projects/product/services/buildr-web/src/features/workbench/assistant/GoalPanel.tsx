@@ -104,7 +104,7 @@ export function GoalPanel(props: Props) {
     if (peek && !jobs.some(job => job.goal === peek.id)) setPeek(undefined);
   }, [jobs, peek]);
   const [tab, setTab] = useState('overview');
-  const [accepting, setAccepting] = useState<number>();
+  const [actionRevision, setActionRevision] = useState<number>();
   const goal = detail?.id === id ? detail : undefined;
   const refresh = () => {
     more('');
@@ -122,7 +122,7 @@ export function GoalPanel(props: Props) {
     more('');
     read(undefined);
     setTab('overview');
-    setAccepting(undefined);
+    setActionRevision(undefined);
   }, [id]);
   useEffect(() => {
     more('');
@@ -213,6 +213,7 @@ export function GoalPanel(props: Props) {
       </div>
     ));
   const materialCount = (goal?.materials?.length ?? 0) + (goal?.links?.length ?? 0);
+  const needsDecision = goal && isWaiting(goal) && goal.attention?.kind === 'decision';
   const totals = page?.facets?.statuses;
   const progress = goal && ((['completed','abandoned'].includes(goal.status) && goal.result?.summary) ||
     blockedReview(goal, latest, messages) || goal.progress || latest?.detail);
@@ -389,6 +390,9 @@ export function GoalPanel(props: Props) {
           <div className="goal-heading">
             <h3>{goal.title}</h3>
             <GoalStatus task={goal} jobs={list} />
+            {needsDecision && (
+              <Button type="link" size="small" onClick={() => setActionRevision(goal.revision)}>处理决策</Button>
+            )}
             <WorkspaceBadges task={goal} />
             <div className="goal-cta">
               <Button type="primary" size="small" disabled={props.busy} onClick={() => target(goal)}>引用</Button>
@@ -400,7 +404,7 @@ export function GoalPanel(props: Props) {
                 ],
                 onClick: ({ key }) => {
                   if (key === 'edit') edit(goal);
-                  if (key === 'accept') setAccepting(goal.revision);
+                  if (key === 'accept') setActionRevision(goal.revision);
                 },
               }} />}
               {!canEdit(goal) && list.length > 0 && (
@@ -410,9 +414,9 @@ export function GoalPanel(props: Props) {
               )}
             </div>
           </div>
-          {accepting !== undefined && accepting === goal.revision && goal.attention?.kind === 'acceptance' && (
-            <Modal open title="目标验收" footer={null} maskClosable={false} onCancel={() => setAccepting(undefined)}>
-              <DetailAttentionCard task={goal} onCommit={patch} acceptanceMode={list.some(j => !j.archived) ? 'archive' : 'ready'} />
+          {actionRevision === goal.revision && isWaiting(goal) && (
+            <Modal open title={needsDecision ? '处理决策' : '目标验收'} footer={null} maskClosable={false} onCancel={() => setActionRevision(undefined)}>
+              <DetailAttentionCard task={goal} onCommit={patch} goalMode={needsDecision ? 'decision' : list.some(j => !j.archived) ? 'archive' : 'ready'} />
             </Modal>
           )}
           <Tabs className="goal-detail-tabs" activeKey={tab} onChange={setTab} items={[
@@ -425,7 +429,6 @@ export function GoalPanel(props: Props) {
                     {progress ? <WorkbenchMarkdown blockedLinkDisplay="label" text={progress} /> : <p>暂无进展</p>}
                     {canEdit(goal) && goal.nextStep && <WorkbenchMarkdown blockedLinkDisplay="label" text={'下一步：' + goal.nextStep} />}
                   </section>
-                  {isWaiting(goal) && goal.attention?.kind === 'decision' && <DetailAttentionCard task={goal} onCommit={patch} />}
                   <h4>所属任务 <small>{list.length}</small></h4>
                   {list.length ? taskList(list) : <p className="bot-muted">尚未派发执行任务。</p>}
                   {!!goal.formalTasks?.length && <>

@@ -953,11 +953,11 @@
 .goal-body h4:first-child {
   margin-top: 0;
 }
-.goal-body .development-action-card {
-  margin: 0 0 16px;
-  flex-wrap: wrap;
+.goal-decision-form {
+  display: grid;
+  gap: 16px;
 }
-.goal-body :is(.development-action-buttons, .development-section-heading) {
+.goal-body .development-section-heading {
   flex-wrap: wrap;
 }
 .goal-body .development-dock-section {
