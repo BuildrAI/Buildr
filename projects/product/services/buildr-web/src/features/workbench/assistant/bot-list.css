@@ -43,10 +43,8 @@
   text-overflow: ellipsis;
 }
 .bot-directory-status {
-  display: grid;
-  grid-template-columns: 4.8em 8px;
+  display: flex;
   align-items: center;
-  justify-items: end;
   gap: 9px;
   flex: none;
 }
@@ -77,17 +75,33 @@
 }
 .ac-history-body[data-split='closed'] .bot-directory { max-height: none; flex: 1; }
 .bot-directory .bot-directory-rows { max-height: none; }
-.bot-directory-entry { display: flex; align-items: center; }
-.bot-directory-entry .ac-pinned-surface { flex: 1; min-width: 0; }
+.bot-directory-entry {
+  position: relative;
+  --toggle-width: 32px;
+}
+.bot-directory-entry .ac-pinned-surface {
+  padding-inline-end: var(--toggle-width);
+}
 .bot-directory-toggle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: var(--toggle-width);
+  display: grid;
+  place-items: center;
   border: 0;
+  border-radius: 6px;
   background: none;
   color: var(--soft-muted);
   font-size: var(--font-size-meta);
   cursor: pointer;
-  padding: 8px 5px;
+  padding: 0;
+  outline-offset: -3px;
 }
-.bot-directory-toggle:hover { color: var(--soft-primary); }
+.bot-directory-toggle:is(:hover, :focus-visible) {
+  color: var(--soft-primary);
+  background: var(--soft-primary-bg, #eaf5ef);
+}
 .bot-directory-rows .bot-directory-discussion {
   padding: 6px 8px 6px 42px;
   font-weight: 400;

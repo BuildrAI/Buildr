@@ -243,10 +243,6 @@ export function BotPicker({
           const currentTask = active && key === id && expanded ? selected : undefined;
           return <Fragment key={key}>
           <div className="bot-directory-entry">
-          {items.length > 0 && <button type="button" className="bot-directory-toggle"
-            aria-label={`${title}的深度讨论`} aria-expanded={expanded} onClick={toggle}>
-            <RightOutlined rotate={expanded ? 90 : 0}/>
-          </button>}
           <button
             ref={active && key === id ? current : null}
             type="button"
@@ -260,7 +256,7 @@ export function BotPicker({
             <span className="bot-directory-name">{title}</span>
             {key && counts.get(title)! > 1 && <small>{key.slice(0, 6)}</small>}
             <span className="bot-directory-status">
-              <small>{key === id && waiting > 0 ? `${waiting} 待处理` : null}</small>
+              {key === id && waiting > 0 && <small>{waiting} 待处理</small>}
               {!key && <small>V1</small>}
               {since !== undefined && (
                 <span role="img" aria-label="有新消息" className={'bot-directory-dot' +
@@ -268,6 +264,11 @@ export function BotPicker({
               )}
             </span>
           </button>
+          {items.length > 0 && <button type="button" className="bot-directory-toggle"
+            title={expanded ? '收起深度讨论' : '展开深度讨论'}
+            aria-label={`${title}的深度讨论`} aria-expanded={expanded} onClick={toggle}>
+            <RightOutlined rotate={expanded ? 90 : 0}/>
+          </button>}
           </div>
           {expanded && items.map(item => <button key={item.id} type="button"
             className="ac-pinned-surface bot-directory-discussion" title={item.title}
