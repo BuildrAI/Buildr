@@ -1,6 +1,7 @@
+import {AssistantWorkArea} from '../../app/AssistantWorkArea';
 import {BotProvider} from '../workbench/assistant/BotPicker';
 import {useAssistantSurface} from '../workbench/assistant/AssistantSurface';
-import {useCallback, useMemo, useRef, useState, type ReactNode} from 'react';
+import {useContext, useCallback, useMemo, useRef, useState, type ReactNode} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
 import {HarnessConversationSurface, LocalFilePreviewModal, conversationFileLink, type HarnessConversationHost, type HarnessDirectoryFiles, type HarnessFileContent, type ConversationFilePreview} from '../../../../buildr-harness-web/src/conversation';
 import {resolveTaskBriefReference, taskBriefHref} from '../../lib/taskBriefLinks';
@@ -113,6 +114,7 @@ function BoundWorkspace({defaultWorkspaceId, workspaces, headerAction}: {default
   const host: HarnessConversationHost = {
     workSurface,
     modeSwitchInHost: true,
+    canReserveHistory: useContext(AssistantWorkArea)?.canReserveHistory,
     diagramRendererPath: '/mermaid-renderer.html',
     requestLayout(action, full) {
       if (action === 'collapse') context.setOpen(false);

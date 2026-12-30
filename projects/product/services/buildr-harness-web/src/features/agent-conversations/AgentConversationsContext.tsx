@@ -37,6 +37,9 @@ export type AgentConversationsContextValue = {
   refreshActivity():Promise<void>;loadMoreActivity():Promise<void>;markSeen(value:ConversationView):Promise<void>;
 
   api: AgentConversationsClient; reconnecting:boolean; recovering:boolean; open: boolean; side: 'left' | 'right'; full: boolean; view: 'conversation' | 'history';
+  focusView?: 'conversation' | 'history';
+  restoreFocusView?(view: 'conversation' | 'history'): void;
+  setHistoryFits?(fits: boolean): void;
   connectionsReady?:boolean; connectionsLoading?:boolean; connectionsError?:string;
   scope: Scope | null; draftScope: DraftScope | null; conversation: ConversationView | null; connections: ConnectionView[]; pending: PendingConversation[];
   /** Latest real context-usage report retained for the open conversation; optional for isolated view providers. */
@@ -138,12 +141,25 @@ export function AgentConversationsProvider({children, client = agentConversation
     ? (initialPanel.view ?? 'history')
     : (initialFull && (initialPanel.view === 'history' || (initialPanel.view === undefined && (readOptionalPreference(focusHistoryPreferenceKey()) === 'true' || readOptionalPreference('buildr.harness-panel-view') === 'history'))) ? 'history' : 'conversation');
   const historyCache=useMemo(createConversationHistoryCache,[client]);
-  const [open, setOpenState] = useState(initialPanel.open), [full, setFullState] = useState(initialFull), fullRef = useRef(initialFull), [view, setViewState] = useState<'conversation' | 'history'>(initialView), viewRef = useRef<'conversation' | 'history'>(initialView);
+  const [open, setOpenState] = useState(initialPanel.open), [full, setFullState] = useState(initialFull), fullRef = useRef(initialFull), [layoutView, setViewState] = useState<'conversation' | 'history'>(initialView), viewRef = useRef<'conversation' | 'history'>(initialView);
   const [scope, setScope] = useState<Scope | null>(null);
   const scopeRef = useRef(scope);
   const visibility=useRef({open:initialPanel.open,version:0});
-  const setView = useCallback((value: 'conversation' | 'history' | ((current: 'conversation' | 'history') => 'conversation' | 'history')) => {
-    const next = typeof value === 'function' ? value(viewRef.current) : value;
+  // A temporarily narrow host shows the chat, unless the user navigated to the list.
+  // Keep the requested split in the host so it can reserve its minimum again on resize.
+  const {modeSwitchInHost: hosted, canReserveHistory, workSurface: surface} = useConversationHost();
+  // Layout measurements must not replace openConversation and replay initial selection.
+  const reserveHistory = useRef(canReserveHistory);
+  reserveHistory.current = canReserveHistory;
+  const [historyFits, setFits] = useState(true);
+  const [previewHistory, preview] = useState(false);
+  const setHistoryFits = useCallback((fits: boolean) => {
+    setFits(fits);
+    if (fits) preview(false);
+  }, []);
+  const narrow = hosted && full && !historyFits;
+  const view = narrow ? (previewHistory ? 'history' : 'conversation') : layoutView;
+  const restoreFocusView = useCallback((next: 'conversation' | 'history') => {
     viewRef.current = next;
     setViewState(next);
     if (standalone) {
@@ -156,9 +172,18 @@ export function AgentConversationsProvider({children, client = agentConversation
     }
     savePanel(visibility.current.open, scopeRef.current, fullRef.current, next);
   }, [standalone]);
+  const setView = useCallback((value: 'conversation' | 'history' | ((current: 'conversation' | 'history') => 'conversation' | 'history')) => {
+    const next = typeof value === 'function' ? value(viewRef.current) : value;
+    if (hosted && fullRef.current && !canSplitCurrentHistoryPanel(window.innerWidth)) {
+      preview(next === 'history');
+      if (next === 'conversation' || reserveHistory.current === false || !canSplitFocusHistory(window.innerWidth - 52, window.innerWidth)) return;
+    }
+    restoreFocusView(next);
+  }, [hosted, restoreFocusView]);
   const setFull = useCallback((value: boolean | ((current: boolean) => boolean)) => {
     const next = typeof value === 'function' ? value(fullRef.current) : value;
     if (standalone && !next) return;
+    preview(false);
     fullRef.current = next;
     setFullState(next);
     if (!standalone) {
@@ -306,7 +331,6 @@ export function AgentConversationsProvider({children, client = agentConversation
     window.addEventListener('focus',metadata);document.addEventListener('visibilitychange',metadata);
     return()=>{activityPoller.current=null;poller.dispose();activityRead.current=null;window.removeEventListener('focus',metadata);document.removeEventListener('visibilitychange',metadata);++activityGeneration.current;};
   },[refreshConnections,refreshPending,refreshModelCatalog]);
-  const surface = useConversationHost().workSurface;
   const surfaceRef = useRef(surface);
   surfaceRef.current = surface;
   const openConversation = useCallback(async (workspaceId: string, conversationId: string,options:VisibilityOptions={}) => {
@@ -613,7 +637,7 @@ export function AgentConversationsProvider({children, client = agentConversation
   const toggleView=useCallback((target:'conversation'|'history')=>{const next=nextConversationPanel(open,view,target);if(target==='history'&&next.open)setHistoryWorkspaceId(null);setView(next.view);setOpen(next.open);},[open,view,setOpen,setView]);
   const toggle=useCallback(()=>setOpen(!open),[open,setOpen]);
   const shell=useMemo(()=>({open,view,full,pending,openGlobal,toggle,toggleView,setSettings,newConversation}),[open,view,full,pending,openGlobal,toggle,toggleView,newConversation]);
-  return <ShellContext.Provider value={shell}><Context.Provider value={{historyCache,seenActivities,activityCounts,activityStats,activityRows,activityTotal,activityCursor,activityError,activityTick,activityWorkspaceTicks,historyWorkspaceId,openHistory,refreshActivity,loadMoreActivity,markSeen,api:client,reconnecting,recovering, modelCatalog,modelCatalogReady,modelCatalogError,refreshModelCatalog,open,side,full,view,scope,draftScope,conversation,contextReport,connections,connectionsReady:connectionState.ready,connectionsLoading:connectionState.loading,connectionsError:connectionState.error,pending,loading,error,streamError,settings,setSettings,quotaSettingsRequest,openQuotaSettings,setOpen,setFull,setView,move:() => { if (standalone) return; setSide(current => { const next = current === 'right' ? 'left' : 'right'; writeOptionalPreference('buildr.agent-conversation-side',next); return next; }); },openGlobal,toggle,toggleView,openConversation,locateParticipation,newConversation,refresh,refreshConnections,refreshPending,apply,prependEntries,updateConnection,create,selectionGeneration,getSelection,isSelectionCurrent,productActionPending,productActionError,firstSubmissionStore,startTextConversation}}>{children}</Context.Provider></ShellContext.Provider>;
+  return <ShellContext.Provider value={shell}><Context.Provider value={{focusView: hosted && full ? layoutView : undefined, restoreFocusView, setHistoryFits, historyCache,seenActivities,activityCounts,activityStats,activityRows,activityTotal,activityCursor,activityError,activityTick,activityWorkspaceTicks,historyWorkspaceId,openHistory,refreshActivity,loadMoreActivity,markSeen,api:client,reconnecting,recovering, modelCatalog,modelCatalogReady,modelCatalogError,refreshModelCatalog,open,side,full,view,scope,draftScope,conversation,contextReport,connections,connectionsReady:connectionState.ready,connectionsLoading:connectionState.loading,connectionsError:connectionState.error,pending,loading,error,streamError,settings,setSettings,quotaSettingsRequest,openQuotaSettings,setOpen,setFull,setView,move:() => { if (standalone) return; setSide(current => { const next = current === 'right' ? 'left' : 'right'; writeOptionalPreference('buildr.agent-conversation-side',next); return next; }); },openGlobal,toggle,toggleView,openConversation,locateParticipation,newConversation,refresh,refreshConnections,refreshPending,apply,prependEntries,updateConnection,create,selectionGeneration,getSelection,isSelectionCurrent,productActionPending,productActionError,firstSubmissionStore,startTextConversation}}>{children}</Context.Provider></ShellContext.Provider>;
 }
 export function useAgentConversations() { const value = useContext(Context); if (!value) throw new Error('AgentConversationsProvider 未提供。'); return value; }
 export function useOptionalAgentConversations() { return useContext(Context); }

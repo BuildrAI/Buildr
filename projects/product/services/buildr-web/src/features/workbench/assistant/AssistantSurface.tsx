@@ -643,7 +643,7 @@ function Assistant({
     [updateViewState],
   );
   const locate = (target: Parameters<typeof jump>[0]) => void jump(target, () => {
-    if ((root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
+    if (!area && (root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
   });
   const switchTab = useCallback(
     (next: AssistantWorkbenchTab) => {
@@ -972,7 +972,7 @@ function Assistant({
     select(target);
     setReview(false);
     resume(item.id);
-    if ((root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
+    if (!area && (root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
     else requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
   };
 
@@ -1632,7 +1632,7 @@ function Assistant({
             resume(undefined);
             setReview(!!independent);
             refer(materialId);
-            if (viewGoal && (root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
+            if (!area && viewGoal && (root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
             requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
           }}
           onUpdated={(next) => {

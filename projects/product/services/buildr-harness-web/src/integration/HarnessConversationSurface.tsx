@@ -79,7 +79,10 @@ function Surface(props: Props) {
     if (props.full !== prevPropFull.current) {
       prevPropFull.current = props.full;
       prevContextFull.current = props.full;
-      if (context.full !== props.full) context.setFull(props.full);
+      if (context.full !== props.full) {
+        context.setFull(props.full);
+        if (props.full && props.host.modeSwitchInHost) context.restoreFocusView?.(props.view);
+      }
     } else if (context.full !== prevContextFull.current) {
       prevContextFull.current = context.full;
       prevPropFull.current = context.full;
@@ -94,9 +97,10 @@ function Surface(props: Props) {
   useEffect(() => {
     current.current.onConversationChange(context.conversation);
   }, [context.conversation]);
-  useEffect(() => {
-    if (context.full === props.full) current.current.onViewChange(context.view);
-  }, [context.view, context.full, props.full]);
+  const layoutView = context.focusView ?? context.view;
+  useLayoutEffect(() => {
+    if (context.full === props.full) current.current.onViewChange(layoutView);
+  }, [layoutView, context.full, props.full]);
   useEffect(() => {
     const command = props.command;
     if (!command || lastCommand.current === props.sequence) return;

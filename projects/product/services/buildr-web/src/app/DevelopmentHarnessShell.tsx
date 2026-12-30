@@ -95,9 +95,24 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     navigate({pathname: location.pathname, search: params.toString(), hash: location.hash}, {replace: true, state: location.state});
   }, [workspaceOnly, location, agent, navigate]);
 
+  // The inactive mode's layout belongs to this tab, not to the current panel or a new deep link.
+  const [agentHistory, rememberHistory] = useReloadField<boolean>('agent:history', false);
+  const [sidebarOpen, rememberSidebar] = useReloadField<boolean>('workbench:sidebar', true);
+  // A file or task link can also leave agent mode without going through the mode switch.
+  useLayoutEffect(() => {
+    if (agent) rememberHistory(context.view === 'history');
+  }, [agent, context.view, rememberHistory]);
   const selectMode = (mode: Mode) => {
     if (!workspaceOnly) {
-      context.setFull(mode === 'agent');
+      if (agent === (mode === 'agent')) return;
+      if (agent) {
+        context.setFull(false);
+        context.setOpen(sidebarOpen);
+      } else {
+        rememberSidebar(context.open);
+        context.setFull(true);
+        context.setView(agentHistory ? 'history' : 'conversation');
+      }
     } else if (mode === 'workspace' && legacyPage) {
       const last = workspaceLocation.current;
       if (last) navigate(withCindyEmbed(last.pathname + last.search + last.hash, true), {state: last.state});
@@ -139,9 +154,13 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
       onClick={toggle} />) : null;
 
   // Make space for the history pane only while it is pinned; never save that temporary minimum.
-  const minChat = context.view === 'history' ? FOCUS_SPLIT_MIN_PANEL_WIDTH + 52 : 360;
+  const [availableWidth, setAvailableWidth] = useState(0);
+  const historyMinimum = FOCUS_SPLIT_MIN_PANEL_WIDTH + 52;
+  const workMinimum = 320;
+  const canReserveHistory = !open || availableWidth >= historyMinimum + workMinimum;
+  const minChat = context.view === 'history' && canReserveHistory ? historyMinimum : 360;
   const chat = <div className="development-conversation-slot" hidden={workspaceOnly}>
-    <AssistantWorkArea.Provider value={shared ? {target, open, assistantTabSelected: !!assistantTab, register, reveal, headerAction} : null}>
+    <AssistantWorkArea.Provider value={shared ? {target, open, canReserveHistory, assistantTabSelected: !!assistantTab, register, reveal, headerAction} : null}>
       {conversation(headerAction)}
     </AssistantWorkArea.Provider>
   </div>;
@@ -185,7 +204,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     {header({mode, onModeChange: selectMode})}
     <div className="development-shell-body">
       <ResizablePanels className="work-area-split" first={chat} second={workArea} firstHidden={workspaceOnly} secondHidden={!open}
-        minFirst={minChat} minSecond={320} initialRatio={activeAssistant ? ASSISTANT_DEFAULT_RATIO : 0.52}
+        onAxisSizeChange={setAvailableWidth} minFirst={minChat} minSecond={workMinimum} initialRatio={activeAssistant ? ASSISTANT_DEFAULT_RATIO : 0.52}
         storageKey={activeAssistant?.ratioKey ?? 'buildr.work-area.ratio'}
         separatorLabel={activeAssistant ? '调整助手与工作区宽度' : '调整对话与工作区宽度'}/>
     </div>

@@ -52,6 +52,12 @@ try{
   for(const expanded of [true,false]){
    await rail.click();
    await list.waitFor({state:expanded?'visible':'hidden'});
+   await productMode(catalog,'工作台').click();
+   await catalog.waitForURL(url+'/?catalog=1');
+   await catalog.reload();
+   await productMode(catalog,'智能体').click();
+   await catalog.waitForURL(url+'/?catalog=1&mode=agent');
+   assert.equal(await list.isVisible(),expanded,'工作台刷新后切回智能体保留列表选择');
    await catalog.reload();
    await productMode(catalog,'智能体').and(catalog.locator('[aria-current=page]')).waitFor();
    await rail.waitFor();
@@ -465,12 +471,26 @@ try{
  await waitForLinkedTask();
  await productMode(page,'智能体').click();
  const stream=page.locator('#agent-conversation-panel .ac-stream');
- await stream.evaluate(node=>{node.scrollTop=120;});
+ // A reader scroll interrupts latest-message following; a layout-induced scroll does not.
+ await stream.hover();
+ const beforeWheel=await stream.evaluate(node=>node.scrollTop);
+ await page.mouse.wheel(0,-420);
+ await page.waitForFunction((before:number)=>{
+   const node=document.querySelector('#agent-conversation-panel .ac-stream');
+   return node && node.scrollTop<before && node.scrollHeight-node.clientHeight-node.scrollTop>100;
+ },beforeWheel);
+ const reopened: string[] = [];
+ const observeSelection = (request: import('playwright-core').Request) => {
+   if (request.method()==='GET' && new URL(request.url()).pathname.endsWith('/agent-conversations/'+conversation.id)) reopened.push(request.url());
+ };
+ page.on('request',observeSelection);
  const readingTop=await stream.evaluate(node=>node.scrollTop);assert.ok(readingTop>0);
  await productMode(page,'工作台').click();
  await productMode(page,'工作台').and(page.locator('[aria-current="page"]')).waitFor();
  await productMode(page,'智能体').click();
  await productMode(page,'智能体').and(page.locator('[aria-current="page"]')).waitFor();
+ page.off('request',observeSelection);
+ assert.equal(reopened.length,0,'切换模式不得重新读取原对话');
  assert.equal(await stream.evaluate(node=>node.scrollTop),readingTop,'switching the product mode preserves stream reading position');
  await page.unrouteAll({behavior:'wait'});
  await page.evaluate(()=>{
@@ -847,6 +867,12 @@ async function assistantJourney(url: string, scope: string) {
     // another module and a goal should activate it once, preserving the assistant's own filters.
     const workspacePane = page.locator('.development-engineering-region');
     const split = page.getByRole('separator',{name:'调整助手与工作区宽度',exact:true});
+    const historyPane = page.locator('.ac-focus-history-pane');
+    const historyToggle = page.locator('.ac-collapsed-rail .ac-all-conversations');
+    // The list opened to choose the assistant survives the intervening mode and scope changes.
+    await historyPane.waitFor();
+    await historyToggle.click();
+    await historyPane.waitFor({state:'hidden'});
     const originalSplit = await split.getAttribute('aria-valuenow');
     await split.press('ArrowRight');
     const adjusted = await split.getAttribute('aria-valuenow');
@@ -863,12 +889,25 @@ async function assistantJourney(url: string, scope: string) {
     await workspacePane.locator('.development-engineering-content').waitFor();
     assert.equal(await split.getAttribute('aria-valuenow'), adjusted, '从任务进入软件开发不切换分栏偏好');
     assert.equal(await input.inputValue(), '补充核查说明');
-    const historyPane = page.locator('.ac-focus-history-pane');
-    const historyToggle = page.locator('.ac-collapsed-rail .ac-all-conversations');
     await historyToggle.click();
     await historyPane.waitFor();
     await tasksTab.click();
     assert.ok(await historyPane.isVisible(), '切回助手标签不收起对话列表');
+    await productMode(page,'工作台').click();
+    await productMode(page,'智能体').click();
+    await historyPane.waitFor();
+    const desktop = page.viewportSize()!;
+    await page.setViewportSize({width:1000,height:845});
+    await historyPane.waitFor({state:'hidden'});
+    await input.waitFor();
+    await historyToggle.click();
+    await page.getByRole('button',{name:'返回当前对话',exact:true}).click();
+    await page.setViewportSize({width:390,height:845});
+    await historyPane.waitFor({state:'hidden'});
+    await input.waitFor();
+    await page.setViewportSize(desktop);
+    await historyPane.waitFor();
+    assert.equal(await input.inputValue(), '补充核查说明');
     await historyToggle.click();
     await historyPane.waitFor({state:'hidden'});
     // The shell releases the history minimum after the conversation reports the closed list.

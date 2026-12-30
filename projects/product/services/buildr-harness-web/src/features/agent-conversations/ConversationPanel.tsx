@@ -323,10 +323,14 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   // Collapsing the history split must not replace an active host composer with the list.
   const hadSurfaceSplit = useRef(false);
   useLayoutEffect(()=>{
+    if (composition.modeSwitchInHost && !embedded) {
+      context.setHistoryFits?.(canSplitHistory);
+      return;
+    }
     if(hadSurfaceSplit.current && !focusSplit && workSurface?.active && context.full && context.view==='history')
       context.setView('conversation');
     hadSurfaceSplit.current = !!(focusSplit && workSurface?.active && context.view==='history');
-  },[focusSplit,workSurface?.active,context.full,context.view,context.setView]);
+  },[composition.modeSwitchInHost,embedded,canSplitHistory,context.setHistoryFits,focusSplit,workSurface?.active,context.full,context.view,context.setView]);
   const showSurface = workSurface?.active && (context.full || workSurface.displayInSidebar) && !showFocusSettings && (context.view !== 'history' || focusSplit);
   const showThread = showSurface && workSurface?.thread && chat?.workspaceId === workSurface.thread.workspaceId && chat?.id === workSurface.thread.conversationId;
   const threadSlot = showSurface ? workSurface?.threadSlot ?? null : null;

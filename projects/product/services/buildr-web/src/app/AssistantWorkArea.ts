@@ -18,6 +18,7 @@ export const AssistantWorkArea = createContext<{
   target: HTMLElement | null;
   open: boolean;
   assistantTabSelected: boolean;
+  canReserveHistory: boolean;
   register(dock: AssistantDock | null): void;
   reveal(): void;
   headerAction: ReactNode;
