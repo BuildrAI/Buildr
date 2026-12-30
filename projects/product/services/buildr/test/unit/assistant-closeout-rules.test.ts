@@ -5,6 +5,8 @@ import {
   buildMainDispatchPrompt,
 } from '../../src/modules/workbench/application/assistant-dispatch-prompt.ts';
 import {
+  archiveChecks,
+  coversGoal,
   buildLifecycleUpdates,
   selectFinishTasks,
   validateGoalLifecycle,
@@ -61,7 +63,9 @@ function makeJob(overrides: Partial<Job> = {}): Job {
 test('内置收尾规则从随包资源加载，缺失或非法名称显式报错', () => {
   const goalRules = loadGoalCloseoutRules();
   const taskRules = loadTaskCloseoutRules();
-  assert.match(goalRules, /默认终点/);
+  assert.match(goalRules, /默认终点为已交付/);
+  assert.match(goalRules, /静置 24 小时/);
+  assert.match(goalRules, /收尾、交付、验收不含归档/);
   assert.match(goalRules, /停止例外/);
   assert.match(goalRules, /finishTasks/);
   assert.doesNotMatch(goalRules, /goal_review/);
@@ -210,4 +214,17 @@ test('改派保留旧直接输入和新的逐条记录，已包含的汇总后�
   assert.equal(prompt.split('只读').length, 3);
   assert.match(prompt, /历史要求\n- 允许修改\n- 请勿修改/);
   assert.ok(prompt.includes('不重复已生效或未知的操作'));
+});
+
+test('归档安全项不能缺失、留空或被取代', () => {
+  const rules = loadAssistantRule('archive-review.md');
+  const evidence = archiveChecks.map(key => ({key, status:'met', basis:'已核实'}));
+  assert.ok(coversGoal(archiveChecks, evidence));
+  for (const item of evidence) {
+    assert.ok(rules.includes(item.key));
+    const rest = evidence.filter(other => other !== item);
+    assert.ok(!coversGoal(archiveChecks, rest));
+    for (const patch of [{status:'open'}, {status:'superseded'}, {basis:''}])
+      assert.ok(!coversGoal(archiveChecks, [...rest, {...item, ...patch}]));
+  }
 });
