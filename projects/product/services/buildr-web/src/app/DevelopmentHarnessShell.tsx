@@ -2,7 +2,7 @@ import {useReloadField, useReloadView} from '../lib/reload-view';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {useLocation, useNavigate, type Location} from 'react-router-dom';
 import {Button} from 'antd';
-import {FullscreenOutlined, FullscreenExitOutlined, AimOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
+import {FullscreenOutlined, FullscreenExitOutlined, AimOutlined, CheckSquareOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
 import {FOCUS_SPLIT_MIN_PANEL_WIDTH} from '../../../buildr-harness-web/src/conversation';
 import {WorkspacePanelIcon} from '../../../buildr-harness-web/src/shell';
 import {ResizablePanels} from '../components/ResizablePanels';
@@ -62,14 +62,20 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   const scope = activeAssistant ? activeAssistant.threadScope : context.conversation?.workspaceId;
   const filesReady = canUseFiles(workspaceId, scope, agent);
   const allowed = (id: WorkModule) => id === 'development' || filesReady;
-  const home = shared && !assistantTab && (view === 'launcher' || !allowed(current));
-  const showEngineering = open && !home && !assistantTab;
+  const home = shared && !assistantTab && (view === 'launcher' || (!agent && !allowed(current)));
+  const unavailable = agent && !assistantTab && !allowed(current) && !home;
+  const showEngineering = open && !home && !assistantTab && !unavailable;
 
   // Keep locations in memory, scoped by actual workspace. Do not serialize router state (file opens,
   // previews, etc.) as preferences or commit a tab change before the navigation guard accepts it.
   const locations = useRef(new Map<string | null, Partial<Record<WorkModule, Location>>>());
   const saved = useReloadView('work-area:tabs:' + workspaceId, (): WorkModule[] => tabs);
-  const [tabs, setTabs] = useState(() => restoredTabs(saved, workspaceId, current, view === 'launcher'));
+  const [tabs, setTabs] = useState(() => restoredTabs(saved, workspaceId, current, view));
+  useLayoutEffect(() => {
+    if (!agent && shared && view !== 'launcher' && !assistantTab) {
+      setTabs(old => old.includes(current) ? old : [...old, current]);
+    }
+  }, [agent, shared, view, assistantTab, current]);
   const previous = useRef({location, workspaceId});
   useLayoutEffect(() => {
     if (!legacyPage) workspaceLocation.current = location;
@@ -151,13 +157,22 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
       navigate(to, {state: {...state, agentClose: token}});
     } else navigate(to, {state});
   };
+  const fallback = () => {
+    // Do not leave a focused discussion to show goals.
+    if (activeAssistant && !activeAssistant.discussion) activeAssistant.select('goals');
+    else { setView('assistant'); expand(false); }
+  };
+  const availableTab = () => tabs.includes(current) && allowed(current) ? current : tabs.find(allowed);
   const close = (id: WorkModule) => {
     if (agent && showEngineering && id === current) {
       const next = adjacentModule(tabs, id, allowed);
       if (next) return activate(next, id);
     }
     setTabs(old => old.filter(tab => tab !== id));
-    if (id === current && !assistantTab) launch();
+    if (id === current && !assistantTab && (!agent || !home)) {
+      if (!agent) launch();
+      else fallback();
+    }
   };
   const lastAssistant = useRef<{key: string; tab: NonNullable<AssistantDock['tab']>} | null>(null);
   const collapse = () => {
@@ -173,8 +188,13 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     if (open) collapse();
     else if (view === 'assistant' && activeAssistant && !activeAssistant.discussion && lastAssistant.current?.key === activeAssistant.ratioKey) {
       activeAssistant.select(lastAssistant.current.tab);
-    } else if (view === 'assistant') launch();
-    else expand(true);
+    } else if (view === 'launcher') expand(true);
+    else {
+      const next = availableTab();
+      if (next) activate(next);
+      else if (activeAssistant && !activeAssistant.discussion) activeAssistant.select('goals');
+      else activate('development');
+    }
   };
   const label = open ? '收起对话工作区' : '打开对话工作区';
   const headerAction = agent ? (desktopSidebar
@@ -195,21 +215,31 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
       {conversation(headerAction)}
     </AssistantWorkArea.Provider>
   </div>;
+  const launcherOrigin = useRef<typeof lastAssistant.current>(null);
+  const addTab = () => {
+    if (!home) launcherOrigin.current = agent && activeAssistant && assistantTab
+      ? {key: activeAssistant.ratioKey, tab: assistantTab} : null;
+    launch();
+  };
   const closeLauncher = () => {
-    const next = tabs.includes(current) && allowed(current) ? current : tabs.find(allowed);
+    const origin = launcherOrigin.current;
+    if (origin && activeAssistant && !activeAssistant.discussion && origin.key === activeAssistant.ratioKey) {
+      return activeAssistant.select(origin.tab);
+    }
+    const next = availableTab();
     if (next) activate(next);
-    else collapse();
+    else fallback();
   };
   const sizeLabel = maximized ? '还原分栏' : '放大工作区';
-  const tabItems = <>
-      {activeAssistant && <div role="tablist" aria-label={activeAssistant.name + '工作台'} className="bot-workbench-tabs">
-        <button type="button" role="tab" aria-selected={assistantTab === 'goals'} onClick={() => activeAssistant.select('goals')}>目标</button>
-        <button type="button" role="tab" aria-selected={assistantTab === 'tasks'} onClick={() => activeAssistant.select('tasks')}>任务{activeAssistant.waiting > 0 && <small>{activeAssistant.waiting}</small>}</button>
-      </div>}
+  const pinned = activeAssistant && <div role="tablist" aria-label={activeAssistant.name + '工作台'} className="bot-workbench-tabs">
+        <button type="button" role="tab" aria-selected={assistantTab === 'goals'} onClick={() => activeAssistant.select('goals')}>{agent && <AimOutlined/>}目标</button>
+        <button type="button" role="tab" aria-selected={assistantTab === 'tasks'} onClick={() => activeAssistant.select('tasks')}>{agent && <CheckSquareOutlined/>}任务{activeAssistant.waiting > 0 && <small>{activeAssistant.waiting}</small>}</button>
+      </div>;
+  const tabItems =
       <div className="harness-workspace-tabs" aria-label="已打开的工作区模块">{tabs.map(id => {
         const active = showEngineering && id === current;
         return <div key={id} className={'harness-workspace-tab' + (active ? ' is-active' : '')}>
-          <button type="button" className="development-tool-tab" disabled={!allowed(id)} aria-label={title(id)} aria-pressed={active}
+          <button type="button" className="development-tool-tab" disabled={!allowed(id)} aria-label={title(id)} title={title(id)} aria-pressed={active}
             onClick={() => activate(id)}>{tools[id].icon}<span>{title(id)}</span></button>
           <Button type="text" size="small" aria-label={'关闭' + title(id) + '标签'} icon={<CloseOutlined/>} onClick={() => close(id)} />
         </div>;
@@ -218,8 +248,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
           <button type="button" className="development-tool-tab" aria-pressed="true" onClick={launch}><PlusOutlined/>新标签页</button>
           <Button type="text" size="small" aria-label="关闭新标签页" icon={<CloseOutlined/>} onClick={closeLauncher}/>
         </div>}
-      </div>
-  </>;
+      </div>;
   const cards = <nav aria-label="工作区内容">{modules.map(id => <button key={id} type="button" disabled={!allowed(id)} onClick={() => activate(id)}>
         <span aria-hidden="true">{tools[id].icon}</span><strong>{title(id)}</strong>{tabs.includes(id) && <small>已打开</small>}
       </button>)}
@@ -228,12 +257,14 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   const workArea = <section className="development-engineering-region" id="development-conversation-workspace"
     aria-label={agent ? '对话工作区' : '工作台'} hidden={!open}>
     {shared && <header className="harness-workspace-bar">
+      {pinned}
       {agent ? <div ref={strip} className="agent-tab-strip">{tabItems}</div> : tabItems}
-      <Button className="harness-workspace-add" type="text" size="small" aria-label="打开工作区模块" title={agent ? '新建标签页' : '打开工作区模块'} aria-expanded={home} icon={<PlusOutlined/>} onClick={launch} />
+      <Button className="harness-workspace-add" type="text" size="small" aria-label="打开工作区模块" title={agent ? '新建标签页' : '打开工作区模块'} aria-expanded={home} icon={<PlusOutlined/>} onClick={addTab} />
       {agent && <Button className="agent-panel-size" size="small" type="text" title={sizeLabel} aria-label={sizeLabel}
         icon={maximized ? <FullscreenExitOutlined/> : <FullscreenOutlined/>} onClick={() => maximize(!maximized)}/>}
       {agent && <Button size="small" type="text" title={assistantTab ? '收起目标' : '收起工作区'} aria-label={assistantTab ? '收起目标' : '收起工作区'} icon={<CloseOutlined/>} onClick={collapse} />}
     </header>}
+    {unavailable && <div className="harness-workspace-home">当前对话无法访问此空间的工作标签，请切换工作空间或选择其他标签。</div>}
     {home && agent && open && <AgentLauncher key={filesReady ? workspaceId : null} workspaceId={filesReady ? workspaceId : null}
       hint={workspaceId ? '对话来源与当前空间不同，请先切换工作空间。' : '选择工作空间后即可搜索文件。'}
       openFile={path => navigate(`/workspaces/${workspaceId}/code/explorer`, {state: {revealFileTree:true, codeEntry: {

@@ -21,12 +21,12 @@ export function moduleDestination(workspaceId: string | null, id: WorkModule, la
   return {pathname: base + (id === 'development' ? 'tasks' : `code/${id}`)};
 }
 
-export function restoredTabs(value: unknown, workspaceId: string | null, current: WorkModule, launcher: boolean) {
+export function restoredTabs(value: unknown, workspaceId: string | null, current: WorkModule, view: AreaView) {
   const tabs = new Set<WorkModule>();
   if (Array.isArray(value)) for (const id of value) {
     if (modules.includes(id) && (workspaceId || id === 'development')) tabs.add(id);
   }
-  if (!launcher) tabs.add(current);
+  if (view === 'module') tabs.add(current);
   return [...tabs];
 }
 

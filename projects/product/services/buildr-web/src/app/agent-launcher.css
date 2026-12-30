@@ -12,15 +12,20 @@
 .agent-launcher button:disabled{opacity:.52;cursor:not-allowed}
 .agent-launcher button:is(:hover:not(:disabled),[aria-current=true]){background:var(--soft-selected);color:var(--soft-selected-ink)}
 .agent-launcher small{color:var(--soft-muted)}
-.has-workbench-tools .harness-workspace-bar{overflow:hidden;gap:3px}
+.has-workbench-tools .development-engineering-region>.harness-workspace-bar{overflow:hidden;gap:4px;background:var(--soft-bg)}
+.has-workbench-tools .harness-workspace-bar .bot-workbench-tabs>button{display:flex;align-items:center;justify-content:center;gap:4px;width:76px;padding:0}
+.has-workbench-tools .harness-workspace-bar .bot-workbench-tabs small{margin:0;font-size:11px}
+.has-workbench-tools .harness-workspace-bar :is(.bot-workbench-tabs>button,.harness-workspace-tab){height:30px;box-sizing:border-box;border:1px solid transparent;border-radius:7px}
+.has-workbench-tools .harness-workspace-bar :is(.bot-workbench-tabs>button,.harness-workspace-tab):hover{background:var(--soft-selected)}
+.has-workbench-tools .harness-workspace-bar :is(.bot-workbench-tabs>button[aria-selected=true],.harness-workspace-tab.is-active){background:#fff;color:var(--soft-primary);border-color:var(--soft-line);font-weight:600}
+.has-workbench-tools .harness-workspace-bar .harness-workspace-add{width:28px;height:28px;border-radius:7px}
 .has-workbench-tools .agent-tab-strip{display:flex;align-items:center;min-width:0;overflow:auto;scrollbar-width:none;gap:4px}
 .has-workbench-tools .agent-tab-strip .harness-workspace-tabs{flex:0 1 auto;overflow:visible;min-width:auto}
-.has-workbench-tools .harness-workspace-tab{width:clamp(134px,12vw,210px);height:30px}
+.has-workbench-tools .harness-workspace-tab{width:116px}
 .has-workbench-tools .development-tool-tab{flex:1}
 .has-workbench-tools .development-tool-tab span:last-child{overflow:hidden;text-overflow:ellipsis}
 .has-workbench-tools .harness-workspace-tab:not(.is-active,:hover,:focus-within)>.ant-btn{opacity:0}
-.has-workbench-tools .harness-workspace-tab:hover{background:var(--soft-bg)}
-.has-workbench-tools .harness-workspace-tab.is-active{font-weight:600}
+.has-workbench-tools .harness-workspace-tab>.development-tool-tab{padding-inline:5px;gap:4px}
 .has-workbench-tools .harness-workspace-bar>.ant-btn{flex:none}
 .has-workbench-tools .agent-panel-size{margin-inline-start:auto}
 .is-workbench .harness-workspace-toggle[aria-expanded=true]{color:var(--soft-primary);background:var(--soft-selected)}

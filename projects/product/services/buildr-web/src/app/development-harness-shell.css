@@ -51,11 +51,6 @@
   background:color-mix(in srgb, var(--soft-primary) 4%, var(--soft-surface));
 }
 .has-workbench-tools #app-view .workspace-page-tabs > .workspace-tabstrip { background:transparent; }
-.has-workbench-tools .harness-workspace-bar .harness-workspace-tab.is-active {
-  background:var(--soft-selected);
-  color:var(--soft-selected-ink);
-  border-color:color-mix(in srgb, var(--soft-primary) 24%, var(--soft-surface));
-}
 .has-workbench-tools .harness-workspace-home{flex:1;min-height:0}
 .has-workbench-tools .development-engineering-content>.area-code .primary-navigation,.has-workbench-tools .development-engineering-content>.area-code .workspace-page-tabs{display:none}
 .development-harness-frame.in-shell,.development-harness-frame.in-shell.is-full{position:relative;inset:auto;flex:1;width:100%!important;max-width:none;height:100%;min-height:0;overflow:visible}

@@ -15,9 +15,11 @@ test('work area remembers the exact engineering object, never the location of a 
 });
 
 test('reload validates module identities, preserves order, and never reopens a closed last tab over the launcher', () => {
-  assert.deepEqual(restoredTabs(['unknown','explorer','explorer',null,'toString'],'a','development',false),['explorer','development']);
-  assert.deepEqual(restoredTabs(['explorer','source-control'],null,'development',false),['development']);
-  assert.deepEqual(restoredTabs(null,'a','explorer',true),[]);
+  assert.deepEqual(restoredTabs(['unknown','explorer','explorer',null,'toString'],'a','development','module'),['explorer','development']);
+  assert.deepEqual(restoredTabs(['explorer','source-control'],null,'development','module'),['development']);
+  assert.deepEqual(restoredTabs(null,'a','explorer','launcher'),[]);
+  assert.deepEqual(restoredTabs(null,'a','development','assistant'),[]);
+  assert.deepEqual(restoredTabs(['explorer'],'a','development','assistant'),['explorer']);
 });
 
 test('only a concrete workspace can supply files; a different active conversation is not the source', () => {
@@ -29,7 +31,7 @@ test('only a concrete workspace can supply files; a different active conversatio
 });
 
 import {adjacentModule, launcherAddress} from '../src/app/work-area.ts';
-test('close selects the next accessible tab, then the previous, then launcher', () => {
+test('close selects the next accessible tab, then the previous, then no module', () => {
   const tabs = ['development','explorer','source-control'];
   assert.equal(adjacentModule(tabs,'explorer',()=>true),'source-control');
   assert.equal(adjacentModule(tabs,'explorer',id=>id==='development'),'development');
