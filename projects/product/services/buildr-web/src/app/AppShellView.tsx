@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom';
 import { Button, Dropdown, type MenuProps } from 'antd';
 import { CaretDownFilled, MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
-type HeaderProps = { workspaceControl?: ReactNode; isGlobal?:boolean; primaryNavigation?: 'top' | 'rail'; developmentTopbar?: boolean; brandHref:string; development?:boolean; workspaceName:string; workspaceMenuItems:MenuProps['items']; area:'workspace'|'workbench'|'code';codeHref?:string; workbenchHref:string; workspaceDestination:{to:string;state?:unknown}; actions:ReactNode; modeNavigation?:ReactNode };
+type HeaderProps = { managing?: boolean; workspaceControl?: ReactNode; isGlobal?:boolean; primaryNavigation?: 'top' | 'rail'; developmentTopbar?: boolean; brandHref:string; development?:boolean; workspaceName:string; workspaceMenuItems:MenuProps['items']; area:'workspace'|'workbench'|'code';codeHref?:string; workbenchHref:string; workspaceDestination:{to:string;state?:unknown}; actions:ReactNode; modeNavigation?:ReactNode };
 export function WorkspaceSwitcher({workspaceName, workspaceMenuItems, local = false}: Pick<HeaderProps, 'workspaceName' | 'workspaceMenuItems'> & {local?: boolean}) {
   return <Dropdown overlayClassName="workspace-switcher-popup" menu={{ items: workspaceMenuItems }} trigger={['click']}>
   <button type="button" className="workspace-switcher" aria-label="切换工作空间" aria-describedby={local ? undefined : "shell-workspace-name"}>
@@ -18,7 +18,7 @@ export function WorkspaceSwitcher({workspaceName, workspaceMenuItems, local = fa
 }
 
 /** Shared product chrome; all business effects remain in the caller. */
-export function AppShellHeader({workspaceControl,isGlobal,primaryNavigation='top',developmentTopbar,brandHref,development,workspaceName,workspaceMenuItems,area,codeHref,workbenchHref,workspaceDestination,actions,modeNavigation}:HeaderProps) {
+export function AppShellHeader({managing,workspaceControl,isGlobal,primaryNavigation='top',developmentTopbar,brandHref,development,workspaceName,workspaceMenuItems,area,codeHref,workbenchHref,workspaceDestination,actions,modeNavigation}:HeaderProps) {
   const useDevelopmentTopbar = Boolean(developmentTopbar || modeNavigation);
   const headerRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -33,7 +33,7 @@ export function AppShellHeader({workspaceControl,isGlobal,primaryNavigation='top
   }, [primaryNavigation]);
   const identity = <>
           <Link
-            className="brand-link"
+            className="brand-link" inert={managing}
             to={brandHref}
             aria-label="当前工作空间任务"
           >
@@ -70,7 +70,7 @@ export function AppShellHeader({workspaceControl,isGlobal,primaryNavigation='top
             <Link to={workspaceDestination.to} state={workspaceDestination.state} data-area="workspace" aria-current={area === 'workspace' ? 'page' : undefined} className={area === 'workspace' ? 'active' : ''}>工作空间</Link>
             {codeHref ? <Link to={codeHref} data-area="code" data-prototype-position="code-top-entry" aria-current={area === 'code' ? 'page' : undefined} className={area === 'code' ? 'active' : ''}>代码</Link> : null}
           </nav> : null}
-          <div className="topbar-actions">{actions}</div>
+          <div className="topbar-actions" inert={managing}>{actions}</div>
         </header>
   );
 }

@@ -25,8 +25,9 @@ const tools = {
 type Mode = 'agent' | 'workbench' | 'workspace';
 type HeaderLayout = {mode: Mode; onModeChange(mode: Mode): void};
 
-export function DevelopmentHarnessShell({header, workspaceControl, children, conversation, workspaceId, workspaceOnly = false}: {
+export function DevelopmentHarnessShell({header, management, workspaceControl, children, conversation, workspaceId, workspaceOnly = false}: {
   workspaceControl?: ReactNode;
+  management?: (mode: Mode) => ReactNode;
   header: (layout: HeaderLayout) => ReactNode;
   children: (visible: boolean) => ReactNode;
   conversation: (headerAction: ReactNode) => ReactNode;
@@ -281,11 +282,12 @@ export function DevelopmentHarnessShell({header, workspaceControl, children, con
     + (agent && open && activeAssistant ? ' has-assistant-split' : '') + (!context.open ? ' is-conversation-collapsed' : '') + (context.side === 'left' ? ' is-conversation-left' : '')}
     style={{'--development-conversation-width': `${context.width}px`} as CSSProperties}>
     {header({mode, onModeChange: selectMode})}
-    <div className="development-shell-body">
+    <div className="development-shell-body" hidden={!!management}>
       <ResizablePanels className="work-area-split" first={chat} second={workArea} firstHidden={workspaceOnly || (agent && open && maximized)} secondHidden={!open}
         onAxisSizeChange={setAvailableWidth} minFirst={minChat} minSecond={workMinimum} initialRatio={activeAssistant ? ASSISTANT_DEFAULT_RATIO : 0.52}
         storageKey={activeAssistant?.ratioKey ?? 'buildr.work-area.ratio'}
         separatorLabel={activeAssistant ? '调整助手与工作区宽度' : '调整对话与工作区宽度'}/>
     </div>
+    {management?.(mode)}
   </div>;
 }

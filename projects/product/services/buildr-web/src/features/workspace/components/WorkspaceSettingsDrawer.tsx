@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Alert, App, Button, Form, Input, Skeleton } from 'antd';
-import { FolderOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, FolderOutlined } from '@ant-design/icons';
 import { DrawerShell } from '../../../components/DrawerShell';
 import { textFieldTrim } from '../../../lib/input-trim';
 import { workspaceApi, type WorkspaceResponse } from '../api/workspace-api';
 import '../workspace-settings.css';
 
 type Props = {
+  inline?: boolean;
   open: boolean;
   workspaceId: string | null;
   onClose: () => void;
@@ -14,7 +15,7 @@ type Props = {
 };
 type Draft = { base: WorkspaceResponse; name: string; description: string };
 
-export function WorkspaceSettingsDrawer({ open, workspaceId, onClose, onSaved }: Props) {
+export function WorkspaceSettingsDrawer({ inline, open, workspaceId, onClose, onSaved }: Props) {
   const { message } = App.useApp();
   const drafts = useRef(new Map<string, Draft>());
   const requestScope = useRef({ workspaceId, open });
@@ -140,22 +141,31 @@ export function WorkspaceSettingsDrawer({ open, workspaceId, onClose, onSaved }:
     else drafts.current.set(workspaceId, { base: current, name: nextName, description: nextDescription });
   };
 
-  return (
-    <DrawerShell
-      id="workspace-settings-drawer" rootClassName="workspace-settings-drawer"
-      open={open} width="min(520px, 100vw)" title="工作空间设置"
-      titleId="workspace-settings-title" sub={current?.workspace.name}
-      onClose={() => close(false)} closeAriaLabel="关闭工作空间设置"
-      closeDisabled={saving} maskClosable={!saving} keyboard={!saving}
-      footer={(
+  const [discarding, setDiscarding] = useState(false);
+  const cancel = () => inline && changed ? setDiscarding(true) : close(true);
+  useEffect(() => {
+    if (!inline || !open || saving) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      if (changed) setDiscarding(value => !value);
+      else onClose();
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [inline, open, saving, changed, onClose]);
+  const actions = discarding ? <div className="workspace-settings-actions">
+    <span role="status">放弃未保存的修改？</span>
+    <Button onClick={() => setDiscarding(false)}>继续编辑</Button>
+    <Button danger onClick={() => close(true)}>放弃修改</Button>
+  </div> : (
         <div className="workspace-settings-actions">
           <span id="workspace-save-state" role="status">{saving ? '正在保存…' : changed ? '有未保存的修改' : ''}</span>
-          <Button onClick={() => close(true)} disabled={saving}>取消</Button>
+          <Button onClick={cancel} disabled={saving}>取消</Button>
           <Button id="workspace-save-button" type="primary" htmlType="submit" form="workspace-form"
             loading={saving} disabled={!editable || !changed || conflict || saving || !name.trim() || !description.trim()}>保存修改</Button>
         </div>
-      )}
-    >
+  );
+  const content = <>
       {loading ? <Skeleton active paragraph={{ rows: 5 }} /> : loadError ? (
         <Alert type="error" showIcon message="工作空间暂时无法读取" description={loadError}
           action={<Button size="small" onClick={() => setRetry(value => value + 1)}>重试</Button>} />
@@ -199,6 +209,21 @@ export function WorkspaceSettingsDrawer({ open, workspaceId, onClose, onSaved }:
           <div className="workspace-settings-location"><FolderOutlined /><div><span>本地目录</span><code id="workspace-root">{current.rootPath}</code></div></div>
         </>
       ) : null}
+  </>;
+  if (inline) return <>
+    <Button type="text" className="wm-back" icon={<ArrowLeftOutlined />} disabled={saving} onClick={cancel}>返回列表</Button>
+    <div className="wm-heading"><h1>编辑工作空间</h1></div>
+    <section className="wm-form workspace-settings-drawer">{content}{actions}</section>
+  </>;
+  return (
+    <DrawerShell
+      id="workspace-settings-drawer" rootClassName="workspace-settings-drawer"
+      open={open} width="min(520px, 100vw)" title="工作空间设置"
+      titleId="workspace-settings-title" sub={current?.workspace.name}
+      onClose={() => close(false)} closeAriaLabel="关闭工作空间设置"
+      closeDisabled={saving} maskClosable={!saving} keyboard={!saving}
+      footer={actions}
+    >{content}
     </DrawerShell>
   );
 }

@@ -4,19 +4,19 @@ import type { WorkspacePreparation } from '../api/workspace-preparation-api';
 import '../workspace-add-dialog.css';
 
 type Props = {
+  inline?: boolean;
   open: boolean; value: WorkspacePreparation | null; name: string; busy: boolean; error: string;
   mode?: 'add' | 'prepare';
   onName(name: string): void; onChoose(): void; onConfirm(): void; onClose(): void;
 };
 
 /** Presentation shared by the real preparation flow and isolated demonstrations. */
-export function AddWorkspaceDialogView({ open, value, name, busy, error, mode = 'add', onName, onChoose, onConfirm, onClose }: Props) {
+export function AddWorkspaceDialogView({ inline, open, value, name, busy, error, mode = 'add', onName, onChoose, onConfirm, onClose }: Props) {
   const preparing = value?.status === 'preparing';
   const keep = Boolean(value?.customizations?.length);
-  return <Modal open={open} centered width={500} title={preparing ? mode === 'add' ? '正在添加工作空间' : '正在准备工作空间' : mode === 'add' ? '添加工作空间' : '准备工作空间'}
-    className="workspace-add-dialog" onCancel={onClose} maskClosable={!preparing}
-    footer={<Button id="workspace-add-confirm" type="primary" loading={busy || preparing} disabled={!value || !name.trim()}
-      onClick={onConfirm}>{preparing ? mode === 'add' ? '正在添加' : '正在准备' : value?.status === 'failed' ? keep ? '保留当前定制并重试' : '重试' : '确认添加'}</Button>}>
+  const confirm = <Button id="workspace-add-confirm" type="primary" loading={busy || preparing} disabled={!value || !name.trim()}
+      onClick={onConfirm}>{preparing ? mode === 'add' ? '正在添加' : '正在准备' : value?.status === 'failed' ? keep ? '保留当前定制并重试' : '重试' : '确认添加'}</Button>;
+  const content = (
     <div className="workspace-add-body" data-prototype-position="add-form">
       <p className="workspace-add-intro">{mode === 'add' ? '选择一个本机目录，作为你和智能体共同工作的空间。' : '已有内容会保留，继续完成这个工作空间的准备。'}</p>
       <Form layout="vertical" requiredMark={false}>
@@ -35,5 +35,12 @@ export function AddWorkspaceDialogView({ open, value, name, busy, error, mode = 
       {value?.status === 'failed' && value.details && <details className="workspace-add-details"><summary>查看详情</summary><pre>{value.details}</pre></details>}
       {error && <Alert className="workspace-add-error" showIcon type="error" message={error} />}
     </div>
+  );
+  if (inline) return open ? <section className="wm-form workspace-add-dialog">{content}
+    <div className="wm-actions"><Button disabled={busy} onClick={onClose}>{preparing ? '返回列表' : '取消'}</Button>{confirm}</div>
+  </section> : null;
+  return <Modal open={open} centered width={500} title={preparing ? mode === 'add' ? '正在添加工作空间' : '正在准备工作空间' : mode === 'add' ? '添加工作空间' : '准备工作空间'}
+    className="workspace-add-dialog" onCancel={onClose} maskClosable={!preparing}
+    footer={confirm}>{content}
   </Modal>;
 }

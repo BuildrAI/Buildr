@@ -8,7 +8,6 @@ import { workspaceHomePath } from '../../../lib/labels';
 export type WorkspaceEntry = WorkspaceRegistry['workspaces'][number];
 
 export type WorkspacesCatalogViewProps = {
-  management?: boolean;
   entries: WorkspaceEntry[] | null;
   toolbar: ReactNode;
   description?: ReactNode;
@@ -47,7 +46,6 @@ export function WorkspacesCatalogView({
   refreshing = false,
   onRemove,
   onSettings,
-  management,
   onOpen,
   onRetry,
   emptyActions,
@@ -61,18 +59,18 @@ export function WorkspacesCatalogView({
   return <>
     <section className="resource-toolbar">
       <div>
-        <Typography.Title level={2} style={{ margin: 0 }}>{management ? '已登记工作空间' : '工作空间'}</Typography.Title>
-        <p className="page-copy">{management ? '移除仅取消登记，不删除本机目录和文件。' : description}</p>
+        <Typography.Title level={2} style={{ margin: 0 }}>工作空间</Typography.Title>
+        <p className="page-copy">{description}</p>
       </div>
       <div className="toolbar-actions">{toolbar}</div>
     </section>
-    <div id={management ? undefined : "workspace-global-message"} className={message ? '' : 'hidden'} role="status">
+    <div id="workspace-global-message" className={message ? '' : 'hidden'} role="status">
       {message ? <Alert type="info" showIcon message={message} style={{ marginBottom: 16 }} /> : null}
     </div>
-    {error && <Alert id={management ? undefined : "workspace-operation-error"} type="error" showIcon message={error}
+    {error && <Alert id="workspace-operation-error" type="error" showIcon message={error}
       action={onRetry ? <Button size="small" loading={refreshing} disabled={adding || Boolean(removing)} onClick={onRetry}>重新读取登记</Button> : undefined} />}
     {removing && <p role="status">正在移除工作空间登记…</p>}
-    <section id={management ? undefined : "workspace-grid"} className="workspace-grid" aria-label="已登记工作空间">
+    <section id="workspace-grid" className="workspace-grid" aria-label="已登记工作空间">
       {(entries || []).map((entry) => {
         const ready = entry.status === 'ready';
         const main = <>
@@ -86,12 +84,12 @@ export function WorkspacesCatalogView({
           <p className="workspace-description">{entry.workspace?.description || entry.error?.message || '无法读取工作空间信息。'}</p>
           {entry.workspace?.description && entry.error?.message ? <p className="workspace-description"><Typography.Text type="warning">{entry.error.message}</Typography.Text></p> : null}
           <p className="mono workspace-root">{entry.rootPath}</p>
-          {!management && <span className="workspace-open-label">进入工作空间{' '}<span aria-hidden="true">→</span></span>}
+          <span className="workspace-open-label">进入工作空间{' '}<span aria-hidden="true">→</span></span>
         </>;
         return <article className={`workspace-card${ready && entry.workspace?.id ? ' has-settings' : ''}`} key={entry.rootPath} data-workspace-id={entry.workspace?.id}>
-          {!management && ready && entry.workspace?.id ? <Link className="workspace-card-main" to={workspaceHomePath(entry.workspace.id)} onClick={onOpen ? event => { event.preventDefault(); onOpen(entry); } : undefined}>
+          {ready && entry.workspace?.id ? <Link className="workspace-card-main" to={workspaceHomePath(entry.workspace.id)} onClick={onOpen ? event => { event.preventDefault(); onOpen(entry); } : undefined}>
             {main}
-          </Link> : <div className="workspace-card-main" aria-disabled={management ? undefined : true}>{main}</div>}
+          </Link> : <div className="workspace-card-main" aria-disabled>{main}</div>}
           {ready && entry.workspace?.id ? <Button className="workspace-card-settings" type="text" icon={<SettingOutlined />}
             aria-label={`设置工作空间：${entry.workspace.name}`} title="工作空间设置" onClick={() => onSettings(entry.workspace!.id)} /> : null}
           {renderExtra?.(entry)}
@@ -100,7 +98,7 @@ export function WorkspacesCatalogView({
         </article>;
       })}
     </section>
-    <section id={management ? undefined : "workspace-empty"} className={`empty-state${empty ? '' : ' hidden'}`}>
+    <section id="workspace-empty" className={`empty-state${empty ? '' : ' hidden'}`}>
       {empty ? <Empty description={<Space direction="vertical" size={8}>
         {emptyEyebrow && <p className="eyebrow">{emptyEyebrow}</p>}
         <Typography.Title level={4} style={{ margin: 0 }}>先选择一个共同工作的目录</Typography.Title>
