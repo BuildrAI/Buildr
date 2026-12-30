@@ -113,7 +113,7 @@ export async function publishAnswer(store: AssistantStore, goals: Goals, port: A
       '\n' +
       payload(ctx.data, session && continuous)),
     ctx.imageDataUrls,
-    ctx.channel, 'answer', { visibility: ctx.visibility, incremental: continuous },
+    ctx.channel, 'answer', { keepWarm: ctx.keepWarm, visibility: ctx.visibility, incremental: continuous },
   ).finally(done);
   if (prior) {
     await prior;

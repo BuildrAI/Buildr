@@ -2753,6 +2753,11 @@ for (const screenshot of [false, true]) test(`多个目标通过 lifecycles 一�
   assert.equal(goals.read(g1!.id).status, 'completed');
   assert.equal(goals.read(g2!.id).status, 'completed');
   assert.ok([...views.values()].every((v) => v.archived && v.hidden));
+  if (second.has(t)) {
+    const reports = app.view().messages.filter(m => m.id === 'closeout:' + request.id);
+    assert.equal(reports.length, 1);
+    for (const goal of open) assert.ok(reports[0]!.text.includes(`「${goal.title}」已归档`));
+  }
   const notice = app.view().messages.find((m) => m.role === 'notice' && m.text.includes('已受理 2 个目标收尾'));
   assert.ok(notice, '应输出包含两个目标的多目标收尾受理提示');
   assert.match(notice.text, new RegExp(g1!.title));
@@ -3237,6 +3242,15 @@ test('目标复核判断仍需验收时照常登记待验收且不归档', async
   assert.equal(goal.status, 'active');
   assert.equal(goal.attention?.kind, 'acceptance');
   assert.equal(Boolean(v.archived), false);
+  if (second.has(t)) {
+    controls.actions = [];
+    controls.lifecycle = {goal:goal.id,mode:'finish',finishTasks:[]};
+    controls.review = {retention:'acceptance',summary:'仍需人工验收。'};
+    app.accept({...input('再次收尾'),goal:goal.id,goalRevision:goal.revision});
+    await steps(10);
+    assert.equal(goals.read(goal.id).attention?.kind,'acceptance');
+    assert.ok(!app.view().messages.some(m=>m.text.includes('三次收尾')));
+  }
 });
 
 test('目标复核可显式指定 finishTasks 子集完成多任务收尾归档', async (t) => {

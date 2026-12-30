@@ -1,3 +1,4 @@
+import { collectCloseouts, type CloseoutBatch } from './closeout-batch.ts';
 import { checkAnswer } from '../domain/assistant-answer.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
@@ -56,6 +57,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           body TEXT NOT NULL, PRIMARY KEY(task,conversation,run));
         CREATE TABLE IF NOT EXISTS assistant_reports(task TEXT, conversation TEXT, run TEXT,
           message TEXT REFERENCES messages(id) ON DELETE CASCADE, PRIMARY KEY(task,conversation,run,message));
+        CREATE TABLE IF NOT EXISTS pending_closeouts(source TEXT PRIMARY KEY,body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS relay_results(run TEXT PRIMARY KEY, message TEXT UNIQUE, basis TEXT, result TEXT);
         CREATE TABLE IF NOT EXISTS goal_turns(task TEXT, version INTEGER, stage TEXT, basis TEXT, run TEXT, result TEXT,
           PRIMARY KEY(task,version,stage,basis));
@@ -67,6 +69,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         db.exec("CREATE INDEX IF NOT EXISTS receipts_by_goal ON assistant_receipts(json_extract(body,'$.goal'))");
       if (write) db.exec('BEGIN IMMEDIATE');
       const result = fn(db);
+      if (write && touched.has(db)) collectCloseouts(db,append);
       if (write) db.exec('COMMIT');
       return result;
     } finally {
@@ -125,7 +128,9 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       return { name: String(file.name), mimeType: String(file.mimeType), size: Number(file.size) };
     });
   }
+  const touched = new WeakSet<DatabaseSync>();
   function save(db: DatabaseSync, job: Job) {
+    touched.add(db);
     const plan = job.archivePlan;
     const archivePlan = plan?.members.some(m => m.id === job.id && m.version === job.version + 1) ? plan : undefined;
     const body = JSON.stringify({ ...job, archivePlan, version: job.version + 1, updated: Date.now() });
@@ -576,6 +581,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       held: Job[] = [],
       multiGoal = false,
       dependencies?: ReadonlySet<string>,
+      closeoutBatch?: CloseoutBatch,
     ) {
       return use(true, (db) => {
         // Only an explicitly independent new goal has no receipt dependencies.
@@ -643,6 +649,10 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           );
         if (lane === 'decision' && clearClaim) for (const e of events)
           if (e.inFlight) db.prepare('DELETE FROM relay_results WHERE run=? AND message=?').run(e.inFlight,e.id);
+        if(closeoutBatch && lane==='decision') {
+          db.prepare('INSERT INTO pending_closeouts VALUES(?,?)').run(closeoutBatch.source,JSON.stringify(closeoutBatch));
+          touched.add(db);
+        }
         for (const job of created) save(db, job);
         if (note) append(db, note);
         return true;

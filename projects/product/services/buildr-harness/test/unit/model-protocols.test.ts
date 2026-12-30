@@ -106,3 +106,13 @@ test('Gemini tool argument guards bound stalled whitespace and leave valid strea
   assert.equal(failure?.code, 'model_tool_arguments_stalled');
   assert.match(text, /model_tool_arguments_stalled/);
 });
+
+test('流式转换保留缓存读数，分离式输入只合计一次', async () => {
+  const stream = () => sse([{choices:[{delta:{content:'ok'},finish_reason:'stop'}],usage:{prompt_tokens:100,prompt_tokens_details:{cached_tokens:80},completion_tokens:2}}]);
+  const responses = await (await translate(stream(),'chat-completions','responses',true)).text();
+  assert.match(responses,/"input_tokens":100/);
+  assert.match(responses,/"cached_tokens":80/);
+  const messages = await (await translate(stream(),'chat-completions','anthropic-messages',true)).text();
+  assert.match(messages,/"input_tokens":20/);
+  assert.match(messages,/"cache_read_input_tokens":80/);
+});

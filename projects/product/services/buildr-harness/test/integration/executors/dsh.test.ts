@@ -187,7 +187,7 @@ test('DSH reports the native context window and input-token usage', async () => 
         publish({type:'turn/start',data:{turn:1}});
         publish({type:'user/message',data:{id:'usage-input',source:{rpcId:input.requestId},content:input.content}});
         publish({type:'request/context',data:{provider:'buildr-models',model:'qoder-deepseek-flash',contextWindow:500000}});
-        publish({type:'assistant/message',data:{turn:1,step:1,usage:{inputTokens:23190,outputTokens:137,totalTokens:23327},message:{content:[{type:'text',text:'完成'}]}}});
+        publish({type:'assistant/message',data:{turn:1,step:1,usage:{inputTokens:23190,outputTokens:137,cacheReadTokens:500,cacheWriteTokens:100,totalTokens:23927},message:{content:[{type:'text',text:'完成'}]}}});
         publish({type:'turn/end',data:{turn:1,reason:{kind:'completed'}}});
       });return ok({accepted:true});}},
   };
@@ -195,7 +195,7 @@ test('DSH reports the native context window and input-token usage', async () => 
   try {
     const contextRef=await runtime.createContext({cwd});
     await runtime.send({contextRef,cwd,text:'统计用量',images:[],clientRequestId:'usage-request',onEvent:event=>visible.push(event)});
-    assert.deepEqual(visible.find(event=>event.type==='context-usage'),{type:'context-usage',usedTokens:23190,windowTokens:500000});
+    assert.deepEqual(visible.find(event=>event.type==='context-usage'),{type:'context-usage',usedTokens:23190,windowTokens:500000,cache:{request:'dsh:4',input:23790,cached:500}});
   }finally{await runtime.close();}
 });
 

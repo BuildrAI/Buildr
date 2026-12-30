@@ -37,6 +37,9 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
         conversationId: 'restricted:' + createHash('sha256').update(key).digest('hex'),
         serviceTier: turn.tier,
         reasoningEffort: turn.effort,
+        // Affinity never identifies an executable context; the lease still
+        // belongs to the exact visibility partition and account above.
+        ...(turn.promptCacheKey && /^[a-f0-9]{32}$/.test(turn.promptCacheKey) ? {promptCacheKey:turn.promptCacheKey} : {}),
         textOnly: true,
       }, turn.timings, record);
       let session = sessions.get(key);
@@ -69,8 +72,15 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
       const session = sessions.get(key);
       if (session) {
         delete session.run;
-        session.timer = setTimeout(() => void release(key, session), 120000);
-        session.timer.unref();
+        sessions.delete(key);
+        sessions.set(key,session);
+        if (!turn.keepWarm) {
+          session.timer = setTimeout(() => void release(key, session), 120000);
+          session.timer.unref();
+        }
+        // Keep a bounded idle pool. Never evict a busy session.
+        const idle = [...sessions].filter(([id]) => !busy.has(id));
+        for (const [id,entry] of idle.slice(0, -12)) void release(id,entry);
       }
     }
   }

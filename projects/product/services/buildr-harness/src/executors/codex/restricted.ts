@@ -171,8 +171,10 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       pending.forEach(observe);
       const text = await bounded(done.promise, 90000, 'agent_session_timeout');
       signal.throwIfAborted();
-      s.timer = setTimeout(() => void release(key, s), 300000);
-      s.timer.unref();
+      if (!input.keepWarm) {
+        s.timer = setTimeout(() => void release(key, s), 300000);
+        s.timer.unref();
+      }
       s.anchor = compacted ? undefined : snapshot.next;
       input.onReuse?.(snapshot.saved);
       if (input.timings) input.timings.turnMs = Math.round(performance.now() - start);

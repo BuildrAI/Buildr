@@ -893,6 +893,7 @@ export class ModelAccessApplication {
       this.updateRun(identity,input.runId);
       existing.sample = sample;
       existing.usage = usage;
+      existing.input.promptCacheKey = input.promptCacheKey;
       existing.input.reasoningEffort = input.reasoningEffort;
       existing.input.serviceTier = input.serviceTier;
       existing.view.offering = structuredClone(offering);

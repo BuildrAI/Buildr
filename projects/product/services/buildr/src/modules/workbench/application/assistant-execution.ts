@@ -358,6 +358,46 @@ function closeout(host: Host, job: Job, view: ConversationView) {
     );
     return;
   }
+  if (store.lane === 'execution') {
+    // One revision-checked settlement for the whole reviewed roster. A stale
+    // worker may not overwrite another task's delivery or user intervention.
+    if (siblings.find(j=>j.id===job.id)?.version!==job.version) return;
+    const inbox=store.inbox();
+    if (blocksGoal(inbox.events,goal.id)) return;
+    const prior=siblings.some(j=>j.closeout==='recorded' && j.closedRevision===goal.revision);
+    const changes=siblings.filter(j=>j.closeout!=='recorded' || j.closedRevision!==goal.revision).map(j=>({...j}));
+    const reason=goal.status!=='active' ? '目标已结束' : goal.attention?.kind==='decision' ? '仍有待决定事项' :
+      !prior && changes.some(j=>j.goalRevision!==goal.revision) ? '目标版本已更新' : undefined;
+    const note={role:'notice' as const,goal:goal.id,task:job.id};
+    if(reason){
+      store.settle(inbox.stamp,siblings,changes.map(j=>({...j,closeout:'manual' as const})),
+        {...note,visible:true,text:`「${goal.title}」${reason}，已保留交付证据，请核对目标。`});
+      return;
+    }
+    const progress=job.goalSummary??job.detail??'';
+    const updateProgress=!!progress && progress!==goal.progress && (!goal.progress || siblings.some(j=>j.progressRevision===goal.revision));
+    const acceptance=goal.attention?.kind==='acceptance';
+    try {
+      store.settle(inbox.stamp,siblings,changes,{...note,text:''},()=>{
+        const saved=prior || (acceptance && !updateProgress) ? goal : goals.update(goal.id,{
+          expectedRevision:goal.revision,
+          ...(!job.delivery && !acceptance?{attention:{kind:'acceptance',reason:'相关执行任务已交付，请核对证据后验收。'}}:{}),
+          ...(updateProgress?{progress}:{}),
+        },acceptance?undefined:job.delivery,job.goalSummary?job.summaryMessage:undefined);
+        for(const change of changes){
+          change.closeout='recorded';change.closedRevision=saved.revision;
+          if(acceptance)change.delivery=undefined;
+          if(updateProgress || change.progressRevision===goal.revision)change.progressRevision=saved.revision;
+        }
+      });
+    } catch(error){
+      const attempts=Math.max(...siblings.map(j=>j.closings))+1;
+      const manual=attempts>=3;
+      store.settle(inbox.stamp,siblings,changes.map(j=>({...j,closings:attempts,...(manual?{closeout:'manual' as const}:{})})),
+        {...note,visible:manual,text:manual?`「${goal.title}」三次收尾登记未完成，已保留成果。${diagnostic(error)}`:''});
+    }
+    return;
+  }
   const reason = '相关执行任务已交付，请核对证据后验收。';
   const combined = job.goalSummary ?? job.detail ?? '';
   const prior = siblings.find((s) => s.closedRevision === goal.revision && s.closeout === 'recorded');

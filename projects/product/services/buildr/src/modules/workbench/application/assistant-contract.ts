@@ -240,7 +240,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
+  thread?: { keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -269,6 +269,7 @@ export async function generate(
           // A full snapshot still needs an explicit visibility boundary.
           // Unscoped explanations cannot inherit another goal's history.
           visibility: createHash('sha256').update(thread?.visibility ?? channel ?? runId).digest('hex'),
+          ...(thread?.keepWarm ? {keepWarm:true} : {}),
           ...(thread?.incremental ? { stablePrefix: prompt.lastIndexOf('\n\n') + 2 } : {}),
         } } : {}),
     onUsage: (value) => {

@@ -578,7 +578,7 @@ class Output {
     return output.sort((a,b) => a.index - b.index).map(value => value.item);
   }
   json(reportCache=false): ProtocolJson {
-    if (this.protocol === 'responses') return { id: this.responseId, object: 'response', status: this.reason === 'length' ? 'incomplete' : 'completed', model: this.model, output: this.responsesOutput(), usage: { input_tokens: this.usage.input, output_tokens: this.usage.output, total_tokens: this.usage.input + this.usage.output } };
+    if (this.protocol === 'responses') return { id: this.responseId, object: 'response', status: this.reason === 'length' ? 'incomplete' : 'completed', model: this.model, output: this.responsesOutput(), usage: { input_tokens: this.usage.input, ...(reportCache && this.usage.cache !== undefined && this.usage.cache <= this.usage.input ? {input_tokens_details:{cached_tokens:this.usage.cache}} : {}), output_tokens: this.usage.output, total_tokens: this.usage.input + this.usage.output } };
     if (this.protocol === 'chat-completions') return { id: this.responseId, object: 'chat.completion', model: this.model, choices: [{ index: 0, message: { role: 'assistant', content: this.text || null, ...(this.tools.size ? { tool_calls: [...this.tools.values()].map(tool => ({ id: tool.id, type: 'function', function: { name: tool.name, arguments: tool.arguments } })) } : {}), ...(Object.keys(this.reasoning).length ? { reasoning_content: this.reasoning.thinking ?? '', reasoning_signature: this.reasoning.type==='responses-reasoning' ? this.opaque.encode(this.reasoning) : this.reasoning.signature } : {}) }, finish_reason: this.tools.size ? 'tool_calls' : this.reason === 'length' || this.reason === 'max_tokens' ? 'length' : 'stop' }], usage: { prompt_tokens: this.usage.input, ...(!reportCache||this.usage.cache===undefined?{}:{prompt_tokens_details:{cached_tokens:this.usage.cache}}), completion_tokens: reportCache && !this.usage.outputReported ? undefined : this.usage.output, total_tokens: this.usage.input + this.usage.output } };
     const ordered:Array<{index:number;part:ProtocolJson}>=[];
     for(const block of this.reasoningBlocks) ordered.push({index:block.index,part:(block.value.type==='responses-reasoning'||block.value.type==='gemini-tool-signature')?{type:'redacted_thinking',data:this.opaque.encode(block.value)}:block.value});
@@ -588,9 +588,9 @@ class Output {
     return { id: this.messageId, type: 'message', role: 'assistant', model: this.model, content, stop_reason: this.tools.size ? 'tool_use' : this.reason === 'length' || this.reason === 'max_tokens' ? 'max_tokens' : 'end_turn', stop_sequence: null, usage: { input_tokens: this.usage.input, output_tokens: this.usage.output } };
   }
   finish(): string {
-    if (this.protocol === 'chat-completions') return this.chat({}, this.tools.size ? 'tool_calls' : this.reason === 'length' || this.reason === 'max_tokens' ? 'length' : 'stop', record(this.json().usage)) + 'data: [DONE]\n\n';
-    if (this.protocol === 'anthropic-messages') { const out=this.closeBlock()+this.flushTools(); return out + this.event('message_delta', { delta: { stop_reason: this.tools.size ? 'tool_use' : this.reason === 'length' || this.reason === 'max_tokens' ? 'max_tokens' : 'end_turn', stop_sequence: null }, usage: { input_tokens: this.usage.input, output_tokens: this.usage.output } }) + this.event('message_stop', {}); }
-    let out = ''; const body = this.json();
+    if (this.protocol === 'chat-completions') return this.chat({}, this.tools.size ? 'tool_calls' : this.reason === 'length' || this.reason === 'max_tokens' ? 'length' : 'stop', record(this.json(true).usage)) + 'data: [DONE]\n\n';
+    if (this.protocol === 'anthropic-messages') { const out=this.closeBlock()+this.flushTools(); return out + this.event('message_delta', { delta: { stop_reason: this.tools.size ? 'tool_use' : this.reason === 'length' || this.reason === 'max_tokens' ? 'max_tokens' : 'end_turn', stop_sequence: null }, usage: { ...(this.usage.cache !== undefined && this.usage.cache <= this.usage.input ? {input_tokens:this.usage.input-this.usage.cache,cache_read_input_tokens:this.usage.cache} : {input_tokens:this.usage.input}), output_tokens: this.usage.output } }) + this.event('message_stop', {}); }
+    let out = ''; const body = this.json(true);
     for (const item of list(body.output)) {
       const value = record(item), message=this.messages.find(message=>message.id===value.id), index = value.type === 'message' ? message?.index : value.type === 'reasoning' ? this.reasoningBlocks.find(block=>block.id===value.id)?.index : [...this.tools.values()].find(tool => `fc_${tool.id}` === value.id)?.outputIndex;
       if (value.type === 'reasoning') out += this.event('response.output_item.added', { output_index: index, item: { ...value, encrypted_content: undefined } });
@@ -610,7 +610,7 @@ export async function translateResponse(response: Response, from: ModelProtocol,
   const customTools = new Set([...bindings].filter(([,binding])=>binding.custom).map(([wireName])=>wireName));
   const output = new Output(to, options.model, options.opaque, customTools,bindings);
   if (!options.stream) { for await (const value of decodeEvents(response, from,options.reportCache)) output.accept(value); return Response.json(output.json(options.reportCache)); }
-  const encoder = new TextEncoder(), iterator = decodeEvents(response, from)[Symbol.asyncIterator](); let started = false, ended = false;
+  const encoder = new TextEncoder(), iterator = decodeEvents(response, from, true)[Symbol.asyncIterator](); let started = false, ended = false;
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       if (options.signal.aborted) { ended = true; await iterator.return?.(undefined); controller.error(new Error('model_request_cancelled')); return; }

@@ -66,7 +66,7 @@ interface Session {
   items: Map<string, ExecutorItem>;
   projector:ClaudeItemProjector;
   receipts:ClaudeReceiptCursor;
-  streams: Map<string, {messageId:string; blocks:Map<number, {type:string;text:string;id?:string;name?:string;arguments?:string}>; used?:number}>;
+  streams: Map<string, {messageId:string; blocks:Map<number, {type:string;text:string;id?:string;name?:string;arguments?:string}>; used?:number;cached?:number}>;
 }
 const TASK_FOLLOWUP_GRACE_MS = 500;
 const sessions = new Map<string, Session>();
@@ -245,7 +245,7 @@ async function event(session: Session, message: any) {
         session.nativeContinuation=true;
         emit(session,{type:'observation',observation:observation(session)});
       }
-      session.streams.set(source,{messageId:e.message.id,blocks:new Map(),used:usageTokens(e.message?.usage)});
+      session.streams.set(source,{messageId:e.message.id,blocks:new Map(),cached:e.message?.usage?.cache_read_input_tokens,used:usageTokens(e.message?.usage)});
     }
     const stream=session.streams.get(source); if (!stream) return;
     if (!message.parent_tool_use_id && ['message_delta','message_stop'].includes(e.type)) {
@@ -253,10 +253,10 @@ async function event(session: Session, message: any) {
       // request total arrives in message_delta; retain message_start's value
       // when a protocol reports the prompt size only there.
       const used=usageTokens(e.usage);
-      if(used>0)stream.used=used;
+      if(used>0){stream.used=used;stream.cached=e.usage?.cache_read_input_tokens;}
       if(e.type==='message_stop'&&stream.used){
         const window=gateway?.models[0]?.contextWindow;
-        emit(session,{type:'context-usage',usedTokens:stream.used,...(window?{windowTokens:window,usedRatio:stream.used/window}:{})});
+        emit(session,{type:'context-usage',cache:{request:`claude:${stream.messageId}`,input:stream.used,cached:stream.cached},usedTokens:stream.used,...(window?{windowTokens:window,usedRatio:stream.used/window}:{})});
       }
     }
     if (e.type==='content_block_start') {

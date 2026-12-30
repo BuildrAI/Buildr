@@ -580,7 +580,10 @@ export class DshRuntime implements AgentRuntime {
     }
     if (event.type === 'request/context' && Number.isSafeInteger(data.contextWindow) && data.contextWindow > 0) turn.contextWindow = data.contextWindow;
     if (event.type === 'assistant/message' && data.usage && Number.isSafeInteger(data.usage.inputTokens) && data.usage.inputTokens >= 0) {
-      emit({ type: 'context-usage', usedTokens: data.usage.inputTokens, ...(turn.contextWindow ? { windowTokens: turn.contextWindow } : {}) });
+      const {inputTokens,cacheReadTokens,cacheWriteTokens=0}=data.usage;
+      const input=inputTokens+(cacheReadTokens??0)+cacheWriteTokens;
+      emit({ type: 'context-usage', usedTokens: data.usage.inputTokens,
+        ...(Number.isSafeInteger(event.seq)?{cache:{request:`dsh:${event.seq}`,input,cached:cacheReadTokens}}:{}), ...(turn.contextWindow ? { windowTokens: turn.contextWindow } : {}) });
     }
     if (event.type === 'user/message' && turn.supplementInputs?.delete(data.source?.rpcId)) { turn.pendingEnd = undefined; if (!turn.supplementInputs.size) turn.supplementUnknown = false; }
     if (event.type === 'turn/end' && ((turn.supplementAdmissions ?? 0) > 0 || turn.supplementInputs?.size)) { turn.pendingEnd = event; if (turn.stopRequested) turn.supplementUnknown = true; emit({ type: 'observation', observation: this.activeObservation(turn) }); return; }

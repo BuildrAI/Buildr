@@ -1,3 +1,4 @@
+import { recordCache } from '../domain/cache-usage.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { attachmentLimits } from '../domain/attachment-intake.ts';
 import { executionLog,diagnosticCode } from '../storage/execution-log.ts';
@@ -1805,7 +1806,7 @@ export class ConversationApplication {
     if(event.type==='context-usage'){
       const tokens=Number.isSafeInteger(event.usedTokens)&&event.usedTokens!>=0;
       const ratio=typeof event.usedRatio==='number'&&Number.isFinite(event.usedRatio)&&event.usedRatio>=0&&event.usedRatio<=1;
-      if(tokens||ratio){run.contextUsage={...(tokens?{usedTokens:event.usedTokens}:{}),...(ratio?{usedRatio:event.usedRatio}:{}),...(Number.isSafeInteger(event.windowTokens)&&event.windowTokens!>0?{windowTokens:event.windowTokens}:{})};run.updatedAt=this.options.now();this.save(record);}return;
+      if(tokens||ratio){if(event.cache)recordCache(record,runId,event.cache);run.contextUsage={...(tokens?{usedTokens:event.usedTokens}:{}),...(ratio?{usedRatio:event.usedRatio}:{}),...(Number.isSafeInteger(event.windowTokens)&&event.windowTokens!>0?{windowTokens:event.windowTokens}:{})};run.updatedAt=this.options.now();this.save(record);}return;
     }
     if (event.type === 'models') {
       const connection = this.options.connections.observeModels(participant.connectionId, participant.bindingIdentity, event.models);

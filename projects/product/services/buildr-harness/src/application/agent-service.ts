@@ -317,7 +317,7 @@ export function createAgentService(options: AgentServiceOptions) {
     dispatchWaitingHandoff: (scope:string,id:string,requestId:string) => conversations.dispatchWaitingHandoff(scope,id,requestId),
     revokeModel: (id: string) => models.invalidate(id),
     models: { startRefreshing, generate: async (input: Parameters<typeof models.generate>[0] & {
-      harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; visibility?: string; stablePrefix?: number; steerRun?: string };
+      harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; visibility?: string; keepWarm?: boolean; stablePrefix?: number; steerRun?: string };
     }) => {
       const started = performance.now();
       const {harnessId, restricted, ...request} = input;
@@ -358,6 +358,8 @@ export function createAgentService(options: AgentServiceOptions) {
             let nativeReusedBytes: number | undefined;
             const text = await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
               effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun, timings,
+              keepWarm: !!visibility && restricted.keepWarm === true,
+              promptCacheKey: request.promptCacheKey,
               stablePrefix: visibility && !steerRun ? restricted.stablePrefix : undefined,
               onReuse: bytes => { nativeReusedBytes = bytes; } }, tokens.record);
             try { request.onUsage?.({timings,nativeReusedBytes,...tokens.read()}); } catch { /* observer failure is not a failed turn */ }

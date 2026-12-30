@@ -446,6 +446,11 @@ test('context usage stores the latest executor observation and ignores invalid c
     await waitUntil(()=>native.sends.length,value=>value===1);
     native.sends[0]!.onEvent({type:'context-usage',usedTokens:12000,windowTokens:500000});
     assert.deepEqual(f.service.conversations.read('workspace-one',created.id).run?.contextUsage,{usedTokens:12000,windowTokens:500000});
+    for(const cache of [{request:'a',input:100,cached:80},{request:'a',input:100,cached:80},
+        {request:'b',input:50,cached:0},{request:'c',input:100}]) {
+      native.sends[0]!.onEvent({type:'context-usage',usedTokens:12000,cache});
+    }
+    assert.deepEqual(f.service.conversations.read('workspace-one',created.id).cacheUsage,{input:150,cached:80,missing:1});
     native.sends[0]!.onEvent({type:'context-usage',usedTokens:-1});
     assert.equal(f.service.conversations.read('workspace-one',created.id).run?.contextUsage?.usedTokens,12000);
     native.sends[0]!.onEvent({type:'context-usage',usedRatio:0.25});

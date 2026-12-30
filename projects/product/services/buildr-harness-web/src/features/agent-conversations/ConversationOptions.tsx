@@ -23,6 +23,8 @@ export function ConversationOptions({connections,modelCatalog,value,disabled,onC
   const original=connections.find(item=>item.id===value.connectionId);
   const nativeModelId=value.model;
   const selectedShared=shared.find(item=>item.accountId===(value.modelAccountId??'native-'+value.connectionId)&&item.modelId===nativeModelId);
+  const cache=context?.conversation?.cacheUsage;
+  const rate=cache?.input ? `${Number((100*cache.cached/cache.input).toFixed(1))}%` : '—';
   const usageReport=conversationUsageReport(context?.contextReport,context?.conversation);
   const tier=selectedShared?.serviceTiers?.find(tier=>tier.id===(value.serviceTier??selectedShared.defaultServiceTier));
   const accelerated=isAcceleratedTier(selectedShared?.serviceTiers, tier?.id, selectedShared?.defaultServiceTier);
@@ -54,6 +56,15 @@ export function ConversationOptions({connections,modelCatalog,value,disabled,onC
   const unavailable=disabled||(!original?.models.length&&!shared.some(item=>item.available));
   return <div className="ac-execution-options">
     <Popover trigger={['hover','click']} placement="top" content={<ContextUsageSummary configuredWindow={configuredWindow} report={usageReport} reportWindow={reportWindow} reportLabel={reportLabel}/>}><Button type="text" size="small" className="ac-context-trigger" aria-label="上下文窗口与用量"><Progress type="circle" size={14} strokeWidth={15} percent={usedPercent??0} showInfo={false}/></Button></Popover>
+    {context?.conversation && <Popover trigger={['hover','click']} placement="top" content={<div>
+      <strong>本对话缓存命中率 · {rate}</strong>
+      {cache?.input ? <>
+        <div>已报告输入：{cache.input.toLocaleString()} Token</div>
+        <div>缓存命中：{cache.cached.toLocaleString()} Token</div>
+        <div>未命中：{(cache.input-cache.cached).toLocaleString()} Token</div>
+      </> : <div>暂无可用的缓存读数</div>}
+      {!!cache?.missing && <div>{cache.missing} 次缺少完整用量，未计入比例</div>}
+    </div>}><Button type="text" size="small" aria-label={`本对话缓存命中率 ${rate}`} style={{fontVariantNumeric:'tabular-nums',paddingInline:3}}>缓存 {rate}</Button></Popover>}
     <ModelPicker selectedKey={selectedShared?'shared:'+selectedShared.accountId+'::'+selectedShared.modelId:value.modelAccountId?'shared:'+value.modelAccountId+'::'+value.model:value.model||''} modelLabel={modelLabel} defaultLabel={value.model?defaultModel?.label:'请选择模型'} reasoning={reasoning} disabled={disabled} unavailable={unavailable}
       tierSwitchable={!!selectedShared?.serviceTiers&&selectedShared.serviceTiers.length>1} tierDisabled={disabled||selectedShared?.enabled===false||!selectedShared?.available} tierLabel={tier?.label} accelerated={accelerated}
       groups={groups}

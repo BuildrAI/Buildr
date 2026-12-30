@@ -228,7 +228,7 @@ export interface ExecutorObservation {
   diagnostic?: string;
 }
 export type ExecutorEvent =
-  | { type: 'context-usage'; usedTokens?:number; usedRatio?:number; windowTokens?:number }
+  | { type: 'context-usage'; cache?: {request:string; input:number; cached?:number}; usedTokens?:number; usedRatio?:number; windowTokens?:number }
   | { type: 'models'; models: AgentModel[] }
   | { type: 'title'; title: string }
   | { type: 'accepted'; executionRef: ExecutionRef; inputItemId?: string }
@@ -309,6 +309,8 @@ export type TurnTimings = Partial<Record<
   // ready and completion are relative to arrival. Provider times start at infer.
   | 'gatewayArrivalMs' | 'gatewayReadyMs' | 'providerReturnMs' | 'providerFirstTextMs' | 'gatewayMs', number>>;
 export type RestrictedTurn = {
+  keepWarm?: boolean;
+  promptCacheKey?: string;
   timings?: TurnTimings;
   stablePrefix?: number;
   onReuse?: (bytes: number) => void;
@@ -644,6 +646,7 @@ export interface ConversationStopView {
   cancelledSend?: { id: string; draft: SendDraft };
 }
 export interface ConversationView {
+  cacheUsage?: {input:number;cached:number;missing:number};
   stopRequest?: ConversationStopView;
   /** Immutable direct-parent provenance, independent of current titles and UI state. */
   forkedFrom?: ConversationForkOrigin;

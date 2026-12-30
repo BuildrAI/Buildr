@@ -374,7 +374,7 @@ export function context(
     focus, directory, shared, input.task, input.previousTasks, input.mode, temporary ? input.id : null,
   ]);
   return {
-    data, stateRule, jobs, revisions, imageDataUrls, focus, visibility,
+    data, stateRule, jobs, revisions, imageDataUrls, focus, visibility, keepWarm: !temporary && !focus && !input.previousTasks && !input.task,
     channel: JSON.stringify([focus, input.scopes]),
   };
 }

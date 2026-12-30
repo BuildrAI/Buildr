@@ -414,9 +414,12 @@ async function processWork(
         'decision',
         session => fitHistory(decision.data, modelBudget(model), () => {
           const closeout = loadGoalCloseoutRules();
-          const full = rules + '\n' + plan + '\n' + decision.stateRule + closeout + '\n' +
+          let full = rules + '\n' + plan + '\n' + decision.stateRule + closeout + '\n' +
             (decision.data.restorable ? restoreRules : '');
           const data = payload(decision.data, continuous && session && !first.lastError);
+          const extra = '批量审查并收尾时，lifecycles 只列实际办理的目标；同一要求范围内其余可见目标列入 retainedGoals:[{"goal":"目标ID","reason":"简短保留原因"}]，逐项覆盖，不扩大范围。已核实的收尾证据不要求重复执行。\n';
+          if (store.lane === 'decision' && decision.revisions.size > 1 && !decision.focus &&
+              Buffer.byteLength(full + extra + protocol + data) <= modelBudget(model)) full += extra;
           if (quick) {
             const shortcut = '若本条明确确认一项活动目标的普通实施、状态不变，优先只返回 {"confirmedGoal":"已有目标ID","task":"续办任务ID，新分工用空串","scope":"空间ID","work":"分工及限制"}。须按引用核实对象，优先接续，不能用于收尾、控制、讨论或授权不明。其他情况按完整协议。\n';
             if (Buffer.byteLength(full + shortcut + data) <= modelBudget(model)) return full + shortcut + data;
@@ -427,7 +430,7 @@ async function processWork(
           return Buffer.byteLength(prompt) <= modelBudget(model) ? prompt : full + data;
         }),
         decision.imageDataUrls,
-        decision.channel, 'decision', { visibility: decision.visibility, incremental: continuous && !first.lastError },
+        decision.channel, 'decision', { keepWarm: decision.keepWarm, visibility: decision.visibility, incremental: continuous && !first.lastError },
       ).finally(donePlanning)).raw,
     );
     if (store.lane && raw && Object.hasOwn(raw, 'decisions')) {
@@ -603,6 +606,17 @@ async function processWork(
         goals, decision.revisions, result, batch, later, [], new Set(selected.keys()), { closeout: true },
       );
       const skipped: string[] = [];
+      const retained:string[]=[];
+      if(store.lane==='decision' && Array.isArray(result.retainedGoals)) {
+        const seen=new Set<string>();
+        for(const item of result.retainedGoals){
+          requireThat(decision.revisions.has(item?.goal) && !selected.has(item.goal) && !seen.has(item.goal) &&
+            typeof item.reason==='string' && item.reason.trim() && item.reason.length<=160,'保留目标范围或原因不明确。');
+          const goal=goals.read(item.goal);
+          seen.add(item.goal);
+          retained.push(`「${goal.title}」保留：${goal.revision===decision.revisions.get(item.goal)?item.reason:'状态已变化'}`);
+        }
+      }
       const plans = [...selected.entries()].flatMap(([id, { mode, finishTasks }]) => {
         const goal = goals.read(id);
         const peers = store.jobs().filter((j) => j.goal === id && !j.archived && !j.replacedBy && !j.cancelled);
@@ -688,7 +702,9 @@ async function processWork(
           text: [summary, ...skipped].filter(Boolean).join('\n'),
           noticeSummary: skipped.length ? [...skipped, '请核对未受理的目标。'].join('\n') : undefined,
         },
-        [], selected.size > 1,
+        [], selected.size > 1, undefined,
+        selected.size+retained.length>1 ? {source:first.id,quote:first.text.slice(0,160),
+          targets:plans.map(p=>({goal:p.id,title:p.goal.title,tasks:p.peers.map(j=>j.id)})),retained:[...retained,...skipped]} : undefined,
       );
       return;
     }
