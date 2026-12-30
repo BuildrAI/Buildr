@@ -1,3 +1,4 @@
+import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences.ts';
 import type { Job, Message } from './api';
 export type AssistantWorkbenchTab = 'goals' | 'tasks';
 
@@ -182,4 +183,22 @@ export function pendingCards(jobs: Job[]) {
   return [...cards].map(([identity, {item, request}]) => ({item, request,
     key: JSON.stringify([identity, request.kind, request.title, request.description, request.questions, request.options]),
   }));
+}
+
+// Resolve the thread only from the destination assistant's own jobs snapshot.
+export function sidebarSelection(state: AssistantViewState, taskId?: string): AssistantViewState {
+  const { thread: _thread, taskId: _taskId, ...rest } = state;
+  return taskId
+    ? { ...rest, active: true, panelOpen: true, tab: 'tasks', taskId, archive: false }
+    : { ...rest, active: true };
+}
+
+export function sidebarDisclosure(profile: string, section: string, choices: Map<string, boolean>,
+  remember: (update: (current: Map<string, boolean>) => Map<string, boolean>) => void) {
+  const key = `buildr.sidebar:${encodeURIComponent(profile)}:${section}`;
+  const expanded = choices.get(key) ?? (readOptionalPreference(key) !== 'closed');
+  return { expanded, toggle() {
+    remember(previous => new Map(previous).set(key, !expanded));
+    writeOptionalPreference(key, expanded ? 'closed' : 'open');
+  }};
 }

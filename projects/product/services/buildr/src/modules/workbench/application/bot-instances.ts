@@ -53,6 +53,15 @@ export function botInstances(dataRoot: () => string, build: (root: () => string,
   }
   return {
     list,
+    discussions(ids: string[]) {
+      const entries: Record<string, {id:string; title:string}[]> = {};
+      for (const id of ['', ...ids]) {
+        try {
+          entries[id] = assistantStore(id ? () => locate(id) : dataRoot).discussionEntries();
+        } catch { /* Isolate unavailable stores; absence is distinct from an empty list. */ }
+      }
+      return entries;
+    },
     alertHeads(ids: string[]) {
       const heads: Record<string, number> = {};
       for (const id of ids) {

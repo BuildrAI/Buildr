@@ -21,6 +21,7 @@ export type HarnessConversationHost = {
     /** Explicit opt-in: the host keeps its live surface when the conversation is docked. */
     displayInSidebar?: boolean;
     entry: ReactNode;
+    historyDisclosure?: {expanded: boolean; toggle(): void};
     renderEntries?(open: () => void): ReactNode;
     content: ReactNode; active: boolean; open(): void; dismiss(): void;
     separate(workspaceId: string, conversationId: string): boolean;

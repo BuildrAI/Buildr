@@ -5,7 +5,7 @@ import { useConversationDraftPresenceDetail, useConversationDraftSubmittedIds } 
 import { conversationModelSourceLabel, conversationModelLabel } from './conversation-model-label.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Alert, Button, Empty, Tooltip } from 'antd';
-import { ArrowLeftOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, DownOutlined, UpOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
 import { useAgentConversations } from './AgentConversationsContext.tsx';
 import { ConversationActivityStatus } from './ConversationActivityStatus.tsx';
 import { activityState, sendActivity, conversationMetadata, copyConversationIdTitle } from './conversation-activity.ts';
@@ -134,6 +134,7 @@ function ConversationHistoryRowTooltip({
 export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWorkspaceId,keepHistoryOpen=false,hiddenBySettings=false,headerAction}:{workspaces:ConversationWorkspace[];defaultWorkspaceId:string|null;keepHistoryOpen?:boolean;hiddenBySettings?:boolean;headerAction?:import('react').ReactNode}) {
   const context=useAgentConversations();
   const surface=useConversationHost().workSurface;
+  const disclosure=surface?.historyDisclosure;
   const keyboardNavRef = useRef(false);
   const [tooltipDismissNonce, setTooltipDismissNonce] = useState(0);
   const dismissRowTooltips = useCallback(() => {
@@ -291,7 +292,7 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
     surface?.open();
   };
   return <section className="ac-history" aria-label="对话列表" hidden={hiddenBySettings}>
-    <div className="ac-history-body">
+    <div className="ac-history-body" data-split={disclosure ? (disclosure.expanded ? "open" : "closed") : undefined}>
       <div className="ac-history-toolbar">
         {showBackToConversation&&<Button type="text" icon={<ArrowLeftOutlined/>} aria-label="返回当前对话" title="返回当前对话" onClick={()=>context.setView('conversation')}/>}
         <ScopedSearch label="搜索对话" placeholder="搜索对话" query={query} onQueryChange={setQuery} scopeLabel="对话列表工作空间"
@@ -313,10 +314,17 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
       {error&&<Alert type="warning" showIcon message={error} action={<Button size="small" onClick={retry}>重试</Button>}/>}
       {surface && (surface.renderEntries ? surface.renderEntries(openSurface) :
         <button type="button" className="ac-pinned-surface" aria-pressed={surface.active} onClick={openSurface}>{surface.entry}</button>)}
-      <div className="ac-history-groups-heading"><strong>对话</strong><Button type="text" size="small" onClick={()=>setHidden(value=>!value)}>{hidden?'返回最近':'隐藏与归档'}</Button></div>
+      <div className="ac-history-groups-heading ac-history-heading">
+        {disclosure ? <button type="button" className="ac-history-toggle" aria-expanded={disclosure.expanded} onClick={disclosure.toggle}>
+          对话 {disclosure.expanded ? <DownOutlined/> : <UpOutlined/>}
+        </button> : <strong>对话</strong>}
+        {disclosure?.expanded !== false && <Button type="text" size="small" onClick={()=>setHidden(value=>!value)}>{hidden?'返回最近':'隐藏与归档'}</Button>}
+      </div>
+      <div className="ac-history-items" hidden={disclosure?.expanded === false}>
       {preferenceError&&<Alert type="warning" showIcon message={preferenceError}/>}
       {visibleGroups.map(sortGroup)}
       {empty&&<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的对话"/>}
+      </div>
     </div>
   </section>;
 }

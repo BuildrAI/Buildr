@@ -2,7 +2,8 @@ import { createPortal } from 'react-dom';
 import { AssistantWorkArea } from '../../../app/AssistantWorkArea';
 import { DiscussionDialog, type DiscussionEntry } from './DiscussionDialog';
 import { atFeedBottom } from './feed-scroll';
-import { useBotObserver, BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
+import { sidebarSelection } from './assistant-view-state';
+import { useHistoryDisclosure, useBotObserver, BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
 import { pendingCards } from './assistant-view-state';
 import { parseOptions, type Options, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue } from './model-choice';
 import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
@@ -212,14 +213,15 @@ export function useAssistantSurface(
   _current: string | null,
   host: HostContext,
 ): HarnessConversationHost['workSurface'] {
-  const {id, prefs, profile, get, switching}=useBot();
+  const {id, prefs, profile, get, switching, target}=useBot();
+  const historyDisclosure = useHistoryDisclosure();
   const [label, rename] = useState(() => readOptionalPreference(prefs + ':name') || '');
   const name = label.trim() || botLabel(id);
   const [initialView] = useState(() => {
     const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches;
     const initial=readAssistantViewState(readSessionStorage(), profile, !narrow);
     if (switching) {
-      initial.state={...initial.state,active:true};
+      initial.state=sidebarSelection(initial.state, target);
       writeAssistantViewState(readSessionStorage(),profile,initial.state);
     }
     return initial;
@@ -405,7 +407,14 @@ export function useAssistantSurface(
         {waiting > 0 && <small>{waiting} 待处理</small>}
       </>
     ),
-    renderEntries: open => <BotPicker active={visible} name={name} waiting={waiting} open={open} />,
+    historyDisclosure,
+    renderEntries: open => <BotPicker selected={discussion ? viewState.taskId : undefined}
+      navigate={task => {
+        if (!task && !discussion && !viewState.taskId) return;
+        setMissingTaskNotice('');
+        updateViewState(prev => sidebarSelection(prev, task));
+        if (task) void refresh();
+      }} active={visible} name={name} waiting={waiting} open={open} />,
     active,
     displayInSidebar: !!area,
     open() {

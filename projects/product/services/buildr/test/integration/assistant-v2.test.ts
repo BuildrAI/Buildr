@@ -1270,3 +1270,20 @@ for (const allowed of [true, false]) test(`V2 自动归档后仅保留当前可�
   assert.equal(f.goals.read(r.goal.id).status,'completed');
   assert.equal(f.store.jobs().length,1);
 });
+
+test('侧栏隔离各助手，只列出所有未归档讨论的标识和标题', t => {
+  const {root,bots} = setup(t);
+  const f = decisionFixture(t), a = randomUUID(), b = randomUUID();
+  bots.create(a); bots.create(b);
+  const store = assistantStore(() => path.join(root, 'agent-bot-v2', a));
+  const {job} = receiptFor(f);
+  assistantStore(() => root).save({...job, discussion:{}});
+  store.save(job);
+  store.save({...receiptFor(f,1).job, discussion:{}, archived:true});
+  const expected = Array.from({length:6}, (_,i) => {
+    const {job} = receiptFor(f,i+2);
+    store.save({...job, discussion:{}});
+    return {id:job.id,title:job.title};
+  });
+  assert.deepEqual(bots.discussions([a,b]), {'':[{id:job.id,title:job.title}], [a]:expected.reverse(), [b]:[]});
+});

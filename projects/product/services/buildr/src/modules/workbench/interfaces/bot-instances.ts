@@ -12,7 +12,11 @@ export function botInstancesHttp(bots: Bots) {
         if (request.method === 'GET') {
           ctx.authorizeRead();
           const ids = bots.list();
-          return { status: 200, body: ctx.searchParams.get('alerts') === '1' ? { ids, alerts: bots.alertHeads(ids) } : { ids } };
+          return { status: 200, body: {
+            ids,
+            ...(ctx.searchParams.get('alerts') === '1' ? { alerts: bots.alertHeads(ids) } : {}),
+            ...(ctx.searchParams.get('discussions') === '1' ? { discussions: bots.discussions(ids) } : {}),
+          } };
         }
         if (request.method === 'POST') {
           ctx.authorizeWrite();

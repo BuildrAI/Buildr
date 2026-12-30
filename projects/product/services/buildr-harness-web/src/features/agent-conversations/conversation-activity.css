@@ -131,3 +131,10 @@
 .ac-workspace-group-actions>.ant-btn:hover{background:#edf4f0;color:var(--soft-primary)}
 
 .ac-conversation-child-row::before{content:"";position:absolute;inset-block:0;inset-inline-start:0;border-inline-start:2px solid color-mix(in srgb,var(--soft-primary,#397d74) 25%,transparent);pointer-events:none}
+.ac-history-items:not([hidden]){display:contents}
+.ac-history-body[data-split]{overflow:hidden}
+.ac-history-body[data-split] .ac-history-heading{flex:none;margin-top:auto;border-top:1px solid var(--soft-border,#ddd);padding-block:5px}
+.ac-history-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;flex:1;padding:6px 4px;border:0;background:none;color:var(--soft-ink);font:inherit;font-size:var(--font-size-reading,16px);font-weight:600;cursor:pointer}
+.ac-history-toggle .anticon{font-size:var(--font-size-meta);color:var(--soft-muted)}
+.ac-history-body[data-split=open] .ac-history-items{display:flex;flex-direction:column;gap:10px;min-height:0;flex:1;overflow:auto}
+.ac-history-items>.ac-history-group{flex:none}

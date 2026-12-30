@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   pendingCards,
+  sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
   assistantRatioStorageKey,
   assistantViewStorageKey,
@@ -158,4 +159,37 @@ test('原助手与同配置 V2 实例各自绑定请求、草稿与视图，未�
   writeAssistantViewState(store,scopes[1].profile,{...defaultAssistantViewState(true),active:true});
   assert.equal(readAssistantViewState(store,scopes[1].profile,true).state.active,true);
   assert.equal(readAssistantViewState(store,scopes[2].profile,true).persisted,false);
+});
+
+test('侧栏切换讨论不沿用旧会话，返回主聊不残留讨论选择', () => {
+  const old = {...defaultAssistantViewState(false), taskId:'old', thread:{workspaceId:'a',conversationId:'old'}};
+  const next = sidebarSelection(old,'new');
+  assert.equal(next.thread, undefined);
+  assert.equal(next.tab,'tasks');
+  assert.ok(next.panelOpen && next.active);
+  const resolved = reconcileRestoredTaskSelection(next,[{id:'new',scope:'b',conversation:'target'}],true).next;
+  assert.deepEqual(resolved.thread,{workspaceId:'b',conversationId:'target'});
+  assert.equal(sidebarSelection(resolved).taskId,undefined);
+  assert.equal(sidebarSelection(resolved).thread,undefined);
+});
+
+test('普通对话和各助手折叠互不干扰，刷新按配置恢复，禁用存储仍可操作', t => {
+  const saved = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  t.after(() => previous ? Object.defineProperty(globalThis,'localStorage',previous) : delete globalThis.localStorage);
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)}});
+  let choices = new Map();
+  const section = (id,profile='dev') => sidebarDisclosure(profile,id,choices,update => { choices=update(choices); });
+  section('bot:a').toggle();
+  section('history').toggle();
+  choices = new Map();
+  assert.equal(section('history').expanded,false);
+  assert.equal(section('bot:a').expanded,false);
+  assert.equal(section('bot:b').expanded,true);
+  assert.equal(section('bot:a','other').expanded,true);
+  section('history').toggle();
+  assert.equal(section('bot:a').expanded,false);
+  delete globalThis.localStorage;
+  section('bot:b').toggle();
+  assert.equal(section('bot:b').expanded,false);
 });

@@ -68,3 +68,28 @@
 @keyframes bot-dot-pulse {
   50% { transform: scale(1.3); }
 }
+.ac-history-body[data-split] .bot-directory {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 0 1 auto;
+  max-height: 50%;
+}
+.ac-history-body[data-split='closed'] .bot-directory { max-height: none; flex: 1; }
+.bot-directory .bot-directory-rows { max-height: none; }
+.bot-directory-entry { display: flex; align-items: center; }
+.bot-directory-entry .ac-pinned-surface { flex: 1; min-width: 0; }
+.bot-directory-toggle {
+  border: 0;
+  background: none;
+  color: var(--soft-muted);
+  font-size: var(--font-size-meta);
+  cursor: pointer;
+  padding: 8px 5px;
+}
+.bot-directory-toggle:hover { color: var(--soft-primary); }
+.bot-directory-rows .bot-directory-discussion {
+  padding: 6px 8px 6px 42px;
+  font-weight: 400;
+  font-size: var(--font-size-body);
+}

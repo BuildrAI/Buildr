@@ -715,6 +715,11 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     },
     // Only execution assignments participate in planning, receipt review and delivery.
     jobs: () => use(false, db => jobs(db).filter(job => !job.discussion)),
+    discussionEntries: () => use(false, db => db.prepare(`
+      SELECT id, json_extract(body,'$.title') AS title FROM jobs
+      WHERE json_type(body,'$.discussion')='object' AND json_extract(body,'$.archived') IS NOT 1
+      ORDER BY json_extract(body,'$.updated') DESC, rowid DESC
+    `).all().map(({id,title}) => ({id:String(id), title:String(title)}))),
     managedJobs: () => use(false, jobs),
     bindings: () =>
       use(false, (db) =>

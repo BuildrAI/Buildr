@@ -1,14 +1,19 @@
+import { sidebarDisclosure } from './assistant-view-state';
 import { advance, type Progress } from './bot-unread';
-import { useCallback, createContext, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, createContext, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App, Button, Input, Modal } from 'antd';
-import { RobotOutlined, PlusOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
+import { RightOutlined, RobotOutlined, PlusOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import './bot-list.css';
 import { api } from '../../../api';
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
 import { assistantClient, problem } from './api';
 import { assistantScope, instancesPath, validInstance } from './instance';
 
+type Discussions = Record<string, {id: string; title: string}[]>;
 type Directory = {
+  disclosure: (section: string) => {expanded: boolean; toggle(): void};
+  discussions: Discussions;
+  setDiscussions: (entries: Discussions) => void;
   reading: string;
   setReading: (key: string) => void;
   dots: Map<string, Progress>;
@@ -19,7 +24,7 @@ type Directory = {
   setBlocked: (value: boolean) => void;
 };
 const DirectoryContext = createContext<Directory | null>(null);
-type Context = ReturnType<typeof assistantClient> & { select: (id: string) => void; switching: boolean };
+type Context = ReturnType<typeof assistantClient> & { select: (id: string, task?: string) => void; switching: boolean; target?: string };
 const BotContext = createContext<Context | null>(null);
 export function useBot() {
   const value = useContext(BotContext);
@@ -32,6 +37,11 @@ function profile() {
     : document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content') || 'local';
 }
 export function BotProvider({ children }: { children: ReactNode }) {
+  const [discussions, setDiscussions] = useState<Discussions>({});
+  const [choices, remember] = useState(() => new Map<string, boolean>());
+  function disclosure(section: string) {
+    return sidebarDisclosure(profile(), section, choices, remember);
+  }
   const [ids, setIds] = useState<string[]>([]);
   const [blocked, setBlocked] = useState(false);
   const [reading, setReading] = useState('');
@@ -52,7 +62,7 @@ export function BotProvider({ children }: { children: ReactNode }) {
     });
   }, []);
   const key = 'buildr.assistant.selected:' + profile();
-  const [current, set] = useState(() => {
+  const [current, set] = useState<{id:string; switching:boolean; target?:string}>(() => {
     const id = readOptionalPreference(key, () => sessionStorage);
     return { id: validInstance(id) ? id : '', switching: false };
   });
@@ -62,16 +72,17 @@ export function BotProvider({ children }: { children: ReactNode }) {
     () => ({
       ...assistantClient(assistantScope(profile(), current.id)),
       switching: current.switching,
-      select(id: string) {
+      target: current.target,
+      select(id: string, target?: string) {
         if (id === current.id || (id && !validInstance(id))) return;
         writeOptionalPreference(key, id, () => sessionStorage);
-        set({ id, switching: true });
+        set({ id, switching: true, target });
       },
     }),
     [current, key],
   );
   return (
-    <DirectoryContext.Provider value={{ ids, setIds, blocked, setBlocked, dots, observe, reading, setReading }}>
+    <DirectoryContext.Provider value={{ disclosure, discussions, setDiscussions, ids, setIds, blocked, setBlocked, dots, observe, reading, setReading }}>
       <BotContext.Provider value={context} key={current.id}>
         {children}
       </BotContext.Provider>
@@ -84,6 +95,9 @@ export function botLabel(id: string) {
     (id ? '助手 V2 · ' + id.slice(0, 6) : '助手')
   );
 }
+export function useHistoryDisclosure() {
+  return useContext(DirectoryContext)!.disclosure('history');
+}
 export function useBotSwitchGuard() {
   return useContext(DirectoryContext)!.setBlocked;
 }
@@ -92,26 +106,28 @@ export function useBotObserver() {
   return { observe, setReading };
 }
 async function readBots(signal?: AbortSignal) {
-  const result = (await api(instancesPath + '?alerts=1', {
+  const result = (await api(instancesPath + '?alerts=1&discussions=1', {
     headers: { 'x-buildr-session': '' },
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
-  })) as { ids: string[]; alerts?: Record<string, number> };
+  })) as { ids: string[]; discussions?: Discussions; alerts?: Record<string, number> };
   if (!Array.isArray(result.ids) || !result.ids.every(validInstance)) throw Error('助手列表无法核实。');
   return result;
 }
 export function BotPicker({
-  active,
+  active, selected, navigate,
   name,
   waiting,
   open,
 }: {
+  selected?: string;
+  navigate: (task?: string) => void;
   active: boolean;
   name: string;
   waiting: number;
   open: () => void;
 }) {
   const { id, select } = useBot();
-  const { ids, setIds, blocked, dots, observe, reading } = useContext(DirectoryContext)!;
+  const { disclosure, discussions, setDiscussions, ids, setIds, blocked, dots, observe, reading } = useContext(DirectoryContext)!;
   const { message } = App.useApp();
   const [mounted] = useState(() => Date.now());
   const [draft, edit] = useState<string | null>(null);
@@ -129,9 +145,10 @@ export function BotPicker({
     let timer: number;
     async function poll() {
       try {
-        const { ids, alerts } = await readBots(controller.signal);
+        const { ids, alerts, discussions } = await readBots(controller.signal);
         if (controller.signal.aborted) return;
         setIds(ids);
+        if (discussions) setDiscussions(discussions);
         for (const key of ids) {
           const seq = alerts?.[key];
           if (seq !== undefined) observe(key, seq);
@@ -151,19 +168,21 @@ export function BotPicker({
       window.removeEventListener('focus', retry);
       window.removeEventListener('online', retry);
     };
-  }, [revision, setIds, observe]);
+  }, [revision, setIds, observe, setDiscussions]);
   useEffect(() => {
     const row = current.current;
     if (row?.parentElement) {
-      const list = row.parentElement;
+      const list = row.closest<HTMLElement>('.bot-directory-rows');
+      if (!list) return;
       if (row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)
         list.scrollTop = row.offsetTop;
     }
   }, [id, active, ids.length]);
-  function enter(key: string) {
+  function enter(key: string, task?: string) {
     if (blocked && key !== id) return;
     open();
-    select(key);
+    if (key === id) navigate(task);
+    else select(key, task);
   }
   async function create() {
     const label = draft?.trim();
@@ -218,13 +237,21 @@ export function BotPicker({
         />
       </div>
       <div className="bot-directory-rows">
-        {rows.map(({ key, title, since }) => (
+        {rows.map(({ key, title, since }) => {
+          const items = discussions[key] ?? [];
+          const {expanded, toggle} = disclosure('bot:' + key);
+          const currentTask = active && key === id && expanded ? selected : undefined;
+          return <Fragment key={key}>
+          <div className="bot-directory-entry">
+          {items.length > 0 && <button type="button" className="bot-directory-toggle"
+            aria-label={`${title}的深度讨论`} aria-expanded={expanded} onClick={toggle}>
+            <RightOutlined rotate={expanded ? 90 : 0}/>
+          </button>}
           <button
-            key={key}
             ref={active && key === id ? current : null}
             type="button"
             className="ac-pinned-surface"
-            aria-pressed={active && key === id}
+            aria-pressed={active && key === id && !currentTask}
             disabled={busy || (blocked && key !== id)}
             title={title}
             onClick={() => enter(key)}
@@ -241,7 +268,15 @@ export function BotPicker({
               )}
             </span>
           </button>
-        ))}
+          </div>
+          {expanded && items.map(item => <button key={item.id} type="button"
+            className="ac-pinned-surface bot-directory-discussion" title={item.title}
+            aria-pressed={currentTask === item.id} disabled={busy || blocked}
+            onClick={() => enter(key, item.id)}>
+            <span className="bot-directory-name">{item.title}</span>
+          </button>)}
+          </Fragment>;
+        })}
       </div>
       {!loaded && failures > 0 && (
         <Button size="small" type="link" onClick={() => refresh((n) => n + 1)}>
