@@ -9,6 +9,7 @@ const WORKBENCH_MARKDOWN_OPTIONS = { headingOffset: 3 } as const;
 export function WorkbenchMarkdown({
   text,
   maxHeight,
+  blockedLinkDisplay,
   media,
   className,
   expandLabel = '展开全部',
@@ -16,6 +17,7 @@ export function WorkbenchMarkdown({
 }: {
   text: string;
   maxHeight?: number;
+  blockedLinkDisplay?: MarkdownRenderOptions['blockedLinkDisplay'];
   media?: Pick<MarkdownRenderOptions, 'onRelativeLinkClick' | 'imageResolver' | 'onImageClick'>;
   className?: string;
   expandLabel?: string;
@@ -26,12 +28,11 @@ export function WorkbenchMarkdown({
   const [overflowing, setOverflowing] = useState(false);
   const markdown = useMemo(() => prepareWorkbenchMarkdown(text), [text]);
 
-  const options = useMemo(() => media ? {
+  const options = useMemo(() => ({
     ...WORKBENCH_MARKDOWN_OPTIONS,
-    allowAbsoluteFileLinks: true,
-    blockedLinkDisplay: 'label' as const,
-    ...media,
-  } : WORKBENCH_MARKDOWN_OPTIONS, [media]);
+    blockedLinkDisplay: blockedLinkDisplay ?? (media ? 'label' : 'diagnostic'),
+    ...(media && { allowAbsoluteFileLinks: true, ...media }),
+  } satisfies MarkdownRenderOptions), [media, blockedLinkDisplay]);
 
   useLayoutEffect(() => {
     setExpanded(false);

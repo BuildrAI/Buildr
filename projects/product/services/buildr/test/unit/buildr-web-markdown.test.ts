@@ -828,3 +828,17 @@ test('主聊保留回执 HTML 和随文图，不从当前工作空间猜测来�
   assert.ok(bad && 'load' in bad && bad.load);
   await assert.rejects(bad.load(signal));
 });
+
+test('目标进展摘要保留可读文字，详情保留结构且不放开文件链接', async () => {
+  const { markdownSummary, renderMarkdown } = await loadRenderer();
+  const source = '**已完成。** 建议[查看说明](projects/product/doc.md#L12)\n\n- `a ** b`\n- [本地](file:///tmp/a)和[网页](https://example.com)';
+  assert.equal(markdownSummary(source), '已完成。 建议查看说明 a ** b 本地和网页');
+  assert.equal(markdownSummary('## 计划\n\n> [**审阅**](projects/product/long'), '计划 审阅');
+  const view = renderMarkdown(source, createTestDocument(), { blockedLinkDisplay: 'label' });
+  assert.equal(textOf(view.querySelector('strong')), '已完成。');
+  assert.equal(view.querySelectorAll('li').length, 2);
+  assert.equal(view.querySelectorAll('a').length, 1);
+  assert.equal(textOf(view.querySelector('a')), '网页');
+  assert.match(textOf(view), /查看说明.*本地和网页/);
+  assert.doesNotMatch(textOf(view), /当前视图|projects\/|file:/);
+});

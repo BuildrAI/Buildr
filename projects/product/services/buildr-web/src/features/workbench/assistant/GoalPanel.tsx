@@ -13,6 +13,7 @@ import {
   UnorderedListOutlined,
   MessageOutlined,
 } from '@ant-design/icons';
+import { markdownSummary } from '../../../markdown';
 import { api } from '../../../api';
 import { TaskStatusTabs } from '../../task/components/TaskFilters';
 import {
@@ -57,7 +58,7 @@ type Props = {
   onUpdated(goal: Goal): void;
 };
 function taskDetail(job: Job) {
-  const text = (job.detail ?? '').trim().replace(/\*\*([^*]+)\*\*/g, '$1');
+  const text = markdownSummary(job.detail ?? '');
   return text === job.title || text === phase(job) ? '' : text;
 }
 const time = (at: string | number) =>
@@ -283,15 +284,12 @@ export function GoalPanel(props: Props) {
             {!page && loading && !panelIssue && !error && <Skeleton active />}
             {page?.tasks.map((item) => {
               const { rows, latest: last } = goalJobs(jobs, item.id);
-              const detail = last && taskDetail(last);
-              const brief =
-                (item.delivery || item.attention?.kind === 'acceptance') && item.progress
-                  ? item.progress
-                  : blockedReview(item, last, messages) || item.attention?.reason ||
-                    (last && detail && `${phase(last)} · ${detail}`) ||
-                    item.progress ||
-                    item.nextStep ||
-                    item.expected;
+              const priority = (item.delivery || item.attention?.kind === 'acceptance') && item.progress
+                || blockedReview(item, last, messages) || item.attention?.reason;
+              const detail = !priority && last && taskDetail(last);
+              const brief = priority ? markdownSummary(priority)
+                : last && detail ? `${phase(last)} · ${detail}`
+                : markdownSummary(item.progress || item.nextStep || item.expected);
               return (
                 <div key={item.id} className="goal-entry">
                   <button type="button" className="goal-open" onClick={() => inspect(item.id)}>
@@ -424,8 +422,8 @@ export function GoalPanel(props: Props) {
                   <WorkbenchMarkdown text={goal.expected} />
                   <section className="goal-current" aria-label="当前进展">
                     <strong>当前进展</strong>
-                    {progress ? <WorkbenchMarkdown text={progress} /> : <p>暂无进展</p>}
-                    {canEdit(goal) && goal.nextStep && <WorkbenchMarkdown text={'下一步：' + goal.nextStep} />}
+                    {progress ? <WorkbenchMarkdown blockedLinkDisplay="label" text={progress} /> : <p>暂无进展</p>}
+                    {canEdit(goal) && goal.nextStep && <WorkbenchMarkdown blockedLinkDisplay="label" text={'下一步：' + goal.nextStep} />}
                   </section>
                   {isWaiting(goal) && goal.attention?.kind === 'decision' && <DetailAttentionCard task={goal} onCommit={patch} />}
                   <h4>所属任务 <small>{list.length}</small></h4>

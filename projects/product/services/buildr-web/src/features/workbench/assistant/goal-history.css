@@ -131,6 +131,19 @@
   scrollbar-width: thin;
   overflow-wrap: anywhere;
 }
+.goal-current .development-markdown.markdown-body {
+  font-size: var(--font-size-reading);
+  line-height: 1.7;
+  gap: 10px;
+  color: #252b34;
+}
+.goal-current .development-markdown :is(ul, ol) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.goal-current .development-markdown h4 {
+  display: block;
+}
 .goal-current > strong {
   display: block;
   margin-bottom: 6px;

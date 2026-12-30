@@ -91,8 +91,8 @@ function isHtmlBreak(token) {
   return token?.type === 'html' && HTML_BREAK_TAG.test(token.text || '');
 }
 
-function inlineText(tokens) {
-  return tokens.map(token => token.tokens ? inlineText(token.tokens) : token.type === 'br' || isHtmlBreak(token) ? '' : ['codespan', 'html'].includes(token.type) ? token.text : decodeHTML(token.text || '')).join('');
+function inlineText(tokens, lineBreak = '') {
+  return tokens.map(token => token.tokens ? inlineText(token.tokens, lineBreak) : token.type === 'br' || isHtmlBreak(token) ? lineBreak : ['codespan', 'html'].includes(token.type) ? token.text : decodeHTML(token.text || '')).join('');
 }
 
 function linkFallback(doc, tokens, destination, reason, linkOptions) {
@@ -271,6 +271,21 @@ const markdownParser = new Marked({
     },
   },
 });
+
+/** A single line of visible text, never a nested link inside a list button. */
+export function markdownSummary(markdown: string): string {
+  function blocks(tokens) {
+    return tokens.map(token => {
+      if (token.type === 'blockquote' || token.type === 'list_item') return blocks(token.tokens);
+      if (token.type === 'list') return blocks(token.items);
+      if (token.type === 'table') return [token.header, ...token.rows].flat().map(cell => inlineText(cell.tokens, ' ')).join(' ');
+      return token.tokens ? inlineText(token.tokens, ' ') : token.text ?? '';
+    }).join(' ');
+  }
+  // A bounded progress preview can end in the middle of a link destination.
+  const source = markdown.replace(/!?\[([^\[\]\n]+)\]\([^\n)]*$/, '$1');
+  return blocks(markdownParser.lexer(source)).replace(/\s+/g, ' ').trim();
+}
 
 /** Counts and displayed anchors use exactly the same parsed headings. */
 export function markdownHeadingCounts(markdown: string, initial: Record<string, number> = {}) {
