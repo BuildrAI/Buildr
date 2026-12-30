@@ -73,53 +73,161 @@
   align-items: center;
   justify-content: space-between;
   flex: none;
-  padding: 8px 15px;
+  gap: 8px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--bot-line);
-  font-size: var(--font-size-secondary);
   color: var(--soft-muted, #64746c);
+}
+.bot-tasks-list-view {
+  container: sessions / inline-size;
+}
+.bot-task-toolbar .goal-tabs {
+  border: 0;
 }
 .bot-task-notice {
   margin: 10px 14px 0;
   flex: none;
 }
 .bot-tasks-list {
-  padding: 6px 12px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px 16px;
 }
-.bot-idle-hint {
-  color: #8a5a14;
+.bot-task-columns,
+.bot-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(88px, .55fr) minmax(90px, .38fr);
+  align-items: center;
+  gap: 6px 18px;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--bot-line);
 }
-.bot-task-detail-head {
+.bot-task-columns {
+  padding-block: 9px;
+  background: #f6f8f7;
+  color: var(--soft-muted);
+  font-size: var(--font-size-secondary);
+}
+.bot-task {
+  position: relative;
+}
+.bot-task:is(:hover, :focus-within) {
+  background: #f7faf8;
+}
+.bot-task-name,
+.bot-task-goal {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bot-task .bot-task-name::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.bot-task-goal {
+  position: relative;
+  justify-self: start;
+  max-width: 100%;
+  color: var(--soft-primary);
+  font-size: var(--font-size-secondary);
+}
+.bot-task-name:hover strong,
+.bot-task-goal:hover span:last-child {
+  text-decoration: underline;
+}
+.bot-task-name strong,
+.bot-task-goal span:last-child,
+.bot-task-space,
+.bot-task-state {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bot-task-name strong {
+  font-weight: 600;
+}
+.bot-task-space,
+.bot-task-name .anticon {
+  color: var(--soft-muted);
+  font-size: var(--font-size-secondary);
+}
+.bot-task-state {
+  justify-self: start;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: var(--soft-muted);
+  background: var(--soft-bg);
+  font-size: var(--font-size-meta);
+  line-height: 1.6;
+}
+.bot-task-state:is([data-phase='running'], [data-phase='checking']) {
+  color: var(--soft-selected-ink);
+  background: var(--soft-selected);
+}
+.bot-task-state:is([data-phase='waiting'], [data-phase='blocked'], [data-phase='unknown']) {
+  background: #fbf6eb;
+  color: #805817;
+}
+@container sessions (max-width: 640px) {
+  .bot-task-columns { display: none; }
+  .bot-task {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 34%);
+    padding-inline: 0;
+    gap: 5px 12px;
+  }
+  .bot-task-state {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .bot-task-space { justify-self: end; }
+  .bot-task-toolbar .goal-tabs { gap: 12px; }
+}
+.bot-task-detail-head,
+.bot-task-thread-slot .ac-thread-header:has(> .bot-task-heading) {
   flex: none;
   min-height: 44px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--bot-line);
-  background: #f8faf9;
-}
-.bot-task-detail-title {
-  flex: 1;
-  min-width: 0;
+  padding: 0 12px;
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  border-bottom: 1px solid var(--bot-line);
+  background: var(--soft-surface);
 }
-.bot-task-detail-title strong {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: var(--font-size-body);
+.bot-task-heading {
+  container: task-heading / inline-size;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
 }
-.bot-task-detail-title small {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.bot-task-heading .bot-task-goal {
+  margin-left: auto;
+  max-width: 36%;
 }
-.bot-task-detail-tabs {
+.bot-task-heading .bot-task-state {
   flex: none;
-  padding: 0 15px;
-  background: #fff;
+  max-width: 27%;
+}
+.bot-task-name .bot-discussion-badge { flex: none; }
+@container task-heading (max-width: 460px) {
+  .bot-task-heading .bot-task-goal span:last-child { display: none; }
+  .bot-task-heading .bot-task-goal { flex: none; padding: 6px; }
+}
+.bot-task-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .bot-task-detail-content {
   position: relative;
@@ -151,6 +259,9 @@
   padding: 18px 16px;
   color: var(--soft-muted, #64746c);
   font-size: var(--font-size-secondary);
+}
+.bot-task-thread-fallback .bot-task-heading {
+  flex: none;
 }
 .bot-task-no-thread p {
   white-space: pre-wrap;
@@ -615,8 +726,9 @@
 .goal-column-head {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(0, 1fr) 52px clamp(74px, 12%, 110px) 64px 94px 42px;
-  gap: 10px;
+  grid-template-columns: minmax(0, 4.6fr) minmax(52px, .68fr) minmax(80px, 1.65fr)
+    minmax(64px, .84fr) minmax(92px, 1.12fr) minmax(44px, .5fr);
+  gap: clamp(10px, 1.6%, 24px);
   padding: 10px 6px;
   border-bottom: 1px solid var(--bot-line);
 }
@@ -678,6 +790,7 @@
 }
 .goal-entry time {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .goal-table .ant-empty {
   margin-top: clamp(28px, 12vh, 128px);
@@ -703,7 +816,7 @@
   border-bottom: 2px solid transparent;
   flex: none;
 }
-.goal-tabs button[aria-selected='true'] {
+.goal-tabs button:is([aria-selected='true'], [aria-pressed='true']) {
   border-color: currentColor;
   color: var(--soft-primary, #207251);
   font-weight: 600;
@@ -748,10 +861,10 @@
   color: var(--soft-muted, #64746c);
 }
 .goal-peek {
+  --peek-row: 4.6em;
   width: min(328px, calc(100vw - 44px));
-  max-height: 45vh;
   overflow: auto;
-  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
 }
 .goal-body h4.goal-progress-heading,
 .goal-update-meta {
@@ -876,7 +989,9 @@ button.bot-quote {
 }
 .goal-peek button {
   width: 100%;
+  height: var(--peek-row);
   display: grid;
+  align-content: center;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px 10px;
   text-align: left;
@@ -884,15 +999,19 @@ button.bot-quote {
   font: inherit;
   color: inherit;
   background: transparent;
-  border: none;
+  border: 0;
+  border-top: 1px solid transparent;
   padding: 9px 10px;
   border-radius: 6px;
 }
 .goal-peek button + button {
-  border-top: 1px solid var(--soft-line, #e1e8e4);
+  border-top-color: var(--soft-line, #e1e8e4);
 }
 .goal-peek b {
   grid-column: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-weight: 600;
   line-height: 1.45;
 }
@@ -918,15 +1037,6 @@ button.bot-quote {
 .goal-peek small {
   color: var(--soft-muted, #62756b);
   font-size: inherit;
-}
-.goal-peek button > div {
-  grid-column: 1 / -1;
-  color: #53665c;
-  font-size: var(--font-size-body);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 @container goals (min-width:440px) and (max-width:670px) {
   .goal-entry {

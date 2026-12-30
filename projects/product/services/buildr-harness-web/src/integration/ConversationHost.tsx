@@ -25,7 +25,8 @@ export type HarnessConversationHost = {
     renderEntries?(open: () => void): ReactNode;
     content: ReactNode; active: boolean; open(): void; dismiss(): void;
     separate(workspaceId: string, conversationId: string): boolean;
-    thread?: { workspaceId: string; conversationId: string; primaryWidth?: number };
+    /** A managed thread may supply its own navigation instead of the ordinary title. */
+    thread?: { workspaceId: string; conversationId: string; primaryWidth?: number; heading?: ReactNode };
     /** Optional DOM container inside the host workbench where the live conversation renders. */
     threadSlot?: HTMLElement | null;
   };

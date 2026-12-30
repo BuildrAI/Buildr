@@ -804,6 +804,25 @@ async function assistantJourney(url: string, scope: string) {
       assert.ok(!closeout.aborted, '执行回报尚未登记到目标');
       await assistant.waitForActivity(state.activityRevision, closeout);
     }
+    // Session navigation must work even when the isolated conversation body is unavailable.
+    await row.getByRole('button', { name: '测试目标 的 1 个执行任务', exact: true }).hover();
+    await entry.click();
+    const heading = page.locator('.bot-task-heading:visible');
+    await heading.getByRole('button', { name: `任务信息：${jobTitle}`, exact: true }).click();
+    const info = page.getByRole('dialog', { name: '任务信息' });
+    await info.getByText('要求原文').click();
+    await info.getByText(/请在嵌套网页验收核对说明/).first().waitFor();
+    await page.keyboard.press('Escape');
+    await info.waitFor({ state: 'hidden' });
+    await heading.getByRole('button', { name: '返回列表' }).click();
+    const sessions = page.locator('.bot-tasks-list-view:visible');
+    await sessions.getByRole('button', { name: /已归档/ }).click();
+    await sessions.getByRole('button', { name: /活跃/ }).click();
+    await sessions.getByRole('button', { name: jobTitle, exact: true }).click();
+    await heading.getByRole('button', { name: '所属目标：测试目标' }).click();
+    await page.getByRole('heading', { name: '测试目标', exact: true }).waitFor();
+    await page.getByRole('button', { name: '目标列表', exact: true }).click();
+    assert.equal(ex.sends.length, 1, '查看任务信息及目标往返不派发');
     // Start a real managed conversation from the existing report, not a second main-chat message.
     const beforeDiscussion = assistant.view().messages.map((m: {id: string}) => m.id);
     await report.hover();

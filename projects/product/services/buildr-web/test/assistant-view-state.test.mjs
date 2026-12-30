@@ -4,6 +4,8 @@ import {
   pendingCards,
   sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
+  goalJobs,
+  taskGroups,
   assistantRatioStorageKey,
   assistantViewStorageKey,
   defaultAssistantViewState,
@@ -113,6 +115,26 @@ test('reconcileRestoredTaskSelection syncs thread with authoritative job convers
   const noConv = reconcileRestoredTaskSelection(restored, [{ id: 'job-1', scope: 'ws-new' }], true);
   assert.equal(noConv.missingTask, false);
   assert.equal(noConv.next.thread, undefined);
+});
+
+test('执行交替更新时两个入口均保留建立顺序，最近进展独立取最新未归档任务', () => {
+  const a = { id: 'a', goal: 'g', scope: 'w', updated: 2, phase: 'running' };
+  const b = { ...a, id: 'b', updated: 1 };
+  const old = { ...a, id: 'old', updated: 99, archived: true };
+  const elsewhere = { ...a, id: 'c', goal: 'other', scope: 'other' };
+  for (const [first, second, latest] of [
+    [a, b, 'a'], [a, { ...b, updated: 3, detail: '进展' }, 'b'], [{ ...a, updated: 4, phase: 'waiting' }, b, 'a'],
+  ]) {
+    const jobs = [first, elsewhere, second, old];
+    const group = taskGroups(jobs, 'w');
+    assert.deepEqual(group, { active: [first, second], archived: [old] });
+    assert.deepEqual(taskGroups(jobs).active, [first, elsewhere, second]);
+    const peek = goalJobs(jobs, 'g');
+    assert.deepEqual(peek.rows, [first, second, old]);
+    assert.equal(peek.latest.id, latest);
+  }
+  assert.equal(goalJobs([old], 'g').latest, undefined);
+  assert.deepEqual(taskGroups([{ ...a, archived: true }, b, old]).archived.map(j => j.id), ['a', 'old']);
 });
 
 test('目标无在途分工时显示需核对，不混入已归档或仍运行的分工', () => {

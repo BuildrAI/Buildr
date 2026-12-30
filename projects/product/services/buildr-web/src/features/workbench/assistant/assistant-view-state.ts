@@ -154,6 +154,26 @@ export function reconcileRestoredTaskSelection(
   };
 }
 
+// The assistant snapshot is already in creation order. Activity updates change
+// the contents of a row, not its position in either list.
+export function taskGroups(jobs: Job[], workspace?: string | null) {
+  const active: Job[] = [], archived: Job[] = [];
+  for (const job of jobs) {
+    if (workspace && job.scope !== workspace) continue;
+    (job.archived ? archived : active).push(job);
+  }
+  return { active, archived };
+}
+
+export function goalJobs(jobs: Job[], goal: string) {
+  const rows = jobs.filter(job => job.goal === goal);
+  let latest: Job | undefined;
+  for (const job of rows) {
+    if (!job.archived && (!latest || job.updated > latest.updated)) latest = job;
+  }
+  return { rows, latest };
+}
+
 export function goalNeedsCheck(jobs: readonly { phase: string; archived?: boolean; cancelled?: boolean; replacedBy?: string; paused?: boolean; stopping?: unknown }[]) {
   const current = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy);
   return current.some(j => j.phase === 'blocked' && !j.paused) &&

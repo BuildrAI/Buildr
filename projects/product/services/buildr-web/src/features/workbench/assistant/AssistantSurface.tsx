@@ -28,7 +28,6 @@ import {
   ArrowUpOutlined,
   CloseOutlined,
   CommentOutlined,
-  EllipsisOutlined,
   RobotOutlined,
   SettingOutlined,
 } from '@ant-design/icons';
@@ -57,6 +56,7 @@ import type { useAgentConversations } from '../../harness-ui/AgentConversationsC
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import { canEdit } from '../pages/DevelopmentWorkbenchPage';
 import { GoalPanel } from './GoalPanel';
+import { TaskHeading, TaskSessions, TaskSource } from './TaskSessions';
 import {
   ASSISTANT_DEFAULT_RATIO,
   assistantRatioStorageKey,
@@ -247,6 +247,7 @@ export function useAssistantSurface(
   const [jobsLoaded, setJobsLoaded] = useState(false);
   const [error, fail] = useState('');
   const [missingTaskNotice, setMissingTaskNotice] = useState('');
+  const [infoId, showInfo] = useState<string>();
   const [threadSlot, setThreadSlot] = useState<HTMLElement | null>(null);
 
   const area = useContext(AssistantWorkArea);
@@ -375,8 +376,15 @@ export function useAssistantSurface(
   const activeThread =
     viewState.panelOpen && viewState.tab === 'tasks' ? viewState.thread : undefined;
 
+  const selectedJob = state.jobs.find(job => job.id === viewState.taskId);
+  const visitGoal = (goalId: string) => {
+    reveal?.();
+    updateViewState(prev => ({ ...prev, panelOpen: true, tab: 'goals', goalId }));
+  };
+  const heading = <TaskHeading job={selectedJob} back={() => openTask()} inspect={visitGoal} info={showInfo} />;
+  useEffect(() => showInfo(undefined), [viewState.taskId, viewState.tab, viewState.panelOpen, active]);
   const discussion = viewState.panelOpen && viewState.tab === 'tasks' &&
-    state.jobs.some(job => job.id === viewState.taskId && !!job.discussion);
+    !!selectedJob?.discussion;
   const pendingCount = new Set(pendingCards(state.jobs).map(card => card.item.id)).size;
   useLayoutEffect(() => {
     if (!register) return;
@@ -428,7 +436,7 @@ export function useAssistantSurface(
       updateViewState(({ thread: _thread, ...prev }) => ({ ...prev, active: false }));
     },
     separate: (workspace, id) => bindings.some((b) => b.scope === workspace && b.conversation === id),
-    thread: activeThread,
+    thread: activeThread && { ...activeThread, heading },
     threadSlot: threadSlot,
     content: opened && (
       <Assistant
@@ -453,6 +461,10 @@ export function useAssistantSurface(
         clearMissingTaskNotice={() => setMissingTaskNotice('')}
         onThreadSlotChange={setThreadSlot}
         openTask={openTask}
+        visitGoal={visitGoal}
+        taskHeading={heading}
+        infoId={infoId}
+        closeInfo={() => showInfo(undefined)}
         refresh={refresh}
       />
     ),
@@ -478,6 +490,10 @@ type Props = {
   clearMissingTaskNotice(): void;
   onThreadSlotChange(node: HTMLElement | null): void;
   openTask(job?: Job): void;
+  visitGoal(id: string): void;
+  taskHeading: React.ReactNode;
+  infoId?: string;
+  closeInfo(): void;
   refresh(): Promise<void>;
 };
 
@@ -500,6 +516,10 @@ function Assistant({
   clearMissingTaskNotice,
   onThreadSlotChange,
   openTask,
+  visitGoal,
+  taskHeading,
+  infoId,
+  closeInfo,
   refresh,
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
@@ -601,8 +621,6 @@ function Assistant({
       if (followed.current) resumeFollowing();
     }
   };
-  const [source, readSource] = useState<{ text: string; id: string }[]>(),
-    [evidenceModalJobId, setEvidenceModalJobId] = useState<string>();
   const attempt = useRef(saved.attempt),
     root = useRef<HTMLDivElement>(null),
     initialLayoutResolved = useRef(wasPersisted);
@@ -676,7 +694,7 @@ function Assistant({
 
   const job = state.jobs.find((j) => j.id === continuing),
     detailJob = detailTaskId ? state.jobs.find((j) => j.id === detailTaskId) : undefined,
-    evidenceJob = evidenceModalJobId ? state.jobs.find((j) => j.id === evidenceModalJobId) : undefined,
+    evidenceJob = detailJob && detailJob.id === infoId ? detailJob : undefined,
     names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
 
   const assistant = models.find(
@@ -973,7 +991,6 @@ function Assistant({
     perform(async () => {
       await post('control', { id: item.id, version: item.version, action, request, answer });
     });
-  const tasks = state.jobs.filter(j => !!j.archived === archive && (!area || !currentWorkspace || j.scope === currentWorkspace)).sort((a, b) => b.updated - a.updated);
   const cards = pendingCards(state.jobs);
   const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
   const chooseJob = async (item: Job) => {
@@ -1404,61 +1421,35 @@ function Assistant({
     </section>
   );
 
-  const taskActionsMenu = (item: Job) => {
-    const items = [
-      ...(!item.discussion ? [{ key: 'source', label: '要求原文' }, ...(!item.archived && !item.cancelled ? [{ key:'discuss', label:'深入讨论' }] : [])] : []),
-      { key: 'goal', label: '所属目标' },
-      { key: 'evidence', label: '详情与证据' },
-      ...(!item.discussion && !item.archived && !item.cancelled && !item.stopping
-        ? [
-            ...(item.conversation ? [{ key: 'continue', label: '指定续办' }] : []),
-            ...(item.canRecheck ? [{ key: 'recheck', label: '重新复核' }] : []),
-            { key: 'toggle-pause', label: item.paused ? '继续跟进' : '暂停跟进' },
-            { type: 'divider' as const },
-            { key: 'cancel', label: '取消任务', danger: true },
-          ]
-        : []),
-      ...(!item.archived && ['blocked', 'cancelled', 'delivered', 'restored'].includes(item.phase)
-        ? [{ key: 'archive', label: '归档记录' }]
-        : []),
-    ];
-    return {
-      items,
-      onClick: ({ key }: { key: string }) => {
-        if (key === 'discuss') {
-          startDiscussion({action:'open', goal:item.goal, workspace:item.scope, initial:text || item.title});
-        } else if (key === 'source') {
-          void perform(async () => readSource(await get('assistant/sources?id=' + item.id)));
-        } else if (key === 'goal') {
-          inspectGoal(item.goal);
-          switchTab('goals');
-        } else if (key === 'evidence') {
-          setEvidenceModalJobId(item.id);
-        } else if (key === 'continue') {
+  const taskControls = (item: Job) => {
+    const canFollow = !item.discussion && !item.archived && !item.cancelled && !item.stopping;
+    const canArchive = !item.archived && ['blocked', 'cancelled', 'delivered', 'restored'].includes(item.phase);
+    if (!canFollow && !canArchive) return null;
+    return <div className="bot-task-controls">
+      {canFollow && <>
+        {item.conversation && <Button disabled={busy} onClick={() => {
+          closeInfo();
           void perform(() => chooseJob(item));
-        } else if (key === 'recheck') {
-          Modal.confirm({
-            title: '重新复核原回执？',
-            content: '助手会核对已有成果，必要时仅在原对话、原授权内补办。',
-            okText: '确认复核',
-            cancelText: '取消',
-            onOk: () => control(item, 'recheck'),
-          });
-        } else if (key === 'toggle-pause') {
-          void control(item, item.paused ? 'resume' : 'pause');
-        } else if (key === 'cancel') {
-          Modal.confirm({
-            title: '停止此执行对话的全部运行与排队输入？',
-            okText: '确认取消',
-            okButtonProps: { danger: true },
-            cancelText: '返回',
-            onOk: () => control(item, 'cancel'),
-          });
-        } else if (key === 'archive') {
-          void control(item, 'archive');
-        }
-      },
-    };
+        }}>指定续办</Button>}
+        <Button disabled={busy} onClick={() => {
+          closeInfo();
+          startDiscussion({ action: 'open', goal: item.goal, workspace: item.scope, initial: text || item.title });
+        }}>深入讨论</Button>
+        {item.canRecheck && <Button disabled={busy} onClick={() => Modal.confirm({
+          title: '重新复核原回执？',
+          content: '助手会核对已有成果，必要时仅在原对话、原授权内补办。',
+          okText: '确认复核', cancelText: '取消', onOk: () => control(item, 'recheck'),
+        })}>重新复核</Button>}
+        <Button disabled={busy} onClick={() => control(item, item.paused ? 'resume' : 'pause')}>
+          {item.paused ? '继续跟进' : '暂停跟进'}
+        </Button>
+      </>}
+      {canArchive && <Button disabled={busy} onClick={() => control(item, 'archive')}>归档记录</Button>}
+      {canFollow && <Button disabled={busy} danger onClick={() => Modal.confirm({
+        title: '停止此执行对话的全部运行与排队输入？',
+        okText: '确认取消', okButtonProps: { danger: true }, cancelText: '返回', onOk: () => control(item, 'cancel'),
+      })}>取消任务</Button>}
+    </div>;
   };
 
   const workbenchTitle = name;
@@ -1466,77 +1457,15 @@ function Assistant({
       <div className="bot-workbench-body" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
-          <div className="bot-task-toolbar">
-            {!archive && <Button size="small" disabled={busy} onClick={() => startDiscussion({action:'open'})}>新建深度讨论</Button>}
-            <span>{archive ? '已归档任务' : '当前任务'} · {tasks.length}</span>
-            <Button type="text" size="small" onClick={() => setArchive(!archive)}>
-              {archive ? '返回当前' : '查看归档'}
-            </Button>
-          </div>
-          {missingTaskNotice && (
-            <Alert
-              className="bot-task-notice"
-              type="info"
-              showIcon
-              closable
-              message={missingTaskNotice}
-              onClose={clearMissingTaskNotice}
-            />
-          )}
-          <div className="bot-goals bot-tasks-list">
-            {!tasks.length && <p className="bot-muted">{archive ? '暂无归档任务' : '暂无执行任务'}</p>}
-            {tasks.map((item) => (
-              <div key={item.id} className="bot-task">
-                <button type="button" className="bot-row" onClick={() => openTask(item)}>
-                  <b>
-                    {item.discussion && <span className="bot-discussion-badge">深度讨论</span>}
-                    {item.review ? '复核 · ' : ''}
-                    {item.title}
-                  </b>
-                  <small>
-                    {phase(item)} · {names[item.scope] || item.scope}
-                    {item.requests.length > 0 ? ` · ${item.requests.length} 待处理` : ''}
-                  </small>
-                  {item.detail && <span>{item.detail}</span>}
-                  {item.idleReview && <small className="bot-idle-hint">已静置满 24 小时，可复核是否归档。</small>}
-                </button>
-              </div>
-            ))}
-          </div>
+          <TaskSessions jobs={state.jobs} workspace={area ? currentWorkspace : null} names={names}
+            archive={archive} setArchive={setArchive} open={openTask} inspect={visitGoal}
+            busy={busy} discuss={() => startDiscussion({ action: 'open' })}
+            notice={missingTaskNotice && <Alert className="bot-task-notice" type="info" showIcon closable
+              message={missingTaskNotice} onClose={clearMissingTaskNotice} />}
+          />
         </div>
-        {/* 任务详情（默认且当前唯一视图：对话）。保持 threadSlot 挂载以避免 Portal 卸载重挂载。 */}
         <div className="bot-task-detail-view" hidden={!detailTaskId}>
-          <div className="bot-task-detail-head">
-            <Button
-              type="text"
-              size="small"
-              icon={<ArrowLeftOutlined />}
-              onClick={() => openTask(undefined)}
-            >
-              返回列表
-            </Button>
-            <div className="bot-task-detail-title">
-              <strong title={detailJob?.title}>
-                {detailJob?.discussion && <span className="bot-discussion-badge">深度讨论</span>}
-                {detailJob ? `${detailJob.review ? '复核 · ' : ''}${detailJob.title}` : '任务详情'}
-              </strong>
-              {detailJob && (
-                <small title={jobModel(detailJob, models)}>
-                  {[phase(detailJob), jobTier(detailJob, models), names[detailJob.scope] || detailJob.scope].filter(Boolean).join(' · ')}
-                </small>
-              )}
-            </div>
-            {detailJob && (
-              <Dropdown trigger={['click']} menu={taskActionsMenu(detailJob)}>
-                <Button type="text" size="small" aria-label="任务操作" icon={<EllipsisOutlined />} />
-              </Dropdown>
-            )}
-          </div>
-          <div role="tablist" aria-label="任务详情" className="goal-tabs bot-task-detail-tabs">
-            <button type="button" role="tab" aria-selected={true}>
-              对话
-            </button>
-          </div>
+          {!detailJob?.conversation && <div className="bot-task-detail-head">{taskHeading}</div>}
           {focused && detailJob && <div className="bot-discussion-bar">
             <Button type="text" size="small" aria-label="返回主聊" icon={<ArrowLeftOutlined aria-hidden />} onClick={returnToChat}>返回主聊</Button>
             {area?.headerAction}
@@ -1624,6 +1553,7 @@ function Assistant({
       </div></>}
       <div className="bot-workbench-body" hidden={tab !== 'goals'} role="tabpanel" aria-label="目标">
         <GoalPanel
+          visible={active && panelOpen && tab === 'goals'}
           scope={area ? currentWorkspace : null}
           jump={id => locate({ id })}
           busy={busy}
@@ -1749,25 +1679,15 @@ function Assistant({
           </section>
         </div>
       </Drawer>
-      <Modal title="要求原文" open={!!source} footer={null} onCancel={() => readSource(undefined)}>
-        {source?.map((item) => (
-          <p key={item.id} style={{ whiteSpace: 'pre-wrap' }}>
-            {item.text}
-          </p>
-        ))}
-      </Modal>
-      <Modal
-        title={evidenceJob ? `详情与证据 · ${evidenceJob.title}` : '详情与证据'}
-        open={!!evidenceJob}
-        footer={null}
-        width={640}
-        onCancel={() => setEvidenceModalJobId(undefined)}
-      >
+      <Drawer title="任务信息" open={!!evidenceJob} width={480} onClose={closeInfo}>
         {evidenceJob && (
           <div className="bot-detail">
-            <small>
-              {jobModel(evidenceJob, models)}
-            </small>
+            <strong>{evidenceJob.title}</strong>
+            <small>{names[evidenceJob.scope] || evidenceJob.scope} · {phase(evidenceJob)}</small>
+            <small>{jobModel(evidenceJob, models)}</small>
+            {taskControls(evidenceJob)}
+            {issue && <Alert type="warning" message={issue} />}
+            {!evidenceJob.discussion && <TaskSource key={evidenceJob.id} id={evidenceJob.id} />}
             {evidenceJob.detail && <p>{evidenceJob.detail}</p>}
             {evidenceJob.links.map((link) => (
               <EngineeringEvidence
@@ -1782,12 +1702,9 @@ function Assistant({
                 <WorkbenchMarkdown text={evidenceJob.result} />
               </details>
             )}
-            {!evidenceJob.links.length && !evidenceJob.result && !evidenceJob.detail && (
-              <p className="bot-muted">暂无额外详情与证据。</p>
-            )}
           </div>
         )}
-      </Modal>
+      </Drawer>
     </div>
   );
 }

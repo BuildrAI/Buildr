@@ -164,7 +164,7 @@ export function assistantCore(
     const { messages, jobs, pending, earlier, thinking } = store.view(before);
     const titles = goals.titles([...new Set([
       ...messages.flatMap(m => [m.goal, m.input?.goal].filter((id): id is string => !!id)),
-      ...jobs.filter(j => j.requests.length).map(j => j.goal),
+      ...jobs.map(j => j.goal),
     ])]);
     return {
       messages: messages.map(({ input, operation: _operation, lastError: _lastError, inFlight: _inFlight, ...event }) => ({
@@ -209,6 +209,7 @@ export function assistantCore(
           ...job
         }) => ({
           ...job,
+          goalTitle: titles.get(job.goal),
           questionTask: job.requests.some(r => r.kind === 'question')
             ? [titles.get(job.goal), priorRequest ? priorAssignment : assignment].filter((text, i, all) => text && text !== job.title && all.indexOf(text) === i)
                 .map(text => text!.length > 180 ? text!.slice(0, 180) + '…' : text).join(' · ') : undefined,

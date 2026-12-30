@@ -324,6 +324,11 @@ test('同一目标跨空间：稳定收件、独立对话、直接续办和原�
   assert.equal(calls[2]?.permissionMode, undefined);
   assert.equal(calls[2]?.sameRunOnly, true, JSON.stringify(app.view()));
   assert.equal(app.view().jobs[0].conversation, a.conversation);
+  const renamed = goals.update(a.goal, { expectedRevision: goals.read(a.goal).revision, title: '两个空间的检查结果' });
+  // Even a history page with no messages must identify each job's current goal.
+  assert.deepEqual(app.view(1).jobs.map(j => [j.id, j.goal, j.goalTitle]), [
+    [a.id, a.goal, renamed.title], [b.id, a.goal, renamed.title],
+  ]);
 });
 test('同一目标补充要求：续办调查与同步，另派一个任务合办两处小修复', async (t) => {
   const { app, input, controls, steps, calls, action, goals, prompts } = fixture(t);

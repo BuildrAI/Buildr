@@ -986,11 +986,12 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       {entry.role==='assistant'&&finalReplies.has(entry.id)&&<span className="ac-reply-actions"><CopyButton type="text" text={entry.text} ariaLabel="复制回复" failureMessage="复制失败，请手动选择文字。"/>{chat&&forkableReplies.has(entry.id)&&<ConversationForkAction conversation={chat} entryId={entry.id}/>}</span>}</article>;
   };
   const fileError=fileLinkFailure&&context.isSelectionCurrent(fileLinkFailure.selection)&&<Alert type="warning" message={fileLinkFailure.message} description={<code>{fileLinkFailure.reference}</code>} closable onClose={()=>setFileLinkFailure(null)} action={<CopyButton type="text" text={fileLinkFailure.reference} ariaLabel="复制来源路径" failureMessage="复制失败，请手动复制来源路径。"/>}/>;
+  const hostHeading = showThread && workSurface.thread?.heading;
   const threadHeader=<header className={"ac-thread-header"+(standalone?" ac-thread-header-in-stream":"")} data-run-status={run&&['running','completed'].includes(run.status)?run.status:undefined}>
-        {!embedded&&(!context.open||workSurface&&viewportWidth<=HARNESS_MOBILE_BREAKPOINT)&&<Button type="text" icon={<UnorderedListOutlined/>} aria-label="查看对话列表" title="对话列表" onClick={()=>context.openHistory(null,{preserveVisibility:true})}/>}
-        <div className="ac-thread-heading">
+        {!hostHeading&&!embedded&&(!context.open||workSurface&&viewportWidth<=HARNESS_MOBILE_BREAKPOINT)&&<Button type="text" icon={<UnorderedListOutlined/>} aria-label="查看对话列表" title="对话列表" onClick={()=>context.openHistory(null,{preserveVisibility:true})}/>}
+        {hostHeading || <div className="ac-thread-heading">
         {chat?<button type="button" className="ac-thread-title" aria-label="重命名对话" title={chat.title} onClick={()=>{setTitle(chat.title);setRename(true);}}>{chat.title}</button>:<strong className="ac-thread-title ac-thread-title-static">{context.loading?'正在读取对话…':context.scope?'对话':'新对话'}</strong>}
-        </div>
+        </div>}
         <div className="ac-thread-actions">
           {typeof accessory==='function'?accessory(conversationVisible):accessory}
           {subagents.agents.length>0&&<Button ref={subagentMenu} type="text" className="ac-subagent-entry" icon={<ApartmentOutlined aria-hidden="true"/>} title="子智能体总览" aria-label={`子智能体（${subagents.agents.length}）`} aria-expanded={subagentPaneOpen} aria-controls={subagentPaneOpen?subagentPaneId:undefined} onClick={event=>{
@@ -1016,7 +1017,9 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
             {key:'copy-id',label:chat?copyConversationIdTitle(chat.id):'复制对话 ID',disabled:!chat},
             ...(chat && !chat.assistantManaged && (!chat.archived || chat.userArchived) ? [{key:'archive',label:chat.archived?'恢复归档对话':'归档对话'}] : []),
             {key:'hide',label:chat?.hidden?'恢复到最近对话':canCloseUncertainConversation(chat)?'关闭对话':'从最近对话隐藏',disabled:!chat||!!chat.archived}
-          ].filter(item=>!embedded||!['full','side','hide'].includes(item.key||'')),onClick:({key})=>{
+          ].filter(item=>hostHeading
+            ? ['return-to-host','create-child','copy-id'].includes(item.key||'')
+            : !embedded||!['full','side','hide'].includes(item.key||'')),onClick:({key})=>{
             setMoreOpen(false);
             if(standalone&&['collapse','full','side'].includes(key))return;
             if(!embedded&&composition.requestLayout&&(key==='collapse'||key==='full')){composition.requestLayout(key,key==='full'?!context.full:undefined);return;}
@@ -1066,6 +1069,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     </div>}
     {showSurface && workSurface?.thread && !showThread && threadSlot && createPortal(
       <div className="bot-task-thread-fallback" role="status">
+        {workSurface.thread.heading}
         {context.error ? (
           <>
             <Alert type="warning" showIcon message={context.error} />

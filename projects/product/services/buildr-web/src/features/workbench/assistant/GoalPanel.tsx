@@ -1,5 +1,5 @@
 import {useBot} from './BotPicker';
-import { blockedReview, goalNeedsCheck } from './assistant-view-state';
+import { blockedReview, goalJobs, goalNeedsCheck } from './assistant-view-state';
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
 import { useEffect, useState } from 'react';
@@ -40,6 +40,7 @@ function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
 
 type Props = {
   scope: string | null;
+  visible: boolean;
   jump(id: string): void;
   busy: boolean;
   setReferencing(value: boolean): void;
@@ -73,10 +74,14 @@ export function GoalPanel(props: Props) {
   const [workspace, setWorkspace] = useState(scope),
     [q, query] = useState(''),
     [status, filter] = useState<'live' | 'delivered' | 'review' | 'todo' | 'closed'>('live');
-  const [page, show] = useState<WorkList>(),
+  const [fetchedPage, show] = useState<WorkList>(),
     [cursor, more] = useState(''),
     [tick, reload] = useState(0),
     [loading, load] = useState(false);
+  // Pin the page underneath the pointer, not the jobs. A pending list read or
+  // a cursor reset must not move the trigger while the user picks a session.
+  const [peek, setPeek] = useState<{ id: string; page: WorkList; count: number; revision: string }>();
+  const page = peek?.page ?? fetchedPage;
   // A top-level scope change updates the next list, not the identity of an open goal or draft.
   const [lastScope, rememberScope] = useState(scope);
   if (lastScope !== scope) {
@@ -84,6 +89,7 @@ export function GoalPanel(props: Props) {
     setWorkspace(scope);
     more('');
     show(undefined);
+    setPeek(undefined);
   }
   const [panelIssue, panelFail] = useState('');
   const [error, fail] = useState(''),
@@ -92,7 +98,11 @@ export function GoalPanel(props: Props) {
   const [editing, edit] = useState<Goal | 'create'>(),
     [changing, change] = useState<Goal>();
   const names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
-  const revisionKey = jobs.map((j) => `${j.goal}:${j.version}`).join();
+  const revisionKey = peek?.revision ?? jobs.map((j) => `${j.goal}:${j.version}`).join();
+  useEffect(() => setPeek(undefined), [props.visible, id, q, workspace, status, tick]);
+  useEffect(() => {
+    if (peek && !jobs.some(job => job.goal === peek.id)) setPeek(undefined);
+  }, [jobs, peek]);
   const goal = detail?.id === id ? detail : undefined;
   const refresh = () => {
     more('');
@@ -169,9 +179,9 @@ export function GoalPanel(props: Props) {
     saved(next);
   };
   const update = (expectedRevision: number, change: object) => patch({ expectedRevision, ...change });
-  const related = (goalId: string) => jobs.filter((j) => j.goal === goalId).sort((a, b) => b.updated - a.updated);
-  const list = goal ? related(goal.id) : [];
-  const latest = list.find((j) => j.detail && !j.archived);
+  const list = goal ? goalJobs(jobs, goal.id).rows : [];
+  const recentJobs = [...list].sort((a, b) => b.updated - a.updated);
+  const latest = recentJobs.find((j) => j.detail && !j.archived);
   const [history, setHistory] = useState<{ goal: string; messages: Message[]; earlier: boolean }>();
   const [before, setBefore] = useState<number>();
   const [historyError, setHistoryError] = useState('');
@@ -319,8 +329,7 @@ export function GoalPanel(props: Props) {
             </div>
             {!page && loading && !panelIssue && !error && <Skeleton active />}
             {page?.tasks.map((item) => {
-              const rows = related(item.id);
-              const last = rows.find((j) => !j.archived);
+              const { rows, latest: last } = goalJobs(jobs, item.id);
               const detail = last && taskDetail(last);
               const brief =
                 (item.delivery || item.attention?.kind === 'acceptance') && item.progress
@@ -339,29 +348,37 @@ export function GoalPanel(props: Props) {
                   {rows.length ? (
                     <Popover
                       trigger={['hover', 'click']}
+                      open={peek?.id === item.id}
+                      onOpenChange={(visible) => setPeek(current => visible
+                        ? { id: item.id, page, count: rows.length, revision: revisionKey }
+                        : current?.id === item.id ? undefined : current)}
                       placement="bottom"
                       arrow={false}
                       classNames={{ body: 'goal-peek-body' }}
                       destroyOnHidden
                       content={
-                        <div className="goal-peek">
+                        <div className="goal-peek" style={{
+                          maxHeight: `min(45vh, calc(var(--peek-row) * ${peek?.count ?? rows.length}))`,
+                        }}>
                           {rows.map((row) => {
                             const action = row.discussion ? '查看深度讨论' : row.conversation ? '进入对话' : '查看任务';
-                            const summary = taskDetail(row);
                             return (
                               <button
                                 type="button"
                                 key={row.id}
                                 aria-label={`${action}：${row.title}`}
-                                title={action}
-                                onClick={() => (row.conversation ? open(row) : focus(row))}
+                                title={`${action}：${row.title}`}
+                                onClick={() => {
+                                  setPeek(undefined);
+                                  if (row.conversation) open(row);
+                                  else focus(row);
+                                }}
                               >
                                 <b>{row.discussion && <span className="bot-discussion-badge">深度讨论</span>}{row.title}</b>
                                 <span className="goal-peek-meta">
                                   <small>{names[row.scope] || '工作空间不可用'}</small>
                                   {phase(row)}
                                 </span>
-                                {summary && <div>{summary}</div>}
                                 <span className="goal-peek-action" aria-hidden="true">
                                   {row.conversation ? <MessageOutlined /> : action}
                                 </span>
@@ -475,7 +492,7 @@ export function GoalPanel(props: Props) {
                     查看全部 {list.length}
                   </Button>
                 </h4>
-                {list.length ? taskList(list.slice(0, 3)) : <p className="bot-muted">尚未派发执行任务。</p>}
+                {list.length ? taskList(recentJobs.slice(0, 3)) : <p className="bot-muted">尚未派发执行任务。</p>}
                 {!!materialCount && (
                   <Button type="link" onClick={() => view('资料')}>
                     查看资料与链接 · {materialCount}

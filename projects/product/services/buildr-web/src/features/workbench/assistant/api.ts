@@ -31,6 +31,7 @@ export type Job = {
   id: string;
   title: string;
   goal: string;
+  goalTitle?: string;
   goalRevision: number;
   closedRevision?: number;
   scope: string;
