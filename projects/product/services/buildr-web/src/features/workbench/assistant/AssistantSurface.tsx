@@ -20,7 +20,7 @@ import { useNewOutput, readTail } from './useNewOutput';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Dropdown, Input, Modal } from 'antd';
+import { Alert, Button, Dropdown, Input } from 'antd';
 import {
   AimOutlined,
   ArrowDownOutlined,
@@ -33,7 +33,7 @@ import {
 } from '@ant-design/icons';
 import { Drawer, Select } from 'antd';
 import { reasoningEffortLabel } from '../../../lib/model-picker';
-import { EngineeringEvidence } from './EngineeringEvidence';
+import { TaskInfoDrawer } from './TaskInfoDrawer';
 import {
   HarnessModelPicker,
   catalogSourceName,
@@ -56,9 +56,10 @@ import type { useAgentConversations } from '../../harness-ui/AgentConversationsC
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import { canEdit } from '../pages/DevelopmentWorkbenchPage';
 import { GoalPanel } from './GoalPanel';
-import { TaskHeading, TaskSessions, TaskSource } from './TaskSessions';
+import { TaskHeading, TaskSessions } from './TaskSessions';
 import {
   ASSISTANT_DEFAULT_RATIO,
+  taskNote,
   assistantRatioStorageKey,
   readAssistantViewState,
   reconcileRestoredTaskSelection,
@@ -67,7 +68,6 @@ import {
   type AssistantWorkbenchTab,
 } from './assistant-view-state';
 import {
-  phase,
   problem,
   type Binding,
   type Combo,
@@ -694,7 +694,8 @@ function Assistant({
 
   const job = state.jobs.find((j) => j.id === continuing),
     detailJob = detailTaskId ? state.jobs.find((j) => j.id === detailTaskId) : undefined,
-    evidenceJob = detailJob && detailJob.id === infoId ? detailJob : undefined,
+    infoJob = detailJob && detailJob.id === infoId ? detailJob : undefined,
+    note = detailJob && !detailJob.conversation && taskNote(detailJob),
     names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
 
   const assistant = models.find(
@@ -1438,37 +1439,6 @@ function Assistant({
     </section>
   );
 
-  const taskControls = (item: Job) => {
-    const canFollow = !item.discussion && !item.archived && !item.cancelled && !item.stopping;
-    const canArchive = !item.archived && ['blocked', 'cancelled', 'delivered', 'restored'].includes(item.phase);
-    if (!canFollow && !canArchive) return null;
-    return <div className="bot-task-controls">
-      {canFollow && <>
-        {item.conversation && <Button disabled={busy} onClick={() => {
-          closeInfo();
-          void perform(() => chooseJob(item));
-        }}>指定续办</Button>}
-        <Button disabled={busy} onClick={() => {
-          closeInfo();
-          startDiscussion({ action: 'open', goal: item.goal, workspace: item.scope, initial: text || item.title });
-        }}>深入讨论</Button>
-        {item.canRecheck && <Button disabled={busy} onClick={() => Modal.confirm({
-          title: '重新复核原回执？',
-          content: '助手会核对已有成果，必要时仅在原对话、原授权内补办。',
-          okText: '确认复核', cancelText: '取消', onOk: () => control(item, 'recheck'),
-        })}>重新复核</Button>}
-        <Button disabled={busy} onClick={() => control(item, item.paused ? 'resume' : 'pause')}>
-          {item.paused ? '继续跟进' : '暂停跟进'}
-        </Button>
-      </>}
-      {canArchive && <Button disabled={busy} onClick={() => control(item, 'archive')}>归档记录</Button>}
-      {canFollow && <Button disabled={busy} danger onClick={() => Modal.confirm({
-        title: '停止此执行对话的全部运行与排队输入？',
-        okText: '确认取消', okButtonProps: { danger: true }, cancelText: '返回', onOk: () => control(item, 'cancel'),
-      })}>取消任务</Button>}
-    </div>;
-  };
-
   const workbenchTitle = name;
   const taskPane = (
       <div className="bot-workbench-body" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
@@ -1504,20 +1474,10 @@ function Assistant({
             )}
             {detailJob && !detailJob.conversation && (
               <div className="bot-goals bot-task-no-thread">
-                <small>
-                  {jobModel(detailJob, models)}
-                </small>
-                {detailJob.detail && <p>{detailJob.detail}</p>}
-                {!detailJob.detail && <p className="bot-muted">{detailJob.discussion ? '正在准备讨论，接入后会自动显示对话。' : '该任务暂未绑定执行对话。'}</p>}
-                {detailJob.links.map((link) => (
-                  <EngineeringEvidence
-                    key={link.workspaceId + ':' + link.taskId}
-                    {...link}
-                    name={names[link.workspaceId] || link.workspaceId}
-                  />
-                ))}
+                {note && <p>{note}</p>}
+                {!note && !detailJob.result && <p className="bot-muted">{detailJob.discussion ? '正在准备讨论，接入后会自动显示对话。' : '该任务暂未绑定执行对话。'}</p>}
                 {detailJob.result && (
-                  <details>
+                  <details open>
                     <summary>执行方原始答复</summary>
                     <WorkbenchMarkdown text={detailJob.result} />
                   </details>
@@ -1696,32 +1656,17 @@ function Assistant({
           </section>
         </div>
       </Drawer>
-      <Drawer title="任务信息" open={!!evidenceJob} width={480} onClose={closeInfo}>
-        {evidenceJob && (
-          <div className="bot-detail">
-            <strong>{evidenceJob.title}</strong>
-            <small>{names[evidenceJob.scope] || evidenceJob.scope} · {phase(evidenceJob)}</small>
-            <small>{jobModel(evidenceJob, models)}</small>
-            {taskControls(evidenceJob)}
-            {issue && <Alert type="warning" message={issue} />}
-            {!evidenceJob.discussion && <TaskSource key={evidenceJob.id} id={evidenceJob.id} />}
-            {evidenceJob.detail && <p>{evidenceJob.detail}</p>}
-            {evidenceJob.links.map((link) => (
-              <EngineeringEvidence
-                key={link.workspaceId + ':' + link.taskId}
-                {...link}
-                name={names[link.workspaceId] || link.workspaceId}
-              />
-            ))}
-            {evidenceJob.result && (
-              <details open>
-                <summary>执行方原始答复</summary>
-                <WorkbenchMarkdown text={evidenceJob.result} />
-              </details>
-            )}
-          </div>
-        )}
-      </Drawer>
+      <TaskInfoDrawer job={infoJob} names={names} config={infoJob && jobModel(infoJob, models)}
+        issue={issue} busy={busy} onClose={closeInfo} control={control}
+        onContinue={item => {
+          closeInfo();
+          void perform(() => chooseJob(item));
+        }}
+        onDiscuss={item => {
+          closeInfo();
+          startDiscussion({ action: 'open', goal: item.goal, workspace: item.scope, initial: text || item.title });
+        }}
+      />
     </div>
   );
 }

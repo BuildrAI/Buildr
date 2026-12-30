@@ -6,6 +6,8 @@ import {
   goalNeedsCheck,
   goalJobs,
   taskGroups,
+  taskInfoActions,
+  taskNote,
   assistantRatioStorageKey,
   assistantViewStorageKey,
   defaultAssistantViewState,
@@ -214,4 +216,38 @@ test('普通对话和各助手折叠互不干扰，刷新按配置恢复，禁�
   delete globalThis.localStorage;
   section('bot:b').toggle();
   assert.equal(section('bot:b').expanded,false);
+});
+
+test('任务说明不抄写会话回报，保留异常原因及未绑定会话的唯一说明', () => {
+  const result = `**原始答复**\n${'已验证。'.repeat(400)}`;
+  const job = { conversation: 'thread', phase: 'blocked', result, requests: [] };
+  assert.equal(taskNote({ ...job, detail: result }), undefined);
+  assert.equal(taskNote({ ...job, detail: result.slice(-1200) }), undefined);
+  assert.equal(taskNote({ ...job, phase: 'delivered', detail: '交付进展摘要' }), undefined);
+  assert.equal(taskNote({ ...job, detail: '复核中断' }), '复核中断');
+  assert.equal(taskNote({ ...job, phase: 'unknown', detail: '送达未确认' }), '送达未确认');
+  assert.equal(taskNote({ ...job, phase: 'waiting', detail: '等待补查' }), '等待补查');
+  assert.equal(taskNote({ ...job, phase: 'waiting', requests: [{}], detail: '已显示在问题卡' }), undefined);
+  assert.equal(taskNote({ ...job, conversation: undefined, phase: 'delivered', detail: '独有说明' }), '独有说明');
+});
+
+test('任务信息按会话、复核资格和跟进状态区分控制，归档和停止中不提供写操作', () => {
+  const job = { conversation: 'thread', phase: 'blocked', executionCompleted: true, requests: [] };
+  const actions = patch => taskInfoActions({ ...job, ...patch });
+  assert.deepEqual(actions({}), {
+    manage: true, continueInChat: true, pause: true, resume: false, recheck: false, archive: true, cancel: true,
+  });
+  assert.equal(actions({ canRecheck: true }).recheck, true);
+  const paused = actions({ paused: true });
+  assert.ok(paused.resume && !paused.pause && !paused.continueInChat);
+  assert.equal(actions({ conversation: undefined }).continueInChat, false);
+  assert.equal(actions({ requests: [{}] }).archive, false);
+  for (const patch of [{ archived: true }, { stopping: 'pending' }, { discussion: {}, phase: 'running' }]) {
+    assert.ok(Object.values(actions(patch)).every(value => !value));
+  }
+  for (const patch of [{ discussion: {}, phase: 'restored' }, { cancelled: true, phase: 'cancelled' }]) {
+    assert.deepEqual(Object.entries(actions(patch)).filter(([, value]) => value).map(([key]) => key), ['archive']);
+  }
+  for (const phase of ['sending', 'unknown']) assert.equal(actions({ phase }).cancel, false);
+  assert.equal(actions({ phase: 'sending' }).pause, false);
 });

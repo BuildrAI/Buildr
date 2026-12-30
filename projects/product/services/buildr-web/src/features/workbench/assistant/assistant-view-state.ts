@@ -174,6 +174,32 @@ export function goalJobs(jobs: Job[], goal: string) {
   return { rows, latest };
 }
 
+// A dispatch note can be the reply itself or its trailing excerpt, not a second diagnostic.
+export function taskNote(job: Job) {
+  const note = job.detail?.trim();
+  if (!note || job.result?.trim().endsWith(note)) return;
+  if (!job.conversation) return note;
+  if (job.stopping || ['blocked', 'unknown', 'cancelled'].includes(job.phase) ||
+      (job.phase === 'waiting' && !job.requests.length)) return note;
+}
+
+// Visibility only. The control endpoint still checks the job version and live conversation.
+export function taskInfoActions(job: Job) {
+  const active = !job.archived && !job.stopping;
+  const manage = active && !job.discussion && !job.cancelled && !job.replacedBy;
+  const follow = manage && job.phase !== 'sending';
+  const settled = follow && job.phase !== 'unknown';
+  return {
+    manage,
+    continueInChat: settled && !!job.conversation && !job.paused,
+    recheck: manage && !job.paused && !!job.canRecheck,
+    pause: follow && !job.paused,
+    resume: follow && !!job.paused,
+    archive: active && !job.requests.length && ['blocked', 'cancelled', 'delivered', 'restored'].includes(job.phase),
+    cancel: settled,
+  };
+}
+
 export function goalNeedsCheck(jobs: readonly { phase: string; archived?: boolean; cancelled?: boolean; replacedBy?: string; paused?: boolean; stopping?: unknown }[]) {
   const current = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy);
   return current.some(j => j.phase === 'blocked' && !j.paused) &&

@@ -226,6 +226,8 @@
 }
 .bot-task-controls {
   display: flex;
+  justify-content: flex-end;
+  padding-block: 4px;
   flex-wrap: wrap;
   gap: 8px;
 }
@@ -467,8 +469,7 @@
   margin-bottom: clamp(20px, 3vh, 32px);
 }
 /* Split divider styling is shared by ResizablePanels / SplitDivider. */
-.bot-form,
-.bot-detail {
+.bot-form {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -509,13 +510,36 @@
   line-height: 1.55;
 }
 .bot-detail {
-  padding: 0 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: var(--soft-ink, #26342e);
   overflow-wrap: anywhere;
 }
-.bot-detail p {
-  white-space: pre-wrap;
+.bot-detail > details {
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
-.bot-detail .bot-line,
+.bot-detail > details > summary {
+  padding-block: 4px;
+  font-weight: 500;
+}
+.bot-detail > details > p {
+  white-space: pre-wrap;
+  margin: 8px 0 0;
+  line-height: 1.65;
+}
+.bot-task-workspace {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.bot-task-workspace > span:first-child,
+.bot-evidence > span {
+  flex: none;
+  color: var(--soft-muted, #64746c);
+}
 .bot-goals h4 + .bot-line {
   flex-wrap: wrap;
 }
@@ -560,26 +584,21 @@
   }
 }
 .bot-evidence {
-  border-top: 1px solid var(--bot-line);
-  padding: 12px 0;
-}
-.bot-evidence dl > div {
   display: grid;
-  grid-template-columns: 5em 1fr;
-  line-height: 1.65;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
-  margin: 4px 0;
 }
-.bot-evidence dt {
-  color: #5c6b64;
-}
-.bot-evidence dd {
-  margin: 0;
-  white-space: pre-wrap;
-}
-.bot-evidence .bot-line {
+.bot-evidence a {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  padding-block: 4px;
+  color: var(--soft-primary, #237550);
 }
+.bot-evidence a > span:first-child { min-width: 0; }
+.bot-evidence a > .anticon { flex: none; margin-inline-end: 4px; }
+.bot-evidence a:hover { text-decoration: underline; }
 .bot-composer .ac-compose-execution > .bot-cache-caption.ant-btn {
   width: 40px;
   gap: 3px;
