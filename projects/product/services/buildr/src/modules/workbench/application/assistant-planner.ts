@@ -1,6 +1,6 @@
 import { readDiscussion } from './assistant-discussion.ts';
 import { beginControl, settleControl, type Control } from './assistant-control.ts';
-import { localOnly, publishAnswer, planFailure, recoverGeneration, checkpoint } from './assistant-reply.ts';
+import { localOnly, planFailure, recoverGeneration, checkpoint } from './assistant-reply.ts';
 import { applyRestore, type Restore } from './assistant-restore.ts';
 import { buildMainDispatchPrompt, dispatchBriefRule, dispatchGoalDigest } from './assistant-dispatch-prompt.ts';
 import {
@@ -305,11 +305,6 @@ function applyGoalState(goals: Goals, goal: ReturnType<Goals['read']>, next: Goa
     return goals.update(goal.id, { expectedRevision: goal.revision }, 'keep');
   return goal;
 }
-// V1 may answer inline. V2 only passes durable relays to the work planner.
-export async function planBatch(...args: Parameters<typeof processWork>) {
-  requireThat(!args[0].lane, '仅原助手可串行规划。');
-  return processWork(...args);
-}
 export async function decideBatch(...args: Parameters<typeof processWork>) {
   requireThat(args[0].lane === 'decision', '决策队列不匹配。');
   return processWork(...args);
@@ -330,7 +325,7 @@ async function processWork(
   const compatible = batchOf(events);
   const safe = !events.slice(compatible.length).some(e => e.relay && e.relay === compatible.at(-1)?.relay) &&
     compatible.every(e => !e.input?.attachmentIds && !e.operation && !e.inFlight && !e.steering && !e.control && !e.lastError && !e.retryAt);
-  const batch = store.lane === 'decision' ? (safe ? compatible : relay) : compatible,
+  const batch = safe ? compatible : relay,
     first = batch[0]!,
     input = first.input!;
   if (store.lane === 'decision' && first.steering) {
@@ -365,12 +360,8 @@ async function processWork(
     activeModel = model;
     const later = events.slice(batch.length);
     const windows = port.windows ?? assistantWindows();
-    answer = first.answered ? store.events([`answer:${first.id}`])[0]!.text : undefined;
-    if (!first.answered) {
-      requireThat(!store.lane, '未转述的消息不能进入决策。');
-      answer = await publishAnswer(store, goals, port, names, descriptions, stamp, batch, later, model, windows);
-      if (!answer) return;
-    }
+    requireThat(first.answered, '未转述的消息不能进入决策。');
+    answer = store.events([`answer:${first.id}`])[0]!.text;
     if (localOnly(input)) return;
     port.onDecision?.(batch);
     const decision = context(store, goals, batch, model, later, names, windows, descriptions, answer);

@@ -1,4 +1,4 @@
-import type { createAssistant } from '../application/assistant.ts';
+import type { createBotV2 } from '../application/bot-v2.ts';
 import { createDevelopmentWorkbench, sessionTarget, workTaskError } from '../application/development-workbench.ts';
 import { cindyWorkbenchAction, taskDraftUnsupported } from '../infrastructure/cindy-workbench.ts';
 
@@ -19,7 +19,7 @@ function readListQuery(searchParams: URLSearchParams): Record<string, string | n
   return { ...query, limit: Number(limit) };
 }
 
-export function developmentWorkbenchHttp(application: Application, cindy = cindyWorkbenchAction, assistant?: ReturnType<typeof createAssistant>,
+export function developmentWorkbenchHttp(application: Application, cindy = cindyWorkbenchAction, assistant?: ReturnType<typeof createBotV2>,
   options?: { activityState: boolean }) {
   return {
     id: 'development-workbench.http',

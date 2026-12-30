@@ -167,7 +167,11 @@ try{
   await productMode(landing,'智能体').click();
   await landingInput.fill('窄屏根入口草稿');
   await landing.getByRole('button',{name:'查看对话列表',exact:true}).click();
-  await landing.locator('.bot-directory-entry .ac-pinned-surface').click();
+  assert.equal(await landing.locator('.bot-directory-entry .ac-pinned-surface').count(),0);
+  await landing.getByRole('button',{name:'创建 V2 助手',exact:true}).click();
+  const createAssistantDialog = landing.getByRole('dialog',{name:'创建助手'});
+  await createAssistantDialog.getByLabel('助手名称').fill('窄屏助手');
+  await createAssistantDialog.getByRole('button',{name:/创\s*建/}).click();
   await landing.getByLabel('给助手发消息').fill('助手未发草稿');
   await openGoals(landing);
   await landing.getByRole('button',{name:'新建目标',exact:true}).click();
@@ -658,7 +662,10 @@ async function assistantJourney(url: string, scope: string) {
   });
   const app = runtimeProvide(runtime, AGENT_SERVICE_APPLICATION);
   const original = app.assistantPort;
-  const assistant = runtimeProvide(runtime, WORKBENCH_APPLICATION).assistant;
+  const bots = runtimeProvide(runtime, WORKBENCH_APPLICATION).bots;
+  const primaryId = crypto.randomUUID();
+  bots.create(primaryId);
+  const assistant = bots.open(primaryId).assistant;
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
   try {
     await connected(service, 'codex');
@@ -684,17 +691,16 @@ async function assistantJourney(url: string, scope: string) {
         generate: service.models.generate,
         conversations: service.conversations,
       }) as unknown as Awaited<ReturnType<typeof original>>;
-    assistant.start();
     runtimeProvide(runtime, WORKBENCH_APPLICATION).bots.start();
     await page.goto(url + '/');
     await page.evaluate(
-      (saved) =>
+      ({saved, primaryId}) =>
         localStorage.setItem(
           'buildr.assistant.choices:' +
-            document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content'),
+            document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content') + ':v2:' + primaryId,
           JSON.stringify({ assistant: saved }),
         ),
-      { model: tiny.id, identity: tiny.accountIdentity },
+      { primaryId, saved: { model: tiny.id, identity: tiny.accountIdentity } },
     );
     await page.locator('.ac-collapsed-rail .ac-all-conversations').click();
     const directory=page.getByRole('navigation',{name:'助手列表'});
@@ -710,13 +716,14 @@ async function assistantJourney(url: string, scope: string) {
       await directory.getByRole('button',{name,pressed:true}).waitFor();
       return name;
     };
+    const primaryLabel = '助手 V2 · ' + primaryId.slice(0,6);
     await newBot('独立助手');
     // An assistant without discussion history can be targeted directly, without sending a turn.
-    const emptyHistory = directory.locator('.bot-directory-group').filter({has:page.getByRole('button',{name:/助手\s*V1/})});
+    const emptyHistory = directory.locator('.bot-directory-group').filter({has:page.getByRole('button',{name:primaryLabel})});
     await emptyHistory.getByRole('button',{name:'新建讨论',exact:true}).click();
     await page.getByRole('dialog',{name:'深度讨论', exact:true}).waitFor();
     await page.getByRole('button', {name:'返回主聊', exact:true}).click();
-    await page.locator('.bot-main .bot-bar b').filter({hasText:/^助手$/}).waitFor();
+    await page.locator('.bot-main .bot-bar b').filter({hasText:primaryLabel}).waitFor();
     const send = page.getByRole('button', { name: '发送给助手' }),
       input = page.getByLabel('给助手发消息');
     await input.fill('你好');
@@ -783,7 +790,7 @@ async function assistantJourney(url: string, scope: string) {
     await directory.getByRole('button',{name:/创作助手.*[a-f0-9]{6}/,pressed:true}).waitFor();
     await page.getByText('新助手单独收到',{exact:true}).waitFor();
     assert.equal(await input.inputValue(),'仅属于甲的草稿');
-    await chooseBot(/助手\s*V1/);
+    await chooseBot(primaryLabel);
     await page.getByText('你好，已收到消息', {exact:true}).waitFor();
     assert.equal(await input.inputValue(),'');
     await input.evaluate((el, data) => {
@@ -1045,7 +1052,7 @@ async function assistantJourney(url: string, scope: string) {
     await productMode(page,'智能体').click();
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    await page.route('**/development-workbench/tasks/*', async route => {
+    await page.route(`**/agent-bot-v2/instances/${primaryId}/tasks/*`, async route => {
       await gate;
       await route.continue();
     }, { times: 1 });

@@ -79,8 +79,7 @@ export async function answerBatch(store: AssistantStore, goals: Goals, port: Ass
   }
 }
 
-/** V1 keeps its direct/serial behavior. Only a V2 answer can settle a routed batch. */
-export async function publishAnswer(store: AssistantStore, goals: Goals, port: AssistantPort,
+async function publishAnswer(store: AssistantStore, goals: Goals, port: AssistantPort,
   names: Record<string,string>, descriptions: Record<string,string>, stamp: number, batch: Event[], later: Event[],
   model: CatalogModel, windows: ReturnType<typeof assistantWindows>, prior?: Promise<void>) {
   const first = batch[0]!, input = first.input!;

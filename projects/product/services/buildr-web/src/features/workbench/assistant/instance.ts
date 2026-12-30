@@ -4,12 +4,12 @@ export function validInstance(value: unknown): value is string {
 }
 export function assistantScope(profile: string, id: string) {
   if (id && !validInstance(id)) throw Error('助手标识无效。');
-  const suffix = id ? `:v2:${id}` : '';
+  const suffix = id ? `:v2:${id}` : ':unselected';
   return {
     id,
     profile: profile + suffix,
     suffix,
-    endpoint: id ? `${instancesPath}/${id}/` : '/api/v1/development-workbench/',
+    endpoint: id ? `${instancesPath}/${id}/` : null,
     prefs: 'buildr.assistant.choices:' + profile + suffix,
   };
 }

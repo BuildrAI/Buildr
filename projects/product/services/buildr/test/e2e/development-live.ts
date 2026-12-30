@@ -78,26 +78,32 @@ try{
     assert.equal(read(instanceFile).pid, initial.pid, 'frontend HMR must not restart the host');
     const reads: number[] = [];
     page.on('response', response => {
-      if (response.url().includes('development-workbench/tasks?') && response.url().includes('status=live')) reads.push(response.status());
+      if (response.url().includes('/agent-bot-v2/instances/') && response.url().includes('/tasks?') && response.url().includes('status=live')) reads.push(response.status());
     });
     await page.setViewportSize({width:390,height:844});
     await page.getByRole('button',{name:'查看对话列表',exact:true}).click({timeout:10000});
-    await page.locator('.ac-pinned-surface').first().click({timeout:15000});
+    const create = page.waitForResponse(r => r.request().method()==='POST' && r.url().endsWith('/agent-bot-v2/instances'));
+    await page.getByRole('button',{name:'创建 V2 助手',exact:true}).click();
+    const dialog = page.getByRole('dialog',{name:'创建助手'});
+    await dialog.getByLabel('助手名称').fill('更新检查');
+    await dialog.getByRole('button',{name:/创\s*建/}).click();
+    const primaryId = (await (await create).json()).id;
+    await page.locator('.bot-main .bot-bar').waitFor();
     if (!await page.locator('.bot-workbench-tabs').isVisible())
       await page.locator('.bot-main .bot-bar').getByRole('button',{name:/工作台$/}).click({timeout:10000});
     const warning = page.getByText('状态筛选或返回数量无效。');
     await warning.waitFor({timeout:15000});
     assert.equal(await page.locator('.goal-table .ant-skeleton').count(),0);
-    const operation = await page.evaluate(async () => {
+    const operation = await page.evaluate(async primaryId => {
       const id = crypto.randomUUID();
       const token = document.querySelector('meta[name="buildr-session"]')!.getAttribute('content')!;
-      const result = await fetch('/api/v1/development-workbench/assistant/discard', {
+      const result = await fetch(`/api/v1/agent-bot-v2/instances/${primaryId}/assistant/discard`, {
         method: 'POST', headers: {'x-buildr-session':token,'x-buildr-operation':id,'content-type':'application/json'},
         body: JSON.stringify({id: crypto.randomUUID()}),
       });
       if (!result.ok) throw Error(`discard: ${result.status}`);
       return id;
-    });
+    },primaryId);
     // A missing account must produce a terminal notice. No model, polling step,
     // manual assistant startup or second submission is needed to wake the queue.
     const botId = await page.evaluate(() => crypto.randomUUID());
@@ -134,10 +140,10 @@ try{
     fs.writeFileSync(workbench,compatible);
     await page.getByText('暂无活跃目标').waitFor({timeout:30000});
     assert.equal(reads.at(-1),200);
-    const receipt = await page.evaluate(async id => {
+    const receipt = await page.evaluate(async ({primaryId,id}) => {
       const token = document.querySelector('meta[name="buildr-session"]')!.getAttribute('content')!;
-      return (await fetch('/api/v1/development-workbench/assistant/operation-receipt?id='+id, {headers:{'x-buildr-session':token}})).json();
-    },operation);
+      return (await fetch(`/api/v1/agent-bot-v2/instances/${primaryId}/assistant/operation-receipt?id=${id}`, {headers:{'x-buildr-session':token}})).json();
+    },{primaryId,id:operation});
     assert.deepEqual(receipt,{id:operation,confirmed:true});
     await checkWake(2);
     assert.equal(await warning.count(),0);

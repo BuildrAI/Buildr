@@ -6,8 +6,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createAssistant } from '../../src/modules/workbench/application/assistant.ts';
 import { createDevelopmentWorkbench } from '../../src/modules/workbench/application/development-workbench.ts';
+import { developmentWorkbenchHttp } from '../../src/modules/workbench/interfaces/development-workbench.ts';
 import { botInstances } from '../../src/modules/workbench/application/bot-instances.ts';
 import { botInstancesHttp } from '../../src/modules/workbench/interfaces/bot-instances.ts';
 
@@ -18,7 +18,7 @@ function setup(t: TestContext) {
     const goals = createDevelopmentWorkbench(where);
     return {
       goals,
-      assistant: createAssistant(
+      assistant: createBotV2(randomUUID(),
         where,
         goals,
         () => [],
@@ -29,7 +29,7 @@ function setup(t: TestContext) {
     };
   };
   const reopen = () => botInstances(() => root, build);
-  return { root, v1: build(() => root), bots: reopen(), reopen };
+  return { root, bots: reopen(), reopen };
 }
 const message = (text: string, id = randomUUID()) => ({
   id,
@@ -39,8 +39,8 @@ const message = (text: string, id = randomUUID()) => ({
   assistant: { model: 'a::m', identity: 'identity' },
 });
 
-test('V2 实例、原助手和重启后的消息及工作台不串用', (t) => {
-  const { bots, reopen, v1, root } = setup(t);
+test('V2 实例重启后消息及工作台不串用', (t) => {
+  const { bots, reopen, root } = setup(t);
   const a = randomUUID(),
     b = randomUUID(),
     id = randomUUID();
@@ -55,7 +55,6 @@ test('V2 实例、原助手和重启后的消息及工作台不串用', (t) => {
   assert.deepEqual(bots.list(), [a, b].sort());
   const goal = bots.open(a).goals.create({ title: '独立目标', expected: '只在 A 展示' });
   for (const [app, text] of [
-    [v1, '原版'],
     [bots.open(a), '甲'],
     [bots.open(b), '乙'],
   ] as const)
@@ -64,9 +63,7 @@ test('V2 实例、原助手和重启后的消息及工作台不串用', (t) => {
   const restored = reopen();
   assert.equal(restored.open(a).goals.read(goal.id).title, '独立目标');
   assert.throws(() => restored.open(b).goals.read(goal.id));
-  assert.throws(() => v1.goals.read(goal.id));
   for (const [app, text] of [
-    [v1, '原版'],
     [restored.open(a), '甲'],
     [restored.open(b), '乙'],
   ] as const) {
@@ -75,6 +72,22 @@ test('V2 实例、原助手和重启后的消息及工作台不串用', (t) => {
       [text],
     );
   }
+});
+
+test('独立工作台不再接收无实例助手读写，也不创建助手库', async t => {
+  const { root, bots } = setup(t);
+  const workbench = developmentWorkbenchHttp(createDevelopmentWorkbench(() => root));
+  for (const [method, action] of [['GET', 'state'], ['POST', 'messages']] as const) {
+    const ctx = {
+      request: { method }, pathname: '/api/v1/development-workbench/assistant/' + action,
+      searchParams: new URLSearchParams(), authorizeRead() {}, authorizeWrite() {},
+      readJsonBody: async () => { throw Error('旧入口不应受理消息'); },
+    };
+    assert.equal(await workbench.handleTopLevel(ctx), null);
+    assert.equal(await botInstancesHttp(bots).handleTopLevel(ctx), null);
+  }
+  assert.deepEqual(bots.list(), []);
+  assert.equal(existsSync(path.join(root, 'assistant.sqlite')), false);
 });
 
 test('V2 HTTP 无授权不创建，陌生实例不回退，受理回执只属于原实例', async (t) => {
@@ -457,7 +470,7 @@ for (const lane of ['answer','decision'] as const) test(`重启遇到未确认�
 test('消息落盘后漏唤醒，查看当前实例能补偿，重复读取不会重放',async t=>{
   const {root,app,calls}=routed(t,()=>'正常答复');
   app.start(); await turn();
-  const other=createAssistant(()=>root,createDevelopmentWorkbench(()=>root),()=>[],async()=>{throw Error('offline');});
+  const other=createBotV2(randomUUID(),()=>root,createDevelopmentWorkbench(()=>root),()=>[],async()=>{throw Error('offline');});
   other.accept(message('孤立事件'));
   assert.equal(app.view().pending,1);
   app.view(); app.view();
@@ -1345,7 +1358,7 @@ test('侧栏隔离各助手，只列出所有未归档讨论的标识和标题',
     store.save({...job, discussion:{}});
     return {id:job.id,title:job.title};
   });
-  assert.deepEqual(bots.discussions([a,b]), {'':[{id:job.id,title:job.title}], [a]:expected.reverse(), [b]:[]});
+  assert.deepEqual(bots.discussions([a,b]), {[a]:expected.reverse(), [b]:[]});
 });
 
 test('V2 已有目标交办保存时无关目标回执不吞掉分工',async t=>{

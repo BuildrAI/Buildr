@@ -75,7 +75,7 @@ export function BotProvider({ children }: { children: ReactNode }) {
       switching: current.switching,
       target: current.target,
       select(id: string, target?: string) {
-        if (id === current.id || (id && !validInstance(id))) return;
+        if (id === current.id || !validInstance(id)) return;
         writeOptionalPreference(key, id, () => sessionStorage);
         set({ id, switching: true, target });
       },
@@ -212,7 +212,7 @@ export function BotPicker({
     setIds([...new Set([...ids, next])]);
     enter(next);
   }
-  const rows = [...new Set(['', ...ids, id])].map(key => ({
+  const rows = [...new Set([...ids, id].filter(validInstance))].map(key => ({
     key, title: key === id ? name : botLabel(key),
     since: key === reading ? undefined : dots.get(key)?.since,
   }));
@@ -255,10 +255,9 @@ export function BotPicker({
           >
             <RobotOutlined />
             <span className="bot-directory-name">{title}</span>
-            {key && counts.get(title)! > 1 && <small>{key.slice(0, 6)}</small>}
+            {counts.get(title)! > 1 && <small>{key.slice(0, 6)}</small>}
             <span className="bot-directory-status">
               {key === id && waiting > 0 && <small>{waiting} 待处理</small>}
-              {!key && <small>V1</small>}
               {since !== undefined && (
                 <span role="img" aria-label="有新消息" className={'bot-directory-dot' +
                   (since >= mounted ? ' is-new' : '')} />

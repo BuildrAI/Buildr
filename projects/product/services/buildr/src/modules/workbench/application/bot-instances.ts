@@ -1,11 +1,11 @@
 import { lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { workTaskError, workTaskId } from './development-workbench.ts';
-import type { createAssistant } from './assistant.ts';
+import type { createBotV2 } from './bot-v2.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import type { Goals } from './assistant-contract.ts';
 
-export type Bot = { assistant: ReturnType<typeof createAssistant> & { drain?(): Promise<void> }; goals: Goals };
+export type Bot = { assistant: ReturnType<typeof createBotV2>; goals: Goals };
 export type Bots = ReturnType<typeof botInstances>;
 
 /** The directory is the registration. There are no user-defined types or mutable aliases. */
@@ -55,9 +55,9 @@ export function botInstances(dataRoot: () => string, build: (root: () => string,
     list,
     discussions(ids: string[]) {
       const entries: Record<string, {id:string; title:string}[]> = {};
-      for (const id of ['', ...ids]) {
+      for (const id of ids) {
         try {
-          entries[id] = assistantStore(id ? () => locate(id) : dataRoot).discussionEntries();
+          entries[id] = assistantStore(() => locate(id)).discussionEntries();
         } catch { /* Isolate unavailable stores; absence is distinct from an empty list. */ }
       }
       return entries;

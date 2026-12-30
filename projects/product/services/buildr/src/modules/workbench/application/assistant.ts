@@ -1,6 +1,6 @@
 import { afterStop } from './assistant-cancel-cleanup.ts';
 import { discuss, type DiscussionAction } from './assistant-discussion.ts';
-import { startSlots, blocksGoal, type DiscussionEvidence } from '../domain/assistant.ts';
+import type { DiscussionEvidence } from '../domain/assistant.ts';
 import { assistantWindows } from './assistant-window.ts';
 import { generationPolicy, validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
 import { workTaskId } from './development-workbench.ts';
@@ -8,9 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { AssistantPort, Incoming, Goals, Job } from './assistant-contract.ts';
 import { activityPriority, chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
-import { planBatch } from './assistant-planner.ts';
 import { bindDirectory } from './assistant-routing.ts';
-import { advance } from './assistant-execution.ts';
 
 export type AssistantAction = {
   action: 'recheck' | 'pause' | 'resume' | 'cancel' | 'archive' | 'reply';
@@ -19,10 +17,6 @@ export type AssistantAction = {
   request?: string;
   answer?: unknown;
 };
-export function createAssistant(...args: Parameters<typeof assistantCore>) {
-  return assistantCore(...args).app;
-}
-
 export function assistantCore(
   root: () => string,
   goals: Goals,
@@ -64,12 +58,7 @@ export function assistantCore(
       if (active.delete(token)) changed();
     };
   }
-  let timer: NodeJS.Timeout | undefined;
-  let planning: Promise<void> | undefined,
-    cursor = 0,
-    stopped = false,
-    issue = '';
-  const polling = new Map<string, Promise<void>>();
+  let stopped = false, issue = '';
   const accept = (raw: Incoming, v2 = false, evidence?: DiscussionEvidence) => {
     const input = incoming(raw, v2);
     if (evidence) input.discussion = evidence;
@@ -459,80 +448,6 @@ export function assistantCore(
     issue = '';
     return { ...port, windows, activity };
   };
-  const observed = new Map<string, number>();
-  // Older versions hid conversations without sealing them. Verify the exact original
-  // run before migrating; never seal a thread that has since been reused.
-  async function sealLegacy(job: Job) {
-    if (!job.conversation || !scopes().includes(job.scope)) return;
-    const c = (await connect()).conversations;
-    const current = await c.read(job.scope, job.conversation, { limit: 1, compactTools: true });
-    requireThat(current.id === job.conversation && current.workspaceId === job.scope && current.run?.id === job.run &&
-      (current.archived || current.revision === job.revision) && !current.requests.length && !current.pendingSend &&
-      !current.retainedRuns?.length && current.run && ['completed','stopped','failed'].includes(current.run.status) &&
-      current.run.tools.every(t => t.status === 'completed'), '历史执行会话已有变化，未自动封存。', 409);
-    const latest = store.get(job.id);
-    if (latest.version !== job.version || stopped) return;
-    const sealed = current.archived ? current : await c.update(job.scope, job.conversation, {
-      expectedRevision: current.revision, hidden: true, archived: true, localOnly: true,
-    });
-    requireThat(sealed.archived && sealed.id === job.conversation && sealed.workspaceId === job.scope, '未确认历史执行封存。', 409);
-    store.save({ ...job, archived: true, sealed: true, revision: sealed.revision });
-  }
-  // One writer per task, independently of the main reply, with a rotating read
-  // cursor so a long-running or waiting job cannot starve other conversations.
-  function tick() {
-    if (stopped) return;
-    try {
-      if (!store.exists()) return;
-      const inbox = store.inbox();
-      if (!planning && inbox.events.length) {
-        const prepared = activity('thinking');
-        planning = ready()
-          .finally(prepared)
-          .then((port) => (stopped ? undefined : planBatch(store, goals, port, restore, control, names(), descriptions())))
-          .catch(problem)
-          .finally(() => {
-            planning = undefined;
-            changed();
-          });
-      }
-      const roster = store.managedJobs();
-      const closed = new Set<string>();
-      for (const goal of new Set(roster.filter(j => !j.archived).map(j => j.goal))) {
-        if (goal && ['completed','abandoned'].includes(goals.read(goal).status)) closed.add(goal);
-      }
-      for (const job of roster) {
-        if (polling.size >= 2) break;
-        if ((!job.archived && !closed.has(job.goal)) || job.sealed || !job.conversation || polling.has(job.id)) continue;
-        const key = `archive:${job.id}`;
-        if (observed.has(key) && Date.now() - observed.get(key)! < 60000) continue;
-        observed.set(key, Date.now());
-        polling.set(job.id, sealLegacy(job).catch(problem).finally(() => polling.delete(job.id)));
-      }
-      const jobs = roster
-        .filter((j) => !closed.has(j.goal) && !j.archived && !j.replacedBy && !j.paused && (!j.cancelled || j.stopping));
-      const canStart = startSlots(jobs);
-      for (let n = 0; n < jobs.length && polling.size < 5; n++) {
-        const job = jobs[cursor++ % jobs.length]!;
-        if (polling.has(job.id)) continue;
-        if (job.phase === 'queued' && !job.cleanup && ((job.goal && blocksGoal(inbox.events, job.goal)) || !canStart(job))) continue;
-        if (!job.stopping && (job.closeout || job.phase === 'blocked') && !inbox.events.length) {
-          const last = observed.get(job.id) ?? 0;
-          if (Date.now() - last < 30000 && timer) continue;
-          observed.set(job.id, Date.now());
-        }
-        polling.set(
-          job.id,
-          ready()
-            .then((port) => (stopped ? undefined : advance({ store, goals, port, scopes, names, descriptions }, job)))
-            .catch(problem)
-            .finally(() => polling.delete(job.id)),
-        );
-      }
-    } catch (error) {
-      problem(error);
-    }
-  }
   const discussion = async (raw: DiscussionAction, v2: boolean) => {
     const port = await connect();
     const result = await discuss(raw, store, goals, port, scopes(), names(), v2,
@@ -541,13 +456,13 @@ export function assistantCore(
     return result;
   };
   const app = {
-    discuss: (raw: DiscussionAction) => discussion(raw, false),
+    discuss: (raw: DiscussionAction) => discussion(raw, true),
     timeline: store.timeline,
     location: store.location,
     view,
     waitForActivity,
     choices,
-    accept: (raw: Incoming) => accept(raw),
+    accept: (raw: Incoming) => accept(raw, true),
     attachment: (message: string, index: number) => store.attachment(message, index),
     operationReceipt: store.operationReceipt,
     operation: store.operation,
@@ -578,25 +493,10 @@ export function assistantCore(
     cacheTotals: store.cacheTotals,
     bindings: store.bindings,
     sources: (id: string) => store.events(store.get(id).sources).map(({ id, text, at }) => ({ id, text, at })),
-    start() {
-      if (!timer) {
-        stopped = false;
-        timer = setInterval(tick, 2000);
-        timer.unref();
-        tick();
-      }
-    },
     stop() {
       stopped = true;
       changed();
-      observed.clear();
       windows.clear();
-      clearInterval(timer);
-      timer = undefined;
-    },
-    async step() {
-      tick();
-      await Promise.all([planning, ...polling.values()]);
     },
   };
   return { app, discussion, acceptV2: (raw: Incoming) => accept(raw, true), ready, changed, problem, activity, resume: () => { stopped = false; } };

@@ -2,7 +2,6 @@ import {botCapacity, scheduledPort} from './application/bot-capacity.ts';
 import { botInstances } from './application/bot-instances.ts';
 import { botInstancesHttp } from './interfaces/bot-instances.ts';
 import { createBotV2 } from './application/bot-v2.ts';
-import { createAssistant } from './application/assistant.ts';
 import type { AssistantPort } from './application/assistant-contract.ts';
 import { lstatSync, realpathSync } from 'node:fs';
 import { materialError } from './application/development-workbench-material.ts';
@@ -71,15 +70,14 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
         () => Object.fromEntries(requires[WORKSPACE_APPLICATION].listRegisteredWorkspaces().workspaces
           .filter((entry:any)=>entry.workspace?.id && entry.status === 'ready' && typeof entry.workspace.description === 'string')
           .map((entry:any)=>[entry.workspace.id,entry.workspace.description.slice(0,240)]))] as const;
-      const assistant = createAssistant(dataRoot,development,...options);
       const limit = botCapacity();
       const connectBot = async () => scheduledPort(await connect(), limit);
       const bots = botInstances(dataRoot,(root,id)=>{
         const goals = makeGoals(root);
         return { goals, assistant:createBotV2(id,root,goals,options[0],connectBot,options[2],options[3]) };
       });
-      return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: { ...application,assistant,bots } }, contributions: {
-        http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development,undefined,assistant), botInstancesHttp(bots)],
+      return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: { ...application,bots } }, contributions: {
+        http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development), botInstancesHttp(bots)],
         cli: [...createWorkbenchCliContributions(application), developmentWorkbenchCli(development, verifyWebOrigin)],
       } });
     },

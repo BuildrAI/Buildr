@@ -81,7 +81,7 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
   registry.install(createPublicationModule(runtime));
   registry.install(AGENT_ASSETS_SOURCE_MODULE);
   registry.install(createChangeModule(runtime));
-  registry.install(createAgentServiceModule({ readLocalInstance: readLocalBuildrWebInstance, readProductIdentity: readCurrentProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile, excludedActivityConversations: () => [...registry.provide(WORKBENCH_APPLICATION).assistant.bindings(), ...registry.provide(WORKBENCH_APPLICATION).bots.bindings()].map((b: { scope: string; conversation: string }) => ({ workspaceId: b.scope, id: b.conversation })), ...(options.agentRuntime ? { runtime: options.agentRuntime } : {}) }));
+  registry.install(createAgentServiceModule({ readLocalInstance: readLocalBuildrWebInstance, readProductIdentity: readCurrentProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile, excludedActivityConversations: () => registry.provide(WORKBENCH_APPLICATION).bots.bindings().map((b: { scope: string; conversation: string }) => ({ workspaceId: b.scope, id: b.conversation })), ...(options.agentRuntime ? { runtime: options.agentRuntime } : {}) }));
   registry.install(createCodeModule({generateModel: input => registry.provide(AGENT_SERVICE_APPLICATION).generate(input)}));
   registry.install(createConnectionSkillsModule({ readProductIdentity: readProfileProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile }));
   registry.install(SERVICE_RUNTIME_MODULE);
@@ -115,9 +115,8 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
     // update may replace this source installation immediately after the receipt.
     try { await registry.provide(AGENT_SERVICE_APPLICATION).start(); }
     catch (error) { warnRecoveryFailure(error); }
-    registry.provide(WORKBENCH_APPLICATION).assistant.start();
     try { registry.provide(WORKBENCH_APPLICATION).bots.start(); }
-    catch { console.warn('V2 助手恢复失败，原助手继续运行。'); }
+    catch { console.warn('助手实例恢复失败。'); }
     try {
       const profile=webProfileContract.resolveWebProfile(readCurrentProductIdentity());
       const roots=registry.provide(WORKSPACE_APPLICATION).listRegisteredWorkspaces().workspaces.filter((entry:any)=>entry.registryScope!=='shared'&&entry.workspace?.id).map((entry:any)=>entry.rootPath);
@@ -125,7 +124,6 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
       for(const diagnostic of result.diagnostics)console.warn('旧智能体接入清理未完成：',diagnostic.path,diagnostic.message);
     } catch { console.warn('旧智能体接入清理未完成，其他功能可继续使用。'); }
   }, closeResources: async () => {
-    registry.provide(WORKBENCH_APPLICATION).assistant.stop();
     await registry.provide(WORKBENCH_APPLICATION).bots.drain();
     registry.provide(WORKBENCH_APPLICATION).bots.stop();
     await registry.provide(CODE_SOURCE_CONTROL_OBSERVATIONS).close();

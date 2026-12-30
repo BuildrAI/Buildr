@@ -7,16 +7,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createDevelopmentWorkbench } from '../../src/modules/workbench/application/development-workbench.ts';
-import { createAssistant } from '../../src/modules/workbench/application/assistant.ts';
 import { assistantStore } from '../../src/modules/workbench/persistence/assistant-store.ts';
 import { developmentWorkbenchHttp } from '../../src/modules/workbench/interfaces/development-workbench.ts';
 import { loadTaskCloseoutRules } from '../../src/modules/workbench/application/assistant-rules.ts';
 
-// Reuse user-level assertions and real SQLite fixtures, not a forked copy of V1 tests.
-const second = new WeakSet<TestContext>();
 function test(name: string, run: (t: TestContext) => void | Promise<void>) {
-  register(name, run);
-  register('V2 · '+name, {timeout:8000}, t=>{ second.add(t); return run(t); });
+  register('V2 · '+name, {timeout:8000}, run);
 }
 function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWorkbench>[1]) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assistant-test-'));
@@ -226,7 +222,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
     },
   };
   const instance=randomUUID();
-  const create = second.has(t) ? createBotV2.bind(undefined,instance) : createAssistant;
+  const create = createBotV2.bind(undefined,instance);
   const open = () =>
     create(
       () => root,
@@ -255,7 +251,7 @@ for (const decisionEffort of [undefined, 'medium']) {
     t.after(() => restored.stop());
     await restored.step();
     await restored.step();
-    const decision = second.has(t) && decisionEffort || 'low';
+    const decision = decisionEffort || 'low';
     assert.deepEqual(controls.efforts, [['answer','low'],['decision',decision]]);
     assert.equal(calls[0].reasoningEffort,'high');
     const view = [...views.values()][0];
@@ -368,20 +364,14 @@ test('同一目标补充要求：续办调查与同步，另派一个任务合�
   assert.match(calls.slice(1).find(call => call.sameRunOnly)!.text, /### 用户原话\n继续排查接口，修复同步并按依赖验证/);
   assert.ok(calls.slice(1).find(call => !call.sameRunOnly)?.text.includes(fixes));
 });
-register('决策期间改口使旧决定作废；越界决定三次失败不派发', async (t) => {
-  const { app, input, controls, steps, calls, action, other, prompts } = fixture(t);
-  app.accept(input());
-  controls.interrupt = () => {
-    delete controls.interrupt;
-    app.accept(input('只讨论'));
-  };
-  await steps(1);
-  assert.equal(app.view().jobs.length, 0);
+test('越界决定三次失败不派发', async (t) => {
+  const { app, input, controls, steps, calls, action, other } = fixture(t);
   controls.actions = [action(other)];
+  app.accept(input());
   await steps(4);
+  assert.equal(app.view().jobs.length, 0);
   assert.equal(calls.length, 0);
   assert.match(app.view().messages.at(-1)!.text, /三次.*工作空间/);
-  assert.ok(prompts.filter((p) => p.includes('只返回 JSON')).at(-1)!.includes('只讨论'));
   assert.equal(app.view().pending, 0);
 });
 test('首次提交回执丢失后重启按原请求对账，结果只交付一次', async (t) => {
@@ -753,7 +743,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
     expectedRevision: checked.revision,
     models: [{ id: 'local', enabled: true }],
   });
-  const create = second.has(t) ? createBotV2.bind(undefined, randomUUID()) : createAssistant;
+  const create = createBotV2.bind(undefined, randomUUID());
   const app = create(
     () => root,
     createDevelopmentWorkbench(() => root),
@@ -2529,19 +2519,6 @@ test('决策模型认为收尾目标不明确时正常澄清，不抛停止调�
   assert.ok(!app.view().messages.some(m=>m.text.includes('已停止本批调度')));
 });
 
-for (const reused of [false,true]) register(`旧归档仅封存未变化的原会话：${reused}`, async t => {
-  const {app, input, steps, root, views} = fixture(t);
-  app.accept(input()); await steps(2);
-  const v = [...views.values()][0];
-  v.run.status='completed'; v.revision=randomUUID(); await steps(7);
-  const store=assistantStore(()=>root), job=store.jobs()[0]!;
-  store.save({...job, archived:true, revision:v.revision});
-  if(reused) { v.run.id=randomUUID(); v.revision=randomUUID(); }
-  await app.step();
-  assert.equal(!!v.archived,!reused);
-  assert.equal(!!store.get(job.id).sealed,!reused);
-});
-
 async function archivedFixture(t: TestContext, multiple = false) {
   const f = fixture(t);
   const {app,input,steps,views,controls,goals}=f;
@@ -2759,7 +2736,7 @@ for (const screenshot of [false, true]) test(`多个目标通过 lifecycles 一�
   assert.equal(goals.read(g1!.id).status, 'completed');
   assert.equal(goals.read(g2!.id).status, 'completed');
   assert.ok([...views.values()].every((v) => v.archived && v.hidden));
-  if (second.has(t)) {
+  {
     const reports = app.view().messages.filter(m => m.id === 'closeout:' + request.id);
     assert.equal(reports.length, 1);
     for (const goal of open) assert.ok(reports[0]!.text.includes(`「${goal.title}」已归档`));
@@ -3248,7 +3225,7 @@ test('目标复核判断仍需验收时照常登记待验收且不归档', async
   assert.equal(goal.status, 'active');
   assert.equal(goal.attention?.kind, 'acceptance');
   assert.equal(Boolean(v.archived), false);
-  if (second.has(t)) {
+  {
     controls.actions = [];
     controls.lifecycle = {goal:goal.id,mode:'finish',finishTasks:[]};
     controls.review = {retention:'acceptance',summary:'仍需人工验收。'};
@@ -4589,7 +4566,6 @@ for (const mode of ['ok', 'offline', 'changed']) test(`旧发布决定未解除�
 
 for (const stage of ['复核', '汇报']) {
   register(`V2 ${stage}时只释放资源，沿用判断并按最新版本归档`, async t => {
-    second.add(t);
     const { app, input, steps, controls, views, calls, prompts, goals } = fixture(t);
     app.accept(input());
     await steps(2);
@@ -4612,7 +4588,6 @@ for (const stage of ['复核', '汇报']) {
   });
 
   register(`V2 收尾${stage}期间续办另一项：先汇报原成果，重启后按新分工归档`, { timeout: 8000 }, async t => {
-    second.add(t);
     const { app, jobs, complete, controls, steps, calls, view, reviews, goal, input, action, open, root } = await parallelWork(t);
     const [plan, fix] = jobs;
     const result = '图片粘贴后可以直接输入';
@@ -4685,7 +4660,6 @@ for (const stage of ['复核', '汇报']) {
 }
 
 register('V2 恢复收尾时尚未转述的新要求使旧判断等待，追加分工后独立汇报', async t => {
-  second.add(t);
   const { app, input, action, steps, views, calls, controls, open, prompts } = fixture(t);
   app.accept(input('调整焦点'));
   await steps(2);
@@ -4715,7 +4689,6 @@ register('V2 恢复收尾时尚未转述的新要求使旧判断等待，追加�
 });
 
 register('V2 释放同时出现用户介入，不采用旧归档判断', async t => {
-  second.add(t);
   const { app, input, steps, controls, views } = fixture(t);
   app.accept(input());
   await steps(2);
@@ -4735,7 +4708,6 @@ register('V2 释放同时出现用户介入，不采用旧归档判断', async t
 });
 
 register('V2 实时订阅推进派发、回报、复核、重启，全程不调用单步或轮询', {timeout:8000}, async t=>{
-  second.add(t);
   const {app, input, controls, calls, views, open} = fixture(t);
   const reports = new EventEmitter();
   let watching=0;
@@ -4765,7 +4737,6 @@ register('V2 实时订阅推进派发、回报、复核、重启，全程不调�
 });
 
 for (const stage of ['decision','report','change'] as const) register(`V2 服务交接：${stage} 后重开只办理剩余动作`,async t=>{
-  second.add(t);
   const {app,open,steps,input,views,controls,prompts,calls,goals}=fixture(t);
   app.accept(input());await steps(2);
   const [v]=views.values();v.run.status='completed';v.revision=randomUUID();v.run.resourcesReleased=true;
@@ -4786,7 +4757,6 @@ for (const stage of ['decision','report','change'] as const) register(`V2 服务
 });
 
 register('V2 归档写入未确认时已发布成果不撤销，不重复派发和写入',async t=>{
-  second.add(t);
   const {app,open,steps,input,views,controls,calls,goals}=fixture(t);
   app.accept(input());await steps(2);
   const [v]=views.values();v.run.status='completed';v.revision=randomUUID();
@@ -5038,7 +5008,6 @@ test('深度讨论：首发附件独立绑定且不可重复使用，不污染�
 });
 
 for (const manual of [false,true]) register(`V2 讨论归档回执前收到自身变更通知：${manual ? '菜单' : '主聊'}`, {timeout:8000}, async t => {
-  second.add(t);
   const {app, input, controls, job, finish, steps, thread, root, goals, open} = await discussionFixture(t, !manual);
   finish(); await steps(2);
   const store = assistantStore(() => root);
@@ -5076,7 +5045,6 @@ for (const manual of [false,true]) register(`V2 讨论归档回执前收到自�
 });
 
 register('V2 讨论归档期间另一个写入者更新任务，保留新版本并还原会话可见性', async t => {
-  second.add(t);
   const {app, controls, job, finish, steps, thread, root} = await discussionFixture(t);
   finish(); await steps(2);
   const store = assistantStore(() => root);

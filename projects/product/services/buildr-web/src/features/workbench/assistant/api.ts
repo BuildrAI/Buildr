@@ -102,9 +102,12 @@ export type Model = Option & {
 };
 export class PendingOperation extends Error {}
 export function assistantClient(scope: ReturnType<typeof import('./instance').assistantScope>) {
-  const { endpoint } = scope;
+  function instanceRoute(route: string) {
+    if (!scope.endpoint) throw Error('请先选择助手。');
+    return scope.endpoint + route;
+  }
   const get = <T>(route: string, signal?: AbortSignal) =>
-    api(endpoint + route, { signal, headers: { 'x-buildr-session': '' } }) as Promise<T>;
+    api(instanceRoute(route), { signal, headers: { 'x-buildr-session': '' } }) as Promise<T>;
   // Keep identities only. A missing receipt never authorizes a second POST.
   const receiptKey = 'buildr.assistant.operations.v1' + scope.suffix;
   const pending = new Set<string>();
@@ -120,7 +123,7 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
     pending.add(id);
     persist();
     try {
-      const result = await api(endpoint + 'assistant/' + route, {
+      const result = await api(instanceRoute('assistant/' + route), {
         method: 'POST', headers: { 'x-buildr-operation': id }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000),
       });
       pending.delete(id);
@@ -154,7 +157,7 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
   }
   async function sendMessage(id: string, body: object) {
     const payload = JSON.stringify({ ...body, id });
-    const result = (await api(endpoint + 'assistant/messages', {
+    const result = (await api(instanceRoute('assistant/messages'), {
       method: 'POST',
       body: payload,
       signal: AbortSignal.timeout(20000),
@@ -165,7 +168,7 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
     // Validate legacy drafts and queued files before making any network request.
     file = await snapshotFile(file);
     const preview = mimeType.startsWith('image/') ? await modelImage(file).catch(() => undefined) : undefined;
-    const result = (await api(endpoint + 'assistant/attachments', {
+    const result = (await api(instanceRoute('assistant/attachments'), {
       signal: AbortSignal.timeout(120000),
       method: 'POST',
       headers: {

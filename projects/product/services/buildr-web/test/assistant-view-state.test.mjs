@@ -172,11 +172,12 @@ test('主聊原卡片只显示当前身份，重复轮询保留草稿，换题�
 });
 
 import {assistantScope} from '../src/features/workbench/assistant/instance.ts';
-test('原助手与同配置 V2 实例各自绑定请求、草稿与视图，未知标识不可落到原助手',()=>{
+test('未选择时无请求地址，V2 实例各自绑定请求、草稿与视图',()=>{
   const ids=['',crypto.randomUUID(),crypto.randomUUID()];
   const scopes=ids.map(id=>assistantScope('dev',id));
-  assert.equal(scopes[0].endpoint,'/api/v1/development-workbench/');
-  assert.equal(scopes[0].prefs,'buildr.assistant.choices:dev');
+  assert.equal(scopes[0].endpoint,null);
+  assert.notEqual(scopes[0].prefs,'buildr.assistant.choices:dev');
+  assert.equal(scopes[1].endpoint,`/api/v1/agent-bot-v2/instances/${ids[1]}/`);
   for(const key of ['profile','endpoint','prefs','suffix'])assert.equal(new Set(scopes.map(scope=>scope[key])).size,3);
   assert.throws(()=>assistantScope('dev','../'));
   const store=memoryStorage();

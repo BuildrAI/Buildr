@@ -194,7 +194,6 @@ function ModelChoice({
           if (value && model) select({ ...value, effort });
         }}
       />
-      {!id && !composer && tier && <span className="bot-tier-value">服务档位：{tier.label}</span>}
     </>
   );
 }
@@ -244,7 +243,7 @@ export function useAssistantSurface(
 
   const area = useContext(AssistantWorkArea);
   const register = area?.register, reveal = area?.reveal;
-  const active = viewState.active && (!!area || (host.open && host.full));
+  const active = !!id && viewState.active && (!!area || (host.open && host.full));
   const visible = active && (host.open || !!area?.assistantTabSelected);
   const generation = useRef(0);
   const [initialTail] = useState(() => id ? readTail(profile) : undefined);
@@ -253,7 +252,7 @@ export function useAssistantSurface(
   const activityRevision = useRef<string | undefined>(undefined);
   const refreshing=useRef<AbortController|null>(null);
   const load = useCallback(async (snapshot?: State) => {
-    if(exited.aborted)return;
+    if(!id || exited.aborted)return;
     refreshing.current?.abort();
     refreshing.current=new AbortController();
     const {signal}=refreshing.current;
@@ -310,6 +309,7 @@ export function useAssistantSurface(
   const activeRefresh = useRef<(() => Promise<void>) | undefined>(undefined);
   const refresh = useCallback(() => activeRefresh.current?.() ?? load(), [load]);
   useEffect(() => {
+    if (!id) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, exited]);
     const poll = followFeed({
@@ -318,12 +318,11 @@ export function useAssistantSurface(
         await load(snapshot);
         return activityRevision.current;
       },
-      wait: (revision, signal) => get('assistant/activity?revision=' + encodeURIComponent(revision) +
-        (id ? '&includeState=1' : ''), signal),
-      snapshots: !!id,
+      wait: (revision, signal) => get('assistant/activity?revision=' + encodeURIComponent(revision) + '&includeState=1', signal),
+      snapshots: true,
     });
     const resume = () => { if (!document.hidden) void poll(); };
-    if (id && visible) {
+    if (visible) {
       activeRefresh.current = () => poll(undefined, true);
       document.addEventListener('visibilitychange', resume);
       window.addEventListener('online', resume);
@@ -385,7 +384,7 @@ export function useAssistantSurface(
   const discussion = !!viewState.discussionId;
   const pendingCount = new Set(pendingCards(state.jobs).map(card => card.item.id)).size;
   useLayoutEffect(() => {
-    if (!register) return;
+    if (!register || !id) return;
     register({
       active, name, discussion, threadScope: activeThread?.workspaceId, waiting: pendingCount, ratioKey: assistantRatioStorageKey(profile),
       tab: viewState.panelOpen ? viewState.tab : undefined,
@@ -424,6 +423,7 @@ export function useAssistantSurface(
     active,
     displayInSidebar: !!area,
     open() {
+      if (!id) return;
       host.setOpen(true);
       if (!area) host.setFull(true);
       else if (host.full && !active) reveal?.();
@@ -436,7 +436,7 @@ export function useAssistantSurface(
     separate: (workspace, id) => bindings.some((b) => b.scope === workspace && b.conversation === id),
     thread: activeThread && { ...activeThread, heading },
     threadSlot: threadSlot,
-    content: opened && (
+    content: !!id && opened && (
       <Assistant
         outbox={outbox}
         active={visible && host.open}
@@ -1192,7 +1192,6 @@ function Assistant({
       )}
       {preview && <ReadingPreview key={preview.index ?? preview.item.path} preview={preview} change={openPreview}
         close={closeReading} unread={unread} />}
-      {!botId && !preview && unread && <Button onClick={() => { markTail(undefined); resumeFollowing(); }}>查看新消息 ↓</Button>}
       {cards.length > 0 && (
         <div className="bot-requests">
           {cards.map(({item, request, key}) => (
@@ -1235,8 +1234,7 @@ function Assistant({
       )}
       {unconfirmed > 0 && <Alert type="warning" message={`${unconfirmed} 项操作结果尚未确认，正在核对回执，请勿重复操作。`} />}
       {issue && <Alert type="warning" message={issue} />}
-      {(botId || (state.activity && !error)) && (
-        <div className={botId ? 'bot-activity bot-activity-strip' : 'bot-activity'}>
+      <div className="bot-activity bot-activity-strip">
           <span role="status">
             {!error && state.activity && {
               waiting: '等待处理…',
@@ -1248,12 +1246,11 @@ function Assistant({
             }[state.activity]}
           </span>
         </div>
-      )}
       <div
         className="bot-composer"
         onPasteCapture={(e) => {
           if (!(e.target instanceof HTMLTextAreaElement) || busy) return;
-          const file = botId && pastedDraftFile(e.clipboardData);
+          const file = pastedDraftFile(e.clipboardData);
           if (file) {
             e.preventDefault();
             e.stopPropagation();
@@ -1371,16 +1368,16 @@ function Assistant({
           onAdd={acceptFiles}
           onBlocked={() => fail('正在发送，请稍后再添加附件。')}
           onRemove={removeFile}
-          attachmentMenu={botId ? id => ({
+          attachmentMenu={id => ({
             items: [{ key: 'cut', label: '剪切' }, { key: 'copy', label: '复制' }],
             onClick: ({key}) => void transferFile(id, key === 'cut'),
-          }) : undefined}
+          })}
           input={{
             'aria-label': '给助手发消息',
             variant: 'borderless',
             autoSize: { minRows: 2, maxRows: 9 },
             value: text,
-            disabled: botId ? working || !!unrestored.length : busy,
+            disabled: working || !!unrestored.length,
             onChange: (e) => draft(e.target.value),
             placeholder: job
               ? '补充要求或说明需要调整的地方'
