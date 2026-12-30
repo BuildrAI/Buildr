@@ -25,6 +25,10 @@ import { ExecutorInputRejected, type ExecutorSupplementInput, type ExecutorInput
 import { checkedGateway, consumerBinding, gatewayModel, gatewayEffort, type ExecutorGateway } from '../model-gateway.ts';
 import type { ExecutorForkInput, ExecutorTitleInput } from '../../contracts.ts';
 import { generateGatewayTitle, generateModelTitle, titleTokenCap } from '../model-title.ts';
+export function dshInstructions(shared: string): string {
+  return `Buildr 隔离 DSH 前台 shell 超时会终止命令，不自动转后台。有限命令设置合理的有限 timeoutMs，长任务留足时间。只有需持续运行或用户要保留的服务才显式 run_in_background，保留 jobId 与停止方式。\n${shared}`;
+}
+
 const capabilities = { systemPrompt: { append: true }, interaction: { policy: interactionPolicy.version, nonBlockingQuestions: false }, supplement: true, text: true, images: true, maxImageBytes: 8 * 1024 * 1024, approval: true, questions: true, stop: true, resume: true, maxInputBytes: 96 * 1024 };
 // @deepseek-ai/dsh-llm-pi-ai Config.reasoningEfforts uses these THINKING_LEVELS keys (0.2.1-rc.3).
 const dshReasoningEfforts = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
@@ -129,7 +133,8 @@ export class DshRuntime implements AgentRuntime {
     const patches = patch ? JSON.parse(await readFile(patch, 'utf8')) : [];
     patches.push(...dshCommandDeadlinePatch());
     patches.push({insert:[{id:'buildr-command-deadline',name:fileURLToPath(new URL(import.meta.url.endsWith('.ts')?'./command-deadline-plugin.ts':'./command-deadline-plugin.js',import.meta.url))}]});
-    patches.push({insert:[{id:'buildr-interaction',name:fileURLToPath(new URL(import.meta.url.endsWith('.ts')?'./interaction-plugin.ts':'./interaction-plugin.js',import.meta.url)),config:{instructions:(options.interaction??interactionPolicy).instructions}}]});
+    const instructions = dshInstructions((options.interaction ?? interactionPolicy).instructions);
+    patches.push({insert:[{id:'buildr-interaction',name:fileURLToPath(new URL(import.meta.url.endsWith('.ts')?'./interaction-plugin.ts':'./interaction-plugin.js',import.meta.url)),config:{instructions}}]});
     patches.push({insert:[{id:'buildr-narration-reminder',name:fileURLToPath(new URL(import.meta.url.endsWith('.ts')?'./narration-reminder-plugin.ts':'./narration-reminder-plugin.js',import.meta.url)),config:{threshold:6}}]});
     patches.push({insert:[{id:'buildr-fork-transfer',name:fileURLToPath(new URL(import.meta.url.endsWith('.ts')?'./fork-transfer-plugin.ts':'./fork-transfer-plugin.js',import.meta.url)),config:{addressFile:forkBridge.addressFile}}]});
     await writeFile(forkPatch, JSON.stringify(patches), {mode:0o600});
@@ -142,7 +147,7 @@ export class DshRuntime implements AgentRuntime {
       throw error;
     }
     const runtime = new DshRuntime(binding.identity, host, host.client,options.diagnostics);
-    runtime.participationInstruction = instructionParticipation('interaction-policy',(options.interaction ?? interactionPolicy).instructions);
+    runtime.participationInstruction = instructionParticipation('interaction-policy', instructions);
     runtime.bindingData = binding.data; runtime.metadata.version = version;
     runtime.gateway = gateway; runtime.modelBridge=modelBridge;
     runtime.forkBridge={...forkBridge,patch:forkPatch};

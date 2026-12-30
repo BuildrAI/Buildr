@@ -3,7 +3,7 @@ import test from 'node:test';
 import { interactionPolicy, blocksExecution } from '../../src/domain/interaction-policy.ts';
 import { apply, inject } from '../../src/executors/dsh/interaction-plugin.ts';
 import { createCodexExecutor } from '../../src/executors/codex/index.ts';
-import { createDshExecutor } from '../../src/executors/dsh/index.ts';
+import { createDshExecutor, dshInstructions } from '../../src/executors/dsh/index.ts';
 import { createQoderExecutor } from '../../src/executors/qoder/index.ts';
 
 test('all built-in executors declare the same Buildr-owned interaction contract', () => {
@@ -59,4 +59,20 @@ test('the default editable prompt appends without replacing the core or losing c
 
 test('all six built-in adapters declare native append support; handshake may narrow runtime support',()=>{
   for(const create of [createCodexExecutor,createDshExecutor,createQoderExecutor,createClaudeExecutor,createQoderCnExecutor,createAntigravityExecutor])assert.equal(create().descriptor.capabilities.systemPrompt?.append,true);
+});
+
+test('only DSH adds shell rules; no compulsory recap with or without a custom prompt', () => {
+  for (const enabled of [false,true]) {
+    const shared = composeInteractionPolicy(coreInteractionPolicy,{...defaultSystemPrompt,enabled,text:'自定义正文'}).instructions;
+    assert.doesNotMatch(shared,/DSH|timeoutMs|run_in_background|中途已说明|最终答复时/);
+    for (const text of [shared,dshInstructions(shared)]) {
+      assert.equal(text.includes('自定义正文'),enabled);
+      assert.match(text,/普通补充不撤销原要求/);
+      assert.match(text,/未知副作用不重放/);
+      assert.match(text,/后台作业/);
+      assert.match(text,/未完成或未确认事项和原因/);
+    }
+    assert.match(dshInstructions(shared),/timeoutMs.*run_in_background.*jobId/);
+    assert.ok(dshInstructions(shared).endsWith(shared));
+  }
 });
