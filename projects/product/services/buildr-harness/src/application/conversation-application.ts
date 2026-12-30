@@ -16,7 +16,7 @@ import { compatibleLeaseConfigurations, modelLeaseIdentity } from '../model-acce
 import { answerAttachmentIds, resolveQuestionAnswer, questionAnswerDisplay, normalizeQuestionCapabilities } from '../domain/question-answer.ts';
 import { normalizeSendDraft } from '../domain/send-draft.ts';
 import { reconcileLegacySupersededRuns } from '../domain/superseded-runs.ts';
-import { blocksExecution, interactionPolicy } from '../domain/interaction-policy.ts';
+import { blocksExecution, composeInteractionPolicy, coreInteractionPolicy, defaultSystemPrompt } from '../domain/interaction-policy.ts';
 import { ConversationAttachments, attachmentRevision, MAX_IMAGE_BYTES, MAX_VISUAL_INPUTS } from './conversation-attachments.ts';
 import type { AttachmentInput, ExecutorRequest, ExecutionRef } from '../contracts.ts';
 import { continuationDraft, continuationPrompt, releasedContinuation, stoppedContinuation } from '../domain/conversation-continuation.ts';
@@ -75,6 +75,11 @@ const MAX_ITEM_BYTES = 1024 * 1024;
 const PAGE_SIZE = 100;
 const PAGE_ROUNDS = 5;
 const MAX_PAGE_BYTES = 4 * 1024 * 1024;
+// Match the complete instructions used to open the runtime, not the default preference.
+const policyDigest = (prompt: StoredParticipant['systemPromptVersion']) => {
+  const policy = composeInteractionPolicy(coreInteractionPolicy, {...defaultSystemPrompt, ...prompt});
+  return `sha256-${createHash('sha256').update(policy.instructions).digest('hex')}`;
+};
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 async function within<T>(work: Promise<T>, milliseconds: number, code: string, signal?: AbortSignal): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1381,7 +1386,7 @@ export class ConversationApplication {
     // context with the original selection and recorded handoff.
     const isolatedContinuation = Boolean(continuingReleased && current?.interrupted &&
       current.executionState === 'unknown' && runtimeTraits?.isolateInterruptedContinuation);
-    const currentPolicyDigest = `sha256-${createHash('sha256').update(interactionPolicy.instructions).digest('hex')}`;
+    const currentPolicyDigest = policyDigest(prompt);
     const policyChangedContinuation = Boolean(
       latest?.contextRef?.data?.supportsResumePolicyUpdate === false
       && typeof latest.contextRef.data.policyDigest === 'string'
@@ -2216,7 +2221,7 @@ export class ConversationApplication {
       const previousGeneration = previousRun?.generation ?? (previousAttempt ? record.runOutcomes?.[previousAttempt.runId]?.generation : undefined);
       const fromContext = previousParticipant?.contextRef?.id;
       const toContext = participant.contextRef!.id;
-      const activePolicyDigest = `sha256-${createHash('sha256').update(interactionPolicy.instructions).digest('hex')}`;
+      const activePolicyDigest = policyDigest(participant.systemPromptVersion);
       const policySessionReplacement = Boolean(
         previousParticipant?.systemPromptVersion?.revision !== participant.systemPromptVersion?.revision || previousParticipant?.contextRef?.data?.supportsResumePolicyUpdate === false
         && typeof previousParticipant.contextRef.data.policyDigest === 'string'

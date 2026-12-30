@@ -264,6 +264,10 @@ test('3.1 & 3.2: interaction policy injection, policy change handling, model/eff
   const resumedWithNewPolicy = sessionsAfterResume.findLast(row => row.method === 'session/resume' && row.sessionId === ctx.id);
   assert.ok(resumedWithNewPolicy);
   assert.match(String(resumedWithNewPolicy.appendPrompt), /新增策略条款 v2/);
+  const fresh = await rtUpdatedPolicy.createContext({cwd:h.cwd,permissionMode:'default'});
+  const freshLog = await h.readFixtureJsonl('fixture-sessions.jsonl');
+  assert.equal(freshLog.find(row=>row.method==='session/new' && row.sessionId===fresh.id)?.appendPrompt,
+    `${interactionPolicy.instructions}\n新增策略条款 v2`);
   await rtUpdatedPolicy.close();
 
   await h.setControl({ scenario: 'no-prompt-append' });
@@ -280,6 +284,11 @@ test('3.1 & 3.2: interaction policy injection, policy change handling, model/eff
       && err.code === 'agent_context_policy_changed'
       && /本轮将开启新的 Antigravity 会话/.test(err.message),
   );
+  const replacement = await rtNoAppend2.createContext({cwd:h.cwd, permissionMode:'default'});
+  const log = await h.readFixtureJsonl('fixture-sessions.jsonl');
+  assert.equal(log.find(row=>row.method==='session/new' && row.sessionId===replacement.id)?.appendPrompt,null);
+  assert.equal(rtNoAppend2.capabilities.systemPrompt?.append,false);
+  await rtNoAppend2.resumeContext({contextRef:replacement,cwd:h.cwd,permissionMode:'default'});
 });
 
 test('Antigravity groups native variants and uses the same series on consecutive turns', async t => {
