@@ -45,3 +45,10 @@ export function windowsEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   selected.PATH = env.PATH || env.Path || '';
   return selected;
 }
+
+/** macOS keeps native controls centered in the 44px product bar. */
+export function titleBarOptions(platform = process.platform) {
+  return platform === 'darwin'
+    ? {titleBarStyle: 'hidden' as const, trafficLightPosition: {x: 14, y: 15}}
+    : {};
+}

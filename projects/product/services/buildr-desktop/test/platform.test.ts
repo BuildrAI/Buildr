@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { desktopPaths, windowsEnvironment } from '../platform.ts';
+import { desktopPaths, titleBarOptions, windowsEnvironment } from '../platform.ts';
 
 test('Windows paths retain spaces and Unicode and keep state outside the package', () => {
   const user = 'C:\\Users\\小 陈';
@@ -56,4 +56,10 @@ test('Setup 交接前重新检查文件、安装目录和后台记录', async (t
   rmSync(record);
   writeFileSync(file, 'changed');
   await assert.rejects(launchSetup(file, hash, record), /已变化/);
+});
+
+test('only macOS integrates native controls into the product bar', () => {
+  assert.deepEqual(titleBarOptions('darwin'), {titleBarStyle: 'hidden', trafficLightPosition: {x:14,y:15}});
+  assert.deepEqual(titleBarOptions('win32'), {});
+  assert.deepEqual(titleBarOptions('linux'), {});
 });

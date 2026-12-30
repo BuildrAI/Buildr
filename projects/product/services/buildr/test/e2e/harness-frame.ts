@@ -367,7 +367,7 @@ try{
  assert.equal(await gear.getAttribute('aria-pressed'),'true');
  assert.equal(await gear.evaluate(node=>node.classList.contains('is-active')),true,'Development 专注设置态导轨设置图标保持高亮');
  assert.equal(await rail.locator('.ac-all-conversations').evaluate(node=>node.classList.contains('is-active')),false,'Development 专注设置态导轨对话列表不高亮');
- assert.equal(await rail.locator('.ac-current-conversation').evaluate(node=>node.classList.contains('is-active')),false,'Development 专注设置态导轨当前对话不高亮');
+ assert.equal(await rail.locator('.ac-current-conversation').count(),0,'智能体不提供当前对话气泡');
  assert.equal(await frame.locator('.ac-focus-history-pane').isVisible(),false,'专注全屏设置隐藏左侧对话列表');
  await rail.evaluate(async (node:HTMLElement)=>{await Promise.all(node.getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>{})));await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));});
  if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-focus-settings.png')});
@@ -376,8 +376,8 @@ try{
  assert.equal(await frame.locator('.ac-focus-history-pane').isVisible(),true,'退出设置恢复对话列表');
  assert.equal(await input.inputValue(),'设置往返保留的草稿');
  await gear.click();await settings.waitFor();
- await rail.locator('.ac-current-conversation').click();await settings.waitFor({state:'hidden'});
- assert.equal(await page.locator('.development-harness-frame.is-full').isVisible(),true,'设置态点击当前对话返回对话而不收起面板');
+ await rail.locator('.ac-all-conversations').click();await settings.waitFor({state:'hidden'});
+ assert.equal(await page.locator('.development-harness-frame.is-full').isVisible(),true,'设置态点击列表不收起面板');
  await quota.hover();await preview.waitFor();await quota.click();await settings.waitFor();
  assert.equal(await settings.locator('.ac-focus-settings-nav').getByRole('button',{name:'模型',exact:true}).getAttribute('aria-current'),'page');
  await settings.getByText('账号与额度',{exact:true}).waitFor();
@@ -391,9 +391,18 @@ try{
  assert.equal(await group.locator('.ac-history-group-toggle').getAttribute('aria-expanded'),'false');
  assert.equal(await frame.locator('#agent-conversation-panel').getAttribute('data-conversation-id'),null);
 
- await frame.locator('.ac-collapsed-rail .ac-current-conversation').click();
+ await input.fill('列表开合不丢草稿');
+ const retainedInput=await input.elementHandle();
+ const listToggle=rail.locator('.ac-all-conversations');
+ await listToggle.click();
+ await listToggle.click();
+ await frame.locator('.ac-focus-history-pane').waitFor({state:'visible'});
+ assert.ok(await retainedInput?.evaluate(node=>node.isConnected));
+ assert.equal(await input.inputValue(),'列表开合不丢草稿');
+ await input.fill('');
+ await listToggle.click();
  await frame.locator('.ac-focus-history-pane').waitFor({state:'hidden'});
- assert.equal(await page.locator('.development-harness-frame.is-full').isVisible(),true,'clicking current conversation rail exits history view without collapsing focus panel');
+ assert.equal(await page.locator('.development-harness-frame.is-full').isVisible(),true,'clicking history rail exits history view without collapsing focus panel');
 
  // Rendered Mermaid diagrams in stream fit proportionally without scrollbars and open in Development top-level fullscreen modal in the same page.
  const mermaidRoute=`**/api/v1/workspaces/${initialWorkspaceId}/agent-conversations/${conversation.id}`;
@@ -942,7 +951,12 @@ async function assistantJourney(url: string, scope: string) {
     await page.setViewportSize({width:1000,height:845});
     await historyPane.waitFor({state:'hidden'});
     await input.waitFor();
+    const assistantInput=await input.elementHandle();
     await historyToggle.click();
+    await page.locator('[data-floating-history=true] > .ac-history').waitFor();
+    assert.ok(await input.isVisible());
+    assert.equal(await input.inputValue(),'补充核查说明');
+    assert.ok(await assistantInput?.evaluate(node=>node.isConnected));
     await page.getByRole('button',{name:'返回当前对话',exact:true}).click();
     await page.setViewportSize({width:390,height:845});
     await historyPane.waitFor({state:'hidden'});

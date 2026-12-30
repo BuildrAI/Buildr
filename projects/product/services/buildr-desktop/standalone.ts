@@ -9,7 +9,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { verify } from './runtime.ts';
-import { desktopPaths, windowsEnvironment } from './platform.ts';
+import { desktopPaths, titleBarOptions, windowsEnvironment } from './platform.ts';
 import { localPage, localResponse, pageRoot, type Backend } from './local-page.ts';
 import {
   STARTUP_LOG_URL,
@@ -362,6 +362,7 @@ else {
     }
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     win = new BrowserWindow({
+      ...titleBarOptions(),
       ...(windows ? { icon: path.join(source, 'resources/installation/launcher/Buildr.ico') } : {}),
       width: 1440,
       height: 920,

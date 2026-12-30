@@ -1,6 +1,6 @@
 .development-work-environment-shell{height:100dvh;min-height:0;min-width:0;overflow:hidden}
 .app-shell .topbar-identity{display:flex;align-items:center;gap:inherit;min-width:0}
-.app-shell.development-work-environment-shell > .development-topbar{display:flex;min-height:48px;z-index:21;flex-wrap:nowrap}
+.app-shell.development-work-environment-shell > .development-topbar{display:flex;min-height:44px;height:44px;box-sizing:border-box;z-index:21;flex-wrap:nowrap}
 .development-topbar .topbar-identity{align-self:stretch}
 .development-topbar .topbar-actions{min-width:0}
 /* The full preview identity remains on the status element; it must not displace the mode tabs. */
@@ -100,4 +100,27 @@
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar #open-agent-action { padding-inline: 8px; }
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar #open-agent-action > span:not(.ant-btn-icon) { display: none; }
   .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar #open-agent-action .anticon { font-size: var(--icon-size-regular); }
+}
+
+/* Keep window dragging separate from navigation hit targets. */
+.app-shell.development-work-environment-shell > .development-topbar[data-native-titlebar=mac] {
+  padding-inline-start: 88px;
+  -webkit-app-region: drag;
+}
+.development-topbar[data-native-titlebar] :is(a, button, input, [role=button], .topbar-actions, .preview-identity) {
+  -webkit-app-region: no-drag;
+}
+.development-topbar .workspace-switcher strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+@media(min-width: 1051px) {
+  .app-shell.development-work-environment-shell:not(.is-workspace-only) > .development-topbar {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  }
+  .development-topbar .topbar-actions { justify-self:end }
+  .development-topbar .workspace-switcher { min-width:0 }
+  .development-topbar .workspace-switcher .context-label { display:none }
+  .development-topbar .development-mode-navigation { align-self:center; background:var(--soft-sidebar,#f3f5f6); padding:2px; border-radius:8px }
+  .development-topbar .development-mode-navigation::after { display:none }
+  .development-topbar .development-mode-navigation > button { height:28px; border:0; border-radius:6px; padding-inline:18px }
+  .development-topbar .development-mode-navigation > button[aria-current=page] { background:var(--soft-surface); color:var(--soft-primary); box-shadow:0 1px 3px #172d4020 }
 }

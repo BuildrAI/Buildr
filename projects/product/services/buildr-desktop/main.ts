@@ -1,3 +1,4 @@
+import { titleBarOptions } from './platform.ts';
 import {bindBrowserFiles} from './file-handoff.ts';
 import {app, BrowserWindow, Menu, dialog, shell} from 'electron';
 import {execFile, spawn} from 'node:child_process';
@@ -66,6 +67,7 @@ function openExternal(value: string) {
 
 function createWindow() {
   const win = new BrowserWindow({
+    ...titleBarOptions(),
     width: 1440, height: 920, minWidth: 860, minHeight: 580, show: false,
     backgroundColor: '#f7f8fa', title: app.name,
     webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true,

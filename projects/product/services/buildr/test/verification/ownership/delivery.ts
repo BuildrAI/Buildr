@@ -15,6 +15,8 @@ export default {
       "services/buildr-desktop/distribution.ts",
       "services/buildr-desktop/platform.ts",
       "services/buildr-desktop/setup.nsi",
+      "services/buildr-desktop/main.ts",
+      "services/buildr-desktop/file-preload.cjs",
       "services/buildr-desktop/standalone.ts",
       "services/buildr-desktop/update.ts",
       "services/buildr-desktop/windows-*.ts",

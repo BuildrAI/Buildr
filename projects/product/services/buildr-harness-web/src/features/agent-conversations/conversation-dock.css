@@ -45,3 +45,9 @@
 
 .ac-quota-entry.ant-btn{margin-top:auto;flex-shrink:0}
 .ac-quota-entry+.ac-account-settings.ant-btn{margin-top:3px}
+
+.ac-panel[data-floating-history=true] > .ac-history {
+  position:absolute; inset:0 auto 0 0; z-index:5;
+  width:min(320px, 88%); background:var(--soft-surface,#fff);
+  box-shadow:4px 0 16px #172d4020;
+}

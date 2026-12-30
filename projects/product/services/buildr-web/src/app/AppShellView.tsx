@@ -45,7 +45,6 @@ export function AppShellHeader({isGlobal,primaryNavigation='top',developmentTopb
             </span>
           ) : null}
 
-          {modeNavigation}
             <Dropdown overlayClassName="workspace-switcher-popup" menu={{ items: workspaceMenuItems }} trigger={['click']}>
               <button type="button" className="workspace-switcher" aria-label="切换工作空间" aria-describedby="shell-workspace-name">
                 <span className="context-label">工作空间</span>
@@ -57,8 +56,10 @@ export function AppShellHeader({isGlobal,primaryNavigation='top',developmentTopb
             </Dropdown>
           </>;
   return (
-        <header className={"topbar" + (useDevelopmentTopbar ? " development-topbar" : "")} ref={headerRef}>
+        <header className={"topbar" + (useDevelopmentTopbar ? " development-topbar" : "")} ref={headerRef}
+          data-native-titlebar={useDevelopmentTopbar && typeof window !== 'undefined' && 'buildrMacTitleBar' in window ? 'mac' : undefined}>
           {useDevelopmentTopbar ? <div className="topbar-identity">{identity}</div> : identity}
+          {modeNavigation}
           {!isGlobal && primaryNavigation === 'top' ? <nav className="top-nav" aria-label="主导航">
             <Link to={workbenchHref} data-area="workbench" aria-current={area === 'workbench' ? 'page' : undefined} className={area === 'workbench' ? 'active' : ''}
               >工作台</Link>

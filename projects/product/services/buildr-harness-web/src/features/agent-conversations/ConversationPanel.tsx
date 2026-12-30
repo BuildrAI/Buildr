@@ -116,6 +116,9 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const effectivePanelWidth=!threePaneWorkspaceOpen&&threePane?.panelWidth&&threePane.panelWidth>0?threePane.panelWidth:panelWidth;
   const canSplitHistory=threePaneWorkspaceOpen?Boolean(threePane?.canSplitHistory):canSplitFocusHistory(effectivePanelWidth,viewportWidth);
   const focusSplit=Boolean(context.full&&!embedded&&canSplitHistory);
+  // Narrow agent history floats above the thread instead of replacing it.
+  const floatingHistory=composition.modeSwitchInHost===true && context.full && !embedded && !focusSplit && context.view==='history';
+  const keepThread=focusSplit || floatingHistory;
   const effectiveHistoryMinWidth=threePaneWorkspaceOpen?threePane!.historyMinWidth:FOCUS_HISTORY_MIN_WIDTH;
   const effectiveHistoryDefaultWidth=threePaneWorkspaceOpen?threePane!.defaultHistoryWidth:FOCUS_HISTORY_DEFAULT_WIDTH;
   const historyMaxWidth=threePaneWorkspaceOpen?threePane!.historyMaxWidth:focusHistoryMaxWidth(effectivePanelWidth);
@@ -331,10 +334,10 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       context.setView('conversation');
     hadSurfaceSplit.current = !!(focusSplit && workSurface?.active && context.view==='history');
   },[composition.modeSwitchInHost,embedded,canSplitHistory,context.setHistoryFits,focusSplit,workSurface?.active,context.full,context.view,context.setView]);
-  const showSurface = workSurface?.active && (context.full || workSurface.displayInSidebar) && !showFocusSettings && (context.view !== 'history' || focusSplit);
+  const showSurface = workSurface?.active && (context.full || workSurface.displayInSidebar) && !showFocusSettings && (context.view !== 'history' || keepThread);
   const showThread = showSurface && workSurface?.thread && chat?.workspaceId === workSurface.thread.workspaceId && chat?.id === workSurface.thread.conversationId;
   const threadSlot = showSurface ? workSurface?.threadSlot ?? null : null;
-  const conversationVisible=(!showSurface || !!showThread)&&!showFocusSettings&&isConversationViewVisible(context.open,context.view,focusSplit);
+  const conversationVisible=(!showSurface || !!showThread)&&!showFocusSettings&&isConversationViewVisible(context.open,context.view,keepThread);
   useLayoutEffect(()=>{const node=stream.current;if(!node?.getClientRects().length)return;if(bottom.current)earlier.followLayout();else{node.scrollTop=readPosition.current;earlier.remember();}setAtBottom(bottom.current);},[portalTarget,threadSlot,showThread,context.view,focusSplit,context.open]);
   const hasMessageList=Boolean(chat?.entries.length)&&!context.loading;
   useEffect(()=>{
@@ -1004,7 +1007,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
             menu={{items:[
             ...(onReturnToHost?[{key:'return-to-host',label:'返回 DSH'},{type:'divider' as const}]:[]),
             ...(onCreateChild?[{key:'create-child',label:'创建子对话',icon:<PlusOutlined aria-hidden/>},{type:'divider' as const}]:[]),
-            ...(!standalone?[
+            ...(!standalone && !(composition.modeSwitchInHost && context.full)?[
               {key:'collapse',label:'收起对话'},
               ...(!composition.modeSwitchInHost?[{key:'full',label:context.full?'恢复分屏':'专注对话'}]:[]),
               ...(!composition.modeSwitchInHost || (!context.full && viewportWidth > HARNESS_MOBILE_BREAKPOINT) ? [{key:'side',label:composition.modeSwitchInHost
@@ -1047,7 +1050,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     if(drag.moved&&threePaneWorkspaceOpen)threePane?.onResizeHistory(drag.latest,true);
     threePane?.onHistoryDragChange?.(false);
   };
-  const panel=<section id={panelId} className={'ac-panel'+(context.full?' is-full':'')+(historyResizing?' is-resizing':'')+(embedded?' ac-child-panel':'')} aria-label={embedded?'子对话':'内部对话'} data-dock={context.side} data-conversation-id={chat?.id} data-can-split-history={canSplitHistory?'true':'false'} data-three-pane={focusSplit&&threePaneWorkspaceOpen?'true':undefined}>
+  const panel=<section id={panelId} className={'ac-panel'+(context.full?' is-full':'')+(historyResizing?' is-resizing':'')+(embedded?' ac-child-panel':'')} aria-label={embedded?'子对话':'内部对话'} data-dock={context.side} data-conversation-id={chat?.id} data-floating-history={floatingHistory || undefined} data-can-split-history={canSplitHistory?'true':'false'} data-three-pane={focusSplit&&threePaneWorkspaceOpen?'true':undefined}>
     {context.view==='history'&&!focusSplit&&<ConversationHistory workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} hiddenBySettings={showFocusSettings}
       headerAction={onReturnToHost&&<><Dropdown trigger={['click']} menu={{items:[{key:'return-to-host',label:'返回 DSH'}],onClick:onReturnToHost}}><Button type="text" icon={<EllipsisOutlined/>} aria-label="更多对话操作" title="更多"/></Dropdown>{headerAction}</>}/>}
     {focusSplit&&context.view==='history'&&<>
@@ -1086,7 +1089,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       threadSlot,
     )}
     {(() => {
-      const conversationSplit = <div className="ac-conversation-split" hidden={!!showSurface&&!showThread||showFocusSettings||context.view==='history'&&!focusSplit}>
+      const conversationSplit = <div className="ac-conversation-split" hidden={!!showSurface&&!showThread||showFocusSettings||context.view==='history'&&!keepThread}>
     <div className="ac-conversation-view">
       {!standalone&&threadHeader}
       {chat?.childOf&&<div className="ac-child-origin"><span title={chat.childOf.title}>背景来自「{chat.childOf.title}」 · {new Date(chat.childOf.createdAt).toLocaleString()}</span><span>仅继承创建时背景；后续按你的新要求独立处理。</span></div>}
