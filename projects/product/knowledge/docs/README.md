@@ -16,7 +16,7 @@
 
 | 你要解决的问题 | 按需参考 |
 | --- | --- |
-| Buildr 将怎样支持不同专业工作环境？第一阶段先做什么？ | [Buildr 产品与架构方向：从智能体协作到领域工作台](../../docs/plans/agent-build-workbench.md)（ABW 规划）：两种模式、工作空间、插件边界和五阶段路线。 |
+| Buildr 将怎样支持不同专业工作环境？第一阶段先做什么？ | [Buildr 产品与架构方向：从智能体协作到领域工作台](../../docs/plans/agent-build-workbench.md)：两种模式下如何选择工作空间、领域工作台与插件边界、五阶段路线。 |
 | 怎样接续工作、判断成果并保留方法？ | [从讨论到交付](architecture/task-system.md) · [技能（Skill）体系](architecture/buildr-skill-system.md) · [知识维护](architecture/knowledge-maintenance.md) |
 | 普通对话和助手怎么选？什么时候自己接手，什么时候交出去？ | [Buildr Agent Bot：一个助手，多个目标](flows/development-bot-handoff.md) |
 | 怎样进入深度讨论？什么会回到主聊？交办后怎么改口？ | [Agent Bot V2：交办后改口，助手怎样接着做？](flows/agent-bot-v2.md) |

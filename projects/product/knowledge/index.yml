@@ -128,7 +128,7 @@ documentSections:
       - location: scope
         path: docs/plans/agent-build-workbench.md
         title: "Buildr 产品与架构方向：从智能体协作到领域工作台"
-        summary: "ABW 演进规划：两种工作模式与单、多工作空间，五阶段路线；先统一工作模式与工作台框架，再梳理领域能力和插件边界。"
+        summary: "Buildr 演进规划：按模式选择工作范围与跨空间聚合条件，五阶段路线；先统一工作模式与工作台框架，再梳理领域能力和插件边界。"
       - location: scope
         path: knowledge/docs/architecture/external-connections.md
         title: "外部系统连接"
@@ -298,7 +298,7 @@ objects:
   - id: product-direction
     parent: product-overview
     title: 产品与架构方向（规划）
-    summary: 理解 ABW 的双向协作、领域工作台与插件边界，以及先统一工作现场再拆分领域能力的理由。
+    summary: 理解智能体与工作台的双向协作、领域工作台与插件边界，以及先统一工作现场再拆分领域能力的理由。
   - id: system-structure
     title: 系统组成
     summary: 从业务目标与实现的关系、可复用工作方法两条线理解 Buildr 的主要组成。
