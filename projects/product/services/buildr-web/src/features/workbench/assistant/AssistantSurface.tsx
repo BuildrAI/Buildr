@@ -1097,9 +1097,12 @@ function Assistant({
                       {event.reference.files.join('、')}
                     </button>
                   )}
+                  {event.processing && <small role="status">正在处理本条要求…</small>}
+                  {event.executionQuote && <button type="button" className="bot-quote" disabled={!state.jobs.some(j=>j.id===event.task)}
+                    onClick={()=>openTask(state.jobs.find(j=>j.id===event.task))}>你 · 执行对话：{event.executionQuote}</button>}
                   {(event.quote || event.quoteId) && (
                     <button type="button" className="bot-quote" title="定位原消息" onClick={() => locate({ id: event.quoteId ?? '' })}>
-                      你：{event.quote || '附件消息'}
+                      你：{quoteSummary(events, event)}
                     </button>
                   )}
                   <div className="bubble-content">
@@ -1634,4 +1637,10 @@ function Assistant({
       </Drawer>
     </div>
   );
+}
+
+function quoteSummary(events: readonly {id:string;text:string;reference?:{text:string};fileName?:string}[], event:{quoteId?:string;quote?:string}) {
+  const source = events.find(m=>m.id===event.quoteId);
+  const text = event.quote || source?.text.slice(0,160) || source?.fileName || '查看原消息';
+  return source?.reference?.text ? `${text} · ${source.reference.text.slice(0,80)}` : text;
 }

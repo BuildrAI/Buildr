@@ -56,6 +56,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           body TEXT NOT NULL, PRIMARY KEY(task,conversation,run));
         CREATE TABLE IF NOT EXISTS assistant_reports(task TEXT, conversation TEXT, run TEXT,
           message TEXT REFERENCES messages(id) ON DELETE CASCADE, PRIMARY KEY(task,conversation,run,message));
+        CREATE TABLE IF NOT EXISTS relay_results(run TEXT PRIMARY KEY, message TEXT UNIQUE, basis TEXT, result TEXT);
         CREATE TABLE IF NOT EXISTS goal_turns(task TEXT, version INTEGER, stage TEXT, basis TEXT, run TEXT, result TEXT,
           PRIMARY KEY(task,version,stage,basis));
         CREATE TABLE IF NOT EXISTS assistant_metrics(at INTEGER NOT NULL, body TEXT NOT NULL);
@@ -463,12 +464,13 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     view(before?: number) {
       return use(false, (db) => {
         const rows = db
-          .prepare('SELECT seq,body FROM messages WHERE seq<? ORDER BY seq DESC LIMIT 101')
+          .prepare('SELECT seq,body,pending FROM messages WHERE seq<? ORDER BY seq DESC LIMIT 101')
           .all(before ?? Number.MAX_SAFE_INTEGER);
         const messages = rows
           .slice(0, 100)
           .reverse()
-          .map((row) => ({ ...decode<Event>(row), seq: Number(row.seq) }));
+          .map((row) => ({ ...decode<Event>(row), seq: Number(row.seq),
+            ...(row.pending ? { processing: true } : {}) }));
         return {
           messages,
           earlier: rows.length > 100,
@@ -534,6 +536,20 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     },
     // Commit before crossing the process boundary. A crash after this point
     // is ambiguous, never proof that a new turn may be sent.
+    returnedDecision(event: Event) {
+      if (lane !== 'decision' || !event.inFlight) return;
+      return use(false,db=>{
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='relay_results'").get()) return;
+        return db.prepare('SELECT basis,result FROM relay_results WHERE run=? AND message=?').get(event.inFlight!,event.id) as {basis:string;result:string}|undefined;
+      });
+    },
+    rememberDecision(event: Event, basis:string, result:string) {
+      if (lane !== 'decision' || !event.inFlight || event.steering) return;
+      use(true,db=>{
+        const row = db.prepare(`SELECT 1 FROM messages WHERE pending=1${queue} AND id=? AND json_extract(body,'$.inFlight')=? AND json_extract(body,'$.steering') IS NULL`).get(event.id,event.inFlight!);
+        if (row) db.prepare('INSERT INTO relay_results VALUES(?,?,?,?)').run(event.inFlight!,event.id,basis,result);
+      });
+    },
     claimGeneration(expected: number, events: Event[], run: string) {
       requireThat(lane === 'answer' || lane === 'decision', '只能登记答复或决策轮。');
       const claimed = use(true, db => {
@@ -568,6 +584,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       note?: Partial<Event> & { text: string },
       held: Job[] = [],
       multiGoal = false,
+      dependencies?: ReadonlySet<string>,
     ) {
       return use(true, (db) => {
         // Only an explicitly independent new goal has no receipt dependencies.
@@ -577,7 +594,13 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           requireThat(lane === 'decision' && done && events.length === 1 && event?.inFlight &&
             !event.steering && !event.control && !event.input?.goal && !event.input?.task &&
             !held.length && !multiGoal && !note, '独立分工的转述范围已变化。', 409);
-        } else if (stamp(db) !== expected) return false;
+        } else if (stamp(db) !== expected) {
+          // A returned, tool-free assignment can survive other goals' receipts.
+          // Never relax the guard for controls, restores or unscoped decisions.
+          if (lane !== 'decision' || !dependencies?.size || !done || note || !events.every(e => e.inFlight)) return false;
+          const changes = db.prepare("SELECT DISTINCT json_extract(body,'$.goal') AS goal FROM assistant_receipts WHERE rowid>?").all(expected);
+          if (!changes.length || changes.some(r => typeof r.goal !== 'string' || dependencies.has(r.goal))) return false;
+        }
         requireThat(events.every(e => e.role === 'user'), '只能处理用户输入。');
         if (note) checkAnswer(note);
         // work() can mutate the independent goal store. Check every pending
@@ -623,6 +646,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
             '消息已处理。',
             409,
           );
+        if (lane === 'decision' && clearClaim) for (const e of events)
+          if (e.inFlight) db.prepare('DELETE FROM relay_results WHERE run=? AND message=?').run(e.inFlight,e.id);
         for (const job of created) save(db, job);
         if (note) append(db, note);
         return true;

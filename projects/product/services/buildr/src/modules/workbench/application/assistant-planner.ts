@@ -11,11 +11,11 @@ import {
   type GoalLifecycleMode,
 } from './assistant-lifecycle.ts';
 import { loadGoalCloseoutRules } from './assistant-rules.ts';
-import { batchOf, context, payload, rules, plan, restoreRules, goalStateNext, goalStateOf, type GoalState } from './assistant-context.ts';
+import { batchOf, context, fitHistory, payload, rules, plan, restoreRules, goalStateNext, goalStateOf, type GoalState } from './assistant-context.ts';
 export { goalStateOf, type GoalState } from './assistant-context.ts';
 import { assistantWindows } from './assistant-window.ts';
 import { isGoalHint } from '../domain/assistant.ts';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { CatalogModel } from '@buildr-ai/buildr-harness';
 import type { AssistantPort, Event, Goals, Input, Job } from './assistant-contract.ts';
 import { choice, diagnostic, generate, modelBudget, requireThat } from './assistant-contract.ts';
@@ -343,7 +343,8 @@ async function processWork(
     });
     return;
   }
-  if (store.lane && !first.control && recoverGeneration(store, stamp, events)) return;
+  const returned = !first.control && batch.length === 1 ? store.returnedDecision(first) : undefined;
+  if (!returned && store.lane && !first.control && recoverGeneration(store, stamp, events)) return;
   if (first.control) {
     return settleControl(store, goals, control, first, stamp, next => {
       const job = store.get(next.id);
@@ -385,23 +386,50 @@ async function processWork(
     const split = continuous && !first.operation && !input.goal && !input.task && !input.previousTasks && !input.material && !input.file &&
       !input.files && !input.replyTo && input.mode === 'auto' && !!input.executor;
     const protocol = split ? '多条 current（含追加）若分别是独立新目标，改用 {"decisions":[{"events":["消息id"],"scope":"空间ID","title":"目标","work":"分工与预期"}]}，逐项覆盖本批所有 id，不能遗漏或重复，也不能据此续办或控制。scope 取自 scopes，按 workspaceNames 对应，不能要求用户提供内部 ID。其他情况用原格式。\n' : '';
+    const quick = continuous && batch.length === 1 && !later.length && input.mode === 'auto' &&
+      input.executor && input.replyTo && !first.lastError && !first.operation && !input.material && !input.discussion &&
+      !input.files && !input.file && !input.attachmentIds && !input.previousTasks && !first.reference?.files.length;
     const donePlanning = port.activity?.('decision');
+    const checked = checkpoint(port, store, stamp, batch);
+    const durable: AssistantPort = !continuous || batch.length !== 1 || first.operation ? checked : {
+      ...checked,
+      reusedTurn: () => !!returned,
+      async generate(request) {
+        const basis = createHash('sha256').update(JSON.stringify([input.assistant, input.executor,
+          request.accountId,request.expectedIdentity,request.modelId,request.restricted?.visibility,request.prompt])).digest('hex');
+        if (returned) {
+          requireThat(returned.basis === basis, '决策返回后工作依据已变化，未派发。', 409);
+          return returned.result;
+        }
+        const result = await checked.generate(request);
+        if (batch.length === 1 && !first.steering) {
+          const parsed = jsonResult(result);
+          if ((parsed?.confirmedGoal || (Array.isArray(parsed?.actions) && parsed.actions.length)) && !parsed.control && !parsed.restore && !parsed.lifecycles?.length)
+            store.rememberDecision(first, basis, result);
+        }
+        return result;
+      },
+    };
     const raw = jsonResult(
       (await generate(
-        checkpoint(port, store, stamp, batch),
+        durable,
         model,
         input.assistant,
         'decision',
-        session => {
+        session => fitHistory(decision.data, modelBudget(model), () => {
           const closeout = loadGoalCloseoutRules();
           const full = rules + '\n' + plan + '\n' + decision.stateRule + closeout + '\n' +
             (decision.data.restorable ? restoreRules : '');
           const data = payload(decision.data, continuous && session && !first.lastError);
+          if (quick) {
+            const shortcut = '若本条明确确认一项活动目标的普通实施、状态不变，优先只返回 {"confirmedGoal":"已有目标ID","task":"续办任务ID，新分工用空串","scope":"空间ID","work":"分工及限制"}。须按引用核实对象，优先接续，不能用于收尾、控制、讨论或授权不明。其他情况按完整协议。\n';
+            if (Buffer.byteLength(full + shortcut + data) <= modelBudget(model)) return full + shortcut + data;
+          }
           if (!simple) return full + protocol + data;
           const format = standaloneFormat(decision.data);
           const prompt = (decision.revisions.size ? full : initialPlan + '\n') + format + '\n' + protocol + data;
           return Buffer.byteLength(prompt) <= modelBudget(model) ? prompt : full + data;
-        },
+        }),
         decision.imageDataUrls,
         decision.channel, 'decision', { visibility: decision.visibility, incremental: continuous && !first.lastError },
       ).finally(donePlanning)).raw,
@@ -438,10 +466,19 @@ async function processWork(
     }
     // Expand into the ordinary validation/commit path. Nothing supplied by the
     // model can replace the original instruction, executor or pending run.
-    const result = standalone ? { actions: [{
+    let result = standalone ? { actions: [{
       kind: 'new', scope: raw.standalone === 1 ? decision.data.scopes[0] : raw.standalone,
       title: raw.title, taskTitle: raw.title, expected: raw.work, brief: raw.work,
     }] } : raw;
+    if (raw && Object.hasOwn(raw,'confirmedGoal')) {
+      const target = decision.revisions.has(raw.confirmedGoal) ? goals.read(raw.confirmedGoal) : undefined;
+      requireThat(quick && !first.steering && batch.length === 1 && target && goalStateOf(target) === 'active' && target.revision === decision.revisions.get(target.id) &&
+        target.status === 'active' && typeof raw.task === 'string' && Object.keys(raw).length === 4 &&
+        typeof raw.scope === 'string' && typeof raw.work === 'string', '请按当前目标和原始要求返回完整分工。');
+      result = { actions: [{kind:raw.task ? 'continue':'new', task:raw.task, goal:target.id, scope:raw.scope,
+        title:target.title, expected:raw.work, brief:raw.work}], instructionIds:[first.id],
+        state:[{goal:target.id,revision:target.revision,next:'active'}] };
+    }
     for (const added of batch.slice(1)) {
       if (!events.some(e => e.id === added.id)) events.push(added);
     }
@@ -719,8 +756,12 @@ async function processWork(
         scopes: input.scopes, quoteId: first.id, quote: first.text.slice(0, 160),
         text: '本条未派发执行。若需修改多个目标，请分别在对应目标中补充要求。' };
     }
+    const replanned = !!first.lastError;
     delete first.lastError;
-    store.batch(
+    const dependencies = new Set([...decisionTargets, ...held.map(j => j.goal)]);
+    if (decision.focus) dependencies.add(decision.focus);
+    for (const e of batch) if (e.input?.goal) dependencies.add(e.input.goal);
+    const savedDecision = store.batch(
       standalone ? 'standalone' : stamp,
       batch,
       true,
@@ -761,7 +802,19 @@ async function processWork(
       },
       clarification,
       held,
+      false,
+      result.actions.length && decisionTargets.size && !later.length ? dependencies : undefined,
     );
+    if (!savedDecision && store.lane === 'decision' && first.inFlight) {
+      // No work callback ran. Replan a known return once against fresh evidence;
+      // a lost claim cannot be cleared by another handler.
+      const retry = !replanned && !first.steering;
+      first.lastError = '执行依据已更新，请按最新回执重新核对。';
+      store.batch(store.inbox().stamp, batch, !retry, () => [], retry ? undefined : {
+        role: 'notice', visible: true, quoteId: first.id, quote: first.text.slice(0,160),
+        text: '执行依据已变化，本次要求未派发。请核对最新结果后再交办。',
+      });
+    }
   } catch (error) {
     await planFailure(store, port, stamp, batch, error, activeModel, answer);
   }

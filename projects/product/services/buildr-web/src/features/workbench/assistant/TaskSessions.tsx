@@ -25,7 +25,7 @@ function TaskGoal({ job, inspect }: { job: Job; inspect(id: string): void }) {
 function TaskState({ job }: { job: Job }) {
   const waiting = !job.archived && !job.cancelled && !job.replacedBy && !job.stopping && !job.paused && job.requests.length;
   const status = job.archived ? 'archived' : job.stopping ? 'stopping' : job.paused ? 'paused' : waiting ? 'waiting' : job.phase;
-  const label = waiting ? `${waiting} 待处理` : status === 'blocked' ? '需核对' : phase(job);
+  const label = waiting ? `${waiting} 待处理` : status === 'blocked' && !job.reviewInterrupted ? '需核对' : phase(job);
   return <span className="bot-task-state" title={phase(job)} data-phase={status}>
     {label}
   </span>;

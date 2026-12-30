@@ -29,9 +29,10 @@ type Generate = AssistantPort['generate'];
 export function botSessions(instance: string, decisions: AssistantStore, signal: AbortSignal) {
   const decide = decisionLoop(instance, decisions, signal);
   const answer = openRestrictedSession(instance, 'answer', signal);
+  const overlap = openRestrictedSession(instance, 'answer', signal);
   const report = openRestrictedSession(instance, 'answer', signal);
   const tails = new Map<ReturnType<typeof openRestrictedSession>, Promise<void>>();
-  function bind(port: AssistantPort, background = false): AssistantPort {
+  function bind(port: AssistantPort, background = false, secondary = false): AssistantPort {
     let scope: string | undefined;
     let join: Parameters<NonNullable<AssistantPort['onJoin']>>[0] | undefined;
     let currentReview: (() => boolean) | undefined;
@@ -56,7 +57,7 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
       if (request.conversationId.startsWith('assistant:decision:'))
         return decide({ request: bound, start, batch, canSteer, review: currentReview, budget, scope, join });
       if (!request.restricted) return start(bound);
-      const session = background ? report : answer;
+      const session = background ? report : secondary ? overlap : answer;
       const prior = tails.get(session);
       const gate = Promise.withResolvers<void>();
       tails.set(session, gate.promise);

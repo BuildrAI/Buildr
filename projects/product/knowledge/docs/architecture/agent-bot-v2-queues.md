@@ -68,9 +68,11 @@ sequenceDiagram
 | --- | --- |
 | 正在复核 A，C 交回翻译结果 | 复核看 A 自己的回执序号。C 的回执本身不会让 A 的判断过期。 |
 | 正在复核 A，A 又交回手机端结果 | 原来“手机端缺证据”的依据变了，要结合新回报判断，不能照旧补派。 |
-| 正在安排 B，C 交回翻译结果 | 只有决策明确选择、宿主核准的独立新目标和单项分工（`standalone`），才可以不依赖旧回执；原转述、范围和执行条件仍要核实。 |
-| 你说“接着刚才的做”，或引用已有任务 | 不能把它当独立新交办。涉及旧工作的普通决策仍保守检查回执变化。 |
+| 正在安排 B，C 交回翻译结果 | 独立新目标可不依赖旧回执。已有目标的普通分工在写入时核对新增回执，只有与本批作用目标、指定范围和搁置任务均无关的回执可以放行。 |
+| 你说“接着刚才的做”，或引用已有任务 | 不能把它当独立新交办。同目标回执变化不采用过期决定。确认未应用的普通分工可按新证据重新判断一次；请求结果未知不重放。 |
 
 还有一个容易忽略的区别：**你发来 B 这句话，与 C 交回一份结果，不是一类事件。** 新用户输入起初可能是对 A 的更正，所以同一实例的在途复核仍要重新核对，不能假定它无关。少等旧任务和防止用错旧决定，两件事可以同时成立。
+
+两条明确引用不同目标的纯文字确认可以各用一个隔离答复会话，第二条即使先生成也要等前一条转述。决策仍逐轮核对。气泡的“正在处理”只代表尚在处理输入；实际执行看任务受理状态。单条普通分工在模型返回后、应用前暂存，服务切换后仅在模型、消息、提示和证据一致时复用并重新校验，完成后清除。可选历史按最终提示字节收缩，不能裁掉当前要求来换取派发。
 
 **实现依据：** [答复分流](../../../services/buildr/src/modules/workbench/application/assistant-reply.ts)和[收件及版本校验](../../../services/buildr/src/modules/workbench/persistence/assistant-store.ts)决定谁能取消息；[实例调度](../../../services/buildr/src/modules/workbench/application/bot-v2.ts)、[会话排队](../../../services/buildr/src/modules/workbench/application/bot-sessions.ts)与[并发分配](../../../services/buildr/src/modules/workbench/application/bot-capacity.ts)决定谁要等待；[分工决策](../../../services/buildr/src/modules/workbench/application/assistant-planner.ts)与[并发案例](../../../services/buildr/test/integration/assistant-v2.test.ts)可核对独立交办的条件。

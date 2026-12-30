@@ -57,6 +57,7 @@ export type Event = {
   control?: WorkControl;
   readings?: Reading[];
   reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };
+  executionQuote?: string;
   quote?: string;
   quoteId?: string;
   seq?: number;
@@ -114,6 +115,7 @@ export type Job = {
   assignedRevision?: number;
   replacedBy?: string;
   goalSummary?: string;
+  reviewInterrupted?: boolean;
   reviewError?: string;
   archivePlan?: {
     message: string; revision: number; stamp: number; covered: string[]; resolved: boolean;

@@ -684,7 +684,7 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity()) {
   }, limit), () => Object.fromEntries(scopes.map((s,i) => [s,'空间'+i])));
   t.after(() => app.stop());
   const input = {...message('核对菜单，不修改。'), mode:'auto' as const, routing:'task' as const, assistant:pick, executor:pick};
-  return {app, store, goals, pick, input, scope, scopes, calls, port};
+  return {app, store, goals, pick, input, scope, scopes, calls, port, root};
 }
 
 test('引用设计答复说那就取消吧：决策前主聊已答复，按设计修改排队而非停止', async t => {
@@ -986,6 +986,7 @@ test('V2 核对连接中断明确区分复核与汇报，保留执行结果', as
   assert.equal(f.store.get(r.job.id).phase, 'blocked');
   assert.ok(f.store.receipt(r.job, r.view.run.id));
   const note = f.app.view().messages.at(-1)!;
+  assert.equal(f.app.view().jobs[0]?.reviewInterrupted,true);
   assert.match(note.text, /复核.*(中断|未确认)/);
   assert.doesNotMatch(note.text, /暂时无法整理答复/);
   assert.equal(note.role, 'notice');
@@ -1337,4 +1338,89 @@ test('侧栏隔离各助手，只列出所有未归档讨论的标识和标题',
     return {id:job.id,title:job.title};
   });
   assert.deepEqual(bots.discussions([a,b]), {'':[{id:job.id,title:job.title}], [a]:expected.reverse(), [b]:[]});
+});
+
+test('V2 已有目标交办保存时无关目标回执不吞掉分工',async t=>{
+  const f=decisionFixture(t), other=receiptFor(f);
+  const goal=f.goals.create({title:'菜单',expected:'调整菜单',status:'active',workspaceIds:[f.scope]});
+  f.port.generate=async()=>{
+    assert.ok(other.collect());
+    return JSON.stringify({actions:[{kind:'new',goal:goal.id,scope:f.scope,title:'菜单',expected:'调整菜单',brief:'调整菜单'}],
+      instructionIds:[f.input.id],state:[{goal:goal.id,revision:goal.revision,next:'active'}]});
+  };
+  f.app.accept({...f.input,goal:goal.id,goalRevision:goal.revision});
+  await f.app.step();
+  assert.equal(f.store.jobs().filter(j=>j.goal===goal.id && j.phase==='queued').length,1);
+  assert.equal(f.app.view().pending,0);
+});
+
+import { fitHistory } from '../../src/modules/workbench/application/assistant-context.ts';
+import { answerBatch } from '../../src/modules/workbench/application/assistant-reply.ts';
+import { decideBatch } from '../../src/modules/workbench/application/assistant-planner.ts';
+
+test('最终协议超限只移除最早的可选历史，不删要求或引用',()=>{
+  const data={recent:['旧'.repeat(100),'新'],current:'完整要求',reference:'明确引用'};
+  const result=fitHistory(data,100,()=>JSON.stringify(data));
+  assert.deepEqual(JSON.parse(result),{recent:['新'],current:'完整要求',reference:'明确引用'});
+});
+
+for(const changed of [false,true]) test(`返回后未应用的分工重启时核对依据，不重发：变化=${changed}`,async t=>{
+  const f=decisionFixture(t), names={[f.scope]:'测试'}, root=()=>f.root;
+  const port={...f.port,instance:randomUUID()};
+  f.app.accept(f.input);
+  await answerBatch(assistantStore(root,'answer'),f.goals,{...port,generate:async()=>'{"text":"核对菜单。","needsDecision":true}'},names,{});
+  const store=assistantStore(root,'decision');
+  let calls=0;
+  port.generate=async()=>{
+    calls++;
+    return JSON.stringify({actions:[{kind:'new',scope:f.scope,title:'菜单',expected:'核对',brief:'只核对'}],instructionIds:[f.input.id]});
+  };
+  const run=(s:typeof store)=>decideBatch(s,f.goals,port,f.app.restore,f.app.control,names,{});
+  await run({...store,batch:()=>false});
+  assert.ok(store.returnedDecision(store.inbox().events[0]!));
+  if(changed) names[f.scope]='空间已变化';
+  await run(assistantStore(root,'decision'));
+  assert.equal(calls,1);
+  assert.equal(f.store.jobs().length,changed?0:1);
+  assert.equal(f.app.view().pending,0);
+});
+
+test('不同目标的两条引用可重叠生成，后一条先返回也不能抢先发布',async t=>{
+  const f=decisionFixture(t),refs:string[]=[];
+  const hold=Promise.withResolvers<void>();
+  let started=0;
+  const app=createBotV2(randomUUID(),()=>f.root,f.goals,()=>[f.scope],async()=>scheduledPort({...f.port,
+    async generate(request){
+      if(request.restricted?.role!=='answer')return JSON.stringify({actions:[],answerOnly:true,state:[]});
+      const n=++started;
+      if(n===1)await hold.promise;
+      return JSON.stringify({text:`答复${n}`,needsDecision:true});
+    }},botCapacity()));
+  t.after(()=>{hold.resolve();app.stop()});
+  for(const title of ['甲','乙']){
+    const g=f.goals.create({title,expected:title,status:'active',workspaceIds:[f.scope]});
+    const id=randomUUID();refs.push(`answer:${id}`);
+    f.app.accept({...f.input,id,goal:g.id,goalRevision:g.revision,mode:'chat',executor:undefined,text:title});
+    await f.app.step();
+  }
+  app.start();
+  const send=(replyTo:string)=>app.accept({...f.input,id:randomUUID(),text:'可以',replyTo});
+  send(refs[0]!);await until(()=>started===1);send(refs[1]!);
+  await until(()=>started===2);
+  assert.equal(app.view().messages.at(-1)?.role,'user');
+  hold.resolve();await until(()=>!app.view().pending);
+  assert.deepEqual(app.view().messages.filter(m=>m.role==='assistant').slice(-2).map(m=>m.text),['答复1','答复2']);
+});
+
+for (const invalid of [false,true]) test(`确认分工仍校验目标与空间：越界=${invalid}`,async t=>{
+  const f=decisionFixture(t);
+  const g=f.goals.create({title:'对话标题栏',expected:'改白',status:'active',workspaceIds:[f.scope]});
+  f.app.accept({...f.input,goal:g.id,goalRevision:g.revision,mode:'chat',executor:undefined});
+  await f.app.step();
+  const replyTo=f.app.view().messages.at(-1)!.id;
+  f.port.generate=async()=>JSON.stringify({confirmedGoal:g.id,task:'',scope:invalid?randomUUID():f.scope,work:'改白，其他不动'});
+  f.app.accept({...f.input,id:randomUUID(),replyTo,text:'可以'});
+  await f.app.step();
+  assert.equal(f.store.jobs().length,invalid?0:1);
+  if(!invalid)assert.equal(f.store.jobs()[0]!.goal,g.id);
 });

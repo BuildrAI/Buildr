@@ -292,7 +292,7 @@ export function context(
     data.restorable = restoreCandidates(summaries, roster, directory, focus, space / 3);
     space -= bytes(data.restorable) + 20;
   }
-  const allowance = Math.floor(space / 2);
+  const allowance = Math.min(Math.floor(space / 2), store.lane && !focus ? 12288 : Infinity);
   let used = 0;
   const evidenceIds = new Set(jobs.keys());
   for (const old of roster) {
@@ -333,20 +333,20 @@ export function context(
     }
   }
   const identity = JSON.stringify([
-    [...closed.values()].map(j => [j.id, j.summaryMessage]),
+    [...closed.values()].map(j => [j.id, j.summaryMessage]).sort(),
     shared,
     input.assistant,
     focus,
     directory,
     [...evidenceIds].sort(),
-    [...revisions.keys()],
+    [...revisions.keys()].sort(),
     model.contextWindow,
   ]);
   data.recent = windows.recent(
     publicAnswer === undefined ? 'answer' : 'decision',
     identity,
     batch[0]!.seq!,
-    space,
+    store.lane ? Math.min(space, input.replyTo ? 6144 : 16384) : space,
     (before, after) => store.history(before, after).map(event => {
       const job = event.task && closed.get(event.task);
       if (job && job.goal === event.goal && event.id === job.summaryMessage && event.role === 'assistant') {
@@ -420,4 +420,15 @@ fileNumbers 仅按序列本轮 files 中获准且分工必需的编号，无则 
 只更正不派发时填明确关联的可见 instructionGoal，提及或引用不算授权。holdTasks 仅列被更正或撤回的 queued 任务 ID。instructionIds 列 current 中针对本目标的持续要求、更正、撤回的消息 ID，普通问答填 []。publicAnswer 不是执行证据。普通派发限单目标，多目标请分开发送；仅收尾归档可用 lifecycles 指定多个。承诺执行却不能派发时必须用 question 说明，禁止静默。最多24项。闲聊、解释、撤回或不明确时 actions 为空。仅讨论、专业判断、分析或建议仍派发只读调查，不授权修改；单条纯咨询用单项 new 加 consultation:true。scopes 是候选，不是派发名单；scope 只填 ID，不填名称或路径。归属不明时 actions 为空，question 字段给出澄清问题。
 覆盖全部要求，勿逐项建任务。只定目标与分工，实施协作与验证交执行会话。权衡上下文、依赖、复杂度、耗时、并行收益与协调成本，紧密相关宜合办，独立耗时宜并行。同目标可并用续办和新建。
 ${dispatchBriefRule}
-新目标共用 title、expected（用户要的结果），各写 taskTitle、brief。匹配优先续办：continue 填原任务、目标 ID。onlyContinue 仅准明确续办所列任务，selectedTask 指定续办。独立复核用 review 新建，review 模式仅复核。不派发已被纠正的旧要求。`;
+新目标共用 title、expected（用户要的结果），各写 taskTitle、brief。按预期成果和验收范围判断：同一成果的更正、补充优先续办；同页面或引用旧成果不等于同目标，可独立验收的新需求优先新目标。收尾只覆盖确认范围。匹配优先续办：continue 填原任务、目标 ID。onlyContinue 仅准明确续办所列任务，selectedTask 指定续办。独立复核用 review 新建，review 模式仅复核。不派发已被纠正的旧要求。`;
+
+// Measure the final wire representation, including per-message framing and
+// optional protocols. Do not truncate current, corrections or user evidence.
+export function fitHistory(data: {recent: unknown[]}, budget: number, compose: () => string) {
+  let prompt = compose();
+  while (Buffer.byteLength(prompt) > budget && data.recent.length) {
+    data.recent = data.recent.slice(Math.ceil(data.recent.length / 2));
+    prompt = compose();
+  }
+  return prompt;
+}
