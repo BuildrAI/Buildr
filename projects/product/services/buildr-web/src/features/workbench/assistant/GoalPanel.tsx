@@ -1,3 +1,4 @@
+import { GoalHistory } from './GoalHistory';
 import {useBot} from './BotPicker';
 import { blockedReview, goalJobs, goalNeedsCheck } from './assistant-view-state';
 import { PendingOperation, readyGeneration } from './api';
@@ -66,7 +67,6 @@ const time = (at: string | number) =>
     minute: '2-digit',
     hour12: false,
   });
-const overviewTabs = ['总览', '任务', '资料', '进展'] as const;
 export function GoalPanel(props: Props) {
   const {endpoint,get,post}=useBot();
   const { id, inspect, jobs, messages, workspaces, focus, open, target, onUpdated } = props;
@@ -93,12 +93,11 @@ export function GoalPanel(props: Props) {
   }
   const [panelIssue, panelFail] = useState('');
   const [error, fail] = useState(''),
-    [detail, read] = useState<Goal>(),
-    [tab, view] = useState<(typeof overviewTabs)[number]>('总览');
+    [detail, read] = useState<Goal>();
   const [editing, edit] = useState<Goal | 'create'>(),
     [changing, change] = useState<Goal>();
   const names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
-  const revisionKey = peek?.revision ?? jobs.map((j) => `${j.goal}:${j.version}`).join();
+  const revisionKey = peek?.revision ?? jobs.filter(j => !id || j.goal === id).map((j) => `${j.id}:${j.goal}:${j.version}:${j.goalRevision}`).join();
   useEffect(() => setPeek(undefined), [props.visible, id, q, workspace, status, tick]);
   useEffect(() => {
     if (peek && !jobs.some(job => job.goal === peek.id)) setPeek(undefined);
@@ -117,7 +116,6 @@ export function GoalPanel(props: Props) {
   useEffect(() => {
     if (id) show(undefined);
     setReference(undefined);
-    view('总览');
     more('');
     read(undefined);
   }, [id]);
@@ -131,10 +129,10 @@ export function GoalPanel(props: Props) {
     const stop = observeRead('panel', async (signal) => {
       load(true);
       try {
-        return id ? {goal: await get<Goal>('tasks/' + id, signal)} : {list: await get<WorkList>('tasks?' + params, signal)};
+        return id ? {goal: await get<Goal>('tasks/' + id + '?history=1', signal)} : {list: await get<WorkList>('tasks?' + params, signal)};
       } finally { if (!signal.aborted || signal.reason?.name==='TimeoutError') load(false); }
     }, (result) => {
-      if (result.goal) return read(result.goal);
+      if (result.goal) return read(prev => prev?.id === result.goal!.id && prev.revision > result.goal!.revision ? prev : result.goal);
       const next = result.list!;
       show((old) => cursor && old
         ? { ...next, tasks: [...new Map([...old.tasks, ...next.tasks].map((row) => [row.id, row])).values()] }
@@ -165,7 +163,7 @@ export function GoalPanel(props: Props) {
   const saved = (next: Goal) => {
     edit(undefined);
     change(undefined);
-    read(next);
+    read(prev => prev?.id === next.id ? { ...next, goalChanges: prev.goalChanges } : next);
     onUpdated(next);
     inspect(next.id);
     refresh();
@@ -182,36 +180,6 @@ export function GoalPanel(props: Props) {
   const list = goal ? goalJobs(jobs, goal.id).rows : [];
   const recentJobs = [...list].sort((a, b) => b.updated - a.updated);
   const latest = recentJobs.find((j) => j.detail && !j.archived);
-  const [history, setHistory] = useState<{ goal: string; messages: Message[]; earlier: boolean }>();
-  const [before, setBefore] = useState<number>();
-  const [historyError, setHistoryError] = useState('');
-  useEffect(() => {
-    setHistory(undefined);
-    setBefore(undefined);
-    setHistoryError('');
-  }, [id]);
-  useEffect(() => {
-    if (!id || tab !== '进展') return;
-    const controller = new AbortController();
-    const params = new URLSearchParams({ goal: id });
-    if (before) params.set('before', String(before));
-    setHistoryError('');
-    void get<{ messages: Message[]; earlier: boolean }>('assistant/timeline?' + params,
-      AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])).then(result => {
-      if (controller.signal.aborted) return;
-      setHistory(prev => ({ ...result, goal: id, messages: before && prev?.goal === id
-        ? [...prev.messages.filter(m => m.seq >= before), ...result.messages] : result.messages }));
-    }).catch(error => { if (!controller.signal.aborted) setHistoryError(problem(error)); });
-    return () => controller.abort();
-  }, [id, tab, before, tick]);
-  const historical = history?.goal === id ? history : undefined;
-  const recent = goal ? messages.filter(m => m.goal === goal.id || (!m.goal && list.some(j => j.id === m.task))) : [];
-  const timeline = [...new Map([...(historical?.messages ?? []), ...recent].map(m => [m.id, m])).values()]
-    .sort((a,b) => b.seq-a.seq);
-  const jumpButton = (id?: string) => (
-    <Button type="text" size="small" icon={<MessageOutlined />} aria-label="定位主聊消息"
-      title={id ? '定位主聊消息' : '没有关联的主聊消息'} disabled={!id} onClick={() => id && props.jump(id)} />
-  );
   const [restoring, setRestoring] = useState(false);
   const restore = async (job?: Job) => {
     if (!goal || restoring) return;
@@ -219,7 +187,6 @@ export function GoalPanel(props: Props) {
     try {
       const next = await post('restore', {goal:goal.id, revision:goal.revision, task:job?.id, version:job?.version}) as Goal;
       saved(next);
-      if (!job) view('任务');
     } catch (e) { if (!(e instanceof PendingOperation)) fail(problem(e)); }
     finally { setRestoring(false); }
   };
@@ -231,7 +198,7 @@ export function GoalPanel(props: Props) {
           <small>
             {names[j.scope] || '工作空间不可用'} · {phase(j)}
           </small>
-          {j.detail && <span>{j.detail}</span>}
+
         </button>
         {goal?.status === 'active' && j.archived && j.conversation && !j.replacedBy && !j.discussion?.handedOff && (
           <Popconfirm title={j.discussion ? '恢复此深度讨论？' : '恢复此执行会话？'}
@@ -240,16 +207,13 @@ export function GoalPanel(props: Props) {
             <Button type="link" size="small" disabled={props.busy || restoring}>恢复会话</Button>
           </Popconfirm>
         )}
-        {j.conversation && (
-          <Button type="link" size="small" onClick={() => open(j)}>
-            打开对话
-          </Button>
-        )}
       </div>
     ));
   const materialCount = (goal?.materials?.length ?? 0) + (goal?.links?.length ?? 0);
   const totals = page?.facets?.statuses;
-  const counts = [0, list.length, materialCount, timeline.length];
+  const progress = goal && ((['completed','abandoned'].includes(goal.status) && goal.result?.summary) ||
+    blockedReview(goal, latest, messages) || goal.progress || latest?.detail);
+
   return (
     <section className="bot-goals goal-board" aria-label="目标" aria-busy={loading}>
       <div className="goal-tools">
@@ -448,63 +412,27 @@ export function GoalPanel(props: Props) {
           {canEdit(goal) && (
             <div className="goal-cta">
               <Button type="primary" size="small" disabled={props.busy} onClick={() => target(goal)}>
-                围绕此目标继续
+                补充要求
               </Button>
               <Button size="small" disabled={props.busy} onClick={() => target(goal, undefined, true)}>
                 独立复核
               </Button>
             </div>
           )}
-          <div role="tablist" aria-label="目标详情" className="goal-tabs">
-            {overviewTabs.map((label, i) => (
-              <button type="button" role="tab" aria-selected={tab === label} key={label} onClick={() => view(label)}>
-                {label}
-                {i > 0 && <small>{counts[i]}</small>}
-              </button>
-            ))}
-          </div>
-          <div className="goal-body" role="tabpanel" key={tab}>
-            {tab === '总览' && (
-              <>
-                {isWaiting(goal) && <DetailAttentionCard task={goal} onCommit={patch} />}
-                <h4>预期结果</h4>
-                <WorkbenchMarkdown text={goal.expected} />
-                {(goal.result || latest || goal.progress) && (
-                  <>
-                    <h4>{goal.result ? '目标结论' : '最新进展'}</h4>
-                    <WorkbenchMarkdown
-                      text={
-                        goal.result?.summary || blockedReview(goal, latest, messages) || (goal.attention && goal.progress) || latest?.detail || goal.progress
-                      }
-                      maxHeight={220}
-                    />
-                  </>
-                )}
-                {goal.nextStep && (
-                  <>
-                    <h4>下一步</h4>
-                    <WorkbenchMarkdown text={goal.nextStep} />
-                  </>
-                )}
-                <h4>
-                  最近任务{' '}
-                  <Button type="link" size="small" onClick={() => view('任务')}>
-                    查看全部 {list.length}
-                  </Button>
-                </h4>
-                {list.length ? taskList(recentJobs.slice(0, 3)) : <p className="bot-muted">尚未派发执行任务。</p>}
-                {!!materialCount && (
-                  <Button type="link" onClick={() => view('资料')}>
-                    查看资料与链接 · {materialCount}
-                  </Button>
-                )}
-              </>
-            )}
-            {tab === '任务' && (
-              <>
-                <h4>{list.some(j => j.discussion) ? '讨论与执行任务' : '执行任务'}</h4>
-                {list.length ? taskList(list) : <p>还没有执行任务。</p>}
-                <FormalTaskSection key={goal.id} tasks={goal.formalTasks} revision={goal.revision} onUpdate={update} />
+          <div className="goal-body" key={goal.id}>
+            <WorkbenchMarkdown text={goal.expected} maxHeight={180} />
+            <section className="goal-current" aria-label="当前进展">
+              <strong>当前进展</strong>
+              {progress ? <WorkbenchMarkdown text={progress} maxHeight={150} /> : <p>暂无进展</p>}
+              {canEdit(goal) && goal.nextStep && <WorkbenchMarkdown text={'下一步：' + goal.nextStep} />}
+            </section>
+            {isWaiting(goal) && <DetailAttentionCard task={goal} onCommit={patch} />}
+            <h4>所属任务</h4>
+            {list.length ? taskList(list) : <p className="bot-muted">尚未派发执行任务。</p>}
+            <GoalHistory goal={goal} jobs={list} messages={messages} open={open} visible={props.visible} tick={tick} />
+            <details className="goal-resources">
+              <summary>资料与关联管理{materialCount ? ` · ${materialCount} 项资料` : ''}</summary>
+                <FormalTaskSection key={'formal:' + goal.id} tasks={goal.formalTasks} revision={goal.revision} onUpdate={update} />
                 {!!goal.executionSessions?.length && (
                   <ExecutionSessionSection
                     sessions={goal.executionSessions}
@@ -522,10 +450,6 @@ export function GoalPanel(props: Props) {
                     }}
                   />
                 )}
-              </>
-            )}
-            {tab === '资料' && (
-              <>
                 <WorkMaterialsSection
                   key={goal.id}
                   taskUrl={endpoint + 'tasks/' + goal.id}
@@ -542,40 +466,7 @@ export function GoalPanel(props: Props) {
                       随下一条转交：{m.label}
                     </Button>
                   ))}
-              </>
-            )}
-            {tab === '进展' && (
-              <>
-                {goal.progress && (
-                  <>
-                    <h4 className="goal-progress-heading">进展记录{jumpButton(goal.progressMessage)}</h4>
-                    <WorkbenchMarkdown text={goal.progress} />
-                  </>
-                )}
-                {goal.nextStep && (
-                  <>
-                    <h4>下一步</h4>
-                    <WorkbenchMarkdown text={goal.nextStep} />
-                  </>
-                )}
-                <h4>近期动态</h4>
-                {historyError && <Button type="link" onClick={refresh}>动态加载失败，重试</Button>}
-                {!timeline.length && !historyError && <p className="bot-muted">{historical ? '暂无近期动态' : '正在加载…'}</p>}
-                {timeline.map((event) => (
-                  <article className="goal-update" key={event.id}>
-                    <div className="goal-update-meta">
-                      <time>
-                        {time(event.at)} ·{' '}
-                        {list.find((j) => j.id === event.task)?.title || (event.role === 'user' ? '我的要求' : '助手')}
-                      </time>
-                      {jumpButton(event.id)}
-                    </div>
-                    <WorkbenchMarkdown text={event.text} maxHeight={180} />
-                  </article>
-                ))}
-                {historical?.earlier && <Button type="link" onClick={() => setBefore(historical.messages.at(-1)?.seq)}>更早动态</Button>}
-              </>
-            )}
+            </details>
           </div>
         </>
       )}

@@ -443,8 +443,11 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         return {
           earlier: rows.length > 50,
           messages: rows.slice(0, 50).map(row => {
-            const { id, at, role, text, task } = decode<Event>(row);
-            return { id, at, role, text, task, goal, seq: Number(row.seq) };
+            const { id, at, role, text, task, input, visible } = decode<Event>(row);
+            const files = input?.files ?? (input?.file ? [input.file] : []);
+            return { id, at, role, text, task, goal, seq: Number(row.seq),
+              ...(visible === false ? { visible } : {}),
+              ...(files.length ? { attachments: files.map(({ name, mimeType }) => ({ name, mimeType })) } : {}) };
           }),
         };
       });

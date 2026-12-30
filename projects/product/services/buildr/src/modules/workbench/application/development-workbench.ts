@@ -162,7 +162,11 @@ function managedPreviewName(root: string) {
     && existsSync(path.join(resolved, 'preview.json')) ? name : undefined;
 }
 
+type GoalChange = { revision: number; at: string; description?: { before: string; after: string };
+  stage?: TaskStatus; outcome?: string; attention?: WorkAttention; response?: string };
+
 type StoredWorkTask = Omit<WorkTask, 'formalTasks' | 'materials' | 'workspaces'> & {
+  goalChanges?: GoalChange[];
   // Old records without a baseline cannot prove that earlier edits were progress only.
   progressBase?: number;
   linkReviewBase?: number;
@@ -368,7 +372,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   }
 
   function publicTask(rawStored: StoredWorkTask, local = true): WorkTask {
-    const { progressBase: _base, linkReviewBase: _linkBase, manualDecision: _manual, creationFingerprint: _request, formalTaskKeys, materials, nextStep, attention, executionSessions, workspaceIds: _wsIds, ...stored } = rawStored;
+    const { goalChanges: _history, progressBase: _base, linkReviewBase: _linkBase, manualDecision: _manual, creationFingerprint: _request, formalTaskKeys, materials, nextStep, attention, executionSessions, workspaceIds: _wsIds, ...stored } = rawStored;
     const { names } = workspaceCatalog();
     const formalTasks = formalTaskKeys?.length
       ? formalTaskKeys.map(key => {
@@ -438,6 +442,11 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const row = useDatabase(false, db => db.prepare('SELECT body FROM workbench_tasks WHERE id = ?').get(id), root);
     if (!row) throw workTaskError('工作台任务不存在。', 404);
     return decode(row);
+  }
+
+  function readDetail(id: string) {
+    const stored = readStored(id);
+    return { ...publicTask(stored), ...(stored.goalChanges ? { goalChanges: stored.goalChanges } : {}) };
   }
 
   function read(id: string): WorkTask {
@@ -663,6 +672,19 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     task.progressBase = progressOnly ? current.progressBase ?? current.revision : current.revision + 1;
     task.revision += 1;
     task.updatedAt = new Date().toISOString();
+    // Persist evidence with the same revision guard as the change, never from chat text.
+    const change: GoalChange = { revision: task.revision, at: task.updatedAt };
+    if (current.expected !== task.expected) change.description = { before: current.expected, after: task.expected };
+    if (current.status !== task.status) {
+      change.stage = task.status;
+      if (task.status === 'completed' || task.status === 'abandoned') change.outcome = task.result?.summary;
+    }
+    if (task.attention && JSON.stringify(task.attention) !== JSON.stringify(current.attention)) change.attention = task.attention;
+    if (current.attention && !task.attention && !change.outcome && task.progress !== current.progress) {
+      change.response = task.progress.startsWith(current.progress) ? task.progress.slice(current.progress.length).trim() : task.progress;
+    }
+    if (change.description || change.stage || change.attention || change.response)
+      task.goalChanges = [...(current.goalChanges ?? []), change];
     const result = useDatabase(true, db => db.prepare('UPDATE workbench_tasks SET revision = ?, updated_at = ?, body = ? WHERE id = ? AND revision = ?')
       .run(task.revision, task.updatedAt, JSON.stringify(task), current.id, current.revision));
     if (!result?.changes) throw workTaskError('任务已变化，请重新读取。', 409);
@@ -804,5 +826,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const current = readStored(id);
     return current.revision === revision && current.attention?.kind === 'decision' && !current.manualDecision;
   }
-  return { reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  return { readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

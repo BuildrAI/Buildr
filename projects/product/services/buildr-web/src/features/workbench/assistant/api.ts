@@ -69,7 +69,10 @@ export type State = {
   pending: number;
   issue?: string;
 };
-export type Goal = WorkTask;
+export type Goal = WorkTask & {
+  goalChanges?: Array<{ revision: number; at: string; description?: {before: string; after: string};
+    stage?: WorkTask['status']; outcome?: string; attention?: WorkTask['attention']; response?: string }>;
+};
 export type Workspace = { id: string; name: string };
 export type Combo = { model: string; identity: string; serviceTier?: string; connection?: string; effort?: string; decisionEffort?: string };
 type Option = { id: string; label: string };

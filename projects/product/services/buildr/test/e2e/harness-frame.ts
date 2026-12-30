@@ -17,7 +17,8 @@ async function openGoals(page: import('playwright-core').Page) {
   if (!await panel.isVisible()) {
     await page.locator('.bot-main .bot-bar').getByRole('button', { name: '目标', exact: true }).click();
   }
-  await panel.getByRole('tab', { name: '目标', exact: true }).click();
+  if (await panel.isVisible()) await panel.getByRole('tab').filter({hasText:'目标'}).click();
+  await page.locator('.goal-board').waitFor();
 }
 const root=process.env.BUILDR_SMOKE_ROOT;if(!root)throw new Error('isolated_workspace_runner_required');
 const work=path.join(root,'workspace');
@@ -785,11 +786,19 @@ async function assistantJourney(url: string, scope: string) {
     await openGoals(page);
     await page.locator('.goal-open').filter({hasText:'测试目标'}).click();
     await page.getByRole('heading',{name:'测试目标',exact:true}).waitFor();
-    const tabs=page.getByRole('tablist',{name:'目标详情'});
-    await tabs.getByRole('tab',{name:'进展'}).click();
-    await page.locator('.goal-body').getByText('已核对测试证据',{exact:false}).first().waitFor();
-    await tabs.getByRole('tab',{name:'任务'}).click();
-    await page.locator('.goal-job').getByText(/嵌套网页验收/).waitFor();
+    const history = page.getByRole('region',{ name:'目标记录' });
+    await history.getByText('已核对测试证据',{exact:false}).first().waitFor();
+    await history.getByRole('button',{name:'从头读'}).click();
+    const mine = history.getByRole('button',{name:'只看我的要求'});
+    await mine.click();
+    await history.getByText('请在嵌套网页验收核对说明',{exact:true}).waitFor();
+    assert.equal(await history.locator('.bot-message.assistant').count(),0);
+    await page.locator('.goal-job .bot-row').first().click();
+    await page.locator('.bot-task-heading:visible').getByRole('button',{ name:'所属目标：测试目标' }).click();
+    await mine.waitFor();
+    assert.equal(await mine.getAttribute('aria-pressed'),'true');
+    await mine.click();
+    await history.getByRole('button',{name:'回到最新'}).click();
     assert.equal(ex.sends.length, 1);
     assert.match(ex.sends[0].text, /核对说明/);
     assert.equal(ex.sends[0].permissionMode, 'full-access');
@@ -931,7 +940,7 @@ async function assistantJourney(url: string, scope: string) {
     await page.waitForURL(u=>u.pathname.endsWith('/code/source-control'));
     assert.equal(await split.getAttribute('aria-valuenow'), adjusted, 'Git 沿用当前助手的分栏');
     await openGoals(page);
-    const tasksTab = workspacePane.locator('.bot-workbench-tabs').getByRole('tab',{name:/^任务/});
+    const tasksTab = workspacePane.locator('.bot-workbench-tabs').getByRole('tab').filter({hasText:'任务'});
     await tasksTab.click();
     await workspacePane.locator('.development-tool-tab',{hasText:'软件开发'}).click();
     await page.waitForURL(u=>u.pathname==='/workspaces/'+scope+'/tasks');

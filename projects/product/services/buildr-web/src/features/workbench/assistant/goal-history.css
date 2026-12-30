@@ -1,0 +1,108 @@
+.goal-history {
+  margin-top: 20px;
+  container: goal-history / inline-size;
+}
+.goal-history header {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #e4eae7;
+  padding-bottom: 9px;
+}
+.goal-body .goal-history header h4 {
+  margin: 0 auto 0 0;
+}
+.goal-stream {
+  max-height: 56vh;
+  overflow: auto;
+  overflow-anchor: none;
+  padding: 8px 6px 0 0;
+  scrollbar-width: thin;
+}
+.goal-stream .bot-message {
+  margin-bottom: 3px;
+  overflow-wrap: anywhere;
+}
+.goal-bubble footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #66766e;
+  font-size: var(--font-size-secondary);
+  margin: 0 4px 16px;
+}
+.goal-bubble.user footer {
+  justify-content: flex-end;
+}
+.goal-bubble button,
+.goal-change summary {
+  cursor: pointer;
+  color: #286d60;
+  background: none;
+  border: none;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.goal-bubble button:hover,
+.goal-change summary:hover {
+  text-decoration: underline;
+}
+.goal-marker,
+.goal-change {
+  text-align: center;
+  color: #66766e;
+  font-size: var(--font-size-secondary);
+  margin: 14px 0;
+  line-height: 1.7;
+}
+.goal-marker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.goal-marker::before,
+.goal-marker::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: #e4eae7;
+}
+.goal-change details {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.goal-change summary {
+  text-align: center;
+  padding: 4px;
+}
+.goal-change p {
+  white-space: pre-wrap;
+  color: #32463f;
+  margin: 4px 0 10px;
+}
+.goal-current {
+  margin: 14px 0;
+  background: #eff8f4;
+  border-radius: 8px;
+  padding: 10px 14px;
+  color: #245849;
+  overflow-wrap: anywhere;
+}
+.goal-resources {
+  margin-top: 18px;
+}
+.goal-resources summary {
+  cursor: pointer;
+  color: #44665b;
+  padding-block: 8px;
+}
+@container goal-history (max-width:360px) {
+  .goal-body .goal-history header h4 {
+    width: 100%;
+  }
+  .goal-history header .ant-btn {
+    padding-inline: 4px;
+  }
+}

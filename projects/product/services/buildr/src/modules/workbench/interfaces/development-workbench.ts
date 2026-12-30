@@ -210,11 +210,12 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
       const route = pathname.match(/^\/api\/v1\/development-workbench\/tasks(?:\/([a-f0-9-]{36}))?$/);
       if (!route) return null;
       const [, id] = route;
-      if ((id || request.method !== 'GET') && searchParams.size) throw workTaskError('只有工作台任务列表接受查询参数。');
+      const withHistory = id && request.method === 'GET' && searchParams.size === 1 && searchParams.get('history') === '1';
+      if (!withHistory && (id || request.method !== 'GET') && searchParams.size) throw workTaskError('只有工作台任务列表接受查询参数。');
       if (request.method === 'GET') {
         authorizeRead();
         if (!id) return { status: 200, body: application.list(readListQuery(searchParams)) };
-        const task = application.read(id);
+        const task = withHistory ? application.readDetail(id) : application.read(id);
         return { status: 200, body: { ...task, href: workbenchFocusHref(trustedOrigin, application.referenceFor(task.id)) } };
       }
       if ((!id && request.method === 'POST') || (id && request.method === 'PATCH')) {

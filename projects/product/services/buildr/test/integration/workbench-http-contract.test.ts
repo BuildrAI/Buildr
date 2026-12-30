@@ -567,6 +567,9 @@ test('工作台手动改状态通过 HTTP 与 CLI 共用版本和记录，重开
   const { href, ...read } = await detail.json();
   assert.ok(href);
   assert.deepEqual(read, reopened);
+  const withHistory = await (await request(taskPath + '?history=1')).json();
+  assert.equal(withHistory.goalChanges.at(-1).stage, 'active');
+  assert.equal(withHistory.goalChanges.find((e: any) => e.stage === 'completed').outcome, '开发已交付');
   assert.deepEqual(await cli('read', task.id), reopened);
   for (const [status, found] of [['review', true], ['open', true], ['completed', false], ['active', false]] as const) {
     const response = await request('?' + new URLSearchParams({ status, workspace: workspaceId }));
