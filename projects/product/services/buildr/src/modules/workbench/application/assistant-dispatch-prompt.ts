@@ -94,7 +94,7 @@ export function buildTaskCloseoutNote() {
 
 const questionGuidance = {
   title: '需要用户决定时',
-  content: '需用户决定或授权时用原生问题，不代答。紧邻提问前以“决策背景：”开头公开简述任务、已核实进展、阻塞与风险，注明未知项。提问写清原因和选项影响。',
+  content: '需用户决定或授权时用原生问题，不代答。紧邻提问前以“决策背景：”开头用两三句白话公开说明已核实进展、当前阻塞及其影响，保留关键风险和未知项。不复述任务或罗列测试、路径。提问直接写需要决定的事；选项用简短行动命名，说明分别会改变什么、保留什么或有什么代价。',
 };
 
 export function buildMainDispatchPrompt(input: {

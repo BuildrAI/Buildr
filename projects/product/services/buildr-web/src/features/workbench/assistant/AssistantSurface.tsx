@@ -1196,17 +1196,19 @@ function Assistant({
       {cards.length > 0 && (
         <div className="bot-requests">
           {cards.map(({item, request, key}) => (
-            <div key={key}>
+            <div key={key} className={request.kind === 'question' ? 'bot-decision' : undefined}>
               <button className="bot-source" onClick={() => openTask(item)}>
                 {names[item.scope]} · {item.title} ↗
               </button>
-              {request.kind === 'question' && (
-                <div className="bot-question-context">
-                  {item.questionTask && <div>任务：{item.questionTask}</div>}
-                  {request.progress || (!request.description && '本次提问未附进展说明。')}
-                </div>
-              )}
               <HarnessRequestCard
+                decisionContext={request.kind === 'question' && <div className="bot-question-context">
+                  {request.progress && <div>{request.progress.replace(/^决策背景：/, '').trim()}</div>}
+                  {!request.progress && !request.description && <div>本次提问未附进展说明。</div>}
+                  {item.questionTask && <details>
+                    <summary>任务说明</summary>
+                    <div>{item.questionTask}</div>
+                  </details>}
+                </div>}
                 request={request}
                 provider={item.connection}
                 busy={busy || !!item.stopping}

@@ -84,3 +84,14 @@ test('ConversationRequest 自由回答和带选项问题保持唯一提交按钮
   assert.equal((singleWithOther.match(/仅提交此卡片的回答/g)||[]).length,1);
   assert.match(singleWithOther,/Enter 发送 · Shift\+Enter 换行/);
 });
+
+test('主聊单题先呈现决定和背景，推荐仅影响展示，不改变答案或普通对话',()=>{
+  const props={request:{id:'q',kind:'question',title:'需要你的回答',questions:[{
+    id:'choice',label:'是否调整范围？',options:[{id:'original',label:'保留范围 (Recommended)',description:'现有内容不变。'}],
+  }]},provider:'codex',busy:false,onReply(){}};
+  const html=renderToStaticMarkup(React.createElement(ConversationRequest,{...props,decisionContext:'当前受阻'}));
+  assert.match(html,/是否调整范围？.*当前受阻.*保留范围.*推荐.*现有内容不变。.*回答并继续/s);
+  assert.match(html,/value="original"/);
+  assert.doesNotMatch(html,/checked=""|Recommended/);
+  assert.match(renderToStaticMarkup(React.createElement(ConversationRequest,props)),/保留范围 \(Recommended\)/);
+});
