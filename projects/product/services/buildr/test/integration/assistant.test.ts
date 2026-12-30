@@ -179,6 +179,11 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       }
       if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
         controls.interrupt?.();
+        if (controls.closeDiscussion) {
+          const data = JSON.parse(prompt.split('\n').at(-1)!);
+          assert.match(prompt, /本轮只核对结束深度讨论/);
+          return JSON.stringify({closeDiscussion:controls.closeDiscussion === true ? data.discussions[0].id : controls.closeDiscussion});
+        }
         const state = controls.state ?? (() => {
           const data = JSON.parse(prompt.split('\n').at(-1)!);
           const acted = new Set<string>();
@@ -4813,6 +4818,26 @@ async function discussionFixture(t: TestContext, linked=false) {
     ...input(text), action, task: id, version: job().version,
   });
   return { ...f, job, thread, finish, request };
+}
+
+for (const kind of ['legacy','independent','linked','busy','wrong'] as const) {
+  test(`主聊结束深度讨论：${kind}`, async t => {
+    const {app, input, steps, thread, finish, job, controls, goals, root, calls} = await discussionFixture(t,kind !== 'independent');
+    if (kind !== 'busy') { finish(); await steps(2); }
+    const store = assistantStore(() => root);
+    const original = store.get(job().id);
+    if (kind === 'legacy') store.save({...original, discussion:{createdGoal:true}});
+    controls.operation = 'closeDiscussion';
+    controls.closeDiscussion = kind === 'wrong' ? randomUUID() : true;
+    app.accept(original.goal ? {...input('收尾',[]),routing:'task',goal:original.goal,goalRevision:original.goalRevision} : input('关掉这个讨论'));
+    await steps(4);
+    const closed = kind !== 'busy' && kind !== 'wrong';
+    assert.equal(!!thread.archived,closed,JSON.stringify(app.view().messages.map(m=>m.text)));
+    assert.equal(!!store.get(original.id).sealed,closed);
+    if (original.goal) assert.equal(goals.read(original.goal).status,kind === 'legacy' ? 'completed' : 'active');
+    assert.equal(calls.length,1);
+    if (closed) assert.ok(app.view().messages.some(m=>m.text.includes('已归档讨论')));
+  });
 }
 
 test('深度讨论：追问保留手动选择的默认权限', async t => {

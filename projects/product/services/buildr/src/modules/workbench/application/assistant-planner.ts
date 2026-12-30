@@ -416,6 +416,9 @@ async function processWork(
         input.assistant,
         'decision',
         session => fitHistory(decision.data, modelBudget(model), () => {
+          if (first.operation === 'closeDiscussion') {
+            return rules + '\n本轮只核对结束深度讨论。仅 current 明确要求关闭某条未交办讨论（含引用其独占自动目标要求收尾）时，只返回 {"closeDiscussion":"discussions 中准确的 id"}。不得取消目标、派发或发起执行收尾。对象不明、仅咨询或混合要求只返回 {"question":"请明确要结束的讨论"}。\n' + payload(decision.data);
+          }
           const closeout = loadGoalCloseoutRules();
           let full = rules + '\n' + plan + '\n' + decision.stateRule + closeout + '\n' +
             (decision.data.restorable ? restoreRules : '');
@@ -438,6 +441,26 @@ async function processWork(
         decision.channel, 'decision', { keepWarm: decision.keepWarm, visibility: decision.visibility, incremental: continuous && !first.lastError },
       ).finally(donePlanning)).raw,
     );
+    if (first.operation === 'closeDiscussion' || raw?.closeDiscussion != null) {
+      const target = decision.data.discussions?.find(d => d.id === raw?.closeDiscussion);
+      const current = () => store.currentInput(first) && store.inbox().stamp === stamp &&
+        (!input.goal || goals.read(input.goal).revision === input.goalRevision);
+      let text: string;
+      try {
+        requireThat(first.operation === 'closeDiscussion' && batch.length === 1 && !later.length && !first.steering &&
+          input.mode === 'auto' && !input.task && !input.discussion && !input.previousTasks && !input.material &&
+          target && !target.handedOff && Object.keys(raw).length === 1 &&
+          (!input.goal || target.goal === input.goal) && current(), '未能确认要结束的讨论，请单独指定一条讨论。', 409);
+        await control({action:'archive', id:target.id, version:target.version}, current);
+        requireThat(store.get(target.id).sealed, '未确认讨论已归档。', 409);
+        const closed = target.createdGoal && target.goal && goals.read(target.goal).status === 'completed';
+        text = `已归档讨论「${target.title}」。` + (closed ? '关联的讨论目标已结束。' : target.goal ? '关联目标保留。' : '');
+      } catch (error) {
+        text = diagnostic(error);
+      }
+      store.batch(store.inbox().stamp, [first], true, () => [], { visible:true, confirmation:true, text, quoteId:first.id });
+      return;
+    }
     if (raw && Object.hasOwn(raw, 'temporary')) {
       requireThat(temporary && batch.length === 1 && !first.steering && Object.keys(raw).length === 1 &&
         (raw.temporary === 'inspect' || raw.temporary === 'closeout'), '请单独说明工作台查询或收尾范围。');

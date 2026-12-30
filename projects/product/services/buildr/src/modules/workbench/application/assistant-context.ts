@@ -159,9 +159,10 @@ export function context(
   const directory = input.scopes.filter((id) => !input.catalog || Object.hasOwn(names, id));
   const shared = input.catalog && !input.task && !input.material && !focus;
   const discussions = store.managedJobs().filter(j => j.discussion && !j.archived && !j.cancelled &&
-    (focus ? j.goal === focus : directory.includes(j.scope))).sort((a,b) => b.updated - a.updated).slice(0, 8);
+    (focus ? j.goal === focus : directory.includes(j.scope) && (!hint || j.goal === hint.id))).sort((a,b) => b.updated - a.updated).slice(0, 8);
   const data = {
     ...(discussions.length && { discussions: discussions.map(j => ({
+      id: j.id, version: j.version, scope: j.scope, createdGoal: !!j.discussion?.createdGoal,
       goal: j.goal, title: j.title, handedOff: !!j.discussion?.handedOff,
     })) }),
     restorable: undefined as ReturnType<typeof restoreCandidates> | undefined,

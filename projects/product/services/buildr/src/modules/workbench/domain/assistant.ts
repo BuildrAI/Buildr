@@ -48,7 +48,7 @@ export type WorkControl = {
 };
 // Only recorded by the answer consumer. Not a client field or an operation permit.
 export const workOperations = ['cancelTask', 'cancelGoal', 'cancelTaskAndContinue', 'cancelGoalAndContinue',
-  'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'restoreGoal', 'restoreTasks'] as const;
+  'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
 export type Event = {
   operation?: typeof workOperations[number];
   visible?: boolean;

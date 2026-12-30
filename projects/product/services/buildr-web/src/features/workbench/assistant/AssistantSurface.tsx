@@ -1116,7 +1116,6 @@ function Assistant({
                       {event.reference.files.join('、')}
                     </button>
                   )}
-                  {event.processing && <small role="status">正在处理本条要求…</small>}
                   {event.executionQuote && <button type="button" className="bot-quote" disabled={!state.jobs.some(j=>j.id===event.task)}
                     onClick={()=>openTask(state.jobs.find(j=>j.id===event.task))}>你 · 执行对话：{event.executionQuote}</button>}
                   {(event.quote || event.quoteId) && (

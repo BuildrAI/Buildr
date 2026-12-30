@@ -361,6 +361,8 @@ export function assistantCore(
           '请先核对在途执行与待答问题。',
           409,
         );
+        if (job.discussion) requireThat(scopes().includes(job.scope) && current && !current.retainedRuns?.length &&
+          !job.requests.length && store.get(job.id).version === job.version, '讨论已变化或仍有待处理事项。', 409);
         const sealed = current && !current.archived ? await c.update(job.scope, current.id, {
           expectedRevision: current.revision, hidden: true, archived: true,
         }) : current;
@@ -369,12 +371,26 @@ export function assistantCore(
         job.archived = true;
         job.sealed = true;
         try {
+          if (job.discussion) requireThat(currentInput(), '讨论关闭要求已变化。', 409);
           store.save(job, '执行会话已归档，仅供查阅。');
         } catch (error) {
           if (current && !current.archived && sealed) await c.update(job.scope, current.id, {
             expectedRevision: sealed.revision, hidden: !!current.hidden, archived: false,
           });
           throw error;
+        }
+        // Only legacy discussions could create an empty goal at opening.
+        if (job.discussion?.createdGoal && !job.discussion.handedOff && job.goal && job.goalRevision === 1 &&
+            !store.managedJobs().some(other => other.goal === job.goal && other.id !== job.id)) {
+          const goal = goals.read(job.goal);
+          if (goal.status === 'active' && goal.revision === job.goalRevision && !goal.attention && !goal.delivery &&
+              !goal.formalTasks?.length && !goal.executionSessions?.length && goal.workspaceIds?.length === 1 && goal.workspaceIds[0] === job.scope) {
+            try {
+              goals.update(goal.id, {expectedRevision:goal.revision, status:'completed', result:{summary:'深度讨论已结束，记录已归档，未交办执行。'}});
+            } catch {
+              requireThat(false, '讨论已归档，关联目标的结束状态未确认，请核对。', 409);
+            }
+          }
         }
       } else if (current && busy) {
         job.stopContext = {
