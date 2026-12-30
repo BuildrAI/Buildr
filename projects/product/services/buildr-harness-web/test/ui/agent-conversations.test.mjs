@@ -370,20 +370,19 @@ test('运行和等待授权时，本轮权限取自执行记录，预选只影�
   }
 });
 
-test('权限模式按准确对话隔离，新草稿权限按工作空间共享，旧轮次缺失模式仍按原生默认解释',()=>{
+test('权限模式按准确对话隔离，新草稿权限按工作空间共享，旧轮次缺失模式时下一轮选完全访问',()=>{
   const first=conversationPermissionKey(null,'ws-a'),next=conversationPermissionKey(null,'ws-b');assert.notEqual(first,next);
   assert.equal(conversationPermissionKey(null,'ws-a'),conversationPermissionKey(null,'ws-a'),'同一工作空间的新对话共享一份权限选择');
   assert.notEqual(conversationPermissionKey({workspaceId:'a',conversationId:'same'},'x'),conversationPermissionKey({workspaceId:'b',conversationId:'same'},'x'));
   assert.equal(selectedConversationPermission(undefined,undefined),'full-access');
-  assert.equal(selectedConversationPermission(undefined,undefined,{capabilities:{}}),'default');
-  assert.equal(selectedConversationPermission(undefined,undefined,{capabilities:{permissionModes:['default','full-access']}}),'full-access');
-  assert.equal(selectedConversationPermission(undefined,conversation.run),'default');
+  assert.equal(selectedConversationPermission(undefined,{...conversation.run,permissionMode:undefined}),'full-access');
+  assert.equal(selectedConversationPermission(undefined,{...conversation.run,permissionMode:'default'}),'default');
   assert.equal(selectedConversationPermission(undefined,{...conversation.run,permissionMode:'full-access'}),'full-access');
   assert.equal(selectedConversationPermission('default',{...conversation.run,permissionMode:'full-access'}),'default');
 });
 
 test('未声明权限能力只支持默认，换不支持的执行者不会静默降级已选完全访问',()=>{
-  const selected=selectedConversationPermission('full-access',undefined);
+  const selected=selectedConversationPermission(undefined,undefined);
   assert.equal(supportsConversationPermission({capabilities:{}},selected),false);
   assert.equal(supportsConversationPermission({capabilities:{}},'default'),true);
   assert.equal(supportsConversationPermission({capabilities:{permissionModes:['default','full-access']}},selected),true);

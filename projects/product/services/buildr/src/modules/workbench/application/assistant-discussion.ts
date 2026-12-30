@@ -142,7 +142,7 @@ export async function discuss(
     requireThat(store.get(job.id).version === job.version && goals.read(job.goal).revision === goal.revision, '讨论已变化。', 409);
     await port.conversations.send(job.scope, view.id, { model: model.modelId, modelAccountId: model.accountId,
       modelAccountIdentity: model.accountIdentity, connectionId: job.selection.connection!, serviceTier: job.selection.serviceTier,
-      reasoningEffort: job.selection.effort, text: input.text, permissionMode: 'default', clientRequestId: input.id,
+      reasoningEffort: job.selection.effort, text: input.text, permissionMode: view.run?.permissionMode ?? 'full-access', clientRequestId: input.id,
       expectedRevision: view.revision, attachmentIds: [] });
     return { id: job.id };
   }

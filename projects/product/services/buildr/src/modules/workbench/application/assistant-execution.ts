@@ -237,7 +237,7 @@ async function send(host: Host, job: Job) {
       const result = await c.startDraft(job.scope, job.id, {
         ...input,
         assistantManaged: true,
-        permissionMode: job.discussion || job.consultation ? 'default' : 'full-access',
+        permissionMode: 'full-access',
         expectedDraftRevision: staged!.revision,
         attachmentIds: staged!.images.map((i) => i.id),
       });
@@ -262,7 +262,7 @@ async function send(host: Host, job: Job) {
     } else {
       const result = await c.send(job.scope, current.id, {
         ...input,
-        permissionMode: current.run?.permissionMode ?? 'default',
+        permissionMode: current.run?.permissionMode ?? 'full-access',
         expectedRevision: revision!,
         attachmentIds,
       });

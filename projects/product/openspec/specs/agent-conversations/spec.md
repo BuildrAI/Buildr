@@ -2402,7 +2402,7 @@ Buildr 隔离 DSH 中的前台 shell 命令 MUST 使用原生执行器的有界�
 
 ### Requirement: 新请求的全局默认权限
 
-Buildr MUST 在新请求未提供 permissionMode 时采用 full-access，包括 CLI agent send、prepare-send/send 和统一解析调用。显式 default 或 full-access MUST 保留；无效值 MUST 报错。Web 无偏好且无历史运行的新对话 MUST 使用相同默认。
+Buildr MUST 在新请求未提供 permissionMode 时采用 full-access，包括 CLI agent send、prepare-send/send 和统一解析调用。显式 default 或 full-access MUST 保留；无效值 MUST 报错。Web 新对话和下一轮没有明确选择或已记录模式时 MUST 预选完全访问；能力不足时提示且阻止发送，不自动降级。
 
 #### Scenario: 省略与显式选择
 - **WHEN** 支持完全访问的接入收到省略 permissionMode 的新请求

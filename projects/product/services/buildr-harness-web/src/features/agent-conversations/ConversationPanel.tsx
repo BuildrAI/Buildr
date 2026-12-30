@@ -174,7 +174,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const permissionStorageKey=conversationPermissionStorageKey(permissionProfile,context.scope,draftWorkspaceId);
   const savedPermission=(()=>{try{return readConversationPermission(permissionStorageKey,sessionStorage);}catch{return;}})();
   const rememberedPermission=context.scope&&(!chat?.childOf||chat.run)?undefined:modulePreference.permission?rememberedConversationPermission(modulePreference,draftWorkspaceId):savedPermission??rememberedConversationPermission(modulePreference,draftWorkspaceId);
-  const permissionMode=selectedConversationPermission(permissionChoices[permissionKey]??(context.scope&&(!chat?.childOf||chat.run)?savedPermission:savedPermission??rememberedPermission),chat?.run,connection);
+  const permissionMode=selectedConversationPermission(permissionChoices[permissionKey]??(context.scope&&(!chat?.childOf||chat.run)?savedPermission:savedPermission??rememberedPermission),chat?.run);
   const permissionAvailable=supportsConversationPermission(connection,permissionMode);
   const {attachments,setAttachments,available:attachmentsAvailable}=useConversationAttachments(context.api,chat,permissionProfile);
   const attachmentKey=draftSlot;
@@ -422,7 +422,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     if(submissionIdentity.current.requestId===submitted.input.clientRequestId)submissionIdentity.current.requestId=crypto.randomUUID();
     const createdScope={workspaceId:result.workspaceId,conversationId:result.id};
     const acceptedRun=result.run;
-    setPermissionChoices(previous=>({...previous,[conversationPermissionKey(createdScope,'')]:submitted.input.permissionMode||'default'}));
+    setPermissionChoices(previous=>({...previous,[conversationPermissionKey(createdScope,'')]:submitted.input.permissionMode??'full-access'}));
     setChoices(previous=>({...previous,[result.id]:{connectionId:submitted.input.connectionId,model:acceptedRun?.model??submitted.input.model,modelAccountId:acceptedRun?.modelAccountId??submitted.input.modelAccountId,modelAccountIdentity:acceptedRun?.modelAccountIdentity??submitted.input.modelAccountIdentity,serviceTier:acceptedRun?.serviceTier??submitted.input.serviceTier,reasoningEffort:acceptedRun?.reasoningEffort??submitted.input.reasoningEffort}}));
     await newImages.refresh().catch(fail);
     if(context.isSelectionCurrent(selection))await context.openConversation(result.workspaceId,result.id,{preserveVisibility:true,preserveHistoryView:focusSplit&&context.view==='history'});

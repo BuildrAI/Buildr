@@ -484,7 +484,7 @@ test('目标跟进最多自动补办两次，用户验收状态不由交付推�
   assert.match(job.detail!, /两次自动补办/);
 });
 for (const mode of ['default', undefined]) {
-  test(`已有任务续办不提升权限：${mode ?? '旧记录'}`, async (t) => {
+  test(`已有任务续办保留明确权限，缺失使用完全访问：${mode ?? '旧记录'}`, async (t) => {
     const { app, input, steps, calls, controls, views } = fixture(t);
     controls.verdict = 'follow';
     app.accept(input());
@@ -494,7 +494,7 @@ for (const mode of ['default', undefined]) {
     view.run.status = 'completed';
     view.revision = randomUUID();
     await steps(14);
-    assert.deepEqual(calls.map(call => call.permissionMode), ['full-access', 'default', 'default']);
+    assert.deepEqual(calls.map(call => call.permissionMode), ['full-access', mode ?? 'full-access', mode ?? 'full-access']);
   });
 }
 
@@ -4803,9 +4803,18 @@ async function discussionFixture(t: TestContext) {
   return { ...f, job, thread, finish, request };
 }
 
+test('深度讨论：追问保留手动选择的默认权限', async t => {
+  const {app, thread, finish, request, calls, steps} = await discussionFixture(t);
+  thread.run.permissionMode = 'default';
+  finish();
+  await steps(2);
+  await app.discuss(request('continue', '继续分析'));
+  assert.equal(calls.at(-1)?.permissionMode, 'default');
+});
+
 test('深度讨论：多轮、提问和重新进入不触发主聊或目标复核，其他执行独立交付', async t => {
   const {app, thread, finish, request, calls, steps, prompts, job, input, open, views} = await discussionFixture(t);
-  assert.equal(calls[0].permissionMode, 'default');
+  assert.equal(calls[0].permissionMode, 'full-access');
   thread.requests = [{ id: 'r', kind: 'approval', title: '原生请求' }];
   thread.revision = randomUUID();
   await steps(1);
@@ -4816,6 +4825,7 @@ test('深度讨论：多轮、提问和重新进入不触发主聊或目标复�
   await steps(2);
   assert.equal(job().phase, 'restored');
   await app.discuss(request('continue', '再考虑窄屏'));
+  assert.equal(calls.at(-1)?.permissionMode, 'full-access');
   thread.entries.push({ sequence: 3, role: 'user', kind: 'message', text: '再考虑窄屏' });
   finish();
   await steps(4);
@@ -4962,7 +4972,7 @@ test('深度讨论：气泡接续同源只读分工，保留会话且不重复�
   app.accept(question);
   await steps(2);
   const original = app.view().jobs[0]!;
-  assert.equal(calls[0].permissionMode, 'default');
+  assert.equal(calls[0].permissionMode, 'full-access');
   const before = app.view().messages.length;
   for (const source of ['answer:' + question.id, question.id]) {
     const result = await app.discuss({...input('深入讨论'), action:'open', source, scope});
