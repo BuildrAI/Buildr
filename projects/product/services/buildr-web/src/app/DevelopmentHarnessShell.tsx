@@ -25,13 +25,12 @@ const tools = {
 type Mode = 'agent' | 'workbench' | 'workspace';
 type HeaderLayout = {mode: Mode; onModeChange(mode: Mode): void};
 
-export function DevelopmentHarnessShell({header, workspaceControl, children, conversation, workspaceId, workspaceName, workspaceOnly = false}: {
+export function DevelopmentHarnessShell({header, workspaceControl, children, conversation, workspaceId, workspaceOnly = false}: {
   workspaceControl?: ReactNode;
   header: (layout: HeaderLayout) => ReactNode;
   children: (visible: boolean) => ReactNode;
   conversation: (headerAction: ReactNode) => ReactNode;
   workspaceId: string | null;
-  workspaceName?: string;
   /** Cindy owns the conversation; the embedded shell exposes workbench and workspace modes. */
   workspaceOnly?: boolean;
 }) {
@@ -51,7 +50,7 @@ export function DevelopmentHarnessShell({header, workspaceControl, children, con
   const launch = useCallback(() => {setView('launcher'); expand(true);}, [setView, expand]);
   // The conversation owns the split. Changing the work-area tab only swaps its contents.
   const activeAssistant = shared && assistant?.active ? assistant : null;
-  const assistantTab = activeAssistant && view === 'assistant' ? activeAssistant.tab : undefined;
+  const assistantTab = agent && activeAssistant && view === 'assistant' ? activeAssistant.tab : undefined;
   const open = !agent || (shared && (expanded || !!assistantTab));
   const [maximized, maximize] = useState(false);
   const strip = useRef<HTMLDivElement>(null);
@@ -63,7 +62,7 @@ export function DevelopmentHarnessShell({header, workspaceControl, children, con
   const scope = activeAssistant ? activeAssistant.threadScope : context.conversation?.workspaceId;
   const filesReady = canUseFiles(workspaceId, scope, agent);
   const allowed = (id: WorkModule) => id === 'development' || filesReady;
-  const home = shared && !assistantTab && (view === 'launcher' || (!agent && !allowed(current)));
+  const home = agent && shared && view === 'launcher';
   const unavailable = agent && !assistantTab && !allowed(current) && !home;
   const showEngineering = open && !home && !assistantTab && !unavailable;
 
@@ -256,11 +255,11 @@ export function DevelopmentHarnessShell({header, workspaceControl, children, con
       </nav>;
   const workArea = <section className="development-engineering-region" id="development-conversation-workspace"
     aria-label={agent ? '对话工作区' : '工作台'} hidden={!open}>
-    {shared && <header className="harness-workspace-bar">
+    {agent && shared && <header className="harness-workspace-bar">
       {pinned}
-      {agent && !assistantTab && workspaceControl}
-      {agent ? <div ref={strip} className="agent-tab-strip">{tabItems}</div> : tabItems}
-      <Button className="harness-workspace-add" type="text" size="small" aria-label="打开工作区模块" title={agent ? '新建标签页' : '打开工作区模块'} aria-expanded={home} icon={<PlusOutlined/>} onClick={addTab} />
+      {!assistantTab && workspaceControl}
+      <div ref={strip} className="agent-tab-strip">{tabItems}</div>
+      <Button className="harness-workspace-add" type="text" size="small" aria-label="打开工作区模块" title="新建标签页" aria-expanded={home} icon={<PlusOutlined/>} onClick={addTab} />
       {agent && <Button className="agent-panel-size" size="small" type="text" title={sizeLabel} aria-label={sizeLabel}
         icon={maximized ? <FullscreenExitOutlined/> : <FullscreenOutlined/>} onClick={() => maximize(!maximized)}/>}
       {agent && <Button size="small" type="text" title={assistantTab ? '收起目标' : '收起工作区'} aria-label={assistantTab ? '收起目标' : '收起工作区'} icon={<CloseOutlined/>} onClick={collapse} />}
@@ -271,11 +270,6 @@ export function DevelopmentHarnessShell({header, workspaceControl, children, con
       openFile={path => navigate(`/workspaces/${workspaceId}/code/explorer`, {state: {revealFileTree:true, codeEntry: {
         file:{repositoryId:WORKSPACE_ROOT_REPOSITORY_ID, path}, from:{pathname:location.pathname, search:location.search, hash:location.hash}
       }}})}>{cards}</AgentLauncher>}
-    {home && !agent && <div className="harness-workspace-home">
-      <h2>{workspaceName || (workspaceId ? '工作区' : '全部工作空间')}</h2>
-      <p>{!workspaceId ? '从目录选择工作空间后，即可浏览项目、文件和 Git 变更。' : filesReady ? '选择要查看的工作内容。' : '对话来源与当前空间不同。请切换工作空间，或进入「工作台」独立浏览文件和 Git。'}</p>
-      {cards}
-    </div>}
     <div className="development-assistant-slot" ref={setTarget} hidden={!assistantTab}/>
     <div className="development-engineering-content" hidden={!showEngineering}>
       <WorkEnvironmentVisibleContext.Provider value={showEngineering}>{children(showEngineering)}</WorkEnvironmentVisibleContext.Provider>

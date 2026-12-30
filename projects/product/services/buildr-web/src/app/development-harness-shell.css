@@ -113,10 +113,12 @@
 }
 
 /* Keep window dragging separate from navigation hit targets. */
+.workspace-manager-mac .ant-drawer-header,
 .app-shell.development-work-environment-shell > .development-topbar[data-native-titlebar=mac] {
   padding-inline-start: 88px;
   -webkit-app-region: drag;
 }
+.workspace-manager-mac .ant-drawer-close,
 .development-topbar[data-native-titlebar] :is(a, button, input, [role=button], .topbar-actions, .preview-identity) {
   -webkit-app-region: no-drag;
 }

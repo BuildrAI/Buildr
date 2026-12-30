@@ -80,6 +80,7 @@ try{
  } finally { await catalog.close(); }
  const landing=await browser.newPage({viewport:{width:1440,height:1000}});
  try{
+  await landing.addInitScript(() => Object.defineProperty(window, 'buildrMacTitleBar', {value:true}));
   await landing.goto(url+'/');
   const landingFrame=landing;
   const landingInput=landingFrame.getByRole('textbox',{name:'对话输入',exact:true});
@@ -89,6 +90,7 @@ try{
   await landing.locator('.harness-conversation-surface').evaluate(node=>node.setAttribute('data-root-frame','retained'));
   await productMode(landing,'工作台').click();
   await landing.locator('.development-engineering-region .app-shell').waitFor({state:'visible'});
+  assert.equal(await landing.locator('.harness-workspace-bar').count(),0);
   assert.equal(await landing.getByRole('button',{name:'添加工作空间',exact:true}).isVisible(),true,'real existing engineering catalog is mounted');
   const resize=landing.getByRole('separator',{name:'调整对话宽度',exact:true});
   await resize.focus();await resize.press('ArrowLeft');
@@ -113,7 +115,11 @@ try{
   const management = landing.getByRole('dialog',{name:'工作空间管理'});
   await management.locator('.workspace-card-settings').first().waitFor();
   assert.equal(await management.locator('a.workspace-card-main').count(),0);
-  await landing.keyboard.press('Escape');
+  const closeManager = management.locator('.ant-drawer-close');
+  await closeManager.click({trial:true});
+  assert.ok((await closeManager.boundingBox())!.x >= 80, '关闭管理页时不得点击原生窗口按钮');
+  if(process.env.BUILDR_SCREENSHOT_DIR)await landing.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'workspace-manager.png')});
+  await closeManager.click();
   await management.waitFor({state:'hidden'});
   assert.equal(await landingInput.inputValue(),'根入口未发送草稿');
   await landing.getByRole('button',{name:'打开对话工作区',exact:true}).click();
@@ -126,9 +132,13 @@ try{
   await area.getByRole('navigation',{name:'工作区内容'}).getByRole('button',{name:/资源管理器/}).click();
   await landing.waitForURL(u=>u.pathname.endsWith('/code/explorer'));
   await productMode(landing,'工作台').click();
+  await area.locator('.development-engineering-content').waitFor();
+  assert.equal(await area.locator('.harness-workspace-bar').count(),0);
+  await productMode(landing,'智能体').click();
   await area.locator('.development-tool-tab',{hasText:'软件开发'}).click();
   await landing.waitForURL(u=>u.pathname==='/workspaces/'+initialWorkspaceId+'/tasks');
   await area.getByRole('button',{name:'关闭资源管理器标签'}).click();
+  await productMode(landing,'工作台').click();
   await changeScope('all');
   await landing.waitForURL(url+'/?catalog=1');
   await productMode(landing,'工作台').and(landing.locator('[aria-current=page]')).waitFor();
@@ -984,6 +994,7 @@ async function assistantJourney(url: string, scope: string) {
     await tasksTab.click();
     assert.ok(await historyPane.isVisible(), '切回助手标签不收起对话列表');
     await productMode(page,'工作台').click();
+    await workspacePane.locator('.development-engineering-content').waitFor();
     await productMode(page,'智能体').click();
     await historyPane.waitFor();
     const desktop = page.viewportSize()!;
@@ -1009,6 +1020,8 @@ async function assistantJourney(url: string, scope: string) {
     await split.and(page.locator(`[aria-valuenow="${adjusted}"]`)).waitFor();
     await workspacePane.locator('.development-tool-tab',{hasText:'软件开发'}).click();
     await productMode(page,'工作台').click();
+    await workspacePane.locator('.development-engineering-content').waitFor();
+    await productMode(page,'智能体').click();
     await openGoals(page);
     assert.equal(await search.inputValue(), '测试目标');
     assert.equal(await input.inputValue(), '补充核查说明');
