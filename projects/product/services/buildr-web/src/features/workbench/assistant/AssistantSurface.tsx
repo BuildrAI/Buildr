@@ -1,3 +1,4 @@
+import { DiscussionLabel } from './DiscussionLabel';
 import { createPortal } from 'react-dom';
 import { AssistantWorkArea } from '../../../app/AssistantWorkArea';
 import { DiscussionDialog, type DiscussionEntry } from './DiscussionDialog';
@@ -24,7 +25,6 @@ import { Alert, Button, Dropdown, Input } from 'antd';
 import {
   AimOutlined,
   ArrowDownOutlined,
-  PlusOutlined,
   EllipsisOutlined,
   ArrowUpOutlined,
   CloseOutlined,
@@ -1017,27 +1017,24 @@ function Assistant({
       task:discussion.job.id,version:discussion.job.version,assistant:options.assistant,executor:executionChoice});
     setDiscussion(undefined);
     if (discussion.initial===text && value===text && !files.length && !material && !reply && !goal) draft('');
-    if (discussion.action==='continue') openTask(discussion.job);
-    else returnToChat();
+    returnToChat();
   });
   const history = state.jobs.filter(j=>j.discussion && j.archived);
   const [menuOpen, setMenuOpen] = useState(false);
   const discussionMenu = [
-    { key: 'new', icon: <PlusOutlined aria-hidden />, label: '新建深度讨论', onClick: () => updateViewState(prev=>({...prev,discussionId:'new'})) },
+    { key: 'new', label: <DiscussionLabel />, onClick: () => updateViewState(prev=>({...prev,discussionId:'new'})) },
     ...(discussions.length || history.length ? [{ type: 'divider' as const }] : []),
     ...discussions.map(item => ({
       key: item.id,
       onClick: () => openTask(item),
       label: <div className="bot-discussion-option">
-        <span title={item.title}>{item.title}</span>
-        <Dropdown trigger={['click']} placement="bottomRight" menu={{onClick: ({domEvent}) => {
+        <DiscussionLabel title={item.title} />
+        <Dropdown trigger={['click']} placement="bottomRight" menu={{className: 'bot-discussion-actions', onClick: ({domEvent}) => {
           domEvent.stopPropagation();
           setMenuOpen(false);
         }, items: [
-          { key: 'visit-' + item.id, label: '查看讨论', onClick: () => openTask(item) },
           { key: 'ask-' + item.id, label: '在主聊提问', onClick: () => startDiscussion({action:'ask', job:item, initial:text}) },
           ...(!item.discussion?.handedOff && item.phase === 'restored' ? [
-            { key: 'more-' + item.id, label: '带着问题继续讨论', onClick: () => startDiscussion({action:'continue', job:item, initial:text}) },
             { key: 'execute-' + item.id, label: '交给助手执行', onClick: () => startDiscussion({action:'handoff', job:item, initial:text}) },
           ] : []),
           ...(['restored','blocked'].includes(item.phase) ? [

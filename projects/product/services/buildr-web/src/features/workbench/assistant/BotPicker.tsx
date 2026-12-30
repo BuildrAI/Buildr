@@ -1,8 +1,9 @@
+import { DiscussionLabel } from './DiscussionLabel';
 import { sidebarDisclosure } from './assistant-view-state';
 import { advance, type Progress } from './bot-unread';
 import { useCallback, createContext, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App, Button, Input, Modal } from 'antd';
-import { CommentOutlined, RightOutlined, RobotOutlined, PlusOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
+import { RightOutlined, RobotOutlined, PlusOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import './bot-list.css';
 import { api } from '../../../api';
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
@@ -274,13 +275,12 @@ export function BotPicker({
             className="ac-pinned-surface bot-directory-child bot-directory-discussion" title={item.title}
             aria-pressed={currentTask === item.id} disabled={busy || blocked}
             onClick={() => enter(key, item.id)}>
-            <CommentOutlined aria-hidden />
-            <span className="bot-directory-name">{item.title}</span>
+            <DiscussionLabel title={item.title} />
           </button>)}
           {expanded && <button type="button" className="ac-pinned-surface bot-directory-child bot-directory-new"
             aria-pressed={currentTask === 'new'} disabled={busy || blocked}
             onClick={() => enter(key, 'new')}>
-            <PlusOutlined aria-hidden />新建讨论
+            <DiscussionLabel />
           </button>}
           </div>;
         })}

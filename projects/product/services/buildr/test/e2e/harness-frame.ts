@@ -852,7 +852,7 @@ async function assistantJourney(url: string, scope: string) {
     // Start a real managed discussion from the assistant header, not a second main-chat message.
     const beforeDiscussion = assistant.view().messages.map((m: {id: string}) => m.id);
     await page.locator('.bot-main').getByRole('button',{name:'深度讨论',exact:true}).click();
-    await page.getByRole('menuitem',{name:'新建深度讨论'}).click();
+    await page.getByRole('menuitem',{name:'新建讨论',exact:true}).click();
     const discussion = page.getByRole('dialog', {name:'深度讨论', exact:true});
     await discussion.locator('.ant-select').first().click();
     await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:'嵌套网页验收'}).click();

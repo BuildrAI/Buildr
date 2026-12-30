@@ -1261,25 +1261,3 @@ button.bot-quote {
 @container focus-host (max-width:808px) {
   .bot-focus-thread .ac-panel.ac-child-panel { --ac-content-gutter:14px; }
 }
-
-.bot-discussion-menu.ant-dropdown-menu {
-  border: 1px solid var(--soft-line, #e3e9e8);
-  border-radius: 10px;
-  background: var(--soft-surface, #fff);
-  box-shadow: 0 8px 28px #253b3820;
-  width: min(265px, 90vw);
-  max-height: 60vh;
-  overflow-y: auto;
-  padding: 7px;
-}
-.bot-discussion-option {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.bot-discussion-option > span {
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
