@@ -678,6 +678,9 @@ test('doctor 发现孤立与悬空工作树证据且 worktree prune 仅清理确
   t.after(() => fs.rmSync(appDataDir, { recursive: true, force: true }));
   const env: NodeJS.ProcessEnv = { ...process.env, BUILDR_APP_DATA_DIR: appDataDir };
   command(productRoot, process.execPath, [cli, 'project', 'create', 'demo', '--name', 'Demo', '--description', 'Worktree prune test project', '--target', root], 0, env);
+  // The sync must see a committed workspace, not untracked initialization assets.
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-m', 'fixture workspace assets']);
   command(productRoot, process.execPath, [cli, 'sync', 'codex', '--target', root], 0, env);
 
   const orphanTask = 'e2e-orphan-task';

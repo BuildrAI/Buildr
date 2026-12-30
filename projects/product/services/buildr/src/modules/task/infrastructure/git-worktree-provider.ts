@@ -136,6 +136,7 @@ type CleanupInput = {
   allowNoChange?: boolean;
   allowCompleted?: boolean;
   cleanupDelivery?: GitWorktreeCleanupDeliveryInput;
+  deleteBranch?: boolean;
   observedCheckouts?: unknown;
 };
 type CleanupCheck = RepositoryEvidence & WorktreeIdentity & {
@@ -1119,7 +1120,7 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
     }
   }
 
-  function currentRepositories(root: string, taskId: string, observedCheckouts?: unknown): { file: string; repositories: RepositoryEvidence[]; evidenceSource: 'stored' | 'observed'; status: 'ready' | 'blocked' } {
+  function currentRepositories(root: string, taskId: string, observedCheckouts?: unknown): { file: string; repositories: RepositoryEvidence[]; evidenceSource: 'stored' | 'observed'; external?: boolean; status: 'ready' | 'blocked' } {
     // A conflicting or invalid stored record is never overridden by caller input.
     const stored = readGitWorktreeEvidence(root, taskId, { optional: true });
     const observed = observedCheckouts === undefined ? null : normalizeGitWorktreeObservedCheckouts(observedCheckouts);
@@ -1137,8 +1138,7 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
     // is not evidence that a historical standalone checkout ever included one.
     const selected = plan.repositories.filter((item) => item.selector !== 'workspace'
       || observed.some((checkout) => checkout.selector === 'workspace'));
-    const groupRoot = assertObservedCheckoutSet(observed, selected, root);
-    assertNoUnlistedNestedRepositories(observed, git, { groupRoot });
+    const { groupRoot, external } = assertObservedCheckoutSet(observed, selected, root);
     const repositories = selected.map((descriptor): RepositoryEvidence => {
       const item = observed.find((entry) => entry.selector === descriptor.selector)!;
       const record = { ...descriptor, ...item };
@@ -1146,7 +1146,8 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
       const identity = fs.existsSync(item.checkoutPath) ? worktreeIdentity(item.checkoutPath) : null;
       return { ...record, startPoint: null, head: identity?.head ?? gitText(item.sourceRepository, ['rev-parse', '--verify', `refs/heads/${item.branch}^{commit}`]), clean: identity?.clean ?? null, registered: identity?.registered ?? false, state: identity ? 'ready' : 'blocked', diagnostic: identity ? null : '当前检出位置不存在。' };
     });
-    return { file: evidencePathForRepositories(taskId, selected), repositories, evidenceSource: 'observed', status: 'ready' };
+    assertNoUnlistedNestedRepositories(observed, git, { groupRoot });
+    return { file: evidencePathForRepositories(taskId, selected), external, repositories, evidenceSource: 'observed', status: 'ready' };
   }
 
   function inspectGitWorktrees({ workspaceRoot, taskId, observedCheckouts, includeClean = true }: InspectInput): WorktreeResult {
@@ -1171,12 +1172,13 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
     }
   }
 
-  function cleanupGitWorktrees({ workspaceRoot, taskId, integratedRefs = {}, allowDirty = false, allowNoChange = false, allowCompleted = false, cleanupDelivery = {}, observedCheckouts }: CleanupInput): WorktreeResult {
+  function cleanupGitWorktrees({ workspaceRoot, taskId, integratedRefs = {}, allowDirty = false, allowNoChange = false, allowCompleted = false, cleanupDelivery = {}, observedCheckouts, deleteBranch }: CleanupInput): WorktreeResult {
     const effects: WorktreeEffect[] = [];
     try {
       return withTaskWorktreeLock(workspaceRoot, taskId, () => {
         const root = canonicalEvidenceWorkspaceRoot(runtime.assertCanonicalTaskWorkspace(workspaceRoot));
         const stored = currentRepositories(root, taskId, observedCheckouts);
+        const removeBranch = deleteBranch ?? !stored.external;
         const reviewedDeliveries = normalizeGitWorktreeCleanupDelivery(cleanupDelivery, stored.repositories.map((record) => record.selector));
         if (stored.evidenceSource === 'observed' && (!Object.keys(reviewedDeliveries).length || allowDirty || allowNoChange)) throw Object.assign(new Error('依据当前对象清理必须提供完整源与交付提交，不能绕过未保存内容保护。'), { code: 'git_worktree_cleanup_delivery_invalid' });
         if (Object.keys(reviewedDeliveries).length && !allowCompleted) return result('cleanup', 'blocked', taskId, stored.file, [], [], { code: 'git_worktree_cleanup_unauthorized', message: '已核验交付输入需要调用方明确允许completed cleanup。' });
@@ -1187,6 +1189,9 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
           assertCurrentCheckoutIdentity(record, git, parseGitWorktreeList, { cleanup: true });
           const reviewedDelivery = reviewedDeliveries[record.selector] ?? null;
           const checkoutExists = fs.existsSync(record.checkoutPath);
+          if (stored.external && !checkoutExists && removeBranch && record.head) {
+            throw Object.assign(new Error('外部检出已缺失，无法仅凭分支名称证明归属。'), { code: 'git_worktree_identity_mismatch' });
+          }
           const identity = checkoutExists ? worktreeIdentity(record.checkoutPath) : null;
           if (checkoutExists && (!identity || !sameFilesystemPath(identity.repository, record.checkoutPath) || identity.branch !== record.branch || !identity.registered)) {
             return result('cleanup', 'blocked', taskId, stored.file, checks, effects, { code: 'git_worktree_identity_mismatch', message: `Checkout identity does not match evidence: ${record.selector}.` }, ['核对 ownership 后重试。']);
@@ -1262,6 +1267,7 @@ export function registerGitWorktreeProvider(runtime: GitWorktreeRuntime): GitWor
           const branchPresence = git(record.sourceRepository, ['show-ref', '--verify', '--quiet', branchRef]);
           if (branchPresence.status === 1) effects.push({ type: 'local-branch-absence-confirmed', selector: record.selector, branch: record.branch, head: record.head });
           else if (branchPresence.status !== 0) return result('cleanup', 'blocked', taskId, stored.file, removed, effects, { code: 'git_worktree_branch_inspect_failed', message: (branchPresence.stderr || branchPresence.stdout).trim() });
+          else if (!removeBranch) effects.push({ type: 'local-branch-retained', selector: record.selector, branch: record.branch });
           else {
             assertCurrentCheckoutIdentity(record, git, parseGitWorktreeList, { cleanup: true });
             const branchRemoval: CommandResult = process.env.BUILDR_FAULT_WORKTREE_BRANCH_REMOVE_SELECTOR === record.selector

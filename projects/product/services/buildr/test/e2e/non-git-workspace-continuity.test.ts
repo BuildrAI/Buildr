@@ -499,6 +499,42 @@ async function nestedGitIsolationScenario(section: 'full' | 'lifecycle' | 'safet
   assert.equal(fs.existsSync(recreated.evidencePath), false);
   assert.equal(fs.readFileSync(groupDocument, 'utf8'), groupContent);
   currentRecords.forEach((item: { checkoutPath: string }) => assert.equal(fs.existsSync(item.checkoutPath), false));
+
+  // A linked checkout of just one child need not mirror the workspace layout.
+  const member = sourceRecords[0];
+  const source = member.sourceRepository;
+  const external = path.join(source, '.other-agent', 'single');
+  const ref = `refs/heads/${member.branch}`;
+  const args = [...cleanup([member]), '--observed-checkouts', observed];
+  const observe = (checkoutPath: string, branch = member.branch) => fs.writeFileSync(observed,
+    JSON.stringify([{ selector: member.selector, sourceRepository: source, checkoutPath, branch }]));
+  git(source, ['worktree', 'add', '-b', member.branch, external, 'HEAD']);
+  observe(external, 'wrong-branch');
+  assert.deepEqual((await run([...args, '--delete-branch'], 1)).effects, []);
+  observe(external);
+  assert.equal((await run(['worktree', 'inspect', taskId, '--observed-checkouts', observed])).status, 'ready');
+  const scratch = path.join(external, 'pending.txt');
+  fs.writeFileSync(scratch, 'not delivered');
+  assert.deepEqual((await run([...args, '--keep-branch'], 1)).effects, []);
+  assert.equal(fs.readFileSync(scratch, 'utf8'), 'not delivered');
+  fs.unlinkSync(scratch);
+  const retained = await run(args);
+  assert.deepEqual(retained.effects.map((effect: { type: string }) => effect.type), ['worktree-removed', 'local-branch-retained']);
+  assert.equal(fs.existsSync(external), false);
+  assert.deepEqual((await run([...args, '--delete-branch'], 1)).effects, []);
+  assert.equal(git(source, ['rev-parse', ref]), sourceHeads[member.selector]);
+  const direct = path.join(fs.realpathSync(workspace), '.worktrees', 'direct');
+  git(source, ['worktree', 'add', direct, member.branch]);
+  observe(direct);
+  assert.equal((await run([...args, '--keep-branch'])).status, 'cleaned');
+  assert.equal(fs.existsSync(direct), false);
+  assert.equal(git(source, ['rev-parse', ref]), sourceHeads[member.selector]);
+  const custom = path.join(fs.realpathSync(smokeRoot), 'another checkout');
+  git(source, ['worktree', 'add', custom, member.branch]);
+  observe(custom);
+  assert.equal((await run([...args, '--delete-branch'])).status, 'cleaned');
+  assert.equal(fs.existsSync(custom), false);
+  git(source, ['show-ref', '--verify', '--quiet', ref], 1);
   completePhase();
   } else {
     // This independent boundary starts with retained group material and unchanged

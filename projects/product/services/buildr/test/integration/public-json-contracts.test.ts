@@ -50,7 +50,8 @@ async function run(args: any, options: any = {}): Promise<any> {
 
 function fixtureWorkspace(t: any, context: any): any  {
   const root: any = fs.mkdtempSync(path.join(fixtureRoot, `${context}-case-`));
-  fs.cpSync(fixtureContexts[context], root, { recursive: true });
+  // Keep peer runtime mirrors relative to this copy, not the fixture source.
+  fs.cpSync(fixtureContexts[context], root, { recursive: true, verbatimSymlinks: true });
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return root;
 }
@@ -322,12 +323,14 @@ test('doctor 默认只盘点受管 runtime，显式 agent 才把对应 drift 变
   assert.deepEqual(healthy.agentRuntime.checkedAgents, ['claude-code', 'agents-standard']);
   assert.equal(healthy.agentRuntime.diagnosticMode, 'managed-runtime-inventory');
 
-  const claudeBridge: any = path.join(root, 'CLAUDE.md');
-  fs.writeFileSync(claudeBridge, fs.readFileSync(claudeBridge, 'utf8').replace('@AGENTS.md', '@BROKEN.md'));
+  // Remove one managed mirror in the copy without touching its shared target.
+  const mirror = path.join(root, '.claude', 'skills', 'buildr');
+  assert.ok(fs.lstatSync(mirror).isSymbolicLink());
+  fs.unlinkSync(mirror);
 
   const inventory: any = await run(['doctor', '--target', root, '--json']);
   const inventoryDrift: any = inventory.findings.find((finding: any) => finding.code === 'runtime.claude_code_stale');
-  assert.ok(inventoryDrift);
+  assert.ok(inventoryDrift, JSON.stringify(inventory.findings));
   assert.equal(inventoryDrift.userActionRequired, false);
   assert.equal(inventory.health.ready, true, JSON.stringify(inventory.findings));
   assert.equal(inventory.health.actionRequired, false);
