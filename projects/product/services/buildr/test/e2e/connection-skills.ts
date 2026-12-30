@@ -196,7 +196,9 @@ try {
       patchPersonal(readPersonal().config, '个人账号保存夹具（并发）');
       await route.continue();
     } else if (interference === 'lose-read' && method === 'GET') {
-      await route.abort();
+      // Transport disconnects are retried automatically. Exercise a definitive
+      // read failure after the real write, not an indefinitely reconnecting GET.
+      await route.fulfill({ status: 500, json: { error: { code: 'fixture_confirmation_error', message: '模拟确认读取失败' } } });
     } else await route.continue();
   });
   const initialLocal = readPersonal().localRevision;
