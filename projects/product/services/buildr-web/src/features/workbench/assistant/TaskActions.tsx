@@ -2,7 +2,7 @@ import { MoreOutlined } from '@ant-design/icons';
 import { Alert, Button, Dropdown, type MenuProps } from 'antd';
 import { confirmModal } from '../../../lib/confirm';
 import type { Job } from './api';
-import { taskActions, taskNote } from './assistant-view-state';
+import { hasReviewReply, taskActions, taskNote } from './assistant-view-state';
 
 export type TaskControls = {
   busy: boolean;
@@ -40,10 +40,10 @@ export function TaskNotice({ job, busy, control }: TaskControls & { job: Job }) 
   const paused = job.paused && !job.archived && !job.cancelled && !job.stopping;
   const completed = job.executionCompleted && !job.archived;
   if (!note && !paused && !completed && !actions.recheck) return null;
-  return <Alert className="bot-task-notice" type={paused ? 'info' : 'warning'} showIcon
+  return <Alert className="bot-task-notice" type={paused || hasReviewReply(job) ? 'info' : 'warning'} showIcon
     message={<>
       {paused && <div>已暂停助手跟进，原执行可能仍在进行。</div>}
-      {completed && <div>原执行已完成，后续仍需核对。</div>}
+      {completed && !note && <div>原执行已完成，后续仍需核对。</div>}
       {note || (!paused && !completed && '任务需核对')}
     </>}
     action={<>

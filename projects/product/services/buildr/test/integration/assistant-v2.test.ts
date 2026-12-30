@@ -667,7 +667,7 @@ test('V2 活动可按需附带同一实例的公开状态，旧客户端只收�
 
 import type { AssistantPort, Job } from '../../src/modules/workbench/application/assistant-contract.ts';
 
-function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity()) {
+function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writeReport = false) {
   const { root } = setup(t), scope = randomUUID(), id = randomUUID();
   const scopes = [scope, ...Array.from({length: spaces - 1}, () => randomUUID())];
   const goals = createDevelopmentWorkbench(() => root);
@@ -684,7 +684,7 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity()) {
   const app = createBotV2(id, () => root, goals, () => scopes, async () => scheduledPort({...port,
     async generate(request) {
       calls.push(request);
-      if (request.restricted?.role === 'answer') return '{"text":"我会核对。","needsDecision":true}';
+      if (request.restricted?.role === 'answer' && !(writeReport && request.prompt.includes('goal_report'))) return '{"text":"我会核对。","needsDecision":true}';
       return port.generate(request);
     },
   }, limit), () => Object.fromEntries(scopes.map((s,i) => [s,'空间'+i])));
@@ -1263,6 +1263,8 @@ for (const mode of ['milestone','silent','denied']) test(`V2 自主补办不按�
       conversation:r.view.id,run,assignment:'核验材料',status:'completed',sources:job.sources,requests:[],steps:[],files:[],final:'材料待核清'}));
     await f.app.step();
     assert.equal(f.store.get(job.id).attempts,2);
+    assert.equal(f.calls.at(-1)!.prompt.includes(`"publicProgress":["${summary}"]`),mode==='milestone');
+    assert.equal(f.store.reportHistory(r.goal.id,[r.job.id]).length,0);
   }
   assert.equal(f.store.view().messages.filter(m=>m.text===summary).length,mode==='milestone'?1:0);
 });
@@ -1429,4 +1431,25 @@ for (const invalid of [false,true]) test(`确认分工仍校验目标与空间�
   await f.app.step();
   assert.equal(f.store.jobs().length,invalid?0:1);
   if(!invalid)assert.equal(f.store.jobs()[0]!.goal,g.id);
+});
+
+test('V2 补查受阻：答复接续进展，单段解释不覆盖后台证据', async t => {
+  const f = decisionFixture(t, 1, botCapacity(), true), r = receiptFor(f);
+  f.app.accept({...f.input, mode:'chat'}); await f.app.step();
+  r.job.sources = [f.input.id]; assert.ok(r.collect());
+  f.port.conversations = {read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  const summary = '尺寸已核对，颜色待核实。';
+  f.port.generate = async()=>JSON.stringify({verdict:'follow',task:r.job.id,summary,safe:true,brief:'核实颜色',publish:'milestone'});
+  await f.app.step();
+  const job = f.store.get(r.job.id), run = randomUUID(); r.view.run.id = run;
+  assert.ok(f.store.collect({...job,run,phase:'checking',priorRequest:undefined},{task:job.id,goal:job.goal,scope:f.scope,
+    conversation:r.view.id,run,assignment:'核实颜色',status:'completed',sources:job.sources,requests:[],steps:[],files:[],final:'缺色卡'}));
+  const text = '还缺色卡，暂时无法确认颜色。';
+  f.port.generate = async req => JSON.stringify(req.restricted?.role === 'answer' ? {text} :
+    {verdict:'wait',summary:'未取得色卡',missingRequired:['颜色证据'],needsUser:false});
+  await f.app.step();
+  assert.ok(f.calls.at(-1)!.prompt.includes(`"publicProgress":["${summary}"]`));
+  assert.equal(f.store.view().messages.at(-1)?.text,text);
+  assert.match(f.store.get(job.id).detail!,/颜色证据/);
+  assert.equal(f.store.get(job.id).lastReport,undefined);
 });

@@ -503,6 +503,18 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         return { id: job.id };
       });
     },
+    milestones(goal: string, sources: string[]) {
+      if (!sources.length) return [];
+      return use(false, db => {
+        const find = db.prepare('SELECT body FROM messages WHERE id=?');
+        return sources.flatMap(source => {
+          const row = find.get(`milestone:${goal}:${source}`);
+          if (!row) return [];
+          const event = decode<Event>(row);
+          return event.role === 'assistant' && event.goal === goal && event.quoteId === source ? [event] : [];
+        });
+      });
+    },
     events(ids: string[]) {
       return use(false, (db) =>
         ids.map((id) => decode<Event>(db.prepare('SELECT body FROM messages WHERE id=?').get(id)!)),

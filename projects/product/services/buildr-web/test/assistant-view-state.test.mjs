@@ -256,3 +256,10 @@ test('列表和异常提示按会话、复核资格和跟进状态区分控制�
   for (const phase of ['sending', 'unknown']) assert.equal(actions({ phase }).cancel, false);
   assert.equal(actions({ phase: 'sending' }).pause, false);
 });
+
+test('已完成且主聊有复核答复时不再展示内部清单，异常仍可见', () => {
+  const job = { conversation:'c', phase:'blocked', executionCompleted:true, summaryMessage:'m', detail:'**内部复核**', requests:[] };
+  assert.match(taskNote(job), /^执行结果已在主聊/);
+  for (const change of [{reviewInterrupted:true},{executionCompleted:false},{summaryMessage:undefined},{phase:'unknown'}])
+    assert.equal(taskNote({...job,...change}),job.detail);
+});

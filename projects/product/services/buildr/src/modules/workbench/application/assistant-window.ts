@@ -168,6 +168,7 @@ export function assistantWindows(history?: {
 // background may shrink. Never shift receipt indexes or clip a live requirement.
 type ResultContext = {
   source?: string;
+  publicProgress?: string[];
   earlierFeedback?: string[];
   alreadySaid?: string[];
   workspaceDescriptions?: Record<string, string>;
@@ -181,6 +182,7 @@ export function resultWindow(rules: string, data: ResultContext, budget: number)
   const reduced = {
     ...data,
     workspaceDescriptions: undefined,
+    publicProgress: data.publicProgress?.slice(-1),
     earlierFeedback: data.earlierFeedback?.slice(-1),
     tasks: data.tasks?.map(task => task.receipt && task.assignment === task.receipt.assignment
       ? { ...task, receipt: { ...task.receipt, assignment: undefined } } : task),

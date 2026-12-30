@@ -24,6 +24,8 @@ import { loadAssistantRule, loadGoalCloseoutRules } from './assistant-rules.ts';
 import { semanticRules } from './assistant-routing.ts';
 import {
   blockedRules,
+  naturalBlockedRules,
+  naturalBlockedText,
   blockedText,
   coverageRules,
   deliveryRules,
@@ -181,7 +183,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         ) {
           const saved = goals.update(goal.id, {
             expectedRevision: goal.revision,
-            attention: needsUser ? { kind: 'decision', reason: text.slice(0, 1000) } : null,
+            attention: needsUser ? { kind: 'decision', reason: (port.instance && reply ? reply.text : text).slice(0, 1000) } : null,
           }, undefined, messageId);
           for (const change of changes) change.goalRevision = saved.revision;
         } else if (
@@ -205,6 +207,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
   }
   const ids = [...new Set(peers.flatMap((j) => j.sources))];
   const messages = store.events(ids).sort((a, b) => a.at - b.at);
+  // Public progress is conversation context, never receipt coverage or a delivery pointer.
+  const milestones = port.instance ? store.milestones(goal.id, ids.slice(-8))
+    .filter(m => peers.some(j => j.id === m.task && j.sources.includes(m.quoteId!)))
+    .sort((a,b) => a.at - b.at).map(m => m.text) : [];
   const instructions = store.instructions(goal.id);
   if (goal.status !== 'active' || peers.some((j) => !goal.workspaceIds?.includes(j.scope)))
     return finish(false, '目标或执行范围已变化，保留原回报，未自动继续。');
@@ -352,6 +358,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const resultRequest = async (role: 'decision' | 'answer', rules: string, data: Parameters<typeof resultWindow>[1]) => {
       const metric = role === 'decision' ? 'check' : 'answer';
       const budget = modelBudget(model);
+      if (milestones.length) {
+        rules += '\npublicProgress 是同一工作已发给用户的阶段消息，不证明完成或授权。结合回执先回应其中待核事项是否解决，再说新增结论或更正；除明确要求回顾外不复述已报细节。';
+        data = { ...data, publicProgress: excerpts(milestones) };
+      }
       const prepared = resultWindow(port.instance && role === 'decision' ? rules + '\n' : rules, data, budget);
       let prompt = prepared.prompt;
       const space = budget - Buffer.byteLength(prompt) - 64;
@@ -446,12 +456,12 @@ export async function reviewGoal(host: Host, trigger: Job) {
         let reply: Answer | undefined;
         try {
           const write = (repair = '') => resultRequest('answer',
-            [reportRules, blockedRules, partial ? '只说明当前分工，不推断整个目标。' : '', repair].join('\n'), context);
+            [reportRules, port.instance ? naturalBlockedRules : blockedRules, partial ? '只说明当前分工，不推断整个目标。' : '', repair].join('\n'), context);
           const parse = (value: Awaited<ReturnType<typeof write>>) =>
-            blockedText(value.raw, summary) ? value.reply() : undefined;
+            (port.instance ? naturalBlockedText : blockedText)(value.raw, summary) ? value.reply() : undefined;
           reply = parse(await write());
           if (!reply && (await unchanged()))
-            reply = parse(await write('请重新组织为三个不同的短句，提供完整 text，只返回指定 JSON，不复制复核材料。'));
+            reply = parse(await write(port.instance ? '只返回含非空 text 的 JSON，用自己的话解释，不复制复核材料。' : '请重新组织为三个不同的短句，提供完整 text，只返回指定 JSON，不复制复核材料。'));
         } catch (error) {
           if (error instanceof Handoff || port.lifetime?.aborted || ['agent_session_aborted', 'agent_operation_result_unknown','agent_session_unconfirmed'].includes((error as {code?:string}).code ?? '')) throw error;
           // The task record keeps the evidence; never substitute it for a failed reply.
@@ -532,7 +542,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
       };
       const guidance = [
         reportRules, readingRules, reportReadings,
-        deliver && whole && !partial ? deliveryRules : '',
+        deliver && whole && !partial ? (milestones.length && !recap
+          ? '结合 publicProgress 和执行证据，先答清之前的疑点，用一句话概括最终成果及可用范围，不重列已报参数、保留项和实施步骤。保留新限制、必要入口和未汇报成果；待验收时指出需要体验的内容。'
+          : deliveryRules) : '',
         partial && trackHistory ? '结合本任务尚未汇报的历史回报说明实际成果，不能只说收尾核对完成。' : '',
         trackHistory ? coverageRules : '',
         archiveBlocked ? '本次工作台未归档。先说明对应执行的实际结果及可核实入口，再单独说明未归档的原因，不把历史待决定当成当前交付失败，不要求重复执行。' : '',

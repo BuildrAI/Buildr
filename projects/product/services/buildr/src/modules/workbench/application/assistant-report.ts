@@ -106,6 +106,18 @@ export function deliveryText(raw: string, count: number) {
   return { text: result.text.trim(), indexes: [...indexes] };
 }
 
+export const naturalBlockedRules = `这是未能完整交付的用户答复。只返回 JSON {"text":"给用户的自然简短答复"}。说明实际成果、关键缺口及影响，不能把实现当成生效。不再询问用户已明确禁止的操作，只在确需用户决定时提问，不承诺未安排的行动，不照搬内部清单。`;
+
+export function naturalBlockedText(raw: string, summary: string) {
+  try {
+    const data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+    const text = typeof data?.text === 'string' ? data.text.trim() : '';
+    if (text && text !== '-' && text !== summary.trim()) return text;
+  } catch {
+    return;
+  }
+}
+
 export const blockedRules = `这是未能完整交付的用户答复。只返回 JSON {"text":"下面三个部分按顺序组成的完整正文，用空行分段","result":"用户现在能用什么、哪些还没生效","cause":"直接原因及影响","next":"下一步或一个确实需要用户决定的问题"}。
 围绕用户最新要求，像当面解释一样，先说结论。区分已实现、可预览和已更新，不能把代码完成当成生效。保留关键缺失结果和可用入口；同因未验证项合并，不复述检查清单、路径、测试数字、内部角色或执行过程。不要推断授权，不承诺未安排的动作。每项一行，分别不超过 120、120、100 字。`;
 
