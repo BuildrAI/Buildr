@@ -1,4 +1,4 @@
-type Totals = { calls: number; reportedInput: number; cached: number; cacheMissing: number };
+type Totals = { input: number; cached: number } | null;
 export type CacheTotals = { answer: Totals; decision: Totals };
 
 function formatRate(percent: number) {
@@ -9,17 +9,15 @@ function formatRate(percent: number) {
 
 function summarize(totals: Totals | undefined, pending: boolean) {
   const unavailable = (label: string) => ({ label, percent: null, tokens: undefined });
-  if (!totals) return unavailable(pending ? '读取中' : '读取失败');
-  const { calls, reportedInput, cached, cacheMissing } = totals;
-  if (![calls, reportedInput, cached, cacheMissing].every(n => Number.isSafeInteger(n) && n >= 0) ||
-      cached > reportedInput || cacheMissing > calls || (calls === cacheMissing) !== (reportedInput === 0))
+  if (totals === undefined) return unavailable(pending ? '读取中' : '读取失败');
+  if (totals === null) return unavailable('暂无原生用量');
+  const { input: reportedInput, cached } = totals;
+  if (!Number.isSafeInteger(reportedInput) || reportedInput <= 0 || !Number.isSafeInteger(cached) || cached < 0 || cached > reportedInput)
     return unavailable('数据异常');
-  if (!calls) return unavailable('暂无调用');
-  if (!reportedInput) return unavailable('未报告用量');
   const percent = cached / reportedInput * 100;
   return {
     percent,
-    label: formatRate(percent) + (cacheMissing ? '（部分）' : ''),
+    label: formatRate(percent),
     tokens: `缓存输入 / 已报告输入 Token：${cached.toLocaleString('zh-CN')} / ${reportedInput.toLocaleString('zh-CN')}`,
   };
 }

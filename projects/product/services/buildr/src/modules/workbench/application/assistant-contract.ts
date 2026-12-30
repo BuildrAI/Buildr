@@ -273,7 +273,9 @@ export async function generate(
           ...(thread?.incremental ? { stablePrefix: prompt.lastIndexOf('\n\n') + 2 } : {}),
         } } : {}),
     onUsage: (value) => {
-      usage = value;
+      // Temporary visibility scopes and review threads never replace the main session.
+      const { sessionCache, ...diagnostics } = value;
+      usage = thread?.keepWarm ? { ...diagnostics, sessionCache: sessionCache ?? null } : diagnostics;
     },
     accountId: model.accountId,
     expectedIdentity: pick.identity,

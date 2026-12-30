@@ -3564,10 +3564,7 @@ test('缓存累计只统计答复、交办、复核、汇报的实际生成，�
   view.run.status = 'completed';
   view.revision = randomUUID();
   await steps(5);
-  assert.deepEqual(open().cacheTotals(), {
-    answer: { calls: 2, reportedInput: 100, cached: 50, cacheMissing: 0 },
-    decision: { calls: 2, reportedInput: 400, cached: 240, cacheMissing: 0 },
-  });
+  assert.deepEqual(open().cacheTotals(), {answer:null,decision:null});
 });
 
 test('助手用量在独立实例和重启之间共享，按本地今天和滚动范围加权，缺报不算零', async t => {
@@ -3588,7 +3585,7 @@ test('助手用量在独立实例和重启之间共享，按本地今天和滚�
   writer.recent('answer', 'other', 3, 100, () => [], () => true);
   writer.clear();
   assert.equal(reader.diagnostics('1h').answer!.hitRate, null);
-  assert.deepEqual(reader.cacheTotals().answer, { calls: 4, reportedInput: 401, cached: 101, cacheMissing: 1 });
+  assert.equal(reader.cacheTotals().answer, null);
   assert.equal(reader.diagnostics('today').answer!.hitRate, 0);
   const http = developmentWorkbenchHttp(goals, undefined, reader);
   const query = (range: string, authorizeRead = () => {}) => http.handleTopLevel({

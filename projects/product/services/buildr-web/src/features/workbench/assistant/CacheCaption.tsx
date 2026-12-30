@@ -68,7 +68,7 @@ export function CacheCaption({ visible, revision }: { visible: boolean; revision
       onOpenChange={open => { if (open) refresh.current(); }}
       content={
         <div className="bot-cache-summary">
-          <div className="bot-cache-heading"><strong>模型缓存命中率</strong></div>
+          <div className="bot-cache-heading"><strong>原生会话缓存命中率</strong></div>
           {rows.map(row => (
             <div key={row.role} className="bot-cache-row" title={row.tokens}>
               <Ring {...row} />{row.role}
@@ -78,7 +78,7 @@ export function CacheCaption({ visible, revision }: { visible: boolean; revision
         </div>
       }
     >
-      <Button type="text" size="small" className="bot-cache-caption" aria-label={`模型缓存命中率：${rows.map(row => `${row.role} ${row.label}`).join('，')}`}>
+      <Button type="text" size="small" className="bot-cache-caption" aria-label={`原生会话缓存命中率：${rows.map(row => `${row.role} ${row.label}`).join('，')}`}>
         {rows.map(row => <Ring key={row.role} {...row} />)}
       </Button>
     </Popover>

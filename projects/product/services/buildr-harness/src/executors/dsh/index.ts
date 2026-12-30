@@ -1,3 +1,4 @@
+import { dshSessionCache } from '../../domain/cache-usage.ts';
 import { diagnosticCode } from '../../storage/execution-log.ts';
 import { regenerableToolCaches, toolCacheReclaimable } from '../../storage/tool-cache.ts';
 import { dshNativeContent } from './content.ts';
@@ -51,7 +52,7 @@ export function dshCommandDeadlinePatch() {
   return [{id:'tool-bash',name:'@deepseek-ai/dsh-tool-bash',config:{promoteOnTimeout:false}},
     {id:'tool-pwsh',name:'@deepseek-ai/dsh-tool-pwsh',config:{promoteOnTimeout:false}}];
 }
-interface ActiveTurn { contextCompaction?: import('../../contracts.ts').ContextCompaction; lineage: DshExecutionLineage; accepted?: boolean; lastSeq?: number; inputIds?: Set<string>; restoring?: Promise<void>; reconnects?: number; retryTimer?: ReturnType<typeof setTimeout>; reject?: (error: Error) => void; observationDiagnostic?: string; observationLost?: boolean; stopRequested?: boolean; stopConfirmed?:boolean; stopping?:Promise<ExecutorObservation>; cancellation?: Promise<void>; supplementInputs?: Set<string>; supplementAdmissions?: number; supplementUnknown?: boolean; pendingEnd?: any; finish?: () => void; id: string; input: ExecutorSendInput; nativeTurn?: number; contextWindow?: number; terminal?: 'completed' | 'stopped' | 'failed'; diagnostic?: string; tools: Map<string, { id: string; label: string; status: 'running' | 'completed' | 'unknown' }>; pending: Map<string, { request: ExecutorRequest; resolve?: (value: string) => void; answer?: (value: { answers: any[] }) => void; reject?: (error: Error) => void; wait?: any }>; stream?: any; pump?: Promise<void>; streamTimer?: ReturnType<typeof setTimeout>; streamDirty?: boolean; streamEmittedAt?: number; streamAttempt?: { id: string; turn: number; step: number; nextIndex: number; text: string }; }
+interface ActiveTurn { cacheRead?: symbol; contextCompaction?: import('../../contracts.ts').ContextCompaction; lineage: DshExecutionLineage; accepted?: boolean; lastSeq?: number; inputIds?: Set<string>; restoring?: Promise<void>; reconnects?: number; retryTimer?: ReturnType<typeof setTimeout>; reject?: (error: Error) => void; observationDiagnostic?: string; observationLost?: boolean; stopRequested?: boolean; stopConfirmed?:boolean; stopping?:Promise<ExecutorObservation>; cancellation?: Promise<void>; supplementInputs?: Set<string>; supplementAdmissions?: number; supplementUnknown?: boolean; pendingEnd?: any; finish?: () => void; id: string; input: ExecutorSendInput; nativeTurn?: number; contextWindow?: number; terminal?: 'completed' | 'stopped' | 'failed'; diagnostic?: string; tools: Map<string, { id: string; label: string; status: 'running' | 'completed' | 'unknown' }>; pending: Map<string, { request: ExecutorRequest; resolve?: (value: string) => void; answer?: (value: { answers: any[] }) => void; reject?: (error: Error) => void; wait?: any }>; stream?: any; pump?: Promise<void>; streamTimer?: ReturnType<typeof setTimeout>; streamDirty?: boolean; streamEmittedAt?: number; streamAttempt?: { id: string; turn: number; step: number; nextIndex: number; text: string }; }
 export function createDshExecutor(): AgentExecutor {
   return {
     nativeContent: dshNativeContent,
@@ -542,6 +543,15 @@ export class DshRuntime implements AgentRuntime {
       if (!turn.supplementAdmissions && !turn.supplementInputs.size && turn.pendingEnd) { const end = turn.pendingEnd; turn.pendingEnd = undefined; this.event(turn, end); }
     }
   }
+  private async readSessionCache(turn: ActiveTurn) {
+    const sessionId = turn.input.contextRef.id;
+    const read = turn.cacheRead = Symbol();
+    let cache = null;
+    try {
+      cache = dshSessionCache(dshValue(await bounded(this.client.remote.session.projections({ sessionId }), 1200)));
+    } catch { /* Older native servers may not expose the token meter. */ }
+    if (turn.cacheRead === read && this.turns.get(sessionId) === turn && !this.disposed) turn.input.onEvent({ type: 'context-usage', cache });
+  }
   private event(turn: ActiveTurn, event: any): void {
     this.flushAssistant(turn);
     const data = event.data ?? {}; const emit = (event: import('../../contracts.ts').ExecutorEvent) => turn.input.onEvent(withExecutionFault(event));
@@ -580,10 +590,11 @@ export class DshRuntime implements AgentRuntime {
     }
     if (event.type === 'request/context' && Number.isSafeInteger(data.contextWindow) && data.contextWindow > 0) turn.contextWindow = data.contextWindow;
     if (event.type === 'assistant/message' && data.usage && Number.isSafeInteger(data.usage.inputTokens) && data.usage.inputTokens >= 0) {
-      const {inputTokens,cacheReadTokens,cacheWriteTokens=0}=data.usage;
-      const input=inputTokens+(cacheReadTokens??0)+cacheWriteTokens;
       emit({ type: 'context-usage', usedTokens: data.usage.inputTokens,
-        ...(Number.isSafeInteger(event.seq)?{cache:{request:`dsh:${event.seq}`,input,cached:cacheReadTokens}}:{}), ...(turn.contextWindow ? { windowTokens: turn.contextWindow } : {}) });
+        ...(turn.contextWindow ? { windowTokens: turn.contextWindow } : {}) });
+    }
+    if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
+      void this.readSessionCache(turn).catch(() => {});
     }
     if (event.type === 'user/message' && turn.supplementInputs?.delete(data.source?.rpcId)) { turn.pendingEnd = undefined; if (!turn.supplementInputs.size) turn.supplementUnknown = false; }
     if (event.type === 'turn/end' && ((turn.supplementAdmissions ?? 0) > 0 || turn.supplementInputs?.size)) { turn.pendingEnd = event; if (turn.stopRequested) turn.supplementUnknown = true; emit({ type: 'observation', observation: this.activeObservation(turn) }); return; }

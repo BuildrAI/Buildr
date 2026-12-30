@@ -1,17 +1,18 @@
-import type { StoredConversation } from './agent-state.ts';
-import { createHash } from 'node:crypto';
+export type SessionCache = { input: number; cached: number };
 
-// Count once at the executor boundary, not again at the model gateway.
-export function recordCache(record: Pick<StoredConversation,'view'|'cacheReceipts'>,run:string,
-  usage:{request:string;input:number;cached?:number}) {
-  const {request,input,cached}=usage;
-  if(!request || !Number.isSafeInteger(input) || input<=0) return;
-  const key=createHash('sha256').update(JSON.stringify([run,request])).digest('hex');
-  const seen=record.cacheReceipts??=[];
-  if(seen.includes(key)) return;
-  seen.push(key);
-  const totals=record.view.cacheUsage??={input:0,cached:0,missing:0};
-  if(cached===undefined || !Number.isSafeInteger(cached) || cached<0 || cached>input){totals.missing++;return;}
-  totals.input+=input;
-  totals.cached+=cached;
+export function sessionCache(input: unknown, cached: unknown): SessionCache | null {
+  if (typeof input !== 'number' || typeof cached !== 'number' || !Number.isSafeInteger(input) ||
+      !Number.isSafeInteger(cached) || input <= 0 || cached < 0 || cached > input) return null;
+  return { input, cached };
+}
+
+export function codexSessionCache(usage: any) {
+  return sessionCache(usage?.total?.inputTokens, usage?.total?.cachedInputTokens);
+}
+
+export function dshSessionCache(projection: any) {
+  if (projection?.kind !== 'sequenced') return null;
+  const { uncachedInputTokens, cacheReadTokens, cacheWriteTokens } = projection.values?.tokenUsage ?? {};
+  if (![uncachedInputTokens, cacheReadTokens, cacheWriteTokens].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
+  return sessionCache(uncachedInputTokens + cacheReadTokens + cacheWriteTokens, cacheReadTokens);
 }

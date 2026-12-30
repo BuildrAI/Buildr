@@ -99,13 +99,13 @@ export function assistantWindows(history?: {
     result(role: Role, compact: boolean) {
       emit({ kind: 'window', role, reason: compact ? 'budget' : 'refill', compact });
     },
-    record(role: Role, { input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage) {
+    record(role: Role, { sessionCache, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage) {
       const measured: NonNullable<Usage['timings']> = {};
       for (const key of stages) {
         const ms = timings?.[key];
         if (ms !== undefined && Number.isSafeInteger(ms) && ms >= 0) measured[key] = ms;
       }
-      emit({ kind: 'call', role, usage: { input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
+      emit({ kind: 'call', role, usage: { ...(sessionCache !== undefined ? {sessionCache} : {}), input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
     },
     recent(
       role: Role,

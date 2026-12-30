@@ -2,26 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cacheRows } from '../src/features/workbench/assistant/cache-caption.ts';
 
-const empty = { calls: 0, reportedInput: 0, cached: 0, cacheMissing: 0 };
-const sample = (reportedInput, cached) => ({ ...empty, calls: 1, reportedInput, cached });
+const empty = null;
+const sample = (input, cached) => ({ input, cached });
 const labels = totals => cacheRows(totals).map(row => row.label);
 
 test('双环区分无调用与实际零命中，保留精确的核对数字', () => {
   const rows = cacheRows({ answer: empty, decision: sample(7448, 0) });
   assert.deepEqual(rows, [
-    { role: '答复', percent: null, label: '暂无调用', tokens: undefined },
+    { role: '答复', percent: null, label: '暂无原生用量', tokens: undefined },
     { role: '决策', percent: 0, label: '0%', tokens: '缓存输入 / 已报告输入 Token：0 / 7,448' },
   ]);
 });
 
-test('展示各自累计的实报比例，部分缺报不进分母，全部缺报不当零', () => {
-  assert.deepEqual(labels({
-    answer: { ...empty, calls: 3, cacheMissing: 3 },
-    decision: { ...sample(4000, 2400), calls: 3, cacheMissing: 1 },
-  }), ['未报告用量', '60%（部分）']);
-  assert.deepEqual(labels({
-    answer: { ...sample(500, 0), calls: 2, cacheMissing: 1 }, decision: sample(3, 1),
-  }), ['0%（部分）', '33.3%']);
+test('不将网关历史汇总作为原生会话数据', () => {
+  assert.deepEqual(labels({answer:{calls:3,reportedInput:100,cached:80,cacheMissing:0},decision:sample(3,1)}), ['数据异常','33.3%']);
 });
 
 test('很小的命中或未命中不能被舍入成全无或全中', () => {

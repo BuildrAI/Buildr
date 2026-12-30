@@ -1,4 +1,4 @@
-import { recordCache } from '../domain/cache-usage.ts';
+import { sessionCache } from '../domain/cache-usage.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { attachmentLimits } from '../domain/attachment-intake.ts';
 import { executionLog,diagnosticCode } from '../storage/execution-log.ts';
@@ -698,6 +698,8 @@ export class ConversationApplication {
     }
     // Historical tool output can be large; clone only the page that will be sent.
     const view = structuredClone({ ...record.view, entries: page.reverse(), nextEntryCursor: start > 0 ? entries[start]!.sequence : record.view.nextEntryCursor });
+    // Older persisted conversation views contain a request-derived aggregate.
+    Reflect.deleteProperty(view, 'cacheUsage');
     view.entries = view.entries.map(entry => {
       if(entry.input===undefined)delete entry.input;
       const live = this.liveTools.get(entry.id);
@@ -1604,6 +1606,7 @@ export class ConversationApplication {
       const retry=this.retryWaits.get(previousRun.id);
       if(retry){previousRun.status='failed';previousRun.diagnostic='新的要求已接续，已取消原轮自动重试。';retry.abort();}
     }
+    if (previousRun?.participantId !== participant.id || !participant.contextRef) delete record.view.sessionCache;
     record.view.run = run;
     record.view.hidden = false;
     this.save(record, initial);
@@ -1806,7 +1809,14 @@ export class ConversationApplication {
     if(event.type==='context-usage'){
       const tokens=Number.isSafeInteger(event.usedTokens)&&event.usedTokens!>=0;
       const ratio=typeof event.usedRatio==='number'&&Number.isFinite(event.usedRatio)&&event.usedRatio>=0&&event.usedRatio<=1;
-      if(tokens||ratio){if(event.cache)recordCache(record,runId,event.cache);run.contextUsage={...(tokens?{usedTokens:event.usedTokens}:{}),...(ratio?{usedRatio:event.usedRatio}:{}),...(Number.isSafeInteger(event.windowTokens)&&event.windowTokens!>0?{windowTokens:event.windowTokens}:{})};run.updatedAt=this.options.now();this.save(record);}return;
+      const snapshot = event.cache !== undefined && record.view.run?.id === runId;
+      if (snapshot) {
+        const value = sessionCache(event.cache?.input, event.cache?.cached);
+        if (value) record.view.sessionCache = value;
+        else delete record.view.sessionCache;
+      }
+      if(tokens||ratio)run.contextUsage={...(tokens?{usedTokens:event.usedTokens}:{}),...(ratio?{usedRatio:event.usedRatio}:{}),...(Number.isSafeInteger(event.windowTokens)&&event.windowTokens!>0?{windowTokens:event.windowTokens}:{})};
+      if(tokens||ratio||snapshot){run.updatedAt=this.options.now();this.save(record);}return;
     }
     if (event.type === 'models') {
       const connection = this.options.connections.observeModels(participant.connectionId, participant.bindingIdentity, event.models);
@@ -2148,6 +2158,7 @@ export class ConversationApplication {
         this.retryRecordUpdate(()=>{
           const current=this.currentRun(workspaceId,id,runId);if(!current)return;
           const storedParticipant=current.participants.find(value=>value.id===participant.id)!;
+          if (current.view.run?.id === runId) delete current.view.sessionCache;
           storedParticipant.contextRef=ref;storedParticipant.bindingIdentity=runtime.bindingIdentity;
           if(runtime.bindingData)storedParticipant.bindingData=structuredClone(runtime.bindingData);
           if(selectedRuntime.nativeHomeRoot)storedParticipant.nativeHomeRoot=selectedRuntime.nativeHomeRoot;

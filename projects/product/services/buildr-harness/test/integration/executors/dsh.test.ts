@@ -182,7 +182,7 @@ test('DSH reports the native context window and input-token usage', async () => 
   const remote={
     permissionPresets:{catalog:async()=>ok({defaultPreset:'workspace-write',options:[{value:'workspace-write'}]})},
     commands:{list:async()=>ok([{name:'permission',definitionId:'@deepseek-ai/dsh-permission-presets'}]),execute:async()=>ok({result:{kind:'success'}})},
-    session:{create:async()=>ok({sessionId:'usage-session'}),follow:()=>{const stream=new Stream();streams.push(stream);stream.push({type:'snapshot',header:{id:'usage-session',cwd},cursor:0,records:[],projections:{values:{permissions:{currentValue:'workspace-write'}}}});return stream;},
+    session:{projections:async()=>ok({kind:'sequenced',values:{tokenUsage:{uncachedInputTokens:200,cacheReadTokens:700,cacheWriteTokens:100,outputTokens:888}}}),create:async()=>ok({sessionId:'usage-session'}),follow:()=>{const stream=new Stream();streams.push(stream);stream.push({type:'snapshot',header:{id:'usage-session',cwd},cursor:0,records:[],projections:{values:{permissions:{currentValue:'workspace-write'}}}});return stream;},
       prompt:async(input:any)=>{queueMicrotask(()=>{
         publish({type:'turn/start',data:{turn:1}});
         publish({type:'user/message',data:{id:'usage-input',source:{rpcId:input.requestId},content:input.content}});
@@ -195,7 +195,8 @@ test('DSH reports the native context window and input-token usage', async () => 
   try {
     const contextRef=await runtime.createContext({cwd});
     await runtime.send({contextRef,cwd,text:'统计用量',images:[],clientRequestId:'usage-request',onEvent:event=>visible.push(event)});
-    assert.deepEqual(visible.find(event=>event.type==='context-usage'),{type:'context-usage',usedTokens:23190,windowTokens:500000,cache:{request:'dsh:4',input:23790,cached:500}});
+    assert.deepEqual(visible.find(event=>event.type==='context-usage'),{type:'context-usage',usedTokens:23190,windowTokens:500000});
+    assert.deepEqual(visible.filter(event=>event.type==='context-usage').find(event=>event.cache)?.cache,{input:1000,cached:700});
   }finally{await runtime.close();}
 });
 

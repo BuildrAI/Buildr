@@ -109,7 +109,6 @@ export interface StoredParticipant {
   nativeHomeRoot?: string;
 }
 export interface StoredConversation {
-  cacheReceipts?: string[];
   stops?: Array<{
     id: string;
     targets: Array<{runId:string;participantId:string;generation:string;requested?:boolean}>;

@@ -107,7 +107,7 @@ import { createBotV2 } from '../../src/modules/workbench/application/bot-v2.ts';
 import { assistantStore } from '../../src/modules/workbench/persistence/assistant-store.ts';
 import { setImmediate as turn } from 'node:timers/promises';
 
-test('缓存累计只读接续旧库，首次清理前纳入复核，跨实例和重启不重算', async t => {
+test('原生快照忽略旧库和复核，替换而不累加，跨实例隔离且重启保留', async t => {
   const { root, bots, reopen } = setup(t);
   const a = randomUUID(), b = randomUUID();
   bots.create(a);
@@ -118,7 +118,7 @@ test('缓存累计只读接续旧库，首次清理前纳入复核，跨实例�
     request: { method: 'GET' }, pathname: `/api/v1/agent-bot-v2/instances/${id}/assistant/cache-totals`,
     searchParams: new URLSearchParams(), authorizeRead,
   });
-  const empty = { calls: 0, reportedInput: 0, cached: 0, cacheMissing: 0 };
+  const empty = null;
   await assert.rejects(query(a, () => { throw Error('denied'); }), /denied/);
   assert.deepEqual((await query(b))?.body, { answer: empty, decision: empty });
   assert.equal(existsSync(file(b)), false);
@@ -130,7 +130,7 @@ test('缓存累计只读接续旧库，首次清理前纳入复核，跨实例�
       JSON.stringify({ kind: 'call', role: 'check', usage: { input: 7448, cached: 0, nativeReusedBytes: 32000 } }));
   } finally { db.close(); }
   const before = readFileSync(file(a));
-  const old = { answer: empty, decision: { ...empty, calls: 1, reportedInput: 7448 } };
+  const old = { answer: empty, decision: empty };
   assert.deepEqual((await query(a))?.body, old);
   assert.deepEqual(readFileSync(file(a)), before);
 
@@ -143,10 +143,11 @@ test('缓存累计只读接续旧库，首次清理前纳入复核，跨实例�
   const planner = assistantStore(() => directory(a), 'decision');
   planner.recordMetric({ kind: 'call', role: 'decision', usage: { input: 2552, cached: 1000 } });
   planner.recordMetric({ kind: 'call', role: 'check', usage: { input: 5, cached: 6 } });
-  const expected = {
-    answer: { calls: 2, reportedInput: 100, cached: 10, cacheMissing: 1 },
-    decision: { calls: 3, reportedInput: 10000, cached: 1000, cacheMissing: 1 },
-  };
+  assert.deepEqual((await query(a))?.body, old);
+  for (const cached of [90, 90, 10]) writer.recordMetric({ kind: 'call', role: 'answer', usage: { sessionCache: {input:100,cached} } });
+  planner.recordMetric({kind:'call',role:'decision',usage:{sessionCache:{input:200,cached:0}}});
+  planner.recordMetric({kind:'call',role:'check',usage:{sessionCache:{input:300,cached:250}}});
+  const expected = {answer:{input:100,cached:10},decision:{input:200,cached:0}};
   assert.deepEqual((await query(a))?.body, expected);
   assert.deepEqual(reopen().open(a).assistant.cacheTotals(), expected);
   assert.deepEqual((await query(b))?.body, { answer: empty, decision: empty });
@@ -533,7 +534,9 @@ for (const mode of ['chat', 'auto'] as const) {
           capabilities: { text: true, restrictedSessions: { providers: ['example'], steer: true } },
         }] }) },
         conversations: {},
-        async generate({ restricted, prompt }: any) {
+        async generate({ restricted, prompt, onUsage }: any) {
+          const cached = restricted.keepWarm ? (restricted.role === 'answer' ? 70 : 40) : 99;
+          onUsage({input:10, cached:1, sessionCache:{input:100,cached}});
           requests.push({ role: restricted.role, visibility: restricted.visibility, prompt });
           if (restricted.role === 'decision') return '{"actions":[],"state":[],"answerOnly":true}';
           return JSON.stringify({
@@ -551,8 +554,11 @@ for (const mode of ['chat', 'auto'] as const) {
     await send();
     const original = app.view().messages.at(-1)!.id;
     const file = { name: 'a.txt', mimeType: 'text/plain', data: Buffer.from('仅本条附件原文').toString('base64') };
+    const expected = {answer:{input:100,cached:70},decision:mode === 'auto' ? {input:100,cached:40} : null};
+    assert.deepEqual(app.cacheTotals(),expected);
     await send({ files: [file] });
     await send({ files: [file] });
+    assert.deepEqual(app.cacheTotals(),expected);
     await send({ recentReading: { message: original, index: 0 } });
     await send();
     for (const role of mode === 'auto' ? ['answer', 'decision'] : ['answer']) {
@@ -1177,7 +1183,7 @@ for (const joined of [true, false]) test(`两份相容回执按目标关联决�
   await f.app.step();
   const calls = joined ? 1 : 2;
   assert.deepEqual([checks,steers],[calls,1]);
-  assert.deepEqual(f.app.cacheTotals().decision, { calls, reportedInput: 100 * calls, cached: 72 * calls, cacheMissing: 0 });
+  assert.equal(f.app.cacheTotals().decision, null);
   assert.deepEqual(f.store.jobs().map(j=>j.delivery),['keep','idle']);
 });
 

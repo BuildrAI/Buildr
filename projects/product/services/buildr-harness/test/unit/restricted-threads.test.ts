@@ -37,9 +37,10 @@ function fixture() {
   const emit = (method: string, data: object, id?: number) =>
     listeners.forEach((f) => f({ method, id, params: { threadId: `s${thread}`, turnId: `t${turn}`, ...data } }));
   const timings: import('../../src/contracts.ts').TurnTimings = {};
+  const snapshots: unknown[] = [];
   const generate = (key: string, run: string, steerRun?: string) =>
     sessions.generate({
-      key, timings,
+      key, timings, onSessionCache: value => snapshots.push(value),
       run,
       steerRun,
       model: 'model',
@@ -52,7 +53,7 @@ function fixture() {
     emit('item/completed', { item: { type: 'agentMessage', phase: 'final_answer', text: '答案' } });
     emit('turn/completed', { turn: { id: `t${turn}`, status: 'completed' } });
   };
-  return { sessions, emit, calls, writes, generate, finish, timings };
+  return { snapshots, sessions, emit, calls, writes, generate, finish, timings };
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 test('受限原生线程复用、分离、精确追加、只提交最终正文', async (t) => {
@@ -213,4 +214,23 @@ test('原生网关只计当前请求的合规完成帧，跨追加按实际输�
   await emit(150);assert.equal(usage.read().cached,undefined);
   const invalid = restrictedUsage();invalid.record({input_tokens:100,input_tokens_details:{cached_tokens:101}});
   assert.equal(invalid.read().cached,undefined);
+});
+
+test('受限线程只接受当前轮原生累计快照，允许重置和补报', async t => {
+  const f = fixture();
+  t.after(() => f.sessions.close());
+  const done = f.generate('answer', 'r1');
+  await tick();
+  const usage = (total: object, extra = {}) => f.emit('thread/tokenUsage/updated', {
+    tokenUsage: {total, last: {inputTokens:10,cachedInputTokens:8}}, ...extra,
+  });
+  usage({}, {threadId:'other'});
+  usage({}, {turnId:'old'});
+  usage({inputTokens:100});
+  usage({inputTokens:100,cachedInputTokens:70});
+  usage({inputTokens:0,cachedInputTokens:0});
+  usage({inputTokens:20,cachedInputTokens:0});
+  f.finish();
+  await done;
+  assert.deepEqual(f.snapshots,[null,{input:100,cached:70},null,{input:20,cached:0}]);
 });

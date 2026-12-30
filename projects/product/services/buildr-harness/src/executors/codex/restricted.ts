@@ -1,3 +1,4 @@
+import { codexSessionCache } from '../../domain/cache-usage.ts';
 import { bounded, type NativeRpc, type RpcMessage } from '../native-process.ts';
 import type { RestrictedTurn } from '../../contracts.ts';
 
@@ -125,13 +126,17 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
         done.reject(Error('agent_session_tool_forbidden'));
         return;
       }
-      if (!['item/started', 'item/completed', 'turn/completed', 'item/agentMessage/delta'].includes(event.method ?? '')) return;
+      if (!['thread/tokenUsage/updated', 'item/started', 'item/completed', 'turn/completed', 'item/agentMessage/delta'].includes(event.method ?? '')) return;
       if (!active.turn) {
         if (pending.length < 128) pending.push(event);
         else abort();
         return;
       }
       if ((p.turnId ?? p.turn?.id) !== active.turn || active.ended) return;
+      if (event.method === 'thread/tokenUsage/updated') {
+        input.onSessionCache?.(codexSessionCache(p.tokenUsage));
+        return;
+      }
       if (p.item?.type === 'contextCompaction') compacted = true;
       if (event.method === 'item/agentMessage/delta') {
         if (typeof p.delta === 'string' && p.delta.trim()) firstText();
