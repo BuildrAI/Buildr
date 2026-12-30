@@ -177,14 +177,22 @@ export function goalJobs(jobs: Job[], goal: string) {
   return { rows, latest };
 }
 
-// A dispatch note can be the reply itself or its trailing excerpt, not a second diagnostic.
-export function hasReviewReply(job: Job) {
+function hasReviewReply(job: Job) {
   return job.phase === 'blocked' && !!job.executionCompleted && !!job.summaryMessage &&
     !!job.conversation && !job.reviewInterrupted && !job.paused && !job.stopping && !job.archived;
 }
 
+export function taskNotice(job: Job) {
+  const actions = taskActions(job);
+  const note = job.conversation && taskNote(job);
+  const paused = job.paused && !job.archived && !job.cancelled && !job.stopping;
+  const completed = job.executionCompleted && !job.archived && !hasReviewReply(job);
+  if (note || paused || completed || actions.recheck) return { actions, note, paused, completed };
+}
+
+// A dispatch note can be the reply itself or its trailing excerpt, not a second diagnostic.
 export function taskNote(job: Job) {
-  if (hasReviewReply(job)) return '执行结果已在主聊说明，请查看对应答复。';
+  if (hasReviewReply(job)) return;
   const note = job.detail?.trim();
   if (!note || job.result?.trim().endsWith(note)) return;
   if (!job.conversation) return note;

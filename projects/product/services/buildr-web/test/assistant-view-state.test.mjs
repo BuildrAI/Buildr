@@ -7,7 +7,7 @@ import {
   goalJobs,
   taskGroups,
   taskActions,
-  taskNote,
+  taskNote, taskNotice,
   assistantRatioStorageKey,
   assistantViewStorageKey,
   defaultAssistantViewState,
@@ -259,7 +259,9 @@ test('列表和异常提示按会话、复核资格和跟进状态区分控制�
 
 test('已完成且主聊有复核答复时不再展示内部清单，异常仍可见', () => {
   const job = { conversation:'c', phase:'blocked', executionCompleted:true, summaryMessage:'m', detail:'**内部复核**', requests:[] };
-  assert.match(taskNote(job), /^执行结果已在主聊/);
+  assert.equal(taskNotice(job), undefined);
+  assert.equal(taskNotice({...job,paused:true}).actions.resume,true);
+  assert.equal(taskNotice({...job,canRecheck:true}).actions.recheck,true);
   for (const change of [{reviewInterrupted:true},{executionCompleted:false},{summaryMessage:undefined},{phase:'unknown'}])
-    assert.equal(taskNote({...job,...change}),job.detail);
+    assert.equal(taskNotice({...job,...change}).note,job.detail);
 });
