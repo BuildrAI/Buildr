@@ -5,7 +5,7 @@ import { useConversationDraftPresenceDetail, useConversationDraftSubmittedIds } 
 import { conversationModelSourceLabel, conversationModelLabel } from './conversation-model-label.ts';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Alert, Button, Empty, Tooltip } from 'antd';
-import { ArrowLeftOutlined, CloseOutlined, DownOutlined, UpOutlined, PlusOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CloseOutlined, DownOutlined, UpOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
 import { useAgentConversations } from './AgentConversationsContext.tsx';
 import { ConversationActivityStatus } from './ConversationActivityStatus.tsx';
 import { activityState, sendActivity, conversationMetadata, copyConversationIdTitle } from './conversation-activity.ts';
@@ -320,7 +320,10 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
         {disclosure ? <button type="button" className="ac-history-toggle" aria-expanded={expanded} onClick={toggleHistory}>
           对话 {expanded ? <DownOutlined/> : <UpOutlined/>}
         </button> : <strong>对话</strong>}
-        <Button type="text" size="small" ref={searchButton} icon={searching?<CloseOutlined/>:<SearchOutlined/>}
+        <Button type="text" size="small" ref={searchButton} icon={searching?<CloseOutlined/>:
+          <svg className="ac-history-search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+            <circle cx="7" cy="7" r="5"/><path d="M10.5 10.5 14 14"/>
+          </svg>}
           aria-label={searching?'关闭对话搜索':'搜索对话'} title={searching?'关闭对话搜索':'搜索对话'}
           aria-expanded={searching} aria-controls={searching?searchId:undefined} onClick={searching?closeSearch:()=>setQuery('')}/>
         {expanded&&<Button type="text" size="small" className="ac-history-archive" onClick={()=>setHidden(value=>!value)}>{hidden?'返回最近':'隐藏与归档'}</Button>}

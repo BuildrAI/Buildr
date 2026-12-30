@@ -134,6 +134,7 @@
 .ac-history-items:not([hidden]){display:contents}
 .ac-history-groups-heading.ac-history-heading{position:relative;justify-content:flex-start;gap:4px;margin-top:0}
 .ac-history-heading>.ant-btn{position:relative}
+.ac-history-search-icon{display:block;width:var(--icon-size-regular);height:var(--icon-size-regular)}
 .ac-history-archive{margin-inline-start:auto}
 .ac-history-body[data-split]{overflow:hidden}
 .ac-history-body[data-split] .ac-history-heading{flex:none;margin-top:auto;border-top:1px solid var(--soft-border,#ddd);padding-block:5px;padding-inline-end:24px}
