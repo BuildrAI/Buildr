@@ -171,7 +171,19 @@ export async function reviewGoal(host: Host, trigger: Job) {
           }
         : { ...note, id: messageId, task: affected.id, visible: !!failure || !deliver, text: failure ?? (deliver ? '' : text) },
       () => {
-        if (replacement !== undefined && !deliver) {
+        if (store.lane === 'execution' && deliver && !partial && delivery === 'keep' && lifecycle?.userRequested &&
+            goal.attention?.kind === 'acceptance' && peers.every(j => j.goalRevision === goal.revision)) {
+          // Record explicit retention before generic delivery preserves the old acceptance marker.
+          const updateProgress = !goal.progress || peers.some(j => j.progressRevision === goal.revision);
+          const saved = goals.update(goal.id, {
+            expectedRevision: goal.revision, attention: null, ...(updateProgress ? { progress: text } : {}),
+          }, 'keep', messageId);
+          for (const change of changes) {
+            change.goalRevision = saved.revision;
+            Object.assign(change, { closeout: 'recorded', closedRevision: saved.revision });
+            if (updateProgress) change.progressRevision = saved.revision;
+          }
+        } else if (replacement !== undefined && !deliver) {
           const saved = goals.update(goal.id, {
             expectedRevision: goal.revision,
             attention: replacement === null ? null : { kind: 'decision', reason: replacement },

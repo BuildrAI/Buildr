@@ -75,6 +75,8 @@ export type Event = {
   answered?: boolean;
   forwardedAt?: number;
   relay?: string;
+  promisedWork?: boolean;
+  temporary?: 'inspect' | 'closeout';
   steering?: string;
   inFlight?: string;
 };

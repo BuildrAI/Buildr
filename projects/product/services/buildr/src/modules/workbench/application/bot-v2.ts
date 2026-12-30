@@ -1,3 +1,4 @@
+import { runTemporary } from './bot-temporary.ts';
 import { assistantCore } from './assistant.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { answerBatch } from './assistant-reply.ts';
@@ -16,6 +17,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   const { app, changed, problem } = core;
   const answer = assistantStore(root, 'answer');
   const decision = assistantStore(root, 'decision');
+  const temporary = assistantStore(root, 'temporary');
   const execution = assistantStore(root, 'execution');
   let lifetime = new AbortController();
   let sessions = botSessions(instance, decision, lifetime.signal);
@@ -32,6 +34,10 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   let draining = false;
   // Explicit stepping is also used by offline verification. Capture the roster
   // before planning so callers can observe a queued action before dispatch.
+  async function temporaryStep() {
+    if (temporary.inbox().events.length)
+      await runTemporary(instance, temporary, goals, await core.ready(), scopes, lifetime.signal);
+  }
   async function step() {
     if (running) {
       wake();
@@ -45,6 +51,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         await answerBatch(answer, goals, await ready(true), names(), descriptions());
       if (decision.inbox().events.length)
         await decideBatch(decision, goals, await ready(true), app.restore, app.control, names(), descriptions());
+      await temporaryStep();
     };
     const canStart = startSlots(roster);
     const work = [cycle()];
@@ -170,7 +177,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
             wakeLane(decision);
           } else syncJobs();
         }
-        if (store === decision) syncJobs();
+        if (store === decision) { wakeTemporary(); syncJobs(); }
         if (next) {
           if (next.id === first.id && next.control) later(key, 1500, wake);
           else dirty.add(key);
@@ -307,6 +314,15 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       wake,
     );
   }
+  function wakeTemporary() {
+    if (!running || !temporary.inbox().events.length) return;
+    launch('temporary', async () => {
+      await temporaryStep();
+      changed();
+      syncJobs();
+      if (temporary.inbox().events.length) dirty.add('temporary');
+    }, wakeTemporary);
+  }
   function syncJobs(affectedGoal?: string) {
     if (!running) return;
     const jobs = execution.managedJobs();
@@ -333,6 +349,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     if (!running) return;
     wakeLane(answer);
     wakeLane(decision);
+    wakeTemporary();
     syncJobs();
   }
   return {

@@ -1453,3 +1453,98 @@ test('V2 补查受阻：答复接续进展，单段解释不覆盖后台证据',
   assert.match(f.store.get(job.id).detail!,/颜色证据/);
   assert.equal(f.store.get(job.id).lastReport,undefined);
 });
+
+for (const retention of ['idle', 'acceptance', 'keep']) test(`V2 显式收尾复核历史待验收：${retention}`, async t => {
+  const f = decisionFixture(t);
+  const manual = retention !== 'idle';
+  const expected = retention === 'keep' ? '暂时保留' : manual ? '交付单层顶栏，等我确认效果再归档' : '按确认的原型交付单层顶栏';
+  const base = f.goals.create({title:'单层顶栏', expected, status:'active', workspaceIds:[f.scope]});
+  const goal = f.goals.update(base.id, {expectedRevision:base.revision, attention:{kind:'acceptance', reason:'请体验新版'}});
+  const input = {...message('查一下已经完成的目标，可以收尾归档了'), assistant:f.pick};
+  f.app.accept(input);
+  await f.app.step();
+  const r = receiptFor(f, 0, goal);
+  r.job.sources = [input.id];
+  r.job.lifecycle = {id:randomUUID(), mode:'finish', userRequested:true, run:r.job.run};
+  assert.ok(r.collect());
+  const view = {...r.view, archived:false, hidden:false};
+  f.port.conversations = {
+    read:async () => structuredClone(view),
+    update:async () => structuredClone(Object.assign(view, {revision:randomUUID(), archived:true, hidden:true})),
+  } as unknown as AssistantPort['conversations'];
+  f.port.generate = async () => JSON.stringify({
+    verdict:'deliver', publish:'result', summary:'新版顶栏已交付，验证通过。', missingRequired:[],
+    retention, archiveReady:!manual,
+    coverage:['expected','attention',input.id].map(key => ({key,status:manual && key==='attention' ? 'open' : 'met',
+      basis:manual && key==='attention' ? expected : '按原型交付，已验证，无其他要求'})),
+  });
+  await f.app.step();
+  const prompt = f.calls.find(c => c.prompt.includes('goal_review'))!.prompt;
+  assert.ok(prompt.includes(input.text) && prompt.includes(expected) && prompt.includes('请体验新版'));
+  assert.ok(prompt.includes('已在收尾批次内'));
+  await f.app.step();
+  const saved = f.goals.read(goal.id);
+  assert.equal(saved.status, manual ? 'active' : 'completed');
+  assert.equal(saved.attention?.kind ?? saved.delivery, manual ? retention : undefined);
+  assert.equal(f.store.get(r.job.id).phase, 'delivered');
+  assert.equal(view.archived, !manual);
+});
+
+for (const mode of ['empty','missing','readonly','error','archive']) test(`V2 临时执行：${mode}`, async t => {
+  const f = decisionFixture(t);
+  const r = mode === 'empty' ? undefined : receiptFor(f);
+  const view = {...r?.view, archived:false, hidden:false};
+  if (r) {
+    Object.assign(r.job,{phase:'delivered',checkedRun:r.job.run,closeout:'recorded',closedRevision:r.goal.revision});
+    assert.ok(r.collect());
+    f.port.conversations = {
+      read:async()=>structuredClone(view),
+      update:async()=>structuredClone(Object.assign(view,{revision:randomUUID(),archived:true,hidden:true})),
+    } as unknown as AssistantPort['conversations'];
+  }
+  const input = {...f.input, text:mode==='readonly'?'只查目标状态':'查一下已经完成的目标，可以收尾归档了'};
+  f.port.generate = async req => {
+    if (req.prompt.includes('goal_review')) return JSON.stringify({verdict:'deliver', publish:'result',summary:'图纸核查完成。',retention:'idle',archiveReady:true,
+      missingRequired:[],coverage:['expected',input.id].map(key=>({key,status:'met',basis:'已核对图纸'}))});
+    if (!req.prompt.startsWith('你是一次性')) return JSON.stringify({temporary:mode==='readonly'?'inspect':'closeout'});
+    if (mode==='error') throw Error('连接中断');
+    return JSON.stringify({results:mode==='missing'?[]:[{index:0,action:'archive',reason:'完成'}]});
+  };
+  f.app.accept(input);
+  await f.app.step();
+  await f.app.step();
+  assert.equal(f.store.jobs().length,r?1:0);
+  assert.equal(f.goals.list({status:'all'}).tasks.length,r?1:0);
+  assert.equal(view.archived,mode==='archive');
+  assert.equal(f.app.view().pending,0);
+  const result=f.store.history(Number.MAX_SAFE_INTEGER,0).find(e=>e.quoteId===input.id && e.role==='notice' && e.visible);
+  assert.match(result?.text??'',mode==='archive'?/已归档/:mode==='empty'?/没有待核查/:mode==='error'?/未完成/:/未操作/);
+});
+
+test('V2 临时盘点不占用前台决策会话', async t=>{
+  const f=decisionFixture(t);
+  const gate=Promise.withResolvers<string>();
+  t.after(()=>gate.resolve('{"results":[]}'));
+  f.goals.create({title:'检查对象',expected:'查看进度',status:'active',workspaceIds:[f.scope]});
+  let planning=0,worker=0;
+  f.port.generate=async req=>{
+    if(req.prompt.startsWith('你是一次性')) {worker++;return gate.promise;}
+    return ++planning===1?'{"temporary":"inspect"}':'{"actions":[],"answerOnly":true,"state":[]}';
+  };
+  f.app.start();
+  f.app.accept({...f.input,text:'看看各项目标的进度'});
+  await until(()=>worker===1);
+  f.app.accept({...f.input,id:randomUUID(),text:'另一条问题'});
+  await until(()=>planning===2);
+  gate.resolve('{"results":[{"index":0,"action":"report","reason":"尚未完成"}]}');
+  await until(()=>f.app.view().pending===0);
+  assert.equal(worker,1);
+  assert.equal(f.store.jobs().length,0);
+});
+
+test('V2 答复承诺核查后，空决策不得静默结束', async t=>{
+  const f=routed(t,()=>JSON.stringify({text:'我会逐一核对。',needsDecision:true,promisedWork:true}));
+  f.send('核对工作台所有目标');
+  await f.app.step();
+  assert.ok(f.app.view().messages.some(e=>e.text.includes('没有派发执行')));
+});

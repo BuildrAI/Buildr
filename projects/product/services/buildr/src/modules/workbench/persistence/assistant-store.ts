@@ -10,12 +10,13 @@ import { retention, type Metric, isGoalHint, requireThat } from '../domain/assis
 type CacheSnapshot = { input: number; cached: number } | null;
 
 /** Only orchestration lives here. Goals and conversation histories have their own owners. */
-export function assistantStore(root: () => string, lane?: 'answer' | 'decision' | 'execution', reviewGoal?: string) {
+export function assistantStore(root: () => string, lane?: 'answer' | 'decision' | 'execution' | 'temporary', reviewGoal?: string) {
   requireThat(reviewGoal === undefined || (lane === 'execution' && !!reviewGoal), '复核范围不匹配。');
   // A durable hand-off belongs to exactly one queue. Unanswered inputs must
   // never be visible to a decision, even as a hint about later instructions.
   const queue = lane === 'answer' ? " AND json_extract(body,'$.answered') IS NOT 1"
-    : lane ? " AND json_extract(body,'$.answered')=1" : '';
+    : lane === 'temporary' ? " AND json_extract(body,'$.temporary') IS NOT NULL"
+    : lane ? " AND json_extract(body,'$.answered')=1 AND json_extract(body,'$.temporary') IS NULL" : '';
   const filename = () => path.join(root(), 'assistant.sqlite');
   function use<T>(write: boolean, fn: (db: DatabaseSync) => T): T {
     const file = filename();
@@ -540,7 +541,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       });
     },
     claimGeneration(expected: number, events: Event[], run: string) {
-      requireThat(lane === 'answer' || lane === 'decision', '只能登记答复或决策轮。');
+      requireThat(lane === 'answer' || lane === 'decision' || lane === 'temporary', '该队列不支持生成。');
       const claimed = use(true, db => {
         if (stamp(db) !== expected) return false;
         const available = db.prepare(`SELECT 1 FROM messages WHERE id=? AND pending=1${queue}
@@ -628,7 +629,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
             `answer:${events[0]!.id}`,
           );
         }
-        const clearClaim = done || note || events[0]?.control || (events[0]?.lastError && !events[0]?.steering);
+        const clearClaim = done || note || events[0]?.temporary || events[0]?.control || (events[0]?.lastError && !events[0]?.steering);
         if (lane === 'answer' && !done && note && events[0]?.answered) {
           for (const event of events) { event.answered = true; event.forwardedAt = Date.now(); event.relay = events[0]!.id; }
         }
@@ -642,7 +643,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           );
         if (lane === 'decision' && clearClaim) for (const e of events)
           if (e.inFlight) db.prepare('DELETE FROM relay_results WHERE run=? AND message=?').run(e.inFlight,e.id);
-        if(closeoutBatch && lane==='decision') {
+        if(closeoutBatch && (lane==='decision' || lane==='temporary')) {
           db.prepare('INSERT INTO pending_closeouts VALUES(?,?)').run(closeoutBatch.source,JSON.stringify(closeoutBatch));
           touched.add(db);
         }

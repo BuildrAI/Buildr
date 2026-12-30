@@ -385,6 +385,9 @@ async function processWork(
     const quick = continuous && batch.length === 1 && !later.length && input.mode === 'auto' &&
       input.executor && input.replyTo && !first.lastError && !first.operation && !input.material && !input.discussion &&
       !input.files && !input.file && !input.attachmentIds && !input.previousTasks && !first.reference?.files.length;
+    const temporary = continuous && batch.length === 1 && input.mode === 'auto' && input.executor &&
+      !first.operation && !input.goal && !input.task && !input.discussion && !input.previousTasks &&
+      !input.file && !input.files && !input.material && !input.attachmentIds;
     const donePlanning = port.activity?.('decision');
     const checked = checkpoint(port, store, stamp, batch);
     const durable: AssistantPort = !continuous || batch.length !== 1 || first.operation ? checked : {
@@ -417,6 +420,8 @@ async function processWork(
           let full = rules + '\n' + plan + '\n' + decision.stateRule + closeout + '\n' +
             (decision.data.restorable ? restoreRules : '');
           const data = payload(decision.data, continuous && session && !first.lastError);
+          const transient = temporary ? '优先规则：对工作台现有目标的一次性批量盘点、检查阻塞、汇总进展，只返回 {"temporary":"inspect"}；用户明确授权检查并归档已完成目标时只返回 {"temporary":"closeout"}。即使列表为空也由临时执行查询，不枚举目标，不用 answerOnly。不适用于指定单目标、咨询方案、实施或混合要求。\n' : '';
+          full += transient;
           const extra = '批量审查并收尾时，lifecycles 只列实际办理的目标；同一要求范围内其余可见目标列入 retainedGoals:[{"goal":"目标ID","reason":"简短保留原因"}]，逐项覆盖，不扩大范围。已核实的收尾证据不要求重复执行。\n';
           if (store.lane === 'decision' && decision.revisions.size > 1 && !decision.focus &&
               Buffer.byteLength(full + extra + protocol + data) <= modelBudget(model)) full += extra;
@@ -426,13 +431,20 @@ async function processWork(
           }
           if (!simple) return full + protocol + data;
           const format = standaloneFormat(decision.data);
-          const prompt = (decision.revisions.size ? full : initialPlan + '\n') + format + '\n' + protocol + data;
+          const prompt = (decision.revisions.size ? full : initialPlan + '\n' + transient) + format + '\n' + protocol + data;
           return Buffer.byteLength(prompt) <= modelBudget(model) ? prompt : full + data;
         }),
         decision.imageDataUrls,
         decision.channel, 'decision', { keepWarm: decision.keepWarm, visibility: decision.visibility, incremental: continuous && !first.lastError },
       ).finally(donePlanning)).raw,
     );
+    if (raw && Object.hasOwn(raw, 'temporary')) {
+      requireThat(temporary && batch.length === 1 && !first.steering && Object.keys(raw).length === 1 &&
+        (raw.temporary === 'inspect' || raw.temporary === 'closeout'), '请单独说明工作台查询或收尾范围。');
+      first.temporary = raw.temporary;
+      store.batch(stamp, batch, false, () => []);
+      return;
+    }
     if (store.lane && raw && Object.hasOwn(raw, 'decisions')) {
       requireThat(split && Object.keys(raw).length === 1 && Array.isArray(raw.decisions) && raw.decisions.length >= 2 &&
         raw.decisions.length <= batch.length, '只有多条独立交办可以分别创建目标。');
@@ -767,6 +779,10 @@ async function processWork(
       clarification = { role: 'notice' as const, visible: true, goal: isGoalHint(input) ? undefined : input.goal,
         scopes: input.scopes, quoteId: first.id, quote: first.text.slice(0, 160),
         text: '本条未派发执行。若需修改多个目标，请分别在对应目标中补充要求。' };
+    }
+    if (first.promisedWork && result.answerOnly === true && !clarification && !result.actions.length && !held.length && !result.instructionGoal) {
+      clarification = { role:'notice' as const, visible:true, quoteId:first.id, quote:first.text.slice(0,160),
+        scopes:input.scopes, text:'前面的答复提到会继续处理，但本次没有派发执行。' };
     }
     const replanned = !!first.lastError;
     delete first.lastError;
