@@ -14,6 +14,7 @@ import { messageFacts, resultWindow } from './assistant-window.ts';
 import { buildFollowDispatchPrompt, dispatchBriefRule, dispatchGoalDigest } from './assistant-dispatch-prompt.ts';
 import {
   DEFAULT_FINISH_BRIEF,
+  archiveChecks,
   coversGoal,
   reviewBlocker,
   buildLifecycleUpdates,
@@ -144,6 +145,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       recheckRun: undefined,
       taskDelivery: partial && deliver ? { run: j.run!, feedback: j.taskDelivery?.feedback } : undefined,
       lastReport: reply && reported.includes(j) ? { run: j.run!, messageId } : j.lastReport,
+      idleReview: deliver && !partial ? false : j.idleReview,
       delivery: deliver && !partial ? delivery : undefined,
       readOnlyRun: deliver && readOnly ? j.run : undefined,
       checkedRun: j.run,
@@ -238,7 +240,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   if (store.lane === 'execution' && pendingArchive && !partial && peers[0]?.goalSummary) {
     const error = await archiveGoal(host, peers, pendingArchive.stamp, peers[0].goalSummary,
       pendingArchive.revision, new Set(pendingArchive.covered), undefined, [], undefined, pendingArchive.resolved);
-    if (error) finish(false,error,undefined,[],error);
+    if (error) { needsUser = true; finish(false,error,undefined,[],error); }
     return;
   }
   const allowed = host.scopes();
@@ -263,11 +265,14 @@ export async function reviewGoal(host: Host, trigger: Job) {
     sources: r.sources, status: r.status, feedback,
     excerpt: r.final.length > 1200 ? r.final.slice(0, 800) + '…' + r.final.slice(-400) : r.final,
   }));
+  const archiving = lifecycle?.mode === 'idle' || !!(lifecycle?.userRequested &&
+    (lifecycle.mode === 'archive' || lifecycle.archiveRequested));
   const coverageKeys = partial ? [] : [
     'expected',
     ...(change ? ['progress'] : []),
     ...((lifecycle?.userRequested && goal.attention) || goal.attention?.kind === 'decision' ? ['attention'] : []),
-    ...(change === 'linked' ? ['formalTasks'] : []),
+    ...(change === 'linked' || (archiving && goal.formalTasks?.length) ? ['formalTasks'] : []),
+    ...(archiving ? archiveChecks : []),
     ...messages.map((m) => m.id),
     ...instructions.flatMap((text, i) => messages.some((m) => m.text === text) ? [] : [`instructions[${i}]`]),
     ...peers.flatMap((j, i) => [
@@ -305,10 +310,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
           }))
       : undefined,
     dependency: dependency && { task: dependency.id, phase: dependency.phase, receipt: getReceipt(dependency) },
-    lifecycle: lifecycle && { id: lifecycle.id, mode: lifecycle.mode, userRequested: lifecycle.userRequested, batchConfirmed, reconciled: lifecycle.reconciled },
+    lifecycle: lifecycle && { id: lifecycle.id, mode: lifecycle.mode, archiving, userRequested: lifecycle.userRequested, batchConfirmed, reconciled: lifecycle.reconciled },
     revision: goal.revision,
     progressOnly: change === 'progress',
-    formalTasks: change === 'linked' ? goal.formalTasks : undefined,
+    formalTasks: archiving || change === 'linked' ? goal.formalTasks : undefined,
     goal: goal.title,
     goalId: goal.id,
     status: goal.status,
@@ -676,7 +681,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     }
     // End only the obsolete wait. Re-evaluate the same receipts at the new
     // version; never apply a dispatch/archive decision made before the write.
-    if (!lifecycle && resolution && !resolution.nextQuestion && !decision.needsUser &&
+    if (!archiving && resolution && !resolution.nextQuestion && !decision.needsUser &&
         ['finish', 'archive', 'deliver', 'follow'].includes(verdict)) {
       const updated = peers.map((j) => ({ ...j }));
       store.settle(inbox.stamp, roster, updated, { ...note, text: '' }, () => {
@@ -685,7 +690,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
       });
       return;
     }
-    const archiveDenied = (reason: string) => report(false, summary, reason, false, undefined, true);
+    const archiveDenied = (reason: string) => {
+      if (decision.needsUser === true || archiving) needsUser = true;
+      return report(false, summary, reason, false, undefined, true);
+    };
     async function archiveWithReport() {
       const resolved = !!resolution && !resolution.nextQuestion;
       if (goal.attention?.kind === 'decision' && !resolved)
@@ -694,6 +702,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       if (!answer) return;
       const error = await archiveGoal(host, peers, inbox.stamp, summary, goal.revision, covered, answer, peers.flatMap(j => getReceipt(j) ?? []).concat(cited), materials, resolved);
       if (error) {
+        needsUser = true;
         if (store.inbox().stamp !== inbox.stamp) {
           store.settle(
             store.inbox().stamp,
@@ -713,6 +722,11 @@ export async function reviewGoal(host: Host, trigger: Job) {
         return archiveDenied('目标仍需保留或等待确认，未自动收尾归档。');
       if (!reviewable)
         return await rejected('目标范围或要求已变化，请核对最新版本。');
+      if (archiving && Array.isArray(decision.coverage) && decision.coverage.some((c: any) => c?.status === 'open')) {
+        needsUser = true;
+        const gaps = decision.coverage.filter((c: any) => c?.status === 'open').map((c: any) => String(c.basis));
+        return await report(false, `暂未归档：${gaps.join('；')}`, undefined, false, gaps);
+      }
       if (messages.length !== ids.length || !coversGoal(coverageKeys, decision.coverage))
         return archiveDenied('尚未核实全部要求，已保留目标，未自动收尾归档。');
       for (const receipt of receipts) {
@@ -721,17 +735,22 @@ export async function reviewGoal(host: Host, trigger: Job) {
       }
     }
     if (verdict === 'deliver') {
+      if (decision.needsUser === true) {
+        needsUser = true;
+        return await report(false, summary);
+      }
       if (
         peers.some((j) => !!j.priorRequest) ||
         receipts.some((r) => !r || r.status !== 'completed' || !r.final.trim())
       )
         return await report(false, '执行未确认完成，不能自动交付。请核对原结果。');
       if (closing) {
-        if (decision.archiveReady !== true || !batchConfirmed)
-          return archiveDenied('收尾证据不完整。');
-        return await archiveWithReport();
+        if (!batchConfirmed || (archiving && decision.archiveReady !== true))
+          return archiveDenied('收尾或归档证据不完整。');
+        if (archiving) return await archiveWithReport();
       }
-      if (decision.retention === 'keep' || decision.retention === 'idle') delivery = decision.retention;
+      if (decision.retention !== 'acceptance')
+        delivery = goal.delivery === 'keep' || decision.retention === 'keep' ? 'keep' : 'idle';
       readOnly = !partial && decision.noChanges === true && receipts.every((r) => r && !r.files.length);
       if (
         !lifecycle &&
@@ -767,8 +786,13 @@ export async function reviewGoal(host: Host, trigger: Job) {
       } catch (error) {
         return await rejected(diagnostic(error));
       }
-      if ((verdict === 'archive' || (store.lane === 'execution' && !finishTargets.length)) && decision.archiveReady === true) {
-        return await archiveWithReport();
+      const explicitArchive = messages.some(m => m.role === 'user' && m.id === decision.archiveMessageId &&
+        peers.some(j => j.sources.at(-1) === m.id));
+      // A legacy review may suggest immediate archival without a user request.
+      // Treat it as delivery, never as authority to hide sessions.
+      if (!explicitArchive && !finishTargets.length) {
+        delivery = 'idle';
+        return await report(true, summary);
       }
       const sent: Job[] = [];
       for (const target of finishTargets) {
@@ -815,6 +839,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
         lifecycleId,
         coveredSources: [...covered],
         mode: verdict,
+        userRequested: explicitArchive,
+        archiveRequested: explicitArchive,
         goal,
         peers,
         sent,
@@ -832,7 +858,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     }
     if (
       lifecycle &&
-      (lifecycle.mode !== 'finish' || verdict !== 'follow' || peers.some((j) => j.lifecycle?.id !== lifecycle.id))
+      (verdict !== 'follow' || (lifecycle.mode !== 'finish' && decision.authorizedCheck !== true) || peers.some((j) => j.lifecycle?.id !== lifecycle.id))
     )
       return await rejected('归档复核不允许新建、改派或扩大执行范围。');
     const target =
@@ -878,10 +904,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const fresh = verdict !== 'follow';
     const original = fresh ? store.events(target.sources).map((e) => e.text) : [];
     const promptText = buildFollowDispatchPrompt({
-      instruction: brief,
+      instruction: archiving ? `归档复核不授予工程权限。仅核实当前现场和原授权内可确认安全的常规事项，不丢弃成果。需取舍时报告具体位置、独有内容与风险，等待决定。\n${brief}` : brief,
       verdict,
       review,
-      finish: !!lifecycle,
+      finish: lifecycle?.mode === 'finish',
       workspaceName: catalog[scope] ?? target.workspaceName,
       goalTitle: goal.title,
       goalExpected: goal.expected,

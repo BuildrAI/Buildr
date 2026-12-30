@@ -5,11 +5,11 @@ import { answerBatch } from './assistant-reply.ts';
 import { decideBatch } from './assistant-planner.ts';
 import { advance } from './assistant-execution.ts';
 import { reviewGoal, type Host } from './assistant-goal-loop.ts';
-import { startSlots, blocksGoal } from '../domain/assistant.ts';
+import { startSlots, blocksGoal, idleDeadline } from '../domain/assistant.ts';
 import type { AssistantPort, Job } from './assistant-contract.ts';
 import { botSessions, planningPort } from './bot-sessions.ts';
 
-/** No timer on an idle instance. Each lane owns a single consumer; the
+/** Wake delivered jobs at their deadline, not on a polling interval. Each lane owns a single consumer; the
  * execution lane observes exact conversation events and reconciles by id. */
 export function createBotV2(instance: string, ...args: Parameters<typeof assistantCore>) {
   const [root, goals, scopes, , names = () => ({}), descriptions = () => ({})] = args;
@@ -307,6 +307,10 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           return;
         }
         void watch(latest, port);
+        if (latest.phase === 'delivered' && latest.closeout === 'recorded' && latest.delivery === 'idle' && !latest.idleReview) {
+          const remaining = idleDeadline(latest) - Date.now();
+          if (remaining > 0) later(id, remaining, () => syncJobsForDeadline(latest.goal));
+        }
         if (before !== latest.version) {
           changed();
           if (latest.phase === 'queued' || latest.phase === 'checking') dirty.add(id);
@@ -335,6 +339,11 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       if (temporary.inbox().events.length) dirty.add('temporary');
     }, wakeTemporary);
   }
+  // The last sibling to settle may not be the leader that starts the review.
+  function syncJobsForDeadline(goal: string) {
+    const leader = execution.jobs().find(j => j.goal === goal && !j.archived && !j.replacedBy && !j.cancelled);
+    if (leader) wakeJob(leader.id);
+  }
   function syncJobs(affectedGoal?: string) {
     if (!running) return;
     const jobs = execution.managedJobs();
@@ -345,7 +354,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         continue;
       }
       if (j.phase === 'queued' && !canStart(j)) continue;
-      if (!affectedGoal || j.phase === 'queued' || (j.phase === 'checking' && j.goal === affectedGoal)) wakeJob(j.id);
+      if (!affectedGoal || j.phase === 'queued' || ((j.phase === 'checking' || (j.phase === 'delivered' && !j.closeout)) && j.goal === affectedGoal)) wakeJob(j.id);
     }
   }
   // Receipt recovery is bounded to this instance. A second delivery while a

@@ -163,7 +163,7 @@ function managedPreviewName(root: string) {
 }
 
 type GoalChange = { revision: number; at: string; description?: { before: string; after: string };
-  stage?: TaskStatus; outcome?: string; attention?: WorkAttention; response?: string };
+  delivery?: WorkTask['delivery']; stage?: TaskStatus; outcome?: string; attention?: WorkAttention; response?: string };
 
 type StoredWorkTask = Omit<WorkTask, 'formalTasks' | 'materials' | 'workspaces'> & {
   goalChanges?: GoalChange[];
@@ -654,10 +654,10 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     return current;
   }
 
-  function saveUpdate(current: StoredWorkTask, task: StoredWorkTask): WorkTask {
-    if (task.status !== 'active' || task.attention || task.delivery === current.delivery) delete task.delivery;
+  function saveUpdate(current: StoredWorkTask, task: StoredWorkTask, delivered = false): WorkTask {
+    if (task.status !== 'active' || task.attention || !delivered) delete task.delivery;
     if (task.attention?.kind !== 'decision') delete task.manualDecision;
-    if (JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
+    if (!delivered && JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
     const scope = ({ progress, progressMessage, ...rest }: StoredWorkTask) => JSON.stringify(rest);
     const progressOnly = scope(task) === scope(current);
     // Only a strict append can extend the review window. A removal (even if later
@@ -683,7 +683,8 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     if (current.attention && !task.attention && !change.outcome && task.progress !== current.progress) {
       change.response = task.progress.startsWith(current.progress) ? task.progress.slice(current.progress.length).trim() : task.progress;
     }
-    if (change.description || change.stage || change.attention || change.response)
+    if (task.delivery) change.delivery = task.delivery;
+    if (change.delivery || change.description || change.stage || change.attention || change.response)
       task.goalChanges = [...(current.goalChanges ?? []), change];
     const result = useDatabase(true, db => db.prepare('UPDATE workbench_tasks SET revision = ?, updated_at = ?, body = ? WHERE id = ? AND revision = ?')
       .run(task.revision, task.updatedAt, JSON.stringify(task), current.id, current.revision));
@@ -762,7 +763,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       if (source) task.progressMessage = source;
       else delete task.progressMessage;
     }
-    return saveUpdate(current, task);
+    return saveUpdate(current, task, !!delivery);
   }
 
   function changeStatus(id: string, input: unknown): WorkTask {

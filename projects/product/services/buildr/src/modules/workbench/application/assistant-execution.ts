@@ -1,3 +1,4 @@
+import { idleDeadline } from '../domain/assistant.ts';
 import { afterStop, finishCleanup, holdCleanup } from './assistant-cancel-cleanup.ts';
 import { blocksGoal } from '../domain/assistant.ts';
 import { randomUUID } from 'node:crypto';
@@ -288,7 +289,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
   if (
     job.phase !== 'delivered' ||
     job.closeout === 'manual' ||
-    (job.closeout === 'recorded' && (job.idleReview || Date.now() - job.updated < 86400000))
+    (job.closeout === 'recorded' && (job.idleReview || Date.now() < idleDeadline(job)))
   )
     return;
   const siblings = store
@@ -315,10 +316,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
     if (goal.delivery !== 'idle' || goal.attention) return;
     if (
       job.idleReview ||
-      Date.now() - job.updated < 86400000 ||
-      (job.changedFiles && job.readOnlyRun !== job.run) ||
-      job.links.length ||
-      goal.formalTasks?.length ||
+      Date.now() < idleDeadline(job) ||
       job.closedRevision !== goal.revision ||
       goal.status !== 'active' ||
       view.run?.status !== 'completed' ||
@@ -331,10 +329,8 @@ function closeout(host: Host, job: Job, view: ConversationView) {
         (j) =>
           j.closeout !== 'recorded' ||
           j.closedRevision !== goal.revision ||
-          (j.changedFiles && j.readOnlyRun !== j.run) ||
-          j.links.length ||
           j.idleReview ||
-          Date.now() - j.updated < 86400000 ||
+          Date.now() < idleDeadline(j) ||
           store.superseded(j),
       )
     )
@@ -384,7 +380,9 @@ function closeout(host: Host, job: Job, view: ConversationView) {
           ...(!job.delivery && !acceptance?{attention:{kind:'acceptance',reason:'相关执行任务已交付，请核对证据后验收。'}}:{}),
           ...(updateProgress?{progress}:{}),
         },acceptance?undefined:job.delivery,job.goalSummary?job.summaryMessage:undefined);
+        const idleSince = !acceptance && job.delivery === 'idle' ? Date.now() : undefined;
         for(const change of changes){
+          change.idleSince = idleSince;
           change.closeout='recorded';change.closedRevision=saved.revision;
           if(acceptance)change.delivery=undefined;
           if(updateProgress || change.progressRevision===goal.revision)change.progressRevision=saved.revision;
@@ -415,6 +413,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
           ...(!job.delivery ? { attention: { kind: 'acceptance', reason } } : {}),
           ...(manageProgress ? { progress: combined } : {}),
         }, job.delivery, job.goalSummary ? job.summaryMessage : undefined);
+    job.idleSince = job.delivery === 'idle' ? Date.now() : undefined;
     job.closeout = 'recorded';
     job.closedRevision = saved.revision;
     if (manageProgress) job.progressRevision = saved.revision;

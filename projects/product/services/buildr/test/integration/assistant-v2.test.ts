@@ -1,3 +1,4 @@
+const archiveChecks = ['deliveryIntegration', 'worktreesBranches', 'instancesResources', 'conflictsAcceptance', 'operationResults'];
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { EventEmitter, on } from 'node:events';
@@ -918,7 +919,7 @@ for (const race of ['自身通知', '外部变更', '主聊新输入'])
       b = receiptFor(f, 1, a.goal);
     const reviews = randomUUID(),
       events = new EventEmitter();
-    const input = { ...message('核对两份图纸'), assistant: f.pick };
+    const input = { ...message('核对两份图纸并归档'), assistant: f.pick };
     f.app.accept(input);
     await f.app.step();
     const views = new Map<string, typeof a.view & { archived: boolean; hidden: boolean }>(
@@ -926,7 +927,7 @@ for (const race of ['自身通知', '外部变更', '主聊新输入'])
     );
     for (const r of [a, b]) {
       r.job.sources = [input.id];
-      r.job.lifecycle = { id: reviews, mode: 'finish', userRequested: true, run: r.job.run };
+      r.job.lifecycle = { id: reviews, mode: 'finish', archiveRequested: true, userRequested: true, run: r.job.run };
       assert.ok(r.collect());
     }
     let checks = 0;
@@ -972,7 +973,7 @@ for (const race of ['自身通知', '外部变更', '主聊新输入'])
         summary: '两项已完成',
         archiveReady: true,
         missingRequired: [],
-        coverage: ['expected', input.id].map((key) => ({ key, status: 'met', basis: '两份回报均已核对' })),
+        coverage: [...archiveChecks, 'expected', input.id].map((key) => ({ key, status: 'met', basis: '两份回报均已核对' })),
       });
     };
     f.app.start();
@@ -1316,18 +1317,18 @@ test('V2 增量直答的新增证据必须对应本任务原文和用户气泡�
   }
 });
 
-for (const allowed of [true, false]) test(`V2 自动归档后仅保留当前可见的最终公开气泡：${allowed}`,async t=>{
+for (const allowed of [true, false]) test(`V2 静置归档后仅保留当前可见的最终公开气泡：${allowed}`,async t=>{
   const f=decisionFixture(t,2),r=receiptFor(f);
   f.app.accept({...f.input,mode:'chat'});await f.app.step();
-  r.job.sources=[f.input.id]; assert.ok(r.collect());
+  r.job.sources=[f.input.id]; r.job.lifecycle={id:randomUUID(),mode:'idle',run:r.job.run}; assert.ok(r.collect());
   const view={...r.view,archived:false,hidden:false};
   f.port.conversations={read:async()=>structuredClone(view),update:async()=>{
     Object.assign(view,{revision:randomUUID(),archived:true,hidden:true});return structuredClone(view);
   }} as unknown as AssistantPort['conversations'];
   const summary='苹果库存为 87 件。';
-  f.port.generate=async()=>JSON.stringify({verdict:'archive',summary,publish:'result',archiveReady:true,
+  f.port.generate=async()=>JSON.stringify({verdict:'deliver',summary,publish:'result',archiveReady:true,
     readings:[{title:'不带入预览标题',sourceTask:r.job.id}],
-    coverage:['expected',f.input.id].map(key=>({key,status:'met',basis:'已核实'}))});
+    coverage:[...archiveChecks, 'expected',f.input.id].map(key=>({key,status:'met',basis:'已核实'}))});
   await f.app.step();
   assert.equal(f.goals.read(r.goal.id).status,'completed');
   assert.ok(f.store.get(r.job.id).archived);
@@ -1478,7 +1479,7 @@ for (const retention of ['idle', 'acceptance', 'keep']) test(`V2 显式收尾复
   await f.app.step();
   const r = receiptFor(f, 0, goal);
   r.job.sources = [input.id];
-  r.job.lifecycle = {id:randomUUID(), mode:'finish', userRequested:true, run:r.job.run};
+  r.job.lifecycle = {id:randomUUID(), mode:'finish', archiveRequested:true, userRequested:true, run:r.job.run};
   assert.ok(r.collect());
   const view = {...r.view, archived:false, hidden:false};
   f.port.conversations = {
@@ -1488,7 +1489,7 @@ for (const retention of ['idle', 'acceptance', 'keep']) test(`V2 显式收尾复
   f.port.generate = async () => JSON.stringify({
     verdict:'deliver', publish:'result', summary:'新版顶栏已交付，验证通过。', missingRequired:[],
     retention, archiveReady:!manual,
-    coverage:['expected','attention',input.id].map(key => ({key,status:manual && key==='attention' ? 'open' : 'met',
+    coverage:[...archiveChecks, 'expected','attention',input.id].map(key => ({key,status:manual && key==='attention' ? 'open' : 'met',
       basis:manual && key==='attention' ? expected : '按原型交付，已验证，无其他要求'})),
   });
   await f.app.step();
@@ -1518,7 +1519,7 @@ for (const mode of ['empty','missing','readonly','error','archive']) test(`V2 �
   const input = {...f.input, text:mode==='readonly'?'只查目标状态':'查一下已经完成的目标，可以收尾归档了'};
   f.port.generate = async req => {
     if (req.prompt.includes('goal_review')) return JSON.stringify({verdict:'deliver', publish:'result',summary:'图纸核查完成。',retention:'idle',archiveReady:true,
-      missingRequired:[],coverage:['expected',input.id].map(key=>({key,status:'met',basis:'已核对图纸'}))});
+      missingRequired:[],coverage:[...archiveChecks, 'expected',input.id].map(key=>({key,status:'met',basis:'已核对图纸'}))});
     if (!req.prompt.startsWith('你是一次性')) return JSON.stringify({temporary:mode==='readonly'?'inspect':'closeout'});
     if (mode==='error') throw Error('连接中断');
     return JSON.stringify({results:mode==='missing'?[]:[{index:0,action:'archive',reason:'完成'}]});

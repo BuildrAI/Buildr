@@ -207,6 +207,7 @@ export function GoalHistory({ goal, jobs, messages, open, jump, visible, tick }:
                     <p>{change.response}</p>
                   </details>
                 )}
+                {change.delivery && <div>{change.delivery === 'keep' ? '已交付，保留现场' : '已交付'}</div>}
                 {change.stage &&
                   (change.outcome ? (
                     <details>

@@ -118,7 +118,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     touched.add(db);
     const plan = job.archivePlan;
     const archivePlan = plan?.members.some(m => m.id === job.id && m.version === job.version + 1) ? plan : undefined;
-    const body = JSON.stringify({ ...job, archivePlan, version: job.version + 1, updated: Date.now() });
+    const idleSince = job.idleSince ?? (job.closeout === 'recorded' && job.delivery === 'idle' ? job.updated : undefined);
+    const body = JSON.stringify({ ...job, idleSince, archivePlan, version: job.version + 1, updated: Date.now() });
     const result = job.version
       ? db
           .prepare('UPDATE jobs SET version=version+1,conversation=?,body=? WHERE id=? AND version=?')

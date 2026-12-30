@@ -63,6 +63,8 @@ export type Job = {
   stopping?: string;
   result?: string;
   idleReview?: boolean;
+  delivery?: 'idle' | 'keep';
+  idleSince?: number;
 };
 export type State = {
   activityRevision?: string;
@@ -75,7 +77,7 @@ export type State = {
 };
 export type Goal = WorkTask & {
   goalChanges?: Array<{ revision: number; at: string; description?: {before: string; after: string};
-    stage?: WorkTask['status']; outcome?: string; attention?: WorkTask['attention']; response?: string }>;
+    delivery?: 'idle' | 'keep'; stage?: WorkTask['status']; outcome?: string; attention?: WorkTask['attention']; response?: string }>;
 };
 export type Workspace = { id: string; name: string };
 export type Combo = { model: string; identity: string; serviceTier?: string; connection?: string; effort?: string; decisionEffort?: string };

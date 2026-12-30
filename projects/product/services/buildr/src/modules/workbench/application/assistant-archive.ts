@@ -28,6 +28,8 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     const all = store.managedJobs().filter((j) => j.goal === goal.id);
     requireThat(!all.some(j => j.discussion && !j.archived && !j.discussion.handedOff),
       '目标下仍有未交办的深度讨论，请先核对并归档讨论。', 409);
+    requireThat(first.lifecycle?.mode === 'idle' || (first.lifecycle?.userRequested &&
+      (first.lifecycle.mode === 'archive' || first.lifecycle.archiveRequested)), '缺少归档请求或静置复核。', 409);
     requireThat(goal.status === 'active', '目标已不是进行中状态，未归档。', 409);
     requireThat(goal.attention?.kind !== 'decision' || (resolvedBlocker && first.lifecycle?.userRequested && first.lifecycle.mode === 'finish'), '目标仍有待决定事项，未归档。', 409);
     requireThat(first.lifecycle?.userRequested || (!goal.attention && goal.delivery !== 'keep'), '目标仍待验收或要求保留，未归档。', 409);
@@ -105,7 +107,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
         // Report the confirmed work, not an archive success. Commit the
         // remaining intent and all receipt links together with that bubble.
         const message = randomUUID();
-        plan = {message, revision: reviewedRevision, stamp, covered:[...covered], resolved:resolvedBlocker,
+        plan = {safetyReviewed:true, message, revision: reviewedRevision, stamp, covered:[...covered], resolved:resolvedBlocker,
           members:sessions.map(j=>({id:j.id, version:j.version + Number(peers.includes(j)),
             conversation:j.conversation, run:j.run, operation:randomUUID()}))};
         const pending = peers.map(j=>({...j, archivePlan:j===first ? plan : undefined,
@@ -115,7 +117,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
         pending.forEach((j,i)=>Object.assign(peers[i]!,j,{version:j.version+1}));
         host.published?.();
       }
-      requireThat(plan && plan.members.length === sessions.length && sessions.every(j=>plan!.members.some(m=>
+      requireThat(plan?.safetyReviewed && plan.members.length === sessions.length && sessions.every(j=>plan!.members.some(m=>
         m.id===j.id && m.version===j.version && m.conversation===j.conversation && m.run===j.run)) &&
         store.events([plan.message]).some(m=>m.role==='assistant' && m.goal===first.goal && m.task===first.id),
         '已汇报的归档依据变化，未重放。',409);

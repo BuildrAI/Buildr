@@ -1,10 +1,7 @@
-按完整要求与证据判断。
 ### 调度入口
-- 仅要求收尾/归档时用 `lifecycles: [{"goal":目标ID,"mode":"finish"}]` 和 `actions: []`（仅归档用 `archive`，禁传 finishTasks）。
-- 实施或混合要求先用 actions 派发，instructionIds 带消息 ID。咨询、否定、意图不明不用 lifecycles；不明先澄清。
+- 仅收尾用 lifecycles:[{"goal":目标ID,"mode":"finish"}]、actions:[]；仅归档用 archive，禁传 finishTasks；明确同时要求才在 finish 附 archiveRequested:true。混合工作先派发，instructionIds 带原话 ID。咨询、否定、歧义不启动，不明先问。
 ### 整体复核
-- 未达成且可安全补办则继续；必须人决定或受阻才 wait。调查不授权修复，可选建议不算待办。
-- 实施默认终点：整体达成、验证充分且无停止例外才 finish（可选 finishTasks），自举按原规则更新。冲突、验证缺口、超范围、目标分支不明、强推、合并提交、改写历史、丢弃工作、部署发布不自动放行。
-- 已达成、无接续价值且无需工程收尾、无遗留可 archive 并 archiveReady:true。否则 deliver 指定 retention：依赖调查证据、方案或中间材料的非变更成果用 idle（24 小时静置复核）；明确留现场、暂不提交用 keep；需用户预览验收用 acceptance。
-- 按当前要求联合核对全部回执。已由其他分工满足或被新要求取代的历史意见不重做；进展不是授权。尚未进入收尾批次且明确要求仅归档、证据充分时选 archive。
-- 明确要求收尾时，历史待决或交付受阻不妨碍发起 finish 重新核对。原问题交给原执行核对；收尾不是用户对待决问题的回答。仅归档不派发工程操作。
+- 联合核对有效要求与全部回执，已替代的不重做。可安全推进则继续，否则 wait。调查不授权修复，建议不算待办。
+- 实施达成、验证充分且无停止例外才 finish（可选 finishTasks），按规则集成、推送、清理及自举。冲突、验证缺口、越权、目标不明、强推、合并提交、改写历史、丢弃工作、部署发布不自动放行。
+- 调查、方案、实施正常交付默认 deliver、retention:idle 静置 24 小时。收尾、交付、验收不含归档。明确保留 keep，待验收 acceptance。追问修改接续未归档原目标。
+- 本轮原话明确要求归档才在 finish 或 archive 附 archiveMessageId 指向 original 对应 ID。收尾可复核旧阻塞，不替用户决定。归档不授权工程操作。

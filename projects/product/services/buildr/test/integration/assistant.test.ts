@@ -196,6 +196,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
         return JSON.stringify({
           state,
           answerOnly: controls.answerOnly,
+          interactionGoal: controls.interactionGoal,
           control: controls.control,
           restore: controls.restore,
           lifecycle:controls.lifecycle,
@@ -213,11 +214,17 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
         coverage: controls.coverage ? controls.coverage(review) : review.coverageKeys?.map(
           (key: string) => ({ key, status: 'met', basis: '已核对交付结果' }),
         ),
+        // Legacy scenarios explicitly request preview; archive scenarios model a
+        // user-bound request followed by an independent safety review.
+        ...(!review.lifecycle && (controls.review?.verdict ?? controls.verdict) === 'deliver' && !controls.defaultDelivery
+          ? {retention:'acceptance'} : {}),
+        archiveMessageId: (controls.review?.verdict ?? controls.verdict) === 'archive' ? review.original.at(-1)?.id : undefined,
         verdict: controls.verdict,
         summary: controls.summary ?? '第 3 节有依据。',
         safe: true,
         brief: '补查原要求',
         ...controls.review,
+        ...(review.lifecycle && (controls.review?.verdict ?? controls.verdict) === 'archive' ? {verdict:'deliver'} : {}),
       });
     },
   };
@@ -613,8 +620,9 @@ test('静置复核未明确通过时不归档，不以执行结束代替验收',
   assert.equal(views.size, 1);
   assert.equal(app.view().messages.filter((m) => m.text.includes('静置')).length, 1);
 });
-test('直接介入要求回流，正式任务绑定与工具变化阻止静置归档提示', async (t) => {
-  const { app, input, steps, views, prompts, scope } = fixture(t);
+test('直接介入要求回流，正式任务绑定与工具变化也进入静置复核', async (t) => {
+  const { app, input, steps, views, prompts, scope, controls } = fixture(t);
+  controls.review = {retention:'idle'};
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   app.accept(input());
   await steps(2);
@@ -628,7 +636,7 @@ test('直接介入要求回流，正式任务绑定与工具变化阻止静置�
   assert.deepEqual(app.view().jobs[0].links, v.taskLinks);
   t.mock.timers.tick(86400001);
   await steps(1);
-  assert.ok(!app.view().jobs[0].idleReview);
+  assert.ok(app.view().jobs[0].idleReview);
 });
 test('自动收尾三次失败后停止，不能重复送达或冲掉目标状态', async (t) => {
   const { app, input, steps, views, goals } = fixture(t);
@@ -2408,7 +2416,7 @@ for (const fail of [false,true]) test(`跨空间原会话收尾后${fail?'部分
  }
  await steps(7);
  const goal=goals.read(app.view().jobs[0].goal);
- controls.lifecycle={goal:goal.id,mode:'finish'};controls.actions=[];controls.review={archiveReady:true};
+ controls.lifecycle={goal:goal.id,mode:'finish', archiveRequested:true};controls.actions=[];controls.review={archiveReady:true};
  if(fail)controls.fail=app.view().jobs[1].conversation;
  app.accept({...input('收尾归档',[scope,other]),goal:goal.id,goalRevision:goal.revision});await steps(10);
  const detail=app.view().messages.slice(-3).map(x=>x.text).join('/');
@@ -2439,7 +2447,7 @@ for(const idle of [false,true])test(`非变更目标${idle?'静置复核':'短�
  app.accept(input());await steps(2);const v=[...views.values()][0];v.run.status='completed';v.revision=randomUUID();await steps(6);
  const goal=goals.read(app.view().jobs[0].goal);
  controls.actions=[];controls.review={archiveReady:true};
- if(idle)t.mock.timers.tick(86400001);else { controls.lifecycle={goal:goal.id,mode:'finish'}; app.accept({...input('收尾归档'),goal:goal.id,goalRevision:goal.revision}); }
+ if(idle)t.mock.timers.tick(86400001);else { controls.lifecycle={goal:goal.id,mode:'finish', archiveRequested:true}; app.accept({...input('收尾归档'),goal:goal.id,goalRevision:goal.revision}); }
  await steps(7);
  assert.equal(calls.length,1);assert.equal(goals.read(goal.id).status,'completed',app.view().messages.slice(-3).map(x=>x.text).join('/'));assert.equal(v.hidden,true);
 });
@@ -2450,7 +2458,7 @@ for(const text of ['可以收尾归档吗？','不要归档','仅归档','确认
  const goal=goals.read(app.view().jobs[0].goal);
  // 意图判断交由决策模型：咨询/否定不返回 lifecycle，确认/归档才返回 lifecycle。
  const decided=['仅归档','确认收尾','收尾归档'].includes(text);
- controls.lifecycle=decided?{goal:goal.id,mode:text==='仅归档'?'archive':'finish'}:undefined;controls.actions=[];controls.review={archiveReady:true};
+ controls.lifecycle=decided?{goal:goal.id,archiveRequested:text==='收尾归档',mode:text==='仅归档'?'archive':'finish'}:undefined;controls.actions=[];controls.review={archiveReady:true};
  if(text==='确认收尾') controls.onVisibility=(hidden:boolean)=>{if(hidden)app.accept({...input('暂停归档'),mode:'chat',goal:goal.id,goalRevision:goal.revision})};
  app.accept(input(text));await steps(8);
  const success=['仅归档','收尾归档'].includes(text);
@@ -2495,7 +2503,7 @@ test('多个开放目标时短收尾交由决策模型判断并携带未挂目�
   controls.actions = [];
   app.accept(input('要不要继续完善，不行就收尾吧')); await steps(4);
   // 紧接着直接说短词「收尾」：无目标选择且存在多个开放目标，决策模型返回 lifecycle 时应直接受理
-  controls.lifecycle = {goal:goal.id,mode:'finish'}; controls.actions=[]; controls.review={archiveReady:true};
+  controls.lifecycle = {goal:goal.id,mode:'finish', archiveRequested:true}; controls.actions=[]; controls.review={archiveReady:true};
   app.accept(input('收尾')); await steps(8);
   const decisionPrompt = prompts.findLast(p => p.includes('"current":[') && p.includes('收尾') && p.includes('lifecycles')) ?? '';
   assert.match(decisionPrompt, /要不要继续完善，不行就收尾吧/, '共享主聊未挂目标的普通提问应进入决策历史');
@@ -2529,7 +2537,7 @@ async function archivedFixture(t: TestContext, multiple = false) {
   for (const view of views.values()) {view.run.status='completed';view.revision=randomUUID();}
   await steps(6);
   const goal=goals.read(app.view().jobs[0]!.goal);
-  controls.lifecycle={goal:goal.id,mode:'finish'};controls.actions=[];controls.review={archiveReady:true};
+  controls.lifecycle={goal:goal.id,mode:'finish', archiveRequested:true};controls.actions=[];controls.review={archiveReady:true};
   app.accept({...input('收尾归档',scopes),goal:goal.id,goalRevision:goal.revision});await steps(7);
   const closed=goals.read(goal.id), job=app.view().jobs[0]!;
   assert.equal(closed.status,'completed');
@@ -2677,7 +2685,7 @@ test('引用已归档目标的助手消息时保持自动调度并由决策会�
   v.entries.push({ sequence: 2, kind: 'tool' });
   await steps(7);
   const archivedGoal = goals.read(job.goal);
-  controls.lifecycle = { goal: archivedGoal.id, mode: 'finish' };
+  controls.lifecycle = { goal: archivedGoal.id, mode:'finish', archiveRequested:true };
   controls.actions = [];
   controls.review = { archiveReady: true };
   app.accept({ ...input('收尾', [scope]), goal: archivedGoal.id, goalRevision: archivedGoal.revision });
@@ -2715,11 +2723,11 @@ for (const screenshot of [false, true]) test(`多个目标通过 lifecycles 一�
   const [g1, g2] = open;
   controls.actions = [];
   controls.lifecycles = [
-    { goal: g1!.id, mode: 'finish' },
-    { goal: g2!.id, mode: 'finish' },
+    { goal: g1!.id, mode:'finish', archiveRequested:true },
+    { goal: g2!.id, mode:'finish', archiveRequested:true },
   ];
   controls.review = { archiveReady: true };
-  const text = screenshot ? '图中两个目标如果已经完成了，那就收尾归档吧' : '都收尾了';
+  const text = screenshot ? '图中两个目标如果已经完成了，那就收尾归档吧' : '都收尾归档了';
   const request = input(text, [scope, other]);
   if (screenshot) {
     const id = randomUUID();
@@ -2757,7 +2765,7 @@ test('归档期间收到新消息时给出明确暂缓原因，不再笼统报�
   v.run.status = 'completed'; v.revision = randomUUID(); v.entries.push({ sequence: 2, kind: 'tool' });
   await steps(6);
   const goal = goals.read(app.view().jobs[0]!.goal);
-  controls.lifecycle = { goal: goal.id, mode: 'finish' };
+  controls.lifecycle = { goal: goal.id, mode:'finish', archiveRequested:true };
   controls.actions = [];
   controls.state = [{ goal: goal.id, revision: goal.revision, next: 'acceptance' }];
   controls.review = { archiveReady: true };
@@ -2783,7 +2791,7 @@ test('目标关联外部 Cindy 会话引用时仍可正常收尾归档并保留�
     addExecutionSession: { sessionId: 'cindy-session-1', deviceId: 'remote-mac', label: 'Cindy 伙伴会话' },
   });
   // 目标修订已更新后重新派发收尾，确认外部 Cindy 会话引用不阻塞归档
-  controls.lifecycle = { goal: goal.id, mode: 'finish' };
+  controls.lifecycle = { goal: goal.id, mode:'finish', archiveRequested:true };
   controls.actions = [];
   controls.review = { archiveReady: true };
   app.accept(input('收尾')); await steps(10);
@@ -3162,20 +3170,18 @@ for (const outcome of ['acceptance', 'missing', 'offline', 'ready']) test(`工�
   controls.report = outcome === 'offline' ? '' : '已调整布局，窄屏效果见预览。';
   await steps(8);
   const goal = goals.read(app.view().jobs[0]!.goal);
-  assert.equal(goal.status, outcome === 'ready' ? 'completed' : 'active');
-  assert.equal(!!v.archived, outcome === 'ready');
+  assert.equal(goal.status, 'active');
+  assert.ok(!v.archived);
   if (outcome === 'acceptance') assert.equal(goal.attention?.kind, 'acceptance');
   if (outcome === 'ready') {
-    const [answer, notice] = app.view().messages.slice(-2);
+    assert.equal(goal.delivery, 'idle');
+    const answer = app.view().messages.findLast(m=>m.role==='assistant')!;
     assert.equal(answer.role, 'assistant');
     assert.equal(answer.text, controls.report);
-    assert.equal(notice.role, 'notice');
-    assert.match(notice.text, /已完成并归档/);
-    assert.equal(notice.visible, false);
   }
 });
 
-test('混合指令保留收尾意图后由目标复核自主推进收尾与归档', async (t) => {
+test('混合指令保留收尾意图后由目标复核自主推进收尾并静置', async (t) => {
   const { app, input, steps, views, controls, goals, calls, prompts } = fixture(t);
   const req = input('把遗漏的部分补齐，做好体验优化，就整体交付收尾吧。');
   controls.ids = [req.id];
@@ -3203,10 +3209,8 @@ test('混合指令保留收尾意图后由目标复核自主推进收尾与归�
   controls.verdict = 'deliver';
   controls.review = { archiveReady: true, summary: '收尾核对通过。' };
   await steps(8);
-  assert.equal(goals.read(goalId).status, 'completed', JSON.stringify({ msgs: app.view().messages.map((m) => m.text), jobs: app.view().jobs.map((j) => [j.id, j.phase, j.detail, j.archived]) }));
-  assert.equal(v.archived, true);
-  assert.equal(v.hidden, true);
-  assert.ok(app.view().jobs.every((j) => j.archived && j.sealed));
+  assert.equal(goals.read(goalId).delivery, 'idle');
+  assert.ok(!v.archived && !v.hidden);
 });
 
 test('目标复核判断仍需验收时照常登记待验收且不归档', async (t) => {
@@ -3236,7 +3240,7 @@ test('目标复核判断仍需验收时照常登记待验收且不归档', async
   }
 });
 
-test('目标复核可显式指定 finishTasks 子集完成多任务收尾归档', async (t) => {
+test('目标复核可显式指定 finishTasks 子集完成多任务工程收尾', async (t) => {
   const { app, input, steps, views, controls, action, scope, other, goals, calls } = fixture(t);
   controls.actions = [action(), action(other)];
   app.accept(input('分别处理后收尾', [scope, other]));
@@ -3262,8 +3266,8 @@ test('目标复核可显式指定 finishTasks 子集完成多任务收尾归档'
   controls.verdict = 'deliver';
   controls.review = { archiveReady: true, summary: '两项任务均已核对通过。' };
   await steps(8);
-  assert.equal(goals.read(secondJob!.goal).status, 'completed', JSON.stringify({ msgs: app.view().messages.map((m) => m.text), jobs: app.view().jobs.map((j) => [j.id, j.phase, j.detail, j.archived]) }));
-  assert.ok([...views.values()].every((v) => v.archived && v.hidden));
+  assert.equal(goals.read(secondJob!.goal).delivery, 'idle');
+  assert.ok([...views.values()].every((v) => !v.archived && !v.hidden));
 });
 
 test('分项复核拒绝提前发起目标级收尾或归档', async (t) => {
@@ -3344,13 +3348,13 @@ for (const retention of ['idle', 'keep', 'acceptance']) test(`交付策略与续
   assert.equal(goals.list({status:'delivered'}).tasks.length, 0);
 });
 
-test('无须保留的结果随即时归档送达', async t => {
+test('未明确要求归档时拒绝模型即时归档建议，仍交付一次', async t => {
   const {app,input,steps,views,controls,goals} = fixture(t);
-  controls.review = {verdict:'archive', archiveReady:true}; controls.report = '结果为五';
+  controls.review = {archiveMessageId:undefined,verdict:'archive', archiveReady:true}; controls.report = '结果为五';
   app.accept(input()); await steps(2);
   const v = [...views.values()][0]!;
   v.run.status = 'completed'; v.revision = randomUUID(); await steps(6);
-  assert.equal(goals.read(app.view().jobs[0]!.goal).status, 'completed');
+  assert.equal(goals.read(app.view().jobs[0]!.goal).delivery, 'idle');
   assert.equal(app.view().messages.filter(m => m.text.includes('结果为五')).length, 1);
 });
 
@@ -3732,11 +3736,11 @@ for (const mode of ['archive','finish'] as const) test(`历史评审和新执行
   await steps(7);
   const jobs=app.view().jobs, main=jobs.find(j=>!j.review)!, old=jobs.find(j=>j.review)!;
   const goal=goals.read(main.goal);
-  const correction={...input('撤销重构并收尾'), goal:goal.id, goalRevision:goal.revision};
+  const correction={...input('撤销重构并收尾归档'), goal:goal.id, goalRevision:goal.revision};
   controls.actions=[{...action(),kind:'continue',goal:goal.id,task:main.id}];
   controls.ids=[correction.id];
   controls.verdict=mode;
-  controls.review=mode==='archive'?{archiveReady:true}:{finishTasks:[main.id]};
+  controls.review=mode==='archive'?{archiveReady:true}:{archiveMessageId:correction.id,finishTasks:[main.id]};
   app.accept(correction);
   await steps(4);
   if(mode==='finish') {controls.verdict='deliver';controls.review={archiveReady:true};}
@@ -3841,7 +3845,7 @@ for (const kind of ['linked', 'other', 'scope', 'removed', 'missing', 'recheck',
     if (kind === 'missing' || kind === 'recheck') controls.coverage = (data: any) => data.coverageKeys
       .filter((key: string) => key !== 'formalTasks').map((key: string) => ({key, status: 'met', basis:'回报'}));
     if (kind === 'finish') {
-      controls.verdict = 'finish'; controls.review = { finishTasks: [job.id] };
+      controls.verdict = 'finish'; controls.review = { archiveMessageId:job.sources?.at(-1), finishTasks: [job.id] };
       for (let i = 0; i < 6 && calls.length === 1; i++) await steps(1);
       controls.verdict = 'deliver'; controls.review = { archiveReady: true };
     }
@@ -4031,7 +4035,8 @@ for (const scenario of ['decision', 'resolved', 'archive', 'acceptance', 'keep',
       assert.ok(prompts.some(p => p.includes('"userRequested":true') && p.includes('原环境不可用')));
       if (!archive) assert.match(calls[1].text, /原环境不可用/);
     }
-    assert.equal(current.status, scenario === 'resolved' ? 'completed' : 'active');
+    assert.equal(current.status, 'active');
+    if (scenario === 'resolved') assert.equal(current.delivery, 'idle');
     if (scenario !== 'resolved') {
       assert.deepEqual(current.attention, goal.attention);
       assert.equal(current.delivery, goal.delivery);
@@ -4039,7 +4044,7 @@ for (const scenario of ['decision', 'resolved', 'archive', 'acceptance', 'keep',
     }
   });
 
-test('主聊明确收尾并要求取代待决定时解除标记并完成归档', async (t) => {
+test('主聊明确收尾归档并要求取代待决定时解除标记并完成归档', async (t) => {
   const { app, input, steps, controls, goals, views } = fixture(t);
   app.accept(input('实施并交付'));
   await steps(2);
@@ -4050,9 +4055,9 @@ test('主聊明确收尾并要求取代待决定时解除标记并完成归档',
   await steps(6);
   const waiting = goals.read(job.goal);
   assert.equal(waiting.attention?.kind, 'decision');
-  const request = { ...input('收尾', []), routing: 'task' as const, goal: job.goal, goalRevision: waiting.revision };
+  const request = { ...input('收尾归档', []), routing: 'task' as const, goal: job.goal, goalRevision: waiting.revision };
   controls.actions = [];
-  controls.lifecycle = { goal: job.goal, mode: 'finish' };
+  controls.lifecycle = { goal: job.goal, mode:'finish', archiveRequested:true };
   controls.ids = [];
   controls.state = [{ goal: job.goal, revision: waiting.revision, next: 'active' }];
   controls.review = { archiveReady: true };
@@ -4106,7 +4111,7 @@ test('批量收尾隔离暂停目标并明确原因', async t => {
   await steps(10);
   const jobs=app.view().jobs, paused=jobs.find(j=>j.scope===other)!;
   await app.control({action:'pause',id:paused.id,version:paused.version});
-  controls.actions=[]; controls.lifecycles=jobs.map(j=>({goal:j.goal,mode:'finish'}));controls.review={archiveReady:true};
+  controls.actions=[]; controls.lifecycles=jobs.map(j=>({goal:j.goal,mode:'finish', archiveRequested:true}));controls.review={archiveReady:true};
   app.accept(input('都收尾',[scope,other]));await steps(16);
   assert.equal(goals.read(jobs.find(j=>j.scope===scope)!.goal).status,'completed');
   assert.equal(goals.read(paused.goal).status,'active');
@@ -4529,7 +4534,7 @@ for (const mode of ['ok', 'offline', 'changed']) test(`旧发布决定未解除�
   const goal = goals.read(job.goal);
   const command = {...input('收尾', []), routing:'task' as const, goal: goal.id, goalRevision: goal.revision};
   controls.actions = [];
-  controls.lifecycle = {goal:goal.id, mode:'finish'};
+  controls.lifecycle = {goal:goal.id, mode:'finish', archiveRequested:true};
   controls.state = [{goal:goal.id,revision:goal.revision,next:'decision'}];
   controls.closeoutResult = '三端已公开，下载校验通过';
   controls.review = {verdict:'deliver',archiveReady:true,summary:'内部核对已完成'};
@@ -4580,7 +4585,7 @@ for (const stage of ['复核', '汇报']) {
       v.updatedAt = new Date().toISOString();
     };
     await steps(6);
-    assert.equal(prompts.filter(p => p.includes('"source":"goal_review"')).length, 1);
+    assert.equal(prompts.filter(p => p.includes('"source":"goal_review"')).length, 2);
     assert.equal(prompts.filter(p => p.includes('"source":"goal_report"')).length, 1);
     assert.equal(calls.length, 1);
     assert.ok(v.archived);
@@ -4653,7 +4658,8 @@ for (const stage of ['复核', '汇报']) {
     controls.report = '设置与粘贴均可使用。';
     complete(0);
     for (let n = 0; n < 5; n++) await next.step();
-    assert.equal(reviews().at(-1).lifecycle, undefined);
+    assert.equal(reviews().at(-2).lifecycle, undefined);
+    assert.equal(reviews().at(-1).lifecycle.mode, 'archive');
     assert.equal(goal().status, 'completed');
     assert.equal(calls.length, 4);
   });
@@ -4751,7 +4757,7 @@ for (const stage of ['decision','report','change'] as const) register(`V2 服务
   assert.equal(calls.length,1);
   if(stage==='change') {assert.ok(!v.archived);return}
   assert.ok(v.archived);
-  for(const kind of ['goal_review','goal_report'])assert.equal(prompts.filter(p=>p.includes(`"source":"${kind}"`)).length,1);
+  for(const kind of ['goal_review','goal_report'])assert.equal(prompts.filter(p=>p.includes(`"source":"${kind}"`)).length,kind==='goal_review'?2:1);
   assert.equal(next.view().messages.filter(m=>m.text===controls.report).length,1);
   assert.equal(goals.read(job.goal).status,'completed');
 });
@@ -5078,4 +5084,79 @@ register('V2 讨论归档期间另一个写入者更新任务，保留新版本�
   assert.equal(thread.archived,false);
   assert.equal(store.get(original.id).detail,'其他写入');
   assert.ok(!store.get(original.id).archived);
+});
+
+test('默认交付独立计时：相关追问续期，查看、后台更新和无关聊天不续期，修改后保留两次交付', async t => {
+  const {app, input, steps, views, goals, controls, action, root} = fixture(t);
+  t.mock.timers.enable({apis:['Date'], now:Date.now()});
+  controls.defaultDelivery = true;
+  app.accept(input('实现并交付')); await steps(2);
+  const v = [...views.values()][0]!;
+  v.run.status='completed'; v.revision=randomUUID(); await steps(6);
+  const job = () => app.view().jobs[0]!;
+  const id = job().goal;
+  assert.equal(goals.read(id).delivery, 'idle');
+  t.mock.timers.tick(3600000);
+  controls.chat = JSON.stringify({text:'结果在设置里。', interactionGoal:id});
+  app.accept({...input('刚才的改动在哪里？'), goal:id, goalRevision:goals.read(id).revision, mode:'chat'}); await steps(2);
+  assert.equal(job().idleSince, Date.now());
+  const start = Date.now();
+  t.mock.timers.tick(3600000);
+  controls.chat='你好'; app.accept({...input('你好'), mode:'chat'}); await steps(2);
+  const store = assistantStore(()=>root); store.save(store.get(job().id));
+  t.mock.timers.tick(23*3600000-1); await steps(2);
+  assert.equal(job().idleSince,start); assert.ok(!job().idleReview);
+  controls.actions=[{...action(),kind:'continue',goal:id,task:job().id,brief:'修改布局'}];
+  app.accept(input('继续修改布局')); await steps(2);
+  t.mock.timers.tick(86400001); await steps(2);
+  assert.ok(!job().idleReview); assert.equal(goals.read(id).delivery,undefined);
+  v.run.status='completed'; v.revision=randomUUID(); await steps(6);
+  assert.equal(job().idleSince,Date.now());
+  assert.equal(goals.readDetail(id).goalChanges?.filter(c=>c.delivery).length,2);
+  controls.review={archiveReady:true}; t.mock.timers.tick(86400000); await steps(6);
+  assert.equal(goals.read(id).status,'completed');
+});
+
+for (const explicit of [true,false]) test(`归档复核发现工作树独有成果后等待明确决定：${explicit?'主动':'到期'}`, async t=>{
+  const {app,input,steps,views,goals,controls,prompts,calls}=fixture(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  controls.defaultDelivery=true;
+  app.accept(input('完成方案')); await steps(2);
+  const v=[...views.values()][0]!; v.run.status='completed'; v.revision=randomUUID(); await steps(6);
+  const goal=goals.read(app.view().jobs[0]!.goal);
+  const risk='工作树 draft 有三个未集成文件，清理会丢失。请决定保留还是继续交付。';
+  controls.review={verdict:'wait',needsUser:true,summary:risk}; controls.report=risk;
+  if(explicit){
+    controls.actions=[]; controls.lifecycle={goal:goal.id,mode:'archive'};
+    app.accept({...input('归档'),goal:goal.id,goalRevision:goal.revision});
+  }else t.mock.timers.tick(86400000);
+  await steps(7);
+  const current=goals.read(goal.id);
+  assert.equal(current.attention?.kind,'decision'); assert.match(current.attention!.reason,/三个未集成文件/);
+  assert.ok(prompts.some(p=>p.includes('"worktreesBranches"') && p.includes('"operationResults"')));
+  const count=prompts.length; t.mock.timers.tick(2*86400000); await steps(5);
+  assert.equal(prompts.length,count); assert.equal(calls.length,1); assert.ok(!v.archived);
+  assert.equal(goals.read(goal.id).attention?.kind,'decision');
+});
+
+register('V2 多任务静置到期在重启后自动唤醒，不依赖查看或轮询', {timeout:8000}, async t=>{
+  const {app,open,input,steps,action,views,goals,controls,scope,other}=fixture(t);
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+  controls.defaultDelivery=true;
+  controls.actions=[action(), action(other)];
+  app.accept(input('联合调查',[scope,other])); await steps(3);
+  for(const v of views.values()){v.run.status='completed';v.revision=randomUUID();}
+  await steps(7);
+  const goal=app.view().jobs[0]!.goal;
+  assert.equal(goals.read(goal).delivery,'idle'); app.stop();
+  t.mock.timers.tick(86399000);
+  controls.review={archiveReady:true};
+  const resumed=open(); t.after(()=>resumed.stop()); resumed.start();
+  const turn=()=>new Promise<void>(resolve=>setImmediate(resolve));
+  for(let i=0;i<10;i++) await turn();
+  assert.equal(goals.read(goal).status,'active');
+  t.mock.timers.tick(1000);
+  for(let i=0;i<30 && goals.read(goal).status==='active';i++) await turn();
+  assert.equal(goals.read(goal).status,'completed');
+  assert.equal([...views.values()].filter(v=>v.archived).length,2);
 });

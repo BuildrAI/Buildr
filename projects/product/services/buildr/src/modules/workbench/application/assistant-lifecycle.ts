@@ -7,12 +7,13 @@ export const DEFAULT_FINISH_BRIEF = '核对并完成本任务收尾；无变更�
 export type GoalLifecycleMode = 'finish' | 'archive';
 
 // Each key identifies a source in this review, not a durable requirement or permission.
+export const archiveChecks = ['deliveryIntegration', 'worktreesBranches', 'instancesResources', 'conflictsAcceptance', 'operationResults'];
 export function coversGoal(keys: string[], coverage: unknown) {
   if (!Array.isArray(coverage) || coverage.length !== keys.length) return false;
   const remaining = new Set(keys);
   return coverage.every((item) =>
     remaining.delete(item?.key) &&
-    (item.status === 'met' || item.status === 'superseded') &&
+    (item.status === 'met' || (!archiveChecks.includes(item.key) && item.status === 'superseded')) &&
     typeof item.basis === 'string' && !!item.basis.trim(),
   );
 }
@@ -106,6 +107,7 @@ export function validateGoalLifecycle(input: {
 
 export function buildLifecycleUpdates(input: {
   lifecycleId: string;
+  archiveRequested?: boolean;
   mode: GoalLifecycleMode;
   goal: ReturnType<Goals['read']>;
   peers: Job[];
@@ -121,6 +123,7 @@ export function buildLifecycleUpdates(input: {
     const next = sentById.get(j.id);
     const lifecycle = {
       id: lifecycleId, mode,
+      ...(input.archiveRequested && { archiveRequested: true }),
       ...(input.coveredSources?.length && { coveredSources: input.coveredSources }),
       ...(input.userRequested ? { userRequested: true } : {}),
       request: next?.request,

@@ -120,6 +120,7 @@ export type Job = {
   reviewInterrupted?: boolean;
   reviewError?: string;
   archivePlan?: {
+    safetyReviewed?: true;
     message: string; revision: number; stamp: number; covered: string[]; resolved: boolean;
     members: {id:string; version:number; run?:string; conversation?:string; operation:string}[];
   };
@@ -177,6 +178,7 @@ export type Job = {
   lifecycle?: {
     id: string;
     mode: 'finish' | 'archive' | 'idle';
+    archiveRequested?: boolean;
     userRequested?: boolean;
     coveredSources?: string[];
     reconciled?: boolean;
@@ -185,6 +187,7 @@ export type Job = {
   };
   readOnlyRun?: string;
   delivery?: 'idle' | 'keep';
+  idleSince?: number;
   idleReview?: boolean;
   fileSource?: string;
   fileIndexes?: number[];
@@ -228,3 +231,8 @@ export type Metric = { role: Role } & (
   | { kind:'duration'; readyMs?:number; preparedMs?:number; queued:number; elapsed:number; failed:boolean }
   | { kind: 'clear' }
 );
+
+// Older deliveries only have the timestamp of their last persisted observation.
+export function idleDeadline(job: Job) {
+  return (job.idleSince ?? job.updated) + 24 * 60 * 60 * 1000;
+}

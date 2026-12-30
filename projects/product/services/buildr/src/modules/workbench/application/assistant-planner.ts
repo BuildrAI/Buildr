@@ -11,7 +11,7 @@ import {
   type GoalLifecycleMode,
 } from './assistant-lifecycle.ts';
 import { loadGoalCloseoutRules } from './assistant-rules.ts';
-import { batchOf, context, fitHistory, payload, rules, plan, restoreRules, goalStateNext, goalStateOf, type GoalState } from './assistant-context.ts';
+import { renewInteraction, batchOf, context, fitHistory, payload, rules, plan, restoreRules, goalStateNext, goalStateOf, type GoalState } from './assistant-context.ts';
 export { goalStateOf, type GoalState } from './assistant-context.ts';
 import { assistantWindows } from './assistant-window.ts';
 import { isGoalHint } from '../domain/assistant.ts';
@@ -595,8 +595,8 @@ async function processWork(
         '请将资料转交与目标收尾分开发送，本次未收尾。',
         409,
       );
-      const selected = new Map<string, { mode: GoalLifecycleMode; finishTasks?: unknown }>();
-      for (const item of rawLifecycles as Array<{ goal?: unknown; mode?: unknown; finishTasks?: unknown }>) {
+      const selected = new Map<string, { mode: GoalLifecycleMode; archiveRequested: boolean; finishTasks?: unknown }>();
+      for (const item of rawLifecycles as Array<{ goal?: unknown; mode?: unknown; archiveRequested?: unknown; finishTasks?: unknown }>) {
         const id =
           typeof item?.goal === 'string' && item.goal
             ? item.goal
@@ -615,11 +615,11 @@ async function processWork(
         );
         requireThat(
           (mode === 'finish' || mode === 'archive') &&
-            (!prev || (prev.mode === mode && JSON.stringify(prev.finishTasks) === JSON.stringify(item.finishTasks))),
+            (!prev || (prev.mode === mode && prev.archiveRequested === (item.archiveRequested === true) && JSON.stringify(prev.finishTasks) === JSON.stringify(item.finishTasks))),
           '收尾方式无效或同一目标的决定冲突，未执行归档。',
           409,
         );
-        selected.set(id, { mode, finishTasks: item.finishTasks });
+        selected.set(id, { mode, archiveRequested: item.archiveRequested === true, finishTasks: item.finishTasks });
       }
       requireThat(
         !ids.size || (selected.size === 1 && ids.size === 1 && selected.has([...ids][0]!)),
@@ -643,7 +643,7 @@ async function processWork(
           retained.push(`「${goal.title}」保留：${goal.revision===decision.revisions.get(item.goal)?item.reason:'状态已变化'}`);
         }
       }
-      const plans = [...selected.entries()].flatMap(([id, { mode, finishTasks }]) => {
+      const plans = [...selected.entries()].flatMap(([id, { mode, archiveRequested, finishTasks }]) => {
         const goal = goals.read(id);
         const peers = store.jobs().filter((j) => j.goal === id && !j.archived && !j.replacedBy && !j.cancelled);
         try {
@@ -666,7 +666,7 @@ async function processWork(
           expected: goal.expected,
           brief: DEFAULT_FINISH_BRIEF,
         }));
-        return [{ id, mode, goal, peers, actions }];
+        return [{ id, mode, archiveRequested, goal, peers, actions }];
       });
       const summary =
         !plans.length ? '' : plans.length === 1
@@ -707,6 +707,7 @@ async function processWork(
                 lifecycleId: first.id,
                 userRequested: true,
                 mode: planItem.mode,
+                archiveRequested: planItem.archiveRequested,
                 goal: planItem.goal,
                 peers: planItem.peers,
                 sent,
@@ -840,6 +841,8 @@ async function processWork(
               event.goal = owner;
             }
           }
+        if (!jobs.length && result.answerOnly === true && !held.length && !clarification && !result.instructionGoal)
+          return renewInteraction(store, goals, decision.revisions, result.interactionGoal, input);
         return jobs;
       },
       clarification,
