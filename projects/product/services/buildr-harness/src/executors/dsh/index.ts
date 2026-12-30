@@ -72,6 +72,7 @@ export function createDshExecutor(): AgentExecutor {
         gateway: { protocol: 'responses' },
       },
       runtimeTraits: {
+        reloadPromptOnResume: true,
         sharedNativeHome: true,
         transientAccountProbe: true,
       },

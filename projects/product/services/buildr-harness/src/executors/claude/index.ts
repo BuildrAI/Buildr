@@ -34,6 +34,7 @@ export function createClaudeExecutor(): AgentExecutor {
         gateway:{protocol:'anthropic-messages',sseKeepalive:true},
       },
       runtimeTraits:{
+        reloadPromptOnResume: true,
         nativeSessionReclamation:true,
         upgradeVerification:'runtime',
       },

@@ -11,7 +11,7 @@ import { createAgentService } from '../../src/index.ts';
 import { AgentServiceError } from '../../src/domain/agent-state.ts';
 import type { AgentExecutor, AgentRuntime } from '../../src/contracts.ts';
 import { ConversationRepository } from '../../src/persistence/conversation-repository.ts';
-import { fake, fixture, connected, waitUntil, send, gatewayProviders, sharedAccount, sendWithAccount, continueDraft } from '../support/conversations-fixture.ts';
+import { builtinDescriptors, fake, fixture, connected, waitUntil, send, gatewayProviders, sharedAccount, sendWithAccount, continueDraft } from '../support/conversations-fixture.ts';
 
 test('Qoder expired preparation retains the account-switch action for native and shared models', async () => {
   const native=fake('qoder'),open=native.executor.open;
@@ -701,6 +701,61 @@ test('Harness system prompt has durable defaults, optimistic concurrency and val
   const read=await http.handleTopLevel(context);assert.equal(read.status,200);assert.deepEqual(read.body,saved);assert.equal(reads,1);
   const changed=await http.handleTopLevel({...context,request:{method:'POST'},readJsonBody:async()=>({expectedRevision:saved.revision,enabled:false,text:saved.text})});
   assert.equal(changed.body.enabled,false);assert.equal(writes,1);
+});
+
+for (const provider of ['claude-code','qoder','qoder-cn','dsh','antigravity','codex']) {
+  test(`Harness prompt refresh: ${provider} uses latest settings without confirmation`, async t => {
+    const native = fake();
+    native.executor.descriptor.runtimeTraits = builtinDescriptors.get(provider)!.runtimeTraits;
+    native.executor.descriptor.capabilities.systemPrompt = {append:true};
+    const f = fixture([native.executor]); t.after(()=>f.close());
+    await connected(f.service,'local');
+    const chat = await f.service.conversations.create('workspace-one',{});
+    const turn = async (text:string) => {
+      const {revision} = f.service.conversations.read('workspace-one',chat.id);
+      const {run} = f.service.conversations.send('workspace-one',chat.id,{
+        expectedRevision:revision, connectionId:'local', text, clientRequestId:randomUUID(),
+      });
+      return waitUntil(()=>f.service.conversations.read('workspace-one',chat.id),v=>v.run?.id===run.id && v.run.status==='completed');
+    };
+    const first = await turn('first');
+    const save = (text:string, enabled=true) => f.service.systemPrompt.save({expectedRevision:f.service.systemPrompt.read().revision,enabled,text});
+    save('skipped-in-between');
+    const latest = save('use-new-instructions');
+    const next = await turn('second');
+    assert.equal(next.run!.systemPrompt!.revision,latest.revision);
+    assert.ok(native.opens.at(-1)!.interaction!.instructions.endsWith(latest.text));
+    assert.ok(!native.opens.some(open=>open.interaction?.instructions.includes('skipped-in-between')));
+    assert.equal(next.run!.participantId===first.run!.participantId,provider!=='codex');
+    await turn('same');
+    const off = save(latest.text,false);
+    const last = await turn('disabled');
+    assert.equal(last.run!.systemPrompt!.revision,off.revision);
+    assert.ok(!native.opens.at(-1)!.interaction!.instructions.includes(latest.text));
+    const ids = native.sends.map(item=>item.contextRef.id);
+    assert.equal(ids.length,4);
+    assert.equal(ids[1],ids[2]);
+    assert.equal(new Set(ids).size,provider==='codex'?3:1);
+  });
+}
+
+test('unsupported resume falls back automatically and does not claim native delivery',async t=>{
+  const native=fake();
+  native.executor.descriptor.runtimeTraits=builtinDescriptors.get('antigravity')!.runtimeTraits;
+  const f=fixture([native.executor]);t.after(()=>f.close());
+  await connected(f.service,'local');
+  const chat=await f.service.conversations.create('workspace-one',{});
+  send(f.service,chat.id,'local','previous input');
+  const first=await waitUntil(()=>f.service.conversations.read('workspace-one',chat.id),v=>v.run?.status==='completed');
+  const saved=f.service.systemPrompt.save({expectedRevision:first.run!.systemPrompt!.revision,enabled:true,text:'not a user message'});
+  const {run}=f.service.conversations.send('workspace-one',chat.id,{expectedRevision:first.revision,connectionId:'local',text:'next input',clientRequestId:randomUUID()});
+  const next=await waitUntil(()=>f.service.conversations.read('workspace-one',chat.id),v=>v.run?.id===run.id && v.run.status==='completed');
+  assert.equal(next.run!.systemPrompt!.delivery,'unsupported');
+  assert.equal(next.run!.systemPrompt!.revision,saved.revision);
+  assert.equal(native.sends.length,2);
+  assert.notEqual(native.sends[0].contextRef.id,native.sends[1].contextRef.id);
+  assert.ok(native.sends[1].text.includes('previous input'));
+  assert.ok(!native.sends[1].text.includes(saved.text));
 });
 
 test('Harness prompt changes rebuild only future contexts, preserve old snapshots, and survive switching',async t=>{

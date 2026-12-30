@@ -50,6 +50,7 @@ export function qoderExecutorDescriptor(productId: QoderProductId) {
       },
     },
     runtimeTraits: {
+      reloadPromptOnResume: true,
       upgradeVerification: 'account-probe' as const,
       isolateInterruptedContinuation: true,
     },

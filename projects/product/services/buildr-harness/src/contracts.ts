@@ -91,6 +91,8 @@ export interface ExecutorRuntimeTraits {
   upgradeVerification?: 'runtime' | 'account-probe';
   transientAccountProbe?: boolean;
   configurationIncludesPermission?: readonly string[];
+  /** A fresh runtime reloads its own instructions when restoring native history. */
+  reloadPromptOnResume?: boolean;
   isolateInterruptedContinuation?: boolean;
   /** Native CLI stores login in OS user keyring shared with host CLI invocations; logout/switch coordinates active runs, send gate, and native logout. */
   hostKeyringAuth?: boolean;

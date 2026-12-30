@@ -143,6 +143,7 @@ export const antigravityExecutorDescriptor: ExecutorDescriptor = {
     },
   },
   runtimeTraits: {
+    reloadPromptOnResume: true,
     upgradeVerification: 'runtime',
     nativeSessionReclamation: true,
     transientAccountProbe: true,

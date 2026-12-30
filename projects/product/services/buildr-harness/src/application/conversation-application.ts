@@ -1196,7 +1196,7 @@ export class ConversationApplication {
     if (waitingQuestions && modelQuotaFailure(account, offering, Date.parse(this.options.now()))) return undefined;
     return { account, model, offering };
   }
-  private prepare(record: StoredConversation, raw: SendDraft, answerMaterials: string[] = []): { preview: SendPreview; modelChanged: boolean; text: string; images: ExecutorImage[]; draft: SendDraft;configuration?:string;modelLeaseConfiguration?:string;needsCompression:boolean;fullText:string;participationSegments:ParticipationMatch[]; replacement?: () => ReturnType<ConversationApplication['prepare']> } {
+  private prepare(record: StoredConversation, raw: SendDraft, answerMaterials: string[] = [], prompt = this.options.connections.currentSystemPrompt()): { preview: SendPreview; modelChanged: boolean; text: string; images: ExecutorImage[]; draft: SendDraft;configuration?:string;modelLeaseConfiguration?:string;needsCompression:boolean;fullText:string;participationSegments:ParticipationMatch[]; replacement?: () => ReturnType<ConversationApplication['prepare']> } {
     this.options.connections.assertProgramAvailable(raw.connectionId);
     let input = this.draft(raw); expected(record.view.revision, input.expectedRevision);
     const waitingQuestions = input.waitingHandoff ? waitingHandoffQuestions(record, input) : undefined;
@@ -1335,7 +1335,8 @@ export class ConversationApplication {
     if (input.reasoningEffort && !boundModel?.reasoningEfforts?.some(effort => effort.id === input.reasoningEffort)) fail('agent_reasoning_unavailable', '该思考深度不在所选模型的可用目录中。', 409);
     if (!connection.capabilities.text) fail('agent_capability_unavailable', '此接入尚不支持文本输入。', 409);
     if (record.view.forkState && record.view.forkState.status !== 'ready') fail('agent_fork_pending', '此分叉尚未完成，不能发送新指令；原对话不受影响。', 409);
-    const promptVersion = this.options.connections.currentSystemPrompt()?.revision;
+    const matchesPrompt = (value: StoredParticipant) => value.systemPromptVersion?.revision === prompt?.revision
+      || Boolean(prompt && runtimeTraits?.reloadPromptOnResume && value.contextRef?.data?.supportsResumePolicyUpdate !== false);
     const defaultTier = source && selectedModel ? (selectedModel as ModelOffering).defaultServiceTier : undefined;
     const matchesUnattributedNative = (value: StoredParticipant) => Boolean(
       !value.modelAccountId &&
@@ -1348,13 +1349,13 @@ export class ConversationApplication {
           this.options.modelAccess?.resolveModelAlias(source.id, value.modelId) === input.model
         ))),
     );
-    const matchesTarget = (value: StoredParticipant) => !value.historical && value.systemPromptVersion?.revision === promptVersion && value.connectionId === input.connectionId && value.modelAccountId === input.modelAccountId && (value.modelId === input.model && (!input.modelAccountId || value.modelAccountIdentity === source?.identity && matchesConfiguration(value))
+    const matchesTarget = (value: StoredParticipant) => !value.historical && matchesPrompt(value) && value.connectionId === input.connectionId && value.modelAccountId === input.modelAccountId && (value.modelId === input.model && (!input.modelAccountId || value.modelAccountIdentity === source?.identity && matchesConfiguration(value))
       || source && value.modelAccountIdentity === source.identity && value.modelId && input.model
         && resolveLegacyVariant(value.modelId)?.family === input.model
         && (!input.modelAccountId || matchesConfiguration(value)));
     const exactLatest = previous && matchesTarget(previous) ? previous : record.participants.findLast(matchesTarget);
     const latest = exactLatest ?? record.participants.findLast(
-      value => !value.historical && value.systemPromptVersion?.revision === promptVersion && matchesUnattributedNative(value),
+      value => !value.historical && matchesPrompt(value) && matchesUnattributedNative(value),
     );
     // Released historical outcomes are not native ownership. Keep the latest
     // uncertain context isolated, and never let a held context block new input:
@@ -1531,14 +1532,15 @@ export class ConversationApplication {
       if (record.view.run?.id !== repeated.runId) fail('agent_request_already_accepted', '该请求已受理，请读取其原有历史。', 409);
       return { run: structuredClone(record.view.run), conversation: this.view(record) };
     }
-    const prepared = this.prepare(record, raw, answerMaterials);
+    const prompt = this.options.connections.currentSystemPrompt();
+    const prepared = this.prepare(record, raw, answerMaterials, prompt);
     // Freeze the *pre-submission* range. Native resume happens after the new
     // request is persisted; preparing from the live view would duplicate it.
     if (prepared.preview.participantId && prepared.preview.sourceThrough) {
       const snapshot = { ...record, view: { ...record.view, entries: record.view.entries.slice(),
         retainedRuns: record.view.retainedRuns?.slice() }, attempts: record.attempts.slice(),
         participants: record.participants.map(item => ({ ...item, deliveredThrough: 0 })) };
-      prepared.replacement = () => this.prepare(snapshot, raw, answerMaterials);
+      prepared.replacement = () => this.prepare(snapshot, raw, answerMaterials, prompt);
     }
     const a = Buffer.from(prepared.preview.token); const b = Buffer.from(String(raw.previewToken));
     if (raw.previewToken !== undefined && (a.length !== b.length || !timingSafeEqual(a, b))) fail('agent_preview_stale', '发送预览已变化，请重新核对后发送。', 409);
@@ -1573,10 +1575,9 @@ export class ConversationApplication {
     const connection = this.options.connections.get(prepared.draft.connectionId);
     if (!participant) {
       participant = { id: randomUUID(), connectionId: connection.id, provider: connection.provider, label: connection.label, modelAccountId: prepared.draft.modelAccountId, modelAccountIdentity: prepared.draft.modelAccountId ? this.options.modelAccess?.accounts.snapshot(prepared.draft.modelAccountId).identity : undefined, modelId: prepared.draft.model,serviceTier:prepared.draft.serviceTier,modelConfiguration:prepared.configuration,modelLeaseConfiguration:prepared.modelLeaseConfiguration, bindingIdentity: prepared.draft.modelAccountId ? '' : this.options.connections.binding(connection.id) ?? '', bindingData: prepared.draft.modelAccountId ? undefined : this.options.connections.bindingData?.(connection.id), deliveredThrough: 0 };
-      const prompt=this.options.connections.currentSystemPrompt();
-      if(prompt)participant.systemPromptVersion={revision:prompt.revision,enabled:prompt.enabled,text:prompt.text};
       record.participants.push(participant);
     }
+    if (prompt) participant.systemPromptVersion = {revision:prompt.revision,enabled:prompt.enabled,text:prompt.text};
     if (participant.modelAccountId) {
       // Keep the original gateway key even for a legacy participant without a separate lease field.
       participant.modelLeaseConfiguration ??= participant.serviceTier !== prepared.draft.serviceTier
@@ -2102,7 +2103,9 @@ export class ConversationApplication {
       if (runtime.systemPrompt) {
         record.view.run!.systemPrompt = structuredClone(runtime.systemPrompt);
         this.save(record);
-        if (participant.contextRef && participant.contextRef.data?.harnessSystemPromptRevision !== runtime.systemPrompt.revision) {
+        if (participant.contextRef && participant.contextRef.data?.harnessSystemPromptRevision !== runtime.systemPrompt.revision
+          && !(this.options.connections.descriptor(participant.connectionId)?.runtimeTraits?.reloadPromptOnResume
+            && runtime.systemPrompt.delivery === 'native' && participant.contextRef.data?.supportsResumePolicyUpdate !== false)) {
           replacedContext = participant.contextRef; replacedContextReason = 'policy';
         }
       }
@@ -2134,6 +2137,13 @@ export class ConversationApplication {
           record = current;
           const currentParticipant = current.participants.find(value => value.id === participant.id)!;
           let changed = false;
+          // Resume may also refresh the adapter's policy digest (Antigravity).
+          if (runtime.systemPrompt && currentParticipant.contextRef && currentParticipant.contextRef.id === participant.contextRef?.id
+              && currentParticipant.contextRef.data?.harnessSystemPromptRevision !== runtime.systemPrompt.revision) {
+            currentParticipant.contextRef.data = {...currentParticipant.contextRef.data, ...participant.contextRef.data,
+              harnessSystemPromptRevision: runtime.systemPrompt.revision};
+            changed = true;
+          }
           needsReview = false;
           for (const item of history) {
             if (!this.applyItem(current, currentParticipant, item)) continue;
