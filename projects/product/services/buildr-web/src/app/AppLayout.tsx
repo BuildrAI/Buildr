@@ -6,7 +6,9 @@ import { ConversationWorkspace } from '../features/harness-ui/ConversationWorksp
 import { DevelopmentHarnessShell } from './DevelopmentHarnessShell';
 import { useCindyEmbed, withCindyEmbed } from './cindy-embed';
 import { AppPrimaryNavigation } from './AppPrimaryNavigation';
-import { AppShellHeader, AppShellFrame } from './AppShellView';
+import { WorkspacesPage } from '../features/workspace/pages/WorkspacesPage';
+import { AddWorkspaceDialog } from '../features/workspace/components/AddWorkspaceDialog';
+import { WorkspaceSwitcher, AppShellHeader, AppShellFrame } from './AppShellView';
 import { WorkbenchPreferencesProvider } from '../features/workbench/hooks/useWorkbenchPreferences';
 import { WorkspaceReadCacheProvider } from '../components/WorkspaceReadCache';
 import { RuntimeConfigurationOutcome } from '../features/service-runtime/components/RuntimeConfigurationOutcome';
@@ -424,6 +426,10 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     navigate(embedPath(id ? `/workspaces/${id}/tasks` : '/?catalog=1'), {state: {workAreaScope: true}});
   };
 
+  const [managementOpen, setManagementOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const embeddedNavigation = cindyEmbed || desktopSidebar;
+  const workspaceLabel = isGlobal ? (embeddedNavigation || location.pathname === '/development-workbench' ? '全部工作空间' : '选择工作空间') : (workspace?.name || '正在读取…');
   const workspaceMenuItems = [
     ...registry.map((entry) => {
       const id = entry.workspace?.id;
@@ -449,9 +455,13 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     {
       key: 'all',
       icon: <AppstoreOutlined />,
-      label: <span data-workspace-navigation="all">全部工作空间</span>,
+      label: <span data-workspace-navigation="all">{embeddedNavigation ? '全部工作空间' : '工作空间目录'}</span>,
       onClick: () => switchWorkspace(null),
     },
+    ...embeddedNavigation ? [] : [
+      {key: 'add', icon: <PlusOutlined />, label: '新增工作空间', onClick: () => setAddOpen(true)},
+      {key: 'manage', icon: <AppstoreOutlined />, label: '工作空间管理', onClick: () => setManagementOpen(true)},
+    ],
   ];
 
   const desktopScope = useMemo(() => {
@@ -517,7 +527,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
       <RuntimeConfigurationOutcome workspaceId={workspaceId} />
       <WorkspaceReadCacheProvider scopeKey={workspaceId || 'global'}>
       <WorkbenchPreferencesProvider workspaceId={workspaceId}>
-      <DevelopmentHarnessShell workspaceOnly={cindyEmbed} workspaceId={workspaceId} workspaceName={workspace?.name} conversation={headerAction => <ConversationWorkspace headerAction={headerAction} defaultWorkspaceId={workspaceId} workspaces={[{id:'@default',name:'默认工作空间',rootPath:''},...registry.flatMap(entry => entry.workspace ? [{id:entry.workspace.id,name:entry.workspace.name,rootPath:entry.rootPath}] : [])]} />}
+      <DevelopmentHarnessShell workspaceControl={<WorkspaceSwitcher local workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} />} workspaceOnly={cindyEmbed} workspaceId={workspaceId} workspaceName={workspace?.name} conversation={headerAction => <ConversationWorkspace headerAction={headerAction} defaultWorkspaceId={workspaceId} workspaces={[{id:'@default',name:'默认工作空间',rootPath:''},...registry.flatMap(entry => entry.workspace ? [{id:entry.workspace.id,name:entry.workspace.name,rootPath:entry.rootPath}] : [])]} />}
         header={({mode, onModeChange}) => <AppShellHeader primaryNavigation="rail" developmentTopbar modeNavigation={
           <nav className="development-mode-navigation" aria-label={cindyEmbed ? '主导航' : '产品模式'}>
             {!cindyEmbed && <button type="button" aria-current={mode === 'agent' ? 'page' : undefined}
@@ -532,7 +542,10 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
               onClick={() => onModeChange(cindyEmbed ? 'workspace' : 'workbench')}>{cindyEmbed ? '工作空间' : '工作台'}</button>
           </nav>
         } isGlobal={isGlobal} brandHref={embedPath(isGlobal ? '/' : workspaceHref('/tasks'))} development={webProfile === 'development'}
-          workspaceName={isGlobal ? '全部工作空间' : (workspace?.name || '正在读取…')} workspaceMenuItems={workspaceMenuItems}
+          workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems}
+          workspaceControl={embeddedNavigation ? undefined : mode === 'agent'
+            ? <button type="button" className="workspace-switcher" aria-label="工作空间管理" onClick={() => setManagementOpen(true)}><AppstoreOutlined /><strong>工作空间管理</strong></button>
+            : <><strong className="development-domain">软件开发</strong><WorkspaceSwitcher workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} /></>}
           area={area} workbenchHref={workspaceHref('/tasks')} codeHref={codeEntryPath}
           workspaceDestination={{to:workspaceDestination.current.path,state:workspaceDestination.current.state}} actions={<>
             {!isGlobal ? <WorkbenchSearch key={workspaceId} /> : null}
@@ -601,6 +614,11 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
         <AppShellFrame isGlobal={isGlobal} compactNavigation={compactNavigation} sidebarCollapsed={sidebarCollapsed} sidebarWidth={sidebarWidth} onSidebarResize={resizeSidebar} onToggleSidebar={() => { setSidebarCollapsed(value => !value); writeOptionalPreference('buildr.sidebar-collapsed', String(!sidebarCollapsed)); }} navigation={<AppNavigation key={workspaceId} />} navigationRail={workspaceId ? <AppPrimaryNavigation sidebarWidth={sidebarWidth} onSidebarResize={resizeSidebar} workspaceId={workspaceId} area={area} cindyEmbed={cindyEmbed} /> : undefined}>{/* Business content stays in the live adapter. */}<>{workspaceId ? <WorkspaceFileEditingProvider key={workspaceId} workspaceId={workspaceId}><ArticleEditorProvider workspaceId={workspaceId}><WorkspacePages workspaceId={workspaceId} renderResource={renderResource} navigationRequest={pageNavigationRequest} /></ArticleEditorProvider></WorkspaceFileEditingProvider> : <Outlet />}</></AppShellFrame>
       </div></WorkspaceSourceControlProvider>}
       </DevelopmentHarnessShell>
+      <Drawer title="工作空间管理" width="100%" zIndex={900} open={managementOpen} destroyOnClose
+        onClose={() => setManagementOpen(false)}>
+        <WorkspacesPage management onLeave={() => setManagementOpen(false)} />
+      </Drawer>
+      {addOpen && <AddWorkspaceDialog open onClose={() => setAddOpen(false)} onProgress={() => {}} onSettled={refreshWorkspaceRegistry} />}
 
       {!isGlobal ? <Drawer title="导航" placement="left" width={280} open={navigationOpen}
         onClose={() => setNavigationOpen(false)} destroyOnClose>

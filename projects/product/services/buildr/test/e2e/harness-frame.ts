@@ -109,10 +109,17 @@ try{
     await landing.getByRole('button',{name:'切换工作空间',exact:true}).click();
     await landing.locator(`[data-workspace-navigation="${key}"]:visible`).click();
   };
+  await landing.getByRole('button',{name:'工作空间管理',exact:true}).click();
+  const management = landing.getByRole('dialog',{name:'工作空间管理'});
+  await management.locator('.workspace-card-settings').first().waitFor();
+  assert.equal(await management.locator('a.workspace-card-main').count(),0);
+  await landing.keyboard.press('Escape');
+  await management.waitFor({state:'hidden'});
+  assert.equal(await landingInput.inputValue(),'根入口未发送草稿');
+  await landing.getByRole('button',{name:'打开对话工作区',exact:true}).click();
   await changeScope(initialWorkspaceId);
   await landing.waitForURL(u=>u.pathname==='/workspaces/'+initialWorkspaceId+'/tasks');
   await productMode(landing,'智能体').and(landing.locator('[aria-current=page]')).waitFor();
-  await landing.getByRole('button',{name:'打开对话工作区',exact:true}).click();
   const area=landing.locator('.development-engineering-region');
   await area.locator('.development-tool-tab',{hasText:'软件开发'}).click();
   await area.getByRole('button',{name:'打开工作区模块'}).click();
@@ -885,6 +892,7 @@ async function assistantJourney(url: string, scope: string) {
     const slot = await page.locator('.bot-focus-thread').elementHandle();
     assert.ok(slot);
     await page.locator('.goal-board').waitFor();
+    await page.getByRole('button',{name:'打开工作区模块'}).click();
     await page.getByRole('button',{name:'切换工作空间',exact:true}).click();
     await page.locator(`[data-workspace-navigation="${scope}"]:visible`).click();
     await page.waitForURL(u=>u.pathname==='/workspaces/'+scope+'/tasks');

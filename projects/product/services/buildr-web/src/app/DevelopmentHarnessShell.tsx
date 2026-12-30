@@ -25,7 +25,8 @@ const tools = {
 type Mode = 'agent' | 'workbench' | 'workspace';
 type HeaderLayout = {mode: Mode; onModeChange(mode: Mode): void};
 
-export function DevelopmentHarnessShell({header, children, conversation, workspaceId, workspaceName, workspaceOnly = false}: {
+export function DevelopmentHarnessShell({header, workspaceControl, children, conversation, workspaceId, workspaceName, workspaceOnly = false}: {
+  workspaceControl?: ReactNode;
   header: (layout: HeaderLayout) => ReactNode;
   children: (visible: boolean) => ReactNode;
   conversation: (headerAction: ReactNode) => ReactNode;
@@ -257,6 +258,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     aria-label={agent ? '对话工作区' : '工作台'} hidden={!open}>
     {shared && <header className="harness-workspace-bar">
       {pinned}
+      {agent && !assistantTab && workspaceControl}
       {agent ? <div ref={strip} className="agent-tab-strip">{tabItems}</div> : tabItems}
       <Button className="harness-workspace-add" type="text" size="small" aria-label="打开工作区模块" title={agent ? '新建标签页' : '打开工作区模块'} aria-expanded={home} icon={<PlusOutlined/>} onClick={addTab} />
       {agent && <Button className="agent-panel-size" size="small" type="text" title={sizeLabel} aria-label={sizeLabel}

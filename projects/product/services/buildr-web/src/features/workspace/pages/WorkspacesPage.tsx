@@ -13,7 +13,7 @@ import { WorkspacesCatalogView, type WorkspaceEntry } from '../components/Worksp
 import { useWorkspaceCatalog } from './useWorkspaceCatalog';
 
 
-export function WorkspacesPage() {
+export function WorkspacesPage({management = false, onLeave}: {management?: boolean; onLeave?: () => void} = {}) {
   const { message: notifications } = App.useApp();
   const confirming = useRef(false);
   const [incoming,setIncoming]=useState<WorkspacePreparation|null>(null),[opening,setOpening]=useState<string|null>(null);
@@ -21,7 +21,8 @@ export function WorkspacesPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const cindyEmbed = useCindyEmbed();
-  const stayOnCatalog = !useContext(WorkEnvironmentVisibleContext) || searchParams.get('catalog') === '1';
+  const visible = useContext(WorkEnvironmentVisibleContext);
+  const stayOnCatalog = management || !visible || searchParams.get('catalog') === '1';
   const { openAgentAction, setBreadcrumbParts, openWorkspaceSettings, workspaceRegistryRevision, refreshWorkspaceRegistry } = useAppShell();
   const onOpenWorkspace = useCallback((workspaceId: string, replace: boolean) => {
     navigate(withCindyEmbed(workspaceHomePath(workspaceId), cindyEmbed), { replace });
@@ -40,8 +41,8 @@ export function WorkspacesPage() {
   });
 
   useEffect(() => {
-    setBreadcrumbParts(['工作空间']);
-  }, [setBreadcrumbParts]);
+    if (!management) setBreadcrumbParts(['工作空间']);
+  }, [management, setBreadcrumbParts]);
 
   const removeWorkspace = async (entry: WorkspaceEntry) => {
     if (confirming.current || adding || removing || refreshing) return;
@@ -75,7 +76,7 @@ export function WorkspacesPage() {
   };
   useEffect(()=>{if(opening&&preparation?.status==='ready'&&preparation.workspaceId===opening){setOpening(null);setAddOpen(false);onOpenWorkspace(opening,false);}},[opening,preparation,onOpenWorkspace]);
 
-  return <><AddWorkspaceDialog incoming={incoming} open={addOpen} onClose={()=>{setIncoming(null);setAddOpen(false);}} onSettled={value=>{refreshWorkspaceRegistry();void refresh();if(value.status==='ready')void notifications.success(`已添加「${value.name}」`);}} onProgress={setPreparation}/><WorkspacesCatalogView
+  return <><AddWorkspaceDialog incoming={incoming} open={addOpen} onClose={()=>{setIncoming(null);setAddOpen(false);}} onSettled={value=>{refreshWorkspaceRegistry();void refresh();if(value.status==='ready')void notifications.success(`已添加「${value.name}」`);}} onProgress={setPreparation}/><WorkspacesCatalogView management={management}
     entries={registry?.workspaces ?? null}
     emptyEyebrow={null}
     emptyDescription="选择本机目录，Buildr 会自动准备工作内容和智能体入口。已有文件会保留，准备完成后即可开始工作。"
@@ -91,18 +92,18 @@ export function WorkspacesPage() {
     renderExtra={entry=>preparation?.rootPath===entry.rootPath&&preparation.status!=='ready'?<Button onClick={()=>setAddOpen(true)}>{preparation.status==='preparing'?'正在准备，查看进度':'继续准备'}</Button>:null}
     onRetry={() => void refresh()}
     toolbar={<>
-      <Button id="add-workspace" type="primary" loading={adding} disabled={Boolean(removing) || refreshing} onClick={() => void pickWorkspace()}>
+      <Button id={management ? undefined : "add-workspace"} type="primary" loading={adding} disabled={Boolean(removing) || refreshing} onClick={() => void pickWorkspace()}>
         添加工作空间
       </Button>
-      <Button id="create-workspace-agent" onClick={() => openAgentAction('workspace')}>
+      <Button id={management ? undefined : "create-workspace-agent"} onClick={() => { onLeave?.(); openAgentAction('workspace'); }}>
         让 Agent 创建工作空间
       </Button>
     </>}
     emptyActions={<Space wrap>
-      <Button id="empty-add-workspace" type="primary" loading={adding} disabled={Boolean(removing) || refreshing} onClick={() => void pickWorkspace()}>
+      <Button id={management ? undefined : "empty-add-workspace"} type="primary" loading={adding} disabled={Boolean(removing) || refreshing} onClick={() => void pickWorkspace()}>
         添加工作空间
       </Button>
-      <Button id="empty-create-workspace" onClick={() => openAgentAction('workspace')}>
+      <Button id={management ? undefined : "empty-create-workspace"} onClick={() => { onLeave?.(); openAgentAction('workspace'); }}>
         让 Agent 创建工作空间
       </Button>
     </Space>}

@@ -134,3 +134,8 @@
   .development-topbar .development-mode-navigation > button { height:28px; border:0; border-radius:6px; padding-inline:18px }
   .development-topbar .development-mode-navigation > button[aria-current=page] { background:var(--soft-surface); color:var(--soft-primary); box-shadow:0 1px 3px #172d4020 }
 }
+
+.development-domain { flex:none; white-space:nowrap }
+.harness-workspace-bar .workspace-switcher { flex:0 1 auto; min-width:56px; max-width:140px; padding-inline:6px; gap:4px }
+.harness-workspace-bar .workspace-switcher .context-label { display:none }
+@media(max-width:760px){.development-domain { display:none }}
