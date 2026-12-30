@@ -1,8 +1,9 @@
-import { AimOutlined, ArrowLeftOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import { AimOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { useEffect, useState } from 'react';
 import { phase, problem, type Job } from './api';
 import { useBot } from './BotPicker';
+import { TaskMenu, type TaskControls } from './TaskActions';
 import { taskGroups } from './assistant-view-state';
 
 function TaskName({ job }: { job: Job }) {
@@ -30,7 +31,7 @@ function TaskState({ job }: { job: Job }) {
   </span>;
 }
 
-export function TaskSessions({ jobs, workspace, names, archive, setArchive, open, inspect, busy, discuss, notice }: {
+export function TaskSessions({ jobs, workspace, names, archive, setArchive, open, inspect, busy, discuss, notice, control, locate }: TaskControls & {
   jobs: Job[];
   workspace?: string | null;
   names: Record<string, string>;
@@ -38,7 +39,7 @@ export function TaskSessions({ jobs, workspace, names, archive, setArchive, open
   setArchive(archive: boolean): void;
   open(job: Job): void;
   inspect(id: string): void;
-  busy: boolean;
+  locate(id: string): void;
   discuss(): void;
   notice: React.ReactNode;
 }) {
@@ -63,33 +64,32 @@ export function TaskSessions({ jobs, workspace, names, archive, setArchive, open
           <button type="button" className="bot-task-name" onClick={() => open(job)}><TaskName job={job} /></button>
           <TaskGoal job={job} inspect={inspect} />
           <span className="bot-task-space" title={names[job.scope] || job.scope}>{names[job.scope] || job.scope}</span>
-          <TaskState job={job} />
+          <div className="bot-row-actions">
+            <TaskState job={job} />
+            <TaskMenu job={job} busy={busy} control={control} locate={locate} />
+          </div>
         </div>
       ))}
     </div>
   </>;
 }
 
-export function TaskHeading({ job, back, inspect, info }: {
+export function TaskHeading({ job, back, inspect }: {
   job?: Job;
   back(): void;
   inspect(id: string): void;
-  info(id: string): void;
 }) {
   return <div className="bot-task-heading">
     <Button type="text" size="small" icon={<ArrowLeftOutlined />} aria-label="返回列表" title="返回列表" onClick={back} />
     {job && <>
-      <button type="button" className="bot-task-name" title="查看任务信息" aria-label={`任务信息：${job.title}`} onClick={() => info(job.id)}>
-        <TaskName job={job} />
-        <InfoCircleOutlined aria-hidden />
-      </button>
+      <span className="bot-task-name" title={job.title}><TaskName job={job} /></span>
       <TaskState job={job} />
       <TaskGoal job={job} inspect={inspect} />
     </>}
   </div>;
 }
 
-export function TaskSource({ id }: { id: string }) {
+export function TaskSource({ id, locate }: { id: string; locate(id: string): void }) {
   const { get } = useBot();
   const [expanded, expand] = useState(false);
   const [source, show] = useState<{ id: string; text: string }[]>();
@@ -106,6 +106,6 @@ export function TaskSource({ id }: { id: string }) {
   return <details onToggle={event => expand(event.currentTarget.open)}>
     <summary>要求原文</summary>
     {error || (!source ? '正在读取…' : !source.length ? '暂无要求原文' :
-      source.map(item => <p key={item.id}>{item.text}</p>))}
+      source.map(item => <p key={item.id}>{item.text} <Button type="link" size="small" onClick={() => locate(item.id)}>定位原消息</Button></p>))}
   </details>;
 }

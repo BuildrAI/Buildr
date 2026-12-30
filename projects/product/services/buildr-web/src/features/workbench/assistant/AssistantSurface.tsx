@@ -33,7 +33,8 @@ import {
 } from '@ant-design/icons';
 import { Drawer, Select } from 'antd';
 import { reasoningEffortLabel } from '../../../lib/model-picker';
-import { TaskInfoDrawer } from './TaskInfoDrawer';
+import { TaskNotice } from './TaskActions';
+import { EngineeringEvidence } from './EngineeringEvidence';
 import {
   HarnessModelPicker,
   catalogSourceName,
@@ -56,7 +57,7 @@ import type { useAgentConversations } from '../../harness-ui/AgentConversationsC
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import { canEdit } from '../pages/DevelopmentWorkbenchPage';
 import { GoalPanel } from './GoalPanel';
-import { TaskHeading, TaskSessions } from './TaskSessions';
+import { TaskHeading, TaskSessions, TaskSource } from './TaskSessions';
 import {
   ASSISTANT_DEFAULT_RATIO,
   taskNote,
@@ -108,16 +109,6 @@ function sourceName(m: Model) {
 }
 function modelName(m: Model) {
   return m.provider === 'magpie' ? magpieModelLabel(m.name) : `${sourceName(m)} / ${m.name}`;
-}
-function jobTier(job: Job, models: Model[]) {
-  if (!job.serviceTier) return '';
-  const m = models.find(item => item.id === job.model);
-  const label = m?.serviceTiers?.find(item => item.id === job.serviceTier)?.label || job.serviceTier;
-  return `任务档位：${label}`;
-}
-function jobModel(job: Job, models: Model[]) {
-  const m = models.find(item => item.id === job.model);
-  return [job.connection, m ? modelName(m) : job.model, jobTier(job, models)].filter(Boolean).join(' · ');
 }
 function ModelChoice({
   models,
@@ -247,7 +238,6 @@ export function useAssistantSurface(
   const [jobsLoaded, setJobsLoaded] = useState(false);
   const [error, fail] = useState('');
   const [missingTaskNotice, setMissingTaskNotice] = useState('');
-  const [infoId, showInfo] = useState<string>();
   const [threadSlot, setThreadSlot] = useState<HTMLElement | null>(null);
 
   const area = useContext(AssistantWorkArea);
@@ -381,8 +371,7 @@ export function useAssistantSurface(
     reveal?.();
     updateViewState(prev => ({ ...prev, panelOpen: true, tab: 'goals', goalId }));
   };
-  const heading = <TaskHeading job={selectedJob} back={() => openTask()} inspect={visitGoal} info={showInfo} />;
-  useEffect(() => showInfo(undefined), [viewState.taskId, viewState.tab, viewState.panelOpen, active]);
+  const heading = <TaskHeading job={selectedJob} back={() => openTask()} inspect={visitGoal} />;
   const discussion = viewState.panelOpen && viewState.tab === 'tasks' &&
     !!selectedJob?.discussion;
   const pendingCount = new Set(pendingCards(state.jobs).map(card => card.item.id)).size;
@@ -463,8 +452,6 @@ export function useAssistantSurface(
         openTask={openTask}
         visitGoal={visitGoal}
         taskHeading={heading}
-        infoId={infoId}
-        closeInfo={() => showInfo(undefined)}
         refresh={refresh}
       />
     ),
@@ -492,8 +479,6 @@ type Props = {
   openTask(job?: Job): void;
   visitGoal(id: string): void;
   taskHeading: React.ReactNode;
-  infoId?: string;
-  closeInfo(): void;
   refresh(): Promise<void>;
 };
 
@@ -518,8 +503,6 @@ function Assistant({
   openTask,
   visitGoal,
   taskHeading,
-  infoId,
-  closeInfo,
   refresh,
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
@@ -694,7 +677,6 @@ function Assistant({
 
   const job = state.jobs.find((j) => j.id === continuing),
     detailJob = detailTaskId ? state.jobs.find((j) => j.id === detailTaskId) : undefined,
-    infoJob = detailJob && detailJob.id === infoId ? detailJob : undefined,
     note = detailJob && !detailJob.conversation && taskNote(detailJob),
     names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
 
@@ -994,15 +976,6 @@ function Assistant({
     });
   const cards = pendingCards(state.jobs);
   const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
-  const chooseJob = async (item: Job) => {
-    const target = await get<Goal>('tasks/' + item.goal);
-    select(target);
-    setReview(false);
-    resume(item.id);
-    if (!area && (root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
-    else requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
-  };
-
   const discussions = state.jobs.filter(j => j.discussion && !j.archived && !j.cancelled).sort((a,b) => b.updated - a.updated);
   const startDiscussion = (entry: DiscussionEntry) => {
     fail('');
@@ -1446,9 +1419,9 @@ function Assistant({
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
           <TaskSessions jobs={state.jobs} workspace={area ? currentWorkspace : null} names={names}
             archive={archive} setArchive={setArchive} open={openTask} inspect={visitGoal}
-            busy={busy} discuss={() => startDiscussion({ action: 'open' })}
-            notice={missingTaskNotice && <Alert className="bot-task-notice" type="info" showIcon closable
-              message={missingTaskNotice} onClose={clearMissingTaskNotice} />}
+            busy={busy} control={control} locate={id => locate({ id })} discuss={() => startDiscussion({ action: 'open' })}
+            notice={(issue || missingTaskNotice) && <Alert className="bot-task-notice" type="info" showIcon closable
+              message={issue || missingTaskNotice} onClose={() => issue ? fail('') : clearMissingTaskNotice()} />}
           />
         </div>
         <div className="bot-task-detail-view" hidden={!detailTaskId}>
@@ -1461,8 +1434,8 @@ function Assistant({
               disabled={busy || detailJob.phase !== 'restored' || !!unconfirmed}
               onClick={() => startDiscussion({action:'handoff', job:detailJob})}>交给助手执行</Button>}
           </div>}
-          {focused && issue && !discussion && <Alert type="warning" message={issue} />}
-          {detailJob?.paused && <Alert type="info" message="已暂停助手跟进，原执行可能仍在进行。" />}
+          {issue && !discussion && <Alert type="warning" message={issue} />}
+          {detailJob && <TaskNotice job={detailJob} busy={busy} control={control} />}
           {detailJob?.idleReview && (
             <Alert className="bot-task-notice" type="info" message="已静置满 24 小时，可复核是否归档。" />
           )}
@@ -1474,6 +1447,8 @@ function Assistant({
             )}
             {detailJob && !detailJob.conversation && (
               <div className="bot-goals bot-task-no-thread">
+                {!detailJob.discussion && detailJob.sources?.length !== 0 &&
+                  <TaskSource key={detailJob.id} id={detailJob.id} locate={id => locate({ id })} />}
                 {note && <p>{note}</p>}
                 {!note && !detailJob.result && <p className="bot-muted">{detailJob.discussion ? '正在准备讨论，接入后会自动显示对话。' : '该任务暂未绑定执行对话。'}</p>}
                 {detailJob.result && (
@@ -1482,6 +1457,7 @@ function Assistant({
                     <WorkbenchMarkdown text={detailJob.result} />
                   </details>
                 )}
+                <EngineeringEvidence links={detailJob.links} names={names} onOpen={() => setPanelOpen(false)} />
               </div>
             )}
             {/* Keep the portal host DOM node stable while inside the assistant workbench. */}
@@ -1656,17 +1632,6 @@ function Assistant({
           </section>
         </div>
       </Drawer>
-      <TaskInfoDrawer job={infoJob} names={names} config={infoJob && jobModel(infoJob, models)}
-        issue={issue} busy={busy} onClose={closeInfo} control={control}
-        onContinue={item => {
-          closeInfo();
-          void perform(() => chooseJob(item));
-        }}
-        onDiscuss={item => {
-          closeInfo();
-          startDiscussion({ action: 'open', goal: item.goal, workspace: item.scope, initial: text || item.title });
-        }}
-      />
     </div>
   );
 }

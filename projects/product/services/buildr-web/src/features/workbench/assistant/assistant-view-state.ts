@@ -184,19 +184,17 @@ export function taskNote(job: Job) {
 }
 
 // Visibility only. The control endpoint still checks the job version and live conversation.
-export function taskInfoActions(job: Job) {
+export function taskActions(job: Job) {
   const active = !job.archived && !job.stopping;
   const manage = active && !job.discussion && !job.cancelled && !job.replacedBy;
   const follow = manage && job.phase !== 'sending';
-  const settled = follow && job.phase !== 'unknown';
+  const ongoing = ['queued', 'running', 'waiting', 'checking'].includes(job.phase);
   return {
-    manage,
-    continueInChat: settled && !!job.conversation && !job.paused,
     recheck: manage && !job.paused && !!job.canRecheck,
-    pause: follow && !job.paused,
+    pause: follow && ongoing && !job.paused,
     resume: follow && !!job.paused,
     archive: active && !job.requests.length && ['blocked', 'cancelled', 'delivered', 'restored'].includes(job.phase),
-    cancel: settled,
+    cancel: follow && (ongoing || (job.phase === 'blocked' && !job.executionCompleted)),
   };
 }
 

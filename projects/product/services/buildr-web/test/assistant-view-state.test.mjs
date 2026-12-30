@@ -6,7 +6,7 @@ import {
   goalNeedsCheck,
   goalJobs,
   taskGroups,
-  taskInfoActions,
+  taskActions,
   taskNote,
   assistantRatioStorageKey,
   assistantViewStorageKey,
@@ -231,16 +231,22 @@ test('任务说明不抄写会话回报，保留异常原因及未绑定会话�
   assert.equal(taskNote({ ...job, conversation: undefined, phase: 'delivered', detail: '独有说明' }), '独有说明');
 });
 
-test('任务信息按会话、复核资格和跟进状态区分控制，归档和停止中不提供写操作', () => {
+test('列表和异常提示按会话、复核资格和跟进状态区分控制，归档和停止中不提供写操作', () => {
   const job = { conversation: 'thread', phase: 'blocked', executionCompleted: true, requests: [] };
-  const actions = patch => taskInfoActions({ ...job, ...patch });
+  const actions = patch => taskActions({ ...job, ...patch });
   assert.deepEqual(actions({}), {
-    manage: true, continueInChat: true, pause: true, resume: false, recheck: false, archive: true, cancel: true,
+    pause: false, resume: false, recheck: false, archive: true, cancel: false,
   });
   assert.equal(actions({ canRecheck: true }).recheck, true);
   const paused = actions({ paused: true });
-  assert.ok(paused.resume && !paused.pause && !paused.continueInChat);
-  assert.equal(actions({ conversation: undefined }).continueInChat, false);
+  assert.ok(paused.resume && !paused.pause);
+  for (const phase of ['delivered', 'restored', 'unknown', 'blocked']) assert.equal(actions({ phase }).pause, false);
+  for (const phase of ['delivered', 'restored']) assert.equal(actions({ phase }).cancel, false);
+  for (const phase of ['queued', 'running', 'checking', 'waiting']) {
+    const active = actions({ phase, executionCompleted: false });
+    assert.ok(active.pause && active.cancel && !active.archive);
+  }
+  assert.equal(actions({ executionCompleted: false }).cancel, true);
   assert.equal(actions({ requests: [{}] }).archive, false);
   for (const patch of [{ archived: true }, { stopping: 'pending' }, { discussion: {}, phase: 'running' }]) {
     assert.ok(Object.values(actions(patch)).every(value => !value));
