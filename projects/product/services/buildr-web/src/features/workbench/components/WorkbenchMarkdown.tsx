@@ -2,20 +2,21 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'antd';
 import { MarkdownHost } from '../../../components/MarkdownHost';
 import { prepareWorkbenchMarkdown } from '../development-workbench-presentation';
+import type { MarkdownRenderOptions } from '../../../markdown';
 
 const WORKBENCH_MARKDOWN_OPTIONS = { headingOffset: 3 } as const;
 
 export function WorkbenchMarkdown({
   text,
   maxHeight,
-  onLocalFile,
+  media,
   className,
   expandLabel = '展开全部',
   collapseLabel = '收起',
 }: {
   text: string;
   maxHeight?: number;
-  onLocalFile?: (path: string) => void;
+  media?: Pick<MarkdownRenderOptions, 'onRelativeLinkClick' | 'imageResolver' | 'onImageClick'>;
   className?: string;
   expandLabel?: string;
   collapseLabel?: string;
@@ -25,12 +26,12 @@ export function WorkbenchMarkdown({
   const [overflowing, setOverflowing] = useState(false);
   const markdown = useMemo(() => prepareWorkbenchMarkdown(text), [text]);
 
-  const options = useMemo(() => onLocalFile ? {
+  const options = useMemo(() => media ? {
     ...WORKBENCH_MARKDOWN_OPTIONS,
     allowAbsoluteFileLinks: true,
     blockedLinkDisplay: 'label' as const,
-    onRelativeLinkClick: onLocalFile,
-  } : WORKBENCH_MARKDOWN_OPTIONS, [onLocalFile]);
+    ...media,
+  } : WORKBENCH_MARKDOWN_OPTIONS, [media]);
 
   useLayoutEffect(() => {
     setExpanded(false);

@@ -798,3 +798,33 @@ test('renderMarkdown 只在裸网址的正文边界断开，不截断路径、�
     ['https://example.test', url, 'https://example.test/甲，乙']);
   assert.equal(root.textContent, `https://example.test，${url}。说明`);
 });
+
+test('主聊保留回执 HTML 和随文图，不从当前工作空间猜测来源', async () => {
+  const { readReport } = await import('../../src/modules/workbench/application/assistant-reading.ts');
+  const { assistantImageResolver } = await import('../../../buildr-web/src/features/workbench/assistant/result-media.ts');
+  const { renderMarkdown } = await loadRenderer();
+  const signal = new AbortController().signal;
+  const paths: string[] = [];
+  const content = 'data:image/png;base64,YQ==';
+  const imageResolver = assistantImageResolver(async (path, received) => {
+    assert.equal(received, signal);
+    paths.push(path);
+    return { kind: 'image', content };
+  });
+  const text = '[打开](</tmp/成果 a.html#demo>) [网页](https://example.com) [未知](a.html) [拒绝](javascript:alert)\n\n![预览](/tmp/图%20a.png) ![图二](file:///tmp/b%23c.png)';
+  const report = readReport(JSON.stringify({ text }), []);
+  assert.equal(report.text, text);
+  const view = renderMarkdown(report.text, { allowAbsoluteFileLinks: true, blockedLinkDisplay: 'label', imageResolver, imageSignal: signal });
+  const links = view.querySelectorAll('a');
+  assert.equal(links.length, 2);
+  assert.equal(links[0].getAttribute('data-markdown-href'), '/tmp/成果 a.html#demo');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(paths, ['/tmp/图 a.png', '/tmp/b#c.png']);
+  assert.equal(view.querySelector('img').getAttribute('src'), content);
+  for (const href of ['x.png', 'file://other/a.png', '//host/a.png', '/tmp/%2e%2e/a.png', '/tmp/a.html', 'javascript:alert']) {
+    assert.equal(imageResolver(href), null, href);
+  }
+  const bad = assistantImageResolver(async () => ({ kind: 'text', content }))('/tmp/a.png');
+  assert.ok(bad && 'load' in bad && bad.load);
+  await assert.rejects(bad.load(signal));
+});

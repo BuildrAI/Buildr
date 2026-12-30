@@ -15,6 +15,7 @@ export * from './workbench/source-control/source-control-decorations.ts';
 export * from './workbench/ui/date-format.ts';
 export * from './workbench/source-control/repository-labels.ts';
 export * from './lib/markdownImages.ts';
+export { conversationImageSource } from './features/agent-conversations/conversation-markdown-images.ts';
 export * from './lib/execution-model.ts';
 export { bareUrl } from './lib/markdownBareUrl.ts';
 export { mathExtensions, renderFormula } from './lib/markdownMath.ts';

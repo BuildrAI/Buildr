@@ -3,35 +3,39 @@ import { Alert, Button, Modal, Spin, Tooltip } from 'antd';
 import { RightOutlined, FileTextOutlined, PictureOutlined, FilePdfOutlined, FileExcelOutlined, CodeOutlined } from '@ant-design/icons';
 import { api, type ApiError } from '../../../api';
 import type { HarnessFileContent } from '../../../../../buildr-harness-web/src/conversation';
-import { LocalFilePreviewBody } from '../../../../../buildr-harness-web/src/conversation';
+import { conversationFileLink, LocalFilePreviewBody } from '../../../../../buildr-harness-web/src/conversation';
+import { assistantImageResolver, validFilePath, validImage } from './result-media';
+import type { MarkdownRenderOptions } from '../../../markdown';
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import type { Message, Reading } from './api';
 import './reading.css';
 
 const bitmap = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico)$/i;
-export type Preview = { message: string; item: Reading; index?: number; gallery?: number[]; items?: Reading[] };
+export type Preview = { message: string; item: Reading; imageSrc?: string; failure?: string; fragment?: string; line?: number; index?: number; gallery?: number[]; items?: Reading[] };
 const positions = new Map<string, { content: string; top: number }>();
+
+async function readFile(path: string, signal: AbortSignal) {
+  return await api('/api/v1/conversation-file', {
+    method: 'POST', body: JSON.stringify({ path }), signal,
+  }) as HarnessFileContent;
+}
+const imageResolver = assistantImageResolver(readFile);
 
 function useFile(path?: string) {
   const [value, set] = useState<HarnessFileContent>();
   const [error, fail] = useState('');
   useEffect(() => {
     if (!path) return;
-    if (!/^(?:\/(?!\/)|[a-z]:\/)/i.test(path) || /[\x00-\x1f\x7f\\]/.test(path) || path.split('/').includes('..')) {
+    if (!validFilePath(path)) {
       fail('无法确认文件位置。');
       return;
     }
     const controller = new AbortController();
     const { signal } = controller;
-    void api('/api/v1/conversation-file', {
-      method: 'POST',
-      body: JSON.stringify({ path }),
-      signal,
-    })
-      .then((result) => {
+    void readFile(path, signal)
+      .then(file => {
         if (signal.aborted) return;
-        const file = result as HarnessFileContent;
-        if (file.kind === 'image' && !/^data:image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon);base64,/.test(file.content)) {
+        if (file.kind === 'image' && !validImage(file.content)) {
           fail('此图片格式不支持预览。');
           return;
         }
@@ -105,12 +109,23 @@ export function AssistantReply({ event, open }: { event: Message; open: (p: Prev
     }
     links.set(end, [...(links.get(end) ?? []), i]);
   });
-  const local = (path: string) =>
-    open({
-      message: event.id,
-      item: { title: path.split('/').pop() || path, path },
-    });
-  if (!links.size) return <WorkbenchMarkdown text={text} onLocalFile={local} />;
+  const media: MarkdownRenderOptions = {
+    imageResolver,
+    onImageClick: ({ src, alt }) => {
+      if (src) open({ message: event.id, item: { title: alt || '图片' }, imageSrc: src });
+    },
+    onRelativeLinkClick: (href, _event, fileUrl) => {
+      try {
+        const target = conversationFileLink(fileUrl ?? href, false);
+        const path = fileUrl ? target.path : decodeURIComponent(target.path);
+        open({ message: event.id, item: { title: path.split('/').pop() || path, path },
+          fragment: target.fragment, line: target.line });
+      } catch {
+        open({ message: event.id, item: { title: '文件预览' }, failure: '无法确认文件位置。' });
+      }
+    },
+  };
+  if (!links.size) return <WorkbenchMarkdown text={text} media={media} />;
   let start = 0;
   return (
     <>
@@ -121,7 +136,7 @@ export function AssistantReply({ event, open }: { event: Message; open: (p: Prev
           start = end;
           return (
             <Fragment key={end}>
-              <WorkbenchMarkdown text={part} onLocalFile={local} />
+              <WorkbenchMarkdown text={part} media={media} />
               {end === text.length && gallery.length > 4 && (
                 <Button onClick={() => show(gallery[3])}>查看完整图集 · {gallery.length} 张</Button>
               )}
@@ -179,7 +194,7 @@ export function ReadingPreview({
     change({ ...preview, index: next, item: items[next] });
   };
   const { value: remote, error } = useFile(item.path);
-  const value = item.markdown ? { kind: 'markdown', content: item.markdown, truncated: false } : remote;
+  const value = preview.imageSrc ? { kind: 'image' as const, content: preview.imageSrc, truncated: false } : item.markdown ? { kind: 'markdown', content: item.markdown, truncated: false } : remote;
   const key = JSON.stringify([message, index, item.path]);
   const area = useRef<HTMLDivElement>(null);
   const [scale, zoom] = useState(1);
@@ -243,8 +258,8 @@ export function ReadingPreview({
         onWheel={() => (down.current = undefined)}
         onScroll={() => (down.current = undefined)}
       >
-        {error ? (
-          <Alert type="warning" message={error} />
+        {preview.failure || error ? (
+          <Alert type="warning" message={preview.failure || error} />
         ) : !value ? (
           <Spin />
         ) : image ? (
@@ -289,7 +304,7 @@ export function ReadingPreview({
             }}
           />
         ) : (
-          <LocalFilePreviewBody path={item.path || item.title} value={value} />
+          <LocalFilePreviewBody fragment={preview.fragment} line={preview.line} path={item.path || item.title} value={value} />
         )}
       </div>
     </Modal>

@@ -36,7 +36,8 @@ export function MarkdownHost({ markdown, className, options, fragment, renderVer
     const host = ref.current;
     if (!host) return;
     const currentOptions = optionsRef.current || {};
-    const view = renderMarkdown(markdown, currentOptions);
+    const images = new AbortController();
+    const view = renderMarkdown(markdown, { ...currentOptions, imageSignal: currentOptions.imageSignal ?? images.signal });
     if (className) {
       for (const token of className.split(/\s+/).filter(Boolean)) view.classList.add(token);
     }
@@ -61,7 +62,7 @@ export function MarkdownHost({ markdown, className, options, fragment, renderVer
           event.preventDefault();
           const href = link.getAttribute('data-markdown-href') || link.getAttribute('href') || '';
           if (href.startsWith('#') && scrollMarkdownFragment(host.closest<HTMLElement>('.knowledge-artifact, .knowledge-documents, .markdown-reader') || view, href)) return;
-          optionsRef.current?.onRelativeLinkClick?.(href, event);
+          optionsRef.current?.onRelativeLinkClick?.(href, event, link.getAttribute('data-markdown-file-url') ?? undefined);
         });
     }
     if (currentOptions.onImageClick) bindMarkdownImagePreviews(view, () => optionsRef.current?.onImageClick);
@@ -70,7 +71,7 @@ export function MarkdownHost({ markdown, className, options, fragment, renderVer
     const releaseReading = onRenderedRef.current?.(view);
     if (fragment) requestAnimationFrame(() => scrollMarkdownFragment(view, fragment));
     const releaseDiagrams = renderMarkdownDiagrams(view);
-    return () => { releaseReading?.(); releaseDiagrams(); };
+    return () => { images.abort(); releaseReading?.(); releaseDiagrams(); };
   }, [markdown, className, fragment, renderVersion, options?.taskLinkPathname, JSON.stringify(options?.headingCounts)]);
 
   return (

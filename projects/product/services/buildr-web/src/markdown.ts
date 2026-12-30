@@ -51,8 +51,8 @@ function resolveSafeHref(href, { allowRelativeLinks = false, allowParentRelative
     return { href: path, external: false, localFile: true };
   }
 
-  if (!allowRelativeLinks) return { error: '当前视图不允许打开此链接' };
   if (allowAbsoluteFileLinks && (/^\/(?!\/)/.test(value) || /^[a-z]:[\\/]/i.test(value)) && !/[\0\r\n]/.test(value)) return {href:value,external:false,localFile:true};
+  if (!allowRelativeLinks) return { error: '当前视图不允许打开此链接' };
   if (value.startsWith('//')) return { error: '不支持协议相对链接' };
   const citation = /^[^:?#]+:[1-9]\d*(?::[1-9]\d*)?$/.test(value);
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value) && !citation) return { error: '不支持此链接协议' };

@@ -2,7 +2,7 @@ import type { Reading } from '../domain/assistant.ts';
 
 // Keep the same reading guidance even on the short V2 route. Only result
 // reports have trusted receipt files or task originals to reference.
-export const readingRules = `默认只用气泡回答。解释、澄清、连续追问或状态确认能直接答清就不附文，不重复打包已有材料。只有用户明确要求完整材料，或简明气泡放不下必要细节且这些细节有独立阅读价值时，才在同次答复附可预览文档。不要仅因调查复杂、执行回报长或已有材料就附文。气泡独立说清结论、关键依据、影响、风险、限制、未验证项和待决定事项，保留条件和估计；附文时把细节、长表和完整论证放文档，不重复、不按字数截断。遵循用户明确的格式要求。`;
+export const readingRules = `默认只用气泡回答。解释、澄清、连续追问或状态确认能直接答清就不附文，不重复打包已有材料。只有用户明确要求完整材料，或简明气泡放不下必要细节且这些细节有独立阅读价值时，才在同次答复附可预览文档。不要仅因调查复杂、执行回报长或已有材料就附文。气泡独立说清结论、关键依据、影响、风险、限制、未验证项和待决定事项，保留条件和估计；附文时把细节、长表和完整论证放文档，不重复、不按字数截断。转述可公开的任务成果时保留可点击的 Markdown 链接和随文图片（含本地 HTML 和预览图），不要只写标题。使用回执中已核实的完整地址，本地相对引用仅在来源明确时换成对应绝对路径，不猜测路径。遵循用户明确的格式要求。`;
 
 export const markdownReading = `{"title":"简短具体的主题","markdown":"仅据已知内容整理的独立详细正文"}`;
 
