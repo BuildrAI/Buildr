@@ -12,6 +12,7 @@ export type AssistantViewState = {
   panelOpen: boolean;
   tab: AssistantWorkbenchTab;
   goalId?: string;
+  discussionId?: string;
   taskId?: string;
   archive?: boolean;
   thread?: AssistantThreadRef;
@@ -73,6 +74,7 @@ export function parseAssistantViewState(
         active: parsed.active === true,
         panelOpen: typeof parsed.panelOpen === 'boolean' ? parsed.panelOpen : fallbackPanelOpen,
         tab,
+        ...(nonEmptyString(parsed.discussionId) ? {discussionId:nonEmptyString(parsed.discussionId)} : {}),
         ...(goalId ? { goalId } : {}),
         ...(taskId ? { taskId } : {}),
         ...(parsed.archive === true ? { archive: true } : {}),
@@ -90,6 +92,7 @@ export function serializeAssistantViewState(state: AssistantViewState): string {
     active: state.active,
     panelOpen: state.panelOpen,
     tab: state.tab,
+    ...(state.discussionId && state.discussionId !== 'new' ? {discussionId:state.discussionId} : {}),
     ...(state.goalId ? { goalId: state.goalId } : {}),
     ...(state.taskId ? { taskId: state.taskId } : {}),
     ...(state.archive ? { archive: true } : {}),
@@ -230,11 +233,8 @@ export function pendingCards(jobs: Job[]) {
 }
 
 // Resolve the thread only from the destination assistant's own jobs snapshot.
-export function sidebarSelection(state: AssistantViewState, taskId?: string): AssistantViewState {
-  const { thread: _thread, taskId: _taskId, ...rest } = state;
-  return taskId
-    ? { ...rest, active: true, panelOpen: true, tab: 'tasks', taskId, archive: false }
-    : { ...rest, active: true };
+export function sidebarSelection(state: AssistantViewState, discussionId?: string): AssistantViewState {
+  return { ...state, active: true, discussionId };
 }
 
 export function sidebarDisclosure(profile: string, section: string, choices: Map<string, boolean>,

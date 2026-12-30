@@ -18,3 +18,4 @@ export {ConversationComposer} from './features/agent-conversations/ConversationC
 export {ImageThumbnail} from './features/agent-conversations/ConversationImageInput';
 export {attachmentMimeType,imageSelectionError,assistantAttachmentAccept,conversationDocumentTypes} from './features/agent-conversations/conversation-images';
 export { modelRoutes } from './lib/model-routes';
+export {EmbeddedConversation} from './features/agent-conversations/EmbeddedConversation';

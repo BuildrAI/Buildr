@@ -50,7 +50,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   const launch = useCallback(() => {setView('launcher'); expand(true);}, [setView, expand]);
   // The conversation owns the split. Changing the work-area tab only swaps its contents.
   const activeAssistant = shared && assistant?.active ? assistant : null;
-  const assistantTab = activeAssistant && !activeAssistant.discussion && view === 'assistant' ? activeAssistant.tab : undefined;
+  const assistantTab = activeAssistant && view === 'assistant' ? activeAssistant.tab : undefined;
   const open = !agent || (shared && (expanded || !!assistantTab));
   const [maximized, maximize] = useState(false);
   const strip = useRef<HTMLDivElement>(null);
@@ -158,8 +158,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     } else navigate(to, {state});
   };
   const fallback = () => {
-    // Do not leave a focused discussion to show goals.
-    if (activeAssistant && !activeAssistant.discussion) activeAssistant.select('goals');
+    if (activeAssistant) activeAssistant.select('goals');
     else { setView('assistant'); expand(false); }
   };
   const availableTab = () => tabs.includes(current) && allowed(current) ? current : tabs.find(allowed);
@@ -186,13 +185,13 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
     ? legacyPage ? '目标管理' : '软件开发 · 空间目录' : tools[id].title;
   const toggle = () => {
     if (open) collapse();
-    else if (view === 'assistant' && activeAssistant && !activeAssistant.discussion && lastAssistant.current?.key === activeAssistant.ratioKey) {
+    else if (view === 'assistant' && activeAssistant && lastAssistant.current?.key === activeAssistant.ratioKey) {
       activeAssistant.select(lastAssistant.current.tab);
     } else if (view === 'launcher') expand(true);
     else {
       const next = availableTab();
       if (next) activate(next);
-      else if (activeAssistant && !activeAssistant.discussion) activeAssistant.select('goals');
+      else if (activeAssistant) activeAssistant.select('goals');
       else activate('development');
     }
   };
@@ -223,7 +222,7 @@ export function DevelopmentHarnessShell({header, children, conversation, workspa
   };
   const closeLauncher = () => {
     const origin = launcherOrigin.current;
-    if (origin && activeAssistant && !activeAssistant.discussion && origin.key === activeAssistant.ratioKey) {
+    if (origin && activeAssistant && origin.key === activeAssistant.ratioKey) {
       return activeAssistant.select(origin.tab);
     }
     const next = availableTab();

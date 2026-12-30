@@ -111,6 +111,20 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     if (event.role === 'notice') event.visible ??= false;
     return db.prepare('INSERT OR IGNORE INTO messages (id,body) VALUES (?,?)').run(event.id, JSON.stringify(event));
   }
+  function claimFiles(db: DatabaseSync, message: string, ids: string[]) {
+    let total = 0;
+    return ids.map((id) => {
+      const file = db
+        .prepare(
+          'UPDATE uploads SET message=? WHERE id=? AND message IS NULL AND created>=? RETURNING name,mimeType,size',
+        )
+        .get(message, id, Date.now() - 86400000);
+      requireThat(file, '附件不存在、已过期或已用于其他消息，请重新添加。', 409);
+      total += Number(file.size);
+      requireThat(total <= 256 * 1024 * 1024, '附件合计不能超过256 MiB。', 413);
+      return { name: String(file.name), mimeType: String(file.mimeType), size: Number(file.size) };
+    });
+  }
   function save(db: DatabaseSync, job: Job) {
     const plan = job.archivePlan;
     const archivePlan = plan?.members.some(m => m.id === job.id && m.version === job.version + 1) ? plan : undefined;
@@ -333,20 +347,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
             json_extract(body,'$.input.discussion.task')=? AND json_extract(body,'$.input.mode')='auto'`)
             .get(input.discussion.task), '讨论已提交，等待决策，请勿重复交办。', 409);
         }
-        if (input.attachmentIds) {
-          let total = 0;
-          input.files = input.attachmentIds.map((id) => {
-            const file = db
-              .prepare(
-                'UPDATE uploads SET message=? WHERE id=? AND message IS NULL AND created>=? RETURNING name,mimeType,size',
-              )
-              .get(input.id, id, Date.now() - 86400000);
-            requireThat(file, '附件不存在、已过期或已用于其他消息，请重新添加。', 409);
-            total += Number(file.size);
-            requireThat(total <= 256 * 1024 * 1024, '附件合计不能超过256 MiB。', 413);
-            return { name: String(file.name), mimeType: String(file.mimeType), size: Number(file.size) };
-          });
-        }
+        if (input.attachmentIds) input.files = claimFiles(db, input.id, input.attachmentIds);
         // A queued decision is not a sent command. Hold it for re-evaluation
         // when a newer instruction arrives before the dispatch claim.
         for (const job of jobs(db)) {
@@ -505,25 +506,15 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           .map((row) => decode<Event>(row).text),
       );
     },
-    // Resolve both sides of a bubble and claim its job under the planner's write lock.
-    openDiscussion(id: string | undefined, select: (jobs: Job[], source?: Event, original?: Event) => { job: Job } | { existing: string } | undefined) {
+    openDiscussion(job: Job, files?: string[]) {
       return use(true, db => {
-        let source: Event | undefined, original: Event | undefined;
-        if (id) {
-          const read = db.prepare('SELECT body,pending FROM messages WHERE id=?');
-          const row = read.get(id);
-          requireThat(row, '引用消息已不可用。', 409);
-          source = decode<Event>(row);
-          requireThat(source.role !== 'notice', '不能引用内部通知。');
-          const origin = source.role === 'assistant' && id.startsWith('answer:') ? read.get(id.slice(7)) : row;
-          if (row.pending || origin?.pending) return;
-          if (origin) original = decode<Event>(origin);
+        requireThat(!db.prepare('SELECT 1 FROM jobs WHERE id=?').get(job.id), '讨论已受理，请从侧栏打开。', 409);
+        if (files) {
+          claimFiles(db, `discussion:${job.id}`, files);
+          job.discussion!.attachments = files;
         }
-        const selected = select(jobs(db), source, original);
-        if (!selected) return;
-        if ('existing' in selected) return { id: selected.existing };
-        save(db, selected.job);
-        return { id: selected.job.id };
+        save(db, job);
+        return { id: job.id };
       });
     },
     events(ids: string[]) {
@@ -617,7 +608,11 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         const created = work();
         if (evidence && created.length) {
           requireThat(discussion?.discussion && !discussion.discussion.handedOff && discussion.revision === evidence.revision &&
-            created.every(job => job.goal === discussion!.goal), '讨论已变化，未派发。', 409);
+            created.every(job => job.goal === (discussion!.goal || created[0]!.goal)), '讨论已变化，未派发。', 409);
+          if (!discussion.goal) {
+            discussion.goal = created[0]!.goal;
+            discussion.goalRevision = created[0]!.goalRevision;
+          }
           discussion.discussion.handedOff = events[0]!.id;
           discussion.detail = '已交办，后续进展在主聊反馈。';
           save(db, discussion);

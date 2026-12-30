@@ -31,7 +31,7 @@ function TaskState({ job }: { job: Job }) {
   </span>;
 }
 
-export function TaskSessions({ jobs, workspace, names, archive, setArchive, open, inspect, busy, discuss, notice, control, locate }: TaskControls & {
+export function TaskSessions({ jobs, workspace, names, archive, setArchive, open, inspect, busy, notice, control, locate }: TaskControls & {
   jobs: Job[];
   workspace?: string | null;
   names: Record<string, string>;
@@ -40,7 +40,6 @@ export function TaskSessions({ jobs, workspace, names, archive, setArchive, open
   open(job: Job): void;
   inspect(id: string): void;
   locate(id: string): void;
-  discuss(): void;
   notice: React.ReactNode;
 }) {
   const groups = taskGroups(jobs, workspace);
@@ -51,7 +50,6 @@ export function TaskSessions({ jobs, workspace, names, archive, setArchive, open
         <button type="button" aria-pressed={!archive} onClick={() => setArchive(false)}>活跃 <small>{groups.active.length}</small></button>
         <button type="button" aria-pressed={archive} onClick={() => setArchive(true)}>已归档 <small>{groups.archived.length}</small></button>
       </div>
-      {!archive && <Button size="small" disabled={busy} onClick={discuss}>新建深度讨论</Button>}
     </div>
     {notice}
     <div className="bot-tasks-list">

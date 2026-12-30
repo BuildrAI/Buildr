@@ -185,16 +185,15 @@ test('原助手与同配置 V2 实例各自绑定请求、草稿与视图，未�
   assert.equal(readAssistantViewState(store,scopes[2].profile,true).persisted,false);
 });
 
-test('侧栏切换讨论不沿用旧会话，返回主聊不残留讨论选择', () => {
-  const old = {...defaultAssistantViewState(false), taskId:'old', thread:{workspaceId:'a',conversationId:'old'}};
+test('侧栏切换讨论与右栏的任务选择相互独立', () => {
+  const old = {...defaultAssistantViewState(true), taskId:'old', thread:{workspaceId:'a',conversationId:'old'}};
   const next = sidebarSelection(old,'new');
-  assert.equal(next.thread, undefined);
-  assert.equal(next.tab,'tasks');
+  assert.equal(next.discussionId,'new');
+  assert.equal(next.thread,old.thread);
+  assert.equal(next.tab,old.tab);
   assert.ok(next.panelOpen && next.active);
-  const resolved = reconcileRestoredTaskSelection(next,[{id:'new',scope:'b',conversation:'target'}],true).next;
-  assert.deepEqual(resolved.thread,{workspaceId:'b',conversationId:'target'});
-  assert.equal(sidebarSelection(resolved).taskId,undefined);
-  assert.equal(sidebarSelection(resolved).thread,undefined);
+  assert.equal(sidebarSelection(next).discussionId,undefined);
+  assert.equal(sidebarSelection(next).taskId,'old');
 });
 
 test('普通对话和各助手折叠互不干扰，刷新按配置恢复，禁用存储仍可操作', t => {

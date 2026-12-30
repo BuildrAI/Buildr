@@ -184,20 +184,20 @@ async function send(host: Host, job: Job) {
     }
     requireThat(!others.some(other => other.links.some(l => links.some(k =>
       k.taskId === l.taskId && k.workspaceId === l.workspaceId))), '关联工程任务仍被其他任务使用，已保留现场。', 409);
-  } else if (blocksGoal(inbox.events, job.goal)) return;
+  } else if (job.goal && blocksGoal(inbox.events, job.goal)) return;
   requireThat(job.discussion || job.cleanup || !store.superseded(job, new Set(job.lifecycle?.coveredSources)), '本批之后收到新的相关要求，旧决定未派发，请按最新要求核对。');
-  const goal = goals.read(job.goal);
-  requireThat(
-    goal.revision === job.goalRevision && goal.status === 'active' && goal.workspaceIds?.includes(job.scope),
+  const independent = !!job.discussion && !job.goal;
+  const goal = independent ? undefined : goals.read(job.goal);
+  requireThat(independent || (goal && goal.revision === job.goalRevision && goal.status === 'active' && goal.workspaceIds?.includes(job.scope)),
     '目标或范围已变化，未派发旧要求。',
   );
   const draft = current ? undefined : await c.readDraft(job.scope, job.id);
   requireThat(!draft?.images.length, '原草稿已有资料，需先核对。');
-  const refs = job.fileSource ? store.events([job.fileSource])[0]?.input?.attachmentIds : undefined;
+  const refs = job.discussion?.attachments ?? (job.fileSource ? store.events([job.fileSource])[0]?.input?.attachmentIds : undefined);
   const source = job.fileSource && !refs ? store.files(job.fileSource) : [];
-  const indexes = job.fileSource ? (job.fileIndexes ?? source.map((_, i) => i)) : [];
+  const indexes = job.discussion?.attachments?.map((_,i) => i) ?? (job.fileSource ? (job.fileIndexes ?? source.map((_, i) => i)) : []);
   job.phase = 'sending';
-  if (!store.save(job, undefined, inbox.stamp)) return;
+  if (!store.save(job, undefined, independent ? undefined : inbox.stamp)) return;
   job.version++;
   const input = {
     model: model.modelId,
@@ -215,7 +215,7 @@ async function send(host: Host, job: Job) {
     let staged = draft;
     const attachmentIds: string[] = [];
     for (const i of indexes) {
-      const file = refs ? store.original(job.fileSource!, refs[i]!) : source[i]!;
+      const file = refs ? store.original(job.discussion ? `discussion:${job.id}` : job.fileSource!, refs[i]!) : source[i]!;
       if (current) {
         const added = await c.addAttachment(job.scope, current.id, { ...file, expectedRevision: revision! });
         revision = added.revision;
@@ -227,8 +227,8 @@ async function send(host: Host, job: Job) {
     const latest = store.get(job.id);
     requireThat(
       latest.version === job.version &&
-        store.inbox().stamp === inbox.stamp &&
-        goals.read(job.goal).revision === job.goalRevision &&
+        (independent || store.inbox().stamp === inbox.stamp) &&
+        (independent || goals.read(job.goal).revision === job.goalRevision) &&
         host.scopes().includes(job.scope),
       '发送前现场或要求已变化，未继续派发。',
     );

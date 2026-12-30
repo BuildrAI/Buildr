@@ -30,7 +30,7 @@ export type Message = {
 export type Binding = { scope: string; conversation: string; waiting: boolean };
 export type Job = {
   sources?: string[];
-  consultation?: boolean;
+  revision?: string;
   discussion?: { source?: string; handedOff?: string };
   id: string;
   title: string;

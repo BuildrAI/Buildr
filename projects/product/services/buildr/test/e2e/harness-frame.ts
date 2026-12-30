@@ -15,7 +15,7 @@ const productMode=(page: import('playwright-core').Page, mode: '智能体'|'工�
 async function openGoals(page: import('playwright-core').Page) {
   const panel = page.locator('.bot-workbench-tabs');
   if (!await panel.isVisible()) {
-    await page.locator('.bot-main .bot-bar').getByRole('button', { name: '目标', exact: true }).click();
+    await page.locator('.bot-main .bot-bar').getByRole('button', { name: '打开对话工作区', exact: true }).click();
   }
   if (await panel.isVisible()) await panel.getByRole('tab').filter({hasText:'目标'}).click();
   await page.locator('.goal-board').waitFor();
@@ -142,7 +142,7 @@ try{
   await landing.getByRole('dialog').getByRole('button',{name:/保\s*存/}).click();
   await landing.getByRole('heading',{name:'助手接续目标',exact:true}).waitFor();
   await landing.getByRole('button',{name:'目标列表',exact:true}).click();
-  await landing.locator('.goal-entry').filter({hasText:'助手接续目标'}).getByRole('button',{name:'补充'}).click();
+  await landing.locator('.goal-entry').filter({hasText:'助手接续目标'}).getByRole('button',{name:'引用',exact:true}).click();
   await landing.getByText('引用目标：助手接续目标',{exact:true}).waitFor();
   await landing.getByRole('button',{name:'取消引用'}).click();
   assert.equal(await landing.locator('.goal-reference').count(),0);
@@ -845,12 +845,15 @@ async function assistantJourney(url: string, scope: string) {
     await page.getByRole('heading', { name: '测试目标', exact: true }).waitFor();
     await page.getByRole('button', { name: '目标列表', exact: true }).click();
     assert.equal(ex.sends.length, 1, '追溯要求及目标往返不派发');
-    // Start a real managed conversation from the existing report, not a second main-chat message.
+    // Start a real managed discussion from the assistant header, not a second main-chat message.
     const beforeDiscussion = assistant.view().messages.map((m: {id: string}) => m.id);
-    await report.hover();
-    await report.locator('..').getByRole('button', {name:'深入讨论'}).click();
+    await page.locator('.bot-main').getByRole('button',{name:'深度讨论',exact:true}).click();
+    await page.getByRole('menuitem',{name:'新建深度讨论'}).click();
     const discussion = page.getByRole('dialog', {name:'深度讨论', exact:true});
-    await discussion.locator('textarea').fill('有哪些备选阅读方式？');
+    await discussion.locator('.ant-select').first().click();
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:'嵌套网页验收'}).click();
+    await discussion.getByLabel('讨论问题').fill('有哪些备选阅读方式？');
+    await discussion.locator('button[aria-label=开始讨论]:enabled').waitFor();
     // The isolated assistant port uses its own conversation service. Check the actual selection
     // request and keep the same discussion slot even if reading its body is temporarily unavailable.
     const reads: string[] = [];
@@ -871,13 +874,13 @@ async function assistantJourney(url: string, scope: string) {
       console.error('Discussion readiness', {phase: job?.phase, bound: !!job?.conversation, requests: job?.requests.length});
       throw error;
     }
-    assert.equal(await input.isVisible(), false);
+    assert.equal(await page.locator('.bot-main').evaluate(node=>node.hasAttribute('inert')), true);
     assert.ok(assistant.view().jobs.some((j: {discussion?: unknown; conversation?: string; phase: string}) => j.discussion && j.conversation && j.phase === 'restored'));
     const discussionId = assistant.view().jobs.find((j: {discussion?: unknown}) => !!j.discussion)!.conversation;
     const source = '/api/v1/workspaces/'+scope+'/agent-conversations/'+discussionId;
-    const slot = await page.locator('.bot-task-thread-slot:visible').elementHandle();
+    const slot = await page.locator('.bot-focus-thread').elementHandle();
     assert.ok(slot);
-    await page.locator('.bot-discussion-bar').getByRole('button',{name:'打开对话工作区',exact:true}).click();
+    await page.locator('.goal-board').waitFor();
     await page.getByRole('button',{name:'切换工作空间',exact:true}).click();
     await page.locator(`[data-workspace-navigation="${scope}"]:visible`).click();
     await page.waitForURL(u=>u.pathname==='/workspaces/'+scope+'/tasks');
@@ -886,7 +889,6 @@ async function assistantJourney(url: string, scope: string) {
     await page.locator('.bot-discussion-bar').waitFor();
     assert.ok(await slot.evaluate(node=>node.isConnected && node.getClientRects().length > 0));
     await productMode(page,'智能体').click();
-    await page.getByRole('button',{name:'收起对话工作区',exact:true}).click();
     page.off('request', captureRead);
     assert.equal(reads.filter(path => path === source).length,1,'mode changes must not reopen the managed conversation');
     assert.ok(await slot.evaluate(node=>node.isConnected && node.getClientRects().length > 0));
@@ -909,21 +911,33 @@ async function assistantJourney(url: string, scope: string) {
     await returning;
     await page.locator('.bot-discussion-bar').waitFor();
     assert.equal(await historyBar.getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(assistant.view().messages.map((m: {id: string}) => m.id), beforeDiscussion);
+    // Incoming main-chat replies must not be consumed by the overlaid discussion.
+    const replies: string[] = [];
+    const chatChoice = opened.request().postDataJSON().assistant;
+    for (const text of ['第一条主聊来信','第二条主聊来信']) {
+      const id = crypto.randomUUID();
+      assistant.accept({id,text,mode:'chat',assistant:chatChoice,scopes:[]});
+      replies.push('answer:'+id);
+      const deadline = AbortSignal.timeout(12000);
+      while (!assistant.view().messages.some((m:{id:string})=>m.id==='answer:'+id)) {
+        const status = assistant.view();
+        assert.ok(!deadline.aborted, JSON.stringify([status.issue,status.messages.slice(-3)]));
+        await assistant.waitForActivity(status.activityRevision,deadline).catch(()=>{});
+      }
+      await page.locator(`.bot-main [data-message-id="answer:${id}"]`).waitFor({state:'attached'});
+    }
     await historyBar.click();
-    await chooseBot(/助手\s*V1/);
+    await page.locator('.bot-focus-shade').click({position:{x:10,y:12}});
     await input.waitFor();
-    assert.deepEqual(assistant.view().messages.map((m: {id: string}) => m.id), beforeDiscussion);
+    await page.locator(`.bot-main [data-message-id="${replies[0]}"] .bot-new-output`).waitFor();
+    assert.equal(await page.locator('.bot-main .bot-new-output').count(),1);
     await openGoals(page);
-    await row.getByRole('button', {name:'测试目标 的 2 个任务', exact:true}).hover();
-    await page.locator('.goal-peek').getByRole('button', {name:'查看深度讨论：测试目标', exact:true}).click();
-    await page.getByRole('button', {name:'返回主聊', exact:true}).click();
-    await input.waitFor();
-    assert.deepEqual(assistant.view().messages.map((m: {id: string}) => m.id), beforeDiscussion);
-    await openGoals(page);
+    await row.getByRole('button',{name:'测试目标 的 1 个执行任务',exact:true}).waitFor();
     // Test transport retries against a stable goal, not a concurrent automatic review.
     assistant.stop();
     const search = page.getByLabel('搜索目标');
-    const add = row.getByRole('button', { name: '补充' });
+    const add = row.getByRole('button', { name: '引用', exact:true });
     const reference = page.locator('.goal-reference');
     await search.fill('测试目标');
     await input.fill('补充核查说明');

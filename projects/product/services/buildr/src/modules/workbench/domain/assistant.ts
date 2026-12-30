@@ -109,8 +109,7 @@ export function startSlots(jobs: Job[]) {
 }
 
 export type Job = {
-  consultation?: boolean;
-  discussion?: { source?: string; createdGoal?: boolean; handedOff?: string };
+  discussion?: { attachments?: string[]; source?: string; createdGoal?: boolean; handedOff?: string };
   cleanup?: { original?: string; message?: string; request: string; run?: string; result?: string; links: Job['links']; observedTool?: boolean };
   assignedRevision?: number;
   replacedBy?: string;

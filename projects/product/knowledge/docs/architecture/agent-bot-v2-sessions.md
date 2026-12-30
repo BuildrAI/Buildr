@@ -23,7 +23,7 @@ Bot 向 **Buildr Harness** 请求能力，Harness 再对接原生程序和模型
 
 - 当前实现读取最近最多 100 条记录，从中选取约 12 KB 预算内的用户和助手公开文字。工具载荷、内部推理、子执行消息、原生请求和附件原件不随节选转交。截断时标出节选，不把缺失内容当成用户决定。
 - 这条输入的临时上下文与后续普通主聊分开。明确交办后，执行方得到本次要求和必要背景；候选方案、历史许可和讨论里的一句赞同都不能代替当前授权。
-- 深度讨论使用真实的任务对话，要求只读调查，启动时使用默认权限。它不同于答复和决策使用的无工具受限会话，**不是强制只读沙箱**。原生问题或审批留在原讨论处理，主聊不能代答。
+- 深度讨论复用独立会话能力，用户主动开启，讨论时要求只读调查，不自动创建目标。明确交办产生分工时才关联目标。它不同于答复和决策使用的无工具受限会话，**不是强制只读沙箱**。原生问题或审批留在原讨论处理，主聊不能代答。
 
 实现见[讨论读取与交办校验](../../../services/buildr/src/modules/workbench/application/assistant-discussion.ts)、[上下文可见范围](../../../services/buildr/src/modules/workbench/application/assistant-context.ts)和[执行跟进](../../../services/buildr/src/modules/workbench/application/assistant-execution.ts)。
 

@@ -53,7 +53,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       if (
         job.phase === 'queued' &&
         !job.cleanup &&
-        (answer.inbox().events.length || blocksGoal(events, job.goal) || !canStart(job))
+        ((job.goal && (answer.inbox().events.length || blocksGoal(events, job.goal))) || !canStart(job))
       )
         continue;
       work.push(
@@ -271,8 +271,8 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       id,
       async () => {
         const job = execution.get(id);
-        if (!observable(job) || ['completed', 'abandoned'].includes(goals.read(job.goal).status)) return retire(id);
-        if (job.phase === 'queued' && !job.cleanup && blocksGoal(execution.inbox().events, job.goal)) return;
+        if (!observable(job) || (job.goal && ['completed', 'abandoned'].includes(goals.read(job.goal).status))) return retire(id);
+        if (job.phase === 'queued' && !job.cleanup && job.goal && blocksGoal(execution.inbox().events, job.goal)) return;
         const port = await ready();
         if (!running) return;
         const before = job.version,

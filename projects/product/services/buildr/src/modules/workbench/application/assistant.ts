@@ -483,7 +483,7 @@ export function assistantCore(
       const roster = store.managedJobs();
       const closed = new Set<string>();
       for (const goal of new Set(roster.filter(j => !j.archived).map(j => j.goal))) {
-        if (['completed','abandoned'].includes(goals.read(goal).status)) closed.add(goal);
+        if (goal && ['completed','abandoned'].includes(goals.read(goal).status)) closed.add(goal);
       }
       for (const job of roster) {
         if (polling.size >= 2) break;
@@ -499,7 +499,7 @@ export function assistantCore(
       for (let n = 0; n < jobs.length && polling.size < 5; n++) {
         const job = jobs[cursor++ % jobs.length]!;
         if (polling.has(job.id)) continue;
-        if (job.phase === 'queued' && !job.cleanup && (blocksGoal(inbox.events, job.goal) || !canStart(job))) continue;
+        if (job.phase === 'queued' && !job.cleanup && ((job.goal && blocksGoal(inbox.events, job.goal)) || !canStart(job))) continue;
         if (!job.stopping && (job.closeout || job.phase === 'blocked') && !inbox.events.length) {
           const last = observed.get(job.id) ?? 0;
           if (Date.now() - last < 30000 && timer) continue;

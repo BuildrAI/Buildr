@@ -68,6 +68,6 @@ flowchart TD
 
 决策会话读到“已附截图”，不等于它亲自打开了应用。若要另一位执行者独立复现，必须在授权范围内另派**只读复查任务**，产生自己的执行记录。日常复核没有自动增加这份证据，也不代替审批或用户验收。即使发现入口确实缺失，“只查”仍然不允许修复。
 
-想核实一次实际回报，在当前助手的**目标 → 对应目标 → 任务 → 执行对话**里，对照最后一轮的证据和自己的最新要求。标有「深度讨论」的是此前的推演，不要把它算作额外完成的一项分工。若疑问是“核对旧结果时，还能接新工作吗”，看[双队列与有序转述](../architecture/agent-bot-v2-queues.md)。
+想核实一次实际回报，在当前助手的**目标 → 对应目标 → 任务 → 执行对话**里，对照最后一轮的证据和自己的最新要求。此前的推演从助手顶部或侧栏查看，不作为执行分工。若疑问是“核对旧结果时，还能接新工作吗”，看[双队列与有序转述](../architecture/agent-bot-v2-queues.md)。
 
 **实现依据：** [助手行为规范](../../../openspec/specs/agent-bot/spec.md)区分分工、交付和验收；[执行跟进](../../../services/buildr/src/modules/workbench/application/assistant-execution.ts)与[回执采集](../../../services/buildr/src/modules/workbench/application/assistant-receipts.ts)负责找回原轮；[复核与汇报](../../../services/buildr/src/modules/workbench/application/assistant-goal-loop.ts)选择核对范围和下一步。

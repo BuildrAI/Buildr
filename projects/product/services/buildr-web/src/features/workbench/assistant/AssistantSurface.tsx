@@ -24,7 +24,7 @@ import { Alert, Button, Dropdown, Input } from 'antd';
 import {
   AimOutlined,
   ArrowDownOutlined,
-  ArrowLeftOutlined,
+  MessageOutlined,
   ArrowUpOutlined,
   CloseOutlined,
   CommentOutlined,
@@ -36,6 +36,7 @@ import { reasoningEffortLabel } from '../../../lib/model-picker';
 import { TaskNotice } from './TaskActions';
 import { EngineeringEvidence } from './EngineeringEvidence';
 import {
+  EmbeddedConversation,
   HarnessModelPicker,
   catalogSourceName,
   magpieModelLabel,
@@ -171,7 +172,7 @@ function ModelChoice({
         selectedKey={model?.id || ''}
         modelLabel={model ? modelName(model) : (execution ? '选择执行模型' : '选择主聊模型')}
         popupPlacement={composer ? 'topRight' : 'bottomLeft'}
-        id={execution ? 'assistant-executor' : composer ? 'assistant-chat-model' : 'assistant-model'}
+        id={execution ? (composer?'discussion-model':'assistant-executor') : composer ? 'assistant-chat-model' : 'assistant-model'}
         defaultLabel="选择账号与模型"
         groups={[...groups.values()]}
         disabled={busy}
@@ -274,7 +275,11 @@ export function useAssistantSurface(
             j.conversation ? [{ scope: j.scope, conversation: j.conversation, waiting: !!j.requests.length }] : [],
           ),
         );
-        const reconciled = reconcileRestoredTaskSelection(viewStateRef.current, next.jobs, true);
+        const previous = viewStateRef.current;
+        const legacy = next.jobs.find(j => j.id === previous.taskId && j.discussion);
+        const selection = legacy ? { ...previous, thread:undefined, taskId:undefined,
+          discussionId: previous.discussionId ?? (previous.panelOpen && previous.tab === 'tasks' ? legacy.id : undefined) } : previous;
+        const reconciled = reconcileRestoredTaskSelection(selection, next.jobs, true);
         if (reconciled.missingTask) {
           setMissingTaskNotice('原任务已不存在或不可访问，已返回任务列表。');
           updateViewState(() => reconciled.next);
@@ -338,7 +343,11 @@ export function useAssistantSurface(
   const openTask = useCallback(
     (job?: Job) => {
       setMissingTaskNotice('');
-      if (!job?.discussion) reveal?.();
+      if (job?.discussion) {
+        updateViewState(prev => ({...prev, discussionId:job.id}));
+        return;
+      }
+      reveal?.();
       if (!job) {
         updateViewState(({ taskId: _taskId, thread: _thread, ...rest }) => rest);
         return;
@@ -372,8 +381,7 @@ export function useAssistantSurface(
     updateViewState(prev => ({ ...prev, panelOpen: true, tab: 'goals', goalId }));
   };
   const heading = <TaskHeading job={selectedJob} back={() => openTask()} inspect={visitGoal} />;
-  const discussion = viewState.panelOpen && viewState.tab === 'tasks' &&
-    !!selectedJob?.discussion;
+  const discussion = !!viewState.discussionId;
   const pendingCount = new Set(pendingCards(state.jobs).map(card => card.item.id)).size;
   useLayoutEffect(() => {
     if (!register) return;
@@ -405,9 +413,9 @@ export function useAssistantSurface(
       </>
     ),
     historyDisclosure,
-    renderEntries: open => <BotPicker selected={discussion ? viewState.taskId : undefined}
+    renderEntries: open => <BotPicker selected={viewState.discussionId}
       navigate={task => {
-        if (!task && !discussion && !viewState.taskId) return;
+        if (!task && !discussion) return;
         setMissingTaskNotice('');
         updateViewState(prev => sidebarSelection(prev, task));
         if (task) void refresh();
@@ -506,7 +514,7 @@ function Assistant({
   refresh,
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
-  const {id: botId, profile, prefs, get, post, received, pendingOperations, reconcileOperations, suffix}=useBot();
+  const {id: botId, profile, prefs, get, post, uploadAttachment, received, pendingOperations, reconcileOperations, suffix}=useBot();
   const setBlocked = useBotSwitchGuard();
   const ratioStorageKey=assistantRatioStorageKey(profile);
   const [discussion, setDiscussion] = useState<DiscussionEntry>();
@@ -593,7 +601,7 @@ function Assistant({
     };
   }, [readingChat, botId, displayedTail, events, jobsLoaded, observeBot, preview, scroll, awayFromBottom]);
   const { marker: newOutput, count: newCount } = useNewOutput(
-    botId ? profile : '', readingChat, jobsLoaded ? state : undefined, events, awayFromBottom || !!preview, scroll, placeUnread,
+    profile, readingChat, jobsLoaded ? state : undefined, events, awayFromBottom || !!preview, scroll, placeUnread,
   );
   const unread = readingTail !== undefined && events.some(e => e.seq > readingTail && alertsReader(e));
   const [continuing, resume] = useState(saved.continuing);
@@ -977,49 +985,51 @@ function Assistant({
   const cards = pendingCards(state.jobs);
   const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
   const discussions = state.jobs.filter(j => j.discussion && !j.archived && !j.cancelled).sort((a,b) => b.updated - a.updated);
-  const startDiscussion = (entry: DiscussionEntry) => {
-    fail('');
-    if (entry.action === 'open' && !entry.workspace) {
-      entry = { ...entry, workspace: workspaces.find(w => w.id === currentWorkspace)?.id };
-    }
-    setDiscussion(entry);
-  };
-  const returnToChat = () => {
-    updateViewState(({taskId: _task, thread: _thread, ...rest}) => ({...rest, panelOpen: false}));
-  };
-  const submitDiscussion = (question: string, workspace: string, entry = discussion, expectedTask?: string) => void perform(async () => {
-    if (!entry || unconfirmed) return;
-    if (!assistant || chatError || (!executor && entry.action !== 'ask')) {
-      throw Error(chatError || '请先在助手设置中选择主聊模型和任务模型。');
-    }
-    const action = entry.action;
-    const selected = entry.action === 'open' ? entry.goal : undefined;
-    const currentGoal = selected ? await get<Goal>('tasks/' + selected) : undefined;
-    const currentJob = entry.action === 'continue' ? state.jobs.find(j => j.id === entry.job.id) : undefined;
-    if (entry.action === 'continue' && currentJob?.phase !== 'restored') throw Error('请等原讨论结束后再发送追问。');
-    const requestId = crypto.randomUUID();
-    const result = await post('discussion', {
-      id: requestId, text: question, action, assistant: options.assistant, executor: executionChoice,
-      ...(entry.action === 'open'
-        ? {scope: workspace, expectedTask, source: entry.source?.id, goal: currentGoal?.id, goalRevision: currentGoal?.revision}
-        : {task: entry.job.id, version: currentJob?.version ?? entry.job.version}),
-    }) as { id: string };
-    setDiscussion(undefined);
-    const reused = action === 'open' && result.id !== requestId;
-    if (!reused && entry.initial === text && question === text && !files.length && !material && !reply && !goal) draft('');
-    if (action === 'handoff' || action === 'ask') { returnToChat(); return; }
-    const updated = await get<State>('assistant/state');
-    const target = updated.jobs.find(j => j.id === result.id && j.discussion);
-    if (!target) throw Error('请从任务列表核对讨论，勿重复提交。');
-    openTask(target);
-    if (reused && entry.action === 'open' && question !== (entry.source?.role === 'user'
-      ? entry.source.text : '请围绕这条回复继续深入讨论。')) {
-      setDiscussion({action:'continue', job:target, initial:question});
-      fail('已接入原讨论，追问尚未发送。请等本轮结束后继续。');
-    }
+  const [question, editQuestion] = useState('');
+  const [discussionFiles, setDiscussionFiles] = useState<Attachment[]>([]);
+  const [scope, chooseScope] = useState<string>();
+  const [choice, chooseModel] = useState<Combo>();
+  const discussionModel = choice ?? executionChoice;
+  const selectedSpace = scope ?? workspaces.find(w=>w.id===currentWorkspace)?.id ?? (workspaces.length===1 ? workspaces[0]?.id : undefined);
+  const selectedDiscussion = state.jobs.find(j=>j.discussion && j.id===viewState.discussionId);
+  const starting = viewState.discussionId === 'new';
+  const startDiscussion = (entry: DiscussionEntry) => { fail(''); setDiscussion(entry); };
+  const returnToChat = useCallback(() => {
+    updateViewState(prev=>({...prev,discussionId:undefined}));
+  },[updateViewState]);
+  useEffect(()=>{
+    if (!focused || discussion || !active) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key==='Escape' && !event.defaultPrevented && !document.querySelector('.ant-modal-wrap:not([style*="display: none"]), .ant-select-open, .ant-dropdown:not(.ant-dropdown-hidden)')) returnToChat();
+    };
+    window.addEventListener('keydown',close);
+    return ()=>window.removeEventListener('keydown',close);
+  },[focused,discussion,active,returnToChat]);
+  const begin = () => void perform(async()=>{
+    if (!starting || !question.trim() || unconfirmed) return;
+    if (!selectedSpace || !discussionModel?.connection || !options.assistant) throw Error('请选择讨论空间和模型。');
+    for (const item of discussionFiles) await uploadAttachment(item);
+    const id = crypto.randomUUID();
+    const result = await post('discussion',{action:'open',id,text:question,scope:selectedSpace,
+      attachmentIds:discussionFiles.length ? discussionFiles.map(f=>f.id) : undefined,
+      assistant:options.assistant,executor:discussionModel}) as {id:string};
+    if (result.id !== id) throw Error('请从侧栏核对原讨论。');
+    editQuestion(''); setDiscussionFiles([]);
+    updateViewState(prev=>prev.discussionId==='new'?{...prev,discussionId:id}:prev);
   });
+  const submitDiscussion = (value:string) => void perform(async()=>{
+    if (!discussion || unconfirmed) return;
+    if (!assistant || chatError || (!executor && discussion.action !== 'ask')) throw Error(chatError || '请先选择助手与任务模型。');
+    await post('discussion',{id:crypto.randomUUID(),text:value,action:discussion.action,
+      task:discussion.job.id,version:discussion.job.version,assistant:options.assistant,executor:executionChoice});
+    setDiscussion(undefined);
+    if (discussion.initial===text && value===text && !files.length && !material && !reply && !goal) draft('');
+    if (discussion.action==='continue') openTask(discussion.job);
+    else returnToChat();
+  });
+  const history = state.jobs.filter(j=>j.discussion && j.archived);
   const discussionMenu = [
-    { key: 'new', label: '新建深度讨论', onClick: () => startDiscussion({action:'open', initial: text}) },
+    { key: 'new', label: '新建深度讨论', onClick: () => updateViewState(prev=>({...prev,discussionId:'new'})) },
     ...discussions.map(item => ({ key: item.id, label: item.title.slice(0, 26), children: [
       { key: 'visit-' + item.id, label: '查看讨论', onClick: () => openTask(item) },
       { key: 'ask-' + item.id, label: '在主聊提问', onClick: () => startDiscussion({action:'ask', job:item, initial:text}) },
@@ -1027,11 +1037,18 @@ function Assistant({
         { key: 'more-' + item.id, label: '带着问题继续讨论', onClick: () => startDiscussion({action:'continue', job:item, initial:text}) },
         { key: 'execute-' + item.id, label: '交给助手执行', onClick: () => startDiscussion({action:'handoff', job:item, initial:text}) },
       ] : []),
+      ...(['restored','blocked'].includes(item.phase) ? [
+        { key:'archive-'+item.id, label:'归档讨论', onClick:()=>void control(item,'archive') },
+      ] : []),
     ]})),
+    ...(history.length ? [{key:'history',label:'已归档讨论',children:history.map(item=>({
+      key:'history-'+item.id,label:item.title.slice(0,26),onClick:()=>openTask(item),
+    }))}] : []),
   ];
   const pending = outbox.items.filter(item => !events.some(event => event.id === item.id));
   const mainPane = (
-    <section className="bot-main">
+    <div className="bot-focus-host">
+    <section className="bot-main" inert={focused}>
       <header className="bot-bar">
         <b title={name}>{name}</b>
         <div className="bot-line">
@@ -1041,11 +1058,8 @@ function Assistant({
             </Button>
           )}
           <Dropdown trigger={['click']} menu={{items: discussionMenu}}>
-            <Button size="small" type="text" disabled={busy} aria-label="深度讨论" icon={<CommentOutlined aria-hidden />}>深度讨论</Button>
+            <Button size="small" type="text" disabled={busy} aria-label="深度讨论" title="深度讨论" icon={<MessageOutlined aria-hidden />} />
           </Dropdown>
-          {!(area?.open ?? panelOpen) && <>
-            <Button type="text" size="small" aria-label="目标" title="目标" icon={<AimOutlined />} onClick={() => area ? switchTab('goals') : setPanelOpen(true)} />
-          </>}
           <Button
             type="text"
             id="assistant-settings"
@@ -1128,21 +1142,6 @@ function Assistant({
                 {event.role !== 'notice' && (
                   <BubbleActions
                     item={event}
-                    discuss={() => {
-                      const origin = event.role === 'assistant' && event.id.startsWith('answer:') ? event.id.slice(7) : event.id;
-                      const matches = (j: Job) => j.sources?.includes(origin) || j.sources?.includes(event.id) || j.discussion?.source === event.id;
-                      const existing = discussions.find(j => !j.discussion?.handedOff && matches(j));
-                      if (existing) return openTask(existing);
-                      const ready = state.jobs.find(j => j.consultation && !j.archived && !j.cancelled && matches(j));
-                      if (ready) {
-                        const initial = event.role === 'user' ? event.text : '请围绕这条回复继续深入讨论。';
-                        return submitDiscussion(initial, ready.scope, {action:'open', source:event, goal:ready.goal, initial}, ready.id);
-                      }
-                      const owner = state.jobs.find(j => !j.archived && !j.cancelled && matches(j)) ??
-                        state.jobs.find(j => j.goal === event.goal && event.goal && !j.archived && !j.cancelled);
-                      startDiscussion({action:'open', source:event, goal:owner?.goal, workspace:owner?.scope,
-                        initial: text || (event.role === 'user' ? event.text : '请围绕这条回复继续深入讨论。')});
-                    }}
                     disabled={busy || referencing}
                     inspect={() => {
                       inspectGoal(event.goal);
@@ -1413,6 +1412,49 @@ function Assistant({
         />
       </div>
     </section>
+    {focused && <div className="bot-focus-layer">
+      <button type="button" tabIndex={-1} aria-label="关闭讨论遮罩" className="bot-focus-shade" onClick={returnToChat}/>
+      <section className="bot-focus-sheet" role="dialog" aria-label="深度讨论">
+        <div className="bot-discussion-bar">
+          <span className="bot-discussion-badge"><MessageOutlined /> 深度讨论</span>
+          <strong title={selectedDiscussion?.title}>{starting ? '新建讨论' : selectedDiscussion?.title}</strong>
+          {selectedDiscussion?.discussion?.handedOff ? <small>已交办</small> : selectedDiscussion && !selectedDiscussion.archived &&
+            <Button type="primary" size="small" disabled={busy || selectedDiscussion.phase!=='restored' || !!unconfirmed}
+              onClick={()=>startDiscussion({action:'handoff',job:selectedDiscussion})}>交给助手执行</Button>}
+          <Button type="text" size="small" title="返回主聊 (Esc)" aria-label="返回主聊" icon={<CloseOutlined/>} onClick={returnToChat}/>
+        </div>
+        {!discussion && (unconfirmed || issue || error) && <Alert type="warning" message={unconfirmed?'正在核对上次操作，请勿重复提交。':issue || error}/>}
+        {starting ? <>
+          <div className="bot-focus-welcome"><MessageOutlined/><b>想专注聊点什么？</b>
+            <Select aria-label="讨论工作空间" showSearch optionFilterProp="label" placeholder="选择工作空间" value={selectedSpace}
+              disabled={busy} onChange={chooseScope} options={workspaces.map(w=>({value:w.id,label:w.name}))}/>
+            {events.some(e=>e.role!=='notice' && !!e.text) && <Dropdown trigger={['click']} menu={{items:events.filter(e=>e.role!=='notice' && !!e.text).slice(-10).reverse().map(e=>({
+              key:e.id,label:(e.role==='user'?'我：':'助手：')+e.text.slice(0,25),onClick:()=>editQuestion(v=>v+'引用主聊（仅作背景）：\n'+e.text+'\n\n')
+            }))}}><Button type="text" disabled={busy}>引用主聊消息</Button></Dropdown>}
+          </div>
+          <div className="bot-composer">
+            <ConversationComposer images={discussionFiles} materialDisabled={busy} addDisabled={busy} attachmentAccept={assistantAttachmentAccept}
+              onAdd={async added=>{
+                const issue=imageSelectionError([...discussionFiles.map(f=>f.file),...added],0);
+                if(issue) return fail(issue);
+                setDiscussionFiles(prev=>[...prev,...added.map(file=>({file,id:crypto.randomUUID(),name:file.name,size:file.size,mimeType:attachmentMimeType(file)}))]);
+              }} onRemove={id=>setDiscussionFiles(prev=>prev.filter(f=>f.id!==id))} onBlocked={()=>fail('发送中，请稍候。')}
+              input={{autoFocus:true,'aria-label':'讨论问题',variant:'borderless',autoSize:{minRows:2,maxRows:9},disabled:busy,
+                placeholder:'输入讨论问题…',value:question,onChange:e=>editQuestion(e.target.value),onKeyDown:e=>{
+                  if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();begin();}
+                }}} access={null} execution={<>
+                  <ModelChoice execution composer models={models} value={discussionModel} busy={busy || !loaded} select={chooseModel}/>
+                  <Button type="primary" shape="circle" icon={<ArrowUpOutlined/>} aria-label="开始讨论" loading={busy}
+                    disabled={!selectedSpace || !question.trim() || !loaded || !!unconfirmed} onClick={begin}/>
+                </>}/>
+          </div>
+        </> : selectedDiscussion?.conversation ? <div className="bot-focus-thread" data-discussion-history={selectedDiscussion.discussion?.handedOff || selectedDiscussion.archived ? true : undefined}>
+          <EmbeddedConversation key={selectedDiscussion.id} workspaceId={selectedDiscussion.scope} id={selectedDiscussion.conversation}
+            revision={selectedDiscussion.revision ?? ''} visible={active} close={returnToChat} workspaces={workspaces.map(w=>({rootPath:'',...w}))}/>
+        </div> : <div role="status" className="bot-focus-welcome">{selectedDiscussion?.detail || (!selectedDiscussion && jobsLoaded && !busy ? '正在读取讨论，请稍候。' : '正在准备讨论…')}</div>}
+      </section>
+    </div>}
+    </div>
   );
 
   const workbenchTitle = name;
@@ -1420,23 +1462,15 @@ function Assistant({
       <div className="bot-workbench-body" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
-          <TaskSessions jobs={state.jobs} workspace={area ? currentWorkspace : null} names={names}
+          <TaskSessions jobs={state.jobs.filter(j => !j.discussion)} workspace={area ? currentWorkspace : null} names={names}
             archive={archive} setArchive={setArchive} open={openTask} inspect={visitGoal}
-            busy={busy} control={control} locate={id => locate({ id })} discuss={() => startDiscussion({ action: 'open' })}
+            busy={busy} control={control} locate={id => locate({ id })}
             notice={(issue || missingTaskNotice) && <Alert className="bot-task-notice" type="info" showIcon closable
               message={issue || missingTaskNotice} onClose={() => issue ? fail('') : clearMissingTaskNotice()} />}
           />
         </div>
         <div className="bot-task-detail-view" hidden={!detailTaskId}>
           {!detailJob?.conversation && <div className="bot-task-detail-head">{taskHeading}</div>}
-          {focused && detailJob && <div className="bot-discussion-bar">
-            <Button type="text" size="small" aria-label="返回主聊" icon={<ArrowLeftOutlined aria-hidden />} onClick={returnToChat}>返回主聊</Button>
-            {area?.headerAction}
-            <small>{detailJob.discussion?.handedOff ? '已交办 · 在主聊查看进展' : '讨论内容不自动同步到主聊'}</small>
-            {!detailJob.discussion?.handedOff && !detailJob.archived && <Button type="primary" size="small"
-              disabled={busy || detailJob.phase !== 'restored' || !!unconfirmed}
-              onClick={() => startDiscussion({action:'handoff', job:detailJob})}>交给助手执行</Button>}
-          </div>}
           {issue && !discussion && <Alert type="warning" message={issue} />}
           {detailJob && <TaskNotice job={detailJob} busy={busy} control={control} />}
           {detailJob?.idleReview && (
@@ -1516,7 +1550,7 @@ function Assistant({
           setReferencing={setReferencing}
           id={viewGoal}
           inspect={inspectGoal}
-          jobs={state.jobs}
+          jobs={state.jobs.filter(j => !j.discussion)}
           messages={events}
           focus={openTask}
           open={openTask}
@@ -1536,7 +1570,7 @@ function Assistant({
           }}
         />
       </div>
-      {(!area || !focused) && taskPane}
+      {taskPane}
     </aside>
   );
 
@@ -1548,8 +1582,7 @@ function Assistant({
     >
       {hint && <small className="bot-locate-status" role="status">{hint}</small>}
       {area ? <>
-        <div className="bot-primary" hidden={focused}>{mainPane}</div>
-        {focused && <aside className="bot-panel" aria-label="深度讨论">{taskPane}</aside>}
+        <div className="bot-primary">{mainPane}</div>
         {area.target && createPortal(workbenchPane, area.target)}
       </> : <ResizablePanels
         className="bot-split"
@@ -1557,14 +1590,13 @@ function Assistant({
         initialRatio={ASSISTANT_DEFAULT_RATIO}
         minFirst={300}
         minSecond={300}
-        firstHidden={focused}
         secondHidden={!panelOpen}
         storageKey={ratioStorageKey}
         separatorLabel="调整助手与目标宽度"
         first={mainPane}
         second={workbenchPane}
       />}
-      {discussion && <DiscussionDialog entry={discussion} workspaces={workspaces} busy={busy}
+      {discussion && <DiscussionDialog entry={discussion} busy={busy}
         error={unconfirmed ? '正在核对上次操作，请勿重复提交。' : issue}
         close={() => { if (!busy) { setDiscussion(undefined); fail(''); } }} submit={submitDiscussion} />}
       <Drawer
