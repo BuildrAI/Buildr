@@ -4875,6 +4875,26 @@ test('深度讨论：启动回执丢失时只在任务核对，接续原目标�
   assert.equal(goals.read(goal.id).expected, '保留既有书签');
 });
 
+test('深度讨论：短指令交接保留主题、摘要和截断提示，不公开摘录', async t => {
+  const {app, finish, request, steps, prompts, controls, thread, open} = await discussionFixture(t);
+  thread.entries.push({sequence: thread.entries.length + 1, role:'user', kind:'message', text:'旧内容'.repeat(2000)});
+  finish();
+  await steps(2);
+  const text = '**背景** 阅读时需要定位。\n\n**讨论方案** 使用墨绿书签。\n\n**下一步** 实现书签配色。';
+  controls.chat = JSON.stringify({text, needsDecision:true});
+  const handoff = request('handoff', '按讨论的方案实施。');
+  await app.discuss(handoff);
+  await steps(2);
+  assert.match(prompts[0]!, /深度讨论交接.*背景.*讨论方案.*下一步/);
+  assert.doesNotMatch(prompts[0]!, /交办或补充只用一句/);
+  const messages = open().view().messages;
+  assert.equal(messages.find(m => m.id === handoff.id)?.text, handoff.text);
+  const answer = messages.find(m => m.id === `answer:${handoff.id}`);
+  assert.equal(answer?.text, text);
+  assert.deepEqual(answer?.discussionHandoff, {title:'如何设计专注阅读？', truncated:true});
+  assert.doesNotMatch(JSON.stringify(messages), /旧内容|讨论结论：墨绿书签/);
+});
+
 test('深度讨论：按需查阅不执行，整次交办可分工但不回放讨论，拒绝重复交办', async t => {
   const {app, finish, request, calls, steps, prompts, job, action, controls, views, goals} = await discussionFixture(t);
   finish();
@@ -4882,6 +4902,8 @@ test('深度讨论：按需查阅不执行，整次交办可分工但不回放�
   await app.discuss(request('ask', '上次选了哪个颜色？'));
   await steps(2);
   assert.match(prompts.at(-1)!, /墨绿书签/);
+  assert.doesNotMatch(prompts.at(-1)!, /深度讨论交接/);
+  assert.ok(app.view().messages.every(m => !m.discussionHandoff));
   assert.equal(calls.length, 1);
   assert.equal(job().goal, '');
   controls.actions = [{ ...action(), brief:'处理书签颜色' }, { ...action(), brief:'处理窄屏' }];

@@ -475,6 +475,24 @@
   border: 1px solid #e1e6eb;
   padding: 10px 14px;
 }
+.bot-handoff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding-bottom: 9px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #e1ebe6;
+}
+.bot-handoff span, .bot-handoff small {
+  font-size: var(--font-size-secondary);
+  color: #356958;
+}
+.bot-handoff small { flex-basis: 100%; color: #80612b; }
+.bot-message.assistant .bot-handoff + .bubble-content .development-markdown > p > strong:first-child {
+  color: #28634e;
+  margin-inline-end: .35em;
+}
 .bot-message.assistant .development-markdown {
   color: inherit;
   font-size: inherit;

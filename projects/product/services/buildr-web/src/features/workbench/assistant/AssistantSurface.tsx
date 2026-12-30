@@ -1123,6 +1123,13 @@ function Assistant({
                       你：{quoteSummary(events, event)}
                     </button>
                   )}
+                  {event.role === 'assistant' && event.discussionHandoff && (
+                    <div className="bot-handoff">
+                      <span>来自深度讨论</span>
+                      <strong>{event.discussionHandoff.title}</strong>
+                      {event.discussionHandoff.truncated && <small>讨论较长，以下仅依据部分内容整理。</small>}
+                    </div>
+                  )}
                   <div className="bubble-content">
                     {event.role === 'assistant' ? <AssistantReply event={event} open={p=>{
                       followed.current = pauseFollowing();
