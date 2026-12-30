@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { MessageAttachments } from './MessageAttachments';
 import { Button } from 'antd';
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import { useBot } from './BotPicker';
@@ -83,7 +84,6 @@ export function GoalHistory({ goal, jobs, messages, open, visible, tick }: Props
   return (
     <section className="goal-history" aria-label="目标记录">
       <header>
-        <h4>目标记录</h4>
         <Button
           size="small"
           aria-pressed={mine}
@@ -153,12 +153,10 @@ export function GoalHistory({ goal, jobs, messages, open, visible, tick }: Props
               <div className={'goal-bubble ' + message.role}>
                 <div className={'bot-message ' + message.role}>
                   {message.role === 'user' ? message.text : <WorkbenchMarkdown text={message.text} />}
-                  {message.attachments?.map((a, i) => (
-                    <div key={i}>附件：{a.name}</div>
-                  ))}
+                  {message.attachments && <MessageAttachments messageId={message.id} attachments={message.attachments} />}
                 </div>
                 <footer>
-                  {message.role === 'user' ? '我' : '助手'}　
+                  <span>{message.role === 'user' ? '我' : '助手'}</span>
                   {new Date(at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}
                   {related.map((j) => (
                     <button key={j.id} type="button" onClick={() => open(j)}>

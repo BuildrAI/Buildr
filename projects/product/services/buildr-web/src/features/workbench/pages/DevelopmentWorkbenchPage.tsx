@@ -518,7 +518,8 @@ function appendNote(existing: string, prefix: string, note: string) {
   return existing.trim() ? `${existing.trim()}\n${line}` : line;
 }
 
-export function DetailAttentionCard({ task, onCommit }: {
+export function DetailAttentionCard({ task, onCommit, acceptanceMode }: {
+  acceptanceMode?: 'archive' | 'ready';
   task: WorkTask;
   onCommit(patch: Record<string, unknown>): Promise<void>;
 }) {
@@ -549,7 +550,7 @@ export function DetailAttentionCard({ task, onCommit }: {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (saving || !intent) return;
+    if (saving || !intent || (intent === 'primary' && acceptanceMode === 'archive')) return;
     const summary = note.trim();
     if (intent === 'primary' && !summary) {
       setError(isDecision ? '请填写你的决策结论后再继续。' : '请填写验收结论后再完成。');
@@ -584,13 +585,16 @@ export function DetailAttentionCard({ task, onCommit }: {
 
   return <section className={'development-action-card ' + attention.kind} aria-label={isDecision ? '等待你决策' : '等待你验收确认'}>
     <div className="development-action-copy">
-      <strong>{isDecision ? '等待你决策' : '等待你验收确认'}</strong>
+      {!acceptanceMode && <strong>{isDecision ? '等待你决策' : '等待你验收确认'}</strong>}
       <WorkbenchMarkdown text={attention.reason} />
+      {acceptanceMode && <p className="bot-muted">{acceptanceMode === 'archive'
+        ? '还有任务未归档。如已通过，请在主聊中要求助手收尾归档。'
+        : '通过后将保存验收结论并完成目标。'}退回仅恢复为进行中，不会自动派工。需继续处理时，请使用「补充要求」。</p>}
     </div>
     {error && <Alert type="error" showIcon message={error} />}
     {intent === null ? <div className="development-action-buttons">
-      <Button type="primary" onClick={openPrimary}>{isDecision ? '提交决策并继续' : '确认通过并完成'}</Button>
-      <Button type="default" onClick={openReject}>{isDecision ? '退回补充方案' : '退回继续处理'}</Button>
+      {acceptanceMode !== 'archive' && <Button type="primary" onClick={openPrimary}>{isDecision ? '提交决策并继续' : acceptanceMode ? '通过验收' : '确认通过并完成'}</Button>}
+      <Button type="default" onClick={openReject}>{isDecision ? '退回补充方案' : acceptanceMode ? '退回至进行中' : '退回继续处理'}</Button>
     </div> : <form className="development-action-reply" onSubmit={event => void submit(event)}>
       <Input.TextArea autoFocus rows={2} maxLength={10000}
         placeholder={intent === 'primary' ? (isDecision ? '记录你的决策结论与后续要求' : '填写验收结论') : '可选：说明退回原因或补充要求'}
@@ -598,7 +602,7 @@ export function DetailAttentionCard({ task, onCommit }: {
       <div className="development-work-actions">
         <Button size="small" disabled={saving} onClick={() => setIntent(null)}>取消</Button>
         <Button size="small" type="primary" htmlType="submit" loading={saving}
-          disabled={intent === 'primary' && !note.trim()}>
+          disabled={intent === 'primary' && (!note.trim() || acceptanceMode === 'archive')}>
           {intent === 'primary' ? (isDecision ? '确认决策' : '确认完成') : '确认退回'}
         </Button>
       </div>

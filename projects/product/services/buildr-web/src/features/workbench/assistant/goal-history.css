@@ -1,5 +1,7 @@
 .goal-history {
-  margin-top: 20px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   container: goal-history / inline-size;
 }
 .goal-history header {
@@ -10,11 +12,11 @@
   border-bottom: 1px solid #e4eae7;
   padding-bottom: 9px;
 }
-.goal-body .goal-history header h4 {
-  margin: 0 auto 0 0;
+.goal-history header > :first-child {
+  margin-right: auto;
 }
-.goal-stream {
-  max-height: 56vh;
+.goal-history .goal-stream {
+  min-height: 0;
   overflow: auto;
   overflow-anchor: none;
   padding: 8px 6px 0 0;
@@ -36,7 +38,7 @@
 .goal-bubble.user footer {
   justify-content: flex-end;
 }
-.goal-bubble button,
+.goal-bubble footer button,
 .goal-change summary {
   cursor: pointer;
   color: #286d60;
@@ -45,7 +47,7 @@
   font: inherit;
   overflow-wrap: anywhere;
 }
-.goal-bubble button:hover,
+.goal-bubble footer button:hover,
 .goal-change summary:hover {
   text-decoration: underline;
 }
@@ -84,9 +86,9 @@
 }
 .goal-current {
   margin: 14px 0;
-  background: #eff8f4;
+  background: #f3f8f6;
   border-radius: 8px;
-  padding: 10px 14px;
+  padding: 14px 16px;
   color: #245849;
   overflow-wrap: anywhere;
 }
@@ -99,10 +101,63 @@
   padding-block: 8px;
 }
 @container goal-history (max-width:360px) {
-  .goal-body .goal-history header h4 {
-    width: 100%;
-  }
+
   .goal-history header .ant-btn {
     padding-inline: 4px;
+  }
+}
+
+.goal-heading h3 {
+  overflow-wrap: anywhere;
+}
+.goal-heading .goal-cta {
+  margin-left: auto;
+}
+.goal-board > .goal-detail-tabs {
+  flex: 1;
+  min-height: 230px;
+}
+.goal-detail-tabs > .ant-tabs-content-holder > .ant-tabs-content,
+.goal-detail-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane {
+  height: 100%;
+}
+.goal-body {
+  height: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+.goal-current > strong {
+  display: block;
+  margin-bottom: 6px;
+}
+.goal-detail-tabs .goal-body > h4 {
+  justify-content: flex-start;
+  gap: 8px;
+}
+.goal-body > h4 small {
+  color: #64746c;
+  font-weight: 400;
+}
+.goal-body .goal-job .bot-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 6px;
+}
+.goal-job .bot-row > .anticon {
+  color: #72857c;
+  font-size: var(--font-size-meta);
+}
+.goal-history .goal-stream::-webkit-scrollbar {
+  display: initial;
+}
+@container goals (max-width: 540px) {
+  .goal-body .goal-job .bot-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px;
+  }
+  .goal-job .bot-row > .anticon {
+    grid-area: 1 / 2 / 3;
   }
 }

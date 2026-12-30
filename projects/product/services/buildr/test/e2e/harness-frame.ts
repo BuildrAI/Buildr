@@ -786,6 +786,10 @@ async function assistantJourney(url: string, scope: string) {
     await openGoals(page);
     await page.locator('.goal-open').filter({hasText:'测试目标'}).click();
     await page.getByRole('heading',{name:'测试目标',exact:true}).waitFor();
+    const records = page.getByRole('tab', {name:'目标记录', exact:true});
+    const overview = page.getByRole('tab', {name:'目标概览', exact:true});
+    assert.equal(await overview.getAttribute('aria-selected'), 'true');
+    await records.click();
     const history = page.getByRole('region',{ name:'目标记录' });
     await history.getByText('已核对测试证据',{exact:false}).first().waitFor();
     await history.getByRole('button',{name:'从头读'}).click();
@@ -793,8 +797,10 @@ async function assistantJourney(url: string, scope: string) {
     await mine.click();
     await history.getByText('请在嵌套网页验收核对说明',{exact:true}).waitFor();
     assert.equal(await history.locator('.bot-message.assistant').count(),0);
+    await overview.click();
     await page.locator('.goal-job .bot-row').first().click();
     await page.locator('.bot-task-heading:visible').getByRole('button',{ name:'所属目标：测试目标' }).click();
+    await records.click();
     await mine.waitFor();
     assert.equal(await mine.getAttribute('aria-pressed'),'true');
     await mine.click();
