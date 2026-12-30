@@ -133,7 +133,7 @@ try{
   await productMode(landing,'智能体').click();
   await landingInput.fill('窄屏根入口草稿');
   await landing.getByRole('button',{name:'查看对话列表',exact:true}).click();
-  await landing.locator('.ac-pinned-surface').click();
+  await landing.locator('.bot-directory-entry .ac-pinned-surface').click();
   await landing.getByLabel('给助手发消息').fill('助手未发草稿');
   await openGoals(landing);
   await landing.getByRole('button',{name:'新建目标',exact:true}).click();
@@ -664,9 +664,9 @@ async function assistantJourney(url: string, scope: string) {
     );
     await page.locator('.ac-collapsed-rail .ac-all-conversations').click();
     const directory=page.getByRole('navigation',{name:'助手列表'});
-    const chooseBot = (label: string | RegExp) => directory.getByRole('button',{name:label}).click();
+    const chooseBot = (label: string | RegExp) => directory.locator('.bot-directory-entry .ac-pinned-surface').and(page.getByRole('button',{name:label})).click();
     const newBot = async (name:string) => {
-      await chooseBot('创建 V2 助手');
+      await directory.getByRole('button',{name:'创建 V2 助手',exact:true}).click();
       const dialog = page.getByRole('dialog',{name:'创建助手'});
       await dialog.getByLabel('助手名称').fill(name);
       const created=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/agent-bot-v2/instances'));
@@ -677,7 +677,11 @@ async function assistantJourney(url: string, scope: string) {
       return name;
     };
     await newBot('独立助手');
-    await chooseBot(/助手\s*V1/);
+    // An assistant without discussion history can be targeted directly, without sending a turn.
+    const emptyHistory = directory.locator('.bot-directory-group').filter({has:page.getByRole('button',{name:/助手\s*V1/})});
+    await emptyHistory.getByRole('button',{name:'新建讨论',exact:true}).click();
+    await page.getByRole('dialog',{name:'深度讨论', exact:true}).waitFor();
+    await page.getByRole('button', {name:'返回主聊', exact:true}).click();
     await page.locator('.bot-main .bot-bar b').filter({hasText:/^助手$/}).waitFor();
     const send = page.getByRole('button', { name: '发送给助手' }),
       input = page.getByLabel('给助手发消息');

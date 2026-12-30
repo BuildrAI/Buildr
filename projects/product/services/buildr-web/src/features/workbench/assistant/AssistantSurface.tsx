@@ -16,7 +16,7 @@ import { useOutbox } from './useOutbox';
 import { observeRead, outage } from './recovery';
 import { AssistantReply, ReadingPreview, type Preview } from './AssistantReply';
 import { copyDraftFile, pastedDraftFile } from './draft-clipboard';
-import { useNewOutput, readTail } from './useNewOutput';
+import { useNewOutput, useWindowFocus, windowFocused, readTail } from './useNewOutput';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -24,7 +24,8 @@ import { Alert, Button, Dropdown, Input } from 'antd';
 import {
   AimOutlined,
   ArrowDownOutlined,
-  MessageOutlined,
+  PlusOutlined,
+  EllipsisOutlined,
   ArrowUpOutlined,
   CloseOutlined,
   CommentOutlined,
@@ -567,26 +568,22 @@ function Assistant({
   const [readingTail, markTail] = useState<number>();
   const area = useContext(AssistantWorkArea);
   const reveal = area?.reveal;
-  const readingChat = active && !focused;
+  const foreground = useWindowFocus();
+  const readingChat = active && !focused && foreground;
   const { showLatest, awayFromBottom, placeUnread, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
     useAssistantFeed(state, readingChat);
   const { observe: observeBot, setReading } = useBotObserver();
   useLayoutEffect(() => {
     if (!botId || !jobsLoaded || !readingChat || preview || awayFromBottom) return;
-    const sync = () => setReading(document.hidden ? '' : botId);
-    sync();
-    document.addEventListener('visibilitychange', sync);
-    return () => {
-      document.removeEventListener('visibilitychange', sync);
-      setReading('');
-    };
+    setReading(botId);
+    return () => setReading('');
   }, [readingChat, botId, jobsLoaded, preview, setReading, awayFromBottom]);
   const displayedTail = events.at(-1)?.seq ?? 0;
   useLayoutEffect(() => {
     if (!botId || !jobsLoaded || !readingChat || preview) return;
     const update = () => {
       const view = scroll.current;
-      if (!view?.clientHeight || document.hidden) return;
+      if (!view?.clientHeight || !windowFocused()) return;
       if (atFeedBottom(view)) observeBot(botId, 0, displayedTail);
       else {
         const alert = events.slice().reverse().find(alertsReader);
@@ -594,11 +591,7 @@ function Assistant({
       }
     };
     const frame = requestAnimationFrame(update);
-    document.addEventListener('visibilitychange', update);
-    return () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener('visibilitychange', update);
-    };
+    return () => cancelAnimationFrame(frame);
   }, [readingChat, botId, displayedTail, events, jobsLoaded, observeBot, preview, scroll, awayFromBottom]);
   const { marker: newOutput, count: newCount } = useNewOutput(
     profile, readingChat, jobsLoaded ? state : undefined, events, awayFromBottom || !!preview, scroll, placeUnread,
@@ -1028,19 +1021,34 @@ function Assistant({
     else returnToChat();
   });
   const history = state.jobs.filter(j=>j.discussion && j.archived);
+  const [menuOpen, setMenuOpen] = useState(false);
   const discussionMenu = [
-    { key: 'new', label: '新建深度讨论', onClick: () => updateViewState(prev=>({...prev,discussionId:'new'})) },
-    ...discussions.map(item => ({ key: item.id, label: item.title.slice(0, 26), children: [
-      { key: 'visit-' + item.id, label: '查看讨论', onClick: () => openTask(item) },
-      { key: 'ask-' + item.id, label: '在主聊提问', onClick: () => startDiscussion({action:'ask', job:item, initial:text}) },
-      ...(!item.discussion?.handedOff && item.phase === 'restored' ? [
-        { key: 'more-' + item.id, label: '带着问题继续讨论', onClick: () => startDiscussion({action:'continue', job:item, initial:text}) },
-        { key: 'execute-' + item.id, label: '交给助手执行', onClick: () => startDiscussion({action:'handoff', job:item, initial:text}) },
-      ] : []),
-      ...(['restored','blocked'].includes(item.phase) ? [
-        { key:'archive-'+item.id, label:'归档讨论', onClick:()=>void control(item,'archive') },
-      ] : []),
-    ]})),
+    { key: 'new', icon: <PlusOutlined aria-hidden />, label: '新建深度讨论', onClick: () => updateViewState(prev=>({...prev,discussionId:'new'})) },
+    ...(discussions.length || history.length ? [{ type: 'divider' as const }] : []),
+    ...discussions.map(item => ({
+      key: item.id,
+      onClick: () => openTask(item),
+      label: <div className="bot-discussion-option">
+        <span title={item.title}>{item.title}</span>
+        <Dropdown trigger={['click']} placement="bottomRight" menu={{onClick: ({domEvent}) => {
+          domEvent.stopPropagation();
+          setMenuOpen(false);
+        }, items: [
+          { key: 'visit-' + item.id, label: '查看讨论', onClick: () => openTask(item) },
+          { key: 'ask-' + item.id, label: '在主聊提问', onClick: () => startDiscussion({action:'ask', job:item, initial:text}) },
+          ...(!item.discussion?.handedOff && item.phase === 'restored' ? [
+            { key: 'more-' + item.id, label: '带着问题继续讨论', onClick: () => startDiscussion({action:'continue', job:item, initial:text}) },
+            { key: 'execute-' + item.id, label: '交给助手执行', onClick: () => startDiscussion({action:'handoff', job:item, initial:text}) },
+          ] : []),
+          ...(['restored','blocked'].includes(item.phase) ? [
+            { key:'archive-'+item.id, label:'归档讨论', onClick:()=>void control(item,'archive') },
+          ] : []),
+        ]}}>
+          <Button type="text" size="small" aria-label="更多讨论操作" icon={<EllipsisOutlined />}
+            onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()} />
+        </Dropdown>
+      </div>,
+    })),
     ...(history.length ? [{key:'history',label:'已归档讨论',children:history.map(item=>({
       key:'history-'+item.id,label:item.title.slice(0,26),onClick:()=>openTask(item),
     }))}] : []),
@@ -1057,8 +1065,8 @@ function Assistant({
               历史加载失败，重试
             </Button>
           )}
-          <Dropdown trigger={['click']} menu={{items: discussionMenu}}>
-            <Button size="small" type="text" disabled={busy} aria-label="深度讨论" title="深度讨论" icon={<MessageOutlined aria-hidden />} />
+          <Dropdown trigger={['click']} placement="bottomRight" open={menuOpen} onOpenChange={setMenuOpen} menu={{items: discussionMenu, className: 'bot-discussion-menu', onClick: () => setMenuOpen(false)}}>
+            <Button type="text" disabled={busy} aria-label="深度讨论" title="深度讨论" icon={<CommentOutlined aria-hidden />} />
           </Dropdown>
           <Button
             type="text"
@@ -1416,7 +1424,7 @@ function Assistant({
       <button type="button" tabIndex={-1} aria-label="关闭讨论遮罩" className="bot-focus-shade" onClick={returnToChat}/>
       <section className="bot-focus-sheet" role="dialog" aria-label="深度讨论">
         <div className="bot-discussion-bar">
-          <span className="bot-discussion-badge"><MessageOutlined /> 深度讨论</span>
+          <span className="bot-discussion-badge"><CommentOutlined /> 深度讨论</span>
           <strong title={selectedDiscussion?.title}>{starting ? '新建讨论' : selectedDiscussion?.title}</strong>
           {selectedDiscussion?.discussion?.handedOff ? <small>已交办</small> : selectedDiscussion && !selectedDiscussion.archived &&
             <Button type="primary" size="small" disabled={busy || selectedDiscussion.phase!=='restored' || !!unconfirmed}
@@ -1425,7 +1433,7 @@ function Assistant({
         </div>
         {!discussion && (unconfirmed || issue || error) && <Alert type="warning" message={unconfirmed?'正在核对上次操作，请勿重复提交。':issue || error}/>}
         {starting ? <>
-          <div className="bot-focus-welcome"><MessageOutlined/><b>想专注聊点什么？</b>
+          <div className="bot-focus-welcome"><CommentOutlined/><b>想专注聊点什么？</b>
             <Select aria-label="讨论工作空间" showSearch optionFilterProp="label" placeholder="选择工作空间" value={selectedSpace}
               disabled={busy} onChange={chooseScope} options={workspaces.map(w=>({value:w.id,label:w.name}))}/>
             {events.some(e=>e.role!=='notice' && !!e.text) && <Dropdown trigger={['click']} menu={{items:events.filter(e=>e.role!=='notice' && !!e.text).slice(-10).reverse().map(e=>({

@@ -102,8 +102,14 @@
   color: var(--soft-primary);
   background: var(--soft-primary-bg, #eaf5ef);
 }
-.bot-directory-rows .bot-directory-discussion {
-  padding: 6px 8px 6px 42px;
+.bot-directory-rows .bot-directory-child {
+  width: calc(100% - 17px);
+  margin-inline-start: 17px;
+  gap: 6px;
+  padding: 5px 9px;
+  line-height: 1.6;
   font-weight: 400;
-  font-size: var(--font-size-body);
+  font-size: var(--font-size-meta);
 }
+.bot-directory-child .anticon { font-size: var(--font-size-body); }
+.bot-directory-rows .bot-directory-new { color: var(--soft-primary, #307e72); }

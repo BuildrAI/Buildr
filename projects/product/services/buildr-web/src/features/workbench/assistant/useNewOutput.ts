@@ -1,5 +1,5 @@
 import { readingBatch, type ReadingBatch } from './feed-pages';
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useSyncExternalStore, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
 import type { State } from './api';
 
@@ -8,6 +8,22 @@ export function readTail(profile: string) {
   const value = readOptionalPreference(key(profile), () => sessionStorage)
     ?? readOptionalPreference('buildr.assistant.dot:' + profile, () => sessionStorage);
   return value && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
+}
+
+function subscribeFocus(sync: () => void) {
+  window.addEventListener('blur', sync);
+  window.addEventListener('focus', sync);
+  document.addEventListener('visibilitychange', sync);
+  return () => {
+    window.removeEventListener('blur', sync);
+    window.removeEventListener('focus', sync);
+    document.removeEventListener('visibilitychange', sync);
+  };
+}
+
+export const windowFocused = () => !document.hidden && document.hasFocus();
+export function useWindowFocus() {
+  return useSyncExternalStore(subscribeFocus, windowFocused);
 }
 
 export function useNewOutput(
@@ -20,18 +36,14 @@ export function useNewOutput(
   const previous = useRef<State | undefined>(undefined);
   useLayoutEffect(() => {
     if (!profile) return;
-    function leave() {
+    if (!active) {
       returning.current = true;
       locate(false);
     }
-    if (!active) return leave();
-    const visibility = () => { if (document.hidden) leave(); };
-    document.addEventListener('visibilitychange', visibility);
-    return () => document.removeEventListener('visibilitychange', visibility);
   }, [profile, active]);
   useLayoutEffect(() => {
     // A retained surface shows its old state before the first successful poll.
-    if (!profile || !state || !active || document.hidden) return;
+    if (!profile || !state || !active || !windowFocused()) return;
     if (returning.current && previous.current === state) return;
     previous.current = state;
     const resumed = returning.current;
@@ -50,7 +62,7 @@ export function useNewOutput(
     const view = scroll.current;
     if (!locating || !active || !view || !batch.marker) return;
     const place = () => {
-      if (!view.clientHeight || document.hidden) return;
+      if (!view.clientHeight || !windowFocused()) return;
       const marker = view.querySelector<HTMLElement>('.bot-new-output');
       if (!marker) return;
       placeUnread(view, marker);

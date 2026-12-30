@@ -1,8 +1,8 @@
 import { sidebarDisclosure } from './assistant-view-state';
 import { advance, type Progress } from './bot-unread';
-import { Fragment, useCallback, createContext, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, createContext, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App, Button, Input, Modal } from 'antd';
-import { RightOutlined, RobotOutlined, PlusOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
+import { CommentOutlined, RightOutlined, RobotOutlined, PlusOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import './bot-list.css';
 import { api } from '../../../api';
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
@@ -241,7 +241,7 @@ export function BotPicker({
           const items = discussions[key] ?? [];
           const {expanded, toggle} = disclosure('bot:' + key);
           const currentTask = active && key === id && expanded ? selected : undefined;
-          return <Fragment key={key}>
+          return <div className="bot-directory-group" key={key}>
           <div className="bot-directory-entry">
           <button
             ref={active && key === id ? current : null}
@@ -264,19 +264,25 @@ export function BotPicker({
               )}
             </span>
           </button>
-          {items.length > 0 && <button type="button" className="bot-directory-toggle"
+          <button type="button" className="bot-directory-toggle"
             title={expanded ? '收起深度讨论' : '展开深度讨论'}
             aria-label={`${title}的深度讨论`} aria-expanded={expanded} onClick={toggle}>
             <RightOutlined rotate={expanded ? 90 : 0}/>
-          </button>}
+          </button>
           </div>
           {expanded && items.map(item => <button key={item.id} type="button"
-            className="ac-pinned-surface bot-directory-discussion" title={item.title}
+            className="ac-pinned-surface bot-directory-child bot-directory-discussion" title={item.title}
             aria-pressed={currentTask === item.id} disabled={busy || blocked}
             onClick={() => enter(key, item.id)}>
+            <CommentOutlined aria-hidden />
             <span className="bot-directory-name">{item.title}</span>
           </button>)}
-          </Fragment>;
+          {expanded && <button type="button" className="ac-pinned-surface bot-directory-child bot-directory-new"
+            aria-pressed={currentTask === 'new'} disabled={busy || blocked}
+            onClick={() => enter(key, 'new')}>
+            <PlusOutlined aria-hidden />新建讨论
+          </button>}
+          </div>;
         })}
       </div>
       {!loaded && failures > 0 && (
