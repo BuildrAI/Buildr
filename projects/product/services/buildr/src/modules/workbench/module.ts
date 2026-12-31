@@ -1,3 +1,7 @@
+import { localPlans, type Plans } from './application/local-plans.ts';
+import { planChat } from './application/plan-chat.ts';
+import { planInputs } from './application/plan-execution.ts';
+import { plansHttp } from './interfaces/local-plans.ts';
 import { botWorkspaceName } from './application/bot-workspace.ts';
 import {botCapacity, scheduledPort} from './application/bot-capacity.ts';
 import { botInstances } from './application/bot-instances.ts';
@@ -77,14 +81,23 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
           .map((entry:any)=>[entry.workspace.id,entry.workspace.description.slice(0,240)]))] as const;
       const limit = botCapacity();
       const connectBot = async () => scheduledPort(await connect(), limit);
+      let plans: Plans;
       const bots = botInstances(dataRoot,(root,id)=>{
         const goals = makeGoals(root,id);
-        return { goals, assistant:createBotV2(id,root,goals,() => [...options[0](),id],connectBot,
+        return { goals, assistant:createBotV2(id,root,goals,() => [...options[0](),id],async () => ({ ...await connectBot(), plans: planChat(plans, id) }),
           () => ({...options[2](),[id]:botWorkspaceName}),
           () => ({...options[3](),[id]:'仅处理通用调研、助手目标管理和回执汇总，不能代查其他工作空间。'})) };
       });
-      return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: { ...application,bots } }, contributions: {
-        http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development), botInstancesHttp(bots)],
+      plans = localPlans(dataRoot, bots, options[2], connectBot, planInputs(
+        scope => requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(scope),
+        root => tasks.list(root, { status: 'open', pageSize: '100' })));
+      const background = { ...bots,
+        start() { bots.start(); plans.start(); },
+        stop() { plans.stop(); bots.stop(); },
+        async drain() { await Promise.all([plans.drain(), bots.drain()]); },
+      };
+      return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: { ...application,bots: background } }, contributions: {
+        http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development), botInstancesHttp(bots), plansHttp(plans, bots)],
         cli: [...createWorkbenchCliContributions(application), developmentWorkbenchCli(development, verifyWebOrigin)],
       } });
     },

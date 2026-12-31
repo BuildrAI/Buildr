@@ -7,7 +7,7 @@ export function assistantInitial(name: string) {
   return first ? first + (characters.next().value?.segment ?? '') : '助手';
 }
 
-export type AssistantWorkbenchTab = 'goals' | 'tasks';
+export type AssistantWorkbenchTab = 'goals' | 'tasks' | 'plans';
 
 export type AssistantThreadRef = {
   workspaceId: string;
@@ -72,7 +72,7 @@ export function parseAssistantViewState(
     if (!parsed || typeof parsed !== 'object') {
       return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
     }
-    const tab: AssistantWorkbenchTab = parsed.tab === 'tasks' ? 'tasks' : 'goals';
+    const tab: AssistantWorkbenchTab = parsed.tab === 'plans' ? 'plans' : parsed.tab === 'tasks' ? 'tasks' : 'goals';
     const taskId = nonEmptyString(parsed.taskId);
     const goalId = nonEmptyString(parsed.goalId);
     const thread = taskId ? parseThread(parsed.thread) : undefined;

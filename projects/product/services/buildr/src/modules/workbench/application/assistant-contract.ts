@@ -11,6 +11,7 @@ import { workTaskId } from './development-workbench.ts';
 export type Goals = ReturnType<typeof createDevelopmentWorkbench>;
 export const activityPriority = ['answer', 'thinking', 'decision', 'report', 'check'] as const;
 export type AssistantPort = {
+  plans?: import('./plan-chat.ts').PlanChat;
   activity?: (phase: typeof activityPriority[number]) => () => void;
   windows?: ReturnType<typeof assistantWindows>;
   catalog(): Promise<{ models: CatalogModel[] }>;

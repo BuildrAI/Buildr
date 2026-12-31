@@ -1,3 +1,4 @@
+import { usePlans } from '../plans/Plans';
 import { discussionKey, openKey, receiptView } from './operations';
 import { DiscussionActions } from './DiscussionActions';
 import { DiscussionHeader } from './DiscussionHeader';
@@ -603,6 +604,7 @@ function Assistant({
     setReading(botId);
     return () => setReading('');
   }, [readingChat, botId, jobsLoaded, preview, setReading, awayFromBottom]);
+  const plans = usePlans(botId, !!botId && active && (tab === 'plans' || events.some(event=>event.planIds?.length)));
   const displayedTail = events.at(-1)?.seq ?? 0;
   useLayoutEffect(() => {
     if (!botId || !jobsLoaded || !readingChat || preview) return;
@@ -1248,7 +1250,7 @@ function Assistant({
                   )}
                   <div className="bubble-content">
                     {event.role === 'assistant' ? <AssistantReply event={event} open={showReading} /> : event.role === 'notice' ? <span role="status">
-                      {!event.confirmation && <strong className="bot-warning">请注意：</strong>}{event.noticeSummary ?? event.text}
+                      {!event.confirmation && !event.planIds && <strong className="bot-warning">请注意：</strong>}{event.noticeSummary ?? event.text}
                       {!event.confirmation && event.task && state.jobs.some(j => j.id === event.task) ? (
                         <Button type="link" size="small" onClick={() => openTask(state.jobs.find(j => j.id === event.task))}>查看任务</Button>
                       ) : !event.confirmation && event.goal && (
@@ -1256,6 +1258,7 @@ function Assistant({
                       )}
                     </span> : event.text}
                   </div>
+                  {event.planIds && plans.cards(event.planIds)}
                   {event.discussionHandoff && <DiscussionSummary event={event} open={showDiscussion} />}
                   {event.attachments?.length ? (
                     <MessageAttachments messageId={event.id} attachments={event.attachments} />
@@ -1566,6 +1569,7 @@ function Assistant({
   const mainPane = (
     <section className="bot-main">
       {mainHeader}
+      {plans.drawer}
       <div className="bot-focus-host">
         {chatContent}
         {discussionLayer}
@@ -1659,7 +1663,9 @@ function Assistant({
           任务
           {waitingTaskCount > 0 && <small>{waitingTaskCount}</small>}
         </button>
+        <button type="button" role="tab" aria-selected={tab === 'plans'} onClick={() => switchTab('plans')}>计划</button>
       </div></>}
+      {tab === 'plans' && <div className="bot-workbench-body" role="tabpanel" aria-label="计划">{plans.list}</div>}
       <div className="bot-workbench-body" hidden={tab !== 'goals'} role="tabpanel" aria-label="目标">
         <GoalPanel
           visible={panelVisible && tab === 'goals'}

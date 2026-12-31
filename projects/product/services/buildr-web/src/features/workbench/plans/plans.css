@@ -1,0 +1,211 @@
+.plans-page {
+  grid-area: 2/2;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--soft-surface, #fff);
+  padding: 8px clamp(10px, 4vw, 64px) 20px;
+  z-index: 1;
+}
+.plans-page .plan-return {
+  align-self: flex-start;
+  margin-inline-start: -10px;
+}
+.plans-page .plans-list {
+  max-width: 1000px;
+  align-self: center;
+  width: 100%;
+}
+.plans-list,
+.plans-form {
+  color: var(--soft-ink, #26342e);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  font-size: var(--font-size-body);
+  line-height: 1.55;
+}
+.bot-panel .plans-list {
+  padding: 16px;
+  overflow: hidden;
+}
+.plans-toolbar,
+.plans-filter,
+.plans-footer,
+.plan-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.plans-footer {
+  justify-content: flex-end;
+}
+.plans-toolbar h2,
+.plans-form :is(h3, h4) {
+  margin: 0;
+}
+.plans-filter {
+  gap: 6px 18px;
+  border-bottom: 1px solid var(--soft-line, #e4eae6);
+  padding-bottom: 8px;
+}
+.plans-filter button,
+.plan-main {
+  font: inherit;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  padding: 6px 0;
+}
+.plans-filter button[aria-pressed='true'] {
+  color: var(--soft-accent, #147563);
+  font-weight: 600;
+  box-shadow: 0 2px currentColor;
+}
+.plans-filter .ant-select {
+  margin-inline-start: auto;
+  width: 150px;
+}
+.plans-scroll {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.plans-scroll h4 {
+  margin: 14px 0 2px;
+  color: var(--soft-muted, #65736e);
+  font-size: var(--font-size-secondary);
+}
+.plan-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--soft-line, #e4eae6);
+  overflow-wrap: anywhere;
+}
+.plan-row:hover,
+.plan-summary {
+  background: var(--soft-sidebar, #f5f8f7);
+}
+.plan-main {
+  display: flex;
+  flex: 1 1 170px;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.plan-icon,
+.plans-empty > .anticon {
+  color: #187660;
+  background: #e6f5f0;
+  padding: 10px;
+  border-radius: 10px;
+  font-size: var(--icon-size-navigation);
+  display: inline-flex;
+}
+.plan-icon.due {
+  color: #a5640c;
+  background: #fff4df;
+}
+.plan-card {
+  margin-block: 8px;
+  background: var(--soft-surface, #fff);
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--soft-line, #dde5e1);
+  color: var(--soft-ink, #26342e);
+  white-space: normal;
+}
+.plan-owner {
+  max-width: 28%;
+  font-size: var(--font-size-secondary);
+  color: var(--soft-muted, #65736e);
+}
+.plan-main small,
+.plans-form small,
+.plans-empty,
+.plan-run details {
+  display: block;
+  color: var(--soft-muted, #65736e);
+  font-size: var(--font-size-secondary);
+}
+.plan-row [data-result='failed'],
+.plan-run [data-result='failed'],
+.plan-row [data-result='unknown'],
+.plan-run [data-result='unknown'] {
+  color: #b53a28;
+}
+.plans-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  padding: 48px 10px;
+}
+.plans-empty strong {
+  font-size: var(--font-size-subheading);
+  color: var(--soft-ink, #26342e);
+}
+.plans-form {
+  gap: 18px;
+  overflow-wrap: anywhere;
+}
+.plans-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 500;
+}
+.plans-form label > * {
+  font-weight: 400;
+  max-width: 100%;
+  min-width: 0;
+}
+.plans-form input:not(.ant-input, .ant-select-selection-search-input) {
+  font: inherit;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--soft-line, #dde5e1);
+  background: var(--soft-surface, #fff);
+  color: inherit;
+}
+.plan-summary {
+  font-size: var(--font-size-secondary);
+  padding: 12px;
+  border-radius: 10px;
+}
+.plan-run {
+  padding-block: 0 14px;
+  border-bottom: 1px solid var(--soft-line, #e4eae6);
+}
+.plan-run small,
+.plan-run details {
+  margin-top: 6px;
+}
+.plan-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+}
+@media (max-width: 760px) {
+  .plans-page {
+    grid-column: 1/-1;
+    z-index: 26;
+  }
+  .plans-filter .ant-select {
+    margin-inline-start: 0;
+  }
+  .plan-icon {
+    display: none;
+  }
+}

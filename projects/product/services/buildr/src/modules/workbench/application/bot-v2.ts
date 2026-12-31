@@ -368,6 +368,23 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   }
   return {
     ...app,
+    planNotice(run: import('../domain/local-plans.ts').PlanRun) {
+      if (run.plan.owner !== instance) throw Error('助手不匹配。');
+      execution.planNotice(run);
+      changed();
+    },
+    planResult(run: import('../domain/local-plans.ts').PlanRun) {
+      if (run.plan.owner !== instance || !run.goal || !run.plan.model || !run.plan.scope) throw Error('助手计划不匹配。');
+      const ok = run.state === 'success';
+      // A sealed, conversation-free receipt. A plan never enters the full-access worker queue.
+      execution.planJob({ id: run.id, version: 0, goal: run.goal, goalRevision: 1, title: run.plan.name,
+        scope: run.plan.scope, selection: run.plan.model, assistant: run.plan.model, review: true,
+        prompt: run.plan.instruction, request: run.id, phase: ok ? 'delivered' : 'blocked', result: run.summary,
+        detail: run.summary, archived: true, sealed: true, readOnlyRun: run.id, sources: [], requests: [], links: [],
+        updated: Date.now(), lastSequence: 0, closings: 0, attempts: 1, failures: ok ? 0 : 1 });
+      goals.update(run.goal, { expectedRevision: 1, status: ok ? 'completed' : 'abandoned', result: { summary: run.summary } });
+      changed();
+    },
     view(before?: number) {
       const state = app.view(before);
       if (state.pending && running) reconcileDelivery();

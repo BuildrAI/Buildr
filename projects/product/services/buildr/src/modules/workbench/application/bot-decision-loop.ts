@@ -29,7 +29,7 @@ export function decisionLoop(instance: string, store: AssistantStore, signal: Ab
     if (
       !batch ||
       !canSteer ||
-      batch.some((e) => e.lastError || e.retryAt || e.input?.attachmentIds || e.operation)
+      batch.some((e) => e.planRequest || e.lastError || e.retryAt || e.input?.attachmentIds || e.operation)
     )
       return session.startTurn(start, input);
     const original = batch.length;

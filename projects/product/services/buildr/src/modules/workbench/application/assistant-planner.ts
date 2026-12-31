@@ -330,7 +330,7 @@ async function processWork(
   const relay = events.filter(e => (e.relay ?? e.id) === (head.relay ?? head.id));
   const compatible = batchOf(events);
   const safe = !events.slice(compatible.length).some(e => e.relay && e.relay === compatible.at(-1)?.relay) &&
-    compatible.every(e => !e.input?.attachmentIds && !e.operation && !e.inFlight && !e.steering && !e.control && !e.lastError && !e.retryAt);
+    compatible.every(e => !e.planRequest && !e.input?.attachmentIds && !e.operation && !e.inFlight && !e.steering && !e.control && !e.lastError && !e.retryAt);
   const batch = safe ? compatible : relay,
     first = batch[0]!,
     input = first.input!;
@@ -371,6 +371,21 @@ async function processWork(
     if (localOnly(input)) return;
     port.onDecision?.(batch);
     const decision = context(store, goals, batch, model, later, names, windows, descriptions, answer);
+    if (first.planRequest) {
+      requireThat(port.plans && batch.length === 1 && !first.steering && !first.operation && input.mode === 'auto', '请单独核对计划请求。');
+      const chat = port.plans(input);
+      const generated = await generate(checkpoint(port, store, stamp, batch), model, input.assistant, 'decision',
+        () => fitHistory(decision.data, modelBudget(model), () => chat.prompt + payload(decision.data)));
+      const note: Partial<Event> & { text: string } = { visible: true, confirmation: true, text: '', quoteId: first.id };
+      requireThat(store.currentInput(first), '收到新的要求，请重新核对计划。', 409);
+      const saved = store.batch(stamp, batch, true, () => {
+        try { Object.assign(note, chat.apply(jsonResult(generated.raw))); }
+        catch (error) { note.text = diagnostic(error); note.confirmation = false; }
+        return [];
+      }, note);
+      requireThat(saved, '计划请求上下文已变化，请核对原记录。', 409);
+      return;
+    }
     const continuous = store.lane === 'decision' && !decision.imageDataUrls.length;
     const simple = continuous && input.mode === 'auto' && input.catalog && input.executor &&
       batch.length === 1 && !later.length && !first.lastError && !first.operation &&

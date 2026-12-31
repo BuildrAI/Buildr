@@ -7,6 +7,7 @@ import type { WorkTask } from '../pages/DevelopmentWorkbenchPage';
 
 export type Reading = {title:string;path?:string;after?:string;dense?:boolean;markdown?:string};
 export type Message = {
+  planIds?: string[];
   visible?: boolean;
   userQuestion?: 'decision' | 'clarification';
   confirmation?: boolean;

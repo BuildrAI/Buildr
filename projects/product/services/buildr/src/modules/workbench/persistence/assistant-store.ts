@@ -547,6 +547,20 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         if (event.task===task && event.quoteId===source && event.role==='notice') return event.text;
       });
     },
+    planNotice(run: import('../domain/local-plans.ts').PlanRun) {
+      use(true, db => {
+        const id = `plan:${run.id}`;
+        const label = run.state !== 'success' ? '计划异常' : run.plan.mode === 'due' ? '计划提醒' : '计划汇报';
+        append(db, { id, role: 'notice', visible: true, planIds: [run.plan.id], goal: run.goal,
+          text: `${label} · ${run.plan.name}\n${run.summary}` });
+        const saved = decode<Event>(db.prepare('SELECT body FROM messages WHERE id=?').get(id)!);
+        requireThat(saved.visible && saved.planIds?.[0] === run.plan.id, '无法确认计划汇报。');
+      });
+    },
+    planJob(job: Job) {
+      requireThat(job.archived && job.sealed && !job.conversation && job.readOnlyRun === job.id, '计划任务不能转入执行队列。');
+      use(true, db => save(db, job));
+    },
     restoreResult(message: string, goal: string, text: string, confirmation: boolean) {
       use(true, db => append(db, { id: `restore:${message}`, role: 'notice', visible: true, confirmation, goal, text, quoteId: message }));
     },

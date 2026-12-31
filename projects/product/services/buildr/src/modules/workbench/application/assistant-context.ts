@@ -46,7 +46,7 @@ export function batchOf(inbox: Event[]) {
     const input = event.input!;
     if (
       batch.length &&
-      (event.operation || inbox[0]!.operation || input.discussion || first.discussion || input.replyTo ||
+      (event.planRequest || inbox[0]!.planRequest || event.operation || inbox[0]!.operation || input.discussion || first.discussion || input.replyTo ||
         first.replyTo ||
         batch.length === 8 ||
         size + bytes(input.text) > 36000 ||

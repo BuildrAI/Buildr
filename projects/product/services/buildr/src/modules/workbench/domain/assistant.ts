@@ -50,6 +50,8 @@ export type WorkControl = {
 export const workOperations = ['cancelTask', 'cancelGoal', 'cancelTaskAndContinue', 'cancelGoalAndContinue',
   'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
 export type Event = {
+  planIds?: string[];
+  planRequest?: boolean;
   operation?: typeof workOperations[number];
   visible?: boolean;
   userQuestion?: 'decision' | 'clarification';
