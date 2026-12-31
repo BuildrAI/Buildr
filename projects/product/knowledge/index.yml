@@ -84,11 +84,11 @@ documentSections:
       - location: scope
         path: knowledge/docs/architecture/agent-bot-v2.md
         title: "Agent Bot V2：从一段主聊到多项工作的产品与架构"
-        summary: "从一场深度讨论到多项执行，理解 Goal Loop、双队列、原生会话、工具隔离与异常恢复。"
+        summary: "从助手独立工作空间到跨空间执行，理解一轮只读检索、Goal Loop、双队列、双答复出口与恢复。"
       - location: scope
         path: knowledge/docs/flows/agent-bot-v2-review.md
         title: "Agent Bot V2：收到执行回执后，复核什么？"
-        summary: "用两个端的导出入口说明回执、单项与整体复核、补查、汇报及验收的区别。"
+        summary: "以多端调查和批量归档说明自主补证、历史待决定纠正、真实授权与验收边界。"
       - location: scope
         path: knowledge/docs/architecture/agent-bot-v2-queues.md
         title: "Agent Bot V2：双队列与有序转述，谁在等谁？"
@@ -948,7 +948,7 @@ artifacts:
     kind: document
     path: knowledge/docs/flows/development-bot-handoff.md
     objects: [bot-development-mode]
-    sources: [assistant-product-spec, assistant-discussion, assistant-planning, assistant-model-selection, model-single-generation-source, antigravity-model-source, assistant-window-input, workbench-session-continuity-spec, development-workbench-application, assistant-coordination, assistant-surface, bot-handoff-delivery-spec]
+    sources: [assistant-product-spec, assistant-discussion, assistant-planning, assistant-model-selection, model-single-generation-source, antigravity-model-source, assistant-window-input, workbench-session-continuity-spec, development-workbench-application, assistant-coordination, assistant-surface, bot-handoff-delivery-spec, bot-v2-scheduler, bot-v2-review]
   - id: agent-bot-v2-flow
     title: Agent Bot V2：交办后改口，助手怎样接着做？
     kind: document
@@ -960,13 +960,13 @@ artifacts:
     kind: document
     path: knowledge/docs/architecture/agent-bot-v2.md
     objects: [bot-development-mode]
-    sources: [bot-v2-spec, assistant-product-spec, bot-v2-scheduler, bot-v2-sessions, assistant-planning, assistant-model-selection, bot-v2-thread, bot-v2-guard, assistant-discussion, assistant-context, bot-v2-decision-loop, bot-v2-store, bot-v2-review, assistant-archive]
+    sources: [bot-v2-spec, assistant-product-spec, bot-v2-scheduler, bot-v2-sessions, assistant-planning, assistant-model-selection, bot-v2-thread, bot-v2-guard, assistant-discussion, assistant-context, bot-v2-decision-loop, bot-v2-store, bot-v2-review, assistant-archive, assistant-coordination]
   - id: agent-bot-v2-review
     title: Agent Bot V2：收到执行回执后，复核什么？
     kind: document
     path: knowledge/docs/flows/agent-bot-v2-review.md
     objects: [bot-development-mode]
-    sources: [assistant-product-spec, bot-v2-spec, assistant-coordination, bot-v2-receipts, bot-v2-review, assistant-surface, bot-v2-decision-loop, assistant-archive]
+    sources: [assistant-product-spec, bot-v2-spec, assistant-coordination, bot-v2-receipts, bot-v2-review, assistant-surface, bot-v2-decision-loop, assistant-archive, assistant-planning, bot-v2-store]
   - id: agent-bot-v2-queues
     title: Agent Bot V2：双队列与有序转述，谁在等谁？
     kind: document

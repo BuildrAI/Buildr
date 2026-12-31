@@ -20,8 +20,8 @@
 | 怎样接续工作、判断成果并保留方法？ | [从讨论到交付](architecture/task-system.md) · [技能（Skill）体系](architecture/buildr-skill-system.md) · [知识维护](architecture/knowledge-maintenance.md) |
 | 普通对话和助手怎么选？什么时候自己接手，什么时候交出去？ | [Buildr Agent Bot：一个助手，多个目标](flows/development-bot-handoff.md) |
 | 怎样进入深度讨论？什么会回到主聊？交办后怎么改口？ | [Agent Bot V2：交办后改口，助手怎样接着做？](flows/agent-bot-v2.md) |
-| 一场讨论怎样交给多个执行者？Goal Loop 如何持续推进？ | [Agent Bot V2：从一段主聊到多项工作的产品与架构](architecture/agent-bot-v2.md) |
-| 执行已结束，为什么还显示核对中？ | [Agent Bot V2：收到执行回执后，复核什么？](flows/agent-bot-v2-review.md) |
+| 助手在哪里工作？如何检索已有目标、跨空间分工并汇总答复？ | [Agent Bot V2：从一段主聊到多项工作的产品与架构](architecture/agent-bot-v2.md) |
+| 执行已结束，为什么还显示核对中？批量归档时谁来补证？ | [Agent Bot V2：收到执行回执后，复核什么？](flows/agent-bot-v2-review.md) |
 | 为什么助手可以一边答复一边推进？类全双工有哪些限制？ | [Agent Bot V2：双队列与有序转述，谁在等谁？](architecture/agent-bot-v2-queues.md) |
 | 追加后怎样确认原轮和授权？ | [Agent Bot V2：原生 Agent Session 与 Steer 追加，谁来校验权限和版本？](architecture/agent-bot-v2-sessions.md) |
 | 怎样管理外部系统账号并执行专业操作？ | [外部系统连接](architecture/external-connections.md) |
