@@ -320,6 +320,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           if (oldPhase !== latest.phase || latest.phase === 'delivered') syncJobs(latest.goal);
         }
         if (
+          (latest.phase === 'queued' && !!latest.handoffRun) ||
           latest.phase === 'unknown' ||
           latest.phase === 'sending' ||
           latest.missingSince ||

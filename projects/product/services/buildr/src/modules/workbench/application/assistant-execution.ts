@@ -1,8 +1,9 @@
+import { checkBinding, runModel } from './assistant-model.ts';
 import { discussionTitle } from './assistant-discussion.ts';
 import { idleDeadline } from '../domain/assistant.ts';
 import { afterStop, finishCleanup, holdCleanup } from './assistant-cancel-cleanup.ts';
 import { blocksGoal, reconsider } from '../domain/assistant.ts';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ConversationView } from '@buildr-ai/buildr-harness';
 import type { Job } from './assistant-contract.ts';
 import { choice, diagnostic, requireThat } from './assistant-contract.ts';
@@ -40,7 +41,19 @@ function observe(job: Job, view: ConversationView) {
     job.taskDelivery = undefined;
     job.waitingFor = undefined;
   }
+  const proposed = job.proposedTurn;
+  if (proposed && proposed.run === job.run && view.entries.some(e => e.runId === view.run?.id && e.sequence > proposed.after && e.role === 'user' &&
+    e.kind === 'message' && !e.subagent && e.status !== 'failed' && e.status !== 'unknown' &&
+    createHash('sha256').update(e.text).digest('hex') === proposed.textDigest)) {
+    if (runModel(view, proposed.binding)?.matches && view.run?.accepted) {
+      job.binding = proposed.binding;
+      job.selection = proposed.binding.selection;
+      job.proposedTurn = undefined;
+    }
+  }
+  if (job.run !== view.run?.id && view.run?.accepted) job.proposedTurn = undefined;
   job.run = view.run?.id;
+  if (job.discussion) job.modelEvidence = runModel(view, job.binding);
   if (job.cleanup) job.cleanup.observedTool ||= view.entries.some(e => e.runId === job.cleanup?.run && e.kind === 'tool');
   job.requests = view.requests.map(request => {
     if (request.kind !== 'question' || request.workspaceId !== job.scope || request.conversationId !== view.id) return request;
@@ -95,6 +108,8 @@ function receipt(store: AssistantStore, job: Job, view: ConversationView) {
     job.cleanup.run = view.run.id;
   }
   observe(job, view);
+  job.modelEvidence = runModel(view, job.binding);
+  job.handoffRun = undefined;
   job.acceptedAction = { kind: job.supplement ? 'supplement' : job.priorRequest ? 'continue' : 'start', run: job.run };
   job.runRequests = [...new Set([...(job.runRequests ?? []), job.request])];
   job.reviewBasis = job.reviewIssue = undefined;
@@ -153,6 +168,7 @@ async function send(host: Host, job: Job) {
   } = host;
   const model = choice((await port.catalog()).models, job.selection);
   requireThat(job.selection.connection && host.scopes().includes(job.scope), '工作空间或执行组合不可用。');
+  if (job.binding) await checkBinding(port, model, job.binding);
   const current = job.conversation ? bound(job, await c.read(job.scope, job.conversation)) : undefined;
   function stale(issue: NonNullable<Job['reviewIssue']>) {
     if (reconsider(job, issue)) {
@@ -176,9 +192,33 @@ async function send(host: Host, job: Job) {
       job.run === current.run.id && !current.entries.some((e) => e.sequence > job.lastSequence && e.role === 'user'),
       '用户已直接介入执行或原轮已变化，未追加旧决定。',
     );
+    // A supplement has no model parameters. Never send a switch to the old owner.
+    const switching = job.binding && !runModel(current, job.binding)?.matches;
+    if (switching && active(current)) {
+      requireThat(job.handoffRun === current.run.id && !current.stopRequest && !current.run.stopRequested &&
+        ['running','starting','completed','tools-active'].includes(current.run.status), '原执行尚未安全结束，未向旧模型追加。', 409);
+      const detail = `等待原执行和工具结束，再由 ${model.modelId} 接续。`;
+      if (job.detail !== detail) {
+        job.detail = detail;
+        store.save(job);
+      }
+      return;
+    }
+    if (switching && job.handoffRun) requireThat(current.run.status === 'completed' && current.run.accepted &&
+      !current.stopRequest && !current.run.stopRequested && (!current.run.executionState || current.run.executionState === 'ended'),
+      '原轮未确认完成，已保留换模要求。', 409);
     requireThat(!active(current) || current.run.status === 'running', '还有未结束的工具或保留轮，未另开执行。');
     job.supplement = current.run.status === 'running';
-    if (!job.supplement && job.priorRequest && !store.receipt(job, current.run.id)) {
+    if (job.handoffRun && !job.supplement && !job.discussion) {
+      requireThat(!current.archived && current.run.id === job.handoffRun, '原执行归属已变化，未送出换模要求。', 409);
+      const prior = store.receipt(job, current.run.id);
+      if (!prior) {
+        job.revision = current.revision;
+        await collect(host, job, current, current.run.id, true);
+        return;
+      }
+      requireThat(prior.status === 'completed', '原轮没有有效回执，未自动换模。', 409);
+    } else if (!job.supplement && job.priorRequest && !job.discussion && !store.receipt(job, current.run.id)) {
       // The prior run finished after planning. Reconsider, rather than sending a stale continuation.
       job.phase = 'checking';
       job.detail = '原轮已结束，先核对最新结果和补充要求。';
@@ -241,6 +281,7 @@ async function send(host: Host, job: Job) {
     model: model.modelId,
     modelAccountId: model.accountId,
     modelAccountIdentity: model.accountIdentity,
+    ...(job.binding && { modelAccountRevision: model.accountRevision }),
     serviceTier: job.selection.serviceTier,
     reasoningEffort: job.selection.effort,
     connectionId: job.selection.connection,
@@ -557,6 +598,15 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
       return;
     }
     if (job.discussion && !job.stopping) {
+      if (!active(view) && job.binding && !job.proposedTurn && runModel(view, job.binding)?.matches === false) {
+        if (job.phase !== 'blocked' || view.revision !== job.revision) {
+          observe(job, view);
+          job.phase = 'blocked';
+          job.detail = '讨论实际执行与指定模型不符，请核对原会话。';
+          store.save(job);
+        }
+        return;
+      }
       const phase = active(view) || view.pendingSend || view.requests.length ? 'running' : 'restored';
       if (job.revision !== view.revision || job.phase !== phase || job.title !== discussionTitle(job, view)) {
         observe(job, view);
@@ -586,6 +636,11 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
     const changed = view.revision !== job.revision && !release;
     const previousRun = job.run;
     const direct = observe(job, view);
+    if (!job.priorRequest) job.modelEvidence = runModel(view, job.binding);
+    if (job.modelEvidence?.matches === false && !active(view) && !job.stopping) {
+      if (job.phase !== 'blocked' || changed) report(store, job, '实际执行模型或账号与指定绑定不符，未确认交付。');
+      return;
+    }
     if (job.stopping && (previousRun !== run.id || direct)) {
       job.stopping = undefined;
       job.stopContext = undefined;

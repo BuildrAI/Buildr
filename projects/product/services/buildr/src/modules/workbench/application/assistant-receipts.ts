@@ -97,7 +97,7 @@ export async function collect(
     reply.finalReply.trim();
   if (current) {
     if (store.lane === "execution") rememberRelease(job, view);
-    job.phase = "checking";
+    job.phase = valid && prior && job.handoffRun === runId ? "queued" : "checking";
     job.checkedRun = undefined;
     job.result = reply.finalReply;
     job.detail = valid
@@ -107,6 +107,7 @@ export async function collect(
   const request = prior ? (job.priorRequest ?? job.request) : job.request;
   return store.collect(job, {
     receivedAt: new Date().toISOString(),
+    modelEvidence: job.modelEvidence?.run === runId ? job.modelEvidence : undefined,
     workspaceName: job.workspaceName,
     task: job.id,
     goal: job.goal,

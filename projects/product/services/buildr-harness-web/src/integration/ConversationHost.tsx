@@ -39,6 +39,10 @@ export type HarnessConversationHost = {
     historyDisclosure?: {expanded: boolean; toggle(): void};
     renderEntries?(open: () => void, compact?: boolean): ReactNode;
     content: ReactNode; active: boolean; open(): void; dismiss(): void;
+    /** Resolve an explicit target for this managed turn, without sending or replacing its content. */
+    resolveTurn?(conversation: ConversationView, input: {text:string; model:string; account:string; identity:string;
+      connection:string; tier?:string; effort?:string}): Promise<undefined | {model:string; modelAccountId:string;
+        modelAccountIdentity:string; connectionId:string; serviceTier?:string; reasoningEffort?:string}>;
     separate(workspaceId: string, conversationId: string): boolean;
     /** A managed thread may supply its own navigation instead of the ordinary title. */
     thread?: { workspaceId: string; conversationId: string; primaryWidth?: number; heading?: ReactNode };

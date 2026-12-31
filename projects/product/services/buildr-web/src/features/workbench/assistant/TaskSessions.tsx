@@ -20,8 +20,13 @@ function highlighted(text: string, terms: string[]) {
 }
 
 function TaskName({ job, terms = [] }: { job: Job; terms?: string[] }) {
+  const execution = job.modelEvidence;
+  const title = [job.title, job.requestedModel && `指定：${job.requestedModel.name}`, `绑定：${job.model}`,
+    job.verificationModel && `独立验证：${job.verificationModel}`,
+    execution && `最近执行：${execution.actual ?? '未确认'} · ${execution.account ?? '来源未确认'} · ${execution.connection ?? '连接未确认'}`,
+    execution?.matches === false && '执行与指定不符'].filter(Boolean).join('\n');
   return <>
-    <strong title={job.title}>{job.review ? '复核 · ' : ''}{highlighted(job.title, terms)}</strong>
+    <strong title={title}>{job.review ? '复核 · ' : ''}{highlighted(job.title, terms)}</strong>
     {job.discussion && <BulbOutlined className="bot-task-bulb" aria-label="深度讨论" title="深度讨论" />}
   </>;
 }

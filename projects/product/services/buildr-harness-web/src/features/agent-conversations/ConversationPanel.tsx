@@ -255,9 +255,9 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const selectedSourceModel=context.modelCatalog.find(model=>model.accountId===effectiveAccountId&&model.modelId===choice.model&&(!choice.modelAccountIdentity||model.accountIdentity===choice.modelAccountIdentity));
   const effectiveModel=choice.model;
   const effectiveModelLabel=selectedSourceModel?.label||selectedConversationModel(connection,effectiveModel)?.label||effectiveModel||'默认模型';
-  const targetChangesFor=(value:ConversationView|null|undefined)=>{
+  const targetChangesFor=(value:ConversationView|null|undefined, target={...choice,model:effectiveModel})=>{
     const participant=value?latestConversationParticipant(value):undefined;
-    return executionTargetChanges(value?.run,participant?.connectionId,{...choice,model:effectiveModel},{
+    return executionTargetChanges(value?.run,participant?.connectionId,target,{
       connections:context.connections,
       catalog:context.modelCatalog,
       participantModel:participant?.model,
@@ -652,7 +652,16 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
         }
         if(!await refreshLatest())return;
       }
-      const route=conversationSendRoute(current,executionChangedFor(current),show);
+      const surface=composition.workSurface;
+      const resolved=!show&&!continueRunId&&!waitingHandoff&&sendText.trim()&&surface?.active&&surface.resolveTurn&&current.run&&
+        current.assistantManaged&&selectedSourceModel ? await surface.resolveTurn(current,{
+          text:sendText, model:selectedSourceModel.modelId, account:selectedSourceModel.accountId, identity:selectedSourceModel.accountIdentity,
+          connection:choice.connectionId, tier:choice.serviceTier, effort:choice.reasoningEffort,
+        }) : undefined;
+      if(activeSend.current!==operation||!context.isSelectionCurrent(operation.selection)||editVersion!==draftEditVersion.current)return;
+      const changed=resolved?targetChangesFor(current,{...choice,...resolved}).changed:executionChangedFor(current);
+      if(resolved&&changed&&(current.pendingSend||current.requests.length||current.run?.status==='unknown'))throw new Error('原执行有待处理或未知结果，请先核对。');
+      const route=conversationSendRoute(current,changed,show);
       if(route==='pending'&&!continueRunId)throw new Error('原轮仍在等待回答或授权，请在原卡片处理；输入已保留，不会另开会话。');
       if(!show&&!continueRunId){
         if(route==='unavailable')throw new Error('原轮暂不能接收追加消息，请稍后核对；输入已保留，不会另开会话。');
@@ -697,7 +706,13 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       operation.selection={...operation.selection,scope:{workspaceId:current.workspaceId,conversationId:current.id}};
       if(activeSend.current!==operation||!context.isSelectionCurrent(operation.selection))return;
       let input:SendDraft={expectedRevision:current.revision,connectionId:choice.connectionId,modelAccountId:choice.modelAccountId,modelAccountRevision:choice.modelAccountRevision??selectedSourceModel?.accountRevision,modelAccountIdentity:choice.modelAccountIdentity,model:choice.model,serviceTier:choice.serviceTier,reasoningEffort:choice.reasoningEffort,skipHandoffSummary:skipSummary,permissionMode,...(waitingHandoff?{waitingHandoff}:{}),...(continueRunId?{continueRunId}:{}),text:continueRunId?'':skipSummary&&!sendText.trim()&&!requestImages.length?'继续当前工作。':sendText,attachmentIds:requestImages.map(item=>item.id) as NonNullable<SendDraft['attachmentIds']>};
-      const recovery:ConversationSendRecovery={enabled:!show&&!continueRunId&&!waitingHandoff&&!executionLocked(current.run),used:false};
+      if(resolved)input={...input,connectionId:resolved.connectionId,model:resolved.model,modelAccountId:resolved.modelAccountId,
+        modelAccountIdentity:resolved.modelAccountIdentity,modelAccountRevision:undefined,serviceTier:resolved.serviceTier,reasoningEffort:resolved.reasoningEffort};
+      if(resolved&&changed&&executionLocked(current.run)){
+        await queue(current,input);
+        return;
+      }
+      const recovery:ConversationSendRecovery={enabled:!resolved&&!show&&!continueRunId&&!waitingHandoff&&!executionLocked(current.run),used:false};
       if(!show&&!continueRunId&&!waitingHandoff){
         // Ordinary sends are validated and admitted atomically by the server.
         // The preview endpoint is reserved for an explicit inspection.
@@ -726,7 +741,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
         });
         if(!submitted?.value)return;
         context.apply(submitted.value.conversation,submitted.conversation.revision);
-        setChoices(previous=>previous[current.id]?{...previous,[current.id]:{connectionId:input.connectionId,model:input.model,modelAccountId:input.modelAccountId,modelAccountRevision:input.modelAccountRevision,modelAccountIdentity:input.modelAccountIdentity,serviceTier:input.serviceTier,reasoningEffort:choice.reasoningEffort}}:previous);
+        setChoices(previous=>previous[current.id]?{...previous,[current.id]:{connectionId:input.connectionId,model:input.model,modelAccountId:input.modelAccountId,modelAccountRevision:input.modelAccountRevision,modelAccountIdentity:input.modelAccountIdentity,serviceTier:input.serviceTier,reasoningEffort:input.reasoningEffort}}:previous);
         clearPendingSubmission(permissionProfile+':direct:'+current.workspaceId,current.id,storage);
         if(pendingAttempt.current?.value.clientRequestId===submission.clientRequestId)pendingAttempt.current=undefined;
         draft.clearSubmitted(current.workspaceId,current.id,input.text);

@@ -1,3 +1,4 @@
+import { turnBinding } from './assistant-model.ts';
 import { randomUUID } from 'node:crypto';
 import type { ConversationView } from '@buildr-ai/buildr-harness';
 import { requireThat, type DiscussionEvidence, type Job, type Selection } from '../domain/assistant.ts';
@@ -80,8 +81,7 @@ export async function discuss(
   if (raw.action === 'open') {
     const scope = raw.scope;
     requireThat(scopes.includes(scope) && input.executor?.connection, '请选择可用的工作空间和任务模型。');
-    const selection = input.executor;
-    choice((await port.catalog()).models, selection);
+
     requireThat(!('source' in raw) && !('expectedTask' in raw), '请主动新建讨论，不接管原任务。', 409);
     const previous = raw.goal ? goals.read(raw.goal) : undefined;
     requireThat(!previous || (previous.status === 'active' && previous.revision === raw.goalRevision &&
@@ -90,19 +90,22 @@ export async function discuss(
     const background = reference
       ? `引用主聊（仅作背景）· ${reference.role === 'user' ? '用户' : '助手'}：\n${reference.text || reference.files.join('、')}\n\n本次问题：\n`
       : '';
+    const binding = await turnBinding(port, input.executor, input.text, !!(reference || previous || input.attachmentIds));
+    const selection = binding?.selection ?? input.executor;
+    requireThat(!previous || goals.read(previous.id).revision === previous.revision, '讨论目标已变化。', 409);
     const question = background + input.text.trim();
     // Empty goal = independent discussion. Only a committed handoff can bind it.
     const job: Job = { id: input.id, title: placeholder, version: 0, scope, workspaceName: names[scope],
       goal: previous?.id ?? '', goalRevision: previous?.revision ?? 0, discussion: {},
       prompt: guidance + openingLabel + question, sources: [],
-      selection, assistant: input.assistant, review: false, request: randomUUID(), phase: 'queued',
+      selection, binding, assistant: input.assistant, review: false, request: randomUUID(), phase: 'queued',
       attempts: 0, failures: 0, closings: 0, lastSequence: 0, requests: [], links: [], updated: Date.now() };
     return store.openDiscussion(job, input.attachmentIds);
   }
   requireThat(typeof raw.task === 'string' && workTaskId.test(raw.task) && Number.isSafeInteger(raw.version), '请核对讨论任务。');
   const initial = store.get(raw.task);
   requireThat(scopes.includes(initial.scope) && initial.discussion, '讨论不在本助手可见范围。', 409);
-  const {job, view} = await readDiscussion(store, port, raw.task, raw.version, raw.action !== 'ask');
+  const {job, view} = await readDiscussion(store, port, raw.task, raw.version, raw.action === 'handoff');
   const goal = job.goal ? goals.read(job.goal) : undefined;
   requireThat(!goal || goal.workspaceIds?.includes(job.scope) && (raw.action === 'ask' || goal.status === 'active'), '目标已变化，请刷新。', 409);
   if (goal && raw.action === 'handoff') {
@@ -112,6 +115,17 @@ export async function discuss(
       '目标仍有未结束的执行，请先在任务中核对。', 409);
   }
   if (raw.action === 'continue') {
+    requireThat(!job.discussion?.handedOff && ['running','restored'].includes(job.phase) && !view.requests.length &&
+      !view.pendingSend && job.run === view.run?.id && !view.retainedRuns?.length &&
+      (view.run?.status === 'running' || view.run?.status === 'completed'), '请先核对原讨论的执行和待答事项。', 409);
+    const binding = await turnBinding(port, job.selection, input.text, true);
+    if (binding || view.run.status === 'running') {
+      const next: Job = {...job, selection: binding?.selection ?? job.selection, binding: binding ?? job.binding,
+        priorRequest: job.request, request: input.id, prompt: input.text, phase: 'queued', handoffRun: job.run,
+        discussion: {...job.discussion, attachments: undefined}, supplement: undefined};
+      requireThat(store.save(next), '讨论版本已变化。', 409);
+      return {id:job.id};
+    }
     const model = choice((await port.catalog()).models, job.selection);
     requireThat(store.get(job.id).version === job.version && (!goal || goals.read(job.goal).revision === goal.revision), '讨论已变化。', 409);
     await port.conversations.send(job.scope, view.id, { model: model.modelId, modelAccountId: model.accountId,

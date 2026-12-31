@@ -37,6 +37,9 @@ export type Message = {
 };
 export type Binding = { scope: string; conversation: string; waiting: boolean };
 export type Job = {
+  requestedModel?: {name:string; source?:string};
+  verificationModel?: string;
+  modelEvidence?: {run:string; actual?:string; account?:string; connection?:string; matches?:boolean};
   sources?: string[];
   revision?: string;
   discussion?: { source?: string; handedOff?: string };
@@ -182,7 +185,13 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
     if (result?.id !== id) throw Error('附件回执不匹配，请核对后再发送。');
   }
 
-  return { ...scope, get, post, reconcileOperations, operations, received, sendMessage, uploadAttachment };
+  async function turnModel(body: unknown) {
+    const result = await api(instanceRoute('assistant/turn-model'), { method: 'POST', body:JSON.stringify(body) }) as {
+      model?:string; modelAccountId:string; modelAccountIdentity:string; connectionId:string; serviceTier?:string; reasoningEffort?:string;
+    };
+    return result.model ? {...result, model:result.model} : undefined;
+  }
+  return { ...scope, get, post, turnModel, reconcileOperations, operations, received, sendMessage, uploadAttachment };
 }
 export const problem = (e: unknown) => (e instanceof Error ? e.message : '请求未成功，请刷新后核对。');
 export const phase = (job: Job) =>

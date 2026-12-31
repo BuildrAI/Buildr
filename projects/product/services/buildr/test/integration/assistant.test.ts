@@ -74,7 +74,9 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
         revision: randomUUID(),
         requests: [],
         entries: [{ sequence: 1, role: 'user', kind: 'message', text: body.text }],
-        run: { id: randomUUID(), permissionMode: body.permissionMode, participantId: 'p', generation: 'g', tools: [], status: 'running', accepted: true },
+        participants:[{id:'p',connectionId:body.connectionId}],
+        run: { model:body.model, modelAccountId:body.modelAccountId, modelAccountIdentity:body.modelAccountIdentity,
+          id: randomUUID(), permissionMode: body.permissionMode, participantId: 'p', generation: 'g', tools: [], status: 'running', accepted: true },
       };
       views.set(id, conversation);
       if (controls.lost) throw new Error('connection lost');
@@ -103,7 +105,9 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       calls.push(body);
       const conversation = views.get(id);
       conversation.revision = randomUUID();
-      conversation.run = { ...conversation.run, id: randomUUID(), status: controls.continuing ? 'running' : 'completed' };
+      conversation.participants = [{id:'p',connectionId:body.connectionId}];
+      conversation.run = { ...conversation.run, model:body.model, modelAccountId:body.modelAccountId,
+        modelAccountIdentity:body.modelAccountIdentity, id: randomUUID(), status: controls.continuing ? 'running' : 'completed' };
       if (controls.closeoutResult) controls.finals = { [conversation.run.id]: controls.closeoutResult };
       if (controls.lostSend) throw new Error('connection lost');
       return { conversation };
@@ -142,9 +146,14 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
           contextWindow: controls.window,
           images: controls.images,
         },
+        ...(controls.models ?? []),
       ],
     }),
     async generate({ agentId, harnessId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier, reasoningEffort, onUsage }: any) {
+      if (conversationId.startsWith('turn-model:')) {
+        controls.turnPrompts?.push(prompt);
+        return JSON.stringify({useModel:controls.turnModel ?? null});
+      }
       if (controls.usage) onUsage(controls.usage.shift());
       controls.efforts?.push([conversationId.split(':')[1], reasoningEffort]);
       controls.observeActivity?.();
@@ -5521,4 +5530,127 @@ test('已分配到同空间另一目标的消息不拦截，未归属及定向�
     store.accept(next, undefined, () => {});
     assert.equal(store.requirementConflict(job, new Set([next.id]))?.message, next.id);
   }
+});
+
+function modelFixture(t: TestContext) {
+  const f = fixture(t);
+  const models = ['family-3-sky','family-2-land'].map(modelId => ({id:`a::${modelId}`, modelId,
+    accountIdentity:'identity',accountId:'a',provider:'local',accountLabel:'Alpha',available:true,label:modelId}));
+  Object.assign(f.controls, {provider:'local', models, connections:[{id:'codex',enabled:true,configPath:'fixture',capabilities:{text:true}}]});
+  const finish = (index = 0) => {
+    const view = [...f.views.values()][index];
+    view.run.status = 'completed'; view.revision = randomUUID();
+  };
+  return {...f, finish};
+}
+
+test('按分工选模：同一条消息分配两个不同型号，回执记录真实执行者', async t => {
+  const {app,input,controls,steps,action,calls,finish,root} = modelFixture(t);
+  controls.actions = [{...action(),useModel:{name:'Family 3 Sky'}},{...action(),brief:'核对第二项',useModel:{name:'Land'}}];
+  app.accept(input('请 Family 3 Sky 和 Land 各查一项'));
+  await steps(2);
+  assert.deepEqual(calls.map(c=>c.model).sort(),['family-2-land','family-3-sky']);
+  finish(); finish(1); await steps(1);
+  const store = assistantStore(()=>root);
+  for (const job of store.jobs()) {
+    const receipt = store.receipt(job,job.run!);
+    assert.equal(receipt?.modelEvidence?.matches,true);
+    assert.equal(receipt?.modelEvidence?.actual,job.binding?.modelId);
+  }
+});
+
+for (const failure of ['disabled','ambiguous','invented','omitted','no-route','wrong-source','drift','cross-account'] as const)
+  test(`按分工选模：${failure} 不回退或扩大授权`,async t => {
+    const {app,controls,input,action,calls,steps} = modelFixture(t);
+    const model = controls.models[0];
+    if (failure==='disabled') model.enabled=false;
+    if (failure==='ambiguous') controls.models.push({...model,id:'a::family-2-sky',modelId:'family-2-sky',label:'family-2-sky'});
+    if (failure==='no-route') controls.connections[0].enabled=false;
+    if (failure==='omitted') controls.chat=JSON.stringify({text:'核对。',needsDecision:true,requestedModels:['Sky']});
+    if (failure==='cross-account') Object.assign(model,{accountId:'b',id:'b::family-3-sky',accountIdentity:'other'});
+    const request={name:failure==='invented'?'Land':'Sky',...(failure==='wrong-source'&&{source:'Wrong'})};
+    controls.actions=[{...action(),...(failure==='omitted'?{}:failure==='cross-account'?{verifyWith:request}:{useModel:request})}];
+    app.accept(input('使用 Wrong 的 Sky'));
+    await steps(1);
+    if(failure==='drift')model.accountIdentity='new-account';
+    await steps(2);
+    assert.equal(calls.length,0);
+    assert.match(app.view().messages.at(-1)!.text,/指定|模型|账号|来源|选模|核实/);
+  });
+
+test('按分工选模：指定来源并匹配可用执行器，实际身份错误不交付', async t => {
+  const {app,controls,input,action,calls,steps,finish,views} = modelFixture(t);
+  controls.models.push({...controls.models[0],id:'b::family-3-sky',accountId:'b',accountLabel:'Beta',
+    sharing:{kind:'executor-exclusive',executors:['other']}});
+  controls.connections.push({...controls.connections[0],id:'other'});
+  controls.actions=[{...action(),useModel:{name:'Sky',source:'Beta'}}];
+  app.accept(input('用 Beta 的 Sky 核对'));
+  await steps(2);
+  assert.equal(calls[0].modelAccountId,'b'); assert.equal(calls[0].connectionId,'other');
+  [...views.values()][0].run.model='wrong'; finish(); await steps(3);
+  assert.equal(app.view().jobs[0]?.phase,'blocked');
+  assert.equal(app.view().jobs[0]?.modelEvidence?.matches,false);
+});
+
+test('按分工选模：同轮追加，换模等工具完成，重启后同一对话交接且旧回执不冒用新模型', async t => {
+  const {app,input,action,steps,controls,calls,views,finish,open,root} = modelFixture(t);
+  controls.actions=[{...action(),useModel:{name:'Sky'}}];
+  app.accept(input('用 Sky 核对')); await steps(2);
+  const job=app.view().jobs[0]!;
+  for (const name of ['Sky','Land']) {
+    controls.actions=[{...action(),kind:'continue',goal:job.goal,task:job.id,useModel:{name}}];
+    app.accept(input(`用 ${name} 接着查`)); await steps(2);
+  }
+  assert.equal(calls.length,2); assert.equal(calls[1].sameRunOnly,true);
+  const view=views.get(job.conversation!);
+  view.run.tools=[{status:'running'}]; finish(); await steps(1); assert.equal(calls.length,2);
+  app.stop(); const restored=open(); t.after(()=>restored.stop());
+  view.run.tools=[]; view.revision=randomUUID();
+  await restored.step(); await restored.step();
+  assert.equal(calls.length,3); assert.equal(calls[2].model,'family-2-land');
+  assert.equal(restored.view().jobs[0]?.conversation,job.conversation);
+  const store=assistantStore(()=>root);
+  assert.equal(store.receipt(store.get(job.id),job.run!)?.modelEvidence?.actual,'family-3-sky');
+});
+
+test('按分工选模：实施后独立验证、修复和复验各自沿用绑定', async t => {
+  const {app,controls,input,action,steps,calls,views,finish} = modelFixture(t);
+  controls.actions=[{...action(),useModel:{name:'Sky'},verifyWith:{name:'Land'}}];
+  app.accept(input('Sky 实施，Land 独立验证')); await steps(2);
+  const task=app.view().jobs[0]!.id;
+  controls.review={verdict:'review',task}; finish(); await steps(3);
+  assert.deepEqual(calls.map(c=>c.model),['family-3-sky','family-2-land']);
+  assert.equal(views.size,2);
+  controls.review={verdict:'follow',task}; controls.continuing=true; finish(1); await steps(3);
+  assert.equal(calls[2]?.model,'family-3-sky');
+  controls.review={verdict:'review',task}; finish(); await steps(3);
+  assert.equal(calls[3]?.model,'family-2-land'); assert.equal(views.size,3);
+});
+
+test('按分工选模：讨论首发、继续与托管输入只识别本次文字，不发送历史',async t => {
+  const {app,input,scope,steps,calls,controls,finish} = modelFixture(t);
+  controls.turnPrompts=[]; controls.turnModel={name:'Sky'};
+  await app.discuss({...input('请 Sky 讨论私有问题'),action:'open',scope}); await steps(1);
+  assert.equal(calls[0].model,'family-3-sky'); finish(); await steps(1);
+  const job=app.view().jobs[0]!;
+  controls.turnModel={name:'Land'};
+  await app.discuss({...input('请 Land 接着讨论'),action:'continue',task:job.id,version:job.version});
+  await steps(1); assert.equal(calls[1].model,'family-2-land');
+  controls.turnModel={name:'Sky'};
+  const next=await app.modelForTurn({task:job.id,scope,conversation:job.conversation!,run:app.view().jobs[0]!.run!,
+    account:'a',identity:'identity',connection:'codex',model:'family-2-land',text:'切换到 Sky'});
+  assert.equal(next.model,'family-3-sky');
+  assert.equal(app.view().jobs[0]?.model,'a::family-2-land');
+  assert.doesNotMatch(controls.turnPrompts.slice(1).join(''),/私有问题/);
+});
+
+for (const stale of [false,true]) test(`按分工选模：同名来源优先原账号，不静默迁走失效选择 ${stale}`,async t => {
+  const {app,controls,input,action,calls,steps} = modelFixture(t);
+  const model = controls.models[0];
+  controls.models.unshift({...model,id:'b::family-3-sky',accountId:'b',accountIdentity:'beta',accountLabel:'Beta'});
+  controls.actions=[{...action(),useModel:{name:'Family 3 Sky'}}];
+  const msg = input('用 Family 3 Sky 执行');
+  if (stale) { msg.executor.model=model.id; model.enabled=false; }
+  app.accept(msg); await steps(2);
+  assert.deepEqual(calls.map(c=>c.modelAccountId),stale?[]:['a']);
 });

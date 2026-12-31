@@ -1,6 +1,23 @@
 import type { ConversationView, PendingRequestView } from '@buildr-ai/buildr-harness';
 
 export type Selection = { model: string; identity: string; serviceTier?: string; effort?: string; decisionEffort?: string; connection?: string };
+export type ModelRequest = { name: string; source?: string };
+export type ModelBinding = {
+  requested: ModelRequest;
+  selection: Selection;
+  accountId: string;
+  modelId: string;
+  provider: string;
+};
+export type ModelEvidence = {
+  run: string;
+  requested?: ModelRequest;
+  bound?: string;
+  actual?: string;
+  account?: string;
+  connection?: string;
+  matches?: boolean;
+};
 export type FileInput = { name: string; mimeType: string; data: string };
 // Set only by the assistant after reading the exact conversation. Never trust a client transcript.
 export type DiscussionEvidence = { task: string; version: number; revision: string; title: string; excerpt: string; truncated: boolean };
@@ -44,7 +61,7 @@ export type WorkControl = {
   revision: number;
   whole: boolean;
   tasks: Pick<Job, 'id' | 'conversation' | 'run'>[];
-  next?: { id: string; goal: string; version: number; revision: number; brief: string; resolved: boolean };
+  next?: { id: string; goal: string; version: number; revision: number; brief: string; binding?: ModelBinding; verifier?: ModelBinding | null; resolved: boolean };
 };
 // Only recorded by the answer consumer. Not a client field or an operation permit.
 export const workOperations = ['cancelTask', 'cancelGoal', 'cancelTaskAndContinue', 'cancelGoalAndContinue',
@@ -82,12 +99,14 @@ export type Event = {
   answered?: boolean;
   forwardedAt?: number;
   relay?: string;
+  requestedModels?: string[];
   promisedWork?: boolean;
   temporary?: 'inspect' | 'closeout';
   steering?: string;
   inFlight?: string;
 };
 export type ExecutionReceipt = {
+  modelEvidence?: ModelEvidence;
   // Observation time, not the time the model produced the answer. Absent on older receipts.
   receivedAt?: string;
   workspaceName?: string;
@@ -118,6 +137,12 @@ export function startSlots(jobs: Job[]) {
 }
 
 export type Job = {
+  binding?: ModelBinding;
+  verifier?: ModelBinding;
+  verifies?: { task: string; run: string };
+  modelEvidence?: ModelEvidence;
+  handoffRun?: string;
+  proposedTurn?: { binding: ModelBinding; textDigest: string; run?: string; after: number };
   discussion?: { attachments?: string[]; source?: string; createdGoal?: boolean; handedOff?: string };
   cleanup?: { original?: string; message?: string; request: string; run?: string; result?: string; links: Job['links']; observedTool?: boolean };
   assignedRevision?: number;

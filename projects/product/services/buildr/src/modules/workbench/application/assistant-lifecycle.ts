@@ -21,7 +21,7 @@ export function coversGoal(keys: string[], coverage: unknown, allowOpen = false)
 // A completed run is admissible for reconsideration, not by itself proof
 // that the goal is met. Never promote an earlier request or a prior run.
 export function boundCompletion(job: Job, receipt: ExecutionReceipt | undefined): receipt is ExecutionReceipt {
-  return !!receipt && receipt.status === 'completed' && !!receipt.final.trim() &&
+  return !!receipt && (!job.binding || receipt.modelEvidence?.matches === true) && receipt.status === 'completed' && !!receipt.final.trim() &&
     receipt.task === job.id && receipt.goal === job.goal && receipt.scope === job.scope &&
     receipt.conversation === job.conversation && receipt.run === job.run &&
     !job.priorRequest && receipt.requests.includes(job.request);

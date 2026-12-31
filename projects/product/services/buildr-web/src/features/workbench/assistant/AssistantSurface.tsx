@@ -219,7 +219,7 @@ export function useAssistantSurface(
   workspaces: Workspace[],
   host: HostContext,
 ): HarnessConversationHost['workSurface'] {
-  const {id, prefs, profile, get, switching, target}=useBot();
+  const {id, prefs, profile, get, switching, target, turnModel}=useBot();
   const historyDisclosure = useHistoryDisclosure();
   const [label, rename] = useState(() => readOptionalPreference(prefs + ':name') || '');
   const name = label.trim() || botLabel(id);
@@ -453,6 +453,11 @@ export function useAssistantSurface(
     },
     dismiss() {
       updateViewState(({ thread: _thread, ...prev }) => ({ ...prev, active: false }));
+    },
+    async resolveTurn(thread, input) {
+      const job = state.jobs.find(j => j.scope === thread.workspaceId && j.conversation === thread.id);
+      if (!job) return;
+      return turnModel({...input, task:job.id, conversation:thread.id, scope:thread.workspaceId, run:thread.run?.id});
     },
     separate: (workspace, id) => bindings.some((b) => b.scope === workspace && b.conversation === id),
     thread: activeThread && { ...activeThread, heading },

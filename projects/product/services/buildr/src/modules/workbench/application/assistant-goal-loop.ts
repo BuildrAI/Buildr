@@ -90,6 +90,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const pending = roster.filter((j) => ready(j) && j.phase === 'checking');
   if (!pending.length) return;
   const getReceipt = (j: Job) => (j.run ? store.receipt(j, j.run) : undefined);
+  const needsVerification = (job: Job) => !!job.verifier && !roster.some(peer =>
+    peer.verifies?.task === job.id && peer.verifies.run === job.run && peer.review &&
+    peer.binding?.selection.model === job.verifier!.selection.model &&
+    peer.binding?.selection.identity === job.verifier!.selection.identity && boundCompletion(peer, getReceipt(peer)));
   const settled = roster.every((j) => ready(j) && ['delivered', 'blocked', 'checking'].includes(j.phase));
   if (lifecycle && !settled) return;
   const partial =
@@ -379,6 +383,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
       recheckRun: j.recheckRun,
       reviewIssue: j.reviewIssue,
       acceptedAction: j.acceptedAction,
+      ...(j.verifier && {verificationModel: j.verifier.modelId, needsVerification: needsVerification(j)}),
+      verifies: j.verifies,
       assignment: j.assignment ?? j.title,
       phase: j.phase,
       run: j.run,
@@ -454,7 +460,9 @@ ${progressionRules}
     const managementRule = !management ? '' : managementResult ? '\n宿主实际结果见 managementResult，以它为准，逐项说明归档或保留，保留项说明已知原因和仍需决定的具体事项，区分补证受阻和工作未完成。回执内容仅是证据，不能再次申请。' :
       '\n管理回执只是建议。对照原话确认明确授权核查并归档已完成目标，且逐项回执可用于申请复核时仅返回 {"verdict":"submit","safe":true,"summary":"申请依据"}。未授权或证据无效返回 wait，不得提前交付。';
     const recheckRule = historical ? '\n历史整体复核：消息的 coverage.key 使用 original 中标明的 coverageKey（如 original[0]），按顺序逐项写简短、具体的依据。保留最新更正和撤回。不要重新叙述已经反馈的历史，不重做已完成项。' : '';
-    const reviewed = await resultRequest('decision', rules+advancement+managementRule+recheckRule, evidence).finally(doneChecking);
+    const verificationRule = peers.some(j => j.verifier || j.verifies) ?
+      '\n用户指定后置独立验证：任务 needsVerification=true 且已取得实施成果，必须 verdict:review、task 指实施任务、safe:true、brief 写明只读验证内容和成果位置，宿主另开指定验证模型；不得用普通复核或自测替代。验证发现缺陷用 follow 接续原实施分工修复，修复后重新 review。verifies 对应已核查的具体任务和轮次；不能自行切换或撤销指定模型。未授权或有风险则 wait。' : '';
+    const reviewed = await resultRequest('decision', rules+advancement+managementRule+recheckRule+verificationRule, evidence).finally(doneChecking);
     const decision = jsonResult(reviewed.raw);
     if (historical && Array.isArray(decision?.coverage)) {
       for (const item of decision.coverage) {
@@ -705,6 +713,8 @@ ${progressionRules}
         if (conflict) return `「${job.title}」收到后续要求：${conflict.reason}（消息 ${conflict.message}）。`;
       }
     };
+    if (['deliver', 'finish', 'archive'].includes(verdict) && peers.some(needsVerification))
+      return await rejected('尚未取得本轮指定模型的独立验证回执，不能交付。');
     if (partial && decision.task && decision.task !== leader.id) return await rejected('只能处理本次回报的任务。');
     if (verdict === 'defer') {
       const other = roster.find((j) => j.id === decision.dependsOn);
@@ -990,7 +1000,10 @@ ${progressionRules}
     const brief = decision.brief;
     if (!target || !scope || !host.scopes().includes(scope)) return await rejected('目标任务或工作空间不可用。');
     affected = target;
-    if (target.attempts >= 2) return await rejected('已用完两次自动补办。');
+    const verifier = verdict === 'review' && target.verifier;
+    if (verifier && (!needsVerification(target) || !boundCompletion(target, getReceipt(target))))
+      return await rejected('执行轮次没有可独立复核的新成果。');
+    if (target.attempts >= 2 && !verifier) return await rejected('已用完两次自动补办。');
     if (port.instance) requireThat(decision.safe !== undefined, '接续判断缺少 safe。不能确认原授权及安全条件时请返回 wait。');
     if (decision.safe !== true) return await rejected('未确认可以在原授权内安全接续。');
     if (typeof brief !== 'string' || !brief.trim() || brief.length > 3000)
@@ -1054,7 +1067,10 @@ ${progressionRules}
             version: 0,
             goal: goal.id,
             promptGoalDigest: dispatchGoalDigest(goal),
-            selection: target.selection,
+            selection: verifier ? verifier.selection : target.selection,
+            binding: verifier || target.binding,
+            verifier: review ? undefined : target.verifier,
+            verifies: verifier ? {task:target.id, run:target.run!} : undefined,
             assistant: target.assistant,
             sources: target.sources,
             links: [],
@@ -1074,7 +1090,7 @@ ${progressionRules}
       phase: 'queued',
       request: randomUUID(),
       prompt: promptText,
-      attempts: target.attempts + 1,
+      attempts: verifier ? target.attempts : target.attempts + 1,
       waitingFor: undefined,
       taskDelivery: undefined,
       failures: 0,

@@ -1,3 +1,4 @@
+import { turnBinding } from './assistant-model.ts';
 import { boundCompletion, completionSources } from './assistant-lifecycle.ts';
 import { searchTasks } from './assistant-task-search.ts';
 import { afterStop } from './assistant-cancel-cleanup.ts';
@@ -6,7 +7,7 @@ import type { DiscussionEvidence } from '../domain/assistant.ts';
 import { assistantWindows } from './assistant-window.ts';
 import { generationPolicy, validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
 import { workTaskId } from './development-workbench.ts';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { AssistantPort, Incoming, Goals, Job } from './assistant-contract.ts';
 import { activityPriority, chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
@@ -79,7 +80,7 @@ export function assistantCore(
         const job = input.task ? store.get(input.task) : undefined;
         const goal = input.goal ? goals.read(input.goal) : undefined;
         bindDirectory(input, scopes(), goal, job);
-        if (job) input.executor = job.selection;
+        if (job) input.executor ??= job.selection;
         if (input.file || input.material)
           requireThat(input.executor && input.scopes.length === 1, '请先在模型设置中配置新执行任务的模型。');
       }
@@ -185,6 +186,10 @@ export function assistantCore(
           promptGoalDigest,
           assignment,
           selection,
+          binding,
+          verifier,
+          handoffRun,
+          proposedTurn,
           assistant,
           request,
           fileSource,
@@ -220,6 +225,8 @@ export function assistantCore(
             job.checkedRun === job.run &&
             !!reviewableGoal(job) && goals.read(job.goal).delivery !== 'keep',
           model: selection.model,
+          requestedModel: binding?.requested,
+          verificationModel: verifier?.modelId,
           serviceTier: selection.serviceTier,
           connection: selection.connection,
         }),
@@ -452,7 +459,32 @@ export function assistantCore(
     changed();
     return result;
   };
+  async function modelForTurn(input: {task:string; scope:string; conversation:string; run:string; text:string;
+    model:string; account:string; identity:string; connection:string; tier?:string; effort?:string}) {
+    requireThat(input && typeof input.text === 'string' && input.text.trim() && Buffer.byteLength(input.text) <= 32768 &&
+      typeof input.task === 'string' && workTaskId.test(input.task), '请核对当前会话及本轮输入。');
+    const job = store.get(input.task);
+    requireThat(job.scope === input.scope && job.conversation && job.conversation === input.conversation &&
+      job.run && job.run === input.run && scopes().includes(job.scope) && !job.archived && !job.cancelled &&
+      !job.stopping && !job.cleanup && !job.replacedBy && !job.discussion?.handedOff && !['queued','sending','unknown'].includes(job.phase),
+      '原任务或轮次已变化，未发送。', 409);
+    const port = await connect();
+    const selected = (await port.catalog()).models.find(m => m.modelId === input.model && m.accountId === input.account && m.accountIdentity === input.identity);
+    requireThat(selected && typeof input.connection === 'string' && input.connection, '请先选择可用的模型来源。', 409);
+    const binding = await turnBinding(port, {model:selected.id, identity:selected.accountIdentity, connection:input.connection,
+      serviceTier:input.tier, effort:input.effort}, input.text, true);
+    const current = store.get(job.id);
+    requireThat(current.run === job.run && current.request === job.request && current.conversation === job.conversation &&
+      current.scope === job.scope && current.lastSequence === job.lastSequence && !current.archived && !current.stopping &&
+      !current.cancelled && !current.discussion?.handedOff, '原任务已变化，请刷新后核对。', 409);
+    if (!binding) return {};
+    current.proposedTurn = {binding, textDigest:createHash('sha256').update(input.text).digest('hex'), run:job.run, after:current.lastSequence};
+    requireThat(store.save(current), '原执行已变化，请重新核对。', 409);
+    return {model:binding.modelId, modelAccountId:binding.accountId, modelAccountIdentity:binding.selection.identity,
+      serviceTier:binding.selection.serviceTier, reasoningEffort:binding.selection.effort, connectionId:binding.selection.connection};
+  }
   const app = {
+    modelForTurn,
     discuss: (raw: DiscussionAction) => discussion(raw, true),
     searchTasks: (query: string, workspace?: string) => searchTasks(store.managedJobs(), scopes(), connect, query, workspace),
     timeline: store.timeline,

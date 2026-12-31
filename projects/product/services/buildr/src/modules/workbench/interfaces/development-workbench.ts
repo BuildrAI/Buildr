@@ -130,6 +130,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           }
         } else if (request.method === 'POST') {
           authorizeWrite();
+          if (action === 'turn-model') return { status:200, body:await assistant.modelForTurn(await readJsonBody(131072)) };
           if (action === 'messages') return { status:202, body:assistant.accept(await readJsonBody(17*1024*1024)) };
           if (['restore', 'control', 'discard', 'discussion'].includes(action)) {
             const input = await readJsonBody(action === 'discard' ? 512 : action === 'restore' ? 4096 : 131072);
