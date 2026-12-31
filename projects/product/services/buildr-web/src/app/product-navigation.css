@@ -28,8 +28,11 @@
   z-index: 25;
   -webkit-app-region: no-drag;
 }
-.has-product-navigation.is-workbench > .development-sidebar:has([data-expanded=false]) {
-  background: var(--soft-surface);
+.has-product-navigation.is-workbench > .development-sidebar:has(.ac-product-navigation[data-expanded=false]) {
+  /* Paint the moving edge without adding width or a second drag handle. */
+  --rail-line: color-mix(in srgb, var(--soft-line) 75%, transparent);
+  background: var(--soft-surface) linear-gradient(transparent, var(--rail-line) 12px, var(--rail-line) calc(100% - 12px), transparent)
+    right center / 1px calc(100% - 16px) no-repeat;
 }
 /* Preserve live pane sizes behind the page; a display:none split reports zero. */
 .has-product-navigation.is-settings-page > :is(.development-sidebar, .development-shell-body) {
@@ -130,8 +133,8 @@
   background: transparent;
 }
 .ac-product-navigation .anticon { font-size: var(--icon-size-regular); }
-/* The history toggle's hit area spans the row, but its button only wraps the label. */
-.ac-product-navigation button:hover:where(:not(.ac-history-toggle)) { background-color: color-mix(in srgb, var(--soft-ink) 6%, transparent); }
+/* History headings and conversation titles already highlight their entire row. */
+.ac-product-navigation button:hover:where(:not(.ac-history-toggle, .ac-history-row-open)) { background-color: color-mix(in srgb, var(--soft-ink) 6%, transparent); }
 .ac-navigation-heading { display: flex; align-items: center; justify-content: space-between; }
 .ac-navigation-heading .development-mode-menu { font-size: var(--font-size-heading); font-weight: 650; align-self: flex-start; margin-block: 0 4px; }
 .ac-navigation-heading .development-mode-menu .anticon,
