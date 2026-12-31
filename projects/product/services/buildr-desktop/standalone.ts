@@ -11,7 +11,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { verify } from './runtime.ts';
-import { desktopPaths, titleBarOptions, windowsEnvironment } from './platform.ts';
+import { backendNetworkEnvironment, desktopPaths, titleBarOptions, windowsEnvironment } from './platform.ts';
 import { localPage, localResponse, pageRoot, type Backend } from './local-page.ts';
 import {
   STARTUP_LOG_URL,
@@ -162,7 +162,7 @@ function openBrowser() {
 }
 app.on('will-quit', stopBrowser);
 function start() {
-  const env: NodeJS.ProcessEnv = {};
+  const env = backendNetworkEnvironment(process.env);
   for (const key of ['HOME', 'USER', 'TMPDIR', 'LANG', 'PATH', 'LOGNAME', 'SHELL'])
     env[key] = process.env[key];
   if (windows) Object.assign(env, windowsEnvironment(process.env));

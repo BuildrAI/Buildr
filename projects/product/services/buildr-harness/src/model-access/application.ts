@@ -364,7 +364,7 @@ export class ModelAccessApplication {
   invalidate(id:string,input:{abortActive?:boolean}={}) {
     const row=this.rows.get(id); if(!row)return;
     this.operations.set(id,(this.operations.get(id)??0)+1);
-    row.status='not-authenticated';row.models=[];delete row.quota;delete row.accountLabel;delete row.observedAt;
+    row.status='not-authenticated';row.models=[];delete row.quota;delete row.accountLabel;delete row.observedAt;delete row.checkedAt;delete row.diagnostic;
     for(const lease of [...this.leasesByIdentity.values()])if(lease.input.accountId===id&&!(input.abortActive===false&&lease.requests.size>0))this.release(lease.view.identity);
   }
   /** Persist an explicit native logout while keeping the source row enabled for subsequent re-login. */
@@ -383,6 +383,7 @@ export class ModelAccessApplication {
     delete row.quota;
     delete row.accountLabel;
     delete row.observedAt;
+    delete row.checkedAt;
     delete row.diagnostic;
     for (const lease of [...this.leasesByIdentity.values()]) {
       if (lease.input.accountId === id) this.release(lease.view.identity);
@@ -658,6 +659,7 @@ export class ModelAccessApplication {
       }
       if(observation.quota)row.quota=!observation.quota.available&&row.quota?.available?{...row.quota,stale:true,diagnostic:'本次额度读取未完成，以下保留上次观察。'}:observation.quota;
     } catch { if (this.closed || this.metadataReadOnly || this.operations.get(id) !== operation) return this.view(this.current(id)); before??=this.selectionState(row); if (row.status !== 'ready') row.status = 'failed'; row.diagnostic = '模型供应商检查未完成，已保留上次目录。'; }
+    row.checkedAt = this.now;
     return await this.observed(row, before!);
   }
   async readGatewayQuota(id:string,input:{expectedRevision:string}) {

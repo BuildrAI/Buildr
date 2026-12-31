@@ -230,3 +230,38 @@ test('Magpie 模型系列将单体名称归入其他并合并带版本号前缀�
   ['group/default','其他',undefined,undefined],
  ]);
 });
+
+test('ChatGPT shows only the newest applicable check or login, keeping active navigation separate',()=>{
+ const first='2026-10-25T00:00:00Z',next='2026-10-25T00:01:00Z',last='2026-10-25T00:02:00Z';
+ const view=(overrides,attempt={})=>modelSourceViews([{...subscription,observedAt:first,checkedAt:last,...overrides}],
+  [{id:'codex',loginAttempt:{state:'failed',updatedAt:next,diagnostic:'codex_login_failed',...attempt}}]).find(row=>row.id===subscription.id);
+ assert.equal(view({}).diagnostic,undefined);
+ assert.equal(view({checkedAt:undefined,observedAt:last}).diagnostic,undefined);
+ for(const status of ['failed','ready']){
+   const result=view({status,diagnostic:'model_codex_catalog_http_429'});
+   assert.match(result.diagnostic,/HTTP 429.*稍后/);
+   assert.match(result.diagnosticCopy,/catalog_http_429.*\n时间：2026-10-25T00:02:00.000Z/);
+   assert.equal(result.loginMessage,undefined);
+ }
+ assert.match(view({checkedAt:first,diagnostic:'model_codex_catalog_dns'}).diagnostic,/官方登录/);
+ assert.equal(view({},{state:'completed'}).diagnostic,undefined);
+ assert.equal(view({},{state:'cancelled'}).diagnostic,undefined);
+ const pending=view({diagnostic:'model_codex_catalog_http_503'},{state:'checking'});
+ assert.equal(pending.diagnostic,undefined);assert.equal(pending.diagnosticCopy,undefined);assert.match(pending.loginMessage,/正在核对/);
+ const legacy=view({status:'failed',checkedAt:undefined,observedAt:undefined,diagnostic:'model_codex_catalog_tls'});
+ assert.match(legacy.diagnostic,/证书/);
+});
+
+test('ChatGPT recovery rejects arbitrary messages, identifiers and timestamps instead of redacting a dump',()=>{
+ const secret='alice@example.org https://alice:pwd@host/ Bearer secret Cookie=private /Users/private';
+ for(const raw of [secret,'model_codex_catalog_http_429 '+secret,'model_codex_catalog_private','model_codex_observation_failed','model_codex_catalog_constructor']){
+  const source=modelSourceViews([{...subscription,accountLabel:secret,identity:secret,status:'failed',diagnostic:raw,checkedAt:secret}],[]).find(row=>row.id===subscription.id);
+  assert.match(source.diagnosticCopy,/failed/);
+  assert.doesNotMatch(source.diagnostic+source.diagnosticCopy,/alice|private|secret|host|Cookie|constructor|Users|429/);
+ }
+ for(const [code,hint] of [['identity_missing',/身份.*重新登录/],['refresh_http_503',/刷新.*503.*稍后/],['catalog_http_403',/拒绝/],['catalog_empty',/可见模型/],['catalog_dns',/DNS/],['catalog_program_timeout',/程序响应超时/]]){
+  const source=modelSourceViews([{...subscription,diagnostic:'model_codex_'+code}],[]).find(row=>row.id===subscription.id);
+  assert.match(source.diagnostic,hint);
+ }
+ assert.equal(modelSourceViews([{...api,status:'failed',diagnostic:'API Key 错误'}],[]).find(row=>row.id===api.id).diagnosticCopy,undefined);
+});

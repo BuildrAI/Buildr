@@ -247,3 +247,15 @@ test('6.2: ConversationHandoffDrawer surfaces policy-change new session notice a
   const pickerSource = readFileSync(new URL('../../src/components/ModelPicker.tsx', import.meta.url), 'utf8');
   assert.ok(!pickerSource.includes('ac-model-notice'));
 });
+
+test('ChatGPT recovery remains available with cached quota, but never starts a competing login',()=>{
+  const source={id:'native-codex',provider:'codex',providerLabel:'ChatGPT',hostKeyringAuth:false,program:'ready',status:'failed',models:[],diagnostic:'请求受到限制',diagnosticCopy:'safe'};
+  for(const status of ['failed','expired','ready']) {
+    const html=renderManager({...source,status});
+    for(const action of ['重新读取','重新登录','复制脱敏诊断'])assert.ok(html.includes(action));
+    assert.ok(!html.includes('0/0'));
+  }
+  for(const overrides of [{program:'missing'},{loginPending:true},{sendGate:{state:'paused',reason:'account-change'}}]){
+    assert.ok(!renderManager({...source,...overrides}).includes('重新登录'));
+  }
+});

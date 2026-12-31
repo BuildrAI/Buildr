@@ -447,6 +447,10 @@ rl.on('line', line => {
     const refresh = Boolean(msg.params?.refreshToken);
     appendFileSync(logFile, JSON.stringify({ refreshToken: refresh }) + '\\n');
     const auth = JSON.parse(readFileSync(authFile, 'utf8'));
+    if (refresh && auth.failRefresh) {
+      process.stdout.write(JSON.stringify({id: msg.id, error: {message: 'private-token'}}) + '\\n');
+      return;
+    }
     if (refresh) {
       setTimeout(() => {
         auth.tokens.access_token = ${JSON.stringify(refreshedJwt)};
@@ -519,4 +523,23 @@ rl.on('line', line => {
   const callsAfterRecovery = (await readFile(logFile, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { refreshToken: boolean });
   assert.equal(callsAfterRecovery.filter(c => c.refreshToken).length, 0);
   assert.equal(sentTokens.at(-1), `Bearer ${rotatedDiskJwt}`);
+
+  await writeFile(authFile, JSON.stringify({failRefresh:true,tokens:{account_id:'acct-sync',access_token:expiringJwt}}));
+  await assert.rejects(runtime1.requestModel!('/codex/models?client_version=0.173.0'), {message:'model_codex_refresh_program'});
+});
+
+test('Codex refresh errors keep HTTP status and do not expire credentials on network or service failure', async t => {
+  const root=await mkdtemp(join(tmpdir(),'buildr-codex-refresh-failure-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const vault=new PrivateAccount(root);
+  const stored=await vault.save({accessToken:'private-token',refreshToken:'private-refresh',expiresAt:1});
+  for(const status of [400,401,429,503]) {
+    const runtime=await createCodexModelProvider({fetch:async()=>new Response('private-token',{status})}).open({accountId:'account',configRoot:root,environment:{}});
+    try {
+      const observation=await runtime.inspect();
+      assert.equal(observation.diagnostic,`model_codex_refresh_http_${status}`);
+      assert.equal(observation.status,status===401?'expired':'failed');
+      assert.equal((await vault.read())?.revision,stored.revision);
+    } finally { await runtime.close(); }
+  }
 });

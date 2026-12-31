@@ -660,3 +660,45 @@ test('Codex admission follows upstream permission independently of plan windows 
     } finally { await runtime.close(); }
   }
 });
+
+test('Codex checks expose only stage, known transport category and HTTP status, never raw diagnostics', async () => {
+  const secret = 'Bearer private Cookie=unsafe https://user:password@host /Users/private';
+  const fail = (cause:unknown):never => { throw cause; };
+  const transport = (code:string) => new TypeError(secret, {cause:Object.assign(new Error(secret), {code})});
+  const cases: Array<[string, () => Response, string]> = [
+    ['account', () => fail(new Error('agent_native_process_closed')), 'account_program'],
+    ['account', () => fail(new Error('agent_native_timeout')), 'account_program_timeout'],
+    ['account', () => fail(null), 'account_failed'],
+    ['identity', () => fail(new Error('codex_account_identity_missing')), 'identity_missing'],
+    ['identity', () => fail(new Error('codex_credential_unsafe')), 'identity_unsafe'],
+    ['identity', () => fail(new SyntaxError(secret)), 'identity_invalid'],
+    ['identity', () => fail(Object.assign(new Error(secret), {code:'EACCES'})), 'identity_permission'],
+    ['catalog', () => fail(transport('ENOTFOUND')), 'catalog_dns'],
+    ['catalog', () => fail(transport('ECONNREFUSED')), 'catalog_network'],
+    ['catalog', () => fail(transport('UNABLE_TO_VERIFY_LEAF_SIGNATURE')), 'catalog_tls'],
+    ['catalog', () => fail(transport('UND_ERR_CONNECT_TIMEOUT')), 'catalog_timeout'],
+    ['catalog', () => fail(new DOMException(secret,'TimeoutError')), 'catalog_timeout'],
+    ['catalog', () => fail(new DOMException(secret,'AbortError')), 'catalog_cancelled'],
+    ['catalog', () => fail(transport(secret)), 'catalog_failed'],
+    ['catalog', () => new Response(secret), 'catalog_invalid'],
+    ['catalog', () => Response.json({error:secret}), 'catalog_invalid'],
+    ['catalog', () => Response.json({models:[{}]}), 'catalog_invalid'],
+    ['catalog', () => Response.json({models:[]}), 'catalog_empty'],
+    ['catalog', () => Response.json({models:[{slug:'hidden',hidden:true}]}), 'catalog_empty'],
+  ];
+  for(const status of [400,401,403,407,429,503]) cases.push(['catalog',()=>new Response(secret,{status}),`catalog_http_${status}`]);
+  for (const [stage, action, expected] of cases) {
+    const runtime = await createCodexModelProvider({owner:{
+      async inspect(){if(stage==='account')action();return {status:'ready'};},
+      async identity(){if(stage==='identity')action();return 'fixture';},
+      async request(path){return path.startsWith('/codex/models')?action():new Response(secret,{status:500});},
+    }}).open({accountId:'native-codex',configRoot:'unused',environment:{}});
+    try {
+      const result=await runtime.inspect();
+      assert.equal(result.diagnostic,'model_codex_'+expected);
+      assert.equal(result.status,expected==='catalog_http_401'?'expired':'failed');
+      assert.equal(Boolean(result.incomplete),!['catalog_http_401','catalog_empty'].includes(expected));
+      assert.doesNotMatch(JSON.stringify(result),/private|unsafe https|password/);
+    } finally { await runtime.close(); }
+  }
+});

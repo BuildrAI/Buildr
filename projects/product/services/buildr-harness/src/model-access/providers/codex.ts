@@ -1,3 +1,4 @@
+import { CodexAccessFailure } from '../../domain/codex-access.ts';
 import type { LoginObservation } from '../../contracts.ts';
 import type { ModelProvider, ModelProviderRuntime, ModelProviderObservation, ModelOffering, ProviderInferenceInput, ProtocolJson } from '../contracts.ts';
 import { PrivateAccount, beginPkce, record, string, positive, type CredentialRecord } from './private-account.ts';
@@ -42,11 +43,11 @@ class CodexRuntime implements ModelProviderRuntime {
     const work = (async () => {
       if (!current.refreshToken) throw new Error('model_codex_login_expired');
       const response = await this.fetch(AUTH + '/oauth/token', { method: 'POST', headers: { 'content-type': 'application/json', originator: 'codex_cli_rs' }, body: JSON.stringify({ grant_type: 'refresh_token', client_id: CLIENT, refresh_token: current.refreshToken }), redirect: 'error', signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(15000)]) });
-      if (!response.ok) { await response.body?.cancel(); throw new Error('model_codex_login_expired'); }
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw CodexAccessFailure.http('refresh', response.status); }
       const next = tokenRecord(record(await response.json()), current);
       try { return await this.account.save(next, current.revision); }
       catch (error) { const replacement = await this.account.read(); if (replacement && replacement.revision !== current.revision) return replacement; throw error; }
-    })();
+    })().catch(error => { throw CodexAccessFailure.from('refresh', error); });
     this.refreshing = work; try { return await work; } finally { if (this.refreshing === work) this.refreshing = undefined; }
   }
   private async request(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<Response> {
@@ -96,26 +97,49 @@ class CodexRuntime implements ModelProviderRuntime {
     return quota;
   }
   async inspect(): Promise<ModelProviderObservation> {
+    const owner = this.options.owner;
+    let stage: 'account' | 'identity' | 'credential' | 'catalog' = owner ? 'account' : 'credential';
+    let nativeIdentity: string | undefined;
     try {
-      let nativeLabel:string|undefined,nativeIdentity:string|undefined;
-      if(this.options.owner){const account=await this.options.owner.inspect();nativeLabel=account.label;if(account.status!=='ready')return{status:account.status,incomplete:account.status==='failed',models:[],label:account.label,diagnostic:account.diagnostic};}
-      else {const credential=await this.credential();if(!credential)return{status:'not-authenticated',models:[]};}
-      if(this.options.owner)nativeIdentity=await this.options.owner.identity();
+      let nativeLabel: string | undefined;
+      if (owner) {
+        const account = await owner.inspect();
+        if (account.status !== 'ready') {
+          if (account.status === 'not-authenticated') return { status: account.status, models: [] };
+          const diagnostic = account.status === 'expired' ? 'model_codex_login_expired'
+            : CodexAccessFailure.from('account', new Error(account.diagnostic)).message;
+          return { status: account.status, incomplete: account.status === 'failed', models: [], diagnostic };
+        }
+        nativeLabel = account.label;
+        stage = 'identity';
+        nativeIdentity = await owner.identity();
+        if (!nativeIdentity) throw new Error('codex_account_identity_missing');
+      } else if (!await this.credential()) return { status: 'not-authenticated', models: [] };
+      stage = 'catalog';
       const version = await this.clientVersion();
-      const [response,quota] = await Promise.all([this.request(`/codex/models?client_version=${version}`),this.observeQuota()]);
-      if (response.status === 401) { await response.body?.cancel(); return { status: 'expired', models: [], diagnostic: 'model_codex_login_expired' }; }
-      if (!response.ok) { await response.body?.cancel(); throw new Error('model_codex_catalog_failed'); }
+      const [response, quota] = await Promise.all([this.request(`/codex/models?client_version=${version}`), this.observeQuota()]);
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw CodexAccessFailure.http('catalog', response.status);
+      }
       const data = record(await response.json());
-      const models = (Array.isArray(data.models) ? data.models : []).flatMap(value => {
+      if (!Array.isArray(data.models)) throw new SyntaxError();
+      const models = data.models.flatMap(value => {
         const row = record(value), id = string(row.slug) ?? string(row.id); if (!id || row.visibility === 'hide' || row.hidden === true) return [];
         const efforts = (Array.isArray(row.supported_reasoning_levels) ? row.supported_reasoning_levels : []).flatMap(value => { const level = record(value), effort = string(level.effort) ?? string(value); return effort ? [{ id: effort, label: string(level.description) ?? effort }] : []; });
         return [{ id, label: string(row.display_name) ?? id, images: Array.isArray(row.input_modalities) ? row.input_modalities.includes('image') : row.supports_image === true, tools: true, ...(positive(row.context_window) ? { contextWindow: positive(row.context_window) } : {}), ...(positive(row.max_context_window)?{reportedContextWindow:positive(row.max_context_window)}:{}), ...(efforts.length ? { reasoningEfforts: efforts } : {}), ...(string(row.default_reasoning_level) ? { defaultReasoningEffort: string(row.default_reasoning_level) } : {}),...serviceTiers(row,efforts.length?efforts:undefined,string(row.default_reasoning_level)) } satisfies ModelOffering];
       });
+      if (!models.length && data.models.some(value => !string(record(value).slug) && !string(record(value).id))) throw new SyntaxError();
+      stage = 'identity';
+      const identity = await owner?.identity();
+      if(identity!==nativeIdentity){this.catalog.clear();return{status:'failed',incomplete:true,identity,models:[],diagnostic:'model_codex_identity_changed'};}
       this.catalog = new Map(models.map(model => [model.id, model]));
-      const identity=this.options.owner?await this.options.owner.identity():undefined;
-      if(identity!==nativeIdentity){this.catalog.clear();return{status:'failed',incomplete:true,identity,models:[],diagnostic:'Codex 账号已变化，请重新刷新；未使用前一个账号的模型或额度。'};}
       return { status: models.length ? 'ready' : 'failed', label: nativeLabel??'Codex / ChatGPT', ...(identity?{identity}:{}), models, quota, ...(!models.length ? { diagnostic: 'model_codex_catalog_empty' } : {}) };
-    } catch (error) { return { incomplete: (error as Error).message !== 'model_codex_login_expired', status: (error as Error).message === 'model_codex_login_expired' ? 'expired' : 'failed', models: [], diagnostic: (error as Error).message === 'model_codex_login_expired' ? 'model_codex_login_expired' : 'model_codex_observation_failed' }; }
+    } catch (error) {
+      const failure = CodexAccessFailure.from(stage, error);
+      return { incomplete: !failure.expired, status: failure.expired ? 'expired' : 'failed', models: [],
+        ...(nativeIdentity ? { identity: nativeIdentity } : {}), diagnostic: failure.message };
+    }
   }
   async beginLogin(update: (value: LoginObservation) => void): Promise<void> {
     if(this.options.owner)throw new Error('model_managed_account');
@@ -126,11 +150,11 @@ class CodexRuntime implements ModelProviderRuntime {
       active.close = attempt.close; if (this.login !== active) { await attempt.close(); return; }
       update({ state: 'waiting-browser', url: attempt.url }); const code = await attempt.result; active.controller.signal.throwIfAborted(); update({ state: 'checking' });
       const response = await this.fetch(AUTH + '/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', originator: 'codex_cli_rs' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: CLIENT, redirect_uri: attempt.redirectUri, code_verifier: attempt.verifier }).toString(), redirect: 'error', signal: AbortSignal.any([active.controller.signal, AbortSignal.timeout(15000)]) });
-      if (!response.ok) { await response.body?.cancel(); throw new Error('model_codex_login_failed'); }
+      if (!response.ok) { await response.body?.cancel(); throw CodexAccessFailure.http('login', response.status); }
       const credential = tokenRecord(record(await response.json())); active.controller.signal.throwIfAborted(); await this.account.save(credential, previous?.revision);
       if (this.login !== active) return; const observation = await this.inspect(); if (this.login !== active) return;
       update(observation.status === 'ready' ? { state: 'completed' } : { state: 'failed', diagnostic: observation.diagnostic ?? 'model_codex_login_failed' });
-    } catch (error) { if (this.login === active) update(active.controller.signal.aborted ? { state: 'cancelled' } : { state: (error as Error).message === 'model_login_expired' ? 'expired' : 'failed', diagnostic: 'model_codex_login_failed' }); }
+    } catch (error) { if (this.login === active) update(active.controller.signal.aborted ? { state: 'cancelled' } : { state: error instanceof Error && error.message === 'model_login_expired' ? 'expired' : 'failed', diagnostic: CodexAccessFailure.from('login', error).message }); }
     finally { await active.close?.(); if (this.login === active) this.login = undefined; }
   }
   async cancelLogin(): Promise<void> { const active = this.login; if (!active) return; active.controller.abort(); await active.close?.(); }

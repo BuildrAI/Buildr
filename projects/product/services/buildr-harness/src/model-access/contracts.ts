@@ -235,6 +235,8 @@ export interface ModelAccountView {
   custom?: CustomProviderConfig;
   models: ModelOffering[];
   observedAt?: string;
+  /** Latest applied inspection, including failures. observedAt remains the last successful catalog. */
+  checkedAt?: string;
   quota?: ModelQuotaObservation;
   diagnostic?: string;
   loginAttempt?: LoginObservation & { id: string; updatedAt: string };

@@ -533,15 +533,18 @@ test('incomplete checks retain usable observations; confirmed logout and identit
     protocol:'chat-completions',async inspect(){checks++;if(state==='throw')throw new Error('timeout');return{status:state,incomplete:state==='failed'&&incomplete,identity,models:state==='ready'?[model]:[],...(state==='failed'?{diagnostic:'inspection_unfinished'}:{})};},
     async beginLogin(){},async cancelLogin(){},async infer(){return Response.json({});},async close(){},
   };}};
-  const access=createModelAccess({root,providers:[source]});
+  let clock=Date.now();
+  const access=createModelAccess({root,providers:[source],now:()=>new Date(clock)});
   try{
     const added=await access.accounts.add({provider:'fixture'});await checkEnabled(access,added.id);
     const before=access.accounts.read(added.id);
     for(let i=0;i<5;i++)access.catalog.list();
     assert.equal(checks,1,'cached reads must not issue inspections or invalidate models');
     for(const incomplete of ['throw','failed'] as const){
-      state=incomplete;const result=await access.accounts.check(added.id);
+      clock+=1000;state=incomplete;const result=await access.accounts.check(added.id);
       assert.equal(result.status,'ready');assert.equal(result.revision,before.revision);
+      assert.equal(result.checkedAt,new Date(clock).toISOString());
+      assert.equal(access.accounts.read(added.id).checkedAt,result.checkedAt);
       assert.equal(result.observedAt,before.observedAt);assert.ok(result.diagnostic);
       assert.equal(access.catalog.list().models[0].available,true);
     }
