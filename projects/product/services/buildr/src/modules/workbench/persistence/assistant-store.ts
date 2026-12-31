@@ -63,6 +63,16 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     }
   }
   const decode = <T>(row: Record<string, unknown>) => JSON.parse(String(row.body)) as T;
+  function messageReference(db: DatabaseSync, id: string): NonNullable<Event['reference']> {
+    const row = db.prepare('SELECT body FROM messages WHERE id=? AND pending=0').get(id);
+    requireThat(row, '引用消息未处理完或已不可用。', 409);
+    const original = decode<Event>(row);
+    requireThat(original.role !== 'notice' && original.visible !== false, '引用消息不可用，请重新引用。', 409);
+    return {
+      id: original.id, role: original.role, text: original.text,
+      files: original.input?.files?.map(f => f.name) ?? (original.input?.file ? [original.input.file.name] : []),
+    };
+  }
   const jobs = (db: DatabaseSync) =>
     db
       .prepare('SELECT body FROM jobs ORDER BY rowid')
@@ -325,24 +335,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           requireThat(prior.digest === digest, '同一消息身份对应不同内容。', 409);
           return;
         }
-        let reference: Event['reference'];
-        if (input.replyTo) {
-          const row = db.prepare('SELECT body FROM messages WHERE id=? AND pending=0').get(input.replyTo);
-          requireThat(row, '引用消息未处理完或已不可用。', 409);
-          const original = decode<Event>(row);
-          requireThat(
-            original.role !== 'notice',
-            '引用消息不可用，请重新引用。',
-            409,
-          );
-          reference = {
-            id: original.id,
-            role: original.role,
-            text: original.text,
-            files:
-              original.input?.files?.map((f) => f.name) ?? (original.input?.file ? [original.input.file.name] : []),
-          };
-        }
+        const reference = input.replyTo ? messageReference(db, input.replyTo) : undefined;
         verify();
         if (input.discussion && input.mode !== 'chat') {
           requireThat(!db.prepare(`SELECT 1 FROM messages WHERE pending=1 AND
@@ -508,6 +501,9 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           .all(goal)
           .map((row) => decode<Event>(row).text),
       );
+    },
+    messageReference(id: string) {
+      return use(false, db => messageReference(db, id));
     },
     openDiscussion(job: Job, files?: string[]) {
       return use(true, db => {

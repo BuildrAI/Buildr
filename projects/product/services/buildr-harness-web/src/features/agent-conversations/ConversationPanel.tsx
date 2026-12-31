@@ -2,6 +2,7 @@ import { copyMessageWithAttachments, readPastedMessageAttachments, readCopiedMes
 import {HARNESS_MOBILE_BREAKPOINT} from '../../shell/harness-layout';
 import {ConversationContextSlot, useConversationHost} from '../../integration/ConversationHost';
 import {useHarnessDirectoryFiles} from '../../directory-files.tsx';
+import { ConversationWorkspacePicker } from './ConversationWorkspacePicker';
 import { ConversationCompactionNotice } from './ConversationCompactionNotice.tsx';
 import { stoppedConversationEntries,conversationStopRunIds,conversationStopControlState, type StoppedConversationOutput } from './conversation-stop.ts';
 import { conversationSendRoute, latestConversationSend } from './conversation-send-route.ts';
@@ -880,7 +881,21 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const workspace=workspaces.find(item=>item.id===chat?.workspaceId);
   const titleStatus=chat?.titleState;
   const titleLabels={pending:'输入受理后会先显示首条消息标题，并同时生成智能标题',generating:'正在并行生成智能标题',generated:'标题已自动生成',fallback:'标题来自首条用户消息，智能标题生成后会自动替换',manual:'标题已手动设置',failed:'智能标题未生成，当前名称已保留',unavailable:'当前执行方无法自动生成标题，可手动命名',unknown:'旧对话未记录标题生成状态'};
-  const settings=<div className="ac-location-settings">{requestedTier&&<div className="ac-location-section"><strong className="ac-location-label">本轮请求档位</strong><span>{requestedTier}</span></div>}{chat&&<div className="ac-location-section"><strong className="ac-location-label">标题</strong><span>{titleLabels[titleStatus?.status??'unknown']}</span>{titleStatus?.reason&&<small>{titleStatus.reason}</small>}{canGenerateConversationTitle(chat)&&<div><Button size="small" loading={generatingTitle} onClick={()=>void generateTitle()}>生成简短标题</Button></div>}</div>}<div className="ac-location-section"><strong className="ac-location-label">工作空间</strong>{chat?<><span>{workspace?.name||(chat.workspaceId==='@default'?'默认工作空间':chat.workspaceId)}</span><code>{chat.cwd}</code></>:<div className="ac-location-controls"><Select className="ac-workspace-select" classNames={{popup:{root:'ac-panel-popup'}}} aria-label="新对话工作空间" allowClear={!scopeMissing&&draftWorkspaceId!=='@default'} value={scopeMissing||draftWorkspaceId==='@default'?undefined:draftWorkspaceId} placeholder={scopeMissing?'选择工作空间':'默认工作空间'} options={workspaces.filter(item=>item.id!=='@default').map(item=>({value:item.id,label:item.name}))} onChange={(value:string|undefined)=>{const workspaceId=value||'@default';draft.setWorkspace(workspaceId);context.newConversation({preserveVisibility:true,preserveHistoryView:focusSplit&&context.view==='history',scope:{workspaceId}});setPrepared(null);}}/>{host.chooseWorkspace&&<Button className="ac-workspace-add-btn" icon={<PlusOutlined aria-hidden/>} onClick={()=>{setLocationOpen(false);host.chooseWorkspace?.();}}>添加工作空间</Button>}</div>}</div></div>;
+  const settings=<div className="ac-location-settings">{requestedTier&&<div className="ac-location-section"><strong className="ac-location-label">本轮请求档位</strong><span>{requestedTier}</span></div>}{chat&&<div className="ac-location-section"><strong className="ac-location-label">标题</strong><span>{titleLabels[titleStatus?.status??'unknown']}</span>{titleStatus?.reason&&<small>{titleStatus.reason}</small>}{canGenerateConversationTitle(chat)&&<div><Button size="small" loading={generatingTitle} onClick={()=>void generateTitle()}>生成简短标题</Button></div>}</div>}
+    {chat ? <div className="ac-location-section">
+      <strong className="ac-location-label">工作空间</strong>
+      <span>{workspace?.name || (chat.workspaceId === '@default' ? '默认工作空间' : chat.workspaceId)}</span>
+      <code>{chat.cwd}</code>
+    </div> : <ConversationWorkspacePicker label="新对话工作空间" workspaces={workspaces} required={scopeMissing}
+      value={scopeMissing || draftWorkspaceId === '@default' ? undefined : draftWorkspaceId}
+      onChange={value => {
+        const workspaceId = value || '@default';
+        draft.setWorkspace(workspaceId);
+        context.newConversation({preserveVisibility: true, preserveHistoryView: focusSplit && context.view === 'history', scope: {workspaceId}});
+        setPrepared(null);
+      }}
+      onAdd={host.chooseWorkspace && (() => { setLocationOpen(false); host.chooseWorkspace?.(); })} />}
+  </div>;
   const transcript=useMemo(()=>groupConversationStream(visibleEntries,chat?.run,chat?.retainedRuns),[visibleEntries,chat?.run,chat?.retainedRuns]);
   const liveToolId=!outputPaused&&chat?.run?.status==='running'?[...visibleEntries].reverse().find(entry=>entry.kind==='tool'&&entry.runId===chat.run!.id)?.id??null:null;
   const modelWarning=conversationModelWarning(context.modelCatalogReady,choice.modelAccountId,selectedSourceModel,!seededChoice&&rawChoice.modelAccountId&&!choice.modelAccountId?{accountId:rawChoice.modelAccountId,accountIdentity:rawChoice.modelAccountIdentity,cleared:true}:undefined,context.modelCatalog);

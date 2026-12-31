@@ -1,17 +1,45 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { changeFiles, readDraft, restoreFiles, saveDraft, type Attachment, type FileRef } from './draft';
+import type { Goal, Message } from './api';
+import type { useBot } from './BotPicker';
+import { discussionWorkspace } from './assistant-view-state';
 
-export function useDiscussionDraft(profile: string, suffix: string, defaultSpace?: string) {
+export function useDiscussionDraft(profile: string, suffix: string, get: ReturnType<typeof useBot>['get']) {
   const [saved] = useState(() => readDraft(profile, 'discussion'));
   const [question, editQuestion] = useState(saved.text);
-  const [space, chooseScope] = useState(typeof saved.workspace === 'string' ? saved.workspace : undefined);
-  const scope = space ?? defaultSpace;
+  const [scope, chooseScope] = useState(typeof saved.workspace === 'string' ? saved.workspace : undefined);
+  const [quote, setQuote] = useState(saved.reply);
+  const [pendingGoal, setPendingGoal] = useState(saved.pendingDiscussionGoal);
+  const [scopeWarning, warnScope] = useState('');
   const [discussionFiles, setFiles] = useState<Attachment[]>([]);
   const [restoring, setRestoring] = useState(!!saved.files.length);
   const [missingFiles, setMissing] = useState<FileRef[]>([]);
   const [volatile, setVolatile] = useState<string[]>([]);
   const [failed, setFailed] = useState(false);
   const persisted = useRef(saved.files);
+
+  function quoteMessage(message?: Message) {
+    setQuote(message && {id: message.id, summary: message.text || message.fileName || ''});
+    warnScope('');
+    setPendingGoal(message?.goal);
+    if (message) chooseScope(undefined);
+  }
+
+  useEffect(() => {
+    if (!pendingGoal) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+    void get<Goal>('tasks/' + encodeURIComponent(pendingGoal), signal).then(goal => {
+      if (controller.signal.aborted) return;
+      if (goal.id !== pendingGoal) throw Error('目标已变化');
+      chooseScope(discussionWorkspace(goal.workspaceIds));
+    }).catch(() => {
+      if (!controller.signal.aborted) warnScope('无法读取原目标的工作空间，未预选。请在发送前核对。');
+    }).finally(() => {
+      if (!controller.signal.aborted) setPendingGoal(undefined);
+    });
+    return () => controller.abort();
+  }, [pendingGoal, get]);
 
   useEffect(() => {
     if (!saved.files.length) return;
@@ -29,15 +57,15 @@ export function useDiscussionDraft(profile: string, suffix: string, defaultSpace
     const files = restoring ? saved.files : [
       ...discussionFiles.map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size })), ...missingFiles,
     ];
-    // Pin the implicit workspace once editing starts, even if the workbench later switches.
-    if ((question || files.length) && scope && !space) chooseScope(scope);
-    const ok = saveDraft(profile, { text: question, workspace: scope, files, review: false }, 'discussion');
+    const ok = saveDraft(profile, {
+      text: question, reply: quote, workspace: scope, pendingDiscussionGoal: pendingGoal, files, review: false,
+    }, 'discussion');
     setFailed(!ok);
     if (!ok) return;
     const removed = persisted.current.filter(old => !files.some(item => item.id === old.id));
     persisted.current = files;
     if (removed.length) void changeFiles([], removed.map(item => item.id), suffix).catch(() => {});
-  }, [profile, suffix, question, space, scope, restoring, saved, discussionFiles, missingFiles]);
+  }, [profile, suffix, question, quote, scope, pendingGoal, restoring, saved, discussionFiles, missingFiles]);
 
   const addFiles = async (added: Attachment[]) => {
     setFiles(prev => [...prev, ...added]);
@@ -46,9 +74,11 @@ export function useDiscussionDraft(profile: string, suffix: string, defaultSpace
   };
   const storageWarning = failed ? '无法保存讨论草稿，刷新后可能丢失或恢复旧内容。'
     : discussionFiles.some(item => volatile.includes(item.id)) ? '部分附件仅在当前页面可用，刷新后需重新添加。' : '';
-  return { question, editQuestion, scope, chooseScope, discussionFiles, restoring, missingFiles, storageWarning, addFiles,
+  return { question, editQuestion, quote, quoteMessage, scope, resolvingScope: !!pendingGoal, scopeWarning,
+    chooseScope: (value?: string) => { warnScope(''); chooseScope(value); },
+    discussionFiles, restoring, missingFiles, storageWarning, addFiles,
     removeFile: (id: string) => setFiles(prev => prev.filter(item => item.id !== id)),
     discardMissing: () => setMissing([]),
-    clearDiscussion: () => { editQuestion(''); setFiles([]); setVolatile([]); },
+    clearDiscussion: () => { editQuestion(''); quoteMessage(); chooseScope(undefined); setFiles([]); setVolatile([]); },
   };
 }

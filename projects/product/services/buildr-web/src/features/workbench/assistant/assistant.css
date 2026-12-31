@@ -1231,11 +1231,10 @@ button.bot-quote {
 .bubble-actions {opacity:0;pointer-events:none;transition:opacity .12s}
 .bubble-row:hover .bubble-actions,.bubble-actions:has(:focus-visible) {opacity:1;pointer-events:auto}
 .bubble-actions .bubble-goal {min-width:0;margin-inline-start:5px}
-.bubble-goal span:last-child {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bubble-actions button:hover,.bubble-actions button:focus-visible {background:#eaf4ee;color:#21684e}
 @media (hover:none),(pointer:coarse){.bubble-actions{opacity:1;pointer-events:auto}.bubble-actions button{min-height:36px;min-width:36px}}
 
-.bubble-row.user .bubble-actions {flex-direction:row-reverse;justify-content:flex-start}
+.bubble-row.user .bubble-actions {justify-content:flex-end}
 
 .goal-preview {
   container: goal-preview / inline-size;
@@ -1398,7 +1397,8 @@ button.bot-quote {
 .bot-focus-welcome { flex:1; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:12px; min-height:0; overflow:auto; }
 .bot-focus-welcome > .anticon { font-size:var(--font-size-page); color:var(--soft-primary); }
 .bot-focus-welcome > b { font-size:var(--font-size-heading); }
-.bot-focus-welcome > .ant-select { width:min(220px,90%); }
+.bot-focus-welcome > .ac-welcome { margin:0; padding-block:0; }
+.bot-focus-welcome .ac-location-settings { margin-top:0; }
 .bot-focus-sheet > .bot-composer { align-self:center; width:min(calc(100% - 20px),780px); }
 .bot-focus-thread { flex:1; min-height:0; position:relative; overflow:hidden; }
 .bot-focus-thread .ac-thread-header, .bot-focus-thread[data-discussion-history] .ac-composer { display:none; }

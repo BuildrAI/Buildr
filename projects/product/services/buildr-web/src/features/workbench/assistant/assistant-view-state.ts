@@ -262,6 +262,16 @@ export function sidebarDisclosure(profile: string, section: string, choices: Map
 }
 
 // Read the workbench opening envelope only; leave the original message intact.
+export function discussionWorkspace(ids?: readonly string[]) {
+  // Count the goal's full membership before considering local availability.
+  return ids?.length === 1 ? ids[0] : undefined;
+}
+
+export function discussionScope(selection: string | undefined, botId: string, workspaces: readonly {id: string}[]) {
+  if (selection === undefined || selection === botId) return botId;
+  return workspaces.find(w => w.id === selection)?.id;
+}
+
 export function discussionOpening(text: string) {
   const marker = '\n\n讨论问题：\n';
   if (!text.startsWith('【Buildr 深度讨论】')) return;

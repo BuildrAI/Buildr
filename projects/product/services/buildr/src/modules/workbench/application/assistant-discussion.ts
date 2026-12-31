@@ -8,7 +8,7 @@ import { workTaskId } from './development-workbench.ts';
 export type DiscussionAction = {
   id: string; text: string; assistant: Selection; executor?: Selection;
 } & (
-  | { action: 'open'; scope: string; attachmentIds?: string[]; goal?: string; goalRevision?: number }
+  | { action: 'open'; scope: string; replyTo?: string; attachmentIds?: string[]; goal?: string; goalRevision?: number }
   | { action: 'ask' | 'handoff' | 'continue'; task: string; version: number }
 );
 
@@ -76,17 +76,21 @@ export async function discuss(
     typeof raw.id === 'string' && workTaskId.test(raw.id), '讨论操作无效。');
   const msg: Incoming = { id: raw.id, assistant: raw.assistant, executor: raw.executor,
     text: raw.text, mode: raw.action === 'ask' ? 'chat' : 'auto', routing: 'task', scopes: [] };
-  const input = incoming(raw.action === 'open' ? {...msg, attachmentIds:raw.attachmentIds} : msg, v2);
+  const input = incoming(raw.action === 'open' ? {...msg, replyTo:raw.replyTo, attachmentIds:raw.attachmentIds} : msg, v2);
   if (raw.action === 'open') {
     const scope = raw.scope;
     requireThat(scopes.includes(scope) && input.executor?.connection, '请选择可用的工作空间和任务模型。');
     const selection = input.executor;
     choice((await port.catalog()).models, selection);
-    requireThat(!('source' in raw) && !('expectedTask' in raw), '请从助手顶部主动新建讨论。', 409);
+    requireThat(!('source' in raw) && !('expectedTask' in raw), '请主动新建讨论，不接管原任务。', 409);
     const previous = raw.goal ? goals.read(raw.goal) : undefined;
     requireThat(!previous || (previous.status === 'active' && previous.revision === raw.goalRevision &&
       previous.workspaceIds?.includes(scope)), '目标已变化或工作空间不匹配，请刷新。', 409);
-    const question = input.text.trim();
+    const reference = input.replyTo ? store.messageReference(input.replyTo) : undefined;
+    const background = reference
+      ? `引用主聊（仅作背景）· ${reference.role === 'user' ? '用户' : '助手'}：\n${reference.text || reference.files.join('、')}\n\n本次问题：\n`
+      : '';
+    const question = background + input.text.trim();
     // Empty goal = independent discussion. Only a committed handoff can bind it.
     const job: Job = { id: input.id, title: placeholder, version: 0, scope, workspaceName: names[scope],
       goal: previous?.id ?? '', goalRevision: previous?.revision ?? 0, discussion: {},

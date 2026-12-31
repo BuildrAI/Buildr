@@ -600,6 +600,7 @@ async function assistantJourney(url: string, scope: string) {
     dataRoot: path.join(root!, 'assistant-profile'),
     executors: [ex.executor],
     resolveWorkspace(id) {
+      if (id === primaryId) return { rootPath: bots.workspace(primaryId)! };
       assert.equal(id, scope);
       return { rootPath: work };
     },
@@ -894,13 +895,27 @@ async function assistantJourney(url: string, scope: string) {
     await page.getByRole('heading', { name: '测试目标', exact: true }).waitFor();
     await page.getByRole('button', { name: '目标列表', exact: true }).click();
     assert.equal(ex.sends.length, 1, '追溯要求及目标往返不派发');
-    // Start a real managed discussion from the assistant header, not a second main-chat message.
+    // Header and bubble entries share a draft. Only the explicit first send starts a discussion.
     const beforeDiscussion = assistant.view().messages.map((m: {id: string}) => m.id);
     await page.locator('.bot-main').getByRole('button',{name:'深度讨论',exact:true}).click();
     await page.getByRole('menuitem',{name:'新建讨论',exact:true}).click();
     const discussion = page.getByRole('dialog', {name:'深度讨论', exact:true});
     await discussion.locator('.ant-select').first().click();
     await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:'嵌套网页验收'}).click();
+    await discussion.getByRole('button', {name:'返回主聊'}).click();
+    const fromUser = page.locator('.bot-main .bubble-row.user').filter({hasText:'你好'}).first();
+    await fromUser.hover();
+    await fromUser.getByRole('button',{name:'讨论',exact:true}).click();
+    await discussion.locator('.message-preview').filter({hasText:'你好'}).waitFor();
+    await discussion.getByRole('button',{name:'取消讨论引用'}).click();
+    await discussion.getByRole('button',{name:'返回主聊'}).click();
+    const fromAnswer = page.locator('.bot-main .bubble-row.assistant').filter({has:report});
+    await fromAnswer.hover();
+    await fromAnswer.getByRole('button',{name:'讨论',exact:true}).click();
+    const picker = discussion.locator('.ac-workspace-select');
+    await picker.getByText('嵌套网页验收',{exact:true}).waitFor();
+    await picker.hover();
+    await picker.locator('.ant-select-clear').click();
     await discussion.getByLabel('讨论问题').fill('有哪些备选阅读方式？');
     await discussion.locator('button[aria-label=开始讨论]:enabled').waitFor();
     // The isolated assistant port uses its own conversation service. Check the actual selection
@@ -908,7 +923,7 @@ async function assistantJourney(url: string, scope: string) {
     const reads: string[] = [];
     const captureRead = (request: import('playwright-core').Request) => {
       const path = new URL(request.url()).pathname;
-      if (request.method() === 'GET' && path.startsWith('/api/v1/workspaces/'+scope+'/agent-conversations/')) reads.push(path);
+      if (request.method() === 'GET' && path.startsWith('/api/v1/workspaces/'+primaryId+'/agent-conversations/')) reads.push(path);
     };
     page.on('request', captureRead);
     const opening = page.waitForResponse(r => r.url().endsWith('/assistant/discussion') && r.request().method() === 'POST');
@@ -926,7 +941,9 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(await page.locator('.bot-main').evaluate(node=>node.hasAttribute('inert')), true);
     assert.ok(assistant.view().jobs.some((j: {discussion?: unknown; conversation?: string; phase: string}) => j.discussion && j.conversation && j.phase === 'restored'));
     const discussionId = assistant.view().jobs.find((j: {discussion?: unknown}) => !!j.discussion)!.conversation;
-    const source = '/api/v1/workspaces/'+scope+'/agent-conversations/'+discussionId;
+    assert.equal(opened.request().postDataJSON().scope, primaryId);
+    assert.match(ex.sends[1].text, /已核对测试证据，说明符合要求。[\s\S]*有哪些备选阅读方式？/);
+    const source = '/api/v1/workspaces/'+primaryId+'/agent-conversations/'+discussionId;
     const slot = await page.locator('.bot-focus-thread').elementHandle();
     assert.ok(slot);
     await page.locator('.goal-board').waitFor();

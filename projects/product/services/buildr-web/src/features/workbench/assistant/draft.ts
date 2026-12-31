@@ -5,6 +5,7 @@ export type FileRef = Omit<Attachment, 'file'>;
 export type Attempt = { key: string; id: string; snapshot: string; keepMissing?: boolean };
 export type Draft = {
   workspace?: string;
+  pendingDiscussionGoal?: string;
   text: string;
   files: FileRef[];
   unavailable?: FileRef[];
@@ -34,7 +35,7 @@ export function readDraft(profile: string, kind: keyof typeof keys = 'chat'): Dr
 }
 export function saveDraft(profile: string, value: Draft, kind: keyof typeof keys = 'chat') {
   try {
-    if (value.text || value.files.length || value.unavailable?.length || value.attempt) sessionStorage.setItem(keys[kind] + profile, JSON.stringify(value));
+    if (value.text || value.files.length || value.unavailable?.length || value.attempt || (kind === 'discussion' && value.reply)) sessionStorage.setItem(keys[kind] + profile, JSON.stringify(value));
     else sessionStorage.removeItem(keys[kind] + profile);
     return true;
   } catch {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  discussionOpening,
+  discussionOpening, discussionScope, discussionWorkspace,
   pendingCards,
   sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
@@ -18,6 +18,19 @@ import {
   serializeAssistantViewState,
   writeAssistantViewState,
 } from '../src/features/workbench/assistant/assistant-view-state.ts';
+
+test('讨论仅按目标完整归属预选，空选用当前助手，旧选择不可用时不得静默换空间', () => {
+  const workspaces = [{id: 'visible'}];
+  for (const ids of [undefined, [], ['visible', 'offline']]) {
+    const selection = discussionWorkspace(ids);
+    assert.equal(selection, undefined);
+    assert.equal(discussionScope(selection, 'bot', workspaces), 'bot');
+  }
+  assert.equal(discussionScope(undefined, 'other-bot', []), 'other-bot');
+  assert.equal(discussionScope(discussionWorkspace(['visible']), 'bot', workspaces), 'visible');
+  assert.equal(discussionScope(discussionWorkspace(['bot']), 'bot', workspaces), 'bot');
+  assert.equal(discussionScope(discussionWorkspace(['offline']), 'bot', workspaces), undefined);
+});
 
 function memoryStorage() {
   const map = new Map();

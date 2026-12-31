@@ -341,10 +341,14 @@ test('在途不误报，旧记录不锁讨论，未知只保护相同交办，�
   assert.deepEqual(createLedger('tab').snapshot(),[]);
   unsubscribe();
 });
-test('新建讨论仅保护相同空间、问题和附件，不持久化正文', async () => {
+test('新建讨论仅保护相同空间、引用、问题和附件，防重键不持久化正文', async () => {
   const original = await openKey('space','draft text',[]);
   assert.equal(original, await openKey('space',' draft text ',[]));
   assert.ok(!original.includes('draft text'));
+  const quoted = await openKey('space','draft text',[],'source');
+  assert.notEqual(quoted, original);
+  assert.notEqual(quoted, await openKey('space','draft text',[],'another'));
+  assert.equal(quoted, await openKey('space',' draft text ',[],'source'));
   assert.notEqual(original, await openKey('space','another',[]));
   assert.notEqual(original, await openKey('other','draft text',[]));
   assert.notEqual(original, await openKey('space','draft text',[{id:'image'}]));
@@ -360,6 +364,9 @@ test('新建讨论独立恢复空间、引用和附件，清空不影响主聊�
   const opening = {...empty, workspace: 'space-a', text: '引用主聊（仅作背景）：\n内容\n\n问题 ',
     files: [{id: 'one', name: 'one.txt', size: 1, mimeType: 'text/plain'}]};
   assert.ok(saveDraft('a', {...empty, text: '主聊'}));
+  const quoteOnly = {...empty, reply: {id: 'one', summary: '原文'}, pendingDiscussionGoal: 'goal'};
+  assert.ok(saveDraft('a', quoteOnly, 'discussion'));
+  assert.deepEqual(readDraft('a', 'discussion'), quoteOnly);
   assert.ok(saveDraft('a', opening, 'discussion'));
   assert.deepEqual(readDraft('a', 'discussion'), opening);
   assert.deepEqual(readDraft('b', 'discussion'), empty);

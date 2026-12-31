@@ -14,6 +14,7 @@ export {ModelPicker as HarnessModelPicker} from './components/ModelPicker';
 export {readConversationModelPreference} from './features/agent-conversations/conversation-preferences';
 export {modelPickerReasoning,isAcceleratedTier,nextServiceTier,tierReasoningEffort,reasoningEffortLabel,reasoningEffortRank,sortReasoningEfforts} from './lib/model-picker';
 
+export {ConversationWorkspacePicker} from './features/agent-conversations/ConversationWorkspacePicker';
 export {ConversationComposer} from './features/agent-conversations/ConversationComposer';
 export {ImageThumbnail} from './features/agent-conversations/ConversationImageInput';
 export {attachmentMimeType,imageSelectionError,assistantAttachmentAccept,conversationDocumentTypes} from './features/agent-conversations/conversation-images';

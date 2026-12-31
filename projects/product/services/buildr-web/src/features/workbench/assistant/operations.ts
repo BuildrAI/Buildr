@@ -11,8 +11,8 @@ export function discussionKey(action: 'ask' | 'handoff', task: string) {
 }
 
 // Distinguish independent new discussions without retaining the question or file names.
-export async function openKey(scope: string, text: string, files: {id:string}[]) {
-  const input = JSON.stringify([scope, text.trim(), files.map(f => f.id)]);
+export async function openKey(scope: string, text: string, files: {id:string}[], replyTo?: string) {
+  const input = JSON.stringify([scope, text.trim(), files.map(f => f.id), ...(replyTo ? [replyTo] : [])]);
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
   return 'open:' + btoa(String.fromCharCode(...new Uint8Array(bytes)));
 }

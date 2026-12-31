@@ -5074,6 +5074,35 @@ test('深度讨论：只由用户独立开启，普通任务满载仍可讨论�
   assert.equal(app.view().jobs.find(j=>j.id===original.id)?.conversation,original.conversation);
 });
 
+test('深度讨论：从本助手气泡解析原文，引用不继承目标、执行和附件', async t => {
+  const {app, input, steps, other, calls, views} = fixture(t);
+  const file = randomUUID();
+  app.upload(file, '说明.md', 'text/markdown', Buffer.from('HELLO'), 5);
+  const first = {...input('第一行\n第二行'), attachmentIds: [file]};
+  app.accept(first);
+  const open = (replyTo: string) => ({...input('想比较两个方案'), action: 'open' as const, scope: other, replyTo});
+  await assert.rejects(app.discuss(open(first.id)), /未处理完/);
+  await steps(2);
+  const before = app.view().messages;
+  const user = before.find(m => m.id === first.id)!;
+  const answer = before.find(m => m.role === 'assistant')!;
+  assert.ok(user.goal && answer.text);
+  await assert.rejects(app.discuss(open(randomUUID())), /不可用/);
+  for (const source of [user, answer]) {
+    const request = open(source.id);
+    await app.discuss(request);
+    await steps(2);
+    const job = app.view().jobs.find(j => j.id === request.id)!;
+    assert.equal(job.goal, '');
+    assert.equal(views.get(job.conversation!).workspaceId, other);
+    const sent = calls.at(-1);
+    assert.ok(sent.text.includes('引用主聊（仅作背景）'));
+    assert.ok(sent.text.endsWith(source.text + '\n\n本次问题：\n' + request.text));
+    assert.deepEqual(sent.attachmentIds, []);
+  }
+  assert.deepEqual(app.view().messages, before);
+});
+
 test('深度讨论：首发附件独立绑定且不可重复使用，不污染主聊', async t => {
   const {app,input,scope,steps,calls,controls} = fixture(t);
   controls.uploads = [];

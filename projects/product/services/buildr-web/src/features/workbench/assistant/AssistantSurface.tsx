@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { AssistantWorkArea } from '../../../app/AssistantWorkArea';
 import { DiscussionDialog, type DiscussionEntry } from './DiscussionDialog';
 import { atFeedBottom } from './feed-scroll';
-import { discussionOpening, sidebarSelection } from './assistant-view-state';
+import { discussionOpening, discussionScope, sidebarSelection } from './assistant-view-state';
 import { useHistoryDisclosure, useBotObserver, BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
 import { pendingCards } from './assistant-view-state';
 import { parseOptions, type Options, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue } from './model-choice';
@@ -48,6 +48,7 @@ import {
   nextServiceTier,
   tierReasoningEffort,
   ConversationComposer,
+  ConversationWorkspacePicker,
   ComposerFooter,
   attachmentMimeType,
   imageSelectionError,
@@ -1016,24 +1017,24 @@ function Assistant({
   const cards = pendingCards(state.jobs);
   const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
   const discussions = visibleDiscussions(state.jobs);
-  const defaultSpace = workspaces.find(w=>w.id===currentWorkspace)?.id ?? (workspaces.length===1 ? workspaces[0]?.id : undefined);
   const { question, editQuestion, discussionFiles, addFiles, removeFile: removeDiscussionFile, chooseScope, scope,
-    restoring, missingFiles, discardMissing, storageWarning, clearDiscussion } = useDiscussionDraft(profile, suffix, defaultSpace);
-  const attachmentsBlocked = restoring || missingFiles.length > 0;
+    quote, quoteMessage, resolvingScope, scopeWarning, restoring, missingFiles, discardMissing, storageWarning,
+    clearDiscussion } = useDiscussionDraft(profile, suffix, get);
+  const draftBlocked = resolvingScope || restoring || missingFiles.length > 0;
   const [choice, chooseModel] = useState<Combo>();
   const discussionModel = choice ?? executionChoice;
-  const selectedSpace = workspaces.find(w=>w.id===scope)?.id;
+  const selectedSpace = discussionScope(scope, botId, workspaces);
   const selectedDiscussion = state.jobs.find(j=>j.discussion && j.id===viewState.discussionId);
   const starting = viewState.discussionId === 'new';
   const [draftKey, setDraftKey] = useState('');
   useEffect(() => {
     let current = true;
     setDraftKey('');
-    if (starting && selectedSpace && question.trim() && unknown.some(key => key.startsWith('open:'))) {
-      void openKey(selectedSpace, question, discussionFiles).then(key => { if (current) setDraftKey(key); });
+    if (starting && !resolvingScope && selectedSpace && question.trim() && unknown.some(key => key.startsWith('open:'))) {
+      void openKey(selectedSpace, question, discussionFiles, quote?.id).then(key => { if (current) setDraftKey(key); });
     }
     return () => { current = false; };
-  }, [starting, selectedSpace, question, discussionFiles, unknown]);
+  }, [starting, resolvingScope, selectedSpace, question, discussionFiles, quote?.id, unknown]);
   const openingPending = !!draftKey && unknown.includes(draftKey);
   const handoffPending = selectedDiscussion && unknown.includes(discussionKey('handoff', selectedDiscussion.id));
   const dialogPending = !!discussion && unknown.includes(discussionKey(discussion.action, discussion.job.id));
@@ -1051,13 +1052,13 @@ function Assistant({
     return ()=>window.removeEventListener('keydown',close);
   },[focused,discussion,active,returnToChat]);
   const begin = () => void perform(async()=>{
-    if (!starting || attachmentsBlocked || !question.trim() || openingPending) return;
-    if (!selectedSpace || !discussionModel?.connection || !options.assistant) throw Error('请选择讨论空间和模型。');
-    const target = await openKey(selectedSpace, question, discussionFiles);
+    if (!starting || draftBlocked || !question.trim() || openingPending) return;
+    if (!selectedSpace || !discussionModel?.connection || !options.assistant) throw Error('请核对讨论空间和模型。');
+    const target = await openKey(selectedSpace, question, discussionFiles, quote?.id);
     if (operations.snapshot().includes(target)) return;
     for (const item of discussionFiles) await uploadAttachment(item);
     const id = crypto.randomUUID();
-    const result = await post('discussion',{action:'open',id,text:question,scope:selectedSpace,
+    const result = await post('discussion',{action:'open',id,text:question,scope:selectedSpace,replyTo:quote?.id,
       attachmentIds:discussionFiles.length ? discussionFiles.map(f=>f.id) : undefined,
       assistant:options.assistant,executor:discussionModel}, target) as {id:string};
     if (result.id !== id) throw Error('请从侧栏核对原讨论。');
@@ -1258,6 +1259,11 @@ function Assistant({
                   <BubbleActions
                     item={event}
                     disabled={busy || referencing}
+                    discuss={() => {
+                      fail('');
+                      quoteMessage(event);
+                      updateViewState(prev => ({...prev, discussionId: 'new'}));
+                    }}
                     inspect={() => {
                       inspectGoal(event.goal);
                       switchTab('goals');
@@ -1516,13 +1522,27 @@ function Assistant({
         {!discussion && (issue || error) && <Alert type="warning" message={issue || error}/>}
         {starting ? <>
           <div className="bot-focus-welcome"><BulbOutlined/><b>想专注聊点什么？</b>
-            <Select aria-label="讨论工作空间" showSearch optionFilterProp="label" placeholder="选择工作空间" value={selectedSpace}
-              disabled={busy} onChange={chooseScope} options={workspaces.map(w=>({value:w.id,label:w.name}))}/>
-            {events.some(e=>e.role!=='notice' && !!e.text) && <Dropdown trigger={['click']} menu={{items:events.filter(e=>e.role!=='notice' && !!e.text).slice(-10).reverse().map(e=>({
-              key:e.id,label:(e.role==='user'?'我：':'助手：')+e.text.slice(0,25),onClick:()=>editQuestion(v=>v+'引用主聊（仅作背景）：\n'+e.text+'\n\n')
-            }))}}><Button type="text" disabled={busy}>引用主聊消息</Button></Dropdown>}
+            <div className="ac-welcome">
+              <div className="ac-location-settings">
+                <ConversationWorkspacePicker label="讨论工作空间" disabled={busy || resolvingScope}
+                  workspaces={scope === botId ? [...workspaces, {id: botId, name: '助手工作空间'}] : workspaces}
+                  value={scope} onChange={chooseScope} />
+                {resolvingScope && <small role="status">正在读取目标工作空间…</small>}
+                {scopeWarning && <Alert type="warning" message={scopeWarning} />}
+                {!selectedSpace && <Alert type="warning" message="原工作空间不可用，请重新选择或清空以使用助手默认工作空间。" />}
+              </div>
+            </div>
           </div>
           <div className="bot-composer">
+            {quote && <div className="bot-line goal-reference message-preview">
+              <CommentOutlined aria-hidden="true" />
+              <button type="button" className="preview-text" title="定位原消息" onClick={() => {
+                returnToChat();
+                locate({id: quote.id});
+              }}>{quote.summary}</button>
+              <Button size="small" type="text" aria-label="取消讨论引用" disabled={busy}
+                icon={<CloseOutlined />} onClick={() => quoteMessage()} />
+            </div>}
             {storageWarning && <Alert type="warning" message={storageWarning}/>}
             {restoring && <div role="status">正在恢复讨论附件…</div>}
             {!!missingFiles.length && <Alert type="warning" message={`附件未恢复：${missingFiles.map(f=>f.name).join('、')}。请移除后重新添加。`}
@@ -1539,7 +1559,7 @@ function Assistant({
                 }}} access={null} execution={<>
                   <ModelChoice execution composer models={models} value={discussionModel} busy={busy || !loaded} select={chooseModel}/>
                   <Button type="primary" shape="circle" icon={<ArrowUpOutlined/>} aria-label="开始讨论" loading={busy}
-                    disabled={attachmentsBlocked || !selectedSpace || !question.trim() || !loaded || openingPending} onClick={begin}/>
+                    disabled={draftBlocked || !selectedSpace || !question.trim() || !loaded || openingPending} onClick={begin}/>
                 </>}/>
           </div>
         </> : selectedDiscussion?.conversation ? <div className="bot-focus-thread" data-discussion-history={selectedDiscussion.discussion?.handedOff || selectedDiscussion.archived ? true : undefined}>
