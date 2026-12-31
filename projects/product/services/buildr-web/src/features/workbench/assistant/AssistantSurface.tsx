@@ -215,7 +215,6 @@ type HostContext = ReturnType<typeof useAgentConversations>;
 
 export function useAssistantSurface(
   workspaces: Workspace[],
-  _current: string | null,
   host: HostContext,
 ): HarnessConversationHost['workSurface'] {
   const {id, prefs, profile, get, switching, target}=useBot();
@@ -460,7 +459,6 @@ export function useAssistantSurface(
         outbox={outbox}
         active={visible && host.open}
         focused={discussion}
-        currentWorkspace={_current}
         workspaces={workspaces.filter((w) => w.id !== '@default')}
         state={state}
         jobsLoaded={jobsLoaded}
@@ -493,7 +491,6 @@ type Props = {
   rename(value: string): void;
   active: boolean;
   focused: boolean;
-  currentWorkspace: string | null;
   workspaces: Workspace[];
   state: State;
   jobsLoaded: boolean;
@@ -517,7 +514,6 @@ function Assistant({
   rename,
   active,
   focused,
-  currentWorkspace,
   workspaces,
   state,
   jobsLoaded,
@@ -1579,7 +1575,7 @@ function Assistant({
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
           <TaskSessions visible={panelVisible && tab === 'tasks' && !detailTaskId}
             discussionActions={rowDiscussionActions}
-            jobs={state.jobs} workspace={area ? currentWorkspace : null} names={names}
+            jobs={state.jobs} names={names}
             archive={archive} setArchive={setArchive} open={openTask} inspect={visitGoal}
             busy={busy} control={control} locate={id => locate({ id })}
             notice={(issue || missingTaskNotice) && <Alert className="bot-task-notice" type="info" showIcon closable

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { problem, type Job } from './api';
 import { useBot } from './BotPicker';
 import { taskGroups } from './assistant-view-state';
-import { taskSearchScope } from './search-state';
 import { InlineSearch, useSearchDelay } from './InlineSearch';
 
 type Hit = { id: string; snippet?: string; title?: string };
@@ -56,11 +55,10 @@ function useMatches(jobs: Job[], text: string, scope: string, archive: boolean, 
     error: current?.error, retry: () => retry(n => n + 1) };
 }
 
-export function useTaskSearch(jobs: Job[], workspace: string | null | undefined, names: Record<string, string>,
+export function useTaskSearch(jobs: Job[], names: Record<string, string>,
   archive: boolean, visible: boolean) {
   const [query, setQuery] = useState<string | null>(null);
-  const [selected, select] = useState('');
-  const scope = taskSearchScope(query, selected, workspace);
+  const [scope, select] = useState('');
   const text = query?.trim().slice(0, 200) ?? '';
   const delay = useSearchDelay(text, visible, JSON.stringify([scope, archive]));
   const groups = taskGroups(jobs, scope);
@@ -68,11 +66,7 @@ export function useTaskSearch(jobs: Job[], workspace: string | null | undefined,
   const include = (job: Job) => !matches.text || !!matches.hit(job);
   const displayed = matches.displayScope === scope ? groups : taskGroups(jobs, matches.displayScope);
   const toolbar = <InlineSearch name="任务" query={query} change={setQuery} compose={delay.compose}
-    workspace={{ value: selected, names, select: value => {
-      select(value);
-      // Returning to all from the compact picker must not silently reapply the outer workspace.
-      if (!value && query === null) setQuery('');
-    } }} />;
-  return { toolbar, ...matches, filtered: !!matches.text || !!selected,
+    workspace={{ value: scope, names, select }} />;
+  return { toolbar, ...matches, filtered: !!matches.text || !!scope,
     active: displayed.active.filter(include), archived: displayed.archived.filter(include) };
 }

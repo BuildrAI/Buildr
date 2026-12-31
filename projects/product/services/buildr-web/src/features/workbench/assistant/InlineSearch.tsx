@@ -92,9 +92,8 @@ export function InlineSearch({ name, query, change, compose, workspace }: {
     onCompositionEnd={() => compose(false)} onBlur={event => {
       if (open && !hasText && !event.currentTarget.contains(event.relatedTarget)) collapse(false);
     }} onKeyDown={event => {
-      if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented) return;
+      if (!open || event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented) return;
       event.stopPropagation();
-      if (workspace?.value) workspace.select('');
       collapse(true);
     }}>
     {open ? <Input ref={input} className="bot-search-field" aria-label={`搜索${name}`}

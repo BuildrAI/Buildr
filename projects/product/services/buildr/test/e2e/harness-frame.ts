@@ -977,8 +977,28 @@ async function assistantJourney(url: string, scope: string) {
     await heading.getByText(jobTitle, { exact: true }).waitFor();
     await heading.getByRole('button', { name: '返回列表' }).click();
     const sessions = page.locator('.bot-tasks-list-view:visible');
-    await sessions.getByRole('button', { name: '搜索任务', exact: true }).click();
+    const searchButton = sessions.getByRole('button', { name: '搜索任务', exact: true });
     const taskSearch = sessions.getByRole('textbox', { name: '搜索任务' });
+    const counts = () => sessions.locator('.goal-tabs small').allTextContents();
+    const existingTask = sessions.getByRole('button', { name: jobTitle, exact: true });
+    await existingTask.waitFor();
+    const browsing = await counts();
+    await searchButton.click();
+    const workspacePicker = (name: string) => sessions.getByRole('button', { name: `任务列表工作空间：${name}`, exact: true });
+    await workspacePicker('全部').waitFor();
+    assert.deepEqual(await counts(), browsing);
+    await workspacePicker('全部').click();
+    await page.getByRole('menuitem', { name: '助手工作空间', exact: true }).click();
+    await existingTask.waitFor({ state: 'hidden' });
+    const narrowed = await counts();
+    await taskSearch.press('Escape');
+    await searchButton.waitFor();
+    assert.deepEqual(await counts(), narrowed);
+    await workspacePicker('助手工作空间').click();
+    await page.getByRole('menuitem', { name: '全部', exact: true }).click();
+    await existingTask.waitFor();
+    assert.deepEqual(await counts(), browsing);
+    await searchButton.click();
     const [defaultSearch] = await Promise.all([
       page.waitForRequest(request => {
         const url = new URL(request.url());

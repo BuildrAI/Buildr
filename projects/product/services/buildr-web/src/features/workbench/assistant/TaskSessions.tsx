@@ -47,10 +47,9 @@ function TaskState({ job }: { job: Job }) {
   </span>;
 }
 
-export function TaskSessions({ jobs, discussionActions, workspace, names, visible, archive, setArchive, open, inspect, busy, notice, control, locate }: TaskControls & {
+export function TaskSessions({ jobs, discussionActions, names, visible, archive, setArchive, open, inspect, busy, notice, control, locate }: TaskControls & {
   jobs: Job[];
   discussionActions(job: Job): React.ReactNode;
-  workspace?: string | null;
   names: Record<string, string>;
   visible: boolean;
   archive: boolean;
@@ -60,7 +59,7 @@ export function TaskSessions({ jobs, discussionActions, workspace, names, visibl
   locate(id: string): void;
   notice: React.ReactNode;
 }) {
-  const search = useTaskSearch(jobs, workspace, names, archive, visible);
+  const search = useTaskSearch(jobs, names, archive, visible);
   const tabs = useVisibleTab(archive ? 'archived' : 'active', visible);
   const terms = taskTerms(search.text);
   const rows = archive ? search.archived : search.active;

@@ -110,7 +110,7 @@ function BoundWorkspace({defaultWorkspaceId, workspaces, headerAction}: {default
       }
     },
   }), []);
-  const workSurface = useAssistantSurface(workspaces,defaultWorkspaceId,context);
+  const workSurface = useAssistantSurface(workspaces,context);
   const area = useContext(AssistantWorkArea);
   const host: HarnessConversationHost = {
     navigation: area?.navigation,
