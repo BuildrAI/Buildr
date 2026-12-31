@@ -1,6 +1,7 @@
 /* The left column belongs to the window, not to the movable conversation pane. */
 .app-shell.development-work-environment-shell.has-product-navigation {
   --nav-bg: var(--soft-sidebar, #f6f8f8);
+  --nav-motion: 240ms cubic-bezier(.25, .8, .25, 1);
   --window-inset: 6px;
   --nav-rail: 52px;
   --window-tools: calc(var(--window-inset) + 42px);
@@ -17,9 +18,34 @@
   min-height: 0;
   display: flex;
   background: var(--nav-bg);
-  box-shadow: inset -1px 0 var(--soft-line);
 }
-.has-product-navigation > .development-settings-page { grid-area: 1 / 1 / -1 / -1; }
+/* Clip the fixed-width menu, not the divider or the narrow overlay. */
+.ac-navigation-track { display: flex; min-width: 0; }
+.ac-navigation-track:has(> [data-floating=false]) { overflow: clip; }
+.ac-navigation-track > .ac-product-navigation { flex: none; }
+.has-product-navigation.is-workbench > .development-sidebar > .ac-focus-history-divider {
+  margin-block-start: -44px;
+  z-index: 25;
+  -webkit-app-region: no-drag;
+}
+.has-product-navigation.is-workbench > .development-sidebar:has([data-expanded=false]) {
+  background: var(--soft-surface);
+}
+/* Preserve live pane sizes behind the page; a display:none split reports zero. */
+.has-product-navigation.is-settings-page > :is(.development-sidebar, .development-shell-body) {
+  visibility: hidden;
+  /* Descendant controls can override inherited visibility (e.g. button styles). */
+  opacity: 0;
+  pointer-events: none;
+}
+.development-settings-page .ac-focus-settings-nav { box-sizing: border-box; }
+@media (prefers-reduced-motion: no-preference) {
+  .ac-navigation-track[data-moving] { transition: width var(--nav-motion); }
+  .has-product-navigation.is-workbench:has(.ac-navigation-track[data-moving]) .development-conversation-slot :is(.bot-bar:not(.bot-workbench-header), .ac-conversation-view > .ac-thread-header) {
+    transition: margin-inline-start var(--nav-motion);
+  }
+}
+.has-product-navigation > .development-settings-page { grid-area: 1 / 1 / -1 / -1; z-index: 1; }
 .has-product-navigation > .workspace-manager { grid-area: 2 / 1 / -1 / -1; }
 .has-product-navigation.is-settings-page > .development-topbar,
 .has-product-navigation > [hidden] { display: none !important; }
@@ -52,7 +78,6 @@
    regardless of z-index. Start the chat header AFTER the window tools. */
 .has-product-navigation:has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) {
   --nav-title-inset: max(0px, var(--window-tools) - var(--nav-rail));
-  --nav-header-line: transparent;
 }
 .app-shell.has-product-navigation.is-workbench:not(.is-managing):has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) > .development-topbar {
   padding: 0;
@@ -63,7 +88,7 @@
 .has-product-navigation.is-workbench .development-conversation-slot { container: conversation / inline-size; }
 .has-product-navigation.is-workbench .development-conversation-slot :is(.bot-bar:not(.bot-workbench-header), .ac-conversation-view > .ac-thread-header) {
   margin-inline-start: var(--nav-title-inset, 0px);
-  border-bottom-color: var(--nav-header-line, var(--soft-line));
+  border-bottom: none;
   padding-inline-start: 14px;
   box-sizing: border-box;
   height: 44px;
@@ -109,7 +134,11 @@
 .ac-product-navigation button:hover:where(:not(.ac-history-toggle)) { background-color: color-mix(in srgb, var(--soft-ink) 6%, transparent); }
 .ac-navigation-heading { display: flex; align-items: center; justify-content: space-between; }
 .ac-navigation-heading .development-mode-menu { font-size: var(--font-size-heading); font-weight: 650; align-self: flex-start; margin-block: 0 4px; }
-.ac-navigation-heading .development-mode-menu .anticon { font-size: var(--font-size-meta); color: var(--soft-muted); }
+.ac-navigation-heading .development-mode-menu .anticon,
+.ac-product-navigation :is(.ac-history-toggle, .bot-directory-toggle) .anticon { font-size: var(--icon-size-small); color: var(--soft-muted); }
+.ac-product-navigation .ac-history-body[data-split] .ac-history-heading { border-radius: 7px; padding-inline-end: 32px; }
+.ac-product-navigation .ac-history-toggle .anticon { inset-inline-end: 10px; }
+.ac-product-navigation .ac-history-heading > .ant-btn { width: 28px; height: 28px; padding: 0; }
 .ac-product-navigation .ac-history-body { padding: 10px 0 0; gap: 8px; }
 .ac-product-navigation :is(.ac-history-body, .ac-history-items) { scrollbar-width: none; }
 .ac-product-navigation :is(.ac-history-body, .ac-history-items)::-webkit-scrollbar { display: none; }
@@ -124,12 +153,8 @@
   border-top: 1px solid var(--soft-line);
 }
 .ac-product-navigation footer .ant-btn.ac-account-settings, .ac-product-navigation footer .ant-btn { width: auto; margin: 0; color: var(--soft-muted); gap: 7px; }
-/* Keep the same grid column behind a click-opened overlay. */
-.has-product-navigation > .development-sidebar:has(> .ac-product-navigation:is([data-expanded=false], [data-floating=true])) {
-  width: var(--nav-rail);
-}
 .ac-product-navigation[data-expanded=false] {
-  width: 100%;
+  width: var(--nav-rail);
   align-items: center;
   padding-inline: 0;
 }

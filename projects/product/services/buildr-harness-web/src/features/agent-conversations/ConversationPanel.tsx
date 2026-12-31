@@ -99,13 +99,17 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const [historyResizing,setHistoryResizing]=useState(false);
   const threePane=!embedded?composition.threePane:undefined;
   const threePaneWorkspaceOpen=Boolean(threePane?.workspaceOpen);
+  const ownsSettings=!embedded&&(standalone||development);
+  const page = ownsSettings ? composition.navigation : undefined;
+  const hostedNavigation=!!page;
   useLayoutEffect(()=>{
     if(embedded)return;
-    const element=document.getElementById(panelId);
+    // The product sidebar is sized against the viewport, not the resizing chat.
+    const element=hostedNavigation ? null : document.getElementById(panelId);
     const measure=()=>{
       const rectWidth=element?.getBoundingClientRect().width??0;
       const nextPanelWidth=rectWidth>0?rectWidth:(typeof window!=='undefined'?Math.max(0,window.innerWidth-52):0);
-      if(nextPanelWidth>0)setPanelWidth(nextPanelWidth);
+      if(!hostedNavigation&&nextPanelWidth>0)setPanelWidth(nextPanelWidth);
       if(typeof window!=='undefined')setViewportWidth(window.innerWidth);
     };
     measure();
@@ -113,9 +117,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     observer?.observe(element!);
     window.addEventListener('resize',measure);
     return()=>{observer?.disconnect();window.removeEventListener('resize',measure);};
-  },[embedded,panelId,context.full,context.open,context.view,threePaneWorkspaceOpen]);
-  const ownsSettings=!embedded&&(standalone||development);
-  const page = ownsSettings ? composition.navigation : undefined;
+  },[embedded,panelId,context.full,context.open,context.view,threePaneWorkspaceOpen,hostedNavigation]);
   const focusSettings=ownsSettings&&(context.full || !!page);
   const reportSettings = page?.onSettingsChange;
   useLayoutEffect(() => {
@@ -123,6 +125,8 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     return () => reportSettings?.(false);
   }, [reportSettings, context.settings]);
   const showFocusSettings=focusSettings&&context.settings;
+  // Product settings cover the shell. Only standalone settings replace the thread layout.
+  const replaceThread=showFocusSettings&&!page;
   const effectivePanelWidth=page ? viewportWidth - page.reservedWidth : !threePaneWorkspaceOpen&&threePane?.panelWidth&&threePane.panelWidth>0?threePane.panelWidth:panelWidth;
   const canSplitHistory=threePaneWorkspaceOpen?Boolean(threePane?.canSplitHistory):canSplitFocusHistory(effectivePanelWidth,viewportWidth);
   const focusSplit=Boolean(context.full&&!embedded&&canSplitHistory);
@@ -344,7 +348,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       context.setView('conversation');
     hadSurfaceSplit.current = !!(focusSplit && workSurface?.active && context.view==='history');
   },[composition.modeSwitchInHost,embedded,canSplitHistory,context.setHistoryFits,focusSplit,workSurface?.active,context.full,context.view,context.setView]);
-  const showSurface = workSurface?.active && (context.full || workSurface.displayInSidebar) && !showFocusSettings && (context.view !== 'history' || keepThread);
+  const showSurface = workSurface?.active && (context.full || workSurface.displayInSidebar) && !replaceThread && (context.view !== 'history' || keepThread);
   const showThread = showSurface && workSurface?.thread && chat?.workspaceId === workSurface.thread.workspaceId && chat?.id === workSurface.thread.conversationId;
   const threadSlot = showSurface ? workSurface?.threadSlot ?? null : null;
   const conversationVisible=(!showSurface || !!showThread)&&!showFocusSettings&&isConversationViewVisible(context.open,context.view,keepThread);
@@ -1092,7 +1096,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     {page && <ConversationNavigation navigation={page} surface={workSurface} workspaces={workspaces}
       fits={canSplitHistory} width={effectiveHistoryWidth} divider={historyDivider}/>}
     {ownsSettings && (page
-      ? page.settings && createPortal(<AgentConnectionSettings inMain about={page.about}/>, page.settings)
+      ? page.settings && createPortal(<AgentConnectionSettings inMain about={page.about} navigationWidth={viewportWidth>760 ? effectiveHistoryWidth : undefined}/>, page.settings)
       : <AgentConnectionSettings inMain={focusSettings}/>)}
     {workSurface && <div className="ac-host-work-surface" hidden={!showSurface}
       style={showThread && !threadSlot && workSurface.thread?.primaryWidth ? {flex:`0 0 ${workSurface.thread.primaryWidth}%`} : undefined}>
@@ -1118,7 +1122,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       threadSlot,
     )}
     {(() => {
-      const conversationSplit = <div className="ac-conversation-split" hidden={!!showSurface&&!showThread||showFocusSettings||context.view==='history'&&!keepThread}>
+      const conversationSplit = <div className="ac-conversation-split" hidden={!!showSurface&&!showThread||replaceThread||context.view==='history'&&!keepThread}>
     <div className="ac-conversation-view">
       {!standalone&&threadHeader}
       {chat?.childOf&&<div className="ac-child-origin"><span title={chat.childOf.title}>背景来自「{chat.childOf.title}」 · {new Date(chat.childOf.createdAt).toLocaleString()}</span><span>仅继承创建时背景；后续按你的新要求独立处理。</span></div>}

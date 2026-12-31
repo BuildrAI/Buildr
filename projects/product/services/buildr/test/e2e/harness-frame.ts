@@ -483,9 +483,8 @@ try{
  assert.equal(await input.inputValue(),'列表开合不丢草稿');
  await listToggle.click();
  await frame.locator('.ac-product-navigation[data-expanded=true][data-floating=false]').waitFor({state:'visible'});
- await rail.getByRole('button',{name:'筛选活动对话'}).click();
- await rail.getByRole('region',{name:'活动对话',exact:true}).waitFor();
- await rail.getByRole('button',{name:'返回列表'}).click();
+ await rail.getByRole('button',{name:'隐藏与归档',exact:true}).click();
+ await rail.getByRole('button',{name:'返回最近',exact:true}).click();
  assert.ok(await retainedInput?.evaluate(node=>node.isConnected));
  assert.equal(await input.inputValue(),'列表开合不丢草稿');
  await input.fill('');

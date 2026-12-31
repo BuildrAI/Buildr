@@ -5,11 +5,10 @@ import { useConversationDraftPresenceDetail, useConversationDraftSubmittedIds } 
 import { conversationModelSourceLabel, conversationModelLabel } from './conversation-model-label.ts';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Alert, Button, Empty, Tooltip } from 'antd';
-import { ArrowLeftOutlined, CloseOutlined, DownOutlined, UpOutlined, PlusOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CloseOutlined, InboxOutlined, PlusOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import { useAgentConversations } from './AgentConversationsContext.tsx';
 import { ConversationActivityStatus } from './ConversationActivityStatus.tsx';
-import { ConversationActivity } from './ConversationActivity.tsx';
-import { activityBadge, activityReminder, activityState, sendActivity, conversationMetadata, copyConversationIdTitle } from './conversation-activity.ts';
+import { activityState, sendActivity, conversationMetadata, copyConversationIdTitle } from './conversation-activity.ts';
 import type { ExecutionFilter } from './ConversationExecutionStats.tsx';
 import { ScopedSearch } from '../../workbench/ui/ScopedSearch.tsx';
 import { CopyButton } from '../../components/CopyButton.tsx';
@@ -208,13 +207,11 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   const searchId=useId();
   const searchButton=useRef<HTMLButtonElement>(null);
   const [query,setQuery]=useState<string|null>(null);
-  const [activity, setActivity] = useState(false);
-  const badge = activityBadge(context.activityCounts);
-  const reminder = activityReminder(context.activityCounts, Boolean(context.activityError));
-  const searching=query!==null && !activity;
+  const searching=query!==null;
+  const archiveLabel=hidden?'返回最近':'隐藏与归档';
   const searchQuery=useDebouncedValue(query??'',query?250:0);
   // Searching can reveal a folded list without changing the user's saved preference.
-  const expanded=activity||searching||disclosure?.expanded!==false;
+  const expanded=searching||disclosure?.expanded!==false;
   const closeSearch=()=>{
     setQuery(null);
     setWorkspaceId(initial);
@@ -222,7 +219,6 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
     searchButton.current?.focus();
   };
   const toggleHistory=()=>{
-    if(activity) setActivity(false);
     if(query!==null)closeSearch();
     if(disclosure?.expanded===expanded)disclosure.toggle();
   };
@@ -325,20 +321,15 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
         <button type="button" className="ac-pinned-surface" aria-pressed={surface.active} onClick={openSurface}>{surface.entry}</button>)}
       <div className="ac-history-groups-heading ac-history-heading">
         {disclosure ? <button type="button" className="ac-history-toggle" aria-expanded={expanded} onClick={toggleHistory}>
-          对话 {expanded ? <DownOutlined/> : <UpOutlined/>}
+          对话 <RightOutlined aria-hidden="true"/>
         </button> : <strong>对话</strong>}
-        {onNavigate && <Button type="text" size="small" className="ac-history-activity" aria-label="筛选活动对话"
-          data-count-kind={badge?.kind} aria-pressed={activity} aria-description={reminder}
-          title={`活动对话：${reminder}`} onClick={()=>setActivity(value=>!value)}>
-          {badge ? (badge.count > 99 ? '99+' : badge.count) : '活动'}{context.activityError && ' !'}
-        </Button>}
         <Button type="text" size="small" ref={searchButton} icon={searching?<CloseOutlined/>:
           <SearchOutlined className="ac-history-search-icon" />}
           aria-label={searching?'关闭对话搜索':'搜索对话'} title={searching?'关闭对话搜索':'搜索对话'}
-          aria-expanded={searching} aria-controls={searching?searchId:undefined} onClick={searching?closeSearch:()=>{setActivity(false);setQuery(query??'');}}/>
-        {expanded && (activity
-          ? <Button type="link" size="small" className="ac-history-archive" onClick={()=>setActivity(false)}>返回列表</Button>
-          : <Button type="text" size="small" className="ac-history-archive" onClick={()=>setHidden(value=>!value)}>{hidden?'返回最近':'隐藏与归档'}</Button>)}
+          aria-expanded={searching} aria-controls={searching?searchId:undefined} onClick={searching?closeSearch:()=>setQuery('')}/>
+        {expanded && <Button type="text" size="small" className="ac-history-archive" title={archiveLabel}
+          aria-label={archiveLabel} aria-pressed={hidden} onClick={()=>setHidden(value=>!value)}
+          icon={onNavigate && (hidden ? <ArrowLeftOutlined/> : <InboxOutlined/>)}>{!onNavigate && archiveLabel}</Button>}
       </div>
       {searching&&<div id={searchId} className="ac-history-toolbar">
         <ScopedSearch autoFocus onEscape={closeSearch} label="搜索对话" placeholder="搜索对话" query={query} onQueryChange={setQuery} scopeLabel="对话列表工作空间"
@@ -354,14 +345,12 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
           } : undefined}
           onScopeChange={value=>{setWorkspaceId(value);setFilter(null);}} />
       </div>}
-      {!activity&&filter&&<div className="ac-execution-filter"><span>执行中 · {filter.kind==='model'?modelName(filter.value):filter.value}</span><Button type="link" size="small" onClick={()=>setFilter(null)}>清除筛选</Button></div>}
-      {!activity&&error&&<Alert type="warning" showIcon message={error} action={<Button size="small" onClick={retry}>重试</Button>}/>}
-      <div key={activity ? 'activity' : 'history'} className="ac-history-items" hidden={!expanded}>
-        {activity && onNavigate ? <ConversationActivity workspaces={workspaces} inline={{navigate:onNavigate}}/> : <>
-          {preferenceError&&<Alert type="warning" showIcon message={preferenceError}/>}
-          {visibleGroups.map(sortGroup)}
-          {empty&&<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的对话"/>}
-        </>}
+      {filter&&<div className="ac-execution-filter"><span>执行中 · {filter.kind==='model'?modelName(filter.value):filter.value}</span><Button type="link" size="small" onClick={()=>setFilter(null)}>清除筛选</Button></div>}
+      {error&&<Alert type="warning" showIcon message={error} action={<Button size="small" onClick={retry}>重试</Button>}/>}
+      <div className="ac-history-items" inert={!expanded} aria-hidden={!expanded}>
+        {preferenceError&&<Alert type="warning" showIcon message={preferenceError}/>}
+        {visibleGroups.map(sortGroup)}
+        {empty&&<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的对话"/>}
       </div>
     </div>
   </section>;

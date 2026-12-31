@@ -73,7 +73,11 @@
   flex: 0 1 auto;
   max-height: 50%;
 }
-.ac-history-body[data-split='closed'] .bot-directory { max-height: none; flex: 1; }
+.ac-history-body[data-split='closed'] .bot-directory { max-height: 100%; flex-grow: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .ac-history-body[data-split] .bot-directory { transition: flex-grow 180ms ease, max-height 180ms ease; }
+  .bot-directory-toggle .anticon svg { transition: transform 180ms ease; }
+}
 .bot-directory .bot-directory-rows { max-height: none; }
 .bot-directory-entry {
   position: relative;

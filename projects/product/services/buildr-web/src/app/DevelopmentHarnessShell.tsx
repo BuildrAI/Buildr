@@ -308,10 +308,10 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
     {header({mode, onModeChange: selectMode})}
     {shared && <>
       <div className="development-sidebar-toggle" ref={setToggleTarget} hidden={covered}/>
-      <div className="development-sidebar" ref={setSidebarTarget} hidden={covered}/>
+      <div className="development-sidebar" ref={setSidebarTarget} hidden={!!management} inert={covered}/>
     </>}
-    <div className="development-shell-body" hidden={covered} inert={covered}>
-      <ResizablePanels className="work-area-split" first={chat} second={workArea} firstHidden={workspaceOnly} secondHidden={!open}
+    <div className="development-shell-body" hidden={!!management} inert={covered}>
+      <ResizablePanels className="work-area-split" fluid={agent && shared} first={chat} second={workArea} firstHidden={workspaceOnly} secondHidden={!open}
         minFirst={minChat} minSecond={workMinimum} initialRatio={activeAssistant ? ASSISTANT_DEFAULT_RATIO : 0.52}
         storageKey={activeAssistant?.ratioKey ?? 'buildr.work-area.ratio'}
         separatorLabel={activeAssistant ? '调整助手与工作区宽度' : '调整对话与工作区宽度'}/>

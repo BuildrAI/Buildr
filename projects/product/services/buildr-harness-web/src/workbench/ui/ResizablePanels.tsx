@@ -6,6 +6,8 @@ export type ResizablePanelsProps = {
   first: ReactNode;
   second: ReactNode;
   direction?: 'horizontal' | 'vertical';
+  /** Size against the live flex container during external layout transitions. */
+  fluid?: boolean;
   initialRatio?: number;
   initialSize?: number;
   ratio?: number;
@@ -43,8 +45,17 @@ function ratioBounds(available: number, minFirst: number, minSecond: number) {
   return { min: minFirst * scale / available, max: 1 - minSecond * scale / available };
 }
 
+// Same bounds as ratioBounds, evaluated during layout instead of a render after
+// ResizeObserver fires. Below the sum of both minimums they meet at the same share.
+function fluidBasis(ratio: number, first: number, second: number) {
+  const desired = `${ratio * 100}%`;
+  if (!first && !second) return desired;
+  const share = `${first / (first + second) * 100}%`;
+  return `clamp(min(${first}px, ${share}), ${desired}, max(100% - ${second}px, ${share}))`;
+}
+
 /** One axis-aware layout for independently scrolling regions; hiding retains the first region's state. */
-export function ResizablePanels({ first, second, direction = 'horizontal', initialRatio = 0.38, initialSize, ratio: controlledRatio, minFirst = 120, minSecond = 180, firstHidden = false, secondHidden = false, reverseHorizontal = false, className = '', separatorLabel = '调整区域大小', storageKey, onRatioChange, onAxisSizeChange, onDragChange }: ResizablePanelsProps) {
+export function ResizablePanels({ first, second, fluid = false, direction = 'horizontal', initialRatio = 0.38, initialSize, ratio: controlledRatio, minFirst = 120, minSecond = 180, firstHidden = false, secondHidden = false, reverseHorizontal = false, className = '', separatorLabel = '调整区域大小', storageKey, onRatioChange, onAxisSizeChange, onDragChange }: ResizablePanelsProps) {
   const horizontal = direction === 'horizontal';
   const reversed = horizontal && reverseHorizontal;
   const isControlled = controlledRatio !== undefined;
@@ -72,6 +83,8 @@ export function ResizablePanels({ first, second, direction = 'horizontal', initi
   const effectiveRatio = clamp(ratio, bounds.min, bounds.max);
   if (!origin.current) latestRatio.current = effectiveRatio;
   const firstSize = available * effectiveRatio;
+  const basis = fluid && pixelDefault === null ? fluidBasis(ratio, validMinimum(minFirst), validMinimum(minSecond))
+    : axisSize ? firstSize : pixelDefault ?? defaultRatio * 100 + '%';
   const saveRatio = (value: number) => {
     saveStoredRatio(storageKey, value);
   };
@@ -158,7 +171,7 @@ export function ResizablePanels({ first, second, direction = 'horizontal', initi
     : `上方区域 ${Math.round(effectiveRatio * 100)}%，下方区域 ${Math.round((1 - effectiveRatio) * 100)}%`;
 
   return <div ref={host} className={`resizable-panels direction-${direction}${dragging ? ' is-resizing' : ''}${firstHidden ? ' first-hidden' : ''}${secondHidden ? ' second-hidden' : ''}${reversed ? ' is-reversed' : ''}${className ? ' ' + className : ''}`}>
-    <div id={id + '-first'} hidden={firstHidden} className="resizable-panels-pane resizable-panels-first" style={secondHidden ? undefined : { flexBasis: axisSize ? firstSize : pixelDefault ?? defaultRatio * 100 + '%' }}>{first}</div>
+    <div id={id + '-first'} hidden={firstHidden} className="resizable-panels-pane resizable-panels-first" style={secondHidden ? undefined : { flexBasis: basis }}>{first}</div>
     <SplitDivider hidden={anyHidden} orientation={horizontal ? 'vertical' : 'horizontal'} className="resizable-panels-divider" aria-label={separatorLabel}
       aria-controls={id + '-first ' + id + '-second'} aria-valuemin={Math.round(bounds.min * 100)} aria-valuemax={Math.round(bounds.max * 100)}
       aria-valuenow={Math.round(effectiveRatio * 100)} aria-valuetext={valueText} title="拖动调整大小；方向键微调，双击恢复"
