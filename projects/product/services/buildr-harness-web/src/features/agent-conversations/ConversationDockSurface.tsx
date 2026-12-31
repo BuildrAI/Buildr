@@ -21,7 +21,11 @@ export function ConversationDockSurface({navigationInHost,panel,activity,focusSe
     'data-dock':effectiveSide,
     // The pointer crosses this pane in the gap before entering the activity portal.
     // Let the popover's shared hover boundary close it, without opening another peek.
-    onPointerEnter:event=>{if(!activityOpen)peek.enter('pane',event.pointerType);},onPointerLeave:event=>peek.exit('pane',event.pointerType),
+    // Host navigation and its popovers are React descendants, not part of the pane.
+    onPointerEnter:event=>{
+      if(!activityOpen && event.target instanceof Node && event.currentTarget.contains(event.target)) peek.enter('pane',event.pointerType);
+    },
+    onPointerLeave:event=>peek.exit('pane',event.pointerType),
   } as HTMLAttributes<HTMLElement>&{ref:Ref<HTMLElement>});
   return <>{open&&!full&&side==='right'&&divider}{content}{open&&!full&&side==='left'&&divider}
     {(!navigationInHost || showCurrentToggle) && <aside className={'ac-collapsed-rail '+railClassName} data-dock={effectiveSide} aria-label={navigationInHost ? "侧边对话" : "当前对话与所有对话"} data-prototype-position="activity-rail">

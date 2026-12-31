@@ -4,10 +4,17 @@
   justify-content: center;
   flex: none;
   color: var(--soft-muted);
-  cursor: default;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
   user-select: none;
 }
-.ac-quota-entry.ant-popover-open { color: var(--soft-primary); }
+.ac-quota-entry:is(:hover, [aria-expanded="true"]) {
+  color: var(--soft-primary);
+  background: color-mix(in srgb, var(--soft-primary) 8%, transparent);
+}
 
 /* Give the border room even when the popup shifts against a viewport edge. */
 .ac-quota-popover.ant-popover { padding-inline: 8px; }
@@ -56,6 +63,22 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
+}
+.ac-account-quota-billing {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: var(--soft-primary);
+  background: color-mix(in srgb, var(--soft-primary) 8%, transparent);
+  font-size: var(--font-size-meta);
+  font-weight: 500;
+  text-decoration: none;
+}
+.ac-account-quota-billing:is(:hover, :focus-visible) {
+  color: var(--soft-primary);
+  background: color-mix(in srgb, var(--soft-primary) 15%, transparent);
 }
 .ac-account-quota-list strong { font-weight: 600; }
 .ac-account-quota-rows { display: grid; gap: 3px; margin-top: 5px; }

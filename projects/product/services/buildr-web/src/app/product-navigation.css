@@ -154,7 +154,6 @@
   margin-top: auto;
   border-top: 1px solid var(--soft-line);
 }
-.ac-product-navigation footer .ac-quota-entry { cursor: default; }
 .ac-product-navigation footer .ant-btn.ac-account-settings, .ac-product-navigation footer :is(.ant-btn, .ac-quota-entry) { width: auto; margin: 0; color: var(--soft-muted); gap: 7px; }
 .ac-product-navigation[data-expanded=false] {
   width: var(--nav-rail);

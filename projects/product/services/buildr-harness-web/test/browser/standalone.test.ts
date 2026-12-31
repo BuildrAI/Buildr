@@ -189,7 +189,7 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     await until(() => a.locator('.ac-model-label').innerText(), value => value.includes('Fixture'), 'fixture model selection');
     await a.locator('.ac-focus-history-pane').waitFor({state:'visible'});
     const gear=a.getByRole('button',{name:'设置',exact:true});
-    const quota=a.getByRole('img',{name:'供应商额度',exact:true});
+    const quota=a.getByRole('button',{name:'供应商额度',exact:true});
     const settings=a.getByRole('region',{name:'设置',exact:true});
     const quotaOverview=a.getByTestId('account-quota-overview');
     await inputA.fill('打开设置前的未发送草稿');
@@ -208,14 +208,16 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     await a.keyboard.press('Escape');
     await settings.waitFor({state:'hidden'});
     assert.equal(await a.locator('.ac-focus-history-pane').isVisible(),true,'Esc 关闭设置后恢复对话列表');
-    await quota.hover();
+    await quota.hover();await a.waitForTimeout(350);
+    assert.equal(await quotaOverview.isVisible(),false,'悬停不会打开额度浮窗');
+    await quota.click();
     await quotaOverview.getByText(/小时.*分钟后重置/).waitFor({state:'visible'});
     assert.match(await quotaOverview.innerText(),/每周窗口.*剩余 5%/s);
     await quotaOverview.screenshot({path:path.join(os.tmpdir(),'conversation-single-quota.png')});
-    assert.equal(await quotaOverview.locator('a, button').count(),0);
-    await quota.click();
+    assert.equal(await quota.getAttribute('aria-expanded'),'true');
     assert.equal(await settings.isVisible(),false);
     await gear.click();
+    await quotaOverview.waitFor({state:'hidden'});
     await settings.waitFor();
     assert.equal(await settings.locator('.ac-focus-settings-nav').getByRole('button',{name:'模型',exact:true}).getAttribute('aria-current'),'page');
     await settings.getByText('账号与额度',{exact:true}).waitFor();

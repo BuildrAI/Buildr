@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Empty, Popover, Spin } from 'antd';
-import { DashboardOutlined } from '@ant-design/icons';
+import { DashboardOutlined, ExportOutlined } from '@ant-design/icons';
 import { useAgentConversations } from './AgentConversationsContext.tsx';
 import {
+  accountBillingLink,
   accountQuotaView,
   accountQuotaWarning,
   accountSourceName,
@@ -26,6 +27,19 @@ type OverviewEntry =
   | { kind: 'standard'; key: string; sortName: string; subSort: string; account: ModelAccount }
   | { kind: 'magpie-group'; key: string; sortName: string; subSort: string; account: ModelAccount; group: MagpieQuotaOverviewGroup; snapshot: GatewayQuotaSnapshot; staleError: boolean }
   | { kind: 'magpie-fallback'; key: string; sortName: string; subSort: string; account: ModelAccount; status: 'loading' | 'empty' | 'failed' };
+
+export function AccountQuotaHeader({ account, summary }: { account: ModelAccount; summary?: string }) {
+  const billing = account.provider === 'openai' ? accountBillingLink(account) : undefined;
+  return <>
+    <header>
+      <strong>{accountSourceName(account)}</strong>
+      {billing ? <a className="ac-account-quota-billing" href={billing.url} data-harness-web-link target="_blank" rel="noopener noreferrer">
+        {billing.label}<ExportOutlined aria-hidden="true"/>
+      </a> : summary && <span className="ac-account-quota-meta">{summary}</span>}
+    </header>
+    {billing && account.quota?.available && summary && <div className="ac-account-quota-meta">{summary}</div>}
+  </>;
+}
 
 function QuotaRow({ label, value, resetsAt, credits }: { label: string; value: string; resetsAt?: string; credits?: string }) {
   const reset = quotaResetCountdown(resetsAt);
@@ -66,6 +80,17 @@ export function AccountQuotaPreview({ showLabel = false }: Props) {
   const [magpieQuotas, setMagpieQuotas] = useState<Record<string, MagpieQuotaState>>({});
   const [loaded, setLoaded] = useState(false), [error, setError] = useState('');
   const previewOpen = open && !settings;
+  useEffect(() => {
+    if (!open) return;
+    if (settings) { setOpen(false); return; }
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setOpen(false);
+    };
+    document.addEventListener('keydown', dismiss);
+    return () => document.removeEventListener('keydown', dismiss);
+  }, [open, settings]);
   const refreshSnapshot = useRef<() => Promise<void>>(async () => {});
   const [googleRefreshFailed, setGoogleRefreshFailed] = useState(false);
   useGoogleAccountRefresh(previewOpen, api, () => { setGoogleRefreshFailed(false); void refreshSnapshot.current(); }, () => setGoogleRefreshFailed(true));
@@ -213,7 +238,7 @@ export function AccountQuotaPreview({ showLabel = false }: Props) {
     const view = accountQuotaView(account, Date.now(), true), warning = accountQuotaWarning(account);
     const summary = view.lines[0]?.kind === 'summary' ? view.lines[0].text : undefined;
     return <section key={account.id} data-account-id={account.id} title={`额度最近更新：${view.observedLabel}`}>
-      <header><strong>{item.sortName}</strong>{summary && <span className="ac-account-quota-meta">{summary}</span>}</header>
+      <AccountQuotaHeader account={account} summary={summary}/>
       {!summary && groupQuotaWindows(view.lines).map(([title, lines]) => <div className="ac-account-quota-rows" key={title ?? 'windows'}>
         {title && <strong className="ac-account-quota-group">{title}</strong>}
         {lines.map((line, index) => <QuotaRow key={index} label={line.label ?? ''} resetsAt={line.resetsAt} credits={line.credits}
@@ -234,10 +259,9 @@ export function AccountQuotaPreview({ showLabel = false }: Props) {
     </div>}
   </QuotaOverview>;
   return <Popover title="供应商额度" content={content} arrow={false} classNames={{ root: 'ac-quota-popover' }}
-    placement="top" destroyOnHidden trigger="hover" open={previewOpen}
-    mouseEnterDelay={0.2} mouseLeaveDelay={0.3} onOpenChange={next => setOpen(next && !settings)}>
-    <span className="ac-quota-entry" role="img" aria-label="供应商额度">
+    placement="top" destroyOnHidden trigger="click" open={previewOpen} onOpenChange={next => setOpen(next && !settings)}>
+    <button type="button" className="ac-quota-entry" aria-label="供应商额度" aria-expanded={previewOpen}>
       <DashboardOutlined aria-hidden="true"/>{showLabel && '额度'}
-    </span>
+    </button>
   </Popover>;
 }

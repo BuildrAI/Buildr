@@ -45,7 +45,7 @@ const { ConversationHostProvider } = await import('../../src/integration/Convers
 const { AgentConversationsViewProvider } = await import('../../src/features/agent-conversations/AgentConversationsContext.tsx');
 const { AgentConnectionSettings } = await import('../../src/features/agent-conversations/AgentConnectionSettings.tsx');
 const { ConversationDockSurface } = await import('../../src/features/agent-conversations/ConversationDockSurface.tsx');
-const { AccountQuotaPreview } = await import('../../src/features/agent-conversations/AccountQuotaPreview.tsx');
+const { AccountQuotaHeader, AccountQuotaPreview } = await import('../../src/features/agent-conversations/AccountQuotaPreview.tsx');
 const { ConversationActivity } = await import('../../src/features/agent-conversations/ConversationActivity.tsx');
 const { ConversationPanel } = await import('../../src/features/agent-conversations/ConversationPanel.tsx');
 
@@ -195,12 +195,34 @@ test('ConversationDockSurface 正确透传设置激活状态、侧栏切换与�
   assert.match(html, /ac-account-settings is-active/);
 });
 
-test('额度标识在展开和收起时均不是可点击或可聚焦的入口', () => {
+test('展开和收起时都提供独立的额度按钮，初始关闭', () => {
   for (const showLabel of [true, false]) {
     const html = renderWithHost(createContextValue(), React.createElement(AccountQuotaPreview, { showLabel }));
-    assert.match(html, /aria-label="供应商额度"/);
-    assert.doesNotMatch(html, /<button|<a |tabindex=|role="button"|aria-label="设置"/i);
-    assert.equal(html.includes('额度</span>'), showLabel);
+    assert.match(html, /<button[^>]*type="button"[^>]*aria-label="供应商额度"/);
+    assert.match(html, /aria-expanded="false"/);
+    assert.doesNotMatch(html, /aria-label="设置"/);
+    assert.equal(html.includes('额度</button>'), showLabel);
+  }
+});
+
+test('仅内置 ChatGPT API 提供账单外链，保留真实额度和其他来源的未知状态', () => {
+  const header = (account, summary = '额度暂不可读取') => renderToStaticMarkup(
+    React.createElement(AccountQuotaHeader, { account, summary }),
+  );
+  const api = { provider: 'openai', authType: 'api-key', label: 'ChatGPT API' };
+  const html = header(api);
+  assert.ok(html.includes('href="https://platform.openai.com/settings/organization/billing/overview"'));
+  assert.match(html, /data-harness-web-link/);
+  assert.match(html, /target="_blank" rel="noopener noreferrer"/);
+  assert.match(html, /打开 OpenAI 账单/);
+  assert.doesNotMatch(html, /额度暂不可读取/);
+  assert.match(header({ ...api, quota: { available: true } }, '剩余 100 Credits'), /剩余 100 Credits/);
+  const billing = { label: '查看官方账单', url: 'https://example.com/billing' };
+  assert.ok(header({ ...api, presentation: { billing } }).includes(`href="${billing.url}"`));
+  for (const provider of ['custom', 'chatgpt', 'anthropic']) {
+    const other = header({ ...api, provider, presentation: { billing } });
+    assert.doesNotMatch(other, /href=/);
+    assert.match(other, /额度暂不可读取/);
   }
 });
 
