@@ -27,6 +27,8 @@ node skills/buildr-release/scripts/desktop-release.ts --arch=all attest "$COMMIT
 
 核对同库 `release/desktop-v<版本>-<完整 COMMIT>` 尚未占用后，按授权从冻结提交创建该分支。严格保护要求包含基点：若 MAIN 不是 COMMIT 的祖先，在独立发布分支从 COMMIT 执行 `git merge --no-ff --no-edit "$MAIN"`，只允许双亲依次为 COMMIT、MAIN，冲突即停。推送前比较 PR 头与 COMMIT 的全树（仅排除下述清单），再核对清单与 MAIN 完全一致。只推核实的 PR 头，以签署的两行正文向 main 提 PR。已有请求精确匹配才接续。检查 Candidate gate、审批、基点和头提交，按准确 head 通过受保护 PR 保留双亲合并，不压缩、不变基、不管理员绕过。仅允许 `skills/buildr-release/scripts/harness-release-admissions.json` 保持原 main 内容；该文件不参与桌面制包。核对完整合并树，冲突、保护不满足或基点漂移即停。制包输入变动要重新冻结、制包、验包、签署及确认授权，不复用旧包证明。
 
+**仅首次跨过 0.1.3 恢复点**：若 MAIN 含恢复 PR #137 的 `7a078db103bb685fa3846ce2ac0e8de6026e3a3c`，先检查 `projects/product/services/buildr/test/verification/release/verify-pr-candidate.ts`。只有主线该文件仍是 `f9e08c8cbb9de6cd5d6344e44af20d852214d514`、相对 0.1.3 仅多该次专项检查、冻结侧已有正式桌面验证器时，才在干净的独立发布分支用 `git merge --no-ff --no-commit "$MAIN"` 暂停核对。若唯一差异冲突为这段已失效的专项检查，在该文件恢复冻结提交的原文，核对完整树和准入清单后再生成上述双亲提交。不得保留专项检查或覆盖其他主线变化；身份不同或有其他冲突时停止。
+
 合入后刷新远端引用，在原冻结检出核对远端 main、PR 编号 PR_NUMBER、双亲及完整树。标签仍指向 COMMIT。历史补同步只检查已公开标签和资产，保留原准入；旧检查器不支持时单独处理，不调用 publish、不移动标签。历史回读不要求 main 仍停在旧版本。
 
 ```sh
