@@ -32,6 +32,17 @@
 .bot-main {
   background: #fff;
 }
+.bot-notices {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: 4px;
+}
+.bot-notices:empty { display: none; }
+.bot-notices .bot-line { flex-wrap: wrap; }
 .bot-panel {
   background: #f8faf9;
 }
@@ -728,7 +739,7 @@
   .bot-work.with-panel:has(.bot-workbench-body:not([hidden]) .goal-table) .bot-composer {
     max-height: none;
   }
-  .bot-work.with-panel:has(.bot-workbench-body:not([hidden]) .goal-table) .bot-main > :not(.bot-composer, .ant-alert) {
+  .bot-work.with-panel:has(.bot-workbench-body:not([hidden]) .goal-table) .bot-main > :not(.bot-composer, .bot-notices) {
     display: none;
   }
 }

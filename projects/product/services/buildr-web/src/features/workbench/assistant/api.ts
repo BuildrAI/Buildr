@@ -1,3 +1,4 @@
+import { operationLedger } from './operations';
 import { snapshotFile } from './draft';
 import { interrupted, trace } from './recovery';
 import { api } from '../../../api';
@@ -114,41 +115,30 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
   }
   const get = <T>(route: string, signal?: AbortSignal) =>
     api(instanceRoute(route), { signal, headers: { 'x-buildr-session': '' } }) as Promise<T>;
-  // Keep identities only. A missing receipt never authorizes a second POST.
-  const receiptKey = 'buildr.assistant.operations.v1' + scope.suffix;
-  const pending = new Set<string>();
-  try {
-    for (const id of JSON.parse(sessionStorage.getItem(receiptKey) ?? '[]'))
-      if (typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)) pending.add(id);
-  } catch { /* Memory-only when storage is unavailable. */ }
-  function persist() {
-    try { sessionStorage.setItem(receiptKey, JSON.stringify([...pending])); } catch { /* memory only */ }
-  }
-  async function post(route: 'control' | 'discard' | 'restore' | 'discussion', body: unknown) {
+  const operations = operationLedger(scope.suffix);
+  async function post(route: 'control' | 'discard' | 'restore' | 'discussion', body: unknown, target?: string) {
     const id = crypto.randomUUID();
-    pending.add(id);
-    persist();
+    const url = instanceRoute('assistant/' + route);
+    const payload = JSON.stringify(body);
+    if (!operations.begin(id, target)) throw new PendingOperation();
     try {
-      const result = await api(instanceRoute('assistant/' + route), {
-        method: 'POST', headers: { 'x-buildr-operation': id }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000),
+      const result = await api(url, {
+        method: 'POST', headers: { 'x-buildr-operation': id }, body: payload, signal: AbortSignal.timeout(30000),
       });
-      pending.delete(id);
+      operations.settle(id, true);
       return result;
     } catch (error) {
-      if (!interrupted(error) && Number((error as {status?:number}).status) < 500) pending.delete(id);
-      if (pending.has(id)) throw new PendingOperation();
+      const status = Number((error as {status?:number})?.status);
+      // The session adapter has already refreshed once. A final 403 rejects
+      // the write before the server records an operation, unlike a lost response.
+      const rejected = status >= 400 && status < 500 && status !== 408;
+      operations.settle(id, rejected);
+      if (!rejected) throw new PendingOperation();
       throw error;
-    } finally { persist(); }
-  }
-  async function reconcileOperations(signal: AbortSignal) {
-    for (const id of [...pending]) {
-      const receipt = await get<{id:string; confirmed:boolean}>('assistant/operation-receipt?id=' + id, signal).catch(() => undefined);
-      if (receipt?.id === id && receipt.confirmed === true) pending.delete(id);
     }
-    persist();
-    return pending.size;
   }
-  const pendingOperations = () => pending.size;
+  const reconcileOperations = (signal: AbortSignal) => operations.reconcile(signal, (id, bounded) =>
+    get('assistant/operation-receipt?id=' + id, bounded));
   async function received(id: string) {
     const result = await get<{ id: string; accepted: boolean }>(
       'assistant/receipt?id=' + encodeURIComponent(id),
@@ -189,7 +179,7 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
     if (result?.id !== id) throw Error('附件回执不匹配，请核对后再发送。');
   }
 
-  return { ...scope, get, post, reconcileOperations, pendingOperations, received, sendMessage, uploadAttachment };
+  return { ...scope, get, post, reconcileOperations, operations, received, sendMessage, uploadAttachment };
 }
 export const problem = (e: unknown) => (e instanceof Error ? e.message : '请求未成功，请刷新后核对。');
 export const phase = (job: Job) =>

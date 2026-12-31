@@ -1,3 +1,4 @@
+import { discussionKey, openKey } from './operations';
 import { DiscussionLabel } from './DiscussionLabel';
 import { createPortal } from 'react-dom';
 import { AssistantWorkArea } from '../../../app/AssistantWorkArea';
@@ -20,7 +21,7 @@ import { copyDraftFile, pastedDraftFile } from './draft-clipboard';
 import { useNewOutput, useWindowFocus, windowFocused, readTail } from './useNewOutput';
 import { BubbleActions, copiedBubble } from './BubbleActions';
 import { MessageAttachments } from './MessageAttachments';
-import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, Button, Dropdown, Input } from 'antd';
 import {
   AimOutlined,
@@ -515,7 +516,7 @@ function Assistant({
   refresh,
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
-  const {id: botId, profile, prefs, get, post, uploadAttachment, received, pendingOperations, reconcileOperations, suffix}=useBot();
+  const {id: botId, profile, prefs, get, post, uploadAttachment, received, operations, reconcileOperations, suffix}=useBot();
   const setBlocked = useBotSwitchGuard();
   const ratioStorageKey=assistantRatioStorageKey(profile);
   const [discussion, setDiscussion] = useState<DiscussionEntry>();
@@ -754,7 +755,7 @@ function Assistant({
       : undefined;
   function removeFile(id: string) {
     delete staged.current[id];
-    void post('discard', { id }).catch((e) => e instanceof PendingOperation ? setUnconfirmed(pendingOperations()) : fail(problem(e)));
+    void post('discard', { id }).catch((e) => { if (!(e instanceof PendingOperation)) fail(problem(e)); });
     attach(prev => prev.filter(f => f.id !== id));
     fail('');
   }
@@ -875,23 +876,18 @@ function Assistant({
     }
     surface.querySelector('textarea')?.focus();
   }, [active, setPanelOpen]);
-  const [unconfirmed, setUnconfirmed] = useState(pendingOperations);
+  const unknown = useSyncExternalStore(operations.subscribe, operations.snapshot);
   useEffect(() => {
-    if (!active) return;
+    if (!active || !unknown.length) return;
     const controller = new AbortController();
     let timer: number;
     const check = async () => {
-      setUnconfirmed(pendingOperations());
-      if (pendingOperations()) {
-        const count = await reconcileOperations(controller.signal);
-        if (controller.signal.aborted) return;
-        setUnconfirmed(count);
-      }
-      timer = window.setTimeout(check, 3000);
+      await reconcileOperations(controller.signal);
+      if (!controller.signal.aborted) timer = window.setTimeout(check, 3000);
     };
     void check();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [active]);
+  }, [active, reconcileOperations, unknown.length]);
   const perform = async (fn: () => Promise<void>) => {
     if (busy || inFlight.current) return;
     inFlight.current = true;
@@ -900,8 +896,7 @@ function Assistant({
     try {
       await fn();
     } catch (e) {
-      if (e instanceof PendingOperation) setUnconfirmed(pendingOperations());
-      else fail(problem(e));
+      if (!(e instanceof PendingOperation)) fail(problem(e));
     } finally {
       inFlight.current = false;
       lock(false);
@@ -1008,6 +1003,19 @@ function Assistant({
   const selectedSpace = scope ?? workspaces.find(w=>w.id===currentWorkspace)?.id ?? (workspaces.length===1 ? workspaces[0]?.id : undefined);
   const selectedDiscussion = state.jobs.find(j=>j.discussion && j.id===viewState.discussionId);
   const starting = viewState.discussionId === 'new';
+  const [draftKey, setDraftKey] = useState('');
+  useEffect(() => {
+    let current = true;
+    setDraftKey('');
+    if (starting && selectedSpace && question.trim() && unknown.some(key => key.startsWith('open:'))) {
+      void openKey(selectedSpace, question, discussionFiles).then(key => { if (current) setDraftKey(key); });
+    }
+    return () => { current = false; };
+  }, [starting, selectedSpace, question, discussionFiles, unknown]);
+  const openingPending = !!draftKey && unknown.includes(draftKey);
+  const handoffPending = selectedDiscussion && unknown.includes(discussionKey('handoff', selectedDiscussion.id));
+  const dialogPending = !!discussion && unknown.includes(discussionKey(discussion.action, discussion.job.id));
+  const discussionWarning = '正在核对本次操作，请勿重复提交。';
   const startDiscussion = (entry: DiscussionEntry) => { fail(''); setDiscussion(entry); };
   const returnToChat = useCallback(() => {
     updateViewState(prev=>({...prev,discussionId:undefined}));
@@ -1021,22 +1029,24 @@ function Assistant({
     return ()=>window.removeEventListener('keydown',close);
   },[focused,discussion,active,returnToChat]);
   const begin = () => void perform(async()=>{
-    if (!starting || !question.trim() || unconfirmed) return;
+    if (!starting || !question.trim() || openingPending) return;
     if (!selectedSpace || !discussionModel?.connection || !options.assistant) throw Error('请选择讨论空间和模型。');
+    const target = await openKey(selectedSpace, question, discussionFiles);
+    if (operations.snapshot().includes(target)) return;
     for (const item of discussionFiles) await uploadAttachment(item);
     const id = crypto.randomUUID();
     const result = await post('discussion',{action:'open',id,text:question,scope:selectedSpace,
       attachmentIds:discussionFiles.length ? discussionFiles.map(f=>f.id) : undefined,
-      assistant:options.assistant,executor:discussionModel}) as {id:string};
+      assistant:options.assistant,executor:discussionModel}, target) as {id:string};
     if (result.id !== id) throw Error('请从侧栏核对原讨论。');
     editQuestion(''); setDiscussionFiles([]);
     updateViewState(prev=>prev.discussionId==='new'?{...prev,discussionId:id}:prev);
   });
   const submitDiscussion = (value:string) => void perform(async()=>{
-    if (!discussion || unconfirmed) return;
+    if (!discussion || dialogPending) return;
     if (!assistant || chatError || (!executor && discussion.action !== 'ask')) throw Error(chatError || '请先选择助手与任务模型。');
     await post('discussion',{id:crypto.randomUUID(),text:value,action:discussion.action,
-      task:discussion.job.id,version:discussion.job.version,assistant:options.assistant,executor:executionChoice});
+      task:discussion.job.id,version:discussion.job.version,assistant:options.assistant,executor:executionChoice}, discussionKey(discussion.action, discussion.job.id));
     setDiscussion(undefined);
     if (discussion.initial===text && value===text && !files.length && !material && !reply && !goal) draft('');
     returnToChat();
@@ -1100,7 +1110,37 @@ function Assistant({
           {area?.headerAction}
         </div>
       </header>
-      {[error,state.issue,modelIssue,goalIssue].map((message,index)=>message && <Alert key={index} type="warning" message={message} />)}
+      <div className="bot-notices" aria-label="主聊提醒" role="region">
+        {[error,state.issue,modelIssue,goalIssue].map((message,index)=>message && <Alert key={index} type="warning" message={message} />)}
+        {outbox.error && <Alert type="warning" message={outbox.error} />}
+        {storageIssue && <Alert type="warning" message="无法保存草稿，刷新前请复制内容。" />}
+        {fileIssue && !!files.length && <Alert type="warning" message="无法保存附件，刷新后需重新添加。" />}
+        {missing && (
+          <div className="bot-line" role="status">
+            <span>{transient ? '暂时无法读取' : '待恢复附件'}：{unavailable.map(f => f.name).join('、')}</span>
+            <Button size="small" disabled={busy} onClick={() => {
+              pendingFiles(unavailable);
+              markUnavailable([]);
+            }}>重试读取</Button>
+            <Button size="small" disabled={busy} onClick={() => markUnavailable([])}>移除未恢复附件</Button>
+            {(text.trim() || files.length > 0) && <Button size="small" disabled={busy || referencing || !loaded || !!chatError}
+              onClick={() => void submit(true)}>仅发送可用内容</Button>}
+          </div>
+        )}
+        {unknown.length > 0 && <Alert type="warning" message={`${unknown.length} 项操作结果尚未确认，正在核对回执，请勿重复操作。`} />}
+        {issue && <Alert type="warning" message={issue} />}
+        {(chatError || modelIssue) && (
+          <div className="bot-line">
+            {chatError && <small role="alert">{chatError}</small>}
+            <Button type="link" size="small" onClick={() => reloadCatalog((v) => v + 1)}>
+              刷新模型
+            </Button>
+          </div>
+        )}
+        {image && assistant && !assistant.images && (
+          <small>当前模型不能看图，只能看到图片名称。可换用支持图片的模型。</small>
+        )}
+      </div>
       <div
         className="bot-feed"
         ref={scroll}
@@ -1256,23 +1296,6 @@ function Assistant({
           ))}
         </div>
       )}
-      {outbox.error && <Alert type="warning" message={outbox.error} />}
-      {storageIssue && <Alert type="warning" message="无法保存草稿，刷新前请复制内容。" />}
-      {fileIssue && !!files.length && <Alert type="warning" message="无法保存附件，刷新后需重新添加。" />}
-      {missing && (
-        <div className="bot-line" role="status">
-          <span>{transient ? '暂时无法读取' : '待恢复附件'}：{unavailable.map(f => f.name).join('、')}</span>
-          <Button size="small" disabled={busy} onClick={() => {
-            pendingFiles(unavailable);
-            markUnavailable([]);
-          }}>重试读取</Button>
-          <Button size="small" disabled={busy} onClick={() => markUnavailable([])}>移除未恢复附件</Button>
-          {(text.trim() || files.length > 0) && <Button size="small" disabled={busy || referencing || !loaded || !!chatError}
-            onClick={() => void submit(true)}>仅发送可用内容</Button>}
-        </div>
-      )}
-      {unconfirmed > 0 && <Alert type="warning" message={`${unconfirmed} 项操作结果尚未确认，正在核对回执，请勿重复操作。`} />}
-      {issue && <Alert type="warning" message={issue} />}
       <div className="bot-activity bot-activity-strip">
           <span role="status">
             {!error && state.activity && {
@@ -1322,17 +1345,6 @@ function Assistant({
               onClick={() => select()}
             />
           </div>
-        )}
-        {(chatError || modelIssue) && (
-          <div className="bot-line">
-            {chatError && <small role="alert">{chatError}</small>}
-            <Button type="link" size="small" onClick={() => reloadCatalog((v) => v + 1)}>
-              刷新模型
-            </Button>
-          </div>
-        )}
-        {image && assistant && !assistant.images && (
-          <small>当前模型不能看图，只能看到图片名称。可换用支持图片的模型。</small>
         )}
         {suggestion && (
           <Button
@@ -1461,11 +1473,12 @@ function Assistant({
           <span className="bot-discussion-badge"><CommentOutlined /> 深度讨论</span>
           <strong title={selectedDiscussion?.title}>{starting ? '新建讨论' : selectedDiscussion?.title}</strong>
           {selectedDiscussion?.discussion?.handedOff ? <small>已交办</small> : selectedDiscussion && !selectedDiscussion.archived &&
-            <Button type="primary" size="small" disabled={busy || selectedDiscussion.phase!=='restored' || !!unconfirmed}
+            <Button type="primary" size="small" disabled={busy || selectedDiscussion.phase!=='restored' || handoffPending}
               onClick={()=>startDiscussion({action:'handoff',job:selectedDiscussion})}>交给助手执行</Button>}
           <Button type="text" size="small" title="返回主聊 (Esc)" aria-label="返回主聊" icon={<CloseOutlined/>} onClick={returnToChat}/>
         </div>
-        {!discussion && (unconfirmed || issue || error) && <Alert type="warning" message={unconfirmed?'正在核对上次操作，请勿重复提交。':issue || error}/>}
+        {!discussion && (starting ? openingPending : handoffPending) && <Alert type="warning" message={discussionWarning}/>}
+        {!discussion && (issue || error) && <Alert type="warning" message={issue || error}/>}
         {starting ? <>
           <div className="bot-focus-welcome"><CommentOutlined/><b>想专注聊点什么？</b>
             <Select aria-label="讨论工作空间" showSearch optionFilterProp="label" placeholder="选择工作空间" value={selectedSpace}
@@ -1487,7 +1500,7 @@ function Assistant({
                 }}} access={null} execution={<>
                   <ModelChoice execution composer models={models} value={discussionModel} busy={busy || !loaded} select={chooseModel}/>
                   <Button type="primary" shape="circle" icon={<ArrowUpOutlined/>} aria-label="开始讨论" loading={busy}
-                    disabled={!selectedSpace || !question.trim() || !loaded || !!unconfirmed} onClick={begin}/>
+                    disabled={!selectedSpace || !question.trim() || !loaded || openingPending} onClick={begin}/>
                 </>}/>
           </div>
         </> : selectedDiscussion?.conversation ? <div className="bot-focus-thread" data-discussion-history={selectedDiscussion.discussion?.handedOff || selectedDiscussion.archived ? true : undefined}>
@@ -1642,7 +1655,7 @@ function Assistant({
         second={workbenchPane}
       />}
       {discussion && <DiscussionDialog entry={discussion} busy={busy}
-        error={unconfirmed ? '正在核对上次操作，请勿重复提交。' : issue}
+        blocked={dialogPending} error={dialogPending ? discussionWarning : issue}
         close={() => { if (!busy) { setDiscussion(undefined); fail(''); } }} submit={submitDiscussion} />}
       <Drawer
         title="助手设置"

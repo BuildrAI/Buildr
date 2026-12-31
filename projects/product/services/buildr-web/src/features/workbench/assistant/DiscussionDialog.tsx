@@ -9,15 +9,15 @@ const labels = {
   handoff: ['交给助手执行', '交办并返回主聊', '说明本次要实施的方案和范围…'],
 };
 
-export function DiscussionDialog({ entry, busy, error, close, submit }: {
-  entry: DiscussionEntry; busy: boolean; error: string;
+export function DiscussionDialog({ entry, busy, blocked, error, close, submit }: {
+  entry: DiscussionEntry; busy: boolean; blocked?: boolean; error: string;
   close(): void; submit(text: string): void;
 }) {
   const [title, action, placeholder] = labels[entry.action];
   const [text, edit] = useState(entry.initial ?? '');
   const source = entry.job.title;
   const handoff = entry.action === 'handoff';
-  const canSubmit = !busy && !!text.trim();
+  const canSubmit = !busy && !blocked && !!text.trim();
   const confirm = () => {
     if (canSubmit) submit(text);
   };

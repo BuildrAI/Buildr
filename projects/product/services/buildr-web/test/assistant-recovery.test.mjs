@@ -302,3 +302,50 @@ test('V2 draft storage scopes keys, not recovered file identities', async () => 
   }, ':v2:owner');
   assert.equal(await result.available[0].file.text(), 'x');
 });
+
+import {createLedger, discussionKey, openKey} from '../src/features/workbench/assistant/operations.ts';
+test('在途不误报，旧记录不锁讨论，未知只保护相同交办，刷新恢复后按回执逐项解除', async t => {
+  const data = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable:true, value:{getItem:k=>data.get(k), setItem:(k,v)=>data.set(k,v)} });
+  t.after(()=>{ if (previous) Object.defineProperty(globalThis,'sessionStorage',previous); else delete globalThis.sessionStorage; });
+  const legacy = crypto.randomUUID(), id = crypto.randomUUID(), key = discussionKey('handoff', 'a');
+  data.set('tab', JSON.stringify([legacy]));
+  const ledger = createLedger('tab');
+  assert.ok(ledger.begin(id, key));
+  assert.deepEqual(ledger.snapshot(), ['']);
+  assert.ok(!ledger.begin(crypto.randomUUID(), key));
+  ledger.settle(id, false);
+  const restored = createLedger('tab');
+  assert.deepEqual(restored.snapshot(), ['', key]);
+  assert.ok(!restored.begin(crypto.randomUUID(), key));
+  for (const other of [discussionKey('ask','a'), discussionKey('handoff','b')]) {
+    const next = crypto.randomUUID();
+    assert.ok(restored.begin(next, other));
+    restored.settle(next, true);
+  }
+  const signal = new AbortController().signal;
+  await restored.reconcile(signal, async current => ({id:current===id ? legacy : id, confirmed:true}));
+  assert.deepEqual(restored.snapshot(), ['',key]);
+  let updated;
+  const unsubscribe = restored.subscribe(()=>{updated=restored.snapshot();});
+  await restored.reconcile(signal, async current => {
+    if(current===legacy) throw new TypeError('offline');
+    return {id:current, confirmed:true};
+  });
+  assert.deepEqual(updated,['']);
+  await restored.reconcile(signal, async id => ({id,confirmed:false}));
+  assert.deepEqual(restored.snapshot(),['']);
+  await restored.reconcile(signal, async id => ({id,confirmed:true}));
+  assert.deepEqual(updated,[]);
+  assert.deepEqual(createLedger('tab').snapshot(),[]);
+  unsubscribe();
+});
+test('新建讨论仅保护相同空间、问题和附件，不持久化正文', async () => {
+  const original = await openKey('space','draft text',[]);
+  assert.equal(original, await openKey('space',' draft text ',[]));
+  assert.ok(!original.includes('draft text'));
+  assert.notEqual(original, await openKey('space','another',[]));
+  assert.notEqual(original, await openKey('other','draft text',[]));
+  assert.notEqual(original, await openKey('space','draft text',[{id:'image'}]));
+});
