@@ -488,8 +488,8 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     assert.equal(fs.readFileSync(path.join(dataRoot, 'native-sends.jsonl'), 'utf8').trim().split('\n').length, 3, 'model and harness switching before send never dispatches native work');
     await a.locator('.ac-collapsed-rail .ac-account-settings').click();
     const settingsNav = a.locator('#agent-focus-settings .ac-focus-settings-nav');
-    await settingsNav.getByRole('button', {name: '智能体', exact: true}).click();
-    await a.locator('.ams-executors').waitFor({state: 'visible', timeout: 10000});
+    await settingsNav.waitFor();
+    assert.equal(await settingsNav.getByRole('button', {name:'智能体',exact:true}).count(),0);
     await settingsNav.getByRole('button', {name: '模型', exact: true}).click();
     await a.getByRole('button', {name: '全部供应商', exact: true}).waitFor({state: 'visible', timeout: 10000});
     await a.getByRole('button', {name: '添加供应商', exact: true}).waitFor({state: 'visible', timeout: 10000});

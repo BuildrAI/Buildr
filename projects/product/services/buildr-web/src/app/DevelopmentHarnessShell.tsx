@@ -53,6 +53,7 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
   const [modelsOpen,setModelsOpen]=useState(false);
   const guideKey='buildr.models.guide:'+(document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content')||'local');
   const [guide,setGuide]=useState(()=>{try{return localStorage.getItem(guideKey);}catch{return null;}});
+  const [leftSetup,setLeftSetup]=useReloadField<boolean>('models:left-setup',false);
   const checked=useRef(false);
   const progress=useCallback((stage:'workspace'|'done')=>{
     setGuide(stage);
@@ -62,11 +63,11 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
     if(!shared||guide||hasWorkspace===undefined)return;
     if(usable||(!checked.current&&configured)){
       const onboarding=checked.current;
-      progress(onboarding&&!hasWorkspace?'workspace':'done');
+      progress(usable&&!hasWorkspace?'workspace':'done');
       if(onboarding&&hasWorkspace)setModelsOpen(false);
-    }else if(!checked.current&&!management&&location.pathname==='/'&&!location.search){setModelsOpen(true);}
+    }else if(!checked.current&&!leftSetup&&!management&&location.pathname==='/'&&!location.search){setModelsOpen(true);}
     checked.current=true;
-  },[shared,guide,hasWorkspace,progress,management,location.pathname,location.search]);
+  },[shared,guide,hasWorkspace,progress,management,leftSetup,location.pathname,location.search]);
   useEffect(()=>{
     if(guide==='workspace'&&hasWorkspace){progress('done');setModelsOpen(false);leaveManagement();}
   },[guide,hasWorkspace,progress,leaveManagement]);
@@ -81,6 +82,7 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
   const covered = settings;
   const pageOpen = modelsOpen || plansOpen || !!management;
   const leavePage = () => {
+    setLeftSetup(true);
     setModelsOpen(false);
     setPlansOpen(false);
     if (management) leaveManagement();
@@ -97,6 +99,7 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
   const launch = useCallback(() => {setView('launcher'); expand(true);}, [setView, expand]);
   // The conversation owns the split. Changing the work-area tab only swaps its contents.
   const activeAssistant = shared && assistant?.active ? assistant : null;
+  useEffect(()=>{if(activeAssistant)setLeftSetup(true);},[!!activeAssistant,setLeftSetup]);
   const assistantTab = agent && activeAssistant && view === 'assistant' ? activeAssistant.tab : undefined;
   const open = !agent || (shared && (expanded || !!assistantTab));
   const strip = useRef<HTMLDivElement>(null);
@@ -263,7 +266,7 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
   const chat = <div className="development-conversation-slot" hidden={workspaceOnly}>
     <AssistantWorkArea.Provider value={shared ? {
       navigation: {
-        models: modelsTarget, onModelsReady: reportModels, settings: settingsTarget, about, onSettingsChange: setSettingsOpen,
+        firstSetup: !guide, models: modelsTarget, onModelsReady: reportModels, settings: settingsTarget, about, onSettingsChange: setSettingsOpen,
         sidebar: sidebarTarget, toggle: toggleTarget, covered, modeMenu, workspaceEntry: null,
         page: {
           active: pageOpen,

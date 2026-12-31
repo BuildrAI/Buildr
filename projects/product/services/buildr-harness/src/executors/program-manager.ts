@@ -892,6 +892,9 @@ export class NativeProgramManager implements AgentProgramManager {
           : [resources, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(path.delimiter);
       } else try {
         npm = await findExecutable(undefined, ['npm-cli.js', 'npm'], this.environment);
+        // realpath resolves mise's npm shim to the dispatcher, which no longer knows
+        // it was invoked as npm. Use the matching Node installation's CLI below.
+        if (/^mise(?:\.exe)?$/i.test(path.basename(npm))) npm = undefined;
       } catch { /* Try the npm shipped with the current Node runtime. */ }
       if (!npm || (this.platform === 'win32' && !/\.[cm]?js$/i.test(npm))) {
         const hostNode = this.environment.BUILDR_HOST_NODE?.trim() || process.env.BUILDR_HOST_NODE?.trim();

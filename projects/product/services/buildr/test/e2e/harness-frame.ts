@@ -110,6 +110,8 @@ try{
  try{
   await landing.addInitScript(() => Object.defineProperty(window, 'buildrMacTitleBar', {value:true}));
   await landing.goto(url+'/');
+  await landing.locator('.models-page').waitFor();
+  await landing.locator('#product-navigation .ac-new-conversation').click();
   const landingFrame=landing;
   const landingInput=landingFrame.getByRole('textbox',{name:'对话输入',exact:true});
   await landingInput.waitFor({timeout:30000});
@@ -367,7 +369,7 @@ try{
  const [splitQuotaBox, splitGearBox]=await Promise.all([splitQuota.boundingBox(), splitGear.boundingBox()]);
  assert.ok(splitQuotaBox && splitGearBox && (splitQuotaBox.y<splitGearBox.y || splitQuotaBox.x<splitGearBox.x));
  await splitGear.hover();await page.waitForTimeout(260);assert.equal(await splitPreview.isVisible(),false,'gear does not open quota overview in split mode');
- await splitGear.click();await splitSettings.waitFor();await splitSettings.getByRole('button',{name:'智能体',exact:true}).click();
+ await splitGear.click();await splitSettings.waitFor();await splitSettings.getByRole('button',{name:'系统提示词',exact:true}).click();
  await splitSettings.getByRole('button',{name:'关闭设置',exact:true}).click();await splitSettings.waitFor({state:'hidden'});
  await splitQuota.click();await splitPreview.waitFor({state:'visible'});
  const splitPreviewBounds=await splitPreview.boundingBox();
@@ -459,7 +461,7 @@ try{
  assert.equal(await frame.locator('.ac-product-navigation[data-expanded=true][data-floating=false]').isVisible(),false,'专注全屏设置隐藏左侧对话列表');
 
  if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-focus-settings.png')});
- await settings.locator('.ac-focus-settings-nav').getByRole('button',{name:'智能体',exact:true}).click();
+ await settings.locator('.ac-focus-settings-nav').getByRole('button',{name:'系统提示词',exact:true}).click();
  await settings.getByRole('button',{name:'关闭设置',exact:true}).click();await settings.waitFor({state:'hidden'});
  assert.equal(await frame.locator('.ac-product-navigation[data-expanded=true][data-floating=false]').isVisible(),true,'退出设置恢复对话列表');
  assert.equal(await input.inputValue(),'设置往返保留的草稿');

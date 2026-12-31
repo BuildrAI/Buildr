@@ -5,7 +5,7 @@ import { useAgentConversations } from './AgentConversationsContext.tsx';
 import type { ConnectionView, PreparationView } from './types.ts';
 
 const active = (attempt?: PreparationView) => Boolean(attempt && ['discovering','installing','connecting','waiting-login'].includes(attempt.state));
-export function AgentProgramPreparation({connection,onPending,autoStart=false}:{connection:ConnectionView;onPending:(id:string,pending:boolean)=>void;autoStart?:boolean}) {
+export function AgentProgramPreparation({connection,onPending,autoStart=false,visible}:{visible:boolean;connection:ConnectionView;onPending:(id:string,pending:boolean)=>void;autoStart?:boolean}) {
   const context = useAgentConversations();
   const [attempt,setAttempt] = useState<PreparationView>();
   const [path,setPath] = useState(''), [busy,setBusy] = useState(false), [error,setError] = useState('');
@@ -17,7 +17,7 @@ export function AgentProgramPreparation({connection,onPending,autoStart=false}:{
   useEffect(() => {mounted.current=true; return () => {mounted.current=false;epoch.current++;};},[]);
   useEffect(() => {onPending(connection.id,pending);return () => onPending(connection.id,false);},[pending,connection.id,onPending]);
   useEffect(() => {
-    if(!context.settings)return;
+    if(!visible)return;
     const controller=new AbortController(),observedEpoch=epoch.current;
     void context.api.currentPreparation(connection.id,controller.signal).then(value=>{
       if(controller.signal.aborted||epoch.current!==observedEpoch)return;
@@ -25,9 +25,9 @@ export function AgentProgramPreparation({connection,onPending,autoStart=false}:{
       setInitialObserved(true);
     }).catch(failure=>{if(!controller.signal.aborted)setError(failure instanceof Error?failure.message:'读取准备状态失败。');});
     return()=>controller.abort();
-  },[context.settings,connection.id,context.api,context.updateConnection]);
+  },[visible,connection.id,context.api,context.updateConnection]);
   useEffect(() => {
-    if (!context.settings || !attempt || !active(attempt)) return;
+    if (!visible || !attempt || !active(attempt)) return;
     const controller = new AbortController(), observedEpoch=epoch.current; let reading=false;
     const timer=setInterval(() => {
       if(reading)return;reading=true;
@@ -36,7 +36,7 @@ export function AgentProgramPreparation({connection,onPending,autoStart=false}:{
       }).catch(failure => {if(!controller.signal.aborted){setError(failure instanceof Error?failure.message:'读取准备状态失败。');clearInterval(timer);}}).finally(()=>{reading=false;});
     },1200);
     return()=>{clearInterval(timer);controller.abort();};
-  },[context.settings,attempt?.id,attempt?.state,connection.id,context.api,context.updateConnection]);
+  },[visible,attempt?.id,attempt?.state,connection.id,context.api,context.updateConnection]);
   const prepare=async(install=false)=>{
     if(busy)return;const requestEpoch=++epoch.current;setBusy(true);setError('');
     try{

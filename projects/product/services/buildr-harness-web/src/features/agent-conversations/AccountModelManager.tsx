@@ -173,7 +173,7 @@ export function AccountModelManager({advanced,sources,selection,busy,onSelect,on
     const apiKey=source.authType==='api-key';
     if(custom&&onEditProvider){if(items.length)items.push({type:'divider'});items.push({key:'custom-edit',label:'编辑供应商'});}
     if(canManageHostAuth&&onSwitchManagedAccount)items.push({key:'switch-account',label:'切换账号'});
-    else if(source.status==='ready'&&!apiKey&&!custom&&!source.hostKeyringAuth&&!source.loginPending&&!gatePaused&&!recovery)items.push({key:'login',label:'重新登录'});
+    else if(source.status==='ready'&&!apiKey&&!custom&&!source.hostKeyringAuth&&!source.loginPending&&!gatePaused&&!recovery)items.push({key:'login',label:source.managed&&source.provider==='codex'?'切换账号（重新登录）':'重新登录'});
     if(apiKey&&(source.credentialConfigured||source.status==='ready'))items.push({key:'api-key',label:'更换 API Key'});
     if(source.status!=='not-authenticated'||canManageHostAuth)items.push({key:'disconnect',label:source.managed&&onLogoutManaged?'退出登录':'断开供应商'});
     if(source.program&&!apiKey){if(items.length)items.push({type:'divider'});items.push({key:'program',label:source.program==='ready'?'检查本机程序':'准备本机程序'});}
