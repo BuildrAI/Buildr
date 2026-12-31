@@ -635,6 +635,7 @@ test('精简答复只用于无资料、无在办工作的单条消息，稳定�
   await send('询问已有进度');
   assert.equal(calls.length,3);
   for (const {prefix} of calls) {
+    assert.match(prefix, /简单问题自然简答.*复杂答复结论先行.*分级标题.*列表.*简表/);
     assert.match(prefix, /默认只用气泡回答.*连续追问.*独立阅读价值.*可预览文档/);
     assert.match(prefix, /"needsDecision":true\}.*决定附文后才追加 "readings":\[\{"title":.*"markdown"/);
     assert.doesNotMatch(prefix, /sourceTask/);
@@ -1224,12 +1225,13 @@ test('V2 一次判断交付公开摘要与本轮原文，后续答复和交办�
   const f = decisionFixture(t), r = receiptFor(f);
   assert.ok(r.collect());
   f.port.conversations = { read: async () => r.view } as unknown as AssistantPort['conversations'];
-  const summary = '目标尺寸已经核实，详见校对说明。';
+  const summary = '目标尺寸已经核实。\n\n## 尺寸对比\n\n|项目|宽度|\n|---|---|\n|面板|**320**|\n\n- 仅核实宽度。';
   f.port.generate = async () => JSON.stringify({verdict:'deliver',retention:'idle',summary,publish:'result',
     readings:[{title:'校对说明',sourceTask:r.job.id}]});
   await f.app.step();
   await f.app.step();
   assert.equal(f.calls.length,1);
+  assert.match(f.calls[0]!.prompt, /复杂答复结论先行.*分级标题.*列表.*简表/);
   assert.equal(f.store.get(r.job.id).phase,'delivered');
   const m = f.store.view().messages.at(-1)!;
   assert.equal(m.text,summary);
@@ -1238,7 +1240,7 @@ test('V2 一次判断交付公开摘要与本轮原文，后续答复和交办�
   f.app.accept({...f.input,text:'另外查一下新菜单'});
   f.port.generate = async () => JSON.stringify({standalone:1,title:'菜单',work:'查看新菜单'});
   await f.app.step();
-  for(const c of f.calls.slice(1)) assert.ok(c.prompt.includes(summary));
+  for(const c of f.calls.slice(1)) assert.ok(c.prompt.includes(JSON.stringify(summary).slice(1, -1)));
   assert.equal(f.calls.length,3);
   assert.equal(f.store.view().messages.filter(m=>m.text===summary).length,1);
 });

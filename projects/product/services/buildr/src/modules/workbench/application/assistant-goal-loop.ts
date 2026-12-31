@@ -3,7 +3,7 @@ import { publicResult, publicResultRules } from './bot-public-result.ts';
 import { checkpointTurn, Handoff } from './bot-turn-checkpoint.ts';
 import type { Answer } from '../domain/assistant-answer.ts';
 import { blocksGoal } from '../domain/assistant.ts';
-import { readingRules, readReport, reportReadings } from './assistant-reading.ts';
+import { answerStyle, readingRules, readReport, reportReadings } from './assistant-reading.ts';
 import { archiveGoal } from './assistant-archive.ts';
 import { onlyReleased, reviewPageSize } from './assistant-receipts.ts';
 import { randomUUID } from 'node:crypto';
@@ -498,7 +498,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         let reply: Answer | undefined;
         try {
           const write = (repair = '') => resultRequest('answer',
-            [reportRules, port.instance ? naturalBlockedRules : blockedRules, partial ? '只说明当前分工，不推断整个目标。' : '', repair].join('\n'), context);
+            [reportRules, answerStyle, port.instance ? naturalBlockedRules : blockedRules, partial ? '只说明当前分工，不推断整个目标。' : '', repair].join('\n'), context);
           const parse = (value: Awaited<ReturnType<typeof write>>) =>
             (port.instance ? naturalBlockedText : blockedText)(value.raw, summary) ? value.reply() : undefined;
           reply = parse(await write());

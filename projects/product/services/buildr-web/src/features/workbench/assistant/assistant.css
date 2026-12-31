@@ -481,7 +481,7 @@
   line-height: 1.7;
 }
 .bot-message.assistant {
-  max-width: 87.5%;
+  max-width: 94%;
   background: #fff;
   border: 1px solid #e1e6eb;
   padding: 10px 14px;
@@ -554,10 +554,18 @@
 .bot-message.assistant .development-markdown :is(h4, h5, h6) {
   font-size: var(--font-size-subheading);
   line-height: 1.5;
-  margin: 6px 0 0;
+  margin: 10px 0 0;
 }
 .bot-message.assistant .development-markdown h4 {
   font-size: var(--font-size-heading);
+  margin-top: 14px;
+}
+.bot-message.assistant .development-markdown h6 {
+  font-size: 1em;
+  margin-top: 6px;
+}
+.bot-message.assistant .development-markdown :is(h4, h5) + :is(h5, h6) {
+  margin-top: 0;
 }
 .bot-message.assistant .development-markdown > :first-child {
   margin-top: 0;
@@ -596,7 +604,7 @@
 }
 @container assistant-feed (max-width: 540px) {
   .bot-message.user { max-width: 90%; }
-  .bot-message.assistant { max-width: 94%; padding: 10px 12px; }
+  .bot-message.assistant { max-width: 100%; padding: 10px 12px; }
   .bot-message.assistant .markdown-table-scroll :is(th, td) {
     min-width: 5.5em;
     padding: 6px 8px;

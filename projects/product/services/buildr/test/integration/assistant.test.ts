@@ -3964,12 +3964,13 @@ test('主聊用本轮执行原文交付长方案，拒绝跨任务来源', async
   await steps(5);
   const reports = prompts.filter(p => p.includes('"source":"goal_report"'));
   assert.equal(reports.length, 1);
+  assert.match(reports[0]!, /复杂答复结论先行.*风险、限制.*摘要保留有用的层级/);
   assert.match(reports[0]!, /默认只用气泡回答.*独立阅读价值.*不要仅因调查复杂、执行回报长或已有材料就附文[\s\S]*决定附文后才[\s\S]*receipt.files[\s\S]*sourceTask[\s\S]*"markdown"/);
   assert.deepEqual(app.view().messages.at(-1)!.readings, [{ title: '完整方案', markdown }]);
 });
 
 for (const mode of ['success', 'repair', 'invalid', 'offline', 'stale']) test(`更新受阻不直贴清单：${mode}`, async t => {
-  const { app, input, controls, steps, views, calls } = fixture(t);
+  const { app, input, controls, steps, views, calls, prompts } = fixture(t);
   const request = '按你的建议实现，然后更新到开发版给我看看。';
   const summary = '执行回报显示，241 项测试通过，文稿未提交。' + '内部技术细节'.repeat(60);
   controls.review = { verdict: 'wait', missingRequired: ['本机安装','页面验证'], summary };
@@ -3991,6 +3992,7 @@ for (const mode of ['success', 'repair', 'invalid', 'offline', 'stale']) test(`�
   view.revision = randomUUID();
   for (let i = 0; i < 5 && !seen.length; i++) await steps(1);
   assert.equal(seen[0].mode, 'blocked');
+  assert.match(prompts.find(p => p.includes('"mode":"blocked"'))!, /复杂答复结论先行.*风险、限制/);
   assert.equal(seen[0].original[0].text, request);
   assert.match(seen[0].tasks[0].receipt.final, /长文阅读/);
   assert.equal(seen.length, ['repair','invalid'].includes(mode) ? 2 : 1);
