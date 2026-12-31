@@ -819,6 +819,28 @@ function receiptFor(f:ReturnType<typeof decisionFixture>, index = 0, existing?:R
   return {job,goal,view,collect};
 }
 
+test('仅主聊按引用目标回顾：不捎带同空间其他目标，已移除的空间不能继续读回执', async t => {
+  const f = decisionFixture(t, 2);
+  const a = receiptFor(f), b = receiptFor(f, 1);
+  for (const r of [a, b]) {
+    r.job.phase = 'blocked';
+    assert.ok(r.collect());
+  }
+  const ask = () => f.app.accept({...f.input, id:randomUUID(), mode:'chat', text:'完整回顾',
+    goal:a.goal.id, goalRevision:a.goal.revision});
+  ask();
+  await f.app.step();
+  const snapshot = () => JSON.parse(f.calls.at(-1)!.prompt.split('\n').at(-1)!);
+  assert.deepEqual(snapshot().receipts.map((r: any) => r.run), [a.job.run]);
+  assert.doesNotMatch(f.calls.at(-1)!.prompt, new RegExp(b.job.run!));
+  ask();
+  f.scopes.shift();
+  await f.app.step();
+  assert.deepEqual(snapshot().receipts, []);
+  assert.deepEqual(f.calls.map(c => c.restricted?.role), ['answer', 'answer']);
+  assert.equal(f.store.get(a.job.id).phase, 'blocked');
+});
+
 for (const independent of [true,false]) test(`生成中插入回执：${independent?'独立分工照常保存':'不使用涉及原目标的过期决定'}`,async t=>{
   const f=decisionFixture(t), receipt=receiptFor(f);
   f.port.generate=async()=>{

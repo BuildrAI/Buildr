@@ -92,6 +92,14 @@ export function assistantCore(
         const goal = goals.read(input.goal);
         requireThat(goal.revision === input.goalRevision, '目标已变化，请刷新。', 409);
         requireThat(input.mode === 'chat' || !['completed','abandoned'].includes(goal.status), '目标已结束，仅可查阅。请新建目标。', 409);
+        // The task-routed client supplies no scope list. Pin only this
+        // goal's readable evidence, not the whole execution directory.
+        // The catalogue is checked again when composing the answer.
+        if (input.mode === 'chat' && input.routing === 'task' && !input.discussion) {
+          const available = new Set(scopes());
+          input.catalog = true;
+          input.scopes = goal.workspaceIds?.filter(id => available.has(id)) ?? [];
+        }
         if (input.material)
           requireThat(
             goal.materials?.some((m) => m.id === input.material && m.workspaceId === input.scopes[0]),

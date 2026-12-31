@@ -1326,10 +1326,14 @@ test('整体交付后续办：已发答复只作背景，新轮明确更正且�
   assert.equal(controls.last.correction, controls.review.correction);
   assert.equal(controls.last.previousReceipts[0].feedback, before);
   assert.match(app.view().messages.at(-1)!.text, /只接通普通对话[\s\S]*更正：助手入口尚未接通/);
-  app.accept({ ...input('请完整总结已有成果'), mode: 'chat', goal: job.goal, goalRevision: goal().revision });
+  // The web client sends an empty directory with routing:task, including
+  // when it asks for a goal recap in the read-only chat lane.
+  app.accept({ ...input('请完整总结已有成果', []), routing: 'task', mode: 'chat', goal: job.goal, goalRevision: goal().revision });
   await steps(2);
   assert.match(prompts.at(-1)!, /完整回顾/);
   assert.match(prompts.at(-1)!, /复查发现只接通普通对话/);
+  const recap = JSON.parse(prompts.at(-1)!.split('\n').at(-1)!);
+  assert.deepEqual(recap.receipts.map((r: any) => [r.run, r.currentRun]), [[next, true], [job.run, false]]);
   assert.equal(calls.length, 2);
 });
 
