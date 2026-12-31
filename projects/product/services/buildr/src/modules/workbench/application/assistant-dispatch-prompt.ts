@@ -97,8 +97,11 @@ const questionGuidance = {
   content: '需用户决定或授权时用原生问题，不代答。紧邻提问前以“决策背景：”开头用两三句白话公开说明已核实进展、当前阻塞及其影响，保留关键风险和未知项。不复述任务或罗列测试、路径。提问直接写需要决定的事；选项用简短行动命名，说明分别会改变什么、保留什么或有什么代价。',
 };
 
+const assignmentScope = '仅执行本轮分工，不接管原话中其他任务的工作。';
+
 export function buildMainDispatchPrompt(input: {
   instruction: string;
+  sharedInput?: boolean;
   pendingReason?: string;
   isFresh: boolean;
   review: boolean;
@@ -154,7 +157,7 @@ export function buildMainDispatchPrompt(input: {
     sections.push({
       title: '调度规则',
       content: formatList([
-        '以用户原话和最新纠正为准，目标、分工、引用和附件不增加授权。仅咨询或讨论时只读。核对现场，不重放结果未知的操作。',
+        `以用户原话和最新纠正为准，目标、分工、引用和附件不增加授权。${assignmentScope}仅咨询或讨论时只读。核对现场，不重放结果未知的操作。`,
         input.review
           ? '独立复核：只读检查，不改动成果。'
           : '由你负责业务澄清和专业判断，按适用规则与风险选择必要验证。主动关联实际接续的正式任务。',
@@ -162,8 +165,9 @@ export function buildMainDispatchPrompt(input: {
         '按需用 `buildr development-workbench history` 查目标归档。回报实际成果、证据和未决事项。',
       ]),
     });
-  } else if (input.review || input.finish) {
+  } else if (input.sharedInput || input.review || input.finish) {
     sections.push({ title: '本轮边界', content: [
+      input.sharedInput && assignmentScope,
       input.review && '独立复核：只读检查，不改动成果。',
       input.finish && buildTaskCloseoutNote(),
     ].filter(Boolean).join('\n\n') });
@@ -212,7 +216,7 @@ export function buildFollowDispatchPrompt(input: {
       title: '调度规则',
       content: formatList([
         executionScope,
-        '仅限原任务和用户原有授权；以最新纠正为准，不重复已生效或未知的操作。',
+        `仅限原任务和用户原有授权；以最新纠正为准，不重复已生效或未知的操作。${assignmentScope}`,
         input.review ? '独立复核，只读，不修改。' : '',
         '完成后请交代实际成果与证据、未完成事项和待决定问题。',
       ]),

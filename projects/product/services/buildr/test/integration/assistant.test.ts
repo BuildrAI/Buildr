@@ -340,6 +340,96 @@ test('同一目标跨空间：稳定收件、独立对话、直接续办和原�
     [a.id, a.goal, renamed.title], [b.id, a.goal, renamed.title],
   ]);
 });
+test('助手界面：一个目标并行修改和只读评估，建议先报，占位提示与设计追问各续原任务', async t => {
+  const { app, input, action, controls, steps, prompts, calls, views, goals } = fixture(t);
+  const ask = (text: string) => ({ ...input(text, []), routing: 'task' as const });
+  const request = ask('移除助手右栏放大工作区，更换深度讨论图标，精简模型和 Harness 信息。另请评估归档说明放哪、缓存命中率和上下文用量如何区分，只给建议和理由。');
+  const goal = { ...action(), title: '优化助手界面', expected: request.text };
+  const edit = { ...goal, taskTitle: '修改助手界面', brief: '移除放大，换讨论图标，精简模型和 Harness 信息' };
+  const assess = { ...goal, kind: 'review', taskTitle: '评估信息展示', brief: '只读评估归档说明位置与两项用量的展示，给出建议及理由' };
+  // The model is external. Check the actual decision instructions independently of the replayed actions.
+  const checkPlan = (prompt: string) => {
+    assert.match(prompt, /内部分析随实施.*调查结论.*专业判断.*设计建议.*独立成果/);
+    assert.match(prompt, /无真实前置依赖.*优先.*actions.*实施.*只读.*review.*并行/);
+    assert.match(prompt, /提前反馈.*用户等待/);
+    assert.match(prompt, /共享主题、页面、截图不足以合办.*修改冲突.*有依赖.*顺序执行/);
+    assert.doesNotMatch(prompt, /独立耗时宜并行|紧密相关的工作合办/);
+  };
+  controls.actions = [edit, assess];
+  controls.ids = [request.id];
+  app.accept(request);
+  await steps(2);
+  const initial = prompts.find(p => p.includes('standalone'))!;
+  checkPlan(initial);
+  assert.match(initial, /taskTitle/);
+  const jobs = app.view().jobs;
+  assert.equal(jobs.length, 2);
+  const implementation = jobs.find(j => !j.review)!;
+  const advice = jobs.find(j => j.review)!;
+  assert.equal(implementation.goal, advice.goal);
+  assert.notEqual(implementation.conversation, advice.conversation);
+  assert.ok(jobs.every(j => j.phase === 'running'));
+  const current = () => goals.read(implementation.goal);
+  const editing = views.get(implementation.conversation!);
+  const advising = views.get(advice.conversation!);
+  assert.match(editing.entries[0].text, /仅执行本轮分工/);
+  assert.match(advising.entries[0].text, /只读检查，不改动成果/);
+
+  const recommendation = '归档说明放在归档入口旁，命中率用百分比、上下文用进度条，避免混淆。';
+  controls.finals = { [advice.run!]: recommendation };
+  controls.report = recommendation;
+  advising.run.status = 'completed';
+  await steps(4);
+  const partial = prompts.find(p => p.includes('"source":"goal_review"'))!;
+  assert.match(partial, /独立.*结论.*理由.*不等/);
+  assert.equal(JSON.parse(partial.split('\n').at(-1)!).focus, advice.id);
+  assert.equal(app.view().messages.at(-1)?.text, recommendation);
+  assert.equal(current().status, 'active');
+  assert.ok(!current().attention);
+  assert.equal(editing.run.status, 'running');
+
+  const supplement = async (task: string, brief: string) => {
+    const next = { ...ask(brief), goal: current().id, goalRevision: current().revision };
+    controls.ids = [next.id];
+    controls.actions = [{ ...goal, kind: 'continue', goal: next.goal, task, brief }];
+    app.accept(next);
+    await steps(2);
+  };
+  await supplement(implementation.id, '调淡占位提示并优化文案');
+  const full = prompts.findLast(p => p.includes('onlyContinue'))!;
+  checkPlan(full);
+  assert.match(full, /补充修改优先续办对应实施任务.*追问评估优先续办对应只读任务/);
+  assert.match(full, /明确授权实施.*当前修改.*并发写入/);
+  const { tasks } = JSON.parse(full.split('\n').at(-1)!);
+  assert.equal(tasks.find((j: any) => j.id === advice.id).review, true);
+  assert.equal(tasks.find((j: any) => j.id === implementation.id).assignment, edit.brief);
+  assert.equal(calls[2].runId, implementation.run);
+  assert.equal(calls[2].sameRunOnly, true);
+  assert.match(calls[2].text, /调淡占位提示/);
+  assert.equal(advising.run.id, advice.run);
+  controls.continuing = true;
+  await supplement(advice.id, '再评估窄屏下为什么适合进度条，不修改');
+  assert.notEqual(advising.run.id, advice.run);
+  assert.match(calls[3].text, /只读检查，不改动成果/);
+  assert.equal(editing.run.id, implementation.run);
+  assert.equal(calls.length, 4);
+  assert.equal(app.view().jobs.length, 2);
+
+  const followUp = advising.run.id;
+  await supplement(implementation.id, '采纳用量建议，按百分比和进度条修改输入框');
+  assert.equal(calls[4].runId, implementation.run);
+  assert.equal(advising.run.id, followUp);
+  assert.equal(app.view().jobs.length, 2);
+  controls.finals[advising.run.id] = '窄屏进度条可以直观表达剩余空间。';
+  controls.finals[editing.run.id] = '界面、占位提示和两项用量已修改并验证。';
+  editing.run.status = advising.run.status = 'completed';
+  await steps(6);
+  const whole = JSON.parse(prompts.findLast(p => p.includes('"source":"goal_review"'))!.split('\n').at(-1)!);
+  assert.equal(whole.focus, undefined);
+  assert.deepEqual(new Set(whole.tasks.map((j: any) => j.task)), new Set([implementation.id, advice.id]));
+  assert.equal(whole.previousReceipts.find((r: any) => r.run === advice.run)?.feedback, recommendation);
+  assert.equal(current().attention?.kind, 'acceptance');
+});
 test('同一目标补充要求：续办调查与同步，另派一个任务合办两处小修复', async (t) => {
   const { app, input, controls, steps, calls, action, goals, prompts } = fixture(t);
   controls.actions = [{ ...action(), title: '竞拍异常', brief: '排查接口' }];
@@ -369,6 +459,7 @@ test('同一目标补充要求：续办调查与同步，另派一个任务合�
   assert.notEqual(jobs.find(job => job.id !== prior.id)?.conversation, prior.conversation);
   assert.equal(calls.length, 3);
   assert.ok(calls.slice(1).find(call => call.sameRunOnly)?.text.includes(investigation));
+  assert.match(calls.slice(1).find(call => call.sameRunOnly)!.text, /仅执行本轮分工/);
   assert.match(calls.slice(1).find(call => call.sameRunOnly)!.text, /### 用户原话\n继续排查接口，修复同步并按依赖验证/);
   assert.ok(calls.slice(1).find(call => !call.sameRunOnly)?.text.includes(fixes));
 });
