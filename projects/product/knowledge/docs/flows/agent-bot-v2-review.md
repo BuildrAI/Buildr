@@ -88,7 +88,11 @@ flowchart TD
 
 宿主逐项核对实际办理结果，管理目标等待汇总后再答复。申请了几项不等于归档了几项；未归档也不一定是功能没做完。可对照目标状态、执行对话和具体保留原因。管理目标自身按普通交付规则处理，不递归发起盘点。
 
-**正常交付与显式归档不同。** 普通已交付目标进入静置，符合条件且静置满 24 小时才触发复核，不是到点强制归档。明确要求归档可提前复核，不跳过安全检查，也不代表用户验收。明确保留、待验收、待决定不因时间流逝而自动放行。
+**目标完成不等会话归档。** 调查、咨询等无需等待交付的工作，整体核对通过就能完成。普通会话静置满 24 小时后再核对归档；已完成并不意味着会话已经封存。明确保留、待验收、待决定不因时间流逝而自动放行。
+
+**怎样找到尚未交付的成果？** 打开目标页，默认“活跃”显示仍需推进的工作。“需我处理”列出决策、授权或验收；“待办”尚未开始；“待交付”可以查看交付平台、提交与剩余条件，追加新工作后重新进入进行中。“已完成”不含取消；用“全部状态”或跨状态搜索找已取消目标。交付时间、方式和版本是记录，不另设已交付页签。
+
+**发布是否等于完成？** 各空间可在助手补充要求中说明交付条件。Buildr 自举空间的[桌面预发布](open-source-release.md)经三端全量回读后，按最新要求复核实际入包内容。缺失、撤销或只能确认部分成果时保留待交付；缺证自动补查。需要本人验收时请在“需我处理”确认。全部条件满足后完成，另行检查关联会话，现场仍有占用或要求保留时不封存。
 
 核对依据：[管理建议校验](../../../services/buildr/src/modules/workbench/application/bot-management.ts)、[归档复核规则](../../../services/buildr/resources/runtime/assistant/archive-review.md)、[历史阻塞证据校验](../../../services/buildr/src/modules/workbench/application/assistant-lifecycle.ts)、[实际归档](../../../services/buildr/src/modules/workbench/application/assistant-archive.ts)和[批次结果归集](../../../services/buildr/src/modules/workbench/persistence/closeout-batch.ts)。
 

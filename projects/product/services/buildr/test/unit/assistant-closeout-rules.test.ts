@@ -63,8 +63,8 @@ function makeJob(overrides: Partial<Job> = {}): Job {
 test('内置收尾规则从随包资源加载，缺失或非法名称显式报错', () => {
   const goalRules = loadGoalCloseoutRules();
   const taskRules = loadTaskCloseoutRules();
-  assert.match(goalRules, /默认终点为已交付/);
-  assert.match(goalRules, /静置 24 小时/);
+  assert.match(goalRules, /无剩余条件时直接完成/);
+  assert.match(goalRules, /24 小时只管理会话/);
   assert.match(goalRules, /收尾、交付、验收不含归档/);
   assert.match(goalRules, /停止例外/);
   assert.match(goalRules, /finishTasks/);

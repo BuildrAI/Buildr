@@ -42,7 +42,7 @@ import { createPublicationModule } from '../modules/publication/module.ts';
 import { createOpenSpecModule } from '../modules/openspec/module.ts';
 import { ARTIFACT_LIFECYCLE_APPLICATION, createArtifactLifecycleModule } from '../modules/artifact-lifecycle/module.ts';
 import { CHANGE_APPLICATION, createChangeModule } from '../modules/task/change/module.ts';
-import { TASK_COMMITS_MODULE } from '../modules/task/commits/module.ts';
+import { TASK_COMMITS_APPLICATION, TASK_COMMITS_MODULE } from '../modules/task/commits/module.ts';
 import { TASK_CHANGED_FILES_MODULE } from '../modules/task/changed-files/module.ts';
 import { TASK_MATERIALS_MODULE } from '../modules/task/materials/module.ts';
 import { VERIFICATION_DECLARATION, createVerificationModule } from '../modules/project-testing/module.ts';
@@ -74,7 +74,8 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
   registry.install(TASK_MODULE);
   const workbenchProfile = () => webProfileContract.resolveWebProfile(readProfileProductIdentity());
   registry.install(createWorkbenchModule(() => workbenchProfile().dataRoot, () => verifiedBuildrWebOrigin(workbenchProfile()),
-    () => registry.provide(AGENT_SERVICE_APPLICATION).assistantPort()));
+    () => registry.provide(AGENT_SERVICE_APPLICATION).assistantPort(),
+    (root, taskId) => registry.provide(TASK_COMMITS_APPLICATION).inspectTaskCommits(root, taskId)));
   registry.install(createWorktreeProviderModule(runtime));
   registry.install(TASK_COMMITS_MODULE);
   registry.install(TASK_CHANGED_FILES_MODULE);

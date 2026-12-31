@@ -1856,10 +1856,10 @@ for (const scenario of ['confirmed','noted','fresh','pending','revision','unboun
     await f.app.step();
     await f.app.step();
     const saved = f.goals.read(goal.id), ok = scenario==='confirmed' || scenario==='fresh';
-    assert.equal(saved.status,'active');
+    assert.equal(saved.status,ok?'completed':'active');
     assert.equal(saved.attention?.kind,ok?undefined:'acceptance');
-    assert.equal(saved.delivery,ok?'idle':undefined);
-    assert.equal(f.goals.list({status:'delivered'}).tasks.length,Number(ok));
+    assert.equal(!!saved.deliveryFact,ok);
+    assert.equal(f.goals.list({status:'completed'}).tasks.length,Number(ok));
     for (const row of rows) {
       const job = f.store.get(row.job.id);
       if (scenario!=='revision' && scenario!=='pending') assert.equal(job.phase,scenario==='blocked'?'blocked':'delivered');
@@ -1960,3 +1960,127 @@ test('首次执行只发送目的空间要求，后续清空恢复内置要求',
   assert.match(second.prompt, /集成和推送/);
   assert.doesNotMatch(second.prompt, /执行本地实景验证|其他工作空间的要求/);
 });
+
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { desktopRepository, desktopPlatforms, parsePublication } from '../../src/modules/workbench/infrastructure/desktop-publication.ts';
+import { goalDelivery } from '../../src/modules/workbench/application/goal-delivery.ts';
+
+function desktopFixture(root: string) {
+  const cwd=path.join(root,'repo');
+  mkdirSync(cwd);
+  const git=(...args:string[])=>execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgSign=false',...args],{cwd,encoding:'utf8'}).trim();
+  git('init','-q');
+  git('remote','add','origin','https://github.com/BuildrAI/Buildr.git');
+  const source='projects/product/services/buildr/src/work.ts';
+  const sha=(data:string)=>createHash('sha256').update(data).digest('hex');
+  const commit=(content:string)=>{
+    mkdirSync(path.dirname(path.join(cwd,source)),{recursive:true});
+    writeFileSync(path.join(cwd,source),content);
+    git('add','--',source);git('commit','-qm','test change\n\nBuildr-Task: example');
+    return git('rev-parse','HEAD');
+  };
+  const base=commit('old'), head=commit('new');
+  const repo=desktopRepository(cwd)!;
+  const version='1.2.3';
+  const names=['arm64.dmg','arm64.zip','x64.dmg','x64.zip','windows-x64-Setup.exe'].map(s=>`Buildr-${version}-${s}`);
+  for(const suffix of ['', '-x64','-windows-x64']) names.push('SHA256SUMS'+suffix,`desktop-update${suffix}.json`);
+  const record={schema:'buildr.desktop-readback/v1',repo:'BuildrAI/Buildr',tag:'desktop-v'+version,commit:head,version,
+    prerelease:true,draft:false,verified:true,publishedAt:'2026-12-30T01:02:03Z',platforms:desktopPlatforms,payload:'sha256-'+sha('payload'),
+    inputs:{[source]:sha('new')},assets:Object.fromEntries(names.map(name=>[name,sha(name)]))};
+  const dir=path.join(cwd,'.git','buildr','desktop-readbacks');
+  mkdirSync(dir,{recursive:true});
+  const emit=(overrides:object={})=>writeFileSync(path.join(dir,record.tag+'.json'),JSON.stringify({...record,...overrides}));
+  const task={complete:true,commits:[{hash:head,repositoryId:repo.repositoryId}]};
+  return {repo,record,task,emit,commit,base,cwd,source};
+}
+
+test('桌面发布证据：草稿、平台或资产缺失、未包含、撤回、未入包均不能完成',t=>{
+  const f=desktopFixture(setup(t).root);
+  const read=(extra:object)=>parsePublication(JSON.stringify({...f.record,...extra}),f.record.tag+'.json');
+  for(const extra of [{draft:true},{verified:false},{assets:{}},{prerelease:false},{platforms:['darwin-arm64']},{tag:'desktop-v2.0.0'}])
+    assert.equal(read(extra),undefined);
+  const tasks=[{...f.task,workspaceId:randomUUID(),taskId:'example'}];
+  assert.deepEqual(f.repo.gaps(read({})!,tasks),[]);
+  assert.match(f.repo.gaps(read({commit:f.base})!,tasks).join(),/未包含/);
+  assert.match(f.repo.gaps(read({inputs:{'projects/product/services/other':Object.values(f.record.inputs)[0]!}})!,tasks).join(),/入包/);
+  const reverted=f.commit('old');
+  assert.match(f.repo.gaps(read({commit:reverted})!,tasks).join(),/撤销/);
+  assert.match(f.repo.gaps(read({})!,[{...tasks[0]!,commits:[...f.task.commits,{...f.task.commits[0]!,hash:reverted}]}]).join(),/未包含/);
+});
+
+for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap','wait','retry','badPeer','archive','upgrade','resume'] as const)
+  test(`交付整体复核：${scenario}`,async t=>{
+    const f=decisionFixture(t), r=receiptFor(f), d=desktopFixture(f.root);
+    let complete=scenario!=='retry';
+    const evidence=goalDelivery(()=>d.cwd,()=>({...d.task,complete}));
+    Object.assign(f.goals.deliveryEvidence,evidence);
+    r.job.links=[{workspaceId:f.scope,taskId:'example'}];
+    if (scenario==='archive') f.goals.canArchiveSession=()=>true;
+    const collect=(row:typeof r)=>f.store.collect(row.job,{task:row.job.id,goal:row.goal.id,scope:f.scope,
+      conversation:row.view.id,run:row.view.run.id,assignment:'核查',status:'completed',sources:[],requests:[row.job.request],
+      final:'已核对',steps:[],files:[]});
+    assert.ok(collect(r));
+    const view={...r.view,archived:false,hidden:false};
+    const second=scenario==='badPeer'?receiptFor(f,1):undefined;
+    if(second) assert.ok(collect(second));
+    let reviews=0, writes=0;
+    f.port.conversations={read:async (_:string,id:string)=>{
+      if (second?.view.id===id) throw Error('独立目标不可读');
+      return structuredClone(view);
+    },update:async()=>{writes++;return structuredClone(Object.assign(view,{revision:randomUUID(),archived:true,hidden:true}));}} as unknown as AssistantPort['conversations'];
+    const current=()=>f.goals.read(r.goal.id);
+    f.port.generate=async ({prompt})=>{
+      const data=JSON.parse(prompt.split('\n').at(-1)!);
+      if(data.publication) {
+        reviews++;
+        assert.equal(data.publication.commit,d.record.commit);
+        if(scenario==='newWork') f.goals.update(r.goal.id,{expectedRevision:current().revision,expected:'追加工作'});
+        if(scenario==='wait') return JSON.stringify({verdict:'wait',summary:'仍需升级验证',missingRequired:['升级验证']});
+      }
+      return JSON.stringify({verdict:'deliver',summary:'已逐项核对',publish:'result',archiveReady:true,missingRequired:[],
+        retention:data.publication||data.lifecycle||scenario==='ordinary'?'idle':'ready',
+        deliveryConditions:[{scope:f.scope,remaining:['三端发布'],upgradeRequired:scenario==='upgrade',needsAcceptance:scenario==='acceptance',keep:scenario==='keep'}],
+        coverage:data.coverageKeys.map((key:string)=>({key,status:'met',basis:'逐项完整核对'}))});
+    };
+    await f.app.step();
+    if(scenario==='ordinary') {
+      assert.equal(current().status,'completed');assert.equal(writes,0);assert.ok(current().deliveryFact?.at);return;
+    }
+    assert.equal(current().delivery,'ready');
+    assert.equal(current().deliveryPlan?.tasks[0]?.commits[0]?.hash,d.record.commit);
+    const revision=current().revision;
+    d.emit({draft:true});await f.app.step();assert.equal(current().revision,revision);
+    if (scenario==='resume') {
+      const j=f.store.get(r.job.id);
+      f.goals.reviewedDelivery(r.goal.id,revision,{releaseJobs:[{id:j.id,version:j.version,run:j.run,request:j.request}],
+        summary:'已完成',fact:{at:new Date().toISOString(),version:d.record.version,method:'GitHub Pre-release',keep:true}});
+      await f.app.step();
+      assert.equal(f.store.get(j.id).closedRevision,current().revision);
+      assert.equal(f.store.get(j.id).delivery,'keep');assert.equal(writes,0);assert.equal(reviews,0);return;
+    }
+    d.emit(scenario==='gap'?{commit:d.base}:{});
+    await f.app.step();
+    if(scenario==='retry') {
+      assert.ok(current().deliveryPlan?.retryAt);complete=true;
+      t.mock.timers.enable({apis:['Date'],now:Date.now()});t.mock.timers.tick(301000);await f.app.step();
+    }
+    const saved=current();
+    if(scenario==='gap'||scenario==='wait'||scenario==='upgrade') {
+      assert.equal(saved.delivery,'ready');assert.match(saved.deliveryPlan!.gap!,/未包含|仍需升级验证|升级验收证据/);
+    } else if(scenario==='newWork') {
+      assert.equal(saved.expected,'追加工作');assert.equal(saved.delivery,undefined);
+    } else if(scenario==='acceptance') {
+      assert.equal(saved.attention?.kind,'acceptance');assert.equal(saved.status,'active');
+    } else {
+      assert.equal(saved.status,'completed');assert.equal(saved.deliveryFact?.version,d.record.version);
+      assert.equal(saved.deliveryFact?.publication?.commit,d.record.commit);
+    }
+    for(let i=0;i<4;i++)await f.app.step();
+    assert.equal(current().revision,saved.revision);
+    assert.equal(reviews,scenario==='gap'?0:1);
+    // A still-linked unavailable task prevents session archival, not completion.
+    assert.equal(writes,scenario==='archive'?1:0, f.store.get(r.job.id).detail);
+    if(scenario==='archive') assert.ok(f.store.get(r.job.id).sealed);
+  });

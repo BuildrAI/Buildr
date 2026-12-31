@@ -207,7 +207,8 @@ export function GoalHistory({ goal, jobs, messages, open, jump, visible, tick }:
                     <p>{change.response}</p>
                   </details>
                 )}
-                {change.delivery && <div>{change.delivery === 'ready' ? '待交付' : change.delivery === 'keep' ? '已交付，保留现场' : '已交付'}</div>}
+                {change.deliveryFact && <div>交付 · {change.deliveryFact.method} · {change.deliveryFact.version} · {new Date(change.deliveryFact.at).toLocaleString()}</div>}
+                    {!change.deliveryFact && change.delivery && <div>{change.delivery === 'ready' ? '待交付' : change.delivery === 'keep' ? '已交付，保留现场' : '已交付'}</div>}
                 {change.stage &&
                   (change.outcome ? (
                     <details>

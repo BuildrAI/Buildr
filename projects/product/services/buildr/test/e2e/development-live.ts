@@ -36,7 +36,7 @@ const listener=net.createServer();await new Promise<void>(resolve=>listener.list
 const origin=`http://127.0.0.1:${port}`,statusFile=path.join(process.env.BUILDR_APP_DATA_DIR!,'development-live.json'),instanceFile=path.join(process.env.BUILDR_APP_DATA_DIR!,'instance.json');
 const workbench = path.join(controller.root,'src/modules/workbench/application/development-workbench.ts');
 const compatible = fs.readFileSync(workbench,'utf8');
-const legacy = compatible.replace('!Object.hasOwn(taskViews, status)', "(status === 'live' || !Object.hasOwn(taskViews, status))");
+const legacy = compatible.replace('!Object.hasOwn(taskViews, status)', "((process.env.BUILDR_DEV_LIVE === '0' && status === 'live') || !Object.hasOwn(taskViews, status))");
 if (!process.argv.includes('--recovery')) fs.writeFileSync(workbench,legacy);
 let output='';
 const child=spawn(process.execPath,[path.join(controller.root,'tools/development/dev-live.ts'),'--target',workspace,'--port',String(port),'--no-open'],{cwd:controller.root,env:process.env,stdio:['ignore','pipe','pipe']});
@@ -81,7 +81,9 @@ try{
       if (response.url().includes('/agent-bot-v2/instances/') && response.url().includes('/tasks?') && response.url().includes('status=live')) reads.push(response.status());
     });
     await page.setViewportSize({width:390,height:844});
-    await page.getByRole('button',{name:'查看对话列表',exact:true}).click({timeout:10000});
+    const navigationToggle = page.locator('.development-sidebar-toggle button');
+    await navigationToggle.waitFor();
+    if (await navigationToggle.getAttribute('aria-pressed') !== 'true') await navigationToggle.click();
     const create = page.waitForResponse(r => r.request().method()==='POST' && r.url().endsWith('/agent-bot-v2/instances'));
     await page.getByRole('button',{name:'创建 V2 助手',exact:true}).click();
     const dialog = page.getByRole('dialog',{name:'创建助手'});
@@ -90,9 +92,20 @@ try{
     const primaryId = (await (await create).json()).id;
     await page.locator('.bot-main .bot-bar').waitFor();
     if (!await page.locator('.bot-workbench-tabs').isVisible())
-      await page.locator('.bot-main .bot-bar').getByRole('button',{name:/工作台$/}).click({timeout:10000});
+      await page.locator('.bot-main .bot-bar').getByRole('button',{name:'打开对话工作区',exact:true}).click({timeout:10000});
     const warning = page.getByText('状态筛选或返回数量无效。');
-    await warning.waitFor({timeout:15000});
+    // V2 goals and their wakeups are served by the resident host. Only the
+    // standalone workbench query goes through the replaceable API generation.
+    await page.getByText('暂无活跃目标').waitFor({timeout:15000});
+    assert.equal(reads.at(-1),200);
+    const queryGeneration = () => page.evaluate(async () => {
+      const token = document.querySelector('meta[name="buildr-session"]')!.getAttribute('content')!;
+      const r = await fetch('/api/v1/development-workbench/tasks?status=live', {headers:{'x-buildr-session':token}});
+      return {id:r.headers.get('x-buildr-api-generation'),status:r.status};
+    });
+    const firstGeneration = await queryGeneration();
+    assert.ok(firstGeneration.id);
+    assert.equal(firstGeneration.status,400);
     assert.equal(await page.locator('.goal-table .ant-skeleton').count(),0);
     const operation = await page.evaluate(async primaryId => {
       const id = crypto.randomUUID();
@@ -135,9 +148,16 @@ try{
     await page.waitForTimeout(3400);
     assert.equal(reads.length,first,'no same-generation retry');
     fs.writeFileSync(workbench,legacy+'\n// another incompatible generation\n');
-    await until(()=>reads.length>first,'second rejection');
-    assert.equal(reads.at(-1),400);
+    const switched = (id:string|null)=>{const state=read(statusFile);return state?.phase==='ready' && state.current!==id && state.current===state.target;};
+    await until(()=>switched(firstGeneration.id),'second generation');
+    const secondGeneration = await queryGeneration();
+    assert.notEqual(secondGeneration.id,firstGeneration.id);
+    assert.equal(secondGeneration.status,400);
     fs.writeFileSync(workbench,compatible);
+    await until(()=>switched(secondGeneration.id),'compatible generation');
+    const compatibleGeneration = await queryGeneration();
+    assert.notEqual(compatibleGeneration.id,secondGeneration.id);
+    assert.equal(compatibleGeneration.status,200);
     await page.getByText('暂无活跃目标').waitFor({timeout:30000});
     assert.equal(reads.at(-1),200);
     const receipt = await page.evaluate(async ({primaryId,id}) => {

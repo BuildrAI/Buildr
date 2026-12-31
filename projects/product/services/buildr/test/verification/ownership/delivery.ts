@@ -30,6 +30,7 @@ export default {
       "services/buildr-desktop/feed.ts",
       "services/buildr-desktop/macos*.ts",
       "services/buildr-desktop/package-app.ts",
+      "services/buildr-desktop/packaged-inputs.ts",
       "services/buildr-desktop/sign-update.ts",
       "services/buildr-desktop/test/feed.test.ts",
       "services/buildr-desktop/test/macos.test.ts",

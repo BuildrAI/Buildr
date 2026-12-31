@@ -695,7 +695,10 @@ async function assistantJourney(url: string, scope: string) {
                     ? '已收到图像'
                     : '你好，已收到消息'
                   : request.includes('goal_review')
-                    ? JSON.stringify({ verdict: 'deliver', summary: '已核对测试证据' })
+                    ? JSON.stringify({ verdict: 'deliver', summary: '已核对测试证据',retention:'ready',missingRequired:[],
+                        deliveryConditions:[{scope,platforms:['测试环境'],remaining:['等待交付']}],
+                        coverage:JSON.parse(request.replaceAll('\\"','"').match(/"coverageKeys":(\[[^\]]+\])/u)?.[1] ?? '[]')
+                          .map((key:string)=>({key,status:'met',basis:'已核对说明及适用证据'})) })
                     : request.includes('请在嵌套网页验收核对说明')
                     ? JSON.stringify({
                         actions: [{ kind: 'new', title: '测试目标', expected: '检查说明', brief: '阅读材料', scope }],
@@ -922,11 +925,11 @@ async function assistantJourney(url: string, scope: string) {
     const report = page.locator('.bot-message.assistant').filter({ hasText: '已核对测试证据，说明符合要求。' });
     await report.waitFor({ timeout: 30000 });
     assert.match(await report.locator('.bot-quote').innerText(), /请在嵌套网页验收核对说明/);
-    const openDeliveredGoals = async () => {
+    const openReadyGoals = async () => {
       await openGoals(page);
-      await page.locator('.goal-board').getByRole('tab', { name: '已交付', exact: true }).click();
+      await page.locator('.goal-board').getByRole('tab', { name: '待交付', exact: true }).click();
     };
-    await openDeliveredGoals();
+    await openReadyGoals();
     await page.locator('.goal-open').filter({hasText:'测试目标'}).click();
     await page.getByRole('heading',{name:'测试目标',exact:true}).waitFor();
     const records = page.getByRole('tab', {name:'目标记录', exact:true});
@@ -1172,14 +1175,14 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(await input.evaluate(node => !!node.closest('[inert]')), false);
     await page.locator(`.bot-main [data-message-id="${replies[0]}"] .bot-new-output`).waitFor();
     assert.equal(await page.locator('.bot-main .bot-new-output').count(),1);
-    await openDeliveredGoals();
+    await openReadyGoals();
     await row.getByRole('button',{name:'测试目标 的 1 个执行任务',exact:true}).waitFor();
     // Test transport retries against a stable goal, not a concurrent automatic review.
     assistant.stop();
     await page.getByRole('button', { name: '搜索目标', exact: true }).click();
     const search = page.getByRole('textbox', { name: '搜索目标' });
     const selectedStatus = page.locator('.goal-board [data-task-status][aria-selected=true]');
-    assert.equal(await selectedStatus.getAttribute('data-task-status'), 'delivered');
+    assert.equal(await selectedStatus.getAttribute('data-task-status'), 'ready');
     const allMatches = page.waitForResponse(response => {
       const url = new URL(response.url());
       return url.pathname.endsWith(`/instances/${primaryId}/tasks`) &&
@@ -1196,7 +1199,7 @@ async function assistantJourney(url: string, scope: string) {
     await page.locator('.goal-board [data-workspace-filter=unassigned]').click();
     await search.fill('');
     await row.waitFor();
-    assert.equal(await selectedStatus.getAttribute('data-task-status'), 'delivered');
+    assert.equal(await selectedStatus.getAttribute('data-task-status'), 'ready');
     assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), 'all');
     const add = row.getByRole('button', { name: '引用', exact:true });
     const reference = page.locator('.goal-reference');

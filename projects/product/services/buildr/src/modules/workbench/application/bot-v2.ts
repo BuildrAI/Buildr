@@ -291,7 +291,12 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       id,
       async () => {
         const job = execution.get(id);
-        if (!observable(job) || (job.goal && ['completed', 'abandoned'].includes(goals.read(job.goal).status))) return retire(id);
+        if (!observable(job)) return retire(id);
+        if (job.goal) {
+          const target = goals.read(job.goal);
+          if (target.status==='abandoned' || (target.status==='completed' && job.delivery!=='ready' &&
+            (!target.deliveryFact || target.deliveryFact.keep || job.delivery!=='idle'))) return retire(id);
+        }
         if (job.phase === 'queued' && !job.cleanup && job.goal && blocksGoal(execution.inbox().events, job.goal)) return;
         const port = await ready();
         if (!running) return;
@@ -311,6 +316,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         if (latest.phase === 'delivered' && latest.closeout === 'recorded' && latest.delivery === 'idle' && !latest.idleReview) {
           const remaining = idleDeadline(latest) - Date.now();
           if (remaining > 0) later(id, remaining, () => syncJobsForDeadline(latest.goal));
+          else if (before!==latest.version) dirty.add(id);
         }
         if (before !== latest.version) {
           changed();
@@ -351,6 +357,18 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   }
   // Receipt recovery is bounded to this instance. A second delivery while a
   // consumer is running is handled by its dirty flag, never a parallel turn.
+  // Re-discover durable waiting goals after startup and late readbacks. Only
+  // their leader enters the bounded review lane; errors stay local to that job.
+  function checkPublications() {
+    if (!running) return;
+    later('desktop-publications', 60000, checkPublications);
+    const seen = new Set<string>();
+    for (const job of execution.jobs()) {
+      if (!observable(job) || !job.goal || seen.has(job.goal)) continue;
+      seen.add(job.goal);
+      if (job.phase==='delivered' && job.closeout==='recorded' && job.delivery==='ready') wakeJob(job.id);
+    }
+  }
   function reconcileDelivery() {
     if (!running) return;
     for (const store of [answer, decision]) {
@@ -424,6 +442,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       draining = false;
       running = true;
       core.resume();
+      later('desktop-publications', 60000, checkPublications);
       wake();
     },
     // Normal host handoff only. Stop launching work but let an active reply

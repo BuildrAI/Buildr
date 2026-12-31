@@ -36,6 +36,8 @@ test('workbench return links restore only the workspace, status and keyword from
   assert.deepEqual(Object.fromEntries(params), { workspace: WORKSPACE_A_LOWER, status: 'review', q: 'QA 检查' });
   rememberWorkbenchTabFilters({ workspace: 'all', status: 'open', q: '' });
   assert.equal(readWorkbenchTabFilters(), '');
+  rememberWorkbenchTabFilters({ workspace: 'all', status: 'live', q: '' });
+  assert.equal(readWorkbenchTabFilters(), '');
   storage.set('buildr.development-workbench.filters', 'focus=ref&task=other&embed=cindy&q=Buildr');
   assert.equal(readWorkbenchTabFilters(), '?q=Buildr');
 });

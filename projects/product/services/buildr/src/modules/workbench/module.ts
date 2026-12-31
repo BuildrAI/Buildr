@@ -19,7 +19,8 @@ import { createWorkbenchApplication } from './application/workbench-application.
 import { createWorkbenchHttpContribution } from './interfaces/http/workbench-http.ts';
 import { createWorkbenchCliContributions } from './interfaces/cli/workbench-cli.ts';
 export const WORKBENCH_APPLICATION = 'workbench.application';
-export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: () => Promise<string | null>, connect: () => Promise<AssistantPort>) {
+export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: () => Promise<string | null>, connect: () => Promise<AssistantPort>,
+  inspectCommits: (root: string, taskId: string) => { status: string; commits: {repositoryId:string;hash:string}[] }) {
   return Object.freeze({
     id: 'workbench',
     requires: [TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION, WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
@@ -70,7 +71,11 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
           seen.set(bot,botWorkspaceName);
         }
         return Array.from(seen, ([id, name]) => ({ id, name }));
-      }, dataRoot);
+      }, dataRoot, ({workspaceId,taskId}) => {
+        const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
+        const read = inspectCommits(source.rootPath,taskId);
+        return {complete:read.status==='complete',commits:read.commits.map(({repositoryId,hash})=>({repositoryId,hash}))};
+      });
       const development = makeGoals(dataRoot);
       const options = [() => requires[WORKSPACE_APPLICATION]
         .listRegisteredWorkspaces().workspaces.filter((entry:any) => entry.status === 'ready').map((entry:any) => entry.workspace?.id).filter(Boolean),connect,

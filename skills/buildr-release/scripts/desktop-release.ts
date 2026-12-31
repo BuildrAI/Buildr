@@ -9,7 +9,7 @@ import { macArch } from '../../../projects/product/services/buildr-desktop/macos
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const repo = 'BuildrAI/Buildr';
 const root = path.resolve(import.meta.dirname, '../../..');
@@ -68,7 +68,30 @@ function candidate(base: string, version: string, arch: DesktopArch, paired: boo
   return { arch, dir, tag, sums, receipt, assets, verify, sha };
 }
 
-export function release(args: string[], base = desktop, invoke = run, trustedKey = key) {
+// A frozen checkout can be removed after publication. Only the shared Git
+// administrative directory survives. Never call into a workbench from here.
+function preserveReadback(record: DesktopReadback) {
+  const dir = path.join(run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'buildr/desktop-readbacks');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, record.tag + '.json');
+  const bytes = JSON.stringify(record);
+  const temp = path.join(dir, randomUUID());
+  fs.writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx', flush: true });
+  try {
+    try { fs.linkSync(temp, file); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || fs.readFileSync(file, 'utf8') !== bytes) throw error;
+    }
+  } finally { fs.unlinkSync(temp); }
+}
+
+type DesktopReadback = {
+  schema: 'buildr.desktop-readback/v1'; repo: string; tag: string; commit: string; publishedAt: string;
+  version: string; payload: string; assets: Record<string,string>; platforms: string[];
+  inputs: Record<string,string>; prerelease: true; draft: false; verified: true;
+};
+export function release(args: string[], base = desktop, invoke = run, trustedKey = key,
+  preserve: ((record: DesktopReadback) => void) | undefined = invoke === run ? preserveReadback : undefined) {
   // The skill opts into both explicitly. Never reinterpret a legacy single-package approval.
   const explicit = args[0]?.startsWith('--arch=');
   const selected = explicit ? args[0].slice(7) : 'arm64';
@@ -167,7 +190,7 @@ export function release(args: string[], base = desktop, invoke = run, trustedKey
     );
   }
   function readback({ tag, dir, assets, verify }: Package) {
-    const info = JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease,assets'));
+    const info = JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease,assets,publishedAt'));
     if (
       info.tagName !== tag ||
       info.isDraft !== false ||
@@ -182,6 +205,8 @@ export function release(args: string[], base = desktop, invoke = run, trustedKey
     try {
       gh('download', tag, ...assets.flatMap((file) => ['--pattern', file]), '--dir', temp);
       verify(temp);
+      if (all) return { publishedAt: info.publishedAt as string,
+        assets: Object.fromEntries(assets.map(name => [name, digestOf(path.join(temp, name))])) };
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }
@@ -230,8 +255,9 @@ export function release(args: string[], base = desktop, invoke = run, trustedKey
         throw Error('创建结果未知，请核对远端，勿重发：' + error);
       }
     }
+    let verified;
     try {
-      readback({
+      verified = readback({
         ...first,
         assets,
         verify(directory: string) {
@@ -241,6 +267,22 @@ export function release(args: string[], base = desktop, invoke = run, trustedKey
       });
     } catch (error) {
       throw Error((action === 'publish' ? '已创建，' : '') + '三端回读失败：' + error);
+    }
+    if (preserve) {
+      const inputs = first.receipt.inputs;
+      if (!verified || !Number.isFinite(Date.parse(verified.publishedAt)) ||
+          first.receipt.publicKey.trim() !== trustedKey.trim() || !inputs ||
+          packages.some(p => JSON.stringify(p.receipt.inputs) !== JSON.stringify(inputs))) {
+        console.warn('已回读；缺少一致的受信制包输入或公开时间，不触发目标完成。');
+      } else {
+        try {
+          preserve({schema: 'buildr.desktop-readback/v1', repo, version, tag:first.tag, commit, ...verified,
+            payload:evidence.payload, platforms:packages.map(p=>p.receipt.platform), inputs,
+            prerelease:true, draft:false, verified:true});
+        } catch (error) {
+          throw Error('已公开并回读；本地证据未确认，仅可补查 readback，勿重发：' + error);
+        }
+      }
     }
     return result;
   }

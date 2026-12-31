@@ -85,9 +85,13 @@ export type State = {
   pending: number;
   issue?: string;
 };
+type DeliveryFact = { at: string; version: string; method: string; keep?: boolean };
 export type Goal = WorkTask & {
+  deliveryFact?: DeliveryFact;
+  deliveryPlan?: { gap?: string; spaces: {scope: string; platforms: string[]; remaining: string[]}[];
+    tasks: {workspaceId: string; taskId: string; commits: {hash: string}[]}[] };
   goalChanges?: Array<{ revision: number; at: string; description?: {before: string; after: string};
-    delivery?: 'ready' | 'idle' | 'keep'; stage?: WorkTask['status']; outcome?: string; attention?: WorkTask['attention']; response?: string }>;
+    deliveryFact?: DeliveryFact; delivery?: 'ready' | 'idle' | 'keep'; stage?: WorkTask['status']; outcome?: string; attention?: WorkTask['attention']; response?: string }>;
 };
 export type Workspace = { id: string; name: string };
 export type Combo = { model: string; identity: string; serviceTier?: string; connection?: string; effort?: string; decisionEffort?: string };

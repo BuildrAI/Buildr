@@ -418,12 +418,13 @@ function closeout(host: Host, job: Job, view: ConversationView) {
   }
   const goal = goals.read(job.goal);
   if (job.closeout === 'recorded') {
-    if (goal.delivery !== 'idle' || goal.attention) return;
+    const sessionOnly = goal.status==='completed' && goal.deliveryFact && !goal.deliveryFact.keep;
+    if ((!sessionOnly && goal.delivery !== 'idle') || goal.attention) return;
     if (
       job.idleReview ||
       Date.now() < idleDeadline(job) ||
       job.closedRevision !== goal.revision ||
-      goal.status !== 'active' ||
+      (!sessionOnly && goal.status !== 'active') ||
       view.run?.status !== 'completed' ||
       view.retainedRuns?.length
     )
@@ -455,7 +456,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
         checkedRun: undefined,
         closeout: undefined,
       })),
-      { goal: goal.id, task: job.id, role: 'notice', text: '已静置满 24 小时，正在复核归档条件。' },
+      { goal: goal.id, task: job.id, role: 'notice', text: job.archiveAfterDelivery ? '已完成，正在核对会话归档条件。' : '已静置满 24 小时，正在复核归档条件。' },
     );
     return;
   }
@@ -585,6 +586,37 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
     if (host.deferObservation?.(job)) return;
     const run = view.run;
     if (!run) return;
+    if (job.delivery==='ready' && job.phase==='delivered' && job.closeout==='recorded') {
+      const goal = host.goals.read(job.goal);
+      if (goal.revision!==job.closedRevision) {
+        // Recover a committed goal after interruption before the separate job
+        // transaction. No generation, visibility write or announcement is replayed.
+        const sync = host.goals.releaseSync(goal.id);
+        const peers = store.jobs().filter(j=>j.goal===job.goal && !j.archived && !j.cancelled && !j.replacedBy);
+        if (sync && sync.revision===goal.revision && sync.from===job.closedRevision && peers.length===sync.jobs.length &&
+            peers.every(j=>sync.jobs.some(m=>m.id===j.id && m.run===j.run && m.version===j.version && m.request===j.request))) {
+          const inbox=store.inbox();
+          if (inbox.awaitingRelay || blocksGoal(inbox.events,goal.id)) return;
+          const done=goal.status==='completed';
+          const delivery:Job['delivery']=done ? goal.deliveryFact?.keep?'keep':'idle' : goal.delivery;
+          store.settle(inbox.stamp,peers,peers.map(j=>({...j,delivery,closedRevision:goal.revision,goalRevision:goal.revision,
+            archiveAfterDelivery:done && delivery==='idle',goalSummary:goal.result?.summary ?? j.goalSummary})),
+            {role:'notice',goal:goal.id,task:job.id,text:''});
+          return;
+        }
+        if (goal.status!=='active' || goal.attention) return;
+        // A user edit is not a recovery. Continue observing this conversation;
+        // an actual new run must not get hidden behind a stale ready marker.
+        if (job.run!==run.id && !goal.delivery) job.goalRevision=goal.revision;
+      }
+    }
+    if (job.goal && !job.discussion && host.goals.read(job.goal).status==='completed') {
+      if (job.run!==run.id || view.revision!==job.revision || run.status!=='completed' || view.pendingSend ||
+          view.requests.length || view.retainedRuns?.length || job.delivery!=='idle') return;
+      if (job.lifecycle?.mode==='idle' && job.phase==='checking') await review(host,job);
+      else closeout(host,job,view);
+      return;
+    }
     if (job.cleanup) {
       if (run.id !== job.cleanup.run) return holdCleanup(store,job,'原执行已变化。');
       const changed = job.revision !== view.revision;
@@ -696,6 +728,8 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
         job.idleReview = false;
         store.save(job);
       } else if (job.phase === 'blocked' && run.status === 'completed' && run.accepted) recoverReport(host, job);
+      else if (job.phase==='delivered' && job.closeout==='recorded' && job.delivery==='ready' && store.lane==='execution')
+        await review(host,job);
       else closeout(host, job, view);
       return;
     }

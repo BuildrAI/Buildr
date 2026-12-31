@@ -2688,7 +2688,7 @@ for(const text of ['可以收尾归档吗？','不要归档','仅归档','确认
  assert.equal(calls.length,1);assert.equal(goals.read(goal.id).status,success?'completed':'active');assert.equal(!!v.hidden,success);
 });
 
-test('目标终态先合并再分页，引用取消目标仅讨论，旧版本拒收', async (t) => {
+test('目标完成不含取消，跨状态检索和分页包含取消，引用取消目标仅讨论，旧版本拒收', async (t) => {
   const { goals, input, app, steps, calls, prompts } = fixture(t);
   const create = (title: string) => goals.create({ title, expected: '保留上下文', requestId: randomUUID() });
   create('仍活跃');
@@ -2697,9 +2697,14 @@ test('目标终态先合并再分页，引用取消目标仅讨论，旧版本�
     return goals.changeStatus(goal.id, { expectedRevision: goal.revision, status, reason: '已结束' });
   });
   const page = goals.list({ status: 'closed', limit: 1 });
-  assert.ok(page.nextCursor);
-  const next = goals.list({ status: 'closed', limit: 1, cursor: page.nextCursor });
-  assert.deepEqual([...page.tasks, ...next.tasks].map((g) => g.status).sort(), ['abandoned', 'completed']);
+  assert.ok(!page.nextCursor);
+  assert.deepEqual(page.tasks.map(g=>g.status),['completed']);
+  const all = goals.list({status:'all',q:'保留上下文',limit:1});
+  assert.ok(all.nextCursor);
+  const next = goals.list({status:'all',q:'保留上下文',limit:1,cursor:all.nextCursor});
+  assert.deepEqual([...all.tasks,...next.tasks].map(g=>g.status).sort(),['abandoned','completed']);
+  assert.equal(all.facets.statuses.all,3);
+  assert.equal(all.facets.statuses.completed,1);
   assert.equal(goals.list({ status: 'completed' }).tasks.length, 1);
   const goal = closed[1]!;
   const message = { ...input('为何结束', []), routing: 'task' as const, mode: 'chat' as const, goal: goal.id, goalRevision: goal.revision };

@@ -1,3 +1,5 @@
+import { goalDelivery, type ReadCommits } from './goal-delivery.ts';
+import type { DeliveryPlan, DeliveryFact } from '../domain/goal-delivery.ts';
 import { baseRequirements, progressionBoundary, progressionStore } from './assistant-progression.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -43,6 +45,8 @@ export type WorkTask = {
   nextStep?: string;
   attention?: WorkAttention;
   delivery?: 'ready' | 'idle' | 'keep';
+  deliveryFact?: DeliveryFact;
+  deliveryPlan?: DeliveryPlan;
   result?: { summary: string };
   links: WorkLink[];
   materials?: WorkMaterial[];
@@ -164,10 +168,11 @@ function managedPreviewName(root: string) {
 }
 
 type GoalChange = { revision: number; at: string; description?: { before: string; after: string };
-  delivery?: WorkTask['delivery']; stage?: TaskStatus; outcome?: string; attention?: WorkAttention; response?: string };
+  deliveryPlan?: DeliveryPlan; deliveryFact?: DeliveryFact; delivery?: WorkTask['delivery']; stage?: TaskStatus; outcome?: string; attention?: WorkAttention; response?: string };
 
 type StoredWorkTask = Omit<WorkTask, 'formalTasks' | 'materials' | 'workspaces'> & {
   goalChanges?: GoalChange[];
+  releaseSync?: {revision:number; from:number; jobs:{id:string; version:number; run?:string; request:string}[]};
   // Old records without a baseline cannot prove that earlier edits were progress only.
   progressBase?: number;
   linkReviewBase?: number;
@@ -216,7 +221,7 @@ function matchesStatusView(task: StoredWorkTask, view: TaskView): boolean {
     case 'todo': return task.status === 'todo';
     case 'active': return task.status === 'active' && !task.attention && !task.delivery;
     case 'review': return task.status === 'active' && (task.attention?.kind === 'acceptance' || task.attention?.kind === 'decision');
-    case 'closed': return task.status === 'completed' || task.status === 'abandoned';
+    case 'closed': return task.status === 'completed';
     case 'completed': return task.status === 'completed';
     case 'abandoned': return task.status === 'abandoned';
   }
@@ -351,7 +356,8 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   throw workTaskError('无法读取正式任务来源。', 409);
 }, resolveMaterialWorkspace: ResolveMaterialWorkspace = () => {
   throw materialError('workspace_unavailable', '资料工作空间当前未登记或不可用。', 404);
-}, listWorkspaces?: ListWorkspaces, progressionRoot = dataRoot) {
+}, listWorkspaces?: ListWorkspaces, progressionRoot = dataRoot, readCommits?: ReadCommits) {
+  const deliveryEvidence = goalDelivery(resolveMaterialWorkspace, readCommits);
   function workspaceCatalog() {
     const names = new Map<string, string>();
     for (const entry of listWorkspaces?.() ?? []) {
@@ -375,7 +381,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   }
 
   function publicTask(rawStored: StoredWorkTask, local = true): WorkTask {
-    const { goalChanges: _history, progressBase: _base, linkReviewBase: _linkBase, manualDecision: _manual, creationFingerprint: _request, formalTaskKeys, materials, nextStep, attention, executionSessions, workspaceIds: _wsIds, ...stored } = rawStored;
+    const { releaseSync: _sync, goalChanges: _history, progressBase: _base, linkReviewBase: _linkBase, manualDecision: _manual, creationFingerprint: _request, formalTaskKeys, materials, nextStep, attention, executionSessions, workspaceIds: _wsIds, ...stored } = rawStored;
     const { names } = workspaceCatalog();
     const formalTasks = formalTaskKeys?.length
       ? formalTaskKeys.map(key => {
@@ -565,7 +571,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const matchesStatus = matchesStatusView(raw, filter);
     const matchesSearch = matchesSearchQuery(raw, q);
     const matchesWorkspace = matchesWorkspaceFilter(ids, workspace);
-    const resolvedStatus = matchesStatus ? filter : task.delivery === 'ready' ? 'ready' : task.delivery ? 'delivered' : task.attention ? 'review' : task.status;
+    const resolvedStatus = matchesStatus ? filter : task.delivery === 'ready' ? 'ready' : task.attention ? 'review' : task.delivery || task.status === 'abandoned' ? 'all' : task.status === 'active' ? 'live' : task.status;
     if (query.workspace === undefined) {
       return { task, status: resolvedStatus, matchesSearch };
     }
@@ -675,6 +681,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
 
   function saveUpdate(current: StoredWorkTask, task: StoredWorkTask, delivered = false): WorkTask {
     if (task.status !== 'active' || task.attention || !delivered) delete task.delivery;
+    if (task.delivery !== 'ready') delete task.deliveryPlan;
     if (task.attention?.kind !== 'decision') delete task.manualDecision;
     if (!delivered && JSON.stringify(task) === JSON.stringify(current)) return publicTask(current);
     const scope = ({ progress, progressMessage, ...rest }: StoredWorkTask) => JSON.stringify(rest);
@@ -703,7 +710,10 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       change.response = task.progress.startsWith(current.progress) ? task.progress.slice(current.progress.length).trim() : task.progress;
     }
     if (task.delivery) change.delivery = task.delivery;
-    if (change.delivery || change.description || change.stage || change.attention || change.response)
+    if (task.deliveryPlan) change.deliveryPlan = task.deliveryPlan;
+    if (task.releaseSync?.revision !== task.revision) delete task.releaseSync;
+    if (task.deliveryFact && current.deliveryFact !== task.deliveryFact) change.deliveryFact = task.deliveryFact;
+    if (change.deliveryFact || change.delivery || change.description || change.stage || change.attention || change.response)
       task.goalChanges = [...(current.goalChanges ?? []), change];
     const result = useDatabase(true, db => db.prepare('UPDATE workbench_tasks SET revision = ?, updated_at = ?, body = ? WHERE id = ? AND revision = ?')
       .run(task.revision, task.updatedAt, JSON.stringify(task), current.id, current.revision));
@@ -785,6 +795,27 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     return saveUpdate(current, task, !!delivery);
   }
 
+  // This is deliberately not a field in the public PATCH grammar. Only a
+  // settled whole-goal review may write these observations without sealing.
+  function reviewedDelivery(id: string, revision: number, result: {
+    plan?: DeliveryPlan; fact?: DeliveryFact; attention?: WorkAttention; summary: string; source?: string;
+    accepted?: boolean; releaseJobs?: NonNullable<StoredWorkTask['releaseSync']>['jobs'];
+  }) {
+    const current = readForUpdate(id, revision);
+    if (current.status !== 'active' || (current.attention && !(result.accepted && current.attention.kind === 'acceptance')))
+      throw workTaskError('目标已变化，未登记交付。',409);
+    const complete = !!result.fact && !result.attention && !result.plan;
+    const summary = text(result.summary,10000,'交付结论');
+    return saveUpdate(current, {...current,
+      status:complete ? 'completed' : 'active', attention:result.attention,
+      delivery:result.plan ? 'ready' : undefined, deliveryPlan:result.plan,
+      deliveryFact:result.accepted && current.deliveryFact ? current.deliveryFact : result.fact ?? current.deliveryFact,
+      releaseSync:result.releaseJobs ? {revision:revision+1,from:revision,jobs:result.releaseJobs} : undefined,
+      ...(complete ? {result:{summary}, nextStep:''} : {}),
+      ...(!current.progress || current.progressMessage ? {progress:summary, progressMessage:result.source} : {}),
+    },true);
+  }
+
   function changeStatus(id: string, input: unknown): WorkTask {
     const value = fields(input, ['expectedRevision', 'status', 'reason']);
     const current = readForUpdate(id, value.expectedRevision);
@@ -846,5 +877,9 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const current = readStored(id);
     return current.revision === revision && current.attention?.kind === 'decision' && !current.manualDecision;
   }
-  return { workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  function releaseSync(id: string) {
+    const row=readStored(id);
+    return row.releaseSync?.revision===row.revision ? row.releaseSync : undefined;
+  }
+  return { releaseSync, deliveryEvidence, reviewedDelivery, workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

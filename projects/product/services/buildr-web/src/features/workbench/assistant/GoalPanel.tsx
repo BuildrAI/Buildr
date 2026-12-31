@@ -263,13 +263,12 @@ export function GoalPanel(props: Props) {
                 status={status}
                 showZero
                 options={[
-                  ['all', '全部状态', totals?.all],
                   ['live', '活跃', totals?.live],
                   ['review', '需我处理', totals?.review],
                   ['todo', '待办', totals?.todo],
                   ['ready', '待交付', totals?.ready],
-                  ['delivered', '已交付', totals?.delivered],
-                  ['closed', '已完成', totals && totals.completed + totals.abandoned],
+                  ['completed', '已完成', totals?.completed],
+                  ['all', '全部状态', totals?.all],
                 ]}
                 onChange={filter}
               />
@@ -411,7 +410,7 @@ export function GoalPanel(props: Props) {
                   if (key === 'accept') setActionRevision(goal.revision);
                 },
               }} />}
-              {!canEdit(goal) && list.length > 0 && (
+              {!canEdit(goal) && list.length > 0 && list.every(j => j.archived) && (
                 <Popconfirm title="恢复此目标？" description="恢复为进行中，原会话仍归档。请在任务页选取需要恢复的会话。" okText="确认恢复" cancelText="取消" onConfirm={() => restore()}>
                   <Button type="primary" size="small" disabled={props.busy || restoring}>恢复目标</Button>
                 </Popconfirm>
@@ -433,6 +432,22 @@ export function GoalPanel(props: Props) {
                     {progress ? <WorkbenchMarkdown blockedLinkDisplay="label" text={progress} /> : <p>暂无进展</p>}
                     {canEdit(goal) && goal.nextStep && <WorkbenchMarkdown blockedLinkDisplay="label" text={'下一步：' + goal.nextStep} />}
                   </section>
+                  {goal.deliveryFact && <section className="goal-current">
+                    <strong>交付记录</strong>
+                    <p>{goal.deliveryFact.method} · {goal.deliveryFact.version} · {new Date(goal.deliveryFact.at).toLocaleString()}</p>
+                    {goal.deliveryFact.keep && <p>保留现场，不自动归档</p>}
+                  </section>}
+                  {goal.deliveryPlan && <section className="goal-current">
+                    <strong>交付条件</strong>
+                    {goal.deliveryPlan.spaces.map(space => <p key={space.scope}>
+                      {names[space.scope] || space.scope} · {space.platforms.join('、') || '平台待核实'}<br />
+                      {space.remaining.join('；')}
+                    </p>)}
+                    {goal.deliveryPlan.tasks.map(task => <p key={task.workspaceId + ':' + task.taskId}>
+                      {task.taskId} · {task.commits.map(c => c.hash.slice(0, 12)).join('、') || '提交待核实'}
+                    </p>)}
+                    {goal.deliveryPlan.gap && <p>{goal.deliveryPlan.gap}</p>}
+                  </section>}
                   <h4>所属任务 <small>{list.length}</small></h4>
                   {list.length ? taskList(list) : <p className="bot-muted">尚未派发执行任务。</p>}
                   {!!goal.formalTasks?.length && <>

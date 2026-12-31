@@ -91,7 +91,13 @@ export async function reviewGoal(host: Host, trigger: Job) {
   }
   const lifecycle = roster.find((j) => j.lifecycle)?.lifecycle;
   const ready = (j: Job) => !j.paused && !j.stopping && !j.cleanup;
-  const pending = roster.filter((j) => ready(j) && j.phase === 'checking');
+  // A release is a read-only wakeup. Do not reset an execution or convert a
+  // delivered receipt to a pending run just to re-enter the whole review.
+  const publishing = store.lane === 'execution' && trigger.phase === 'delivered' && trigger.delivery === 'ready' &&
+    trigger.closeout === 'recorded' && !lifecycle;
+  if (publishing && (roster[0]?.id !== trigger.id || roster.some(j=>!ready(j) || j.requests.length || j.taskDelivery ||
+    j.closeout !== 'recorded' || j.phase !== 'delivered' || j.delivery !== 'ready' || j.checkedRun !== j.run))) return;
+  const pending = publishing ? roster.slice(0,1) : roster.filter((j) => ready(j) && j.phase === 'checking');
   if (!pending.length) return;
   const getReceipt = (j: Job) => (j.run ? store.receipt(j, j.run) : undefined);
   const receiptsFor = (jobs: Job[]) => jobs.flatMap(j => getReceipt(j) ?? []);
@@ -138,6 +144,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
   let readOnly = false;
   let accepted = false;
   let delivery: Job['delivery'];
+  let conditions: unknown;
+  let completeNow = false;
   let needsUser = false;
   let replacement: string | null | undefined;
   let cited: NonNullable<ReturnType<typeof getReceipt>>[] = [];
@@ -159,6 +167,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
   });
   function finish(deliver: boolean, text: string, reply?: Answer, reported: Job[] = [], failure?: string, raw?: string) {
     const messageId = randomUUID();
+    const disposition = deliver && !partial && reviewable && !archiving &&
+      (!goal.attention || accepted) && (delivery==='ready' || completeNow || accepted);
+    const plan = disposition && delivery==='ready' ? goals.deliveryEvidence.snapshot(goal,peers,
+      [...instructions,...messages.map(m=>m.text)], progression, conditions) : undefined;
     const verified = receiptsFor(reported).concat(cited);
     const quotes = !deliver && reply && raw ? mentionedResults(raw, reply.text, peers) : undefined;
     const explained = quotes ? peers.filter(j => quotes.has(j.id)) : [affected];
@@ -203,7 +215,14 @@ export async function reviewGoal(host: Host, trigger: Job) {
           }
         : { ...note, id: messageId, task: affected.id, visible: !!failure || !deliver, text: failure ?? (deliver ? '' : text) },
       () => {
-        if (store.lane === 'execution' && deliver && !partial && (delivery === 'keep' || accepted) && lifecycle?.userRequested &&
+        if (disposition) {
+          requireThat(sameProgression(),'交付要求已变化。',409);
+          const saved = goals.reviewedDelivery(goal.id,goal.revision,{plan,accepted,summary:text,source:reply ? messageId : undefined,
+            fact:plan ? undefined : {at:new Date().toISOString(),method:'工作台交付',version:`目标修订 ${goal.revision}`,keep:delivery==='keep' || !!goal.deliveryFact?.keep}});
+          for (const change of changes) Object.assign(change, {closeout:'recorded',closedRevision:saved.revision,
+            goalRevision:saved.revision, idleSince:delivery==='idle' ? Date.now() : undefined,
+            ...(saved.progressMessage===messageId ? {progressRevision:saved.revision} : {})});
+        } else if (store.lane === 'execution' && deliver && !partial && (delivery === 'keep' || accepted) && lifecycle?.userRequested &&
             goal.attention?.kind === 'acceptance' && peers.every(j => j.goalRevision === goal.revision)) {
           // Commit the reviewed disposition and attention together, before generic delivery.
           const updateProgress = !goal.progress || peers.some(j => j.progressRevision === goal.revision);
@@ -258,7 +277,11 @@ export async function reviewGoal(host: Host, trigger: Job) {
     .filter(m => peers.some(j => j.id === m.task && j.sources.includes(m.quoteId!)))
     .sort((a,b) => a.at - b.at).map(m => m.text) : [];
   const instructions = store.instructions(goal.id);
-  if (goal.status !== 'active' || peers.some((j) => !goal.workspaceIds?.includes(j.scope)))
+  const sessionOnly = goal.status === 'completed' && !!goal.deliveryFact && !goal.deliveryFact.keep && lifecycle?.mode === 'idle';
+  if (publishing && (goal.status!=='active' || goal.delivery!=='ready' || goal.attention || partial ||
+      peers.some(j=>j.closedRevision!==goal.revision || !host.scopes().includes(j.scope) || !goal.workspaceIds?.includes(j.scope) ||
+        !boundCompletion(j,getReceipt(j)) || needsVerification(j)))) return;
+  if ((!sessionOnly && goal.status !== 'active') || peers.some((j) => !goal.workspaceIds?.includes(j.scope)))
     return finish(false, '目标或执行范围已变化，保留原回报，未自动继续。');
   const receipts = peers.map(getReceipt);
   if (peers.some((j, i) => j.phase === 'checking' && !receipts[i])) return;
@@ -307,7 +330,11 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const progression = [...new Set(peers.map(j => j.scope))].map(scope => ({ scope, ...goals.readProgression(scope) }));
   const configured = progression.some(p => !!p.supplement);
   const sameProgression = () => progression.every(p => goals.readProgression(p.scope).revision === p.revision);
+  const publicationCheck = () => goals.deliveryEvidence.inspect(goal,peers,[...instructions,...messages.map(m=>m.text)],progression);
+  const release = publishing ? publicationCheck() : undefined;
+  if (publishing && !release) return;
   const coverageKeys = partial ? [] : [
+    ...(release ? ['publication', ...release.plan.spaces.flatMap((space,i)=>space.remaining.map((_,k)=>`deliveryPlan.spaces[${i}].remaining[${k}]`))] : []),
     ...progression.flatMap((p, i) => p.supplement ? [`progression[${i}]`] : []),
     'expected',
     ...(change ? ['progress'] : []),
@@ -339,6 +366,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const evidence = {
     coverageKeys: partial ? undefined : coverageKeys.map(key => messageKeys.get(key) ?? key),
     source: 'goal_review',
+    publication:release?.publication, deliveryPlan:release?.plan, deliveryFact:goal.deliveryFact,
     progression,
     managementResult,
     earlierFeedback: excerpts(previous.filter((text) => !peers.some((job) => current.get(job.id) === text))),
@@ -364,7 +392,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     lifecycle: lifecycle && { id: lifecycle.id, acceptanceRevision: lifecycle.acceptanceRevision, mode: lifecycle.mode, archiving, userRequested: lifecycle.userRequested, batchConfirmed, reconciled: lifecycle.reconciled, evidenceGap:lifecycle.evidenceGap, internalReview:lifecycle.internalReview },
     revision: goal.revision,
     progressOnly: change === 'progress',
-    formalTasks: archiving || change === 'linked' ? goal.formalTasks : undefined,
+    formalTasks: release || archiving || change === 'linked' ? goal.formalTasks : undefined,
     goal: goal.title,
     goalId: goal.id,
     status: goal.status,
@@ -413,10 +441,41 @@ export async function reviewGoal(host: Host, trigger: Job) {
     return finish(delivered, detail, undefined, [], '暂时无法整理答复。原回报已保留，可在任务详情查看并核对后重新复核。');
   }
   const phase = { stage: 'decision' as 'decision' | 'answer', completed: false };
+  function saveRelease(summary:string, outcome:'gap'|'retry'|'complete'|'acceptance'|'decision', keep=false) {
+    if (!release || !sameProgression() || port.draining?.() || port.lifetime?.aborted) return;
+    const {plan,publication} = release;
+    const pending = outcome==='gap' || outcome==='retry';
+    const retain = keep || plan.spaces.some(s=>s.keep) || !!goal.deliveryFact?.keep;
+    const messageId = randomUUID();
+    const changes = peers.map(j=>({...j}));
+    const notice = pending ? '' : `「${goal.title}」${publication.tag}：${summary}`;
+    store.settle(inbox.stamp,roster,changes,{...note,id:messageId,visible:!!notice,text:notice},()=>{
+      const saved = goals.reviewedDelivery(goal.id,goal.revision,{summary,source:notice ? messageId : undefined,
+        releaseJobs:peers.map(({id,version,run,request})=>({id,version,run,request})),
+        plan:pending ? {...plan, checked:publication.identity,gap:summary,
+          retryAt:outcome==='retry' ? Date.now()+5*60*1000 : undefined} : undefined,
+        fact:pending || outcome==='decision' ? undefined : {at:publication.publishedAt,method:'GitHub Pre-release',
+          version:publication.version,keep:retain,publication},
+        attention:outcome==='acceptance'||outcome==='decision' ? {kind:outcome,reason:summary.slice(0,1000)} : undefined});
+      for (const job of changes) {
+        job.goalRevision=job.closedRevision=saved.revision;
+        job.delivery=pending ? 'ready' : outcome!=='complete' ? undefined : retain ? 'keep' : 'idle';
+        job.archiveAfterDelivery=outcome==='complete' && !retain;
+        job.reviewBasis=basisFor(job);
+        job.goalSummary=summary;
+        job.idleReview=false;
+      }
+    });
+  }
+  if (release?.gap) {
+    if (!peers.some(j=>store.requirementConflict(j,new Set(j.reviewBasis?.covered))))
+      saveRelease(`${release.publication.tag}：${release.gap}`,release.retry?'retry':'gap');
+    return;
+  }
   try {
     // Check once more after a local session wait, before spending a model
     // turn. This is not a substitute for unchanged() or the commit checks.
-    const sharedScope = !partial && !goal.attention && !lifecycle && goal.workspaceIds?.length === 1 &&
+    const sharedScope = !publishing && !partial && !goal.attention && !lifecycle && goal.workspaceIds?.length === 1 &&
       !messages.some(m => m.reference || m.input?.material || m.input?.file || m.input?.files || m.input?.attachmentIds) &&
       !peers.some(j => j.direct || j.interventions?.length || j.recheckRun) ? goal.workspaceIds[0] : undefined;
     port.onReview?.(() => store.inbox().stamp === inbox.stamp &&
@@ -476,7 +535,9 @@ ${progressionRules}
     const recheckRule = historical ? '\n历史整体复核：消息的 coverage.key 使用 original 中标明的 coverageKey（如 original[0]），按顺序逐项写简短、具体的依据。保留最新更正和撤回。不要重新叙述已经反馈的历史，不重做已完成项。' : '';
     const verificationRule = peers.some(j => j.verifier || j.verifies) ?
       '\n用户指定后置独立验证：任务 needsVerification=true 且已取得实施成果，必须 verdict:review、task 指实施任务、safe:true、brief 写明只读验证内容和成果位置，宿主另开指定验证模型；不得用普通复核或自测替代。验证发现缺陷用 follow 接续原实施分工修复，修复后重新 review。verifies 对应已核查的具体任务和轮次；不能自行切换或撤销指定模型。未授权或有风险则 wait。' : '';
-    const reviewed = await resultRequest('decision', rules+advancement+managementRule+recheckRule+verificationRule, evidence).finally(doneChecking);
+    const deliveryRule = release ? '\n本轮是发布后只读整体复核。publication 是已验证三端公开回读与实际入包证据。对照原始要求、当前各空间条件、最新回执与 deliveryPlan 逐项核实，升级验收须另有证据。upgradeRequired 时附 upgrade:{version,task,run,quote}，quote 必须逐字来自当前执行回执、包含准确发布版本并证明实际升级验收已通过。禁止派发、代验收或授权。仅全部满足返回 deliver、retention:idle、missingRequired:[] 及完整 coverage；保留现场用 keep。需本人验收用 acceptance；须决策授权用 wait、needsUser:true；缺证或尚缺条件用 wait。' :
+      sessionOnly ? '\n目标已完成，本轮只核对会话归档安全，禁止新增执行或更改完成结论。' : '';
+    const reviewed = await resultRequest('decision', rules+advancement+managementRule+recheckRule+verificationRule+deliveryRule, evidence).finally(doneChecking);
     const decision = jsonResult(reviewed.raw);
     if (historical && Array.isArray(decision?.coverage)) {
       for (const item of decision.coverage) {
@@ -522,6 +583,30 @@ ${progressionRules}
       return true;
     }
     if (!(await unchanged())) return;
+    if (release) {
+      if (messages.length!==ids.length || peers.some(j=>!host.scopes().includes(j.scope))) return;
+      const coveredNow = reviewedSources(peers,receipts,coverageKeys,decision.coverage);
+      if (peers.some(j=>store.requirementConflict(j,coveredNow))) return;
+      // A completed generation is not authority to use superseded release data.
+      if (JSON.stringify(publicationCheck()) !== JSON.stringify(release)) return;
+      if (decision.needsUser===true && verdict==='wait') return saveRelease(summary,'decision');
+      if (verdict!=='deliver' || decision.needsUser || !Array.isArray(decision.missingRequired) || decision.missingRequired.length ||
+          !coversGoal(coverageKeys,decision.coverage) || !decision.coverage.every((item:{key:string;status:string})=>
+            !(item.key==='publication' || item.key.startsWith('deliveryPlan.')) || item.status==='met') ||
+          !['idle','keep','acceptance'].includes(decision.retention))
+        return saveRelease(verdict==='wait' ? summary : '交付依据尚不完整，将自动补查。','retry');
+      const needsAcceptance = decision.retention==='acceptance' || release.plan.spaces.some(s=>s.needsAcceptance);
+      if (!needsAcceptance && release.plan.spaces.some(s=>s.upgradeRequired)) {
+        const proof = decision.upgrade;
+        if (!proof || proof.version!==release.publication.version || typeof proof.quote!=='string' ||
+            !proof.quote.includes(proof.version) || !receipts.some(r=>r && r.task===proof.task && r.run===proof.run &&
+              r.scope===release.scope && r.final.includes(proof.quote)))
+          return saveRelease('发布已核实，尚缺对应版本的升级验收证据。','retry');
+      }
+      return saveRelease(summary,needsAcceptance?'acceptance':'complete',decision.retention==='keep');
+    }
+    if (sessionOnly && (verdict !== 'deliver' || decision.retention !== 'idle' || !decision.archiveReady))
+      return finish(false,'已完成，暂不归档：'+summary);
     if (management && !management.submitted) {
       if (verdict==='submit') {
         requireThat(roster.length===management.count && !partial && reviewable && decision.safe===true &&
@@ -891,6 +976,10 @@ ${progressionRules}
       }
       if (decision.retention !== 'acceptance')
         delivery = goal.delivery === 'keep' || decision.retention === 'keep' ? 'keep' : readyForDelivery ? 'ready' : 'idle';
+      conditions=decision.deliveryConditions;
+      completeNow = !partial && !archiving && (decision.retention==='idle' || decision.retention==='keep') &&
+        Array.isArray(decision.missingRequired) && !decision.missingRequired.length && messages.length===ids.length &&
+        coversGoal(coverageKeys,decision.coverage) && peers.every((j,i)=>boundCompletion(j,receipts[i]));
       readOnly = !partial && decision.noChanges === true && receipts.every((r) => r && !r.files.length);
       if (
         !lifecycle &&
@@ -1197,6 +1286,12 @@ ${progressionRules}
     );
   } catch (error) {
     if (error instanceof Handoff || (phase.completed && (port.draining?.() || port.lifetime?.aborted))) return;
+    if (release) {
+      // A checkpointed unknown turn is never re-submitted as another action.
+      if (!['agent_operation_result_unknown','agent_session_unconfirmed'].includes((error as {code?:string}).code ?? ''))
+        saveRelease('整体交付核查暂未取得完整依据，将自动补查。','retry');
+      return;
+    }
     if (store.get(leader.id).version !== leader.version || store.inbox().stamp !== inbox.stamp ||
         goals.read(goal.id).revision !== goal.revision) return;
     if (store.lane === 'execution' && (

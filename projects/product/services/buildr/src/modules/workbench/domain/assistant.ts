@@ -218,6 +218,7 @@ export type Job = {
   };
   readOnlyRun?: string;
   delivery?: 'ready' | 'idle' | 'keep';
+  archiveAfterDelivery?: boolean;
   idleSince?: number;
   idleReview?: boolean;
   fileSource?: string;
@@ -281,5 +282,6 @@ export type Metric = { role: Role } & (
 
 // Older deliveries only have the timestamp of their last persisted observation.
 export function idleDeadline(job: Job) {
+  if (job.archiveAfterDelivery) return 0;
   return (job.idleSince ?? job.updated) + 24 * 60 * 60 * 1000;
 }

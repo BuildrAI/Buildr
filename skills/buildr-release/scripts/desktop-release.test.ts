@@ -55,6 +55,7 @@ function fixture(t: TestContext) {
         zipSha256: item.sha256,
         publicKey: key.publicKey.export({ format: 'pem', type: 'spki' }),
         applicationPayloadDigest: `sha256-${hash('product')}`,
+        inputs: { 'projects/product/services/buildr/src/a.ts': hash('a') },
         ...overrides,
       }),
     );
@@ -340,6 +341,7 @@ test('三端仅创建一个发布，回读所有 11 项；Windows 篡改或错�
     if (args[1] === 'view')
       return JSON.stringify({
         tagName: apple,
+        publishedAt: '2026-12-30T01:02:03Z',
         isDraft: false,
         isPrerelease: true,
         assets: filesByPath.map((file) => ({ name: path.basename(file) })),
@@ -352,7 +354,8 @@ test('三端仅创建一个发布，回读所有 11 项；Windows 篡改或错�
     return '';
   };
   const args = ['--arch=all', 'publish', commit, hash('arm64'), hash('x64'), sha256, f.notes, '12'];
-  const publish = () => release(args, f.root, run, trusted);
+  const records: Parameters<NonNullable<Parameters<typeof release>[4]>>[0][] = [];
+  const publish = () => release(args, f.root, run, trusted, record => records.push(record));
   save({ commit: 'b'.repeat(40) });
   assert.throws(publish, /三端/);
   save();
@@ -406,10 +409,21 @@ test('三端仅创建一个发布，回读所有 11 项；Windows 篡改或错�
   for (drift of ['code', 'ledger']) assert.throws(publish, /tree mismatch/);
   drift = '';
   assert.equal(f.writes.length, 0);
+  assert.equal(records.length, 0);
   publish();
+  assert.equal(records[0].commit, commit);
+  assert.equal(records[0].tag, apple);
+  assert.equal(Object.keys(records[0].assets).length, 11);
+  assert.equal(records[0].assets[exe], sha256);
   assert.throws(publish, /冲突/);
   release(['--arch=all', 'readback', ...args.slice(2, -2)], f.root, run);
   assert.deepEqual(f.writes, [apple]);
   assert.deepEqual(f.downloads, [apple, apple]);
   assert.equal(filesByPath.length, 11);
+  assert.throws(()=>release(['--arch=all','readback',...args.slice(2,-2)],f.root,(cmd,a)=>{
+    const value=run(cmd,a);
+    if (a[1]==='download') fs.writeFileSync(path.join(a[a.indexOf('--dir')+1],exe),'changed');
+    return value;
+  },trusted, record=>records.push(record)),/三端回读失败/);
+  assert.equal(records.length,1);
 });

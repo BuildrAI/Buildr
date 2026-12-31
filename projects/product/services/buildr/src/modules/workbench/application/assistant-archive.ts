@@ -30,7 +30,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
       '目标下仍有未交办的深度讨论，请先核对并归档讨论。', 409);
     requireThat(first.lifecycle?.mode === 'idle' || (first.lifecycle?.userRequested &&
       (first.lifecycle.mode === 'archive' || first.lifecycle.archiveRequested)), '缺少归档请求或静置复核。', 409);
-    requireThat(goal.status === 'active', '目标已不是进行中状态，未归档。', 409);
+    requireThat(goal.status === 'active' || (goal.status==='completed' && goal.deliveryFact && !goal.deliveryFact.keep && first.lifecycle?.mode==='idle'), '目标已不是进行中状态，未归档。', 409);
     requireThat(goal.attention?.kind !== 'decision' || (resolvedBlocker && first.lifecycle?.userRequested &&
       (first.lifecycle.mode === 'finish' || (first.lifecycle.mode==='archive' && first.lifecycle.internalReview===reviewedRevision &&
         goals.reviewableDecision(goal.id,reviewedRevision)))), '目标仍有待决定事项，未归档。', 409);
@@ -171,6 +171,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
       : { id: messageId, goal: goal.id, task: first.id, ...answer!, archiveCount: executionCount, readings };
     requireThat(
       store.settle(stamp, peers, updates, note, () => {
+        if (goal.status==='completed') return;
         goals.completeArchived(goal.id, {
           expectedRevision: goal.revision,
           status: 'completed',
@@ -184,7 +185,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     );
   } catch (error) {
     let uncertain = writing;
-    if (goals.read(first.goal).status === 'active')
+    if (goals.read(first.goal).status === 'active' || (first.lifecycle?.mode==='idle' && !store.get(first.id).archived))
       for (const [j, revision] of changed) {
         try {
           const restored = await c.update(j.scope, j.conversation!, { expectedRevision: revision, hidden: wasHidden.has(j), archived: false });

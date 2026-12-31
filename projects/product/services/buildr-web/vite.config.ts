@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { desktopInputs } from './tools/desktop-inputs.mjs';
 import react from '@vitejs/plugin-react';
 import { precompressedAssets } from './tools/precompressed-assets.mjs';
 export default defineConfig({
@@ -16,6 +17,7 @@ export default defineConfig({
     '@lezer/yaml', 'codemirror',
   ]},
   plugins: [
+    desktopInputs(),
     react(),
     precompressedAssets(),
   ],
