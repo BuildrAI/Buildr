@@ -123,18 +123,6 @@ export type ExecutionReceipt = {
   steps: { name?: string; status?: string }[];
   files: string[];
 };
-// Four shared starts plus one position reserved for an interactive discussion.
-export function startSlots(jobs: Job[]) {
-  const active = jobs.filter(j => ['sending', 'running', 'unknown'].includes(j.phase));
-  let shared = 4 - active.length;
-  let reserved = !active.some(j => j.discussion);
-  if (!reserved) shared++;
-  return (job: Job) => {
-    if (job.conversation || job.cleanup) return true;
-    if (job.discussion && reserved) { reserved = false; return true; }
-    return shared-- > 0;
-  };
-}
 
 export type Job = {
   binding?: ModelBinding;

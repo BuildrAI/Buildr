@@ -4,7 +4,7 @@ import { answerBatch } from './assistant-reply.ts';
 import { decideBatch } from './assistant-planner.ts';
 import { advance } from './assistant-execution.ts';
 import { reviewGoal, type Host } from './assistant-goal-loop.ts';
-import { startSlots, blocksGoal, idleDeadline } from '../domain/assistant.ts';
+import { blocksGoal, idleDeadline } from '../domain/assistant.ts';
 import type { AssistantPort, Job } from './assistant-contract.ts';
 import { botSessions, planningPort } from './bot-sessions.ts';
 
@@ -54,14 +54,14 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         await decideBatch(decision, goals, await ready(true), app.restore, control, names(), descriptions());
       retireLegacy();
     };
-    const canStart = startSlots(roster);
     const work = [cycle()];
     for (const job of roster) {
       if (active.has(job.id)) continue;
       if (
         job.phase === 'queued' &&
         !job.cleanup &&
-        ((job.goal && (answer.inbox().events.length || blocksGoal(events, job.goal))) || !canStart(job))
+        job.goal &&
+        (answer.inbox().events.length || blocksGoal(events, job.goal))
       )
         continue;
       work.push(
@@ -341,13 +341,11 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   function syncJobs(affectedGoal?: string) {
     if (!running) return;
     const jobs = execution.managedJobs();
-    const canStart = startSlots(jobs.filter(observable));
     for (const j of jobs) {
       if (!observable(j)) {
         retire(j.id);
         continue;
       }
-      if (j.phase === 'queued' && !canStart(j)) continue;
       if (!affectedGoal || j.phase === 'queued' || ((j.phase === 'checking' || (j.phase === 'delivered' && !j.closeout)) && j.goal === affectedGoal)) wakeJob(j.id);
     }
   }

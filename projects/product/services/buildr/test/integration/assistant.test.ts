@@ -933,19 +933,23 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
   assert.ok(!JSON.stringify(app.view()).includes(png));
 });
 
-test('调度泵限制四个在途执行，完成后放行第五个，不丢任务', async (t) => {
-  const { app, input, controls, steps, views, calls, action } = fixture(t);
-  controls.actions = Array.from({ length: 5 }, (_, i) => ({ ...action(), brief: `检查 ${i}` }));
-  app.accept(input());
-  await steps(5);
-  assert.equal(calls.length, 4);
-  assert.equal(app.view().jobs.length, 5);
-  const first = [...views.values()][0];
-  first.run.status = 'completed';
-  first.revision = randomUUID();
-  await steps(5);
-  assert.equal(calls.length, 5);
-});
+for (const background of [false, true]) {
+  test(`${background ? '后台调度' : '单步推进'}：六个独立任务无需等待前四个结束，重复唤醒不重发`, async (t) => {
+    const { app, input, controls, steps, calls, action } = fixture(t);
+    controls.actions = Array.from({ length: 6 }, (_, i) => ({ ...action(), brief: `检查 ${i}` }));
+    app.accept(input());
+    if (background) {
+      t.after(() => app.stop());
+      app.start();
+    }
+    await steps(5);
+    assert.equal(calls.length, 6);
+    assert.equal(new Set(calls.map(call => call.clientRequestId)).size, 6);
+    assert.equal(app.view().jobs.filter(job => job.phase === 'running').length, 6);
+    await steps(2);
+    assert.equal(calls.length, 6);
+  });
+}
 test('跨批次撤回不能放行旧决定；附件只能在指定的一个空间内转交', async (t) => {
   const { app, input, scope, other, calls, steps } = fixture(t);
   assert.throws(
@@ -5308,7 +5312,7 @@ test('深度讨论：交办后随目标封存，但不算作执行回执或第�
   assert.doesNotMatch(JSON.stringify(app.view().messages), /墨绿书签/);
 });
 
-test('深度讨论：只由用户独立开启，普通任务满载仍可讨论，旧气泡不能接管原任务', async t => {
+test('深度讨论：只由用户独立开启，普通任务并行时仍可讨论，旧气泡不能接管原任务', async t => {
   const {app,input,scope,steps,calls,controls,action} = fixture(t);
   controls.actions = [{...action(), consultation:true}];
   for (let i=0;i<4;i++) { app.accept(input('独立工作'+i)); await steps(2); }
