@@ -620,6 +620,7 @@ async function processWork(
       ).finally(done);
       if (generated.raw.trim() !== '-') return {
           ...generated.reply(),
+          userQuestion: 'clarification' as const,
           goal: isGoalHint(input) ? undefined : input.goal,
           scopes: input.scopes,
           quoteId: first.id,

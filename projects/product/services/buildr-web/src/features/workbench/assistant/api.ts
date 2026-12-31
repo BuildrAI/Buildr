@@ -8,6 +8,7 @@ import type { WorkTask } from '../pages/DevelopmentWorkbenchPage';
 export type Reading = {title:string;path?:string;after?:string;dense?:boolean;markdown?:string};
 export type Message = {
   visible?: boolean;
+  userQuestion?: 'decision' | 'clarification';
   confirmation?: boolean;
   noticeSummary?: string;
   readings?: Reading[];
@@ -120,7 +121,7 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
     const id = crypto.randomUUID();
     const url = instanceRoute('assistant/' + route);
     const payload = JSON.stringify(body);
-    if (!operations.begin(id, target)) throw new PendingOperation();
+    if (!operations.begin(id, target, route)) throw new PendingOperation();
     try {
       const result = await api(url, {
         method: 'POST', headers: { 'x-buildr-operation': id }, body: payload, signal: AbortSignal.timeout(30000),

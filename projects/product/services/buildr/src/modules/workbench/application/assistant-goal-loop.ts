@@ -169,6 +169,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
             id: messageId,
             task: affected.id,
             ...reply,
+            ...(!deliver && needsUser && { userQuestion: 'decision' as const }),
             readings: materials,
             ...quoteFor(affected, messages.at(-1)),
           }

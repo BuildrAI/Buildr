@@ -471,6 +471,7 @@ export function assistantCore(
     discussionPreview: store.discussionPreview,
     attachment: (message: string, index: number) => store.attachment(message, index),
     operationReceipt: store.operationReceipt,
+    operationStatus: store.operationStatus,
     operation: store.operation,
     accepted: store.accepted,
     discard: store.discard,

@@ -41,7 +41,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           if (action === 'operation-receipt') {
             const id = searchParams.get('id');
             if (!id || !/^[a-f0-9-]{36}$/.test(id)) throw workTaskError('操作标识无效。');
-            return {status: 200, body: { id, confirmed: assistant.operationReceipt(id) }};
+            return {status: 200, body: { id, ...assistant.operationStatus(id) }};
           }
           if (action === 'receipt') {
             const id = searchParams.get('id');

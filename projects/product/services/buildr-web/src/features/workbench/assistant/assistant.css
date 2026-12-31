@@ -41,6 +41,9 @@
   grid-auto-rows: max-content;
   gap: 4px;
 }
+.bot-receipts { padding: 8px 15px; background: #f6f8f7; line-height: 1.7; }
+.bot-receipts code { font-size: 0.9em; color: #52645c; }
+.bot-user-question { display: block; margin-bottom: 4px; color: #176d55; }
 .bot-notices:empty { display: none; }
 .bot-notices .bot-line { flex-wrap: wrap; }
 .bot-panel {

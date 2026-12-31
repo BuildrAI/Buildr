@@ -52,6 +52,7 @@ export const workOperations = ['cancelTask', 'cancelGoal', 'cancelTaskAndContinu
 export type Event = {
   operation?: typeof workOperations[number];
   visible?: boolean;
+  userQuestion?: 'decision' | 'clarification';
   confirmation?: boolean;
   noticeSummary?: string;
   control?: WorkControl;

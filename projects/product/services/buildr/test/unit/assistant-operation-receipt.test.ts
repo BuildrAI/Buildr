@@ -14,9 +14,12 @@ test('换代后只核对成功回执；在途、已成功及未知操作均不�
   const id = randomUUID(), unknown = randomUUID();
   const send = async () => ++executed;
   const pending = old.operation(id, 'control', send);
+  assert.deepEqual(next.operationStatus(unknown), {confirmed:false, registered:false});
+  assert.deepEqual(next.operationStatus(id), {confirmed:false, registered:true});
   assert.equal(next.operationReceipt(id), false);
   await assert.rejects(next.operation(id, 'control', send), /原回执/);
   await pending;
+  assert.deepEqual(next.operationStatus(id), {confirmed:true});
   assert.equal(next.operationReceipt(id), true);
   await assert.rejects(next.operation(id, 'control', send), /原回执/);
   await assert.rejects(old.operation(unknown, 'restore', async () => {throw Error('lost');}));

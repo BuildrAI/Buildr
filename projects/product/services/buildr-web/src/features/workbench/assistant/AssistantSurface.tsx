@@ -1,4 +1,4 @@
-import { discussionKey, openKey } from './operations';
+import { discussionKey, openKey, receiptView } from './operations';
 import { DiscussionLabel } from './DiscussionLabel';
 import { createPortal } from 'react-dom';
 import { AssistantWorkArea } from '../../../app/AssistantWorkArea';
@@ -883,17 +883,29 @@ function Assistant({
     surface.querySelector('textarea')?.focus();
   }, [active, setPanelOpen]);
   const unknown = useSyncExternalStore(operations.subscribe, operations.snapshot);
+  const receipts = useSyncExternalStore(operations.subscribe, operations.items);
+  const [showReceipts, setShowReceipts] = useState(false);
+  const [, tickReceipts] = useState(0);
+  const banner = receiptView(receipts);
+  useEffect(() => {
+    if (!receipts.length) setShowReceipts(false);
+    if (!active) return;
+    const { next } = receiptView(receipts);
+    if (!Number.isFinite(next)) return;
+    const timer = window.setTimeout(() => tickReceipts(n => n + 1), next);
+    return () => clearTimeout(timer);
+  }, [active, receipts, banner.count]);
   useEffect(() => {
     if (!active || !unknown.length) return;
     const controller = new AbortController();
     let timer: number;
     const check = async () => {
       await reconcileOperations(controller.signal);
-      if (!controller.signal.aborted) timer = window.setTimeout(check, 3000);
+      if (!controller.signal.aborted) timer = window.setTimeout(check, receiptView(operations.items()).interval);
     };
     void check();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [active, reconcileOperations, unknown.length]);
+  }, [active, operations, reconcileOperations, unknown]);
   const perform = async (fn: () => Promise<void>) => {
     if (busy || inFlight.current) return;
     inFlight.current = true;
@@ -1096,6 +1108,8 @@ function Assistant({
       <header className="bot-bar">
         <b title={name}>{name}</b>
         <div className="bot-line">
+          {receipts.length > 0 && <Button size="small" type="text" aria-expanded={showReceipts}
+            onClick={() => setShowReceipts(value => !value)}>待核对 {receipts.length}</Button>}
           {failed && (
             <Button type="link" size="small" onClick={retry}>
               历史加载失败，重试
@@ -1134,7 +1148,12 @@ function Assistant({
               onClick={() => void submit(true)}>仅发送可用内容</Button>}
           </div>
         )}
-        {unknown.length > 0 && <Alert type="warning" message={`${unknown.length} 项操作结果尚未确认，正在核对回执，请勿重复操作。`} />}
+        {banner.count > 0 && !showReceipts && <Alert type="warning" message={`${banner.count} 项操作结果尚未确认，正在核对回执，请勿重复操作。`} />}
+        {showReceipts && receipts.length > 0 && <section className="bot-receipts" aria-label="待核对操作">
+          <strong>结果仍未知，系统会继续核对。请勿重复提交。</strong>
+          {receipts.map(item => <div key={item.id}>{item.label} · {item.registered === false ? '未找到回执' :
+            item.registered === true ? '已登记，尚未确认' : '待确认'} <code>{item.id}</code></div>)}
+        </section>}
         {issue && <Alert type="warning" message={issue} />}
         {(chatError || modelIssue) && (
           <div className="bot-line">
@@ -1198,6 +1217,9 @@ function Assistant({
                       <strong>{event.discussionHandoff.title}</strong>
                       {event.discussionHandoff.truncated && <small>讨论较长，以下仅依据部分内容整理。</small>}
                     </div>
+                  )}
+                  {event.role === 'assistant' && event.userQuestion && (
+                    <strong className="bot-user-question">{event.userQuestion === 'decision' ? '请你决定' : '请你补充'}</strong>
                   )}
                   <div className="bubble-content">
                     {event.role === 'assistant' ? <AssistantReply event={event} open={showReading} /> : event.role === 'notice' ? <span role="status">

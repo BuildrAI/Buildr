@@ -201,6 +201,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
           restore: controls.restore,
           lifecycle:controls.lifecycle,
           lifecycles:controls.lifecycles,
+          question: controls.question,
           actions: controls.actions,
           instructionIds: controls.ids,
           instructionGoal: controls.owner,
@@ -2522,6 +2523,7 @@ test('决策模型认为收尾目标不明确时正常澄清，不抛停止调�
   goals.create({title:'另一个目标', expected:'核实结果', workspaceIds:[scope], status:'active'});
   controls.lifecycle = undefined; controls.actions = []; controls.question = '请确认要收尾哪个目标？';
   app.accept(input('收尾')); await steps(5);
+  assert.ok(app.view().messages.some(m => m.role === 'assistant' && m.userQuestion === 'clarification'));
   assert.equal(calls.length,1);
   assert.equal(goals.read(goal.id).status,'active');
   assert.ok(!app.view().messages.some(m=>m.text.includes('已停止本批调度')));
@@ -3655,6 +3657,7 @@ test('主聊答复待决定并续办派发后，发布完成即可正常收尾�
   await steps(6);
   const waiting = goals.read(job.goal);
   assert.equal(waiting.attention?.kind, 'decision');
+  assert.ok(app.view().messages.some(m => m.role === 'assistant' && m.userQuestion === 'decision' && m.goal === job.goal));
   const answer = { ...input('发布', []), routing: 'task' as const, goal: job.goal, goalRevision: waiting.revision };
   controls.actions = [{ ...action(), kind: 'continue', goal: job.goal, task: job.id }];
   controls.ids = [answer.id];

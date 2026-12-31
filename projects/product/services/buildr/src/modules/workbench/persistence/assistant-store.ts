@@ -128,6 +128,13 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     requireThat(result.changes, '执行任务已变化，请重新核对。', 409);
     db.prepare('DELETE FROM goal_turns WHERE task=? AND version<=?').run(job.id, job.version);
   }
+  function operationStatus(id: string) {
+    return use(false, db => {
+      const row = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_receipts'").get()
+        ? db.prepare('SELECT confirmed FROM operation_receipts WHERE id=?').get(id) : undefined;
+      return row?.confirmed === 1 ? { confirmed: true } : { confirmed: false, registered: !!row };
+    });
+  }
   return {
     lane,
     // New notices explicitly opt in to chat; confirmations aren't alerts.
@@ -204,12 +211,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           visit(decode<Metric>(row));
       });
     },
-    operationReceipt(id: string) {
-      return use(false, db => {
-        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_receipts'").get()) return false;
-        return !!db.prepare('SELECT 1 FROM operation_receipts WHERE id=? AND confirmed=1').get(id);
-      });
-    },
+    operationReceipt: (id: string) => operationStatus(id).confirmed,
+    operationStatus,
     async operation<T>(id: string, action: string, perform: () => Promise<T>) {
       requireThat(/^[a-f0-9-]{36}$/.test(id), '操作标识无效。');
       use(true, db => {
