@@ -2,6 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
+// The original Resources directory no longer exists once the app is staged.
+// Read the same app that ditto and hdiutil will package.
+export function stageMacVolume(bundle: string, volume: string, service: string, shell: Set<string>) {
+  const app = path.join(volume, 'Buildr.app');
+  fs.renameSync(bundle, app);
+  return { app, inputs: packagedInputs(path.join(app, 'Contents/Resources/product'), service, shell) };
+}
+
 // Private build provenance, not a source inventory published to the user.
 export function packagedInputs(product: string, service: string, shell: Set<string>) {
   const inputs: Record<string, string> = {};
@@ -23,14 +31,26 @@ export function packagedInputs(product: string, service: string, shell: Set<stri
   }
   const inventory = path.join(service, 'build/desktop-web-inputs.json');
   if (fs.existsSync(inventory)) {
-    const chunks = JSON.parse(fs.readFileSync(inventory, 'utf8'));
+    const record = JSON.parse(fs.readFileSync(inventory, 'utf8'));
+    const chunks = Array.isArray(record) ? record : record.chunks;
+    let verified = 0;
     for (const { name, sha256, modules } of chunks) {
       if (!/^assets\/[\w.-]+\.js$/.test(name)) continue;
       const actual = path.join(product, 'web-dist', name);
       if (!fs.existsSync(actual) || hash(actual) !== sha256) continue;
+      verified++;
       for (const [file, digest] of Object.entries<string>(modules))
         if (file.startsWith('src/') && !file.includes('..'))
           inputs[`projects/product/services/buildr-web/${file}`] = digest;
+    }
+    // A partial or stale output inventory cannot prove which tools built the application.
+    if (verified && verified === chunks.length) {
+      const build = record.build ?? {};
+      for (const [file, digest] of Object.entries<string>(build)) {
+        if (file !== 'vite.config.ts' && !/^tools\/[\w-]+\.(?:mjs|d\.mts)$/.test(file)) continue;
+        if (file.endsWith('.d.mts') && !Object.hasOwn(build, file.slice(0, -6) + '.mjs')) continue;
+        inputs[`projects/product/services/buildr-web/${file}`] = digest;
+      }
     }
   }
   return Object.fromEntries(Object.entries(inputs).sort(([a], [b]) => a.localeCompare(b, 'en')));

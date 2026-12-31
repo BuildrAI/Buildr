@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 // Keep only inputs contributing bytes to emitted JS. The desktop packager
@@ -7,11 +7,24 @@ import path from 'node:path';
 export function desktopInputs() {
   const web = path.resolve(import.meta.dirname, '..');
   const modules = new Map();
+  const build = {};
   const sha = (code) => createHash('sha256').update(code).digest('hex');
   return {
     name: 'desktop-inputs',
     apply: 'build',
     enforce: 'pre',
+    configResolved(config) {
+      // Build provenance is separate from modules contributing runtime bytes.
+      for (const file of config.configFileDependencies) {
+        const name = path.relative(web, file);
+        if (name !== 'vite.config.ts' && !/^tools\/[\w-]+\.mjs$/.test(name)) continue;
+        build[name] = sha(readFileSync(file));
+        if (name.endsWith('.mjs')) {
+          const types = file.slice(0, -4) + '.d.mts';
+          if (existsSync(types)) build[path.relative(web, types)] = sha(readFileSync(types));
+        }
+      }
+    },
     transform(code, id) {
       if (id.startsWith(web + '/src/')) modules.set(id, sha(code));
     },
@@ -33,7 +46,7 @@ export function desktopInputs() {
       );
       const dir = path.resolve(web, '../buildr/build');
       mkdirSync(dir, { recursive: true });
-      writeFileSync(path.join(dir, 'desktop-web-inputs.json'), JSON.stringify(chunks));
+      writeFileSync(path.join(dir, 'desktop-web-inputs.json'), JSON.stringify({ build, chunks }));
     },
   };
 }
