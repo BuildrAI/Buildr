@@ -292,6 +292,7 @@ export function BotPicker({
       )}
       <Modal
         title="创建助手"
+        centered
         open={draft !== null}
         onCancel={() => {
           if (!busy) edit(null);
