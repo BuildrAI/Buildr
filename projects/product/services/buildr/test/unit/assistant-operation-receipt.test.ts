@@ -27,3 +27,22 @@ test('换代后只核对成功回执；在途、已成功及未知操作均不�
   await assert.rejects(next.operation(unknown, 'restore', send), /原回执/);
   assert.equal(executed, 1);
 });
+
+test('交办封存与原登记互斥，丢失封存响应后可跨实例核对', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'buildr-fence-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const old = assistantStore(() => root), next = assistantStore(() => root);
+  const id = randomUUID(), sent = randomUUID();
+  assert.throws(() => old.reconcileHandoff('invalid'));
+  const fenced = {id, confirmed:false, registered:false, fenced:true};
+  assert.deepEqual(next.reconcileHandoff(id), fenced);
+  assert.deepEqual(old.reconcileHandoff(id), fenced);
+  let count = 0;
+  const execute = async () => ++count;
+  await assert.rejects(old.operation(id, 'discussion', execute), /原回执/);
+  const pending = old.operation(sent, 'discussion', execute);
+  assert.deepEqual(next.reconcileHandoff(sent), {id:sent, confirmed:false, registered:true});
+  await pending;
+  assert.deepEqual(next.reconcileHandoff(sent), {id:sent, confirmed:true});
+  assert.equal(count, 1);
+});

@@ -526,6 +526,7 @@ export function assistantCore(
     attachment: (message: string, index: number) => store.attachment(message, index),
     operationReceipt: store.operationReceipt,
     operationStatus: store.operationStatus,
+    reconcileHandoff: store.reconcileHandoff,
     operation: store.operation,
     accepted: store.accepted,
     discard: store.discard,

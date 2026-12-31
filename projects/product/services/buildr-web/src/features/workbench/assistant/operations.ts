@@ -17,7 +17,7 @@ export async function openKey(scope: string, text: string, files: {id:string}[],
   return 'open:' + btoa(String.fromCharCode(...new Uint8Array(bytes)));
 }
 
-type Receipt = {id: string; confirmed: boolean; registered?: boolean};
+export type Receipt = {id: string; confirmed: boolean; registered?: boolean; fenced?: boolean};
 const labels = { control: '任务控制', restore: '恢复', discard: '丢弃', discussion: '讨论' };
 type Route = keyof typeof labels;
 export const bannerMs = 30_000;
@@ -91,12 +91,15 @@ export function createLedger(key: string) {
       return true;
     },
     settle,
-    async reconcile(signal: AbortSignal, read: (id: string, signal: AbortSignal) => Promise<Receipt>) {
+    async reconcile(signal: AbortSignal, read: (id: string, signal: AbortSignal, handoff: boolean) => Promise<Receipt>) {
       await Promise.all([...pending.keys()].map(async id => {
         if (sending.has(id) || signal.aborted) return;
         const bounded = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
-        const receipt = await read(id, bounded).catch(() => undefined);
-        if (signal.aborted || !pending.has(id)) return;
+        const handoff = pending.get(id)?.startsWith('handoff:') === true;
+        const receipt = await read(id, bounded, handoff).catch(() => undefined);
+        if (bounded.aborted || !pending.has(id)) return;
+        if (handoff && receipt?.id === id && receipt.confirmed === false &&
+            receipt.registered === false && receipt.fenced === true) return settle(id, true);
         if (receipt?.id === id && receipt.confirmed === true) return settle(id, true);
         const item = details.get(id)!;
         const registered = receipt?.id === id && receipt.confirmed === false ? receipt.registered : undefined;

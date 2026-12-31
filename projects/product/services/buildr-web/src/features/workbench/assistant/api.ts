@@ -1,4 +1,4 @@
-import { operationLedger } from './operations';
+import { operationLedger, type Receipt } from './operations';
 import { snapshotFile } from './draft';
 import { interrupted, trace } from './recovery';
 import { api } from '../../../api';
@@ -151,8 +151,10 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
       throw error;
     }
   }
-  const reconcileOperations = (signal: AbortSignal) => operations.reconcile(signal, (id, bounded) =>
-    get('assistant/operation-receipt?id=' + id, bounded));
+  const reconcileOperations = (signal: AbortSignal) => operations.reconcile(signal, (id, bounded, handoff) =>
+    handoff ? api(instanceRoute('assistant/reconcile-handoff'), {
+      method: 'POST', body: JSON.stringify({id}), signal: bounded,
+    }) as Promise<Receipt> : get<Receipt>('assistant/operation-receipt?id=' + id, bounded));
   async function received(id: string) {
     const result = await get<{ id: string; accepted: boolean }>(
       'assistant/receipt?id=' + encodeURIComponent(id),

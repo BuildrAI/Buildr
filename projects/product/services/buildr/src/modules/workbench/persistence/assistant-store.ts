@@ -265,6 +265,16 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     },
     operationReceipt: (id: string) => operationStatus(id).confirmed,
     operationStatus,
+    reconcileHandoff(id: string) {
+      requireThat(typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id), '操作标识无效。');
+      return use(true, db => {
+        // Compete with operation() on the same key before any delayed body can execute.
+        db.prepare("INSERT OR IGNORE INTO operation_receipts VALUES (?, 'handoff-fenced', 0, ?)").run(id, Date.now());
+        const row = db.prepare('SELECT action, confirmed FROM operation_receipts WHERE id=?').get(id)!;
+        if (row.action === 'handoff-fenced') return {id, confirmed:false, registered:false, fenced:true};
+        return row.confirmed === 1 ? {id, confirmed:true} : {id, confirmed:false, registered:true};
+      });
+    },
     async operation<T>(id: string, action: string, perform: () => Promise<T>) {
       requireThat(/^[a-f0-9-]{36}$/.test(id), '操作标识无效。');
       use(true, db => {
