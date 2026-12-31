@@ -1401,7 +1401,10 @@ button.bot-quote {
 .bot-focus-welcome .ac-location-settings { margin-top:0; }
 .bot-focus-sheet > .bot-composer { align-self:center; width:min(calc(100% - 20px),780px); }
 .bot-focus-thread { flex:1; min-height:0; position:relative; overflow:hidden; }
-.bot-focus-thread .ac-thread-header, .bot-focus-thread[data-discussion-history] .ac-composer { display:none; }
+.bot-discussion-space { overflow:hidden; text-overflow:ellipsis; }
+.bot-focus-thread .ac-thread-header,
+.bot-focus-thread[data-discussion-history] .ac-composer,
+.bot-focus-thread[data-discussion-history] .ac-composer-footer { display:none; }
 .bot-focus-thread .ac-panel.ac-child-panel { --ac-content-gutter:10px; }
 @container focus-host (max-width:808px) {
   .bot-focus-sheet > .bot-composer { width:calc(100% - 28px); }

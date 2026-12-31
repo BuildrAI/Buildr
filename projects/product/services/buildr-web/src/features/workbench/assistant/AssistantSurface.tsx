@@ -50,6 +50,7 @@ import {
   ConversationComposer,
   ConversationWorkspacePicker,
   ComposerFooter,
+  UsageFooter,
   attachmentMimeType,
   imageSelectionError,
   assistantAttachmentAccept,
@@ -1024,6 +1025,8 @@ function Assistant({
   const [choice, chooseModel] = useState<Combo>();
   const discussionModel = choice ?? executionChoice;
   const selectedSpace = discussionScope(scope, botId, workspaces);
+  const discussionSpaceName = resolvingScope ? '正在读取…' : !selectedSpace ? '工作空间不可用'
+    : selectedSpace === botId ? '助手工作空间' : names[selectedSpace];
   const selectedDiscussion = state.jobs.find(j=>j.discussion && j.id===viewState.discussionId);
   const starting = viewState.discussionId === 'new';
   const [draftKey, setDraftKey] = useState('');
@@ -1561,6 +1564,13 @@ function Assistant({
                   <Button type="primary" shape="circle" icon={<ArrowUpOutlined/>} aria-label="开始讨论" loading={busy}
                     disabled={draftBlocked || !selectedSpace || !question.trim() || !loaded || openingPending} onClick={begin}/>
                 </>}/>
+            <ComposerFooter location={<span>
+              <span className="ac-workspace-prefix">所属工作空间：</span>
+              <span className="bot-discussion-space" title={discussionSpaceName}>{discussionSpaceName}</span>
+            </span>}>
+              <UsageFooter cacheLabel="—" cacheDetails="讨论开始后，收到原生缓存报告时显示命中率。"
+                contextDetails="讨论开始后，收到上下文报告时显示窗口用量。" />
+            </ComposerFooter>
           </div>
         </> : selectedDiscussion?.conversation ? <div className="bot-focus-thread" data-discussion-history={selectedDiscussion.discussion?.handedOff || selectedDiscussion.archived ? true : undefined}>
           <EmbeddedConversation formatOpening={discussionOpening} key={selectedDiscussion.id} workspaceId={selectedDiscussion.scope} id={selectedDiscussion.conversation}
