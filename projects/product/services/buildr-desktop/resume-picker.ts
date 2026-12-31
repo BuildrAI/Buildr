@@ -12,7 +12,10 @@ main{overflow:auto;flex:1;border-block:1px solid var(--line)}
 label{display:flex;gap:12px;align-items:center;cursor:pointer;padding:12px 24px;border-bottom:1px solid var(--line)}
 label:hover{background:color-mix(in srgb,CanvasText 4%,transparent)}label:has(:checked){background:color-mix(in srgb,var(--accent) 9%,transparent)}
 input{width:17px;height:17px;margin:0;flex:none;accent-color:var(--accent)}
-div,aside{overflow-wrap:anywhere;min-width:0}b{font-weight:600}small{display:block;font-size:12px;opacity:.75}aside{padding:12px 24px;font-size:13px}
+label div{min-width:0}b,small span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+b{display:block;font-weight:600}small{display:flex;align-items:center;gap:6px;margin-top:2px;font-size:12px;opacity:.75;white-space:nowrap}
+small span:last-child{flex:none}small span+span::before{content:'·';margin-right:6px}
+aside{overflow-wrap:anywhere;padding:12px 24px;font-size:13px}
 footer{display:flex;align-items:center;gap:10px;padding:16px 24px}output{margin-right:auto;font-variant-numeric:tabular-nums}
 button{font:inherit;font-weight:500;border:1px solid var(--line);background:Canvas;color:CanvasText;padding:6px 16px;border-radius:8px;cursor:pointer}
 button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -31,7 +34,7 @@ export async function pickSessions(
     modal: true,
     show: false,
     width: 610,
-    height: Math.min(640, 230 + rows.length * 90 + (notices.length ? 65 : 0)),
+    height: Math.min(640, 204 + rows.length * 66 + (notices.length ? 65 : 0)),
     minHeight: 300,
     minWidth: 460,
     autoHideMenuBar: true,
@@ -60,7 +63,12 @@ export async function pickSessions(
       function add(parent,tag,text){const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;}
       const boxes=rows.map(row=>{
         const label=add(main,'label',''), box=add(label,'input','');box.type='checkbox';
-        const info=add(label,'div','');add(info,'b',row.title);add(info,'small',row.directory);add(info,'small',row.model+' · '+row.permission);
+        const info=add(label,'div','');
+        add(info,'b',row.title).title=row.title;
+        const meta=add(info,'small','');
+        add(meta,'span',row.directory).title=row.directory;
+        add(meta,'span',row.model).title=row.model;
+        add(meta,'span',row.permission);
         return box;
       });
       for(const notice of notices)add(main,'aside',notice);
