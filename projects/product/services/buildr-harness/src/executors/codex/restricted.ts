@@ -6,7 +6,7 @@ import type { RestrictedTurn } from '../../contracts.ts';
 import { turnSnapshot, type ThreadAnchor } from '../../application/turn-snapshot.ts';
 
 type Transport = Pick<NativeRpc, 'call' | 'onMessage' | 'write'>;
-type Session = { id: string; anchor?: ThreadAnchor; timer?: NodeJS.Timeout; active?: { run: string; turn?: string; ended: boolean } };
+type Session = { id: string; anchor?: ThreadAnchor; active?: { run: string; turn?: string; ended: boolean } };
 const policy = { type: 'readOnly', networkAccess: false };
 
 /** Ephemeral native threads survive turns but cannot be resumed as work threads. */
@@ -16,7 +16,6 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
   async function release(key: string, s: Session) {
     if (sessions.get(key) !== s) return;
     sessions.delete(key);
-    clearTimeout(s.timer);
     await rpc.call('thread/unsubscribe', { threadId: s.id }, 1000).catch(() => {});
     auxiliary.delete(s.id);
   }
@@ -108,7 +107,6 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       if (input.timings) input.timings.firstTextMs ??= Math.round(performance.now() - start);
     }
     if (s.active) throw Error('agent_session_busy');
-    clearTimeout(s.timer);
     const active: NonNullable<Session['active']> = { run, ended: false };
     s.active = active;
     const snapshot = turnSnapshot(input.prompt, input.stablePrefix, s.anchor, input.replay);
@@ -183,10 +181,6 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       pending.forEach(observe);
       const text = await bounded(done.promise, input.extendedDecision ? 240_000 : 90_000, 'agent_session_timeout');
       signal.throwIfAborted();
-      if (!input.keepWarm) {
-        s.timer = setTimeout(() => void release(key, s), 300000);
-        s.timer.unref();
-      }
       s.anchor = compacted ? undefined : snapshot.next;
       input.onReuse?.(snapshot.saved);
       if (input.timings) input.timings.turnMs = Math.round(performance.now() - start);

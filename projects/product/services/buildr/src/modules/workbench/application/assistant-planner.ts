@@ -409,7 +409,7 @@ async function processWork(
     requireThat(first.answered, '未转述的消息不能进入决策。');
     answer = store.events([`answer:${first.id}`])[0]!.text;
     if (localOnly(input)) return;
-    port.onDecision?.(batch);
+    port.onBatch?.(batch);
     let decision = context(store, goals, batch, model, later, names, windows, descriptions, answer, new Set(first.locatedGoals));
     if (first.planRequest) {
       requireThat(port.plans && batch.length === 1 && !first.steering && !first.operation && input.mode === 'auto', '请单独核对计划请求。');
@@ -473,7 +473,8 @@ async function processWork(
             return rules + '\n本轮只核对结束深度讨论。仅 current 明确要求关闭某条未交办讨论（含引用其独占自动目标要求收尾）时，只返回 {"closeDiscussion":"discussions 中准确的 id"}。不得取消目标、派发或发起执行收尾。对象不明、仅咨询或混合要求只返回 {"question":"请明确要结束的讨论"}。\n' + payload(decision.data);
           }
           const closeout = loadGoalRoutingRules();
-          let full = rules + '\n' + plan + '\n' + decision.stateRule + closeout + '\n' +
+          const boundary = continuous && session ? '\n\n' : '\n';
+          let full = rules + boundary + plan + boundary + decision.stateRule + closeout + boundary +
             (decision.data.restorable ? restoreRules : '');
           const data = payload(decision.data, continuous && session && !first.lastError);
           const transient = management ? `助手空间 ID 为 ${port.instance}。通用调研和新闻用该空间正式任务；其他现场的查看、调查、分析、总结和修改按归属分别派发，不由助手代查。整批目标盘点只返回 {"management":"inspect"}；明确要求核查并归档已完成目标只返回 {"management":"closeout"}，均创建正式管理任务。单目标仍按原协议。\n` : '';

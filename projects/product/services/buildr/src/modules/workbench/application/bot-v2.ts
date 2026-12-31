@@ -20,12 +20,12 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   const temporary = assistantStore(root, 'temporary');
   const execution = assistantStore(root, 'execution');
   let lifetime = new AbortController();
-  let sessions = botSessions(instance, decision, lifetime.signal);
-  const ready = async (planning = false, secondary = false) => {
+  let sessions = botSessions(instance, decision, lifetime.signal, answer);
+  const ready = async (planning = false) => {
     const clear = planning ? core.activity('thinking') : undefined;
     try {
       const port = await core.ready();
-      return planning ? sessions.bind(planningPort(port), false, secondary) : sessions.bind({ ...port, draining: () => draining }, true);
+      return planning ? sessions.bind(planningPort(port)) : sessions.bind({ ...port, draining: () => draining }, true);
     } finally {
       clear?.();
     }
@@ -116,34 +116,8 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     active.set(key, task);
     return task;
   }
-  // One extra isolated answer slot. Only explicit, distinct assistant sources
-  // may overlap. The second output waits for publication of its predecessor.
-  function overlapReply() {
-    const prior = active.get('answer');
-    if (!prior || active.has('overlap') || !running) return;
-    const [head, next] = answer.inbox().events;
-    if (!head?.inFlight || !next || next.inFlight || [head,next].some(e =>
-      e.reference?.role !== 'assistant' || e.failures || e.retryAt || e.input?.mode !== 'auto' ||
-      e.input.goal || e.input.task || e.input.previousTasks || e.input.discussion || e.input.material ||
-      e.input.files || e.input.file || e.input.attachmentIds || e.reference.files.length)) return;
-    const [left,right] = answer.events([head.reference!.id,next.reference!.id]);
-    if (!left?.goal || !right?.goal || left.goal === right.goal) return;
-    const start = Date.now();
-    const work = launch('overlap',async()=>{
-      const port = await ready(true,true);
-      if (!running) return;
-      await answerBatch(answer,goals,port,names(),descriptions(),{id:next.id,prior});
-      if (!running) return;
-      answer.recordMetric({kind:'duration',role:'answer',queued:start-next.at,elapsed:Date.now()-start,
-        failed:!!answer.events([next.id])[0]?.failures});
-      changed();
-    },wake);
-    void work?.then(()=>{ if (running) wake(); });
-  }
   function wakeLane(store: typeof answer) {
     if (!running) return;
-    if (store === answer && active.has('overlap')) return;
-    if (store === answer && active.has('answer')) overlapReply();
     const key = store.lane!;
     const wake = () => wakeLane(store);
     launch(
@@ -164,9 +138,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         const generate = port.generate;
         port.generate = request => {
           preparedMs ??= Date.now() - start;
-          const result = generate(request);
-          if (store === answer && running) later('overlap-check', 0, overlapReply);
-          return result;
+          return generate(request);
         };
         if (store === answer) await answerBatch(store, goals, port, names(), descriptions());
         else await decideBatch(store, goals, port, app.restore, control, names(), descriptions());
@@ -445,7 +417,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       if (running) return;
       if (lifetime.signal.aborted) {
         lifetime = new AbortController();
-        sessions = botSessions(instance, decision, lifetime.signal);
+        sessions = botSessions(instance, decision, lifetime.signal, answer);
       }
       draining = false;
       running = true;
@@ -458,7 +430,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     async drain(timeoutMs = 30000) {
       running = false;
       draining = true;
-      const front = [active.get('answer'), active.get('overlap'), active.get('decision')].filter(Boolean);
+      const front = [active.get('answer'), active.get('decision')].filter(Boolean);
       // With no foreground call, use the same bounded grace to retain a
       // returned result. Never start a fresh background turn during handoff.
       if (!front.length) front.push(...active.values());

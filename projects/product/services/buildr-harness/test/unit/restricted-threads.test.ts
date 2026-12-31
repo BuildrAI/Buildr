@@ -219,7 +219,7 @@ test('只在同一已完成线程续发匹配前缀，事实变化、压缩和�
   assert.equal(await send('c','规则\n\n目录\n\n更正'),'更正\n\n当前消息');
   assert.equal(await send('c','规则\n\n目录'),'当前消息');
   for (let i=0;i<4;i++) assert.equal(await send('c','规则\n\n目录'),'当前消息');
-  assert.equal(await send('c','规则\n\n目录'),'规则\n\n目录\n\n当前消息');
+  assert.equal(await send('c','规则\n\n目录'),'当前消息');
 });
 
 test('受限流按合规的完成帧计时，不等待连接关闭，也不接受携带工具的完成帧', async () => {
@@ -310,8 +310,15 @@ test('append only skips the preceding exchange after a matching completed native
   const replay = { current: 'b'.repeat(64), previous, start: header.length };
   const anchor = turnSnapshot(header+'current-A',header.length,undefined,{current:previous}).next!;
   assert.equal(turnSnapshot(prompt,prefix,anchor,replay).prompt, 'current-B');
+  const receipt = turnSnapshot('receipt', 0, anchor);
+  assert.equal(receipt.prompt, 'receipt');
+  assert.equal(receipt.saved, 0);
+  assert.equal(turnSnapshot(prompt,prefix,receipt.next,replay).prompt,prior+'current-B');
+  const again = turnSnapshot(prompt,prefix,anchor,replay);
+  const confirm = turnSnapshot('confirm',0,again.next);
+  assert.equal(turnSnapshot(prompt,prefix,confirm.next,replay).prompt,prior+'current-B');
   assert.equal(turnSnapshot(prompt,prefix,undefined,replay).prompt,prompt);
-  assert.equal(turnSnapshot(prompt,prefix,{...anchor,turns:8},replay).prompt,prompt);
+  assert.equal(turnSnapshot(prompt,prefix,{...anchor,turns:80},replay).prompt,'current-B');
   assert.equal(turnSnapshot(prompt,prefix,anchor,{...replay,previous:'c'.repeat(64)}).prompt,prior+'current-B');
   assert.equal(turnSnapshot(prompt.replace('directory','different'),prefix,anchor,replay).prompt,'different\n\n'+prior+'current-B');
   assert.equal(turnSnapshot(prompt,prefix,anchor,{...replay,start:prompt.length}).prompt,prior+'current-B');

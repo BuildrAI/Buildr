@@ -147,7 +147,7 @@ test('任务搜索的实例边界先于空间、归档和同名任务匹配，�
   await assert.rejects(search(a, { conversation: second.conversation! }), /搜索条件无效/);
 });
 
-test('原生快照忽略旧库和复核，替换而不累加，跨实例隔离且重启保留', async t => {
+test('三角色原生快照忽略旧库调用记录，替换而不累加，跨实例隔离且重启保留', async t => {
   const { root, bots, reopen } = setup(t);
   const a = randomUUID(), b = randomUUID();
   bots.create(a);
@@ -191,14 +191,14 @@ test('原生快照忽略旧库和复核，替换而不累加，跨实例隔离�
   for (const cached of [90, 90, 10]) writer.recordMetric({ kind: 'call', role: 'answer', usage: { sessionCache: {input:100,cached} } });
   planner.recordMetric({kind:'call',role:'decision',usage:{sessionCache:{input:200,cached:0}}});
   planner.recordMetric({kind:'call',role:'check',usage:{sessionCache:{input:300,cached:250}}});
-  const expected = {answer:{input:100,cached:10},decision:{input:200,cached:0}};
+  const expected = {answer:{input:100,cached:10},decision:{input:200,cached:0},check:{input:300,cached:250}};
   assert.deepEqual((await query(a))?.body, expected);
   assert.deepEqual(reopen().open(a).assistant.cacheTotals(), expected);
   assert.deepEqual((await query(b))?.body, { answer: empty, decision: empty });
 });
 
 async function until(condition: () => boolean) {
-  const end = Date.now() + 3000;
+  const end = Date.now() + 8000;
   while (!condition() && Date.now() < end) await turn();
   assert.ok(condition(), '没有收到预期事件');
 }
@@ -728,6 +728,8 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writ
   const store = assistantStore(() => root, 'execution');
   const pick = { model: 'a::m', identity: 'identity', connection: 'runtime' };
   const calls: Parameters<AssistantPort['generate']>[0][] = [];
+  const stages: typeof calls = [];
+  const routing = { route: '{"review":true}', confirm: '{"adopt":true}' };
   const port = {
     catalog: async () => ({ models: [{id:pick.model, accountId:'a', modelId:'m', accountIdentity:pick.identity, available:true, provider:'example'}] }),
     connections: { list: async () => ({ connections: [{id:pick.connection, enabled:true, configPath:'fixture',
@@ -737,6 +739,9 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writ
   } as unknown as AssistantPort;
   const app = createBotV2(id, () => root, goals, () => scopes, async () => scheduledPort({...port,
     async generate(request) {
+      stages.push(request);
+      if (request.prompt.includes('"source":"receipt_route"')) return routing.route;
+      if (request.prompt.includes('"source":"review_result"')) return routing.confirm;
       calls.push(request);
       if (request.restricted?.role === 'answer' && !(writeReport && request.prompt.includes('goal_report'))) return answer;
       return port.generate(request);
@@ -744,7 +749,7 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writ
   }, limit), () => Object.fromEntries(scopes.map((s,i) => [s,'空间'+i])));
   t.after(() => app.stop());
   const input = {...message('核对菜单，不修改。'), mode:'auto' as const, routing:'task' as const, assistant:pick, executor:pick};
-  return {app, store, goals, pick, input, scope, scopes, calls, port, root};
+  return {app, store, goals, pick, input, scope, scopes, calls, stages, routing, port, root};
 }
 
 test('引用设计答复说那就取消吧：决策前主聊已答复，按设计修改排队而非停止', async t => {
@@ -1253,7 +1258,7 @@ for (const joined of [true, false]) test(`两份相容回执按目标关联决�
     if (!joined) return JSON.stringify({verdict:'deliver',retention:checks===1?'keep':'idle',summary:'已核对'});
     return JSON.stringify({decisions:[b,a].map(r=>({goalId:r.goal.id,result:{verdict:'deliver',retention:r===a?'keep':'idle',summary:r.goal.id}}))});
   };
-  const safety=setTimeout(gate.resolve,4000);t.after(()=>clearTimeout(safety));
+  const safety=setTimeout(gate.resolve,8000);t.after(()=>clearTimeout(safety));
   await f.app.step();
   const calls = joined ? 1 : 2;
   assert.deepEqual([checks,steers],[calls,1]);
@@ -1491,7 +1496,7 @@ for(const changed of [false,true]) test(`返回后未应用的分工重启时核
   assert.equal(f.app.view().pending,0);
 });
 
-test('不同目标的两条引用可重叠生成，后一条先返回也不能抢先发布',async t=>{
+test('不同目标引用共用答复队列，前一轮结束立即启动下一轮',async t=>{
   const f=decisionFixture(t),refs:string[]=[];
   const hold=Promise.withResolvers<void>();
   let started=0;
@@ -1512,7 +1517,8 @@ test('不同目标的两条引用可重叠生成，后一条先返回也不能�
   app.start();
   const send=(replyTo:string)=>app.accept({...f.input,id:randomUUID(),text:'可以',replyTo});
   send(refs[0]!);await until(()=>started===1);send(refs[1]!);
-  await until(()=>started===2);
+  await new Promise(resolve=>setTimeout(resolve,100));
+  assert.equal(started,1);
   assert.equal(app.view().messages.at(-1)?.role,'user');
   hold.resolve();await until(()=>!app.view().pending);
   assert.deepEqual(app.view().messages.filter(m=>m.role==='assistant').slice(-2).map(m=>m.text),['答复1','答复2']);
@@ -2247,7 +2253,7 @@ test('复核生成截止时间从账号准入后起算，排队不占用模型�
     started.resolve();
     return new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason)));
   }}, limit);
-  const signal = port.reviewSignal!('r', 25);
+  const signal = port.turnSignal!('r', 25);
   const review = port.generateBackground!({...input, signal});
   await new Promise(resolve => setTimeout(resolve, 40));
   assert.equal(signal.aborted, false);
@@ -2257,4 +2263,90 @@ test('复核生成截止时间从账号准入后起算，排队不占用模型�
   const keepAlive = setTimeout(() => {}, 1000);
   try { await assert.rejects(review, {name:'TimeoutError'}); }
   finally { clearTimeout(keepAlive); }
+});
+
+
+test('三个常驻原生会话按权限复用，复核建议必须回到原决策确认', async t => {
+  const f = decisionFixture(t);
+  f.app.accept(f.input);
+  await f.app.step();
+  const [answer, decision] = f.stages;
+  const key = (req: NonNullable<typeof answer>) => [req.restricted?.role, req.restricted?.visibility].join('/');
+  // Keep the unrelated foreground job from executing in this isolated test.
+  const queued = f.store.jobs()[0]!;
+  queued.paused = true;
+  f.store.save(queued);
+  const reads = new Map();
+  f.port.conversations = { read: async (_:string,id:string) => reads.get(id) } as unknown as AssistantPort['conversations'];
+  f.port.generate = async () => JSON.stringify({verdict:'deliver',retention:'keep',summary:'已核对',publish:'result'});
+  for (let i=0;i<2;i++) {
+    const r = receiptFor(f,i);
+    reads.set(r.view.id,r.view);
+    assert.ok(r.collect());
+    await f.app.step();
+    const [intake, audit, confirmation] = f.stages.filter(s=>s.restricted?.role==='decision').slice(-3);
+    assert.match(intake!.prompt, /"source":"receipt_route"/);
+    assert.match(audit!.prompt, /"source":"goal_review"/);
+    assert.match(confirmation!.prompt, /"source":"review_result"/);
+    assert.equal(key(intake!),key(decision!));
+    assert.equal(key(confirmation!),key(decision!));
+    assert.notEqual(key(audit!),key(decision!));
+    assert.equal(key(audit!),key(f.stages[3]!));
+    assert.ok(confirmation!.prompt.includes(r.goal.id));
+    assert.equal(f.store.get(r.job.id).delivery,'keep');
+  }
+  assert.ok(f.stages.every(r=>r.restricted?.keepWarm));
+  assert.equal(new Set(f.stages.map(key)).size,3);
+  assert.notEqual(key(answer!),key(decision!));
+});
+
+test('最终决策可以拒绝复核建议，禁止复核直接发布或补办',async t=>{
+  const f = decisionFixture(t), r = receiptFor(f);
+  assert.ok(r.collect());
+  f.port.conversations = {read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async () => JSON.stringify({verdict:'deliver',retention:'keep',summary:'这条不得发布',publish:'result'});
+  f.routing.confirm = '{"verdict":"wait","summary":"待核对依据"}';
+  await f.app.step();
+  assert.ok(f.stages.some(s=>s.prompt.includes('"source":"review_result"')));
+  assert.notEqual(f.store.get(r.job.id).phase,'delivered');
+  assert.ok(!f.app.view().messages.some(m=>m.text.includes('这条不得发布')));
+});
+
+test('答复首轮立即启动，五秒时只追加一次并一次性转述，余项不再等窗口', async t => {
+  const f = decisionFixture(t);
+  const hold = Promise.withResolvers<void>();
+  const seen: string[] = [];
+  const app = createBotV2(randomUUID(),()=>f.root,f.goals,()=>[f.scope],async()=>scheduledPort({...f.port,
+    async generate(request) {
+      if (request.restricted?.steerRun) {
+        seen.push('steer');
+        assert.match(request.prompt,/第二条.*第三条/);
+        return 'accepted:'+request.runId;
+      }
+      if (request.restricted?.role==='decision') {
+        const raw=JSON.parse(request.prompt.split('\n').at(-1)!);
+        seen.push(raw.current.map((r:any)=>r.text).join(','));
+        return JSON.stringify({answerOnly:true,actions:[],state:[]});
+      }
+      seen.push('answer');
+      if (seen.length === 1) await hold.promise;
+      return JSON.stringify({text:'好的',needsDecision:true});
+    }},botCapacity()));
+  t.after(()=>{hold.resolve();app.stop()});
+  const send=(text:string)=>app.accept({...f.input,id:randomUUID(),text});
+  app.start();
+  send('第一条');
+  await until(()=>seen.length===1);
+  const start=Date.now();
+  send('第二条');send('第三条');
+  await until(()=>seen.includes('steer'));
+  assert.ok(Date.now()-start>4500);
+  send('第四条');
+  const end=Date.now();
+  hold.resolve();
+  await until(()=>!app.view().pending);
+  assert.ok(Date.now()-end<4000);
+  assert.equal(seen.filter(x=>x==='steer').length,1);
+  assert.equal(seen.filter(x=>x==='answer').length,2);
+  assert.ok(seen.some(x=>x.startsWith('第一条,第二条,第三条')),JSON.stringify(seen));
 });

@@ -318,6 +318,7 @@ export type RestrictedTurn = {
   keepWarm?: boolean;
   promptCacheKey?: string;
   timings?: TurnTimings;
+  // Zero appends a self-contained turn without replacing the verified policy.
   stablePrefix?: number;
   // Opaque host checkpoint. Recovery text can be omitted only on the
   // very next turn of this same, non-compacted native thread.

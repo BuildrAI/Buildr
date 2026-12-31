@@ -21,12 +21,13 @@ export type AssistantPort = {
   lifetime?: AbortSignal;
   reusedTurn?: () => boolean;
   draining?: () => boolean;
-  reviewSignal?: (run: string, timeoutMs: number) => AbortSignal;
+  turnSignal?: (run: string, timeoutMs: number) => AbortSignal;
   onSubmit?: (run: string, claim: () => void) => void;
   subscribe?: AgentOperations['conversations']['subscribe'];
   instance?: string;
   onSteerSupport?: (available:boolean, budget:number) => void;
-  onDecision?: (batch: Event[]) => void;
+  onBatch?: (batch: Event[] | undefined) => void;
+  onAudit?: (active: boolean) => void;
   onReview?: (current: () => boolean, scope?: string) => void;
   onJoin?: (lease: {claim():void; release():void}) => void;
   conversations: Pick<
@@ -272,18 +273,16 @@ export async function generate(
         .digest('hex')
         .slice(0, 32)
     : undefined;
-  // A main-chat turn can be isolated (quote, attachment, selected goal).
-  // Its native totals still replace the previous reading. Background receipt
-  // work and lookup helpers never participate in the main-chat display.
-  const mainChat = thread?.mainChat && metric !== 'check';
+  // Only the native counters for this role. Isolated helpers cannot
+  // replace a long-lived session's reading.
+  const mainChat = thread?.keepWarm || (thread?.mainChat && metric !== 'check');
   let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = mainChat ? { sessionCache: null } : {};
   const started = performance.now();
   // A historical whole-goal review is a single bounded, tool-free turn.
   // Keep ordinary chat, routing and receipt turns on their original deadline.
   const extendedDecision = role === 'decision' && metric === 'check' && !!thread?.receipt && thread.recheck === true;
   const timeoutMs = extendedDecision ? 240_000 : 90_000;
-  const deadline = role === 'decision' && metric === 'check' && thread?.receipt
-    ? port.reviewSignal?.(runId, timeoutMs) : undefined;
+  const deadline = port.turnSignal?.(runId, timeoutMs);
   const text = await requestGeneration(port, {
     ...(port.instance && route.mode === 'restricted'
       ? { restricted: {
@@ -294,7 +293,10 @@ export async function generate(
           ...(extendedDecision && {extendedDecision: true}),
           ...(thread?.keepWarm ? {keepWarm:true} : {}),
           ...(replay ? {replay} : {}),
-          ...(thread?.incremental ? { stablePrefix: prompt.lastIndexOf('\n\n') + 2 } : {}),
+          // A self-contained receipt routing/confirmation turn carries no
+          // reusable policy and must not displace the last planning header.
+          ...(thread?.incremental ? { stablePrefix: metric === 'decision' && thread.receipt
+            ? 0 : prompt.lastIndexOf('\n\n') + 2 } : {}),
         } } : {}),
     onUsage: (value) => {
       const { sessionCache, ...diagnostics } = value;
@@ -313,7 +315,7 @@ export async function generate(
     signal: deadline ?? AbortSignal.timeout(timeoutMs),
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
-  }, port.instance && role === 'decision' && metric === 'check' ? thread?.receipt : undefined, !!port.instance && role==='decision' && thread?.lookup===true);
+  }, port.instance && role === 'decision' ? thread?.receipt : undefined, !!port.instance && role==='decision' && thread?.lookup===true);
   if (!port.reusedTurn?.()) port.windows?.record(metric, { ...usage, timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) } });
   return text;
 }

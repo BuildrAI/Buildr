@@ -1,6 +1,5 @@
-import { openRestrictedSession } from '@buildr-ai/buildr-harness';
 import { createHash } from 'node:crypto';
-import { decisionLoop } from './bot-decision-loop.ts';
+import { sessionQueue } from './bot-decision-loop.ts';
 import { requireThat, type AssistantPort, type Event } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 
@@ -26,16 +25,15 @@ export function planningPort(port: AssistantPort): AssistantPort {
 }
 
 type Generate = AssistantPort['generate'];
-export function botSessions(instance: string, decisions: AssistantStore, signal: AbortSignal) {
-  const decide = decisionLoop(instance, decisions, signal);
-  // Receipts have their own native visibility and never steer user decisions.
-  // Each lane remains FIFO and both still pass through shared account capacity.
-  const check = decisionLoop(instance, decisions, signal);
-  const answer = openRestrictedSession(instance, 'answer', signal);
-  const overlap = openRestrictedSession(instance, 'answer', signal);
-  const report = openRestrictedSession(instance, 'answer', signal);
-  const tails = new Map<ReturnType<typeof openRestrictedSession>, Promise<void>>();
-  function bind(port: AssistantPort, background = false, secondary = false): AssistantPort {
+export function botSessions(instance: string, decisions: AssistantStore, signal: AbortSignal, answers = decisions) {
+  // Three owners. A review uses the decision wire format with a separate
+  // visibility key. Reports share the user's answer thread and queue.
+  const decide = sessionQueue(instance, decisions, signal);
+  const check = sessionQueue(instance, decisions, signal);
+  const answer = sessionQueue(instance, answers, signal, 'answer');
+  function bind(port: AssistantPort, background = false): AssistantPort {
+    let audit = false;
+    let admission: { run: string; start?: () => void } | undefined;
     let scope: string | undefined;
     let join: Parameters<NonNullable<AssistantPort['onJoin']>>[0] | undefined;
     let currentReview: (() => boolean) | undefined;
@@ -69,34 +67,39 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
             .digest('hex')
             .slice(0, 32),
       };
-      if (request.conversationId.startsWith('assistant:decision:'))
-        return (background ? check : decide)({ request: bound, start, batch, canSteer, review: currentReview, budget, scope, join });
-      if (!request.restricted) return start(bound);
-      const session = background ? report : secondary ? overlap : answer;
-      const prior = tails.get(session);
-      const gate = Promise.withResolvers<void>();
-      tails.set(session, gate.promise);
-      try {
-        await prior;
-        signal.throwIfAborted();
-        return await session.startTurn(start, bound);
-      } finally {
-        gate.resolve();
-        if (tails.get(session) === gate.promise) tails.delete(session);
-      }
+      // A stateless fallback owns no native thread. It need not queue behind
+      // a long-running report, and cannot receive an in-turn steer.
+      const isDecision = request.conversationId.startsWith('assistant:decision:');
+      if (!isDecision && !request.restricted) return start(bound);
+      const run = isDecision ? (audit ? check : decide) : answer;
+      const onStart = (notify: () => void) => {
+        if (admission?.run === request.runId) admission.start = notify;
+        else notify();
+      };
+      return run({ request: bound, start, onStart, batch: background ? undefined : batch,
+        canSteer, review: currentReview, budget, scope: audit ? scope : undefined, join: audit ? join : undefined });
     };
     return {
       ...port,
       instance,
       lifetime: signal,
       generate,
+      onSubmit: port.onSubmit && ((run, claim) => {
+        const gate: NonNullable<typeof admission> = { run };
+        admission = gate;
+        port.onSubmit!(run, () => {
+          claim();
+          gate.start?.();
+        });
+      }),
       onSteerSupport: (available, bytes) => {
         budget = bytes;
         canSteer = available;
       },
       onReview: (current, space) => { currentReview = current; scope = space; },
       onJoin: lease => { join = lease; },
-      onDecision: (events) => {
+      onAudit: active => { audit = active; },
+      onBatch: (events) => {
         batch = events;
       },
     };

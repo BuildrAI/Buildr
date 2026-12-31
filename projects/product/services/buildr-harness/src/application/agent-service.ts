@@ -344,7 +344,7 @@ export function createAgentService(options: AgentServiceOptions) {
             (visibility !== undefined && (typeof visibility !== 'string' || !/^[a-f0-9]{64}$/.test(visibility))) ||
             !uuid.test(instance) || !uuid.test(request.runId) || !['answer','decision'].includes(role) ||
             request.conversationId !== `assistant:${role}:${request.runId}` ||
-            steerRun !== undefined && (role !== 'decision' || !uuid.test(steerRun)) ||
+            steerRun !== undefined && !uuid.test(steerRun) ||
             request.imageDataUrl || request.imageDataUrls || typeof request.prompt !== 'string')
           throw new AgentServiceError('agent_session_invalid','受限会话身份或内容无法核实。',409);
         const tier = request.serviceTier ?? model.defaultServiceTier;

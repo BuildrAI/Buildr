@@ -4,14 +4,13 @@ import type { ModelAccess } from '../model-access/application.ts';
 import type { AgentRuntime, RestrictedTurn } from '../contracts.ts';
 import { AgentServiceError } from '../domain/agent-state.ts';
 
-type Binding = { runtime: AgentRuntime; identity: string; model: string; timer?: NodeJS.Timeout; run?: string };
+type Binding = { runtime: AgentRuntime; identity: string; model: string; run?: string };
 export function restrictedSessions(models: ModelAccess, connections: ConnectionApplication) {
   const sessions = new Map<string, Binding>();
   const busy = new Set<string>();
   async function release(key: string, session: Binding) {
     if (sessions.get(key) !== session) return;
     sessions.delete(key);
-    clearTimeout(session.timer);
     models.leases.release(session.identity);
     await connections.releaseGatewayRuntime(session.runtime).catch(() => {});
   }
@@ -25,7 +24,6 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
     if (busy.has(key)) throw new AgentServiceError('agent_session_busy', '受限会话仍在工作。', 409);
     const started = performance.now();
     busy.add(key);
-    clearTimeout(previous?.timer);
     try {
       if (previous?.runtime.closed) await release(key, previous);
       const partition = createHash('sha256').update(key).digest('hex');
@@ -74,15 +72,10 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
       const session = sessions.get(key);
       if (session) {
         delete session.run;
-        sessions.delete(key);
-        sessions.set(key,session);
-        if (!turn.keepWarm) {
-          session.timer = setTimeout(() => void release(key, session), 120000);
-          session.timer.unref();
-        }
-        // Keep a bounded idle pool. Never evict a busy session.
-        const idle = [...sessions].filter(([id]) => !busy.has(id));
-        for (const [id,entry] of idle.slice(0, -12)) void release(id,entry);
+        // A resident thread belongs to this application lifetime, regardless
+        // of idleness or how many other assistants have done work. A one-off
+        // authorization is never cached after its turn.
+        if (!turn.keepWarm) await release(key, session);
       }
     }
   }
@@ -93,7 +86,6 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
       for (const [key, session] of sessions) if (JSON.parse(key)[1] === instance && !busy.has(key)) await release(key, session);
     },
     close() {
-      for (const s of sessions.values()) clearTimeout(s.timer);
       sessions.clear();
     },
   };

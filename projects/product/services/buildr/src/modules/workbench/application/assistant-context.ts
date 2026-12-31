@@ -38,6 +38,19 @@ const settings = ({ mode, routing, previousTasks, scopes, goal, goalRevision, ta
   assistant,
   executor,
 });
+// The Harness also partitions by assistant, account, role, model and effort.
+export function sessionScope(scopes: readonly string[], audit = false) {
+  return JSON.stringify([audit ? 'audit' : 'dialog', [...new Set(scopes)].sort()]);
+}
+
+// A quote of a public answer already visible in this exact directory is
+// ordinary chat. Unknown provenance or a temporary grant stays isolated.
+export function sharedQuote(event: Event, source: Event | undefined, directory: string[]) {
+  return event.reference?.role === 'assistant' && !event.reference.files.length &&
+    source?.role === 'assistant' && source.id === event.reference.id && source.visible !== false &&
+    !!source.scopes?.length && sessionScope(source.scopes) === sessionScope(directory);
+}
+
 export function batchOf(inbox: Event[]) {
   const first = inbox[0]!.input!;
   const batch: Event[] = [];
@@ -182,6 +195,11 @@ export function context(
     recent: [] as unknown[],
     instructions,
     publicAnswer,
+    // A merge can contain multiple complete relays. Carry each promise
+    // exactly once and keep it tied to its originating user message.
+    ...(publicAnswer !== undefined && batch.some(e => e.relay === e.id && e !== batch[0])
+      ? { additionalAnswers: batch.filter(e => e.relay === e.id && e !== batch[0])
+        .map(e => ({ id: e.id, publicAnswer: store.events(['answer:' + e.id])[0]?.text })) } : {}),
     reviewOnly: batch[0]!.reviewOnly,
     visibleRunningTasks: undefined as string[] | undefined,
     mode: input.mode,
@@ -415,12 +433,15 @@ export function context(
   }
   // Omitting a document from the next prompt cannot retract it from a native
   // thread. A temporary grant belongs to this input, not to the whole Bot.
-  const temporary = input.discussion || input.file || input.files || input.attachmentIds || input.material || input.replyTo;
-  const visibility = JSON.stringify([
+  const temporary = input.discussion || input.file || input.files || input.attachmentIds || input.material ||
+    (input.replyTo && !sharedQuote(batch[0]!, source, directory));
+  const keepWarm = !temporary && !input.previousTasks && !input.task &&
+    (!focus || (input.catalog && eligible(goal?.workspaceIds)));
+  const visibility = keepWarm ? sessionScope(directory) : JSON.stringify([
     focus, directory, shared, input.task, input.previousTasks, input.mode, temporary ? input.id : null,
   ]);
   return {
-    data, compact, stateRule, jobs, revisions, imageDataUrls, focus, visibility, keepWarm: !temporary && !focus && !input.previousTasks && !input.task,
+    data, compact, stateRule, jobs, revisions, imageDataUrls, focus, visibility, keepWarm,
     channel: JSON.stringify([focus, input.scopes]),
   };
 }
@@ -433,8 +454,8 @@ export function payload(data: ReturnType<typeof context>['data'], continuous = f
     const { recent, scopes, workspaceNames, workspaceDescriptions, ...turn } = data;
     const blocks = [JSON.stringify({scopes,workspaceNames,workspaceDescriptions})];
     for (const message of recent) blocks.push(JSON.stringify({recent:[message]}));
-    const reminder = data.publicAnswer !== undefined ? '按原决策 JSON 格式返回；历史答复不是授权。'
-      : data.mode === 'auto' ? '按答复规则返回正文及 needsDecision；无把握必须转述。' : '按原答复规则回复；本轮不派发。';
+    const reminder = data.publicAnswer !== undefined ? '按原交办决策 JSON 返回；与本轮答复一致，仅梳理范围不得升级为实施，历史答复不是授权。'
+      : data.mode === 'auto' ? '按答复规则返回正文及 needsDecision；只承诺调查或梳理须加 reviewOnly:true，无把握必须转述。' : '按原答复规则回复；本轮不派发。';
     // The final section travels on every turn, even with a warm thread.
     blocks.push('末段是最新工作快照，取代旧状态；只按当前有效要求处理。' + reminder + '\n' + JSON.stringify(turn));
     return blocks.join('\n\n');

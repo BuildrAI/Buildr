@@ -226,7 +226,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     recordMetric(event: Metric) {
       use(true, db => {
         const at = Date.now();
-        if (event.kind === 'call' && event.role !== 'check' && event.usage.sessionCache !== undefined) {
+        if (event.kind === 'call' && event.usage.sessionCache !== undefined) {
           // Keep the two readings atomic. Older snapshots contain just the cache pair or null.
           const snapshot = event.role === 'answer' && event.usage.sessionWindow
             ? { cache: event.usage.sessionCache, context: event.usage.sessionWindow }
@@ -240,7 +240,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     },
     cacheTotals() {
       return use(false, db => {
-        const totals: Record<'answer' | 'decision', CacheSnapshot> & { context?: SessionWindow } = { answer: null, decision: null };
+        const totals: Record<'answer' | 'decision', CacheSnapshot> & { context?: SessionWindow; check?: CacheSnapshot } = { answer: null, decision: null };
         db.exec('BEGIN');
         if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_session_cache'").get()) {
           for (const row of db.prepare('SELECT role,body FROM assistant_session_cache').iterate()) {
@@ -250,7 +250,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
                 totals.answer = value.cache;
                 totals.context = value.context;
               } else totals.answer = value;
-            } else if (row.role === 'decision') totals.decision = decode<CacheSnapshot>(row);
+            } else if (row.role === 'decision' || row.role === 'check') totals[row.role] = decode<CacheSnapshot>(row);
           }
         }
         return totals;

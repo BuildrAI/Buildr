@@ -1,5 +1,5 @@
 type Totals = { input: number; cached: number } | null;
-export type CacheTotals = { answer: Totals; decision: Totals };
+export type CacheTotals = { answer: Totals; decision: Totals; check?: Totals };
 
 function formatRate(percent: number) {
   if (percent > 0 && percent < 0.1) return '<0.1%';
@@ -26,5 +26,6 @@ export function cacheRows(totals?: CacheTotals | null) {
   return [
     { role: '答复', ...summarize(totals?.answer, totals === undefined) },
     { role: '决策', ...summarize(totals?.decision, totals === undefined) },
+    { role: '复核', ...summarize(totals ? totals.check ?? null : undefined, totals === undefined) },
   ];
 }
