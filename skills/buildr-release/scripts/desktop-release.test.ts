@@ -1,3 +1,4 @@
+import { admissionBody, verifyDesktopPR } from './desktop-admission.ts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -63,7 +64,13 @@ function fixture(t: TestContext) {
   const tags = new Set<string>();
   const writes: string[] = [];
   const downloads: string[] = [];
-  const state = { draft: '', timeout: '', corrupt: '', extra: '', dirty: false };
+  const state = {
+    draft: '',
+    timeout: '',
+    corrupt: '',
+    extra: '',
+    dirty: false,
+  };
   function run(command: string, args: string[]) {
     if (command === 'git') {
       if (args[0] === 'remote') return 'https://github.com/BuildrAI/Buildr.git';
@@ -90,7 +97,10 @@ function fixture(t: TestContext) {
       );
       assert.equal(args[args.indexOf('--target') + 1], commit);
       assert.ok(args.includes('--prerelease') && args.includes('--latest=false'));
-      assert.match(args[args.indexOf('--notes') + 1], /^## 更新内容\n\n- 重新打开对话时恢复草稿。\n\n## 安装与校验/);
+      assert.match(
+        args[args.indexOf('--notes') + 1],
+        /^## 更新内容\n\n- 重新打开对话时恢复草稿。\n\n## 安装与校验/,
+      );
       assert.ok(!tags.has(tag));
       tags.add(tag);
       if (state.timeout === tag) throw Error('timeout');
@@ -117,12 +127,29 @@ function fixture(t: TestContext) {
   const both = ['--arch=both', 'publish', commit, hash('arm64'), hash('x64'), notes];
   const publish = () => release(both, root, run);
   const readback = () => release(['--arch=both', 'readback', commit, hash('arm64'), hash('x64')], root, run);
-  return { root, pair, prepare, notes, files, run, tags, state, writes, downloads, both, publish, readback };
+  return {
+    root,
+    pair,
+    prepare,
+    notes,
+    files,
+    run,
+    tags,
+    state,
+    writes,
+    downloads,
+    both,
+    publish,
+    readback,
+  };
 }
 
 test('旧 Apple 芯片调用不扩大范围；显式 Intel 单发仍校验平台、授权和标签', (t) => {
   const f = fixture(t);
-  f.prepare('arm64', { platform: undefined, applicationPayloadDigest: undefined });
+  f.prepare('arm64', {
+    platform: undefined,
+    applicationPayloadDigest: undefined,
+  });
   assert.partialDeepStrictEqual(
     release([], f.root, () => assert.fail()),
     { tag: apple, sha: hash('arm64') },
@@ -238,7 +265,14 @@ test('三端仅创建一个发布，回读所有 11 项；Windows 篡改或错�
   fs.mkdirSync(dir);
   const exe = 'Buildr-1.2.3-windows-x64-Setup.exe',
     sha256 = hash('win');
-  const item = { repo: 'BuildrAI/Buildr', platform: 'win32-x64', version, asset: exe, sha256, size: 3 };
+  const item = {
+    repo: 'BuildrAI/Buildr',
+    platform: 'win32-x64',
+    version,
+    asset: exe,
+    sha256,
+    size: 3,
+  };
   const signature = sign(null, Buffer.from(JSON.stringify(item)), f.pair.privateKey).toString('base64');
   const files = [exe, 'SHA256SUMS-windows-x64', 'desktop-update-windows-x64.json'];
   ['win', sha256 + '  ' + exe + '\n', JSON.stringify({ ...item, signature })].forEach((s, i) =>
@@ -257,7 +291,45 @@ test('三端仅创建一个发布，回读所有 11 项；Windows 篡改或错�
   const filesByPath = [a, b, { dir, assets: files }].flatMap((p) =>
     p.assets.map((file) => path.join(p.dir, file)),
   );
+  const base = 'b'.repeat(40),
+    merged = 'c'.repeat(40);
+  const trusted = receipt.publicKey;
+  const evidence = {
+    version,
+    commit,
+    hashes: [hash('arm64'), hash('x64'), sha256],
+    payload: receipt.applicationPayloadDigest,
+  };
+  const body = admissionBody(
+    evidence,
+    base,
+    Buffer.from(f.pair.privateKey.export({ type: 'pkcs8', format: 'pem' })),
+    trusted,
+  );
+  const repo = { full_name: 'BuildrAI/Buildr' };
+  const pr = {
+    number: 12,
+    base: { sha: base, ref: 'main', repo },
+    head: { sha: commit, ref: `release/desktop-v${version}-${commit}`, repo },
+    body,
+    merged: true,
+    merge_commit_sha: merged,
+  };
+  let drift = '',
+    tip = merged;
   const run = (cmd: string, args: string[]) => {
+    if (cmd === 'gh' && args[0] === 'api' && args.at(-1)?.endsWith('/pulls/12')) return JSON.stringify(pr);
+    if (cmd === 'git') {
+      if (args[0] === 'show') return JSON.stringify({ version });
+      if (args[0] === 'rev-parse' && args[1] !== 'HEAD') return args[1].endsWith('^2') ? commit : base;
+      if (args[0] === 'merge-base') return '';
+
+      if (args[0] === 'diff') {
+        if (drift === (args.at(-1)?.startsWith(':') ? 'code' : 'ledger')) throw Error('tree mismatch');
+        return '';
+      }
+      if (args[0] === 'ls-remote' && args[1] === 'origin') return `${tip}\trefs/heads/main`;
+    }
     if (cmd !== 'gh' || args[0] !== 'release') return f.run(cmd, args);
     assert.equal(args[2], apple);
     if (args[1] === 'create') {
@@ -279,8 +351,8 @@ test('三端仅创建一个发布，回读所有 11 项；Windows 篡改或错�
     }
     return '';
   };
-  const args = ['--arch=all', 'publish', commit, hash('arm64'), hash('x64'), sha256, f.notes];
-  const publish = () => release(args, f.root, run);
+  const args = ['--arch=all', 'publish', commit, hash('arm64'), hash('x64'), sha256, f.notes, '12'];
+  const publish = () => release(args, f.root, run, trusted);
   save({ commit: 'b'.repeat(40) });
   assert.throws(publish, /三端/);
   save();
@@ -293,13 +365,50 @@ test('三端仅创建一个发布，回读所有 11 项；Windows 篡改或错�
         args.map((v) => (v === sha256 ? 'wrong' : v)),
         f.root,
         run,
+        trusted,
       ),
     /授权/,
   );
+  verifyDesktopPR(pr, run, undefined, trusted);
+  const carrier = 'd'.repeat(40);
+  const carried = { ...pr, head: { ...pr.head, sha: carrier } };
+  const carrierRun = (cmd: string, a: string[]) => {
+    if (a[0] === 'show' && a[1] === '-s') return `${commit} ${base}`;
+    if (a[0] === 'rev-parse' && a[1] === 'HEAD') return carrier;
+    return run(cmd, a);
+  };
+  verifyDesktopPR(carried, carrierRun, undefined, trusted);
+  assert.throws(
+    () =>
+      verifyDesktopPR(
+        carried,
+        (cmd, a) => (a[0] === 'show' ? 'wrong' : carrierRun(cmd, a)),
+        undefined,
+        trusted,
+      ),
+    /父级/,
+  );
+  assert.throws(
+    () => verifyDesktopPR({ ...pr, body: body.replace(commit, base) }, run, undefined, trusted),
+    /签名/,
+  );
+  assert.throws(
+    () => verifyDesktopPR({ ...pr, head: { ...pr.head, ref: 'dev' } }, run, undefined, trusted),
+    /冻结/,
+  );
+  assert.throws(() => release(args.slice(0, -1), f.root, run, trusted), /merged-pr/);
+  pr.merged = false;
+  assert.throws(publish, /未按冻结/);
+  pr.merged = true;
+  tip = base;
+  assert.throws(publish, /远端 main/);
+  tip = merged;
+  for (drift of ['code', 'ledger']) assert.throws(publish, /tree mismatch/);
+  drift = '';
   assert.equal(f.writes.length, 0);
   publish();
   assert.throws(publish, /冲突/);
-  release(['--arch=all', 'readback', ...args.slice(2, -1)], f.root, run);
+  release(['--arch=all', 'readback', ...args.slice(2, -2)], f.root, run);
   assert.deepEqual(f.writes, [apple]);
   assert.deepEqual(f.downloads, [apple, apple]);
   assert.equal(filesByPath.length, 11);

@@ -4,7 +4,9 @@
 
 默认只向 BuildrAI/Buildr 的同一条 GitHub Pre-release 发布三份安装包：Apple 芯片 DMG、Intel DMG、Windows x64 Setup。公开可下载，不设 Latest，不发 npm 或插件。准备和验证不等于公开授权。
 
-1. 核对 GitHub 账号、目标仓库、版本、标签和草稿。同步 Desktop package.json 与锁文件的版本，不改 CLI。确认干净固定提交已在目标仓库、源码可公开。统一标签为 desktop-v<版本>，若已存在同版独立 Intel 标签也停止，不覆盖。
+`dev` 是开发集成分支，`main` 是最近公开发布对应的源码主线，Release Tag 指向准确制包提交，不是随后移动的分支头。主线采用与公开是两次独立写入，分别核对授权。合入后尚未公开时明确报告主线暂时领先，保留原包，先查远端再接续。
+
+1. 核对 GitHub 账号、目标仓库、版本、标签和草稿。同步 Desktop package.json 与锁文件的版本，不改 CLI。刷新 origin/dev 和 origin/main，冻结 dev 的完整提交 COMMIT 与主线基点 MAIN，在独立干净检出确认源码可公开。不得随 dev 前进重新选版。统一标签为 desktop-v<版本>，若已存在同版独立 Intel 标签也停止，不覆盖。
 
    **准备共同说明 `NOTES_FILE`**：从已公开的上一桌面版（含 Pre-release，排除草稿，不用 GitHub Latest、CLI 版本或用户本机版本）解析标签对应的准确提交。按本次平台核对基线；历史分端时分别比较。用 `git log --oneline "$PREVIOUS..$COMMIT"` 找候选，再用 `git diff --stat "$PREVIOUS" "$COMMIT"` 及相关实现、测试核实最终差异；基线不清先查发布记录，不猜。合并同类项，剔除已撤回、仅内部重构、制包与安装信息。按影响选 1–5 条，一行 `- ` 加最多 72 字纯文本，写清场景和实际结果，限定平台差异。如「重新打开深度讨论时，会恢复上次没发出的草稿。」不要写「优化体验」或复制提交标题。没有可证实变化时说明情况，不凑数。授权前逐条对照差异并预览；标题和安装段由脚本添加，发布后回读正文核对分区与原稿。
 
@@ -13,7 +15,22 @@
 
 ```sh
 node skills/buildr-release/scripts/desktop-release.ts --arch=all check
-node skills/buildr-release/scripts/desktop-release.ts --arch=all publish "$COMMIT" "$ARM64_SHA256" "$X64_SHA256" "$WINDOWS_SHA256" "$NOTES_FILE"
+```
+
+### 三端发布 PR 与公开
+
+验包通过后在独立签名环境用同一发行密钥从标准输入签署准入声明，正文文件放在检出之外。签名绑定仓库、版本、冻结提交、主线基点、载荷和三包摘要。签名前核对实际验证与授权，不以签名代替验包。
+
+```sh
+node skills/buildr-release/scripts/desktop-release.ts --arch=all attest "$COMMIT" "$ARM64_SHA256" "$X64_SHA256" "$WINDOWS_SHA256" "$MAIN" < "$PRIVATE_KEY_FILE" > "$PR_BODY"
+```
+
+核对同库 `release/desktop-v<版本>-<完整 COMMIT>` 尚未占用后，按授权从冻结提交创建该分支。严格保护要求包含基点：若 MAIN 不是 COMMIT 的祖先，在独立发布分支从 COMMIT 执行 `git merge --no-ff --no-edit "$MAIN"`，只允许双亲依次为 COMMIT、MAIN，冲突即停。推送前比较 PR 头与 COMMIT 的全树（仅排除下述清单），再核对清单与 MAIN 完全一致。只推核实的 PR 头，以签署的两行正文向 main 提 PR。已有请求精确匹配才接续。检查 Candidate gate、审批、基点和头提交，按准确 head 通过受保护 PR 保留双亲合并，不压缩、不变基、不管理员绕过。仅允许 `skills/buildr-release/scripts/harness-release-admissions.json` 保持原 main 内容；该文件不参与桌面制包。核对完整合并树，冲突、保护不满足或基点漂移即停。制包输入变动要重新冻结、制包、验包、签署及确认授权，不复用旧包证明。
+
+合入后刷新远端引用，在原冻结检出核对远端 main、PR 编号 PR_NUMBER、双亲及完整树。标签仍指向 COMMIT。历史补同步只检查已公开标签和资产，保留原准入；旧检查器不支持时单独处理，不调用 publish、不移动标签。历史回读不要求 main 仍停在旧版本。
+
+```sh
+node skills/buildr-release/scripts/desktop-release.ts --arch=all publish "$COMMIT" "$ARM64_SHA256" "$X64_SHA256" "$WINDOWS_SHA256" "$NOTES_FILE" "$PR_NUMBER"
 node skills/buildr-release/scripts/desktop-release.ts --arch=all readback "$COMMIT" "$ARM64_SHA256" "$X64_SHA256" "$WINDOWS_SHA256"
 ```
 

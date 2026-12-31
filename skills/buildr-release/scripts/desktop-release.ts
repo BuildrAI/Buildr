@@ -1,3 +1,4 @@
+import { admissionBody, requireAdoption, key } from './desktop-admission.ts';
 import { releaseBody } from '../../../projects/product/services/buildr-desktop/release-notes.ts';
 import { authenticate } from '../../../projects/product/services/buildr-desktop/feed.ts';
 import {
@@ -14,7 +15,11 @@ const repo = 'BuildrAI/Buildr';
 const root = path.resolve(import.meta.dirname, '../../..');
 const desktop = path.join(root, 'projects/product/services/buildr-desktop');
 const run = (command: string, args: string[]) =>
-  execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+  execFileSync(command, args, {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  }).trim();
 const json = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 function digestOf(file: string) {
@@ -63,7 +68,7 @@ function candidate(base: string, version: string, arch: DesktopArch, paired: boo
   return { arch, dir, tag, sums, receipt, assets, verify, sha };
 }
 
-export function release(args: string[], base = desktop, invoke = run) {
+export function release(args: string[], base = desktop, invoke = run, trustedKey = key) {
   // The skill opts into both explicitly. Never reinterpret a legacy single-package approval.
   const explicit = args[0]?.startsWith('--arch=');
   const selected = explicit ? args[0].slice(7) : 'arm64';
@@ -78,11 +83,12 @@ export function release(args: string[], base = desktop, invoke = run) {
   const [action = 'check', commit, ...rest] = args;
   if (!(
     (action === 'check' && args.length <= 1) ||
-    (action === 'publish' && rest.length === arches.length + 1) ||
+    (all && action === 'attest' && rest.length === 4) ||
+    (action === 'publish' && rest.length === arches.length + (all ? 2 : 1)) ||
     (action === 'readback' && rest.length === arches.length)
   ))
     throw Error(
-      '[--arch=arm64|x64|both|all] check | publish <commit> <sha256> [<x64-sha256> [<windows-sha256>]] <notes> | readback <commit> <sha256> [<x64-sha256> [<windows-sha256>]]',
+      '[--arch=arm64|x64|both|all] check | publish <commit> <sha256> [<x64-sha256> [<windows-sha256>]] <notes> [<merged-pr-number for all>] | --arch=all attest <commit> <arm64> <x64> <windows> <main> | readback <commit> <sha256> [<x64-sha256> [<windows-sha256>]]',
     );
   const { version } = json(path.join(base, 'package.json'));
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('桌面版本无效');
@@ -183,12 +189,28 @@ export function release(args: string[], base = desktop, invoke = run) {
 
   if (all) {
     const first = packages[0];
+    const evidence = {
+      version,
+      commit,
+      hashes: results.map((r) => r.sha),
+      payload: first.receipt.applicationPayloadDigest,
+    };
+    if (action !== 'readback' && first.receipt.publicKey.trim() !== trustedKey.trim())
+      throw Error('更新公钥与主线准入公钥不符');
+    if (action === 'attest') {
+      preflight(packages.slice(0, 2));
+      if (invoke('git', ['ls-remote', 'origin', 'refs/heads/main']) !== `${rest[3]}\trefs/heads/main`)
+        throw Error('main 基点已变化');
+      invoke('git', ['merge-base', '--is-ancestor', commit, 'refs/remotes/origin/dev']);
+      return admissionBody(evidence, rest[3], fs.readFileSync(0), trustedKey);
+    }
     const assets = packages.flatMap((p) => p.assets);
     if (new Set(assets).size !== assets.length) throw Error('安装包名称冲突');
     if (action === 'publish') {
       const changes = releaseBody(fs.readFileSync(rest[3], 'utf8'));
       preflight(packages.slice(0, 2));
       for (const p of packages) p.verify(p.dir);
+      requireAdoption(invoke, evidence, rest[4], trustedKey);
       try {
         gh(
           'create',
