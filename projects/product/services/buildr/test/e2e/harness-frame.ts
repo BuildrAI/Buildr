@@ -141,7 +141,7 @@ try{
     await landing.locator(`[data-workspace-navigation="${key}"]:visible`).click();
   };
   await showNavigation(landing);
-  await landing.locator('.product-workspaces').click();
+  await landing.locator('.product-workspaces').filter({hasText: /^工作空间$/}).click();
   const management = landing.getByRole('main',{name:'工作空间管理'});
   await management.locator('.wm-row').first().waitFor();
   assert.equal(await management.locator('a.workspace-card-main').count(),0);

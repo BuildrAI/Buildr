@@ -251,7 +251,15 @@
   max-width: 27%;
 }
 .bot-task-recheck { display: contents; }
-.bot-task-recheck .ant-btn { flex: none; }
+/* Conversation headers size their other buttons for icons only. */
+.bot-task-heading .bot-task-recheck .ant-btn {
+  flex: none;
+  width: auto;
+  height: 24px;
+  padding-inline: 7px;
+  font-size: var(--font-size-secondary);
+}
+.bot-task-heading .bot-task-recheck .ant-btn:enabled { color: var(--soft-primary); }
 @container task-heading (max-width: 460px) {
   .bot-task-heading .bot-task-goal span:last-child { display: none; }
   .bot-task-heading .bot-task-goal { flex: none; padding: 6px; }
