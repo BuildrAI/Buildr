@@ -22,7 +22,8 @@ function serviceTiers(row:ProtocolJson,efforts:ModelOffering['reasoningEfforts']
 }
 export interface CodexProviderOptions { owner?: {request(path:string,init?:RequestInit):Promise<Response>;inspect():Promise<import("../../contracts.ts").AccountObservation>;identity():Promise<string>}; clientVersion?: () => Promise<string | undefined> | string | undefined; fetch?: typeof fetch; callbackPort?: number; loginTimeoutMs?: number; }
 /** Explicit model-account login. Never reads ~/.codex or the desktop credential store. */
-export function createCodexModelProvider(options: CodexProviderOptions = {}): ModelProvider { return { id: options.owner?'native-codex':'codex', ...(options.owner?{connectionId:'codex'}:{singleton:true}), label: 'Codex / ChatGPT', authentication: { type: 'oauth', label: 'ChatGPT 账号' }, group: { id: 'chatgpt', label: 'ChatGPT' }, modeLabel: '订阅', sharing: { kind: 'gateway' }, inference: 'gateway', presentation: { vendorLabel: 'OpenAI', sourceLabel: 'ChatGPT', quotaLabel: 'ChatGPT' }, async open(input) { return new CodexRuntime(new PrivateAccount(input.configRoot), options); } }; }
+export const codexTransportMetadata = ['codex.response.metadata', 'response.metadata', 'codex.rate_limits'] as const;
+export function createCodexModelProvider(options: CodexProviderOptions = {}): ModelProvider { return { transportMetadata: codexTransportMetadata, id: options.owner?'native-codex':'codex', ...(options.owner?{connectionId:'codex'}:{singleton:true}), label: 'Codex / ChatGPT', authentication: { type: 'oauth', label: 'ChatGPT 账号' }, group: { id: 'chatgpt', label: 'ChatGPT' }, modeLabel: '订阅', sharing: { kind: 'gateway' }, inference: 'gateway', presentation: { vendorLabel: 'OpenAI', sourceLabel: 'ChatGPT', quotaLabel: 'ChatGPT' }, async open(input) { return new CodexRuntime(new PrivateAccount(input.configRoot), options); } }; }
 class CodexRuntime implements ModelProviderRuntime {
   readonly protocol = 'responses' as const;
   private account: PrivateAccount; private options: CodexProviderOptions; private fetch: typeof fetch;
@@ -65,7 +66,31 @@ class CodexRuntime implements ModelProviderRuntime {
         const data = record(await response.json()), limits = record(data.rate_limit), windows = [record(limits.primary_window), record(limits.secondary_window)];
         const reported = windows.flatMap((window,index) => typeof window.used_percent === 'number' && window.used_percent >= 0 && window.used_percent <= 100 ? [{ id:index===0?'primary':'secondary',label:window.limit_window_seconds===604800?'每周窗口':window.limit_window_seconds===86400?'每日窗口':index===0?'主要窗口':'次要窗口',limitWindowSeconds:typeof window.limit_window_seconds==='number'?window.limit_window_seconds:undefined,remaining: 100 - window.used_percent, reset: typeof window.reset_at === 'number' ? window.reset_at : undefined }] : []);
         const tightest = [...reported].sort((a, b) => a.remaining - b.remaining)[0];
-        if (tightest) quota = { available: true, planLabel:string(data.plan_type), windows:reported.map(window=>({id:window.id,label:window.label,remainingPercent:window.remaining,limitWindowSeconds:window.limitWindowSeconds,...(window.reset?{resetsAt:new Date(window.reset*1000).toISOString()}:{})})), observedAt: new Date().toISOString(), remainingPercent: tightest.remaining, ...(tightest.reset ? { resetsAt: new Date(tightest.reset * 1000).toISOString() } : {}), summary: 'ChatGPT 套餐上游报告额度' };
+        const credits = record(data.credits);
+        const balance = typeof credits.balance === 'number' ? String(credits.balance) : string(credits.balance);
+        const hasBalance = balance !== undefined && /^-?\d+(?:\.\d+)?$/.test(balance) && Number.isFinite(Number(balance));
+        // rate_limit describes the included plan. Paid overage has its own eligibility and caps.
+        const planAllowed = typeof limits.allowed === 'boolean' ? limits.allowed
+          : typeof limits.limit_reached === 'boolean' ? !limits.limit_reached : undefined;
+        const canUseCredits = (credits.has_credits === true || credits.unlimited === true)
+          && credits.overage_limit_reached !== true && record(data.spend_control).reached !== true;
+        const usageAllowed = planAllowed === false ? canUseCredits : planAllowed;
+        if (tightest || hasBalance || usageAllowed !== undefined) {
+          quota = {
+            available: true, planLabel: string(data.plan_type), observedAt: new Date().toISOString(),
+            summary: 'ChatGPT 上游报告额度',
+            ...(usageAllowed !== undefined ? { usageAllowed } : {}),
+            ...(hasBalance ? { balances: [{ currency: 'Credits', total: balance }] } : {}),
+            ...(tightest ? {
+              remainingPercent: tightest.remaining,
+              ...(tightest.reset ? { resetsAt: new Date(tightest.reset * 1000).toISOString() } : {}),
+              windows: reported.map(({ id, label, remaining, limitWindowSeconds, reset }) => ({
+                id, label, remainingPercent: remaining, limitWindowSeconds,
+                ...(reset ? { resetsAt: new Date(reset * 1000).toISOString() } : {}),
+              })),
+            } : {}),
+          };
+        }
       } else await response.body?.cancel();
     } catch { /* Quota observation cannot invalidate an otherwise usable source. */ }
     return quota;
@@ -112,12 +137,31 @@ class CodexRuntime implements ModelProviderRuntime {
   async infer(input: ProviderInferenceInput): Promise<Response> {
     if (!this.catalog.has(input.modelId)) await this.inspect(); if (!this.catalog.has(input.modelId)) return Response.json({ error: { code: 'model_not_available' } }, { status: 404 });
     const body = codexBody(input.body, input.modelId);
+    const affinity = input.context.promptCacheKey;
+    const cacheKey = typeof affinity === 'string' && /^[a-f0-9]{32}$/.test(affinity) ? affinity : undefined;
+    if (cacheKey) {
+      body.prompt_cache_key = cacheKey;
+      // Preserve complete background blocks as separate Responses items. The
+      // final item alone carries the current request and any attached images.
+      const items = Array.isArray(body.input) ? body.input : [];
+      const item = record(items[0]);
+      const parts = Array.isArray(item.content) ? item.content : [];
+      const first = record(parts[0]);
+      // A native thread replays its original first item on later turns. Do not
+      // split it only on the first request, breaking the provider prefix.
+      if (!input.context.conversationId.startsWith('restricted:') && items.length === 1 && item.role === 'user' && first.type === 'input_text' && typeof first.text === 'string') {
+        const blocks = first.text.split('\n\n');
+        if (blocks.length > 1 && blocks.length <= 128) body.input = blocks.map((text,index) => ({
+          role:'user', content:[{type:'input_text',text}, ...(index === blocks.length-1 ? parts.slice(1) : [])],
+        }));
+      }
+    }
     // Standard must explicitly clear a previous/native fast choice. The gateway
     // has already replaced caller-supplied tiers with this lease's bound tier.
     const tier=string(body.service_tier);
     if(tier&&tier!=='default'&&!this.catalog.get(input.modelId)?.serviceTiers?.some(value=>value.id===tier))return Response.json({error:{code:'model_tier_unavailable'}},{status:400});
     if(tier==='default')delete body.service_tier;
-    const response = await this.request('/codex/responses', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', 'x-codex-routing-hint': `model=${input.modelId}`, 'session_id': input.context.conversationId }, body: JSON.stringify(body) }, input.signal);
+    const response = await this.request('/codex/responses', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', 'x-codex-routing-hint': `model=${input.modelId}`, 'session_id': cacheKey ?? input.context.conversationId }, body: JSON.stringify(body) }, input.signal);
     if (!response.ok) { await response.body?.cancel(); return Response.json({ error: { code: response.status === 401 ? 'model_codex_login_expired' : 'model_codex_upstream_failed' } }, { status: response.status }); }
     if (input.body.stream === true) {
       if (response.headers.has('content-type')) return response;

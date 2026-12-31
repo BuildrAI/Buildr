@@ -12,15 +12,15 @@ test('document content checks retain bytes without parsing and reject false bina
  }
  for(const type of ['application/pdf','application/msword',documentExtensions.docx!]) assert.throws(()=>content(type,'not a document'),{code:'agent_document_invalid'});
  assert.throws(()=>content('application/pdf',''),{code:'agent_document_invalid'});
- assert.throws(()=>content('text/plain',Buffer.alloc(32*1024*1024+1)),{code:'agent_document_invalid'});
+ assert.throws(()=>content('text/plain',Buffer.alloc(100*1024*1024+1,65)),{code:'agent_document_invalid'});
  assert.throws(()=>content('application/javascript','run()'),{code:'agent_document_invalid'});
  for(const name of ['../bad.pdf','bad\n.pdf','a/b.txt'])assert.throws(()=>attachmentName(name),{code:'agent_attachment_invalid'});
  assert.equal(attachmentName('合同.pdf'),'合同.pdf');
 });
 
-test('send input accepts nine attachments but rejects ten with all transport schemas aligned',()=>{
+test('send input accepts 20 attachments but rejects 21 with all transport schemas aligned',()=>{
  const base={expectedRevision:'version',connectionId:'local',text:''};
- assert.equal(normalizeSendDraft({...base,attachmentIds:Array.from({length:9},(_,i)=>String(i))}).attachmentIds!.length,9);
- assert.throws(()=>normalizeSendDraft({...base,attachmentIds:Array.from({length:10},(_,i)=>String(i))}),{code:'agent_attachments_invalid'});
+ assert.equal(normalizeSendDraft({...base,attachmentIds:Array.from({length:20},(_,i)=>String(i))}).attachmentIds!.length,20);
+ assert.throws(()=>normalizeSendDraft({...base,attachmentIds:Array.from({length:21},(_,i)=>String(i))}),{code:'agent_attachments_invalid'});
  assert.ok(JSON.stringify(AGENT_OPERATION_SCHEMAS).includes('application/pdf'));
 });

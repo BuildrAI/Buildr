@@ -11,7 +11,7 @@ import { createAgentService } from '../../src/index.ts';
 import { AgentServiceError } from '../../src/domain/agent-state.ts';
 import type { AgentExecutor, AgentRuntime } from '../../src/contracts.ts';
 import { ConversationRepository } from '../../src/persistence/conversation-repository.ts';
-import { fake, fixture, connected, waitUntil, send, gatewayProviders, sharedAccount, sendWithAccount, continueDraft } from '../support/conversations-fixture.ts';
+import { builtinDescriptors, fake, fixture, connected, waitUntil, send, gatewayProviders, sharedAccount, sendWithAccount, continueDraft } from '../support/conversations-fixture.ts';
 
 test('Qoder expired preparation retains the account-switch action for native and shared models', async () => {
   const native=fake('qoder'),open=native.executor.open;
@@ -703,6 +703,80 @@ test('Harness system prompt has durable defaults, optimistic concurrency and val
   assert.equal(changed.body.enabled,false);assert.equal(writes,1);
 });
 
+for (const provider of ['claude-code','qoder','qoder-cn','dsh','antigravity','codex']) {
+  test(`Harness prompt refresh: ${provider} uses latest settings without confirmation`, async t => {
+    const native = fake();
+    native.executor.descriptor.runtimeTraits = builtinDescriptors.get(provider)!.runtimeTraits;
+    native.executor.descriptor.capabilities.systemPrompt = {append:true};
+    const f = fixture([native.executor]); t.after(()=>f.close());
+    await connected(f.service,'local');
+    const chat = await f.service.conversations.create('workspace-one',{});
+    const turn = async (text:string) => {
+      const {revision} = f.service.conversations.read('workspace-one',chat.id);
+      const {run} = f.service.conversations.send('workspace-one',chat.id,{
+        expectedRevision:revision, connectionId:'local', text, clientRequestId:randomUUID(),
+      });
+      return waitUntil(()=>f.service.conversations.read('workspace-one',chat.id),v=>v.run?.id===run.id && v.run.status==='completed');
+    };
+    const first = await turn('first');
+    const save = (text:string, enabled=true) => f.service.systemPrompt.save({expectedRevision:f.service.systemPrompt.read().revision,enabled,text});
+    save('skipped-in-between');
+    const latest = save('use-new-instructions');
+    const next = await turn('second');
+    assert.equal(next.run!.systemPrompt!.revision,latest.revision);
+    assert.ok(native.opens.at(-1)!.interaction!.instructions.endsWith(latest.text));
+    assert.ok(!native.opens.some(open=>open.interaction?.instructions.includes('skipped-in-between')));
+    assert.equal(next.run!.participantId===first.run!.participantId,provider!=='codex');
+    await turn('same');
+    const off = save(latest.text,false);
+    const last = await turn('disabled');
+    assert.equal(last.run!.systemPrompt!.revision,off.revision);
+    assert.ok(!native.opens.at(-1)!.interaction!.instructions.includes(latest.text));
+    const ids = native.sends.map(item=>item.contextRef.id);
+    assert.equal(ids.length,4);
+    assert.equal(ids[1],ids[2]);
+    assert.equal(new Set(ids).size,provider==='codex'?3:1);
+  });
+}
+
+for (const append of [true,false]) test(`Antigravity legacy resume: automatic handoff, create append=${append}`,async t=>{
+  const native=fake();
+  native.executor.descriptor.runtimeTraits=builtinDescriptors.get('antigravity')!.runtimeTraits;
+  const open = native.executor.open;
+  const created: (string | undefined)[] = [];
+  native.executor.open = async options => {
+    const runtime = await open(options);
+    runtime.capabilities.systemPrompt = {append};
+    const create = runtime.createContext.bind(runtime);
+    runtime.createContext = async input => {
+      const instructions = options.interaction!.instructions;
+      created.push(append ? instructions : undefined);
+      return {...await create(input), data:{supportsResumePolicyUpdate:false,
+        policyDigest:'sha256-'+createHash('sha256').update(instructions).digest('hex')}};
+    };
+    return runtime;
+  };
+  const f=fixture([native.executor]);t.after(()=>f.close());
+  await connected(f.service,'local');
+  const chat=await f.service.conversations.create('workspace-one',{});
+  send(f.service,chat.id,'local','previous input');
+  const first=await waitUntil(()=>f.service.conversations.read('workspace-one',chat.id),v=>v.run?.status==='completed');
+  const saved=f.service.systemPrompt.save({expectedRevision:first.run!.systemPrompt!.revision,enabled:true,text:'not a user message'});
+  const {run}=f.service.conversations.send('workspace-one',chat.id,{expectedRevision:first.revision,connectionId:'local',text:'next input',clientRequestId:randomUUID()});
+  const next=await waitUntil(()=>f.service.conversations.read('workspace-one',chat.id),v=>v.run?.id===run.id && v.run.status==='completed');
+  assert.equal(next.run!.systemPrompt!.delivery,append?'native':'unsupported');
+  assert.equal(created[1]?.endsWith(saved.text),append?true:undefined);
+  assert.equal(next.run!.systemPrompt!.revision,saved.revision);
+  assert.equal(native.sends.length,2);
+  assert.notEqual(native.sends[0].contextRef.id,native.sends[1].contextRef.id);
+  assert.ok(native.sends[1].text.includes('previous input'));
+  assert.ok(!native.sends[1].text.includes(saved.text));
+  const third=f.service.conversations.send('workspace-one',chat.id,{expectedRevision:next.revision,connectionId:'local',text:'unchanged',clientRequestId:randomUUID()});
+  await waitUntil(()=>f.service.conversations.read('workspace-one',chat.id),v=>v.run?.id===third.run.id && v.run.status==='completed');
+  assert.equal(native.sends[2].contextRef.id,native.sends[1].contextRef.id);
+  assert.equal(created.length,2);
+});
+
 test('Harness prompt changes rebuild only future contexts, preserve old snapshots, and survive switching',async t=>{
   const native=fake('local'),other=fake('other'),f=fixture([native.executor,other.executor]);t.after(()=>f.close());
   native.executor.descriptor.capabilities.systemPrompt={append:true};
@@ -818,4 +892,37 @@ test('observe forwards permissionMode during unknown reconcile and supplement su
   } finally {
     await f.close();
   }
+});
+
+test('ordinary model switch validates capacity then delivers history, text and image exactly once', async () => {
+  const native = fake('local', { images: true, multipleModels: true });
+  const limited = fake('limited', { images: true, multipleModels: true });
+  limited.executor.descriptor.capabilities.maxInputBytes = 300;
+  const f = fixture([native.executor, limited.executor]);
+  try {
+    await connected(f.service, 'local');
+    await connected(f.service, 'limited');
+    const api = f.service.conversations, workspace = 'workspace-one';
+    const chat = await api.create(workspace, {});
+    const read = () => api.read(workspace, chat.id);
+    api.send(workspace, chat.id, { expectedRevision: chat.revision, connectionId: 'local', model: 'test-model', text: '保留蓝色标题', clientRequestId: randomUUID() });
+    const done = await waitUntil(read, view => view.run?.status === 'completed');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64');
+    const image = api.addAttachment(workspace, chat.id, { expectedRevision: done.revision, mimeType: 'image/png', bytes: png });
+    const input = { expectedRevision: image.revision, connectionId: 'local', model: 'other-model', text: '对照截图\n修改间距', attachmentIds: [image.id], clientRequestId: randomUUID() };
+    assert.throws(() => api.send(workspace, chat.id, { ...input, connectionId: 'limited' }), { code: 'agent_handoff_capacity' });
+    assert.equal(read().revision, image.revision);
+    assert.equal(limited.sends.length, 0);
+    const started = api.send(workspace, chat.id, input);
+    assert.equal(api.send(workspace, chat.id, input).run.id, started.run.id);
+    const after = await waitUntil(read, view => view.run?.status === 'completed');
+    assert.equal(after.run?.model, input.model);
+    assert.equal(after.entries.filter(e => e.kind === 'handoff' && !e.nativeSession && e.status === 'accepted').length, 1);
+    assert.equal(native.sends.length, 2);
+    const received = native.sends[1]!;
+    assert.ok(received.text.includes('保留蓝色标题'));
+    assert.equal(received.text.split(input.text).length, 2);
+    assert.deepEqual(received.images.map(item => item.id), [image.id]);
+    assert.deepEqual(fs.readFileSync(received.images[0]!.path), png);
+  } finally { await f.close(); }
 });

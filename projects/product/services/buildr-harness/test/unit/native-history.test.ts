@@ -287,3 +287,16 @@ test('DSH individual stop resolves linked tool and synthetic job only within its
  assert.deepEqual(lineage.toolJobs('bash',new Set(['first'])),[]);
  assert.deepEqual(lineage.toolJobs('server-call',new Set(['second'])),['server']);
 });
+
+test('Qoder preserves a failed task notification without an output file or summary in history',async()=>{
+  const {qoderHistoryItems}=await import('../../src/executors/qoder/protocol.ts');
+  const rows=[
+    {type:'assistant',session_id:'s',message:{content:[{type:'tool_use',id:'tool',name:'Agent'}]}},
+    {type:'user',session_id:'s',tool_use_result:{kind:'backgrounded',taskId:'child'},message:{content:[{type:'tool_result',tool_use_id:'tool',content:'started'}]}},
+  ];
+  for(const notice of [{type:'system',subtype:'task_notification',task_id:'child',tool_use_id:'tool',status:'failed'},
+    {type:'user',origin:{kind:'task-notification'},message:{content:'<task-id>child</task-id><tool-use-id>tool</tool-use-id><status>failed</status>'}}]) {
+    const tool=qoderHistoryItems([...rows,{...notice,session_id:'s'}],'s').find(i=>i.id==='tool');
+    assert.equal(tool?.status,'failed');assert.match(tool!.text,/失败/);
+  }
+});

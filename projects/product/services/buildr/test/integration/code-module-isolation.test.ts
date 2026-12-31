@@ -28,7 +28,7 @@ for (const integrated of [false, true]) test(`code module keeps business operati
   const generateModel: GenerateModel = async input => {
     requests++;
     assert.equal(input.accountId, 'account');
-    assert.equal(input.agentId, 'commit-message');
+    assert.equal(input.agentId, requests === 1 ? 'commit-message' : 'dsh');
     assert.match(input.prompt, /new content/);
     return '{"commitMessage":"feat: 新增文件"}';
   };
@@ -54,5 +54,14 @@ for (const integrated of [false, true]) test(`code module keeps business operati
   assert.equal(outcome.body.status, integrated ? 'succeeded' : 'failed');
   if (!integrated) assert.equal(outcome.body.error.code, 'code_generation_unavailable');
   assert.equal(requests, integrated ? 1 : 0);
+  if (integrated) {
+    const selected = await generation.generateCommitMessage(root, {...location, expectedRevision:context.revision,
+      modelAccountId:'account', modelId:'model', accountIdentity:'identity', accountRevision:'revision', label:'Fixture', harnessId:'dsh'});
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(requests,2);
+    const result = await http.handle({request:{method:'GET'},suffix:'/code/commit-message-runs',root,
+      searchParams:new URLSearchParams({runId:selected.id}),authorizeRead(){}});
+    assert.equal(result.body.status,'succeeded');
+  }
   assert.equal(code.commitContext(root, location).revision, context.revision, 'unavailable generation does not change the worktree');
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {conversationReasoningSelection,nextServiceTier,officialConversationChoice,tierReasoningEffort} from '../../src/features/agent-conversations/conversation-options.ts';
+import {modelHarnesses,conversationReasoningSelection,nextServiceTier,officialConversationChoice,tierReasoningEffort} from '../../src/features/agent-conversations/conversation-options.ts';
 const connection={models:[
   {id:'first',label:'First',isDefault:true,defaultReasoningEffort:'high',reasoningEfforts:[{id:'low',label:'Low'},{id:'high',label:'High'}]},
   {id:'second',label:'Second',defaultReasoningEffort:'medium',reasoningEfforts:[{id:'medium',label:'Medium'}]},
@@ -61,4 +61,58 @@ test('切换智能体优先采用官方来源，不自动消费其他套餐',()=
  assert.equal(officialConversationChoice({id:'codex',models:[]},[other,own]).modelAccountId,'native-codex');
  assert.deepEqual(officialConversationChoice({id:'codex',models:[]},[other]),{connectionId:'codex'});
  assert.deepEqual(officialConversationChoice({id:'codex',models:[]},[{...own,enabled:false},other]),{connectionId:'codex'});
+});
+
+test('GPT 持续档按原始标识排在极致之后，不把描述当档位名',()=>{
+ const reasoningEfforts=['persistent','xhigh','low','ultra','high','medium','max'].map(id=>({id,label:id==='persistent'?'Keep working on long-running tasks':id}));
+ const source={models:[{id:'gpt',isDefault:true,defaultReasoningEffort:'medium',reasoningEfforts}]};
+ const result=conversationReasoningSelection(source,{connectionId:'codex',reasoningEffort:'persistent'});
+ assert.equal(result.ordered,true);
+ assert.deepEqual(result.options.map(item=>item.id),['low','medium','high','xhigh','max','ultra','persistent']);
+ assert.equal(result.index,6);
+ assert.equal(result.label,'持续');
+ assert.equal(tierReasoningEffort({reasoningEfforts},[],'persistent'),'persistent');
+ assert.equal(tierReasoningEffort({reasoningEfforts:reasoningEfforts.slice(1)},[],'persistent'),undefined);
+});
+
+test('模型决定兼容 Harness，排除暂停、未准备与不支持的执行组合',()=>{
+ const ready={enabled:true,configPath:'fixture',capabilities:{text:true}};
+ const connections=[{...ready,id:'first'},{...ready,id:'second'},{...ready,id:'paused',sendGate:{state:'paused'}},{...ready,id:'off',enabled:false},{...ready,id:'missing',configPath:''}];
+ const ids=model=>modelHarnesses(connections,{available:true,...model}).map(c=>c.id);
+ assert.deepEqual(ids({}),['first','second']);
+ assert.deepEqual(ids({executorCompatibility:[{connectionId:'first',compatible:false}]}),['second']);
+ assert.deepEqual(ids({sharing:{kind:'executor-exclusive',executors:['first']}}),['first']);
+ assert.deepEqual(ids({enabled:false}),[]);
+});
+
+test('按目标模型排序，不补造兼容连接',()=>{
+ const connections=['claude-code','dsh','codex','antigravity','qoder'].map(id=>({id,enabled:true,configPath:'fixture',capabilities:{text:true}}));
+ const ids=(provider,modelId,allowed)=>modelHarnesses(connections,{available:true,provider,modelId,executorCompatibility:connections.map(({id})=>({connectionId:id,compatible:allowed.includes(id)}))}).map(c=>c.id);
+ const gateway=['claude-code','dsh','codex'];
+ assert.deepEqual(ids('openai','gpt-6',gateway),['codex','claude-code','dsh']);
+ assert.deepEqual(ids('native-antigravity','gemini-helium',['codex','antigravity']),['antigravity']);
+ assert.deepEqual(ids('custom','gemini-pro',gateway),[]);
+ assert.deepEqual(ids('native-qoder','main',['qoder']),['qoder']);
+ assert.equal(ids('deepseek','chat',gateway)[0],'dsh');
+ assert.deepEqual(ids('anthropic','claude',gateway),['codex','claude-code','dsh']);
+ assert.equal(ids('custom','unknown',gateway)[0],'codex');
+ assert.equal(ids('magpie','qoder-cn/kmodel',gateway)[0],'codex');
+ assert.equal(ids('magpie','alibaba/Qwen4-Max',gateway)[0],'codex');
+ assert.equal(ids('deepseek','chat',['claude-code','codex'])[0],'codex');
+ assert.deepEqual(ids('custom','unknown',['claude-code','dsh']),['claude-code','dsh']);
+ assert.deepEqual(ids('custom','gpt-6',['dsh']),['dsh']);
+});
+
+test('同族模型按标识选择已兼容的默认连接，独占策略优先于品牌',()=>{
+ const connections=['claude-code','codex','dsh','qoder','qoder-cn','antigravity'].map(id=>({id,enabled:true,configPath:'fixture',capabilities:{text:true}}));
+ const alias=(modelId,label)=>modelHarnesses(connections,{available:true,modelId,label,provider:'magpie'})[0]?.id;
+ assert.equal(alias('qoder-cn/dfmodel','DeepSeek-Flash'),'dsh');
+ assert.equal(alias('qoder-cn/qmodel_latest','Qwen4-Max'),'qoder');
+ const first=(modelId,provider='magpie',sharing)=>modelHarnesses(connections,{available:true,modelId,provider,sharing})[0]?.id;
+ assert.equal(first('openai/GPT-6.3'),'codex');
+ assert.equal(first('deepseek/DeepSeek-V4','custom'),'dsh');
+ assert.equal(first('alibaba/Qwen3.5-Plus'),'qoder');
+ assert.equal(first('Qwen3','native-qoder-cn'),'qoder-cn');
+ assert.equal(first('google/gemini-helium','custom',{kind:'executor-exclusive',executors:['codex']}),undefined);
+ assert.equal(first('Qwen3','custom',{kind:'executor-exclusive',executors:['dsh']}),'dsh');
 });

@@ -1,3 +1,7 @@
+import { systemPromptDigest } from '../domain/system-prompt.ts';
+import { sessionCache } from '../domain/cache-usage.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { attachmentLimits } from '../domain/attachment-intake.ts';
 import { executionLog,diagnosticCode } from '../storage/execution-log.ts';
 import { lowestReasoningEffort, titleAbortError } from '../executors/model-title.ts';
 import { releaseQuestionWait } from './question-wait-release.ts';
@@ -9,13 +13,13 @@ import { pendingConversationSummary } from '../domain/pending-summary.ts';
 import {conversationWorkObjectLinks,setConversationWorkObjectLinks,sameWorkObject,conversationTaskLinks,setConversationTaskLinks,sameTaskLink} from '../domain/conversation-task-links.ts';
 import type {ConversationWorkObjectLink,ConversationTaskLink} from '../contracts.ts';
 import { presentedFilesForEntry, needsLegacyPresentedFilesRead, normalizePresentedFiles } from '../domain/presented-files.ts';
-import { modelLeaseIdentity } from '../model-access/model-preferences.ts';
+import { compatibleLeaseConfigurations, modelLeaseIdentity } from '../model-access/model-preferences.ts';
 import { answerAttachmentIds, resolveQuestionAnswer, questionAnswerDisplay, normalizeQuestionCapabilities } from '../domain/question-answer.ts';
 import { normalizeSendDraft } from '../domain/send-draft.ts';
 import { reconcileLegacySupersededRuns } from '../domain/superseded-runs.ts';
-import { blocksExecution, interactionPolicy } from '../domain/interaction-policy.ts';
+import { blocksExecution, composeInteractionPolicy, coreInteractionPolicy, defaultSystemPrompt } from '../domain/interaction-policy.ts';
 import { ConversationAttachments, attachmentRevision, MAX_IMAGE_BYTES, MAX_VISUAL_INPUTS } from './conversation-attachments.ts';
-import type { AttachmentInput } from '../contracts.ts';
+import type { AttachmentInput, ExecutorRequest, ExecutionRef } from '../contracts.ts';
 import { continuationDraft, continuationPrompt, releasedContinuation, stoppedContinuation } from '../domain/conversation-continuation.ts';
 import { waitingHandoffQuestions, waitingQuestionText } from '../domain/waiting-question-handoff.ts';
 import { ConversationReadModel, type ConversationReadState } from '../persistence/conversation-read-model.ts';
@@ -37,7 +41,7 @@ import type { StoredConversation, StoredParticipant } from '../domain/agent-stat
 import type { ConversationRepository } from '../persistence/conversation-repository.ts';
 import type { ConnectionApplication } from './connection-application.ts';
 import type { ConversationEvents } from './conversation-events.ts';
-import {HANDOFF_PROMPT,handoffEntries,organizeHandoff,displayRounds,receivingBudget,formatHandoffRounds,formatHandoffNavigation} from '../domain/handoff-material.ts';
+import {HANDOFF_PROMPT,handoffEntries,organizeHandoff,displayRounds,receivingBudget,formatHandoffRounds,indexedHandoff} from '../domain/handoff-material.ts';
 import {handoffSources,handoffEntry,handoffReceipt,readHandoffSource,handoffSourceEntry,type HandoffHistoryQuery} from './handoff-sources.ts';
 import type { HostContext } from './host-context.ts';
 import { PendingSendRepository } from '../persistence/pending-send-repository.ts';
@@ -72,6 +76,11 @@ const MAX_ITEM_BYTES = 1024 * 1024;
 const PAGE_SIZE = 100;
 const PAGE_ROUNDS = 5;
 const MAX_PAGE_BYTES = 4 * 1024 * 1024;
+// Match the complete instructions used to open the runtime, not the default preference.
+const policyDigest = (prompt: StoredParticipant['systemPromptVersion']) => {
+  const policy = composeInteractionPolicy(coreInteractionPolicy, {...defaultSystemPrompt, ...prompt});
+  return `sha256-${createHash('sha256').update(policy.instructions).digest('hex')}`;
+};
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 async function within<T>(work: Promise<T>, milliseconds: number, code: string, signal?: AbortSignal): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -90,6 +99,11 @@ const conversationSummary = (view: ConversationView): ConversationSummaryView =>
 
 type ConversationListInput = { taskId?: string; workspaceIds?: string[]; cursor?: string; limit?: number; hidden?: boolean; query?: string; active?: boolean; attention?: boolean; fields?: 'summary' };
 type ConversationListResult<T> = { conversations: T[]; nextCursor?: string; activityCounts: ConversationActivityCounts };
+
+// Persisted details and independently stored list summaries can both predate sessionCache.
+function omitLegacyCache(view: ConversationView): void {
+  Reflect.deleteProperty(view, 'cacheUsage');
+}
 
 export class ConversationApplication {
   readonly drafts: ConversationDrafts;
@@ -274,7 +288,7 @@ export class ConversationApplication {
         const model = source?.models.find(item => item.id === participant.modelId);
         if (ids.length && (!connection.capabilities.images || source && !model?.images)) fail('agent_capability_unavailable', '当前执行的模型不支持这些图片，输入已保留。', 409);
         const materials = this.media.expand(record, ids);
-        if (materials.images.length > MAX_VISUAL_INPUTS || materials.images.some(image => record.attachments[image.id]!.size > (connection.capabilities.maxImageBytes ?? MAX_IMAGE_BYTES)) || materials.images.reduce((sum, image) => sum + record.attachments[image.id]!.size, 0) > 32 * 1024 * 1024) fail('agent_image_invalid', '图片或视频画面超过当前接入的容量，输入已保留。', 413);
+        if (materials.images.length > MAX_VISUAL_INPUTS || materials.images.some(image => record.attachments[image.id]!.size > (connection.capabilities.maxImageBytes ?? MAX_IMAGE_BYTES)) || materials.images.reduce((sum, image) => sum + record.attachments[image.id]!.size, 0) > attachmentLimits.total) fail('agent_image_invalid', '图片或视频画面超过当前接入的容量，输入已保留。', 413);
         return materials;
       },
     });
@@ -362,6 +376,7 @@ export class ConversationApplication {
       expectedIdentity: participant.modelAccountIdentity,
       modelId: participant.modelId!,
       serviceTier: participant.serviceTier,
+      leaseConfiguration: participant.modelLeaseConfiguration,
       reasoningEffort: record.view.run?.id === runId ? record.view.run?.reasoningEffort : undefined,
       conversationId: record.view.id,
       agentId: participant.connectionId,
@@ -694,6 +709,7 @@ export class ConversationApplication {
     }
     // Historical tool output can be large; clone only the page that will be sent.
     const view = structuredClone({ ...record.view, entries: page.reverse(), nextEntryCursor: start > 0 ? entries[start]!.sequence : record.view.nextEntryCursor });
+    omitLegacyCache(view);
     view.entries = view.entries.map(entry => {
       if(entry.input===undefined)delete entry.input;
       const live = this.liveTools.get(entry.id);
@@ -882,10 +898,12 @@ export class ConversationApplication {
   /** Provider deletion impact: conversations keeping a selection on each model account. */
   modelAccountReferences(accountIds: string[]) { return this.options.repository.modelAccountReferences(accountIds); }
   pending(): { conversations: ConversationView[] } { return { conversations: this.options.repository.listPendingStates().map(record => this.summaryView(record)) }; }
-  listAll(workspaceIds:string[],input:{draftConversationIds?:string[];workspaceId?:string;activeOnly?:boolean;active?:boolean;attention?:boolean;hidden?:boolean;query?:string;agent?:string;model?:string;activityState?:string;cursor?:string;limit?:number}={}) {
+  listAll(workspaceIds:string[],input:{draftConversationIds?:string[];workspaceId?:string;activeOnly?:boolean;active?:boolean;attention?:boolean;hidden?:boolean;excludeAssistantManaged?:boolean;excludeConversations?:Array<{workspaceId:string;id:string}>;query?:string;agent?:string;model?:string;activityState?:string;cursor?:string;limit?:number}={}) {
     if(input.workspaceId&&!workspaceIds.includes(input.workspaceId))fail('agent_workspace_missing','工作空间未登记。',404);
-    const result=this.options.repository.querySummaries(workspaceIds,{...input,draftConversationIds:[...new Set(input.draftConversationIds??[])].sort(),generation:this.options.generation,query:input.query?.trim().slice(0,200),limit:bounded(input.limit,30,100)},this.options.generationAlive);
+    const excludeConversations=input.excludeConversations?.filter(item=>item.workspaceId&&item.id).sort((a,b)=>a.workspaceId.localeCompare(b.workspaceId)||a.id.localeCompare(b.id));
+    const result=this.options.repository.querySummaries(workspaceIds,{...input,excludeConversations,draftConversationIds:[...new Set(input.draftConversationIds??[])].sort(),generation:this.options.generation,query:input.query?.trim().slice(0,200),limit:bounded(input.limit,30,100)},this.options.generationAlive);
     for(const view of result.conversations){
+      omitLegacyCache(view);
       if(view.titleState?.status==='generating'&&!this.titleWork.has(view.id))view.titleState={status:'failed',reason:STALE_TITLE_REASON};
       if(view.run&&view.run.generation!==this.options.generation&&!this.options.generationAlive?.(view.run.generation)&&BUSY_STATES.has(view.run.status)){view.run.status='unknown';if(view.run.diagnostic!==BACKGROUND_CONTINUATION_LIMIT_DIAGNOSTIC)view.run.interrupted=true;}
     }
@@ -969,8 +987,58 @@ export class ConversationApplication {
     }
     return links;
   }
-  async update(workspaceId: string, id: string, input: { expectedRevision: string; title?: string; hidden?: boolean; taskId?: string | null; taskIds?: string[]; taskLinks?:ConversationTaskLink[]; workObjectLinks?:ConversationWorkObjectLink[] }): Promise<ConversationView> {
+  private async archiveConversation(record: StoredConversation, archived: boolean, hidden: boolean, user: boolean, localOnly: boolean) {
+    const {workspaceId, id, cwd} = record.view;
+    if (user && (record.view.assistantManaged || (record.view.archived && !record.view.userArchived)))
+      fail('agent_archive_managed', '请从助手的目标和任务入口操作此执行会话。', 409);
+    if (this.busy(workspaceId,id) || this.pendingSends.read(workspaceId,id) || this.supplements.hasPending(workspaceId,id) || this.archiving.has(id))
+      fail('agent_conversation_busy', '会话仍有在途工作，请稍后核对。', 409);
+    if (!!record.view.archived === archived) return this.view(record);
+    this.archiving.add(id);
+    try {
+      // Keep the local barrier closed during native I/O, including restoration.
+      record.view.archived = true;
+      record.view.hidden = true;
+      record.view.userArchived = user;
+      if (!user) record.view.assistantManaged = true;
+      const participants = record.participants.filter(p => p.contextRef && !p.historical);
+      const sync = !localOnly && participants.length > 0;
+      if (sync) {
+        record.view.nativeArchiveNotice = '原生会话同步结果待核对。';
+        this.save(record);
+      }
+      const issues: string[] = [];
+      if (sync) for (const participant of participants) {
+        const contextRef = participant.contextRef!;
+        if (!archived && participant.archivedContextId !== contextRef.id) continue;
+        if (!this.options.connections.descriptor(participant.connectionId)?.runtimeTraits?.nativeArchive) { issues.push(`${participant.provider} 仅本地归档`); continue; }
+        try {
+          const {runtime} = await this.sourceRuntime(record,participant);
+          if (!runtime.setContextArchived || runtime.bindingIdentity !== participant.bindingIdentity) throw new Error('binding');
+          const effect = await runtime.setContextArchived({contextRef,cwd,archived});
+          participant.archivedContextId = archived && effect === 'changed' ? contextRef.id : undefined;
+        } catch {
+          issues.push(`${participant.provider} 原生${archived ? '归档' : '恢复'}未确认`);
+        } finally { this.scheduleSourceRelease(workspaceId,id); }
+      }
+      record.view.nativeArchiveNotice = issues.length ? [...new Set(issues)].join('；') : undefined;
+      record.view.archived = archived;
+      record.view.hidden = hidden;
+      if (!archived) delete record.view.userArchived;
+      this.save(record);
+      return this.view(record);
+    } finally { this.archiving.delete(id); }
+  }
+  private readonly archiving = new Set<string>();
+  async update(workspaceId: string, id: string, input: { expectedRevision: string; title?: string; hidden?: boolean; archived?: boolean; archiveAction?: 'archive'|'restore'; localOnly?: true; taskId?: string | null; taskIds?: string[]; taskLinks?:ConversationTaskLink[]; workObjectLinks?:ConversationWorkObjectLink[] }): Promise<ConversationView> {
     const record = this.load(workspaceId, id);
+    if (input.archived !== undefined || input.archiveAction !== undefined) {
+      expected(record.view.revision,input.expectedRevision);
+      const user = input.archiveAction !== undefined;
+      if (user && Object.keys(input).some(key => !['archiveAction','expectedRevision'].includes(key))) fail('agent_input_invalid','归档不能同时修改其他信息。');
+      const archived = user ? input.archiveAction === 'archive' : !!input.archived;
+      return this.archiveConversation(record, archived, input.hidden ?? archived, user, !!input.localOnly);
+    }
     // Streaming saves change the conversation revision continuously, so a rename
     // typed during an active run would always look stale. A title is local
     // metadata whose manual value takes precedence; other fields keep the check.
@@ -997,6 +1065,7 @@ export class ConversationApplication {
     }
     for(let attempt=0;;attempt++){
       const current=this.load(workspaceId,id);
+      this.assertWritable(current);
       if((links||objects)&&JSON.stringify(conversationWorkObjectLinks(current.view,legacySourceId))!==JSON.stringify(previousObjects))fail('agent_revision_conflict','对话已变化，请重新读取后判断关联。',409);
       if(title!==undefined){current.view.title=title;current.titleOrigin='manual';current.view.titleState={status:'manual'};}
       if(objects)setConversationWorkObjectLinks(current.view,objects,legacySourceId);
@@ -1006,7 +1075,11 @@ export class ConversationApplication {
       catch(error){if(attempt>=6||!(error instanceof AgentServiceError)||error.code!=='agent_revision_conflict')throw error;}
     }
   }
+  private assertWritable(record: StoredConversation): void {
+    if (record.view.archived) fail('agent_conversation_archived', '执行会话已归档，仅可查阅。请在新目标中继续。', 409);
+  }
   private assertAccepting(record: StoredConversation): void {
+    this.assertWritable(record);
     if (this.closing) fail('agent_service_closing', '智能体服务正在退出。', 503);
   }
   /** Input admission is independent of retained native resource ownership. */
@@ -1033,6 +1106,7 @@ export class ConversationApplication {
   validatePending(workspaceId: string, id: string, input: SendDraft): SendDraft {
     if (input.continueRunId && !input.waitingHandoff) fail('agent_continue_unavailable', '恢复动作不能排队到其他执行之后，请核对当前状态再继续。', 409);
     const record = this.load(workspaceId, id);
+    this.assertWritable(record);
     const draft = this.draft(input);
     const connection = this.options.connections.list().find(value => value.id === draft.connectionId);
     if (connection?.sendGate?.state === 'paused') {
@@ -1128,7 +1202,15 @@ export class ConversationApplication {
     if (waitingQuestions && modelQuotaFailure(account, offering, Date.parse(this.options.now()))) return undefined;
     return { account, model, offering };
   }
-  private prepare(record: StoredConversation, raw: SendDraft, answerMaterials: string[] = []): { preview: SendPreview; text: string; images: ExecutorImage[]; draft: SendDraft;configuration?:string;modelLeaseConfiguration?:string;needsCompression:boolean;fullText:string;participationSegments:ParticipationMatch[] } {
+  private scopePrompt(record: StoredConversation) {
+    const base = this.options.connections.currentSystemPrompt();
+    const instructions = record.hostScope?.systemInstructions;
+    if (!instructions) return base;
+    const text = [base?.enabled && base.text, instructions].filter(Boolean).join('\n\n');
+    return {...defaultSystemPrompt, ...base, enabled:true, text, revision:systemPromptDigest({enabled:true,text})};
+  }
+
+  private prepare(record: StoredConversation, raw: SendDraft, answerMaterials: string[] = [], prompt = this.scopePrompt(record)): { preview: SendPreview; modelChanged: boolean; text: string; images: ExecutorImage[]; draft: SendDraft;configuration?:string;modelLeaseConfiguration?:string;needsCompression:boolean;fullText:string;participationSegments:ParticipationMatch[]; replacement?: () => ReturnType<ConversationApplication['prepare']> } {
     this.options.connections.assertProgramAvailable(raw.connectionId);
     let input = this.draft(raw); expected(record.view.revision, input.expectedRevision);
     const waitingQuestions = input.waitingHandoff ? waitingHandoffQuestions(record, input) : undefined;
@@ -1248,12 +1330,27 @@ export class ConversationApplication {
     if(input.serviceTier&&!source)fail('agent_model_tier_unavailable','原生默认模型不支持此共享服务档位。',409);
     input.serviceTier=source?(boundModel as ModelOffering|undefined)?.defaultServiceTier:undefined;
     const modelConfig=source&&selectedModel?modelConfiguration(selectedModel as ModelOffering,input.serviceTier):undefined;
-    const configuration=Boolean(source&&runtimeTraits?.configurationIncludesPermission?.includes(source.provider))?hash({model:modelConfig,permission:input.permissionMode}):modelConfig;
+    const scopedConfiguration = (model: string | undefined) => source && runtimeTraits?.configurationIncludesPermission?.includes(source.provider)
+      ? hash({model,permission:input.permissionMode}) : model;
+    const configuration = scopedConfiguration(modelConfig);
+    const previous = record.participants.find(value=>value.id===record.view.run?.participantId) ?? record.participants.at(-1);
+    const compatible = source && selectedModel && input.serviceTier && resolveExecutionModelPath(descriptor,source)==='gateway'
+      ? compatibleLeaseConfigurations(selectedModel as ModelOffering,input.serviceTier) : [];
+    const matchesConfiguration = (value: StoredParticipant) => {
+      if (value.serviceTier === input.serviceTier && value.modelConfiguration === configuration) return true;
+      if (!value.serviceTier || !compatible.length) return false;
+      const offering = selectedModel as ModelOffering;
+      if (!offering.serviceTiers?.some(tier => tier.id === value.serviceTier) ||
+          !compatible.includes(modelConfiguration(offering,value.serviceTier))) return false;
+      const pinned = value.modelLeaseConfiguration ?? value.modelConfiguration;
+      return pinned !== undefined && compatible.includes(pinned) && scopedConfiguration(pinned) === value.modelConfiguration;
+    };
     input.reasoningEffort ??= boundModel?.defaultReasoningEffort;
     if (input.reasoningEffort && !boundModel?.reasoningEfforts?.some(effort => effort.id === input.reasoningEffort)) fail('agent_reasoning_unavailable', '该思考深度不在所选模型的可用目录中。', 409);
     if (!connection.capabilities.text) fail('agent_capability_unavailable', '此接入尚不支持文本输入。', 409);
     if (record.view.forkState && record.view.forkState.status !== 'ready') fail('agent_fork_pending', '此分叉尚未完成，不能发送新指令；原对话不受影响。', 409);
-    const promptVersion = this.options.connections.currentSystemPrompt()?.revision;
+    const matchesPrompt = (value: StoredParticipant) => value.systemPromptVersion?.revision === prompt?.revision
+      || Boolean(prompt && runtimeTraits?.reloadPromptOnResume && value.contextRef?.data?.supportsResumePolicyUpdate !== false);
     const defaultTier = source && selectedModel ? (selectedModel as ModelOffering).defaultServiceTier : undefined;
     const matchesUnattributedNative = (value: StoredParticipant) => Boolean(
       !value.modelAccountId &&
@@ -1266,12 +1363,13 @@ export class ConversationApplication {
           this.options.modelAccess?.resolveModelAlias(source.id, value.modelId) === input.model
         ))),
     );
-    const exactLatest = record.participants.findLast(value => !value.historical && value.systemPromptVersion?.revision === promptVersion && value.connectionId === input.connectionId && value.modelAccountId === input.modelAccountId && (value.modelId === input.model && (!input.modelAccountId || value.modelAccountIdentity === source?.identity && value.modelConfiguration===configuration)
+    const matchesTarget = (value: StoredParticipant) => !value.historical && matchesPrompt(value) && value.connectionId === input.connectionId && value.modelAccountId === input.modelAccountId && (value.modelId === input.model && (!input.modelAccountId || value.modelAccountIdentity === source?.identity && matchesConfiguration(value))
       || source && value.modelAccountIdentity === source.identity && value.modelId && input.model
         && resolveLegacyVariant(value.modelId)?.family === input.model
-        && (!input.modelAccountId || value.modelConfiguration === configuration)));
+        && (!input.modelAccountId || matchesConfiguration(value)));
+    const exactLatest = previous && matchesTarget(previous) ? previous : record.participants.findLast(matchesTarget);
     const latest = exactLatest ?? record.participants.findLast(
-      value => !value.historical && value.systemPromptVersion?.revision === promptVersion && matchesUnattributedNative(value),
+      value => !value.historical && matchesPrompt(value) && matchesUnattributedNative(value),
     );
     // Released historical outcomes are not native ownership. Keep the latest
     // uncertain context isolated, and never let a held context block new input:
@@ -1282,7 +1380,7 @@ export class ConversationApplication {
     const replacingQuestion = Boolean(connection.capabilities.endQuestionWait && latest && current?.participantId === latest.id && current.generation === this.options.generation &&
       !record.attempts.find(attempt => attempt.runId === current.id)?.questionReleaseRequested &&
       current.accepted && (current.permissionMode ?? 'default') === input.permissionMode && current.model === input.model &&
-      current.serviceTier === input.serviceTier && current.reasoningEffort === input.reasoningEffort &&
+      current.reasoningEffort === input.reasoningEffort &&
       !current.tools.some(tool => tool.status !== 'completed') &&
       record.view.requests.some(request => request.runId === current.id && request.kind === 'question') &&
       !record.view.requests.some(request => request.runId === current.id && request.kind !== 'question') &&
@@ -1297,7 +1395,7 @@ export class ConversationApplication {
     // context with the original selection and recorded handoff.
     const isolatedContinuation = Boolean(continuingReleased && current?.interrupted &&
       current.executionState === 'unknown' && runtimeTraits?.isolateInterruptedContinuation);
-    const currentPolicyDigest = `sha256-${createHash('sha256').update(interactionPolicy.instructions).digest('hex')}`;
+    const currentPolicyDigest = policyDigest(prompt);
     const policyChangedContinuation = Boolean(
       latest?.contextRef?.data?.supportsResumePolicyUpdate === false
       && typeof latest.contextRef.data.policyDigest === 'string'
@@ -1331,17 +1429,19 @@ export class ConversationApplication {
     const participant = held || isolatedContinuation || policyChangedContinuation || accountConfigMigratedContinuation ? undefined : latest;
     const through = record.view.entries.at(-1)?.sequence ?? record.view.childOf?.throughSequence ?? 0;
     const changes = handoffEntries([...(record.inheritedContext?.entries??[]),...record.view.entries],participant?.deliveredThrough??0).map(handoffEntry);
-    const previous = record.participants.find(value=>value.id===record.view.run?.participantId) ?? record.participants.at(-1);
     // Native context identity governs control and history, never whether the user changed execution choice.
     // Reasoning effort and permission mode are per-turn parameters: every executor receives them with the new
     // input, so changing either alone reuses the execution combination instead of organizing a user-visible handoff.
     const equivalentUnattributedPrevious = Boolean(previous && matchesUnattributedNative(previous));
-    const switching = Boolean(
+    const modelChanged = Boolean(
       previous && !equivalentUnattributedPrevious && (
-        previous.connectionId!==input.connectionId || previous.modelAccountId!==input.modelAccountId ||
-        previous.modelAccountIdentity!==source?.identity || (previous.modelId!==input.model && !(source && previous.modelId && input.model && (resolveLegacyVariant(previous.modelId)?.family === input.model || this.options.modelAccess?.resolveModelAlias(source.id, previous.modelId) === input.model))) || previous.serviceTier!==input.serviceTier
+        previous.modelAccountId!==input.modelAccountId ||
+        previous.modelAccountIdentity!==source?.identity || (previous.modelId!==input.model && !(source && previous.modelId && input.model && (resolveLegacyVariant(previous.modelId)?.family === input.model || this.options.modelAccess?.resolveModelAlias(source.id, previous.modelId) === input.model)))
       ),
     );
+    const switching = modelChanged || Boolean(previous && !equivalentUnattributedPrevious && (
+      previous.connectionId !== input.connectionId || (previous.serviceTier !== input.serviceTier && exactLatest !== previous)
+    ));
     const history = changes.map(entry => ({sequence:entry.sequence,role:entry.role,provider:entry.provider,text:entry.kind==='tool'?`${entry.name??'工具'} · ${entry.status??'结果未知'}（具体内容见本地来源）`:entry.text.length>4096?entry.text.slice(0,4096)+'…（完整原文见本地来源）':entry.text}));
     const maxInputBytes=receivingBudget(connection.capabilities.maxInputBytes,boundModel&&'contextWindow' in boundModel?boundModel.contextWindow:undefined,boundModel&&'maxOutputTokens' in boundModel?boundModel.maxOutputTokens:undefined);
     const localRounds=changes.length ? organizeHandoff(changes,{...record.inheritedContext?.outcomes,...record.runOutcomes,...(record.view.run?{[record.view.run.id]:record.view.run}:{})}) : [];
@@ -1351,7 +1451,7 @@ export class ConversationApplication {
     const rounds=sources?.rounds??localRounds;
     const answerImages=(input.waitingHandoff?.answers??[]).flatMap(item=>answerAttachmentIds(item.answer));
     const currentImages=[...new Set([...(input.attachmentIds??[]),...answerImages,...answerMaterials])];
-    if(currentImages.length>9)fail('agent_question_answer_invalid','每次回答最多添加9份附件。');
+    if(currentImages.length>attachmentLimits.count)fail('agent_question_answer_invalid','每次回答最多添加20份附件。');
     const canAttachHistory=connection.capabilities.images&&(!source||Boolean(selectedModel&&'images' in selectedModel&&selectedModel.images));
     const priorImages=canAttachHistory&&currentImages.length<4?historicalImages.filter(image=>image.available&&'mimeType' in image&&image.mimeType?.startsWith('image/')&&!currentImages.includes(image.id)).slice(-Math.max(0,4-currentImages.length)).map(image=>image.id):[];
     const ids=[...new Set([...priorImages,...currentImages])];
@@ -1366,8 +1466,8 @@ export class ConversationApplication {
     const controlInstruction = this.options.conversationControl?.(record.view.workspaceId,record.view.id) ?? '';
     const fullText=controlInstruction + (changes.length||switching||waitingQuestions?`${handoffPrompt}\n工作位置与来源：${context}\n按轮次组织的本地记录：\n${formatHandoffRounds(rounds)}${suffix}`:input.text+materials.description);
     const needsCompression=Buffer.byteLength(fullText)>maxInputBytes;
-    const indexedPrefix=`${controlInstruction}${handoffPrompt}\n工作位置与来源：${context}\n历史记录 #${changes[0]?.sequence??0}–#${through} 超过内联容量；以下仅为导航，原始要求与失败未知需按来源读取。\n`;
-    const text=needsCompression&&sources?indexedPrefix+formatHandoffNavigation(rounds,sources.sourceId,Math.min(2048,Math.max(0,maxInputBytes-Buffer.byteLength(indexedPrefix+suffix))))+suffix:fullText;
+    const indexedPrefix=`${controlInstruction}${handoffPrompt}\n工作位置与来源：${context}\n历史记录 #${changes[0]?.sequence??0}–#${through} 超过内联容量；以下提供导航，未列出的原始要求与失败未知需按来源读取。\n`;
+    const text=needsCompression&&sources?indexedPrefix+indexedHandoff(rounds,sources.sourceId,maxInputBytes-Buffer.byteLength(indexedPrefix+suffix))+suffix:fullText;
     const difference:Array<{kind:'agent'|'model';label:string;before:string;after:string}>=[];
     if(previous&&previous.connectionId!==input.connectionId)difference.push({kind:'agent',label:'智能体',before:previous.label,after:connection.label});
     const sameLegacyRunModel = Boolean(source && record.view.run?.model && input.model && (resolveLegacyVariant(record.view.run.model)?.family === input.model || this.options.modelAccess?.resolveModelAlias(source.id, record.view.run.model) === input.model));
@@ -1375,14 +1475,14 @@ export class ConversationApplication {
     const handoff={agent:connection.label,model:boundModel?.label??input.model??'默认模型',changes:difference,rounds:displayRounds(rounds),roundCount:rounds.length,body:text,sourceThrough:through,mode:needsCompression?'indexed' as const:'records' as const,...(sources?{sourcePath:sources.index,sourceId:sources.sourceId}:{})};
     const inputBytes = Buffer.byteLength(text);
     const imageBytes = images.reduce((total, image) => total + record.attachments[image.id]!.size, 0);
-    const fits = inputBytes <= maxInputBytes && images.length <= MAX_VISUAL_INPUTS && imageBytes <= 32 * 1024 * 1024 && images.every(image => record.attachments[image.id]!.size <= (connection.capabilities.maxImageBytes ?? MAX_IMAGE_BYTES)) && (!images.length || (connection.capabilities.images && (!source || Boolean(selectedModel && 'images' in selectedModel && selectedModel.images))));
+    const fits = inputBytes <= maxInputBytes && images.length <= MAX_VISUAL_INPUTS && imageBytes <= attachmentLimits.total && images.every(image => record.attachments[image.id]!.size <= (connection.capabilities.maxImageBytes ?? MAX_IMAGE_BYTES)) && (!images.length || (connection.capabilities.images && (!source || Boolean(selectedModel && 'images' in selectedModel && selectedModel.images))));
     const token = createHmac('sha256', this.previewSecret).update(JSON.stringify({ id: record.view.id, input, sourceRevision: source?.revision, through, text, ids })).digest('hex');
     const previewDiagnostic = fits
       ? (policyChangedContinuation || accountConfigMigratedContinuation ? `本轮将开启新的 ${connection.label} 会话` : undefined)
       : images.length && !canAttachHistory
         ? '所选执行方或模型无法接收这些图片，请选择支持图片的执行组合；草稿已保留。'
         : '必要交接资料仍超出接收容量，请选择容量更大的模型；草稿与本地资料保留。';
-    return { preview: { handoff, token, conversationId: record.view.id, revision: record.view.revision, connectionId: input.connectionId, modelAccountId: input.modelAccountId, modelAccountIdentity: source?.identity, modelAccountRevision: source?.revision, modelSourceLabel: source?.accountLabel ?? source?.label, model: input.model, serviceTier:input.serviceTier,reasoningEffort: input.reasoningEffort, permissionMode: input.permissionMode!, participantId: participant?.id, cwd: record.view.cwd, taskId: record.view.taskId, text: input.text, history, sourceThrough: through, inputBytes, maxInputBytes, fits, switching, diagnostic: previewDiagnostic }, text, images, draft: input,configuration,modelLeaseConfiguration:modelConfig,needsCompression,fullText,participationSegments:[...(controlInstruction?[instructionParticipation('conversation-control',controlInstruction)]:[]),...(changes.length||switching||waitingQuestions?[instructionParticipation('handoff-instructions',handoffPrompt)]:[])] };
+    return { modelChanged, preview: { handoff, token, conversationId: record.view.id, revision: record.view.revision, connectionId: input.connectionId, modelAccountId: input.modelAccountId, modelAccountIdentity: source?.identity, modelAccountRevision: source?.revision, modelSourceLabel: source?.accountLabel ?? source?.label, model: input.model, serviceTier:input.serviceTier,reasoningEffort: input.reasoningEffort, permissionMode: input.permissionMode!, participantId: participant?.id, cwd: record.view.cwd, taskId: record.view.taskId, text: input.text, history, sourceThrough: through, inputBytes, maxInputBytes, fits, switching, diagnostic: previewDiagnostic }, text, images, draft: input,configuration,modelLeaseConfiguration:modelConfig,needsCompression,fullText,participationSegments:[...(controlInstruction?[instructionParticipation('conversation-control',controlInstruction)]:[]),...(changes.length||switching||waitingQuestions?[instructionParticipation('handoff-instructions',handoffPrompt)]:[])] };
   }
   prepareSend(workspaceId: string, id: string, input: SendDraft): SendPreview { return this.prepare(this.load(workspaceId, id), input).preview; }
 
@@ -1434,6 +1534,7 @@ export class ConversationApplication {
   }
   private submit(record: StoredConversation, raw: SendDraft & { previewToken?: string; clientRequestId: string }, systemRecovery = false, initial = false, answerMaterials: string[] = [], hostVerified = false): { run: RunView; conversation: ConversationView } {
     const { workspaceId, id } = record.view;
+    this.assertWritable(record);
     if(systemRecovery&&record.view.run&&this.conversationStopRequested(record,record.view.run.id))fail('agent_continue_cancelled','原执行已经请求停止，不会自动续行。',409);
     const clientRequestId = nonempty(raw.clientRequestId, '请求身份', 200);
     if(record.stops?.some(stop=>stop.pendingSendId===clientRequestId))fail('agent_pending_cancelled','此输入已随对话停止取消，不会自动发送。',409);
@@ -1445,13 +1546,20 @@ export class ConversationApplication {
       if (record.view.run?.id !== repeated.runId) fail('agent_request_already_accepted', '该请求已受理，请读取其原有历史。', 409);
       return { run: structuredClone(record.view.run), conversation: this.view(record) };
     }
-    const baseline = this.prepare(record, raw, answerMaterials);
-    const prepared=baseline;
+    const prompt = this.scopePrompt(record);
+    const prepared = this.prepare(record, raw, answerMaterials, prompt);
+    // Freeze the *pre-submission* range. Native resume happens after the new
+    // request is persisted; preparing from the live view would duplicate it.
+    if (prepared.preview.participantId && prepared.preview.sourceThrough) {
+      const snapshot = { ...record, view: { ...record.view, entries: record.view.entries.slice(),
+        retainedRuns: record.view.retainedRuns?.slice() }, attempts: record.attempts.slice(),
+        participants: record.participants.map(item => ({ ...item, deliveredThrough: 0 })) };
+      prepared.replacement = () => this.prepare(snapshot, raw, answerMaterials, prompt);
+    }
     const a = Buffer.from(prepared.preview.token); const b = Buffer.from(String(raw.previewToken));
     if (raw.previewToken !== undefined && (a.length !== b.length || !timingSafeEqual(a, b))) fail('agent_preview_stale', '发送预览已变化，请重新核对后发送。', 409);
     if (!prepared.preview.fits) fail('agent_handoff_capacity', prepared.preview.diagnostic!, 413);
-    // A caller-supplied preview confirms a replacement, but can never
-    // silently release a pending question or approval.
+    // Neither a model switch nor a preview token can release a pending decision.
     if (!initial && record.view.run) {
       const current = record.view.run;
       if (record.view.requests.some(request => request.runId === current.id))
@@ -1464,7 +1572,10 @@ export class ConversationApplication {
         && (current.generation === this.options.generation || Boolean(this.options.generationAlive?.(current.generation)));
       if (unfinishedRun(current) && supplementAvailable && !prepared.preview.switching && raw.previewToken === undefined)
         fail('agent_native_supplement_required', '原轮仍在执行，请通过原生追加发送；不会另开会话。', 409);
-      if (!prepared.preview.participantId && (prepared.preview.switching || Boolean(prepared.preview.diagnostic)) && raw.previewToken === undefined)
+      // Ordinary model changes already have a validated handoff in this submission.
+      const automaticHandoff = prepared.modelChanged && !prepared.draft.continueRunId && !prepared.draft.waitingHandoff;
+      if (!prepared.preview.participantId && raw.previewToken === undefined &&
+          (prepared.preview.diagnostic || (prepared.preview.switching && !automaticHandoff)))
         fail(
           'agent_session_confirmation_required',
           prepared.preview.diagnostic
@@ -1478,11 +1589,15 @@ export class ConversationApplication {
     const connection = this.options.connections.get(prepared.draft.connectionId);
     if (!participant) {
       participant = { id: randomUUID(), connectionId: connection.id, provider: connection.provider, label: connection.label, modelAccountId: prepared.draft.modelAccountId, modelAccountIdentity: prepared.draft.modelAccountId ? this.options.modelAccess?.accounts.snapshot(prepared.draft.modelAccountId).identity : undefined, modelId: prepared.draft.model,serviceTier:prepared.draft.serviceTier,modelConfiguration:prepared.configuration,modelLeaseConfiguration:prepared.modelLeaseConfiguration, bindingIdentity: prepared.draft.modelAccountId ? '' : this.options.connections.binding(connection.id) ?? '', bindingData: prepared.draft.modelAccountId ? undefined : this.options.connections.bindingData?.(connection.id), deliveredThrough: 0 };
-      const prompt=this.options.connections.currentSystemPrompt();
-      if(prompt)participant.systemPromptVersion={revision:prompt.revision,enabled:prompt.enabled,text:prompt.text};
       record.participants.push(participant);
     }
-    if (participant.modelAccountId) participant.modelLeaseConfiguration ??= prepared.modelLeaseConfiguration;
+    if (prompt) participant.systemPromptVersion = {revision:prompt.revision,enabled:prompt.enabled,text:prompt.text};
+    if (participant.modelAccountId) {
+      // Keep the original gateway key even for a legacy participant without a separate lease field.
+      participant.modelLeaseConfiguration ??= participant.serviceTier !== prepared.draft.serviceTier
+        ? participant.modelConfiguration : prepared.modelLeaseConfiguration;
+      participant.serviceTier = prepared.draft.serviceTier;
+    }
     const run: RunView = { id: randomUUID(), participantId: participant.id, provider: participant.provider, generation: this.options.generation, status: 'starting', accepted: false, tools: [], modelAccountId: prepared.draft.modelAccountId, modelAccountIdentity: prepared.preview.modelAccountIdentity, modelSourceLabel: prepared.preview.modelSourceLabel, model: prepared.draft.model, serviceTier:prepared.draft.serviceTier,reasoningEffort: prepared.draft.reasoningEffort, permissionMode: prepared.draft.permissionMode, startedAt: this.options.now(), updatedAt: this.options.now() };
     const append = (entry: Omit<ConversationEntry, 'sequence' | 'createdAt'>) => { record.view.entries.push({ ...entry, sequence: (record.view.entries.at(-1)?.sequence ?? record.view.childOf?.throughSequence ?? 0) + 1, createdAt: this.options.now() }); };
     if (prepared.preview.switching) append({ id: randomUUID(), kind: 'handoff', role: 'system', text: `交给 ${connection.label} · ${prepared.draft.model??'默认模型'}`, participantId: participant.id, provider: participant.provider, runId:run.id, status:'sending', handoff:prepared.preview.handoff&&handoffReceipt(prepared.preview.handoff) });
@@ -1511,6 +1626,7 @@ export class ConversationApplication {
       const retry=this.retryWaits.get(previousRun.id);
       if(retry){previousRun.status='failed';previousRun.diagnostic='新的要求已接续，已取消原轮自动重试。';retry.abort();}
     }
+    if (previousRun?.participantId !== participant.id || !participant.contextRef) delete record.view.sessionCache;
     record.view.run = run;
     record.view.hidden = false;
     this.save(record, initial);
@@ -1528,7 +1644,7 @@ export class ConversationApplication {
     return { run: structuredClone(run), conversation: this.read(workspaceId, id,{compactTools:true}) };
   }
 
-  supplement(workspaceId: string, id: string, input: SupplementInput) { return this.supplements.send(workspaceId, id, input); }
+  supplement(workspaceId: string, id: string, input: SupplementInput) { this.assertWritable(this.load(workspaceId,id)); return this.supplements.send(workspaceId, id, input); }
 
   /** Repair only persisted unknown supplements when a durable native user record proves acceptance. */
   async reconcileSupplementReceipts(workspaceId:string,id:string):Promise<void> {
@@ -1713,7 +1829,14 @@ export class ConversationApplication {
     if(event.type==='context-usage'){
       const tokens=Number.isSafeInteger(event.usedTokens)&&event.usedTokens!>=0;
       const ratio=typeof event.usedRatio==='number'&&Number.isFinite(event.usedRatio)&&event.usedRatio>=0&&event.usedRatio<=1;
-      if(tokens||ratio){run.contextUsage={...(tokens?{usedTokens:event.usedTokens}:{}),...(ratio?{usedRatio:event.usedRatio}:{}),...(Number.isSafeInteger(event.windowTokens)&&event.windowTokens!>0?{windowTokens:event.windowTokens}:{})};run.updatedAt=this.options.now();this.save(record);}return;
+      const snapshot = event.cache !== undefined && record.view.run?.id === runId;
+      if (snapshot) {
+        const value = sessionCache(event.cache?.input, event.cache?.cached);
+        if (value) record.view.sessionCache = value;
+        else delete record.view.sessionCache;
+      }
+      if(tokens||ratio)run.contextUsage={...(tokens?{usedTokens:event.usedTokens}:{}),...(ratio?{usedRatio:event.usedRatio}:{}),...(Number.isSafeInteger(event.windowTokens)&&event.windowTokens!>0?{windowTokens:event.windowTokens}:{})};
+      if(tokens||ratio||snapshot){run.updatedAt=this.options.now();this.save(record);}return;
     }
     if (event.type === 'models') {
       const connection = this.options.connections.observeModels(participant.connectionId, participant.bindingIdentity, event.models);
@@ -1737,13 +1860,10 @@ export class ConversationApplication {
     } else if (event.type === 'request') {
       if (run.supersededBy || event.request.kind === 'question' && run.questionsEndedBy) return;
       if (!attempt.executionRef) fail('agent_native_request_unbound', '原生交互尚未取得执行身份，不能安全回应。', 409);
-      const existing = record.view.requests.find(request => record.requests[request.id]?.nativeId === event.request.id && request.runId === runId);
-      if (!existing) {
-        const requestId = randomUUID();
-        record.requests[requestId] = { nativeId: event.request.id, executionRef: attempt.executionRef };
-        record.view.requests.push({ ...event.request, description: event.request.description ?? '', id: requestId, conversationId: id, workspaceId, participantId: participant.id, runId, generation: this.options.generation });
+      if (!this.recordRequest(record, run, event.request, attempt.executionRef)) return;
+      if (run.status !== 'stopping' && (blocksExecution(event.request) || run.status === 'waiting-question')) {
+        run.status = this.waitingStatus(record, run.id) ?? 'running';
       }
-      if (blocksExecution(event.request) && run.status !== 'stopping') run.status = this.waitingStatus(record, run.id) ?? run.status;
     } else if (event.type === 'request-resolved') {
       const resolved = record.view.requests.filter(request => request.runId === runId && record.requests[request.id]?.nativeId === event.requestId);
       if (!resolved.length) return;
@@ -1806,8 +1926,34 @@ export class ConversationApplication {
       });
     }).catch(()=>{}).finally(()=>this.participationWork.delete(key));
   }
+  private recordRequest(record: StoredConversation, run: RunView, request: ExecutorRequest, executionRef: ExecutionRef) {
+    const { view } = record;
+    if (request.kind === 'question' && record.attempts.find(a => a.runId === run.id)?.closedQuestions?.includes(request.id)) return false;
+    const index = view.requests.findIndex(r => r.runId === run.id && record.requests[r.id]?.nativeId === request.id);
+    const previous = view.requests[index];
+    const next = { ...request, description: request.description ?? '', id: previous?.id ?? randomUUID(),
+      conversationId: view.id, workspaceId: view.workspaceId, participantId: run.participantId, runId: run.id, generation: run.generation };
+    // Compare the same persisted, provider-normalized shape. A changed question is
+    // a new answer target even when the executor reuses its native handle.
+    normalizeQuestionCapabilities({view: {requests: [next]}, participants: record.participants});
+    if (previous && isDeepStrictEqual(previous, JSON.parse(JSON.stringify(next)))) return false;
+    if (previous && (previous.kind === 'question' || next.kind === 'question')) {
+      delete record.requests[previous.id];
+      next.id = randomUUID();
+    }
+    record.requests[next.id] = { nativeId: request.id, executionRef };
+    if (previous) view.requests[index] = next;
+    else view.requests.push(next);
+    return true;
+  }
+
   private retireQuestions(record: StoredConversation, requests = record.view.requests.filter(request => request.runId === record.view.run?.id)): void {
     for (const request of requests) {
+      const binding = record.requests[request.id];
+      if (binding && request.kind === 'question') {
+        const attempt = record.attempts.find(a => a.runId === request.runId);
+        if (attempt) (attempt.closedQuestions ??= []).push(binding.nativeId);
+      }
       const id = 'retired-question-' + request.id;
       if (!record.view.entries.some(entry => entry.id === id || entry.id === 'waiting-question-'+request.runId+'-'+request.id || entry.id === 'reply-'+request.id || entry.id.startsWith('reply-'+request.id+'-'))) record.view.entries.push({id, sequence:(record.view.entries.at(-1)?.sequence ?? 0)+1, kind:'notice', role:'system', runId:request.runId, participantId:request.participantId, createdAt:this.options.now(), text:JSON.stringify({请求标识:request.id,问题:request.title,说明:request.description,问题列表:request.questions,选项:request.options,状态:'原问题等待已结束；没有通过此卡片提交的回答不构成同意。',授权性质:'只保留原问题，不补造答复或授权。'})});
     }
@@ -1865,14 +2011,7 @@ export class ConversationApplication {
       if (attempt?.executionRef && !run.supersededBy && ['running', 'waiting'].includes(observation.status)) {
         for (const request of observation.requests) {
           if (request.kind === 'question' && run.questionsEndedBy) continue;
-          const existing = record.view.requests.find(value => value.runId === run.id && record.requests[value.id]?.nativeId === request.id);
-          if (existing) {
-            Object.assign(existing, request, { description: request.description ?? '', id: existing.id, conversationId: record.view.id, workspaceId: record.view.workspaceId, participantId: run.participantId, runId: run.id, generation: run.generation });
-            continue;
-          }
-          const id = randomUUID();
-          record.requests[id] = { nativeId: request.id, executionRef: attempt.executionRef };
-          record.view.requests.push({ ...request, description: request.description ?? '', id, conversationId: record.view.id, workspaceId: record.view.workspaceId, participantId: run.participantId, runId: run.id, generation: run.generation });
+          this.recordRequest(record, run, request, attempt.executionRef);
         }
       }
     }
@@ -1978,7 +2117,9 @@ export class ConversationApplication {
       if (runtime.systemPrompt) {
         record.view.run!.systemPrompt = structuredClone(runtime.systemPrompt);
         this.save(record);
-        if (participant.contextRef && participant.contextRef.data?.harnessSystemPromptRevision !== runtime.systemPrompt.revision) {
+        if (participant.contextRef && participant.contextRef.data?.harnessSystemPromptRevision !== runtime.systemPrompt.revision
+          && !(this.options.connections.descriptor(participant.connectionId)?.runtimeTraits?.reloadPromptOnResume
+            && runtime.systemPrompt.delivery === 'native' && participant.contextRef.data?.supportsResumePolicyUpdate !== false)) {
           replacedContext = participant.contextRef; replacedContextReason = 'policy';
         }
       }
@@ -2010,6 +2151,13 @@ export class ConversationApplication {
           record = current;
           const currentParticipant = current.participants.find(value => value.id === participant.id)!;
           let changed = false;
+          // Resume may also refresh the adapter's policy digest (Antigravity).
+          if (runtime.systemPrompt && currentParticipant.contextRef && currentParticipant.contextRef.id === participant.contextRef?.id
+              && currentParticipant.contextRef.data?.harnessSystemPromptRevision !== runtime.systemPrompt.revision) {
+            currentParticipant.contextRef.data = {...currentParticipant.contextRef.data, ...participant.contextRef.data,
+              harnessSystemPromptRevision: runtime.systemPrompt.revision};
+            changed = true;
+          }
           needsReview = false;
           for (const item of history) {
             if (!this.applyItem(current, currentParticipant, item)) continue;
@@ -2023,18 +2171,37 @@ export class ConversationApplication {
         });
         if (needsReview) fail('agent_history_changed', '原生记录有新变化，本次要求已保留；请核对后再继续。', 409);
       } else {
+        if (replacedContext && prepared.replacement) {
+          const rebuilt = prepared.replacement();
+          if (!rebuilt.preview.fits) fail('agent_handoff_capacity', rebuilt.preview.diagnostic!, 413);
+          if (rebuilt.preview.modelAccountIdentity !== prepared.preview.modelAccountIdentity ||
+              rebuilt.preview.modelAccountRevision !== prepared.preview.modelAccountRevision ||
+              rebuilt.preview.participantId !== participant.id) {
+            fail('agent_binding_changed', '重建时执行组合发生变化，输入尚未交付。', 409);
+          }
+          prepared = rebuilt;
+        }
         creatingContext = true;
         const ref = await runtime.createContext({ cwd: record.view.cwd, permissionMode: prepared.draft.permissionMode });
         if (runtime.systemPrompt) ref.data = {...ref.data,harnessSystemPromptRevision:runtime.systemPrompt.revision};
         this.retryRecordUpdate(()=>{
           const current=this.currentRun(workspaceId,id,runId);if(!current)return;
           const storedParticipant=current.participants.find(value=>value.id===participant.id)!;
+          if (current.view.run?.id === runId) delete current.view.sessionCache;
           storedParticipant.contextRef=ref;storedParticipant.bindingIdentity=runtime.bindingIdentity;
           if(runtime.bindingData)storedParticipant.bindingData=structuredClone(runtime.bindingData);
           if(selectedRuntime.nativeHomeRoot)storedParticipant.nativeHomeRoot=selectedRuntime.nativeHomeRoot;
+          if (replacedContext) {
+            storedParticipant.deliveredThrough = 0;
+            for (const entry of current.view.entries) {
+              if (entry.runId === runId && entry.kind === 'handoff' && prepared.preview.handoff)
+                entry.handoff = handoffReceipt(prepared.preview.handoff);
+            }
+          }
           if(replacedContext&&!current.view.entries.some(entry=>entry.id==='native-session-'+runId))current.view.entries.push({
             id:'native-session-'+runId, sequence:(current.view.entries.at(-1)?.sequence??0)+1, createdAt:this.options.now(),
             kind:'handoff', role:'system', runId, participantId:participant.id, provider:participant.provider, status:'sending',
+            handoff:prepared.preview.handoff && handoffReceipt(prepared.preview.handoff),
             text:replacedContextReason==='policy'
               ? `本轮将开启新的 ${participant.label} 会话；此前对话记录已保留。`
               : `${participant.label} 的原生会话已无法恢复，已建立新的原生会话继续本轮；此前对话记录与输入已保留。`,
@@ -2063,7 +2230,7 @@ export class ConversationApplication {
       const previousGeneration = previousRun?.generation ?? (previousAttempt ? record.runOutcomes?.[previousAttempt.runId]?.generation : undefined);
       const fromContext = previousParticipant?.contextRef?.id;
       const toContext = participant.contextRef!.id;
-      const activePolicyDigest = `sha256-${createHash('sha256').update(interactionPolicy.instructions).digest('hex')}`;
+      const activePolicyDigest = policyDigest(participant.systemPromptVersion);
       const policySessionReplacement = Boolean(
         previousParticipant?.systemPromptVersion?.revision !== participant.systemPromptVersion?.revision || previousParticipant?.contextRef?.data?.supportsResumePolicyUpdate === false
         && typeof previousParticipant.contextRef.data.policyDigest === 'string'
@@ -2268,7 +2435,7 @@ export class ConversationApplication {
         ...(runtime ? { text: credential ? '系统自动重试：上次执行因本机模型凭据失效而结束，已重新准备执行环境并确认没有未结束的工具。请核对原对话、当前成果及工具结果，继续完成用户尚未完成的目标；不要重放全部历史命令，不扩大原有授权。' : '系统自动重试：上次执行因临时服务故障明确结束，已确认没有未结束的工具。请核对原对话、当前成果及工具结果，继续完成用户尚未完成的目标；不要重放全部历史命令，不扩大原有授权。' } : {}) };
       if (runtime) this.send(workspaceId, id, { ...draft, clientRequestId: `automatic-retry:${rootRunId}:${count + 1}` }, true);
       else {
-        const retried = { ...this.prepare(this.load(workspaceId, id), draft), text: prepared.text };
+        const retried = { ...this.prepare(this.load(workspaceId, id), draft), text: prepared.text, replacement: prepared.replacement };
         const current = this.currentRun(workspaceId, id, runId); if (!current) return;
         current.view.run!.status = 'starting'; current.view.run!.diagnostic = undefined;
         const entry = current.view.entries.find(value => value.id === current.attempts.find(value => value.runId === runId)?.userEntryId);
@@ -2781,6 +2948,7 @@ export class ConversationApplication {
   }
 
   async observe(workspaceId: string, id: string): Promise<ConversationView> {
+    if (this.load(workspaceId,id).view.archived) return this.read(workspaceId,id,{compactTools:true});
     await this.reconcileSupplementReceipts(workspaceId,id);
     await this.reconcileReleasedControls(workspaceId,id);
     if(await this.reconcilePersisted(workspaceId,id))return this.read(workspaceId,id,{compactTools:true});
@@ -3273,7 +3441,7 @@ export class ConversationApplication {
       const connection=this.options.connections.get(control.participant.connectionId);
       const source=control.participant.modelAccountId?this.options.modelAccess?.accounts.snapshot(control.participant.modelAccountId):undefined;
       if(!connection.capabilities.images||source&&!source.models.find(model=>model.id===control.participant.modelId)?.images)fail('agent_capability_unavailable','当前执行的模型不支持图片，回答已保留。',409);
-      if(resolved.images.length>MAX_VISUAL_INPUTS||resolved.images.some(image=>fresh.attachments[image.id]!.size>(connection.capabilities.maxImageBytes??MAX_IMAGE_BYTES))||resolved.images.reduce((sum,image)=>sum+fresh.attachments[image.id]!.size,0)>32*1024*1024)fail('agent_image_invalid','图片或视频画面超过当前接入容量，回答已保留。',413);
+      if(resolved.images.length>MAX_VISUAL_INPUTS||resolved.images.some(image=>fresh.attachments[image.id]!.size>(connection.capabilities.maxImageBytes??MAX_IMAGE_BYTES))||resolved.images.reduce((sum,image)=>sum+fresh.attachments[image.id]!.size,0)>attachmentLimits.total)fail('agent_image_invalid','图片或视频画面超过当前接入容量，回答已保留。',413);
     }
     const answerText=JSON.stringify({请求标识:requestId,问题:request.title,说明:request.description,问题列表:request.questions,选项:request.options,回答:resolved.answer,...(resolved.attachmentIds.length?{显示回答:questionAnswerDisplay(input.answer)}:{}),授权性质:request.kind==='approval'?'仅原请求及其明确范围，不自动扩展到后续执行方或重放':'用户答复'});
     if(Buffer.byteLength(answerText)>MAX_TEXT_BYTES)fail('agent_reply_too_large','回答过长，请缩小后重试。',413);
@@ -3284,13 +3452,14 @@ export class ConversationApplication {
     catch(error){const latest=this.load(workspaceId,id);const answer=latest.view.entries.find(e=>e.id===replyId);if(answer){answer.status='unknown';this.save(latest);}throw error;}
     const owned = this.ownedRun(workspaceId, id, input.runId);
     const record = owned?.record;
-    if (record && owned) { const answer=record.view.entries.find(e=>e.id===replyId);if(answer)answer.status='accepted';delete record.requests[requestId]; record.view.requests = record.view.requests.filter(value => value.id !== requestId); if (['waiting-approval', 'waiting-question'].includes(owned.run.status)) owned.run.status = this.waitingStatus(record, owned.run.id) ?? 'running'; this.save(record); }
+    if (record && owned) { const answer=record.view.entries.find(e=>e.id===replyId);if(answer)answer.status='accepted';this.retireQuestions(record, record.view.requests.filter(value => value.id === requestId)); if (['waiting-approval', 'waiting-question'].includes(owned.run.status)) owned.run.status = this.waitingStatus(record, owned.run.id) ?? 'running'; this.save(record); }
     return this.read(workspaceId, id,{compactTools:true});
     } finally { this.repliesInFlight.delete(requestId); this.scheduleSourceRelease(workspaceId, id); }
   }
 
   addAttachment(workspaceId: string, id: string, input: AttachmentInput) {
     const record = this.load(workspaceId, id);
+    this.assertWritable(record);
     return this.media.add(record, input, [...(this.pendingSends.read(workspaceId, id)?.draft.attachmentIds ?? []), ...(this.pendingSends.read(workspaceId,id)?.draft.waitingHandoff?.answers ?? []).flatMap(item=>answerAttachmentIds(item.answer))]);
   }
   readAttachment(workspaceId: string, id: string, attachmentId: string): { bytes: Buffer; mimeType: string; name?: string } {

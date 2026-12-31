@@ -285,6 +285,37 @@ async function main(): Promise<void> {
       const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH ?? '', 'utf8'));
       const repository = process.env.GITHUB_REPOSITORY ?? '';
       requireFact(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository), 'GitHub repository is unavailable.');
+      // One published snapshot only. Neither a new candidate nor an npm admission.
+      if (event?.pull_request?.head?.ref === 'release/desktop-restore-013') {
+        const pr = event.pull_request;
+        const source = '7d16a8a516df38538fd1ff0d4874922fc9d5af48';
+        const base = '33bb9c8165a1c45a56f1f3758065c6720e9dad29';
+        const joined = '69f6745ac0030e34be8877a5d3714ee7883beee7';
+        const validator = 'projects/product/services/buildr/test/verification/release/verify-pr-candidate.ts';
+        requireFact(repository === 'BuildrAI/Buildr' && pr.base.repo.full_name === repository && pr.head.repo.full_name === repository &&
+          pr.base.ref === 'main' && pr.base.sha === base && git(['rev-parse', 'origin/main']).trim() === base &&
+          git(['rev-parse', 'HEAD']).trim() === pr.head.sha, 'Unexpected desktop recovery PR.');
+        requireFact(git(['show', '-s', '--format=%P', 'HEAD']).trim() === joined &&
+          git(['show', '-s', '--format=%P', joined]).trim() === `${source} ${base}` &&
+          git(['diff', '--no-renames', '--name-only', joined, 'HEAD']).trim() === validator,
+          'Recovery must only add the scoped validator to the exact integration.');
+        const ledger = 'skills/buildr-release/scripts/harness-release-admissions.json';
+        git(['diff', '--exit-code', source, joined, '--', `:(exclude)${ledger}`]);
+        git(['diff', '--exit-code', base, joined, '--', ledger]);
+        const fingerprint = '59fa039c1887487f3ea17c7e7864f090793b38eec1a33e45c910c8899f940fac';
+        const text = git(['show', `HEAD:${validator}`]).replace(fingerprint, 'FINGER' + 'PRINT');
+        requireFact(createHash('sha256').update(text).digest('hex') === fingerprint, 'Recovery validator changed.');
+        const api = (endpoint: string) => JSON.parse(execFileSync('gh', ['api', `repos/${repository}/${endpoint}`], { encoding: 'utf8' }));
+        const release = api('releases/tags/desktop-v0.1.3');
+        requireFact(api('git/ref/tags/desktop-v0.1.3').object.sha === source && release.id === 504957365 &&
+          release.target_commitish === source && release.prerelease === true && release.draft === false &&
+          release.assets.length === 11 && release.assets.every((a: any) => a.state === 'uploaded'), 'Published snapshot changed.');
+        const assets = release.assets.map((a: any) => [a.name, a.digest]).sort();
+        requireFact(createHash('sha256').update(JSON.stringify(assets) + '\n').digest('hex') ===
+          '5416b2b39f52b0ef2c5ef3a8d50b4a709e562a9abbffa19200b49cb5a570274e', 'Published assets changed.');
+        process.stdout.write(`${JSON.stringify({ status: 'passed', kind: 'desktop-restore-013', source })}\n`);
+        return;
+      }
       if (event?.pull_request?.head?.ref === 'codex/release-harness-first-rc1') {
         const { verifyHarnessFirstReleasePR } = await import('../../../../../../../skills/buildr-release/scripts/harness-release-admission.ts');
         process.stdout.write(`${JSON.stringify(verifyHarnessFirstReleasePR(event, repository, repo))}\n`);

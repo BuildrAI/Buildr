@@ -1,3 +1,4 @@
+import {GenerationWindow} from './generation-window.ts';
 import {agentRuntimeStatus} from '../interfaces/http/runtime-status.ts';
 import {HarnessWebEndpoint} from './web-endpoint.ts';
 import {connectHarnessProcess} from './client.ts';
@@ -128,6 +129,7 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
       }
     })().finally(() => { recovering = false; });
   }
+  const windows = new GenerationWindow();
   const generations = new Map<string, AbortController>();
   function waitingForProgramUpgrade(): boolean {
     return pending?.state === 'waiting' && service.programUpgradeBusy();
@@ -212,9 +214,9 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
     if (req.method === 'GET' && route === '/identity') { json(res, 200, identity); return; }
     if (req.method === 'GET' && route === '/status') { json(res, 200, status()); return; }
     if (req.method !== 'POST') throw new AgentServiceError('agent_process_operation_invalid', '不支持的执行后台入口。', 404);
-    const attachmentUpload = route === '/operations' && req.headers['x-buildr-operation'] === 'conversations.addAttachment';
-    const input = await body(req, attachmentUpload ? 46 * 1024 * 1024 : route === '/directory-workbench' && caller?.caller.kind === 'first-party-user' && caller.caller.product === 'buildr-harness' ? EDITABLE_FILE_JSON_BYTES : undefined);
-    if (attachmentUpload && input.operation !== 'conversations.addAttachment') throw new AgentServiceError('agent_process_operation_invalid', '附件传输操作不匹配。');
+    const attachmentUpload = route === '/operations' && (req.headers['x-buildr-operation'] === 'conversations.addAttachment' || req.headers['x-buildr-operation'] === 'conversations.addDraftImage');
+    const input = await body(req, attachmentUpload ? 135 * 1024 * 1024 : route === '/generate' ? 36 * 1024 * 1024 : route === '/directory-workbench' && caller?.caller.kind === 'first-party-user' && caller.caller.product === 'buildr-harness' ? EDITABLE_FILE_JSON_BYTES : undefined);
+    if (attachmentUpload && input.operation !== req.headers['x-buildr-operation']) throw new AgentServiceError('agent_process_operation_invalid', '附件传输操作不匹配。');
     if (route === '/caller/negotiate') {
       // This path remains owner-token-only; caller tokens cannot issue identities.
       if (closing) throw new AgentServiceError('agent_process_switching', '后台正在退出，未建立调用连接。', 503);
@@ -518,7 +520,14 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
         if (typeof input.requestId !== 'string' || generations.has(input.requestId)) throw new AgentServiceError('agent_generation_conflict', '模型调用身份已占用。', 409);
         const controller = new AbortController(); generations.set(input.requestId, controller);
         const disconnected = () => { if(!res.writableEnded)controller.abort(); }; res.once('close',disconnected);
-        try { json(res, 200, await service.models.generate({ ...input.input, signal: controller.signal })); }
+        try {
+          const key=input.windowVersion===1 ? windows.key(caller?.fingerprint??'owner',input.input) : undefined;
+          const prompt=input.ticket===undefined ? input.input.prompt : key && windows.restore(key,input.ticket,input.input.prompt);
+          if(typeof prompt!=='string'){json(res,200,{windowMiss:true});return;}
+          let usage:unknown;
+          const text=await service.models.generate({...input.input,prompt,signal:controller.signal,onUsage:input.windowVersion===1 ? value=>{usage=value;} : undefined});
+          json(res,200,input.windowVersion===1?{text,usage,ticket:key && windows.remember(key,prompt)}:text);
+        }
         finally { res.removeListener('close',disconnected); generations.delete(input.requestId); }
         return;
       }

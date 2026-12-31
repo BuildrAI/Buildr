@@ -171,7 +171,7 @@ test('local workspace authority resolves registered workspaces and @default with
   fs.renameSync(canonicalDir + '-moved', canonicalDir);
   assert.equal((await registry.resolveExecutionScope({ ref: { sourceId: 'buildr', id: canonicalId }, expectedRevision })).revision, expectedRevision);
 
-  if (process.getuid?.() !== 0) {
+  if (process.getuid && process.getuid() !== 0) {
     fs.chmodSync(canonicalDir, 0o111);
     try {
       await assert.rejects(registry.resolveExecutionScope({ ref: { sourceId: 'buildr', id: canonicalId }, expectedRevision }), { code: 'agent_directory_unavailable' });

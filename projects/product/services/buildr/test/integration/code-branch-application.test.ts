@@ -358,3 +358,25 @@ test('read-only CLI and read-worker cannot route branch-switch; POST requires wr
 test('SHA-256 refs work for remote checkout and history', t => {
   const f = fixture(t, 'sha256', true); const base = f.baseCommit!; f.remote('origin', 'topic', base); const switched = f.app.switchBranch(f.root, f.request('refs/remotes/origin/topic')); assert.equal(switched.head?.length, 64); assert.equal(f.app.history(f.root, { ...f.input(), branch: 'refs/remotes/origin/topic' }).commits[0].hash, base);
 });
+
+test('stale REBASE_HEAD allows branch switching while active rebase directories still block', t => {
+  const f = fixture(t, 'sha1', true); const base = f.baseCommit!; f.git('branch', 'target');
+  const gitDir = f.git('rev-parse', '--absolute-git-dir');
+  fs.writeFileSync(path.join(gitDir, 'REBASE_HEAD'), base + '\n');
+
+  for (const marker of ['rebase-merge', 'rebase-apply'] as const) {
+    const markerPath = path.join(gitDir, marker);
+    fs.mkdirSync(markerPath);
+    const before = f.snapshot();
+    try {
+      assert.throws(() => f.app.switchBranch(f.root, f.request('refs/heads/target')), code('code_branch_operation_in_progress'), marker);
+      assert.deepEqual(f.snapshot(), before);
+    } finally {
+      fs.rmSync(markerPath, { recursive: true, force: true });
+    }
+  }
+
+  const switched = f.app.switchBranch(f.root, f.request('refs/heads/target'));
+  assert.equal(switched.branch, 'target');
+  assert.equal(f.git('branch', '--show-current'), 'target');
+});

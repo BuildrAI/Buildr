@@ -1,0 +1,204 @@
+import { cacheCounters, countCacheUsage, retention, type Event, type Usage, type Role, type Metric } from '../domain/assistant.ts';
+
+export function messageFacts(event: Event) {
+  return {
+    reference: event.reference,
+    role: event.role,
+    text: event.text,
+    id: event.id,
+    recordedAt: Number.isFinite(event.at) ? (new Date(event.at).toJSON() ?? undefined) : undefined,
+    goal: event.goal,
+    task: event.task,
+  };
+}
+type Row = { message: ReturnType<typeof messageFacts>; seq: number; size: number };
+type Window = { identity: string; through: number; rows: Row[]; start: number; limited: boolean };
+const stages = [
+  'generationMs', 'capacityMs', 'harnessMs', 'runtimeMs', 'threadMs', 'firstTextMs', 'turnMs',
+  'gatewayArrivalMs', 'gatewayReadyMs', 'providerReturnMs', 'providerFirstTextMs', 'gatewayMs',
+] as const;
+const counters = () => ({
+  ...cacheCounters(),
+  stages: {} as Record<string, { samples: number; totalMs: number; lastMs: number }>,
+  timings: 0, queueMs: 0, processingMs: 0, incomplete: 0,
+  input: 0,
+  output: 0,
+  outputMissing: 0,
+  reasons: {} as Record<string, number>,
+  inputMissing: 0,
+  nativeReusedBytes: 0, nativeSamples: 0,
+  reusedBytes: 0,
+  resets: 0,
+  anchors: 0,
+  deltas: 0,
+  compactions: 0,
+});
+
+function countersByRole() {
+  return { answer: counters(), decision: counters(), check: counters() };
+}
+function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
+  const s = stats[event.role];
+  const reason = (key: string) => { s.reasons[key] = (s.reasons[key] ?? 0) + 1; };
+  function sample(name: string, ms?: number) {
+    if (ms === undefined || !Number.isSafeInteger(ms) || ms < 0) return;
+    const stats = s.stages[name] ??= { samples: 0, totalMs: 0, lastMs: 0 };
+    stats.samples++; stats.totalMs += ms; stats.lastMs = ms;
+  }
+  if (event.kind === 'duration') {
+    sample('readyMs', event.readyMs);
+    sample('preparedMs', event.preparedMs);
+    sample('queueMs', event.queued);
+    sample('processingMs', event.elapsed);
+    s.timings++; s.queueMs+=event.queued; s.processingMs+=event.elapsed; if (event.failed) s.incomplete++; return; }
+  if (event.kind === 'clear') { reason('stopped'); return; }
+  if (event.kind === 'window') {
+    reason(event.reason);
+    if (event.compact) s.compactions++;
+    if (event.reason === 'delta') s.deltas++;
+    else s.anchors++;
+    return;
+  }
+  const u = event.usage;
+  for (const name of stages) sample(name, u.timings?.[name]);
+  const input = countCacheUsage(s, u);
+  if (u.nativeReusedBytes !== undefined) { s.nativeSamples++; s.nativeReusedBytes += u.nativeReusedBytes; }
+  s.reusedBytes += u.reusedBytes ?? 0;
+  if (u.reset) { s.resets++; reason('transportWindowMiss'); }
+  if (u.output === undefined) s.outputMissing++;
+  else s.output += u.output;
+  if (input === undefined) s.inputMissing++;
+  else s.input += input;
+}
+export function assistantWindows(history?: {
+  recordMetric(event: Metric): void;
+  readMetrics(from: number, through: number, visit: (event: Metric) => void): void;
+}) {
+  const windows = new Map<Role, Window>();
+  const local = countersByRole();
+  function emit(event: Metric) {
+    if (!history) return count(local, event);
+    try { history.recordMetric(event); }
+    catch { console.warn('助手诊断写入失败，本次统计不完整。'); }
+  }
+  return {
+    clear() {
+      for (const role of windows.keys()) emit({ role, kind: 'clear' });
+      windows.clear();
+    },
+    diagnostics(range: '1h' | 'today' | '7d' = '7d') {
+      const now = Date.now();
+      const from = range === 'today' ? new Date(now).setHours(0, 0, 0, 0) : now - (range === '1h' ? 3600000 : retention);
+      const stats = history ? countersByRole() : local;
+      history?.readMetrics(from, now, event => count(stats, event));
+      return Object.fromEntries(Object.entries(stats).map(([role, s]) => [role, {
+        ...s, from, through: now, uncached: s.reportedInput - s.cached,
+        hitRate: s.reportedInput ? s.cached / s.reportedInput : null,
+      }]));
+    },
+    result(role: Role, compact: boolean) {
+      emit({ kind: 'window', role, reason: compact ? 'budget' : 'refill', compact });
+    },
+    record(role: Role, { sessionCache, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage) {
+      const measured: NonNullable<Usage['timings']> = {};
+      for (const key of stages) {
+        const ms = timings?.[key];
+        if (ms !== undefined && Number.isSafeInteger(ms) && ms >= 0) measured[key] = ms;
+      }
+      emit({ kind: 'call', role, usage: { ...(sessionCache !== undefined ? {sessionCache} : {}), input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
+    },
+    recent(
+      role: Role,
+      identity: string,
+      before: number,
+      space: number,
+      read: (before: number, after: number) => Event[],
+      eligible: (event: Event) => boolean,
+      refill = false,
+    ): ReturnType<typeof messageFacts>[] {
+      const previous = windows.get(role);
+      const prior = previous?.identity === identity && previous.through <= before ? previous : undefined;
+      const after = prior?.through ?? 0;
+      const rows: Row[] = [];
+      const reserve = Math.floor(space / 4);
+      let limited = prior?.limited ?? false,
+        cursor = before,
+        overflow = false;
+      const add = (row: Row) => {
+        if (row.size > space) {
+          limited = overflow = true;
+          const boundary = Math.ceil((row.seq + 1) / 16) * 16;
+          while (rows.length > 1 && space < reserve && rows.at(-1)!.seq < boundary) space += rows.pop()!.size;
+          return false;
+        }
+        rows.push(row);
+        space -= row.size;
+        return true;
+      };
+      pages: while (cursor > after) {
+        const page = read(cursor, after);
+        for (const event of page) {
+          if (!eligible(event)) continue;
+          const row = messageFacts(event);
+          if (!add({ message: row, seq: event.seq!, size: Buffer.byteLength(JSON.stringify(row)) + 1 })) break pages;
+        }
+        if (page.length < 100) break;
+        cursor = page.at(-1)!.seq!;
+      }
+      if (!overflow && prior) for (const row of prior.rows) if (!add(row)) break;
+      // An exceptionally large input must not permanently evict the entire history.
+      if (prior?.limited && !overflow && space > reserve * 2) {
+        windows.delete(role);
+        return this.recent(role, identity, before, space + rows.reduce((n, r) => n + r.size, 0), read, eligible, true);
+      }
+      const start = rows.at(-1)?.seq ?? before;
+      const reason = refill ? 'refill' : !previous ? 'initial' : previous.identity !== identity ? 'identityChanged'
+        : !prior ? 'rewind' : overflow ? 'budget' : 'delta';
+      emit({ role, kind: 'window', reason, compact: overflow && start !== prior?.start });
+      windows.set(role, { identity, through: before, rows, start, limited });
+      return rows
+        .slice()
+        .reverse()
+        .map(({ message }) => message);
+    },
+  };
+}
+
+// Rebuild from the current durable checkpoint for every result event. Only
+// background may shrink. Never shift receipt indexes or clip a live requirement.
+type ResultContext = {
+  source?: string;
+  publicProgress?: string[];
+  earlierFeedback?: string[];
+  alreadySaid?: string[];
+  workspaceDescriptions?: Record<string, string>;
+  previousReceipts?: { feedback?: string; excerpt: string }[];
+  tasks?: { assignment?: string; receipt?: { assignment?: string } }[];
+};
+export function resultWindow(rules: string, data: ResultContext, budget: number) {
+  const encode = (value: ResultContext) => rules + '\n' + JSON.stringify(value);
+  let prompt = encode(data);
+  if (Buffer.byteLength(prompt) <= budget) return { prompt, compact: false };
+  const reduced = {
+    ...data,
+    workspaceDescriptions: undefined,
+    publicProgress: data.publicProgress?.slice(-1),
+    earlierFeedback: data.earlierFeedback?.slice(-1),
+    tasks: data.tasks?.map(task => task.receipt && task.assignment === task.receipt.assignment
+      ? { ...task, receipt: { ...task.receipt, assignment: undefined } } : task),
+  };
+  const exact = encode(reduced);
+  if (Buffer.byteLength(exact) <= budget) return { prompt: exact, compact: true };
+  // Keep unreported evidence intact. Incremental output is still checked against the original.
+  for (const size of [480, 120, 0]) {
+    prompt = encode({
+      ...reduced,
+      alreadySaid: data.alreadySaid?.slice(-2),
+      previousReceipts: data.previousReceipts?.map(row => !row.feedback ? row : {
+        ...row, feedback: row.feedback.slice(0, 120), excerpt: row.excerpt.length <= size ? row.excerpt : row.excerpt.slice(0, size) + '…',
+      }),
+    });
+    if (Buffer.byteLength(prompt) <= budget) break;
+  }
+  return { prompt, compact: true };
+}

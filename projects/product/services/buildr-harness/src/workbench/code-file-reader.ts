@@ -4,7 +4,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { insideFilesystemPath } from './filesystem-path-identity.ts';
 import { codeGitEnvironment } from './code-git-environment.ts';
 export const CODE_LIMITS = Object.freeze({ entries: 1000, textBytes: 5 * 1024 * 1024, pageBytes: 512 * 1024, readMs: 15000, imageBytes: 8 * 1024 * 1024, matches: 100, matchLines: 200, searchOutputBytes: 8 * 1024 * 1024, searchMs: 15000 });
-export type CodeSource = { repositoryId:string; worktreeId?:string|null; taskId:string|null; commitHash:string|null; checkoutId:string|null;worktreeGroupId:string|null;location:string; version:string; kind:'default'|'task'|'worktree'|'commit'; allowNonGit?: true };
+export type CodeSource = { repositoryId:string; worktreeId?:string|null; taskId:string|null; commitHash:string|null; checkoutId:string|null;worktreeGroupId:string|null;location:string; version:string; kind:'default'|'task'|'worktree'|'commit'|'workspace'; allowNonGit?: true };
 export type DirectoryEntry = { name:string; path:string; kind:'directory'|'file'|'link'; ignored:boolean };
 export function codeFailure(code:string,message:string,status=400): Error & {code:string;status:number} { return Object.assign(new Error(message),{code,status}); }
 export function relativeCodePath(value:string, allowEmpty=false) {
@@ -45,14 +45,19 @@ function verifyResolvedPath(source: CodeSource, real: string, metadata: string) 
   }
   return real;
 }
-export function localPath(source:CodeSource,relative:string) {
-  const root=source.location;
-  const candidate=path.join(root,relative);
-  let real:string; try { real=fs.realpathSync(candidate); } catch { throw codeFailure('code_file_missing','所选目录或文件不存在，或当前不可读取。',404); }
-  if (!insideFilesystemPath(root,real)) throw codeFailure('code_path_forbidden','符号链接指向所选代码库之外。',403);
-  let metadata=metadataLocations.get(source);if (metadata === undefined) {
-    try { metadata = gitCommonDirectory(root); }
-    catch (error) { if (!source.allowNonGit) throw error; metadata = ''; }
+export function localPath(source: CodeSource, relative: string, preVerifiedGitCommonDir?: string) {
+  const root = source.location;
+  const candidate = path.join(root, relative);
+  let real: string; try { real = fs.realpathSync(candidate); } catch { throw codeFailure('code_file_missing', '所选目录或文件不存在，或当前不可读取。', 404); }
+  if (!insideFilesystemPath(root, real)) throw codeFailure('code_path_forbidden', '符号链接指向所选代码库之外。', 403);
+  let metadata = metadataLocations.get(source);
+  if (metadata === undefined) {
+    if (preVerifiedGitCommonDir !== undefined) {
+      metadata = preVerifiedGitCommonDir;
+    } else {
+      try { metadata = gitCommonDirectory(root); }
+      catch (error) { if (!source.allowNonGit) throw error; metadata = ''; }
+    }
     metadataLocations.set(source, metadata);
   }
   return verifyResolvedPath(source, real, metadata);
@@ -139,6 +144,46 @@ export function readCodeDirectory(source:CodeSource,relative='',showIgnored=fals
   }
   return finalizeDirectoryListing(source, relative, entries, enumerationTruncated, showIgnored);
 }
+/** Synchronous filesystem-only directory listing without spawning Git subprocesses. */
+export function readWorkspaceDirectorySync(source: CodeSource, relative = '', showIgnored = false) {
+  relativeCodePath(relative, true);
+  const candidate = localPath(source, relative, '');
+  for (let directory = candidate; ; directory = path.dirname(directory)) {
+    if (path.basename(directory).toLowerCase() === '.git') {
+      throw codeFailure('code_path_forbidden', '不能读取 Git 管理目录。', 403);
+    }
+    const existsMeta = (name: string) => {
+      try { fs.lstatSync(path.join(directory, name)); return true; }
+      catch (error) {
+        if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code || '')) return false;
+        throw error;
+      }
+    };
+    if (existsMeta('HEAD') && ((existsMeta('objects') && existsMeta('refs')) || existsMeta('commondir'))) {
+      throw codeFailure('code_path_forbidden', '不能读取 Git 管理目录。', 403);
+    }
+    if (path.dirname(directory) === directory) break;
+  }
+  if (!fs.statSync(candidate).isDirectory()) throw codeFailure('code_directory_expected', '所选路径不是目录。');
+  const handle = fs.opendirSync(candidate), entries: DirectoryEntry[] = [];
+  let truncated = false;
+  try {
+    let item: fs.Dirent | null;
+    while ((item = handle.readSync())) {
+      if (entries.length >= CODE_LIMITS.entries * 2) { truncated = true; break; }
+      entries.push({
+        name: item.name,
+        path: relative ? `${relative}/${item.name}` : item.name,
+        kind: item.isSymbolicLink() ? 'link' : item.isDirectory() ? 'directory' : 'file',
+        ignored: false,
+      });
+    }
+  } finally { handle.closeSync(); }
+  const ignored = applyFallbackIgnored(entries.map(e => e.path), new Set());
+  for (const entry of entries) entry.ignored = ignored.has(entry.path);
+  return finalizeDirectoryListing(source, relative, entries, truncated, showIgnored);
+}
+
 /** Filesystem-only view. Keep Git administration paths out without spawning Git. */
 export async function readWorkspaceDirectory(source: CodeSource, relative: string, showIgnored: boolean) {
   relativeCodePath(relative, true);

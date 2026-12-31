@@ -24,7 +24,7 @@ import { WorkspaceOverviewPage } from '../features/workspace/pages/WorkspaceOver
 
 /** Current and retained workspace pages share the same relative route definitions. */
 export const workspaceRoutes: RouteObject[] = [
-  { index: true, element: <Navigate to="overview" replace /> },
+  { index: true, element: <Navigate to="tasks" replace /> },
   { path: 'workspace-overview', element: <WorkspaceOverviewPage /> },
   { path: 'overview', element: <WorkbenchPage /> },
   { path: 'settings', element: <SettingsPage /> },

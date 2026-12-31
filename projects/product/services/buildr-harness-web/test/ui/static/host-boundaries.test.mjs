@@ -9,11 +9,17 @@ test('Development imports only public composition facades and mounts the complet
     for(const match of text.matchAll(/(?:from\s+|import\s*\(\s*|import\s*)['"]([^'"]+)['"]/g)){
       if(match[1].includes('buildr-harness-web/')) {
         const target=path.resolve(dev,path.dirname(file),match[1]);
-        const facades=['shell','conversation','explorer','source-control','workbench-ui','workbench-editor','workbench-model','workbench-editor-model','workbench-hooks'];
+        const facades=['http','shell','conversation','explorer','source-control','workbench-ui','workbench-editor','workbench-model','workbench-editor-model','workbench-hooks'];
         assert.ok(facades.some(name=>[name,name+'.ts'].some(entry=>target===path.join(root,'src',entry))),file);
       }
     }
   }
+  const http=fs.readFileSync(path.join(root,'src/http.ts'),'utf8');
+  assert.deepEqual(http.trim().split(/\r?\n/).map(line=>line.replace(/\s/g,'')), [
+    "export{createApiClient}from'./api/client.ts';",
+    "exporttype{ApiClient,ApiError,WorkspaceDocument}from'./api/client.ts';",
+    "export{exited,lifecycle,transient,reconnecting}from'./network.ts';",
+  ]);
   const facade=fs.readFileSync(path.join(root,'src/shell.ts'),'utf8');
   assert.doesNotMatch(facade,/features\/|HarnessApp|AgentConversations/);
   const surface=fs.readFileSync(path.join(dev,'src/features/harness-ui/ConversationWorkspace.tsx'),'utf8');

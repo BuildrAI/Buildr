@@ -246,7 +246,8 @@ test('Codex gateway consumes a private catalog and can run without an OpenAI acc
     const executable = join(root, 'codex.mjs');
     const source = (await readFile(new URL('./fixtures/codex-cli.mjs', import.meta.url), 'utf8')).replace("if(m.method==='initialize'){", "if(m.method==='initialize'){fs.writeFileSync(path.join(process.env.CODEX_HOME,'launch.json'),JSON.stringify({args:process.argv,key:process.env.BUILDR_MODEL_GATEWAY_KEY}));").replace("{account:{type:'chatgpt',planType:'fixture'}}", "{account:null,requiresOpenaiAuth:false}");
     await writeFile(executable, source);
-    runtime = await createCodexExecutor().open({ connectionId: 'codex', configRoot: root, executable, environment: { PATH: process.env.PATH ?? '' }, gateway: lease });
+    const gateway = { ...lease, models: [{ ...lease.models[0]!, defaultReasoningEffort: 'persistent', reasoningEfforts: [{ id: 'persistent', label: 'Keep working on long-running tasks' }] }] };
+    runtime = await createCodexExecutor().open({ connectionId: 'codex', configRoot: root, executable, environment: { PATH: process.env.PATH ?? '' }, gateway });
     assert.equal((await runtime.inspectAccount()).status, 'ready');
     assert.equal((await runtime.models())[0].id, lease.models[0].id);
     const launch = JSON.parse(await readFile(join(root, 'codex-home/launch.json'), 'utf8'));
@@ -257,6 +258,7 @@ test('Codex gateway consumes a private catalog and can run without an OpenAI acc
     const catalog = JSON.parse(await readFile(join(root, 'buildr-model-catalog.json'), 'utf8'));
     assert.equal(catalog.models[0].slug, lease.models[0].id);
     assert.equal(catalog.models[0].context_window, 200000);
+    assert.equal(catalog.models[0].supported_reasoning_levels[0].effort, 'persistent');
     await assert.rejects(readFile(join(root, 'codex-home/buildr-model-catalog.json')), { code: 'ENOENT' });
   } finally { await runtime?.close(); await rm(root, { recursive: true, force: true }); }
 });
@@ -457,4 +459,28 @@ if (process.env.BUILDR_CODEX_FORK_EXECUTABLE) test('real Codex resumes a real tu
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('只有显式受限网关使用临时登录存储，普通无工具模型和原生登录仍复用原目录', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'buildr-restricted-login-'));
+  t.after(() => rm(root, {recursive:true,force:true}));
+  const executable = join(root,'codex.mjs'), shared = join(root,'shared'), home = join(shared,'codex-home');
+  await mkdir(home,{recursive:true});
+  await writeFile(join(home,'auth.json'),'original');
+  const source = (await readFile(new URL('./fixtures/codex-cli.mjs', import.meta.url),'utf8'))
+    .replace("if(m.method==='initialize'){", `if(m.method==='initialize'){
+      fs.writeFileSync(path.join(process.env.CODEX_HOME,'mode.txt'),process.argv.filter(v=>v.startsWith('cli_auth_credentials_store=')).join(','));`);
+  await writeFile(executable,source);
+  const model = { ...lease.models[0]!, tools:false };
+  const options = { connectionId:'codex', executable, nativeAccountConfigRoot:shared, environment:{PATH:process.env.PATH ?? ''} };
+  for (const mode of ['restricted','gateway','native'] as const) {
+    const runtime = await createCodexExecutor().open({ ...options, configRoot:join(root,mode),
+      gateway:mode==='native' ? undefined : {...lease,models:[model],restrictedGeneration:mode==='restricted' ? true : undefined} });
+    try {
+      assert.equal(await readFile(join(home,'mode.txt'),'utf8'),`cli_auth_credentials_store="${mode==='restricted'?'ephemeral':'file'}"`);
+      assert.equal(await readFile(join(home,'auth.json'),'utf8'),'original');
+    } finally { await runtime.close(); }
+  }
+  await assert.rejects(createCodexExecutor().open({ ...options, configRoot:join(root,'invalid'),
+    gateway:{...lease,models:[{...model, tools:true}],restrictedGeneration:true} }), /agent_gateway_lease_invalid/);
 });

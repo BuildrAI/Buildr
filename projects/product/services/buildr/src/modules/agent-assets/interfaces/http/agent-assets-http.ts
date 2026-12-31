@@ -18,6 +18,32 @@ export function createAgentAssetsHttpContribution(application: any): any  {
   return Object.freeze({
     id: 'agent-assets.http',
     async handle({ request: httpRequest, suffix, searchParams, root, authorizeWrite, readJsonBody }: any): Promise<any>  {
+      if (httpRequest.method === 'GET' && suffix === '/agent-assets/effective-skills') {
+        for (const _key of searchParams.keys()) request('agent-assets.effective-skills.list', { [_key]: searchParams.get(_key) });
+        request('agent-assets.effective-skills.list', {});
+        return { status: 200, body: success('agent-assets.effective-skills.list', application.listEffectiveSkills(root)) };
+      }
+      const openEffective = suffix.match(/^\/agent-assets\/effective-skills\/([^/]+)\/open$/);
+      if (httpRequest.method === 'POST' && openEffective) {
+        authorizeWrite();
+        for (const _key of searchParams.keys()) request('agent-assets.effective-skills.open', { [_key]: searchParams.get(_key) });
+        request('agent-assets.effective-skills.open', await readJsonBody());
+        return { status: 200, body: success('agent-assets.effective-skills.open', await application.openEffectiveSkill(root, decodeURIComponent(openEffective[1]))) };
+      }
+      const effectiveMatch = suffix.match(/^\/agent-assets\/effective-skills\/([^/]+)(\/file)?$/);
+      if (httpRequest.method === 'GET' && effectiveMatch) {
+        const id = decodeURIComponent(effectiveMatch[1]);
+        if (effectiveMatch[2]) {
+          for (const key of searchParams.keys()) {
+            if (key !== 'file' || searchParams.getAll(key).length !== 1) request('agent-assets.effective-skills.file', { [key]: searchParams.get(key) });
+          }
+          const input = request('agent-assets.effective-skills.file', { id, path: searchParams.get('file') || 'SKILL.md' });
+          return { status: 200, body: success('agent-assets.effective-skills.file', application.effectiveSkillFile(root, input.id, input.path)) };
+        }
+        for (const key of searchParams.keys()) request('agent-assets.effective-skills.detail', { [key]: searchParams.get(key) });
+        request('agent-assets.effective-skills.detail', { id });
+        return { status: 200, body: success('agent-assets.effective-skills.detail', application.effectiveSkillDetail(root, id)) };
+      }
       if (httpRequest.method === 'GET' && suffix === '/agent-assets/skills') {
         request('agent-assets.skills.list', {});
         return { status: 200, body: success('agent-assets.skills.list', application.listSkills(root)) };

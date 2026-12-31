@@ -1,6 +1,6 @@
 ## Context
 
-根因与目标见提案（proposal.md）和独立任务说明（../../../tasks/task-owned-materials/brief.md）。现有 Task Record v3 已支持零到多个 Change，并维护身份、状态和历史；专业审查与验证已能用于无 Change 任务。缺口在材料归属与读取：`taskDocuments()` 只投影 Change artifacts，`intent` 普通文档链接不进入节点。普通项目 Markdown 后端读取已有，但位于 Change Application 且强依赖 OpenSpec 查询。
+根因与目标见提案（proposal.md）和[独立任务说明](https://github.com/BuildrAI/Buildr/blob/0dafaa22d60140006f5511a898eceb80f2b36d37/projects/product/tasks/task-owned-materials/brief.md)。现有 Task Record v3 已支持零到多个 Change，并维护身份、状态和历史；专业审查与验证已能用于无 Change 任务。缺口在材料归属与读取：`taskDocuments()` 只投影 Change artifacts，`intent` 普通文档链接不进入节点。普通项目 Markdown 后端读取已有，但位于 Change Application 且强依赖 OpenSpec 查询。
 
 ## Goals / Non-Goals
 
@@ -58,4 +58,4 @@ task-triage 分别判断规范变化、材料深度、两类审查与验证需�
 
 默认读取零写入。旧 Task Record、时间、历史、Change briefs、归档与专业报告不迁移、不删除、不改写。旧 Change brief 只提供带来源的历史阅读；旧普通链接不自动成为材料关联。会随归档移动的 active Change brief 继续通过已有逻辑变更引用提供兼容阅读，不把其物理项目路径登记为独立说明；已归档固定文件或适用普通文档经核验可显式关联，标明本次关联事实。需要独立整体说明时新写任务正文并引用旧变更解释，不复制同义需求，不把补写伪装成过去已有。新生成的 Change→Task 链接采用项目根逻辑 Markdown 形式 `@project/tasks/<id>/brief.md`；共用项目链接解析器识别该限定前缀，普通相对链接保持原语义，禁止前缀内路径穿越。归档深度改变不改变其目标，也不改写旧 brief。原 `repository-header-layout` 文档仍在原知识位置，本任务只将其作为隔离回归来源，不重开任务。
 
-当前任务使用项目源 `tasks/task-owned-materials/brief.md`，Change brief 只引用它。正式交付后由本机材料动作登记此引用，工作树清理后读取 retained 项目源。回退旧代码不删除新清单或正文；旧版本保留 Task identity 与专业结果，但无法展示新增关联能力，应如实说明。
+当时的任务使用[项目内说明](https://github.com/BuildrAI/Buildr/blob/0dafaa22d60140006f5511a898eceb80f2b36d37/projects/product/tasks/task-owned-materials/brief.md)，Change brief 只引用它。正式交付后由本机材料动作登记此引用，工作树清理后读取 retained 项目源。回退旧代码不删除新清单或正文；旧版本保留 Task identity 与专业结果，但无法展示新增关联能力，应如实说明。

@@ -1,0 +1,497 @@
+import { GoalHistory } from './GoalHistory';
+import {useBot} from './BotPicker';
+import { blockedReview, goalJobs, goalNeedsCheck } from './assistant-view-state';
+import { PendingOperation, readyGeneration } from './api';
+import { observeRead } from './recovery';
+import { useEffect, useState } from 'react';
+import { Alert, Button, Empty, Input, Popconfirm, Popover, Skeleton, Tabs, Modal } from 'antd';
+import {
+  ArrowLeftOutlined,
+  RightOutlined,
+  PlusOutlined,
+  SearchOutlined,
+  UnorderedListOutlined,
+  MessageOutlined,
+} from '@ant-design/icons';
+import { markdownSummary } from '../../../markdown';
+import { api } from '../../../api';
+import { TaskStatusTabs } from '../../task/components/TaskFilters';
+import {
+  WorkspaceFilterBar,
+  WorkspaceBadges,
+  WorkStatus,
+  WorkForm,
+  DetailAttentionCard,
+  type WorkSummary,
+  isWaiting,
+  canEdit,
+  type WorkList,
+} from '../pages/DevelopmentWorkbenchPage';
+import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
+import { WorkMaterialsSection } from '../components/WorkMaterialsSection';
+import { ExecutionSessionSection } from '../components/ExecutionSessionSection';
+import { WorkDetailMenu } from '../components/WorkDetailMenu';
+import { Link } from 'react-router-dom';
+import { workspaceHref } from '../../../lib/labels';
+import { problem, phase, type Goal, type Job, type Message, type Workspace } from './api';
+
+function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
+  if (task.status === 'active' && !task.attention && !task.delivery && goalNeedsCheck(jobs))
+    return <div className="task-compact-status"><span className="workbench-attention-label decision">需核对</span></div>;
+  return <WorkStatus task={task} />;
+}
+
+type Props = {
+  scope: string | null;
+  visible: boolean;
+  jump(id: string): void;
+  busy: boolean;
+  setReferencing(value: boolean): void;
+  id?: string;
+  inspect(id?: string): void;
+  jobs: Job[];
+  messages: Message[];
+  workspaces: Workspace[];
+  focus(job: Job): void;
+  open(job: Job): void;
+  target(goal: Goal, material?: string, linkText?: string): void;
+  onUpdated(goal: Goal): void;
+};
+function taskDetail(job: Job) {
+  const text = markdownSummary(job.detail ?? '');
+  return text === job.title || text === phase(job) ? '' : text;
+}
+const time = (at: string | number) =>
+  new Date(at).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+export function GoalPanel(props: Props) {
+  const {endpoint,get,post}=useBot();
+  const { id, inspect, jobs, messages, workspaces, focus, open, target, onUpdated } = props;
+  const scope = props.scope || 'all';
+  const [workspace, setWorkspace] = useState(scope),
+    [q, query] = useState(''),
+    [status, filter] = useState<'live' | 'delivered' | 'review' | 'todo' | 'closed'>('live');
+  const [fetchedPage, show] = useState<WorkList>(),
+    [cursor, more] = useState(''),
+    [tick, reload] = useState(0),
+    [loading, load] = useState(false);
+  // Pin the page underneath the pointer, not the jobs. A pending list read or
+  // a cursor reset must not move the trigger while the user picks a session.
+  const [peek, setPeek] = useState<{ id: string; page: WorkList; count: number; revision: string }>();
+  const page = peek?.page ?? fetchedPage;
+  // A top-level scope change updates the next list, not the identity of an open goal or draft.
+  const [lastScope, rememberScope] = useState(scope);
+  if (lastScope !== scope) {
+    rememberScope(scope);
+    setWorkspace(scope);
+    more('');
+    show(undefined);
+    setPeek(undefined);
+  }
+  const [panelIssue, panelFail] = useState('');
+  const [error, fail] = useState(''),
+    [detail, read] = useState<Goal>();
+  const [editing, edit] = useState<Goal | 'create'>();
+  const names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
+  const revisionKey = peek?.revision ?? jobs.filter(j => !id || j.goal === id).map((j) => `${j.id}:${j.goal}:${j.version}:${j.goalRevision}`).join();
+  useEffect(() => setPeek(undefined), [props.visible, id, q, workspace, status, tick]);
+  useEffect(() => {
+    if (peek && !jobs.some(job => job.goal === peek.id)) setPeek(undefined);
+  }, [jobs, peek]);
+  const [tab, setTab] = useState('overview');
+  const [actionRevision, setActionRevision] = useState<number>();
+  const goal = detail?.id === id ? detail : undefined;
+  const refresh = () => {
+    more('');
+    reload((n) => n + 1);
+  };
+  const reset = () => {
+    more('');
+    query('');
+    filter('live');
+    setWorkspace('all');
+  };
+  useEffect(() => {
+    if (id) show(undefined);
+    setReference(undefined);
+    more('');
+    read(undefined);
+    setTab('overview');
+    setActionRevision(undefined);
+  }, [id]);
+  useEffect(() => {
+    more('');
+  }, [revisionKey]);
+  useEffect(() => {
+    panelFail('');
+    load(true);
+    const params = new URLSearchParams({ q, workspace, status, limit: '25', ...(cursor ? { cursor } : {}) });
+    const stop = observeRead('panel', async (signal) => {
+      load(true);
+      try {
+        return id ? {goal: await get<Goal>('tasks/' + id + '?history=1', signal)} : {list: await get<WorkList>('tasks?' + params, signal)};
+      } finally { if (!signal.aborted || signal.reason?.name==='TimeoutError') load(false); }
+    }, (result) => {
+      if (result.goal) return read(prev => prev?.id === result.goal!.id && prev.revision > result.goal!.revision ? prev : result.goal);
+      const next = result.list!;
+      show((old) => cursor && old
+        ? { ...next, tasks: [...new Map([...old.tasks, ...next.tasks].map((row) => [row.id, row])).values()] }
+        : next);
+    }, panelFail, '目标列表暂时无法更新，正在重连。', 100, readyGeneration);
+    return stop;
+  }, [id, q, workspace, status, cursor, tick, revisionKey]);
+  const [reference, setReference] = useState<WorkSummary>();
+  useEffect(() => {
+    if (!reference || id) return;
+    props.setReferencing(true);
+    const controller = new AbortController();
+    void get<Goal>('tasks/' + reference.id, controller.signal).then((next) => {
+      if (controller.signal.aborted) return;
+      if (next.id !== reference.id || next.title !== reference.title || next.expected.slice(0, 240) !== reference.expected || next.status !== reference.status || next.revision < reference.revision) {
+        fail('目标已变化，请重新打开核对后再引用。');
+      } else target(next);
+    }).catch((error) => {
+      if (!controller.signal.aborted) fail(problem(error));
+    }).finally(() => {
+      if (!controller.signal.aborted) setReference(undefined);
+    });
+    return () => {
+      controller.abort();
+      props.setReferencing(false);
+    };
+  }, [reference, id, props.setReferencing]);
+  const saved = (next: Goal) => {
+    edit(undefined);
+    read(prev => prev?.id === next.id ? { ...next, goalChanges: prev.goalChanges } : next);
+    onUpdated(next);
+    inspect(next.id);
+    refresh();
+  };
+  const patch = async (payload: object, route = '') => {
+    if (!goal) throw Error('请重新打开目标。');
+    const next = (await api(endpoint + 'tasks/' + goal.id + route, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })) as Goal;
+    saved(next);
+  };
+  const list = goal ? goalJobs(jobs, goal.id).rows : [];
+  const recentJobs = [...list].sort((a, b) => b.updated - a.updated);
+  const latest = recentJobs.find((j) => j.detail && !j.archived);
+  const [restoring, setRestoring] = useState(false);
+  const restore = async (job?: Job) => {
+    if (!goal || restoring) return;
+    setRestoring(true);
+    try {
+      const next = await post('restore', {goal:goal.id, revision:goal.revision, task:job?.id, version:job?.version}) as Goal;
+      saved(next);
+    } catch (e) { if (!(e instanceof PendingOperation)) fail(problem(e)); }
+    finally { setRestoring(false); }
+  };
+  const taskList = (items: Job[]) =>
+    items.map((j) => (
+      <div key={j.id} className="goal-job">
+        <button type="button" className="bot-row" onClick={() => j.conversation ? open(j) : focus(j)}>
+          <b>{j.discussion && <span className="bot-discussion-badge">深度讨论</span>}{j.title}</b>
+          <small>
+            {names[j.scope] || '工作空间不可用'} · {phase(j)}
+          </small>
+          <RightOutlined aria-hidden />
+        </button>
+        {goal?.status === 'active' && j.archived && j.conversation && !j.replacedBy && !j.discussion?.handedOff && (
+          <Popconfirm title={j.discussion ? '恢复此深度讨论？' : '恢复此执行会话？'}
+            description={j.discussion ? '回到原讨论，不交办或重发。' : '允许助手在后续要求中调度此会话，不重发原指令。'}
+            okText="确认恢复" cancelText="取消" onConfirm={() => restore(j)}>
+            <Button type="link" size="small" disabled={props.busy || restoring}>恢复会话</Button>
+          </Popconfirm>
+        )}
+      </div>
+    ));
+  const materialCount = (goal?.materials?.length ?? 0) + (goal?.links?.length ?? 0);
+  const needsDecision = goal && isWaiting(goal) && goal.attention?.kind === 'decision';
+  const totals = page?.facets?.statuses;
+  const progress = goal && ((['completed','abandoned'].includes(goal.status) && goal.result?.summary) ||
+    blockedReview(goal, latest, messages) || goal.progress || latest?.detail);
+
+  return (
+    <section className="bot-goals goal-board" aria-label="目标" aria-busy={loading}>
+      <div className="goal-tools">
+        {id ? (
+          <Button type="text" size="small" aria-label="目标列表" icon={<ArrowLeftOutlined />} onClick={() => inspect()}>
+            目标列表
+          </Button>
+        ) : (
+          <Input
+            type="search"
+            aria-label="搜索目标"
+            prefix={<SearchOutlined />}
+            placeholder="搜索目标或预期结果"
+            allowClear
+            maxLength={300}
+            value={q}
+            onChange={(e) => {
+              query(e.target.value);
+              more('');
+            }}
+          />
+        )}
+        {!id && (
+          <Button type="primary" aria-label="新建目标" icon={<PlusOutlined />} onClick={() => edit('create')}>
+            新建目标
+          </Button>
+        )}
+      </div>
+      {panelIssue && <Alert type="warning" message={panelIssue} action={<Button size="small" onClick={refresh}>重试</Button>} />}
+      {error && <Alert type="error" message={error} />}
+      {!id ? (
+        <>
+          <WorkspaceFilterBar
+            registered={workspaces}
+            workspace={workspace}
+            facets={page?.facets}
+            onChange={(value) => {
+              setWorkspace(value);
+              more('');
+            }}
+          />
+          <TaskStatusTabs
+            status={status}
+            options={[
+              ['live', '活跃', totals?.live],
+              ['review', '需我处理', totals?.review],
+              ['todo', '待办', totals?.todo],
+              ['delivered', '已交付', totals?.delivered],
+              ['closed', '已完成', totals && totals.completed + totals.abandoned],
+            ]}
+            onChange={(value) => {
+              filter(value);
+              more('');
+            }}
+          />
+          <div className="goal-table">
+            <div className="goal-column-head">
+              <span>目标与进展</span>
+              <span>任务</span>
+              <span>工作空间</span>
+              <span>状态</span>
+              <span>最近更新</span>
+              <span>操作</span>
+            </div>
+            {!page && loading && !panelIssue && !error && <Skeleton active />}
+            {page?.tasks.map((item) => {
+              const { rows, latest: last } = goalJobs(jobs, item.id);
+              const priority = (item.delivery || item.attention?.kind === 'acceptance') && item.progress
+                || blockedReview(item, last, messages) || item.attention?.reason;
+              const detail = !priority && last && taskDetail(last);
+              const brief = priority ? markdownSummary(priority)
+                : last && detail ? `${phase(last)} · ${detail}`
+                : markdownSummary(item.progress || item.nextStep || item.expected);
+              return (
+                <div key={item.id} className="goal-entry">
+                  <button type="button" className="goal-open" onClick={() => inspect(item.id)}>
+                    <b>{item.title}</b>
+                    <span>{brief}</span>
+                  </button>
+                  {rows.length ? (
+                    <Popover
+                      trigger={['hover', 'click']}
+                      open={peek?.id === item.id}
+                      onOpenChange={(visible) => setPeek(current => visible
+                        ? { id: item.id, page, count: rows.length, revision: revisionKey }
+                        : current?.id === item.id ? undefined : current)}
+                      placement="bottom"
+                      arrow={false}
+                      classNames={{ body: 'goal-peek-body' }}
+                      destroyOnHidden
+                      content={
+                        <div className="goal-peek" style={{
+                          maxHeight: `min(45vh, calc(var(--peek-row) * ${peek?.count ?? rows.length}))`,
+                        }}>
+                          {rows.map((row) => {
+                            const action = row.discussion ? '查看深度讨论' : row.conversation ? '进入对话' : '查看任务';
+                            return (
+                              <button
+                                type="button"
+                                key={row.id}
+                                aria-label={`${action}：${row.title}`}
+                                title={`${action}：${row.title}`}
+                                onClick={() => {
+                                  setPeek(undefined);
+                                  if (row.conversation) open(row);
+                                  else focus(row);
+                                }}
+                              >
+                                <b>{row.discussion && <span className="bot-discussion-badge">深度讨论</span>}{row.title}</b>
+                                <span className="goal-peek-meta">
+                                  <small>{names[row.scope] || '工作空间不可用'}</small>
+                                  {phase(row)}
+                                </span>
+                                <span className="goal-peek-action" aria-hidden="true">
+                                  {row.conversation ? <MessageOutlined /> : action}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      }
+                    >
+                      <Button
+                        className="goal-count"
+                        type="text"
+                        size="small"
+                        aria-label={`${item.title} 的 ${rows.length} 个${rows.some(j => j.discussion) ? '任务' : '执行任务'}`}
+                      >
+                        <UnorderedListOutlined />
+                        {rows.length}
+                      </Button>
+                    </Popover>
+                  ) : (
+                    <span className="goal-zero">0</span>
+                  )}
+                  <WorkspaceBadges task={item} />
+                  <GoalStatus task={item} jobs={rows} />
+                  <time>{time(Math.max(Date.parse(item.updatedAt), last?.updated ?? 0))}</time>
+                  <Button aria-label="引用" className="goal-add" type="link" size="small" loading={reference?.id === item.id} disabled={props.busy || !!reference} onClick={() => setReference(item)}>
+                    引用
+                  </Button>
+                </div>
+              );
+            })}
+            {page && !page.tasks.length && !panelIssue && !error && !loading && (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={workspace !== 'all' || q || status !== 'live' ? '没有符合筛选条件的目标' : '暂无活跃目标'}
+              >
+                {workspace !== 'all' || q || status !== 'live' ? (
+                  <Button type="link" onClick={reset}>
+                    清除筛选
+                  </Button>
+                ) : (
+                  <p>在主聊里交代工作，助手会把目标和执行进展放在这里。</p>
+                )}
+              </Empty>
+            )}
+          </div>
+          {page?.nextCursor && (
+            <Button type="link" disabled={loading} onClick={() => more(page.nextCursor!)}>
+              更多目标
+            </Button>
+          )}
+        </>
+      ) : !goal ? (
+        loading && !panelIssue && !error && <Skeleton active />
+      ) : (
+        <>
+          <div className="goal-heading">
+            <h3>{goal.title}</h3>
+            <GoalStatus task={goal} jobs={list} />
+            {needsDecision && (
+              <Button type="link" size="small" onClick={() => setActionRevision(goal.revision)}>处理决策</Button>
+            )}
+            <WorkspaceBadges task={goal} />
+            <div className="goal-cta">
+              <Button type="primary" size="small" disabled={props.busy} onClick={() => target(goal)}>引用</Button>
+              {canEdit(goal) && <WorkDetailMenu label="更多目标操作" menu={{
+                items: [
+                  { key: 'edit', label: '编辑目标' },
+                  ...(goal.status === 'active' && goal.attention?.kind === 'acceptance'
+                    ? [{ key: 'accept', label: '验收' }] : []),
+                ],
+                onClick: ({ key }) => {
+                  if (key === 'edit') edit(goal);
+                  if (key === 'accept') setActionRevision(goal.revision);
+                },
+              }} />}
+              {!canEdit(goal) && list.length > 0 && (
+                <Popconfirm title="恢复此目标？" description="恢复为进行中，原会话仍归档。请在任务页选取需要恢复的会话。" okText="确认恢复" cancelText="取消" onConfirm={() => restore()}>
+                  <Button type="primary" size="small" disabled={props.busy || restoring}>恢复目标</Button>
+                </Popconfirm>
+              )}
+            </div>
+          </div>
+          {actionRevision === goal.revision && isWaiting(goal) && (
+            <Modal open title={needsDecision ? '处理决策' : '目标验收'} footer={null} maskClosable={false} onCancel={() => setActionRevision(undefined)}>
+              <DetailAttentionCard task={goal} onCommit={patch} goalMode={needsDecision ? 'decision' : list.some(j => !j.archived) ? 'archive' : 'ready'} />
+            </Modal>
+          )}
+          <Tabs className="goal-detail-tabs" activeKey={tab} onChange={setTab} items={[
+            { key: 'overview', label: '目标概览', children: (
+                <div className="goal-body" key={goal.id}>
+                  <h4>目标描述</h4>
+                  <WorkbenchMarkdown text={goal.expected} />
+                  <section className="goal-current" aria-label="当前进展">
+                    <strong>当前进展</strong>
+                    {progress ? <WorkbenchMarkdown blockedLinkDisplay="label" text={progress} /> : <p>暂无进展</p>}
+                    {canEdit(goal) && goal.nextStep && <WorkbenchMarkdown blockedLinkDisplay="label" text={'下一步：' + goal.nextStep} />}
+                  </section>
+                  <h4>所属任务 <small>{list.length}</small></h4>
+                  {list.length ? taskList(list) : <p className="bot-muted">尚未派发执行任务。</p>}
+                  {!!goal.formalTasks?.length && <>
+                    <h4>关联空间任务</h4>
+                    {goal.formalTasks.map(({ workspaceId, taskId, title, unavailableReason, workspaceName }) => (
+                      <div key={`${workspaceId}:${taskId}`} className="goal-related">
+                        {unavailableReason ? <span>{title || taskId} · {unavailableReason}</span> :
+                          <Link to={workspaceHref(workspaceId, '/tasks/' + encodeURIComponent(taskId))}>{title || taskId}</Link>}
+                        <small>{workspaceName ?? workspaceId}</small>
+                      </div>
+                    ))}
+                  </>}
+                  {!!goal.executionSessions?.length && (
+                    <ExecutionSessionSection
+                      sessions={goal.executionSessions}
+                      revision={goal.revision}
+                      readOnly
+                      onOpenSession={async ({ sessionId, deviceId }) => {
+                        try {
+                          await api(endpoint + 'tasks/' + goal.id + '/cindy/open', {
+                            method: 'POST',
+                            body: JSON.stringify({ sessionId, deviceId }),
+                          });
+                        } catch (e) {
+                          fail(problem(e));
+                        }
+                      }}
+                    />
+                  )}
+                  {materialCount > 0 && <WorkMaterialsSection
+                    key={goal.id}
+                    taskUrl={endpoint + 'tasks/' + goal.id}
+                    links={goal.links}
+                    materials={goal.materials}
+                    taskWorkspaceIds={goal.workspaceIds}
+                    workspaceNames={names}
+                    revision={goal.revision}
+                    reference={{
+                      disabled: props.busy,
+                      nameOnly: !canEdit(goal),
+                      local: material => canEdit(goal) ? target(goal, material.id)
+                        : target(goal, undefined, `资料名称：${material.label}`),
+                      link: text => target(goal, undefined, text),
+                    }}
+                  />}
+                </div>
+            ) },
+            { key: 'history', label: '目标记录', children: (
+              <GoalHistory jump={props.jump} key={goal.id} goal={goal} jobs={list} messages={messages} open={open} visible={props.visible && tab === 'history'} tick={tick} />
+            ) },
+          ]} />
+        </>
+      )}
+      {editing && (
+        <WorkForm
+          goalTasksEndpoint={endpoint + 'tasks'}
+          mode={editing === 'create' ? 'create' : 'edit'}
+          task={editing === 'create' ? undefined : editing}
+          registeredWorkspaces={workspaces}
+          onClose={() => edit(undefined)}
+          onSaved={saved}
+        />
+      )}
+    </section>
+  );
+}

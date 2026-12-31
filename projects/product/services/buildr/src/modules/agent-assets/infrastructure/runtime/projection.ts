@@ -230,15 +230,16 @@ function sharedSkillContentConflicts(repoRoot: string, current: any[], runtimeId
   const restricted = declared.filter((skill: any) => skill.enabled !== false && !['uninstalled', 'missing'].includes(skill.state) && Array.isArray(skill.runtimes));
   if (!restricted.length) return [];
   // Compare the same current source, not historical render digests: bindings may legitimately change.
-  const runtimes = new Set<string | null>([runtimeId, null]);
+  const runtimes = new Set<string | null>([runtimeId, null, 'claude-code']);
   // Every declared identity may explicitly select this shared layout, regardless of its default vendor root.
   for (const skill of restricted) for (const id of skill.runtimes) runtimes.add(id);
   const requested = new Map(current.map((skill: any) => [skill.id, skill]));
   const expected = new Map(current.filter((skill: any) => skill.installMode !== 'agent').map((skill: any) => [skill.id, buildSkillContent(repoRoot, skill)]));
   const conflicts = new Set<string>();
   for (const candidateRuntime of runtimes) {
-    if (candidateRuntime === runtimeId) continue;
-    const candidates = resolveRenderSkills(repoRoot, '.', candidateRuntime, { adapterId, resolveRemote: false });
+    const candidateAdapter = candidateRuntime === 'claude-code' ? 'claude-code' : 'agents-standard';
+    if (candidateRuntime === runtimeId && candidateAdapter === adapterId) continue;
+    const candidates = resolveRenderSkills(repoRoot, '.', candidateRuntime, { adapterId: candidateAdapter, resolveRemote: false });
     for (const candidate of candidates) {
       const source = requested.get(candidate.id);
       if (!source || source.installMode === 'agent') continue;
@@ -263,9 +264,9 @@ export function assembleRuntimeProjection(options: any): any  {
   const productSkill = selection.productSkill ? resolvePackageAgentSkill(runtimeId, 'buildr', { adapterId: adapter.id, workspaceRoot: targetRoot }) : null;
   const productProjection = productSkill
     ? buildSkillRenderPlan(repoRoot, targetRoot, [productSkill], runtimeId, { adapterId: adapter.id, deferConflicts: true, conflicts: skillConflicts, destination: options.destination || 'workspace' })
-    : { writes: [], removals: [] };
-  const workspaceProjection = buildSkillRenderPlan(repoRoot, targetRoot, workspaceSkills, runtimeId, { adapterId: adapter.id, deferConflicts: true, conflicts: skillConflicts, destination: options.destination || 'workspace' });
-  if (selection.workspaceSkills && adapter.traits.skills.root === '.agents') skillConflicts.push(...sharedSkillContentConflicts(repoRoot, workspaceSkills, runtimeId, adapter.id));
+    : { writes: [], removals: [], links: [] };
+  const workspaceProjection = buildSkillRenderPlan(repoRoot, targetRoot, workspaceSkills, runtimeId, { pruneClaudeLinks: selection.workspaceSkills, adapterId: adapter.id, deferConflicts: true, conflicts: skillConflicts, destination: options.destination || 'workspace' });
+  if (selection.workspaceSkills && (adapter.traits.skills.root === '.agents' || adapter.id === 'claude-code')) skillConflicts.push(...sharedSkillContentConflicts(repoRoot, workspaceSkills, runtimeId, adapter.id));
   const productWrites = decorateSkillWrites(productProjection.writes, true);
   const workspaceWrites = decorateSkillWrites(workspaceProjection.writes);
   const skillRemovals: any[] = [
@@ -278,7 +279,7 @@ export function assembleRuntimeProjection(options: any): any  {
     .map((skill: any) => `workspace Skill ${skill.id} uses a remote resolved source without integrity.`);
   const context = createRuntimeContext({
     adapterId: adapter.id, runtimeId, targetRoot, scope: scopeInfo.scope,
-    rules, skills: { writes: [...productWrites, ...workspaceWrites], removals: skillRemovals },
+    rules, skills: { writes: [...productWrites, ...workspaceWrites], removals: skillRemovals, links: [...productProjection.links, ...workspaceProjection.links] },
     findings: [...rules.findings, ...skillConflicts.map((message: any) => ({ status: 'conflict', path: skillScope, message, code: 'runtime.skill_conflict', userActionRequired: true }))], warnings,
   });
   return { plan: adapter.planRuntime(context), scopeInfo, discovery: rules.discovery, selection, runtimeSelection };
@@ -296,6 +297,7 @@ function projectionIdentity(plan: any): any  {
   const identity: any = {
     adapterId: plan.adapterId,
     scope: plan.scope,
+    skillLinks: plan.skillLinks.map(({ targetFile, sourceDir, remove }: any) => ({ target: relative(targetFile), source: relative(sourceDir), remove: remove === true })),
     writes: plan.writes.map((item: any) => ({ path: relative(item.targetFile), content: contentHash(item.content) })).sort((a: any, b: any) => a.path.localeCompare(b.path)),
     nativeAssets: plan.nativeAssets.map((item: any) => ({
       path: relative(item.targetFile),
@@ -349,7 +351,7 @@ export function checkRuntimeProjection(options: any): any  {
     return { targetFile: evidenceFile(item.receipt.skillId), content: `${JSON.stringify(content, null, 2)}\n`, source: `user:${item.receipt.skillId}`, skillId: item.receipt.skillId, capability: 'workspace-project-skills', kind: 'skill-satisfaction-evidence', isManaged: (value: any) => { try { return JSON.parse(value).schemaVersion === 'buildr.skill-satisfaction/v1'; } catch { return false; } }, diagnostic: { label: `workspace Skill ${item.receipt.skillId} user satisfaction evidence`, codes: { ok: 'runtime.skill_satisfied_by_user', missing: 'runtime.skill_satisfaction_missing', stale: 'runtime.skill_satisfaction_stale', conflict: 'runtime.skill_satisfaction_conflict' }, repair: 'skills-render' } };
   });
   writes = [...writes.filter((item: any) => !satisfiedIds.has(item.skillId)), ...evidenceWrites];
-  const reconciled = reconcileRuntimePlan(createRuntimePlan({ ...assembled.plan, writes, removals: assembled.plan.removals.filter((item: any) => !satisfiedIds.has(item.skillId)) }), { compareOnly: true });
+  const reconciled = reconcileRuntimePlan(createRuntimePlan({ ...assembled.plan, writes, skillLinks: assembled.plan.skillLinks.filter((item: any) => !satisfiedIds.has(item.skillId)), removals: assembled.plan.removals.filter((item: any) => !satisfiedIds.has(item.skillId)) }), { compareOnly: true });
   const adapter = getRuntimeAdapter(options.adapterId);
   const staleSatisfaction = satisfaction.filter((item: any) => item.status !== 'satisfied_by_user' && fs.existsSync(evidenceFile(item.receipt.skillId))).map((item: any) => ({ status: 'stale', path: toPosixRelative(options.repoRoot, evidenceFile(item.receipt.skillId)), message: `workspace Skill ${item.receipt.skillId} user satisfaction evidence is stale.`, code: 'runtime.skill_satisfaction_stale', repair: 'skills-render', userActionRequired: true }));
   const findings: any[] = [...reconciled.findings, ...staleSatisfaction];

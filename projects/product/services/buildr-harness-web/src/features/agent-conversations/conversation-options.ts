@@ -1,4 +1,5 @@
-import {reasoningEffortLabel,reasoningEffortRank,sortReasoningEfforts,modelSourceName,executionAgentName,tierReasoningEffort,magpieUpstreamProvider,magpieSourceGroupLabel,type ModelPickerGroup} from '../../lib/model-picker.ts';
+import {modelRoutes} from '../../lib/model-routes.ts';
+import {modelPickerReasoning,sortReasoningEfforts,modelSourceName,executionAgentName,tierReasoningEffort,magpieUpstreamProvider,magpieSourceGroupLabel,type ModelPickerGroup} from '../../lib/model-picker.ts';
 export {reasoningEffortLabel,reasoningEffortRank,sortReasoningEfforts,modelSourceName,executionAgentName,nextServiceTier,tierReasoningEffort} from '../../lib/model-picker.ts';
 import type {ConnectionView, ConversationRun, SendDraft, CatalogModel} from './types.ts';
 
@@ -22,6 +23,7 @@ export function catalogModelCompatibility(connection:CompatibilityTarget,item:Co
     if(item.sharing?.kind==='executor-exclusive'&&!item.sharing.executors.includes(connectionId)){
       return {compatible:false,reasonCode:'agent_model_source_unsupported',reason:item.sharing.reason};
     }
+    if(isNative&&native?.binding==='gateway-lease'&&item.inference==='none')return {compatible:false};
     if(!isNative&&native?.exclusive){
       const label=connection.label||connectionId;
       return {compatible:false,reasonCode:'agent_model_source_unsupported',reason:`${label} Agent 暂不支持选择其他供应商的模型，请改用 ${label} 原生模型。`};
@@ -31,6 +33,13 @@ export function catalogModelCompatibility(connection:CompatibilityTarget,item:Co
     }
   }
   return {compatible:true};
+}
+
+export function modelHarnesses(connections:ConnectionView[], model:CompatibilityModel & Pick<CatalogModel,'available'|'enabled'> & {modelId?:string}) {
+  if(!model.available||model.enabled===false)return [];
+  return modelRoutes(model,connections.filter(c=>c.enabled&&c.configPath&&c.capabilities?.text!==false&&c.sendGate?.state!=='paused'&&
+    (model.sharing?.kind!=='executor-exclusive'||model.sharing.executors.includes(c.id))&&
+    catalogModelCompatibility(c,model).compatible));
 }
 
 export function magpieModelLabel(label:string):string { return label.endsWith(' · Magpie')?label:label+' · Magpie'; }
@@ -99,8 +108,8 @@ export function writeConversationPermission(key:string|null,value:PermissionMode
   if(!key)return false;
   try{storage.setItem(key,value);return true;}catch{return false;}
 }
-export function selectedConversationPermission(selected:PermissionMode|undefined,run:ConversationRun|undefined,connection?:ConnectionView):PermissionMode {
-  return selected??(run ? run.permissionMode??'default' : connection&&!supportsConversationPermission(connection,'full-access')?'default':'full-access');
+export function selectedConversationPermission(selected:PermissionMode|undefined,run:ConversationRun|undefined):PermissionMode {
+  return selected??run?.permissionMode??'full-access';
 }
 export function supportsConversationPermission(connection:ConnectionView|undefined,mode:PermissionMode):boolean {
   return (connection?.capabilities.permissionModes||['default']).includes(mode);
@@ -147,12 +156,7 @@ export function validConversationChoice(choice:ConversationChoice,connection:Con
 
 export function conversationReasoningSelection(connection:ConnectionView|undefined,choice:ConversationChoice) {
   const model=selectedConversationModel(connection,choice.model);
-  const options=conversationReasoningOptions(connection,choice.model);
-  const id=choice.reasoningEffort ?? model?.defaultReasoningEffort;
-  const index=options.findIndex(option=>option.id===id);
-  const ranks=options.map(option=>reasoningEffortRank(option.id));
-  const ordered=options.length>1&&ranks.every(rank=>rank!==undefined)&&new Set(ranks).size===ranks.length;
-  return {options,index,ordered,inherited:choice.reasoningEffort===undefined,label:index>=0?reasoningEffortLabel(options[index]!):choice.reasoningEffort||'默认'};
+  return modelPickerReasoning(model?.reasoningEfforts??[],choice.reasoningEffort,model?.defaultReasoningEffort);
 }
 
 export function resolveNativeExecutionAccountId(
@@ -173,7 +177,7 @@ export function resolveNativeExecutionAccountId(
 }
 
 /**
- * 执行目标是否变化只看智能体、来源账号、模型与档位（按原生账号与系列模型归一）。
+ * 同一共享模型的兼容档位按轮切换，不更换执行目标。
  * 思考深度与权限都是单轮参数：原原生会话可以用新强度或新授权接收下一条要求，不构成换人交接。
  */
 export function executionTargetChanges(
@@ -210,12 +214,21 @@ export function executionTargetChanges(
   const choiceSource=catalog.find(item=>item.accountId===choiceAccountId&&item.modelId===restoredChoice.model);
   const runTier=run.serviceTier??runSource?.defaultServiceTier;
   const choiceTier=choice.serviceTier??choiceSource?.defaultServiceTier;
+  const tierCapabilities = (id?:string) => {
+    const tier=runSource?.serviceTiers?.find(item=>item.id===id);
+    if(!tier||!runSource)return;
+    const window=tier.contextWindow??runSource.contextWindow;
+    return JSON.stringify([window===undefined?runSource.contextWindowOverride:Math.min(runSource.contextWindowOverride??window,tier.contextWindow??runSource.reportedContextWindow??window),
+      tier.defaultReasoningEffort,tier.reasoningEfforts?.map(item=>item.id).sort()]);
+  };
+  const compatibleTier=runSource && runSource===choiceSource && run.modelAccountId && runSource.inference!=='none' &&
+    tierCapabilities(runTier)!==undefined && tierCapabilities(runTier)===tierCapabilities(choiceTier);
   const agentChanged=participantConnectionId!==choice.connectionId;
   const hasExplicitChoiceTarget=Boolean(restoredChoice.model)||(!options&&(choice.model!==undefined||choice.modelAccountId!==undefined||choice.serviceTier!==undefined));
   const modelChanged=hasExplicitChoiceTarget&&(
     restoredRun.model!==restoredChoice.model||
     runAccountId!==choiceAccountId||
-    runTier!==choiceTier
+    (runTier!==choiceTier&&!compatibleTier)
   );
   return {agentChanged,modelChanged,changed:agentChanged||modelChanged};
 }
@@ -233,10 +246,16 @@ export function executionSelectionChanged(
 export function conversationRunIdentity(run:ConversationRun,connection:ConnectionView|undefined,catalog:CatalogModel[]):string {
   const restored=restoreModelSeriesChoice(run,catalog);
   const shared=catalog.find(model=>model.accountId===restored.modelAccountId&&model.modelId===restored.model);
-  const sharedName=shared?(shared.provider==='custom'?(shared.accountLabel||'自定义供应商'):(shared.presentation?.quotaLabel||shared.presentation?.sourceLabel||modelSourceName(shared.provider))):undefined;
-  const model=shared?sharedName+' / '+shared.label:selectedConversationModel(connection,run.model)?.label||run.model;
+  const model=shared?catalogSourceName(shared)+' / '+shared.label:selectedConversationModel(connection,run.model)?.label||run.model;
   const agent=connection?.provider===run.provider&&connection.label?connection.label:executionAgentName(run.provider);
   return [agent,model].filter(Boolean).join(' · ');
+}
+
+export function conversationRunTier(run:ConversationRun,catalog:CatalogModel[]):string|undefined {
+  if(!run.serviceTier)return;
+  const restored=restoreModelSeriesChoice(run,catalog);
+  const source=catalog.find(item=>item.accountId===restored.modelAccountId&&item.modelId===restored.model);
+  return source?.serviceTiers?.find(item=>item.id===run.serviceTier)?.label||run.serviceTier;
 }
 
 /** A legacy native choice must bind its own catalog source before selecting a tier. */

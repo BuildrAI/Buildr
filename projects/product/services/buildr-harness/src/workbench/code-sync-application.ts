@@ -9,6 +9,7 @@ import { fetchCodeRemoteRefs } from './code-fetch-refs.ts';
 import { runCodeGitMutation } from './code-git-mutation-runner.ts';
 import { acquireCodeGitOperation } from './code-git-operation-lock.ts';
 import { pushObservedCodeSource } from './code-push-operation.ts';
+import { readGitInProgressMarkers } from './git-in-progress-operations.ts';
 import type { CodeSyncLocation, CodeSyncInput, CodeSyncStatus, CodeSyncStage, CodeSyncContext, CodeSyncResult, PreparedCodeCommitSync } from './code-sync-model.ts';
 
 export type { CodeSyncLocation, CodeSyncInput, CodeSyncStatus, CodeSyncStage, CodeSyncContext, CodeSyncResult } from './code-sync-model.ts';
@@ -17,7 +18,6 @@ type Dependencies = {
   observation?(root: string, input: CodeSyncLocation): { source: CodeSource; verify(): void } | undefined;
   run?: typeof runCodeGitMutation;
 };
-const progressNames = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer', 'BISECT_START'];
 const text = (source: CodeSource, args: string[]) => codeGit(source.location, args).toString('utf8').trim();
 const hash = (value: Buffer) => crypto.createHash('sha256').update(value).digest('hex');
 const optional = (source: CodeSource, args: string[]) => { try { return text(source, args) || null; } catch { return null; } };
@@ -44,7 +44,7 @@ export function createCodeSyncApplication(dependencies: Dependencies) {
     const status = observeSourceControl(current, { gitConfig: filters.overrides }), push = readCodePushSnapshot(current, { configuration });
     const index = codeGit(current.location, ['ls-files', '--stage', '-v', '-z']);
     const gitDirectory = text(current, ['rev-parse', '--absolute-git-dir']);
-    const progress = progressNames.filter(name => fs.existsSync(path.join(gitDirectory, name)));
+    const progress = readGitInProgressMarkers(gitDirectory);
     const fetchUrls = push.remote && push.remote !== '.' ? optional(current, ['remote', 'get-url', '--all', '--', push.remote])?.split('\n') || [] : [];
     const fetchUrl = fetchUrls[0] && !/[\0\r\n]/.test(fetchUrls[0]) ? fetchUrls[0] : null;
     const directUpstream = push.upstreamRef?.startsWith('refs/remotes/') && !optional(current, ['symbolic-ref', '--quiet', push.upstreamRef]);

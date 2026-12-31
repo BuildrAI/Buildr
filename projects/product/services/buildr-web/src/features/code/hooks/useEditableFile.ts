@@ -22,7 +22,7 @@ export function editableDocument(workspaceId: string, snapshot: EditableFileSnap
     selector: { selector: snapshot.selector, snapshot } satisfies FileBinding,
     observedAt: snapshot.observedAt,
     imageContext: snapshot.imageContext,
-    locationLabel: snapshot.selector.kind === 'project' ? '项目目录' : snapshot.locationLabel,
+    locationLabel: snapshot.selector.kind === 'project' ? '项目目录' : snapshot.selector.kind === 'workspace' ? '工作空间目录' : snapshot.locationLabel,
     versionLabel: snapshot.versionLabel,
     readOnlyReason: snapshot.editable ? undefined : snapshot.readonlyReason || '当前文件只支持阅读。',
     protectedRanges: snapshot.protectedRanges,

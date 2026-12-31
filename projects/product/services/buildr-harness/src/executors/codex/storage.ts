@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { devNull, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { safeStoragePath } from '../../storage/files.ts';
@@ -80,14 +80,18 @@ function curatedIdentity(checkout: string, visited: Set<string>): string | undef
     if (fs.lstatSync(path.join(checkout, '.git/config')).isSymbolicLink()) return;
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
-    Object.assign(env, {GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:devNull,GIT_CONFIG_SYSTEM:devNull,GIT_TERMINAL_PROMPT:'0'});
+    // Git for Windows recognizes Git's literal /dev/null in its config reader.
+    Object.assign(env, {GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_SYSTEM:'/dev/null',GIT_TERMINAL_PROMPT:'0'});
+    const longPaths = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
     const git = (args: string[]) => {
-      const result = spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', checkout, ...args], { env, encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+      const result = spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...longPaths, '-C', checkout, ...args], { env, encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
       if (result.error || result.status !== 0 || result.stderr.trim()) throw new Error('plugin_checkout_unknown');
       return result.stdout.trim();
     };
-    const keys = git(['config', '--local', '--name-only', '--list']).split('\n');
-    if (keys.some(key => !/^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode)|remote\.origin\.(?:url|fetch|promisor|partialclonefilter)|branch\..+\.(?:remote|merge)|extensions\.(?:objectformat|partialclone))$/.test(key))) return;
+    const keys = git(['config', '--local', '--name-only', '--list']).split(/\r?\n/);
+    if (keys.some(key => !/^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)|remote\.origin\.(?:url|fetch|promisor|partialclonefilter)|branch\..+\.(?:remote|merge)|extensions\.(?:objectformat|partialclone))$/.test(key))) return;
+    // Git init records this exact value when its filesystem symlink probe fails.
+    if (keys.includes('core.symlinks') && git(['config', '--local', '--get-all', 'core.symlinks']) !== 'false') return;
     const head = git(['rev-parse', 'HEAD']); if (!/^[a-f0-9]{40,64}$/.test(head)) return;
     if (git(['remote'])) {
       if (git(['remote', 'get-url', 'origin']) !== 'https://github.com/openai/plugins.git') return;
@@ -103,7 +107,11 @@ function curatedIdentity(checkout: string, visited: Set<string>): string | undef
         // a local URL alone never grants deletion authority.
         const marker = path.sep + 'connections' + path.sep + 'codex' + path.sep;
         const index = checkout.lastIndexOf(marker);
-        if (index < 0 || !lines.some(line => / of \//.test(line))) return;
+        const localSource = lines.some(line => {
+          const sourceIndex = line.indexOf(' of ');
+          return sourceIndex >= 0 && path.isAbsolute(line.slice(sourceIndex + 4));
+        });
+        if (index < 0 || !localSource) return;
         const connection = checkout.slice(0, index + marker.length - 1);
         const seed = path.join(connection, 'cache/curated-plugins');
         if (seed === checkout || !safeStoragePath(connection, checkout) || !safeStoragePath(connection, seed) || curatedIdentity(seed, visited) !== head) return;

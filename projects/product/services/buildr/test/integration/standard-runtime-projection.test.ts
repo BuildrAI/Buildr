@@ -109,3 +109,43 @@ test('runtime-specific providers cannot silently change shared consumer bindings
   reconcileRuntimePlan(plan);
   assert.match(fs.readFileSync(path.join(root, '.agents/skills/consumer/SKILL.md'), 'utf8'), /\.agents\/skills\/provider\/SKILL.md/);
 });
+
+test('Claude Code reuses a same-workspace skill link and renders the standard entity', (t) => {
+  const root = fixture(t);
+  manifest(root, [{ id: 'common', path: 'nested/common' }]);
+  const project = (runtimeId: string) => assembleRuntimeProjection({ repoRoot: root, runtimeId, selection: { workspaceSkills: true } }).plan;
+  reconcileRuntimePlan(project('codex'));
+  const entity = path.join(root, '.agents', 'skills', 'common');
+  const link = path.join(root, '.claude', 'skills', 'common');
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(entity, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const before = fs.readlinkSync(link);
+  assert.ok(!reconcileRuntimePlan(project('claude-code')).changed.includes(link));
+  assert.equal(fs.readlinkSync(link), before);
+  fs.unlinkSync(link);
+  const comparison = reconcileRuntimePlan(project('claude-code'), { compareOnly: true });
+  assert.ok(comparison.findings.some((item: any) => item.code === 'runtime.skill_link_missing'));
+  assert.equal(fs.existsSync(link), false);
+  assert.ok(reconcileRuntimePlan(project('claude-code')).changed.includes(link));
+  assert.equal(fs.realpathSync(link), fs.realpathSync(entity));
+  assert.equal(fs.readFileSync(path.join(link, 'references', 'example.txt'), 'utf8'), 'unchanged companion\n');
+  assert.equal(reconcileRuntimePlan(project('claude-code')).changed.length, 0);
+});
+
+test('Claude Code preserves an unrelated directory or mismatched link with zero writes', (t) => {
+  const root = fixture(t);
+  manifest(root, [{ id: 'common', path: 'nested/common' }]);
+  const link = path.join(root, '.claude', 'skills', 'common');
+  fs.mkdirSync(link, { recursive: true });
+  const local = path.join(link, 'SKILL.md');
+  fs.writeFileSync(local, 'local skill');
+  const plan = () => assembleRuntimeProjection({ repoRoot: root, runtimeId: 'claude-code', selection: { workspaceSkills: true } }).plan;
+  assert.throws(() => reconcileRuntimePlan(plan()), /already occupied/);
+  assert.equal(fs.readFileSync(local, 'utf8'), 'local skill');
+  assert.equal(fs.existsSync(path.join(root, '.agents')), false);
+  fs.unlinkSync(local);
+  fs.rmdirSync(link);
+  fs.symlinkSync(path.join(root, 'skills', 'nested', 'common'), link, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => reconcileRuntimePlan(plan()), /already occupied/);
+  assert.equal(fs.existsSync(path.join(root, '.agents')), false);
+});

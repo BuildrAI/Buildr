@@ -1,20 +1,25 @@
+import {lifecycle,transient} from '../../../buildr-harness-web/src/http.ts';
 import { InstallationInfoDialog } from '../features/installation/components/InstallationInfoDialog';
 import { WorkspacePreparationNotice } from '../features/workspace/components/WorkspacePreparationNotice';
 import { AgentConversationsProvider } from '../features/harness-ui/AgentConversationsContext';
 import { ConversationWorkspace } from '../features/harness-ui/ConversationWorkspace';
 import { DevelopmentHarnessShell } from './DevelopmentHarnessShell';
+import { useCindyEmbed, withCindyEmbed } from './cindy-embed';
 import { AppPrimaryNavigation } from './AppPrimaryNavigation';
-import { AppShellHeader, AppShellFrame } from './AppShellView';
+import { WorkspaceManager } from '../features/workspace/pages/WorkspaceManager';
+import { AddWorkspaceDialog } from '../features/workspace/components/AddWorkspaceDialog';
+import { WorkspaceSwitcher, AppShellHeader, AppShellFrame } from './AppShellView';
 import { WorkbenchPreferencesProvider } from '../features/workbench/hooks/useWorkbenchPreferences';
 import { WorkspaceReadCacheProvider } from '../components/WorkspaceReadCache';
 import { RuntimeConfigurationOutcome } from '../features/service-runtime/components/RuntimeConfigurationOutcome';
 import { WorkbenchSearch } from '../features/workbench/components/WorkbenchSearch';
+import { readWorkbenchTabFilters } from '../features/workbench/development-workbench-workspace-filter';
 import type { ResourcePreview } from './resource-preview';
 import { WorkspacePages } from './WorkspacePages';
 import type { WorkspacePageNavigationRequest } from './WorkspacePaneHost';
 import { runtimeSystemApi } from './api/runtime-system-api';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Button, Dropdown, Drawer, Tooltip, Typography } from 'antd';
 import { AppstoreOutlined, CheckOutlined, CloseCircleOutlined, EllipsisOutlined, InfoCircleOutlined, MenuOutlined, PlusOutlined, PoweroffOutlined, SettingOutlined, SyncOutlined } from '@ant-design/icons';
 import { setWorkspaceId } from '../api';
@@ -55,7 +60,7 @@ type PreviewIdentity = {
   reuse?: { source: string; facets: string[] };
 };
 
-type WebProfile = 'released' | 'development';
+type WebProfile = 'released' | 'development' | 'desktop';
 
 type WorkspaceEntry = {
   status: string;
@@ -75,11 +80,11 @@ function readPreviewIdentity(): PreviewIdentity | null {
 
 function readWebProfile(): WebProfile | null {
   const profile = document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content');
-  return profile === 'released' || profile === 'development' ? profile : null;
+  return profile === 'released' || profile === 'development' || profile === 'desktop' ? profile : null;
 }
 
 function productTitle(webProfile: WebProfile | null): string {
-  return webProfile === 'development' ? 'Buildr Development Dev' : 'Buildr Development';
+  return webProfile === 'development' ? 'Buildr Dev' : 'Buildr';
 }
 
 export function AppLayout(props: { renderResource: (item: ResourcePreview) => ReactNode }) {
@@ -247,9 +252,13 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     void (async () => {
       try {
         const data = await workspaceApi.listRegistered({ signal: controller.signal });
-        if (!controller.signal.aborted) setRegistry((data.workspaces || []).map(entry=>({...entry,workspace:entry.workspace??undefined})));
+        if (!controller.signal.aborted) {
+          setRegistry((data.workspaces || []).map(entry=>({...entry,workspace:entry.workspace??undefined})));
+        }
       } catch {
-        if (!controller.signal.aborted) setRegistry([]);
+        if (!controller.signal.aborted) {
+          setRegistry([]);
+        }
       }
     })();
     return () => controller.abort();
@@ -272,14 +281,15 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     quitPending.current = true;
     try {
       const ok = !ask || await confirmModal({
-        title: '退出 Buildr Development？',
-        content: '退出 Buildr Development 后，本机服务将停止。确定退出吗？',
+        title: '退出 Buildr？',
+        content: '退出 Buildr 后，本机服务将停止。确定退出吗？',
         okText: '退出',
         okButtonProps: { danger: true },
       });
       if (!ok) return;
       setQuitError(''); setQuitting(true);
       await runtimeSystemApi.quit();
+      lifecycle('quit');
       setExited(true);
     } catch (error) {
       setQuitError(error instanceof Error ? error.message : '退出失败，请重试。');
@@ -289,6 +299,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
   };
 
   const watchRestart = useCallback(async () => {
+    lifecycle('restart');
     restartWatcher.current?.abort();
     const controller = new AbortController();
     restartWatcher.current = controller;
@@ -303,6 +314,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     if (controller.signal.aborted || restartWatcher.current !== controller) return;
     restartWatcher.current = null;
     if (status === 'ready') {
+      lifecycle('ready');
       window.location.reload();
       return;
     }
@@ -333,7 +345,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     let controller: AbortController | null = null;
     try {
       const ok = await confirmModal({
-        title: '重启 Buildr Development？',
+        title: '重启 Buildr？',
         content: '重启会短暂断开网页连接，网页服务中的验证可能中断；独立智能体（Agent）执行服务不会被强制停止。确定重启吗？',
         okText: '重启',
         okButtonProps: { danger: true },
@@ -348,6 +360,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
       void watchRestart();
     } catch (error) {
       if (controller?.signal.aborted) return;
+      if(transient(error)||(error as {code?:string})?.code==='restart_request_timeout'){setRestartPhase('watching');void watchRestart();return;}
       setRestartError(error instanceof Error ? error.message : '重启失败，请重试。');
       // A lost response does not establish whether the server accepted restart.
       // Keep reconnection available without sending another mutation blindly.
@@ -400,10 +413,23 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     setCodeEntryPath,
   };
 
+  const desktopMode = isDevelopmentDesktop();
+  const cindyEmbed = useCindyEmbed();
+  const desktopSidebar = useDesktopNativeSidebar();
+  const embedPath = (path: string) => withCindyEmbed(path, cindyEmbed);
+  const isDevelopmentWorkbench = isGlobal && location.pathname === '/development-workbench';
+  const workbenchFilters = isDevelopmentWorkbench ? location.search : readWorkbenchTabFilters();
+  const workbenchDestination = embedPath(`/development-workbench${workbenchFilters}`);
+
   const switchWorkspace = (id: string | null) => {
-    navigate(id ? `/workspaces/${id}/overview` : '/?catalog=1');
+    if (!cindyEmbed && id && id === workspaceId) return;
+    navigate(embedPath(id ? `/workspaces/${id}/tasks` : '/?catalog=1'), {state: {workAreaScope: true}});
   };
 
+  const [managementOpen, setManagementOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const embeddedNavigation = cindyEmbed || desktopSidebar;
+  const workspaceLabel = isGlobal ? (embeddedNavigation || location.pathname === '/development-workbench' ? '全部工作空间' : '选择工作空间') : (workspace?.name || '正在读取…');
   const workspaceMenuItems = [
     ...registry.map((entry) => {
       const id = entry.workspace?.id;
@@ -412,7 +438,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
         key: id || entry.rootPath,
         disabled: !id || entry.status !== 'ready',
         className: id === workspaceId ? 'workspace-switcher-current' : undefined,
-        label: <span className="workspace-switcher-option" aria-current={id === workspaceId ? 'true' : undefined}>
+        label: <span className="workspace-switcher-option" data-workspace-navigation={id} aria-current={id === workspaceId ? 'true' : undefined}>
           <span className="workspace-switcher-option-name" title={name}>{name}</span>
           <span className="workspace-switcher-option-check" aria-hidden="true">{id === workspaceId ? <CheckOutlined /> : null}</span>
         </span>,
@@ -429,13 +455,15 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     {
       key: 'all',
       icon: <AppstoreOutlined />,
-      label: '全部工作空间',
+      label: <span data-workspace-navigation="all">{embeddedNavigation ? '全部工作空间' : '工作空间目录'}</span>,
       onClick: () => switchWorkspace(null),
     },
+    ...embeddedNavigation ? [] : [
+      {key: 'add', icon: <PlusOutlined />, label: '新增工作空间', onClick: () => setAddOpen(true)},
+      {key: 'manage', icon: <AppstoreOutlined />, label: '工作空间管理', onClick: () => setManagementOpen(true)},
+    ],
   ];
 
-  const desktopMode = isDevelopmentDesktop();
-  const desktopSidebar = useDesktopNativeSidebar();
   const desktopScope = useMemo(() => {
     if (!workspaceId) return null;
     if (workspace?.rootPath) {
@@ -456,9 +484,9 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
   if (exited) {
     return (
       <div className="exit-screen">
-        <Typography.Title level={2}>Buildr Development 已退出</Typography.Title>
+        <Typography.Title level={2}>Buildr 已退出</Typography.Title>
         <Typography.Paragraph type="secondary">
-          你可以关闭此页面；再次点击 Buildr Development 图标即可重新打开。
+          你可以关闭此页面；再次点击 Buildr 图标即可重新打开。
         </Typography.Paragraph>
       </div>
     );
@@ -467,13 +495,13 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
   if (restartPhase) {
     return (
       <div className="exit-screen" id="restart-screen">
-        <Typography.Title level={2}>{restartPhase === 'watching' ? '正在重启 Buildr Development…' : restartPhase === 'failed' ? 'Buildr Development 重启失败' : '尚未确认重启完成'}</Typography.Title>
+        <Typography.Title level={2}>{restartPhase === 'watching' ? '正在重启 Buildr…' : restartPhase === 'failed' ? 'Buildr 重启失败' : '尚未确认重启完成'}</Typography.Title>
         <Typography.Paragraph type="secondary">
           {restartPhase === 'watching'
             ? '页面将在新实例就绪后自动刷新，请稍候。'
             : restartPhase === 'failed'
               ? '原服务仍可访问。你可以重新发起重启，或返回页面继续工作。'
-              : '尚未从原地址检测到新页面。你可以继续连接；也可以重新打开 Buildr Development 应用，由应用查找当前服务地址。'}
+              : '尚未从原地址检测到新页面。你可以继续连接；也可以重新打开 Buildr 应用，由应用查找当前服务地址。'}
         </Typography.Paragraph>
         {restartPhase === 'failed' ? (
           <>
@@ -499,24 +527,43 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
       <RuntimeConfigurationOutcome workspaceId={workspaceId} />
       <WorkspaceReadCacheProvider scopeKey={workspaceId || 'global'}>
       <WorkbenchPreferencesProvider workspaceId={workspaceId}>
-      <DevelopmentHarnessShell workspaceId={workspaceId} workspaceName={workspace?.name} conversation={headerAction => <ConversationWorkspace headerAction={headerAction} defaultWorkspaceId={workspaceId} workspaces={[{id:'@default',name:'默认工作空间',rootPath:''},...registry.flatMap(entry => entry.workspace ? [{id:entry.workspace.id,name:entry.workspace.name,rootPath:entry.rootPath}] : [])]} />}
-        header={({mode, onModeChange}) => <AppShellHeader primaryNavigation="rail" modeNavigation={<nav className="development-mode-navigation" aria-label="产品模式">
-          <button type="button" aria-current={mode === 'workbench' ? 'page' : undefined} onClick={() => onModeChange('workbench')}>工作台</button>
-          <button type="button" aria-current={mode === 'workspace' ? 'page' : undefined} onClick={() => onModeChange('workspace')}>工作空间</button>
-        </nav>} isGlobal={isGlobal} brandHref={isGlobal ? '/' : workspaceHref('/overview')} development={webProfile === 'development'} workspaceName={isGlobal ? '全部工作空间' : (workspace?.name || '正在读取…')} workspaceMenuItems={workspaceMenuItems} area={area} workbenchHref={workspaceHref('/overview')} codeHref={codeEntryPath} workspaceDestination={{to:workspaceDestination.current.path,state:workspaceDestination.current.state}} actions={<>
+      <DevelopmentHarnessShell management={managementOpen ? mode => <WorkspaceManager mode={mode} onLeave={() => setManagementOpen(false)} onSaved={workspaceSettingsSaved} /> : undefined}
+        workspaceControl={<WorkspaceSwitcher local workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} />} workspaceOnly={cindyEmbed} workspaceId={workspaceId} conversation={headerAction => <ConversationWorkspace headerAction={headerAction} defaultWorkspaceId={workspaceId} workspaces={[{id:'@default',name:'默认工作空间',rootPath:''},...registry.flatMap(entry => entry.workspace ? [{id:entry.workspace.id,name:entry.workspace.name,rootPath:entry.rootPath}] : [])]} />}
+        header={({mode, onModeChange}) => <AppShellHeader managing={managementOpen} primaryNavigation="rail" developmentTopbar modeNavigation={
+          <nav className="development-mode-navigation" aria-label={cindyEmbed ? '主导航' : '产品模式'}>
+            {!cindyEmbed && <button type="button" aria-current={mode === 'agent' ? 'page' : undefined}
+              disabled={managementOpen} onClick={() => onModeChange('agent')}>智能体</button>}
+            {cindyEmbed && <Link to={workbenchDestination} aria-current={mode === 'workbench' ? 'page' : undefined}
+              onClick={event => {
+                if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+                  onModeChange('workbench');
+                }
+              }}>工作台</Link>}
+            <button type="button" aria-current={mode === (cindyEmbed ? 'workspace' : 'workbench') ? 'page' : undefined}
+              disabled={managementOpen} onClick={() => onModeChange(cindyEmbed ? 'workspace' : 'workbench')}>{cindyEmbed ? '工作空间' : '工作台'}</button>
+          </nav>
+        } isGlobal={isGlobal} brandHref={embedPath(isGlobal ? '/' : workspaceHref('/tasks'))} development={webProfile === 'development'}
+          workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems}
+          workspaceControl={embeddedNavigation ? undefined : mode === 'agent'
+            ? <button type="button" className="workspace-switcher" aria-label="工作空间管理" aria-pressed={managementOpen} onClick={() => setManagementOpen(true)}><AppstoreOutlined /><strong>工作空间管理</strong></button>
+            : <><strong className="development-domain">软件开发</strong><span inert={managementOpen}><WorkspaceSwitcher workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} /></span></>}
+          area={area} workbenchHref={workspaceHref('/tasks')} codeHref={codeEntryPath}
+          workspaceDestination={{to:workspaceDestination.current.path,state:workspaceDestination.current.state}} actions={<>
             {!isGlobal ? <WorkbenchSearch key={workspaceId} /> : null}
             {!isGlobal ? <Button className="shell-menu-toggle" aria-label="打开导航菜单" icon={<MenuOutlined />} onClick={() => setNavigationOpen(true)} /> : null}
-            {desktopMode && desktopSidebar && mode === 'workspace' ? <Button type="text" className="harness-workspace-toggle" title="切换 DSH 工作区侧栏" aria-label="切换 DSH 工作区侧栏" icon={<WorkspacePanelIcon open={false} />} onClick={toggleDesktopRightSidebar} /> : null}
+            {desktopMode && desktopSidebar && mode === (cindyEmbed ? 'workspace' : 'workbench') ? <Button type="text" className="harness-workspace-toggle" title="切换 DSH 工作区侧栏" aria-label="切换 DSH 工作区侧栏" icon={<WorkspacePanelIcon open={false} />} onClick={toggleDesktopRightSidebar} /> : null}
             <InstallationInfoDialog open={installationInfoOpen} onClose={() => setInstallationInfoOpen(false)} />
-            <UpdateEntry ref={updateEntryRef} enabled checkOnly={Boolean(preview)} openAgentAction={openAgentAction} onCompleted={webProfile === 'development' ? devUpdateCompleted : undefined} />
+            <UpdateEntry ref={updateEntryRef} enabled={webProfile !== 'desktop'} checkOnly={Boolean(preview)} openAgentAction={openAgentAction} onCompleted={webProfile === 'development' ? devUpdateCompleted : undefined} />
             <Dropdown
               menu={{ items: [
                 ...(desktopMode ? [{ key: 'return-dsh', label: <span id="return-buildr-dsh">返回 DSH</span>, onClick: () => desktopReturnToHost()?.() }, { type: 'divider' as const }] : []),
                 { key: 'installation-info', icon: <InfoCircleOutlined />, label: '安装信息', onClick: () => setInstallationInfoOpen(true) },
+                ...(webProfile === 'desktop' ? [{ key: 'desktop-info', disabled: true, label: '独立测试版 · 通过桌面应用更新和退出' }] : [
                 { key: 'check-update', icon: <SyncOutlined />, label: <span id="check-buildr-update">检查更新…</span>, onClick: () => updateEntryRef.current?.check() },
-                { key: 'restart', icon: <PoweroffOutlined />, disabled: Boolean(preview), title: preview ? '托管预览由开发工具重新启动' : undefined, label: <span id="restart-buildr">重启 Buildr Development</span>, onClick: () => { void restart(); } },
+                { key: 'restart', icon: <PoweroffOutlined />, disabled: Boolean(preview), title: preview ? '托管预览由开发工具重新启动' : undefined, label: <span id="restart-buildr">重启 Buildr</span>, onClick: () => { void restart(); } },
                 { key: 'restart-agent', icon: <SyncOutlined />, disabled: Boolean(preview) || agentRestarting, label: <span id="restart-buildr-harness">重启 Agent 执行服务</span>, onClick: () => { void restartAgent(); } },
-                { key: 'quit', danger: true, icon: <CloseCircleOutlined />, label: <span id="quit-buildr">退出 Buildr Development</span>, onClick: () => { void quit(); } },
+                { key: 'quit', danger: true, icon: <CloseCircleOutlined />, label: <span id="quit-buildr">退出 Buildr</span>, onClick: () => { void quit(); } },
+                ]),
               ] }}
               trigger={['hover']} placement="bottomRight"
             >
@@ -561,13 +608,14 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
         {visible => <WorkspaceSourceControlProvider workspaceId={workspaceId} active={!isGlobal && area === 'code' && visible}>
         <div className={"app-shell has-primary-navigation area-" + area}>
         {workspaceId&&!preview&&<WorkspacePreparationNotice key={workspaceId} workspaceId={workspaceId}/>}
-        {quitError && <Alert id="quit-buildr-error" type="error" showIcon message="Buildr Development 尚未退出" description={quitError}
+        {quitError && <Alert id="quit-buildr-error" type="error" showIcon message="Buildr 尚未退出" description={quitError}
           action={<Button size="small" loading={quitting} onClick={() => void quit(false)}>重试退出</Button>} />}
         {restartError && <Alert id="restart-buildr-error" type="error" showIcon message="未能确认重启请求" description={restartError}
           action={<Button size="small" onClick={() => { setRestartError(''); void restart(); }}>重试重启</Button>} />}
-        <AppShellFrame isGlobal={isGlobal} compactNavigation={compactNavigation} sidebarCollapsed={sidebarCollapsed} sidebarWidth={sidebarWidth} onSidebarResize={resizeSidebar} onToggleSidebar={() => { setSidebarCollapsed(value => !value); writeOptionalPreference('buildr.sidebar-collapsed', String(!sidebarCollapsed)); }} navigation={<AppNavigation key={workspaceId} />} navigationRail={workspaceId ? <AppPrimaryNavigation sidebarWidth={sidebarWidth} onSidebarResize={resizeSidebar} workspaceId={workspaceId} area={area} /> : undefined}>{/* Business content stays in the live adapter. */}<>{workspaceId ? <WorkspaceFileEditingProvider key={workspaceId} workspaceId={workspaceId}><ArticleEditorProvider workspaceId={workspaceId}><WorkspacePages workspaceId={workspaceId} renderResource={renderResource} navigationRequest={pageNavigationRequest} /></ArticleEditorProvider></WorkspaceFileEditingProvider> : <Outlet />}</></AppShellFrame>
+        <AppShellFrame isGlobal={isGlobal} compactNavigation={compactNavigation} sidebarCollapsed={sidebarCollapsed} sidebarWidth={sidebarWidth} onSidebarResize={resizeSidebar} onToggleSidebar={() => { setSidebarCollapsed(value => !value); writeOptionalPreference('buildr.sidebar-collapsed', String(!sidebarCollapsed)); }} navigation={<AppNavigation key={workspaceId} />} navigationRail={workspaceId ? <AppPrimaryNavigation sidebarWidth={sidebarWidth} onSidebarResize={resizeSidebar} workspaceId={workspaceId} area={area} cindyEmbed={cindyEmbed} /> : undefined}>{/* Business content stays in the live adapter. */}<>{workspaceId ? <WorkspaceFileEditingProvider key={workspaceId} workspaceId={workspaceId}><ArticleEditorProvider workspaceId={workspaceId}><WorkspacePages workspaceId={workspaceId} renderResource={renderResource} navigationRequest={pageNavigationRequest} /></ArticleEditorProvider></WorkspaceFileEditingProvider> : <Outlet />}</></AppShellFrame>
       </div></WorkspaceSourceControlProvider>}
       </DevelopmentHarnessShell>
+      {addOpen && <AddWorkspaceDialog open onClose={() => setAddOpen(false)} onProgress={() => {}} onSettled={refreshWorkspaceRegistry} />}
 
       {!isGlobal ? <Drawer title="导航" placement="left" width={280} open={navigationOpen}
         onClose={() => setNavigationOpen(false)} destroyOnClose>

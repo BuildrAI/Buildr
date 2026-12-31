@@ -13,6 +13,7 @@ export type HarnessConversationCommand = {
   workspaceId?: string;
   conversationId?: string;
   taskId?: string;
+  preserveSurface?: boolean;
   input?: TextConversationActionInput;
   requestId?: string;
 };
@@ -78,7 +79,10 @@ function Surface(props: Props) {
     if (props.full !== prevPropFull.current) {
       prevPropFull.current = props.full;
       prevContextFull.current = props.full;
-      if (context.full !== props.full) context.setFull(props.full);
+      if (context.full !== props.full) {
+        context.setFull(props.full);
+        if (props.full && props.host.modeSwitchInHost) context.restoreFocusView?.(props.view);
+      }
     } else if (context.full !== prevContextFull.current) {
       prevContextFull.current = context.full;
       prevPropFull.current = context.full;
@@ -93,16 +97,17 @@ function Surface(props: Props) {
   useEffect(() => {
     current.current.onConversationChange(context.conversation);
   }, [context.conversation]);
-  useEffect(() => {
-    if (context.full === props.full) current.current.onViewChange(context.view);
-  }, [context.view, context.full, props.full]);
+  const layoutView = context.focusView ?? context.view;
+  useLayoutEffect(() => {
+    if (context.full === props.full) current.current.onViewChange(layoutView);
+  }, [layoutView, context.full, props.full]);
   useEffect(() => {
     const command = props.command;
     if (!command || lastCommand.current === props.sequence) return;
     lastCommand.current = props.sequence;
     if (command.action !== 'settings' && command.action !== 'quota' && command.action !== 'start-text') context.setSettings(false);
     if (command.action === 'new') context.newConversation(command.workspaceId ? {scope: {workspaceId: command.workspaceId, ...(command.taskId ? {taskId: command.taskId} : {})}} : {});
-    else if (command.action === 'open' && command.workspaceId && command.conversationId) void context.openConversation(command.workspaceId, command.conversationId);
+    else if (command.action === 'open' && command.workspaceId && command.conversationId) void context.openConversation(command.workspaceId, command.conversationId, command.preserveSurface ? {preserveSurface: true} : undefined);
     else if (command.action === 'history') context.openHistory(null);
     else if (command.action === 'settings') context.setSettings(true);
     else if (command.action === 'quota') context.openQuotaSettings?.();

@@ -13,7 +13,7 @@ export function localFilePath(value: string): string | null {
   // A file URL is percent-encoded; preview and source checks read real filesystem paths.
   let path: string;
   try { path = decodeURIComponent(encoded); } catch { return null; }
-  if (!path || path.includes('?') || /[\0\r\n\\]/.test(path)) return null;
+  if (!path || path.startsWith('//') || path.includes('?') || /[\x00-\x1f\x7f\\]/.test(path) || /%2f/i.test(encoded)) return null;
   if (/^\/[a-z]:\//i.test(path)) path = path.slice(1);
   if (!/^(?:\/|[a-z]:\/)/i.test(path)) return null;
   return path;
@@ -59,4 +59,22 @@ export function conversationFileLink(reference: string, literal: boolean): {path
 
 export function htmlPreviewAddress(url: string | undefined, fragment?: string): string | undefined {
   return url && fragment ? url.split('#', 1)[0] + fragment : url;
+}
+
+export const browserFileHint = '如需直接打开，请复制链接，粘贴到文件所在电脑的浏览器地址栏。';
+
+declare global {
+  interface Window {
+    buildrOpenBrowserFile?: (url: string) => Promise<'opened' | 'cancelled' | 'failed'>;
+  }
+}
+
+/** Preserve encoded filenames and select the viewer before consulting the desktop bridge. */
+export function chatFileTarget(url?: string) {
+  if (!url) return null;
+  const path = localFilePath(url.split('#', 1)[0]);
+  if (!path) return null;
+  if (/\.html?$/i.test(path)) return {kind: 'html' as const, url, path};
+  if (/\.(?:png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(path)) return {kind: 'image' as const, url, path};
+  return null;
 }

@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { ConversationRepository } from '../../src/persistence/conversation-repository.ts';
 import { ConversationEntryStore } from '../../src/persistence/conversation-entry-store.ts';
-import { inspectAgentStorage, collectAgentStorage } from '../../src/application/storage-maintenance.ts';
+import { createAgentStorageMaintenance, inspectAgentStorage as inspectHostStorage, collectAgentStorage as collectHostStorage } from '../../src/application/storage-maintenance.ts';
 import { handoffSources } from '../../src/application/handoff-sources.ts';
 import { opaqueReference } from '../../src/executors/native-process.ts';
 import type { StoredConversation } from '../../src/domain/agent-state.ts';
@@ -20,6 +20,7 @@ import type { AgentStoragePlan } from '../../src/application/storage-maintenance
 const day = 24 * 60 * 60_000;
 const binding = (character: string) => character.repeat(64);
 const toolEntry = (id: string): ConversationEntry => ({ id, sequence: 0, kind: 'tool', role: 'system', text: '', createdAt: 'now', status: 'completed' });
+const { inspectAgentStorage, collectAgentStorage } = createAgentStorageMaintenance(() => ({ complete: true, paths: [] }));
 
 function fixture(t: test.TestContext) {
   const dataRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-native-sessions-')));
@@ -63,6 +64,30 @@ function nativePlan(plan: AgentStoragePlan): AgentStoragePlan { return { ...plan
 function inspect(dataRoot: string, nativeSessions = true) { return nativePlan(inspectAgentStorage({ dataRoot, scanHomes: false, nativeSessions })); }
 function homePlan(plan: AgentStoragePlan): AgentStoragePlan { return { ...plan, items: plan.items.filter(item => item.kind === 'native-home') }; }
 function inspectHomes(dataRoot: string) { return homePlan(inspectAgentStorage({ dataRoot, scanHomes: false, nativeSessions: true })); }
+
+test('unavailable host occupancy retains native sessions and homes even after confirmation', { skip: process.platform === 'darwin' }, t => {
+  const f = fixture(t), home = codexHome(f.root, binding('a')), session = codexSession(home.config, randomUUID());
+  writeFile(session, '{"session":true}\n');
+  age(home.config);
+  const input = { dataRoot: f.dataRoot, scanHomes: false, nativeSessions: true, tempRoots: [] };
+  const hostPlan = inspectHostStorage(input);
+  assert.equal(hostPlan.observationComplete, false);
+  assert.ok(hostPlan.diagnostics.includes('storage_usage_unavailable'));
+  for (const name of [session, home.config]) {
+    const candidate = hostPlan.items.find(item => item.path === name);
+    assert.equal(candidate?.reason, 'storage_usage_unknown');
+    assert.equal(candidate?.eligible, false);
+  }
+
+  const observedPlan = inspectAgentStorage(input);
+  const collected = collectHostStorage(observedPlan, 128, { confirmNativeSessions: true });
+  for (const name of [session, home.config]) {
+    const result = collected.results.find(item => item.path === name);
+    assert.equal(result?.status, 'retained');
+    assert.equal(result?.reason, 'storage_usage_unknown');
+    assert.ok(fs.existsSync(name));
+  }
+});
 
 test('native sessions require opt-in, complete references and explicit confirmation, and never touch accounts', async t => {
   const f = fixture(t), liveCodexId = randomUUID(), staleCodexId = randomUUID(), liveDshId = randomUUID(), staleDshId = randomUUID();
@@ -209,16 +234,17 @@ test('occupancy and identity drift after planning retain the exact session', asy
   const active = fixture(t); {
     const config = path.join(active.root, 'connections', 'dsh', 'model-bindings', binding('3')), session = dshSession(config, randomUUID());
     writeFile(path.join(session, 'session.v4.jsonl'), '{}'); age(session);
-    const plan = inspect(active.dataRoot);
+    const inspectActive = () => nativePlan(inspectHostStorage({ dataRoot: active.dataRoot, scanHomes: false, nativeSessions: true }));
+    const plan = inspectActive();
     assert.equal(plan.items.find(item => item.path === session)?.eligible, true);
     const child = spawn('sleep', ['30'], { cwd: session, stdio: 'ignore' });
     t.after(() => child.kill());
     let reason: string | undefined;
     for (let attempt = 0; attempt < 30 && reason !== 'storage_in_use'; attempt++) {
-      await delay(100); reason = inspect(active.dataRoot).items.find(item => item.path === session)?.reason;
+      await delay(100); reason = inspectActive().items.find(item => item.path === session)?.reason;
     }
     assert.equal(reason, 'storage_in_use');
-    const result = collectAgentStorage(plan, 128, { confirmNativeSessions: true });
+    const result = collectHostStorage(plan, 128, { confirmNativeSessions: true });
     assert.equal(result.results.find(item => item.path === session)?.status, 'retained');
     assert.equal(fs.existsSync(session), true);
   }
@@ -413,11 +439,11 @@ test('dead lease homes allow reclaiming user-owned internal symlinks without fol
   fs.mkdirSync(path.dirname(symlinkedHome), { recursive: true });
   fs.symlinkSync(outsideDir, symlinkedHome);
 
-  const plan = inspectHomes(f.dataRoot);
+  const plan = homePlan(inspectHostStorage({ dataRoot: f.dataRoot, scanHomes: false, nativeSessions: true }));
   assert.equal(plan.items.find(item => item.path === deadWithInternalLink)?.eligible, true);
   assert.equal(plan.items.some(item => item.path === symlinkedHome && item.eligible), false);
 
-  const collected = collectAgentStorage(plan, 128, { confirmNativeSessions: true });
+  const collected = collectHostStorage(plan, 128, { confirmNativeSessions: true });
   assert.equal(collected.results.find(item => item.path === deadWithInternalLink)?.status, 'removed');
   assert.equal(fs.existsSync(deadWithInternalLink), false);
   assert.equal(fs.readFileSync(outsideTarget, 'utf8'), 'keep-outside-file');
@@ -493,9 +519,9 @@ test('antigravity native sessions require explicit opt-in and confirmation, resp
   await new Promise<void>(resolve => holder.stdout!.once('data', () => resolve()));
 
   // Automatic inventory never exposes antigravity native sessions
-  assert.equal(inspectAgentStorage({ dataRoot: f.dataRoot, scanHomes: false }).items.some(item => item.kind === 'native-session'), false);
+  assert.equal(inspectHostStorage({ dataRoot: f.dataRoot, scanHomes: false }).items.some(item => item.kind === 'native-session'), false);
 
-  const plan = inspect(f.dataRoot);
+  const plan = nativePlan(inspectHostStorage({ dataRoot: f.dataRoot, scanHomes: false, nativeSessions: true }));
   for (const file of [...liveHeaderFiles, ...liveToolFiles, ...liveHandoffFiles]) {
     assert.equal(plan.items.find(item => item.path === file)?.reason, 'native_session_referenced');
   }
@@ -508,12 +534,12 @@ test('antigravity native sessions require explicit opt-in and confirmation, resp
   }
 
   // Unconfirmed execution retains everything
-  const unconfirmed = collectAgentStorage(plan);
+  const unconfirmed = collectHostStorage(plan);
   assert.ok(unconfirmed.results.every(item => item.status === 'retained' && item.reason === 'native_session_confirmation_required'));
   for (const file of staleFiles) assert.equal(fs.existsSync(file), true);
 
   // Confirmed execution removes only staleId artifacts and preserves everything else
-  const confirmed = collectAgentStorage(plan, 128, { confirmNativeSessions: true });
+  const confirmed = collectHostStorage(plan, 128, { confirmNativeSessions: true });
   for (const file of staleFiles) {
     assert.equal(confirmed.results.find(item => item.path === file)?.status, 'removed');
     assert.equal(fs.existsSync(file), false);

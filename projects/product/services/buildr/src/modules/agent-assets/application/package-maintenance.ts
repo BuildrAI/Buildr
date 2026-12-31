@@ -152,7 +152,7 @@ export function registerApplicationPackageMaintenance(dependencies: PackageMaint
 
     if (!checkOnly) {
       changed.push(...dependencies.cleanupProjectCapabilities(targetRoot, projectCapabilityCleanup));
-      changed.push(...convergeRegistryManifests(targetRoot));
+      changed.push(...convergeRegistryManifests(targetRoot, options.canWrite));
       if (appendGitignoreEntries(path.join(targetRoot, '.gitignore'), [...WORKSPACE_ROOT_GITIGNORE_ENTRIES])) {
         changed.push('.gitignore');
       }

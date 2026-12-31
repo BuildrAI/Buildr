@@ -1,0 +1,279 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  discussionOpening,
+  pendingCards,
+  sidebarDisclosure, sidebarSelection,
+  goalNeedsCheck,
+  goalJobs,
+  taskGroups,
+  taskActions,
+  taskNote, taskNotice,
+  assistantRatioStorageKey,
+  assistantViewStorageKey,
+  defaultAssistantViewState,
+  parseAssistantViewState,
+  readAssistantViewState,
+  reconcileRestoredTaskSelection,
+  serializeAssistantViewState,
+  writeAssistantViewState,
+} from '../src/features/workbench/assistant/assistant-view-state.ts';
+
+function memoryStorage() {
+  const map = new Map();
+  return {
+    getItem(key) {
+      return map.has(key) ? map.get(key) : null;
+    },
+    setItem(key, value) {
+      map.set(key, String(value));
+    },
+  };
+}
+
+test('assistant view storage keys include profile for isolation', () => {
+  assert.equal(assistantViewStorageKey('development'), 'buildr.assistant.view:development');
+  assert.equal(assistantRatioStorageKey('development'), 'buildr.assistant.layout.ratio:development');
+  assert.equal(assistantViewStorageKey(null), 'buildr.assistant.view:local');
+});
+
+test('parse and serialize preserve active surface, workbench tab, goal, task, archive, and thread', () => {
+  const original = {
+    active: true,
+    panelOpen: true,
+    tab: 'tasks',
+    goalId: 'goal-1',
+    taskId: 'job-1',
+    archive: true,
+    thread: { workspaceId: 'ws-1', conversationId: 'conv-1' },
+  };
+  const { state, persisted } = parseAssistantViewState(serializeAssistantViewState(original), false);
+  assert.equal(persisted, true);
+  assert.deepEqual(state, original);
+});
+
+test('parse drops orphaned thread without taskId and safely handles malformed storage', () => {
+  const orphan = parseAssistantViewState(
+    JSON.stringify({ active: true, panelOpen: false, tab: 'goals', thread: { workspaceId: 'ws-1', conversationId: 'conv-1' } }),
+    true,
+  );
+  assert.equal(orphan.persisted, true);
+  assert.deepEqual(orphan.state, { active: true, panelOpen: false, tab: 'goals' });
+
+  const broken = parseAssistantViewState('{not-json', true);
+  assert.equal(broken.persisted, false);
+  assert.deepEqual(broken.state, defaultAssistantViewState(true));
+});
+
+test('read/write round-trips through storage and preserves ordinary conversation switch (active=false)', () => {
+  const storage = memoryStorage();
+  writeAssistantViewState(storage, 'dev', {
+    active: false,
+    panelOpen: true,
+    tab: 'goals',
+    goalId: 'goal-2',
+  });
+  const loaded = readAssistantViewState(storage, 'dev', true);
+  assert.equal(loaded.persisted, true);
+  assert.equal(loaded.state.active, false);
+  assert.equal(loaded.state.tab, 'goals');
+  assert.equal(loaded.state.goalId, 'goal-2');
+});
+
+test('reconcileRestoredTaskSelection falls back to assistant tasks list when task is gone', () => {
+  const restored = {
+    active: true,
+    panelOpen: true,
+    tab: 'tasks',
+    taskId: 'missing-job',
+    thread: { workspaceId: 'ws-1', conversationId: 'conv-1' },
+  };
+  // Before jobs have loaded, keep the restored selection untouched.
+  const pending = reconcileRestoredTaskSelection(restored, [], false);
+  assert.equal(pending.missingTask, false);
+  assert.deepEqual(pending.next, restored);
+
+  // After jobs have loaded and the task is missing, stay in assistant tasks list.
+  const resolved = reconcileRestoredTaskSelection(restored, [{ id: 'other-job', scope: 'ws-2', conversation: 'conv-2' }], true);
+  assert.equal(resolved.missingTask, true);
+  assert.deepEqual(resolved.next, {
+    active: true,
+    panelOpen: true,
+    tab: 'tasks',
+  });
+});
+
+test('reconcileRestoredTaskSelection syncs thread with authoritative job conversation', () => {
+  const restored = {
+    active: true,
+    panelOpen: true,
+    tab: 'tasks',
+    taskId: 'job-1',
+    thread: { workspaceId: 'ws-old', conversationId: 'conv-old' },
+  };
+  const synced = reconcileRestoredTaskSelection(restored, [{ id: 'job-1', scope: 'ws-new', conversation: 'conv-new' }], true);
+  assert.equal(synced.missingTask, false);
+  assert.deepEqual(synced.next.thread, { workspaceId: 'ws-new', conversationId: 'conv-new' });
+
+  const noConv = reconcileRestoredTaskSelection(restored, [{ id: 'job-1', scope: 'ws-new' }], true);
+  assert.equal(noConv.missingTask, false);
+  assert.equal(noConv.next.thread, undefined);
+});
+
+test('执行交替更新时两个入口均保留建立顺序，最近进展独立取最新未归档任务', () => {
+  const a = { id: 'a', goal: 'g', scope: 'w', updated: 2, phase: 'running' };
+  const b = { ...a, id: 'b', updated: 1 };
+  const old = { ...a, id: 'old', updated: 99, archived: true };
+  const elsewhere = { ...a, id: 'c', goal: 'other', scope: 'other' };
+  for (const [first, second, latest] of [
+    [a, b, 'a'], [a, { ...b, updated: 3, detail: '进展' }, 'b'], [{ ...a, updated: 4, phase: 'waiting' }, b, 'a'],
+  ]) {
+    const jobs = [first, elsewhere, second, old];
+    const group = taskGroups(jobs, 'w');
+    assert.deepEqual(group, { active: [first, second], archived: [old] });
+    assert.deepEqual(taskGroups(jobs).active, [first, elsewhere, second]);
+    const peek = goalJobs(jobs, 'g');
+    assert.deepEqual(peek.rows, [first, second, old]);
+    assert.equal(peek.latest.id, latest);
+  }
+  assert.equal(goalJobs([old], 'g').latest, undefined);
+  assert.deepEqual(taskGroups([{ ...a, archived: true }, b, old]).archived.map(j => j.id), ['a', 'old']);
+});
+
+test('目标无在途分工时显示需核对，不混入已归档或仍运行的分工', () => {
+  const blocked = { phase: 'blocked' };
+  assert.equal(goalNeedsCheck([blocked, {phase:'delivered'}]), true);
+  assert.equal(goalNeedsCheck([{...blocked, archived:true}]), false);
+  for (const phase of ['running', 'queued', 'checking', 'waiting'])
+    assert.equal(goalNeedsCheck([blocked, {phase}]), false);
+});
+
+test('阻塞目标仅展示同版本同任务的本轮复核答复', async () => {
+  const { blockedReview } = await import('../src/features/workbench/assistant/assistant-view-state.ts');
+  const goal = {id:'g',revision:2,attention:{kind:'decision'}};
+  const job = {id:'j',goal:'g',goalRevision:2,phase:'blocked',summaryMessage:'m',executionCompleted:true};
+  const message = {id:'m',goal:'g',task:'j',role:'assistant',text:'更新已成功，需确认型号'};
+  assert.equal(blockedReview(goal,job,[message]),message.text);
+  assert.equal(blockedReview({...goal,revision:3},job,[message]),undefined);
+  assert.equal(blockedReview(goal,job,[{...message,task:'other'}]),undefined);
+  assert.equal(blockedReview(goal,job,[]),undefined);
+});
+
+test('主聊原卡片只显示当前身份，重复轮询保留草稿，换题重置，答后撤下', () => {
+  const request = {id:'q',kind:'question',runId:'r',generation:'g',participantId:'p',workspaceId:'w',conversationId:'c',title:'范围？'};
+  const job = {id:'a',scope:'w',conversation:'c',requests:[request,request]};
+  const other = {...job,id:'b',conversation:'d',requests:[{...request,conversationId:'d'}]};
+  const cards = pendingCards([job,other,{...job,id:'x',archived:true},{...job,id:'y',cancelled:true},
+    {...job,id:'z',scope:'elsewhere'},{...job,id:'old',replacedBy:'a'}]);
+  assert.deepEqual(cards.map(c=>c.item.id),['a','b']);
+  assert.notEqual(cards[0].key,cards[1].key);
+  assert.equal(pendingCards([{...job,version:2}])[0].key,cards[0].key);
+  assert.notEqual(pendingCards([{...job,requests:[{...request,options:[{id:'one',label:'本次'}]}]}])[0].key,cards[0].key);
+  assert.deepEqual(pendingCards([{...job,requests:[]},other]),[cards[1]]);
+});
+
+import {assistantScope} from '../src/features/workbench/assistant/instance.ts';
+test('未选择时无请求地址，V2 实例各自绑定请求、草稿与视图',()=>{
+  const ids=['',crypto.randomUUID(),crypto.randomUUID()];
+  const scopes=ids.map(id=>assistantScope('dev',id));
+  assert.equal(scopes[0].endpoint,null);
+  assert.notEqual(scopes[0].prefs,'buildr.assistant.choices:dev');
+  assert.equal(scopes[1].endpoint,`/api/v1/agent-bot-v2/instances/${ids[1]}/`);
+  for(const key of ['profile','endpoint','prefs','suffix'])assert.equal(new Set(scopes.map(scope=>scope[key])).size,3);
+  assert.throws(()=>assistantScope('dev','../'));
+  const store=memoryStorage();
+  writeAssistantViewState(store,scopes[1].profile,{...defaultAssistantViewState(true),active:true});
+  assert.equal(readAssistantViewState(store,scopes[1].profile,true).state.active,true);
+  assert.equal(readAssistantViewState(store,scopes[2].profile,true).persisted,false);
+});
+
+test('侧栏切换讨论与右栏的任务选择相互独立', () => {
+  const old = {...defaultAssistantViewState(true), taskId:'old', thread:{workspaceId:'a',conversationId:'old'}};
+  const next = sidebarSelection(old,'new');
+  assert.equal(next.discussionId,'new');
+  assert.equal(next.thread,old.thread);
+  assert.equal(next.tab,old.tab);
+  assert.ok(next.panelOpen && next.active);
+  assert.equal(sidebarSelection(next).discussionId,undefined);
+  assert.equal(sidebarSelection(next).taskId,'old');
+});
+
+test('普通对话和各助手折叠互不干扰，刷新按配置恢复，禁用存储仍可操作', t => {
+  const saved = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  t.after(() => previous ? Object.defineProperty(globalThis,'localStorage',previous) : delete globalThis.localStorage);
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)}});
+  let choices = new Map();
+  const section = (id,profile='dev') => sidebarDisclosure(profile,id,choices,update => { choices=update(choices); });
+  section('bot:a').toggle();
+  section('history').toggle();
+  choices = new Map();
+  assert.equal(section('history').expanded,false);
+  assert.equal(section('bot:a').expanded,false);
+  assert.equal(section('bot:b').expanded,true);
+  assert.equal(section('bot:a','other').expanded,true);
+  section('history').toggle();
+  assert.equal(section('bot:a').expanded,false);
+  delete globalThis.localStorage;
+  section('bot:b').toggle();
+  assert.equal(section('bot:b').expanded,false);
+});
+
+test('任务说明不抄写会话回报，保留异常原因及未绑定会话的唯一说明', () => {
+  const result = `**原始答复**\n${'已验证。'.repeat(400)}`;
+  const job = { conversation: 'thread', phase: 'blocked', result, requests: [] };
+  assert.equal(taskNote({ ...job, detail: result }), undefined);
+  assert.equal(taskNote({ ...job, detail: result.slice(-1200) }), undefined);
+  assert.equal(taskNote({ ...job, phase: 'delivered', detail: '交付进展摘要' }), undefined);
+  assert.equal(taskNote({ ...job, detail: '复核中断' }), '复核中断');
+  assert.equal(taskNote({ ...job, phase: 'unknown', detail: '送达未确认' }), '送达未确认');
+  assert.equal(taskNote({ ...job, phase: 'waiting', detail: '等待补查' }), '等待补查');
+  assert.equal(taskNote({ ...job, phase: 'waiting', requests: [{}], detail: '已显示在问题卡' }), undefined);
+  assert.equal(taskNote({ ...job, conversation: undefined, phase: 'delivered', detail: '独有说明' }), '独有说明');
+});
+
+test('列表和异常提示按会话、复核资格和跟进状态区分控制，归档和停止中不提供写操作', () => {
+  const job = { conversation: 'thread', phase: 'blocked', executionCompleted: true, requests: [] };
+  const actions = patch => taskActions({ ...job, ...patch });
+  assert.deepEqual(actions({}), {
+    pause: false, resume: false, recheck: false, archive: true, cancel: false,
+  });
+  assert.equal(actions({ canRecheck: true }).recheck, true);
+  const paused = actions({ paused: true });
+  assert.ok(paused.resume && !paused.pause);
+  for (const phase of ['delivered', 'restored', 'unknown', 'blocked']) assert.equal(actions({ phase }).pause, false);
+  for (const phase of ['delivered', 'restored']) assert.equal(actions({ phase }).cancel, false);
+  for (const phase of ['queued', 'running', 'checking', 'waiting']) {
+    const active = actions({ phase, executionCompleted: false });
+    assert.ok(active.pause && active.cancel && !active.archive);
+  }
+  assert.equal(actions({ executionCompleted: false }).cancel, true);
+  assert.equal(actions({ requests: [{}] }).archive, false);
+  for (const patch of [{ archived: true }, { stopping: 'pending' }, { discussion: {}, phase: 'running' }]) {
+    assert.ok(Object.values(actions(patch)).every(value => !value));
+  }
+  for (const patch of [{ discussion: {}, phase: 'restored' }, { cancelled: true, phase: 'cancelled' }]) {
+    assert.deepEqual(Object.entries(actions(patch)).filter(([, value]) => value).map(([key]) => key), ['archive']);
+  }
+  for (const phase of ['sending', 'unknown']) assert.equal(actions({ phase }).cancel, false);
+  assert.equal(actions({ phase: 'sending' }).pause, false);
+});
+
+test('已完成且主聊有复核答复时不再展示内部清单，异常仍可见', () => {
+  const job = { conversation:'c', phase:'blocked', executionCompleted:true, summaryMessage:'m', detail:'**内部复核**', requests:[] };
+  assert.equal(taskNotice(job), undefined);
+  assert.equal(taskNotice({...job,paused:true}).actions.resume,true);
+  assert.equal(taskNotice({...job,canRecheck:true}).actions.recheck,true);
+  for (const change of [{reviewInterrupted:true},{executionCompleted:false},{summaryMessage:undefined},{phase:'unknown'}])
+    assert.equal(taskNotice({...job,...change}).note,job.detail);
+});
+
+test('discussion opening keeps the entire question before the guidance', () => {
+  const note = '【Buildr 深度讨论】讨论说明';
+  const body = '第一行\n\n讨论问题：\n引用的问题';
+  const marker = '\n\n讨论问题：\n';
+  assert.deepEqual(discussionOpening(note + marker + body), { body, note });
+  for (const text of [body, note, note + marker, '普通消息' + marker + body]) {
+    assert.equal(discussionOpening(text), undefined);
+  }
+});

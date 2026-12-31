@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { bareUrl } from './lib/markdownBareUrl.ts';
+import { mathExtensions, renderFormula } from './lib/markdownMath.ts';
 import { Lexer, Marked } from 'marked';
 import { decodeHTML } from 'entities';
 import { markdownDestination } from './lib/markdownDestination.ts';
@@ -112,7 +114,8 @@ function linkFallback(doc, tokens, destination, reason, linkOptions) {
 
 function appendInline(parent, tokens, doc, linkOptions) {
   for (const token of tokens) {
-    if (['strong', 'em', 'del'].includes(token.type)) {
+    if (token.type === 'formula') parent.append(renderFormula(doc, token));
+    else if (['strong', 'em', 'del'].includes(token.type)) {
       const element = doc.createElement(token.type);
       appendInline(element, token.tokens, doc, linkOptions);
       parent.append(element);
@@ -130,7 +133,11 @@ function appendInline(parent, tokens, doc, linkOptions) {
         link.className = 'markdown-relative-link';
         link.setAttribute('data-markdown-href', resolved.localFile ? resolved.href : destination);
         const fileUrl = resolved.localFile && markdownDestination(destination);
-        if (fileUrl && /^file:/i.test(fileUrl)) link.setAttribute('data-markdown-file-url', fileUrl);
+        if (fileUrl && /^file:/i.test(fileUrl)) {
+          // Never let auxiliary clicks navigate the host to a decoded absolute path.
+          link.setAttribute('href', '#');
+          link.setAttribute('data-markdown-file-url', fileUrl);
+        }
         link.setAttribute('title', `${resolved.localFile ? '本地文件' : '相对路径'}：${resolved.href}`);
       }
       appendInline(link, token.tokens, doc, linkOptions);
@@ -204,8 +211,8 @@ function closesFence(line: string, fence: { marker: string; length: number }) {
 // of emphasis. Adapt only those narrow spellings; code, escapes and all other
 // emphasis remain under the normal Markdown lexer.
 const cjkStrongSpellings = [
-  // Closing punctuation glued to Han text: **保留事项：**较宽
-  /^\*\*(?!\*)([^\s*\\`\n][^*\\`\n]*[，。；：！？、）】》」』])\*\*(?=\p{Script=Han})/u,
+  // Closing punctuation glued to a letter or number: **验证限制：**24 小时
+  /^\*\*(?!\*)([^\s*\\`\n][^*\\`\n]*[，。；：！？、）】》」』])\*\*(?=[\p{L}\p{N}])/u,
   // A quote or bracket glued to the opener: 按**"改了哪个文件"**选组 / 按**（见上）**处理
   /^\*\*(?!\*)(\p{P}(?:[^*\\`\n]*[^\s*\\`\n])?)\*\*(?!\*)/u,
 ];
@@ -224,7 +231,7 @@ function cjkStrongMatch(source: string) {
 // Adapt only that valid spelling; leave all other syntax to its normal lexer.
 const markdownParser = new Marked({
   gfm: true,
-  extensions: [{
+  extensions: [...mathExtensions, {
     name: 'cjkStrong',
     level: 'inline',
     start(source) { return source.indexOf('**'); },
@@ -235,6 +242,7 @@ const markdownParser = new Marked({
     },
   }],
   tokenizer: {
+    url: bareUrl,
     html(source: string) {
       if (HTML_BREAK_LINE.test(source)) return undefined;
       return false;
@@ -463,7 +471,8 @@ function completeCodeFence(token) {
 function appendBlocks(parent, tokens, doc, options, linkOptions, tight = false) {
   for (const token of tokens) {
     if (token.type === 'space' || token.type === 'def') continue;
-    if (token.type === 'code') {
+    if (token.type === 'formula') parent.append(renderFormula(doc, token));
+    else if (token.type === 'code') {
       parent.append(createCodeBlock(token.lang?.split(/\s+/)[0] || '', token.text, doc, options.sourcePath, completeCodeFence(token)));
     } else if (token.type === 'heading') {
       const level = Math.min(Math.max(token.depth + (options.headingOffset || 0), 1), 6);

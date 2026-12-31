@@ -4,9 +4,22 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom';
 import { Button, Dropdown, type MenuProps } from 'antd';
 import { CaretDownFilled, MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
-type HeaderProps = { isGlobal?:boolean; primaryNavigation?: 'top' | 'rail'; brandHref:string; development?:boolean; workspaceName:string; workspaceMenuItems:MenuProps['items']; area:'workspace'|'workbench'|'code';codeHref?:string; workbenchHref:string; workspaceDestination:{to:string;state?:unknown}; actions:ReactNode; modeNavigation?:ReactNode };
+type HeaderProps = { managing?: boolean; workspaceControl?: ReactNode; isGlobal?:boolean; primaryNavigation?: 'top' | 'rail'; developmentTopbar?: boolean; brandHref:string; development?:boolean; workspaceName:string; workspaceMenuItems:MenuProps['items']; area:'workspace'|'workbench'|'code';codeHref?:string; workbenchHref:string; workspaceDestination:{to:string;state?:unknown}; actions:ReactNode; modeNavigation?:ReactNode };
+export function WorkspaceSwitcher({workspaceName, workspaceMenuItems, local = false}: Pick<HeaderProps, 'workspaceName' | 'workspaceMenuItems'> & {local?: boolean}) {
+  return <Dropdown overlayClassName="workspace-switcher-popup" menu={{ items: workspaceMenuItems }} trigger={['click']}>
+  <button type="button" className="workspace-switcher" aria-label="切换工作空间" aria-describedby={local ? undefined : "shell-workspace-name"}>
+    <span className="context-label">工作空间</span>
+    <strong id={local ? undefined : "shell-workspace-name"} title={workspaceName}>
+      {workspaceName}
+    </strong>
+    <CaretDownFilled aria-hidden />
+  </button>
+</Dropdown>;
+}
+
 /** Shared product chrome; all business effects remain in the caller. */
-export function AppShellHeader({isGlobal,primaryNavigation='top',brandHref,development,workspaceName,workspaceMenuItems,area,codeHref,workbenchHref,workspaceDestination,actions,modeNavigation}:HeaderProps) {
+export function AppShellHeader({managing,workspaceControl,isGlobal,primaryNavigation='top',developmentTopbar,brandHref,development,workspaceName,workspaceMenuItems,area,codeHref,workbenchHref,workspaceDestination,actions,modeNavigation}:HeaderProps) {
+  const useDevelopmentTopbar = Boolean(developmentTopbar || modeNavigation);
   const headerRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (primaryNavigation !== 'rail' || !headerRef.current) return;
@@ -20,44 +33,44 @@ export function AppShellHeader({isGlobal,primaryNavigation='top',brandHref,devel
   }, [primaryNavigation]);
   const identity = <>
           <Link
-            className="brand-link"
+            className="brand-link" inert={managing}
             to={brandHref}
-            aria-label="当前工作空间概览"
+            aria-label="当前工作空间任务"
           >
-            <span className="brand-mark">D</span>
-            <strong>Buildr Development</strong>
+            <span className="brand-mark" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, display: 'block' }}>
+                <path d="M6.2 4.9 11.2 2 14.8 4.1 9.8 7v2.6L6.2 7.5Z" fill="#1f92f6" />
+                <path d="M10.9 6.36 14.8 4.1 18.3 6.1Q19 6.5 19 7.4V10.5L15.2 12.7V8.8Z" fill="#f8af08" />
+                <path d="M10.7 11.4 13.2 10 18.3 12.9Q19 13.3 19 14.2V16.7Q19 17.6 18.3 18L16.3 19.1 13.5 17.5 15.2 16.5V15.3L10.7 12.7Z" fill="#14b3a4" />
+                <path d="M6.2 8.7 9.8 10.8V17.2L11.8 18.4 13.5 17.5 16.5 19.2 11.8 22 4.8 18V16.8L6.2 16Z" fill="#1f92f6" />
+              </svg>
+            </span>
+            <strong>Buildr</strong>
           </Link>
           {development ? (
             <span
               id="development-environment-badge"
               className="development-environment-badge"
-              title="当前运行的是 Buildr Development 开发版"
+              title="当前运行的是 Buildr 开发版"
             >
               开发版
             </span>
           ) : null}
 
-          {modeNavigation}
-            <Dropdown overlayClassName="workspace-switcher-popup" menu={{ items: workspaceMenuItems }} trigger={['click']}>
-              <button type="button" className="workspace-switcher" aria-label="切换工作空间">
-                <span className="context-label">工作空间</span>
-                <strong id="shell-workspace-name">
-                  {workspaceName}
-                </strong>
-                <CaretDownFilled aria-hidden />
-              </button>
-            </Dropdown>
+          {workspaceControl ?? <WorkspaceSwitcher workspaceName={workspaceName} workspaceMenuItems={workspaceMenuItems} />}
           </>;
   return (
-        <header className={"topbar" + (modeNavigation ? " development-topbar" : "")} ref={headerRef}>
-          {modeNavigation ? <div className="topbar-identity">{identity}</div> : identity}
+        <header className={"topbar" + (useDevelopmentTopbar ? " development-topbar" : "")} ref={headerRef}
+          data-native-titlebar={useDevelopmentTopbar && typeof window !== 'undefined' && 'buildrMacTitleBar' in window ? 'mac' : undefined}>
+          {useDevelopmentTopbar ? <div className="topbar-identity">{identity}</div> : identity}
+          {modeNavigation}
           {!isGlobal && primaryNavigation === 'top' ? <nav className="top-nav" aria-label="主导航">
             <Link to={workbenchHref} data-area="workbench" aria-current={area === 'workbench' ? 'page' : undefined} className={area === 'workbench' ? 'active' : ''}
               >工作台</Link>
             <Link to={workspaceDestination.to} state={workspaceDestination.state} data-area="workspace" aria-current={area === 'workspace' ? 'page' : undefined} className={area === 'workspace' ? 'active' : ''}>工作空间</Link>
             {codeHref ? <Link to={codeHref} data-area="code" data-prototype-position="code-top-entry" aria-current={area === 'code' ? 'page' : undefined} className={area === 'code' ? 'active' : ''}>代码</Link> : null}
           </nav> : null}
-          <div className="topbar-actions">{actions}</div>
+          <div className="topbar-actions" inert={managing}>{actions}</div>
         </header>
   );
 }

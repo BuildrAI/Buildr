@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CodexSubagents } from '../../src/executors/codex/subagents.ts';
-import { claudeReturnedTool, claudeSubagent, claudeWaitingSubagents, isClaudeAgentTool } from '../../src/executors/claude/subagents.ts';
+import { claudeChildHandoff, claudeReturnedTool, claudeSubagent, claudeWaitingSubagents, isClaudeAgentTool } from '../../src/executors/claude/subagents.ts';
 import type { ExecutorItem } from '../../src/contracts.ts';
 
 test('Codex uses the original spawn, observes explicit waits, and separates child output from the parent result', async () => {
@@ -52,4 +52,27 @@ test('Claude only projects native delegation and does not equate background or c
   assert.deepEqual(claudeWaitingSubagents([active],'running',false),[]);
   assert.deepEqual(claudeWaitingSubagents([active,{...active,toolId:'bash',kind:'local_bash'},{...active,toolId:'nested',parentTaskId:'parent'}],'running',true),['tool']);
   assert.deepEqual(claudeWaitingSubagents([{...active,background:false}],undefined,false),['tool']);
+});
+
+test('Codex image errors do not present paths or inline results, and a stale turn cannot settle another child',async()=>{
+  const {codexItem}=await import('../../src/executors/codex/items.ts');
+  const base={type:'imageGeneration',id:'img',result:'secret-payload',savedPath:'/not-a-result.png'};
+  const [failed]=codexItem({...base,status:'completed',failure:{message:'secret-error'}},'r','completed');
+  assert.equal(failed.status,'failed');assert.deepEqual(failed.presentedFiles,[]);
+  assert.doesNotMatch(JSON.stringify(failed),/secret|not-a-result/);
+  assert.equal(codexItem({...base,status:'inProgress'},'r','inProgress')[0].status,'running');
+  const children=new CodexSubagents();
+  children.observe('p','r',{id:'s',type:'collabAgentToolCall',tool:'spawnAgent',senderThreadId:'p',receiverThreadIds:['c'],status:'completed',agentsStates:{c:{status:'running'}}},true);
+  children.childTurn('c',{id:'active',status:'inProgress'});
+  assert.equal(children.childTurn('c',{id:'old',status:'completed'}),undefined);
+  assert.equal(children.pending('p','r').length,1);
+  assert.equal(children.childTurn('c',{id:'active',status:'completed'})?.subagent?.returned,undefined);
+  assert.equal(children.pending('p','r').length,0);
+});
+
+test('Claude preserves native child handoff, not an arbitrary idle delay',()=>{
+  assert.equal(claudeChildHandoff('running',true,false),true);
+  assert.equal(claudeChildHandoff('idle',true,false),false);
+  assert.equal(claudeChildHandoff('running',false,false),false);
+  assert.equal(claudeChildHandoff('running',true,true),false);
 });

@@ -264,6 +264,10 @@ test('3.1 & 3.2: interaction policy injection, policy change handling, model/eff
   const resumedWithNewPolicy = sessionsAfterResume.findLast(row => row.method === 'session/resume' && row.sessionId === ctx.id);
   assert.ok(resumedWithNewPolicy);
   assert.match(String(resumedWithNewPolicy.appendPrompt), /新增策略条款 v2/);
+  const fresh = await rtUpdatedPolicy.createContext({cwd:h.cwd,permissionMode:'default'});
+  const freshLog = await h.readFixtureJsonl('fixture-sessions.jsonl');
+  assert.equal(freshLog.find(row=>row.method==='session/new' && row.sessionId===fresh.id)?.appendPrompt,
+    `${interactionPolicy.instructions}\n新增策略条款 v2`);
   await rtUpdatedPolicy.close();
 
   await h.setControl({ scenario: 'no-prompt-append' });
@@ -280,6 +284,11 @@ test('3.1 & 3.2: interaction policy injection, policy change handling, model/eff
       && err.code === 'agent_context_policy_changed'
       && /本轮将开启新的 Antigravity 会话/.test(err.message),
   );
+  const replacement = await rtNoAppend2.createContext({cwd:h.cwd, permissionMode:'default'});
+  const log = await h.readFixtureJsonl('fixture-sessions.jsonl');
+  assert.equal(log.find(row=>row.method==='session/new' && row.sessionId===replacement.id)?.appendPrompt,null);
+  assert.equal(rtNoAppend2.capabilities.systemPrompt?.append,false);
+  await rtNoAppend2.resumeContext({contextRef:replacement,cwd:h.cwd,permissionMode:'default'});
 });
 
 test('Antigravity groups native variants and uses the same series on consecutive turns', async t => {
@@ -513,6 +522,18 @@ test('antigravity probe cleans up temporary conversation DB and brain directorie
   assert.deepEqual(await readdir(path.join(cliDir, 'brain')), [realCtx.id]);
 });
 
+test('Antigravity isolated assistant preserves selection and rejects account drift and tool attempts', async t => {
+  const models = [{modelId:'gemini-flash',name:'Flash'},{modelId:'gemini-pro',name:'Pro'}];
+  const h = await createHarness(t,{models,scenario:'background-supplement'},{authenticated:true,methodId:'oauth-personal',email:'assistant@example.com',models});
+  const rt = await h.openRuntime();
+  const input = {identity:await rt.modelIdentity!(), model:'gemini-pro',prompt:'hello',signal:AbortSignal.timeout(20000)};
+  await assert.rejects(rt.generateIsolatedText!({...input,identity:'changed'}),/账号已变化/);
+  assert.ok(await rt.generateIsolatedText!(input));
+  assert.ok((await h.readFixtureJsonl('fixture-configs.jsonl')).some(row=>row.modelId==='gemini-pro'||row.configId==='model'&&row.value==='gemini-pro'));
+  await h.setControl({scenario:'title-tool-attempt',models});
+  await assert.rejects(rt.generateIsolatedText!({...input,prompt:'{"title":"精短标题"}'}),/tools_forbidden/);
+});
+
 test('antigravity generateTitle runs isolated, downgrades orchestrator to lightweight model, returns Simplified Chinese, and enforces tool/language guards', async t => {
   const models = [
     { modelId: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
@@ -584,4 +605,48 @@ test('antigravity generateTitle runs isolated, downgrades orchestrator to lightw
     }),
     /agent_title_output_invalid/,
   );
+});
+
+for (const issue of ['recover', 'empty', 'invalid', 'missing', 'switch'] as const) {
+  test(`Antigravity isolated generation: bounded catalog recovery (${issue})`, async t => {
+    const models = [{modelId:'gemini-flash',name:'Flash'}, {modelId:'gemini-pro',name:'Pro'}];
+    const h = await createHarness(t, {scenario:'background-supplement', models},
+      {authenticated:true, methodId:'oauth-personal', email:'assistant@example.com'});
+    const rt = await h.openRuntime();
+    const identity = await rt.modelIdentity!();
+    await h.setControl({catalogSequence: issue === 'recover' ? ['empty','missing'] : [issue,issue,issue]});
+    // Expire the initial good observation so generation exercises real preflight.
+    await new Promise(resolve => setTimeout(resolve, 2600));
+    const input = {identity, model:'gemini-pro',prompt:'hello',signal:AbortSignal.timeout(20000)};
+    const sessions = async () => (await h.readFixtureJsonl('fixture-sessions.jsonl')).filter(r=>r.method==='session/new').length;
+    const before = await sessions();
+    if (issue === 'recover') {
+      assert.ok(await rt.generateIsolatedText!(input));
+      assert.equal(await sessions()-before,4);
+      assert.ok((await h.readFixtureJsonl('fixture-configs.jsonl')).some(r=>r.modelId==='gemini-pro'||r.value==='gemini-pro'));
+    } else {
+      await assert.rejects(rt.generateIsolatedText!(input), { code: issue === 'switch' ? 'agent_model_source_changed' : `agent_model_catalog_${issue}` });
+      assert.equal(await sessions()-before,issue === 'switch'?2:3);
+      if (issue !== 'switch') assert.equal(await rt.modelIdentity!(),identity,'failed catalog not cached');
+    }
+    assert.equal((await h.readFixtureJsonl('fixture-prompts.jsonl')).length, issue === 'recover'?1:0);
+  });
+}
+
+test('Antigravity cancellation during passive catalog recovery never sends the waiting prompt', async t => {
+  const h = await createHarness(t, {scenario:'background-supplement'},
+    {authenticated:true, methodId:'oauth-personal', email:'assistant@example.com'});
+  const rt = await h.openRuntime();
+  const identity = await rt.modelIdentity!();
+  await h.setControl({catalogSequence:['empty']});
+  const signal = new AbortController();
+  const probe = rt.inspectModelSource!({forceFresh:true});
+  const before = (await h.readFixtureJsonl('fixture-sessions.jsonl')).length;
+  for(let i=0;i<50 && (await h.readFixtureJsonl('fixture-sessions.jsonl')).length===before;i++)
+    await new Promise(resolve => setTimeout(resolve,10));
+  const answer = rt.generateIsolatedText!({identity, model:'gemini-2.5-pro',prompt:'cancel me',signal:signal.signal});
+  signal.abort();
+  await assert.rejects(answer);
+  assert.equal((await probe).status,'ready');
+  assert.equal((await h.readFixtureJsonl('fixture-prompts.jsonl')).length,0);
 });

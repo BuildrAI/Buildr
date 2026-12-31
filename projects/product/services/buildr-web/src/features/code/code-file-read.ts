@@ -1,11 +1,17 @@
-import type { codeApi, CodeFile, CodeLocation, CodeReadInput, EditableFileSnapshot } from './api/code-api';
+import type { codeApi, CodeFile, CodeLocation, CodeReadInput, EditableFileSelector, EditableFileSnapshot } from './api/code-api';
 
+export const WORKSPACE_ROOT_REPOSITORY_ID = '@workspace';
 export type ExplorerCodeFile = CodeFile & {editorSnapshot?: EditableFileSnapshot; observedMatch?: {line:number;query:string}};
 
 /** Current complete text has one authoritative editing observation, shared by both surfaces. */
 export async function readExplorerFile(workspaceId:string,input:CodeReadInput & {path:string},signal:AbortSignal,reader:Pick<typeof codeApi,'editorFile'|'file'>):Promise<ExplorerCodeFile> {
-  if(input.checkoutId&&!input.commitHash&&input.page===undefined&&!/\.(png|jpe?g|gif|webp)$/iu.test(input.path)) {
-    const snapshot=await reader.editorFile(workspaceId,{kind:'code',repositoryId:input.repositoryId,checkoutId:input.checkoutId,path:input.path},signal);
+  const isWorkspaceFile = input.repositoryId === WORKSPACE_ROOT_REPOSITORY_ID && !input.checkoutId && !input.commitHash;
+  const isCheckoutFile = Boolean(input.checkoutId && !input.commitHash);
+  if((isWorkspaceFile || isCheckoutFile)&&input.page===undefined&&!/\.(png|jpe?g|gif|webp)$/iu.test(input.path)) {
+    const selector: EditableFileSelector = isWorkspaceFile
+      ? {kind:'workspace',path:input.path}
+      : {kind:'code',repositoryId:input.repositoryId,checkoutId:input.checkoutId!,path:input.path};
+    const snapshot=await reader.editorFile(workspaceId,selector,signal);
     if(snapshot.kind!=='unsupported') {
       if(input.expectedRevision&&input.expectedRevision!==snapshot.revision)throw Error('文件已变化，请重新打开后继续阅读。');
       if(input.line) {
@@ -22,6 +28,7 @@ export async function readExplorerFile(workspaceId:string,input:CodeReadInput & 
   return reader.file(workspaceId,input,signal);
 }
 function editingSource(input:CodeLocation,snapshot:EditableFileSnapshot):CodeFile['source'] {
-  return {repositoryId:input.repositoryId,checkoutId:input.checkoutId||null,worktreeId:input.checkoutId||null,worktreeGroupId:null,taskId:input.taskId||null,commitHash:null,
-    location:snapshot.rootPath,version:snapshot.versionLabel,kind:input.taskId?'task':'worktree'};
+  const isWorkspace = snapshot.selector.kind === 'workspace' || input.repositoryId === WORKSPACE_ROOT_REPOSITORY_ID;
+  return {repositoryId:input.repositoryId,checkoutId:isWorkspace?null:(input.checkoutId||null),worktreeId:isWorkspace?null:(input.checkoutId||null),worktreeGroupId:null,taskId:isWorkspace?null:(input.taskId||null),commitHash:null,
+    location:snapshot.rootPath,version:snapshot.versionLabel,kind:isWorkspace?'workspace':input.taskId?'task':'worktree'};
 }

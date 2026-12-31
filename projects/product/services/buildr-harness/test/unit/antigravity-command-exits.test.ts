@@ -189,3 +189,63 @@ test('readAntigravityCommandExits recognizes canceled tasks and readAntigravityA
   assert.equal(active[0]!.lastActivityAt, modifiedAt);
   assert.equal(active[0]!.tail, 'Need to install tsx\nOk to proceed? (y)');
 });
+
+test('Antigravity only follows a new exact child dispatch; missing or conflicting links remain uncertain',async t=>{
+  const {AntigravityChildren,delegationInput}=await import('../../src/executors/antigravity/subagents.ts');
+  const input={TypeName:'review',Role:'Reviewer',Prompt:'same prompt'};
+  const batch=(child:string,start:number)=>[
+    {step_index:start,source:'MODEL',type:'PLANNER_RESPONSE',tool_calls:[{name:'invoke_subagent',args:input}]},
+    {step_index:start+1,source:'MODEL',type:'GENERIC',status:'DONE',content:`Created the following subagent:\n${JSON.stringify({conversationId:child})}`},
+  ];
+  const root=writeTranscript(t,batch('old-child',1));
+  const brain=path.join(root,'home','.gemini','antigravity-cli','brain');
+  const parent=path.join(brain,contextId,'.system_generated');
+  const tracker=new AntigravityChildren(root,contextId,root);
+  const call=delegationInput('Run invoke_subagent',input)!;
+  tracker.calls.set('tool',call);
+  fs.mkdirSync(path.join(parent,'subagents'));
+  function child(id:string,step:number){
+    fs.writeFileSync(path.join(parent,'subagents',id+'.json'),JSON.stringify({conversationId:id,spawnStepIndex:step,subagentDescriptor:{role:'Reviewer',typeName:'review'}}));
+    const dir=path.join(brain,id,'.system_generated','logs');fs.mkdirSync(dir,{recursive:true});
+    fs.writeFileSync(path.join(dir,'transcript_full.jsonl'),JSON.stringify({source:'MODEL',type:'PLANNER_RESPONSE',status:'DONE',content:id})+'\n');
+  }
+  child('old-child',2);
+  assert.equal(tracker.poll(call),undefined);
+  fs.appendFileSync(path.join(parent,'logs','transcript_full.jsonl'),batch('new-child',4).map(row=>JSON.stringify(row)+'\n').join(''));
+  child('new-child',2);
+  assert.equal(tracker.poll(call,call.admittedAt+20000)?.status,'unknown');
+  child('new-child',5);
+  assert.deepEqual(tracker.poll(call),{status:'completed',text:'new-child'});
+});
+
+test('Antigravity binds the exact generate_image step and rechecks a late file without replay',async t=>{
+  const {AntigravityChildren,delegationInput}=await import('../../src/executors/antigravity/subagents.ts');
+  const root=writeTranscript(t,[]);
+  const tracker=new AntigravityChildren(root,contextId,root);
+  const call=delegationInput('invoke_subagent',{TypeName:'image-generator',Prompt:'cover'})!;
+  call.childId='image-child';
+  const child=path.join(root,'home','.gemini','antigravity-cli','brain',call.childId);
+  const logs=path.join(child,'.system_generated','logs');
+  fs.mkdirSync(logs,{recursive:true});
+  const input=path.join(child,'.user_uploaded','reference.png'), image=path.join(child,'cover.png');
+  fs.mkdirSync(path.dirname(input));
+  fs.writeFileSync(input,Buffer.from('89504e470d0a1a0a','hex'));
+  function receipt(step:number,output:string,offset=2) {
+    const rows=[
+      {step_index:step,type:'PLANNER_RESPONSE',tool_calls:[{name:'read_file'},{name:'generate_image'}]},
+      {step_index:step+1,type:'GENERIC',content:`Generated image is saved at ${input}.`},
+      {step_index:step+offset,type:'GENERIC',content:`Generated image is saved at ${output}.`},
+    ];
+    fs.appendFileSync(path.join(logs,'transcript_full.jsonl'),rows.map(row=>JSON.stringify({source:'MODEL',status:'DONE',...row})+'\n').join(''));
+  }
+  receipt(1,input);
+  assert.equal(tracker.poll(call),undefined);
+  fs.writeFileSync(image,Buffer.from('89504e470d0a1a0a','hex'));
+  receipt(4,image,3);
+  assert.equal(tracker.poll(call),undefined);
+  fs.truncateSync(image);
+  receipt(8,image);
+  assert.equal(tracker.poll(call),undefined);
+  fs.writeFileSync(image,Buffer.from('89504e470d0a1a0a','hex'));
+  assert.deepEqual(tracker.poll(call),{status:'completed',text:`已生成图片：${image}`,image});
+});

@@ -10,6 +10,7 @@ registerHooks({
   resolve(specifier, context, next) {
     if (specifier.endsWith('.css')) return facade('export default {};');
     if (context.parentURL?.endsWith('/AgentConversationsContext.tsx')) {
+      if (specifier === 'react-router-dom') return facade('export const useLocation = () => window.location;');
       if (specifier === 'react/jsx-runtime') {
         return facade('export const jsx = (type, props) => typeof type === "function" ? type(props) : { type, props }; export const jsxs = jsx; export const Fragment = Symbol.for("react.fragment");');
       }
@@ -19,7 +20,7 @@ registerHooks({
           'export const useContext = () => globalThis.__agentConvHarness.context;',
           'export const useCallback = fn => fn;',
           'export const useMemo = fn => fn();',
-          'export const useEffect = () => undefined;',
+          'export const useEffect = () => undefined; export const useLayoutEffect = fn => fn();',
           'export const useRef = initial => globalThis.__agentConvHarness.useRef(initial);',
           'export const useState = initial => globalThis.__agentConvHarness.useState(initial);',
         ].join('\n'));

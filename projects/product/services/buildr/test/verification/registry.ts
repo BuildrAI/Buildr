@@ -588,6 +588,7 @@ export const INTEGRATION_PRIMARY_SLICES: any = Object.freeze([
   integrationSlice('integration-knowledge', [
     'test/integration/agent-asset-source-query.test.ts',
     'test/integration/current-knowledge-capability-graph.test.ts',
+    'test/integration/effective-skills-query.test.ts',
     'test/integration/knowledge-document-quality.test.ts',
     'test/integration/knowledge-query.test.ts',
     'test/integration/knowledge-query-http.test.ts',
@@ -613,6 +614,7 @@ export const INTEGRATION_PRIMARY_SLICES: any = Object.freeze([
     'test/integration/workspace-agent-assets-http-contract.test.ts',
     'test/integration/workspace-composition.test.ts',
     'test/integration/workspace-mutation-recovery.test.ts',
+    'test/integration/workspace-update-git-state.test.ts',
     'test/integration/workspace-read-reuse.test.ts',
   // Catalog transaction groups run independently; full CLI lifecycles and
   // original-package workflows have their own E2E owners.
@@ -636,6 +638,8 @@ export const INTEGRATION_PRIMARY_SLICES: any = Object.freeze([
     'test/integration/task-parent-history-migration.test.ts',
     'test/integration/task-pre-create-git-capability-graph.test.ts',
     'test/integration/task-record-http-contract.test.ts',
+    'test/integration/assistant-v2.test.ts',
+    'test/integration/assistant.test.ts',
     'test/integration/workbench-application.test.ts',
     'test/integration/workbench-http-contract.test.ts',
   ], { schedulingCostMs: 72000, args: ['--test-concurrency=3'], contexts: [TASK_LIFECYCLE_CONTEXT_KEY] }),
@@ -679,6 +683,7 @@ export const INTEGRATION_PRIMARY_SLICES: any = Object.freeze([
   integrationSlice('integration-runtime', [
     'test/integration/development-workspace-refresh.test.ts',
     'test/integration/development-dev-web-session.test.ts',
+    'test/integration/development-api-generations.test.ts',
     'test/integration/buildr-web-read-executor.test.ts',
     'test/integration/buildr-web-write-executor.test.ts',
     'test/integration/buildr-web-runtime.test.ts',
@@ -735,6 +740,7 @@ export const INTEGRATION_PRIMARY_SLICES: any = Object.freeze([
     'test/integration/docs-quality.test.ts',
   ], { schedulingCostMs: 64000, args: ['--test-concurrency=3'] }),
   integrationSlice('integration-release', [
+    'test/integration/desktop-macos-release.test.ts',
     'test/integration/open-source-release-filesystem.test.ts',
     'test/integration/product-installation-identity.test.ts',
     'test/integration/development-runtime-inputs.test.ts',

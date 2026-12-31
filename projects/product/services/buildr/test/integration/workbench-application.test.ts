@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import test, { after } from 'node:test';
+import test, { after, type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createRuntime } from '../helpers/runtime-harness.ts';
 import { createPreferencesApplication } from '../../src/modules/workbench/application/preferences-application.ts';
+import { createDevelopmentWorkbench } from '../../src/modules/workbench/application/development-workbench.ts';
 import { taskRecordFixture, runBuildrJson } from '../helpers/task-record-system-fixture.ts';
 import { cleanupLocalTaskLifecycleSystemContext } from '../helpers/task-lifecycle-system-context.ts';
 import { applyWorkspaceSqliteMigration, loadWorkspaceSqliteMigrations } from '../../src/infrastructure/sqlite/workspace-sqlite.ts';
@@ -290,4 +293,478 @@ test('批量工作摘要保留顺序、空值、去重、任务存在性和损�
   try { db.prepare('UPDATE task_work_context_current SET context_json = ? WHERE task_id = ?').run('{}', 'batch-first'); }
   finally { db.close(); }
   assert.throws(() => runtime.inspectTaskWorkContexts(root, ['batch-first']), (error: any) => error.code === 'task_work_context_invalid');
+});
+
+function developmentWorkbenchFixture(t: TestContext) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buildr-development-workbench-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return { root, application: createDevelopmentWorkbench(() => root) };
+}
+
+test('开发工作台兼容旧 SQLite 的独立身份、版本、状态和证据', (t) => {
+  const { root, application } = developmentWorkbenchFixture(t);
+  const file = path.join(root, 'development-workbench.sqlite');
+  const legacyActive = {
+    id: '9c22d2aa-220a-4080-8606-abee46554bd1',
+    title: '既有开发检查', expected: '核对旧预览的数据',
+    progress: '已记录检查过程', status: 'active', revision: 4,
+    links: [{ label: '原开发任务', href: '/workspaces/first/tasks/previous' }],
+    updatedAt: '2026-11-30T10:00:00.000Z',
+  };
+  const legacyCompleted = {
+    ...legacyActive, id: '76e75d92-d3b8-41b2-b17f-d88603845d75',
+    title: '既有已完成检查', status: 'completed', revision: 7,
+    updatedAt: '2026-11-30T10:10:00.000Z',
+  };
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('CREATE TABLE workbench_tasks (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, updated_at TEXT NOT NULL, body TEXT NOT NULL)');
+    const insert = db.prepare('INSERT INTO workbench_tasks (id, revision, updated_at, body) VALUES (?, ?, ?, ?)');
+    for (const task of [legacyActive, legacyCompleted]) insert.run(task.id, task.revision, task.updatedAt, JSON.stringify(task));
+  } finally { db.close(); }
+
+  const before = fs.readFileSync(file);
+  for (const legacy of [legacyActive, legacyCompleted]) {
+    const read = application.read(legacy.id);
+    for (const key of ['id', 'title', 'expected', 'progress', 'status', 'revision', 'links', 'updatedAt'] as const) {
+      assert.deepEqual(read[key], legacy[key], key);
+    }
+    const reference = application.readReference(legacy.id);
+    assert.equal(reference.id, legacy.id);
+    assert.deepEqual(application.read(reference.reference), read);
+  }
+  assert.deepEqual(application.list({ status: 'completed' }).tasks.map(task => task.id), [legacyCompleted.id]);
+  assert.deepEqual(fs.readFileSync(file), before);
+  const updated = application.update(legacyActive.id, {
+    expectedRevision: legacyActive.revision, nextStep: '继续核对验收',
+  });
+  assert.equal(updated.revision, legacyActive.revision + 1);
+  assert.deepEqual(updated.links, legacyActive.links);
+  assert.equal(updated.progress, legacyActive.progress);
+  const reopened = createDevelopmentWorkbench(() => root);
+  assert.deepEqual(reopened.read(legacyActive.id), JSON.parse(JSON.stringify(updated)));
+  assert.equal(reopened.read(legacyCompleted.id).revision, legacyCompleted.revision);
+});
+
+test('开发工作台按名称和描述有界查找，重试创建不覆盖同名工作', (t) => {
+  const { application } = developmentWorkbenchFixture(t);
+  const input = {
+    title: '发布检查', expected: '对照内部试用说明',
+    requestId: '1d78a90d-fab7-46a7-b59b-687e00bc152c',
+  };
+  const first = application.create(input);
+  assert.equal(first.status, 'todo');
+  assert.deepEqual(first.links, []);
+  assert.equal(application.create(input).id, first.id);
+  assert.throws(() => application.create({ ...input, expected: '另一项检查' }), { code: 'development_workbench_conflict' });
+  const second = application.create({ title: input.title, expected: '检查发布材料签收' });
+  assert.notEqual(second.id, first.id);
+
+  const byTitle = application.list({ q: '发布检查', status: 'todo', limit: 1 });
+  assert.equal(byTitle.tasks.length, 1);
+  assert.ok(byTitle.nextCursor);
+  const next = application.list({ q: '发布检查', status: 'todo', limit: 1, cursor: byTitle.nextCursor });
+  assert.equal(next.tasks.length, 1);
+  assert.deepEqual(new Set([...byTitle.tasks, ...next.tasks].map(task => task.id)), new Set([first.id, second.id]));
+  assert.ok(!next.nextCursor);
+  assert.throws(() => application.list({ status: 'active', cursor: byTitle.nextCursor }), { code: 'development_workbench_input_invalid' });
+  assert.throws(() => application.list({ limit: 101 }), { code: 'development_workbench_input_invalid' });
+  assert.deepEqual(application.list({ q: '试用说明' }).tasks.map(task => task.id), [first.id]);
+  assert.deepEqual(application.list({ q: '材料签收' }).tasks.map(task => task.id), [second.id]);
+  assert.deepEqual(application.list({ status: 'active' }).tasks, []);
+  assert.equal(application.read(first.id).revision, first.revision);
+});
+
+test('开发工作台的验收和终态独立于执行证据，过期版本不可覆盖', (t) => {
+  const { root, application } = developmentWorkbenchFixture(t);
+  const todo = application.create({ title: '验收跨空间改动', expected: '验证真实工作成果' });
+  const active = application.update(todo.id, {
+    expectedRevision: todo.revision, status: 'active',
+    progress: '开始核对两个空间', nextStep: '读取交付依据',
+  });
+  assert.equal(active.status, 'active');
+  assert.throws(() => application.update(todo.id, { expectedRevision: todo.revision, progress: '另一会话的旧进展' }), { code: 'development_workbench_conflict' });
+  assert.deepEqual(application.read(active.id), JSON.parse(JSON.stringify(active)));
+  assert.deepEqual(application.list({ status: 'active' }).tasks.map(task => task.id), [active.id]);
+  const reviewing = application.update(active.id, {
+    expectedRevision: active.revision, progress: '执行会话已结束，仍需判断成果',
+    nextStep: '确认两个空间的检查报告',
+    attention: { kind: 'acceptance', reason: '核对交付范围' },
+  });
+  assert.equal(reviewing.status, 'active');
+  assert.equal(reviewing.attention?.kind, 'acceptance');
+  assert.equal(reviewing.attention?.reason, '核对交付范围');
+  assert.equal(reviewing.nextStep, '确认两个空间的检查报告');
+  const reviewQueue = application.list({ status: 'review' }).tasks;
+  assert.deepEqual(reviewQueue.map(task => task.id), [reviewing.id]);
+  assert.equal(reviewQueue[0].attention?.reason, '核对交付范围');
+  assert.equal(Object.hasOwn(reviewQueue[0], 'links'), false);
+  assert.deepEqual(application.list({ status: 'active' }).tasks, []);
+  assert.deepEqual(application.list({ status: 'open' }).tasks.map(task => task.id), [active.id]);
+  const links = [
+    { label: '已完成的空间任务', href: '/workspaces/first/tasks/complete' },
+    { label: '另一空间的验证', href: '/workspaces/second/tasks/check' },
+    { label: '已结束的执行会话', href: 'cindy://session/completed-run' },
+  ];
+  let current = reviewing;
+  for (const link of links) current = application.update(current.id, { expectedRevision: current.revision, addLink: link });
+  assert.equal(current.status, 'active');
+  assert.deepEqual(current.links, links);
+  assert.deepEqual(application.update(current.id, { expectedRevision: current.revision, addLink: links[0] }), current);
+  assert.equal(application.read(current.id).attention?.reason, '核对交付范围');
+  assert.throws(() => application.update(current.id, { expectedRevision: current.revision, status: 'completed' }), { code: 'development_workbench_input_invalid' });
+  assert.deepEqual(application.read(current.id), current);
+  const completed = application.update(current.id, {
+    expectedRevision: current.revision, status: 'completed', result: { summary: '两个空间的交付成果均已核验' },
+  });
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.result?.summary, '两个空间的交付成果均已核验');
+  assert.deepEqual(completed.links, links);
+  assert.throws(() => application.update(completed.id, { expectedRevision: completed.revision, status: 'active' }), { code: 'development_workbench_conflict' });
+
+  const canceledTodo = application.create({ title: '另一个待办', expected: '保留取消记录' });
+  const canceled = application.update(canceledTodo.id, {
+    expectedRevision: canceledTodo.revision, status: 'abandoned', result: { summary: '范围变更，取消这项工作' },
+  });
+  const reopened = createDevelopmentWorkbench(() => root);
+  assert.equal(reopened.read(canceled.id).result?.summary, '范围变更，取消这项工作');
+  assert.deepEqual(reopened.list({ status: 'abandoned' }).tasks.map(task => task.id), [canceled.id]);
+  assert.deepEqual(reopened.list({ status: 'completed' }).tasks.map(task => task.id), [completed.id]);
+  assert.deepEqual(reopened.list({ status: 'review' }).tasks, []);
+  assert.deepEqual(reopened.list({ status: 'active' }).tasks, []);
+});
+
+test('执行会话按设备与会话身份更正，移除释放名额且重试不改版本', t => {
+  const { application } = developmentWorkbenchFixture(t);
+  const task = application.create({ title: '会话接续', expected: '保留其他关联' });
+  let current = task;
+  const update = (change: object) => {
+    current = application.update(task.id, { expectedRevision: current.revision, ...change });
+    assert.deepEqual(application.read(task.id), current);
+  };
+  const target = { sessionId: 'first' };
+  update({ removeExecutionSession: target });
+  assert.equal(current.revision, task.revision);
+  update({ addExecutionSession: { ...target, label: '原名称' } });
+  update({ addExecutionSession: { ...target, deviceId: 'another', label: '其他设备' } });
+  for (let i = 0; i < 10; i++) update({ addExecutionSession: { sessionId: 'other-' + i, label: '其他会话' } });
+  const full = current;
+  assert.equal(full.executionSessions?.length, 12);
+  const replacement = { sessionId: 'correct', label: '新会话' };
+  assert.throws(() => update({ addExecutionSession: replacement }), /最多关联 12/);
+  const renamed = { ...target, deviceId: 'local', label: '新名称' };
+  update({ addExecutionSession: renamed });
+  assert.deepEqual(current.executionSessions, [{ ...target, label: '新名称' }, ...full.executionSessions!.slice(1)]);
+  const revision = current.revision;
+  update({ addExecutionSession: renamed });
+  assert.equal(current.revision, revision);
+  assert.throws(() => application.update(task.id, { expectedRevision: full.revision, removeExecutionSession: target }), { status: 409 });
+  assert.throws(() => update({ removeExecutionSession: { sessionId: '', deviceId: 'local' } }), { status: 400 });
+  assert.throws(() => update({ addExecutionSession: renamed, removeExecutionSession: target }), { status: 400 });
+  update({ removeExecutionSession: { ...target, deviceId: 'local' } });
+  assert.deepEqual(current.executionSessions, full.executionSessions!.slice(1));
+  update({ removeExecutionSession: target });
+  assert.equal(current.revision, revision + 1);
+  update({ addExecutionSession: replacement });
+  assert.equal(current.executionSessions?.length, 12);
+  assert.deepEqual(current.executionSessions?.at(-1), replacement);
+});
+
+test('正式任务关联共用空间与任务身份，反查、纠错及失效不会串联', t => {
+  const { root, application: legacy } = developmentWorkbenchFixture(t);
+  const task = legacy.create({ title: '已有工作', expected: '往返原记录' });
+  const other = legacy.create({ title: '另一项工作', expected: '只关联第二个空间' });
+  const a = { workspaceId: 'dfdb6298-621a-4215-b5f7-04173fd167aa', taskId: 'shared-id' };
+  const b = { ...a, workspaceId: 'eedfa5a6-4092-4378-a82c-5d5fdeb697b3' };
+  const sources = new Map([
+    [a.workspaceId, { workspaceName: '甲', title: '同名', status: 'active' as const }],
+    [b.workspaceId, { workspaceName: '乙', title: '同名', status: 'completed' as const }],
+  ]);
+  const app = createDevelopmentWorkbench(() => root, ({workspaceId, taskId}) => {
+    const info = sources.get(workspaceId);
+    if (!info || taskId !== a.taskId) throw new Error('来源不可访问');
+    return info;
+  });
+  assert.deepEqual(app.read(task.id), task);
+  const update = (change: object) => app.update(task.id, { expectedRevision: app.read(task.id).revision, ...change });
+  const first = update({ addFormalTask: a });
+  assert.equal(update({ addFormalTask: a }).revision, first.revision);
+  assert.throws(() => update({ addFormalTask: { ...a, taskId: 'wrong-id' } }), /来源不可访问/);
+  assert.throws(() => app.update(task.id, {expectedRevision: task.revision, removeFormalTask: a}), {status: 409});
+  const both = update({ addFormalTask: b });
+  app.update(other.id, { expectedRevision: other.revision, addFormalTask: b });
+  assert.deepEqual(both.formalTasks, [{ ...a, ...sources.get(a.workspaceId) }, { ...b, ...sources.get(b.workspaceId) }]);
+  assert.deepEqual(app.related(a).tasks.map(row => row.id), [task.id]);
+  assert.deepEqual(new Set(app.related(b).tasks.map(row => row.id)), new Set([task.id, other.id]));
+  sources.set(a.workspaceId, {workspaceName: '已改名', title: '新标题', status: 'completed'});
+  assert.deepEqual(app.read(task.id).formalTasks?.[0], { ...a, ...sources.get(a.workspaceId) });
+  sources.delete(a.workspaceId);
+  assert.deepEqual(app.read(task.id).formalTasks?.[0], { ...a, unavailableReason: '来源不可访问' });
+  const removed = update({ removeFormalTask: a });
+  assert.deepEqual(removed.formalTasks, [{ ...b, ...sources.get(b.workspaceId) }]);
+  assert.equal(removed.status, task.status);
+  assert.equal(update({ removeFormalTask: a }).revision, removed.revision);
+});
+
+test('定位复用列表的状态与完整搜索条件，分页外的目标仍保留原筛选', t => {
+  const { application: app } = developmentWorkbenchFixture(t);
+  const old = app.create({ title: '需复核', expected: '字'.repeat(240) + '目标', status: 'active' });
+  const review = app.update(old.id, { expectedRevision: old.revision, attention: { kind: 'acceptance', reason: '待确认' } });
+  app.create({ title: '较新的目标', expected: '字', status: 'active' });
+  const ref = { reference: app.referenceFor(old.id) };
+  for (const [filter, applied] of [['active', 'review'], ['completed', 'review'], ['open', 'open'], ['all', 'all'], ['review', 'review']]) {
+    const result = app.locateInList(ref, { status: filter, q: '目标' });
+    assert.equal(result.task.id, old.id);
+    assert.equal(result.status, applied);
+    assert.equal(result.matchesSearch, true);
+    assert.ok(!result.task.expected.includes('目标'));
+  }
+  const current = app.update(review.id, { expectedRevision: review.revision, status: 'abandoned', result: { summary: '终止' } });
+  const canceled = app.locateInList({ id: current.id }, { status: 'open', q: '其他' });
+  assert.equal(canceled.status, 'abandoned');
+  assert.equal(canceled.matchesSearch, false);
+  assert.equal(app.read(old.id).revision, current.revision);
+});
+test('开发工作台只按当前任务和已登记工作空间关联读取有界资料', t => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-material-'));
+  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const directory = fs.realpathSync(temporary);
+  const root = path.join(directory, 'workspace');
+  const otherRoot = path.join(directory, 'other-workspace');
+  const workspaceId = randomUUID();
+  const otherWorkspaceId = randomUUID();
+  const roots = new Map<string, string>([[workspaceId, root], [otherWorkspaceId, otherRoot]]);
+  const app = createDevelopmentWorkbench(() => path.join(directory, 'app'), undefined, id => {
+    const resolved = roots.get(id);
+    assert.ok(resolved, 'only an explicitly registered workspace can be resolved');
+    return resolved;
+  });
+  const relative = '.buildr/local/artifacts/review/notes.md';
+  for (const [workspace, content] of [[root, '# 原始清单'], [otherRoot, '# 另一工作空间']]) {
+    fs.mkdirSync(path.dirname(path.join(workspace, relative)), { recursive: true });
+    fs.writeFileSync(path.join(workspace, relative), content);
+  }
+  const task = app.create({ title: '部署检查', expected: '确认部署', status: 'active' });
+  const otherTask = app.create({ title: '其他任务', expected: '其他工作空间的检查' });
+  const legacy = app.update(task.id, { expectedRevision: task.revision, addLink: { href: 'https://example.org/requirements', label: '原始需求' } });
+  assert.equal(legacy.materials, undefined);
+  const attachment = { workspaceId, path: relative, label: '部署清单', description: '核对部署步骤' };
+  const attached = app.update(task.id, { expectedRevision: legacy.revision, addMaterial: attachment });
+  const material = attached.materials![0]!;
+  assert.deepEqual(material, { id: material.id, workspaceId, label: attachment.label, description: attachment.description, format: 'markdown' });
+  assert.deepEqual(app.readMaterial(task.id, material.id), { ...material, content: '# 原始清单' });
+  assert.deepEqual(app.read(task.id).links, legacy.links);
+  assert.equal(attached.status, legacy.status);
+  assert.ok(app.list().tasks.every(item => !('materials' in item)));
+  assert.deepEqual(app.update(task.id, { expectedRevision: attached.revision, addMaterial: attachment }), attached);
+  assert.throws(() => app.update(task.id, { expectedRevision: legacy.revision, removeMaterial: material.id }), { code: 'development_workbench_conflict' });
+
+  const other = app.update(otherTask.id, { expectedRevision: otherTask.revision, addMaterial: { ...attachment, workspaceId: otherWorkspaceId } });
+  const otherMaterial = other.materials![0]!;
+  assert.equal(app.readMaterial(other.id, otherMaterial.id).content, '# 另一工作空间');
+  assert.throws(() => app.readMaterial(otherTask.id, material.id), { code: 'development_workbench_material_missing' });
+  assert.throws(() => app.readMaterial(task.id, otherMaterial.id), { code: 'development_workbench_material_missing' });
+
+  const createMaterial = (materialPath: string) => app.update(task.id, { expectedRevision: attached.revision, addMaterial: { ...attachment, path: materialPath } });
+  const original = path.join(root, relative);
+  for (const invalid of [
+    original, 'file://' + original, '.buildr/local/artifacts/../../workspace.yml',
+    '.buildr/local/artifacts/review/../review/notes.md',
+    'docs/notes.md', '.buildr/local/artifacts/.hidden/notes.md',
+  ]) {
+    assert.throws(() => createMaterial(invalid), { code: 'development_workbench_material_path_forbidden' });
+  }
+  assert.throws(() => createMaterial('.buildr/local/artifacts/index.html'), { code: 'development_workbench_material_type_forbidden' });
+  assert.throws(() => app.update(task.id, { expectedRevision: attached.revision, addLink: { label: '原始文件', href: 'file://' + original } }), { code: 'development_workbench_input_invalid' });
+
+  const artifactRoot = path.join(root, '.buildr/local/artifacts');
+  fs.symlinkSync(path.dirname(path.join(otherRoot, relative)), path.join(artifactRoot, 'other'), 'dir');
+  assert.throws(() => createMaterial('.buildr/local/artifacts/other/notes.md'), { code: 'development_workbench_material_unreadable' });
+  fs.symlinkSync(path.join(otherRoot, relative), path.join(artifactRoot, 'linked.md'), 'file');
+  assert.throws(() => createMaterial('.buildr/local/artifacts/linked.md'), { code: 'development_workbench_material_unreadable' });
+  fs.writeFileSync(path.join(artifactRoot, 'large.sql'), Buffer.alloc(512 * 1024 + 1));
+  fs.writeFileSync(path.join(artifactRoot, 'binary.txt'), Buffer.from([0xff]));
+  assert.throws(() => createMaterial('.buildr/local/artifacts/large.sql'), { code: 'development_workbench_material_unreadable' });
+  assert.throws(() => createMaterial('.buildr/local/artifacts/binary.txt'), { code: 'development_workbench_material_unreadable' });
+  assert.deepEqual(app.read(task.id), attached);
+
+  fs.writeFileSync(original, '# 清单已更新');
+  assert.equal(app.readMaterial(task.id, material.id).content, '# 清单已更新');
+  fs.unlinkSync(original);
+  fs.symlinkSync(path.join(otherRoot, relative), original, 'file');
+  assert.throws(() => app.readMaterial(task.id, material.id), { code: 'development_workbench_material_unreadable' });
+  fs.unlinkSync(original);
+  assert.throws(() => app.readMaterial(task.id, material.id), { code: 'development_workbench_material_missing' });
+  assert.deepEqual(app.read(task.id).materials, [material]);
+  const edited = app.update(task.id, { expectedRevision: attached.revision, editMaterial: { id: material.id, label: '原始部署清单' } });
+  assert.deepEqual(edited.materials, [{ id: material.id, workspaceId, label: '原始部署清单', format: 'markdown' }]);
+  fs.writeFileSync(original, '# 原始文件重新就绪');
+  const detached = app.update(task.id, { expectedRevision: edited.revision, removeMaterial: material.id });
+  assert.equal(detached.materials, undefined);
+  assert.deepEqual(detached.links, legacy.links);
+  assert.equal(fs.readFileSync(original, 'utf8'), '# 原始文件重新就绪');
+
+  let revision = detached.revision;
+  for (const [name, format, content] of [
+    ['check.sql', 'sql', 'SELECT 1;'],
+    ['handoff.txt', 'text', '等待复核'],
+  ]) {
+    fs.writeFileSync(path.join(artifactRoot, name), content);
+    const result = app.update(task.id, {
+      expectedRevision: revision,
+      addMaterial: { workspaceId, path: '.buildr/local/artifacts/' + name, label: name },
+    });
+    const association = result.materials!.find(item => item.label === name)!;
+    assert.equal(association.format, format);
+    assert.equal(app.readMaterial(task.id, association.id).content, content);
+    revision = result.revision;
+  }
+});
+
+test('工作台多空间归属、老任务严格可证明推导与决策分级筛选分页', (t) => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-spaces-'));
+  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const root = fs.realpathSync(temporary);
+  const wsBuildr = 'f2f40b71-2382-5906-82bd-76a7927b59f3';
+  const wsJixian = '8f91eb98-37a8-5c00-9328-52d97d50ba12';
+  const wsCindy = '5caa9bcf-7548-422d-ae36-509e29ddaf6a';
+  const unknownWs = '11111111-1111-4111-8111-111111111111';
+  const jixianRoot = path.join(root, 'jixian');
+  fs.mkdirSync(path.join(jixianRoot, '.buildr/local/artifacts'), { recursive: true });
+  fs.writeFileSync(path.join(jixianRoot, '.buildr/local/artifacts/qa.md'), '# QA 清单');
+
+  const app = createDevelopmentWorkbench(
+    () => path.join(root, 'app'),
+    ({ workspaceId, taskId }) => ({ workspaceName: workspaceId === wsCindy ? 'Cindy' : 'Buildr', title: taskId, status: 'active' }),
+    id => {
+      assert.equal(id, wsJixian);
+      return jixianRoot;
+    },
+    () => [
+      { id: wsBuildr, name: 'Buildr' },
+      { id: wsJixian, name: '集鲜' },
+      { id: wsCindy, name: 'Cindy' },
+    ],
+  );
+
+  // 1. 显式多空间、重复去重与未登记拒绝
+  const multi = app.create({
+    title: '跨空间联调',
+    expected: '验证 Buildr 与 Cindy 联动',
+    status: 'active',
+    workspaceIds: [wsBuildr, wsCindy, wsBuildr],
+    requestId: 'multi-req-1',
+  });
+  assert.deepEqual(multi.workspaceIds, [wsBuildr, wsCindy]);
+  assert.deepEqual(multi.workspaces, [
+    { id: wsBuildr, name: 'Buildr', source: 'explicit' },
+    { id: wsCindy, name: 'Cindy', source: 'explicit' },
+  ]);
+  assert.equal(app.create({
+    title: '跨空间联调',
+    expected: '验证 Buildr 与 Cindy 联动',
+    status: 'active',
+    workspaceIds: [wsBuildr, wsCindy, wsBuildr],
+    requestId: 'multi-req-1',
+  }).id, multi.id);
+  assert.throws(() => app.create({ title: '无效空间', expected: '应拒绝', workspaceIds: [unknownWs] }), { code: 'development_workbench_input_invalid' });
+
+  // 2. 老任务不存 workspaceIds 时，只从正式任务与资料推导，绝不猜标题或混用执行会话
+  const dbPath = path.join(root, 'app', 'development-workbench.sqlite');
+  const legacyMaterialOnlyId = '496c9fc4-e1ee-89dc-88a0-244d85c68dcc';
+  const legacyUnprovableId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const db = new DatabaseSync(dbPath);
+  try {
+    const insert = db.prepare('INSERT INTO workbench_tasks (id, revision, updated_at, body) VALUES (?, ?, ?, ?)');
+    insert.run(legacyMaterialOnlyId, 1, '2026-12-01T08:00:00.000Z', JSON.stringify({
+      id: legacyMaterialOnlyId,
+      title: 'Cindy 与 Buildr 字样混淆的集鲜 QA 验收',
+      expected: '标题提到其他空间也不得误判',
+      progress: '',
+      status: 'active',
+      attention: { kind: 'acceptance', reason: '确认 QA 清单' },
+      links: [{ label: 'Buildr 链接', href: `/workspaces/${wsBuildr}/tasks/t1` }],
+      executionSessions: [{ label: 'Cindy 会话', sessionId: 'cindy-sess-1' }],
+      materials: [{ id: randomUUID(), workspaceId: wsJixian, path: '.buildr/local/artifacts/qa.md', label: 'QA 清单', format: 'markdown' }],
+      revision: 1,
+      updatedAt: '2026-12-01T08:00:00.000Z',
+    }));
+    insert.run(legacyUnprovableId, 1, '2026-12-01T09:00:00.000Z', JSON.stringify({
+      id: legacyUnprovableId,
+      title: 'Buildr 名字在标题中但无实体关联',
+      expected: '只能落入未关联',
+      progress: '',
+      status: 'todo',
+      links: [],
+      executionSessions: [{ label: '运行会话', sessionId: 'cindy-sess-2' }],
+      revision: 1,
+      updatedAt: '2026-12-01T09:00:00.000Z',
+    }));
+  } finally { db.close(); }
+
+  const qaTask = app.read(legacyMaterialOnlyId);
+  assert.deepEqual(qaTask.workspaceIds, [wsJixian]);
+  assert.deepEqual(qaTask.workspaces, [{ id: wsJixian, name: '集鲜', source: 'derived' }]);
+  assert.deepEqual(app.list({ workspace: wsJixian }).tasks.map(item => item.id), [legacyMaterialOnlyId]);
+  assert.deepEqual(app.list({ workspace: wsBuildr }).tasks.map(item => item.id), [multi.id]);
+  assert.deepEqual(app.list({ workspace: wsCindy }).tasks.map(item => item.id), [multi.id]);
+  assert.deepEqual(app.list({ workspace: 'unassigned' }).tasks.map(item => item.id), [legacyUnprovableId]);
+  const allList = app.list({ workspace: 'all', status: 'open' });
+  assert.equal(allList.tasks.length, 3);
+  assert.equal(allList.facets.all, 3);
+  assert.equal(allList.facets.unassigned, 1);
+  assert.equal(allList.facets.workspaces[wsBuildr], 1);
+  assert.equal(allList.facets.workspaces[wsCindy], 1);
+  assert.equal(allList.facets.workspaces[wsJixian], 1);
+  assert.equal(allList.facets.attention, 1);
+
+  // 3. 决策事项进入需我处理，open 视图置顶且游标分页稳定，普通任务不可误用决策清空
+  const deciding = app.update(multi.id, {
+    expectedRevision: multi.revision,
+    attention: { kind: 'decision', reason: '选择默认缓存策略' },
+  });
+  assert.equal(deciding.attention?.kind, 'decision');
+  assert.equal(app.list({ status: 'review' }).tasks.length, 2);
+  const page1 = app.list({ status: 'open', limit: 2 });
+  assert.equal(page1.tasks.length, 2);
+  assert.ok(page1.tasks.every(item => item.attention));
+  assert.ok(page1.nextCursor);
+  const page2 = app.list({ status: 'open', limit: 2, cursor: page1.nextCursor! });
+  assert.deepEqual(page2.tasks.map(item => item.id), [legacyUnprovableId]);
+  assert.equal(page2.nextCursor, null);
+
+  // 提交决策后回到正常进行中并移出需我处理
+  const resumed = app.update(deciding.id, { expectedRevision: deciding.revision, attention: null, progress: '已决定使用本地缓存' });
+  assert.equal(resumed.status, 'active');
+  assert.equal(resumed.attention, undefined);
+  assert.deepEqual(app.list({ status: 'review' }).tasks.map(item => item.id), [legacyMaterialOnlyId]);
+
+  // 4. 显式清空 workspaceIds 优先于资料/正式任务推导
+  const explicitlyCleared = app.update(legacyMaterialOnlyId, { expectedRevision: qaTask.revision, workspaceIds: [] });
+  assert.deepEqual(explicitlyCleared.workspaceIds, []);
+  assert.equal(explicitlyCleared.workspaces, undefined);
+  assert.deepEqual(app.list({ workspace: 'unassigned' }).tasks.map(item => item.id).sort(), [legacyMaterialOnlyId, legacyUnprovableId].sort());
+
+  // 5. locateInList 带 workspace 返回扩展定位，不带则保持旧字段集
+  const legacyShape = app.locateInList({ id: multi.id }, { status: 'completed', q: '联动' });
+  assert.equal('workspace' in legacyShape, false);
+  const withWorkspace = app.locateInList({ id: multi.id }, { workspace: wsJixian, status: 'completed', q: '联动' });
+  assert.equal(withWorkspace.workspace, wsBuildr);
+  assert.equal(withWorkspace.matchesWorkspace, false);
+  assert.equal(withWorkspace.status, 'active');
+});
+
+test('目标变化与版本共同提交，仅详情读取历史，旧版本写入不留记录', t => {
+  const { application: app, root } = developmentWorkbenchFixture(t);
+  const goal = app.create({ title: '预览', expected: '初版' });
+  const change = { expectedRevision: goal.revision, expected: '修订版' };
+  const updated = app.update(goal.id, change);
+  assert.throws(() => app.update(goal.id, change), { code: 'development_workbench_conflict' });
+  assert.equal('goalChanges' in app.read(goal.id), false);
+  const next = app.update(goal.id, { expectedRevision: updated.revision, progress: '计划预览' });
+  const detail = createDevelopmentWorkbench(() => root).readDetail(goal.id);
+  assert.equal(detail.goalChanges?.length, 1);
+  assert.deepEqual(detail.goalChanges?.[0]?.description, { before: '初版', after: '修订版' });
+  app.changeStatus(goal.id, { expectedRevision: next.revision, status: 'completed', reason: '已验证' });
+  assert.equal(app.readDetail(goal.id).goalChanges?.at(-1)?.outcome, '已验证');
 });

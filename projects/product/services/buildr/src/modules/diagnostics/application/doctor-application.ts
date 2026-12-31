@@ -30,6 +30,22 @@ export interface DoctorDependencies {
   diagnoseSkillCapabilities: (...args: any[]) => any;
   diagnoseProjectVerification: (...args: any[]) => any;
   inspectPackageBuiltins: (...args: any[]) => any;
+  inspectOrphanGitWorktreeEvidence?: ((workspaceRoot: string) => {
+    items: Array<{
+      taskId: string;
+      file: string;
+      relativePath?: string | null;
+      disposition: 'cleanable' | 'retained';
+      reasons: string[];
+    }>;
+    diagnostics: Array<{
+      code: string;
+      message: string;
+      path?: string | null;
+      relativePath?: string | null;
+      taskId?: string | null;
+    }>;
+  }) | null;
   finalizeDoctorResult: (...args: any[]) => any;
   releaseAwareness: (...args: any[]) => any;
   assertAgentId: (...args: any[]) => any;
@@ -110,6 +126,49 @@ export function registerSystemDoctorApplication(dependencies: DoctorDependencies
       addDoctorFinding(result, 'error', error.code || 'workspace.structured_store_failed', error.message, {
         suggestion: error.nextAction || '保留数据库现场并检查 migration 与 integrity 诊断；不要自动删除或从旧 Task 文件恢复。',
         userActionRequired: true,
+      });
+    }
+  }
+
+  function diagnoseTaskWorktreeEvidence(result: any, targetRoot: string) {
+    if (!result.workspace?.initialized || observeGitCheckoutIdentity(targetRoot)?.linkedWorktree) return;
+    if (typeof dependencies.inspectOrphanGitWorktreeEvidence !== 'function') return;
+    try {
+      const observation = dependencies.inspectOrphanGitWorktreeEvidence(targetRoot);
+      for (const item of observation?.items || []) {
+        const findingPath = item.relativePath || item.file;
+        if (item.disposition === 'cleanable') {
+          addDoctorFinding(result, 'warning', 'worktree.orphan_evidence', `任务 ${item.taskId} 的工作树目录、Git 登记与本地分支均已不存在，仅残留提供者证据文件。`, {
+            path: findingPath,
+            taskId: item.taskId,
+            suggestion: '运行 buildr worktree prune 安全清理已确认孤立的任务工作树证据。',
+            command: `buildr worktree prune --target ${targetRoot}`,
+            userActionRequired: true,
+          });
+        } else {
+          addDoctorFinding(result, 'warning', 'worktree.dangling_evidence', `任务 ${item.taskId} 的工作树证据指向缺失目录，但仍保留关联分支、Git 登记或其余成员（${item.reasons.join(', ')}），不能自动清理。`, {
+            path: findingPath,
+            taskId: item.taskId,
+            reasons: item.reasons,
+            suggestion: `先运行 buildr worktree inspect ${item.taskId} 核对分支与登记状态，再按正规流程处理，不要直接删枝或强制清理。`,
+            command: `buildr worktree inspect ${item.taskId} --target ${targetRoot} --json`,
+            userActionRequired: true,
+          });
+        }
+      }
+      for (const diagnostic of observation?.diagnostics || []) {
+        const findingPath = diagnostic.relativePath || diagnostic.path || undefined;
+        addDoctorFinding(result, 'warning', diagnostic.code || 'worktree.evidence_invalid', diagnostic.message, {
+          ...(findingPath ? { path: findingPath } : {}),
+          ...(diagnostic.taskId ? { taskId: diagnostic.taskId } : {}),
+          suggestion: '保留现场并手工核对重复、符号链接或损坏的工作树证据文件，不要静默删除。',
+          userActionRequired: true,
+        });
+      }
+    } catch (error: any) {
+      addDoctorFinding(result, 'warning', error?.code || 'worktree.evidence_inspect_failed', `任务工作树证据检查未完成：${error?.message || String(error)}`, {
+        suggestion: '核对工作树证据目录权限及仓库注册表后重新运行 doctor。',
+        userActionRequired: false,
       });
     }
   }
@@ -205,6 +264,7 @@ export function registerSystemDoctorApplication(dependencies: DoctorDependencies
     diagnoseHierarchy(result, targetRoot, scopes, registry);
     diagnoseProjectVerification(result, targetRoot, registry);
     diagnoseServices(result, targetRoot, scopes, registry);
+    diagnoseTaskWorktreeEvidence(result, targetRoot);
     diagnoseSkillsManifestSchemas(result, targetRoot, scopes);
     if (result.workspace?.initialized) diagnoseSkillCapabilities(result, targetRoot, scopes, onlySelection ?? requestedSelection);
     if (result.workspace?.initialized) {

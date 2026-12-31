@@ -85,3 +85,14 @@ test('ModelPicker 紧凑模式与不可用状态渲染正确的触发器语义�
   const unavailableHtml = renderPicker({ unavailable: true });
   assert.match(unavailableHtml, /<button[^>]*disabled/);
 });
+
+test('默认快速时仍可切回标准，闪电与档位提示跟随实际选择', async () => {
+  const { isAcceleratedTier, nextServiceTier } = await import('../../src/lib/model-picker.ts');
+  const tiers = [{id:'default'}, {id:'priority'}];
+  const standard = nextServiceTier(tiers, undefined, 'priority');
+  assert.equal(standard, 'default');
+  const html = renderPicker({accelerated:isAcceleratedTier(tiers,standard,'priority'),tierLabel:'标准服务'});
+  assert.doesNotMatch(html, /ac-tier-mark/);
+  assert.match(html, /title="GPT-5 · 标准服务 · 标准"/);
+  assert.equal(isAcceleratedTier(tiers,nextServiceTier(tiers,standard,'priority'),'priority'),true);
+});

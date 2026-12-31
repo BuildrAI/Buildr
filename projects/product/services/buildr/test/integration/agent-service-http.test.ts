@@ -755,12 +755,14 @@ test('draft image HTTP is authenticated and never creates a conversation or bind
   response=await fetch(endpoint+'/attachments/'+original.id,{headers:readHeaders});assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'video/mp4');assert.deepEqual(Buffer.from(await response.arrayBuffer()),recording);
   response=await fetch(endpoint+'/attachments/'+original.id,{method:'DELETE',headers:{...readHeaders,origin:url,'content-type':'application/json'},body:JSON.stringify({expectedRevision:video.revision})});assert.equal(response.status,200);assert.deepEqual((await response.json()).images,[]);
   response=await fetch(endpoint,{headers:readHeaders});let documents=await response.json();
-  for(let i=0;i<9;i++) {
+  for(let i=0;i<20;i++) {
     response=await fetch(endpoint+'/attachments',{method:'POST',headers:{...headers,'content-type':'text/markdown','x-buildr-image-name':encodeURIComponent(`说明${i}.md`),'x-buildr-draft-revision':documents.revision},body:'# 文档'});
     assert.equal(response.status,201);documents=await response.json();
   }
-  assert.equal(documents.images.length,9);
-  response=await fetch(endpoint+'/attachments',{method:'POST',headers:{...headers,'content-type':'text/markdown','x-buildr-image-name':'ten.md','x-buildr-draft-revision':documents.revision},body:'extra'});assert.equal(response.status,413);
+  assert.equal(documents.images.length,20);
+  response=await fetch(endpoint+'/attachments',{method:'POST',headers:{...headers,'content-type':'text/markdown','x-buildr-image-name':'overflow.md','x-buildr-draft-revision':documents.revision},body:'extra'});assert.equal(response.status,413);
+  const retained=await (await fetch(endpoint,{headers:readHeaders})).json();
+  assert.deepEqual(retained.images,documents.images);
   response=await fetch(endpoint+'/attachments/'+documents.images[0].id,{headers:readHeaders});assert.equal(response.status,200);
   assert.match(response.headers.get('content-disposition')!,/^attachment;/);assert.equal(await response.text(),'# 文档');
   assert.equal(fs.existsSync(path.join(base,'agent-profile/agent-service/conversations.sqlite')),false);
@@ -934,6 +936,34 @@ test('活动摘要在稳定 epoch 下短路全量聚合，变化后重新计算'
   epoch='epoch-2';row.title='更新标题';row.revision='r2';
   const changed:any=await (await fetch(endpoint+'?revision='+first.revision,{headers})).json();
   assert.equal(listCalls,2,'a changed epoch recomputes the overview');assert.notEqual(changed.revision,first.revision);assert.equal(changed.conversations[0].title,'更新标题');
+});
+
+test('活动摘要与普通对话统计自动排除助手任务会话，并在绑定集合变化时刷新缓存',async t=>{
+  const {base,root}=taskRecordFixture(t,'activity-summary-exclude-assistant'),runtime=createRuntime();
+  const previous=process.env.BUILDR_APP_DATA_DIR;process.env.BUILDR_APP_DATA_DIR=path.join(base,'app-data');t.after(()=>{if(previous===undefined)delete process.env.BUILDR_APP_DATA_DIR;else process.env.BUILDR_APP_DATA_DIR=previous;});
+  const ws='22222222-2222-4222-8222-222222222222';
+  const calls:any[]=[];
+  let excluded=[{workspaceId:ws,id:'legacy-task-conv'}];
+  const service:any={conversations:{listAll:(_ids:string[],input:any)=>{calls.push(input);return {conversations:[],total:0,activityCounts:{active:0,running:0,waiting:0,unseen:0,unknown:0,attention:0}};},pendingSummary:()=>({conversations:[]}),activityEpoch:()=>'epoch-1'}};
+  const contributions=runtimeContributions(runtime,'http').filter((item:any)=>item.id!=='agent-service.http');
+  contributions.push(createAgentServiceHttpContribution(()=>service,{excludedActivityConversations:()=>excluded}));
+  const instance=createLocalWorkspaceServer(runtime,{targetRoot:root,httpContributions:contributions});const {url,sessionToken}=await instance.ready;
+  t.after(()=>new Promise<void>(resolve=>instance.server.close(()=>resolve())));
+  const headers={'x-buildr-session':sessionToken};
+  await fetch(url+'/api/v1/app/agent-service/activity-summary',{headers});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].excludeAssistantManaged,true);
+  assert.deepEqual(calls[0].excludeConversations,[{workspaceId:ws,id:'legacy-task-conv'}]);
+  excluded=[{workspaceId:ws,id:'legacy-task-conv'},{workspaceId:ws,id:'legacy-task-conv-2'}];
+  await fetch(url+'/api/v1/app/agent-service/activity-summary',{headers});
+  assert.equal(calls.length,2,'binding change invalidates activity summary cache');
+  assert.deepEqual(calls[1].excludeConversations,excluded);
+  await fetch(url+'/api/v1/app/agent-service/conversations?activeOnly=true&limit=100',{headers});
+  assert.equal(calls[2].excludeAssistantManaged,true);
+  await fetch(url+'/api/v1/app/agent-service/conversations?excludeAssistantManaged=true&limit=1',{headers});
+  assert.equal(calls[3].excludeAssistantManaged,true);
+  await fetch(url+'/api/v1/app/agent-service/conversations?hidden=false&limit=5',{headers});
+  assert.equal(calls[4].excludeAssistantManaged,undefined);
 });
 
 /** Explicit raw fixture using the current database header version; production writing and migration are tested by the service. */

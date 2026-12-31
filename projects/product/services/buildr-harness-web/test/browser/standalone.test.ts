@@ -84,6 +84,7 @@ test('standalone production UI sends through real source HTTP, isolates two draf
   fixtureSource = fixtureSource.replace('const current=read(ref);\n        if(current.stopRequested)', 'const current=read(ref);\n        if(current.executionRef.id!==executionRef.id)return;\n        if(current.stopRequested)');
   assert.ok(fixtureSource.includes('const current=read(ref),item='));
   fixtureSource = fixtureSource.replace('const current=read(ref),item=', 'const current=read(ref);if(current.executionRef.id!==executionRef.id)return;const item=');
+  fixtureSource = fixtureSource.replace('maxInputBytes:65536','maxInputBytes:16384');
   const fixtureModels = "models:[{id:'fixture',label:'Fixture',images:false,tools:false}]";
   const modelProvidersTail = 'modelProviders:[provider]';
   assert.ok(fixtureSource.includes(fixtureModels) && fixtureSource.includes(modelProvidersTail));
@@ -238,7 +239,7 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     const rejectDuringUpdate = async (route: Route) => {
       firstAttemptIds.push(route.request().postDataJSON().clientRequestId);
       firstEvents.push('send');
-      if (!recoveringFirst) return route.fulfill({status: 503, json: {error: {code: 'agent_process_switching', message: 'updating'}}});
+      if (!recoveringFirst) return route.fulfill({status: 503, json: {error: {code: 'agent_process_activation_failed', message: 'activation failed'}}});
       const accepted = await route.fetch();
       assert.equal(accepted.status(), 202);
       // The real backend accepted the request, but the browser lost its reply.
@@ -405,8 +406,7 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     assert.equal(await a.locator('.ac-model-list-popup .ac-model-notice').count(), 0, 'model dropdown never renders redundant top warning notice');
     const exclusiveOption = modelPopupA.locator('.ant-select-item-option').filter({hasText: 'Exclusive'});
     await exclusiveOption.waitFor({state: 'visible', timeout: 10000});
-    assert.match((await exclusiveOption.getAttribute('class')) ?? '', /ant-select-item-option-disabled/u, 'incompatible model stays greyed out and disabled');
-    assert.equal(await exclusiveOption.getAttribute('title'), '受官方授权限制，仅可在 second 中使用。', 'disabled model retains hover compatibility reason');
+    assert.doesNotMatch((await exclusiveOption.getAttribute('class')) ?? '', /ant-select-item-option-disabled/u);
     await modelPopupA.locator('.ant-select-item-option').filter({hasText: 'Fast'}).click();
     await a.locator('.ac-model-list-popup').waitFor({state: 'hidden', timeout: 10000});
     await modelComboA.focus();
@@ -459,18 +459,17 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     await review.waitFor({state:'hidden'});
     assert.equal(fs.readFileSync(path.join(dataRoot, 'native-sends.jsonl'), 'utf8'), sendsBeforeReview, 'preview, Enter, dismissal and editing never dispatch');
     await handoffDraft.fill('');
-    const agentComboA = a.getByRole('combobox', {name: '下一位智能体', exact: true});
-    const selectDropdownA = a.locator('.ant-select-dropdown:visible');
-    await agentComboA.focus();
-    await agentComboA.press('ArrowDown');
-    await selectDropdownA.locator('.ant-select-item-option').filter({hasText: 'second'}).click();
-    await a.locator('.ant-select-dropdown').waitFor({state: 'hidden', timeout: 10000});
-    assert.equal(await a.locator('.ac-transfer-notice').count(), 1, 'switching to another Harness keeps handoff notice visible');
-    await agentComboA.focus();
-    await agentComboA.press('ArrowDown');
-    await selectDropdownA.locator('.ant-select-item-option').filter({hasText: 'first'}).click();
-    await a.locator('.ant-select-dropdown').waitFor({state: 'hidden', timeout: 10000});
     await modelTriggerA.click();
+    const switchFastHarness = async (name: string) => {
+      await modelComboA.focus();
+      await modelComboA.press('ArrowDown');
+      await modelPopupA.getByRole('button', {name:'Fast 的 Harness', exact:true}).click();
+      await modelPopupA.getByRole('group', {name:'Harness'}).getByRole('button', {name}).click();
+      await modelPopupA.waitFor({state:'hidden'});
+    };
+    await switchFastHarness('second');
+    assert.equal(await a.locator('.ac-transfer-notice').count(), 1, 'switching Harness keeps handoff notice visible');
+    await switchFastHarness('first');
     await modelDialogA.waitFor({state: 'visible', timeout: 10000});
     await modelComboA.focus();
     await modelComboA.press('ArrowDown');
@@ -631,17 +630,24 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     await finalModelDialog.waitFor({state:'hidden'});
     const sentPath = path.join(dataRoot, 'native-sends.jsonl');
     const sentCount = () => fs.readFileSync(sentPath, 'utf8').trim().split('\n').length;
-    const beforeConfirmation = sentCount();
-    await freshInput.fill('确认后只发送这条交接要求');
-    await b.locator('.ac-transfer-notice').getByRole('button', {name:'交接内容',exact:true}).click();
-    const finalReview = b.locator('.ac-handoff-review');
-    const confirm = finalReview.getByRole('button', {name:'确认交接并发送',exact:true});
-    await confirm.waitFor();
-    assert.equal(sentCount(), beforeConfirmation);
-    await confirm.click();
-    await until(sentCount, n => n===beforeConfirmation+1, 'exactly one native send after explicit handoff confirmation');
-    await finalReview.waitFor({state:'hidden'});
-    assert.equal(await freshInput.inputValue(),'');
+    const beforeSwitch = sentCount();
+    const oversized = '超限'.repeat(3500);
+    await freshInput.fill(oversized);
+    await freshInput.press('Enter');
+    const blocked = b.locator('.ac-handoff-review');
+    await blocked.getByText(/超出接收容量/u).waitFor({timeout:10000}).catch(async error=>{t.diagnostic((await b.locator('body').innerText()).slice(-350));throw error;});
+    assert.equal(sentCount(),beforeSwitch);
+    assert.equal(await freshInput.inputValue(),oversized);
+    await blocked.getByRole('button',{name:'返回编辑'}).click();
+    assert.equal(await freshInput.inputValue(),oversized);
+    await freshInput.fill('换模型后只发送这条交接要求');
+    await freshInput.press('Enter');
+    await until(sentCount, n => n===beforeSwitch+1, 'one native send without a handoff confirmation');
+    await until(() => freshInput.inputValue(), text => text==='', 'submitted draft cleared');
+    assert.equal(await b.locator('.ac-handoff-review').count(),0);
+    const sentLines = fs.readFileSync(sentPath,'utf8').trim().split('\n');
+    assert.equal(sentLines.length,beforeSwitch+1);
+    assert.equal(JSON.parse(sentLines.at(-1)!).text,'换模型后只发送这条交接要求');
 
     await context.close();
 });
@@ -736,13 +742,15 @@ test('standalone nests visible child conversations in reminders and history', {t
   assert.equal(await layoutPage.locator(`.ac-panel[data-conversation-id="${layoutParent.id}"]`).count(), 0, 'expanding does not open the parent');
   await toggle.click();
   assert.equal(await child.count(), 0);
+  await history.getByRole('button', {name:'搜索对话', exact:true}).click();
   const search = history.getByRole('textbox', {name:'搜索对话'});
-  await search.fill(layoutChild.id);
+  await layoutPage.keyboard.insertText(layoutChild.id);
   await child.waitFor();
   assert.equal(await toggle.count(), 0, 'search does not add a nonmatching parent');
   await search.clear();
   await toggle.waitFor();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await history.getByRole('button', {name:'关闭对话搜索'}).click();
   await toggle.click();
   await child.click();
   await layoutPage.locator(`.ac-panel[data-conversation-id="${layoutChild.id}"]`).waitFor();

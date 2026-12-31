@@ -26,3 +26,24 @@ test('Harness marks external Markdown links for its desktop host and keeps docum
   assert.equal(links[2]['data-markdown-href'], 'report.md');
   assert.ok(!Object.hasOwn(links[2], 'data-harness-web-link'));
 });
+
+test('消息裸链接不包含右括号、中文标点与后续正文', () => {
+  const url = 'http://127.0.0.1:4458/';
+  const tail = '），模型独立选择、右侧浮窗及其他模型默认 Codex';
+  const [paragraph] = renderMarkdown(`（${url}${tail}`, document).children;
+  const [before, link, ...after] = paragraph.children;
+  assert.equal(before, '（');
+  assert.equal(link.attributes.href, url);
+  assert.deepEqual(link.children, [url]);
+  assert.equal(after.join(''), tail);
+});
+
+test('消息中的中文加粗标签紧接数字或字母时只加粗标签', () => {
+  for (const body of ['24 小时', 'Buildr Dev']) {
+    const [paragraph] = renderMarkdown(`**验证限制：**${body}`, document).children;
+    const [label, ...rest] = paragraph.children;
+    assert.equal(label.tag, 'strong');
+    assert.deepEqual(label.children, ['验证限制：']);
+    assert.equal(rest.join(''), body);
+  }
+});

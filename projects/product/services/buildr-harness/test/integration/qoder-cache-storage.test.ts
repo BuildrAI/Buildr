@@ -18,25 +18,38 @@ function fixture(t:test.TestContext) {
   const file=(relative:string,text:string)=>{const p=path.join(payload,relative);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,text);};
   file('.ready','0cde9bde0b98a7d4');
   for(const name of ['@lydell/node-pty','@silvia-odwyer/photon-node'])file('node_modules/'+name+'/package.json',JSON.stringify({name,version:'1.0.0'}));
-  file('vendor/ripgrep/arm64-darwin/rg','native payload');
+  const ripgrep = path.join('vendor', 'ripgrep', process.arch + '-' + process.platform, process.platform === 'win32' ? 'rg.exe' : 'rg');
+  file(ripgrep, 'native payload');
   const repo=new ConversationRepository(root);
   repo.saveConversation({view:{id:'fixture',workspaceId:'ws',revision:'one',cwd:'/work',title:'test',hidden:true,updatedAt:new Date().toISOString(),entries:[],participants:[],requests:[]},participants:[],sources:{},requests:{},attempts:[],attachments:{}});
   t.after(()=>{repo.stopReadModels();fs.rmSync(dataRoot,{recursive:true,force:true});});
-  return {dataRoot,root,config,payload,file};
+  return {dataRoot,root,config,payload,file,ripgrep:path.join(payload,ripgrep)};
 }
 
 test('Qoder completed native extraction is declared, arbitrary tmp outputs and incomplete roots are retained',t=>{
   const f=fixture(t);
-  assert.equal(qoderLegacyCaches(f.config).length,1);
+  if (process.platform === 'win32') {
+    assert.deepEqual(qoderLegacyCaches(f.config), [], 'unavailable POSIX mode evidence retains the payload');
+    const statSync = fs.statSync;
+    t.mock.method(fs, 'statSync', (target: fs.PathLike) => {
+      const stat = statSync(target);
+      if (target === f.payload) stat.mode = (stat.mode & ~0o777) | 0o700;
+      return stat;
+    });
+  }
+  assert.deepEqual(qoderLegacyCaches(f.config), [path.relative(f.config, f.payload)]);
   f.file('user-result.txt','business result');assert.deepEqual(qoderLegacyCaches(f.config),[]);
   fs.unlinkSync(path.join(f.payload,'user-result.txt'));fs.writeFileSync(path.join(f.payload,'.ready'),'incomplete');
   assert.deepEqual(qoderLegacyCaches(f.config),[]);
   fs.writeFileSync(path.join(f.payload,'.ready'),'0cde9bde0b98a7d4');
-  fs.symlinkSync('/tmp',path.join(f.payload,'node_modules/external'));assert.deepEqual(qoderLegacyCaches(f.config),[]);
+  const external = path.join(f.dataRoot, 'external');
+  fs.mkdirSync(external);
+  fs.symlinkSync(external, path.join(f.payload, 'node_modules/external'), process.platform === 'win32' ? 'junction' : 'dir');
+  assert.deepEqual(qoderLegacyCaches(f.config), []);
 });
 
 test('original worker defers mapped Qoder payload then automatically retires it after holder exits', {skip:process.platform!=='darwin',timeout:30000}, async t=>{
-  const f=fixture(t),held=path.join(f.payload,'vendor/ripgrep/arm64-darwin/rg');
+  const f=fixture(t),held=f.ripgrep;
   const child=spawn(process.execPath,['-e',"require('fs').openSync(process.argv[1],'r');process.stdout.write('ready');setInterval(()=>{},1000)",held],{stdio:['ignore','pipe','pipe']});
   t.after(async()=>{if(child.exitCode===null&&child.signalCode===null){const ended=once(child,'exit');child.kill();await ended;}});
   await once(child.stdout!,'data');

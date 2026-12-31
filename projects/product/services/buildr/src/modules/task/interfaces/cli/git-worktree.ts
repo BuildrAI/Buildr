@@ -4,7 +4,7 @@ import fs from 'node:fs';
 
 import type { GitWorktreeCleanupDeliveryInput } from '../../domain/git-worktree.ts';
 
-type GitWorktreeOperation = 'create' | 'inspect' | 'cleanup';
+type GitWorktreeOperation = 'create' | 'inspect' | 'cleanup' | 'prune';
 type GitWorktreeRepositoryResult = {
   selector: string;
   state: string;
@@ -16,6 +16,11 @@ type GitWorktreeResult = {
   taskId: string;
   repositories: GitWorktreeRepositoryResult[];
   diagnostic?: { message: string } | null;
+  effects?: Array<{ type: string; branch?: string }>;
+  dryRun?: boolean;
+  candidates?: Array<{ taskId: string; path: string }>;
+  removed?: Array<{ taskId: string; path: string }>;
+  retained?: Array<{ taskId: string; path: string; reasons?: string[] }>;
 };
 export type GitWorktreeCliRuntime = {
   prepareGitWorktrees(input: {
@@ -31,7 +36,13 @@ export type GitWorktreeCliRuntime = {
     taskId: string;
     cleanupDelivery: GitWorktreeCleanupDeliveryInput;
     allowCompleted: true;
+    deleteBranch?: boolean;
     observedCheckouts?: unknown;
+  }): GitWorktreeResult;
+  pruneOrphanGitWorktreeEvidence(input: {
+    workspaceRoot: string;
+    taskId?: string | null;
+    dryRun?: boolean;
   }): GitWorktreeResult;
 };
 
@@ -44,13 +55,23 @@ type ParsedArguments = {
   includes: string[];
   cleanupDelivery: GitWorktreeCleanupDeliveryInput;
   observedCheckouts?: unknown;
+  deleteBranch?: boolean;
+  pruneTaskId: string | null;
+  dryRun: boolean;
 };
 
 function syntax(operation: GitWorktreeOperation, message: string): Error {
+  if (operation === 'prune') {
+    return Object.assign(new Error(message), {
+      code: 'git_worktree_cli.syntax',
+      status: 400,
+      usage: 'buildr worktree prune [--task <task-id>] [--dry-run] [--target <canonical-workspace>] [--json]',
+    });
+  }
   const options = operation === 'create'
     ? '[--branch <branch>] [--start-point <ref>] [--include <selector> ...]'
     : operation === 'cleanup'
-      ? '--expected-source <selector>=<full-commit> --delivered-ref <selector>=<full-commit> [...] [--observed-checkouts <json-file>]'
+      ? '--expected-source <selector>=<full-commit> --delivered-ref <selector>=<full-commit> [...] [--keep-branch | --delete-branch] [--observed-checkouts <json-file>]'
       : '[--observed-checkouts <json-file>]';
   return Object.assign(new Error(message), {
     code: 'git_worktree_cli.syntax',
@@ -92,8 +113,11 @@ function parse(operation: GitWorktreeOperation, args: readonly string[]): Parsed
   const allowed = operation === 'create'
     ? new Set(['--branch', '--start-point', '--include', '--target', '--json'])
     : operation === 'cleanup'
-      ? new Set(['--expected-source', '--delivered-ref', '--observed-checkouts', '--target', '--json'])
-      : new Set(['--observed-checkouts', '--target', '--json']);
+      ? new Set(['--keep-branch', '--delete-branch', '--expected-source', '--delivered-ref', '--observed-checkouts', '--target', '--json'])
+      : operation === 'prune'
+        ? new Set(['--task', '--dry-run', '--target', '--json'])
+        : new Set(['--observed-checkouts', '--target', '--json']);
+  const flags = new Set(['--json', '--dry-run', '--keep-branch', '--delete-branch']);
   const repeatable = new Set(['--include', '--expected-source', '--delivered-ref']);
   const values = new Map<string, Array<string | true>>();
   const positions: string[] = [];
@@ -106,7 +130,7 @@ function parse(operation: GitWorktreeOperation, args: readonly string[]): Parsed
     if (!allowed.has(arg)) throw syntax(operation, `Unknown argument: ${arg}`);
     const entries = values.get(arg) ?? [];
     if (!repeatable.has(arg) && entries.length) throw syntax(operation, `Argument may only be provided once: ${arg}`);
-    if (arg === '--json') entries.push(true);
+    if (flags.has(arg)) entries.push(true);
     else {
       const value = args[index + 1];
       if (!value || value.startsWith('--')) throw syntax(operation, `Missing value for ${arg}`);
@@ -115,8 +139,13 @@ function parse(operation: GitWorktreeOperation, args: readonly string[]): Parsed
     }
     values.set(arg, entries);
   }
-  if (positions.length !== 1) throw syntax(operation, `worktree ${operation} requires exactly one <task-id>.`);
+  if (operation === 'prune') {
+    if (positions.length > 0) throw syntax(operation, 'worktree prune does not accept positional arguments; use --task <task-id>.');
+  } else if (positions.length !== 1) {
+    throw syntax(operation, `worktree ${operation} requires exactly one <task-id>.`);
+  }
   const one = (name: string): string | true | undefined => values.get(name)?.[0];
+  if (one('--keep-branch') && one('--delete-branch')) throw syntax(operation, '分支保留与删除不能同时指定。');
   const observationFile = stringValue(one('--observed-checkouts'));
   let observedCheckouts: unknown;
   if (observationFile) {
@@ -129,7 +158,7 @@ function parse(operation: GitWorktreeOperation, args: readonly string[]): Parsed
     }
   }
   return {
-    taskId: positions[0],
+    taskId: positions[0] ?? '*',
     targetRoot: path.resolve(stringValue(one('--target')) ?? process.cwd()),
     json: one('--json') === true,
     branch: stringValue(one('--branch')) ?? null,
@@ -139,6 +168,9 @@ function parse(operation: GitWorktreeOperation, args: readonly string[]): Parsed
       ? parseRepositoryPairs(operation, values.get('--expected-source') ?? [], values.get('--delivered-ref') ?? [])
       : {},
     observedCheckouts,
+    deleteBranch: one('--keep-branch') ? false : one('--delete-branch') ? true : undefined,
+    pruneTaskId: stringValue(one('--task')) ?? null,
+    dryRun: one('--dry-run') === true,
   };
 }
 
@@ -146,8 +178,19 @@ function print(payload: GitWorktreeResult, json: boolean): GitWorktreeResult {
   if (json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
   else {
     console.log(`Git worktree ${payload.operation}: ${payload.status}`);
-    console.log(`Task: ${payload.taskId}`);
-    for (const repository of payload.repositories) console.log(`${repository.selector}: ${repository.state} ${repository.checkoutPath}`);
+    if (payload.operation === 'prune') {
+      if (payload.taskId !== '*') console.log(`Task: ${payload.taskId}`);
+      if (payload.dryRun) {
+        for (const candidate of payload.candidates ?? []) console.log(`candidate: ${candidate.taskId} ${candidate.path}`);
+      } else {
+        for (const entry of payload.removed ?? []) console.log(`removed: ${entry.taskId} ${entry.path}`);
+      }
+      for (const entry of payload.retained ?? []) console.log(`retained: ${entry.taskId} ${entry.path}${entry.reasons?.length ? ` (${entry.reasons.join(', ')})` : ''}`);
+    } else {
+      console.log(`Task: ${payload.taskId}`);
+      for (const effect of payload.effects ?? []) if (effect.type === 'local-branch-retained') console.log(`retained branch: ${effect.branch}`);
+      for (const repository of payload.repositories) console.log(`${repository.selector}: ${repository.state} ${repository.checkoutPath}`);
+    }
     if (payload.diagnostic) console.error(payload.diagnostic.message);
   }
   if (payload.status === 'blocked') process.exitCode = 1;
@@ -168,11 +211,19 @@ export function gitWorktreeCommand(runtime: GitWorktreeCliRuntime, operation: Gi
   if (operation === 'inspect') {
     return print(runtime.inspectGitWorktrees({ workspaceRoot: parsed.targetRoot, taskId: parsed.taskId, observedCheckouts: parsed.observedCheckouts }), parsed.json);
   }
+  if (operation === 'prune') {
+    return print(runtime.pruneOrphanGitWorktreeEvidence({
+      workspaceRoot: parsed.targetRoot,
+      taskId: parsed.pruneTaskId,
+      dryRun: parsed.dryRun,
+    }), parsed.json);
+  }
   return print(runtime.cleanupGitWorktrees({
     workspaceRoot: parsed.targetRoot,
     taskId: parsed.taskId,
     cleanupDelivery: parsed.cleanupDelivery,
     allowCompleted: true,
+    deleteBranch: parsed.deleteBranch,
     observedCheckouts: parsed.observedCheckouts,
   }), parsed.json);
 }

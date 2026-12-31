@@ -13,7 +13,7 @@ import { claudeAnswers, claudeEffort, claudeFullAccessSafetyAllow, claudeGateway
 import { ClaudeReceiptCursor, claudeStorageRoot } from './content.ts';
 import { withExecutionFault } from '../../domain/execution-fault.ts';
 import { ClaudeControlInput } from './control.ts';
-import { claudeReturnedTool, claudeSubagent, claudeWaitingSubagents, isClaudeAgentTool } from './subagents.ts';
+import { claudeChildHandoff, claudeReturnedTool, claudeSubagent, claudeWaitingSubagents, isClaudeAgentTool } from './subagents.ts';
 import { ExecutorEventStream } from '../event-stream.ts';
 
 console.log = console.info = console.warn = console.error = console.debug = () => {};
@@ -120,7 +120,8 @@ function observation(session: Session): ExecutorObservation {
     canContinue: round?.terminal==='completed' && !modelRunning && !session.taskDrainTimer,
   };
 }
-function publishTaskObservation(session: Session, wasBackgroundActive: boolean) {
+function publishTaskObservation(session: Session, wasBackgroundActive: boolean, waiting: boolean) {
+  if (claudeChildHandoff(session.nativePhase, waiting, hasActiveTasks(session))) session.nativeContinuation = true;
   const current = observation(session);
   // The CLI can remove its last task before announcing the model pass that
   // receives the result. Keep the execution open across that handoff. Some
@@ -252,7 +253,7 @@ async function event(session: Session, message: any) {
       // request total arrives in message_delta; retain message_start's value
       // when a protocol reports the prompt size only there.
       const used=usageTokens(e.usage);
-      if(used>0)stream.used=used;
+      if(used>0){stream.used=used;}
       if(e.type==='message_stop'&&stream.used){
         const window=gateway?.models[0]?.contextWindow;
         emit(session,{type:'context-usage',usedTokens:stream.used,...(window?{windowTokens:window,usedRatio:stream.used/window}:{})});
@@ -291,6 +292,7 @@ async function event(session: Session, message: any) {
     emit(session,{type:'observation',observation:{...observation(session),contextCompaction:null}});
   } else if (message.type==='system' && ['task_started','task_updated','task_notification'].includes(message.subtype)) {
     const wasBackgroundActive = hasActiveTasks(session);
+    const waiting = Boolean(session.awaitingChildren && !round.stopping && observation(session).waitingSubagents?.length);
     if(typeof message.task_id!=='string'||!message.task_id)return;
     const task=session.tasks.get(message.task_id)??{active:true};
     if(task.runId&&message.run_id&&message.run_id<task.runId)return;
@@ -317,7 +319,7 @@ async function event(session: Session, message: any) {
       const tool=session.tools.get(task.toolId);
       if (tool) { tool.taskId=message.task_id; tool.status=task.active?'running':'completed'; }
     }
-    publishTaskObservation(session,wasBackgroundActive);
+    publishTaskObservation(session,wasBackgroundActive,waiting);
     if(message.subtype==='task_notification'&&task.kind==='local_agent'&&task.toolId){
       try{
         const projector=new ClaudeItemProjector();
@@ -342,6 +344,7 @@ async function event(session: Session, message: any) {
     }
   } else if(message.type==='system'&&message.subtype==='background_tasks_changed'){
     const wasBackgroundActive = hasActiveTasks(session);
+    const waiting = Boolean(session.awaitingChildren && !round.stopping && observation(session).waitingSubagents?.length);
     const active=new Set<string>((message.tasks??[]).map((task:any)=>task.task_id));
     for(const [id,task] of session.tasks)if(task.background&&!active.has(id)){
       task.active=false;if(task.toolId){const tool=session.tools.get(task.toolId);if(tool)tool.status='completed';}
@@ -354,7 +357,7 @@ async function event(session: Session, message: any) {
       if(typeof native.parent_task_id==='string')task.parentTaskId=native.parent_task_id;
       session.tasks.set(native.task_id,task);
     }
-    publishTaskObservation(session,wasBackgroundActive);
+    publishTaskObservation(session,wasBackgroundActive,waiting);
   } else if (message.type==='system' && ['session_writes_lost','mirror_error'].includes(message.subtype)) {
     round.diagnostic='agent_claude_history_unavailable';
     emit(session,{type:'diagnostic',message:round.diagnostic});

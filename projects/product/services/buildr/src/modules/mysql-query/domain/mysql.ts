@@ -9,9 +9,9 @@ export type MySqlQueryResult = {
 /** MySQL operations shared by the connection program and the independent query tool. */
 export interface MySqlClient {
   test(config: MySqlConfiguration, credentials: MySqlCredentials): Promise<{ ok: true; serverVersion?: string; elapsedMs: number }>;
-  databases(config: MySqlConfiguration, credentials: MySqlCredentials): Promise<string[]>;
-  tables(config: MySqlConfiguration, credentials: MySqlCredentials, database: string): Promise<{ name: string; type: string }[]>;
-  columns(config: MySqlConfiguration, credentials: MySqlCredentials, database: string, table: string): Promise<{ name: string; type: string; nullable: boolean; key: string; comment: string }[]>;
+  databases(config: MySqlConfiguration, credentials: MySqlCredentials, signal?: AbortSignal): Promise<string[]>;
+  tables(config: MySqlConfiguration, credentials: MySqlCredentials, database: string, signal?: AbortSignal): Promise<{ name: string; type: string }[]>;
+  columns(config: MySqlConfiguration, credentials: MySqlCredentials, database: string, table: string, signal?: AbortSignal): Promise<{ name: string; type: string; nullable: boolean; key: string; comment: string }[]>;
   query(config: MySqlConfiguration, credentials: MySqlCredentials, input: { sql: unknown; database?: unknown }): Promise<MySqlQueryResult>;
 }
 export type MySqlQueryClient = Omit<MySqlClient, 'test'>;

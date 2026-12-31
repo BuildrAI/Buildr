@@ -47,7 +47,8 @@ function legacyProjection(root: string, skill: any, { owner = 'codex', runtimePa
   const plan = buildSkillRenderPlan(root, root, [skill], 'codex', { destination });
   const receiptWrite = plan.writes.find((item: any) => item.kind === 'skill-projection-receipt');
   const receipt = parseSkillProjectionReceipt(receiptWrite.content);
-  const targetDir = path.join(root, '.agents', 'skills', ...runtimePath.split('/'));
+  const adapterRoot = owner === 'claude-code' ? '.claude' : '.agents';
+  const targetDir = path.join(root, adapterRoot, 'skills', ...runtimePath.split('/'));
   for (const write of plan.writes.filter((item: any) => item.kind !== 'skill-projection-receipt')) {
     const file = path.join(targetDir, ...write.skillRelativePath.split('/'));
     put(file, Buffer.from(write.content, write.contentEncoding === 'base64' ? 'base64' : 'utf8'));
@@ -55,7 +56,7 @@ function legacyProjection(root: string, skill: any, { owner = 'codex', runtimePa
   }
   let previous: any = { ...receipt, adapterId: owner, agent: owner, runtimePath };
   if (v1) previous = { schemaVersion: 'buildr.runtime-skill-projection/v1', adapterId: owner, runtimePath, sources: receipt.sources, files: receipt.files, integrity: receipt.integrity };
-  const receiptFile = legacy ? legacySkillProjectionOwnershipReceiptTarget(root, '.agents', owner, runtimePath) : historicalSkillProjectionOwnershipReceiptTarget(root, destination, owner, runtimePath);
+  const receiptFile = legacy ? legacySkillProjectionOwnershipReceiptTarget(root, adapterRoot, owner, runtimePath) : historicalSkillProjectionOwnershipReceiptTarget(root, destination, owner, runtimePath);
   put(receiptFile, renderSkillProjectionReceipt(previous));
   return { targetDir, receiptFile, receipt: previous };
 }
@@ -366,10 +367,31 @@ test('concurrent shared writers cannot commit incompatible payload and receipts'
 test('manifest 条目缺少 runtimePath 时按渲染回退声明布局，在用投射不被误判为孤儿', (t: any) => {
   const { root, skill } = fixture(t);
   const nested = { ...skill, id: 'yearning-connection', runtimePath: 'connections/yearning-connection' };
-  applySkillRenderPlan(buildSkillRenderPlan(root, root, [nested], 'claude-code'), root);
+  legacyProjection(root, nested, { owner: 'claude-code', runtimePath: nested.runtimePath });
   const cleanup = cleanupApplication([{ id: 'yearning-connection', path: 'connections/yearning-connection' }]);
   assert.deepEqual(cleanup.buildRuntimeOrphanRemovalPlan(root, 'claude-code', '.', {}), []);
   const migrated = cleanupApplication([{ id: 'yearning-connection', path: 'connections/yearning-connection', runtimePath: 'yearning-connection' }]);
   const removals = migrated.buildRuntimeOrphanRemovalPlan(root, 'claude-code', '.', {});
   assert.ok(removals.some((item: any) => item.path.includes(`connections${path.sep}yearning-connection`)), 'a divergent runtimePath must still retire the old layout');
+});
+
+test('Claude Code converts a proven legacy entity and prunes its owned link after disable', (t: any) => {
+  const { root, skill } = fixture(t);
+  const old = legacyProjection(root, skill, { owner: 'claude-code', runtimePath: 'demo' });
+  const file = path.join(old.targetDir, 'SKILL.md');
+  const original = fs.readFileSync(file);
+  fs.writeFileSync(file, 'local override');
+  const protectedState = snapshot(root);
+  assert.throws(() => buildSkillRenderPlan(root, root, [skill], 'claude-code'), /cannot prove/);
+  assert.deepEqual(snapshot(root), protectedState);
+  fs.writeFileSync(file, original);
+  const current = buildSkillRenderPlan(root, root, [skill], 'claude-code');
+  applySkillRenderPlan(current, root);
+  assert.equal(fs.existsSync(old.receiptFile), false);
+  assert.equal(fs.lstatSync(old.targetDir).isSymbolicLink(), true);
+  assert.equal(fs.realpathSync(old.targetDir), fs.realpathSync(path.join(root, '.agents', 'skills', 'demo')));
+  const prune = buildSkillRenderPlan(root, root, [], 'claude-code', { pruneClaudeLinks: true });
+  applySkillRenderPlan(prune, root);
+  assert.equal(fs.lstatSync(old.targetDir, { throwIfNoEntry: false }), undefined);
+  assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'demo', 'SKILL.md')));
 });

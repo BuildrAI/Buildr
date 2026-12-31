@@ -1,0 +1,242 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { restrictedThreads } from '../../src/executors/codex/restricted.ts';
+import type { RpcMessage } from '../../src/executors/native-process.ts';
+
+function fixture() {
+  const listeners = new Set<(event: RpcMessage) => void>();
+  const calls: [string, any][] = [];
+  const writes: unknown[] = [];
+  let thread = 0,
+    turn = 0;
+  const rpc = {
+    async call(method: string, p: any) {
+      calls.push([method, p]);
+      if (method === 'config/read') return { config: { mcp_servers: { private: {} } } };
+      if (method === 'thread/start')
+        return {
+          thread: { id: `s${++thread}`, cwd: p.cwd },
+          model: p.model,
+          sandbox: { type: 'readOnly', networkAccess: false },
+          approvalPolicy: 'never',
+        };
+      if (method === 'turn/start') return { turn: { id: `t${++turn}` } };
+      if (method === 'turn/steer') return { turnId: p.expectedTurnId };
+    },
+    onMessage(f: (event: RpcMessage) => void) {
+      listeners.add(f);
+      return () => {
+        listeners.delete(f);
+      };
+    },
+    write(event: unknown) {
+      writes.push(event);
+    },
+  };
+  const sessions = restrictedThreads(rpc, '/isolated', new Set());
+  const emit = (method: string, data: object, id?: number) =>
+    listeners.forEach((f) => f({ method, id, params: { threadId: `s${thread}`, turnId: `t${turn}`, ...data } }));
+  const timings: import('../../src/contracts.ts').TurnTimings = {};
+  const snapshots: unknown[] = [];
+  const generate = (key: string, run: string, steerRun?: string) =>
+    sessions.generate({
+      key, timings, onSessionCache: value => snapshots.push(value),
+      run,
+      steerRun,
+      model: 'model',
+      identity: 'self',
+      prompt: 'hello',
+      signal: new AbortController().signal,
+    });
+  const finish = () => {
+    emit('item/completed', { item: { type: 'agentMessage', phase: 'commentary', text: '进展' } });
+    emit('item/completed', { item: { type: 'agentMessage', phase: 'final_answer', text: '答案' } });
+    emit('turn/completed', { turn: { id: `t${turn}`, status: 'completed' } });
+  };
+  return { snapshots, sessions, emit, calls, writes, generate, finish, timings };
+}
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+test('受限原生线程复用、分离、精确追加、只提交最终正文', async (t) => {
+  const f = fixture();
+  t.after(async () => {
+    await f.sessions.close();
+  });
+  const first = f.generate('decision', 'r1');
+  await tick();
+  const start = f.calls.find(([name]) => name === 'thread/start')![1];
+  assert.equal(start.config.features.shell_tool, false);
+  assert.equal(start.config.mcp_servers.private.enabled, false);
+  assert.equal(start.config.web_search, 'disabled');
+  assert.deepEqual(start.dynamicTools, []);
+  assert.equal(await f.generate('decision', 'r2', 'other'), 'not-active');
+  assert.equal(await f.generate('decision', 'r2', 'r1'), 'accepted:r2');
+  assert.equal(f.calls.at(-1)![1].expectedTurnId, 't1');
+  f.emit('item/agentMessage/delta', { turnId: 'different', delta: '无关' });
+  assert.equal(f.timings.firstTextMs, undefined);
+  f.emit('item/agentMessage/delta', { delta: '有效' });
+  assert.ok(Number.isFinite(f.timings.firstTextMs));
+  f.finish();
+  assert.equal(await first, '答案');
+  assert.ok(f.timings.turnMs! >= f.timings.firstTextMs!);
+  assert.equal(await f.generate('decision', 'r3', 'r1'), 'not-active');
+  for (const key of ['decision', 'answer', 'other']) {
+    const next = f.generate(key, 'next');
+    await tick();
+    f.emit('turn/completed', { turnId: 't1', turn: { id: 't1', status: 'failed' } });
+    f.finish();
+    assert.equal(await next, '答案');
+  }
+  assert.deepEqual(
+    f.calls.filter(([name]) => name === 'turn/start').map(([, p]) => p.threadId),
+    ['s1', 's1', 's2', 's3'],
+  );
+});
+test('拒绝工具和审批请求，出错线程不得复用', async () => {
+  const f = fixture();
+  for (const method of ['item/started', 'item/commandExecution/requestApproval']) {
+    const next = f.generate('answer', 'r1');
+    await tick();
+    f.emit(method, { item: { type: 'commandExecution' } }, method === 'item/started' ? undefined : 1);
+    await assert.rejects(next, /forbidden/);
+  }
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.calls.filter(([name]) => name === 'turn/interrupt').length, 2);
+  assert.equal(f.calls.filter(([name]) => name === 'thread/unsubscribe').length, 2);
+});
+
+import { codexTransportMetadata } from '../../src/model-access/providers/codex.ts';
+import { restrictedResponse, withoutTools } from '../../src/model-access/restricted-responses.ts';
+test('网关不向模型声明内置工具，分片或最终返回的工具不能进入原生进程', async () => {
+  const request = { tools: [{ name: 'goals' }, { name: 'view_image' }, { name: 'message_user' }], tool_choice: 'auto' };
+  withoutTools(request);
+  assert.deepEqual(request, { tools: [] });
+  const reply = (data: object) =>
+    restrictedResponse(
+      new Response('data: ' + JSON.stringify(data) + '\n\n', { headers: { 'content-type': 'text/event-stream' } }),
+    );
+  const call = { type: 'function_call', name: 'shell' };
+  for (const event of [
+    { type: 'response.output_item.added', item: call },
+    { type: 'response.completed', response: { output: [call] } },
+    { type: 'response.custom_tool_call_input.delta' },
+  ])
+    await assert.rejects(reply(event).text(), /只接受文本/);
+  assert.match(await reply({ type: 'response.output_text.delta', delta: 'hello' }).text(), /hello/);
+});
+
+
+test('受限文本流丢弃 Codex 元数据，保留后续正文，未知事件仍拒绝', async () => {
+  const source = (events: object[]) => restrictedResponse(new Response(
+    events.map(event => `data: ${JSON.stringify(event)}\r\n\r\n`).join(''),
+    { headers: { 'content-type': 'text/event-stream' } },
+  ), codexTransportMetadata).text();
+  const text = {type:'response.output_text.delta',delta:'你好'};
+  const meta = ['codex.response.metadata','response.metadata','codex.rate_limits'].map(type =>
+    ({type, item:{type:'function_call',name:'private'}}));
+  assert.equal(await source([...meta, text]), `data: ${JSON.stringify(text)}\n\n`);
+  await assert.rejects(source([...meta, {type:'response.unknown'}, text]), /只接受文本/);
+  await assert.rejects(source([...meta, {type:'response.output_item.done',item:{type:'function_call'}}]), /只接受文本/);
+});
+
+import { openRestrictedSession } from '../../src/restricted-session.ts';
+test('受限轮次的观察、精确中断、追加绑定和关闭不跨角色', async () => {
+  const session = openRestrictedSession('bot','decision', new AbortController().signal);
+  const states: string[] = [];
+  session.subscribe(state => states.push(state.phase));
+  const input = { onUsage() {}, runId: 'one', conversationId: 'assistant:decision:one', signal:new AbortController().signal,
+    restricted: {instance:'bot',role:'decision',visibility:'a'.repeat(64)} } as any;
+  const running = session.startTurn(async req => {
+    if (req.restricted?.steerRun) {
+      assert.equal(req.restricted.visibility,input.restricted.visibility);
+      assert.equal(req.onUsage,undefined);
+      return `accepted:${req.runId}`;
+    }
+    return new Promise((_,reject) => req.signal.addEventListener('abort', () => reject(Error('stopped'))));
+  },input);
+  assert.equal(await session.steerTurn('other','two','more'),'not-active');
+  assert.equal(await session.steerTurn('one','two','more'),'accepted');
+  assert.equal(session.interrupt('other'),false);
+  assert.equal(session.interrupt('one'),true);
+  await assert.rejects(running,/stopped/);
+  session.close();
+  assert.equal(session.observe().phase,'closed');
+  await assert.rejects(session.startTurn(async ()=>'invalid',input));
+  assert.deepEqual(states,['running','unconfirmed','closed']);
+});
+
+test('只在同一已完成线程续发匹配前缀，事实变化、压缩和线程切换都重发快照', async t => {
+  const f=fixture(); t.after(()=>f.sessions.close());
+  async function send(key:string, prefix:string, compact=false) {
+    const prompt=prefix+'\n\n当前消息';
+    let reused=-1;
+    const next=f.sessions.generate({key,run:'r'+f.calls.length,model:'m',identity:'self',prompt,
+      stablePrefix:prefix.length+2,onReuse: n=>{reused=n;},signal:new AbortController().signal});
+    await tick();
+    const text=f.calls.at(-1)![1].input[0].text;
+    if(compact) f.emit('item/completed',{item:{type:'contextCompaction'}});
+    f.finish(); await next;
+    assert.equal(reused,Buffer.byteLength(prompt)-Buffer.byteLength(text));
+    return text;
+  }
+  assert.equal(await send('a','规则'),'规则\n\n当前消息');
+  assert.equal(await send('a','规则\n\n增量'),'增量\n\n当前消息');
+  assert.equal(await send('a','新规则'),'新规则\n\n当前消息');
+  assert.equal(await send('a','新规则',true),'当前消息');
+  assert.equal(await send('a','新规则'),'新规则\n\n当前消息');
+  assert.equal(await send('b','新规则'),'新规则\n\n当前消息');
+  await send('c','规则\n\n目录\n\n历史一\n\n历史二');
+  assert.equal(await send('c','规则\n\n目录\n\n历史二'),'历史二\n\n当前消息');
+  assert.equal(await send('c','规则\n\n目录\n\n更正'),'更正\n\n当前消息');
+  assert.equal(await send('c','规则\n\n目录'),'当前消息');
+  for (let i=0;i<4;i++) assert.equal(await send('c','规则\n\n目录'),'当前消息');
+  assert.equal(await send('c','规则\n\n目录'),'规则\n\n目录\n\n当前消息');
+});
+
+test('受限流按合规的完成帧计时，不等待连接关闭，也不接受携带工具的完成帧', async () => {
+  let finished = 0;
+  const observe = { firstText() {}, completed() { finished++; } };
+  const frame = (output: object[]) => `data: ${JSON.stringify({type:'response.completed',response:{status:'completed',output}})}\n\n`;
+  const headers = { 'content-type':'text/event-stream' };
+  const pending = new ReadableStream<Uint8Array>({start(c) { c.enqueue(new TextEncoder().encode(frame([]))); }});
+  const reader = restrictedResponse(new Response(pending, {headers}), [], observe).body!.getReader();
+  assert.equal((await reader.read()).done, false);
+  assert.equal(finished,1);
+  await reader.cancel();
+  await assert.rejects(restrictedResponse(new Response(frame([{type:'function_call'}]),{headers}),[],observe).text());
+  assert.equal(finished,1);
+});
+
+import { restrictedUsage } from '../../src/model-access/restricted-responses.ts';
+test('原生网关只计当前请求的合规完成帧，跨追加按实际输入加权且不猜缺失值', async () => {
+  const usage = restrictedUsage();
+  async function emit(input: number, cached?: number) {
+    const frame = JSON.stringify({type:'response.completed',response:{status:'completed',output:[],usage:{input_tokens:input,output_tokens:6,input_tokens_details:{cached_tokens:cached}}}});
+    const source = new Response(`data: ${frame}\n\ndata: ${frame}\n\n`, {headers:{'content-type':'text/event-stream'}});
+    await restrictedResponse(source, [], {firstText(){}, completed:usage.record}).text();
+  }
+  assert.deepEqual(usage.read(),{});
+  await emit(100,0); await emit(300,240);
+  assert.deepEqual(usage.read(),{input:400,cached:240,output:12});
+  await emit(150);assert.equal(usage.read().cached,undefined);
+  const invalid = restrictedUsage();invalid.record({input_tokens:100,input_tokens_details:{cached_tokens:101}});
+  assert.equal(invalid.read().cached,undefined);
+});
+
+test('受限线程只接受当前轮原生累计快照，允许重置和补报', async t => {
+  const f = fixture();
+  t.after(() => f.sessions.close());
+  const done = f.generate('answer', 'r1');
+  await tick();
+  const usage = (total: object, extra = {}) => f.emit('thread/tokenUsage/updated', {
+    tokenUsage: {total, last: {inputTokens:10,cachedInputTokens:8}}, ...extra,
+  });
+  usage({}, {threadId:'other'});
+  usage({}, {turnId:'old'});
+  usage({inputTokens:100});
+  usage({inputTokens:100,cachedInputTokens:70});
+  usage({inputTokens:0,cachedInputTokens:0});
+  usage({inputTokens:20,cachedInputTokens:0});
+  f.finish();
+  await done;
+  assert.deepEqual(f.snapshots,[null,{input:100,cached:70},null,{input:20,cached:0}]);
+});

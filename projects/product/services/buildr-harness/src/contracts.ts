@@ -12,6 +12,8 @@ export type ContextRef = { id: string; data?: Record<string, unknown> };
 export type ExecutionRef = { id: string; data?: Record<string, unknown> };
 
 export interface AgentCapabilities {
+  /** Explicit opt-in for persistent, tool-free text turns via a restricted gateway. */
+  restrictedSessions?: { providers: string[]; steer: boolean };
   systemPrompt?: { append: boolean };
   /** Adapter can safely end a question-only wait and reuse its native context. */
   endQuestionWait?: boolean;
@@ -83,11 +85,14 @@ export interface ConnectionModelPolicyView {
   };
 }
 export interface ExecutorRuntimeTraits {
+  nativeArchive?: boolean;
   sharedNativeHome?: boolean;
   nativeSessionReclamation?: boolean;
   upgradeVerification?: 'runtime' | 'account-probe';
   transientAccountProbe?: boolean;
   configurationIncludesPermission?: readonly string[];
+  /** A fresh runtime reloads its own instructions when restoring native history. */
+  reloadPromptOnResume?: boolean;
   isolateInterruptedContinuation?: boolean;
   /** Native CLI stores login in OS user keyring shared with host CLI invocations; logout/switch coordinates active runs, send gate, and native logout. */
   hostKeyringAuth?: boolean;
@@ -116,6 +121,8 @@ export interface ModelGatewayConfiguration {
   nativeModel?: { provider: ProviderId; id: string; accountIdentity: string };
   /** Participant-persisted native home base (the dir containing codex-home/dsh-home). Shared per connection for new participants; the original lease root for pre-existing ones. */
   nativeHomeRoot?: string;
+  /** Dedicated text-only auxiliary runtime; not implied by a model lacking tools. */
+  restrictedGeneration?: true;
 }
 export interface ExecutorNativeSource {
   accountId: string;
@@ -156,7 +163,7 @@ export interface LoginObservation {
 }
 export interface ExecutorImage { id: string; path: string; mimeType: string }
 export interface VideoAttachment { duration: number; frames: Array<{ id: string; time: number }> }
-export interface AttachmentInput { name?: string; expectedRevision?: string; expectedAttachmentRevision?: string; mimeType: string; bytes: Uint8Array; video?: VideoAttachment }
+export interface AttachmentInput { uploadId?: string; name?: string; expectedRevision?: string; expectedAttachmentRevision?: string; mimeType: string; bytes: Uint8Array; video?: VideoAttachment }
 export interface PresentedFile { path:string; description?:string }
 /** Native delegation marker; key is scoped to its owning participant and run. */
 export interface SubagentDispatch {
@@ -223,7 +230,7 @@ export interface ExecutorObservation {
   diagnostic?: string;
 }
 export type ExecutorEvent =
-  | { type: 'context-usage'; usedTokens?:number; usedRatio?:number; windowTokens?:number }
+  | { type: 'context-usage'; cache?: import('./domain/cache-usage.ts').SessionCache | null; usedTokens?:number; usedRatio?:number; windowTokens?:number }
   | { type: 'models'; models: AgentModel[] }
   | { type: 'title'; title: string }
   | { type: 'accepted'; executionRef: ExecutionRef; inputItemId?: string }
@@ -289,7 +296,32 @@ export class ExecutorObservationLost extends Error {
     this.scope = scope;
   }
 }
+export interface IsolatedGenerationInput {
+  identity: string;
+  model: string;
+  reasoningEffort?: string;
+  prompt: string;
+  images?: {type:'image'; mimeType:string; data:string}[];
+  signal: AbortSignal;
+}
+/** Offsets and durations only. Missing samples must not be reported as zero. */
+export type TurnTimings = Partial<Record<
+  | 'harnessMs' | 'runtimeMs' | 'threadMs' | 'firstTextMs' | 'turnMs'
+  // First gateway request only. Arrival is relative to lease preparation;
+  // ready and completion are relative to arrival. Provider times start at infer.
+  | 'gatewayArrivalMs' | 'gatewayReadyMs' | 'providerReturnMs' | 'providerFirstTextMs' | 'gatewayMs', number>>;
+export type RestrictedTurn = {
+  onSessionCache?: (value: import('./domain/cache-usage.ts').SessionCache | null) => void;
+  keepWarm?: boolean;
+  promptCacheKey?: string;
+  timings?: TurnTimings;
+  stablePrefix?: number;
+  onReuse?: (bytes: number) => void;
+  key: string; run: string; steerRun?: string; identity: string; model: string;
+  prompt: string; effort?: string; tier?: string; signal: AbortSignal;
+};
 export interface AgentRuntime {
+  restrictedTurn?(input: RestrictedTurn): Promise<string>;
   systemPrompt?: HarnessSystemPromptSnapshot;
   /** Exact adapter configuration metadata; absent means not observed, never inferred. */
   readonly participationInstruction?: import('./participation-contracts.ts').ParticipationMatch;
@@ -309,6 +341,7 @@ export interface AgentRuntime {
   models(): Promise<AgentModel[]>;
   /** Private fixed-upstream model bridge; never exposed over host HTTP. */
   requestModel?(path: string, init?: RequestInit, expectedIdentity?: string): Promise<Response>;
+  generateIsolatedText?(input: IsolatedGenerationInput): Promise<string>;
   modelIdentity?(): Promise<string>;
   modelQuota?(): Promise<import('./model-access/contracts.ts').ModelQuotaObservation>;
   inspectModelSource?(options?: { forceFresh?: boolean }): Promise<ExecutorModelSourceObservation>;
@@ -319,6 +352,7 @@ export interface AgentRuntime {
   /** Initialize this exact context without admitting work or inference. */
   prepareContext?(input: { contextRef: ContextRef; cwd: string; model?: string; reasoningEffort?: string; permissionMode?: PermissionMode }): Promise<void>;
   forkContext?(input: ExecutorForkInput): Promise<ContextRef>;
+  setContextArchived?(input: { contextRef: ContextRef; cwd: string; archived: boolean }): Promise<'changed' | 'unchanged'>;
   resumeContext(input: { contextRef: ContextRef; cwd: string; permissionMode?: PermissionMode }): Promise<void>;
   readHistory(input: { contextRef: ContextRef; cwd: string }): Promise<ExecutorItem[]>;
   /** Exact native input identity derived from a Buildr request id, for native formats without a request id field. */
@@ -615,6 +649,7 @@ export interface ConversationStopView {
   cancelledSend?: { id: string; draft: SendDraft };
 }
 export interface ConversationView {
+  sessionCache?: {input:number;cached:number};
   stopRequest?: ConversationStopView;
   /** Immutable direct-parent provenance, independent of current titles and UI state. */
   forkedFrom?: ConversationForkOrigin;
@@ -642,6 +677,10 @@ export interface ConversationView {
   title: string;
   revision: string;
   hidden: boolean;
+  archived?: boolean;
+  assistantManaged?: boolean;
+  userArchived?: boolean;
+  nativeArchiveNotice?: string;
   updatedAt: string;
   participants: ParticipantView[];
   entries: ConversationEntry[];
@@ -703,6 +742,7 @@ export interface PendingSendView {
   updatedAt: string;
 }
 export interface StartConversationDraft extends Omit<SendDraft, 'expectedRevision'> {
+  assistantManaged?: true;
   cwd?: string;
   taskId?: string;
   taskLinks?: ConversationTaskLink[];

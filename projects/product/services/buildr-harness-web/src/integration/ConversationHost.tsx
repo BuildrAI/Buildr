@@ -16,11 +16,27 @@ export type HarnessThreePaneHost = {
 /** Trusted first-party composition, not a plugin permission boundary. */
 export type HarnessConversationHost = {
   diagramRendererPath?: string;
+  /** A host-owned pinned workspace may display the existing live thread alongside it. */
+  workSurface?: {
+    /** Explicit opt-in: the host keeps its live surface when the conversation is docked. */
+    displayInSidebar?: boolean;
+    entry: ReactNode;
+    historyDisclosure?: {expanded: boolean; toggle(): void};
+    renderEntries?(open: () => void): ReactNode;
+    content: ReactNode; active: boolean; open(): void; dismiss(): void;
+    separate(workspaceId: string, conversationId: string): boolean;
+    /** A managed thread may supply its own navigation instead of the ordinary title. */
+    thread?: { workspaceId: string; conversationId: string; primaryWidth?: number; heading?: ReactNode };
+    /** Optional DOM container inside the host workbench where the live conversation renders. */
+    threadSlot?: HTMLElement | null;
+  };
   /** Optional work context, owned by the environment; no reserved task-sized space. */
   renderContext?(conversation: ConversationView, apply: (value: ConversationView, observedRevision?: string) => void): ReactNode;
   /** The assembled host interprets its own objects; ordinary files use HarnessDirectoryFiles. */
   openObject?(reference: string, scopePath: string): void;
   modeSwitchInHost?: boolean;
+  /** Whether the host can grow the chat to accommodate a pinned history pane. */
+  canReserveHistory?: boolean;
   requestLayout?(action: 'collapse' | 'full', full?: boolean): void;
   onWidthChange?(width: number): void;
   /** True when standalone Harness Web owns the viewport without an assembled work environment. */

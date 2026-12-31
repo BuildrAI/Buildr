@@ -75,15 +75,15 @@ export function claim(dataRoot: string, name: 'owner' | 'startup' | 'storage'): 
   const publish = () => fs.renameSync(stage, filename);
   try {
     for (;;) {
+      const previous = process.platform === 'win32' ? fs.lstatSync(filename, { throwIfNoEntry: false }) : undefined;
       try { publish(); break; }
       catch (error) {
-        if (!fs.existsSync(filename)) {
-          // The holder released the lock between the failed rename and this check.
-          // The original error describes a conflict that no longer exists, so retry
-          // the publish instead of leaking a stale ENOTEMPTY/EEXIST to the caller.
-          // Any other fault (for example a missing stage or a permission error) is real.
+        if (!fs.lstatSync(filename, { throwIfNoEntry: false })) {
           const code = (error as NodeJS.ErrnoException).code;
-          if (code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
+          // Windows may report directory contention as EPERM. Require evidence
+          // that a lock directory was present and disappeared during publication.
+          const releasedWindowsLock = code === 'EPERM' && previous?.isDirectory() && !previous.isSymbolicLink();
+          if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && !releasedWindowsLock) throw error;
           continue;
         }
         const prior = readLock(dataRoot, name);

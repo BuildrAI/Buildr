@@ -53,6 +53,7 @@ export function createLocalWorkspaceRequestRouter({
   submitTaskWrite,
   staticRoot,
   developmentWebs = () => null,
+  apiGeneration = () => null,
 }: any) {
   const validateRequest = (id: any, value: any) => validateBuildrWebHttp(buildrWebOperation(id).requestSchemaId, value, id);
   const workspaceAppRoute = new RegExp(`^/workspaces/${WORKSPACE_ID}(?:/codex|/code(?:/(?:explorer|source-control))?|/overview|/workspace-overview|/connections|/connection-skills|/settings|/knowledge/(?:project|service)/[A-Za-z0-9][A-Za-z0-9._-]*|/skills(?:/[A-Za-z0-9%][A-Za-z0-9%._-]*)?|/repositories(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?|/articles(?:/[A-Za-z0-9][A-Za-z0-9._-]*(?:/${taskIdPattern})?(?:/edit)?)?|/tasks(?:/${taskIdPattern}(?:/prototypes|/document|/changes/[A-Za-z0-9][A-Za-z0-9._-]*/${taskIdPattern})?)?|/projects(?:/[A-Za-z0-9][A-Za-z0-9._-]*(?:/edit)?)?|/services(?:/[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*(?:/edit)?)?)?)?/?$`);
@@ -76,6 +77,9 @@ export function createLocalWorkspaceRequestRouter({
       jsonResponse(response, 503, { error: { code: 'app_shutting_down', message: 'Buildr 正在退出。' } });
       return;
     }
+    if(webProfile?.profile==='desktop'&&!pathname.startsWith('/api/')){
+      jsonResponse(response,404,{error:{code:'desktop_api_only'}});return;
+    }
     if(request.method==='GET'&&pathname.startsWith('/harness/')){
       const cookie=String(request.headers.cookie||'').split(';').map((value:string)=>value.trim()).find((value:string)=>value.startsWith('buildr-frame='));
       if(cookie?.slice('buildr-frame='.length)!==sessionToken)throw Object.assign(new Error('Harness 页面会话已失效。'),{code:'session_forbidden',status:403});
@@ -95,7 +99,7 @@ export function createLocalWorkspaceRequestRouter({
       if(await serveDistAsset(response,pathname.slice('/harness'.length),harnessWebRoot(),request))return;
       jsonResponse(response,404,{error:{code:'harness_asset_missing',message:'Harness 网页资源不存在。'}});return;
     }
-    if (request.method === 'GET' && (pathname === '/' || workspaceAppRoute.test(pathname))) {
+    if (request.method === 'GET' && (pathname === '/' || pathname === '/development-workbench' || workspaceAppRoute.test(pathname))) {
       response.setHeader('set-cookie', [imageSessionCookie(sessionToken), conversationFileCookie(sessionToken), `buildr-frame=${sessionToken}; Path=/harness/; HttpOnly; SameSite=Strict`]);
       if (developmentWebs()) { await developmentWebs().web.handle(request, response, {document: true}); return; }
       textResponse(response, 200, injectedIndexHtml(sessionToken, previewIdentity, webProfile, staticRoot), 'text/html; charset=utf-8');
@@ -112,7 +116,10 @@ export function createLocalWorkspaceRequestRouter({
       if (process.env.BUILDR_DEV_STATUS_FILE) {
         try { update = JSON.parse(await readFile(process.env.BUILDR_DEV_STATUS_FILE, 'utf8')); } catch { /* observation may race the next atomic status publish */ }
       }
-      jsonResponse(response, 200, {mode: 'live', pid: process.pid, hostSnapshot: process.env.BUILDR_DEV_SNAPSHOT_ID ?? null, update}); return;
+      const observed = update as any;
+      if (observed?.phase === 'ready' && (observed.hostPid !== process.pid || !apiGeneration()?.available || observed.current !== apiGeneration()?.id))
+        observed.phase = 'unconfirmed';
+      jsonResponse(response, 200, {mode: 'live', pid: process.pid, hostSnapshot: apiGeneration()?.id ?? process.env.BUILDR_DEV_SNAPSHOT_ID ?? null, update}); return;
     }
     if (request.method === 'GET' && pathname === '/api/v1/health') {
       if (request.headers['x-buildr-instance'] !== healthSecret) {
@@ -122,8 +129,10 @@ export function createLocalWorkspaceRequestRouter({
       validateRequest('local-app.health', {});
       jsonResponse(response, 200, {
         schemaVersion: 'buildr.local-app-health/v1',
-        status: isClosing() ? 'stopping' : 'ready',
+        ...(webProfile?.profile==='desktop'&&request.headers['x-buildr-desktop']==='session'?{desktopSession:sessionToken}:{}),
+        status: isClosing() ? 'stopping' : apiGeneration()?.available===false ? 'unavailable' : 'ready',
         pid: process.pid,
+        ...(apiGeneration() ? { apiSnapshot: apiGeneration().id, apiPid: apiGeneration().pid } : {}),
         launcherIdentity,
         productIdentity,
         webProfile,
@@ -185,6 +194,8 @@ export function createLocalWorkspaceRequestRouter({
         request,
         pathname,
         searchParams: requestUrl.searchParams,
+        trustedOrigin,
+        webProfile,
         authorizeRead: () => assertReadRequest(request, trustedOrigin, sessionToken),
         authorizeWrite: () => assertWriteRequest(request, trustedOrigin, sessionToken),
         readJsonBody: (maxBytes?: number) => readJsonBody(request, maxBytes),
@@ -273,12 +284,25 @@ export function createLocalWorkspaceRequestRouter({
           searchParams: requestUrl.searchParams,
           root,
           workspaceId,
+          webProfile,
           authorizeRead: () => assertReadRequest(request, trustedOrigin, sessionToken),
           authorizeMutation: () => assertMutationRequest(request, trustedOrigin, sessionToken),
           authorizeWrite: () => assertWriteRequest(request, trustedOrigin, sessionToken),
           readBody: (allowed: any, label: any, maxBytes?: number) => readAllowedJsonBody(request, allowed, label, maxBytes),
           readJsonBody: (maxBytes?: number) => readJsonBody(request, maxBytes),
           readBinaryBody: (maxBytes: number) => readBinaryBody(request, maxBytes),
+          async untilDisconnected<T>(run: (signal: AbortSignal) => Promise<T>) {
+            const controller = new AbortController();
+            const abort = () => controller.abort();
+            request.once('aborted', abort);
+            response.once('close', abort);
+            if (request.aborted || response.destroyed) abort();
+            try { return await run(controller.signal); }
+            finally {
+              request.removeListener('aborted', abort);
+              response.removeListener('close', abort);
+            }
+          },
           submitTaskRead: (operation: any, taskId: any, input: any = {}, signal?: AbortSignal) => submitTaskRead(request, response, operation, root, taskId, input, signal),
           submitTaskWrite: (operation: any, input: any = {}) => submitTaskWrite(operation, root, input),
           respond: contributionRespond(response),

@@ -81,7 +81,7 @@ export function registerDomainsRuntime(dependencies: RuntimeApplicationDependenc
     if (!existsDirectory(targetRoot)) throw new Error(`Target directory does not exist: ${targetRoot}`);
     const { plan } = assembleRuntimeProjection({ repoRoot, targetRoot, scope: '.', runtimeId: selected.runtimeId, adapterId: selected.adapterId, selection: { productSkill: true } });
     reconcileRuntimePlan(plan);
-    return { targetRoot, files: plan.writes.map((item: any) => item.targetFile), plan };
+    return { targetRoot, files: [...plan.writes, ...plan.skillLinks].map((item: any) => item.targetFile), plan };
   }
 
   return Object.freeze({

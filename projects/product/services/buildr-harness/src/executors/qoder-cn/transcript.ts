@@ -72,6 +72,18 @@ export function qoderCnTaskNotification(row: any, contextId: string, cwd: string
   };
 }
 
+/** A notification may supply either identity. If both are present they must
+ * refer to the same launch, and a progress update cannot settle the task. */
+export function qoderCnSettledTask(notif: QoderCnTaskNotification, byTool: ReadonlyMap<string,string>) {
+  const taskId = notif.taskId ?? (notif.toolUseId ? byTool.get(notif.toolUseId) : undefined);
+  if (!taskId || (notif.toolUseId && byTool.get(notif.toolUseId) !== taskId)) return;
+  const tools = [...byTool].filter(([,task])=>task===taskId);
+  if (tools.length !== 1) return;
+  const toolId = tools[0]![0];
+  if (notif.status === 'completed') return {taskId,toolId,status:'completed' as const};
+  if (['failed','killed','stopped','cancelled','canceled'].includes(notif.status ?? '')) return {taskId,toolId,status:'failed' as const};
+}
+
 export function qoderCnBackgroundLaunch(receipt: any): { taskId: string; outputFile?: string } | undefined {
   if (!receipt || typeof receipt !== 'object') return;
   const taskId = receipt.kind === 'backgrounded' ? receipt.taskId : receipt.backgroundTaskId;
@@ -354,8 +366,9 @@ export async function readQoderCnPersistedExecution(input: PersistedInput): Prom
     if(row.type==='user'){
       const notif=qoderCnTaskNotification(row,input.contextRef.id,input.cwd);
       if(notif){
-        const taskId=notif.taskId??(notif.toolUseId?toolToTaskId.get(notif.toolUseId):undefined);
-        if(taskId&&backgroundTasks.has(taskId))backgroundTasks.set(taskId,true);
+        const terminal=qoderCnSettledTask(notif,toolToTaskId);
+        if(!terminal || !backgroundTasks.has(terminal.taskId))return;
+        backgroundTasks.set(terminal.taskId,true);
         continue;
       }
       for(const [idx,part] of parts.entries()){

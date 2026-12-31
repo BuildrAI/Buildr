@@ -7,7 +7,7 @@ import { afterPersonalSave, afterTeamSave, authenticationDraftsAfterRead, authen
 import { displayFieldLabels, fieldLabelsAfterRead } from './connection-skill-summary';
 import { useConnectionAuthorization } from './useConnectionAuthorization';
 
-type Props = { instance?: ConnectionInstance; definitions: CatalogEntry[]; client: ConnectionSkillsClient; onSaved(saved: ConnectionInstance): void; onTeamSaved(): void };
+type Props = { instance?: ConnectionInstance; definitions: CatalogEntry[]; client: ConnectionSkillsClient; onSaved(saved: ConnectionInstance): void; onTeamSaved(message?: string): void };
 
 export function useConnectionSkillEditor({ instance: initial, definitions, client, onSaved, onTeamSaved }: Props) {
   const active = useContext(WorkspaceViewActiveContext);
@@ -137,7 +137,8 @@ export function useConnectionSkillEditor({ instance: initial, definitions, clien
     finally { if (mounted.current) setSaving(null); }
   }
   async function savePersonalConnection() {
-    let configurationSaved = false;
+    let stage: 'draft' | 'configuration' | 'personal' | 'confirm' = 'draft';
+    let savedId: string | undefined;
     try {
       const current = ensureEntry();
       if (instance?.authentication.team.present) throw new Error('检测到旧版共享认证，请先迁移为本机个人账号，再保存连接。');
@@ -147,21 +148,67 @@ export function useConnectionSkillEditor({ instance: initial, definitions, clien
       validateFields(current.definition.authentication.fields, personalValues, personalIntent === 'keep');
       invalidate(false); setSaving('team'); setError('');
       const input = { name: name.trim(), environment: environment.trim(), enabled, binding: bindingFor(current), config, fieldLabels, authentication: { intent: 'remove' as const }, expected: observed.team };
+      stage = 'configuration';
       const configuration = instance ? await client.update(instance.id, input) : await client.create(input);
       if (!mounted.current) return;
-      configurationSaved = true;
-      let saved = configuration.instance, nextObserved = afterTeamSave(observed, saved);
+      const saved = configuration.instance;
+      if (!saved?.id || instance && saved.id !== instance.id) throw new Error('保存回执与当前连接不一致。');
+      savedId = saved.id;
+      const nextObserved = afterTeamSave(observed, saved);
       setInstance(saved); setName(saved.name); setEnvironment(saved.environment); setConfig(saved.config); setFieldLabels(saved.fieldLabels || {}); setObserved(nextObserved); onSaved(saved);
-      if (personalIntent === 'replace') {
+
+      const replacing = personalIntent === 'replace';
+      let expectedLocal = observed.personal.localRevision;
+      if (replacing) {
+        stage = 'personal';
         const authentication = await client.savePersonal(saved.id, { intent: 'replace', values: personalValues, expected: nextObserved.personal });
         if (!mounted.current) return;
-        saved = authentication.instance; nextObserved = afterPersonalSave(nextObserved, saved);
-        const savedDraft = personalDraftFor(saved);
-        setInstance(saved); setObserved(nextObserved); setPersonalValues(savedDraft.values); setPersonalEnabled(savedDraft.enabled); setPersonalIntent(savedDraft.intent); setPersonalBaseline(savedDraft); onSaved(saved);
+        stage = 'confirm';
+        if (authentication.instance.id !== saved.id) throw new Error('个人账号保存回执与当前连接不一致。');
+        expectedLocal = authentication.instance.localRevision;
       }
-      setConflict(false); setNotice('连接和本机个人账号已保存。'); onTeamSaved();
+
+      stage = 'confirm';
+      const { instance: confirmed } = await client.get(saved.id);
+      if (!mounted.current) return;
+      if (confirmed.id !== saved.id) throw new Error('读回的连接编号与保存对象不一致。');
+      onSaved(confirmed);
+      if (!confirmed.authentication.personal.configured || confirmed.authentication.source !== 'personal' ||
+        confirmed.revision === 'unavailable' || confirmed.teamRevision !== saved.teamRevision ||
+        confirmed.definitionRevision !== observed.team.definitionRevision || confirmed.localRevision !== expectedLocal ||
+        replacing && expectedLocal === observed.personal.localRevision) {
+        throw new Error(confirmed.authentication.personal.diagnostic || '连接或个人账号在保存期间已变化。');
+      }
+
+      const savedDraft = personalDraftFor(confirmed);
+      setInstance(confirmed); setObserved(draftObservations(confirmed)); setPersonalValues(savedDraft.values);
+      setPersonalEnabled(savedDraft.enabled); setPersonalIntent(savedDraft.intent); setPersonalBaseline(savedDraft);
+      setConflict(false);
+      onTeamSaved(replacing ? '连接和本机个人账号已保存。外部登录未验证。' : '连接已保存，已确认沿用本机个人账号。外部登录未验证。');
     } catch (cause) {
-      if (mounted.current) { reportSaveError(cause); if (configurationSaved) setNotice('连接配置已保存；个人账号尚未保存，请核对后重试。'); }
+      if (!mounted.current) return;
+      reportSaveError(cause);
+      const status = (cause as ApiError).status;
+      const rejected = status !== undefined && status >= 400 && status < 500 && status !== 408;
+      if (stage === 'confirm' || stage === 'personal') {
+        let unchanged = false;
+        if (stage === 'personal' && rejected && savedId) {
+          const result = await client.get(savedId).catch(() => undefined);
+          if (!mounted.current) return;
+          const actual = result?.instance;
+          if (actual?.id === savedId) {
+            onSaved(actual);
+            unchanged = actual.localRevision !== 'unavailable' && actual.localRevision === observed.personal.localRevision;
+          }
+        }
+        setConflict(true);
+        setNotice(unchanged
+          ? '连接配置已保存；个人账号尚未保存，请核对后重试。'
+          : '连接配置已保存；个人账号结果无法确认，请重新读取后核对。');
+      } else if (stage === 'configuration' && !rejected) {
+        setConflict(true);
+        setNotice(instance ? '连接配置保存结果无法确认，请重新读取后核对。' : '新建连接的结果无法确认。请关闭编辑页，刷新连接列表后核对。');
+      }
     } finally { if (mounted.current) setSaving(null); }
   }
   async function migratePersonal() {

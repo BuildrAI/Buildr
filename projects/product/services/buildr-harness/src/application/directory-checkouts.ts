@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
 import { parse } from 'yaml';
 import { executionScopeRef } from '../execution-contracts.ts';
 import type { HarnessDirectory } from './directory-host.ts';
@@ -11,6 +12,9 @@ import { localGitIdentity, localGitIdentityAsync, type LocalGitIdentity } from '
 import { SOURCE_CONTROL_LIMITS } from '../workbench/source-control-git-reader.ts';
 
 const lexicalPath = (a:string,b:string) => normalizeFilesystemPath(a)===normalizeFilesystemPath(b);
+// Match realpathSync's link walk. On Windows the native Promise API also
+// expands 8.3 aliases, which are ordinary names and should pass this link check.
+const linkAwareRealpath = process.platform === 'win32' ? promisify(fs.realpath) : fs.promises.realpath;
 const missing = () => codeFailure('code_worktree_identity_changed', '所选工作树不再属于此仓库或身份已变化；未切换到其他目录。', 409);
 
 /** Additional build/IDE artifact directories excluded only during repository discovery, never from explorer directory listings. */
@@ -34,7 +38,7 @@ function checkMember(location: string, anchor: LocalGitIdentity) {
 }
 
 async function checkMemberAsync(location: string, anchor: LocalGitIdentity) {
-  const root = await fs.promises.realpath(location);
+  const root = await linkAwareRealpath(location);
   if (!lexicalPath(root, location)) throw missing();
   const git = await localGitIdentityAsync(root);
   if (!sameFilesystemPath(git.commonDir, anchor.commonDir)) throw missing();
@@ -88,7 +92,7 @@ export async function observeDirectoryCheckoutsAsync(
       const record = bounded[index]!;
       try {
         if (sameFilesystemPath(record.declared, root)) {
-          const location = await fs.promises.realpath(record.declared);
+          const location = await linkAwareRealpath(record.declared);
           if (!lexicalPath(location, record.declared)) throw missing();
           slots[index] = { id: anchor.id, location, name: path.basename(location), branch: record.branch, head: record.head, isMain: anchor.isMain };
         } else {
@@ -123,7 +127,7 @@ export function resolveDirectoryCheckout(root: string, id: string) {
 export async function resolveDirectoryCheckoutAsync(root: string, id: string, preObservedAnchor?: LocalGitIdentity) {
   const anchor = preObservedAnchor ?? await localGitIdentityAsync(root);
   if (anchor.id === id) {
-    const real = await fs.promises.realpath(root);
+    const real = await linkAwareRealpath(root);
     if (!lexicalPath(real, root)) throw missing();
     return { root: real, git: anchor };
   }
@@ -251,7 +255,7 @@ export async function observeDirectoryRepositoriesAsync(root: string, scopeId: s
       const normalized = normalizeFilesystemPath(location);
       if (relative && skipLocations.has(normalized)) return null;
       try {
-        const real = await fs.promises.realpath(location);
+        const real = await linkAwareRealpath(location);
         if (!lexicalPath(real, location)) return { kind: 'unavailable' as const };
         const marker = await fs.promises.lstat(path.join(location, '.git')).catch(() => null);
         if (marker && (marker.isDirectory() || marker.isFile())) {
@@ -479,7 +483,7 @@ export async function resolveDirectoryRepositoryAsync(root: string, scopeId: str
   const relative = relativeCodePath(repositoryPath, true), location = path.join(root, relative);
   try {
     const marker = await fs.promises.lstat(path.join(location, '.git'));
-    const real = await fs.promises.realpath(location);
+    const real = await linkAwareRealpath(location);
     if ((!marker.isFile() && !marker.isDirectory()) || !lexicalPath(real, location)) throw missing();
     const git = await localGitIdentityAsync(location);
     return { location, id: relative ? git.id : scopeId, git };

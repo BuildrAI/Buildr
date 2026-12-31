@@ -1,47 +1,141 @@
 .development-work-environment-shell{height:100dvh;min-height:0;min-width:0;overflow:hidden}
 .app-shell .topbar-identity{display:flex;align-items:center;gap:inherit;min-width:0}
-.app-shell.development-work-environment-shell > .development-topbar{display:flex;min-height:48px;z-index:21;flex-wrap:nowrap}
+.app-shell.development-work-environment-shell > .development-topbar{display:flex;min-height:44px;height:44px;box-sizing:border-box;z-index:21;flex-wrap:nowrap}
 .development-topbar .topbar-identity{align-self:stretch}
 .development-topbar .topbar-actions{min-width:0}
 /* The full preview identity remains on the status element; it must not displace the mode tabs. */
 .development-topbar .preview-identity > span:not(.preview-identity-label){display:none}
 .development-mode-navigation{align-self:stretch;display:flex;align-items:stretch;gap:4px;white-space:nowrap;flex:none}
 .development-mode-navigation::after{content:"";align-self:center;height:20px;border-inline-end:1px solid var(--soft-line)}
-.development-mode-navigation button{border:0;border-bottom:2px solid transparent;background:transparent;color:var(--soft-muted);padding:0 12px;font:inherit;cursor:pointer}
-.development-mode-navigation button:hover,.development-mode-navigation button[aria-current=page]{color:var(--soft-ink)}
-.development-mode-navigation button[aria-current=page]{border-color:var(--soft-primary);font-weight:650}
-.development-mode-navigation button:focus-visible{outline:2px solid var(--soft-primary);outline-offset:-3px}
+.development-mode-navigation > :is(a, button){display:inline-flex;align-items:center;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--soft-muted);padding:0 12px;font:inherit;text-decoration:none;cursor:pointer}
+.development-mode-navigation > :is(a, button):hover,.development-mode-navigation > :is(a, button)[aria-current=page]{color:var(--soft-ink)}
+.development-mode-navigation > :is(a, button)[aria-current=page]{border-color:var(--soft-primary);font-weight:650}
+.development-mode-navigation > :is(a, button):focus-visible{outline:2px solid var(--soft-primary);outline-offset:-3px}
 .development-shell-body{display:flex;flex:1;flex-direction:row-reverse;min-height:0;min-width:0;overflow:hidden}
 .is-workspace.is-conversation-left .development-shell-body,.is-workbench .development-shell-body{flex-direction:row}
 .development-engineering-region{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
 .development-engineering-region[hidden],.development-engineering-content[hidden]{display:none}
 .development-engineering-content{display:flex;flex:1;min-width:0;min-height:0}
 .development-work-environment-shell .development-engineering-content>.app-shell{width:100%;height:100%;min-height:0}
-.development-engineering-content>.app-shell.has-primary-navigation>.app-frame{height:auto}
+.development-engineering-content>.app-shell.has-primary-navigation>.app-frame{height:auto;flex:1;min-height:0}
 .development-conversation-slot{position:relative;z-index:10;display:flex;flex:0 0 calc(var(--development-conversation-width) + 52px);max-width:100%;min-height:0;min-width:0}
 .is-conversation-collapsed .development-conversation-slot{flex-basis:52px}
+.development-conversation-slot .ac-collapsed-rail{background:var(--cindy-workspace-sidebar, #fff)}
 .is-workbench .development-conversation-slot{flex:1}
-.has-workbench-tools .development-engineering-region{flex:0 1 49%;border-inline-start:1px solid var(--soft-line);background:var(--soft-surface)}
+.development-work-environment-shell .development-conversation-slot[hidden] { display: none; }
+.development-shell-body>.work-area-split>.resizable-panels-pane{display:flex;overflow:hidden}
+/* Outside agent focus, the existing conversation dock owns order, width, and its divider. */
+.is-workspace .development-shell-body>.work-area-split,
+.is-workspace .development-shell-body>.work-area-split>.resizable-panels-pane{display:contents}
+.is-workspace .development-shell-body>.work-area-split>.resizable-panels-divider{display:none}
+.development-assistant-slot,.bot-primary{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden}
+.development-assistant-slot{--bot-line:var(--soft-line,#e1e8e4);font-size:var(--font-size-body);color:var(--soft-ink)}
+.development-assistant-slot[hidden],.bot-primary[hidden]{display:none}
+.development-engineering-region>.harness-workspace-bar{background:var(--soft-surface);min-width:0;padding-inline:8px;overflow-x:auto;scrollbar-width:thin}
+.development-engineering-region>.harness-workspace-bar .bot-workbench-tabs{display:flex;flex:none;gap:4px;padding:0;background:none}
+.development-engineering-region .bot-workbench-tabs>button{cursor:pointer;border:none;border-bottom:2px solid transparent;padding:7px;background:none;color:var(--soft-muted);font:inherit;white-space:nowrap}
+.development-engineering-region .bot-workbench-tabs>button[aria-selected=true]{border-color:var(--soft-primary);color:var(--soft-ink);font-weight:600}
+.development-engineering-region .bot-workbench-tabs small{margin-inline-start:4px;color:var(--soft-primary)}
+.development-engineering-region .harness-workspace-tabs{flex:1}
+.development-engineering-region .harness-workspace-tab>.development-tool-tab{min-width:0;padding-inline:6px;white-space:nowrap}
+.development-engineering-region .harness-workspace-home{overflow:auto;justify-content:safe center}
+.development-engineering-region :is(.development-tool-tab,.harness-workspace-home button):disabled{opacity:.55;cursor:not-allowed}
+.has-workbench-tools .development-engineering-region{flex:1;border-inline-start:1px solid var(--soft-line);background:var(--soft-surface)}
+/* The divider overlaps both the conversation (10) and the navigation rail (8). */
+.has-workbench-tools .development-shell-body > .work-area-split > .resizable-panels-divider { z-index:11; }
+.has-workbench-tools > .development-topbar,
+.has-workbench-tools .development-engineering-content .primary-navigation,
+.has-workbench-tools .development-engineering-content .primary-secondary-navigation { background:var(--soft-surface); }
+.has-workbench-tools .development-topbar .development-mode-navigation,
+.has-workbench-tools .development-engineering-content :is(.workspace-page-tabs, .primary-secondary-navigation > header) {
+  background:color-mix(in srgb, var(--soft-primary) 4%, var(--soft-surface));
+}
+.has-workbench-tools #app-view .workspace-page-tabs > .workspace-tabstrip { background:transparent; }
 .has-workbench-tools .harness-workspace-home{flex:1;min-height:0}
-.has-workbench-tools .development-engineering-content .primary-navigation,.has-workbench-tools .development-engineering-content .workspace-page-tabs{display:none}
+.has-workbench-tools .development-engineering-content>.area-code .primary-navigation,.has-workbench-tools .development-engineering-content>.area-code .workspace-page-tabs{display:none}
 .development-harness-frame.in-shell,.development-harness-frame.in-shell.is-full{position:relative;inset:auto;flex:1;width:100%!important;max-width:none;height:100%;min-height:0;overflow:visible}
+/* Keep the workspace usable below the preferred desktop dock width. */
+@media(min-width:761px) and (max-width:1200px){
+  .development-work-environment-shell.is-workspace .development-conversation-slot{max-width:50%}
+  .development-work-environment-shell.is-workspace .harness-conversation-surface>.ac-panel:not(.is-peeking){min-width:0;flex:1}
+}
 @media(max-width:1050px){.development-topbar .preview-identity{display:none}.development-topbar .brand-link strong{display:none}.development-topbar .workspace-switcher .context-label{display:none}}
 @media(max-width:760px){
-  .app-shell.development-work-environment-shell > .development-topbar{gap:5px;padding-inline:6px}
-  .development-topbar .topbar-identity,.development-topbar .topbar-actions{gap:4px}
-  .development-topbar .development-environment-badge,.development-topbar .topbar-actions .workbench-search-trigger-label{display:none}
-  .development-topbar .workspace-switcher{min-width:0;max-width:100%;padding-inline:4px}.development-topbar .workspace-switcher strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .development-mode-navigation{gap:0}.development-mode-navigation button{padding-inline:5px}
-  .development-topbar #open-agent-action{font-size:0}.development-topbar #open-agent-action .anticon{font-size:var(--icon-size-regular)}
+  .app-shell.development-work-environment-shell:not(.is-workspace-only) > .development-topbar{gap:5px;padding-inline:6px}
+  .development-work-environment-shell:not(.is-workspace-only) > .development-topbar .topbar-identity,.development-work-environment-shell:not(.is-workspace-only) > .development-topbar .topbar-actions{gap:4px}
+  .development-work-environment-shell:not(.is-workspace-only) > .development-topbar .development-environment-badge,.development-work-environment-shell:not(.is-workspace-only) > .development-topbar .topbar-actions .workbench-search-trigger-label{display:none}
+  .development-work-environment-shell:not(.is-workspace-only) > .development-topbar .workspace-switcher{min-width:0;max-width:100%;padding-inline:4px}.development-work-environment-shell:not(.is-workspace-only) > .development-topbar .workspace-switcher strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .development-work-environment-shell:not(.is-workspace-only) > .development-topbar .development-mode-navigation{gap:0}.development-work-environment-shell:not(.is-workspace-only) > .development-topbar .development-mode-navigation > :is(a, button){padding-inline:5px}
+  .development-work-environment-shell:not(.is-workspace-only) > .development-topbar #open-agent-action{font-size:0}.development-work-environment-shell:not(.is-workspace-only) > .development-topbar #open-agent-action .anticon{font-size:var(--icon-size-regular)}
   .development-work-environment-shell .development-shell-body{flex-direction:column-reverse}
+  .development-shell-body>.work-area-split,.development-shell-body>.work-area-split>.resizable-panels-pane{display:contents}
+  .development-shell-body>.work-area-split>.resizable-panels-divider{display:none}
+  .development-engineering-region .harness-workspace-tab>.development-tool-tab .anticon{display:none}
+  .development-engineering-region .harness-workspace-tabs{min-width:88px}
+  .development-engineering-region .harness-workspace-home{padding:8px}
+  .development-engineering-region .harness-workspace-home nav{gap:6px}
   .development-work-environment-shell.is-workbench .development-shell-body{flex-direction:column}
   .development-work-environment-shell .development-conversation-slot{flex:1}.development-work-environment-shell.is-conversation-collapsed .development-conversation-slot{flex:0 0 52px}
   .has-workbench-tools .development-engineering-region{flex:0 0 48%;border-inline-start:0;border-top:1px solid var(--soft-line)}
+  .has-assistant-split .development-engineering-region{flex-basis:60%}
   .development-work-environment-shell .harness-conversation-surface{flex-direction:column}
-  .development-work-environment-shell .harness-conversation-surface>.ac-panel{width:100%!important;max-width:100%;flex:1;min-height:0}
+  .development-work-environment-shell .harness-conversation-surface>.ac-panel{position:relative;inset:auto;width:100%!important;max-width:100%;flex:1;min-height:0}
+  .development-work-environment-shell:not(.is-workspace-only)>.development-topbar .topbar-actions{flex:none;flex-wrap:nowrap}
+  .development-work-environment-shell.has-workbench-tools .bot-feed:has(.bot-welcome){display:flex;align-items:safe center;justify-content:center}
+  .development-work-environment-shell.has-workbench-tools .bot-welcome{margin-top:0}
+  .development-work-environment-shell.has-workbench-tools .bot-welcome :is(.anticon,h2){display:none}
   .development-work-environment-shell .harness-conversation-surface>.ac-divider{display:none}
   .development-work-environment-shell .harness-conversation-surface>.ac-collapsed-rail{display:flex;order:-1;flex-direction:row;width:100%;height:52px;padding:6px 8px;border-left:0;border-right:0;border-bottom:1px solid var(--soft-line)}
   .development-work-environment-shell .harness-conversation-surface>.ac-collapsed-rail>.ac-quota-entry{margin-top:0;margin-left:auto}
   .development-work-environment-shell .harness-conversation-surface>.ac-collapsed-rail>.ac-account-settings{margin-top:0}
   .development-work-environment-shell .harness-conversation-surface>.ac-collapsed-rail>.ac-quota-entry+.ac-account-settings{margin-top:0;margin-left:3px}
 }
+
+@media (min-width: 560px) and (max-width: 899px) {
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar { gap: 8px; padding: 0 12px; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .workspace-switcher { max-width: 180px; }
+  /* Keep the workspace action label on wider plugin panels. */
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar #open-agent-action > span:not(.ant-btn-icon) { display: inline; }
+}
+
+@media (max-width: 559px) {
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar { min-height: 44px; gap: 6px; padding: 0 8px; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .topbar-identity,
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .topbar-actions { gap: 4px; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .development-environment-badge { display: none; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .development-mode-navigation > :is(a, button) { padding-inline: 6px; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .workbench-search-trigger-label { display: none; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .workspace-switcher { min-width: 0; max-width: 100%; padding-inline: 6px; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar .workspace-switcher strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar #open-agent-action { padding-inline: 8px; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar #open-agent-action > span:not(.ant-btn-icon) { display: none; }
+  .app-shell.development-work-environment-shell.is-workspace-only > .development-topbar #open-agent-action .anticon { font-size: var(--icon-size-regular); }
+}
+
+/* Keep window dragging separate from navigation hit targets. */
+.app-shell.development-work-environment-shell > .development-topbar[data-native-titlebar=mac] {
+  padding-inline-start: 88px;
+  -webkit-app-region: drag;
+}
+.development-topbar[data-native-titlebar] :is(a, button, input, [role=button], .topbar-actions, .preview-identity) {
+  -webkit-app-region: no-drag;
+}
+.development-topbar .workspace-switcher strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+@media(min-width: 1051px) {
+  .app-shell.development-work-environment-shell:not(.is-workspace-only) > .development-topbar {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  }
+  .development-topbar .topbar-actions { justify-self:end }
+  .development-topbar .workspace-switcher { min-width:0 }
+  .development-topbar .workspace-switcher .context-label { display:none }
+  .development-topbar .development-mode-navigation { align-self:center; background:var(--soft-sidebar,#f3f5f6); padding:2px; border-radius:8px }
+  .development-topbar .development-mode-navigation::after { display:none }
+  .development-topbar .development-mode-navigation > button { height:28px; border:0; border-radius:6px; padding-inline:18px }
+  .development-topbar .development-mode-navigation > button[aria-current=page] { background:var(--soft-surface); color:var(--soft-primary); box-shadow:0 1px 3px #172d4020 }
+}
+
+.development-domain { flex:none; white-space:nowrap }
+.harness-workspace-bar .workspace-switcher { flex:0 1 auto; min-width:56px; max-width:140px; padding-inline:6px; gap:4px }
+.harness-workspace-bar .workspace-switcher .context-label { display:none }
+@media(max-width:760px){.development-domain { display:none }}

@@ -12,7 +12,7 @@ import { executableIdentity, opaqueReference, parseReference } from '../../src/e
 import type { AgentExecutor, AgentProgramManager, AgentRuntime } from '../../src/contracts.ts';
 
 async function fixture(t: TestContext) {
-  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'program-upgrades-'))),original=path.join(root,'Desktop.app','codex'),installed=path.join(root,'programs','codex','new','codex');
+  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'program-upgrades-'))),original=path.join(root,'Desktop.app','codex'),installed=path.join(root,'programs','codex','new','codex');
   fs.mkdirSync(path.dirname(original),{recursive:true});fs.mkdirSync(path.dirname(installed),{recursive:true});fs.writeFileSync(original,'original');fs.writeFileSync(installed,'new');
   const capabilities={text:true,images:false,approval:false,questions:false,stop:true,resume:true,maxInputBytes:65536};
   let installs=0, sends=0, blocked=false, failure=false, latest='0.164.0', opened=0, closeFailure='', wrongIdentity=false;

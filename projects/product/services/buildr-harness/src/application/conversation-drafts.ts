@@ -1,3 +1,4 @@
+import { attachmentLimits } from '../domain/attachment-intake.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -47,7 +48,7 @@ export class ConversationDrafts {
   start(scope: string, id: string, input: StartConversationDraft): Promise<{ conversation: ConversationView }> {
     const target = this.identity(scope, id, input.clientRequestId);
     const normalized = normalizeSendDraft({ ...input, expectedRevision: 'new' });
-    const signature = digest({ scope, cwd: input.cwd, taskId: input.taskId, taskLinks:input.taskLinks, workObjectLinks:input.workObjectLinks, input: normalized });
+    const signature = digest({ scope, assistantManaged:input.assistantManaged, cwd: input.cwd, taskId: input.taskId, taskLinks:input.taskLinks, workObjectLinks:input.workObjectLinks, input: normalized });
     const previous = this.ports.repository.readConversation(target);
     if (previous) {
       if (previous.initialDraft?.digest !== signature) fail('agent_request_conflict', '同一提交身份对应不同内容，已拒绝重复创建。', 409);
@@ -70,13 +71,14 @@ export class ConversationDrafts {
   private async begin(scope: string, id: string, target: string, input: StartConversationDraft, normalized: SendDraft, signature: string) {
     const record = await this.ports.candidate(scope, input);
     record.view.id = target;
+    if (input.assistantManaged) record.view.assistantManaged = true;
     record.initialDraft = { id, requestId: input.clientRequestId, digest: signature };
     const source = this.ports.source(scope), staged = this.images.list(source, id);
     expected(staged.revision, input.expectedDraftRevision);
     const ids = normalized.attachmentIds ?? [];
     if (new Set(ids).size !== ids.length) fail('agent_attachments_invalid', '图片身份重复。');
     const originals = ids.map(key => this.images.read(source, id, key));
-    if(originals.length>9||originals.some(image=>image.frame))fail('agent_attachments_invalid','请选择最多9份原始材料。');
+    if(originals.length>attachmentLimits.count||originals.some(image=>image.frame))fail('agent_attachments_invalid','请选择最多20份原始材料。');
     const allIds=[...new Set([...ids,...originals.flatMap(image=>image.video?.frames.map(frame=>frame.id)??[])])];
     const selected = allIds.map(key => this.images.read(source,id,key));
     const parent = path.join(this.ports.root, 'attachments'), directory = path.join(parent, target);

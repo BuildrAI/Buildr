@@ -141,3 +141,33 @@ test('registered checkout resolution avoids peer identity probes and still reval
   const moved = f.root + '-old'; fs.renameSync(f.root, moved); fs.cpSync(moved, f.root, {recursive:true});
   assert.throws(() => resolveCodeWorktree(f.root, selected.repositoryId, selected.worktreeId), error => ['code_worktree_not_registered','code_worktree_identity_changed'].includes((error as {code:string}).code));
 });
+
+test('stale REBASE_HEAD allows commits while active rebase and sequencer markers still block', async t => {
+  const f = fixture(t); f.write('same.txt', 'base\n'); const head = f.commit(); f.write('same.txt', 'changed\n');
+  const gitDir = f.git('rev-parse', '--absolute-git-dir');
+  fs.writeFileSync(path.join(gitDir, 'REBASE_HEAD'), head + '\n');
+  const context = f.app.commitContext(f.root, f.input());
+  assert.equal(context.hasChanges, true);
+
+  for (const [marker, isDir] of [
+    ['rebase-merge', true],
+    ['rebase-apply', true],
+    ['MERGE_HEAD', false],
+    ['CHERRY_PICK_HEAD', false],
+    ['REVERT_HEAD', false],
+    ['sequencer', true],
+    ['BISECT_START', false],
+  ] as const) {
+    const markerPath = path.join(gitDir, marker);
+    if (isDir) fs.mkdirSync(markerPath); else fs.writeFileSync(markerPath, head + '\n');
+    try {
+      assert.throws(() => f.app.commitContext(f.root, f.input()), hasCode('code_commit_operation_in_progress'), marker);
+    } finally {
+      fs.rmSync(markerPath, { recursive: true, force: true });
+    }
+  }
+
+  const result = await f.app.commitChanges(f.root, { ...f.input(), expectedRevision: context.revision, message: 'commit despite stale REBASE_HEAD', mode: 'commit' });
+  assert.equal(result.commit.status, 'succeeded');
+  assert.equal(f.git('show', 'HEAD:same.txt'), 'changed');
+});

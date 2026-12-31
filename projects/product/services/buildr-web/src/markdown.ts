@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { bareUrl, mathExtensions, renderFormula } from '../../buildr-harness-web/src/workbench-model.ts';
 import { Lexer, Marked } from 'marked';
 import { decodeHTML } from 'entities';
 import { markdownDestination } from './lib/markdownDestination.ts';
@@ -15,6 +16,7 @@ export type MarkdownRenderOptions = {
   allowRelativeLinks?: boolean;
   /** Only callers with a source-checked opener may enable absolute file references. */
   allowAbsoluteFileLinks?: boolean;
+  blockedLinkDisplay?: 'diagnostic' | 'label';
   /** Explicit task source for retained conversations; null means there is no task workspace. */
   taskLinkPathname?: string | null;
   /** When true with allowRelativeLinks, relative href may include `..` segments (still sanitized by consumer / API). */
@@ -49,8 +51,8 @@ function resolveSafeHref(href, { allowRelativeLinks = false, allowParentRelative
     return { href: path, external: false, localFile: true };
   }
 
-  if (!allowRelativeLinks) return { error: '当前视图不允许打开此链接' };
   if (allowAbsoluteFileLinks && (/^\/(?!\/)/.test(value) || /^[a-z]:[\\/]/i.test(value)) && !/[\0\r\n]/.test(value)) return {href:value,external:false,localFile:true};
+  if (!allowRelativeLinks) return { error: '当前视图不允许打开此链接' };
   if (value.startsWith('//')) return { error: '不支持协议相对链接' };
   const citation = /^[^:?#]+:[1-9]\d*(?::[1-9]\d*)?$/.test(value);
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value) && !citation) return { error: '不支持此链接协议' };
@@ -89,11 +91,16 @@ function isHtmlBreak(token) {
   return token?.type === 'html' && HTML_BREAK_TAG.test(token.text || '');
 }
 
-function inlineText(tokens) {
-  return tokens.map(token => token.tokens ? inlineText(token.tokens) : token.type === 'br' || isHtmlBreak(token) ? '' : ['codespan', 'html'].includes(token.type) ? token.text : decodeHTML(token.text || '')).join('');
+function inlineText(tokens, lineBreak = '') {
+  return tokens.map(token => token.tokens ? inlineText(token.tokens, lineBreak) : token.type === 'br' || isHtmlBreak(token) ? lineBreak : ['codespan', 'html'].includes(token.type) ? token.text : decodeHTML(token.text || '')).join('');
 }
 
 function linkFallback(doc, tokens, destination, reason, linkOptions) {
+  if (linkOptions.blockedLinkDisplay === 'label') {
+    const label = doc.createDocumentFragment();
+    appendInline(label, tokens, doc, linkOptions);
+    return label;
+  }
   const fallback = doc.createElement('span');
   fallback.className = 'markdown-link-fallback';
   fallback.setAttribute('title', `${reason}：${destination}`);
@@ -112,7 +119,8 @@ function linkFallback(doc, tokens, destination, reason, linkOptions) {
 
 function appendInline(parent, tokens, doc, linkOptions) {
   for (const token of tokens) {
-    if (['strong', 'em', 'del'].includes(token.type)) {
+    if (token.type === 'formula') parent.append(renderFormula(doc, token));
+    else if (['strong', 'em', 'del'].includes(token.type)) {
       const element = doc.createElement(token.type);
       appendInline(element, token.tokens, doc, linkOptions);
       parent.append(element);
@@ -204,8 +212,8 @@ function closesFence(line: string, fence: { marker: string; length: number }) {
 // of emphasis. Adapt only those narrow spellings; code, escapes and all other
 // emphasis remain under the normal Markdown lexer.
 const cjkStrongSpellings = [
-  // Closing punctuation glued to Han text: **保留事项：**较宽
-  /^\*\*(?!\*)([^\s*\\`\n][^*\\`\n]*[，。；：！？、）】》」』])\*\*(?=\p{Script=Han})/u,
+  // Closing punctuation glued to a letter or number: **验证限制：**24 小时
+  /^\*\*(?!\*)([^\s*\\`\n][^*\\`\n]*[，。；：！？、）】》」』])\*\*(?=[\p{L}\p{N}])/u,
   // A quote or bracket glued to the opener: 按**"改了哪个文件"**选组 / 按**（见上）**处理
   /^\*\*(?!\*)(\p{P}(?:[^*\\`\n]*[^\s*\\`\n])?)\*\*(?!\*)/u,
 ];
@@ -224,7 +232,7 @@ function cjkStrongMatch(source: string) {
 // Adapt only that valid spelling; leave all other syntax to its normal lexer.
 const markdownParser = new Marked({
   gfm: true,
-  extensions: [{
+  extensions: [...mathExtensions, {
     name: 'cjkStrong',
     level: 'inline',
     start(source) { return source.indexOf('**'); },
@@ -235,6 +243,7 @@ const markdownParser = new Marked({
     },
   }],
   tokenizer: {
+    url: bareUrl,
     html(source: string) {
       if (HTML_BREAK_LINE.test(source)) return undefined;
       return false;
@@ -262,6 +271,21 @@ const markdownParser = new Marked({
     },
   },
 });
+
+/** A single line of visible text, never a nested link inside a list button. */
+export function markdownSummary(markdown: string): string {
+  function blocks(tokens) {
+    return tokens.map(token => {
+      if (token.type === 'blockquote' || token.type === 'list_item') return blocks(token.tokens);
+      if (token.type === 'list') return blocks(token.items);
+      if (token.type === 'table') return [token.header, ...token.rows].flat().map(cell => inlineText(cell.tokens, ' ')).join(' ');
+      return token.tokens ? inlineText(token.tokens, ' ') : token.text ?? '';
+    }).join(' ');
+  }
+  // A bounded progress preview can end in the middle of a link destination.
+  const source = markdown.replace(/!?\[([^\[\]\n]+)\]\([^\n)]*$/, '$1');
+  return blocks(markdownParser.lexer(source)).replace(/\s+/g, ' ').trim();
+}
 
 /** Counts and displayed anchors use exactly the same parsed headings. */
 export function markdownHeadingCounts(markdown: string, initial: Record<string, number> = {}) {
@@ -463,7 +487,8 @@ function completeCodeFence(token) {
 function appendBlocks(parent, tokens, doc, options, linkOptions, tight = false) {
   for (const token of tokens) {
     if (token.type === 'space' || token.type === 'def') continue;
-    if (token.type === 'code') {
+    if (token.type === 'formula') parent.append(renderFormula(doc, token));
+    else if (token.type === 'code') {
       parent.append(createCodeBlock(token.lang?.split(/\s+/)[0] || '', token.text, doc, options.sourcePath, completeCodeFence(token)));
     } else if (token.type === 'heading') {
       const level = Math.min(Math.max(token.depth + (options.headingOffset || 0), 1), 6);
@@ -540,6 +565,7 @@ export function renderMarkdown(markdown: string, docOrOptions: Document | Markdo
   const linkOptions = {
     allowRelativeLinks: Boolean(options.allowRelativeLinks),
     allowAbsoluteFileLinks: Boolean(options.allowAbsoluteFileLinks),
+    blockedLinkDisplay: options.blockedLinkDisplay,
     allowParentRelativeLinks: Boolean(options.allowParentRelativeLinks),
     imageResolver: options.imageResolver,
     imageSignal: options.imageSignal,

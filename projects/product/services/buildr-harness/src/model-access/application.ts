@@ -1,3 +1,5 @@
+import { withoutTools, restrictedResponse } from './restricted-responses.ts';
+import { openAIBaseModelId, openAIModelOffering } from './providers/openai-api-models.ts';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { mkdir, chmod, lstat, readFile, rename, rm, writeFile, unlink } from 'node:fs/promises';
@@ -5,11 +7,11 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { lstatSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { ModelAccessError, type CatalogModel, type CustomProviderConfig, type CustomProviderConfigureInput, type CustomProviderDiscoveryInput, type CustomProviderDiscoveryResult, type ModelAccessOptions, type ModelAccountAddInput, type ModelAccountView, type ModelGatewayLease, type ModelLeaseInput, type ModelOffering, type ModelProvider, type ModelProviderObservation, type ModelProviderRuntime, type ModelProtocol, type ProtocolJson } from './contracts.ts';
-import { effectiveModel, modelContextLimit, selectedOffering, modelConfiguration, modelLeaseIdentity } from './model-preferences.ts';
+import { effectiveModel, modelContextLimit, selectedOffering, compatibleLeaseConfigurations, modelConfiguration, modelLeaseIdentity } from './model-preferences.ts';
 import type {ModelPreference,ModelPreferenceUpdate} from './contracts.ts';
 import { customProtocolLabel, normalizeCustomBaseUrl, normalizeCustomConfiguration, normalizeCustomLabel, normalizeCustomProtocol } from './providers/custom.ts';
 import { translateRequest, translateResponse, type OpaqueReasoning } from './protocols.ts';
-import { modelFailure, upstreamFailure } from './errors.ts';
+import { generationFailure, modelFailure, upstreamFailure } from './errors.ts';
 import { modelQuotaFailure } from './quota.ts';
 import {guardToolArgumentStream} from './tool-stream-guard.ts';
 import { executorCompatibilityForSource, sourceCompatibility } from '../domain/model-policy.ts';
@@ -45,7 +47,13 @@ const selectionModels = (models: ModelOffering[]) => models.map(model => ({
 })).sort(byId);
 function conflict(actual: string, expected: string | undefined) { if (expected !== undefined && expected !== actual) throw new ModelAccessError('model_revision_conflict', '模型供应商已变化，请刷新后重试。'); }
 interface Stored { version: 1; accounts: ModelAccountView[]; preferences?:Record<string,Record<string,ModelPreference>>; removedProviders?:string[] }
-interface LeaseRecord { view: ModelGatewayLease; input: ModelLeaseInput; tokenHash: string; requests: Map<AbortController,string>; toolSignatures?: Map<string,string>; cancelledRun?:string; streamFailure?:{code:string;message:string;runId:string} }
+export type GenerationUsage = { sessionCache?: import('../domain/cache-usage.ts').SessionCache | null; nativeReusedBytes?:number; timings?:import('../contracts.ts').TurnTimings; input?:number; output?:number; cached?:number; reusedBytes?:number; reset?:boolean };
+type GenerationInput = ModelLeaseInput & { imageDataUrl?: string; imageDataUrls?: string[]; prompt: string; signal: AbortSignal; reasoningEffort?: string; onUsage?:(usage:GenerationUsage)=>void };
+type TurnTimings = import('../contracts.ts').TurnTimings;
+interface LeaseRecord {
+  usage?: { run: string; record: (value: unknown) => void };
+  sample?: { run: string; start: number; timings: TurnTimings };
+  view: ModelGatewayLease; input: ModelLeaseInput; tokenHash: string; requests: Map<AbortController,string>; toolSignatures?: Map<string,string>; cancelledRun?:string; streamFailure?:{code:string;message:string;runId:string} }
 
 /** Owns metadata and local routes. Upstream credentials stay inside provider runtimes. */
 export class ModelAccessApplication {
@@ -111,6 +119,16 @@ export class ModelAccessApplication {
           delete view.connectionId;
           view.status = 'not-authenticated'; view.models = []; delete view.quota; delete view.accountLabel; delete view.observedAt; delete view.loginAttempt;
           row.revision = randomUUID(); migrated = true;
+        }
+        // Older API lists cached Astra as an unknown text-only model. Preferences
+        // are applied separately, after the provider facts have been restored.
+        if (!this.metadataReadOnly && view.provider === 'openai') {
+          for (const model of view.models) {
+            if (model.images || openAIBaseModelId(model.id) !== 'gpt-6.3-astra') continue;
+            Object.assign(model, openAIModelOffering(model.id, model.label));
+            view.revision = randomUUID();
+            migrated = true;
+          }
         }
         if(view.sourceEnabled!==undefined&&typeof view.sourceEnabled!=='boolean')throw new Error('invalid-source-preference');
         if(view.custom!==undefined){try{view.custom=normalizeCustomConfiguration(view.custom);}catch{throw new Error('invalid-custom-config');}}
@@ -837,7 +855,10 @@ export class ModelAccessApplication {
     if (account.models.some(model => model.id === modelId)) return undefined;
     return this.providers.get(account.provider)?.legacyModelVariant?.(modelId);
   }
-  async createLease(input: ModelLeaseInput): Promise<ModelGatewayLease> {
+  async createLease(input: ModelLeaseInput, timings?: TurnTimings, record?: (value: unknown) => void): Promise<ModelGatewayLease> {
+    // Internal observation, never a wire field on a caller-supplied lease.
+    const usage = record && { run: input.runId, record };
+    const sample = timings && { run: input.runId, start: performance.now(), timings };
     await this.ready; const account = this.current(input.accountId);
     if(account.sourceEnabled===false)throw new ModelAccessError('model_source_disabled','所选模型来源已停用，请重新启用或选择其他来源。');
     conflict(account.revision,input.expectedRevision);
@@ -860,33 +881,55 @@ export class ModelAccessApplication {
     }
     const model = this.view(account).models.find(model => model.id === this.resolveModelAlias(input.accountId, input.modelId));
     if(model?.enabled===false)throw new ModelAccessError('model_disabled','所选模型已停用，请重新选择。');
-    const offering=model?selectedOffering(model,input.serviceTier):undefined; if (!offering) throw new ModelAccessError('model_unavailable', '所选模型不在账号当前目录中。');
+    if (!model) throw new ModelAccessError('model_unavailable', '所选模型不在账号当前目录中。');
+    const offering = selectedOffering(model,input.serviceTier);
     const quotaFailure = modelQuotaFailure(account, offering, Date.parse(this.now)); if (quotaFailure) throw quotaFailure;
-    const identity = modelLeaseIdentity(account.id,account.identity,input.modelId,input.conversationId,input.agentId,modelConfiguration(offering,input.serviceTier));
-    const existing = this.leasesByIdentity.get(identity); if (existing) { this.updateRun(identity,input.runId); existing.input.reasoningEffort = input.reasoningEffort; return structuredClone(existing.view); }
+    const configuration = input.leaseConfiguration ?? modelConfiguration(model, input.serviceTier);
+    if (input.leaseConfiguration !== undefined && !compatibleLeaseConfigurations(model, input.serviceTier).includes(configuration))
+      throw new ModelAccessError('model_binding_mismatch','模型档位与原会话能力不兼容。',409);
+    const identity = modelLeaseIdentity(account.id,account.identity,input.modelId,input.conversationId,input.agentId,input.textOnly ? 'text-only:'+configuration : configuration);
+    const existing = this.leasesByIdentity.get(identity);
+    if (existing) {
+      this.updateRun(identity,input.runId);
+      existing.sample = sample;
+      existing.usage = usage;
+      existing.input.promptCacheKey = input.promptCacheKey;
+      existing.input.reasoningEffort = input.reasoningEffort;
+      existing.input.serviceTier = input.serviceTier;
+      existing.view.offering = structuredClone(offering);
+      return structuredClone(existing.view);
+    }
     const baseUrl = await this.start(), token = randomBytes(32).toString('base64url'); await this.encryptionKey();
     const view: ModelGatewayLease = { identity, baseUrl: baseUrl + '/v1', apiKey: token, model: `buildr-${identity.slice(0,32)}`, offering: structuredClone(offering), accountId: account.id, accountLabel: account.accountLabel || account.label, provider: account.provider };
-    const lease: LeaseRecord = { view, input: { ...input, expectedIdentity: account.identity }, tokenHash: digest(token), requests: new Map() }; this.leasesByToken.set(lease.tokenHash,lease); this.leasesByIdentity.set(identity,lease); return structuredClone(view);
+    const lease: LeaseRecord = { sample, usage, view, input: { ...input, expectedIdentity: account.identity }, tokenHash: digest(token), requests: new Map() }; this.leasesByToken.set(lease.tokenHash,lease); this.leasesByIdentity.set(identity,lease); return structuredClone(view);
   }
-  async generate(input: ModelLeaseInput & { prompt: string; signal: AbortSignal; reasoningEffort?: string }): Promise<string> {
+  async generate(input: GenerationInput): Promise<string> {
     input.signal.throwIfAborted();
-    const lease = await this.createLease(input);
+    const timings: TurnTimings = {};
+    const lease = await this.createLease(input, input.onUsage ? timings : undefined);
     try {
       input.signal.throwIfAborted();
       const efforts = lease.offering.reasoningEfforts;
-      const ranks: Record<string, number> = {off:0,none:0,disabled:0,minimal:1,low:2,medium:3,high:4,xhigh:5,max:6,ultra:7};
+      const ranks: Record<string, number> = {off:0,none:0,disabled:0,minimal:1,low:2,medium:3,high:4,xhigh:5,max:6,ultra:7,persistent:8};
       if (input.reasoningEffort !== undefined && !efforts?.some(value => value.id === input.reasoningEffort)) {
         throw new ModelAccessError('model_reasoning_effort_invalid', '所选推理强度不适用于当前模型与服务档位，请重新选择。', 400);
       }
       const effort = input.reasoningEffort ?? (efforts?.length && efforts.every(value => ranks[value.id] !== undefined)
         ? [...efforts].sort((a,b) => ranks[a.id]! - ranks[b.id]!)[0]?.id : undefined);
+      const images = input.imageDataUrls ?? (input.imageDataUrl === undefined ? [] : [input.imageDataUrl]);
+      if (!Array.isArray(images) || images.length > 20 || images.reduce((sum,url)=>sum+(typeof url === 'string' ? url.length : 0),0)> 32 * 1024 * 1024 || (input.imageDataUrls && input.imageDataUrl !== undefined) ||
+          images.some(image => !lease.offering.images || typeof image !== 'string' || image.length > 5592450 ||
+            !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image))) {
+        throw new ModelAccessError('model_image_invalid', '请检查图片格式或改用支持图片的模型。', 400);
+      }
+      const content = images.length ? [{type:'text',text:input.prompt}, ...images.map(url => ({type:'image_url',image_url:{url}}))] : input.prompt;
       const response = await fetch(lease.baseUrl + '/chat/completions', {
         method: 'POST', signal: input.signal,
         headers: {'Content-Type':'application/json',Authorization:'Bearer ' + lease.apiKey},
-        body: JSON.stringify({model:lease.model,stream:false,messages:[{role:'user',content:input.prompt}],tools:[],
+        body: JSON.stringify({model:lease.model,stream:false,messages:[{role:'user',content}],tools:[],
           max_tokens: Math.min(4096, lease.offering.maxOutputTokens ?? 4096), ...(effort ? {reasoning_effort:effort} : {})}),
       });
-      if (!response.ok) { await response.body?.cancel(); throw new ModelAccessError('model_generation_failed','模型生成未完成，请检查账号与额度。',502); }
+      if (!response.ok) { await response.body?.cancel(); throw generationFailure(response.status, response.headers.get('x-buildr-model-failure')); }
       if (!response.body) throw new ModelAccessError('model_response_empty','模型返回空响应。',502);
       const reader=response.body.getReader(); const chunks: Uint8Array[]=[]; let size=0;
       try { while(true){ input.signal.throwIfAborted(); const part=await reader.read(); if(part.done)break;size+=part.value.length;
@@ -898,6 +941,10 @@ export class ModelAccessApplication {
       if (result?.choices?.length !== 1 || message?.tool_calls?.length || message?.function_call || result.choices[0].finish_reason === 'length' || typeof message?.content !== 'string' || !message.content.trim()) {
         throw new ModelAccessError('model_generation_output_invalid','模型未返回完整的纯文本结果。',502);
       }
+      const tokens=result.usage?.prompt_tokens, output=result.usage?.completion_tokens, cached=result.usage?.prompt_tokens_details?.cached_tokens;
+      try { input.onUsage?.({timings,input:Number.isSafeInteger(tokens)&&tokens>0?tokens:undefined,
+        output:Number.isSafeInteger(output)&&output>=0?output:undefined,
+        cached:Number.isSafeInteger(cached)&&cached>=0&&cached<=tokens?cached:undefined}); } catch { /* telemetry cannot invalidate an answer */ }
       return message.content;
     } finally { this.release(lease.identity); }
   }
@@ -930,6 +977,7 @@ export class ModelAccessApplication {
   private async body(req: IncomingMessage): Promise<ProtocolJson> { const chunks: Buffer[] = []; let size = 0; for await (const chunk of req) { const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); size += value.length; if (size > 64 * 1024 * 1024) throw new ModelAccessError('model_request_too_large','模型输入超过本机限制。',413); chunks.push(value); } try { const value: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('object'); return value as ProtocolJson; } catch { throw new ModelAccessError('model_request_invalid','模型请求不是有效 JSON 对象。',400); } }
   private json(res: ServerResponse, status: number, value: unknown) { res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'}); res.end(JSON.stringify(value)); }
   private async handle(req: IncomingMessage,res: ServerResponse) {
+    const arrived = performance.now();
     const controller = new AbortController(),upstreamController=new AbortController(); let lease: LeaseRecord | undefined;
     let phase = 'request', requestId: string | undefined, upstreamHttpStatus: number | undefined;
     let diagnostic: Record<string, unknown> | undefined;
@@ -951,27 +999,44 @@ export class ModelAccessApplication {
       if (req.method === 'GET' && (pathname === '/v1/models' || pathname === '/models')) { this.json(res,200,{object:'list',data:[{id:lease.view.model,object:'model',owned_by:account.provider}]}); return; }
       const protocols: Record<string,ModelProtocol> = {'/v1/responses':'responses','/v1/chat/completions':'chat-completions','/v1/messages':'anthropic-messages'};
       const protocol = protocols[pathname]; if (req.method !== 'POST' || !protocol) throw new ModelAccessError('model_route_missing','模型接口不存在。',404);
+      const binding={...lease.input}, offering=lease.view.offering;
       const body = await this.body(req); if (body.model !== lease.view.model) throw new ModelAccessError('model_binding_mismatch','本机凭据不允许调用所请求的模型。',403);
-      if(lease.cancelledRun===lease.input.runId)throw new ModelAccessError('model_run_stopped','本轮已停止，不再发出模型请求。',409);
-      const binding={...lease.input};lease.requests.set(controller,binding.runId);
+      if(binding.runId!==lease.input.runId || lease.cancelledRun===binding.runId)throw new ModelAccessError('model_run_stopped','本轮已停止，不再发出模型请求。',409);
+      lease.requests.set(controller,binding.runId);
+      // Consume at most one sample. A late stream retains its original target.
+      const sample = lease.sample?.run === binding.runId ? lease.sample : undefined;
+      const usage = lease.usage?.run === binding.runId ? lease.usage : undefined;
+      const timings = sample?.timings;
+      if (sample) {
+        delete lease.sample;
+        sample.timings.gatewayArrivalMs = Math.round(arrived - sample.start);
+      }
       const runtime = await this.runtime(account.id), opaque = this.opaque(await this.encryptionKey(),lease.view.identity);
       const upstreamProtocol = runtime.protocolForModel?.(binding.modelId) ?? runtime.protocol;
       if (upstreamProtocol === 'gemini') opaque.toolSignatures = lease.toolSignatures ??= new Map();
       controller.signal.throwIfAborted();
-      const quotaFailure = modelQuotaFailure(account, lease.view.offering, Date.parse(this.now)); if (quotaFailure) throw quotaFailure;
+      const quotaFailure = modelQuotaFailure(account, offering, Date.parse(this.now)); if (quotaFailure) throw quotaFailure;
       requestId = randomUUID();
       diagnostic = {provider:account.provider,conversationId:binding.conversationId,runId:binding.runId};
       phase = 'request-translation';
       const translated = translateRequest(body,protocol,upstreamProtocol,opaque); translated.model = binding.modelId;
+      if (binding.textOnly) {
+        if (protocol !== 'responses' || upstreamProtocol !== 'responses') throw new ModelAccessError('model_restricted_protocol','受限会话协议不匹配。',409);
+        withoutTools(translated);
+      }
       // Capability ceiling only: leave native output defaults and context budgeting intact.
-      const limit=lease.view.offering.maxOutputTokens;
+      const limit=offering.maxOutputTokens;
       if(limit)for(const key of ['max_tokens','max_completion_tokens','max_output_tokens'])if(typeof translated[key]==='number'&&translated[key]>limit)translated[key]=limit;
       delete translated.service_tier;if(binding.serviceTier)translated.service_tier=binding.serviceTier;
       if (upstreamProtocol === 'chat-completions' && Array.isArray(translated.messages)) {
         diagnostic.toolResultCount = translated.messages.filter(message => object(message).role === 'tool').length;
       }
       phase = 'provider-request';
-      const upstream = await runtime.infer({body:translated,modelId:binding.modelId,providerIdentity:binding.expectedIdentity,reasoningEffort:binding.reasoningEffort,signal:AbortSignal.any([controller.signal,upstreamController.signal]),context:{accountId:account.id,agentId:binding.agentId,conversationId:binding.conversationId,runId:binding.runId,requestId}});
+      const sent = performance.now();
+      if (timings) timings.gatewayReadyMs = Math.round(sent - arrived);
+      const upstream = await runtime.infer({body:translated,modelId:binding.modelId,providerIdentity:binding.expectedIdentity,reasoningEffort:binding.reasoningEffort,signal:AbortSignal.any([controller.signal,upstreamController.signal]),context:{accountId:account.id,agentId:binding.agentId,conversationId:binding.conversationId,runId:binding.runId,requestId,...(binding.promptCacheKey ? {promptCacheKey:binding.promptCacheKey} : {})}});
+      // Some adapters return headers, others aggregate a complete response.
+      if (timings) timings.providerReturnMs = Math.round(performance.now() - sent);
       upstreamHttpStatus = upstream.status;
       phase = 'provider-response';
       if (!upstream.ok) {
@@ -982,9 +1047,21 @@ export class ModelAccessApplication {
         let detail: unknown; try { if (size <= 8192) detail = object(JSON.parse(body)).error; } catch { /* Non-JSON error bodies stay private. */ }
         throw upstreamFailure(detail, upstream.status);
       }
-      const guarded=guardToolArgumentStream(upstream,upstreamProtocol,error=>{lease!.streamFailure={...modelFailure(error),runId:binding.runId};upstreamController.abort();});
+      const source = binding.textOnly ? restrictedResponse(upstream, this.providers.get(account.provider)?.transportMetadata,
+        {
+          firstText() { if (timings) timings.providerFirstTextMs ??= Math.round(performance.now() - sent); },
+          completed(tokens) {
+            if (timings) timings.gatewayMs ??= Math.round(performance.now() - arrived);
+            usage?.record(tokens);
+          },
+        }) : upstream;
+      const guarded = guardToolArgumentStream(source, upstreamProtocol, error => {
+        if (binding.textOnly) reportFailure(error, 'restricted-stream');
+        lease!.streamFailure = { ...modelFailure(error), runId: binding.runId };
+        upstreamController.abort();
+      });
       phase = 'response-translation';
-      const response = await translateResponse(guarded,upstreamProtocol,protocol,{model:lease.view.model,stream:body.stream===true,request:body,opaque,signal:controller.signal,onStreamError:error=>reportFailure(error,'response-stream')});
+      const response = await translateResponse(guarded,upstreamProtocol,protocol,{reportCache:typeof (binding as GenerationInput).onUsage==='function',model:lease.view.model,stream:body.stream===true,request:body,opaque,signal:controller.signal,onStreamError:error=>reportFailure(error,'response-stream')});
       if (!response.body) throw new ModelAccessError('model_response_empty','模型服务返回空响应。',502);
       res.writeHead(response.status,{'Content-Type':response.headers.get('content-type') || 'application/json','Cache-Control':'no-store'});
       const reader = response.body.getReader();
@@ -995,7 +1072,11 @@ export class ModelAccessApplication {
         ?setInterval(()=>{if(betweenFrames&&!controller.signal.aborted&&!res.destroyed&&!res.writableEnded&&!res.writableNeedDrain)res.write('event: ping\ndata: {"type":"ping"}\n\n');},10000):undefined;
       heartbeat?.unref();
       try { while (!controller.signal.aborted) {
-        const chunk = await reader.read(); if (chunk.done) break;
+        const chunk = await reader.read();
+        if (chunk.done) {
+          if (timings && !binding.textOnly && !controller.signal.aborted) timings.gatewayMs = Math.round(performance.now() - arrived);
+          break;
+        }
         // HTTP chunks can end inside a JSON token. A ping is safe only after
         // an SSE frame delimiter; keep only the bounded byte suffix.
         frameTail=(frameTail+Buffer.from(chunk.value.subarray(-4)).toString('latin1')).slice(-4);
@@ -1005,6 +1086,8 @@ export class ModelAccessApplication {
       finally { clearInterval(heartbeat);if (controller.signal.aborted) await reader.cancel().catch(()=>{}); if (!res.destroyed && !res.writableEnded) res.end(); reader.releaseLock(); }
     } catch (error) {
       reportFailure(error);
+      if (!res.headersSent && !res.destroyed && error instanceof ModelAccessError && error.code === 'model_quota_exhausted')
+        res.setHeader('x-buildr-model-failure', error.code);
       if (!res.headersSent && !res.destroyed) { this.json(res,error instanceof ModelAccessError ? error.status : 502,{error:modelFailure(error)}); }
       else if (!res.destroyed) res.destroy();
     } finally {
@@ -1040,8 +1123,8 @@ export function createModelAccess(options: ModelAccessOptions) {
     catalog: { list: () => application.catalog() },
     activity: () => application.activity(),
     freezeMetadata: (value = true) => application.freezeMetadata(value),
-    generate: (input: ModelLeaseInput & {prompt:string;signal:AbortSignal;reasoningEffort?:string}) => application.generate(input),
-    leases: { rebindReasoning:(from:string,to:string,value:string)=>application.rebindReasoning(from,to,value), stopRun:(conversationId:string,runId:string)=>application.stopRun(conversationId,runId), streamFailure:(conversationId:string,runId:string)=>application.streamFailure(conversationId,runId), hasActiveRequests:(identity:string)=>application.hasActiveRequests(identity), create: (input:ModelLeaseInput) => application.createLease(input), release: (identity:string) => application.release(identity), updateRun:(identity:string,runId:string)=>application.updateRun(identity,runId) },
+    generate: (input: GenerationInput) => application.generate(input),
+    leases: { rebindReasoning:(from:string,to:string,value:string)=>application.rebindReasoning(from,to,value), stopRun:(conversationId:string,runId:string)=>application.stopRun(conversationId,runId), streamFailure:(conversationId:string,runId:string)=>application.streamFailure(conversationId,runId), hasActiveRequests:(identity:string)=>application.hasActiveRequests(identity), create: (input:ModelLeaseInput, timings?:TurnTimings, record?:(value:unknown)=>void) => application.createLease(input,timings,record), release: (identity:string) => application.release(identity), updateRun:(identity:string,runId:string)=>application.updateRun(identity,runId) },
     releaseIdleRuntimes: () => application.releaseIdleRuntimes(),
     close: () => application.close(),
   };

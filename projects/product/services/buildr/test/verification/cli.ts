@@ -11,7 +11,7 @@ import { estimateVerificationPlan } from './planner.ts';
 import { createVerificationPlan, budgetRelatedVerificationPlan } from './planner.ts';
 import { executePlan, localExecutionStep } from './plan-runner.ts';
 import { resolveVerificationExecutionProfile, verificationSteps } from './registry.ts';
-import { collectVerificationSourceIdentity, createVerificationEvidencePaths, writeVerificationTimingEvidence } from './timing/evidence.ts';
+import { collectVerificationSourceIdentity, createVerificationEvidencePaths, finishVerificationOutput, writeVerificationTimingEvidence } from './timing/evidence.ts';
 import { createIsolatedWorkspaceState } from '../../tools/development/isolated-workspace-state.ts';
 
 const productRoot = path.resolve(import.meta.dirname, '../..');
@@ -262,12 +262,15 @@ async function runVerification(args: string[], signal: AbortSignal) {
   const conclusion = failedCount ? 'not-passed' : gaps.length || notRunCount || !execution.passed ? 'incomplete' : 'passed';
   Object.assign(coverage, { conclusion, failedCount, evidenceInvalidatedCount, notRunCount });
   const passed = conclusion === 'passed';
-  writeVerificationTimingEvidence({ ...evidence, kind: request.mode, source, coverage,
+  const summary = writeVerificationTimingEvidence({ ...evidence, kind: request.mode, source, coverage,
     status: passed ? 'passed' : 'failed', results: execution.results, timings: { ...execution.timings, selectionMs: startedAt - invocationStartedAt, totalMs: Date.now() - invocationStartedAt }, contextLifecycle: execution.contextLifecycle,
     startedAt: invocationStartedAt, finishedAt: Date.now(), diagnosticsDirectory: evidence.diagnosticsOutput, prefix: 'verify',
     stream: process.stdout, errorStream: process.stderr, executionProfile });
   process.stdout.write(`Verification ${conclusion}${plan.selectionBudget ? ' (targeted, not full coverage)' : ''}: selected=${coverage.selectedCount} executed=${coverage.executedCount} reused=${coverage.reusedCount} failed=${failedCount} unavailable=${coverage.unavailableCount} not-run=${notRunCount} gaps=${gaps.length}.\n`);
   if (evidenceInvalidatedCount) process.stdout.write(`[verify] ${evidenceInvalidatedCount} successful child checks lost current evidence; see source drift and cleanup diagnostics.\n`);
+  const cleanup = finishVerificationOutput(summary, evidence);
+  if (cleanup === 'cleaned') process.stdout.write('[verify] transient evidence consumed and cleaned; set BUILDR_TIMING_OUTPUT to retain a summary.\n');
+  if (cleanup === 'deferred') process.stderr.write('[verify] transient evidence cleanup deferred; verification outcome unchanged.\n');
   return passed ? 0 : 1;
 
 }

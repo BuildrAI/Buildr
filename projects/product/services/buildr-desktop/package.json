@@ -1,0 +1,25 @@
+{
+  "name": "@buildr-ai/buildr-desktop",
+  "productName": "Buildr Dev",
+  "private": true,
+  "type": "module",
+  "version": "0.1.3",
+  "scripts": {
+    "build": "node build.ts",
+    "package:dmg": "npm --prefix ../buildr run build:web && node package-app.ts --dmg",
+    "package:dmg:both": "npm --prefix ../buildr run build:web && node package-app.ts --dmg --arch=arm64 && node package-app.ts --dmg --arch=x64",
+    "package:app": "npm --prefix ../buildr run build:web && node package-app.ts",
+    "dev": "node build.ts --open",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "package:windows": "npm --prefix ../buildr run build:web && node package-app.ts --windows",
+    "package:desktop": "npm --prefix ../buildr run build:web && node package-app.ts --dmg --arch=arm64 && node package-app.ts --dmg --arch=x64 && node package-app.ts --windows"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "electron": "42.11.16",
+    "esbuild": "0.28.2",
+    "npm": "11.19.0",
+    "typescript": "7.0.2"
+  }
+}

@@ -8,7 +8,7 @@ const chat = {
   entries: [{id:'u',sequence:1,kind:'message',role:'user',text:'要求'}, {id:'a',sequence:2,kind:'message',role:'assistant',text:'结果'}],
   requests: [], run: {id:'run',participantId:'p',generation:'g',status:'completed',permissionMode:'full-access',model:'model',tools:[],updatedAt:'before',contextUsage:{usedTokens:1}},
 };
-const background = () => ({...structuredClone(chat), revision:'r2',title:'新标题',titleState:{status:'generated'},updatedAt:'after',activity:{version:2,seenThrough:2},run:{...structuredClone(chat.run),updatedAt:'after',contextUsage:{usedTokens:100}}});
+const background = () => ({...structuredClone(chat), revision:'r2',sessionCache:{input:100,cached:60},title:'新标题',titleState:{status:'generated'},updatedAt:'after',activity:{version:2,seenThrough:2},run:{...structuredClone(chat.run),updatedAt:'after',contextUsage:{usedTokens:100}}});
 const conflict = (code='agent_revision_conflict') => Object.assign(new Error('内容已变化，请刷新后重试。'), {status:409,code});
 
 test('重新准备必须保留模型来源版本与实际发送设置，不能借后台版本变化更换配置',()=>{

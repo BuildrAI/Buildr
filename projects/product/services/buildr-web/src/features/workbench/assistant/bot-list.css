@@ -1,0 +1,108 @@
+.bot-directory {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  min-width: 0;
+  background: var(--soft-surface, #fff);
+  padding-block: 4px;
+}
+.bot-directory .ac-history-groups-heading {
+  margin: 0 0 4px;
+}
+.bot-directory-rows {
+  position: relative;
+  overflow: auto;
+  max-height: 32vh;
+}
+.bot-directory-rows .ac-pinned-surface {
+  position: static;
+  width: 100%;
+  padding: 7px 9px;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 500;
+  text-align: left;
+}
+.bot-directory-rows .ac-pinned-surface:is(:hover, [aria-pressed='true']) {
+  background: var(--soft-primary-bg, #eaf5ef);
+  color: var(--soft-primary, #166944);
+}
+.bot-directory-rows .ac-pinned-surface:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.bot-directory-rows small {
+  color: var(--soft-muted);
+  white-space: nowrap;
+}
+.bot-directory-name {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bot-directory-status {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+}
+.bot-directory .ac-history-groups-heading .bot-directory-retry {
+  color: #995209;
+  margin-inline-start: auto;
+}
+.bot-directory-dot {
+  width: 8px;
+  height: 8px;
+  align-self: center;
+  margin-inline-start: auto;
+  border-radius: 50%;
+  background: #347de2;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bot-directory-dot.is-new { animation: bot-dot-pulse 550ms ease-in-out 2; }
+}
+@keyframes bot-dot-pulse {
+  50% { transform: scale(1.3); }
+}
+.ac-history-body[data-split] .bot-directory {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 0 1 auto;
+  max-height: 50%;
+}
+.ac-history-body[data-split='closed'] .bot-directory { max-height: none; flex: 1; }
+.bot-directory .bot-directory-rows { max-height: none; }
+.bot-directory-entry {
+  position: relative;
+  --toggle-width: 32px;
+}
+.bot-directory-entry .ac-pinned-surface {
+  padding-inline-end: var(--toggle-width);
+}
+.bot-directory-toggle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: var(--toggle-width);
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--soft-muted);
+  font-size: var(--font-size-meta);
+  cursor: pointer;
+  padding: 0;
+  outline-offset: -3px;
+}
+.bot-directory-toggle:is(:hover, :focus-visible) {
+  color: var(--soft-primary);
+  background: var(--soft-primary-bg, #eaf5ef);
+}
+.bot-directory-rows .bot-directory-child {
+  width: calc(100% - 17px);
+  margin-inline-start: 17px;
+}

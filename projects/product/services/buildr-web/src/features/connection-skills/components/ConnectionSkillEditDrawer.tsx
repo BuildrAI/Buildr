@@ -12,10 +12,10 @@ import { ConnectionTeamForm } from './ConnectionTeamForm';
 import { ConnectionSavedPersonalSecrets } from './ConnectionSavedPersonalSecrets';
 import { ConnectionBrowserAuthorization } from './ConnectionBrowserAuthorization';
 
-type Props = { instance?: ConnectionInstance; definitions: CatalogEntry[]; client: ConnectionSkillsClient; onClose(): void; onSaved(saved: ConnectionInstance): void };
+type Props = { instance?: ConnectionInstance; definitions: CatalogEntry[]; client: ConnectionSkillsClient; onClose(): void; onTeamSaved(message?: string): void; onSaved(saved: ConnectionInstance): void };
 
-export function ConnectionSkillEditDrawer({ instance: initial, definitions, client, onClose, onSaved }: Props) {
-  const editor = useConnectionSkillEditor({ instance: initial, definitions, client, onSaved, onTeamSaved: onClose });
+export function ConnectionSkillEditDrawer({ instance: initial, definitions, client, onClose, onTeamSaved, onSaved }: Props) {
+  const editor = useConnectionSkillEditor({ instance: initial, definitions, client, onSaved, onTeamSaved });
   const { instance, entry, disabled, ready, personalOnly, personalAllowed, authorizationMethod } = editor;
   const picking = !entry && !instance;
   const authFields = entry?.definition.authentication.fields || [];
@@ -59,7 +59,7 @@ export function ConnectionSkillEditDrawer({ instance: initial, definitions, clie
           {personalOnly && instance?.authentication.personal.present && <Button id="remove-connection-skill-personal" type="link" danger disabled={disabled || !entry || editor.conflict} loading={editor.saving === 'personal'} onClick={() => void editor.savePersonal(true)}>移除本机个人账号</Button>}
         </div> }]} />
         {editor.error && <Alert id="connection-skill-error" type="error" showIcon message={editor.error} description={editor.conflict ? '草稿已保留，请重新读取当前配置并核对后再保存。' : undefined} />}
-        {editor.conflict && <Button id="reread-connection-skill" loading={editor.reading} onClick={() => void editor.reread()}>重新读取当前配置</Button>}
+        {editor.conflict && instance && <Button id="reread-connection-skill" loading={editor.reading} onClick={() => void editor.reread()}>重新读取当前配置</Button>}
       </>}
     </div>
   </DrawerShell>;

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { prepareReadOnlySql } from '../../src/modules/mysql-query/infrastructure/mysql-client.ts';
+import { EventEmitter } from 'node:events';
+import test, { type TestContext } from 'node:test';
+import mysql, { type ConnectionOptions, type QueryOptions } from 'mysql2';
+import { createMySqlClient, MYSQL_QUERY_TIMEOUT_MS, MYSQL_RESULT_BYTES, prepareReadOnlySql } from '../../src/modules/mysql-query/infrastructure/mysql-client.ts';
 
 test('MySQL parses SELECT, CTE, JSON, joins, aggregation, and outer UNION limits', async () => {
   const plain = await prepareReadOnlySql('SELECT id FROM orders_demo.orders WHERE id = 2;');
@@ -85,4 +87,117 @@ test('qualified numeric-looking identifiers keep their original column meaning',
     if (reference === 't.1E+2E') assert.match(result.executedSql, /`t`\.`1E` \+ `2E`/);
     assert.match(result.executedSql, /LIMIT 100$/);
   }
+});
+
+const metadataConfig = { host: 'fixture.invalid', port: 3306, username: 'reader', defaultDatabase: null };
+const metadataCredentials = { password: 'fixture-secret' };
+
+function fakeMetadataDriver(t: TestContext, complete: (command: EventEmitter) => void) {
+  const events: string[] = [];
+  const calls: { kind: string; options: QueryOptions }[] = [];
+  let reportStarted!: () => void;
+  const started = new Promise<void>(resolve => { reportStarted = resolve; });
+  function send(kind: string, options: QueryOptions) {
+    calls.push({ kind, options });
+    events.push(kind);
+    const command = new EventEmitter();
+    queueMicrotask(() => {
+      reportStarted();
+      complete(command);
+    });
+    return command;
+  }
+  t.mock.method(mysql, 'createConnection', (options: ConnectionOptions) => {
+    assert.equal(options.user, metadataConfig.username);
+    assert.equal(options.password, metadataCredentials.password);
+    assert.equal(options.multipleStatements, false);
+    events.push('create');
+    return {
+      promise: () => ({
+        async connect() { events.push('connect'); },
+        async query(sql: string) { events.push(sql); return [[['STRICT_TRANS_TABLES']]]; },
+      }),
+      query: (options: QueryOptions) => send('query', options),
+      execute: (options: QueryOptions) => send('execute', options),
+      destroy: () => { events.push('destroy'); },
+    };
+  });
+  return { events, calls, started };
+}
+
+test('MySQL metadata uses bounded fixed statements and bound names without user SQL session setup', async t => {
+  let rows: unknown[][] = [['orders']];
+  const driver = fakeMetadataDriver(t, command => {
+    for (const row of rows) command.emit('result', row);
+    command.emit('end');
+  });
+  const client = createMySqlClient();
+  assert.deepEqual(await client.databases(metadataConfig, metadataCredentials), ['orders']);
+  const database = "O'Reilly", table = 'quarter`sales';
+  rows = [[table, 'BASE TABLE']];
+  assert.deepEqual(await client.tables(metadataConfig, metadataCredentials, database), [{ name: table, type: 'BASE TABLE' }]);
+  rows = [['id', 'bigint', 'NO', 'PRI', '']];
+  assert.deepEqual(await client.columns(metadataConfig, metadataCredentials, database, table), [{ name: 'id', type: 'bigint', nullable: false, key: 'PRI', comment: '' }]);
+  assert.deepEqual(driver.calls.map(call => call.kind), ['query', 'execute', 'execute']);
+  assert.deepEqual(driver.calls.map(call => call.options.values), [[], [database], [database, table]]);
+  assert.match(driver.calls[1]!.options.sql, /TABLE_SCHEMA = \?/);
+  assert.match(driver.calls[2]!.options.sql, /TABLE_SCHEMA = \? AND TABLE_NAME = \?/);
+  for (const { options } of driver.calls) {
+    assert.ok(!options.sql.includes(database) && !options.sql.includes(table));
+    assert.match(options.sql, /^SELECT \/\*\+ MAX_EXECUTION_TIME\(10000\) \*\//);
+    assert.equal(options.timeout, MYSQL_QUERY_TIMEOUT_MS);
+  }
+  assert.deepEqual(driver.events, [
+    'create', 'connect', 'query', 'destroy',
+    'create', 'connect', 'execute', 'destroy',
+    'create', 'connect', 'execute', 'destroy',
+  ]);
+
+  driver.events.length = 0;
+  rows = [['1']];
+  await client.query(metadataConfig, metadataCredentials, { sql: 'SELECT 1' });
+  assert.deepEqual(driver.events, [
+    'create', 'connect', 'SELECT @@SESSION.sql_mode', 'SET SESSION sql_mode = ?',
+    'SET SESSION MAX_EXECUTION_TIME = 10000', 'START TRANSACTION READ ONLY', 'query', 'ROLLBACK', 'destroy',
+  ]);
+});
+
+test('MySQL metadata preserves permission and size failures', async t => {
+  let complete = (command: EventEmitter) => command.emit('error', Object.assign(new Error('fixture denied'), { code: 'ER_DBACCESS_DENIED_ERROR' }));
+  fakeMetadataDriver(t, command => complete(command));
+  const client = createMySqlClient();
+  const readTables = () => client.tables(metadataConfig, metadataCredentials, 'orders');
+  await assert.rejects(readTables, { code: 'mysql_access_denied', status: 403, details: { scope: 'object' } });
+  complete = command => command.emit('error', Object.assign(new Error('fixture denied'), { code: 'ER_ACCESS_DENIED_ERROR' }));
+  await assert.rejects(readTables, { code: 'mysql_access_denied', status: 403, details: { scope: 'connection' } });
+  complete = command => {
+    for (let row = 0; row < 1001; row++) command.emit('result', [`table_${row}`, 'BASE TABLE']);
+    return command.emit('end');
+  };
+  await assert.rejects(readTables, { code: 'mysql_metadata_too_large', status: 413 });
+  complete = command => command.emit('result', ['a'.repeat(MYSQL_RESULT_BYTES), 'BASE TABLE']);
+  await assert.rejects(readTables, { code: 'mysql_result_too_large', status: 413 });
+});
+
+test('MySQL metadata cancels before connecting and closes an active read on abort', async t => {
+  const driver = fakeMetadataDriver(t, () => {});
+  const client = createMySqlClient();
+  await assert.rejects(client.databases(metadataConfig, metadataCredentials, AbortSignal.abort()), { code: 'mysql_metadata_cancelled', status: 499 });
+  assert.deepEqual(driver.events, []);
+  const controller = new AbortController();
+  const pending = client.databases(metadataConfig, metadataCredentials, controller.signal);
+  await driver.started;
+  controller.abort();
+  await assert.rejects(pending, { code: 'mysql_metadata_cancelled', status: 499 });
+  assert.deepEqual(driver.events, ['create', 'connect', 'query', 'destroy']);
+});
+
+test('MySQL metadata keeps the end-to-end deadline when the server does not respond', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const driver = fakeMetadataDriver(t, () => {});
+  const pending = createMySqlClient().databases(metadataConfig, metadataCredentials);
+  await driver.started;
+  t.mock.timers.tick(MYSQL_QUERY_TIMEOUT_MS);
+  await assert.rejects(pending, { code: 'mysql_query_timeout', status: 504 });
+  assert.equal(driver.events.at(-1), 'destroy');
 });

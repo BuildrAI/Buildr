@@ -57,3 +57,21 @@ test('conversation links open Markdown headings without including the fragment i
  ])assert.deepEqual(conversationFileLink(reference,false),{path});
  assert.deepEqual(conversationFileLink('/a/notes.md#heading',true),{path:'/a/notes.md#heading'});
 });
+
+test('chat viewer targets preserve authored URLs and decode the file component exactly once',async()=>{
+ const {chatFileTarget,localFilePath}=await import('../../src/lib/localFileLink.ts');
+ const url='file:///var/folders/demo/desktop%20%23.html#view';
+ assert.deepEqual(chatFileTarget(url),{url,path:'/var/folders/demo/desktop #.html',kind:'html'});
+ const image='file://localhost/tmp/preview%2520%23.png';
+ assert.deepEqual(chatFileTarget(image),{url:image,path:'/tmp/preview%20#.png',kind:'image'});
+ for(const value of [undefined,'/tmp/desktop.html','file:///tmp/a.md#L4','file:///tmp/b.js#x.html','file:///tmp/open.app','file://host/tmp/preview.png'])assert.equal(chatFileTarget(value),null);
+ for(const value of ['file:////host/preview.png','file:///%2fhost/share.png','file:///tmp/%09.png'])assert.equal(localFilePath(value),null);
+});
+
+test('image extensions and fragments never select the HTML viewer',async()=>{
+ const {chatFileTarget}=await import('../../src/lib/localFileLink.ts');
+ for(const ext of ['PNG','jpg','JPEG','gif','webp','avif','bmp','ico']){
+  assert.equal(chatFileTarget(`file:///tmp/preview.${ext}#fragment.html`).kind,'image');
+ }
+ assert.equal(chatFileTarget('file:///tmp/desktop.HTM#preview.png').kind,'html');
+});

@@ -23,6 +23,9 @@ export function safeDiagnostic(error: unknown): string {
   const messages: Record<string, string> = {
     agent_model_source_authentication_failed:'所选模型来源认证失败，请在模型页核对账号或 API Key；本次请求不会自动重试或切换模型。',
     agent_model_source_changed:'当前登录账号已变化或身份无法确认，旧对话不会在其他账号下继续执行；请重新选择模型。原输入已保留。',
+    agent_model_catalog_empty:'Antigravity 重新检查后仍未返回任何可用模型，本次未发送，请稍后刷新模型列表。',
+    agent_model_catalog_missing:'Antigravity 重新检查后仍缺少模型目录，本次未发送，请稍后刷新模型列表。',
+    agent_model_catalog_invalid:'Antigravity 模型目录格式无法识别，本次未发送，请检查程序版本。',
     antigravity_model_unavailable:'所选模型不在当前 Antigravity 账号的可用模型中，本次模型调用未发出。请刷新账号模型后重新选择；原输入已保留。',
     antigravity_reasoning_unavailable:'当前 Antigravity 模型不支持所选思考深度，本次模型调用未发出。请改选已支持的档位；原输入已保留。',
     antigravity_permission_unavailable:'当前 Antigravity 接入未能应用所选权限模式，本次模型调用未发出；原输入已保留。',
@@ -89,6 +92,7 @@ export interface StoredConnection {
   bindingData?: Record<string, unknown>;
 }
 export interface StoredParticipant {
+  archivedContextId?: string;
   systemPromptVersion?: Pick<import('../contracts.ts').HarnessSystemPrompt,'revision'|'enabled'|'text'>;
   historical?: boolean;
   participationContext?: {id:string; configuredAt:string; instruction:import('../participation-contracts.ts').ParticipationMatch};
@@ -140,6 +144,8 @@ export interface StoredConversation {
     executionRef?: ExecutionRef;
     /** Exact execution whose durable terminal evidence was reconciled, not model text. */
     persistedEnd?: string;
+    /** Native question handles are scoped to this execution, never to the workspace. */
+    closedQuestions?: string[];
     nativeInputItemId?: string;
     accepted: boolean;
     supplement?: boolean;

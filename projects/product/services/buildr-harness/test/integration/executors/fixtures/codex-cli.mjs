@@ -71,6 +71,16 @@ state[childId]={id:childId,cwd:state[p.threadId].cwd,agentNickname:'Independent 
 const dispatch={type:'collabAgentToolCall',id:'spawn',tool:'spawnAgent',senderThreadId:p.threadId,receiverThreadIds:[childId],status:'completed',agentsStates:{[childId]:{status:'running'}},prompt:'Review independently'};
 const wait={...dispatch,id:'wait',tool:'wait',status:'inProgress'};
 active.items.push(dispatch);save();event('item/completed',{threadId:p.threadId,turnId:id,item:dispatch});
+if(workText.includes('[late-child]')){
+  childTurn.status='inProgress';
+  const image={id:'image',type:'imageGeneration',status:'completed',savedPath:path.join(state[p.threadId].cwd,'image.png'),result:'not-for-history'};
+  active.items.push(image);active.status='completed';save();
+  event('item/completed',{threadId:p.threadId,turnId:id,item:image});
+  event('turn/started',{threadId:childId,turn:childTurn});
+  event('turn/completed',{threadId:p.threadId,turn:active});
+  if(!workText.includes('[hold-child]'))setTimeout(()=>{childTurn.status='failed';save();event('turn/completed',{threadId:childId,turn:childTurn});},400);
+  return;
+}
 event('item/started',{threadId:p.threadId,turnId:id,item:wait});
 event('item/completed',{threadId:childId,turnId:childTurn.id,item:childTurn.items[0]});
 const returned={...wait,status:'completed',agentsStates:{[childId]:{status:'completed',message:'Review passed'}}};
@@ -100,9 +110,15 @@ return;
 if(!m.method&&m.id?.startsWith('request-')){if(m.result.answers.color.answers[0]!=='蓝')throw Error('wrong answer');
 const item={id:'command-'+active.id,type:'commandExecution',command:'synthetic command',processId:'native-process-'+active.id};
 active.items.push(item);
-event('thread/tokenUsage/updated',{threadId:active.threadId,tokenUsage:{total:{totalTokens:99999},last:{totalTokens:12000},modelContextWindow:500000}});
+event('thread/tokenUsage/updated',{threadId:active.threadId,tokenUsage:{total:{totalTokens:99999,inputTokens:80000,cachedInputTokens:60000},last:{totalTokens:12000,inputTokens:11000,cachedInputTokens:9000},modelContextWindow:500000}});
 event('item/started',{threadId:active.threadId,turnId:active.id,item});
 return;
+}
+if(m.method==='turn/interrupt'&&m.params.threadId.startsWith('child-')){
+const target=state[m.params.threadId].turns.find(turn=>turn.id===m.params.turnId);
+if(!target||target.status!=='inProgress')throw Error('wrong child turn');
+target.status='interrupted';save();reply(m.id,{});
+event('turn/completed',{threadId:m.params.threadId,turn:target});return;
 }
 if(m.method==='turn/interrupt'){active.status='interrupted';
 save();

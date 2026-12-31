@@ -11,6 +11,7 @@ import {
   inspectGitCheckoutReadIdentityAsync,
   type GitCheckoutIdentityInspection,
 } from './checkout-read-identity.ts';
+import { hasGitInProgressOperation } from './git-in-progress-operations.ts';
 
 const limit = 16 * 1024 * 1024;
 const text = (source: CodeSource, args: string[]) => codeGit(source.location, args).toString('utf8').trim();
@@ -62,7 +63,6 @@ function indexBytes(index: string): Buffer | null {
   } finally { fs.closeSync(fd); }
 }
 
-const operationFiles = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer', 'BISECT_START'];
 function configuredHooks(source: CodeSource) {
   return ['pre-commit','prepare-commit-msg','commit-msg','post-commit'].some(hook => {
     const location = text(source,['rev-parse','--path-format=absolute','--git-path','hooks/'+hook]);
@@ -81,7 +81,7 @@ export function observeLocalGit(source: CodeSource, expected?: string) {
   const config = codeGit(source.location,['config','--null','--list']);
   let branchRef: string | null = null;
   try { branchRef = text(source,['symbolic-ref','-q','HEAD']); } catch { /* Detached HEAD is observable but not a commit target here. */ }
-  const ongoing = operationFiles.some(name => fs.existsSync(path.join(git.gitDir,name))) || state.files.some(file => file.status==='conflicted');
+  const ongoing = hasGitInProgressOperation(git.gitDir) || state.files.some(file => file.status==='conflicted');
   const staged = state.files.filter(file=>file.area==='staged');
   const unsupported = state.truncated ? '变更列表不完整，不能核对写入范围。' : ongoing ? '当前位置有未结束的 Git 操作或冲突。' : null;
   const commitUnavailable = unsupported || (!branchRef?.startsWith('refs/heads/') ? '请选择具名本地分支；当前游离提交保持只读提交。' : null)

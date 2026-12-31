@@ -1,0 +1,272 @@
+import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences.ts';
+import type { Job, Message } from './api';
+export type AssistantWorkbenchTab = 'goals' | 'tasks';
+
+export type AssistantThreadRef = {
+  workspaceId: string;
+  conversationId: string;
+};
+
+export type AssistantViewState = {
+  active: boolean;
+  panelOpen: boolean;
+  tab: AssistantWorkbenchTab;
+  goalId?: string;
+  discussionId?: string;
+  taskId?: string;
+  archive?: boolean;
+  thread?: AssistantThreadRef;
+};
+
+export type AssistantJobRef = {
+  id: string;
+  scope: string;
+  conversation?: string;
+  archived?: boolean;
+};
+
+export const ASSISTANT_DEFAULT_RATIO = 0.46;
+
+export function assistantViewStorageKey(profile: string | null | undefined): string {
+  return 'buildr.assistant.view:' + (profile || 'local');
+}
+
+export function assistantRatioStorageKey(profile: string | null | undefined): string {
+  return 'buildr.assistant.layout.ratio:' + (profile || 'local');
+}
+
+export function defaultAssistantViewState(panelOpen = true): AssistantViewState {
+  return {
+    active: false,
+    panelOpen,
+    tab: 'goals',
+  };
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+}
+
+function parseThread(value: unknown): AssistantThreadRef | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const candidate = value as Record<string, unknown>;
+  const workspaceId = nonEmptyString(candidate.workspaceId);
+  const conversationId = nonEmptyString(candidate.conversationId);
+  return workspaceId && conversationId ? { workspaceId, conversationId } : undefined;
+}
+
+export function parseAssistantViewState(
+  raw: string | null | undefined,
+  fallbackPanelOpen = true,
+): { state: AssistantViewState; persisted: boolean } {
+  if (!raw) return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object') {
+      return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
+    }
+    const tab: AssistantWorkbenchTab = parsed.tab === 'tasks' ? 'tasks' : 'goals';
+    const taskId = nonEmptyString(parsed.taskId);
+    const goalId = nonEmptyString(parsed.goalId);
+    const thread = taskId ? parseThread(parsed.thread) : undefined;
+    return {
+      state: {
+        active: parsed.active === true,
+        panelOpen: typeof parsed.panelOpen === 'boolean' ? parsed.panelOpen : fallbackPanelOpen,
+        tab,
+        ...(nonEmptyString(parsed.discussionId) ? {discussionId:nonEmptyString(parsed.discussionId)} : {}),
+        ...(goalId ? { goalId } : {}),
+        ...(taskId ? { taskId } : {}),
+        ...(parsed.archive === true ? { archive: true } : {}),
+        ...(thread ? { thread } : {}),
+      },
+      persisted: true,
+    };
+  } catch {
+    return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
+  }
+}
+
+export function serializeAssistantViewState(state: AssistantViewState): string {
+  const payload: AssistantViewState = {
+    active: state.active,
+    panelOpen: state.panelOpen,
+    tab: state.tab,
+    ...(state.discussionId && state.discussionId !== 'new' ? {discussionId:state.discussionId} : {}),
+    ...(state.goalId ? { goalId: state.goalId } : {}),
+    ...(state.taskId ? { taskId: state.taskId } : {}),
+    ...(state.archive ? { archive: true } : {}),
+    ...(state.taskId && state.thread ? { thread: state.thread } : {}),
+  };
+  return JSON.stringify(payload);
+}
+
+export function readAssistantViewState(
+  storage: Pick<Storage, 'getItem'> | undefined,
+  profile: string | null | undefined,
+  fallbackPanelOpen = true,
+): { state: AssistantViewState; persisted: boolean } {
+  if (!storage) return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
+  try {
+    return parseAssistantViewState(storage.getItem(assistantViewStorageKey(profile)), fallbackPanelOpen);
+  } catch {
+    return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
+  }
+}
+
+export function writeAssistantViewState(
+  storage: Pick<Storage, 'setItem'> | undefined,
+  profile: string | null | undefined,
+  state: AssistantViewState,
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(assistantViewStorageKey(profile), serializeAssistantViewState(state));
+  } catch {
+    /* Storage may be unavailable or full; in-memory state stays usable. */
+  }
+}
+
+/**
+ * Reconcile a restored task selection once the authoritative job list has loaded.
+ * If the previously opened task no longer exists, stay inside the assistant workbench
+ * on the tasks list rather than leaving the assistant surface.
+ */
+export function reconcileRestoredTaskSelection(
+  state: AssistantViewState,
+  jobs: AssistantJobRef[],
+  jobsLoaded: boolean,
+): { next: AssistantViewState; missingTask: boolean } {
+  if (!jobsLoaded || !state.taskId) return { next: state, missingTask: false };
+  const matched = jobs.find((job) => job.id === state.taskId);
+  if (!matched) {
+    const { taskId: _taskId, thread: _thread, ...rest } = state;
+    return { next: rest, missingTask: true };
+  }
+  const desiredThread = matched.conversation
+    ? { workspaceId: matched.scope, conversationId: matched.conversation }
+    : undefined;
+  const sameThread =
+    desiredThread?.workspaceId === state.thread?.workspaceId &&
+    desiredThread?.conversationId === state.thread?.conversationId;
+  if (sameThread) return { next: state, missingTask: false };
+  const { thread: _old, ...rest } = state;
+  return {
+    next: desiredThread ? { ...rest, thread: desiredThread } : rest,
+    missingTask: false,
+  };
+}
+
+// The assistant snapshot is already in creation order. Activity updates change
+// the contents of a row, not its position in either list.
+export function taskGroups(jobs: Job[], workspace?: string | null) {
+  const active: Job[] = [], archived: Job[] = [];
+  for (const job of jobs) {
+    if (workspace && job.scope !== workspace) continue;
+    (job.archived ? archived : active).push(job);
+  }
+  return { active, archived };
+}
+
+export function goalJobs(jobs: Job[], goal: string) {
+  const rows = jobs.filter(job => job.goal === goal);
+  let latest: Job | undefined;
+  for (const job of rows) {
+    if (!job.archived && (!latest || job.updated > latest.updated)) latest = job;
+  }
+  return { rows, latest };
+}
+
+function hasReviewReply(job: Job) {
+  return job.phase === 'blocked' && !!job.executionCompleted && !!job.summaryMessage &&
+    !!job.conversation && !job.reviewInterrupted && !job.paused && !job.stopping && !job.archived;
+}
+
+export function taskNotice(job: Job) {
+  const actions = taskActions(job);
+  const note = job.conversation && taskNote(job);
+  const paused = job.paused && !job.archived && !job.cancelled && !job.stopping;
+  const completed = job.executionCompleted && !job.archived && !hasReviewReply(job);
+  if (note || paused || completed || actions.recheck) return { actions, note, paused, completed };
+}
+
+// A dispatch note can be the reply itself or its trailing excerpt, not a second diagnostic.
+export function taskNote(job: Job) {
+  if (hasReviewReply(job)) return;
+  const note = job.detail?.trim();
+  if (!note || job.result?.trim().endsWith(note)) return;
+  if (!job.conversation) return note;
+  if (job.stopping || ['blocked', 'unknown', 'cancelled'].includes(job.phase) ||
+      (job.phase === 'waiting' && !job.requests.length)) return note;
+}
+
+// Visibility only. The control endpoint still checks the job version and live conversation.
+export function taskActions(job: Job) {
+  const active = !job.archived && !job.stopping;
+  const manage = active && !job.discussion && !job.cancelled && !job.replacedBy;
+  const follow = manage && job.phase !== 'sending';
+  const ongoing = ['queued', 'running', 'waiting', 'checking'].includes(job.phase);
+  return {
+    recheck: manage && !job.paused && !!job.canRecheck,
+    pause: follow && ongoing && !job.paused,
+    resume: follow && !!job.paused,
+    archive: active && !job.requests.length && ['blocked', 'cancelled', 'delivered', 'restored'].includes(job.phase),
+    cancel: follow && (ongoing || (job.phase === 'blocked' && !job.executionCompleted)),
+  };
+}
+
+export function goalNeedsCheck(jobs: readonly { phase: string; archived?: boolean; cancelled?: boolean; replacedBy?: string; paused?: boolean; stopping?: unknown }[]) {
+  const current = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy);
+  return current.some(j => j.phase === 'blocked' && !j.paused) &&
+    current.every(j => !j.stopping && ['blocked', 'delivered', 'restored'].includes(j.phase));
+}
+
+// The original decision remains actionable. Never substitute a neighbouring reply.
+export function blockedReview(goal: {id: string; revision: number; attention?: {kind: string} | null}, job: Job | undefined, messages: Message[]) {
+  if (goal.attention?.kind !== 'decision' || !job?.executionCompleted || job.phase !== 'blocked' ||
+      !job.summaryMessage || job.goal !== goal.id || job.goalRevision !== goal.revision) return;
+  return messages.find(m => m.id === job.summaryMessage && m.role === 'assistant' &&
+    m.goal === goal.id && m.task === job.id)?.text;
+}
+
+// Requests are a live projection, not additional timeline events.
+export function pendingCards(jobs: Job[]) {
+  const cards = new Map<string, {item: Job; request: Job['requests'][number]}>();
+  for (const item of jobs) {
+    if (item.archived || item.replacedBy || item.cancelled) continue;
+    for (const request of item.requests) {
+      if (request.workspaceId !== item.scope || request.conversationId !== item.conversation) continue;
+      const identity = JSON.stringify([item.id, item.scope, item.conversation, request.runId,
+        request.participantId, request.generation, request.id]);
+      cards.set(identity, {item, request});
+    }
+  }
+  return [...cards].map(([identity, {item, request}]) => ({item, request,
+    key: JSON.stringify([identity, request.kind, request.title, request.description, request.questions, request.options]),
+  }));
+}
+
+// Resolve the thread only from the destination assistant's own jobs snapshot.
+export function sidebarSelection(state: AssistantViewState, discussionId?: string): AssistantViewState {
+  return { ...state, active: true, discussionId };
+}
+
+export function sidebarDisclosure(profile: string, section: string, choices: Map<string, boolean>,
+  remember: (update: (current: Map<string, boolean>) => Map<string, boolean>) => void) {
+  const key = `buildr.sidebar:${encodeURIComponent(profile)}:${section}`;
+  const expanded = choices.get(key) ?? (readOptionalPreference(key) !== 'closed');
+  return { expanded, toggle() {
+    remember(previous => new Map(previous).set(key, !expanded));
+    writeOptionalPreference(key, expanded ? 'closed' : 'open');
+  }};
+}
+
+// Read the workbench opening envelope only; leave the original message intact.
+export function discussionOpening(text: string) {
+  const marker = '\n\n讨论问题：\n';
+  if (!text.startsWith('【Buildr 深度讨论】')) return;
+  const boundary = text.indexOf(marker);
+  if (boundary < 0) return;
+  const body = text.slice(boundary + marker.length);
+  if (body.trim()) return { body, note: text.slice(0, boundary) };
+}

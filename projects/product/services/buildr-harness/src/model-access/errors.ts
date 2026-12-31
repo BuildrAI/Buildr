@@ -17,3 +17,12 @@ export function upstreamFailure(value: unknown, status = 502): ModelAccessError 
   }
   return new ModelAccessError(code, message ? `${code}: ${message}` : `模型请求响应失败（HTTP ${status}，${code}）。`, status);
 }
+
+/** Only pass known classifications across the local gateway, never provider bodies. */
+export function generationFailure(status: number, code: string | null): ModelAccessError {
+  if (code === 'model_quota_exhausted') return new ModelAccessError(code, '模型额度不足，请检查额度或更换模型。', 429);
+  if (status === 401 || status === 403) return new ModelAccessError('model_access_denied', '模型认证失败或访问被拒绝，请检查登录和权限。', status);
+  if (status === 429) return new ModelAccessError('model_rate_limited', '模型请求受限，请稍后再试。', status);
+  if ([502, 503, 504, 500].includes(status)) return new ModelAccessError('model_service_unavailable', `模型服务暂时不可用（HTTP ${status}）。`, status);
+  return new ModelAccessError('model_generation_failed', `模型请求未成功（HTTP ${status}）。`, status);
+}

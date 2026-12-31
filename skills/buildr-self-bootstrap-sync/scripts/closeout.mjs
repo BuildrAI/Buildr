@@ -141,7 +141,27 @@ function isHarnessRuntimeInput(pathname) {
   return pathname.startsWith(`${HARNESS_SERVICE_ROOT}/`) || pathname.startsWith(`${HARNESS_WEB_ROOT}/`);
 }
 
+const desktopRoot = `${PRODUCT_ROOT}/services/buildr-desktop`;
+function shellInputs(root) {
+  const desktop = path.join(root, desktopRoot);
+  let bundled;
+  try {
+    const {inputs} = JSON.parse(fs.readFileSync(path.join(desktop, '.dev/inputs.json'), 'utf8'));
+    if (Array.isArray(inputs) && inputs.includes('main.ts')) {
+      bundled = new Set(inputs.map(file => path.relative(root, path.resolve(desktop, file))));
+    }
+  } catch { /* No previous build: include potential source dependencies conservatively. */ }
+  return file => {
+    if (bundled?.has(file)) return true;
+    if (!file.startsWith(`${desktopRoot}/`)) return false;
+    const relative = file.slice(desktopRoot.length + 1);
+    if (['build.ts', 'package.json', 'package-lock.json', 'tsconfig.json'].includes(relative)) return true;
+    return !bundled && !relative.startsWith('test/') && /\.(?:[cm]?[jt]sx?|json)$/.test(relative);
+  };
+}
+
 function classifications(changedPaths, workspaceRoot) {
+  const isShell = process.platform === 'darwin' ? shellInputs(workspaceRoot) : () => false;
   // A projected Skill resolves the single product-owned policy from the verified root.
   const { isDevelopmentRuntimeInput } = createRequire(import.meta.url)(path.join(workspaceRoot, SERVICE_ROOT, 'src/modules/installation/infrastructure/development-runtime-inputs.ts'));
   const sync = [];
@@ -164,7 +184,7 @@ function classifications(changedPaths, workspaceRoot) {
       `${SERVICE_ROOT}/tools/development/run-development-cli`,
       `${SERVICE_ROOT}/scripts/uninstall-buildr-cli`,
     ], [`${SERVICE_ROOT}/bin/`, `${SERVICE_ROOT}/src/`])) cli.push(pathname);
-    if (isDevelopmentRuntimeInput(pathname)) buildrWeb.push(pathname);
+    if (isShell(pathname) || isDevelopmentRuntimeInput(pathname)) buildrWeb.push(pathname);
   }
   return {
     'sync-retained-workspace': [...new Set(sync)].sort(),
@@ -303,7 +323,7 @@ function validateDevelopmentLauncherResult(payload, root, nodeExecutable, succes
     || !sameFilesystemPath(identity.developmentRuntime?.executable, nodeExecutable)
     || identity.checkout?.head !== successor
     || identity.webPort !== DEFAULT_DEVELOPMENT_WEB_PORT) {
-    throw closeoutError('self-bootstrap-closeout.local-app-identity-mismatch', 'Development Launcher没有绑定当前retained checkout与retained Node。', {
+    throw closeoutError('self-bootstrap-closeout.local-app-identity-mismatch', '开发应用没有绑定当前retained checkout与retained Node。', {
       expected: { sourceRoot: expectedSourceRoot, nodeExecutable, checkoutHead: successor, webPort: DEFAULT_DEVELOPMENT_WEB_PORT },
       actual: identity || null,
     });
@@ -761,9 +781,12 @@ function remoteRef(execute, workspaceRoot, remote, branch, phaseResult, id = 're
   return observed.stdout.trim().split(/\s+/)[0] || null;
 }
 
-function changedPaths(execute, workspaceRoot, phaseResult, idPrefix, { ignoredUntrackedRoots = [] } = {}) {
+function changedPaths(execute, workspaceRoot, phaseResult, idPrefix, { ignoredUntrackedRoots = [], requireEmptyIndex = false } = {}) {
   const tracked = zeroList(gitText(execute, workspaceRoot, ['diff', '--name-only', '-z'], `${idPrefix}-tracked`, phaseResult, 'self-bootstrap-closeout.git-diff-failed'));
   const staged = zeroList(gitText(execute, workspaceRoot, ['diff', '--cached', '--name-only', '-z'], `${idPrefix}-staged`, phaseResult, 'self-bootstrap-closeout.git-diff-failed'));
+  if (requireEmptyIndex && staged.length) {
+    throw closeoutError('self-bootstrap-closeout.scope-drift', '同步期间出现了由其他操作暂存的文件；请核对列出的路径后接续。', { staged });
+  }
   const untracked = zeroList(gitText(execute, workspaceRoot, ['ls-files', '--others', '--exclude-standard', '-z'], `${idPrefix}-untracked`, phaseResult, 'self-bootstrap-closeout.git-status-failed'))
     .filter((pathname) => !ignoredUntrackedRoots.some((ownedRoot) => belongsToUntrackedRoot(pathname, ownedRoot)));
   return [...new Set([...tracked, ...staged, ...untracked])].sort();
@@ -1033,7 +1056,7 @@ export function runDirectSelfBootstrapCloseout({ workspaceRoot, taskId = null, b
       start('sync'); assertHead(successor);
       requirePassed(productCommand(execute, root, nodeExecutable, ['sync', agent, '--publish-resources', '--target', root, '--json'], 'workspace-sync', active), 'self-bootstrap-closeout.sync-failed', '工作空间同步失败；保留已发生变更。');
       assertHead(successor);
-      ownedPaths = changedPaths(execute, root, active, 'after-sync');
+      ownedPaths = changedPaths(execute, root, active, 'after-sync', { requireEmptyIndex: true });
       markPassed(active, deliveredRef, successor, [{ type: 'workspace-sync', paths: ownedPaths }]);
     }
     if (ownedPaths.length) {
@@ -1062,13 +1085,14 @@ export function runDirectSelfBootstrapCloseout({ workspaceRoot, taskId = null, b
       if (after !== successor) throw closeoutError('self-bootstrap-closeout.remote-readback-mismatch', '推送后远端提交不匹配。');
       markPassed(active, beforeRemote, after);
     }
+    let shellEffect;
     if (resumeDsh === null && updateScope.developmentWebRequested) {
       start('install-buildr-web'); assertHead(successor);
       const continuity = inspectDevelopmentWebContinuity(execute, root, nodeExecutable, environment, active);
       if (restartDevelopmentWeb && continuity.status !== 'healthy-development') throw closeoutError('self-bootstrap-closeout.restart-instance-unavailable', '显式重启要求存在可核验的健康开发实例，未停止或替换其他实例。');
       if (continuity.status === 'different-owner' && developmentWebRecovery) throw closeoutError('self-bootstrap-closeout.development-web-recovery-owner-mismatch', '待恢复的开发应用数据目录已有其他实例，未执行替换。');
       if (continuity.status === 'healthy-development') developmentWebRecovery = rememberDevelopmentWebRecovery(root, nodeExecutable, continuity, environment);
-      const installed = command(execute, nodeExecutable, [path.join(root, SERVICE_ROOT, 'tools/build/launcher/manage.ts'), 'install', '--channel', 'development', '--no-stop-instance'], root, 'install-development-buildr-web', active);
+      const installed = command(execute, nodeExecutable, [path.join(root, SERVICE_ROOT, 'tools/build/launcher/manage.ts'), 'install', '--channel', 'development', '--no-stop-instance', ...(process.platform === 'darwin' ? ['--desktop'] : [])], root, 'install-development-buildr-web', active);
       requirePassed(installed, 'self-bootstrap-closeout.local-app-install-failed', '开发应用更新失败。', { dataRoot: developmentWebDataRoot(environment), nodeExecutable });
       const launcher = validateDevelopmentLauncherResult(parseJson(installed, 'self-bootstrap-closeout.local-app-result-invalid', '安装结果无效。'), root, nodeExecutable, successor);
       assertHead(successor);
@@ -1089,6 +1113,16 @@ export function runDirectSelfBootstrapCloseout({ workspaceRoot, taskId = null, b
           forceRestart: restartDevelopmentWeb,
         }),
       ];
+      const desktop = path.join(root, desktopRoot);
+      if (process.platform === 'darwin' && fs.existsSync(path.join(desktop, 'handoff.ts'))) {
+        assertHead(successor);
+        const {reconcile} = createRequire(import.meta.url)(path.join(desktop, 'handoff.ts'));
+        const handoff = continuity.status === 'different-owner'
+          ? {status:'deferred', reason:'different-owner'}
+          : reconcile(desktop, launcher.target, developmentWebDataRoot(environment), nodeExecutable);
+        shellEffect = {type:'development-shell', ...handoff};
+        harnessEffects.push(shellEffect);
+      }
       markPassed(active, deliveredRef, successor, [{ type: 'development-web-continuity', status: continuityAfter.status }, ...harnessEffects]);
     }
     start('verify-development-entry'); assertHead(successor);
@@ -1141,6 +1175,9 @@ export function runDirectSelfBootstrapCloseout({ workspaceRoot, taskId = null, b
         active.status = 'blocked';
         return result('blocked', { code: `self-bootstrap-closeout.dsh-plugin-${plugin.status}`, message: plugin.reason, details: plugin });
       }
+    }
+    if (shellEffect?.status === 'deferred') {
+      return result('blocked', {code:'self-bootstrap-closeout.shell-deferred', message:'已安装开发外壳，运行换代尚未确认。保留当前现场，不强退或重复启动。', details:shellEffect});
     }
     return result('passed');
   } catch (error) {

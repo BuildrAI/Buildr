@@ -24,7 +24,7 @@ export interface HarnessCallerSession {
 
 export interface ExecutionScopeRef { sourceId: string; id: string }
 export interface WorkObjectRef { sourceId: string; scopeId: string; kind: string; id: string }
-export interface ExecutionScope { ref: ExecutionScopeRef; revision: string; rootPath: string }
+export interface ExecutionScope { systemInstructions?: string; ref: ExecutionScopeRef; revision: string; rootPath: string }
 export interface SourceContinuationPolicy { sourceId: string; revision: string; autoContinueInterrupted: boolean }
 export interface WorkObjectObservation { ref: WorkObjectRef; revision: string }
 

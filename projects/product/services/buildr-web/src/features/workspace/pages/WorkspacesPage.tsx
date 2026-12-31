@@ -1,10 +1,12 @@
+import { WorkEnvironmentVisibleContext } from '../../../app/work-environment-visibility';
 import { workspacePreparationApi } from '../api/workspace-preparation-api';
 import { AddWorkspaceDialog } from '../components/AddWorkspaceDialog';
 import type { WorkspacePreparation } from '../api/workspace-preparation-api';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { App, Button, Space, Tag } from 'antd';
 import { useAppShell } from '../../../app/AppShellContext';
+import { useCindyEmbed, withCindyEmbed } from '../../../app/cindy-embed';
 import { confirmModal } from '../../../lib/confirm';
 import { workspaceHomePath } from '../../../lib/labels';
 import { WorkspacesCatalogView, type WorkspaceEntry } from '../components/WorkspacesCatalogView';
@@ -18,11 +20,13 @@ export function WorkspacesPage() {
   const [addOpen,setAddOpen]=useState(false),[preparation,setPreparation]=useState<WorkspacePreparation|null>(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const stayOnCatalog = searchParams.get('catalog') === '1';
+  const cindyEmbed = useCindyEmbed();
+  const visible = useContext(WorkEnvironmentVisibleContext);
+  const stayOnCatalog = !visible || searchParams.get('catalog') === '1';
   const { openAgentAction, setBreadcrumbParts, openWorkspaceSettings, workspaceRegistryRevision, refreshWorkspaceRegistry } = useAppShell();
   const onOpenWorkspace = useCallback((workspaceId: string, replace: boolean) => {
-    navigate(workspaceHomePath(workspaceId), { replace });
-  }, [navigate]);
+    navigate(withCindyEmbed(workspaceHomePath(workspaceId), cindyEmbed), { replace });
+  }, [navigate, cindyEmbed]);
   const onRecoveryPrompt = useCallback((prompt: string) => {
     openAgentAction('workspace-recovery', { prompt });
   }, [openAgentAction]);
@@ -91,7 +95,7 @@ export function WorkspacesPage() {
       <Button id="add-workspace" type="primary" loading={adding} disabled={Boolean(removing) || refreshing} onClick={() => void pickWorkspace()}>
         添加工作空间
       </Button>
-      <Button id="create-workspace-agent" onClick={() => openAgentAction('workspace')}>
+      <Button id="create-workspace-agent" onClick={() => { openAgentAction('workspace'); }}>
         让 Agent 创建工作空间
       </Button>
     </>}
@@ -99,7 +103,7 @@ export function WorkspacesPage() {
       <Button id="empty-add-workspace" type="primary" loading={adding} disabled={Boolean(removing) || refreshing} onClick={() => void pickWorkspace()}>
         添加工作空间
       </Button>
-      <Button id="empty-create-workspace" onClick={() => openAgentAction('workspace')}>
+      <Button id="empty-create-workspace" onClick={() => { openAgentAction('workspace'); }}>
         让 Agent 创建工作空间
       </Button>
     </Space>}

@@ -34,7 +34,7 @@ export function qoderUserEchoIds(messages: Iterable<any>): Set<string> {
 export function qoderTaskResult(previous: string | undefined, message: any): string | undefined {
   const summary = typeof message.summary === 'string' && message.summary.trim() ? message.summary : undefined;
   const report = typeof message.output_file === 'string' && message.output_file.trim() ? message.output_file : undefined;
-  if (!summary && !report) return undefined;
+  if (!summary && !report) return message.status === 'failed' ? [previous, '原生子任务执行失败（未提供摘要）。'].filter(Boolean).join('\n\n') : undefined;
   return [previous, summary && `子任务结果\n${summary}`, report && `报告文件\n${report}`].filter(Boolean).join('\n\n');
 }
 
@@ -55,12 +55,25 @@ export function qoderTaskNotificationIds(records: any[], contextId: string): Set
 export function qoderHistoryItems(messages: any[], contextId: string, interruptions: ReadonlySet<string> = new Set(), records: any[] = []): ExecutorItem[] {
   // The SDK historical projection omits origin. Preserve native notification provenance by UUID.
   const notifications = qoderTaskNotificationIds(records, contextId);
+  const taskIds = new Map<string,string>();
   const items: ExecutorItem[] = []; let executionId: string | undefined;
   for (const message of messages) {
     if (message.session_id !== contextId) throw new Error('qoder_context_identity_mismatch');
     if (interruptions.has(message.uuid)) continue;
-    if (message.type === 'user' && (message.origin?.kind === 'task-notification' || notifications.has(message.uuid))) continue;
+    if (message.type === 'system' && message.subtype === 'task_started' && message.tool_use_id && message.task_id) taskIds.set(message.tool_use_id,message.task_id);
+    if (message.type === 'user' && (message.origin?.kind === 'task-notification' || notifications.has(message.uuid))) {
+      const data=visibleText(message.message?.content);
+      const tool=/<tool-use-id>([^<>]+)<\/tool-use-id>/.exec(data)?.[1];
+      const task=/<task-id>([^<>]+)<\/task-id>/.exec(data)?.[1];
+      if (tool && task && taskIds.get(tool)===task && /<status>\s*failed\s*<\/status>/.test(data)) {
+        const previous=items.findLast(item=>item.kind==='tool' && item.id===tool);
+        if(previous && previous.status!=='failed')items.push({...previous,status:'failed',text:qoderTaskResult(previous.text,{status:'failed'})!});
+      }
+      continue;
+    }
     if (message.type === 'system' && message.subtype === 'task_notification' && typeof message.tool_use_id === 'string') {
+      const knownTask=taskIds.get(message.tool_use_id);
+      if (knownTask && message.task_id && knownTask!==message.task_id) continue;
       const previous = items.findLast(item => item.kind === 'tool' && item.id === message.tool_use_id);
       const text = qoderTaskResult(previous?.text, message);
       if (previous && text) items.push({ ...previous, text, status: message.status === 'failed' ? 'failed' : 'completed' });
@@ -70,7 +83,13 @@ export function qoderHistoryItems(messages: any[], contextId: string, interrupti
     const isOrdinaryInput = message.type === 'user' && (Boolean(text) || Array.isArray(content) && content.some((part: any) => part.type === 'image')) && !message.parent_tool_use_id && !(Array.isArray(content) && content.some((part: any) => part.type === 'tool_result'));
     if (isOrdinaryInput) executionId = message.uuid;
     if (text && message.type === 'assistant' || isOrdinaryInput) items.push({ id: message.type === 'assistant' ? `message:${message.message?.id ?? message.uuid}` : message.uuid, ...parent, ...(isOrdinaryInput ? { clientRequestId: message.uuid } : {}), kind: 'message', role: message.type === 'assistant' ? 'assistant' : 'user', text, executionId, status: 'completed' });
+    let receiptIndex = 0;
     for (const part of Array.isArray(content) ? content : []) {
+      if (part.type==='tool_result') {
+        const receipt=Array.isArray(message.tool_use_result)?message.tool_use_result[receiptIndex++]:message.tool_use_result;
+        const taskId=receipt?.kind==='backgrounded'?receipt.taskId:receipt?.backgroundTaskId;
+        if(typeof taskId==='string'&&taskId)taskIds.set(part.tool_use_id,taskId);
+      }
       if (part.type === 'tool_use') items.push({ id: part.id, ...parent, kind: 'tool', nativeTool: true, role: 'system', name: typeof part.name === 'string' && part.name ? part.name : undefined, participation: nativeParticipation(part.input===undefined?undefined:JSON.stringify(part.input),undefined,'pending'), input: nativePreview(JSON.stringify(part.input ?? {})), text: String(part.name ?? '工具') + '\n' + nativePreview(JSON.stringify(part.input ?? {})), executionId, status: 'running' });
       if (part.type === 'tool_result') items.push({ id: part.tool_use_id, ...parent, kind: 'tool', nativeTool: true, role: 'system', participation: nativeParticipation(undefined,part.content===undefined?undefined:visibleText(part.content),part.is_error?'failed':'unknown'), text: nativePreview(visibleText(part.content)), executionId, status: part.is_error ? 'failed' : 'completed' });
     }

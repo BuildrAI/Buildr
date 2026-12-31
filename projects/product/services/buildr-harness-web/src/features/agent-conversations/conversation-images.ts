@@ -1,5 +1,5 @@
 export const conversationImageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
-export const conversationImageLimit = 8 * 1024 * 1024;
+export const conversationImageLimit = 20 * 1024 * 1024;
 export const conversationVideoTypes = ['video/mp4', 'video/webm', 'video/quicktime'];
 export const conversationVideoLimit = 32 * 1024 * 1024;
 export const conversationDocumentExtensions: Record<string,string> = {
@@ -26,7 +26,7 @@ export const conversationDocumentExtensions: Record<string,string> = {
   "odp": "application/vnd.oasis.opendocument.presentation"
 };
 export const conversationDocumentTypes = [...new Set(Object.values(conversationDocumentExtensions))];
-export const conversationDocumentLimit = 32 * 1024 * 1024;
+export const conversationDocumentLimit = 100 * 1024 * 1024;
 export const conversationAttachmentAccept = [...conversationImageTypes, ...conversationVideoTypes, ...conversationDocumentTypes, ...Object.keys(conversationDocumentExtensions).map(extension=>'.'+extension), '.mp4', '.webm', '.mov'].join(',');
 
 export function attachmentMimeType(file: Pick<File, 'name' | 'type'>): string {
@@ -41,8 +41,12 @@ export function transferredFiles(data: Pick<DataTransfer, 'files' | 'items'>): F
   return Array.from(data.items).filter(item => item.kind === 'file').map(item => item.getAsFile()).filter((file): file is File => Boolean(file));
 }
 
-export function imageSelectionError(files: readonly File[], count: number, maxBytes = conversationImageLimit): string | undefined {
-  if (count + files.length > 9) return '每次最多添加 9 份附件。';
+export const attachmentCountLimit = 20;
+export const attachmentTotalLimit = 256 * 1024 * 1024;
+export const assistantAttachmentAccept = [...conversationImageTypes,...conversationDocumentTypes,...Object.keys(conversationDocumentExtensions).map(extension=>'.'+extension)].join(',');
+export function imageSelectionError(files: readonly File[], count: number, maxBytes = conversationImageLimit, previousBytes=0): string | undefined {
+  if (count + files.length > attachmentCountLimit) return '每次最多添加 20 份附件。';
+  if (previousBytes+files.reduce((sum,f)=>sum+f.size,0)>attachmentTotalLimit) return '每次附件合计不能超过 256 MiB。';
   const unsupported = files.find(file => ![...conversationImageTypes,...conversationVideoTypes,...conversationDocumentTypes].includes(attachmentMimeType(file)));
   if (unsupported) return `“${unsupported.name}”不是支持的附件。请选择图片、视频或 Markdown、PDF、Word、Excel、PowerPoint、文本等常见文档。`;
   for (const file of files) {

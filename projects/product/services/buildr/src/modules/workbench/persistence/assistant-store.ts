@@ -1,0 +1,857 @@
+import { collectCloseouts, type CloseoutBatch } from './closeout-batch.ts';
+import { checkAnswer } from '../domain/assistant-answer.ts';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { Event, Input, Job, ExecutionReceipt } from '../domain/assistant.ts';
+import { retention, type Metric, isGoalHint, requireThat } from '../domain/assistant.ts';
+
+type CacheSnapshot = { input: number; cached: number } | null;
+
+/** Only orchestration lives here. Goals and conversation histories have their own owners. */
+export function assistantStore(root: () => string, lane?: 'answer' | 'decision' | 'execution' | 'temporary', reviewGoal?: string) {
+  requireThat(reviewGoal === undefined || (lane === 'execution' && !!reviewGoal), '复核范围不匹配。');
+  // A durable hand-off belongs to exactly one queue. Unanswered inputs must
+  // never be visible to a decision, even as a hint about later instructions.
+  const queue = lane === 'answer' ? " AND json_extract(body,'$.answered') IS NOT 1"
+    : lane === 'temporary' ? " AND json_extract(body,'$.temporary') IS NOT NULL"
+    : lane ? " AND json_extract(body,'$.answered')=1 AND json_extract(body,'$.temporary') IS NULL" : '';
+  const filename = () => path.join(root(), 'assistant.sqlite');
+  function use<T>(write: boolean, fn: (db: DatabaseSync) => T): T {
+    const file = filename();
+    if (write) mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    requireThat(!stat || (stat.isFile() && stat.nlink === 1), '助手存储位置无法核实。', 409);
+    if (!stat && write) closeSync(openSync(file, 'ax', 0o600));
+    const db = new DatabaseSync(stat || write ? file : ':memory:', { readOnly: !!stat && !write });
+    try {
+      db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000');
+      if (write || !stat)
+        db.exec(`CREATE TABLE IF NOT EXISTS messages(
+        seq INTEGER PRIMARY KEY, id TEXT UNIQUE, body TEXT NOT NULL, digest TEXT, pending INTEGER DEFAULT 0, data BLOB);
+        CREATE INDEX IF NOT EXISTS inbox ON messages(pending,seq);
+        CREATE INDEX IF NOT EXISTS goal_instructions ON messages(json_extract(body,'$.input.instructionGoal'),seq)
+          WHERE pending=0 AND digest IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS uploads(id TEXT PRIMARY KEY, name TEXT NOT NULL, mimeType TEXT NOT NULL,
+          size INTEGER NOT NULL, digest TEXT NOT NULL, created INTEGER NOT NULL, message TEXT);
+        CREATE TABLE IF NOT EXISTS upload_content(id TEXT PRIMARY KEY REFERENCES uploads(id) ON DELETE CASCADE, original BLOB NOT NULL, preview BLOB);
+        CREATE INDEX IF NOT EXISTS pending_uploads ON uploads(created) WHERE message IS NULL;
+        CREATE TABLE IF NOT EXISTS operation_receipts(id TEXT PRIMARY KEY, action TEXT NOT NULL, confirmed INTEGER NOT NULL, created INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS assistant_receipts(task TEXT NOT NULL, conversation TEXT NOT NULL, run TEXT NOT NULL,
+          body TEXT NOT NULL, PRIMARY KEY(task,conversation,run));
+        CREATE TABLE IF NOT EXISTS assistant_reports(task TEXT, conversation TEXT, run TEXT,
+          message TEXT REFERENCES messages(id) ON DELETE CASCADE, PRIMARY KEY(task,conversation,run,message));
+        CREATE TABLE IF NOT EXISTS pending_closeouts(source TEXT PRIMARY KEY,body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS relay_results(run TEXT PRIMARY KEY, message TEXT UNIQUE, basis TEXT, result TEXT);
+        CREATE TABLE IF NOT EXISTS goal_turns(task TEXT, version INTEGER, stage TEXT, basis TEXT, run TEXT, result TEXT,
+          PRIMARY KEY(task,version,stage,basis));
+        CREATE TABLE IF NOT EXISTS assistant_metrics(at INTEGER NOT NULL, body TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS assistant_metrics_time ON assistant_metrics(at);
+        CREATE TABLE IF NOT EXISTS assistant_session_cache(role TEXT PRIMARY KEY, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, version INTEGER, conversation TEXT UNIQUE, body TEXT NOT NULL)`);
+      if (write && lane === 'execution')
+        db.exec("CREATE INDEX IF NOT EXISTS receipts_by_goal ON assistant_receipts(json_extract(body,'$.goal'))");
+      if (write) db.exec('BEGIN IMMEDIATE');
+      const result = fn(db);
+      if (write && touched.has(db)) collectCloseouts(db,append);
+      if (write) db.exec('COMMIT');
+      return result;
+    } finally {
+      db.close();
+    }
+  }
+  const decode = <T>(row: Record<string, unknown>) => JSON.parse(String(row.body)) as T;
+  const jobs = (db: DatabaseSync) =>
+    db
+      .prepare('SELECT body FROM jobs ORDER BY rowid')
+      .all()
+      .map(decode<Job>);
+  const hasReceipts = (db: DatabaseSync) =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_receipts'").get();
+  // Arrival invalidates a pending external action or report, not a foreground
+  // reply. Only the relay can provide new content to a decision in progress.
+  const latestInput = (db: DatabaseSync) =>
+    Number(db.prepare('SELECT max(seq) AS n FROM messages WHERE digest IS NOT NULL').get()!.n ?? 0);
+  const unanswered = (db: DatabaseSync) => !!db
+    .prepare(`SELECT 1 FROM messages WHERE pending=1 AND json_extract(body,'$.answered') IS NOT 1 LIMIT 1`)
+    .get();
+  // A review consumes evidence from exactly one goal. Keep the input fence
+  // global: an unassigned correction may still change that goal's authority.
+  const stamp = (db: DatabaseSync) => {
+    if (lane === 'answer') return 0;
+    const input = lane === 'decision' ? 0 : latestInput(db);
+    if (!hasReceipts(db)) return input;
+    const latest = reviewGoal === undefined
+      ? db.prepare('SELECT max(rowid) AS n FROM assistant_receipts').get()
+      : db.prepare("SELECT max(rowid) AS n FROM assistant_receipts WHERE json_extract(body,'$.goal')=?").get(reviewGoal);
+    return input + Number(latest!.n ?? 0);
+  };
+  function goalRows(db: DatabaseSync, goal: string, before: number, limit: number) {
+    return db.prepare(`SELECT m.id,m.seq,m.body FROM messages m
+      LEFT JOIN jobs j ON j.id=json_extract(m.body,'$.task')
+      WHERE m.seq<? AND coalesce(json_extract(m.body,'$.goal'),json_extract(j.body,'$.goal'))=?
+      ORDER BY m.seq DESC LIMIT ?`).all(before, goal, limit);
+  }
+  function append(db: DatabaseSync, item: Partial<Event> & { text: string }) {
+    checkAnswer(item);
+    const event = { id: randomUUID(), at: Date.now(), role: 'notice', ...item };
+    if (event.role === 'notice') event.visible ??= false;
+    return db.prepare('INSERT OR IGNORE INTO messages (id,body) VALUES (?,?)').run(event.id, JSON.stringify(event));
+  }
+  function claimFiles(db: DatabaseSync, message: string, ids: string[]) {
+    let total = 0;
+    return ids.map((id) => {
+      const file = db
+        .prepare(
+          'UPDATE uploads SET message=? WHERE id=? AND message IS NULL AND created>=? RETURNING name,mimeType,size',
+        )
+        .get(message, id, Date.now() - 86400000);
+      requireThat(file, '附件不存在、已过期或已用于其他消息，请重新添加。', 409);
+      total += Number(file.size);
+      requireThat(total <= 256 * 1024 * 1024, '附件合计不能超过256 MiB。', 413);
+      return { name: String(file.name), mimeType: String(file.mimeType), size: Number(file.size) };
+    });
+  }
+  const touched = new WeakSet<DatabaseSync>();
+  function save(db: DatabaseSync, job: Job) {
+    touched.add(db);
+    const plan = job.archivePlan;
+    const archivePlan = plan?.members.some(m => m.id === job.id && m.version === job.version + 1) ? plan : undefined;
+    const idleSince = job.idleSince ?? (job.closeout === 'recorded' && job.delivery === 'idle' ? job.updated : undefined);
+    const body = JSON.stringify({ ...job, idleSince, archivePlan, version: job.version + 1, updated: Date.now() });
+    const result = job.version
+      ? db
+          .prepare('UPDATE jobs SET version=version+1,conversation=?,body=? WHERE id=? AND version=?')
+          .run(job.conversation ?? null, body, job.id, job.version)
+      : db.prepare('INSERT INTO jobs VALUES (?,1,?,?)').run(job.id, job.conversation ?? null, body);
+    requireThat(result.changes, '执行任务已变化，请重新核对。', 409);
+    db.prepare('DELETE FROM goal_turns WHERE task=? AND version<=?').run(job.id, job.version);
+  }
+  function operationStatus(id: string) {
+    return use(false, db => {
+      const row = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_receipts'").get()
+        ? db.prepare('SELECT confirmed FROM operation_receipts WHERE id=?').get(id) : undefined;
+      return row?.confirmed === 1 ? { confirmed: true } : { confirmed: false, registered: !!row };
+    });
+  }
+  return {
+    lane,
+    // New notices explicitly opt in to chat; confirmations aren't alerts.
+    latestAlert(previous = { through: 0, latest: 0 }) {
+      return use(false, db => {
+        const rows = db.prepare(`SELECT seq, body FROM messages WHERE seq>? ORDER BY seq DESC`);
+        let through = previous.through;
+        for (const row of rows.iterate(previous.through)) {
+          through = Math.max(through, Number(row.seq));
+          const event = decode<Event>(row);
+          if ((event.role === 'assistant' && event.visible !== false) || (event.role === 'notice' && event.visible && !event.confirmation &&
+              !(event.confirmation === undefined && /^已完成并归档 \d+ 个执行会话，历史保留。$/.test(event.text))))
+            return { through, latest: Number(row.seq) };
+        }
+        return { through, latest: previous.latest };
+      });
+    },
+    currentInput(event: Event) {
+      return !lane || use(false,db=>latestInput(db)===event.seq);
+    },
+    // Raw, tool-free model output is a checkpoint, not a published message
+    // or an authorization. Re-run the normal parser and all commit guards.
+    turn(job: Job, stage: 'decision' | 'answer', basis: string) {
+      requireThat(lane === 'execution' && job.goal === reviewGoal, '决策检查点归属不符。');
+      const key = [job.id, job.version, stage, basis] as const;
+      return {
+        read: () => use(false, db => {
+          if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_turns'").get()) return;
+          return db.prepare('SELECT result FROM goal_turns WHERE task=? AND version=? AND stage=? AND basis=?').get(...key) as {result:string|null}|undefined;
+        }),
+        claim: (run:string, expected:number) => use(true, db => {
+          requireThat(stamp(db) === expected && db.prepare('SELECT 1 FROM jobs WHERE id=? AND version=?').get(job.id,job.version),
+            '决策依据已变化。',409);
+          requireThat(db.prepare('INSERT OR IGNORE INTO goal_turns(task,version,stage,basis,run) VALUES(?,?,?,?,?)').run(...key,run).changes,
+            '本轮生成已提交，未重复请求。',409);
+        }),
+        releaseUnsent: (run:string) => use(true, db => {
+          requireThat(db.prepare('DELETE FROM goal_turns WHERE task=? AND version=? AND stage=? AND basis=? AND run=? AND result IS NULL')
+            .run(...key,run).changes, '未确认追加状态。',409);
+        }),
+        complete: (run:string, result:string) => use(true, db => {
+          requireThat(db.prepare('UPDATE goal_turns SET result=? WHERE task=? AND version=? AND stage=? AND basis=? AND run=? AND result IS NULL')
+            .run(result,...key,run).changes, '已返回的结果不属于当前工作版本。',409);
+        }),
+      };
+    },
+    recordMetric(event: Metric) {
+      use(true, db => {
+        const at = Date.now();
+        if (event.kind === 'call' && event.role !== 'check' && event.usage.sessionCache !== undefined) {
+          db.prepare('INSERT OR REPLACE INTO assistant_session_cache(role,body) VALUES (?,?)')
+            .run(event.role, JSON.stringify(event.usage.sessionCache));
+        }
+        db.prepare('DELETE FROM assistant_metrics WHERE at < ?').run(at - retention);
+        db.prepare('INSERT INTO assistant_metrics(at,body) VALUES (?,?)').run(at, JSON.stringify(event));
+      });
+    },
+    cacheTotals() {
+      return use(false, db => {
+        const totals: Record<'answer' | 'decision', CacheSnapshot> = { answer: null, decision: null };
+        db.exec('BEGIN');
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_session_cache'").get()) {
+          for (const row of db.prepare('SELECT role,body FROM assistant_session_cache').iterate()) {
+            if (row.role === 'answer' || row.role === 'decision') totals[row.role] = decode<CacheSnapshot>(row);
+          }
+        }
+        return totals;
+      });
+    },
+    readMetrics(from: number, through: number, visit: (event: Metric) => void) {
+      use(false, db => {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_metrics'").get()) return;
+        for (const row of db.prepare('SELECT body FROM assistant_metrics WHERE at BETWEEN ? AND ?').iterate(from, through))
+          visit(decode<Metric>(row));
+      });
+    },
+    operationReceipt: (id: string) => operationStatus(id).confirmed,
+    operationStatus,
+    async operation<T>(id: string, action: string, perform: () => Promise<T>) {
+      requireThat(/^[a-f0-9-]{36}$/.test(id), '操作标识无效。');
+      use(true, db => {
+        db.prepare('DELETE FROM operation_receipts WHERE confirmed=1 AND created<?').run(Date.now() - 30 * 86400000);
+        const result = db.prepare('INSERT OR IGNORE INTO operation_receipts VALUES (?,?,0,?)').run(id, action, Date.now());
+        requireThat(result.changes, '操作已提交，请核对原回执。', 409);
+      });
+      const result = await perform();
+      use(true, db => db.prepare('UPDATE operation_receipts SET confirmed=1 WHERE id=?').run(id));
+      return result;
+    },
+    stage(id: string, name: string, mimeType: string, original: Buffer, preview?: Buffer) {
+      const digest = createHash('sha256')
+        .update(JSON.stringify([name, mimeType, original.length]))
+        .update(original)
+        .update(preview ?? '')
+        .digest('hex');
+      return use(true, (db) => {
+        db.prepare('DELETE FROM uploads WHERE message IS NULL AND created<?').run(Date.now() - 86400000);
+        const prior = db.prepare('SELECT digest FROM uploads WHERE id=?').get(id);
+        if (prior) requireThat(prior.digest === digest, '附件标识对应不同内容。', 409);
+        else {
+          const pending = db
+            .prepare('SELECT count(*) AS n,coalesce(sum(size),0) AS bytes FROM uploads WHERE message IS NULL')
+            .get()!;
+          requireThat(
+            Number(pending.n) < 64 && Number(pending.bytes) + original.length <= 256 * 1024 * 1024,
+            '未提交附件超过暂存容量，请移除附件。',
+            413,
+          );
+          db.prepare('INSERT INTO uploads(id,name,mimeType,size,digest,created) VALUES(?,?,?,?,?,?)').run(
+            id,
+            name,
+            mimeType,
+            original.length,
+            digest,
+            Date.now(),
+          );
+          db.prepare('INSERT INTO upload_content VALUES(?,?,?)').run(id, original, preview ?? null);
+        }
+        return { id };
+      });
+    },
+    discard(id: string) {
+      return use(true, (db) => {
+        db.prepare('DELETE FROM uploads WHERE id=? AND message IS NULL').run(id);
+        return { id };
+      });
+    },
+    attachment(message: string, index: number) {
+      const input = use(false, (db) => {
+        const row = db.prepare('SELECT body FROM messages WHERE id=?').get(message);
+        return row && decode<Event>(row).input;
+      });
+      requireThat(
+        input && Number.isSafeInteger(index) && index >= 0 && index < (input.files?.length ?? (input.file ? 1 : 0)),
+        '附件已不可用。',
+        404,
+      );
+      const file = input.attachmentIds
+        ? this.original(message, input.attachmentIds[index]!)
+        : this.files(message)[index]!;
+      return { data: Buffer.from(file.bytes).toString('base64') };
+    },
+    original(message: string, id: string) {
+      return use(false, (db) => {
+        const row = db
+          .prepare(
+            'SELECT name,mimeType,original AS bytes FROM uploads JOIN upload_content USING(id) WHERE message=? AND id=?',
+          )
+          .get(message, id);
+        requireThat(row, '附件已不可用。', 409);
+        return { name: String(row.name), mimeType: String(row.mimeType), bytes: row.bytes as Uint8Array };
+      });
+    },
+    excerpt(message: string, id: string, limit: number) {
+      return use(false, (db) => {
+        const row = db
+          .prepare(
+            'SELECT preview IS NOT NULL AS scaled, CASE WHEN preview IS NOT NULL THEN preview ELSE substr(original,1,?) END AS bytes FROM uploads JOIN upload_content USING(id) WHERE message=? AND id=?',
+          )
+          .get(limit, message, id);
+        requireThat(row, '附件已不可用。', 409);
+        return { scaled: !!row.scaled, bytes: Buffer.from(row.bytes as Uint8Array) };
+      });
+    },
+    exists: () => existsSync(filename()),
+    accepted(id: string) {
+      return use(false, (db) => !!db.prepare('SELECT 1 FROM messages WHERE id=? AND digest IS NOT NULL').get(id));
+    },
+    accept(input: Input, bytes: Uint8Array | undefined, verify: () => void, discussionHandoff?: Event['discussionHandoff']) {
+      const digest = createHash('sha256')
+        .update(JSON.stringify(input))
+        .update(bytes ?? '')
+        .digest('hex');
+      return use(true, (db) => {
+        const prior = db.prepare('SELECT digest FROM messages WHERE id=?').get(input.id);
+        if (prior) {
+          requireThat(prior.digest === digest, '同一消息身份对应不同内容。', 409);
+          return;
+        }
+        let reference: Event['reference'];
+        if (input.replyTo) {
+          const row = db.prepare('SELECT body FROM messages WHERE id=? AND pending=0').get(input.replyTo);
+          requireThat(row, '引用消息未处理完或已不可用。', 409);
+          const original = decode<Event>(row);
+          requireThat(
+            original.role !== 'notice',
+            '引用消息不可用，请重新引用。',
+            409,
+          );
+          reference = {
+            id: original.id,
+            role: original.role,
+            text: original.text,
+            files:
+              original.input?.files?.map((f) => f.name) ?? (original.input?.file ? [original.input.file.name] : []),
+          };
+        }
+        verify();
+        if (input.discussion && input.mode !== 'chat') {
+          requireThat(!db.prepare(`SELECT 1 FROM messages WHERE pending=1 AND
+            json_extract(body,'$.input.discussion.task')=? AND json_extract(body,'$.input.mode')='auto'`)
+            .get(input.discussion.task), '讨论已提交，等待决策，请勿重复交办。', 409);
+        }
+        if (input.attachmentIds) input.files = claimFiles(db, input.id, input.attachmentIds);
+        // A queued decision is not a sent command. Hold it for re-evaluation
+        // when a newer instruction arrives before the dispatch claim.
+        for (const job of jobs(db)) {
+          if (
+            job.discussion || (input.discussion && input.mode === 'chat') || job.phase !== 'queued' ||
+            (input.catalog && !input.task && (!input.goal || isGoalHint(input))) ||
+            (input.previousTasks
+              ? !input.previousTasks.includes(job.id)
+              : input.task
+                ? job.id !== input.task
+                : input.goal
+                  ? job.goal !== input.goal
+                  : !input.scopes.includes(job.scope))
+          )
+            continue;
+          job.phase = 'blocked';
+          job.detail = '派发前收到更新，原决定已搁置，请按最新要求接续。';
+          job.checkedRun = job.run;
+          save(db, job);
+          append(db, { task: job.id, goal: job.goal, text: job.detail });
+        }
+        const event: Event = {
+          id: input.id,
+          reference,
+          input,
+          discussionHandoff,
+          role: 'user',
+          at: Date.now(),
+          text: input.text,
+          goal: isGoalHint(input) ? undefined : input.goal,
+          task: input.task,
+        };
+        db.prepare('INSERT INTO messages (id,body,digest,pending,data) VALUES (?,?,?,1,?)').run(
+          input.id,
+          JSON.stringify(event),
+          digest,
+          bytes ?? null,
+        );
+      });
+    },
+    superseded(job: Job, covered?: ReadonlySet<string>) {
+      return use(false, (db) => {
+        const rows = db
+          .prepare(
+            'SELECT body FROM messages WHERE digest IS NOT NULL AND seq>(SELECT seq FROM messages WHERE id=?) ORDER BY seq',
+          )
+          .iterate(job.sources.at(-1)!);
+        for (const row of rows) {
+          const event = decode<Event>(row);
+          const next = event.input!;
+          if (next.discussion && next.mode === 'chat') continue;
+          // Only committed goal-wide instructions reviewed against a completed sibling
+          // receipt count. Never suppress a targeted or unassigned intervention.
+          if (covered?.has(event.id) && event.goal === job.goal && next.instructionGoal === job.goal &&
+              !next.task && !next.previousTasks) continue;
+          if (isGoalHint(next)) {
+            // The input retains the original hint even after planning. Only the
+            // committed instruction belongs to the target, not a failed answer.
+            if (next.instructionGoal === job.goal) return true;
+            continue;
+          }
+          if (next.catalog && !next.goal && !next.task && event.goal !== job.goal) continue;
+          if (
+            next.previousTasks
+              ? next.previousTasks.includes(job.id)
+              : next.task
+                ? next.task === job.id
+                : next.goal
+                  ? next.goal === job.goal
+                  : next.scopes.includes(job.scope)
+          )
+            return true;
+        }
+        return false;
+      });
+    },
+    files(id: string) {
+      return use(false, (db) => {
+        const row = db.prepare('SELECT body,data FROM messages WHERE id=?').get(id)!;
+        const input = decode<Event>(row).input!;
+        const data = row.data as Uint8Array;
+        if (!input.files) return [{ ...input.file!, bytes: data }];
+        let offset = 0;
+        const files = input.files.map(({ size, ...file }) => {
+          const bytes = data.subarray(offset, offset + size);
+          offset += size;
+          return { ...file, bytes };
+        });
+        requireThat(offset === data.length, '附件内容不完整。');
+        return files;
+      });
+    },
+    timeline(goal: string, before: number) {
+      return use(false, db => {
+        const rows = goalRows(db, goal, before, 51);
+        return {
+          earlier: rows.length > 50,
+          messages: rows.slice(0, 50).map(row => {
+            const { id, at, role, text, task, input, visible } = decode<Event>(row);
+            const files = input?.files ?? (input?.file ? [input.file] : []);
+            return { id, at, role, text, task, goal, seq: Number(row.seq),
+              ...(visible === false ? { visible } : {}),
+              ...(files.length ? { attachments: files.map(({ name, mimeType }) => ({ name, mimeType })) } : {}) };
+          }),
+        };
+      });
+    },
+    location(target: { goal: string } | { id: string }) {
+      return use(false, (db) => {
+        const row = 'id' in target
+          ? db.prepare('SELECT id,seq FROM messages WHERE id=?').get(target.id)
+          : goalRows(db, target.goal, Number.MAX_SAFE_INTEGER, 1)[0];
+        return row ? { id: String(row.id), seq: Number(row.seq) } : null;
+      });
+    },
+    view(before?: number) {
+      return use(false, (db) => {
+        const rows = db
+          .prepare('SELECT seq,body,pending FROM messages WHERE seq<? ORDER BY seq DESC LIMIT 101')
+          .all(before ?? Number.MAX_SAFE_INTEGER);
+        const messages = rows
+          .slice(0, 100)
+          .reverse()
+          .map((row) => ({ ...decode<Event>(row), seq: Number(row.seq),
+            ...(row.pending ? { processing: true } : {}) }));
+        return {
+          messages: messages.filter(m=>m.role!=='assistant' || m.visible!==false),
+          earlier: rows.length > 100,
+          jobs: jobs(db).map(job => ({
+            ...job,
+            executionCompleted: job.phase === 'blocked' && !!job.run && job.checkedRun === job.run &&
+              !job.priorRequest && hasReceipts(db) && !!db.prepare(`SELECT 1 FROM assistant_receipts
+                WHERE task=? AND conversation=? AND run=? AND json_extract(body,'$.status')='completed'
+                AND length(trim(json_extract(body,'$.final')))>0`).get(job.id, job.conversation ?? '', job.run),
+          })),
+          thinking: unanswered(db),
+          pending: Number(db.prepare('SELECT count(*) AS n FROM messages WHERE pending=1').get()!.n),
+        };
+      });
+    },
+    history(before: number, after: number) {
+      return use(false, (db) =>
+        db
+          .prepare(`SELECT seq,body FROM messages WHERE seq<? AND seq>=? AND ${lane === 'answer' ? "(pending=0 OR json_extract(body,'$.answered')=1)" : 'pending=0'} ORDER BY seq DESC LIMIT 100`)
+          .all(before, after)
+          .map((row) => ({ ...decode<Event>(row), seq: Number(row.seq) })),
+      );
+    },
+    instructions(goal: string) {
+      return use(false, (db) =>
+        db
+          .prepare(
+            `SELECT body FROM messages WHERE pending=0 AND digest IS NOT NULL
+        AND json_extract(body,'$.input.instructionGoal')=? ORDER BY seq`,
+          )
+          .all(goal)
+          .map((row) => decode<Event>(row).text),
+      );
+    },
+    openDiscussion(job: Job, files?: string[]) {
+      return use(true, db => {
+        requireThat(!db.prepare('SELECT 1 FROM jobs WHERE id=?').get(job.id), '讨论已受理，请从侧栏打开。', 409);
+        if (files) {
+          claimFiles(db, `discussion:${job.id}`, files);
+          job.discussion!.attachments = files;
+        }
+        save(db, job);
+        return { id: job.id };
+      });
+    },
+    milestones(goal: string, sources: string[]) {
+      if (!sources.length) return [];
+      return use(false, db => {
+        const find = db.prepare('SELECT body FROM messages WHERE id=?');
+        return sources.flatMap(source => {
+          const row = find.get(`milestone:${goal}:${source}`);
+          if (!row) return [];
+          const event = decode<Event>(row);
+          return event.role === 'assistant' && event.goal === goal && event.quoteId === source ? [event] : [];
+        });
+      });
+    },
+    discussionPreview(message: string) {
+      return use(false, db => {
+        const row = db.prepare('SELECT body FROM messages WHERE id=?').get(message);
+        const event = row && decode<Event>(row);
+        const markdown = event?.role === 'user' && event.discussionHandoff?.preview;
+        requireThat(markdown, '未找到这条交办的讨论原文。', 404);
+        return { markdown };
+      });
+    },
+    events(ids: string[]) {
+      return use(false, (db) =>
+        ids.map((id) => decode<Event>(db.prepare('SELECT body FROM messages WHERE id=?').get(id)!)),
+      );
+    },
+    managementResult(source:string, task:string) {
+      return use(false,db=>{
+        const row=db.prepare('SELECT body FROM messages WHERE id=?').get(`closeout:${source}`);
+        if (!row) return;
+        const event=decode<Event>(row);
+        if (event.task===task && event.quoteId===source && event.role==='notice') return event.text;
+      });
+    },
+    restoreResult(message: string, goal: string, text: string, confirmation: boolean) {
+      use(true, db => append(db, { id: `restore:${message}`, role: 'notice', visible: true, confirmation, goal, text, quoteId: message }));
+    },
+    // Commit before crossing the process boundary. A crash after this point
+    // is ambiguous, never proof that a new turn may be sent.
+    returnedDecision(event: Event) {
+      if (lane !== 'decision' || !event.inFlight) return;
+      return use(false,db=>{
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='relay_results'").get()) return;
+        return db.prepare('SELECT basis,result FROM relay_results WHERE run=? AND message=?').get(event.inFlight!,event.id) as {basis:string;result:string}|undefined;
+      });
+    },
+    rememberDecision(event: Event, basis:string, result:string) {
+      if (lane !== 'decision' || !event.inFlight || event.steering) return;
+      use(true,db=>{
+        const row = db.prepare(`SELECT 1 FROM messages WHERE pending=1${queue} AND id=? AND json_extract(body,'$.inFlight')=? AND json_extract(body,'$.steering') IS NULL`).get(event.id,event.inFlight!);
+        if (row) db.prepare('INSERT INTO relay_results VALUES(?,?,?,?)').run(event.inFlight!,event.id,basis,result);
+      });
+    },
+    claimGeneration(expected: number, events: Event[], run: string) {
+      requireThat(lane === 'answer' || lane === 'decision' || lane === 'temporary', '该队列不支持生成。');
+      const claimed = use(true, db => {
+        if (stamp(db) !== expected) return false;
+        const available = db.prepare(`SELECT 1 FROM messages WHERE id=? AND pending=1${queue}
+          AND json_extract(body,'$.inFlight') IS NULL AND json_extract(body,'$.steering') IS NULL`);
+        if (!events.every(event => available.get(event.id))) return false;
+        const claim = db.prepare(`UPDATE messages SET body=json_set(body,'$.inFlight',?) WHERE id=?`);
+        for (const event of events) claim.run(run, event.id);
+        return true;
+      });
+      if (claimed) for (const event of events) event.inFlight = run;
+      return claimed;
+    },
+    inbox() {
+      return use(false, (db) => ({
+        stamp: stamp(db),
+        // On recovery the input stamp may already include a correction
+        // not yet relayed. Fence reviews without exposing its content.
+        awaitingRelay: !!reviewGoal && unanswered(db),
+        events: db
+          .prepare(`SELECT seq,body FROM messages WHERE pending=1${queue} ORDER BY seq LIMIT 9`)
+          .all()
+          .map((row) => ({ ...decode<Event>(row), seq: Number(row.seq) })),
+      }));
+    },
+    batch(
+      expected: number | 'standalone',
+      events: Event[],
+      done: boolean,
+      work: () => Job[],
+      note?: Partial<Event> & { text: string },
+      held: Job[] = [],
+      multiGoal = false,
+      dependencies?: ReadonlySet<string>,
+      closeoutBatch?: CloseoutBatch,
+    ) {
+      return use(true, (db) => {
+        // Only an explicitly independent new goal has no receipt dependencies.
+        // Its durable relay and generation claim are still mandatory under lock.
+        if (expected === 'standalone') {
+          const event = events[0];
+          requireThat(lane === 'decision' && done && events.length === 1 && event?.inFlight &&
+            !event.steering && !event.control && !event.input?.goal && !event.input?.task &&
+            !held.length && !multiGoal && !note, '独立分工的转述范围已变化。', 409);
+        } else if (stamp(db) !== expected) {
+          // A returned, tool-free assignment can survive other goals' receipts.
+          // Never relax the guard for controls, restores or unscoped decisions.
+          if (lane !== 'decision' || !dependencies?.size || !done || note || !events.every(e => e.inFlight)) return false;
+          const changes = db.prepare("SELECT DISTINCT json_extract(body,'$.goal') AS goal FROM assistant_receipts WHERE rowid>?").all(expected);
+          if (!changes.length || changes.some(r => typeof r.goal !== 'string' || dependencies.has(r.goal))) return false;
+        }
+        requireThat(events.every(e => e.role === 'user'), '只能处理用户输入。');
+        if (note) checkAnswer(note);
+        // work() can mutate the independent goal store. Check every pending
+        // message under the write lock before permitting that side effect.
+        const pending = db.prepare(`SELECT 1 FROM messages WHERE id=? AND pending=1${queue} AND json_extract(body,'$.inFlight') IS ?`);
+        if (events.some((event) => !pending.get(event.id, event.inFlight ?? null))) return false;
+        const evidence = events[0]?.input?.discussion;
+        let discussion: Job | undefined;
+        if (evidence && done && events[0]?.input?.mode === 'auto') {
+          const row = db.prepare('SELECT body FROM jobs WHERE id=? AND version=?').get(evidence.task, evidence.version);
+          if (row) discussion = decode<Job>(row);
+        }
+        for (const job of held) save(db, job);
+        const created = work();
+        if (evidence && created.length) {
+          requireThat(discussion?.discussion && !discussion.discussion.handedOff && discussion.revision === evidence.revision &&
+            created.every(job => job.goal === (discussion!.goal || created[0]!.goal)), '讨论已变化，未派发。', 409);
+          if (!discussion.goal) {
+            discussion.goal = created[0]!.goal;
+            discussion.goalRevision = created[0]!.goalRevision;
+          }
+          discussion.discussion.handedOff = events[0]!.id;
+          discussion.detail = '已交办，后续进展在主聊反馈。';
+          save(db, discussion);
+        }
+        const targets = new Set(created.map((j) => j.goal));
+        const owner = multiGoal ? undefined :
+          targets.size === 1
+            ? created[0]!.goal
+            : events.find((event) => event.input?.instructionGoal)?.input?.instructionGoal;
+        if (owner) {
+          for (const event of events) event.goal = owner;
+          db.prepare(`UPDATE messages SET body=json_set(body,'$.goal',?) WHERE id=?`).run(
+            owner,
+            `answer:${events[0]!.id}`,
+          );
+        }
+        const clearClaim = done || note || events[0]?.temporary || events[0]?.control || (events[0]?.lastError && !events[0]?.steering);
+        if (lane === 'answer' && !done && note && events[0]?.answered) {
+          for (const event of events) { event.answered = true; event.forwardedAt = Date.now(); event.relay = events[0]!.id; }
+        }
+        for (const event of events)
+          requireThat(
+            event.role === 'user' && db
+              .prepare('UPDATE messages SET body=?,pending=? WHERE id=? AND pending=1')
+              .run(JSON.stringify(clearClaim && event.inFlight ? { ...event, inFlight: undefined } : event), done ? 0 : 1, event.id).changes,
+            '消息已处理。',
+            409,
+          );
+        if (lane === 'decision' && clearClaim) for (const e of events)
+          if (e.inFlight) db.prepare('DELETE FROM relay_results WHERE run=? AND message=?').run(e.inFlight,e.id);
+        if(closeoutBatch && (lane==='decision' || lane==='temporary')) {
+          db.prepare('INSERT INTO pending_closeouts VALUES(?,?)').run(closeoutBatch.source,JSON.stringify(closeoutBatch));
+          touched.add(db);
+        }
+        for (const job of created) save(db, job);
+        if (note) append(db, note);
+        return true;
+      });
+    },
+    archivePage(ids: string[], query: string, before: number, limit: number) {
+      return use(false, db => {
+        if (!ids.length || !hasReceipts(db)) return [];
+        // Receipt insertion order is stable even for delayed replies and legacy rows without a timestamp.
+        return db.prepare(`SELECT r.rowid AS position, r.body FROM assistant_receipts r
+          JOIN jobs j ON j.id=r.task AND j.conversation=r.conversation
+          WHERE r.rowid < ? AND json_extract(j.body,'$.archived')=1
+            AND r.task IN (SELECT value FROM json_each(?))
+            AND (instr(lower(json_extract(r.body,'$.final')), lower(?)) OR
+              instr(lower(json_extract(r.body,'$.assignment')), lower(?)) OR
+              EXISTS (SELECT 1 FROM json_each(r.body,'$.sources') s JOIN messages m ON m.id=s.value
+                WHERE instr(lower(json_extract(m.body,'$.text')),lower(?))))
+          ORDER BY r.rowid DESC LIMIT ?`).all(before, JSON.stringify(ids), query, query, query, limit)
+          .map(row => ({ position: Number(row.position), receipt: decode<ExecutionReceipt>(row) }));
+      });
+    },
+    reportHistory(goal: string, ids: string[]) {
+      return use(false, (db) => {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_reports'").get()) return [];
+        return db.prepare(`SELECT r.task,r.conversation,r.run,m.seq,m.body FROM assistant_reports r
+          JOIN messages m ON m.id=r.message WHERE r.task IN (SELECT value FROM json_each(?))
+          AND json_extract(m.body,'$.goal')=? AND json_extract(m.body,'$.role')='assistant'
+          ORDER BY m.seq DESC LIMIT 128`).all(JSON.stringify(ids), goal).map(row => ({
+            task: String(row.task), conversation: String(row.conversation), run: String(row.run), message: { ...decode<Event>(row), seq: Number(row.seq) },
+          }));
+      });
+    },
+    receipts(ids: string[], limit = 32) {
+      if (!ids.length) return [];
+      return use(false, (db) =>
+        hasReceipts(db)
+          ? db
+              .prepare(
+                `SELECT body FROM assistant_receipts
+          WHERE task IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC LIMIT ?`,
+              )
+              .all(JSON.stringify(ids), limit)
+              .map(decode<ExecutionReceipt>)
+          : [],
+      );
+    },
+    receipt(job: Job, run: string) {
+      return use(false, (db) => {
+        const row =
+          hasReceipts(db) &&
+          db
+            .prepare('SELECT body FROM assistant_receipts WHERE task=? AND conversation=? AND run=?')
+            .get(job.id, job.conversation ?? '', run);
+        return row ? decode<ExecutionReceipt>(row) : undefined;
+      });
+    },
+    collect(job: Job, receipt: ExecutionReceipt) {
+      return use(true, (db) => {
+        requireThat(
+          job.id === receipt.task &&
+            job.goal === receipt.goal &&
+            job.scope === receipt.scope &&
+            job.conversation === receipt.conversation,
+          '回报归属不符。',
+          409,
+        );
+        const inserted = db
+          .prepare('INSERT OR IGNORE INTO assistant_receipts VALUES (?,?,?,?)')
+          .run(job.id, receipt.conversation, receipt.run, JSON.stringify(receipt));
+        if (!inserted.changes) return false;
+        save(db, job);
+        return true;
+      });
+    },
+    settle(
+      expected: number,
+      observed: Job[],
+      updates: Job[],
+      note: {
+        readings?: Event["readings"];
+        id?: string;
+        goal: string;
+        task: string;
+        text: string;
+        quote?: string;
+        quoteId?: string;
+        role: 'assistant' | 'notice';
+        visible?: boolean;
+        archiveCount?: number;
+        requestedArchive?: string;
+        confirmation?: boolean;
+        noticeSummary?: string;
+      },
+      beforeSave?: () => void,
+      background?: ReadonlySet<string>,
+      reported: ExecutionReceipt[] = [],
+      onlyUnreported = false,
+      management?: CloseoutBatch,
+    ) {
+      return use(true, (db) => {
+        if (stamp(db) !== expected) return false;
+        requireThat(!reviewGoal || reviewGoal === note.goal, '目标复核归属不符。', 409);
+        const current = jobs(db).filter((j) => !j.discussion && j.goal === note.goal && !j.archived && !j.cancelled && !j.replacedBy);
+        if (
+          current.length !== observed.length ||
+          !current.every((j) => {
+            const o = observed.find((item) => item.id === j.id);
+            if (!o || o.version === j.version) return !!o;
+            // Only ignore progress churn in unrelated live runs. Never relax guards
+            // on a consumed receipt, roster change, intervention or control action.
+            return background?.has(j.id) && !updates.some((u) => u.id === j.id) &&
+              j.phase === 'running' && o.phase === 'running' && j.run === o.run &&
+              j.conversation === o.conversation && j.direct === o.direct &&
+              j.paused === o.paused && j.stopping === o.stopping && j.lifecycle?.id === o.lifecycle?.id;
+          })
+        )
+          return false;
+        if (onlyUnreported) {
+          if (reported.some(r => db.prepare('SELECT 1 FROM assistant_reports WHERE task=? AND conversation=? AND run=?')
+            .get(r.task, r.conversation, r.run))) return false;
+        }
+        const source = observed[0]?.lifecycle?.id;
+        const grouped = source && db.prepare("SELECT 1 FROM pending_closeouts WHERE source=? AND json_extract(body,'$.manager') IS NOT NULL").get(source);
+        if (grouped) note = {...note,visible:false};
+        checkAnswer(note);
+        beforeSave?.();
+        if (management) {
+          requireThat(management.manager === note.task && observed.length>0 && observed.every(j=>j.management?.source===management.source && !j.management.submitted),'管理请求已变化。',409);
+          db.prepare('INSERT INTO pending_closeouts VALUES(?,?)').run(management.source,JSON.stringify(management));
+        }
+        for (const job of updates) save(db, job);
+        if (note.text) {
+          // Do not commit a job's feedback pointer if the corresponding result was not inserted.
+          // A follow-up may share an earlier milestone. INSERT OR IGNORE and
+          // the job transition are one transaction; no delivery pointer uses it.
+          const milestone = reviewGoal && note.role === 'assistant' && !reported.length && note.quoteId &&
+            note.id === `milestone:${reviewGoal}:${note.quoteId}` && updates.some(j => j.phase === 'queued');
+          requireThat(append(db, note).changes || milestone, '答复已变化。', 409);
+          if (note.archiveCount !== undefined) append(db, {
+            role: 'notice', visible: !!note.requestedArchive, confirmation: !!note.requestedArchive, goal: note.goal, task: note.task,
+            noticeSummary: note.requestedArchive ? `已归档目标「${note.requestedArchive}」。` : undefined,
+            text: `已完成并归档 ${note.archiveCount} 个执行会话，历史保留。`,
+          });
+          for (const r of reported) {
+            requireThat(note.role === 'assistant' && note.id && r.goal === note.goal, '汇报来源已变化。', 409);
+            db.prepare('INSERT INTO assistant_reports VALUES (?,?,?,?)').run(r.task, r.conversation, r.run, note.id);
+          }
+        }
+        return true;
+      });
+    },
+    // Only execution assignments participate in planning, receipt review and delivery.
+    jobs: () => use(false, db => jobs(db).filter(job => !job.discussion)),
+    discussionEntries: () => use(false, db => db.prepare(`
+      SELECT id, json_extract(body,'$.title') AS title FROM jobs
+      WHERE json_type(body,'$.discussion')='object' AND json_extract(body,'$.archived') IS NOT 1
+      ORDER BY json_extract(body,'$.updated') DESC, rowid DESC
+    `).all().map(({id,title}) => ({id:String(id), title:String(title)}))),
+    managedJobs: () => use(false, jobs),
+    bindings: () =>
+      use(false, (db) =>
+        db
+          .prepare(
+            `SELECT json_extract(body,'$.scope') AS scope, conversation, CASE WHEN json_extract(body,'$.archived') IS NOT 1 AND json_extract(body,'$.discussion') IS NULL AND json_array_length(body,'$.requests')>0 THEN 1 ELSE 0 END AS waiting FROM jobs WHERE conversation IS NOT NULL`,
+          )
+          .all(),
+      ),
+    get(id: string) {
+      return use(false, (db) => {
+        const row = db.prepare('SELECT body FROM jobs WHERE id=?').get(id);
+        requireThat(row, '执行任务不存在。', 404);
+        return decode<Job>(row);
+      });
+    },
+    save(job: Job, text?: string, expected?: number, display?: 'alert') {
+      return use(true, (db) => {
+        if (expected !== undefined && stamp(db) !== expected) return false;
+        save(db, job);
+        // Discussion diagnostics stay in task detail, including uncertain start receipts.
+        if (text && !job.discussion) append(db, { text, role: 'notice', visible: display === 'alert', task: job.id, goal: job.goal });
+        return true;
+      });
+    },
+  };
+}
+export type AssistantStore = ReturnType<typeof assistantStore>;

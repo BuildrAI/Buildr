@@ -36,7 +36,7 @@ export function WorkbenchPage() {
     <header className="workbench-page-heading">
       <div><p className="workbench-eyebrow">{new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })}</p><h1>工作概览</h1><p className="workbench-subtitle">{data ? data.attention.total + ' 件事等待你回应，' + data.active.total + ' 项工作正在推进。' : '从关注事项、工作进展和共同资料开始。'}</p></div>
       <div className="workbench-heading-actions">
-        <Select id="workbench-project-filter" aria-label="筛选项目" value={project} onChange={value => setParams(value ? { project: value } : {})}
+        <Select id="workbench-project-filter" aria-label="筛选项目" value={project} onChange={value => setParams(current => { const next = new URLSearchParams(current); if (value) next.set('project', value); else next.delete('project'); return next; }, { state: location.state })}
           options={[{ value: '', label: '全部项目' }, ...(data?.projects || []).map(item => ({ value: item.code, label: item.name }))]} />
         <RefreshButton label="刷新工作概览" loading={loading} onClick={() => void refresh()} />
       </div>

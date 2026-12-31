@@ -35,6 +35,27 @@ function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
+// The pre-IPC supervisor cannot upgrade itself. Only migrate a paused,
+// authenticated host's exact parent, never an arbitrary listener or lock PID.
+export function legacyManager(data, source, node, host, port, ps = (pid, field) =>
+  spawnSync('/bin/ps', ['-ww', '-p', String(pid), '-o', `${field}=`], {encoding:'utf8'}).stdout?.trim()) {
+  const file = path.join(data, 'development-live.lock');
+  const lock = readJson(file);
+  const status = () => readJson(path.join(data, 'development-live.json'));
+  const pid = lock?.pid;
+  if (!Number.isSafeInteger(pid) || pid <= 1 || !lock.token || lock.target !== source ||
+      lock.schemaVersion !== 'buildr.exclusive-file-lock/v1') return;
+  const root = path.resolve(source, '../../../..');
+  const command = `${node} ${path.join(source, 'bin/buildr.mjs')} dev --target ${root} --no-open --port ${port}`;
+  const matches = () => {
+    const current = status();
+    return current?.pid === pid && !current.manager && current.phase === 'suspended' &&
+      JSON.stringify(readJson(file)) === JSON.stringify(lock) && ps(pid, 'command') === command;
+  };
+  if (!matches() || Number(ps(host,'ppid')) !== pid) return;
+  return { pid, matches, file, root };
+}
+
 function loopbackPort(value) {
   try {
     const url = new URL(value);
@@ -364,6 +385,7 @@ export async function restartDevelopmentInstance({
   releasePort = releaseCheckoutPort,
 }) {
   const started = now();
+  let legacy;
   const shutdownReleased = [];
   let shutdownStarted = null, shutdownMs = null, startupStarted = null, priorPage = 'unknown';
   const timings = (recovered, pageVerification = null) => {
@@ -447,6 +469,8 @@ export async function restartDevelopmentInstance({
         || ['launcherIdentity', 'productIdentity'].some(key => JSON.stringify(state[key] ?? null) !== JSON.stringify(before.instance[key] ?? null))) {
         throw Object.assign(new Error('The running development instance changed; it has been preserved.'), { code: 'development-web-continuity.owner-mismatch' });
       }
+      if (process.platform === 'darwin' && spawnImpl === spawn && fetchImpl === fetch && previousPort === port)
+        legacy = legacyManager(dataRoot, expectedSourceRoot, nodeExecutable, state.pid, port);
       priorPage = before.pageVerification?.status ?? 'unknown';
       const quitStarted = now();
       const response = await fetchImpl(`${state.url}/api/v1/app/quit-instance`, {
@@ -554,6 +578,22 @@ export async function restartDevelopmentInstance({
     };
     try {
       const { instance, pageVerification } = await waitForRestart({ dataRoot, expected, fetchImpl, timeoutMs, wait, spawnError: readSpawnError });
+      if (legacy && legacy.matches() && readJson(instanceFile(dataRoot))?.pid === instance.pid) {
+        // The normal Web replacement has succeeded. No active Web child remains
+        // under the old watcher. Its SIGTERM handler releases only its own lock.
+        killProcess(legacy.pid, 'SIGTERM');
+        const deadline = Date.now() + 8000;
+        while (fs.existsSync(legacy.file) && Date.now() < deadline) await wait(100);
+        if (fs.existsSync(legacy.file)) throw continuityError('manager-release-unconfirmed', '旧热更新管理器未确认退出，保留已恢复网页。');
+        const manager = launchDetachedProcess({
+          command: nodeExecutable,
+          args: [path.join(expectedSourceRoot, 'bin/buildr.mjs'), 'dev', '--target', legacy.root, '--no-open', '--port', String(port)],
+          cwd: legacy.root, env: {...childEnv, BUILDR_DEV_ADOPT_PID: String(instance.pid)},
+          labelPrefix: 'self-bootstrap-live', stateDir: path.join(dataRoot, 'launchd-jobs'),
+          standardOutPath: logFile, standardErrorPath: logFile,
+        });
+        manager.child?.unref?.();
+      }
       return {
         schemaVersion: DEVELOPMENT_WEB_CONTINUITY_SCHEMA,
         action: 'restart',

@@ -10,14 +10,14 @@ import { foldConversationHistory, type ConversationHistoryBranch } from './conve
 import type { ConversationSummary } from './types.ts';
 
 type Props = {
-  workspaceId: string; name: string; query: string; hidden: boolean; agent?: string; model?: string; draftConversationIds?: readonly string[]; activeViewingId?: string | null;
+  workspaceId: string; name: string; query: string; hidden: boolean; excludeAssistantManaged: boolean; agent?: string; model?: string; draftConversationIds?: readonly string[]; activeViewingId?: string | null;
   headerProps?: ButtonHTMLAttributes<HTMLButtonElement>; className: string; onDragOver: HTMLAttributes<HTMLElement>['onDragOver']; onDrop: HTMLAttributes<HTMLElement>['onDrop'];
   selectedId?: string;
   renderRow(row: ConversationSummary, depth: number, branch?: ConversationHistoryBranch, toggle?: () => void): ReactNode;
   onNew?():void;
   onResult?(workspaceId:string,result:{total?:number;busy:boolean;error:boolean}):void;
 };
-export function ConversationHistoryGroup({workspaceId, name, query, hidden, agent, model, draftConversationIds, activeViewingId, selectedId, headerProps, renderRow, onResult, onNew, ...section}: Props) {
+export function ConversationHistoryGroup({workspaceId, name, query, hidden, excludeAssistantManaged, agent, model, draftConversationIds, activeViewingId, selectedId, headerProps, renderRow, onResult, onNew, ...section}: Props) {
   const {api,historyCache:retainedCache,activityTick,activityWorkspaceTicks,seenActivities,conversation,activityRows} = useAgentConversations();
   const [localCache]=useState(createConversationHistoryCache),historyCache=retainedCache??localCache;
   const [expanded, setExpanded] = useState(()=>!historyCache?.collapsed.has(workspaceId)), dragged = useRef(false), contentId = useId();
@@ -34,7 +34,7 @@ export function ConversationHistoryGroup({workspaceId, name, query, hidden, agen
   if(held.invalidateCache)invalidateWorkspaceHistoryCache(historyCache,workspaceId);
   holdRef.current=held.hold;
   useEffect(()=>()=>{if(holdRef.current?.refreshedDuringHold)invalidateWorkspaceHistoryCache(historyCache,workspaceId);},[historyCache,workspaceId]);
-  const {page, busy, error, retry, retryLabel, loadMore} = useConversationHistoryPage(api, {workspaceId, query, hidden, agent, model, draftConversationIds}, HISTORY_GROUP_LIMIT, expanded,historyCache,held.effectiveVersion);
+  const {page, busy, error, retry, retryLabel, loadMore} = useConversationHistoryPage(api, {workspaceId, query, hidden, excludeAssistantManaged: excludeAssistantManaged || undefined, agent, model, draftConversationIds}, HISTORY_GROUP_LIMIT, expanded,historyCache,held.effectiveVersion);
   useEffect(()=>{onResult?.(workspaceId,{total:page?.total,busy,error:Boolean(error)});},[onResult,workspaceId,page?.total,busy,error]);
   const rows = page?.conversations ?? [];
   displayedRef.current={rows,version:page?held.effectiveVersion:undefined};

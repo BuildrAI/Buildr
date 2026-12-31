@@ -1,6 +1,6 @@
 ## Context
 
-动机与外部范围见[提案](proposal.md)及[任务说明](@project/tasks/code-workspace-explorer/brief.md)。当前 `AppShellView` 只支持 `workbench|workspace`，`navigationState` 把非工作台路由归入工作空间；`WorkspacePages` 与 `WorkspaceStage` 提供页面和对象标签、可调分屏与阅读恢复。任务 `TaskDiffReader` 已独立保持所选文件，Git 读取应用通过 `resolveTaskRepositoryScope` 解析项目/服务及受管工作树（Worktree），其 Git 标识与资产清单中的实例标识不同。
+动机与外部范围见[提案](proposal.md)及[任务说明](https://github.com/BuildrAI/Buildr/blob/0dafaa22d60140006f5511a898eceb80f2b36d37/projects/product/tasks/code-workspace-explorer/brief.md)。当前 `AppShellView` 只支持 `workbench|workspace`，`navigationState` 把非工作台路由归入工作空间；`WorkspacePages` 与 `WorkspaceStage` 提供页面和对象标签、可调分屏与阅读恢复。任务 `TaskDiffReader` 已独立保持所选文件，Git 读取应用通过 `resolveTaskRepositoryScope` 解析项目/服务及受管工作树（Worktree），其 Git 标识与资产清单中的实例标识不同。
 
 当前代码库清单已提供实例稳定身份、位置和局部可用状态。任务文档入口只接受任务范围 Markdown，本次通用代码阅读不会扩大它的允许范围。现有 `buildr-web-client` 的两区域顶栏和默认均分承诺需要明确增量修改，普通页面行为保持。
 

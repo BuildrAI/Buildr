@@ -12,3 +12,15 @@ export function TaskFilters({ open, active, content, onOpenChange }: {
     <Button id="task-filter-panel-toggle" type="text" aria-label="筛选任务" aria-expanded={open} className={open || active ? 'is-active' : ''} icon={<FilterOutlined />} />
   </Popover>;
 }
+
+export function TaskStatusTabs<T extends string>({ status, options, onChange }: {
+  status: T;
+  options: readonly (readonly [T, string] | readonly [T, string, number | undefined])[];
+  onChange(status: T): void;
+}) {
+  return <div className="task-state-tabs" role="tablist" aria-label="任务状态">
+    {options.map(([value, label, count]) => <Button key={value} role="tab" aria-selected={status === value}
+      type="text" className={status === value ? 'active' : ''} data-task-status={value}
+      onClick={() => onChange(value)}>{label}{count !== undefined && count > 0 ? <span className="task-tab-badge" aria-hidden="true">{count}</span> : null}</Button>)}
+  </div>;
+}

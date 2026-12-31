@@ -109,6 +109,8 @@ npm 更新后的网页交接由新版独立进程执行，复用认证退出、�
 
 `buildr sync` 同步当前本地工作空间（Workspace）的产品源能力，安装产品入口技能（Skill），投射当前智能体运行时（Agent Runtime）并执行最终诊断（Doctor）；它不隐式更新 Git 或 Buildr 产品安装。
 
+更新或同步由已获 Git 交付授权的 Agent 执行时，运行 `buildr sync <agent> --target <workspace> --json` 并在同一轮消费 `handoff`。每个动作包含工作树、分支、提交、上游、既有变更、操作和文件内容凭据。用 `buildr sync review --target <workspace> --input <同次结果文件> --json` 重验现场，把 `ready-for-closeout` 的精确路径交给原项目收尾。状态或内容漂移时先核对是否已经交付，避免重放。网页更新可读同格式的有界回执，自动派发需要可绑定的执行会话和明确 Git 写入授权。
+
 ### 入口不可用与恢复
 
 命令帮助可离线使用，不依赖工作空间（Workspace）已经初始化。`buildr help init`、`buildr help skill install`、`buildr help sync` 和 `buildr help mutation recover` 分别说明当前参数；首次安装仍以前文 npm 入口为准，联网失败时不要猜测版本。
@@ -162,7 +164,7 @@ buildr help assets
 | `buildr project create <code>` | 创建或登记 Project；`--name`/`--description` 设置 metadata，`--repo`、`--remote`、`--integration-branch` 声明独立 Git source，并补齐空 `commands.yml` requirement context。 |
 | `buildr assets create service --input <json-file>` | 当前全局服务（Service）登记入口，输入包含当前 `revision` 和明确的服务（Service）、目录及代码库选择；通过 `assets associate` 维护项目（Project）引用。 |
 | `buildr service create <project>/<service> <repo-ref>` | 仅保留给未迁移的旧工作空间（Workspace）。存在全局 `services/manifest.yml` 时会要求使用 `assets create service`，不能作为新用户接入入口。 |
-| `buildr worktree create\|inspect\|cleanup <task-id>` | 窄Git worktree provider。`create`接受branch/start point与显式Project/Service selectors；`inspect`复核checkout/branch/HEAD/clean/registration；`cleanup`要求每仓成对提供expected source与delivered完整提交。它不判断Task完成，也不准备Runtime、CLI、依赖、projection或动态资源。 |
+| `buildr worktree create\|inspect\|cleanup\|prune [<task-id>]` | 窄Git worktree provider。`create`接受branch/start point与显式Project/Service selectors；`inspect`复核checkout/branch/HEAD/clean/registration；`cleanup`要求每仓成对提供expected source与delivered完整提交；`prune [--task <task-id>] [--dry-run]`仅在锁内复核全部成员目录不存在、Git worktree 未登记且对应本地分支不存在后清理孤立 provider evidence。它不判断Task完成，也不准备Runtime、CLI、依赖、projection或动态资源。 |
 | `buildr project verification inspect\|validate\|update` | 读取、校验或按expected identity更新Project测试地图。候选由Agent从真实测试、构建脚本、CI和说明形成，Application不生成内容。 |
 | `buildr task verification record\|inspect` | 保存或读取开发完成后的Task验证报告。Agent直接调用项目测试工具；Buildr不生成计划或代跑测试。 |
 | `buildr task create\|inspect\|update\|activate\|complete\|abandon` | 在主工作空间（Canonical Workspace）的 SQLite 中维护 Task Record v4，`create\|update --brief-file <utf8-file>` 保存任务说明，`update --clear-brief` 显式清空。除`create`外的写动作都必须提交刚观察到的`--expected-record <digest>`。完成只保存真实结果摘要，不保存`noChange`、Git、验证、环境或发布事实。终态Task可通过`update`登记固定本机复盘文档或显式更正业务事实。 |
@@ -181,6 +183,7 @@ buildr help assets
 | `buildr task materials inspect <task-id> [--target <canonical-workspace>] [--json]` | 零写入读取独立任务材料清单、逐项正文、实际摘要、来源及局部诊断；无需 OpenSpec。 |
 | `buildr task materials record <task-id> --materials <json-file> --expected-current <absent\|sha256-digest> [--target <canonical-workspace>] [--json]` | 按已观察版本整值更新材料引用；输入文件只包含 `schemaVersion: buildr.task-materials/v2` 与完整 `documents`，不保存正文或改变任务状态。 |
 | `buildr task materials write <task-id> --path <relative-md> --content <utf8-file> --expected-document <absent\|sha256-digest> [--target <canonical-workspace>] [--json]` | 按已观察正文版本写入固定任务目录中的本机 Markdown；不写项目文件、不自动建立引用。 |
+| `buildr development-workbench list\|read\|create\|update` | 读取或维护开发工作台任务与版本（`revision`）。`list` 支持 `workspace: "all"\|"unassigned"\|<workspaceId>`、`status`（`open` 置顶需人处理，`review` 涵盖 `acceptance` 与 `decision`）、`q` 与 `cursor` 并返回 `facets`；`create`/`update` 支持显式多选 `workspaceIds?: [<workspaceId>, ...]`（历史缺失任务仅从 `formalTaskKeys` 与 `materials` 的工作空间外键严格推导）；`update` 可传 `attention: {kind: "acceptance"\|"decision", reason}\|null`，并逐项提交 `addMaterial: {workspaceId, path, label, description?}`、`editMaterial: {id, label, description?}` 或 `removeMaterial: <material-id>`。原文件在已登记工作空间 `.buildr/local/artifacts/` 内，以工作空间相对路径引用。伙伴挂载时机见[工作台操作说明](../resources/runtime/skills/buildr/references/agent-operations.md#挂载任务资料)。 |
 | `buildr task work-context inspect\|record\|respond <task-id>` | 独立工作摘要与显式待处理事项。`record` 使用 `--expected-current <absent\|digest>`、`--progress`、`--next-step`；可明确登记或清除事项。`respond` 以当前版本、事项身份和真实用户意见保存答复，不改变任务状态或完成结果。 |
 | `buildr task parent inspect` | 只读查看整体目标、真实子任务及结果、完成观察身份和历史父计划。旧 record、reconcile、bind-child、refresh-planning、reconcile-child-delivery、accept 写入口已退役。父任务通过已有 task complete 提交当前版本、验收和明确用户授权。 |
 | `buildr task verification inspect\|record <task-id>` | 读取或整值保存Workspace SQLite中的current任务验证报告。`record --report <json-file>`接收Agent在开发完成后形成的实际检查、选择范围、目标、结果、未覆盖项和结论；`inspect`可带当前内容identity判断报告是否仍适用。命令不生成计划、不执行测试、不绑定Candidate。 |
@@ -224,7 +227,7 @@ Project根可选`preparation.yml`，长期说明Project-wide或Service-scoped真
 
 项目与服务登记后如存在声明差异，直接按职责处理：`project-testing` 负责测试及 `verification.yml`，`buildr` 准备指引负责 `preparation.yml`，`project-verification` 负责选择、实际执行与证据。登记事务与只读读取不自动写入声明；已有授权内的普通维护直接完成，只有授权缺失、外部效果或业务取舍反馈用户决定，不另设声明接入技能。
 
-Git provider evidence使用`buildr.git-worktree-evidence/v1`，保存在Git common-dir的`buildr/task-worktrees/<task-id>.json`。它只包含repository selector、source/checkout、branch/start point、HEAD、clean、registration、remote和Git effects。成果交付后，Agent把已核对的逐仓source与delivered完整提交直接交给provider；provider复核source版本、dirty、registration和retained ref后才删除。provider不删除远端分支，也不执行交付或验证判断。
+Git provider evidence使用`buildr.git-worktree-evidence/v1`，保存在Git common-dir的`buildr/task-worktrees/<task-id>.json`。它只包含repository selector、source/checkout、branch/start point、HEAD、clean、registration、remote和Git effects。成果交付后，Agent把已核对的逐仓source与delivered完整提交直接交给provider；provider复核source版本、dirty、registration和retained ref后才删除。provider不删除远端分支，也不执行交付或验证判断。若因手工命令或历史失败仅残留证据文件，`buildr doctor` 会分别指出可清理的孤立证据（`worktree.orphan_evidence`，可使用 `buildr worktree prune` 预览或清理）与仍关联本地分支/登记的悬空证据（`worktree.dangling_evidence`，需先 `worktree inspect` 核对）。
 
 历史登记缺失时，`worktree inspect` 和 `worktree cleanup` 可使用 `--observed-checkouts <json-file>`。JSON 为数组，每项包含 `selector`、`sourceRepository`、`checkoutPath`、`branch`；路径使用规范绝对路径，完整列出根及独立嵌套代码库（Repository）。当前来源、Git 公共目录（Common Directory）、真实登记与占用必须核验一致；不能用观察输入覆盖已有证据冲突。调用方先确认任务归属、完整交付、正在进行的工作和需要保留的忽略内容。清理仍需全部源与交付提交（Commit），观察只在本次使用，不补造创建记录；返回 `evidenceSource: observed`，未知 `startPoint` 为 `null`。示例和输入格式见[工作树管理方法](../resources/workspace/skills/buildr/task-worktree/SKILL.md#缺少历史登记时接续)。
 

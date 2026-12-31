@@ -135,3 +135,11 @@ test('浮窗把 Magpie 的上游额度和读取状态集中置底，保留各区
  assert.deepEqual(quotaOverviewSections([entries[0]]).magpie,[]);
  assert.deepEqual(quotaOverviewSections([entries[1]]).standard,[]);
 });
+
+test('ChatGPT 套餐用尽时账号卡片和概览仍独立显示 Credits',()=>{
+ const source={...account,id:'native-codex',provider:'native-codex',label:'ChatGPT',quota:{available:true,usageAllowed:true,observedAt:new Date(now).toISOString(),balances:[{currency:'Credits',total:'73523.9786200000'}],windows:[{id:'primary',label:'每周窗口',remainingPercent:0}]}};
+ const view=accountQuotaView(source,now);
+ assert.equal(view.lines[0].text,'账户余额 Credits 73,523.98');
+ assert.equal(view.lines[1].percent,0);
+ assert.deepEqual(modelSourceViews([source],[]).find(item=>item.id===source.id).balanceLabels,[view.lines[0].text]);
+});

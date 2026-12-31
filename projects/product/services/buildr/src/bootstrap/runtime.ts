@@ -1,3 +1,4 @@
+import { botPolicy } from '../modules/workbench/application/bot-workspace.ts';
 import { retireLegacyAgentData } from '../modules/installation/infrastructure/retire-legacy-agent-data.ts';
 import { publishPackageResources, ensurePackageResources, observeSharedResourcePublication } from '../infrastructure/product-resources/shared-resources.ts';
 import { AGENT_ASSETS_SOURCE_MODULE } from '../modules/agent-assets/source/module.ts';
@@ -6,7 +7,7 @@ import { SERVICE_RUNTIME_MODULE } from '../modules/service-runtime/module.ts';
 import { createMySqlQueryModule } from '../modules/mysql-query/module.ts';
 import { createCodeModule, CODE_GENERATION_APPLICATION, CODE_SOURCE_CONTROL_OBSERVATIONS } from '../modules/code/module.ts';
 import { AGENT_SERVICE_APPLICATION, createAgentServiceModule } from '../modules/agent-service/module.ts';
-import { WORKBENCH_MODULE } from '../modules/workbench/module.ts';
+import { createWorkbenchModule, WORKBENCH_APPLICATION } from '../modules/workbench/module.ts';
 import { createKnowledgeModule } from '../modules/knowledge/module.ts';
 import { createRuntimeInfrastructure } from './runtime-infrastructure.ts';
 import { createDevelopmentCliModule } from './cli/dev.ts';
@@ -33,7 +34,7 @@ import {
   createParentCoordinationModule,
 } from '../modules/task/module.ts';
 import { createModuleRegistry } from './module-registry.ts';
-import { createWebModule, WEB_INSTANCE_LIFECYCLE, readLocalBuildrWebInstance } from '../web/module.ts';
+import { createWebModule, WEB_INSTANCE_LIFECYCLE, readLocalBuildrWebInstance, verifiedBuildrWebOrigin } from '../web/module.ts';
 import { createWorkspaceModule, WORKSPACE_AGENT_ASSETS_BINDER, WORKSPACE_APPLICATION, WORKSPACE_QUERY } from '../modules/workspace/module.ts';
 import { createSystemInstallationModule, readCurrentProductIdentity, SYSTEM_INSTALLATION_APPLICATION, SYSTEM_INSTALLATION_WEB_BINDER } from '../modules/installation/module.ts';
 import { createSystemDoctorModule, SYSTEM_DOCTOR_APPLICATION } from '../modules/diagnostics/module.ts';
@@ -71,7 +72,9 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
   registry.install(createKnowledgeModule());
   registry.install(createOpenSpecModule(runtime));
   registry.install(TASK_MODULE);
-  registry.install(WORKBENCH_MODULE);
+  const workbenchProfile = () => webProfileContract.resolveWebProfile(readProfileProductIdentity());
+  registry.install(createWorkbenchModule(() => workbenchProfile().dataRoot, () => verifiedBuildrWebOrigin(workbenchProfile()),
+    () => registry.provide(AGENT_SERVICE_APPLICATION).assistantPort()));
   registry.install(createWorktreeProviderModule(runtime));
   registry.install(TASK_COMMITS_MODULE);
   registry.install(TASK_CHANGED_FILES_MODULE);
@@ -79,7 +82,10 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
   registry.install(createPublicationModule(runtime));
   registry.install(AGENT_ASSETS_SOURCE_MODULE);
   registry.install(createChangeModule(runtime));
-  registry.install(createAgentServiceModule({ readLocalInstance: readLocalBuildrWebInstance, readProductIdentity: readCurrentProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile, ...(options.agentRuntime ? { runtime: options.agentRuntime } : {}) }));
+  registry.install(createAgentServiceModule({ botWorkspace: id => {
+    const rootPath = registry.provide(WORKBENCH_APPLICATION).bots.workspace(id);
+    return rootPath ? {rootPath, systemInstructions:botPolicy} : undefined;
+  }, readLocalInstance: readLocalBuildrWebInstance, readProductIdentity: readCurrentProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile, excludedActivityConversations: () => registry.provide(WORKBENCH_APPLICATION).bots.bindings().map((b: { scope: string; conversation: string }) => ({ workspaceId: b.scope, id: b.conversation })), ...(options.agentRuntime ? { runtime: options.agentRuntime } : {}) }));
   registry.install(createCodeModule({generateModel: input => registry.provide(AGENT_SERVICE_APPLICATION).generate(input)}));
   registry.install(createConnectionSkillsModule({ readProductIdentity: readProfileProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile }));
   registry.install(SERVICE_RUNTIME_MODULE);
@@ -113,6 +119,8 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
     // update may replace this source installation immediately after the receipt.
     try { await registry.provide(AGENT_SERVICE_APPLICATION).start(); }
     catch (error) { warnRecoveryFailure(error); }
+    try { registry.provide(WORKBENCH_APPLICATION).bots.start(); }
+    catch { console.warn('助手实例恢复失败。'); }
     try {
       const profile=webProfileContract.resolveWebProfile(readCurrentProductIdentity());
       const roots=registry.provide(WORKSPACE_APPLICATION).listRegisteredWorkspaces().workspaces.filter((entry:any)=>entry.registryScope!=='shared'&&entry.workspace?.id).map((entry:any)=>entry.rootPath);
@@ -120,6 +128,8 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
       for(const diagnostic of result.diagnostics)console.warn('旧智能体接入清理未完成：',diagnostic.path,diagnostic.message);
     } catch { console.warn('旧智能体接入清理未完成，其他功能可继续使用。'); }
   }, closeResources: async () => {
+    await registry.provide(WORKBENCH_APPLICATION).bots.drain();
+    registry.provide(WORKBENCH_APPLICATION).bots.stop();
     await registry.provide(CODE_SOURCE_CONTROL_OBSERVATIONS).close();
     registry.provide(CODE_GENERATION_APPLICATION).close();
     registry.provide(CONNECTION_SKILLS_APPLICATION).close();

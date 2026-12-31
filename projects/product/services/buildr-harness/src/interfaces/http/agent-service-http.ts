@@ -1,3 +1,4 @@
+import { attachmentByteLimit } from '../../domain/attachment-intake.ts';
 import {executionScopeKey} from '../../execution-contracts.ts';
 import { createHash } from 'node:crypto';
 import { agentActivitySummary } from './agent-activity-summary.ts';
@@ -39,9 +40,12 @@ function query(input: URLSearchParams, allowed: string[]): void {
 }
 function numberQuery(value: string | null): number | undefined { if (value === null) return; if (!/^\d+$/.test(value)) throw inputError(); const number = Number(value); if (!Number.isSafeInteger(number)) throw inputError(); return number; }
 
-export function createAgentServiceHttpContribution(resolve: () => AgentService | AgentOperations | Promise<AgentService | AgentOperations>, options: { defaultWorkspace?: () => { rootPath: string }; registeredWorkspaceIds?: () => string[]; executionScopeKeys?: () => Promise<string[]>; runtimeStatus?: () => Promise<unknown>; restartRuntime?: (input: {expectedGeneration:string}) => Promise<unknown>; runtimeAligning?: () => Promise<boolean>; prepareDefaultWorkspace?: () => void } = {}) {
+export function createAgentServiceHttpContribution(resolve: () => AgentService | AgentOperations | Promise<AgentService | AgentOperations>, options: { defaultWorkspace?: () => { rootPath: string }; registeredWorkspaceIds?: () => string[]; executionScopeKeys?: () => Promise<string[]>; excludedActivityConversations?: () => Array<{ workspaceId: string; id: string }>; runtimeStatus?: () => Promise<unknown>; restartRuntime?: (input: {expectedGeneration:string}) => Promise<unknown>; runtimeAligning?: () => Promise<boolean>; prepareDefaultWorkspace?: () => void } = {}) {
   const { defaultWorkspace, registeredWorkspaceIds = () => [] } = options;
   const executionScopeKeys=options.executionScopeKeys??(async()=>registeredWorkspaceIds());
+  const readExcludedActivity=()=> (options.excludedActivityConversations?.() ?? [])
+    .filter(item=>item&&typeof item.workspaceId==='string'&&item.workspaceId&&typeof item.id==='string'&&item.id)
+    .sort((a,b)=>a.workspaceId.localeCompare(b.workspaceId)||a.id.localeCompare(b.id));
   // Stable-epoch reuse: when the compact change key is unchanged the overview
   // projection cannot differ, so polling skips the full aggregate entirely.
   let activitySummaryCache: { key: string; value: ReturnType<typeof agentActivitySummary> } | undefined;
@@ -66,8 +70,8 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
       }
       if(pathname===prefix+'/conversations'&&request.method==='GET'&&!searchParams.has('taskId')){
         authorizeRead();
-        query(searchParams,['workspaceId','cursor','limit','hidden','query','activeOnly','agent','model','activityState','draftConversationIds']);
-        for(const key of ['activeOnly','hidden'])if(searchParams.has(key)&&!['true','false'].includes(searchParams.get(key)!))throw inputError();
+        query(searchParams,['workspaceId','cursor','limit','hidden','query','activeOnly','agent','model','activityState','draftConversationIds','excludeAssistantManaged']);
+        for(const key of ['activeOnly','hidden','excludeAssistantManaged'])if(searchParams.has(key)&&!['true','false'].includes(searchParams.get(key)!))throw inputError();
         if(searchParams.has('activityState')&&!['running','waiting','unseen','unknown','attention'].includes(searchParams.get('activityState')!))throw inputError();
         let draftConversationIds:string[]|undefined;
         if(searchParams.has('draftConversationIds')){
@@ -75,7 +79,10 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
           if(!Array.isArray(draftConversationIds)||draftConversationIds.some(id=>typeof id!=='string'||!id||id.length>200))throw inputError();
           draftConversationIds=[...new Set(draftConversationIds)].sort();
         }
-        return result('conversations',await (await resolve()).conversations.listAll(await executionScopeKeys(),{draftConversationIds,workspaceId:searchParams.get('workspaceId')??undefined,cursor:searchParams.get('cursor')??undefined,limit:numberQuery(searchParams.get('limit')),hidden:searchParams.get('hidden')==='true',activeOnly:searchParams.get('activeOnly')==='true',query:searchParams.get('query')??undefined,agent:searchParams.get('agent')??undefined,model:searchParams.get('model')??undefined,activityState:searchParams.get('activityState')??undefined}));
+        const activeOnly=searchParams.get('activeOnly')==='true';
+        const excludeAssistantManaged=activeOnly||searchParams.get('excludeAssistantManaged')==='true';
+        const excludeConversations=excludeAssistantManaged?readExcludedActivity():undefined;
+        return result('conversations',await (await resolve()).conversations.listAll(await executionScopeKeys(),{draftConversationIds,workspaceId:searchParams.get('workspaceId')??undefined,cursor:searchParams.get('cursor')??undefined,limit:numberQuery(searchParams.get('limit')),hidden:searchParams.get('hidden')==='true',activeOnly,excludeAssistantManaged:excludeAssistantManaged||undefined,excludeConversations:excludeConversations?.length?excludeConversations:undefined,query:searchParams.get('query')??undefined,agent:searchParams.get('agent')??undefined,model:searchParams.get('model')??undefined,activityState:searchParams.get('activityState')??undefined}));
       }
       if (pathname === prefix + '/activity-summary' && request.method === 'GET') {
         authorizeRead(); query(searchParams, ['revision']);
@@ -83,13 +90,14 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
         if (revision !== undefined && !/^[a-f0-9]{64}$/.test(revision)) throw inputError();
         const service = await resolve();
         const workspaceIds = await executionScopeKeys();
+        const excluded = readExcludedActivity();
         const epoch = typeof service.conversations.activityEpoch === 'function' ? await service.conversations.activityEpoch(workspaceIds) : undefined;
-        const cacheKey = epoch === undefined ? undefined : JSON.stringify([workspaceIds, epoch]);
+        const cacheKey = epoch === undefined ? undefined : JSON.stringify([workspaceIds, epoch, excluded]);
         let summary: ReturnType<typeof agentActivitySummary>;
         if (cacheKey !== undefined && activitySummaryCache?.key === cacheKey) summary = activitySummaryCache.value;
         else {
           const [page, pending] = await Promise.all([
-            service.conversations.listAll(workspaceIds, {activeOnly:true,limit:100}),
+            service.conversations.listAll(workspaceIds, {activeOnly:true,excludeAssistantManaged:true,...(excluded.length?{excludeConversations:excluded}:{}),limit:100}),
             service.conversations.pendingSummary(),
           ]);
           summary = agentActivitySummary(page, pending.conversations);
@@ -195,7 +203,7 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
           let name: string; try { name = decodeURIComponent(request.headers['x-buildr-image-name'] ?? '图片'); } catch { throw inputError(); }
           let video: unknown;try {if(request.headers['x-buildr-video'])video=JSON.parse(request.headers['x-buildr-video']);}catch{throw inputError();}
           const metadata = validate('draftImage', { expectedRevision: request.headers['x-buildr-draft-revision'], name, mimeType: request.headers['content-type'], ...(request.headers['x-buildr-frame']==='true'?{frame:true}:{}), ...(video!==undefined?{video}:{}) });
-          return result('draftImages', await service.conversations.addDraftImage(workspaceId, draftId, { ...metadata, bytes: await readBinaryBody((metadata.mimeType.startsWith('image/')?8:32) * 1024 * 1024) }), 201);
+          return result('draftImages', await service.conversations.addDraftImage(workspaceId, draftId, { ...metadata, uploadId: request.headers['x-buildr-upload-id'], bytes: await readBinaryBody(attachmentByteLimit(metadata.mimeType)) }), 201);
         }
         if (request.method === 'DELETE' && action === 'attachments' && childId) return result('draftImages', await service.conversations.removeDraftImage(workspaceId, draftId, validate('removeDraftImage', { ...await readJsonBody(), attachmentId: childId })));
         if (request.method === 'POST' && action === 'send' && !childId) {
@@ -240,10 +248,16 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
       }
       const detailMatch=suffix.match(/^\/agent-conversations\/([a-f0-9-]{36})\/entry-detail\/([^/]+)$/);
       if(detailMatch&&request.method==='GET'){query(searchParams,['revision','sourceId']);const revision=searchParams.get('revision');if(!revision||!(/^[a-f0-9]{64}$/).test(revision))throw inputError();let entryId:string;try{entryId=decodeURIComponent(detailMatch[2]);}catch{throw inputError();}if(!entryId||entryId.length>1024)throw inputError();return result('entry',await service.conversations.readEntry(workspaceId,detailMatch[1],entryId,revision,searchParams.get('sourceId')??undefined));}
-      const match = suffix.match(/^\/agent-conversations\/([a-f0-9-]{36})(?:\/(fork|prepare-send|send|messages|supplement|pending-send|cancel-pending-send|generate-title|children|seen|observe|observe-run|settle-retained-run|stop|stop-all|events|entries|attachments|requests)(?:\/([a-f0-9-]{36})(?:\/(reply))?)?)?$/);
+      const match = suffix.match(/^\/agent-conversations\/([a-f0-9-]{36})(?:\/(submissions|fork|prepare-send|send|messages|supplement|pending-send|cancel-pending-send|generate-title|children|seen|observe|observe-run|settle-retained-run|stop|stop-all|events|entries|attachments|requests)(?:\/([a-f0-9-]{36})(?:\/(reply))?)?)?$/);
       if (!match) return null;
       const [, id, action, childId, reply] = match;
       if (request.method === 'GET') {
+        if (action === 'submissions' && childId && !reply) {
+          query(searchParams, []);
+          const attempt = await service.conversations.lookupRequest(workspaceId, id, childId);
+          // A stored turn is a submission receipt, not proof of native execution.
+          return result('submissionLookup', attempt);
+        }
         if (action === 'children' && !childId) {
           query(searchParams,['cursor','limit']);
           return result('conversations',await service.conversations.listChildren(workspaceId,id,{cursor:searchParams.get('cursor')??undefined,limit:numberQuery(searchParams.get('limit'))}));
@@ -312,7 +326,7 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
         try { if (request.headers['x-buildr-video']) video = JSON.parse(request.headers['x-buildr-video']); } catch { throw inputError(); }
         let name: string | undefined; try { if (request.headers['x-buildr-image-name']) name = decodeURIComponent(request.headers['x-buildr-image-name']); } catch { throw inputError(); }
         const metadata = validate('attachment', { ...(name ? {name} : {}), expectedRevision: request.headers['x-buildr-conversation-revision'], expectedAttachmentRevision: request.headers['x-buildr-attachment-revision'], mimeType: request.headers['content-type'], ...(video !== undefined ? { video } : {}) });
-        return result('attachmentResult', await service.conversations.addAttachment(workspaceId, id, { ...metadata, bytes: await readBinaryBody((metadata.mimeType.startsWith('image/') ? 8 : 32) * 1024 * 1024) }), 201);
+        return result('attachmentResult', await service.conversations.addAttachment(workspaceId, id, { ...metadata, uploadId: request.headers['x-buildr-upload-id'], bytes: await readBinaryBody(attachmentByteLimit(metadata.mimeType)) }), 201);
       }
       return null;
     },

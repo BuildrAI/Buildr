@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { translateRequest, translateResponse, type OpaqueReasoning } from '../../src/model-access/protocols.ts';
 import { modelQuotaFailure } from '../../src/model-access/quota.ts';
-import { upstreamFailure } from '../../src/model-access/errors.ts';
+import { generationFailure, upstreamFailure } from '../../src/model-access/errors.ts';
 import { createModelAccess } from '../../src/model-access/application.ts';
 import { createCustomModelProvider } from '../../src/model-access/providers/custom.ts';
 
@@ -239,4 +239,12 @@ test('custom identity rotation releases account leases while observation-only ch
   const stored = await readFile(join(root, 'accounts.json'), 'utf8');
   assert.ok(!stored.includes('sk-one') && !stored.includes('sk-two'));
   assert.match(await readFile(join(root, 'accounts', added.id, 'model-api-key.json'), 'utf8'), /sk-two/);
+});
+
+test('generation distinguishes exhausted quota, throttling, access and unavailable service', () => {
+  assert.equal(generationFailure(429, 'model_quota_exhausted').code, 'model_quota_exhausted');
+  assert.equal(generationFailure(429, null).code, 'model_rate_limited');
+  assert.equal(generationFailure(403, null).code, 'model_access_denied');
+  assert.equal(generationFailure(503, null).code, 'model_service_unavailable');
+  assert.doesNotMatch(generationFailure(400, 'private').message, /额度|private/);
 });

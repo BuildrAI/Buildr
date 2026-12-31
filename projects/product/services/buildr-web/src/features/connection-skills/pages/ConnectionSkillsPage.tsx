@@ -24,6 +24,7 @@ export function ConnectionSkillsPage() {
   const client = useMemo(() => createConnectionSkillsClient(api, workspaceId || ''), [workspaceId]);
   const paneHost = useWorkspacePaneHost(), location = useLocation();
   const [queryOpen, setQueryOpen] = useState(false), [queryEntry, setQueryEntry] = useState<{ id: string; nonce: number } | null>(null);
+  const queryNonce = useRef(0);
   const [instances, setInstances] = useState<ConnectionInstance[]>([]), [definitions, setDefinitions] = useState<CatalogEntry[]>([]);
   const sortedInstances = useMemo(() => sortConnectionInstances(instances), [instances]);
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [diagnostics, setDiagnostics] = useState<unknown[]>([]), [refresh, setRefresh] = useState(0);
@@ -67,7 +68,7 @@ export function ConnectionSkillsPage() {
   const queryClient = useMemo(() => createMySqlQueryClient(api, workspaceId || '', queryTargets), [workspaceId, queryTargets]);
   function openQuery(instance: ConnectionInstance) {
     if (!mysqlQueryTarget(instance)) return;
-    setQueryEntry({ id: instance.id, nonce: Date.now() }); setQueryOpen(true);
+    setQueryEntry({ id: instance.id, nonce: ++queryNonce.current }); setQueryOpen(true);
     paneHost?.revealContent(location.pathname, 'mysql-query');
   }
   const directoryLoaded = completed.current?.client === client;
@@ -75,7 +76,7 @@ export function ConnectionSkillsPage() {
     objectTabs={queryOpen ? [{ key: 'mysql-query', kind: 'doc', title: 'MySQL 查询' }] : []}
     activeObject={queryOpen ? 'mysql-query' : null} onActivateObject={() => setQueryOpen(true)} onCloseObject={() => setQueryOpen(false)}
     objectContentLayout="fill" objectLabel="查询" retainObjectContent
-    objectContent={({ visible }) => queryEntry && <MySqlQuery connections={queryTargets} client={queryClient} entry={queryEntry} active={queryOpen && visible} layoutKey={workspaceId || ''} />}
+    objectContent={({ visible }) => queryEntry && directoryLoaded && <MySqlQuery key={workspaceId} connections={queryTargets} client={queryClient} entry={queryEntry} active={queryOpen && visible} layoutKey={workspaceId || ''} />}
   >
     <ResourceDirectory<ConnectionInstance> title="连接" noun="连接" description="管理团队使用的外部系统，供你和智能体（Agent）使用。" data={sortedInstances} total={instances.length} showTotal loading={loading} error={directoryLoaded ? undefined : error} rowKey={instance => instance.id} name={instance => instance.name} summary={summary} onRefresh={reload} searchId="connection-skills-search" tableId="connection-skills-table" countId="connection-skills-count" searchText={instance => `${instance.name} ${instance.environment} ${summary(instance)} ${connectionSummaryLines(instance).join(' ')} ${Object.values(instance.config).join(' ')}`} searchPlaceholder="搜索名称、系统或范围"
       notice={<><p className="buildr-connection-skill-muted">连接配置随当前工作空间（Workspace）的团队文件共享。</p>{directoryLoaded && error && <Alert showIcon type="error" message={error} />}{diagnostics.map((item, index) => <Alert key={index} showIcon type="warning" message={diagnosticText(item)} />)}</>}
@@ -90,5 +91,5 @@ export function ConnectionSkillsPage() {
         <Button type="text" onClick={() => setEditing(instance)}>编辑</Button>
         <Dropdown trigger={['click']} menu={{ items: [{ key: 'delete', label: '删除实例', danger: true, disabled: removing === instance.id }], onClick: () => modal.confirm({ title: '删除这个连接实例？', content: '删除团队实例文件，不操作外部系统。', okText: '删除', cancelText: '取消', onOk: () => remove(instance) }) }}><Button type="text" loading={removing === instance.id} aria-label={`更多操作：${instance.name}`} icon={<MoreOutlined />} /></Dropdown>
       </>} />
-  </WorkspaceStage>{editing !== undefined && <ConnectionSkillEditDrawer key={`${workspaceId}:${editing?.id || 'new'}`} instance={editing || undefined} definitions={definitions} client={client} onClose={() => setEditing(undefined)} onSaved={saved} />}</>;
+  </WorkspaceStage>{editing !== undefined && <ConnectionSkillEditDrawer key={`${workspaceId}:${editing?.id || 'new'}`} instance={editing || undefined} definitions={definitions} client={client} onClose={() => setEditing(undefined)} onTeamSaved={notice => { if (notice) message.success(notice); setEditing(undefined); }} onSaved={saved} />}</>;
 }

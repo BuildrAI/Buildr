@@ -5,6 +5,9 @@ import { promisify } from 'node:util';
 import { sameFilesystemPath } from './filesystem-path-identity.ts';
 
 const execFileAsync = promisify(execFile);
+// Match the native Promise realpath on Windows so Git's path spelling does
+// not change the ID when reads and writes observe the same checkout.
+const resolveCheckoutPath = process.platform === 'win32' ? fs.realpathSync.native : fs.realpathSync;
 
 export type GitCheckoutReadIdentity = { id: string; root: string; gitDirectory: string; commonDirectory: string };
 export type GitCheckoutIdentityInspection =
@@ -55,7 +58,7 @@ export function inspectGitCheckoutReadIdentity(checkoutRoot: string): GitCheckou
   }
   if (output.length !== 3) return { ok: false, reason: 'not-git' };
   try {
-    const resolved = output.map(value => fs.realpathSync(value)) as [string, string, string];
+    const resolved = output.map(value => resolveCheckoutPath(value)) as [string, string, string];
     if (!sameFilesystemPath(resolved[0], checkoutRoot)) return { ok: false, reason: 'subdirectory' };
     const statIdentity = (directory: string) => fs.statSync(directory, { bigint: true });
     return buildCheckoutIdentity(checkoutRoot, resolved, [

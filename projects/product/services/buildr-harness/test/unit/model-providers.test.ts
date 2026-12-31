@@ -1,7 +1,7 @@
 import test from 'node:test';
 
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -105,6 +105,7 @@ test('ChatGPT API uses official model-page capabilities, labels and conservative
   const mock: typeof fetch = async url => {
     if (String(url) !== 'https://api.openai.com/v1/models') throw new Error('unexpected_test_network');
     return Response.json({data:[
+      {id:'gpt-6.3-astra'},
       {id:'gpt-6.2-astra'},
       {id:'gpt-6.2-sol'},
       {id:'gpt-6.1-sol'},
@@ -119,11 +120,11 @@ test('ChatGPT API uses official model-page capabilities, labels and conservative
   const configure = runtime.configure?.bind(runtime);
   assert.ok(configure);
   const result = await configure({apiKey:'sk-capabilities'});
-  assert.deepEqual(result.models.map(model=>model.id),['gpt-6.2-astra','gpt-6.2-sol','gpt-6.1-sol','gpt-5.4-mini-2026-03-17','gpt-future-chat']);
-  for (const [id, label] of [['gpt-6.2-astra', 'GPT-6.2-Astra'], ['gpt-6.2-sol', 'GPT-6.2-Sol']] as const) {
+  assert.deepEqual(result.models.map(model=>model.id),['gpt-6.3-astra','gpt-6.2-astra','gpt-6.2-sol','gpt-6.1-sol','gpt-5.4-mini-2026-03-17','gpt-future-chat']);
+  for (const [id, label] of [['gpt-6.3-astra', 'GPT-6.3-Astra'], ['gpt-6.2-astra', 'GPT-6.2-Astra'], ['gpt-6.2-sol', 'GPT-6.2-Sol']] as const) {
     const model = result.models.find(item => item.id === id)!;
     assert.equal(model.label, label);
-    assert.equal(model.family, 'GPT-6.2');
+    assert.equal(model.family, label.slice(0, label.lastIndexOf('-')));
     assert.equal(model.images, true);
     assert.equal(model.tools, true);
     assert.equal(model.contextWindow, 1_050_000);
@@ -608,4 +609,54 @@ test('Codex subscription client version stays at or above baseline and unlocks G
   shouldThrow = true;
   await runtime.inspect();
   assert.equal(observedRequests[3]?.url, 'https://chatgpt.com/backend-api/codex/models?client_version=0.169.1');
+});
+
+test('cached Astra capabilities upgrade once without changing account identity or preferences', async t => {
+  const { ModelAccessApplication } = await import('../../src/model-access/application.ts');
+  const root = await mkdtemp(join(tmpdir(),'buildr-astra-'));
+  t.after(() => rm(root,{recursive:true,force:true}));
+  const id = 'gpt-6.3-astra-2026-12-01';
+  const account = {id:'api',provider:'openai',identity:'same',revision:'old',enabled:true,status:'ready',
+    models:[{id,label:'Astra',images:false,tools:true}]};
+  await writeFile(join(root,'accounts.json'),JSON.stringify({version:1,accounts:[account],preferences:{api:{[id]:{enabled:true,contextWindow:64000}}}}));
+  const load = () => new ModelAccessApplication({root,providers:[createOpenAIApiModelProvider({})]}).catalog().models[0]!;
+  const model = load();
+  assert.equal(model.images,true);
+  assert.equal(model.contextWindow,64000);
+  assert.equal(model.accountIdentity,'same');
+  assert.notEqual(model.accountRevision,'old');
+  assert.equal(load().accountRevision,model.accountRevision);
+});
+
+test('Codex admission follows upstream permission independently of plan windows and wallet balance', async () => {
+  for (const [limits, balance, denied, wallet, spendReached] of [
+    [{ allowed: true, limit_reached: false }, '73523.9786200000', false],
+    [{ allowed: false }, '42', true],
+    [{ allowed: false, limit_reached: true }, '73515.1851900000', false, {has_credits:true, overage_limit_reached:false}, false],
+    [{ allowed: false }, '42', true, {has_credits:true, overage_limit_reached:true}, false],
+    [{ allowed: false }, '42', true, {has_credits:true}, true],
+    [{ allowed: true }, '42', false, {has_credits:true, overage_limit_reached:true}, true],
+    [{ limit_reached: true }, null, false, {unlimited:true}],
+    [{ allowed: false }, '42', true, {has_credits:false}],
+    [{ limit_reached: true }, 0, true],
+    [{}, null, false],
+  ] as const) {
+    const runtime = await createCodexModelProvider({owner: {
+      inspect: async () => ({status:'ready'}), identity: async () => 'account-a',
+      async request(path) {
+        return Response.json(path === '/wham/usage'
+          ? {rate_limit:{...limits, primary_window:{used_percent:100, limit_window_seconds:604800}}, credits:{balance,...wallet}, spend_control:{reached:spendReached}}
+          : {models:[{slug:'model'}]});
+      },
+    }}).open({accountId:'native-codex',configRoot:'unused',environment:{}});
+    try {
+      const {quota} = await runtime.inspect();
+      assert.equal(quota?.windows?.[0]?.remainingPercent, 0);
+      assert.equal(quota?.remainingPercent, 0);
+      assert.deepEqual(quota?.balances, balance === null ? undefined : [{currency:'Credits',total:String(balance)}]);
+      for (const provider of ['native-codex', 'codex']) {
+        assert.equal(modelQuotaFailure({provider,label:'ChatGPT',quota})?.code, denied ? 'model_quota_exhausted' : undefined);
+      }
+    } finally { await runtime.close(); }
+  }
 });

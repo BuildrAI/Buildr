@@ -238,6 +238,11 @@ builtins:
       target: skills/buildr/connection-authoring
       description: 用户要为 Buildr 制作或维护自有外部系统接入方法时使用；交付连接声明、专业技能及必要程序，复用现有登记和投射。
       required: false
+    - id: environment-sync
+      path: resources/workspace/skills/buildr/environment-sync
+      target: skills/buildr/environment-sync
+      description: 用户说「同步当前工作环境」或要求同步当前 Agent 与工作空间环境时使用。发现共享配置、规则、技能、工具与依赖的差异，按可信来源和原生入口应用，从实际运行入口核验，保留本机设置和工作。
+      required: false
     - id: task-triage
       path: resources/workspace/skills/buildr/task-triage
       target: skills/buildr/task-triage
@@ -467,6 +472,7 @@ workspaceFiles:
   - resources/workspace/skills/contracts/buildr/task-verification/v4.md => skills/contracts/buildr/task-verification/v4.md copy
   - resources/workspace/skills/contracts/buildr/task-finish/v1.md => skills/contracts/buildr/task-finish/v1.md copy
   - resources/workspace/skills/contracts/buildr/terminology-governance/v1.md => skills/contracts/buildr/terminology-governance/v1.md copy
+  - resources/workspace/skills/buildr/environment-sync/SKILL.md => skills/buildr/environment-sync/SKILL.md copy
   - resources/workspace/skills/buildr/task-triage/SKILL.md => skills/buildr/task-triage/SKILL.md copy
   - resources/workspace/skills/buildr/task-triage/references/structured-handoff.md => skills/buildr/task-triage/references/structured-handoff.md copy
   - resources/workspace/skills/buildr/code-architecture/SKILL.md => skills/buildr/code-architecture/SKILL.md copy

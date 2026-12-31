@@ -117,12 +117,13 @@ createInterface({ input: process.stdin }).on('line', line => {
     emit({ type: 'assistant', session_id: sid, parent_tool_use_id: 'delegate-tool', uuid: randomUUID(), message: { id: childId, content: [{ type: 'text', text: 'child report complete' }] } });
     const assistant = record('assistant', randomUUID(), { role: 'assistant', id: mainId, content: [{ type: 'text', text: 'main before main after' }] }); persist([assistant]);
     emit({ type: 'assistant', session_id: sid, parent_tool_use_id: null, uuid: assistant.uuid, message: assistant.message });
-  } else if (text === 'background' || text === 'unsettled-tool' || text === 'child-question' || text === 'settled-child-parent' || text === 'late-task-start' || text === 'background-stop-wait') {
+  } else if (text === 'child-error-empty' || text === 'background' || text === 'unsettled-tool' || text === 'child-question' || text === 'settled-child-parent' || text === 'late-task-start' || text === 'background-stop-wait') {
     const assistant = record('assistant', randomUUID(), { role: 'assistant', id: randomUUID(), content: [{ type: 'tool_use', id: 'background-tool', name: 'Agent', input: {} }] }); persist([assistant]);
     emit({ type: 'assistant', session_id: sid, parent_tool_use_id: null, uuid: assistant.uuid, message: assistant.message });
     emit({ type: 'system', subtype: 'task_started', session_id: sid, uuid: randomUUID(), task_id: 'background-task', tool_use_id: 'background-tool' });
     const launchReceipt = record('user', randomUUID(), { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'background-tool', content: 'background launched' }] }); persist([launchReceipt]);
     emit({ type: 'user', session_id: sid, parent_tool_use_id: null, uuid: launchReceipt.uuid, message: launchReceipt.message });
+    if (text === 'child-error-empty') emit({type:'system',subtype:'task_notification',session_id:sid,uuid:randomUUID(),task_id:'background-task',tool_use_id:'background-tool',status:'failed'});
     if (text === 'settled-child-parent' || text === 'late-task-start') emit({ type: 'system', subtype: 'task_notification', session_id: sid, uuid: randomUUID(), task_id: 'background-task', tool_use_id: 'background-tool' });
     if (text === 'late-task-start') setTimeout(() => emit({ type: 'system', subtype: 'task_started', session_id: sid, uuid: randomUUID(), task_id: 'background-task', tool_use_id: 'background-tool' }), 30);
     if (text === 'child-question') setTimeout(() => emit({ type: 'control_request', request_id: 'child-question-request', session_id: sid, request: { subtype: 'can_use_tool', agent_id: 'background-task', tool_name: 'AskUserQuestion', tool_use_id: 'child-question', input: { questions: [{ question: 'choose', options: [{ label: 'yes' }] }] } } }), 30);

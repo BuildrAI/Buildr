@@ -128,3 +128,24 @@ test('a branch change during filesystem mutation preserves the original index an
   const result = f.app.discardChanges(f.root, {...input, expectedRevision:context.revision});
   assert.equal(result.status, 'partial'); assert.equal(f.index(), index); assert.match(result.message, /分支/); assert.equal(f.git('branch', '--show-current'), 'other');
 });
+
+test('stale REBASE_HEAD does not block discard while active rebase state directories still block', t => {
+  const f = fixture(t); f.write('one', 'base'); const head = f.commit(); f.write('one', 'changed');
+  const gitDir = f.git('rev-parse', '--absolute-git-dir');
+  fs.writeFileSync(path.join(gitDir, 'REBASE_HEAD'), head + '\n');
+
+  for (const marker of ['rebase-merge', 'rebase-apply'] as const) {
+    const markerPath = path.join(gitDir, marker);
+    fs.mkdirSync(markerPath);
+    try {
+      assert.throws(() => discard(f), error => (error as { code?: string }).code === 'code_commit_operation_in_progress');
+      assert.equal(fs.readFileSync(path.join(f.root, 'one'), 'utf8'), 'changed');
+    } finally {
+      fs.rmSync(markerPath, { recursive: true, force: true });
+    }
+  }
+
+  const result = discard(f);
+  assert.equal(result.status, 'succeeded');
+  assert.equal(fs.readFileSync(path.join(f.root, 'one'), 'utf8'), 'base');
+});

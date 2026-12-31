@@ -367,6 +367,17 @@ skills:
     connectionDefinitions:
       - assets/connection.yml
     resource: resources/workspace/skills/connections/xxl-job-connection
+  - id: environment-sync
+    assetIdentity: buildr:skill:environment-sync
+    sourceIdentity: package:skills/buildr/environment-sync
+    source: buildr
+    path: buildr/environment-sync
+    description: 用户说「同步当前工作环境」或要求同步当前 Agent 与工作空间环境时使用。发现共享配置、规则、技能、工具与依赖的差异，按可信来源和原生入口应用，从实际运行入口核验，保留本机设置和工作。
+    enabled: true
+    required: false
+    state: installed
+    runtimePath: environment-sync
+    resource: resources/workspace/skills/buildr/environment-sync
 contracts:
   - id: buildr.terminology-governance
     version: 1

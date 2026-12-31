@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type {
   AgentModel,
   ExecutionDiagnosticSink,
@@ -50,6 +51,7 @@ export interface AntigravityAccountProbeResult {
   identityUnconfirmed?: boolean;
   accountLabel?: string;
   tier?: AntigravityTierObservation;
+  catalogIssue?: 'empty' | 'missing' | 'invalid';
   nativeModelIds?: string[];
   models: Array<AgentModel & { images?: boolean; tools?: boolean; contextWindow?: number; maxOutputTokens?: number }>;
   quota: ModelQuotaObservation;
@@ -457,8 +459,9 @@ export class AntigravityCoordinator {
       return structuredClone(await this.inflightProbe.promise);
     }
     const epoch = this.probeEpoch;
-    const work = this.executePassiveProbe(options).then(result => {
-      if (this.probeEpoch === epoch) {
+    this.probeCache = undefined;
+    const work: Promise<AntigravityAccountProbeResult> = this.probeWithCatalogRecovery(epoch, options).then(result => {
+      if (this.probeEpoch === epoch && this.inflightProbe?.promise === work && !result.catalogIssue) {
         this.probeCache = { epoch, expiresAt: Date.now() + PROBE_CACHE_TTL_MS, value: structuredClone(result) };
       }
       return result;
@@ -467,6 +470,27 @@ export class AntigravityCoordinator {
     });
     this.inflightProbe = { epoch, promise: work };
     return structuredClone(await work);
+  }
+
+  // Only repeat disposable discovery sessions, never a prompt or a conversation action.
+  private async probeWithCatalogRecovery(epoch: number, options: { forceFresh?: boolean }): Promise<AntigravityAccountProbeResult> {
+    let probe = await this.executePassiveProbe(options);
+    const identity = probe.accountIdentity;
+    const started = Date.now();
+    for (const wait of [600, 2000]) {
+      if (!probe.catalogIssue || !identity || probe.identityUnconfirmed || Date.now() - started > 10_000) break;
+      await delay(wait);
+      await this.verifyExecutableUnchanged();
+      if (this.probeEpoch === epoch) probe = await this.executePassiveProbe(options);
+      if (probe.status === 'expired' || probe.status === 'not-authenticated' || probe.identityUnconfirmed) return probe;
+      if (epoch !== this.probeEpoch || (probe.accountIdentity && probe.accountIdentity !== identity)) {
+        return {
+          status: 'failed', identityUnconfirmed: true, explicitAccountIdentity: probe.explicitAccountIdentity,
+          models: [], quota: unavailableQuota(), diagnostic: '恢复模型目录期间 Google 账号或登录状态已变化，请重新核对账号。',
+        };
+      }
+    }
+    return probe;
   }
 
   private async executePassiveProbe(options: { forceFresh?: boolean } = {}): Promise<AntigravityAccountProbeResult> {
@@ -608,7 +632,10 @@ export class AntigravityCoordinator {
       const quota = await this.observeQuota(tier.label, options.forceFresh === true, extractQuotaFromMeta(mergedMeta, tier.label));
 
       if (!models.length) {
+        const raw = sessionResult?.models?.availableModels;
+        const catalogIssue = raw == null ? 'missing' : Array.isArray(raw) && !raw.length ? 'empty' : 'invalid';
         return {
+          catalogIssue,
           status: 'failed',
           accountIdentity,
           explicitAccountIdentity: explicit.present,
@@ -617,7 +644,9 @@ export class AntigravityCoordinator {
           models: [],
           quota,
           capabilities: handshake,
-          diagnostic: 'Google 账号已登录，但 Antigravity 未返回任何可用模型。',
+          diagnostic: catalogIssue === 'empty' ? 'Google 账号已登录，但 Antigravity 重新检查后仍未返回任何可用模型，请稍后刷新模型列表。'
+            : catalogIssue === 'missing' ? 'Antigravity 重新检查后仍缺少模型目录，请稍后刷新模型列表。'
+            : 'Antigravity 模型目录格式无法识别，请检查程序版本。',
         };
       }
 

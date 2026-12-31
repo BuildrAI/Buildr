@@ -1,0 +1,245 @@
+import type { ConversationView, PendingRequestView } from '@buildr-ai/buildr-harness';
+
+export type Selection = { model: string; identity: string; serviceTier?: string; effort?: string; decisionEffort?: string; connection?: string };
+export type FileInput = { name: string; mimeType: string; data: string };
+// Set only by the assistant after reading the exact conversation. Never trust a client transcript.
+export type DiscussionEvidence = { task: string; version: number; revision: string; title: string; excerpt: string; truncated: boolean };
+export type Input = {
+  discussion?: DiscussionEvidence;
+  replyTo?: string;
+  id: string;
+  text: string;
+  mode: 'chat' | 'auto' | 'review';
+  scopes: string[];
+  routing?: 'task';
+  // Server-only. Legacy scope lists remain explicit restrictions.
+  catalog?: boolean;
+  previousTasks?: string[];
+  // Assigned only during local batch commit, never accepted from clients.
+  instructionGoal?: string;
+  goal?: string;
+  goalRevision?: number;
+  task?: string;
+  assistant: Selection;
+  executor?: Selection;
+  file?: Omit<FileInput, 'data'>;
+  attachmentIds?: string[];
+  files?: (Omit<FileInput, 'data'> & { size: number })[];
+  readInChat?: true;
+  forwardFile?: true;
+  material?: string;
+};
+// Only unpinned catalogue text can be routed independently of the UI context.
+export function isGoalHint(input: Input) {
+  return !input.discussion && !!input.goal && !!input.catalog && input.mode === 'auto' && !input.task && !input.material &&
+    !input.file && !input.files?.length && !input.attachmentIds?.length && !input.previousTasks;
+}
+// Once the planner has claimed a cancellation, only those two goals depend on its receipt.
+export function blocksGoal(events: Event[], goal: string) {
+  return events.some(({control}) => !control || control.goal === goal || control.next?.goal === goal);
+}
+export type Reading = {title:string;path:string;after?:string;dense?:boolean} | {title:string;markdown:string};
+export type WorkControl = {
+  goal: string;
+  revision: number;
+  whole: boolean;
+  tasks: Pick<Job, 'id' | 'conversation' | 'run'>[];
+  next?: { id: string; goal: string; version: number; revision: number; brief: string; resolved: boolean };
+};
+// Only recorded by the answer consumer. Not a client field or an operation permit.
+export const workOperations = ['cancelTask', 'cancelGoal', 'cancelTaskAndContinue', 'cancelGoalAndContinue',
+  'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
+export type Event = {
+  operation?: typeof workOperations[number];
+  visible?: boolean;
+  userQuestion?: 'decision' | 'clarification';
+  confirmation?: boolean;
+  noticeSummary?: string;
+  control?: WorkControl;
+  readings?: Reading[];
+  reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };
+  executionQuote?: string;
+  quote?: string;
+  quoteId?: string;
+  discussionHandoff?: {
+    title: string; truncated: boolean; preview?: string;
+    summary?: { background: string; plan: string };
+  };
+  seq?: number;
+  id: string;
+  at: number;
+  text: string;
+  role: 'user' | 'assistant' | 'notice';
+  task?: string;
+  goal?: string;
+  input?: Input;
+  scopes?: string[];
+  failures?: number;
+  lastError?: string;
+  retryAt?: number;
+  answered?: boolean;
+  forwardedAt?: number;
+  relay?: string;
+  promisedWork?: boolean;
+  temporary?: 'inspect' | 'closeout';
+  steering?: string;
+  inFlight?: string;
+};
+export type ExecutionReceipt = {
+  // Observation time, not the time the model produced the answer. Absent on older receipts.
+  receivedAt?: string;
+  workspaceName?: string;
+  task: string;
+  goal: string;
+  scope: string;
+  conversation: string;
+  run: string;
+  requests: string[];
+  sources: string[];
+  assignment: string;
+  status: string;
+  final: string;
+  steps: { name?: string; status?: string }[];
+  files: string[];
+};
+// Four shared starts plus one position reserved for an interactive discussion.
+export function startSlots(jobs: Job[]) {
+  const active = jobs.filter(j => ['sending', 'running', 'unknown'].includes(j.phase));
+  let shared = 4 - active.length;
+  let reserved = !active.some(j => j.discussion);
+  if (!reserved) shared++;
+  return (job: Job) => {
+    if (job.conversation || job.cleanup) return true;
+    if (job.discussion && reserved) { reserved = false; return true; }
+    return shared-- > 0;
+  };
+}
+
+export type Job = {
+  discussion?: { attachments?: string[]; source?: string; createdGoal?: boolean; handedOff?: string };
+  cleanup?: { original?: string; message?: string; request: string; run?: string; result?: string; links: Job['links']; observedTool?: boolean };
+  assignedRevision?: number;
+  replacedBy?: string;
+  goalSummary?: string;
+  reviewInterrupted?: boolean;
+  reviewError?: string;
+  archivePlan?: {
+    safetyReviewed?: true;
+    message: string; revision: number; stamp: number; covered: string[]; resolved: boolean;
+    members: {id:string; version:number; run?:string; conversation?:string; operation:string}[];
+  };
+  summaryMessage?: string;
+  // A result message can cover several tasks. A later run keeps the link as context only.
+  lastReport?: { run: string; messageId: string };
+  // Task-only delivery is not a goal verdict. Older records stored the reply inline.
+  taskDelivery?: { run: string; feedback?: string };
+  management?: {count:number;source:string; request:string; rows:{id:string;title:string;revision:number;tasks:{id:string;version:number;run?:string}[]}[]; submitted?:boolean};
+  waitingFor?: string;
+  runRequests?: string[];
+  priorRequest?: string;
+  priorAssignment?: string;
+  priorSources?: string[];
+  missingSince?: number;
+
+  id: string;
+  version: number;
+  title: string;
+  assignment?: string;
+  workspaceName?: string;
+  goal: string;
+  scope: string;
+  sources: string[];
+  selection: Selection;
+  assistant: Selection;
+  review: boolean;
+  request: string;
+  prompt: string;
+  promptGoalDigest?: string;
+  phase: 'restored' | 'queued' | 'sending' | 'running' | 'waiting' | 'checking' | 'delivered' | 'blocked' | 'unknown' | 'cancelled';
+  conversation?: string;
+  run?: string;
+  revision?: string;
+  releaseEvidence?: string;
+  goalRevision: number;
+  detail?: string;
+  requests: (PendingRequestView & { progress?: string })[];
+  links: NonNullable<ConversationView['taskLinks']>;
+  attempts: number;
+  closings: number;
+  failures: number;
+  updated: number;
+  lastSequence: number;
+  closeout?: 'recorded' | 'manual';
+  closedRevision?: number;
+  progressRevision?: number;
+  changedFiles?: boolean;
+  stopping?: string;
+  stoppedFor?: string;
+  stopContext?: { message?: string; run?: string; revision: number };
+  paused?: boolean;
+  archived?: boolean;
+  sealed?: boolean;
+  cancelled?: boolean;
+  lifecycle?: {
+    id: string;
+    mode: 'finish' | 'archive' | 'idle';
+    archiveRequested?: boolean;
+    userRequested?: boolean;
+    coveredSources?: string[];
+    reconciled?: boolean;
+    evidenceGap?: string;
+    internalReview?: number;
+    request?: string;
+    run?: string;
+  };
+  readOnlyRun?: string;
+  delivery?: 'idle' | 'keep';
+  idleSince?: number;
+  idleReview?: boolean;
+  fileSource?: string;
+  fileIndexes?: number[];
+  result?: string;
+  checkedRun?: string;
+  direct?: string;
+  interventions?: { sequence: number; run?: string; recordedAt?: string; text: string }[];
+  recheckRun?: string;
+  acceptedAction?: { kind: string; run?: string };
+  supplement?: boolean;
+};
+export function requireThat(condition: unknown, reason: string, status = 400): asserts condition {
+  if (!condition) throw Object.assign(new Error(reason), { code: 'development_workbench_assistant_invalid', status });
+}
+
+export const retention = 7 * 86400000;
+export type Role = 'answer' | 'decision' | 'check';
+export type Usage = { sessionCache?: { input:number; cached:number } | null; nativeReusedBytes?: number; timings?:import('@buildr-ai/buildr-harness').TurnTimings & { generationMs?:number; capacityMs?:number }; input?: number; output?: number; cached?: number; reusedBytes?: number; reset?: boolean };
+export const cacheCounters = () => ({ calls: 0, reportedInput: 0, cached: 0, cacheMissing: 0 });
+
+// Only paired counters contribute to a rate. Diagnostics can still report
+// the full input count when the provider omitted the cache breakdown.
+export function countCacheUsage(stats: ReturnType<typeof cacheCounters>, { input, cached }: Usage) {
+  stats.calls++;
+  if (input === undefined || !Number.isSafeInteger(input) || input <= 0) {
+    stats.cacheMissing++;
+    return;
+  }
+  if (cached === undefined || !Number.isSafeInteger(cached) || cached < 0 || cached > input) {
+    stats.cacheMissing++;
+  } else {
+    stats.reportedInput += input;
+    stats.cached += cached;
+  }
+  return input;
+}
+
+export type Metric = { role: Role } & (
+  | { kind: 'call'; usage: Usage }
+  | { kind: 'window'; reason: 'initial' | 'identityChanged' | 'rewind' | 'budget' | 'refill' | 'delta'; compact: boolean }
+  | { kind:'duration'; readyMs?:number; preparedMs?:number; queued:number; elapsed:number; failed:boolean }
+  | { kind: 'clear' }
+);
+
+// Older deliveries only have the timestamp of their last persisted observation.
+export function idleDeadline(job: Job) {
+  return (job.idleSince ?? job.updated) + 24 * 60 * 60 * 1000;
+}

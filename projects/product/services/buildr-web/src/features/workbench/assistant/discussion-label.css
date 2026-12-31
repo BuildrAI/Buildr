@@ -1,0 +1,65 @@
+.bot-discussion-label {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  color: #52685b;
+  font-size: var(--font-size-body);
+  font-weight: 550;
+  line-height: 20px;
+}
+.bot-discussion-label[data-new] {
+  font-weight: 400;
+  color: var(--soft-primary, #307e72);
+}
+.bot-discussion-label > .anticon {
+  flex: none;
+  font-size: inherit;
+  margin: 0;
+}
+.bot-discussion-label > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bot-directory-rows .ac-pinned-surface.bot-directory-child,
+.bot-discussion-menu.ant-dropdown-menu .ant-dropdown-menu-item,
+.bot-discussion-actions.ant-dropdown-menu .ant-dropdown-menu-item {
+  min-height: 36px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 7px;
+  font-size: var(--font-size-body);
+  font-weight: 400;
+  color: var(--soft-ink, #21332c);
+}
+/* Match the single-line conversation rows, including their spacing and selection. */
+.bot-directory-rows .bot-directory-child,
+.bot-discussion-menu.ant-dropdown-menu .ant-dropdown-menu-item:not(:last-child) {
+  margin-bottom: 5px;
+}
+.bot-directory-rows .ac-pinned-surface.bot-directory-child:is(:hover, [aria-pressed='true']),
+.bot-discussion-menu.ant-dropdown-menu .ant-dropdown-menu-item:is(:hover, .ant-dropdown-menu-item-active) {
+  background: #edf4ef;
+}
+.bot-discussion-menu .ant-dropdown-menu-title-content { min-width: 0; }
+.bot-discussion-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bot-discussion-menu.ant-dropdown-menu,
+.bot-discussion-actions.ant-dropdown-menu {
+  border: 1px solid var(--soft-line, #e3e9e8);
+  border-radius: 10px;
+  background: var(--soft-surface, #fff);
+  box-shadow: 0 8px 28px #253b3820;
+  padding: 6px;
+}
+.bot-discussion-menu.ant-dropdown-menu {
+  width: min(265px, 90vw);
+  max-height: 60vh;
+  overflow-y: auto;
+}

@@ -1,0 +1,184 @@
+.goal-history {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  container: goal-history / inline-size;
+}
+.goal-history header {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #e4eae7;
+  padding-bottom: 9px;
+}
+.goal-history header > :first-child {
+  margin-right: auto;
+}
+.goal-history .goal-stream {
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  padding: 8px 6px 0 0;
+  scrollbar-width: thin;
+}
+.goal-stream .bot-message {
+  cursor: pointer;
+  margin-bottom: 3px;
+  overflow-wrap: anywhere;
+}
+.goal-bubble .bot-message:hover {
+  outline: 1px solid #59978b;
+}
+.goal-bubble footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #66766e;
+  font-size: var(--font-size-secondary);
+  margin: 0 4px 16px;
+}
+.goal-bubble.user footer {
+  justify-content: flex-end;
+}
+.goal-bubble footer button,
+.goal-change summary {
+  cursor: pointer;
+  color: #286d60;
+  background: none;
+  border: none;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.goal-bubble footer button:hover,
+.goal-change summary:hover {
+  text-decoration: underline;
+}
+.goal-marker,
+.goal-change {
+  text-align: center;
+  color: #66766e;
+  font-size: var(--font-size-secondary);
+  margin: 14px 0;
+  line-height: 1.7;
+}
+.goal-marker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.goal-marker::before,
+.goal-marker::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: #e4eae7;
+}
+.goal-change details {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.goal-change summary {
+  text-align: center;
+  padding: 4px;
+}
+.goal-change p {
+  white-space: pre-wrap;
+  color: #32463f;
+  margin: 4px 0 10px;
+}
+.goal-current {
+  margin: 14px 0;
+  background: #f3f8f6;
+  border-radius: 8px;
+  padding: 14px 16px;
+  color: #245849;
+  overflow-wrap: anywhere;
+}
+.goal-related {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+.goal-related small, .goal-change .goal-acceptance {
+  color: #66766e;
+  overflow-wrap: anywhere;
+}
+@container goal-history (max-width:360px) {
+
+  .goal-history header .ant-btn {
+    padding-inline: 4px;
+  }
+}
+
+.goal-heading h3 {
+  overflow-wrap: anywhere;
+}
+.goal-heading .goal-cta {
+  margin-left: auto;
+}
+.goal-board > .goal-detail-tabs {
+  flex: 1;
+  min-height: 230px;
+}
+.goal-detail-tabs > .ant-tabs-content-holder > .ant-tabs-content,
+.goal-detail-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane {
+  height: 100%;
+}
+.goal-body {
+  height: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+.goal-current .development-markdown.markdown-body {
+  font-size: var(--font-size-reading);
+  line-height: 1.7;
+  gap: 10px;
+  color: #252b34;
+}
+.goal-current .development-markdown :is(ul, ol) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.goal-current .development-markdown h4 {
+  display: block;
+}
+.goal-current > strong {
+  display: block;
+  margin-bottom: 6px;
+}
+.goal-detail-tabs .goal-body > h4 {
+  justify-content: flex-start;
+  gap: 8px;
+}
+.goal-body > h4 small {
+  color: #64746c;
+  font-weight: 400;
+}
+.goal-body .goal-job .bot-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 6px;
+}
+.goal-job .bot-row > .anticon {
+  color: #72857c;
+  font-size: var(--font-size-meta);
+}
+.goal-history .goal-stream::-webkit-scrollbar {
+  display: initial;
+}
+@container goals (max-width: 540px) {
+  .goal-body .goal-job .bot-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px;
+  }
+  .goal-job .bot-row > .anticon {
+    grid-area: 1 / 2 / 3;
+  }
+}

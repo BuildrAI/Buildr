@@ -60,7 +60,7 @@ test('React App 路由覆盖 workspace 深链并回退未知路径', () => {
   assert.match(routes, /CurrentWorkspaceRoute\(\)[\s\S]*useRoutes\(workspaceRoutes\)/);
   assert.match(routes, /RetainedWorkspaceRoute\([\s\S]*useRoutes\(workspaceRoutes, location\)/);
   assert.match(routes, /path: 'tasks', element: <TasksSection \/>/);
-  assert.match(routes, /index: true, element: <Navigate to="overview" replace \/>/);
+  assert.match(routes, /index: true, element: <Navigate to="tasks" replace \/>/);
   assert.match(routes, /path: 'overview', element: <WorkbenchPage \/>/);
   assert.doesNotMatch(routes, /\bOverviewPage\b/);
   assert.match(routes, /path: 'workspace-overview', element: <WorkspaceOverviewPage \/>/);
@@ -78,13 +78,18 @@ test('React App 路由覆盖 workspace 深链并回退未知路径', () => {
 });
 
 test('API client 通过 LocalSessionAdapter 为写请求附加 session，并拒绝 filesystem path 字段语义', () => {
-  const client: any = read('../buildr-web/src/api/client.ts');
+  const scoped = read('../buildr-web/src/api/client.ts');
+  const client = read('../buildr-harness-web/src/api/client.ts');
+  assert.match(scoped, /createApiClient as createLocalApiClient.*buildr-harness-web\/src\/http\.ts/);
+  assert.match(scoped, /createLocalApiClient\(options\)/);
+  assert.match(scoped, /client\(scopedResource\(resource, options\), init\)/);
+  assert.doesNotMatch(scoped, /document\.|querySelector|\bfetch\(/);
   const adapter: any = read('../buildr-web/src/api/LocalSessionAdapter.ts');
   const session: any = read('src/web/http/session.ts');
   assert.match(adapter, /x-buildr-session/);
   assert.match(adapter, /meta\[name="buildr-session"\]/);
   assert.match(client, /sessionAdapter\.writeHeaders/);
-  assert.match(client, /if \(init\.body[\s\S]{0,160}?\['GET', 'HEAD'\]\.includes[\s\S]{0,160}?sessionAdapter\.writeHeaders\(\)/);
+  assert.match(client, /if \(\s*init\.body[\s\S]{0,160}?\['GET', 'HEAD'\]\.includes[\s\S]{0,160}?sessionAdapter\.writeHeaders\(\)/);
   assert.match(client, /error\.code = body\.error\?\.code/);
   assert.match(client, /error\.details = body\.error\?\.details/);
   assert.doesNotMatch(client, /document\.|querySelector/);
@@ -152,7 +157,9 @@ test('Buildr Web 在工作空间提供独立文章入口、只读内容视图和
   assert.match(read('../buildr-web/src/app/AppNavigationItem.tsx'), /data-nav=\{name\}/);
   assert.match(navigation, /<AppNavigationItem/);
   assert.match(navigation, /item\('\/articles', '文章', 'articles'\)/);
+  assert.match(navigation, /item\('\/tasks', '任务', 'tasks'\)/);
   assert.match(navigation, /item\('\/overview', '概览', 'overview'\)/);
+  assert.ok(navigation.indexOf("item('/tasks', '任务', 'tasks')") < navigation.indexOf("item('/overview', '概览', 'overview')"));
   assert.match(routes, /path: 'articles', element: <ArticlesPage \/>/);
   assert.match(routes, /path: 'articles\/:publicationId', element: <ArticleDetailPage \/>/);
   assert.match(routes, /path: 'articles\/:projectCode\/:publicationId', element: <ArticleDetailPage \/>/);

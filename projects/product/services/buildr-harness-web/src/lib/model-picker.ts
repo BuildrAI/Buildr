@@ -1,15 +1,28 @@
 export function reasoningEffortLabel(effort:{id:string;label:string}) {
-  const labels:Record<string,string>={minimal:'最小',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高',ultra:'极致',none:'无',off:'关闭',disabled:'关闭',auto:'自动',adaptive:'自适应'};
+  const labels:Record<string,string>={minimal:'最小',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高',ultra:'极致',persistent:'持续',none:'无',off:'关闭',disabled:'关闭',auto:'自动',adaptive:'自适应'};
   return effort.id==='xhigh'&&effort.label==='Extra' ? '额外' : labels[effort.id]||effort.label;
 }
 
 /** Rank only explicit depth values. Auto/adaptive/unknown choices are not depth steps. */
 export function reasoningEffortRank(id:string):number|undefined {
-  const ranks:Record<string,number>={off:0,none:0,disabled:0,minimal:1,low:2,medium:3,high:4,xhigh:5,max:6,ultra:7};
+  const ranks:Record<string,number>={off:0,none:0,disabled:0,minimal:1,low:2,medium:3,high:4,xhigh:5,max:6,ultra:7,persistent:8};
   return ranks[id.toLowerCase()];
 }
 export function sortReasoningEfforts<T extends {id:string}>(options:readonly T[]):T[]{
   return options.map((value,index)=>({value,index,rank:reasoningEffortRank(value.id)})).sort((a,b)=>(a.rank??Infinity)-(b.rank??Infinity)||a.index-b.index).map(item=>item.value);
+}
+
+/** Both composer and settings use the same ordering, selection and label. */
+export function modelPickerReasoning(
+  efforts:readonly {id:string;label:string}[], explicit?:string, fallback?:string, inheritLowest=false,
+) {
+  const options=sortReasoningEfforts(efforts);
+  const ranks=options.map(option=>reasoningEffortRank(option.id));
+  const ranked=ranks.every(rank=>rank!==undefined)&&new Set(ranks).size===ranks.length;
+  const id=explicit??(inheritLowest&&ranked?options[0]?.id:fallback);
+  const index=options.findIndex(option=>option.id===id);
+  return {options,index,ordered:options.length>1&&ranked,inherited:explicit===undefined,
+    label:index>=0?reasoningEffortLabel(options[index]!):explicit||'默认'};
 }
 
 export type ModelPickerGroup={id:string;label:string;options:{value:string;label:string;disabled?:boolean;title?:string}[]};
@@ -98,6 +111,13 @@ export function executionAgentName(provider:string):string {
   return FALLBACK_AGENT_NAMES[id]??provider;
 }
 
+
+/** Codex can default to priority; its standard tier is never accelerated. */
+export function isAcceleratedTier(tiers:ReadonlyArray<{id:string}>|undefined,current:string|undefined,fallback:string|undefined):boolean {
+  if(!tiers || tiers.length < 2 || !current || !tiers.some(tier=>tier.id===current))return false;
+  if(tiers.some(tier=>tier.id==='priority'))return current==='priority';
+  return current!==fallback;
+}
 
 /** Cycle only among tiers the selected model actually offers. */
 export function nextServiceTier(tiers:ReadonlyArray<{id:string}>|undefined,current:string|undefined,fallback:string|undefined):string|undefined {

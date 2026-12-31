@@ -62,6 +62,34 @@ export function formatHandoffNavigation(rounds:HandoffRound[],sourceId:string,ma
  }
  return header+selected.join('\n')+'\n'+notice(selected.length);
 }
+/** Keep the source navigation even if a single exchange exceeds the remaining
+ * capacity. Never clip an instruction or inline raw tool bodies. */
+export function indexedHandoff(rounds: HandoffRound[], sourceId: string, bytes: number): string {
+ const navigation = formatHandoffNavigation(rounds, sourceId, Math.min(2048, bytes));
+ const heading = '\n以下是可容纳的最近完整交流，未列内容仍须按来源核对：\n';
+ let remaining = bytes - Buffer.byteLength(navigation + heading);
+ const recent: string[] = [];
+ for (let i = rounds.length - 1; i >= 0; i--) {
+  const round = rounds[i]!;
+  const body = formatHandoffRounds([round]) + '\n';
+  if (Buffer.byteLength(body) <= remaining) {
+   remaining -= Buffer.byteLength(body);
+   recent.push(body);
+   continue;
+  }
+  // Even within an oversized round a late correction can change the scope.
+  const inputs: string[] = [];
+  for (let j = round.userInputs.length - 1; j >= 0; j--) {
+   const line = `${round.title} 用户输入（其余见来源）：${round.userInputs[j]}\n`;
+   if (Buffer.byteLength(line) > remaining) break;
+   remaining -= Buffer.byteLength(line);
+   inputs.push(line);
+  }
+  if (inputs.length) recent.push(inputs.reverse().join(''));
+  break;
+ }
+ return navigation + (recent.length ? heading + recent.reverse().join('') : '');
+}
 export function organizeHandoff(entries:ConversationEntry[],outcomes:Record<string,Pick<RunView,'status'|'diagnostic'|'model'|'provider'|'updatedAt'>>={}):HandoffRound[]{
  const groups=new Map<string,ConversationEntry[]>();let legacy='legacy-1';let n=0;
  for(const e of handoffEntries(entries)){

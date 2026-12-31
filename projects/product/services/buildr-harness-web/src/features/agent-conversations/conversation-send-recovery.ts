@@ -18,7 +18,7 @@ export function sameConversationSendFacts(before: ConversationView, next: Conver
     !before.requests.length && !next.requests.length);
   const facts = (view: ConversationView) => {
     const { revision: _revision, title: _title, titleState: _titleState, updatedAt: _updatedAt,
-      activity: _activity, nextEntryCursor: _cursor, entries: _entries, run, ...rest } = view;
+      activity: _activity, sessionCache: _sessionCache, nextEntryCursor: _cursor, entries: _entries, run, ...rest } = view;
     const { contextUsage: _usage, updatedAt: _runUpdatedAt, resourcesReleased, ...execution } = run ?? {};
     return { ...rest, run: run ? {...execution,...(!releaseOnly&&resourcesReleased!==undefined?{resourcesReleased}:{})} : undefined };
   };

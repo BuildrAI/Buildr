@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
-import { inspectDevelopmentInstance, restartDevelopmentInstance, verifyDevelopmentPage, releaseCheckoutPort } from '../../../../../../skills/buildr-self-bootstrap-sync/scripts/development-web-continuity.mjs';
+import { legacyManager, inspectDevelopmentInstance, restartDevelopmentInstance, verifyDevelopmentPage, releaseCheckoutPort } from '../../../../../../skills/buildr-self-bootstrap-sync/scripts/development-web-continuity.mjs';
 
 const proof = (digit: string) => `sha256-${digit.repeat(64)}`;
 
@@ -336,4 +336,23 @@ test('stopping recovery preserves a receipt replaced during graceful waiting',as
     fetchImpl:async(url:any,init:any)=>init.method==='POST'?new Response('{}',{status:202}):f.base.fetchImpl(url,init),
     wait:async()=>{f.write(200);},releasePort:async()=>{releases++;return[];}}),(error:any)=>error.code==='development-web-continuity.owner-mismatch');
   assert.equal(releases,0);assert.equal(f.spawns(),0);assert.equal(JSON.parse(fs.readFileSync(f.file,'utf8')).pid,200);
+});
+
+test('旧热更新管理器只允许认证宿主的原父进程且须保持同一把锁', t => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(),'live-owner-'));
+  t.after(()=>fs.rmSync(data,{recursive:true,force:true}));
+  const source = path.join(data,'projects/product/services/buildr');
+  const lock = path.join(data,'development-live.lock');
+  const state = path.join(data,'development-live.json');
+  const owner = {pid:123,token:'first',target:source,schemaVersion:'buildr.exclusive-file-lock/v1'};
+  fs.writeFileSync(lock,JSON.stringify(owner));
+  fs.writeFileSync(state,JSON.stringify({pid:123,phase:'suspended'}));
+  const ps = (pid:number) => pid===123 ? `/node ${source}/bin/buildr.mjs dev --target ${data} --no-open --port 4458` : pid===456?'123':'789';
+  assert.equal(legacyManager(data,source,'/node',457,4458,ps),undefined);
+  const exact = legacyManager(data,source,'/node',456,4458,ps);
+  assert.ok(exact?.matches());
+  fs.writeFileSync(lock,JSON.stringify({...owner,token:'second'}));
+  assert.equal(exact?.matches(),false);
+  fs.writeFileSync(state,JSON.stringify({pid:123,phase:'suspended',manager:'new'}));
+  assert.equal(legacyManager(data,source,'/node',456,4458,ps),undefined);
 });

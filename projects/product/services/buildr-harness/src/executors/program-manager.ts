@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { Worker } from 'node:worker_threads';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -194,8 +195,8 @@ export class NativeProgramManager implements AgentProgramManager {
 
   private managedPackageRoot(provider: string, executable: string): { root: string; version?: string } | undefined {
     try {
-      const providerRoot = realpathSync(path.join(this.root, 'programs', provider));
-      const actual = realpathSync(executable);
+      const providerRoot = realpathSync.native(path.join(this.root, 'programs', provider));
+      const actual = realpathSync.native(executable);
       const relative = path.relative(providerRoot, actual);
       if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return undefined;
       const top = relative.split(path.sep)[0];
@@ -257,9 +258,11 @@ export class NativeProgramManager implements AgentProgramManager {
   isManaged(provider: string, executable: string): boolean {
     let root = path.resolve(this.root);
     let actual = path.resolve(executable);
-    try { root = realpathSync(root); } catch { /* A new private root has not been created yet. */ }
+    // Use the native resolver here and in managedPackageRoot, matching fs.promises.realpath
+    // during install and discovery even when Windows supplies 8.3 aliases.
+    try { root = realpathSync.native(root); } catch { /* A new private root has not been created yet. */ }
     try {
-      actual = realpathSync(actual);
+      actual = realpathSync.native(actual);
     } catch {
       const relative = path.relative(path.resolve(this.root), actual);
       if (!relative.startsWith('..') && !path.isAbsolute(relative)) actual = path.join(root, relative);
@@ -276,6 +279,35 @@ export class NativeProgramManager implements AgentProgramManager {
     return isolatedEnvironment(shared.environment, home, temporary, {}, shared.cacheRoot);
   }
 
+  // Only enumerate known CLI names. A discovery request never executes an external program.
+  private async desktopCommands(names: readonly string[]): Promise<Set<string>> {
+    const found = new Set<string>();
+    const home = this.environment.HOME;
+    if (!['darwin', 'win32'].includes(this.platform) || !home || !this.environment.BUILDR_DESKTOP_RESOURCES) return found;
+    const dirs = this.platform === 'win32' ? [] : [path.join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', path.join(home, '.volta/bin'), path.join(home, '.npm-global/bin')];
+    if (this.platform === 'darwin') for (const versions of ['.nvm/versions/node', '.local/share/mise/installs/node']) {
+      const root = path.join(home, versions);
+      for (const version of (await fs.readdir(root).catch(() => [])).slice(0, 40)) dirs.push(path.join(root, version, 'bin'));
+    }
+    const add = async (file: string, expected?: string) => {
+      try {
+        if (!names.includes(path.basename(file))) return;
+        const actual = await fs.realpath(file);
+        if ((expected && expected !== actual) || actual.includes('.app/Contents/') || ![...names, ...names.map(name => name+'.js'), 'cli.js', 'bin.js'].includes(path.basename(actual))) return;
+        if ((await fs.stat(actual)).isFile()) found.add(actual);
+      } catch { /* A missing candidate does not block managed installation. */ }
+    };
+    for (const dir of dirs) for (const name of names) if (!name.endsWith('.exe')) await add(path.join(dir, name));
+    const selection = this.environment.BUILDR_DESKTOP_CLI_FILE;
+    if (selection) {
+      try {
+        const {file, actual} = JSON.parse(await fs.readFile(selection, 'utf8'));
+        if (typeof actual === 'string' && actual) await add(file, actual);
+      } catch { /* No explicit desktop selection. */ }
+    }
+    return found;
+  }
+
   async discover(input: Parameters<AgentProgramManager['discover']>[0]): Promise<ProgramCatalog> {
     const policy = nativeProgramPolicy(input.provider, this.policies);
     const env = await this.probeEnvironment();
@@ -283,13 +315,14 @@ export class NativeProgramManager implements AgentProgramManager {
     const seen = new Set<string>();
     const paths: Array<{ executable: string; source: ProgramCandidate['source']; bundle?: string }> = [];
     const explicit = input.executable ?? input.boundExecutable;
+    const local = !input.boundExecutable && !policy.managedOnly ? await this.desktopCommands(policy.names) : new Set<string>();
     let installVersion: string = policy.version;
     let releaseDiagnostic: string | undefined;
 
     if (explicit) {
       if (!path.isAbsolute(explicit)) fail('agent_executable_invalid', '请指定程序的准确绝对路径。');
       paths.push({ executable: explicit, source: input.boundExecutable ? 'configured' : 'selected' });
-      if (!input.boundExecutable && !this.isManaged(input.provider, explicit)) {
+      if (!input.boundExecutable && !this.isManaged(input.provider, explicit) && !local.has(explicit)) {
         fail('agent_program_not_managed', '新接入仅使用 Buildr 独立程序，请选择准备独立程序。');
       }
     } else {
@@ -359,7 +392,7 @@ export class NativeProgramManager implements AgentProgramManager {
       const exists = await fs.stat(candidate.executable).then(item => item.isFile(), () => false);
       if (!exists && !explicit) continue;
       const actual = exists ? await fs.realpath(candidate.executable) : candidate.executable;
-      if (!input.boundExecutable && !this.isManaged(input.provider, actual)) continue;
+      if (!input.boundExecutable && !this.isManaged(input.provider, actual) && !(actual === explicit && local.has(actual))) continue;
       if (seen.has(actual)) continue;
       seen.add(actual);
       const item: ProgramCandidate = { executable: actual, source: candidate.source, label: sourceLabels[candidate.source], compatible: false };
@@ -390,6 +423,9 @@ export class NativeProgramManager implements AgentProgramManager {
       candidates.push(item);
     }
 
+    if (!explicit) for (const executable of local) {
+      if (!seen.has(executable)) candidates.push({executable, source:'path', label:'本机命令行（选择后验证）', compatible:false});
+    }
     const supported = isSupportedProgramPlatform(policy, this.platform, this.arch);
     return {
       candidates,
@@ -844,7 +880,17 @@ export class NativeProgramManager implements AgentProgramManager {
         path.join(this.root, 'toolchains/cache'),
       );
       let npm: string | undefined;
-      try {
+      const resources = this.environment.BUILDR_DESKTOP_RESOURCES;
+      if (resources) {
+        const cli = path.join(resources, 'node_modules/npm/bin/npm-cli.js');
+        if (!path.isAbsolute(resources) || await fs.realpath(cli).catch(() => '') !== cli) {
+          fail('agent_install_npm_missing', '桌面安装工具缺失，请重新安装完整的 Buildr.app。');
+        }
+        npm = cli;
+        installEnv.PATH = this.platform === 'win32'
+          ? [resources, path.join(env.SystemRoot || 'C:\\Windows', 'System32')].join(';')
+          : [resources, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(path.delimiter);
+      } else try {
         npm = await findExecutable(undefined, ['npm-cli.js', 'npm'], this.environment);
       } catch { /* Try the npm shipped with the current Node runtime. */ }
       if (!npm || (this.platform === 'win32' && !/\.[cm]?js$/i.test(npm))) {
@@ -869,11 +915,14 @@ export class NativeProgramManager implements AgentProgramManager {
 
       progress(`正在下载并准备 ${packageSpec}，首次准备可能需要几分钟。`);
       try { recordSharedCacheUse(this.root, Date.now(), ['npm-download']); } catch { /* Optional cache observation. */ }
+      const preferenceFile = this.environment.BUILDR_DESKTOP_DOWNLOAD_FILE;
+      const preference = resources && preferenceFile ? (await fs.readFile(preferenceFile, 'utf8').catch(()=> '')).trim() : '';
+      const mode = preference === 'mirror' || preference === 'official' ? preference : 'auto';
       await installPackage(npm, [
         'install', '--prefix', staging, '--no-audit', '--no-fund', '--save-exact',
         ...(distribution.omitOptionalDependencies ? ['--omit=optional'] : []),
         '--registry=https://registry.npmjs.org/', ...companionSpecs, packageSpec,
-      ], installEnv, signal);
+      ], installEnv, signal, progress, resources, mode);
       try { recordSharedCacheUse(this.root, Date.now(), ['npm-download']); } catch { /* Optional cache observation. */ }
 
       progress('下载完成，正在检查程序与兼容版本。');
@@ -925,13 +974,79 @@ export class NativeProgramManager implements AgentProgramManager {
   }
 }
 
-async function installPackage(executable: string, args: string[], env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<void> {
+export function installationExpired(elapsedMs: number, idleMs: number): boolean {
+  return elapsedMs >= 30 * 60_000 || idleMs >= 10 * 60_000;
+}
+
+export function downloadMessage(file: string, received: number, total: number) {
+  if (!/^[a-zA-Z0-9._-]{1,200}\.tgz$/.test(file) || !Number.isSafeInteger(received) || received < 0) return;
+  const known = Number.isSafeInteger(total) && total > 0 && total >= received;
+  const scale = known ? total : received;
+  const divisor = scale >= 1_000_000 ? 1_000_000 : scale >= 1_000 ? 1_000 : 1;
+  const unit = divisor === 1 ? 'B' : divisor === 1_000 ? 'KB' : 'MB';
+  const format = (bytes: number) => (bytes / divisor).toFixed(divisor === 1 ? 0 : 1);
+  const prefix = `正在下载 ${file.slice(0,-4)} · ${format(received)}`;
+  if (!known) return `${prefix} ${unit}`;
+  return `${prefix} / ${format(total)} ${unit}（${Math.floor(received * 100 / total)}%）`;
+}
+
+export function describeTransfer(clock=()=>performance.now()) {
+  const samples=new Map<string,{time:number;received:number;rate:number}>();
+  return (file:string, received:number, total:number, mirror:boolean, fallback:boolean)=>{
+    const base=downloadMessage(file,received,total);
+    if(!base)return;
+    const source=mirror?'国内镜像 npmmirror':fallback?'npm 官方源（镜像回退）':'npm 官方源';
+    const key=source+file, now=clock(), previous=samples.get(key);
+    let rate=0;
+    if(previous && received>=previous.received){
+      rate=previous.rate;
+      const elapsed=now-previous.time;
+      if(elapsed>0 && received>previous.received){
+        const instant=(received-previous.received)*1000/elapsed;
+        rate=rate?rate*0.7+instant*0.3:instant;
+      }
+    }
+    samples.set(key,{time:now,received,rate});
+    const speed=rate>=1_000_000?`${(rate/1_000_000).toFixed(1)} MB/s`:`${(rate/1000).toFixed(1)} KB/s`;
+    const seconds=Math.ceil((total-received)/rate);
+    const eta=seconds>=60?`${Math.ceil(seconds/60)} 分钟`:`${seconds} 秒`;
+    return [base,source,...(rate>0?[speed]:[]),...(rate>0&&Number.isSafeInteger(total)&&seconds>0?[`约剩 ${eta}`]:[])].join(' · ');
+  };
+}
+
+async function installPackage(executable: string, args: string[], env: NodeJS.ProcessEnv, signal: AbortSignal, progress:(message:string)=>void, resources?:string, mode='auto'): Promise<void> {
   signal.throwIfAborted();
   const command = nativeCommand(executable);
   const diagnostics = new ProgramInstallDiagnostics(env);
-  const child = spawn(command.command, [...command.prefix, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
-  child.stdout.on('data', chunk => diagnostics.append('stdout', chunk));
-  child.stderr.on('data', chunk => diagnostics.append('stderr', chunk));
+  const launch = resources ? [path.join(resources,'npm-mirror.cjs'), executable, mode] : command.prefix;
+  const child = spawn(command.command, [...launch, ...args], { env, stdio: ['ignore', 'pipe', 'pipe', resources?'pipe':'ignore'], windowsHide: true, detached: process.platform !== 'win32' });
+  const channel = child.stdio[3];
+  const stages = new Map([
+    ['resolve','正在从 npm 官方源核对版本和文件摘要…'], ['probe','正在比较 npm 官方源和国内镜像的速度…'],
+    ['mirror','正在连接国内镜像 npmmirror…'], ['official','已选择 npm 官方源。'],
+    ['fallback','镜像不可用或文件校验未通过，正在改用 npm 官方源…'], ['verify','正在校验依赖并安装…'],
+  ]);
+  const describe = describeTransfer();
+  let measured = false, fallback = false;
+  if (channel && 'readable' in channel) {
+    const lines = createInterface({input:channel});
+    lines.on('line', line=>{
+      if (signal.aborted || line.length > 512) return;
+      try {
+        const {file,received,total,mirror,stage} = JSON.parse(line);
+        if (stage === 'fallback') fallback = true;
+        if (stages.has(stage)) {
+          measured = true;
+          if (!(fallback && stage === 'verify')) progress(stages.get(stage)!);
+          return;
+        }
+        const message = describe(file,received,total,mirror===true,fallback);
+        if (message) { measured=true; lastChange=performance.now(); progress(message); }
+      } catch { /* Ignore malformed optional telemetry. */ }
+    });
+  }
+  child.stdout!.on('data', chunk => diagnostics.append('stdout', chunk));
+  child.stderr!.on('data', chunk => diagnostics.append('stderr', chunk));
   let forceTimer: ReturnType<typeof setTimeout> | undefined;
   const force = () => {
     if (process.platform !== 'win32' && child.pid) {
@@ -949,7 +1064,22 @@ async function installPackage(executable: string, args: string[], env: NodeJS.Pr
     forceTimer ??= setTimeout(force, 2000);
   };
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; terminate(); }, 10 * 60_000);
+  const started = performance.now();
+  let lastChange = started, lastBytes = 0;
+  const cache = path.join(env.npm_config_cache!, '_cacache/tmp');
+  const timer = setInterval(() => {
+    if (signal.aborted || timedOut) return;
+    const now = performance.now();
+    try {
+      const bytes = readdirSync(cache).reduce((sum, file) => sum + lstatSync(path.join(cache, file)).size, 0);
+      if (bytes > lastBytes) {
+        lastChange = now;
+        if (!measured) progress(`正在下载，当前缓存 ${(bytes / 1048576).toFixed(1)} MB。`);
+      }
+      lastBytes = bytes;
+    } catch { /* npm atomically moves completed downloads; missing samples are not progress. */ }
+    if (installationExpired(now - started, now - lastChange)) { timedOut = true; terminate(); }
+  }, 5000);
   timer.unref();
   signal.addEventListener('abort', terminate, { once: true });
   if (signal.aborted) terminate();
@@ -965,7 +1095,7 @@ async function installPackage(executable: string, args: string[], env: NodeJS.Pr
   } finally {
     if (signal.aborted || timedOut) force();
     clearTimeout(forceTimer);
-    clearTimeout(timer);
+    clearInterval(timer);
     signal.removeEventListener('abort', terminate);
   }
 }

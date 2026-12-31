@@ -5,6 +5,7 @@ import { parseSkillsManifestContent } from './persistence/skill-manifest.ts';
 import { sourceRelativePath } from './persistence/source-object-repository.ts';
 import path from 'node:path';
 import { createSkillContentQuery } from './application/skill-content-query.ts';
+import { createEffectiveSkillsQuery } from './application/effective-skills-query.ts';
 import { readConnectionSkillFile, readConnectionSkillFiles, readConnectionSkillSources } from './application/connection-skill-source.ts';
 import { createSkillConnectionImpactPort } from './application/connection-impact.ts';
 import type { DoctorInput } from '../diagnostics/application/doctor-application.ts';
@@ -357,6 +358,10 @@ export function createAgentAssetsModule(infrastructure: AgentAssetsInfrastructur
         workspaceStructuredStorePath: infrastructure.workspaceStructuredStorePath,
         projectMigrationPlan: workspace.projectMigrationPlan,
         migrateProjectRegistry: workspace.migrateProjectRegistry,
+        mutationPathFingerprint: infrastructure.mutationPathFingerprint,
+        readWorkspaceRecord: workspace.readWorkspaceRecord,
+        planProjectCapabilityCleanup: workspace.planProjectCapabilityCleanup,
+        cleanupProjectCapabilities: workspace.cleanupProjectCapabilities,
         currentProductInvocation: infrastructure.currentProductInvocation,
       });
       const httpQuery: ReturnType<typeof registerAgentAssetsHttpQuery> = registerAgentAssetsHttpQuery({
@@ -392,8 +397,10 @@ export function createAgentAssetsModule(infrastructure: AgentAssetsInfrastructur
         renderSkillsRuntime: projection.renderSkillsRuntime,
         renderRulesRuntime: projection.renderRulesRuntime,
         syncRuntime: projection.syncRuntime,
+        reviewRuntimeSync: projection.reviewRuntimeSync,
         listAgentAssets: httpQuery.listAgentAssets,
         ...createSkillContentQuery({ readSkillsManifestForWrite: skills.readSkillsManifestForWrite }),
+        ...createEffectiveSkillsQuery({ readSkillsManifestForWrite: skills.readSkillsManifestForWrite }),
       });
       const internal = Object.freeze({
         readPackageManifest: packageAssets.readPackageManifest,

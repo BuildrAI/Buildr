@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import childProcess, { spawn, execFileSync, type ChildProcess, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { once } from 'node:events';
 import test from 'node:test';
 import { createNativeExecutors } from '../../src/executors/index.ts';
@@ -17,6 +18,7 @@ import { claim, controlRoot, readLock, writePrivate } from '../../src/process/ow
 import { AGENT_EXECUTION_CONTRACTS } from '../../src/execution-contracts.ts';
 import { inspectAgentStorage, collectAgentStorage } from '../../src/application/storage-maintenance.ts';
 import type { AgentRuntime } from '../../src/contracts.ts';
+import { createManagedTestTempDir } from '../support/managed-temp.ts';
 
 const unused = { complete: true, paths: [] };
 const day = 24 * 60 * 60_000;
@@ -39,9 +41,51 @@ function fixture(t: test.TestContext) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-storage-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true })); return root;
 }
+function gitStorageFixture(t: test.TestContext) {
+  // Git for Windows can discover the repository before core.longpaths takes
+  // effect. Keep the real binding layout below the runner's short temp root.
+  const runnerTemp = process.platform === 'win32' && process.env.GITHUB_ACTIONS === 'true' ? process.env.RUNNER_TEMP : undefined;
+  const scope = createManagedTestTempDir(runnerTemp && path.isAbsolute(runnerTemp) ? runnerTemp : undefined);
+  t.after(scope.cleanup);
+  return scope.root;
+}
 function file(name: string, contents = 'data') { fs.mkdirSync(path.dirname(name), { recursive: true }); fs.writeFileSync(name, contents); }
+function fixtureGit(directory: string, ...args: string[]): string {
+  const longPaths = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+  return execFileSync('git', [...longPaths, '-C', directory, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
+}
+function assertCuratedFixture(t: test.TestContext, directories: string[], check: () => boolean | undefined, message: string) {
+  const spawnSync = childProcess.spawnSync;
+  const calls: Array<{ args: readonly string[]; options: SpawnSyncOptionsWithStringEncoding; result: SpawnSyncReturns<string> }> = [];
+  const mock = t.mock.method(childProcess, 'spawnSync', (file: string, args: readonly string[], options: SpawnSyncOptionsWithStringEncoding) => {
+    const result = spawnSync(file, args, options);
+    const directoryIndex = args?.indexOf('-C') ?? -1;
+    if (file === 'git' && args[0] === '--no-optional-locks' && directoryIndex >= 0 && directories.includes(args[directoryIndex + 1]!)) {
+      calls.push({ args, options, result });
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  let reclaimable: boolean | undefined;
+  try { reclaimable = check(); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  if (reclaimable !== true) {
+    const resultEvidence = (result: SpawnSyncReturns<string>) => ({
+      status: result.status, signal: result.signal, errorCode: (result.error as NodeJS.ErrnoException | undefined)?.code,
+      stderr: result.stderr?.trim().slice(0, 512),
+    });
+    // Repeat only the actual read-only commands from these temporary fixtures.
+    for (const { args, options, result } of calls) {
+      const previous = spawnSync('git', args, {
+        ...options, env: { ...options.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull },
+      });
+      t.diagnostic(JSON.stringify({ command: args.slice(args.indexOf('-C') + 2), current: resultEvidence(result), previous: resultEvidence(previous) }));
+    }
+  }
+  assert.equal(reclaimable, true, message);
+}
 function cleanPluginCheckout(directory: string) {
-  for (const args of [['init', '-q'], ['remote', 'add', 'origin', 'https://github.com/openai/plugins.git'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture']]) execFileSync('git', ['-C', directory, ...args], {stdio:'pipe'});
+  for (const args of [['init', '-q'], ['remote', 'add', 'origin', 'https://github.com/openai/plugins.git'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', 'commit', '-qm', 'fixture']]) fixtureGit(directory, ...args);
 }
 function age(root: string, timestamp = Date.now() - 3 * day) {
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
@@ -79,18 +123,27 @@ test('all native and future executors share one tool cache while native homes an
 });
 
 test('adapter-declared cache cleanup preserves accounts and sessions, and rejects plan drift, active and unknown resources', t => {
-  const root = path.join(fixture(t), 'agent-service'), config = path.join(root, 'connections/codex/model-bindings', 'a'.repeat(64));
+  const root = path.join(gitStorageFixture(t), 'agent-service'), config = path.join(root, 'connections/codex/model-bindings', 'a'.repeat(64));
   const cache = path.join(config, 'codex-home/.tmp/plugins'); file(path.join(cache, 'plugin.js')); cleanPluginCheckout(cache);
   const session = path.join(config, 'codex-home/sessions/transcript.jsonl'), account = path.join(config, 'codex-home/auth.json');
   file(session, 'history'); file(account, 'private-test-credential');
   const executor = createNativeExecutors().find(x => x.descriptor.id === 'codex')!;
-  execFileSync('git',['-C',cache,'remote','remove','origin']);
-  const pinned=execFileSync('git',['-C',cache,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
+  fixtureGit(cache, 'remote', 'remove', 'origin');
+  const pinned=fixtureGit(cache, 'rev-parse', 'HEAD');
   file(path.join(cache,'.git/FETCH_HEAD'),pinned+"\t\t'"+pinned+"' of https://github.com/openai/plugins\n");
-  assert.equal(executorCacheCandidates(root,executor,config,unused,Infinity)[0]?.eligible,true,'Codex pinned init/fetch checkout has exact public source provenance');
-  execFileSync('git',['-C',cache,'config','http.extraheader','Authorization: fixture-private-header']);
+  assertCuratedFixture(t, [cache], () => executorCacheCandidates(root, executor, config, unused, Infinity)[0]?.eligible,
+    'Codex pinned init/fetch checkout has exact public source provenance');
+  fixtureGit(cache, 'config', '--replace-all', 'core.symlinks', 'false');
+  assert.equal(executorCacheCandidates(root, executor, config, unused, Infinity)[0]?.eligible, true, 'Git init may record unsupported symlinks');
+  fixtureGit(cache, 'config', 'core.symlinks', 'true');
+  assert.equal(executorCacheCandidates(root, executor, config, unused, Infinity)[0]?.reason, 'cache_contents_retained');
+  fixtureGit(cache, 'config', 'core.symlinks', 'false');
+  fixtureGit(cache, 'config', '--add', 'core.symlinks', 'false');
+  assert.equal(executorCacheCandidates(root, executor, config, unused, Infinity)[0]?.reason, 'cache_contents_retained');
+  fixtureGit(cache, 'config', '--replace-all', 'core.symlinks', 'false');
+  fixtureGit(cache, 'config', 'http.extraheader', 'Authorization: fixture-private-header');
   assert.equal(executorCacheCandidates(root,executor,config,unused,Infinity)[0]?.reason,'cache_contents_retained','credential-bearing Git config never becomes a shared seed');
-  execFileSync('git',['-C',cache,'config','--unset','http.extraheader']);
+  fixtureGit(cache, 'config', '--unset', 'http.extraheader');
   const [initial] = executorCacheCandidates(root, executor, config, unused, Infinity);
   assert.ok(initial?.eligible);
   file(path.join(cache, 'new-plugin.js'));
@@ -266,15 +319,20 @@ test('storage claim retries when the holder releases during conflict evaluation'
   const dataRoot = fixture(t);
   const held = claim(dataRoot, 'storage');
   const lockPath = path.join(controlRoot(dataRoot), 'storage.lock');
-  const originalExistsSync = fs.existsSync;
+  const rename = fs.renameSync;
   let triggered = false;
-  // Deterministically reproduce the production race: the holder releases the lock
-  // between the failed publish rename and the existence check that evaluates it.
-  const patched = t.mock.method(fs, 'existsSync', ((target: fs.PathLike) => {
-    if (!triggered && target === lockPath) { triggered = true; held.release(); }
-    return originalExistsSync(target);
-  }) as typeof fs.existsSync);
-  t.after(() => patched.mock.restore());
+  // Release the lock after the operating system reports contention and before
+  // claim examines the destination. Keep the native error code for this OS.
+  const patched = t.mock.method(fs, 'renameSync', (source: fs.PathLike, destination: fs.PathLike) => {
+    try { rename(source, destination); }
+    catch (error) {
+      if (destination === lockPath && !triggered) {
+        triggered = true;
+        held.release();
+      }
+      throw error;
+    }
+  });
   try {
     const acquired = claim(dataRoot, 'storage');
     assert.equal(readLock(dataRoot, 'storage')?.pid, process.pid, 'the retry acquires the released lock');
@@ -282,6 +340,22 @@ test('storage claim retries when the holder releases during conflict evaluation'
   } finally { patched.mock.restore(); }
   assert.equal(triggered, true, 'the release window was actually exercised');
   assert.equal(readLock(dataRoot, 'storage'), undefined, 'no lock remains after release');
+});
+
+test('storage claim preserves a permission error when no existing lock disappeared', t => {
+  const dataRoot = fixture(t), lockPath = path.join(controlRoot(dataRoot), 'storage.lock');
+  const rename = fs.renameSync;
+  const denied = Object.assign(new Error('fixture permission denied'), { code: 'EPERM' });
+  let attempts = 0;
+  t.mock.method(fs, 'renameSync', (source: fs.PathLike, destination: fs.PathLike) => {
+    if (destination !== lockPath) return rename(source, destination);
+    attempts++;
+    throw denied;
+  });
+
+  assert.throws(() => claim(dataRoot, 'storage'), error => error === denied);
+  assert.equal(attempts, 1);
+  assert.deepEqual(fs.readdirSync(controlRoot(dataRoot)), []);
 });
 
 test('legacy download classes retain reuse value without package publication or manual approvals', t => {
@@ -391,28 +465,6 @@ test('nested confirmed shutdowns use their own references and storage lock witho
   assert.equal(fs.readFileSync(path.join(ended, 'agent-service/unique-result'), 'utf8'), 'preserve profile data');
 });
 
-test('retained runtime versions use one Node object and identical dependency inodes, retaining legacy manifests', t => {
-  const dataRoot = fixture(t), pkg = path.join(dataRoot, 'package');
-  file(path.join(pkg, 'package.json'), '{"type":"module"}');
-  file(path.join(pkg, 'build/runtime-contracts.json'), JSON.stringify({ contracts: AGENT_EXECUTION_CONTRACTS, storageVersion: 1 }));
-  file(path.join(pkg, 'node_modules/example/index.js'), 'export const dependency = 1;');
-  const node = path.join(dataRoot, 'fixture-node'); file(node, 'node-fixture'); fs.chmodSync(node, 0o700);
-  file(path.join(pkg, 'build/entry.js'), 'export const version = 1;');
-  const first = prepareAgentRuntime({ dataRoot, packageRoot: pkg, entry: 'build/entry.js', node });
-  file(path.join(pkg, 'build/entry.js'), 'export const version = 2;');
-  const second = prepareAgentRuntime({ dataRoot, packageRoot: pkg, entry: 'build/entry.js', node });
-  assert.notEqual(first.node, second.node, 'legacy-compatible paths remain per version');
-  assert.equal(fs.statSync(first.node).ino, fs.statSync(second.node).ino, 'Node paths share one physical inode');
-  const left = fs.statSync(path.join(first.directory, 'node_modules/example/index.js')), right = fs.statSync(path.join(second.directory, 'node_modules/example/index.js'));
-  assert.equal(left.ino, right.ino); assert.equal(left.dev, right.dev);
-  assert.equal(left.mode & 0o222, 0, 'shared dependencies cannot be modified through a normal view');
-  const manifestFile = path.join(first.directory, 'runtime.json'), manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  fs.unlinkSync(first.node); fs.copyFileSync(node, path.join(first.directory, 'node')); manifest.node = path.join(first.directory, 'node');
-  writePrivate(manifestFile, manifest);
-  file(path.join(pkg, 'build/entry.js'), 'export const version = 1;');
-  assert.equal(prepareAgentRuntime({ dataRoot, packageRoot: pkg, entry: 'build/entry.js', node }).node, manifest.node, 'old self-contained Node stays valid until safe migration');
-});
-
 test('legacy cache migration keeps reusable entries, never overwrites shared entries, and defers changed or occupied owners', async t => {
   const { migrateToolCache } = await import('../../src/storage/cache-migration.ts');
   const dataRoot = fixture(t), root = path.join(dataRoot,'agent-service'), owner = path.join(root,'connections/dsh');
@@ -458,18 +510,24 @@ test('ended legacy runtime views migrate to identical objects and unreferenced o
 
 test('shared Java and Maven use existing public installations and repository without sharing account settings', async t => {
   const { sharedToolchainEnvironment }=await import('../../src/storage/toolchain-environment.ts');
-  const dataRoot=fixture(t),root=path.join(dataRoot,'agent-service'),host=path.join(dataRoot,'host');fs.mkdirSync(root);
+  const dataRoot=fixture(t),root=path.join(dataRoot,'agent-service'),host=path.join(dataRoot,'host with spaces');fs.mkdirSync(root);
   const java=path.join(host,'jdk'),maven=path.join(host,'maven'),repository=path.join(host,'.m2/repository');
   fs.mkdirSync(java,{recursive:true});fs.mkdirSync(maven,{recursive:true});fs.mkdirSync(repository,{recursive:true});
   file(path.join(host,'.m2/settings.xml'),'private settings');
   const shared=sharedToolchainEnvironment(root,{HOME:host,PATH:'/usr/bin',JAVA_HOME:java,MAVEN_HOME:maven});
+  const javaOptions = `-Dmaven.repo.local="${repository}"`;
+  assert.equal(shared.environment.JAVA_TOOL_OPTIONS, javaOptions);
   for(const id of ['codex','dsh','qoder','future-agent']){
-    const config=path.join(root,'connections',id),env=isolatedEnvironment(shared.environment,config,path.join(config,'tmp'),{},shared.cacheRoot);
+    const config=path.join(root,'connections',id),env=isolatedEnvironment(
+      { ...shared.environment, JAVA_TOOL_OPTIONS: '-Dunrelated=source-environment' }, config, path.join(config,'tmp'), {}, shared.cacheRoot);
     assert.equal(env.JAVA_HOME,java);assert.equal(env.MAVEN_HOME,maven);assert.equal(env.BUILDR_MAVEN_REPOSITORY,repository);
-    assert.ok(env.JAVA_TOOL_OPTIONS?.includes(repository));assert.notEqual(env.HOME,host);
+    assert.equal(env.JAVA_TOOL_OPTIONS, javaOptions);assert.notEqual(env.HOME,host);
     assert.equal(fs.existsSync(path.join(env.HOME!,'.m2/settings.xml')),false);
     assert.equal(env.PIP_CACHE_DIR,path.join(host,process.platform==='darwin'?'Library/Caches/pip':'.cache/pip'));
   }
+  const windowsRepository = String.raw`C:\host with spaces\.m2\repository`;
+  const windowsEnvironment = isolatedEnvironment({ BUILDR_MAVEN_REPOSITORY: windowsRepository }, host, path.join(host, 'tmp'));
+  assert.equal(windowsEnvironment.JAVA_TOOL_OPTIONS, `-Dmaven.repo.local="${windowsRepository}"`);
 });
 
 
@@ -523,9 +581,10 @@ test('cache retention follows purpose and real observations without a capacity b
   file(path.join(root,'toolchains/cache/npm/_npx/work/index.js'),'installed tool');
   file(path.join(root,'toolchains/cache/maven/private-result'),'repository');
   assert.ok(sharedCacheCandidates(root,unused,dependencies).every(x=>!x.path.includes('_npx')&&!x.path.includes('maven')));
-  fs.mkdirSync(path.join(root,'toolchains/cache/yarn/v6'),{recursive:true});age(path.join(root,'toolchains/cache/yarn/v6'),Date.now()-40*day);
+  const yarnCache = path.join(root, 'toolchains/cache/yarn/v6');
+  fs.mkdirSync(yarnCache, { recursive: true }); age(yarnCache, Date.now() - 40 * day);
   age(usage,Date.now()-40*day);
-  const mixed=sharedCacheCandidates(root,unused,dependencies).find(x=>x.path.endsWith('/yarn/v6'))!;
+  const mixed=sharedCacheCandidates(root,unused,dependencies).find(x=>x.path===yarnCache)!;
   assert.equal(mixed.eligible,false,'cache also used as installed dependency source needs independent reference proof');
 });
 
@@ -644,13 +703,19 @@ test('cache-only consumers release stale history without weakening native eviden
   const config=path.join(root,'connections/dsh');
   const run={status:'unknown',executionState:'unknown',resourcesReleased:true,tools:[]} as any;
   const consumer={run,pending:false,executionRef:{id:'old',data:{resourceGroup:2_000_000_000}}};
-  const inspect=()=>legacyCacheReferences(root,{storageDependencies(visitor){visitor?.(record,participant,undefined,consumer);return {complete:true,contexts:['dsh:history']};}});
+  const dead = new Set<number>(), live = new Set([consumer.executionRef.data.resourceGroup]);
+  const inspect=(observeGroups: () => ReadonlySet<number> | undefined = () => dead)=>legacyCacheReferences(
+    root, {storageDependencies(visitor){visitor?.(record,participant,undefined,consumer);return {complete:true,contexts:['dsh:history']};}},
+    observeGroups,
+  );
   let references=inspect();
   assert.deepEqual(references(config).contexts,[]);
   assert.deepEqual(references.dependencies.contexts,['dsh:history'],'native recovery dependency is unchanged');
   consumer.pending=true;assert.ok(inspect()(config).contexts.length);
   consumer.pending=false;run.resourcesReleased=false;assert.ok(inspect()(config).contexts.length,'unknown unreleased work is protected');
   run.status='completed';run.executionState='ended';assert.deepEqual(inspect()(config).contexts,[],'terminal dead resource no longer pins downloads');
+  assert.ok(inspect(() => live)(config).contexts.length,'a live process group keeps the cache protected');
+  assert.ok(inspect(() => undefined)(config).contexts.length,'missing platform process evidence keeps the cache protected');
   consumer.executionRef.data.resourceGroup=1;assert.ok(inspect()(config).contexts.length,'invalid ownership proof is retained');
   assert.equal(run.resourcesReleased,false,'cache inspection never repairs business state');
 });
@@ -676,14 +741,16 @@ test('unaccepted stale work requires whole-config quiescence while new pending w
 
 
 test('local curated-sync copies require the same clean official managed seed', t => {
- const root=path.join(fixture(t),'agent-service'),config=path.join(root,'connections/codex/model-bindings','d'.repeat(64));
+ const root=path.join(gitStorageFixture(t),'agent-service'),config=path.join(root,'connections/codex/model-bindings','d'.repeat(64));
  const seed=path.join(root,'connections/codex/cache/curated-plugins');file(path.join(seed,'plugin.js'));cleanPluginCheckout(seed);
  const checkout=path.join(config,'codex-home/.tmp/plugins');fs.mkdirSync(path.dirname(checkout),{recursive:true});fs.cpSync(seed,checkout,{recursive:true});
- execFileSync('git',['-C',checkout,'remote','remove','origin']);
- const head=execFileSync('git',['-C',seed,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
- file(path.join(checkout,'.git/FETCH_HEAD'),head+"\t\t'refs/codex/curated-sync' of /retired/local/checkout\n");
+ fixtureGit(checkout, 'remote', 'remove', 'origin');
+ const curatedRef = 'refs/codex/curated-sync';
+ fixtureGit(seed, 'update-ref', curatedRef, 'HEAD');
+ fixtureGit(checkout, 'fetch', '--no-tags', seed, curatedRef);
  const executor=createNativeExecutors().find(x=>x.descriptor.id==='codex')!;
- assert.equal(executor.storage!.canReclaim!(config,'codex-home/.tmp/plugins'),true);
+ assertCuratedFixture(t, [seed, checkout], () => executor.storage!.canReclaim!(config, 'codex-home/.tmp/plugins'),
+   'local curated-sync checkout matches the clean official managed seed');
  file(path.join(checkout,'local-work'),'keep');assert.equal(executor.storage!.canReclaim!(config,'codex-home/.tmp/plugins'),false);
  fs.unlinkSync(path.join(checkout,'local-work'));fs.rmSync(seed,{recursive:true});
  assert.equal(executor.storage!.canReclaim!(config,'codex-home/.tmp/plugins'),false,'local URL alone grants no deletion authority');

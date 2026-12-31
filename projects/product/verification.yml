@@ -117,7 +117,8 @@ testing:
       - 完整入口以实际登记和发现集合运行本类全部检查，不按旧目录名推定分类，不在地图复制成员。
       - 所有公开入口支持 --plan 查看选择，使用 --check <id> 显式指定检查；计划和选择成功不等于实际验证通过。
       - 智能体服务（Agent Service）的完整入口由自身检查登记发现全部组；可用 --check 精确选择
-        agent-integration、agent-integration-storage-runtime、agent-integration-models-accounts、
+        agent-integration、agent-integration-runtime-unit、agent-integration-storage-runtime、agent-integration-host-git、
+        agent-integration-host-process、agent-integration-git-scale、agent-integration-sqlite-benchmark、agent-integration-models-accounts、
         agent-integration-conversations、agent-integration-native、agent-integration-native-runtime、
         agent-integration-startup、agent-integration-handoff 或
         agent-integration-recovery。
@@ -130,7 +131,8 @@ testing:
     requirements:
       - 稳定版 Node >=24.15.0 与相邻 npm，通过项目包装入口运行
       - 对应检查声明的真实平台与独立环境；浏览器、软件开发工具包（SDK）及准确原包按需准备
-      - 不自动借用真实账号、调用付费模型或派发公开发布，超出现有授权时反馈用户决定
+      - 交付行为依赖真实模型或服务时，在已有授权的账号、服务、数据、费用和操作范围内主动验证关键路径，不以模拟结果代替；优先使用隔离环境与合成数据，限制调用次数和时长，记录实际覆盖、替代环节与未验证项。
+      - 登录状态不代表授权。不得擅自借用账号、产生未授权费用、发送敏感资料或修改外部业务数据；授权不足时先完成独立检查，再说明所需范围并请用户决定。公开发布仍需单独授权。
   - id: buildr-e2e
     title: Buildr 端到端测试（End-to-End Test，E2E）
     scope:
@@ -173,7 +175,8 @@ testing:
     requirements:
       - 稳定版 Node >=24.15.0 与相邻 npm，通过项目包装入口运行
       - 对应检查声明的真实平台与独立环境；浏览器、软件开发工具包（SDK）及准确原包按需准备
-      - 不自动借用真实账号、调用付费模型或派发公开发布，超出现有授权时反馈用户决定
+      - 交付行为依赖真实模型或服务时，在已有授权的账号、服务、数据、费用和操作范围内主动验证关键路径，不以模拟结果代替；优先使用隔离环境与合成数据，限制调用次数和时长，记录实际覆盖、替代环节与未验证项。
+      - 登录状态不代表授权。不得擅自借用账号、产生未授权费用、发送敏感资料或修改外部业务数据；授权不足时先完成独立检查，再说明所需范围并请用户决定。公开发布仍需单独授权。
   - id: harness-standalone-acceptance
     title: Harness 独立包及正式网页端到端验收
     scope:
@@ -271,7 +274,8 @@ testing:
         - buildr-development-dsh-plugin
         - buildr
         - buildr-web
-    purpose: 验证安装后在 DSH 桌面同窗完整呈现 Buildr Development Web（无嵌入阻断）、工作空间同步与原生右栏文件/代码库标签及返回 DSH。
+    purpose: 验证安装后在 DSH 桌面同窗完整呈现 Buildr Development
+      Web（无嵌入阻断）、工作空间同步与原生右栏文件/代码库标签及返回 DSH。
     sourcePaths:
       - services/buildr-development-dsh-plugin/**
       - services/buildr/src/web/**
@@ -281,7 +285,67 @@ testing:
     full:
       kind: agent
       instructions:
-        - 使用本机兼容 DSH Desktop 0.2.2-rc.5，在独立隔离桌面配置绑定并核验 Buildr Development Dev 与候选正式插件。
-        - 按桌面验收文档核对未授权 403、左栏图标与顺序 11、webview 完整呈现、工作空间与原生右栏切换、Cmd+R 刷新、链接偏好及返回 DSH，验证完毕后清理隔离现场。
+        - 使用本机兼容 DSH Desktop 0.2.2-rc.5，在独立隔离桌面配置绑定并核验 Buildr Development Dev
+          与候选正式插件。
+        - 按桌面验收文档核对未授权 403、左栏图标与顺序 11、webview 完整呈现、工作空间与原生右栏切换、Cmd+R 刷新、链接偏好及返回
+          DSH，验证完毕后清理隔离现场。
     requirements:
       - 本机 DSH 桌面 0.2.2-rc.5、Buildr 开发 Node 与有界桌面验证现场。
+  - id: desktop-static
+    title: 桌面应用类型检查
+    scope:
+      project: product
+      services:
+        - buildr-desktop
+    purpose: 检查 Electron 入口、制包与更新程序及测试的类型。
+    sourcePaths:
+      - services/buildr-desktop/**
+    testRoots:
+      - services/buildr-desktop/tsconfig.json
+    full:
+      kind: command
+      argv:
+        - npm
+        - run
+        - typecheck
+      cwd: services/buildr-desktop
+    requirements:
+      - Node 24 与桌面服务锁定依赖
+  - id: desktop-runtime
+    title: 桌面应用运行与更新回归
+    scope:
+      project: product
+      services:
+        - buildr-desktop
+    purpose: 检查本地页面、后台身份、镜像、分架构制包与签名更新，不替代实际安装。
+    sourcePaths:
+      - services/buildr-desktop/**
+    testRoots:
+      - services/buildr-desktop/test/**
+    full:
+      kind: command
+      argv:
+        - npm
+        - test
+      cwd: services/buildr-desktop
+    requirements:
+      - Node 24 与桌面服务锁定依赖
+  - id: desktop-macos-acceptance
+    title: macOS 独立应用双架构验收
+    scope:
+      project: product
+      services:
+        - buildr-desktop
+    purpose: 核对同源 Intel 和 Apple 芯片安装包，并分架构验证独立启动与更新。
+    sourcePaths:
+      - services/buildr-desktop/**
+    testRoots:
+      - services/buildr-desktop/README.md
+    full:
+      kind: agent
+      instructions:
+        - 按桌面 README 在隔离目录执行 npm run
+          package:dmg:both，核验两个镜像、ZIP、校验值、签名、原生架构和相同业务载荷。
+        - 分别在对应架构的 Mac 隔离安装，用精简 PATH 检查页面、后台、重开和升级。交叉制包不得替代实机证据，不触发发布。
+    requirements:
+      - macOS、Xcode 命令行工具、对应 Node 和 Electron、测试公钥及合法的制包输入。

@@ -154,6 +154,9 @@ test('renderMarkdown 渲染标题、段落、列表与强调', async () => {
 
 test('renderMarkdown 兼容中文标点闭合加粗，不改写正文与字面量', async () => {
   const { renderMarkdown } = await loadRenderer();
+  const adjacent = renderMarkdown('**验证限制：**24 小时');
+  assert.equal(adjacent.querySelector('strong')?.textContent, '验证限制：');
+  assert.equal(adjacent.textContent, '验证限制：24 小时');
   for (const input of ['**保留事项：**较宽', '**注意！**请检查', '[**保留事项：**较宽](https://example.com)']) {
     const root = renderMarkdown(input);
     assert.ok(root.querySelector('strong'));
@@ -766,4 +769,79 @@ test('renderMarkdown 在表格单元格与正文中渲染无属性 br 换行并�
     const unexpectedDivs = view.querySelectorAll('div').filter((node: any) => !node.className.includes('markdown-code-block'));
     assert.equal(unexpectedDivs.length, 0, `${input} -> div`);
   }
+});
+
+test('两种阅读入口保留数学分隔符，跳过代码、转义及普通价格', async () => {
+  for (const { renderMarkdown } of [await loadRenderer(), await import('../../../buildr-harness-web/src/markdown.ts')]) {
+    const root = renderMarkdown([
+      '价格 $20 到 $40，行内 \\(x_1\\) 和 $y^2$，转义 \\$z\\$。',
+      '', '\\[', '\\frac{a}{b}', '\\]', '', '$$a+b$$', '', '`$ignored$`', '', '```', '\\[x\\]', '```',
+    ].join('\n'));
+    assert.equal(root.querySelectorAll('span').filter((el: HTMLElement) => el.className.includes('md-math')).length, 4);
+    assert.equal(root.querySelectorAll('span').filter((el: HTMLElement) => el.className.includes('md-display')).length, 2);
+    assert.match(textOf(root), /价格 \$20 到 \$40/);
+    assert.match(textOf(root), /\$ignored\$/);
+    const broken = renderMarkdown('\\[\\notARealCommand{x}\\]');
+    assert.equal(textOf(broken), '\\[\\notARealCommand{x}\\]');
+  }
+});
+
+test('renderMarkdown 只在裸网址的正文边界断开，不截断路径、查询或显式链接', async () => {
+  const { renderMarkdown } = await loadRenderer();
+  const url = 'https://example.test/文档/a(b)?q=中文&sort=asc#top';
+  for (const suffix of ['', '），正文', ')继续', '。下一句', '、其他', '】详情', '；备注', '！结束']) {
+    const root = renderMarkdown(`${url}${suffix}`);
+    const link = root.querySelector('a');
+    assert.equal(link.getAttribute('href'), url, suffix);
+    assert.equal(link.textContent, url, suffix);
+    assert.equal(root.textContent, url + suffix);
+  }
+  const root = renderMarkdown(`https://example.test，${url}。[说明](https://example.test/甲，乙)`);
+  assert.deepEqual(root.querySelectorAll('a').map((a: any) => a.getAttribute('href')),
+    ['https://example.test', url, 'https://example.test/甲，乙']);
+  assert.equal(root.textContent, `https://example.test，${url}。说明`);
+});
+
+test('主聊保留回执 HTML 和随文图，不从当前工作空间猜测来源', async () => {
+  const { readReport } = await import('../../src/modules/workbench/application/assistant-reading.ts');
+  const { assistantImageResolver } = await import('../../../buildr-web/src/features/workbench/assistant/result-media.ts');
+  const { renderMarkdown } = await loadRenderer();
+  const signal = new AbortController().signal;
+  const paths: string[] = [];
+  const content = 'data:image/png;base64,YQ==';
+  const imageResolver = assistantImageResolver(async (path, received) => {
+    assert.equal(received, signal);
+    paths.push(path);
+    return { kind: 'image', content };
+  });
+  const text = '[打开](</tmp/成果 a.html#demo>) [网页](https://example.com) [未知](a.html) [拒绝](javascript:alert)\n\n![预览](/tmp/图%20a.png) ![图二](file:///tmp/b%23c.png)';
+  const report = readReport(JSON.stringify({ text }), []);
+  assert.equal(report.text, text);
+  const view = renderMarkdown(report.text, { allowAbsoluteFileLinks: true, blockedLinkDisplay: 'label', imageResolver, imageSignal: signal });
+  const links = view.querySelectorAll('a');
+  assert.equal(links.length, 2);
+  assert.equal(links[0].getAttribute('data-markdown-href'), '/tmp/成果 a.html#demo');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(paths, ['/tmp/图 a.png', '/tmp/b#c.png']);
+  assert.equal(view.querySelector('img').getAttribute('src'), content);
+  for (const href of ['x.png', 'file://other/a.png', '//host/a.png', '/tmp/%2e%2e/a.png', '/tmp/a.html', 'javascript:alert']) {
+    assert.equal(imageResolver(href), null, href);
+  }
+  const bad = assistantImageResolver(async () => ({ kind: 'text', content }))('/tmp/a.png');
+  assert.ok(bad && 'load' in bad && bad.load);
+  await assert.rejects(bad.load(signal));
+});
+
+test('目标进展摘要保留可读文字，详情保留结构且不放开文件链接', async () => {
+  const { markdownSummary, renderMarkdown } = await loadRenderer();
+  const source = '**已完成。** 建议[查看说明](projects/product/doc.md#L12)\n\n- `a ** b`\n- [本地](file:///tmp/a)和[网页](https://example.com)';
+  assert.equal(markdownSummary(source), '已完成。 建议查看说明 a ** b 本地和网页');
+  assert.equal(markdownSummary('## 计划\n\n> [**审阅**](projects/product/long'), '计划 审阅');
+  const view = renderMarkdown(source, createTestDocument(), { blockedLinkDisplay: 'label' });
+  assert.equal(textOf(view.querySelector('strong')), '已完成。');
+  assert.equal(view.querySelectorAll('li').length, 2);
+  assert.equal(view.querySelectorAll('a').length, 1);
+  assert.equal(textOf(view.querySelector('a')), '网页');
+  assert.match(textOf(view), /查看说明.*本地和网页/);
+  assert.doesNotMatch(textOf(view), /当前视图|projects\/|file:/);
 });

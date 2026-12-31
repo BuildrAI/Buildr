@@ -71,6 +71,7 @@ export const AGENT_SERVICE_HTTP_OPERATIONS = [
   operation('entry-detail','GET',`${workspace}/:conversationId/entry-detail/:entryId`,'empty','entry'),
   operation('entries', 'GET', `${workspace}/:conversationId/entries`, 'empty', 'conversation'),
   operation('prepare-send', 'POST', `${workspace}/:conversationId/prepare-send`, 'draft', 'preview'),
+  operation('submission-lookup','GET',`${workspace}/:conversationId/submissions/:clientRequestId`,'empty','submissionLookup'),
   operation('send', 'POST', `${workspace}/:conversationId/send`, 'send', 'sent'),
   operation('messages', 'POST', `${workspace}/:conversationId/messages`, 'messages', 'sent'),
   operation('queue-send', 'POST', `${workspace}/:conversationId/pending-send`, 'queueSend', 'conversation'),

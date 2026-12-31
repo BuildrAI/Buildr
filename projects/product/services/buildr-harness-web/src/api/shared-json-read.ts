@@ -9,7 +9,6 @@ export function sharedJsonRead(send: Read) {
     let flight = flights.get(url);
     if (!flight) {
       const abort = new AbortController();
-      const timer = setTimeout(() => abort.abort(new DOMException('Read timed out', 'TimeoutError')), 15_000);
       const next: Flight = { consumers: 0, started: false, promise: Promise.resolve(), url, abort };
       next.promise = new Promise<void>(resolve => setTimeout(resolve, 0)).then(async () => {
         // Effect cleanup (including StrictMode's probe) can finish before any I/O.
@@ -17,7 +16,6 @@ export function sharedJsonRead(send: Read) {
         next.started = true;
         return send<T>(url, abort.signal);
       }).finally(() => {
-        clearTimeout(timer);
         if (flights.get(url) === next) flights.delete(url);
       });
       flights.set(url, next);

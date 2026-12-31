@@ -29,7 +29,7 @@ import { codeFailure, codeGit, codeGitAsync, gitCommonDirectory, gitCommonDirect
 import { isCodeImagePath, readCodeFile } from '../workbench/code-file-content.ts';
 import { searchCode } from '../workbench/code-search.ts';
 import { editableSourceRevision, readEditableFile, saveObservedEditableFile } from '../workbench/editable-file.ts';
-import { insideFilesystemPath } from '../workbench/filesystem-path-identity.ts';
+import { insideFilesystemPath, normalizeFilesystemPath } from '../workbench/filesystem-path-identity.ts';
 import { createWorkbenchGitReads } from '../workbench/source-control-reads.ts';
 import type { CodeSourceControlInput } from '../workbench/source-control-read-types.ts';
 import { parseGitWorktreeRecord } from '../workbench/git-worktree-list.ts';
@@ -67,7 +67,7 @@ const operations = {
   'commit-context': ['repositoryId','worktreeId'],
   'commit-changes': ['repositoryId','worktreeId','expectedRevision','message','mode'],
   'commit-push': ['repositoryId','worktreeId','expectedHead','expectedPushRevision'],
-  'commit-message': ['repositoryId','worktreeId','expectedRevision','modelAccountId','modelId','accountIdentity','accountRevision','label','serviceTier','reasoningEffort'],
+  'commit-message': ['repositoryId','worktreeId','expectedRevision','modelAccountId','modelId','accountIdentity','accountRevision','label','serviceTier','reasoningEffort','harnessId'],
   'commit-message-run': ['runId'],
   'commit-message-cancel': ['runId'],
   'discard-context': ['repositoryId','worktreeId','path'],
@@ -133,10 +133,10 @@ function topologyMatchesInventory(
 ): boolean {
   if (!expected) return false;
   const records = trees.toString('utf8').split('\0\0').filter(Boolean).map(parseGitWorktreeRecord);
-  const byPath = new Map(records.map(record => [record.declared, record]));
+  const byPath = new Map(records.map(record => [normalizeFilesystemPath(record.declared), record]));
   return (!expected.diagnostic && !expected.truncated && records.length !== expected.members.length)
     || expected.members.some(member => {
-      const record = byPath.get(member.location);
+      const record = byPath.get(normalizeFilesystemPath(member.location));
       return !record || record.branch !== member.branch || record.head !== member.head;
     });
 }
@@ -573,6 +573,7 @@ export function createDirectoryWorkbench(
         if (!generation) throw codeFailure('code_generation_unavailable', '当前环境未启用提交说明生成服务。', 503);
         const directory = scope();
         const target = gitTarget();
+        if (input.harnessId !== undefined && (typeof input.harnessId !== 'string' || !input.harnessId)) throw invalid();
         if (['modelAccountId','modelId','accountIdentity','accountRevision','label'].some(key => typeof input[key] !== 'string' || !input[key])) throw invalid();
         const commitMessageApp = createCodeCommitMessageApplication({
           commitSnapshot: (_root, location, options) => commitApp.commitSnapshot('', location, options),
@@ -588,6 +589,7 @@ export function createDirectoryWorkbench(
           accountIdentity: input.accountIdentity,
           accountRevision: input.accountRevision,
           label: input.label,
+          ...(input.harnessId ? {harnessId: input.harnessId} : {}),
           ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),
           ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
         });

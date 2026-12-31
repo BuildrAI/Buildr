@@ -1,6 +1,6 @@
 # 代码板块与资源管理器变更说明
 
-本变更关联任务 `code-workspace-explorer`，整体需求和验收边界见唯一[任务说明](@project/tasks/code-workspace-explorer/brief.md)。
+本变更关联任务 `code-workspace-explorer`，整体需求和验收边界见唯一[任务说明](https://github.com/BuildrAI/Buildr/blob/0dafaa22d60140006f5511a898eceb80f2b36d37/projects/product/tasks/code-workspace-explorer/brief.md)。
 
 本次把代码查看从工作台/工作空间的业务页面中分出独立顶层区域，建设可多选代码库范围的只读完整文件浏览，并让任务文件入口准确定位同一真实目录或历史版本。现有代码库登记仍为稳定身份来源，任务与 Git 文件现场保持各自权威。
 

@@ -89,7 +89,7 @@ export function WorkspacesCatalogView({
         return <article className={`workspace-card${ready && entry.workspace?.id ? ' has-settings' : ''}`} key={entry.rootPath} data-workspace-id={entry.workspace?.id}>
           {ready && entry.workspace?.id ? <Link className="workspace-card-main" to={workspaceHomePath(entry.workspace.id)} onClick={onOpen ? event => { event.preventDefault(); onOpen(entry); } : undefined}>
             {main}
-          </Link> : <div className="workspace-card-main" aria-disabled="true">{main}</div>}
+          </Link> : <div className="workspace-card-main" aria-disabled>{main}</div>}
           {ready && entry.workspace?.id ? <Button className="workspace-card-settings" type="text" icon={<SettingOutlined />}
             aria-label={`设置工作空间：${entry.workspace.name}`} title="工作空间设置" onClick={() => onSettings(entry.workspace!.id)} /> : null}
           {renderExtra?.(entry)}

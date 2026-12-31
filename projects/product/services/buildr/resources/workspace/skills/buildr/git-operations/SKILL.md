@@ -37,7 +37,7 @@ description: 执行已明确仓库、操作和目标的 Git 操作，核对授�
 
 本版不预扩 checkout、reset、cherry-pick、stash、本地 branch deletion 等完整命令路由。rebase、merge、revert 或其他动作只有被 consumer 明确选为当前 operation 时才可能进入；不得作为发现分叉或失败后的自动替代策略。
 
-默认硬边界是不自动 stash、reset、rebase、merge、force push、改写共享历史或切换策略。“收尾”也不授权 merge commit、远端任务引用创建或删除、丢弃内容或语义冲突取舍。
+默认硬边界是不自动 stash、reset、rebase、merge、force push、改写共享历史或切换策略。“收尾”也不授权 merge commit、创建远端任务引用、删除常驻/发布/归属不明/未交付的远端分支、丢弃内容或语义冲突取舍；已推送且安全条件全部核验通过的本任务临时分支可在收尾时通过精确观察提交的 `delete-remote-ref` 清理。
 
 ### Fetch 与显式 rebase
 

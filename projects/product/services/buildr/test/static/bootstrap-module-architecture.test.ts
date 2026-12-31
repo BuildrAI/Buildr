@@ -212,15 +212,15 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     lifecycle: 'none',
   }, {
     id: 'workbench',
-    requires: [TASK_QUERY_APPLICATION, 'task.work-context-application', WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
+    requires: [TASK_QUERY_APPLICATION, 'task.work-context-application', WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
     provides: ['workbench.application'],
-    contributions: { cli: ['workbench'], http: ['workbench.http'], diagnostics: [] },
+    contributions: { cli: ['workbench', 'development-workbench'], http: ['workbench.http', 'development-workbench.http', 'agent-bot-v2.http'], diagnostics: [] },
     lifecycle: 'none',
   }, {
     id: 'task-worktree-provider',
     requires: [TASK_QUERY_APPLICATION, WORKSPACE_QUERY],
     provides: [TASK_WORKTREE_PROVIDER],
-    contributions: { cli: ['worktree create', 'worktree cleanup', 'worktree inspect'], http: [], diagnostics: [] },
+    contributions: { cli: ['worktree create', 'worktree cleanup', 'worktree inspect', 'worktree prune'], http: [], diagnostics: ['task-worktree.diagnostics'] },
     lifecycle: 'none',
   }, {
     id: 'task-commits',
@@ -268,7 +268,7 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     id: 'code',
     requires: [WORKSPACE_APPLICATION, WORKSPACE_QUERY, TASK_QUERY_APPLICATION, TASK_WORKTREE_PROVIDER, AGENT_ASSETS_SOURCE_READ],
     provides: [CODE_APPLICATION, CODE_GENERATION_APPLICATION, CODE_SOURCE_CONTROL_OBSERVATIONS],
-    contributions: {cli:['code repositories','code directory','code file','code search','code source-control','code source-control-inventory','code discard-context','code commit-context','code sync-context','code branches','code authors','code history','code commit','code diff','code source-file'],http:['code.files.http', 'code.generation.http'],diagnostics:[]},
+    contributions: {cli:['code repositories','code directory','code file','code search','code source-control','code source-control-inventory','code git-attention','code discard-context','code commit-context','code sync-context','code branches','code authors','code history','code commit','code diff','code source-file'],http:['code.files.http', 'code.generation.http'],diagnostics:[]},
     lifecycle: 'managed',
   }, {
     id: 'connection-skills',
@@ -372,13 +372,13 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     'openspec converge', 'openspec convergence preflight', 'openspec convergence inspect',
     'task create', 'task inspect', 'task list', 'task update', 'task activate', 'task complete', 'task abandon',
     'task work-context inspect', 'task work-context record', 'task work-context respond',
-    'workbench',
-    'worktree create', 'worktree cleanup', 'worktree inspect',
+    'workbench', 'development-workbench',
+    'worktree create', 'worktree cleanup', 'worktree inspect', 'worktree prune',
     'task commits', 'task changed-files',
     'task materials inspect', 'task materials record', 'task materials write', 'task brief migrate',
     'agent-assets source inspect',
     'agent send', 'agent read', 'agent stop', 'agent list', 'agent reply', 'agent continue', 'agent supplement',
-    'code repositories', 'code directory', 'code file', 'code search', 'code source-control','code source-control-inventory', 'code discard-context', 'code commit-context', 'code sync-context', 'code branches', 'code authors', 'code history', 'code commit', 'code diff', 'code source-file',
+    'code repositories', 'code directory', 'code file', 'code search', 'code source-control','code source-control-inventory', 'code git-attention', 'code discard-context', 'code commit-context', 'code sync-context', 'code branches', 'code authors', 'code history', 'code commit', 'code diff', 'code source-file',
     'connection-skill', 'service-runtime', 'mysql-query',
     'project verification inspect', 'project verification validate', 'project verification update',
     'task review inspect', 'task review record',
@@ -391,7 +391,7 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
     'doctor',
   ]);
   assert.deepEqual(runtimeContributions(runtime, 'http').map((item: any) => item.id), [
-    'workspace-core.http', 'agent-assets.http', 'knowledge.http', 'task-work-context.http', 'task.http', 'workbench.http', 'task.commits.http', 'task.changed-files.http', 'task.materials.http', 'publication.http', 'change.http', 'agent-service.http', 'programmatic-access.http', 'code.files.http', 'code.generation.http',
+    'workspace-core.http', 'agent-assets.http', 'knowledge.http', 'task-work-context.http', 'task.http', 'workbench.http', 'development-workbench.http', 'agent-bot-v2.http', 'task.commits.http', 'task.changed-files.http', 'task.materials.http', 'publication.http', 'change.http', 'agent-service.http', 'programmatic-access.http', 'code.files.http', 'code.generation.http',
     'connection-skills.http', 'service-runtime.http', 'mysql-query.http',
     'task-review.http', 'task-verification.http',
     'task-parent-coordination.http', 'system-installation.release-awareness.http',
@@ -446,6 +446,11 @@ test('Workspace、Agent Assets、Task、Web 与 Doctor modules 暴露显式 capa
   const webLifecycle: any = runtimeProvide(runtime, WEB_INSTANCE_LIFECYCLE);
   assert.equal(typeof webLifecycle.startBuildrWeb, 'function');
   assert.equal(typeof webLifecycle.manageBuildrWebPreview, 'function');
+
+  const worktreeDiagnostics: any = runtimeContributions(runtime, 'diagnostics').find((item: any) => item.id === 'task-worktree.diagnostics');
+  assert.equal(typeof worktreeDiagnostics?.readModel?.inspectOrphanGitWorktreeEvidence, 'function');
+  assert.equal(worktreeDiagnostics?.readModel?.pruneOrphanGitWorktreeEvidence, undefined);
+  assert.equal(worktreeDiagnostics?.readModel?.cleanupGitWorktrees, undefined);
 });
 
 test('System Installation module owns installation identity, update and npm Launcher boundaries', () => {

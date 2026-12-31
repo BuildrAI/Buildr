@@ -200,3 +200,82 @@ test('LocalSessionAdapter refreshes from root entry and synchronizes tokens acro
   assert.equal(primary.writeHeaders()['x-buildr-session'], 'token-3');
   assert.equal(secondary.writeHeaders()['x-buildr-session'], 'token-3');
 });
+
+test('V2 消息与回执跟随原助手，不受当前工作空间切换影响', async t => {
+  const base = '/api/v1/agent-bot-v2/instances';
+  const bot = `${base}/19e398dc-91bc-4775-95c9-31bf182ae8b4/assistant`;
+  let current = 'space-a';
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(url);
+    assert.equal(init.headers.get('x-buildr-session'), 'session');
+    return Response.json({});
+  });
+  const client = createApiClient({
+    getWorkspaceId: () => current,
+    sessionAdapter: { writeHeaders: () => ({ 'x-buildr-session': 'session' }) },
+  });
+  const read = { headers: { 'x-buildr-session': '' } };
+  await client(base, read);
+  await client(`${base}?alerts=1`, read);
+  await client(`${bot}/messages`, { method: 'POST', body: '{}' });
+  current = 'space-b';
+  await client(`${bot}/receipt?id=original`, read);
+  await client('/api/v1/tasks', read);
+  assert.deepEqual(calls, [base, `${base}?alerts=1`, `${bot}/messages`, `${bot}/receipt?id=original`, '/api/v1/workspaces/space-b/tasks']);
+});
+
+test('formal task backlinks keep their application endpoint inside a workspace', async t => {
+  const url = '/api/v1/development-workbench/formal-task-links?workspaceId=other&taskId=shared';
+  t.mock.method(globalThis, 'fetch', async (resource, init) => {
+    assert.equal(resource, url);
+    assert.equal(init.headers.get('x-buildr-session'), 'session');
+    return Response.json({ tasks: [] });
+  });
+  const client = createApiClient({
+    getWorkspaceId: () => 'current',
+    sessionAdapter: { writeHeaders: () => ({ 'x-buildr-session': 'session' }) },
+  });
+  assert.deepEqual(await client(url, { headers: { 'x-buildr-session': '' } }), { tasks: [] });
+});
+
+test('切换和空网关响应只重试读取，持续 30 秒合并提示，恢复后清除', async t=>{
+  const {createApiClient: standalone}=await import('../../buildr-harness-web/src/http.ts');
+  const adapter={sessionAdapter:{writeHeaders:()=>({'x-buildr-session':'private-token'})},getWorkspaceId:()=>null};
+  const notices=new Set();let diagnostics='';
+  const oldDocument=globalThis.document,oldStorage=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+  globalThis.document={body:{append(item){notices.add(item)}},createElement(){return {style:{},setAttribute(){},remove(){notices.delete(this)}}}};
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:()=>diagnostics||null,setItem:(_,v)=>diagnostics=v}});
+  t.after(()=>{globalThis.document=oldDocument;if(oldStorage)Object.defineProperty(globalThis,'sessionStorage',oldStorage);else delete globalThis.sessionStorage;});
+  t.mock.timers.enable({apis:['setTimeout']});
+  let ready=false,calls=0;
+  t.mock.method(globalThis,'fetch',async()=>{
+    if(ready)return Response.json({ok:true});
+    switch(++calls%4){case 0:throw TypeError('Failed to fetch');case 1:return Response.json({error:{code:'app_shutting_down'}},{status:503});default:return new Response(null,{status:calls%2?502:503});}
+  });
+  const responses=[createApiClient(adapter),standalone(adapter)].map(api=>api('/api/v1/development-workbench/tasks/private-data'));
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));await flush();
+  for(const delay of [500,1000,2000,4000,5000,5000,5000,5000,2499]){t.mock.timers.tick(delay);await flush();}
+  assert.equal(notices.size,0);assert.equal(calls,18);
+  t.mock.timers.tick(1);await flush();assert.equal(notices.size,1);
+  ready=true;t.mock.timers.tick(5000);assert.deepEqual(await Promise.all(responses),[{ok:true},{ok:true}]);
+  assert.equal(notices.size,0);assert.doesNotMatch(diagnostics,/private|Failed to fetch/);assert.match(diagnostics,/restored/);
+});
+test('退出、审批、停止等写入和业务拒绝不按网络故障重放',async t=>{
+  const api=createApiClient({sessionAdapter:{writeHeaders:()=>({})},getWorkspaceId:()=>null});let calls=0,status=502;
+  t.mock.method(globalThis,'fetch',async()=>{calls++;return new Response(null,{status});});
+  for(const path of ['stop','reply','restart','quit'])await assert.rejects(api('/api/v1/app/'+path,{method:'POST'}),{status:502});
+  for(status of [403,409])await assert.rejects(api('/read'),{status});
+  assert.equal(calls,6);
+});
+
+test('新实例就绪唤醒等待中的读取；主动退出取消退避且不再请求',async t=>{
+  const {lifecycle,safeRead}=await import('../../buildr-harness-web/src/network.ts?isolated');
+  let calls=0;
+  const read=async()=>{if(++calls!==2)throw TypeError();return 'ready';};
+  const first=safeRead(read);await new Promise(resolve=>setImmediate(resolve));
+  lifecycle('restart');lifecycle('ready');assert.equal(await first,'ready');
+  const next=safeRead(read);await new Promise(resolve=>setImmediate(resolve));
+  lifecycle('quit');await assert.rejects(next,{name:'AbortError'});
+  await assert.rejects(safeRead(read),{name:'AbortError'});assert.equal(calls,3);
+});

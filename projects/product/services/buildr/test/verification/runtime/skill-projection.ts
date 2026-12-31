@@ -50,14 +50,20 @@ function selectSkills(skills: any): any  {
 }
 
 function assertSkillProjection(workspace: any, adapterId: any, skill: any): any  {
-  const adapter: any = getRuntimeAdapter(adapterId);
+  const entityAdapter = adapterId === 'claude-code' ? 'agents-standard' : adapterId;
+  const adapter: any = getRuntimeAdapter(entityAdapter);
   const sourceRoot: any = skillSourceDirectory(workspace, skill);
   assert.ok(sourceRoot, `${skill.id} must have a resolvable source`);
-  const runtimePath: any = skill.runtimePath || skill.id;
+  const runtimePath: any = adapter.traits.skills.root === '.agents' ? skill.id : skill.runtimePath || skill.id;
   const targetRoot: any = path.join(workspace, adapter.traits.skills.root, 'skills', ...runtimePath.split('/'));
   assert.ok(fs.existsSync(path.join(targetRoot, 'SKILL.md')), `${adapterId} must project ${skill.id}`);
+  if (adapterId === 'claude-code') {
+    const link = path.join(workspace, '.claude', 'skills', skill.id);
+    assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+    assert.equal(fs.realpathSync(link), fs.realpathSync(targetRoot));
+  }
   const inventory: any = sourceInventory(sourceRoot);
-  const receiptFile: any = skillProjectionOwnershipReceiptTarget(workspace, 'workspace', adapterId, runtimePath);
+  const receiptFile: any = skillProjectionOwnershipReceiptTarget(workspace, 'workspace', entityAdapter, runtimePath);
   assert.ok(fs.existsSync(receiptFile), `${adapterId} must record a projection receipt for ${skill.id}`);
   const receipt: any = parseSkillProjectionReceipt(fs.readFileSync(receiptFile, 'utf8'));
   assert.equal(receipt.sourceDigest, sha256Integrity(Buffer.from(JSON.stringify(inventory), 'utf8')), `${adapterId} must bind ${skill.id} to the current source inventory`);

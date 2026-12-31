@@ -1,3 +1,4 @@
+import type { IsolatedGenerationInput } from '../../contracts.ts';
 import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import { lowestReasoningEffort, titleAbortError } from '../model-title.ts';
 import { bounded, nativeHome, parseReference, privateDirectories } from '../native-process.ts';
 import { parseTitleJsonObject } from '../title-output.ts';
 import { isValidAntigravityContextId } from './content.ts';
-import type { AntigravityAccountProbeResult, AntigravityCoordinator } from './coordinator.ts';
+import type { ConversationProcessHandle, AntigravityAccountProbeResult, AntigravityCoordinator } from './coordinator.ts';
 import { extractAntigravityText } from './events.ts';
 
 const TITLE_SYSTEM_INSTRUCTIONS =
@@ -63,34 +64,42 @@ function selectTitleModelId(
   return { target: requestedModel, preferLightweight: true };
 }
 
-/** One isolated, tool-free Antigravity auxiliary session that summarizes in Simplified Chinese. */
-export async function generateAntigravityTitle(options: {
-  input: ExecutorTitleInput;
+/** Isolated auxiliary sessions reject tool events and permission requests. Only titles may downgrade. */
+export async function generateAntigravityAuxiliary(options: {
+  input: ExecutorTitleInput | IsolatedGenerationInput;
+  configure?: (handle:Pick<ConversationProcessHandle,'client'|'sessionPayload'>,id:string)=>Promise<void>;
   owner: unknown;
   provider: string;
   configRoot: string;
   bindingIdentity: string;
   coordinator: AntigravityCoordinator;
   verifyAccount: (boundIdentity?: string) => Promise<AntigravityAccountProbeResult>;
-}): Promise<string | undefined> {
+}): Promise<string> {
   const { input, owner, provider, configRoot, bindingIdentity, coordinator, verifyAccount } = options;
   if (input.signal.aborted) throw titleAbortError(input.signal);
-  if (Buffer.byteLength(input.description) > 8 * 1024) throw new Error('agent_title_input_invalid');
+  const chat = 'prompt' in input;
+  const instructions = chat ? '仅返回文本。禁止使用任何工具、访问文件、执行命令或访问网络。' : TITLE_SYSTEM_INSTRUCTIONS;
+  if (chat) {
+    if (!options.configure || !input.identity || !input.model || Buffer.byteLength(input.prompt)>96000) throw new Error('agent_generation_invalid');
+    await verifyAccount(input.identity);
+  } else {
+    if (Buffer.byteLength(input.description) > 8 * 1024) throw new Error('agent_title_input_invalid');
 
-  const parsed = parseReference(
-    String(input.contextRef.data?.native ?? ''),
-    provider,
-    input.cwd,
-    bindingIdentity,
-  );
-  if (parsed.nativeSessionId !== input.contextRef.id || !isValidAntigravityContextId(input.contextRef.id)) {
-    throw new Error('agent_context_binding_mismatch');
+    const parsed = parseReference(
+      String(input.contextRef.data?.native ?? ''),
+      provider,
+      input.cwd,
+      bindingIdentity,
+    );
+    if (parsed.nativeSessionId !== input.contextRef.id || !isValidAntigravityContextId(input.contextRef.id)) {
+      throw new Error('agent_context_binding_mismatch');
+    }
+
+    const boundIdentity = typeof input.contextRef.data?.accountIdentity === 'string'
+      ? input.contextRef.data.accountIdentity
+      : undefined;
+    await verifyAccount(boundIdentity);
   }
-
-  const boundIdentity = typeof input.contextRef.data?.accountIdentity === 'string'
-    ? input.contextRef.data.accountIdentity
-    : undefined;
-  await verifyAccount(boundIdentity);
   if (input.signal.aborted) throw titleAbortError(input.signal);
 
   const { temporary } = nativeHome(configRoot);
@@ -133,7 +142,7 @@ export async function generateAntigravityTitle(options: {
           const chunk = extractAntigravityText(update.content);
           if (chunk) {
             text += chunk;
-            if (Buffer.byteLength(text) > 4 * 1024) {
+            if (Buffer.byteLength(text) > (chat ? 2 * 1024 * 1024 : 4096)) {
               rejectStream(new Error('agent_title_output_too_large'));
             }
           }
@@ -149,6 +158,7 @@ export async function generateAntigravityTitle(options: {
     });
     auxClient = aux.client;
     auxClientClose = aux.close;
+    if (chat && input.images?.length && !aux.handshake.image) throw new Error('Antigravity 当前会话不支持图片，未发送。');
     input.signal.addEventListener('abort', abortHandler, { once: true });
     if (input.signal.aborted) throw titleAbortError(input.signal);
 
@@ -159,7 +169,7 @@ export async function generateAntigravityTitle(options: {
           cwd: titleDir,
           mcpServers: [],
           ...(aux.handshake.supportsSystemPromptAppend
-            ? { _meta: { antigravity: { systemPrompt: { append: TITLE_SYSTEM_INSTRUCTIONS } } } }
+            ? { _meta: { antigravity: { systemPrompt: { append: instructions } } } }
             : {}),
         },
         15_000,
@@ -169,71 +179,78 @@ export async function generateAntigravityTitle(options: {
     if (input.signal.aborted) throw titleAbortError(input.signal);
 
     const resolvedSessionId = typeof sessionResult?.sessionId === 'string' ? sessionResult.sessionId : '';
-    if (!isValidAntigravityContextId(resolvedSessionId) || resolvedSessionId === input.contextRef.id) {
+    if (!isValidAntigravityContextId(resolvedSessionId) || (!chat && resolvedSessionId === input.contextRef.id)) {
       throw new Error('agent_title_isolation_unverified');
     }
     auxSessionId = resolvedSessionId;
 
-    const rawModels = Array.isArray(sessionResult?.models?.availableModels) ? sessionResult.models.availableModels : [];
-    const availableIds = rawModels
-      .map((item: any) => (typeof item?.modelId === 'string' ? item.modelId.trim() : typeof item?.id === 'string' ? item.id.trim() : ''))
-      .filter((v: string): v is string => Boolean(v));
-    const modelOption = findOption(sessionResult, 'model');
-    const thoughtOption = findOption(sessionResult, 'thought_level');
+    if (chat) {
+      await options.configure!({client:aux.client,sessionPayload:sessionResult},resolvedSessionId);
+    } else {
+      const rawModels = Array.isArray(sessionResult?.models?.availableModels) ? sessionResult.models.availableModels : [];
+      const availableIds = rawModels
+        .map((item: any) => (typeof item?.modelId === 'string' ? item.modelId.trim() : typeof item?.id === 'string' ? item.id.trim() : ''))
+        .filter((v: string): v is string => Boolean(v));
+      const modelOption = findOption(sessionResult, 'model');
+      const thoughtOption = findOption(sessionResult, 'thought_level');
 
-    const { target, preferLightweight } = selectTitleModelId(
-      availableIds.length ? availableIds : (modelOption?.values ?? []),
-      input.model,
-    );
-    const chosenEffort = lowestReasoningEffort(thoughtOption?.values) ?? (thoughtOption?.values.includes('low') ? 'low' : input.reasoningEffort);
+      const { target, preferLightweight } = selectTitleModelId(
+        availableIds.length ? availableIds : (modelOption?.values ?? []),
+        input.model,
+      );
+      const chosenEffort = lowestReasoningEffort(thoughtOption?.values) ?? (thoughtOption?.values.includes('low') ? 'low' : input.reasoningEffort);
 
-    if (target) {
-      const legacy = antigravityModelVariant(target);
-      const seriesId = legacy?.family ?? target;
-      const targetEffort = legacy?.depth ?? chosenEffort;
-      try {
-        if (modelOption?.values.includes(seriesId)) {
-          if (modelOption.currentValue !== seriesId) {
-            await aux.client.request('session/set_config_option', { sessionId: auxSessionId, configId: 'model', value: seriesId }, 10_000);
+      if (target) {
+        const legacy = antigravityModelVariant(target);
+        const seriesId = legacy?.family ?? target;
+        const targetEffort = legacy?.depth ?? chosenEffort;
+        try {
+          if (modelOption?.values.includes(seriesId)) {
+            if (modelOption.currentValue !== seriesId) {
+              await aux.client.request('session/set_config_option', { sessionId: auxSessionId, configId: 'model', value: seriesId }, 10_000);
+            }
+            if (targetEffort && thoughtOption?.values.includes(targetEffort) && thoughtOption.currentValue !== targetEffort) {
+              await aux.client.request('session/set_config_option', { sessionId: auxSessionId, configId: 'thought_level', value: targetEffort }, 10_000);
+            }
+          } else {
+            if (availableIds.includes(target) && sessionResult?.models?.currentModelId !== target) {
+              await aux.client.request('session/set_model', { sessionId: auxSessionId, modelId: target }, 10_000);
+            }
+            if (!legacy && targetEffort && thoughtOption?.values.includes(targetEffort) && thoughtOption.currentValue !== targetEffort) {
+              await aux.client.request('session/set_config_option', { sessionId: auxSessionId, configId: 'thought_level', value: targetEffort }, 10_000);
+            }
           }
-          if (targetEffort && thoughtOption?.values.includes(targetEffort) && thoughtOption.currentValue !== targetEffort) {
-            await aux.client.request('session/set_config_option', { sessionId: auxSessionId, configId: 'thought_level', value: targetEffort }, 10_000);
-          }
-        } else {
-          if (availableIds.includes(target) && sessionResult?.models?.currentModelId !== target) {
-            await aux.client.request('session/set_model', { sessionId: auxSessionId, modelId: target }, 10_000);
-          }
-          if (!legacy && targetEffort && thoughtOption?.values.includes(targetEffort) && thoughtOption.currentValue !== targetEffort) {
-            await aux.client.request('session/set_config_option', { sessionId: auxSessionId, configId: 'thought_level', value: targetEffort }, 10_000);
-          }
+        } catch (error) {
+          // Optional lightweight model downgrade must not fail the title when a default model exists.
+          if (!preferLightweight && availableIds.length > 0 && !availableIds.includes(target)) throw error;
         }
-      } catch (error) {
-        // Optional lightweight model downgrade must not fail the title when a default model exists.
-        if (!preferLightweight && availableIds.length > 0 && !availableIds.includes(target)) throw error;
       }
-    }
 
+    }
     if (input.signal.aborted) throw titleAbortError(input.signal);
 
-    const promptText = (aux.handshake.supportsSystemPromptAppend
-      ? TITLE_USER_PROMPT_PREFIX
-      : `${TITLE_SYSTEM_INSTRUCTIONS}\n\n${TITLE_USER_PROMPT_PREFIX}`) + input.description;
-
+    const promptText = (aux.handshake.supportsSystemPromptAppend ? '' : instructions + '\n\n') +
+      (chat ? input.prompt : TITLE_USER_PROMPT_PREFIX + input.description);
+    const timeout = chat ? 90_000 : 30_000;
     const promptResult = await bounded(
       Promise.race([
         aux.client.request('session/prompt', {
           sessionId: auxSessionId,
-          prompt: [{ type: 'text', text: promptText }],
-        }, 30_000),
+          prompt: [{ type: 'text', text: promptText }, ...(chat ? input.images ?? [] : [])],
+        }, timeout),
         streamFault,
       ]),
-      30_000,
+      timeout,
       'agent_title_timeout',
     );
     promptSettled = true;
     if (input.signal.aborted) throw titleAbortError(input.signal);
     if (promptResult?.stopReason === 'cancelled') throw new Error('agent_title_cancelled');
 
+    if (chat) {
+      if (promptResult?.stopReason !== 'end_turn' || !text.trim()) throw new Error('agent_generation_incomplete');
+      return text.trim();
+    }
     const output = parseTitleJsonObject(text);
     if (!output || typeof output.title !== 'string') throw new Error('agent_title_output_invalid');
     const cleaned = output.title.trim();

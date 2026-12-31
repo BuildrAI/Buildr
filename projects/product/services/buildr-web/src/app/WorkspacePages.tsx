@@ -5,9 +5,11 @@ import { WorkspaceTabsContext, WorkspaceViewActiveContext, WorkspaceViewTransien
 import { ResourcePreviewContext, resourcePreview, type PreviewState, type ResourcePreview } from './resource-preview';
 import { PageTabStrip } from './PageTabStrip';
 import { tabElementId, tabPanelId, type TabCloseFocus } from '../lib/tab-navigation';
-import { defaultTabForPath, orderPageTabs, togglePageTabPin, reorderPinnedTabs, pinnedTabsStorageKey, reorderPageTabs, parseTabs, previewOwnerPath, previewOwnerSearch, ratioStorageKey, readRatio, tabForPath, tabsStorageKey, workspacePageLayout, type WorkspacePageTab } from './workspace-pages';
+import { defaultTabForPath, orderPageTabs, togglePageTabPin, reorderPinnedTabs, pinnedTabsStorageKey, reorderPageTabs, parseTabs, previewOwnerPath, previewOwnerSearch, ratioStorageKey, readRatio, tabForPath, tabsStorageKey, workspacePageLayout, serializePagePins, restorePagePins, type WorkspacePageTab } from './workspace-pages';
 import { WorkspacePaneHostProvider, WorkspacePaneHost, useWorkspacePaneHost, type WorkspacePageNavigationRequest } from './WorkspacePaneHost';
 import { RetainedWorkspaceRoute } from './workspace-routes';
+import { useWorkspacePagePins } from './useWorkspacePagePins';
+import type { WorkbenchPagePin } from '../../build/generated/workbench-dto';
 
 type LocationValue = React.ContextType<typeof UNSAFE_LocationContext>;
 type Visited = { path: string; location: LocationValue; instance: string };
@@ -102,10 +104,17 @@ export function WorkspacePages({ workspaceId, renderResource, navigationRequest 
       navigate({ pathname: owner, search: listSearch }, { replace: true, state: { resourceViews: { items: [preview], active: preview.kind }, ...(taskBriefId ? { taskBriefId } : {}) } });
     }
   }, [workspaceId, location.pathname, location.search, location.state, navigate]);
-  const [{ tabs, pinnedTabs }, setPageTabs] = useState(() => {
+  const [{ tabs, pinnedTabs, pinsReady, locallyOpenPin }, setPageTabs] = useState(() => {
     const pinnedTabs = parseTabs(workspaceId, read(pinnedTabsStorageKey(workspaceId)));
-    return { tabs: orderPageTabs(parseTabs(workspaceId, read(tabsStorageKey(workspaceId))), pinnedTabs), pinnedTabs };
+    return { tabs: orderPageTabs(parseTabs(workspaceId, read(tabsStorageKey(workspaceId))), pinnedTabs), pinnedTabs, pinsReady: false, locallyOpenPin: null as string | null };
   });
+  const [legacyPins] = useState(() => serializePagePins(workspaceId, pinnedTabs, tabs));
+  const currentTab = useRef(current);
+  currentTab.current = current;
+  const restorePins = useCallback((items: WorkbenchPagePin[], ready: boolean, keepActiveLocally = false) => {
+    setPageTabs(prev => ({ ...restorePagePins(workspaceId, prev.tabs, items, currentTab.current, keepActiveLocally), pinsReady: ready }));
+  }, [workspaceId]);
+  const savePins = useWorkspacePagePins(workspaceId, legacyPins, restorePins);
   const closingPage = useRef<string | null>(null);
   const forgottenPages = useRef<string[]>([]);
   const pendingCloseFocus = useRef<TabCloseFocus | null>(null);
@@ -153,7 +162,9 @@ export function WorkspacePages({ workspaceId, renderResource, navigationRequest 
   }, [location, locationValue, current?.key, navigationType, workspaceId, navigationRequest?.sequence]);
 
   useLayoutEffect(() => { write(tabsStorageKey(workspaceId), JSON.stringify(tabs)); }, [tabs, workspaceId]);
-  useLayoutEffect(() => { write(pinnedTabsStorageKey(workspaceId), JSON.stringify(pinnedTabs)); }, [pinnedTabs, workspaceId]);
+  useLayoutEffect(() => {
+    if (pinsReady) savePins(serializePagePins(workspaceId, pinnedTabs, tabs, locallyOpenPin));
+  }, [pinsReady, pinnedTabs, tabs, locallyOpenPin, workspaceId, savePins]);
   useLayoutEffect(() => {
     if (previousClosedPath.current === location.pathname) return;
     previousClosedPath.current = location.pathname;
@@ -177,7 +188,11 @@ export function WorkspacePages({ workspaceId, renderResource, navigationRequest 
     if (closingCurrent && !reopensSame) closingPage.current = target.path;
     forgetWorkspacePage(target.path);
     forgottenPages.current.push(target.path);
-    setPageTabs(prev => ({ ...prev, tabs: orderPageTabs(next.length ? next : [fallback], prev.pinnedTabs) }));
+    setPageTabs(prev => ({
+      ...prev,
+      tabs: orderPageTabs(next.length ? next : [fallback], prev.pinnedTabs),
+      locallyOpenPin: !reopensSame && prev.locallyOpenPin === key ? null : prev.locallyOpenPin,
+    }));
     setVisited((prev) => reopensSame ? prev : prev.filter((p) => tabForPath(workspaceId, p.path)?.key !== key));
     setPreviews((previous) => {
       if (!(target.path in previous)) return previous;
@@ -192,9 +207,13 @@ export function WorkspacePages({ workspaceId, renderResource, navigationRequest 
   }, [tabs, workspaceId, location.pathname, navigate, forgetWorkspacePage]);
   const reorder = useCallback((key: string, index: number) => setPageTabs(prev => {
     const tabs = reorderPageTabs(prev.tabs, key, index);
-    return tabs === prev.tabs ? prev : { tabs, pinnedTabs: reorderPinnedTabs(prev.pinnedTabs, tabs) };
+    return tabs === prev.tabs ? prev : { ...prev, tabs, pinnedTabs: reorderPinnedTabs(prev.pinnedTabs, tabs) };
   }), []);
-  const togglePin = useCallback((key: string) => setPageTabs(prev => togglePageTabPin(prev.tabs, prev.pinnedTabs, key)), []);
+  const togglePin = useCallback((key: string) => setPageTabs(prev => ({
+    ...prev,
+    ...togglePageTabPin(prev.tabs, prev.pinnedTabs, key),
+    locallyOpenPin: prev.locallyOpenPin === key ? null : prev.locallyOpenPin,
+  })), []);
   const setRatio = useCallback((value: number) => {
     updateRatio(value);
     write(ratioStorageKey(workspaceId), String(value));
@@ -218,7 +237,7 @@ export function WorkspacePages({ workspaceId, renderResource, navigationRequest 
     navigate({ pathname: tab.path, search: tab.search || retained?.search || '', hash: retained?.hash || '' }, { state: retained?.state });
   };
   const resources = { navigationType, navigationKey: location.key, taskBriefId: location.state?.taskBriefId, render: renderResource, states: previews, open: openPreview, identifyTask, activate: activatePreview, close: closePreview, clear: clearPreview, remove: removePreviewResource };
-  return <WorkspaceTabsContext.Provider value={{ tabs: displayTabs, pendingCloseFocus, register, close, reorder, togglePin, ratio, setRatio, reportPaneWidth }}><WorkspacePaneHostProvider workspaceId={workspaceId} currentPath={location.pathname} enabled={Boolean(current && !current.key.startsWith('dir:code:'))} tabs={sharedTabs} paneWidth={paneWidths[location.pathname] || 0} navigationRequest={navigationRequest} ensurePage={ensurePage} activatePage={activatePage} closePage={close} reorderPage={reorder}><HostedResources workspaceId={workspaceId} value={resources}>
+  return <WorkspaceTabsContext.Provider value={{ tabs: displayTabs, pendingCloseFocus, register, close, reorder, togglePin: pinsReady ? togglePin : undefined, ratio, setRatio, reportPaneWidth }}><WorkspacePaneHostProvider workspaceId={workspaceId} currentPath={location.pathname} enabled={Boolean(current && !current.key.startsWith('dir:code:'))} tabs={sharedTabs} paneWidth={paneWidths[location.pathname] || 0} navigationRequest={navigationRequest} ensurePage={ensurePage} activatePage={activatePage} closePage={close} reorderPage={reorder}><HostedResources workspaceId={workspaceId} value={resources}>
     <div className="workspace-pages" hidden={!current}>
       <FallbackPageHeader activationVersion={navigationRequest?.sequence} path={location.pathname} tabPrefix={tabPrefix} tabs={sharedTabs} close={close} reorder={reorder} />
       <WorkspacePageStack workspaceId={workspaceId} ownerPath={location.pathname}>

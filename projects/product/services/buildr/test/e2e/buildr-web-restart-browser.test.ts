@@ -200,7 +200,7 @@ test('真实生产页面重启恢复、已知失败真正重试及未知状态�
     await page.clock.fastForward(31_000);
     await page.getByRole('heading', { name: '尚未确认重启完成', exact: true }).waitFor();
     assert.equal(await page.locator('#restart-again').count(), 0);
-    assert.match(await page.locator('#restart-screen').innerText(), /重新打开 Buildr Development 应用/);
+    assert.match(await page.locator('#restart-screen').innerText(), /重新打开 Buildr 应用/);
     await screenshot(page, 'restart-browser-unknown');
     await page.locator('#restart-retry').click();
     await page.clock.fastForward(31_000);
@@ -232,8 +232,12 @@ test('真实生产页面重启恢复、已知失败真正重试及未知状态�
       await postObserved;
       assert.equal(posts, 1);
       await waitingPage.clock.fastForward(5100);
+      // A lost POST response starts bounded observation, never a second mutation.
+      await waitingPage.getByRole('heading', { name: '正在重启 Buildr…', exact: true }).waitFor();
+      assert.equal(posts, 1);
+      await waitingPage.clock.fastForward(31_000);
       await waitingPage.getByRole('heading', { name: '尚未确认重启完成', exact: true }).waitFor();
-      assert.match(await waitingPage.locator('#restart-screen').innerText(), /请求超过预期时间/);
+      assert.match(await waitingPage.locator('#restart-screen').innerText(), /尚未从原地址检测到新页面/);
       assert.equal(await waitingPage.locator('#restart-again').count(), 0);
       await screenshot(waitingPage, 'restart-browser-request-timeout');
       await waitingPage.locator('#restart-retry').click();

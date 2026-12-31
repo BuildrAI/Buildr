@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -34,7 +35,10 @@ function options(args: string[]) {
   return {port, target, open};
 }
 
-export async function runDevelopmentLive(args: string[] = []) {
+const version = () => createHash('sha256').update(fs.readFileSync(import.meta.filename)).digest('hex');
+const loaded = version();
+type Transfer = { harnessChanged: boolean; lock: ReturnType<typeof acquireExclusiveFileLock>; child: ChildProcess; owned: Instance; previous: DevelopmentSnapshot };
+export async function runDevelopmentLive(args: string[] = [], transfer?: Transfer): Promise<void> {
   const opts = options(args);
   if (!fs.existsSync(path.resolve(serviceRoot, '../buildr-web/src'))) throw new Error('buildr dev requires the product source checkout.');
   const dataRoot = buildrWebDataRoot();
@@ -44,16 +48,20 @@ export async function runDevelopmentLive(args: string[] = []) {
     throw new Error('A task worktree must use an isolated BUILDR_APP_DATA_DIR; candidate code cannot update the retained development profile.');
   }
   fs.mkdirSync(dataRoot, {recursive: true});
-  const sessionLock = acquireExclusiveFileLock(path.join(dataRoot, 'development-live.lock'), serviceRoot, {timeoutMs: 0});
+  const sessionLock = transfer?.lock ?? acquireExclusiveFileLock(path.join(dataRoot, 'development-live.lock'), serviceRoot, {timeoutMs: 0});
   const statusFile = path.join(dataRoot, 'development-live.json');
   const instanceFile = path.join(dataRoot, 'instance.json');
   const hostUrl = `http://127.0.0.1:${opts.port}`;
   let child: ChildProcess | undefined, owned: Instance | undefined, previous: DevelopmentSnapshot | undefined;
+  let harnessChanged = false;
+  let successor: typeof runDevelopmentLive | undefined;
+  if (transfer) ({child, owned, previous} = transfer);
   let stopping = false, expectedExit = false, paused = false, queue: DevelopmentUpdates | undefined;
   let crashRestarts = 0;
   const watchers: fs.FSWatcher[] = [];
-  const status: {phase: string; current: string | null; target: string | null; failure: string | null; pid: number; harness?: unknown} = {phase: 'preparing', current: null, target: null, failure: null, pid: process.pid};
+  const status: {phase: string; current: string | null; target: string | null; failure: string | null; pid: number; manager: string; hostPid?: number; harness?: any; updatedAt?: number} = {phase: 'preparing', current: null, target: null, failure: null, pid: process.pid, manager: loaded};
   const publish = (phase: string, failure: string | null = null) => {
+    status.updatedAt = Date.now(); status.hostPid = owned?.pid;
     status.phase = phase; status.failure = failure;
     const temporary = `${statusFile}.${process.pid}.tmp`;
     fs.writeFileSync(temporary, JSON.stringify(status) + '\n', {mode: 0o600}); fs.renameSync(temporary, statusFile);
@@ -79,8 +87,13 @@ export async function runDevelopmentLive(args: string[] = []) {
     if (health.pid !== instance.pid || health.productIdentity?.channel !== 'development' || path.resolve(health.productIdentity?.sourceRoot || '') !== serviceRoot) throw new Error('development_instance_owner_mismatch');
     return health;
   }
+  let adoptPid = process.env.BUILDR_DEV_ADOPT_PID;
   async function stopHost() {
     const current = read<Instance>(instanceFile);
+    if (adoptPid) {
+      if (!current || String(current.pid) !== adoptPid || current.url !== hostUrl) throw Error('development_adoption_conflict');
+      adoptPid = undefined;
+    }
     if (owned && current && current.pid !== owned.pid && alive(owned.pid)) throw new Error('development_instance_replaced; original process retained');
     if (current && alive(current.pid)) {
       // A formal update may have replaced our child. Reauthenticate exact source
@@ -111,16 +124,42 @@ export async function runDevelopmentLive(args: string[] = []) {
   async function check(snapshot: DevelopmentSnapshot) {
     await execute(process.execPath, ['--import', path.join(snapshot.root, 'loader.mjs'), '--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(path.join(serviceRoot, 'src/bootstrap/runtime.ts')).href)})`], {cwd: serviceRoot, env: snapshotEnv(snapshot), timeout: 30_000, maxBuffer: 4 * 1024 * 1024});
   }
+  let detach = () => {};
+  function monitor(started: ChildProcess) {
+    detach();
+    const onMessage = (message: any) => {
+      if (message?.kind !== 'api-exit' || child !== started || stopping || expectedExit) return;
+      if (message.uncertain) publish('failed', 'development_api_result_unknown');
+      else queue?.request('api-exit');
+    };
+    const onExit = () => { if (child === started && !expectedExit && !stopping) queue?.request('host-exit'); };
+    started.on('message', onMessage).once('exit', onExit);
+    detach = () => { started.off('message', onMessage).off('exit', onExit); };
+  }
+  async function verify() {
+    if (!owned || child?.pid !== owned.pid || !child.connected) throw Error('development_host_disconnected');
+    const health = await observe(owned);
+    if (health.status !== 'ready' || health.apiSnapshot !== status.current || !health.apiPid || !alive(health.apiPid))
+      throw Error('development_api_identity_unconfirmed');
+    const {observeAgentProcess} = await import('@buildr-ai/buildr-harness');
+    const agent = await observeAgentProcess({dataRoot, profileId: 'development'});
+    if (!agent) throw Error('development_agent_unconfirmed');
+    const {generation, pid, runtime} = agent.identity;
+    const target = status.harness?.target ?? runtime.digest;
+    status.harness = {current: runtime.digest, target, generation, pid, status: target === runtime.digest ? 'ready' : 'unconfirmed'};
+    if (target !== runtime.digest) throw Error('development_agent_generation_mismatch');
+  }
+  async function ready() { await verify(); publish('ready'); }
   async function start(snapshot: DevelopmentSnapshot) {
     if (stopping) throw new Error('Development startup stopped.');
     if (!await free(opts.port)) throw new Error(`Port ${opts.port} is occupied; refusing to take over an unowned process.`);
     expectedExit = false;
-    child = spawn(process.execPath, ['--import', path.join(snapshot.root, 'loader.mjs'), path.join(serviceRoot, 'bin/buildr.mjs'), 'web', '--target', opts.target, '--port', String(opts.port), '--no-open'], {cwd: serviceRoot, env: snapshotEnv(snapshot), stdio: 'inherit'});
+    child = spawn(process.execPath, ['--import', path.join(snapshot.root, 'loader.mjs'), path.join(serviceRoot, 'bin/buildr.mjs'), 'web', '--target', opts.target, '--port', String(opts.port), '--no-open'], {cwd: serviceRoot, env: snapshotEnv(snapshot), stdio: ['inherit','inherit','inherit','ipc']});
     const started = child;
-    let starting = true;
+
     let startupError: Error | undefined;
     started.once('error', error => {startupError = error;});
-    started.once('exit', () => {if (child === started && !starting && !expectedExit && !stopping) queue?.request('host-exit');});
+
     const deadline = Date.now() + 45_000;
     while (Date.now() < deadline && !stopping) {
       if (startupError) throw startupError;
@@ -131,7 +170,7 @@ export async function runDevelopmentLive(args: string[] = []) {
         if (current.url !== hostUrl) throw new Error('development_port_changed; refusing a fallback address');
         const page = await fetch(hostUrl, {signal: AbortSignal.timeout(5000)});
         if (!page.ok || !(await page.text()).includes('/@vite/client')) throw new Error('development_source_page_not_ready');
-        status.current = snapshot.id; starting = false; return;
+        status.current = snapshot.id; monitor(started); return;
       }
       await delay(100);
     }
@@ -141,25 +180,47 @@ export async function runDevelopmentLive(args: string[] = []) {
     if (fs.existsSync(paths.activation)) {paused = true; publish('suspended'); return;}
     await withDevelopmentUpdate(serviceRoot, async () => {
       if (stopping || !current()) return;
-      if (changes.has('host-exit')) {
+      if (changes.has('host-exit')||changes.has('api-exit')) {
         if (++crashRestarts > 2) {publish('failed', 'development_host_restart_limit; fix the source to retry'); return;}
       } else crashRestarts = 0;
+      if (previous && owned && child?.connected && version() !== loaded) {
+        const hash = version();
+        const candidate = await import(`${import.meta.url.split('?')[0]}?manager=${hash}`);
+        if (typeof candidate.runDevelopmentLive !== 'function' || version() !== hash) throw Error('development_manager_invalid');
+        await observe(owned);
+        if (current() && !stopping) { harnessChanged = changes.has('harness'); successor = candidate.runDevelopmentLive; resolveStop(); }
+        return;
+      }
       publish('preparing');
       assertDevelopmentDependencies([serviceRoot, agentRoot, path.resolve(serviceRoot, '../buildr-web'), path.resolve(serviceRoot, '../buildr-harness-web')]);
+      if (changes.has('resume')) status.harness = undefined;
       if (changes.has('harness') || !previous) {
         const output = await command(path.join(serviceRoot, 'tools/development/dev-harness-update.ts'), [dataRoot]);
         const line = output.trim().split('\n').at(-1); status.harness = line ? JSON.parse(line) : null;
       }
       const candidate = createDevelopmentSnapshot(serviceRoot);
       status.target = candidate.id;
-      if (previous?.id === candidate.id && owned && alive(owned.pid) && !changes.has('host-exit') && !changes.has('resume')) {publish('ready'); return;}
+      if (previous?.id === candidate.id && owned && alive(owned.pid) && !changes.has('host-exit') && !changes.has('api-exit') && !changes.has('resume')) {await ready(); return;}
       await check(candidate);
       if (!current() || stopping) return;
       publish('switching');
+      if(previous&&child?.connected&&owned&&!changes.has('host-exit')&&!changes.has('resume')){
+        await observe(owned);
+        const host=child;
+        await new Promise<void>((resolve,reject)=>{
+          const finish=(ok:boolean)=>{clearTimeout(timer);host.off('message',receive);host.off('exit',exit);if(ok)resolve();else reject(Error('development_api_switch_unconfirmed'));};
+          const receive=(message:any)=>{if(message?.kind==='api-result'&&message.id===candidate.id)finish(message.ok);};
+          const exit=()=>finish(false);
+          const timer=setTimeout(exit,40000);
+          host.on('message',receive);host.once('exit',exit);
+          host.send({kind:'replace-api',id:candidate.id},error=>{if(error)exit();});
+        });
+        status.current=candidate.id;previous=candidate;await ready();return;
+      }
       const lastGood = previous?.id;
       previous = await replaceDevelopmentHost(candidate, previous, {check: async () => {}, stop: stopHost, start, report: (error, restored) => publish(restored ? 'restored' : 'recovery-failed', String((error as Error).message))});
       pruneDevelopmentSnapshots(serviceRoot, new Set([previous.id, ...(lastGood ? [lastGood] : [])]));
-      if (previous.id === candidate.id) publish('ready');
+      if (previous.id === candidate.id) await ready();
     }, {stopped: () => stopping});
   }
   const failed = (error: unknown) => {
@@ -168,7 +229,7 @@ export async function runDevelopmentLive(args: string[] = []) {
   };
   let resolveStop: () => void;
   const stopped = new Promise<void>(resolve => {resolveStop = resolve;});
-  const signal = () => {stopping = true; resolveStop();};
+  const signal = () => {successor = undefined; stopping = true; resolveStop();};
   process.once('SIGINT', signal); process.once('SIGTERM', signal);
   let observer: NodeJS.Timeout | undefined;
   try {
@@ -189,14 +250,34 @@ export async function runDevelopmentLive(args: string[] = []) {
         if (['package.json', 'package-lock.json', 'tsconfig.json'].includes(String(filename))) queue!.request('harness');
       }));
     }
-    initialUpdate = update(new Set(['initial']), () => !stopping);
+    if (transfer) { monitor(transfer.child); status.current = transfer.previous.id; }
+    watchers.push(fs.watch(import.meta.dirname, (_event, filename) => {
+      if (filename === 'dev-live.ts') queue!.request('manager');
+    }));
+    const initial = new Set(['initial']);
+    if (transfer?.harnessChanged) initial.add('harness');
+    initialUpdate = update(initial, () => !stopping).catch(error => {
+      if (!transfer) throw error;
+      failed(error); // Keep the authenticated previous host on a bad concurrent edit.
+    });
     await initialUpdate;
+    let verifying = false, ticks = 0;
     observer = setInterval(() => {
       if (fs.existsSync(paths.activation)) {if (!paused) {paused = true; publish('suspended');}}
       else if (paused) {paused = false; queue!.request('resume');}
+      else if (!verifying && status.phase === 'ready' && ++ticks % 10 === 0) {
+        verifying = true;
+        const stamp = status.updatedAt;
+        const prior = status.harness?.generation;
+        void verify().then(() => {
+          if (stamp === status.updatedAt && !stopping && prior !== status.harness?.generation) publish('ready');
+        }).catch(() => {
+          if (stamp === status.updatedAt && !stopping) queue!.request('verify');
+        }).finally(() => { verifying = false; });
+      }
     }, 500);
     console.log(`Buildr dev: ${hostUrl} (same-origin source + API + HMR)`);
-    if (opts.open) {
+    if (!transfer && opts.open) {
       const executable = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
       const browser = spawn(executable, process.platform === 'win32' ? ['/c', 'start', '', hostUrl] : [hostUrl], {stdio: 'ignore'}); browser.once('error', () => {}); browser.unref();
     }
@@ -207,6 +288,11 @@ export async function runDevelopmentLive(args: string[] = []) {
     if (observer) clearInterval(observer);
     for (const watcher of watchers) watcher.close();
     await queue?.close();
+    detach();
+    if (successor && owned && child?.connected && previous && !expectedExit) {
+      publish('switching');
+      return successor(args, {harnessChanged, lock:sessionLock, owned, child, previous});
+    }
     // Formal activation owns replacements while its lock exists; do not stop
     // its successor, or a different process merely sharing our previous port.
     const current = read<Instance>(instanceFile);
@@ -216,4 +302,4 @@ export async function runDevelopmentLive(args: string[] = []) {
     } finally {releaseExclusiveFileLock(sessionLock);}
   }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) runDevelopmentLive(process.argv.slice(2)).catch(error => {console.error(error.message); process.exitCode = 1;});
+if (import.meta.main) runDevelopmentLive(process.argv.slice(2)).catch(error => {console.error(error.message); process.exitCode = 1;});

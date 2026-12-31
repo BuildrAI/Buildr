@@ -1,3 +1,4 @@
+import { pagePinRoutePattern } from '../../application/page-pins.ts';
 import { WORKBENCH_INPUT_DEFINITIONS } from '../../domain/workbench.ts';
 import { TASK_WORK_CONTEXT_DEFINITIONS } from '../../../task/work-context/domain/work-context.ts';
 import { compileJsonSchemaCatalog } from '../../../../infrastructure/contracts/json-schema-validator.ts';
@@ -10,11 +11,20 @@ const array = (items: any) => ({ type: 'array', items });
 const closed = (properties: any, required: string[] = Object.keys(properties)) => ({ type: 'object', additionalProperties: false, properties, required });
 const ref = (name: string) => ({ $ref: `#/$defs/${name}` });
 const kind = { enum: ['pinned-task', 'planned-task', 'followed-project', 'saved-resource', 'recent-resource'] };
+const pinRevision = nullable({ type: 'string', pattern: '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' });
+const pinItems = { ...array(ref('WorkbenchPagePin')), maxItems: 256 };
 export const WORKBENCH_HTTP_DEFINITIONS = {
   ...TASK_HTTP_DEFINITIONS,
   ...TASK_WORK_CONTEXT_DEFINITIONS,
   ...WORKBENCH_INPUT_DEFINITIONS,
   WorkbenchEmptyRequest: closed({}),
+  WorkbenchPagePin: closed({
+    route: { type: 'string', maxLength: 256, pattern: pagePinRoutePattern },
+    open: { type: 'boolean' },
+    title: { ...text, maxLength: 200 },
+  }, ['route', 'open']),
+  WorkbenchPagePinsResponse: closed({ schemaVersion: { const: 'buildr.workspace-page-pins/v1' }, revision: pinRevision, items: pinItems }),
+  WorkbenchPagePinsWriteRequest: closed({ expectedRevision: pinRevision, items: pinItems }),
   WorkbenchDiagnostic: closed({ code: text, message: text, project: text }, ['code', 'message']),
   WorkbenchPreference: closed({ kind, key: shortText, label: shortText, href: { ...text, maxLength: 1500 }, updatedAt: text }),
   WorkbenchPreferencesResponse: closed({ schemaVersion: { const: 'buildr.workbench-preferences/v1' }, items: array(ref('WorkbenchPreference')) }),
@@ -40,5 +50,7 @@ export const WORKBENCH_HTTP_OPERATIONS = [
   ['workbench.preferences', 'GET', '/workbench/preferences', null, 'WorkbenchPreferencesResponse'],
   ['workbench.preference.put', 'PUT', '/workbench/preferences/:kind/:key', 'WorkbenchPreferencePutRequest', 'WorkbenchPreferencesResponse'],
   ['workbench.preference.delete', 'DELETE', '/workbench/preferences/:kind/:key', null, 'WorkbenchPreferencesResponse'],
+  ['workbench.page-pins.read', 'GET', '/workbench/page-pins', null, 'WorkbenchPagePinsResponse'],
+  ['workbench.page-pins.write', 'PUT', '/workbench/page-pins', 'WorkbenchPagePinsWriteRequest', 'WorkbenchPagePinsResponse'],
   ['workbench.visit', 'POST', '/workbench/visits', 'WorkbenchVisitRequest', 'WorkbenchPreferencesResponse'],
 ].map(([id, method, path, request, success]) => ({ id, owner: 'workbench', method, path, disposition: 'migrated-json', responseKind: 'json', requestSchemaId: WORKBENCH_HTTP_SCHEMAS[request || 'WorkbenchEmptyRequest'].$id, successSchemaId: WORKBENCH_HTTP_SCHEMAS[success!].$id, errorSchemaId: WORKBENCH_HTTP_SCHEMAS.WorkbenchErrorResponse.$id }));

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Sanitized Antigravity CLI (agy 1.5.8) ACP fixture: newline-delimited JSON-RPC over stdio, no network, no real credentials.
+import { inflateSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -38,6 +39,17 @@ function appendLog(name, payload) {
 
 const control = () => readJson(controlFile) ?? {};
 const scenario = () => String(process.env.BUILDR_TEST_AGY_SCENARIO || control().scenario || '');
+
+function scheduleBackgroundToolExit(toolId, delayMs, finish) {
+  if (!control().gateBackgroundExit) return setTimeout(finish, delayMs);
+  const gate = join(cliRoot, `fixture-background-exit-${toolId}`);
+  const poll = setInterval(() => {
+    if (!existsSync(gate)) return;
+    clearInterval(poll);
+    finish();
+  }, 10);
+  return poll;
+}
 
 if (args.includes('--version')) {
   const version = String(process.env.BUILDR_TEST_AGY_VERSION || control().version || '1.5.8');
@@ -297,6 +309,13 @@ async function runPrompt(id, params) {
   }
   const parts = Array.isArray(params.prompt) ? params.prompt : [];
   const text = parts.filter(part => part?.type === 'text').map(part => String(part.text ?? '')).join('');
+  let pixel;
+  if (control().expectedPng) {
+    const image = parts.find(part => part.type === 'image');
+    if (image?.mimeType !== 'image/png' || image.data !== control().expectedPng) return fail(id,-32602,'wrong image bytes');
+    // Controlled 1x1 RGB PNG, one IDAT chunk and filter 0.
+    pixel = inflateSync(Buffer.from(image.data,'base64').subarray(41,53)).subarray(1).toString('hex');
+  }
   const imageCount = parts.filter(part => part?.type === 'image').length;
   const activeScenario = scenario();
   appendLog('fixture-prompts.jsonl', { sessionId, text, imageCount });
@@ -373,7 +392,7 @@ async function runPrompt(id, params) {
   if (activeScenario === 'background-supplement' && !text.includes('[[buildr:background-continuation]]')) {
     if (control().supplementDelay) await new Promise(resolve => setTimeout(resolve, control().supplementDelay));
     if (turnState.cancelled) return;
-    const finalText = `后台追加已执行：${text}（图片 ${imageCount}）${turnState.steers.map(item => item.text).join(' / ')}`;
+    const finalText = pixel ? `#${pixel}` : `后台追加已执行：${text}（图片 ${imageCount}）${turnState.steers.map(item => item.text).join(' / ')}`;
     notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk',
       messageId: `msg-${randomUUID()}`, content: { type: 'text', text: finalText } } });
     appendTranscript(sessionId, { type: 'turn_complete', promptId: userMessageId,
@@ -442,7 +461,7 @@ async function runPrompt(id, params) {
         userMessageId,
         stopReason: 'end_turn',
       });
-      setTimeout(() => {
+      scheduleBackgroundToolExit(bgToolId, delayMs, () => {
         notify('session/update', {
           sessionId,
           update: {
@@ -463,7 +482,7 @@ async function runPrompt(id, params) {
           exitCode: 0,
           output: `background step ${cycle} exited with code 0`,
         });
-      }, delayMs).unref();
+      }).unref();
       return;
     }
     const finalText = '后台结果已读取，继续处理完成。';
@@ -487,6 +506,37 @@ async function runPrompt(id, params) {
       stopReason: 'end_turn',
       usage: { inputTokens: 950_000, outputTokens: 1_200, totalTokens: 951_200 },
     });
+    return;
+  }
+
+  if (activeScenario.startsWith('child-image-')) {
+    const child = randomUUID(), parentRoot = join(cliRoot,'brain',sessionId,'.system_generated');
+    const root = join(cliRoot,'brain',child), log = join(root,'.system_generated','logs','transcript_full.jsonl');
+    const input = {TypeName:'image-generator',Role:'Illustrator',Prompt:'draw a cover'};
+    const append = (file, row) => {
+      mkdirSync(dirname(file),{recursive:true});
+      writeFileSync(file,JSON.stringify({source:'MODEL',status:'DONE',...row})+'\n',{flag:'a'});
+    };
+    const parent = join(parentRoot,'logs','transcript_full.jsonl');
+    const parallel=activeScenario.endsWith('error');
+    append(parent,{step_index:2,type:'PLANNER_RESPONSE',tool_calls:[{name:'invoke_subagent',args:input},...(parallel?[{name:'run_command'}]:[])]});
+    append(parent,{step_index:3,type:'GENERIC',content:`Created the following subagent:\n${JSON.stringify({conversationId:child})}`});
+    writeJson(join(parentRoot,'subagents',child+'.json'),{conversationId:child,spawnStepIndex:parallel?4:3,state:'SUBAGENT_STATE_ALIVE',subagentDescriptor:{typeName:input.TypeName,role:input.Role}});
+    append(log,{step_index:1,type:'PLANNER_RESPONSE',tool_calls:[{name:'read_file'}]});
+    append(log,{step_index:2,type:'GENERIC',content:'reference.jpg'});
+    append(log,{step_index:3,type:'PLANNER_RESPONSE',tool_calls:[{name:'generate_image'}]});
+    notify('session/update',{sessionId,update:{sessionUpdate:'tool_call',toolCallId:'spawn',title:'Run invoke_subagent',kind:'other',rawInput:input,status:'pending'}});
+    notify('session/update',{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId:'spawn',status:'completed'}});
+    finishActivePrompt({userMessageId,stopReason:'end_turn'});
+    if (activeScenario.endsWith('stop')) return;
+    setTimeout(()=>{
+      if (activeScenario.endsWith('error')) append(log,{step_index:4,type:'GENERIC',status:'ERROR',error:'MODEL_CAPACITY_EXHAUSTED private-error-body'});
+      else {
+        const image = join(root,'cover.png');
+        writeFileSync(image, Buffer.from('89504e470d0a1a0a','hex'));
+        append(log,{step_index:4,type:'GENERIC',content:`Generated image is saved at ${image}.`});
+      }
+    },50);
     return;
   }
 
@@ -965,7 +1015,7 @@ async function runPrompt(id, params) {
     setTimeout(() => { writeRow(exitRow(second), Date.now()); writeRow(exitRow(first), Date.now()); }, 250);
   }
   if (activeScenario === 'late-command-result' || activeScenario === 'continuation-fails') {
-    setTimeout(() => {
+    scheduleBackgroundToolExit(tool2Id, control().backgroundExitDelay ?? 250, () => {
       notify('session/update', {
         sessionId,
         update: { sessionUpdate: 'tool_call_update', toolCallId: tool2Id, status: 'completed',
@@ -980,7 +1030,7 @@ async function runPrompt(id, params) {
         status: 'completed',
         output: 'original command exited with code 0',
       });
-    }, control().backgroundExitDelay ?? 250);
+    });
   }
   if (activeScenario === 'schedule-acp-complete') {
     setTimeout(() => {
@@ -1091,7 +1141,7 @@ function handleMessage(message) {
         loadSession: true,
         promptCapabilities: activeScenario === 'missing-prompt-capability'
           ? undefined
-          : { image: true, audio: false, embeddedContext: true },
+          : { image: !control().noImage, audio: false, embeddedContext: true },
         sessionCapabilities,
         auth: { logout: {} },
         _meta: {
@@ -1214,7 +1264,17 @@ function handleMessage(message) {
       mkdirSync(join(cliRoot, 'brain', sessionId, '.system_generated', 'logs'), { recursive: true });
     }
     appendLog('fixture-sessions.jsonl', { method: 'session/new', sessionId, cwd: params.cwd, appendPrompt, skipPermissions });
-    result(id, buildSessionPayload(session, auth));
+    const payload = buildSessionPayload(session, auth);
+    const ctrl = control();
+    if (ctrl.catalogSequence?.length) {
+      const [issue, ...catalogSequence] = ctrl.catalogSequence;
+      writeJson(controlFile, { ...ctrl, catalogSequence });
+      if (issue === 'missing') delete payload.models;
+      if (issue === 'invalid') payload.models.availableModels = [{ modelId: ' ' }];
+      if (issue === 'empty' || issue === 'switch') payload.models.availableModels = [];
+      if (issue === 'switch') writeJson(keyringFile, { ...auth, email: 'other@example.com' });
+    }
+    result(id, payload);
     return;
   }
 

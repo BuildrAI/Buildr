@@ -18,8 +18,8 @@ try {
   runBuildr(['sync', 'codex', '--scope', '.', '--target', fixture.workspace]);
   runBuildr(['sync', 'claude-code', '--scope', '.', '--target', fixture.workspace]);
   const bridge: any = fs.readFileSync(path.join(moduleDirectory, 'CLAUDE.md'), 'utf8');
-  assert.match(bridge, /BEGIN Buildr managed Claude Code rules bridge/);
-  assert.match(bridge, /@AGENTS\.md/);
+  assert.equal(bridge, '@AGENTS.md\n');
+  assert.doesNotMatch(bridge, /BEGIN Buildr managed/);
 
   const codexDoctor: any = parseJson(runBuildr(['doctor', '--agent', 'codex', '--target', fixture.workspace, '--json', '--detail', 'full']), 'Codex reconciliation doctor');
   const claudeDoctor: any = parseJson(runBuildr(['doctor', '--agent', 'claude-code', '--target', fixture.workspace, '--json', '--detail', 'full']), 'Claude Code reconciliation doctor');

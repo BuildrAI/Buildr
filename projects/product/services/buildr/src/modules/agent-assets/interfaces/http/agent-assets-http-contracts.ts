@@ -11,6 +11,34 @@ const skillSummary = closed({ id: text, title: text, description: { type: 'strin
   sourcePath: nullableText, sourceReference: nullableText, enabled: { type: 'boolean' }, required: { type: 'boolean' }, contentIssue: nullableText },
   ['id', 'title', 'description', 'sourceLabel', 'sourcePath', 'sourceReference', 'enabled', 'required', 'contentIssue']);
 const skillFileEntry = closed({ path: text, size: { type: 'number' }, readable: { type: 'boolean' }, reason: nullableText }, ['path', 'size', 'readable', 'reason']);
+const effectiveSkillScope = { enum: ['workspace', 'user'] };
+const effectiveSkillRoot = { enum: ['.agents/skills', '.claude/skills'] };
+const effectiveSkillOwnership = { enum: ['buildr-managed', 'external'] };
+const effectiveSkillStatus = { enum: ['normal', 'modified', 'conflict'] };
+const effectiveSkillSummary = closed({
+  entryId: text,
+  id: text,
+  title: text,
+  description: { type: 'string' },
+  scope: effectiveSkillScope,
+  primaryRoot: effectiveSkillRoot,
+  runtimeRoots: { type: 'array', minItems: 1, items: effectiveSkillRoot },
+  runtimePath: text,
+  locationPath: text,
+  resolvedPath: text,
+  isSymlink: { type: 'boolean' },
+  ownership: effectiveSkillOwnership,
+  status: effectiveSkillStatus,
+  statusReason: nullableText,
+  registeredInWorkspace: { type: 'boolean' },
+  contentIssue: nullableText,
+  digest: nullableText,
+  sourceWorkspaceId: nullableText,
+}, [
+  'entryId', 'id', 'title', 'description', 'scope', 'primaryRoot', 'runtimeRoots',
+  'runtimePath', 'locationPath', 'resolvedPath', 'isSymlink', 'ownership', 'status',
+  'statusReason', 'registeredInWorkspace', 'contentIssue', 'digest', 'sourceWorkspaceId',
+]);
 
 export const AGENT_ASSETS_HTTP_SCHEMAS: Readonly<Record<string, any>> = Object.freeze({
   skillOpenRequest: schema('skills/open/request', 'SkillOpenRequest', closed({})),
@@ -27,6 +55,14 @@ export const AGENT_ASSETS_HTTP_SCHEMAS: Readonly<Record<string, any>> = Object.f
   skillDetailResponse: schema('skills/detail/response', 'SkillDetailResponse', closed({ skill: skillSummary, files: { type: 'array', items: skillFileEntry }, truncated: { type: 'boolean' }, issue: nullableText }, ['skill', 'files', 'truncated', 'issue'])),
   skillFileRequest: schema('skills/file/request', 'SkillFileRequest', closed({ id: text, path: text }, ['id', 'path'])),
   skillFileResponse: schema('skills/file/response', 'SkillFileResponse', closed({ path: text, content: { type: 'string' }, readingContent: { type: 'string' }, format: { enum: ['markdown', 'text'] }, digest: text }, ['path', 'content', 'readingContent', 'format', 'digest'])),
+  effectiveSkillsListRequest: schema('effective-skills/list/request', 'EffectiveSkillsListRequest', closed({})),
+  effectiveSkillsListResponse: schema('effective-skills/list/response', 'EffectiveSkillsListResponse', closed({ skills: { type: 'array', items: effectiveSkillSummary }, diagnostics: { type: 'array', items: text }, observedAt: text }, ['skills', 'diagnostics', 'observedAt'])),
+  effectiveSkillDetailRequest: schema('effective-skills/detail/request', 'EffectiveSkillDetailRequest', closed({ id: text }, ['id'])),
+  effectiveSkillDetailResponse: schema('effective-skills/detail/response', 'EffectiveSkillDetailResponse', closed({ skill: effectiveSkillSummary, files: { type: 'array', items: skillFileEntry }, truncated: { type: 'boolean' }, issue: nullableText }, ['skill', 'files', 'truncated', 'issue'])),
+  effectiveSkillFileRequest: schema('effective-skills/file/request', 'EffectiveSkillFileRequest', closed({ id: text, path: text }, ['id', 'path'])),
+  effectiveSkillFileResponse: schema('effective-skills/file/response', 'EffectiveSkillFileResponse', closed({ path: text, content: { type: 'string' }, readingContent: { type: 'string' }, format: { enum: ['markdown', 'text'] }, digest: text }, ['path', 'content', 'readingContent', 'format', 'digest'])),
+  effectiveSkillOpenRequest: schema('effective-skills/open/request', 'EffectiveSkillOpenRequest', closed({})),
+  effectiveSkillOpenResponse: schema('effective-skills/open/response', 'EffectiveSkillOpenResponse', closed({ requested: { const: true } }, ['requested'])),
   inventoryRequest: schema('inventory/request', 'AgentAssetsInventoryRequest', closed({}, [])),
   inventoryResponse: schema('inventory/response', 'AgentAssetsInventoryResponse', closed({
     schemaVersion: { const: 'buildr.agent-assets-inventory/v1' },
@@ -49,6 +85,10 @@ export const AGENT_ASSETS_HTTP_OPERATIONS = Object.freeze([
   ['agent-assets.skills.list', 'GET', '/agent-assets/skills', 'skillsListRequest', 'skillsListResponse'],
   ['agent-assets.skills.detail', 'GET', '/agent-assets/skills/:id', 'skillDetailRequest', 'skillDetailResponse'],
   ['agent-assets.skills.file', 'GET', '/agent-assets/skills/:id/file', 'skillFileRequest', 'skillFileResponse'],
+  ['agent-assets.effective-skills.list', 'GET', '/agent-assets/effective-skills', 'effectiveSkillsListRequest', 'effectiveSkillsListResponse'],
+  ['agent-assets.effective-skills.detail', 'GET', '/agent-assets/effective-skills/:id', 'effectiveSkillDetailRequest', 'effectiveSkillDetailResponse'],
+  ['agent-assets.effective-skills.file', 'GET', '/agent-assets/effective-skills/:id/file', 'effectiveSkillFileRequest', 'effectiveSkillFileResponse'],
+  ['agent-assets.effective-skills.open', 'POST', '/agent-assets/effective-skills/:id/open', 'effectiveSkillOpenRequest', 'effectiveSkillOpenResponse'],
   ['agent-assets.inventory', 'GET', '/agent-assets', 'inventoryRequest', 'inventoryResponse'],
 ].map(([id, method, path, request, success]: any) => Object.freeze({ id, method, path, requestSchemaId: AGENT_ASSETS_HTTP_SCHEMAS[request].$id, successSchemaId: AGENT_ASSETS_HTTP_SCHEMAS[success].$id, errorSchemaId: AGENT_ASSETS_HTTP_SCHEMAS.errorResponse.$id })));
 

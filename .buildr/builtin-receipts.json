@@ -127,13 +127,25 @@
     },
     {
       "type": "skill",
-      "id": "git-operations",
-      "target": "skills/buildr/git-operations",
-      "integrity": "sha256-cab6d96308684afe8982b2f207ee2d356cb7c837a5081b987ab1ca7693697a88",
+      "id": "environment-sync",
+      "target": "skills/buildr/environment-sync",
+      "integrity": "sha256-5d0ee73f7cd8ce7bd311eceb144ab967db2bc3c65fe655489aaafe5f60072d98",
       "files": [
         {
           "path": "SKILL.md",
-          "integrity": "sha256-79da253d3e7a88e1536242abfe03b9c02edb283b833f6c582fea81b38213e624"
+          "integrity": "sha256-a0d6ee146eb26b44d98f4c8bccd0e6b51a4c693be525867207a65957ac85395a"
+        }
+      ]
+    },
+    {
+      "type": "skill",
+      "id": "git-operations",
+      "target": "skills/buildr/git-operations",
+      "integrity": "sha256-96062988058cfc02b86a64101221aae6853bd11cb973ef704f064107820e918a",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "integrity": "sha256-b16cb9d49ce5e49a3a5b29122e4980f9db495a158b7d0e7f87004719277fa3bf"
         }
       ]
     },
@@ -361,11 +373,11 @@
       "type": "skill",
       "id": "task-finish",
       "target": "skills/buildr/task-finish",
-      "integrity": "sha256-5d24f920aed575a54dc2f0dc658a3f79831fa74385baca9a11e187080f464f04",
+      "integrity": "sha256-974db91482e507d361955fe9cf1a4e7f4c17849a0b70cd150d84c460fbb806b5",
       "files": [
         {
           "path": "SKILL.md",
-          "integrity": "sha256-45caa7523e225e7d608f9fc3530e6d645b0182bdf400080179de9cb2ff2b9d69"
+          "integrity": "sha256-7f791a49512964085bc8f17cec4c62566afa983af5256e5f26b2a17cf9f0cc25"
         }
       ]
     },
@@ -413,11 +425,11 @@
       "type": "skill",
       "id": "task-triage",
       "target": "skills/buildr/task-triage",
-      "integrity": "sha256-08f8de8ba8585195f9af96e13749be3e941593b33937a2e4679185de8e1a7201",
+      "integrity": "sha256-e3928d5833f038b6371787dd739cb368b9b7313593f1c24cb67cc94308883efa",
       "files": [
         {
           "path": "SKILL.md",
-          "integrity": "sha256-d805aab240718a71ccf5d6bab29e866eba0f42f18db8c520fd4ba24d03a3cb57"
+          "integrity": "sha256-f605a5be4e1138fd66fa74662bfc338ce6a86371c68ff11a750d9fca790b5b87"
         },
         {
           "path": "references/structured-handoff.md",
@@ -429,11 +441,11 @@
       "type": "skill",
       "id": "task-worktree",
       "target": "skills/buildr/task-worktree",
-      "integrity": "sha256-b8ef73c3296ce09f0605920067ac162881420ba7d39cff782abb568c024c01ec",
+      "integrity": "sha256-e63735133671dec51db5c1cc09a5469ce488d1c74779d72dcde99cac1c33529c",
       "files": [
         {
           "path": "SKILL.md",
-          "integrity": "sha256-812e2084f57b677f24652cb80427d69541f27d04f39aebb28503469cce1e2de2"
+          "integrity": "sha256-cc91bc7d9c4bd9f0204e068936353b7b2939c2dd5f2f3f3da66511652f482090"
         }
       ]
     },

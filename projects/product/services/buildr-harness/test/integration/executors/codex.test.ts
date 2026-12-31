@@ -282,7 +282,7 @@ test('Codex native adapter preserves exact context, streams, answers and stops o
     await eventually(() => events.some(event => event.type === 'item' && event.item.kind === 'tool' && event.item.status === 'completed'));
     assert.equal((await runtime.observe({ contextRef: reference, executionRef })).status, 'stopped');
     assert.ok(events.some(event => event.type === 'item' && event.item.name === 'command' && event.item.input === 'synthetic command'));
-    assert.deepEqual(events.find(event=>event.type==='context-usage'),{type:'context-usage',usedTokens:12000,windowTokens:500000});
+    assert.deepEqual(events.find(event=>event.type==='context-usage'),{type:'context-usage',usedTokens:12000,windowTokens:500000,cache:{input:80000,cached:60000}});
     const nativeState = JSON.parse(await readFile(join(configRoot, 'codex-home/state.json'), 'utf8')); assert.equal(nativeState[reference.id].turns[0].items[0].content[1].type, 'localImage');
     const binding = runtime.bindingIdentity; await runtime.close(); runtime = await createCodexExecutor().open(options); assert.equal(runtime.bindingIdentity, binding);
     await runtime.resumeContext({ contextRef: reference, cwd: workspace });
@@ -506,4 +506,52 @@ test('Codex compaction lifecycle is exact, repeat-safe and absent after completi
   assert.equal(new Set(active.map(p=>p!.startedAt)).size,1);assert.equal(phases.some(p=>p?.id==='foreign'),false);
   assert.equal(phases.at(-1),null);assert.equal((await runtime.observe({contextRef})).contextCompaction,null);
  } finally {await runtime?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test('Codex retains a child after parent end and projects image metadata without inline bytes',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'buildr-codex-child-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const executable=join(root,'codex.mjs'); await writeFile(executable,source);
+  const rt=await createCodexExecutor().open({connectionId:'codex',configRoot:root,executable,environment:{PATH:process.env.PATH??''}});
+  t.after(()=>rt.close());
+  const contextRef=await rt.createContext({cwd:root}),events:ExecutorEvent[]=[];
+  await rt.send({contextRef,cwd:root,text:'[subagent] [late-child]',images:[],clientRequestId:'delayed',onEvent:e=>events.push(e)});
+  const during=await rt.observe({contextRef});
+  assert.equal(during.status,'tools-active'); assert.equal(during.backgroundWork,true);
+  assert.equal(await rt.canRelease!({contextRef,executionRef:during.executionRef!}),false);
+  await eventually(()=>events.some(e=>e.type==='item'&&e.item.subagent?.status==='failed'&&!e.item.subagent.returned),3000);
+  assert.equal((await rt.observe({contextRef})).status,'idle');
+  const img=(await rt.readHistory({contextRef,cwd:root})).find(i=>i.id==='image');
+  assert.equal(img?.presentedFiles?.[0]?.path,join(root,'image.png'));
+  assert.doesNotMatch(JSON.stringify(img),/not-for-history/);
+});
+
+test('Codex stops the exact remaining child; a cold spawn alone is not a terminal receipt',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'buildr-codex-stop-child-'));
+  let runtime:AgentRuntime|undefined;
+  try {
+    const executable=join(root,'codex.mjs'), interrupts=join(root,'interrupts.jsonl');
+    await writeFile(executable,source.replace('const m=JSON.parse(l);',`const m=JSON.parse(l);
+      if(m.method==='turn/interrupt')fs.appendFileSync(${JSON.stringify(interrupts)},JSON.stringify(m.params)+'\\n');`));
+    const open=()=>createCodexExecutor().open({connectionId:'codex',configRoot:root,executable,environment:{PATH:process.env.PATH??''}});
+    runtime=await open();
+    const contextRef=await runtime.createContext({cwd:root}),events:ExecutorEvent[]=[];
+    await runtime.send({contextRef,cwd:root,text:'[subagent] [late-child] [hold-child]',images:[],clientRequestId:'hold',onEvent:e=>events.push(e)});
+    const active=await runtime.observe({contextRef});
+    assert.equal(active.status,'tools-active');
+    const input={contextRef,executionRef:active.executionRef!};
+    assert.equal((await runtime.stop(input)).status,'stopped');
+    const state=JSON.parse(await readFile(join(root,'codex-home/state.json'),'utf8'));
+    assert.equal(state[contextRef.id].turns[0].status,'completed');
+    assert.equal(state['child-'+contextRef.id].turns[0].status,'interrupted');
+    const knownItems=events.flatMap(e=>e.type==='item' && e.item.subagent?.status==='stopped'?[e.item]:[]);
+    assert.deepEqual([...new Set(knownItems.map(item=>item.subagent!.key))],['codex-subagent:child-'+contextRef.id]);
+    await runtime.close();
+    assert.deepEqual((await readFile(interrupts,'utf8')).trim().split('\n').map(line=>JSON.parse(line)),
+      [{threadId:'child-'+contextRef.id,turnId:'child-turn'}]);
+    runtime=await open();
+    await runtime.resumeContext({contextRef,cwd:root});
+    assert.equal((await runtime.observe(input)).status,'unknown');
+    assert.equal((await runtime.observe({...input,knownItems})).status,'idle');
+  } finally {await runtime?.close();await rm(root,{recursive:true,force:true});}
 });

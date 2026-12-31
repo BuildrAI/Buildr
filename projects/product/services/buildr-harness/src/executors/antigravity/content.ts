@@ -463,7 +463,7 @@ export const readAntigravityPersistedExecution: NonNullable<AgentExecutor['readP
         tools.set(row.toolCallId, {
           id: row.toolCallId,
           label: typeof row.name === 'string' && row.name ? row.name : prior?.label ?? '工具',
-          status: row.status === 'running' ? 'running' : 'completed',
+          status: row.status === 'running' || row.status === 'unknown' ? 'running' : 'completed',
         });
       }
     }

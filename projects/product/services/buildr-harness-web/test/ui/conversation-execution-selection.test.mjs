@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {conversationRunIdentity,executionSelectionChanged,executionTargetChanges,restoreModelSeriesChoice} from '../../src/features/agent-conversations/conversation-options.ts';
+import {conversationRunTier,conversationRunIdentity,executionSelectionChanged,executionTargetChanges,restoreModelSeriesChoice} from '../../src/features/agent-conversations/conversation-options.ts';
 
 const run={model:'small',modelAccountId:'account',serviceTier:'standard',permissionMode:'default',reasoningEffort:'low'};
 const choice={connectionId:'local',model:'small',modelAccountId:'account',serviceTier:'standard',reasoningEffort:'high'};
@@ -153,4 +153,22 @@ test('executionTargetChanges normalizes native account IDs, default service tier
     ),
     {agentChanged:true,modelChanged:false,changed:true},
   );
+});
+
+test('only details show the recorded tier, never the current default',()=>{
+  const model={provider:'native-codex',accountId:'a',accountLabel:'ChatGPT · prolite',modelId:'astra',label:'GPT-6.3-Astra',presentation:{quotaLabel:'ChatGPT'},defaultServiceTier:'priority',serviceTiers:[{id:'priority',label:'快速'},{id:'default',label:'标准'}]};
+  const identity=serviceTier=>conversationRunIdentity({provider:'codex',modelAccountId:'a',model:'astra',serviceTier},undefined,[model]);
+  assert.equal(identity(undefined),'Codex · ChatGPT / GPT-6.3-Astra');
+  assert.equal(identity('priority'),identity(undefined));
+  assert.equal(identity('default'),identity(undefined));
+  const detail=serviceTier=>conversationRunTier({model:'astra',modelAccountId:'a',serviceTier},[model]);
+  assert.equal(detail('priority'),'快速');assert.equal(detail('default'),'标准');assert.equal(detail(undefined),undefined);
+  for(const connectionId of ['codex','dsh','claude-code']){
+    const target={model:'astra',modelAccountId:'a',connectionId};
+    for(const [from,to] of [['priority','default'],['default','priority']]){
+      assert.equal(executionSelectionChanged({...target,serviceTier:from},connectionId,{...target,serviceTier:to},{catalog:[model]}),false);
+    }
+  }
+  model.serviceTiers[0].contextWindow=8000;
+  assert.equal(executionSelectionChanged({model:'astra',modelAccountId:'a',serviceTier:'default'},'codex',{model:'astra',modelAccountId:'a',connectionId:'codex',serviceTier:'priority'},{catalog:[model]}),true);
 });

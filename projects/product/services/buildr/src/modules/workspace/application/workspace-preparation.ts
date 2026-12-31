@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnCommand } from '../../../infrastructure/process.ts';
 import { currentProductInvocation } from '../../../infrastructure/product-invocation/index.ts';
+import { boundedSyncGitHandoff, syncGitSummary, type SyncGitHandoff, type SyncGitRepository } from '../../../infrastructure/git/workspace-git-observation.ts';
 import { detectManagedRuntimeAdapters } from '../../agent-assets/application/runtime-selection.ts';
 import { ephemeralWorkspaceRootReason } from './workspace-command-application.ts';
 
@@ -45,7 +46,7 @@ export function createWorkspacePreparation(runtime: any, options: { spawnProcess
       const observed = read(known.id);
       if (observed.status === 'preparing') return observed;
       // Completed preparation is not proof of a current registry entry.
-      return write({ ...observed, status: 'selected', error: null, details: undefined, customizations: undefined, ownerPid: undefined, resourceSet: undefined }, observed.revision);
+      return write({ ...observed, status: 'selected', error: null, details: undefined, customizations: undefined, ownerPid: undefined, resourceSet: undefined, gitNotice: undefined, snapshotPendingGit: undefined, gitHandoff: undefined }, observed.revision);
     }
     return write({ id: randomUUID(), revision: 0, rootPath: root, directoryIdentity: identity(root), name: registered?.workspace?.name || path.basename(root), workspaceId: registered?.workspace?.id || null, status: 'selected', error: null, updatedAt: '' }, null);
   }
@@ -57,7 +58,8 @@ export function createWorkspacePreparation(runtime: any, options: { spawnProcess
       const adopted = readResourceAdoption(root);
       if (adopted?.resourceSet === resources.id && adopted.ready) return { status: 'current' };
       for (const adapter of detectManagedRuntimeAdapters(root)) {
-        runtime.renderRuntime(null, ['--adapter', adapter, '--target', root, '--product-skill'], { productSkill: true });
+        const rendered = runtime.renderRuntime(null, ['--adapter', adapter, '--target', root, '--product-skill'], { productSkill: true, guardWorkspaceGit: true });
+        if (rendered.gitBlocked) return { status: 'failed', message: '派生入口涉及待处理的 Git 工作树。' };
       }
       adoptPackageResources(root, true, resources.id);
       return { status: 'refreshed' };
@@ -106,26 +108,55 @@ export function createWorkspacePreparation(runtime: any, options: { spawnProcess
     } else if (expectedWorkspaceId) throw fail('workspace_identity_conflict', '已登记工作空间的身份文件已不存在，未重新初始化。');
     if (keep.length) runtime.keepPackageCustomizations(root,keep);
     const invocation = currentProductInvocation();
+    let gitNotice: string | undefined;
+    let gitDetails: string | undefined;
+    let gitHandoff: SyncGitHandoff | undefined;
     const run = async (args: string[]) => {
       const result = await (options.spawnProcess || spawnCommand)(invocation.command, [...invocation.argsPrefix, ...args], { cwd: root });
+      if (args[0] === 'sync') {
+        let report;
+        try { report = JSON.parse(String(result.stdout)); } catch { /* Normal command failure uses its existing diagnostic. */ }
+        if (report?.schemaVersion === 'buildr.workspace-sync/v1' && report.targetRoot === root) {
+          if (report.handoff?.workspace?.rootPath === root && Array.isArray(report.handoff.actions) && report.handoff.actions.length) {
+            gitHandoff = boundedSyncGitHandoff(report.handoff);
+          }
+          const label = report.assets === 'updated' ? '资产已更新' : report.assets === 'partial' ? '资产部分更新' : '资产更新已跳过';
+          if (report.git === 'pending' || report.assets !== 'updated') {
+            gitNotice = label + '，仓库待处理。';
+            gitDetails = report.repositories.map((repository: SyncGitRepository) => syncGitSummary(repository)).join('\n').slice(0, 4000);
+          }
+          if (report.assets !== 'updated') return false;
+        }
+      }
       if (!result.ok) {
         const diagnostic=String(result.stderr || result.stdout || result.error || '').slice(-6000);
         const message=/EACCES|EPERM|permission denied/i.test(diagnostic)?'目录暂时无法写入，请确认目录权限后重试。':/ENOSPC/.test(diagnostic)?'磁盘空间不足，释放空间后重试。':/projection.*(?:conflict|modified)|owned.*modified/i.test(diagnostic)?'发现本地修改，已有内容已保留。检查差异后重试。':'工作空间尚未准备完成。已完成的内容会保留，可以重试。';
         throw Object.assign(fail('workspace_preparation_failed',message),{diagnostic});
       }
+      return true;
     };
+    let pendingGit = false;
     if (!initialized) await run(['init', '--target', root, '--name', name, '--description', '与智能体共同工作的本机目录。']);
     else {
       const adapters = detectManagedRuntimeAdapters(root);
-      for (const adapter of adapters.length ? adapters : ['agents-standard']) await run(['sync', '--adapter', adapter, '--target', root]);
+      const [first = 'agents-standard', ...others] = adapters;
+      pendingGit = !await run(['sync', '--adapter', first, '--target', root, '--origin', 'workspace-preparation', '--json']);
+      if (!pendingGit) for (const adapter of others) {
+        const rendered = runtime.renderRuntime(null, ['--adapter', adapter, '--target', root, '--product-skill'], { productSkill: true, guardWorkspaceGit: true });
+        if (rendered.gitBlocked) {
+          pendingGit = true;
+          gitNotice = '资产已更新，部分派生入口涉及待处理的 Git 工作树。';
+        }
+      }
     }
-    const conflicts = runtime.syncPackageBuiltins(root,{checkOnly:true}).findings.filter((item:any)=>['skill','contract'].includes(item.type)&&!item.component&&item.status==='modified');
+    const conflicts = pendingGit ? [] : runtime.syncPackageBuiltins(root,{checkOnly:true}).findings.filter((item:any)=>['skill','contract'].includes(item.type)&&!item.component&&item.status==='modified');
     if (conflicts.length) throw Object.assign(fail('workspace_customizations_pending','工作空间保留了本地定制，请确认保留当前定制后继续。'), {customizations:conflicts.map((item:any)=>({id:item.id,integrity:item.liveIntegrity}))});
-    const components = runtime.packageComponentsStatus(root).components.filter((item:any)=>['modified','missing','blocked','invalid'].includes(item.status));
+    const components = pendingGit ? [] : runtime.packageComponentsStatus(root).components.filter((item:any)=>['modified','missing','blocked','invalid'].includes(item.status));
     if (components.length) throw fail('workspace_components_pending',`部分工作内容尚未准备完成：${components.map((item:any)=>item.id).join('、')}。已有内容已保留，恢复后重试。`);
     const record = runtime.readWorkspaceRecord(root);
     const registered=runtime.listRegisteredWorkspaces().workspaces.some((entry:any)=>entry.rootPath===root&&entry.workspace?.id===record.workspace.id&&entry.registryScope!=='shared');
-    return { workspaceId: record.workspace.id, name: record.workspace.name, ...(registered?{}:{status:'removed'}) };
+    return { workspaceId: record.workspace.id, name: record.workspace.name,
+      ...(registered?{}:{status:'removed'}), ...(gitNotice ? {gitNotice, details:gitDetails} : {}), ...(gitHandoff ? {gitHandoff} : {}), ...(pendingGit ? {pendingGit} : {}) };
   }
   function start(input: any, after: Promise<void> = Promise.resolve(), resourceSet?: string) {
     if (!input || Object.keys(input).some(key => !['id','revision','name','keepCustomizations'].includes(key)) || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 160) throw fail('workspace_preparation_input_invalid', '请确认工作空间名称和目录。');
@@ -142,7 +173,9 @@ export function createWorkspacePreparation(runtime: any, options: { spawnProcess
           if (!current) throw fail('workspace_unregistered','目录已移除或身份已变化，未执行后台刷新。');
           runtime.assertWorkspaceManagementAccess(value.rootPath);
         }
-        const result = await prepareRoot(value.rootPath, value.workspaceId, value.name, input.keepCustomizations === true ? value.customizations || [] : [], true); if(result.status==='removed')throw fail('workspace_unregistered','此目录已从列表移除，已准备的内容会保留。'); write({ ...value, ...result, status: 'ready' }, value.revision); }
+        const {pendingGit, ...result} = await prepareRoot(value.rootPath, value.workspaceId, value.name, input.keepCustomizations === true ? value.customizations || [] : [], true);
+        if (result.status === 'removed') throw fail('workspace_unregistered','此目录已从列表移除，已准备的内容会保留。');
+        write({ ...value, ...result, snapshotPendingGit: pendingGit, status: 'ready' }, value.revision); }
       catch (error: any) { try { write({ ...value, status: 'failed', error: error.message, details: error.diagnostic || '', customizations: error.customizations || [] }, value.revision); } catch {} }
       finally { running.delete(value.id); resolve(); }
     })(); }));
@@ -165,7 +198,7 @@ export function createWorkspacePreparation(runtime: any, options: { spawnProcess
           runtime.assertWorkspaceManagementAccess(root);
           if (runtime.readComponentsManifestForWrite(root).components.some((item:any) => item.id === 'buildr-self-bootstrap' && item.enabled !== false && item.state !== 'uninstalled')) continue;
           const prior = store.list().find(item => item.rootPath === root && item.directoryIdentity === identity(root));
-          if (prior?.status === 'failed' && prior.resourceSet === target) continue;
+          if ((prior?.status === 'failed' || prior?.snapshotPendingGit) && prior.resourceSet === target) continue;
           if (prior?.status === 'preparing' && (running.has(prior.id) || alive(prior.ownerPid!))) continue;
           const selected = select(root);
           const launched = start({id:selected.id, revision:selected.revision, name:selected.name}, tail, target);
@@ -178,7 +211,14 @@ export function createWorkspacePreparation(runtime: any, options: { spawnProcess
     })().finally(() => { refreshBatch = undefined; });
     return refreshBatch;
   }
-  function prepareWorkspaceForOpen(id: string) {
+  type WorkspaceOpenResult = Omit<WorkspacePreparation, 'ownerPid' | 'directoryIdentity' | 'snapshotPendingGit'> | {
+    ready: true;
+    workspaceId: string;
+    resourceRefresh?: ReturnType<typeof refreshResourceProjection>;
+    gitHandoff?: SyncGitHandoff;
+  };
+
+  function prepareWorkspaceForOpen(id: string): WorkspaceOpenResult {
     const resolved = runtime.resolveRegisteredWorkspace(id);
     const entry = runtime.listRegisteredWorkspaces().workspaces.find((entry: any) => entry.workspace?.id === id);
     // Opening a shared workspace is navigation, not a transfer of management
@@ -187,18 +227,25 @@ export function createWorkspacePreparation(runtime: any, options: { spawnProcess
     const local = entry;
     if (!local) throw fail('workspace_management_channel_conflict', '此目录属于其他管理来源，不能从当前页面更新。');
     runtime.assertWorkspaceManagementAccess(resolved.rootPath);
-    const owned = store.list().find(item => item.rootPath === fs.realpathSync(resolved.rootPath) && item.directoryIdentity === identity(resolved.rootPath) && item.status === 'preparing');
+    const root = fs.realpathSync(resolved.rootPath);
+    const observedDirectory = identity(root);
+    const prior = store.list().find(item => item.rootPath === root && item.directoryIdentity === observedDirectory);
+    const owned = prior?.status === 'preparing' ? prior : undefined;
+    const handoff = prior?.gitHandoff?.workspace?.id === id ? { gitHandoff: prior.gitHandoff } : {};
     if (owned) {
       const observed = read(owned.id);
       if (observed.status === 'preparing') { const {ownerPid, directoryIdentity, ...preparation} = observed; return preparation; }
     }
     try {
-      const failed = store.list().find(item => item.rootPath === fs.realpathSync(resolved.rootPath) && item.directoryIdentity === identity(resolved.rootPath) && item.status === 'failed' && item.resourceSet === currentSharedResourceSet().id);
-      if (failed) { const {ownerPid, directoryIdentity, ...preparation} = failed; return preparation; }
+      if (prior?.status === 'failed' && prior.resourceSet === currentSharedResourceSet().id) {
+        const {ownerPid, directoryIdentity, ...preparation} = prior;
+        return preparation;
+      }
+      if (prior?.status === 'ready' && prior.snapshotPendingGit) return { ready:true as const, workspaceId:id, ...handoff };
       const adopted = readResourceAdoption(resolved.rootPath);
       if (adopted?.ready) {
         const refresh = refreshResourceProjection(resolved.rootPath);
-        if (refresh.status !== 'failed') return {ready:true, workspaceId:id, resourceRefresh:refresh};
+        if (refresh.status !== 'failed') return {ready:true, workspaceId:id, resourceRefresh:refresh, ...handoff};
         // A stale manifest can reference shared sources that no longer exist;
         // only a full preparation converges it, so opening falls through there.
       }
@@ -206,8 +253,6 @@ export function createWorkspacePreparation(runtime: any, options: { spawnProcess
     // A persisted failure must be reported, not silently retried: unattended
     // callers (registry refresh, page auto-open) would otherwise loop forever.
     // select() resets a known record to 'selected', so check the store first.
-    const root = fs.realpathSync(resolved.rootPath);
-    const prior = store.list().find((entry: WorkspacePreparation) => entry.rootPath === root && entry.directoryIdentity === identity(root));
     const launched = prior?.status === 'failed' ? read(prior.id)
       : (() => { const selected = select(root); return selected.status === 'preparing' ? selected : start({id:selected.id,revision:selected.revision,name:selected.name}); })();
     const { ownerPid, directoryIdentity, ...preparation } = launched;

@@ -1,0 +1,603 @@
+import { discussionTitle } from './assistant-discussion.ts';
+import { idleDeadline } from '../domain/assistant.ts';
+import { afterStop, finishCleanup, holdCleanup } from './assistant-cancel-cleanup.ts';
+import { blocksGoal } from '../domain/assistant.ts';
+import { randomUUID } from 'node:crypto';
+import type { ConversationView } from '@buildr-ai/buildr-harness';
+import type { Job } from './assistant-contract.ts';
+import { choice, diagnostic, requireThat } from './assistant-contract.ts';
+import { reviewGoal, type Host } from './assistant-goal-loop.ts';
+import { collect, onlyReleased, rememberRelease, reviewPageSize } from './assistant-receipts.ts';
+import type { AssistantStore } from '../persistence/assistant-store.ts';
+
+const finished = (status: string) => ['completed', 'failed', 'stopped'].includes(status);
+const active = (view: ConversationView) =>
+  [view.run, ...(view.retainedRuns ?? [])].some(
+    (run) => run && (!finished(run.status) || run.tools.some((tool) => tool.status !== 'completed')),
+  );
+function bound(job: Job, view: ConversationView) {
+  requireThat(
+    view.workspaceId === job.scope && (!job.conversation || job.conversation === view.id),
+    '执行对话归属不匹配。',
+    409,
+  );
+  return view;
+}
+function observe(job: Job, view: ConversationView) {
+  bound(job, view);
+  if (job.discussion) job.title = discussionTitle(job, view);
+  job.conversation = view.id;
+  job.revision = view.revision;
+  if (job.run !== view.run?.id) {
+    job.runRequests = undefined;
+    job.acceptedAction = undefined;
+    job.recheckRun = undefined;
+    job.missingSince = undefined;
+    job.result = undefined;
+    job.failures = 0;
+    job.goalSummary = undefined;
+    job.taskDelivery = undefined;
+    job.waitingFor = undefined;
+  }
+  job.run = view.run?.id;
+  if (job.cleanup) job.cleanup.observedTool ||= view.entries.some(e => e.runId === job.cleanup?.run && e.kind === 'tool');
+  job.requests = view.requests.map(request => {
+    if (request.kind !== 'question' || request.workspaceId !== job.scope || request.conversationId !== view.id) return request;
+    const prior = job.requests.find(r => r.id === request.id && r.runId === request.runId &&
+      r.generation === request.generation && r.participantId === request.participantId);
+    // Freeze at first observation: later activity may belong to another pending question.
+    if (prior) return { ...request, progress: prior.progress };
+    if (view.requests.filter(r => r.kind === 'question' && r.runId === request.runId).length !== 1) return request;
+    const entry = view.entries.findLast(e => e.runId === request.runId && !e.parentToolId && !e.subagent &&
+      !e.thinking && (e.kind === 'message' || e.role === 'user' || e.id?.startsWith('retired-question-')));
+    if (!entry || entry.role !== 'assistant' || entry.participantId !== request.participantId ||
+        entry.kind !== 'message' || entry.status === 'failed') return request;
+    const text = entry.text.trim();
+    if (!text.startsWith('决策背景：') || request.description?.includes(text) ||
+        (job.requests.some(r => r.runId === request.runId) && entry.sequence <= job.lastSequence)) return request;
+    return { ...request, progress: text.length > 360 ? text.slice(0, 360) + '…' : text };
+  });
+  job.links = view.taskLinks ?? [];
+  // A tool can mutate external state even if it did not report a file change.
+  job.changedFiles ||=
+    view.entries.some((e) => e.kind === 'tool' || e.presentedFiles?.length) || !!view.nextEntryCursor;
+
+  if (job.discussion) {
+    job.lastSequence = view.entries.at(-1)?.sequence ?? job.lastSequence;
+    // Questions belong to the live conversation, not the main chat cards.
+    job.requests = [];
+    return false;
+  }
+  const direct = view.entries.filter(
+    (e) =>
+      e.sequence > job.lastSequence &&
+      e.role === 'user' &&
+      e.kind === 'message' &&
+      !e.subagent &&
+      e.text !== job.prompt,
+  );
+  job.lastSequence = view.entries.at(-1)?.sequence ?? job.lastSequence;
+  if (direct.length) {
+    job.waitingFor = undefined;
+    job.taskDelivery = undefined;
+    (job.interventions ??= []).push(
+      ...direct.map((e) => ({ sequence: e.sequence, run: e.runId, recordedAt: e.createdAt, text: e.text })),
+    );
+    job.direct = [job.direct, ...direct.map((e) => e.text)].filter(Boolean).join('\n');
+  }
+  return direct.length > 0;
+}
+function receipt(store: AssistantStore, job: Job, view: ConversationView) {
+  if (job.cleanup) {
+    bound(job, view);
+    if (!view.run || view.run.id === job.cleanup.original) return holdCleanup(store,job,'未能核实清理轮次。');
+    job.cleanup.run = view.run.id;
+  }
+  observe(job, view);
+  job.acceptedAction = { kind: job.supplement ? 'supplement' : job.priorRequest ? 'continue' : 'start', run: job.run };
+  job.runRequests = [...new Set([...(job.runRequests ?? []), job.request])];
+  job.priorRequest = undefined;
+  job.priorSources = undefined;
+  job.priorAssignment = undefined;
+  job.phase = view.requests.length ? 'waiting' : 'running';
+  job.detail = job.discussion ? '讨论中' : view.requests[0]?.title || '已提交至执行对话，等待执行反馈。';
+  store.save(job);
+}
+async function reconcile(host: Host, job: Job) {
+  const {
+    port: { conversations: c },
+    store,
+  } = host;
+  const found = job.conversation
+    ? await c.lookupRequest(job.scope, job.conversation, job.request)
+    : await c.lookupDraft(job.scope, job.id, job.request);
+  if (!found.found || !found.conversation || ('accepted' in found && !found.accepted && job.supplement)) {
+    if (job.phase !== 'unknown') {
+      job.phase = 'unknown';
+      job.detail = '原请求是否送达仍未知；已保留现场，不重发。';
+      store.save(job, job.detail + ' 请在任务详情核对。', undefined, 'alert');
+    }
+    return;
+  }
+  if (job.cleanup && (!('runId' in found) || found.runId !== found.conversation.run?.id))
+    return holdCleanup(store,job,'清理请求与当前轮次不一致。');
+  receipt(store, job, found.conversation);
+}
+async function send(host: Host, job: Job) {
+  const {
+    goals,
+    store,
+    port,
+    port: { conversations: c },
+  } = host;
+  const model = choice((await port.catalog()).models, job.selection);
+  requireThat(job.selection.connection && host.scopes().includes(job.scope), '工作空间或执行组合不可用。');
+  const current = job.conversation ? bound(job, await c.read(job.scope, job.conversation)) : undefined;
+  if (current) {
+    if (job.cleanup) requireThat(!active(current) && current.revision === job.revision, '清理前原会话已变化。',409);
+    if (job.attempts > 0)
+      requireThat(current.revision === job.revision && !active(current), '复核后原执行已变化，未发送旧补办决定。', 409);
+    requireThat(
+      !current.requests.length && !current.pendingSend && current.run && current.run.status !== 'unknown',
+      '原对话有待答、排队或未知执行；本次未追加，请先核对。',
+    );
+    requireThat(
+      job.run === current.run.id && !current.entries.some((e) => e.sequence > job.lastSequence && e.role === 'user'),
+      '用户已直接介入执行或原轮已变化，未追加旧决定。',
+    );
+    requireThat(!active(current) || current.run.status === 'running', '还有未结束的工具或保留轮，未另开执行。');
+    job.supplement = current.run.status === 'running';
+    if (!job.supplement && job.priorRequest && !store.receipt(job, current.run.id)) {
+      // The prior run finished after planning. Reconsider, rather than sending a stale continuation.
+      job.phase = 'checking';
+      job.detail = '原轮已结束，先核对最新结果和补充要求。';
+      job.revision = current.revision;
+      await collect(host, job, current, current.run.id, true);
+      return;
+    }
+  }
+  const inbox = store.inbox();
+  if (job.cleanup) {
+    const source = inbox.events[0];
+    requireThat(goals.canArchiveSession(job.goal, job.conversation!, []), '原会话仍被其他目标使用，未清理。',409);
+    if (job.cleanup.message) {
+      requireThat(inbox.events.length === 1 && source?.id === job.cleanup.message && source.control && store.currentInput(source), '取消要求已变化。',409);
+      const peers = source.control.tasks.map(t => store.get(t.id));
+      if (peers.some(p => p.stopping) || peers.find(p => !p.cancelled)?.id !== job.id) return;
+    } else if (inbox.events.length) return;
+    requireThat(current, '未确认原会话。', 409);
+    const others = store.jobs().filter(other => other.id !== job.id && !other.cancelled && !other.archived && !other.replacedBy);
+    const links = job.cleanup.links;
+    const shared = links.filter(link =>
+      goals.related(link).tasks.some(t => t.id !== job.goal && ['active', 'todo'].includes(String(t.status))) ||
+      others.some(other => other.goal !== job.goal && other.links.some(k =>
+        k.taskId === link.taskId && k.workspaceId === link.workspaceId)));
+    if (shared.length) {
+      const goal = goals.read(job.goal);
+      requireThat(goal.revision === job.goalRevision && shared.length === links.length &&
+        (goal.formalTasks ?? []).every(t => shared.some(k => k.workspaceId === t.workspaceId && k.taskId === t.taskId)),
+        '共享与独占资源未能分开核实，已保留现场。', 409);
+      // Cancelling this assignment does not release another goal’s ownership.
+      job.cleanup.result = 'shared';
+      job.cancelled = true;
+      job.phase = 'cancelled';
+      job.detail = '已取消本任务。其他目标仍在使用关联工程任务，已保留共享工作树和改动。';
+      store.save(job, job.detail, inbox.stamp);
+      return;
+    }
+    requireThat(!others.some(other => other.links.some(l => links.some(k =>
+      k.taskId === l.taskId && k.workspaceId === l.workspaceId))), '关联工程任务仍被其他任务使用，已保留现场。', 409);
+  } else if (job.goal && blocksGoal(inbox.events, job.goal)) return;
+  requireThat(job.discussion || job.cleanup || !store.superseded(job, new Set(job.lifecycle?.coveredSources)), '本批之后收到新的相关要求，旧决定未派发，请按最新要求核对。');
+  const independent = !!job.discussion && !job.goal;
+  const goal = independent ? undefined : goals.read(job.goal);
+  requireThat(independent || (goal && goal.revision === job.goalRevision && goal.status === 'active' && goal.workspaceIds?.includes(job.scope)),
+    '目标或范围已变化，未派发旧要求。',
+  );
+  const draft = current ? undefined : await c.readDraft(job.scope, job.id);
+  requireThat(!draft?.images.length, '原草稿已有资料，需先核对。');
+  const refs = job.discussion?.attachments ?? (job.fileSource ? store.events([job.fileSource])[0]?.input?.attachmentIds : undefined);
+  const source = job.fileSource && !refs ? store.files(job.fileSource) : [];
+  const indexes = job.discussion?.attachments?.map((_,i) => i) ?? (job.fileSource ? (job.fileIndexes ?? source.map((_, i) => i)) : []);
+  job.phase = 'sending';
+  if (!store.save(job, undefined, independent ? undefined : inbox.stamp)) return;
+  job.version++;
+  const input = {
+    model: model.modelId,
+    modelAccountId: model.accountId,
+    modelAccountIdentity: model.accountIdentity,
+    serviceTier: job.selection.serviceTier,
+    reasoningEffort: job.selection.effort,
+    connectionId: job.selection.connection,
+    text: job.prompt,
+    clientRequestId: job.request,
+  };
+  let submitted = false;
+  try {
+    let revision = current?.revision;
+    let staged = draft;
+    const attachmentIds: string[] = [];
+    for (const i of indexes) {
+      const file = refs ? store.original(job.discussion ? `discussion:${job.id}` : job.fileSource!, refs[i]!) : source[i]!;
+      if (current) {
+        const added = await c.addAttachment(job.scope, current.id, { ...file, expectedRevision: revision! });
+        revision = added.revision;
+        attachmentIds.push(added.id);
+      } else {
+        staged = await c.addDraftImage(job.scope, job.id, { ...file, expectedRevision: staged!.revision });
+      }
+    }
+    const latest = store.get(job.id);
+    requireThat(
+      latest.version === job.version &&
+        (independent || store.inbox().stamp === inbox.stamp) &&
+        (independent || goals.read(job.goal).revision === job.goalRevision) &&
+        host.scopes().includes(job.scope),
+      '发送前现场或要求已变化，未继续派发。',
+    );
+    submitted = true;
+    if (!current) {
+      const result = await c.startDraft(job.scope, job.id, {
+        ...input,
+        assistantManaged: true,
+        permissionMode: 'full-access',
+        expectedDraftRevision: staged!.revision,
+        attachmentIds: staged!.images.map((i) => i.id),
+      });
+      receipt(store, job, result.conversation);
+    } else if (job.supplement) {
+      const { id: runId, participantId, generation } = current.run!;
+      const result = await c.supplement(job.scope, current.id, {
+        runId,
+        participantId,
+        generation,
+        sameRunOnly: true,
+        text: job.prompt,
+        clientRequestId: job.request,
+        attachmentIds,
+      });
+      if (result.delivery === 'rejected') {
+        submitted = false;
+        requireThat(false, '原执行不接受追加；请在任务中核对，未另开一轮。');
+      }
+      requireThat(result.delivery === 'accepted', '原执行追加结果待核对。', 503);
+      receipt(store, job, result.conversation);
+    } else {
+      const result = await c.send(job.scope, current.id, {
+        ...input,
+        permissionMode: current.run?.permissionMode ?? 'full-access',
+        expectedRevision: revision!,
+        attachmentIds,
+      });
+      receipt(store, job, result.conversation);
+    }
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    job.phase = submitted && !(status && status >= 400 && status < 500) ? 'unknown' : 'blocked';
+    job.detail = diagnostic(error) + (job.phase === 'unknown' ? ' 原请求待核对，不自动重发。' : ' 已保留输入。');
+    store.save(job, (job.phase === 'unknown' ? '请核对原请求，勿重复提交。' : '未能开始执行，请核对任务设置。') + job.detail, undefined, 'alert');
+  }
+}
+function report(store: AssistantStore, job: Job, text: string) {
+  job.detail = text;
+  job.phase = 'blocked';
+  job.checkedRun = job.run;
+  store.save(job, text + ' 请在任务详情核对原执行。', undefined, 'alert');
+}
+/** Completion is a user decision. Only project a goal delivery if every
+ * sibling has delivered and the original target has not been edited. */
+function closeout(host: Host, job: Job, view: ConversationView) {
+  const { goals, store } = host;
+  if (
+    job.phase !== 'delivered' ||
+    job.closeout === 'manual' ||
+    (job.closeout === 'recorded' && (job.idleReview || Date.now() < idleDeadline(job)))
+  )
+    return;
+  const siblings = store
+    .jobs()
+    .filter((item) => item.goal === job.goal && !item.archived && !item.replacedBy && !item.cancelled);
+  if (
+    !siblings.every((item) => item.phase === 'delivered' && !item.paused && !item.stopping) ||
+    blocksGoal(store.inbox().events, job.goal)
+  )
+    return;
+  // A pause can end, or the last outstanding job can disappear, without a new receipt.
+  // Never infer a goal verdict from the remaining task deliveries.
+  const partial = siblings.find((s) => s.taskDelivery);
+  if (partial) {
+    if (partial.id === job.id) {
+      job.phase = 'checking';
+      job.checkedRun = undefined;
+      store.save(job);
+    }
+    return;
+  }
+  const goal = goals.read(job.goal);
+  if (job.closeout === 'recorded') {
+    if (goal.delivery !== 'idle' || goal.attention) return;
+    if (
+      job.idleReview ||
+      Date.now() < idleDeadline(job) ||
+      job.closedRevision !== goal.revision ||
+      goal.status !== 'active' ||
+      view.run?.status !== 'completed' ||
+      view.retainedRuns?.length
+    )
+      return;
+    if (
+      siblings[0]?.id !== job.id ||
+      siblings.some(
+        (j) =>
+          j.closeout !== 'recorded' ||
+          j.closedRevision !== goal.revision ||
+          j.idleReview ||
+          Date.now() < idleDeadline(j) ||
+          store.superseded(j),
+      )
+    )
+      return;
+    const inbox = store.inbox();
+    if (blocksGoal(inbox.events, job.goal)) return;
+    const id = randomUUID();
+    store.settle(
+      inbox.stamp,
+      siblings,
+      siblings.map((j) => ({
+        ...j,
+        idleReview: true,
+        goalRevision: goal.revision,
+        lifecycle: { id, mode: 'idle', run: j.run },
+        phase: 'checking',
+        checkedRun: undefined,
+        closeout: undefined,
+      })),
+      { goal: goal.id, task: job.id, role: 'notice', text: '已静置满 24 小时，正在复核归档条件。' },
+    );
+    return;
+  }
+  if (store.lane === 'execution') {
+    // One revision-checked settlement for the whole reviewed roster. A stale
+    // worker may not overwrite another task's delivery or user intervention.
+    if (siblings.find(j=>j.id===job.id)?.version!==job.version) return;
+    const inbox=store.inbox();
+    if (blocksGoal(inbox.events,goal.id)) return;
+    const prior=siblings.some(j=>j.closeout==='recorded' && j.closedRevision===goal.revision);
+    const changes=siblings.filter(j=>j.closeout!=='recorded' || j.closedRevision!==goal.revision).map(j=>({...j}));
+    const reason=goal.status!=='active' ? '目标已结束' : goal.attention?.kind==='decision' ? '仍有待决定事项' :
+      !prior && changes.some(j=>j.goalRevision!==goal.revision) ? '目标版本已更新' : undefined;
+    const note={role:'notice' as const,goal:goal.id,task:job.id};
+    if(reason){
+      store.settle(inbox.stamp,siblings,changes.map(j=>({...j,closeout:'manual' as const})),
+        {...note,visible:true,text:`「${goal.title}」${reason}，已保留交付证据，请核对目标。`});
+      return;
+    }
+    const progress=job.goalSummary??job.detail??'';
+    const updateProgress=!!progress && progress!==goal.progress && (!goal.progress || siblings.some(j=>j.progressRevision===goal.revision));
+    const acceptance=goal.attention?.kind==='acceptance';
+    try {
+      store.settle(inbox.stamp,siblings,changes,{...note,text:''},()=>{
+        const saved=prior || (acceptance && !updateProgress) ? goal : goals.update(goal.id,{
+          expectedRevision:goal.revision,
+          ...(!job.delivery && !acceptance?{attention:{kind:'acceptance',reason:'相关执行任务已交付，请核对证据后验收。'}}:{}),
+          ...(updateProgress?{progress}:{}),
+        },acceptance?undefined:job.delivery,job.goalSummary?job.summaryMessage:undefined);
+        const idleSince = !acceptance && job.delivery === 'idle' ? Date.now() : undefined;
+        for(const change of changes){
+          change.idleSince = idleSince;
+          change.closeout='recorded';change.closedRevision=saved.revision;
+          if(acceptance)change.delivery=undefined;
+          if(updateProgress || change.progressRevision===goal.revision)change.progressRevision=saved.revision;
+        }
+      });
+    } catch(error){
+      const attempts=Math.max(...siblings.map(j=>j.closings))+1;
+      const manual=attempts>=3;
+      store.settle(inbox.stamp,siblings,changes.map(j=>({...j,closings:attempts,...(manual?{closeout:'manual' as const}:{})})),
+        {...note,visible:manual,text:manual?`「${goal.title}」三次收尾登记未完成，已保留成果。${diagnostic(error)}`:''});
+    }
+    return;
+  }
+  const reason = '相关执行任务已交付，请核对证据后验收。';
+  const combined = job.goalSummary ?? job.detail ?? '';
+  const prior = siblings.find((s) => s.closedRevision === goal.revision && s.closeout === 'recorded');
+  if (goal.status !== 'active' || (!prior && (goal.revision !== job.goalRevision || goal.attention))) {
+    job.closeout = 'manual';
+    store.save(job, '目标已变化或已有待处理事项，保留原记录，请核对本次交付。', undefined, 'alert');
+    return;
+  }
+  const manageProgress = !goal.progress || siblings.some((s) => s.progressRevision === goal.revision);
+  try {
+    const saved = prior
+      ? goal
+      : goals.update(goal.id, {
+          expectedRevision: goal.revision,
+          ...(!job.delivery ? { attention: { kind: 'acceptance', reason } } : {}),
+          ...(manageProgress ? { progress: combined } : {}),
+        }, job.delivery, job.goalSummary ? job.summaryMessage : undefined);
+    job.idleSince = job.delivery === 'idle' ? Date.now() : undefined;
+    job.closeout = 'recorded';
+    job.closedRevision = saved.revision;
+    if (manageProgress) job.progressRevision = saved.revision;
+    store.save(job);
+  } catch (error) {
+    job.closings++;
+    if (job.closings >= 3) {
+      job.closeout = 'manual';
+      store.save(job, `三次收尾登记未完成，交付仍可查，未代替验收。请核对目标状态。${diagnostic(error)}`, undefined, 'alert');
+    } else store.save(job);
+  }
+}
+// Older releases marked the run checked but left only a hidden failure notice.
+// Recover only this terminal failure, never intentionally silent intermediate work.
+function recoverReport(host: Host, job: Job) {
+  const { store, goals } = host;
+  if (!job.run || job.priorRequest || job.lastReport?.run === job.run ||
+      !job.detail?.startsWith('已停止自动跟进。') || job.taskDelivery?.run === job.run) return;
+  const inbox = store.inbox();
+  if (blocksGoal(inbox.events, job.goal)) return;
+  const goal = goals.read(job.goal);
+  if (goal.status !== 'active' || !goal.workspaceIds?.includes(job.scope) || !host.scopes().includes(job.scope)) return;
+  const r = store.receipt(job, job.run);
+  if (!r || r.status !== 'completed' || !r.final.trim() || r.goal !== job.goal || r.scope !== job.scope ||
+      r.run !== job.run || r.task !== job.id || r.conversation !== job.conversation || !r.requests.includes(job.request)) return;
+  const roster = store.jobs().filter(j => j.goal === job.goal && !j.archived && !j.cancelled && !j.replacedBy);
+  if (!roster.some(j => j.id === job.id && j.version === job.version)) return;
+  if (store.reportHistory(goal.id, [job.id]).some(h => h.run === r.run && h.conversation === r.conversation)) return;
+  const detail = '暂时无法整理答复。可在任务详情查看原回报，核对后重新复核。';
+  store.settle(inbox.stamp, roster, [{ ...job, detail }], {
+    task: job.id, goal: job.goal, role: 'notice', visible: true, text: detail,
+  });
+}
+export async function advance(host: Host, job: Job, review = reviewGoal) {
+  const { store, port } = host;
+  try {
+    if (job.archived || job.paused || job.cancelled || job.replacedBy) return;
+    if (job.cleanup && job.phase === 'blocked') return;
+    if (job.phase === 'sending' || job.phase === 'unknown') return await reconcile(host, job);
+    if (job.phase === 'queued') return await send(host, job);
+    if (!job.conversation) return;
+    const view = bound(
+      job,
+      await port.conversations.read(job.scope, job.conversation, { limit: reviewPageSize, compactTools: true }),
+    );
+    // A busy thread may have produced more than one page since the last poll.
+    // Only backfill the gap when we actually missed a range.
+    if (view.nextEntryCursor && (view.entries[0]?.sequence ?? 0) > job.lastSequence + 1) {
+      const complete = bound(job, await port.conversations.read(job.scope, job.conversation, { compactTools: true }));
+      if (complete.revision !== view.revision) return;
+      view.entries = complete.entries;
+    }
+    // The read can have crossed the start of a sibling's archive writes.
+    if (host.deferObservation?.(job)) return;
+    const run = view.run;
+    if (!run) return;
+    if (job.cleanup) {
+      if (run.id !== job.cleanup.run) return holdCleanup(store,job,'原执行已变化。');
+      const changed = job.revision !== view.revision;
+      observe(job,view);
+      if (!active(view) && !view.requests.length && !view.pendingSend) return await finishCleanup(host,job,view);
+      if (changed) {
+        job.phase = view.requests.length ? 'waiting' : 'running';
+        job.detail = view.requests[0]?.title || '正在核对取消收尾。';
+        store.save(job);
+      }
+      return;
+    }
+    if (job.discussion && !job.stopping) {
+      const phase = active(view) || view.pendingSend || view.requests.length ? 'running' : 'restored';
+      if (job.revision !== view.revision || job.phase !== phase || job.title !== discussionTitle(job, view)) {
+        observe(job, view);
+        job.phase = phase;
+        job.detail = job.discussion.handedOff ? '已交办，后续进展在主聊反馈。' :
+          view.requests.length ? '讨论中有待答请求' : phase === 'running' ? '讨论中' : '可继续讨论';
+        store.save(job);
+      }
+      return;
+    }
+    if (!job.stopping && !active(view)) {
+      // A user can complete several runs in the task before the next poll. Only
+      // use entry IDs to locate an original final reply; never infer acceptance.
+      const skipped = new Set([
+        job.run,
+        ...view.entries
+          .filter((e) => e.sequence > job.lastSequence && e.role === 'assistant' && !e.subagent && e.kind === 'message')
+          .map((e) => e.runId),
+      ]);
+      for (const id of skipped) {
+        if (id && id !== run.id && (await collect(host, job, view, id, true))) return;
+      }
+    }
+    // A sibling may be reviewing this receipt. Don't churn its job version
+    // under that reviewer; it will adopt the released revision at settlement.
+    const release = store.lane === 'execution' && job.phase === 'checking' && onlyReleased(job, view);
+    const changed = view.revision !== job.revision && !release;
+    const previousRun = job.run;
+    const direct = observe(job, view);
+    if (job.stopping && (previousRun !== run.id || direct)) {
+      job.stopping = undefined;
+      job.stopContext = undefined;
+      return report(store,job,'停止期间执行已变化，未清理。');
+    }
+    if (direct && job.lifecycle) job.lifecycle = undefined;
+    if (direct || run.id !== job.checkedRun) {
+      if (job.closedRevision && job.delivery && !job.lifecycle && (direct || run.id !== previousRun)) {
+        const goal = host.goals.read(job.goal);
+        if (goal.revision === job.closedRevision && goal.delivery) {
+          const resumed = host.goals.update(job.goal, { expectedRevision: goal.revision, status: 'active' });
+          if (job.progressRevision === goal.revision) job.progressRevision = resumed.revision;
+          job.goalRevision = resumed.revision;
+        }
+      }
+      job.delivery = undefined;
+      job.closeout = undefined;
+      job.closedRevision = undefined;
+      job.idleReview = false;
+    }
+    if (job.stopping) {
+      if (!active(view) && !view.requests.length && !view.pendingSend) {
+        afterStop(store, host.goals, job, view);
+      } else if (changed) {
+        job.detail = '停止尚未确认，将继续核对原执行，不重发。';
+        store.save(job);
+      }
+      return;
+    }
+    if (view.requests.length || view.pendingSend || active(view)) {
+      const detail =
+        view.requests[0]?.title ||
+        view.pendingSend?.reason ||
+        run.diagnostic ||
+        (run.status === 'unknown' ? '执行结果未知，等待核对，不重发。' : '执行中');
+      const phase = view.requests.length || view.pendingSend || run.status === 'unknown' ? 'waiting' : 'running';
+      if (changed || job.phase !== phase || job.detail !== detail) {
+        const uncertain = run.status === 'unknown' && !view.requests.length && job.detail !== detail;
+        const notify = uncertain ? `执行结果未确认，请核对任务，勿重复提交。${run.diagnostic ?? ''}` : direct
+          ? `执行对话有新要求：${job.direct}`
+          : phase === 'waiting' && !view.requests.length && job.detail !== detail
+            ? detail
+            : undefined;
+        job.phase = phase;
+        job.detail = detail;
+        job.idleReview = false;
+        store.save(job, notify, undefined, uncertain ? 'alert' : undefined);
+      }
+      return;
+    }
+    if (job.checkedRun === run.id && !direct && !['running', 'waiting'].includes(job.phase)) {
+      if (changed) {
+        job.idleReview = false;
+        store.save(job);
+      } else if (job.phase === 'blocked' && run.status === 'completed' && run.accepted) recoverReport(host, job);
+      else closeout(host, job, view);
+      return;
+    }
+    if (run.status === 'stopped') return report(store, job, '原执行已停止，未自动继续。');
+    if (job.missingSince && !changed && Date.now() - job.updated < 30000) return;
+    if (!store.receipt(job, run.id)) {
+      await collect(host, job, view, run.id, !!job.priorRequest);
+      return;
+    }
+    if (direct || job.phase !== 'checking' || changed) {
+      if (store.lane === 'execution') rememberRelease(job, view);
+      job.phase = 'checking';
+      job.detail = '正在核对实际结果';
+      job.checkedRun = undefined;
+      store.save(job, direct ? `执行对话有新要求：${job.direct}` : undefined);
+      return;
+    }
+    await review(host, job);
+  } catch (error) {
+    if (host.deferObservation?.(job)) return;
+    if (store.get(job.id).version !== job.version) return;
+    const text = diagnostic(error);
+    if (job.cleanup && !['sending','unknown','queued'].includes(job.phase) && ++job.failures >= 3)
+      return holdCleanup(store,job,text);
+    if (job.phase === 'queued') return report(store, job, text);
+    if (job.detail !== text || job.cleanup) {
+      const changed = job.detail !== text;
+      job.detail = text;
+      store.save(job, changed ? text : undefined);
+    }
+  }
+}

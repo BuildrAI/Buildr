@@ -426,3 +426,11 @@ export async function shutdownDaemon(){fs.writeFileSync(${JSON.stringify(receipt
   await rpc.call('close',{});assert.equal(await readFile(receipt,'utf8'),'closed');
  }finally{await rpc.close();await rm(root,{recursive:true,force:true});}
 });
+
+test('Qoder reports a failed native child even without summary or output',async()=>{
+  const f=await fixture();try{
+    const round=await f.send('child-error-empty');
+    const result=round.events.findLast(e=>e.type==='item'&&e.item.id==='background-tool');
+    assert.equal(result?.type,'item');assert.equal(result.item.status,'failed');assert.match(result.item.text,/失败/);
+  }finally{await f.close();}
+});

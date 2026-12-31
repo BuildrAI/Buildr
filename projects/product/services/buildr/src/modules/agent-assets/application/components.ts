@@ -692,7 +692,7 @@ export function registerDomainsComponents(dependencies: ComponentsDependencies) 
         // runtime layout or live projections are mistaken for orphans.
         const declaredPath = skill.runtimePath ?? skill.path ?? skill.id;
         declared.add(normalizeRelativePathForBuildr(declaredPath, `Skill runtime path must stay inside skills root: ${declaredPath}`));
-        if (adapter.traits.skills.root === '.agents') {
+        if (adapter.traits.skills.root === '.agents' || adapter.id === 'claude-code') {
           declared.add(skill.id);
           for (const legacyPath of skill.legacyRuntimePaths || []) declared.add(legacyPath);
         }

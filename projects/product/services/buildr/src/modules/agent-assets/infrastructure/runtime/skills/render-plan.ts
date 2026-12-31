@@ -12,6 +12,7 @@ import { FRONTMATTER_BOUNDARY, MANAGED_PREFIX, SKILL_CONTRIBUTION_MARKER, resolv
 import { capabilityBindingsForSkill, resolveSkillCapabilityGraph } from '../../../persistence/capability-graph-repository.ts';
 import { resolvePackageAgentSkill, resolveSkills } from './sources.ts';
 import {
+  assertSkillProjectionReceiptFiles,
   buildCompanionWrite,
   buildSkillProjectionReceipt,
   enumerateSkillSourceFiles,
@@ -77,7 +78,9 @@ function capabilityBindingBlock(skill: any): any  {
   lines.push(`Consumer readiness: \`${consumer.readiness}\`${consumer.reason ? ` (reason: \`${consumer.reason}\`)` : ''}. \`ready\` 只表示结构可路由。`, '');
   for (const dependency of consumer.dependencies) {
     const selected = dependency.selectedProvider;
-    const providerPath = selected ? `${getRuntimeAdapterFor(skill.runtime, skill.adapterId).traits.skills.root}/skills/${selected.runtimePath}/SKILL.md` : 'unresolved';
+    const claude = skill.adapterId === 'claude-code';
+    const root = claude ? '.agents' : getRuntimeAdapterFor(skill.runtime, skill.adapterId).traits.skills.root;
+    const providerPath = selected ? `${root}/skills/${claude ? selected.id : selected.runtimePath}/SKILL.md` : 'unresolved';
     lines.push(`- \`${dependency.capability}@${dependency.version}\` — mode \`${dependency.mode}\`, readiness \`${dependency.readiness}\`, reason \`${dependency.reason || 'none'}\``);
     lines.push(`  - contract: \`${dependency.contract?.contractPath || 'unresolved'}\``);
     lines.push(`  - provider: \`${selected?.id || 'none'}\` → \`${providerPath}\` (scope \`${selected?.scope || 'unresolved'}\`)`);
@@ -92,7 +95,7 @@ function capabilityBindingBlock(skill: any): any  {
   return lines.join('\n');
 }
 
-function capabilityBindingReceipt(consumer: any): any  {
+function capabilityBindingReceipt(consumer: any, claudeLinks = false): any  {
   if (!consumer) return null;
   return {
     consumer: consumer.consumer,
@@ -114,7 +117,7 @@ function capabilityBindingReceipt(consumer: any): any  {
       selectedProvider: dependency.selectedProvider ? {
         id: dependency.selectedProvider.id,
         scope: dependency.selectedProvider.scope,
-        runtimePath: dependency.selectedProvider.runtimePath,
+        runtimePath: claudeLinks ? dependency.selectedProvider.id : dependency.selectedProvider.runtimePath,
       } : null,
       provenance: dependency.provenance,
     })),
@@ -243,11 +246,11 @@ function digestInventory(writes: any, source: any = false): any  {
   return sha256Integrity(Buffer.from(JSON.stringify(inventory), 'utf8'));
 }
 
-function buildSkillFileWrites(repoRoot: any, targetRoot: any, skill: any, runtime: any): any  {
+function buildSkillFileWrites(repoRoot: any, targetRoot: any, skill: any, runtime: any, storageAdapterId = skill.adapterId): any  {
   const runtimeSkill = { ...skill, runtime };
-  const runtimePath = runtimeSkillPath(skill, runtime, skill.adapterId);
+  const runtimePath = runtimeSkillPath(skill, runtime, storageAdapterId);
   const source = projectionSource(skill);
-  const targetDir = buildRuntimeSkillDirectory(targetRoot, skill, runtime);
+  const targetDir = buildRuntimeSkillDirectory(targetRoot, { ...skill, adapterId: storageAdapterId }, runtime);
   const sourceFiles = skill.sourceDir ? enumerateSkillSourceFiles(skill.sourceDir) : [];
   const sourceEntry = sourceFiles.find((file: any) => file.relativePath === 'SKILL.md');
   const rawSource = skill.sourceContent ?? fs.readFileSync(skill.sourceFile, 'utf8');
@@ -305,6 +308,19 @@ function receiptManaged(content: any): any  {
   }
 }
 
+function claudeLinkReceiptRoot(root: string, destination: string): string {
+  return path.join(root, '.buildr', 'agent-runtime', destination, 'claude-code', 'skill-links');
+}
+
+function claudeLinkReceipt(root: string, destination: string, skillId: string): string {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(skillId)) throw new Error(`Invalid Claude Skill link id: ${skillId}`);
+  return path.join(claudeLinkReceiptRoot(root, destination), `${skillId}.json`);
+}
+
+function claudeLinkReceiptContent(skillId: string): string {
+  return JSON.stringify({ schemaVersion: 'buildr.claude-skill-link/v1', skillId }) + '\n';
+}
+
 export function buildSkillRenderPlan(repoRoot: any, targetRoot: any, skills: any, runtime: any, options: any = {}): any  {
   const adapter = getRuntimeAdapterFor(runtime, options.adapterId);
   const byTarget: any = new Map();
@@ -312,11 +328,16 @@ export function buildSkillRenderPlan(repoRoot: any, targetRoot: any, skills: any
   const removals: any[] = [];
   const conflicts: any[] = [];
   const destination = options.destination || 'workspace';
-  const primaryRoot = adapter.traits.skills.root;
-  const roots = destination === 'workspace'
+  const claudeLinks = adapter.id === 'claude-code';
+  const links: any[] = [];
+  const primaryRoot = claudeLinks ? '.agents' : adapter.traits.skills.root;
+  const roots = claudeLinks ? [primaryRoot] : destination === 'workspace'
     ? (adapter.traits.skills.destinations?.workspace?.roots || [primaryRoot])
     : [adapter.traits.skills.destinations?.user?.root || primaryRoot];
   const receiptsByRoot = new Map(roots.map((root: any) => [root, listSkillProjectionOwnershipReceipts({ targetRoot, runtimeRoot: root, destination, adapterId: adapter.id })]));
+  const claudeReceipts = claudeLinks && skills.length
+    ? listSkillProjectionOwnershipReceipts({ targetRoot, runtimeRoot: '.claude', destination, adapterId: adapter.id })
+    : [];
   for (const sourceSkill of skills) {
     const skill = { ...sourceSkill, runtime, adapterId: adapter.id };
     const runtimeSkill = skill;
@@ -334,7 +355,7 @@ export function buildSkillRenderPlan(repoRoot: any, targetRoot: any, skills: any
       }
       continue;
     }
-    const projection = buildSkillFileWrites(repoRoot, targetRoot, skill, runtime);
+    const projection = buildSkillFileWrites(repoRoot, targetRoot, skill, runtime, claudeLinks ? 'agents-standard' : adapter.id);
     const existing = byRuntimePath.get(projection.runtimePath);
     if (!existing) {
       byRuntimePath.set(projection.runtimePath, { ...projection, skill, sources: [projection.source] });
@@ -356,6 +377,57 @@ export function buildSkillRenderPlan(repoRoot: any, targetRoot: any, skills: any
   }
 
   for (const projection of byRuntimePath.values()) {
+    if (claudeLinks) {
+      const targetFile = path.join(targetRoot, '.claude', 'skills', projection.runtimePath);
+      const legacyByDirectory = new Map<string, any>();
+      const legacyEntries = claudeReceipts.filter((entry) => entry.receipt.skillId === projection.skill.id);
+      for (const entry of legacyEntries) {
+        const receipt = entry.receipt;
+        if (receipt.assetIdentity !== (projection.skill.assetIdentity || `product:${projection.skill.id}`)
+          || receipt.sourceIdentity !== (projection.skill.sourceIdentity || `product:${projection.skill.displaySource || projection.skill.id}`)
+          || (destination === 'user' && receipt.sourceWorkspaceId !== projection.skill.workspaceId)) {
+          throw new Error(`Claude Skill projection ownership identity conflict: ${entry.file}`);
+        }
+        assertSkillProjectionReceiptFiles({ targetRoot, ...entry, receiptFile: entry.file });
+        legacyByDirectory.set(entry.targetDir, entry);
+        removals.push({
+          targetFile: entry.file,
+          expectedIntegrity: sha256Integrity(fs.readFileSync(entry.file)),
+          kind: 'legacy-skill-projection-ownership-receipt',
+          skillId: projection.skill.id,
+          removeLast: true,
+        });
+      }
+      for (const entry of legacyByDirectory.values()) {
+        if (entry.targetDir === targetFile) continue;
+        for (const file of entry.receipt.files) removals.push({
+          targetFile: path.join(entry.targetDir, ...file.path.split('/')),
+          expectedIntegrity: file.integrity,
+          expectedExecutable: file.executable,
+          pruneEmptyRoot: entry.targetDir,
+          kind: 'legacy-skill-projection-file',
+          skillId: projection.skill.id,
+          removeLast: true,
+        });
+      }
+      const receiptFile = claudeLinkReceipt(targetRoot, destination, projection.skill.id);
+      const observedState = observeWriteTarget(targetRoot, receiptFile);
+      const receiptContent = claudeLinkReceiptContent(projection.skill.id);
+      const receiptIntegrity = sha256Integrity(Buffer.from(receiptContent));
+      addWrite(byTarget, {
+        targetFile: receiptFile, content: receiptContent, skillId: projection.skill.id,
+        source: projection.source, kind: 'claude-skill-link-receipt', commitLast: true,
+        strictOwnership: true, observedState, previousIntegrity: receiptIntegrity,
+      }, conflicts);
+      const previous = legacyByDirectory.get(targetFile);
+      links.push({
+        targetFile,
+        sourceDir: projection.targetDir,
+        skillId: projection.skill.id,
+        previousReceipt: previous?.receipt ?? null,
+        previousReceiptFile: previous?.file ?? null,
+      });
+    }
     for (const root of roots) {
       const rootTargetDir = path.join(targetRoot, root, 'skills', ...projection.runtimePath.split('/'));
       const scope = root === primaryRoot ? projection : {
@@ -422,7 +494,7 @@ export function buildSkillRenderPlan(repoRoot: any, targetRoot: any, skills: any
         sourceWorkspaceId: projection.skill.workspaceId || options.sourceWorkspaceId || sha256Integrity(Buffer.from(path.resolve(repoRoot), 'utf8')),
         sourceDigest: digestInventory(scope.writes, true),
         renderDigest: digestInventory(scope.writes),
-        capabilityBindings: capabilityBindingReceipt(projection.skill.capabilityBindings),
+        capabilityBindings: capabilityBindingReceipt(projection.skill.capabilityBindings, claudeLinks),
         sources: projection.sources,
         files: inventory,
       });
@@ -488,11 +560,36 @@ export function buildSkillRenderPlan(repoRoot: any, targetRoot: any, skills: any
     }
   }
 
+  if (claudeLinks && options.pruneClaudeLinks) {
+    const receiptRoot = claudeLinkReceiptRoot(targetRoot, destination);
+    assertRuntimeTargetPath(targetRoot, receiptRoot, 'Claude Skill link receipt directory');
+    if (fs.existsSync(receiptRoot)) for (const name of fs.readdirSync(receiptRoot)) {
+      if (!name.endsWith('.json')) continue;
+      const skillId = name.slice(0, -5);
+      if (skillId === 'buildr' || byRuntimePath.has(skillId)
+        || (typeof options.pruneClaudeLinks === 'string' && options.pruneClaudeLinks !== skillId)) continue;
+      const receiptFile = claudeLinkReceipt(targetRoot, destination, skillId);
+      const current = observeWriteTarget(targetRoot, receiptFile);
+      const expectedIntegrity = sha256Integrity(Buffer.from(claudeLinkReceiptContent(skillId)));
+      if (!current.exists) continue;
+      if (current.integrity !== expectedIntegrity) throw new Error(`Claude Skill link receipt changed: ${receiptFile}`);
+      links.push({
+        targetFile: path.join(targetRoot, '.claude', 'skills', skillId),
+        sourceDir: path.join(targetRoot, '.agents', 'skills', skillId),
+        skillId, remove: true,
+      });
+      removals.push({
+        targetFile: receiptFile, expectedIntegrity, kind: 'claude-skill-link-receipt', skillId, removeLast: true,
+      });
+    }
+  }
+
   if (Array.isArray(options.conflicts)) options.conflicts.push(...conflicts);
   if (conflicts.length && options.deferConflicts !== true) throw new Error(`运行时写入冲突：\n- ${conflicts.sort().join('\n- ')}`);
   return {
     runtime,
     adapterId: adapter.id,
+    links,
     writes: [...byTarget.values()].sort((left: any, right: any) => left.targetFile.localeCompare(right.targetFile)),
     removals: removals.sort((left: any, right: any) => left.targetFile.localeCompare(right.targetFile)),
   };
@@ -506,11 +603,12 @@ export function applySkillRenderPlan(plan: any, targetRoot: any): any  {
     targetRoot,
     scope: '.',
     writes: plan.writes,
+    skillLinks: plan.links,
     removals: plan.removals,
     capabilityEvidence: REQUIRED_RENDER_CAPABILITIES.map((capability: any) => ({ capability, supported: true, adapterId: plan.adapterId || getRuntimeAdapterFor(plan.runtime).id })),
   });
   reconcileRuntimePlan(runtimePlan);
-  return [...plan.writes.map((item: any) => item.targetFile), ...plan.removals.map((item: any) => item.targetFile)];
+  return [...plan.writes.map((item: any) => item.targetFile), ...plan.links.map((item: any) => item.targetFile), ...plan.removals.map((item: any) => item.targetFile)];
 }
 
 function renderSkill(repoRoot: any, targetRoot: any, skill: any, runtime: any = 'claude-code'): any  {

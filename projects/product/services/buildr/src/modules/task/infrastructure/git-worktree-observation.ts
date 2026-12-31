@@ -35,18 +35,28 @@ export function assertLiteralWorktreePath(value: string): void {
   }
 }
 
-export function assertObservedCheckoutSet(observed: GitWorktreeObservedCheckout[], repositories: Repository[]): string {
+export function assertObservedCheckoutSet(observed: GitWorktreeObservedCheckout[], repositories: Repository[], workspaceRoot: string): { groupRoot: string; external: boolean } {
   if (observed.length !== repositories.length) fail('当前对象必须精确包含全部选定的独立仓库。');
   const paths = new Set<string>();
+  let external = false;
   let groupRoot: string | null = null;
   for (const item of observed) {
     assertLiteralWorktreePath(item.sourceRepository);
     assertLiteralWorktreePath(item.checkoutPath);
     const expected = repositories.find((entry) => entry.selector === item.selector);
     if (!expected || !sameFilesystemPath(expected.sourceRepository, item.sourceRepository)) fail(`来源与当前声明不符：${item.selector}`);
+    // Prefer the full group even for one reported member: siblings may be missing.
     let candidateRoot = item.checkoutPath;
-    if (expected.sourcePath !== '.') for (const _part of expected.sourcePath.split('/')) candidateRoot = path.dirname(candidateRoot);
-    if (item.checkoutPath !== path.resolve(candidateRoot, expected.sourcePath) || (groupRoot !== null && candidateRoot !== groupRoot)) fail(`嵌套路径与当前来源不符：${item.selector}`);
+    if (expected.sourcePath !== '.') {
+      for (const _part of expected.sourcePath.split('/')) candidateRoot = path.dirname(candidateRoot);
+      if (item.checkoutPath !== path.resolve(candidateRoot, expected.sourcePath)) {
+        if (observed.length !== 1) fail(`嵌套路径与当前来源不符：${item.selector}`);
+        candidateRoot = item.checkoutPath;
+        // Only the existing direct layout has legacy combined cleanup semantics.
+        external = path.dirname(item.checkoutPath) !== path.join(workspaceRoot, '.worktrees');
+      }
+    }
+    if (groupRoot !== null && candidateRoot !== groupRoot) fail(`嵌套路径与当前来源不符：${item.selector}`);
     groupRoot = candidateRoot;
     if (paths.has(item.checkoutPath)) fail(`检出路径重复：${item.checkoutPath}`);
     paths.add(item.checkoutPath);
@@ -55,7 +65,7 @@ export function assertObservedCheckoutSet(observed: GitWorktreeObservedCheckout[
     }
   }
   if (!groupRoot || groupRoot === path.parse(groupRoot).root || repositories.some((item) => contains(groupRoot!, item.sourceRepository))) fail('观察组目录不能覆盖文件系统根或保留的来源仓库。');
-  return groupRoot;
+  return { groupRoot, external };
 }
 
 export function assertCurrentCheckoutIdentity(

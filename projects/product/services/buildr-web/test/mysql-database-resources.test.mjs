@@ -43,6 +43,7 @@ function fakeCatalog() {
   }
   const catalog = {
     reads,
+    setVisibleDatabases() {},
     read(database) { return entries.get(database)?.entry ?? start(database); },
     retry(database) { entries.delete(database); return catalog.read(database); },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
@@ -220,7 +221,7 @@ test('不可编辑状态不能打开或通过残留的选择处理器保存', ()
   for (const state of [{ active: false }, { writable: false }, { loading: true }, { saving: true }]) {
     const h = resourceHarness(state), blocked = h.render();
     blocked.popover.onOpenChange(true);
-    choice(blocked, 'billing').onChange({ target: { checked: true } });
+    assert.equal(blocked.choices.length, 0);
     blocked.popover.onOpenChange(false);
     assert.equal(h.render().popover.open, false);
     assert.deepEqual(h.writes, []);
@@ -318,4 +319,34 @@ test('页面停用取消未完成的表读取，恢复后按当前目标重新�
   assert.equal(h.catalog.reads.length, 2, '恢复后重新读取当前目标');
   h.catalog.resolve('orders', [{ name: 'orders_table', type: 'BASE TABLE' }]);
   assert.match(bodyText(h.render()), /orders_table/);
+});
+
+
+test('单库刷新只重新读取所选库，展开状态与其他缓存均保留', () => {
+  const h = resourceHarness({ visible: ['orders', 'billing'] });
+  toggleFor(h.render(), 'orders').onClick();
+  toggleFor(h.render(), 'billing').onClick();
+  h.render();
+  h.catalog.resolve('orders', [{ name: 'old_orders', type: 'BASE TABLE' }]);
+  h.catalog.resolve('billing', [{ name: 'bill', type: 'BASE TABLE' }]);
+  const loaded = h.render();
+  const refresh = descendants(loaded.node).find(element => element.props['aria-label'] === '刷新 orders 的表');
+  assert.ok(refresh, '展开的库提供独立刷新控件');
+  refresh.props.onClick();
+  const refreshing = h.render();
+  assert.equal(toggleFor(refreshing, 'orders')['aria-expanded'], true);
+  assert.match(bodyText(refreshing), /正在读取表/);
+  assert.match(bodyText(refreshing), /bill/);
+  assert.deepEqual(h.catalog.reads.map(read => read.database), ['orders', 'billing', 'orders']);
+  assert.deepEqual(h.writes, []);
+});
+
+
+test('展开第五个库时收起最早展开的库，保留最近查看位置', () => {
+  const databases = ['a', 'b', 'c', 'd', 'e'];
+  const h = resourceHarness({ databases, visible: databases });
+  for (const database of databases) toggleFor(h.render(), database).onClick();
+  const result = h.render();
+  assert.equal(toggleFor(result, 'a')['aria-expanded'], false);
+  for (const database of databases.slice(1)) assert.equal(toggleFor(result, database)['aria-expanded'], true);
 });

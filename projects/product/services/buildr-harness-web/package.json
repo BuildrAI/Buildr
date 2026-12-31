@@ -18,6 +18,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "entities": "7.0.0",
+    "katex": "0.18.10",
     "marked": "16.4.2",
     "mermaid": "12.2.0",
     "dompurify": "3.4.17",

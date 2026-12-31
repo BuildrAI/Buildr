@@ -14,7 +14,8 @@ description: 按任务分流的默认隔离策略或用户要求，为任务创�
 ```bash
 buildr worktree create <task-id> --target <canonical-workspace> --branch <branch> --start-point <ref> [--include <selector>] --json
 buildr worktree inspect <task-id> --target <canonical-workspace> [--observed-checkouts <json-file>] --json
-buildr worktree cleanup <task-id> --target <canonical-workspace> --expected-source <selector>=<full-commit> --delivered-ref <selector>=<full-commit> [...] [--observed-checkouts <json-file>] --json
+buildr worktree cleanup <task-id> --target <canonical-workspace> --expected-source <selector>=<full-commit> --delivered-ref <selector>=<full-commit> [...] [--keep-branch | --delete-branch] [--observed-checkouts <json-file>] --json
+buildr worktree prune [--task <task-id>] [--dry-run] --target <canonical-workspace> --json
 ```
 
 新建 root 固定为 `<workspace-root>/.worktrees/<task-id>`；独立 Project/Service repository 放在其 canonical nested source path。不得静默回退到 `/tmp`。
@@ -43,7 +44,7 @@ buildr worktree create <task-id> --target <canonical-workspace> --branch <existi
 
 创建、检查与清理按当前有效能力绑定（Capability Binding）交给已选提供者（Provider）。接手智能体（Agent）须核对任务授权、实际归属及当前 Git 身份；更换智能体（Agent）或缺少历史登记不能成为放弃接续的理由。已有证据冲突时保留现场；仅缺少证据时使用下方当前对象输入重新核验，不另建同任务副本、迁移或补造创建历史。绑定变化本身不转移资源归属，也不授权混用不兼容入口。
 
-创建前完整预检全部repository，部分创建失败保留完整成员与已完成效果，再次调用补齐未完成部分。预检发现已登记来源缺少真实代码时，只报告该代码库缺口并提醒用户是否按声明来源准备，不阻断其他健康来源的隔离。清理前Agent先核验完整交付，再成对提供全部受管repository的source与delivered完整提交；provider复核source版本、dirty、registration和delivered提交仍由非任务retained ref持有。
+创建前完整预检全部repository，部分创建失败保留完整成员与已完成效果，再次调用补齐未完成部分。预检发现已登记来源缺少真实代码时，只报告该代码库缺口并提醒用户是否按声明来源准备，不阻断其他健康来源的隔离。清理前Agent先核验完整交付，再成对提供全部受管repository的source与delivered完整提交；provider复核source版本、dirty、registration和delivered提交仍由非任务retained ref持有。`worktree prune` 只在工作树锁内复核全部成员目录不存在、Git worktree 未登记且对应本地任务分支不存在后才删除孤立 `.json` 证据文件，绝不删除任何活跃工作树、本地分支或损坏/冲突证据。
 
 本Skill不判断 Task 是否 ready、完成或业务成果是否等价，不准备 Runtime、CLI、依赖或 projection，不记录 Agent session，不管理Preview、容器或其他资源。验证交给`project-verification`，已选定Git Operation的写入安全交给`git-operations`，其他资源交给各自owner。
 
@@ -62,9 +63,9 @@ buildr worktree create <task-id> --target <canonical-workspace> --branch <existi
 ]
 ```
 
-非 Git 总目录的观察集合只包含实际独立代码库（Repository），不补造 `workspace` 项；各项必须对应同一组根下的规范来源层级。清理只处理已证明归属的 Git 检出、分支（Branch）及组证据，保留非 Git 组目录和资料。
+提供规范绝对路径与实际来源选择器（如 `project:<code>`、`service:<project>/<service>`），非 Git 总目录不补造 `workspace` 项。已有独立检出按真实 Git 登记核对，不限制创建者或目录品牌；符合来源相对层级的检出按组检查，必须列全同组兄弟与嵌套代码库，保留非 Git 组目录和资料。互不相关的独立检出分别处理。
 
-必须提供规范绝对路径；独立项目（Project）和服务（Service）逐项使用真实 `project:<code>`、`service:<project>/<service>` 与当前来源，嵌套路径保持与来源一致。已有位置可使用实际路径，创建默认目录不变。先检查完整集合，再核验交付、正在进行的工作以及需要保留的忽略文件；清理继续成对传入全部源与交付提交（Commit）。锁定、其他检出位置占用、未知嵌套代码库（Repository）、未保存内容或版本变化仍会阻止删除。
+分别核对移除检出和删除本地任务分支的授权。仅授权移除检出时必须指定 `--keep-branch`，有分支删除授权才用 `--delete-branch`，两者互斥。未指定时原支持布局沿用联合清理；不符合规范层级且不直接位于工作空间 `.worktrees` 下的独立子仓检出默认保留分支（`local-branch-retained`），其目录已缺失时不得仅凭名称追加删除分支。保留分支不等于清理失败。先检查完整集合，再核验交付、正在进行的工作以及需要保留的忽略文件；清理继续成对传入全部源与交付提交（Commit）。锁定、其他检出位置占用、未知嵌套代码库（Repository）、未保存内容或版本变化仍会阻止删除。
 
 文件只描述本次观察，不是永久登记或创建证明。提供者（Provider）返回 `evidenceSource: stored|observed`，观察路径的 `startPoint` 为 `null`，不写入历史证据。已有记录损坏或身份冲突时，不能用当前对象覆盖。没有记录又没有明确对象时返回诊断，不能报告已清理；只有实际删除或逐项确认不存在后才能返回 `cleaned`。
 

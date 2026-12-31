@@ -308,6 +308,7 @@ export function DirectorySourceControl({ workspaceId, scope, baseRequest, reques
       generate: (source, expectedRevision, model: ModelSelection) => reqFor(source)<GenerationRun>('commit-message', {
         repositoryId: source.repositoryId, worktreeId: source.worktreeId, expectedRevision,
         modelAccountId: model.modelAccountId, modelId: model.modelId, accountIdentity: model.accountIdentity, accountRevision: model.accountRevision, label: model.label,
+        ...(model.harnessId ? {harnessId:model.harnessId} : {}),
         ...(model.serviceTier ? { serviceTier: model.serviceTier } : {}),
         ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
       }),
@@ -690,7 +691,7 @@ export function DirectorySourceControl({ workspaceId, scope, baseRequest, reques
           else if (key === 'create-worktree' && selectedRepositoryForModal && selectedWorktreeForModal) void openWorktreeModal('create', selectedRepositoryForModal, selectedWorktreeForModal);
         },
       }}><Button type="text" size="small" icon={<MoreOutlined rotate={90} />} loading={fetching || syncing || discoveringMore} aria-label="源代码管理操作菜单" title="源代码管理操作菜单" aria-expanded={catalogMenuOpen} aria-haspopup="menu" /></Dropdown>}
-      renderChangeActions={(repository, worktree, panelVisible) => <SourceControlCommitPanel active={panelVisible} workspaceId={workspaceId} repository={repository} worktree={worktree} actions={actions} version={repository.readVersion || ''} modelCatalog={modelCatalog} modelsLoading={modelsLoading} modelError={modelError} />}
+      renderChangeActions={(repository, worktree, panelVisible) => <SourceControlCommitPanel active={panelVisible} workspaceId={workspaceId} repository={repository} worktree={worktree} actions={actions} version={repository.readVersion || ''} connections={conversations?.connections} modelCatalog={modelCatalog} modelsLoading={modelsLoading} modelError={modelError} />}
       fileEditing={{
         renderDiff: (diff, diffReader, mode) => <SourceControlDiffEditor workspaceId={workspaceId} diff={diff} reader={diffReader} mode={mode} editing={editing} active={active} readEditableFile={readDiffEditableFile} />,
         openFolder: target => requestForRef.current(target.worktreeId ? { repositoryId: target.repositoryId, checkoutId: target.worktreeId } : null)('open-folder', { path: target.path }),

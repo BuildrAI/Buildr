@@ -360,20 +360,29 @@ test('切离再返回后的旧发送回执仅移除已提交图片，后来新�
   assert.deepEqual(removeSubmittedAttachments(latest,[]),latest);
 });
 
-test('权限模式按准确对话隔离，新草稿权限按工作空间共享，旧轮次缺失模式仍按原生默认解释',()=>{
+test('运行和等待授权时，本轮权限取自执行记录，预选只影响下轮',()=>{
+  for(const status of ['running','waiting-approval','waiting-question','stopping']){
+    const run={...conversation.run,status,permissionMode:'default'};
+    assert.ok(executionLocked(run));
+    const stopped={...run,status:'stopped'};
+    assert.equal(executionLocked(stopped),false);
+    assert.equal(selectedConversationPermission('full-access',stopped),'full-access');
+  }
+});
+
+test('权限模式按准确对话隔离，新草稿权限按工作空间共享，旧轮次缺失模式时下一轮选完全访问',()=>{
   const first=conversationPermissionKey(null,'ws-a'),next=conversationPermissionKey(null,'ws-b');assert.notEqual(first,next);
   assert.equal(conversationPermissionKey(null,'ws-a'),conversationPermissionKey(null,'ws-a'),'同一工作空间的新对话共享一份权限选择');
   assert.notEqual(conversationPermissionKey({workspaceId:'a',conversationId:'same'},'x'),conversationPermissionKey({workspaceId:'b',conversationId:'same'},'x'));
   assert.equal(selectedConversationPermission(undefined,undefined),'full-access');
-  assert.equal(selectedConversationPermission(undefined,undefined,{capabilities:{}}),'default');
-  assert.equal(selectedConversationPermission(undefined,undefined,{capabilities:{permissionModes:['default','full-access']}}),'full-access');
-  assert.equal(selectedConversationPermission(undefined,conversation.run),'default');
+  assert.equal(selectedConversationPermission(undefined,{...conversation.run,permissionMode:undefined}),'full-access');
+  assert.equal(selectedConversationPermission(undefined,{...conversation.run,permissionMode:'default'}),'default');
   assert.equal(selectedConversationPermission(undefined,{...conversation.run,permissionMode:'full-access'}),'full-access');
   assert.equal(selectedConversationPermission('default',{...conversation.run,permissionMode:'full-access'}),'default');
 });
 
 test('未声明权限能力只支持默认，换不支持的执行者不会静默降级已选完全访问',()=>{
-  const selected=selectedConversationPermission('full-access',undefined);
+  const selected=selectedConversationPermission(undefined,undefined);
   assert.equal(supportsConversationPermission({capabilities:{}},selected),false);
   assert.equal(supportsConversationPermission({capabilities:{}},'default'),true);
   assert.equal(supportsConversationPermission({capabilities:{permissionModes:['default','full-access']}},selected),true);
@@ -1040,4 +1049,37 @@ test('后台自动续行上限暂停已释放时提供继续原任务出口并�
  assert.deepEqual(conversationRecoveryAction(view),{kind:'recover',label:'继续原任务'});
  assert.match(conversationObservationFeedback(pausedRun),/读取完成：后台自动续行已达上限，本轮已暂停并释放后台连接/);
  assert.match(conversationObservationFeedback({...pausedRun,resourcesReleased:false}),/正在释放或核对后台连接/);
+});
+
+test('首次和续聊丢回执，仅查询原提交；其他对话的回执不可替代',async()=>{
+  const calls=[];const id=crypto.randomUUID();
+  const api=createAgentConversationsClient(async(url,init)=>{
+    calls.push(url);if(init.method==='POST')throw TypeError('Failed to fetch');
+    assert.ok(url.endsWith('/submissions/'+id));return {found:true,conversation};
+  },session);
+  assert.deepEqual(await api.send(conversation,{clientRequestId:id}),{conversation});
+  assert.deepEqual(await api.startDraft(conversation.workspaceId,'draft',{clientRequestId:id}),{conversation});
+  assert.equal(calls.length,4);
+  let writes=0;
+  const other=createAgentConversationsClient(async(_,init)=>{if(init.method==='POST'){writes++;throw TypeError();}return {found:true,conversation:{...conversation,id:'other'}};},session);
+  await assert.rejects(other.send(conversation,{clientRequestId:id}),{code:'delivery_unknown'});assert.equal(writes,1);
+});
+test('附件回执丢失后按同一标识读取原文件，不重新上传',async()=>{
+  let id,writes=0;const bytes=new Uint8Array([1,2,3]);
+  const api=createAgentConversationsClient(async()=>conversation,session,async(url,init)=>{
+    if(init.method==='POST'){writes++;id=init.headers['x-buildr-upload-id'];throw TypeError();}
+    assert.ok(id&&url.endsWith('/attachments/'+id));return new Response(bytes);
+  });
+  const saved=await api.upload(conversation,new File([bytes],'a.txt',{type:'text/plain'}));
+  assert.equal(saved.id,id);assert.equal(writes,1);
+});
+test('追加消息必须等待原执行接受，而不是只看提交存在',async()=>{
+  let writes=0,reads=0;
+  const api=createAgentConversationsClient(async(url,init)=>{
+    if(init.method==='POST'){writes++;throw TypeError();}
+    assert.ok(url.endsWith('/submissions/original'));
+    return {found:true,runId:'run',accepted:++reads===2,conversation};
+  },session);
+  const result=await api.supplement({...conversation,run:{id:'run'}},{clientRequestId:'original',text:'继续'});
+  assert.equal(result.delivery,'accepted');assert.equal(reads,2);assert.equal(writes,1);
 });

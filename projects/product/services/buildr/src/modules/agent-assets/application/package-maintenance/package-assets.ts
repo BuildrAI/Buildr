@@ -355,8 +355,8 @@ export function registerAgentAssetsPackageAssets(dependencies: PackageAssetsDepe
     return [...new Set(affectedPaths.map((item: any) => path.resolve(item)))].sort();
   }
 
-  function convergeRegistryManifests(targetRoot: string) {
-    return dependencies.convergeRegistryManifests(targetRoot, { repairProjectBaseline, convergeSkillsManifestSchema });
+  function convergeRegistryManifests(targetRoot: string, canWrite?: (file: string) => boolean) {
+    return dependencies.convergeRegistryManifests(targetRoot, { repairProjectBaseline, convergeSkillsManifestSchema, canWrite });
   }
 
   return Object.freeze({

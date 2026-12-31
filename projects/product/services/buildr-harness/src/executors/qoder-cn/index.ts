@@ -11,7 +11,7 @@ import { qoderProduct } from '../qoder/product.ts';
 import { qoderStorage } from '../qoder/storage.ts';
 import { qoderForm } from './forms.ts';
 import { readQoderCnUsage } from './usage.ts';
-import { qoderCnBackgroundLaunch, qoderCnFinishedTurns, qoderCnPromptReceipt, qoderCnTaskNotification, qoderCnTaskStopReceipt, qoderCnTerminalReconciliation, readQoderCnPersistedExecution, readQoderCnTranscriptAppend, readQoderCnSupplementReceipt, type QoderCnTaskNotification } from './transcript.ts';
+import { qoderCnBackgroundLaunch, qoderCnFinishedTurns, qoderCnPromptReceipt, qoderCnTaskNotification, qoderCnSettledTask, qoderCnTaskStopReceipt, qoderCnTerminalReconciliation, readQoderCnPersistedExecution, readQoderCnTranscriptAppend, readQoderCnSupplementReceipt, type QoderCnTaskNotification } from './transcript.ts';
 import { nativeContentFiles } from '../native-content.ts';
 import { interactionPolicy } from '../../domain/interaction-policy.ts';
 import { instructionParticipation } from '../../domain/participation.ts';
@@ -458,12 +458,12 @@ class QoderCnRuntime implements AgentRuntime {
     });
   }
 
-  private descendsFromNotification(byUuid: Map<string, any>, row: any, contextId: string, cwd: string): boolean {
+  private descendsFromNotification(turn: TurnState, byUuid: Map<string, any>, row: any, contextId: string, cwd: string): boolean {
     let current = row;
     const seen = new Set<string>();
     while (current && typeof current.uuid === 'string' && !seen.has(current.uuid)) {
       seen.add(current.uuid);
-      if (qoderCnTaskNotification(current, contextId, cwd)) return true;
+      if (qoderCnTaskNotification(current, contextId, cwd)) return turn.nativeContinuations.has(current.uuid);
       if (qoderCnPromptReceipt(current, contextId, cwd)) return false;
       current = byUuid.get(current.parentUuid);
     }
@@ -513,7 +513,7 @@ class QoderCnRuntime implements AgentRuntime {
               turn.independentTools.add(part.id);
             }
           }
-          if (typeof row.uuid === 'string' && !turn.projectedNativeUuids.has(row.uuid) && this.descendsFromNotification(byUuid, row, turn.contextId, cwd)) {
+          if (typeof row.uuid === 'string' && !turn.projectedNativeUuids.has(row.uuid) && this.descendsFromNotification(turn, byUuid, row, turn.contextId, cwd)) {
             turn.projectedNativeUuids.add(row.uuid);
             this.finishText(turn);
             const thinkingText = parts.filter((part: any) => part?.type === 'thinking' && typeof part.thinking === 'string').map((part: any) => part.thinking).join('');
@@ -546,46 +546,28 @@ class QoderCnRuntime implements AgentRuntime {
         if (row.type !== 'user') continue;
         const notif = qoderCnTaskNotification(row, turn.contextId, cwd);
         if (notif) {
-          if (!turn.nativeContinuations.has(notif.id)) {
-            this.finishText(turn);
-            if (turn.lastMessage) turn.lastMessage.superseded = true;
-            turn.nativeContinuations.set(notif.id, { id: notif.id });
-            const matchedTask = (notif.taskId ? turn.backgroundTasks.get(notif.taskId) : undefined)
-              ?? (notif.toolUseId && turn.toolToTaskId.get(notif.toolUseId) ? turn.backgroundTasks.get(turn.toolToTaskId.get(notif.toolUseId)!) : undefined);
-            const toolId = matchedTask?.toolId ?? notif.toolUseId;
-            if (matchedTask) {
-              matchedTask.settled = true;
-              matchedTask.status = notif.status === 'failed' ? 'failed' : 'completed';
-              if (notif.outputFile && !matchedTask.outputFile) matchedTask.outputFile = notif.outputFile;
-              if (toolId) {
-                turn.backgroundRequestedTools.delete(toolId);
-                turn.backgroundHeldCompletions.delete(toolId);
-                const prior = turn.items.get(toolId);
-                const label = turn.tools.get(toolId)?.label ?? prior?.name ?? '工具';
-                turn.tools.set(toolId, { id: toolId, label, status: 'completed' });
-                const text = this.taskDisplayText([matchedTask.launchText, notif.summary, notif.result, matchedTask.lastOutput]) || prior?.text || label;
-                this.item(turn, {
-                  ...(prior ?? { id: toolId, kind: 'tool', nativeTool: true, role: 'system', name: label, executionId: turn.executionId }),
-                  backgroundProgress: undefined, text, status: matchedTask.status,
-                });
-                void this.enrichTaskFinalOutput(turn, matchedTask, toolId, notif);
-                toolsChanged = true;
-              }
-            } else if (toolId && turn.tools.has(toolId)) {
-              turn.backgroundRequestedTools.delete(toolId);
-              turn.backgroundHeldCompletions.delete(toolId);
-              const prior = turn.items.get(toolId);
-              const label = turn.tools.get(toolId)?.label ?? prior?.name ?? '工具';
-              const status: 'completed' | 'failed' = notif.status === 'failed' ? 'failed' : 'completed';
-              turn.tools.set(toolId, { id: toolId, label, status: 'completed' });
-              const text = this.taskDisplayText([prior?.text, notif.summary, notif.result]) || label;
-              this.item(turn, {
-                ...(prior ?? { id: toolId, kind: 'tool', nativeTool: true, role: 'system', name: label, executionId: turn.executionId }),
-                backgroundProgress: undefined, text, status,
-              });
-              toolsChanged = true;
-            }
-          }
+          const terminal = qoderCnSettledTask(notif, turn.toolToTaskId);
+          const task = terminal && turn.backgroundTasks.get(terminal.taskId);
+          if (!terminal || !task || task.toolId !== terminal.toolId || task.settled || turn.nativeContinuations.has(notif.id)) continue;
+          this.finishText(turn);
+          if (turn.lastMessage) turn.lastMessage.superseded = true;
+          turn.nativeContinuations.set(notif.id, { id: notif.id });
+          task.settled = true;
+          task.status = terminal.status;
+          if (notif.outputFile && !task.outputFile) task.outputFile = notif.outputFile;
+          const {toolId} = terminal;
+          turn.backgroundRequestedTools.delete(toolId);
+          turn.backgroundHeldCompletions.delete(toolId);
+          const prior = turn.items.get(toolId);
+          const label = turn.tools.get(toolId)?.label ?? prior?.name ?? '工具';
+          turn.tools.set(toolId, { id: toolId, label, status: 'completed' });
+          const text = this.taskDisplayText([task.launchText, notif.summary, notif.result, task.lastOutput]) || prior?.text || label;
+          this.item(turn, {
+            ...(prior ?? { id: toolId, kind: 'tool', nativeTool: true, role: 'system', name: label, executionId: turn.executionId }),
+            backgroundProgress: undefined, text, status: task.status,
+          });
+          void this.enrichTaskFinalOutput(turn, task, toolId, notif);
+          toolsChanged = true;
           continue;
         }
         if (typeof row.uuid === 'string' && turn.projectedNativeUuids.has(row.uuid)) continue;
@@ -642,7 +624,7 @@ class QoderCnRuntime implements AgentRuntime {
               }
             }
           }
-          const fromContinuation = this.descendsFromNotification(byUuid, row, turn.contextId, cwd);
+          const fromContinuation = this.descendsFromNotification(turn, byUuid, row, turn.contextId, cwd);
           const resolvedHeldBackground = turn.backgroundHeldCompletions.delete(toolId) && !turn.toolToTaskId.has(toolId);
           if (resolvedHeldBackground || (fromContinuation && !turn.acpProjectedToolResults.has(toolId))) {
             turn.backgroundRequestedTools.delete(toolId);

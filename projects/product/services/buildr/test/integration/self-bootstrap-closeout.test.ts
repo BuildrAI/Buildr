@@ -134,6 +134,41 @@ for (const scenario of ['working-file', 'index-blob']) {
   });
 }
 
+for (const stagePackage of [false, true]) {
+  test(`activation ${stagePackage ? 'preserves and reports a concurrently staged' : 'excludes a generated'} Forge package`, t => {
+    const current = directFixture(t);
+    const service = 'projects/product/services/buildr-cindy-plugin';
+    const pkg = `${service}/buildr-workspace-0.1.5.cindy`;
+    fs.mkdirSync(path.join(current.root, service), { recursive: true });
+    fs.copyFileSync(new URL('../../../buildr-cindy-plugin/.gitignore', import.meta.url), path.join(current.root, service, '.gitignore'));
+    git(current.root, 'add', '--', `${service}/.gitignore`);
+    git(current.root, 'commit', '-m', 'include the plugin producer ignore');
+    git(current.root, 'push', 'origin', 'dev');
+    const deliveredRef = git(current.root, 'rev-parse', 'HEAD');
+    const perform = executor(current.root, current.options);
+    const result = runDirectSelfBootstrapCloseout({ ...current.input, deliveredRef, execute(exe: string, args: string[], context: any) {
+      const response = perform(exe, args, context);
+      if (args.includes('sync')) {
+        fs.writeFileSync(path.join(current.root, pkg), 'Forge output');
+        if (stagePackage) git(current.root, 'add', '-f', '--', pkg);
+      }
+      return response;
+    } });
+    if (stagePackage) {
+      assert.equal(result.status, 'blocked');
+      assert.equal(result.diagnostic?.code, 'self-bootstrap-closeout.scope-drift');
+      assert.deepEqual(result.diagnostic?.details.staged, [pkg]);
+      assert.equal(git(current.root, 'diff', '--cached', '--name-only'), pkg);
+      assert.equal(git(current.root, 'rev-parse', 'HEAD'), deliveredRef);
+      assert.equal(git(current.root, 'ls-remote', 'origin', 'refs/heads/dev').split(/\s+/)[0], deliveredRef);
+    } else {
+      assert.equal(result.status, 'passed');
+      assert.equal(git(current.root, 'diff', '--name-only', deliveredRef, 'HEAD'), 'skills/generated/SKILL.md');
+      assert.equal(git(current.root, 'check-ignore', '--', pkg), pkg);
+    }
+  });
+}
+
 test('direct activation uses real Git without Finish and does not repeat a successful push', (t: any) => {
   const current: any = directFixture(t);
   const calls: any[] = [];
@@ -471,7 +506,7 @@ for (const [role, sourcePath] of [
     const doctorIndex = calls.findIndex((call) => call.executable === bridge && call.args[0] === 'doctor');
     assert.ok(inspectIndex >= 0 && inspectIndex < installIndex && installIndex < restartIndex && restartIndex < entryIndex && entryIndex < doctorIndex, JSON.stringify(calls));
     for (const index of [inspectIndex, installIndex, restartIndex]) assert.equal(calls[index].executable, process.execPath);
-    assert.deepEqual(calls[installIndex].args.slice(1), ['install', '--channel', 'development', '--no-stop-instance']);
+    assert.deepEqual(calls[installIndex].args.slice(1), ['install', '--channel', 'development', '--no-stop-instance', ...(process.platform === 'darwin' ? ['--desktop'] : [])]);
     const restart = calls[restartIndex].args;
     assert.equal(restart[restart.indexOf('--previous-pid') + 1], '71173');
     assert.equal(restart[restart.indexOf('--port') + 1], String(DEFAULT_DEVELOPMENT_WEB_PORT));
@@ -559,7 +594,7 @@ for (const relative of ['projects/product/services/buildr-web/test/runtime.test.
   });
 }
 
-for (const relative of ['projects/product/services/buildr-harness/src/index.ts', 'projects/product/services/buildr-harness/package-lock.json', 'projects/product/services/buildr/package-lock.json', 'projects/product/services/buildr-web/vite.config.ts', 'projects/product/services/buildr-web/tsconfig.app.json', 'projects/product/services/buildr-harness-web/src/HarnessApp.tsx', 'projects/product/services/buildr-harness-web/vite.config.ts', 'projects/product/services/buildr-harness-web/tools/build.ts', 'projects/product/services/buildr/tools/development/prepare-development-web.ts']) {
+for (const relative of [...(process.platform === 'darwin' ? ['projects/product/services/buildr-desktop/main.ts', 'projects/product/services/buildr-desktop/reconnect.ts'] : []), 'projects/product/services/buildr-harness/src/index.ts', 'projects/product/services/buildr-harness/package-lock.json', 'projects/product/services/buildr/package-lock.json', 'projects/product/services/buildr-web/vite.config.ts', 'projects/product/services/buildr-web/tsconfig.app.json', 'projects/product/services/buildr-harness-web/src/HarnessApp.tsx', 'projects/product/services/buildr-harness-web/vite.config.ts', 'projects/product/services/buildr-harness-web/tools/build.ts', 'projects/product/services/buildr/tools/development/prepare-development-web.ts']) {
   test(`shared runtime policy restarts for ${relative}`, t => {
     const f = fixture(t), file = path.join(f.root, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'runtime input changed\n');
@@ -569,6 +604,22 @@ for (const relative of ['projects/product/services/buildr-harness/src/index.ts',
     assert.ok(result.phases.some((phase: any) => phase.id === 'install-buildr-web' && phase.status === 'passed'));
   });
 }
+
+test('自举根据上次外壳打包清单识别间接依赖，延期时仍验证入口与诊断', {skip: process.platform !== 'darwin'}, t => {
+  const f = fixture(t);
+  const dir = path.join(f.root, 'projects/product/services/buildr-desktop');
+  fs.mkdirSync(path.join(dir, '.dev'), {recursive: true});
+  fs.writeFileSync(path.join(dir, '.dev/inputs.json'), JSON.stringify({inputs: ['main.ts', 'indirect.ts']}));
+  fs.writeFileSync(path.join(dir, 'handoff.ts'), `export function reconcile() { return {status:'deferred',reason:'busy-or-unsaved'} }`);
+  fs.writeFileSync(path.join(dir, 'indirect.ts'), 'export const value = 1;');
+  fs.writeFileSync(path.join(dir, 'standalone.ts'), '// not a dependency');
+  git(f.root, 'add', '.'); git(f.root, 'commit', '-m', 'desktop dependencies'); git(f.root, 'push', 'origin', 'dev');
+  const result = runDirectSelfBootstrapCloseout({workspaceRoot:f.root, baseRef:f.baseRef, deliveredRef:git(f.root,'rev-parse','HEAD'), targetBranch:'dev', remote:'origin', agent:'codex', nodeExecutable:process.execPath, environment:f.environment, execute:executor(f.root, {runningDevelopmentInstance:true})});
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.diagnostic?.code, 'self-bootstrap-closeout.shell-deferred');
+  assert.deepEqual(result.updateScope?.paths['install-development-buildr-web'], ['projects/product/services/buildr-desktop/indirect.ts']);
+  assert.ok(result.phases.some((phase: any) => phase.id === 'finalize' && phase.status === 'passed'));
+});
 
 test('自举技能源变更必须同步组件完整性声明', async () => {
   const { assetIntegrity } = await import('../../src/modules/agent-assets/infrastructure/component-source.ts');

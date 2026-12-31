@@ -128,3 +128,104 @@ test('SCM associations share the provider reader and strict discovery gaps never
   const uncertain = [...readSourceControlTaskAssociations(f.root, repositories, dependencies, 'topic').values()][0];
   assert.equal(uncertain.taskId, null); assert.match(uncertain.taskDiagnostic || '', /尚未完整读取/);
 });
+
+test('orphan inspection skips git for active checkouts and prune only removes confirmed orphan evidence', t => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.root, 'base.txt'), 'base\n');
+  f.git(f.root, 'add', 'base.txt');
+  f.git(f.root, 'commit', '-m', 'base');
+  fs.writeFileSync(path.join(f.service, 'svc.txt'), 'svc\n');
+  f.git(f.service, 'add', 'svc.txt');
+  f.git(f.service, 'commit', '-m', 'svc');
+
+  const activeDir = path.join(f.root, '.worktrees', 'active-task');
+  f.git(f.root, 'worktree', 'add', '-b', 'active-task', activeDir);
+  f.write('active-task', activeDir);
+
+  const original = childProcess.spawnSync;
+  let gitCalls = 0;
+  const capture = t.mock.method(childProcess, 'spawnSync', (file: any, args: any, options: any) => {
+    if (file === 'git') gitCalls += 1;
+    return original(file, args, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    const healthy = f.provider.inspectOrphanGitWorktreeEvidence(f.root);
+    assert.deepEqual(healthy.items, []);
+    assert.deepEqual(healthy.diagnostics, []);
+  } finally { capture.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(gitCalls, 0);
+
+  // Confirmed orphan: directory, git registration, and local branch are all absent.
+  const orphanDir = path.join(f.root, '.worktrees', 'orphan-task');
+  f.git(f.root, 'worktree', 'add', '-b', 'orphan-task', orphanDir);
+  f.write('orphan-task', orphanDir);
+  f.git(f.root, 'worktree', 'remove', orphanDir);
+  f.git(f.root, 'branch', '-D', 'orphan-task');
+
+  // Dangling with local branch still present.
+  const branchRetainedDir = path.join(f.root, '.worktrees', 'branch-retained');
+  f.git(f.root, 'worktree', 'add', '-b', 'branch-retained', branchRetainedDir);
+  f.write('branch-retained', branchRetainedDir);
+  f.git(f.root, 'worktree', 'remove', branchRetainedDir);
+
+  // Dangling with prunable Git worktree registration still present (branch absent via detached head).
+  const prunableDir = path.join(f.root, '.worktrees', 'prunable-task');
+  f.git(f.root, 'worktree', 'add', '--detach', prunableDir);
+  f.write('prunable-task', prunableDir);
+  fs.rmSync(prunableDir, { recursive: true, force: true });
+
+  // Corrupt JSON evidence must be reported cleanly and preserved.
+  const corruptFile = path.join(f.root, '.git', 'buildr', 'task-worktrees', 'corrupt-task.json');
+  fs.writeFileSync(corruptFile, '{bad-json');
+
+  // Multi-repo partial orphan (workspace checkout deleted, service checkout still exists on disk).
+  const partialRoot = path.join(f.root, '.worktrees', 'partial-multi');
+  const partialSvc = path.join(f.root, '.worktrees', 'partial-multi-svc');
+  f.git(f.root, 'worktree', 'add', '-b', 'partial-multi', partialRoot);
+  f.git(f.service, 'worktree', 'add', '-b', 'partial-multi', partialSvc);
+  const partialFile = f.provider.writeGitWorktreeEvidence(f.root, {
+    ...f.evidence('partial-multi', partialRoot, f.service),
+    repositories: [
+      { selector: 'workspace', entityType: 'workspace', sourcePath: '.', sourceRepository: f.root, checkoutPath: partialRoot, branch: 'partial-multi', startPoint: '0'.repeat(40), head: null, clean: true, registered: true, state: 'ready', diagnostic: null, remote: null, remoteUrl: null },
+      { selector: 'service:demo/service', entityType: 'service', sourcePath: 'repositories/service', sourceRepository: f.service, checkoutPath: partialSvc, branch: 'partial-multi', startPoint: '0'.repeat(40), head: null, clean: true, registered: true, state: 'ready', diagnostic: null, remote: null, remoteUrl: null },
+    ],
+  }).file;
+  f.git(f.root, 'worktree', 'remove', partialRoot);
+  f.git(f.root, 'branch', '-D', 'partial-multi');
+
+  const inspected = f.provider.inspectOrphanGitWorktreeEvidence(f.root);
+  assert.equal(inspected.items.find(item => item.taskId === 'orphan-task')?.disposition, 'cleanable');
+  const retainedBranch = inspected.items.find(item => item.taskId === 'branch-retained');
+  assert.equal(retainedBranch?.disposition, 'retained');
+  assert.ok(retainedBranch?.reasons.includes('local-branch-retained'));
+  const retainedPrunable = inspected.items.find(item => item.taskId === 'prunable-task');
+  assert.equal(retainedPrunable?.disposition, 'retained');
+  assert.ok(retainedPrunable?.reasons.includes('worktree-still-registered'));
+  const retainedPartial = inspected.items.find(item => item.taskId === 'partial-multi');
+  assert.equal(retainedPartial?.disposition, 'retained');
+  assert.ok(retainedPartial?.reasons.includes('checkout-still-exists'));
+  assert.ok(inspected.diagnostics.some(item => item.code === 'worktree.evidence_invalid' && item.taskId === 'corrupt-task'));
+
+  const dryRun = f.provider.pruneOrphanGitWorktreeEvidence({ workspaceRoot: f.root, dryRun: true });
+  assert.equal(dryRun.status, 'ready');
+  assert.equal(dryRun.dryRun, true);
+  assert.deepEqual(dryRun.candidates.map(item => item.taskId), ['orphan-task']);
+  assert.deepEqual(dryRun.removed, []);
+  assert.equal(fs.existsSync(path.join(f.root, '.git', 'buildr', 'task-worktrees', 'orphan-task.json')), true);
+
+  assert.equal(f.provider.pruneOrphanGitWorktreeEvidence({ workspaceRoot: f.root, taskId: 'active-task' }).status, 'blocked');
+  assert.equal(f.provider.pruneOrphanGitWorktreeEvidence({ workspaceRoot: f.root, taskId: 'branch-retained' }).status, 'blocked');
+  assert.equal(f.provider.pruneOrphanGitWorktreeEvidence({ workspaceRoot: f.root, taskId: 'corrupt-task' }).status, 'blocked');
+
+  const pruned = f.provider.pruneOrphanGitWorktreeEvidence({ workspaceRoot: f.root });
+  assert.equal(pruned.status, 'cleaned');
+  assert.deepEqual(pruned.removed.map(item => item.taskId), ['orphan-task']);
+  assert.equal(fs.existsSync(path.join(f.root, '.git', 'buildr', 'task-worktrees', 'orphan-task.json')), false);
+  assert.equal(fs.existsSync(path.join(f.root, '.git', 'buildr', 'task-worktrees', 'active-task.json')), true);
+  assert.equal(fs.existsSync(path.join(f.root, '.git', 'buildr', 'task-worktrees', 'branch-retained.json')), true);
+  assert.equal(fs.existsSync(path.join(f.root, '.git', 'buildr', 'task-worktrees', 'prunable-task.json')), true);
+  assert.equal(fs.existsSync(corruptFile), true);
+  assert.equal(fs.existsSync(partialFile), true);
+  assert.equal(f.provider.pruneOrphanGitWorktreeEvidence({ workspaceRoot: f.root, taskId: 'orphan-task' }).status, 'cleaned');
+});

@@ -1,0 +1,161 @@
+<!doctype html><!-- buildr:ui-prototype --><html lang=zh-CN><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Buildr · 顶栏对比</title>
+<script id="buildr-prototype" type="application/json">{"version":1,"pages":[{"id":"single","title":"建议 · 单层","notes":[{"id":"left","title":"侧栏与工作空间","text":"窗口按钮旁的开关只收起助手和对话列表，保留左侧工具栏。点击 Buildr 切换演示空间。","position":"left"},{"id":"mode","title":"切换模式","text":"智能体保留对话与目标分屏，工作台展开目标详情。切换时分段按钮始终居中。","position":"mode"},{"id":"right","title":"全局操作","text":"⌘K 搜索，布局按钮切换分栏。＋ 用于新建，交给 Agent 单独打开委托面板。所有操作仅在本页演示。","position":"right"}],"states":[]},{"id":"double","title":"现有 · 双层","notes":[{"id":"old","title":"两行顶栏","text":"按开发版窗口还原：系统标题栏约 32 px，下方为 48 px 产品导航。","position":"old"}],"states":[]}]}</script>
+<style>:root {
+  --soft-bg: var(--cindy-workspace-canvas, #f7f8f9);
+  --soft-surface: var(--cindy-workspace-surface, #ffffff);
+  --soft-ink: var(--cindy-workspace-text, #252a31);
+  --soft-muted: var(--cindy-workspace-muted, #5e6873);
+  --soft-line: var(--cindy-workspace-border, #e1e5e9);
+  --soft-primary: var(--cindy-workspace-accent, #397d74);
+  --soft-selected: var(--cindy-workspace-selected, #e7efec);
+  --soft-selected-ink: var(--cindy-workspace-selected-text, #306b62);
+  --soft-sidebar: var(--cindy-workspace-sidebar, #f6f7f8);
+  --soft-development-bg: #fff6dc;
+  --soft-development-ink: #805817;
+  --soft-development-line: #e2bc67;
+  --page-gutter: 32px;
+  --main-content-width: 1200px;
+  --reading-content-width: 1200px;
+  --main-content-gutter: 24px;
+  --sidebar-width: 256px;
+  --sidebar-collapsed-width: 64px;
+}
+.prototype-features-hint { color:var(--soft-muted,#667085); font-size:12px; line-height:1.7; margin:0 0 14px; }
+.prototype-feature { display:block; width:100%; margin:0 0 12px; padding:14px; border:1px solid var(--soft-line,#dce2e8); border-radius:8px; background:var(--soft-surface,#fff); color:var(--soft-ink,#252b33); text-align:left; font:inherit; }
+button.prototype-feature { cursor:pointer; transition:background .12s,border-color .12s; }
+.prototype-feature strong,.prototype-feature h3 { display:block; font-size:14px; line-height:1.5; margin:0 0 8px; font-weight:600; }
+.prototype-feature > span,.prototype-feature p { display:block; margin:0; font-size:13px; line-height:1.8; white-space:pre-wrap; }
+.prototype-feature.is-active,button.prototype-feature:hover,button.prototype-feature:focus-visible { border-color:var(--soft-primary,#397d74); background:#f1f7f4; }
+button.prototype-feature:focus-visible { outline:2px solid var(--soft-primary,#397d74); outline-offset:2px; }
+
+[data-prototype-highlight="true"] { outline:2px solid var(--soft-primary,#397d74); outline-offset:3px; box-shadow:0 0 0 5px rgb(57 125 116 / 10%); border-radius:6px; }
+
+*{box-sizing:border-box}body{margin:0;font:14px/1.6 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;color:var(--soft-ink);height:100dvh;display:flex;flex-direction:column}button,input,textarea{font:inherit;color:inherit;border:0;background:none;outline-color:#397d74}button,.row,nav,.flex{display:flex;align-items:center;gap:8px}button{cursor:pointer;white-space:nowrap;border-radius:6px;padding:4px 9px;justify-content:center}button:hover,.on{background:#edf2f1}svg{width:17px;height:17px;flex:none}button[title]{min-width:30px;height:30px;padding:5px;color:#53616c}b,strong{font-weight:600}small,.muted{color:#687583;font-size:12px}.grow{flex:1}.primary{background:#397d74;color:white;font-weight:550}.primary:hover{background:#306b62}.line{border-bottom:1px solid var(--soft-line)}[hidden]{display:none!important}#reader{height:48px;padding:0 18px;background:#eff3f5;font-size:13px;gap:12px;flex:none}#reader .on,.segment .on{background:white;color:#285e57;box-shadow:0 1px 3px #1d363324;font-weight:600}#reader .row,.segment{border-radius:8px;background:#e1e7e9;padding:3px;gap:2px}#reader .row button{padding:3px 12px}#reader em{font-style:normal;color:#397d74}#stage{display:flex;min-height:0;flex:1}#app{flex:1;min-width:0;display:flex;flex-direction:column;overflow:auto}#chrome,main{min-width:760px}header{display:grid;align-items:center;grid-template-columns:1fr auto 1fr;height:46px;padding:0 15px;border-bottom:1px solid var(--soft-line)}.lights{display:flex;gap:11px;margin-right:12px}.lights i{width:12px;height:12px;border-radius:50%;background:#ff6059;border:1px solid #0001}.lights i+i{background:#ffbd44}.lights i:last-child{background:#28c840}.badge{font-size:11px;letter-spacing:.4px;color:#805817;background:#fff6dc;border:1px solid #e2bc67;border-radius:5px;padding:0 5px;font-weight:650}.segment{background:#eef1f3}.segment button{padding:2px 20px;font-size:14px;color:#606b76}.actions{justify-self:end;gap:4px}.actions .primary{margin-left:6px;padding:4px 13px}.search{background:#f6f7f8;border:1px solid #e4e8eb;color:#5e6873;font-size:13px;height:30px}kbd{font:12px -apple-system;margin-left:14px}.native{height:32px;font-size:13px;padding:0 9px}.old{height:48px;padding:0 32px;gap:16px}.old nav,.old nav button{height:100%}.old nav button.on,.tabs .on{background:white;border-bottom:2px solid #397d74;border-radius:0;font-weight:600}.old .primary{padding:4px 17px}.old .badge{font-size:13px;border-radius:12px}main{display:flex;min-height:0;flex:1}aside,#side,#chat{border-right:1px solid var(--soft-line)}aside{width:52px;display:flex;flex-direction:column;align-items:center;gap:5px;padding:10px 0;flex:none}aside button[title]{width:38px;height:36px}aside svg{width:19px;height:19px}aside .on,#side .on,.pill{background:#ebf4f0;color:#397d74}#side{width:clamp(225px,16vw,300px);padding:8px 16px;overflow:auto;flex:none}#side .line{padding:8px 0 17px;margin-bottom:7px}.item{padding:7px 9px;color:#455e53;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.group{margin:18px 5px 6px;font-size:13px;color:#688278}.item small{float:right;color:#397d74}.assistant{padding:6px 10px;margin:3px 0}.assistant.on{border:1px solid #cce3d9;border-radius:7px}.hint{font-size:13px;margin:8px 12px 0 34px}#chat,article{display:flex;flex-direction:column;min-width:0;flex:1}#chat{flex:0 0 min(39vw,826px)}.tabs{height:43px;padding:0 12px;flex:none;gap:5px}.tabs button{height:100%;padding:0 7px}.tabs b{margin-left:6px}.scroll{overflow:auto;min-height:0;flex:1}.feed{padding:12px 25px;font-size:15px;line-height:1.68}.bubble{max-width:89%;border-radius:12px;border:1px solid #dae1e7;padding:10px 14px;margin-bottom:23px}.mine{margin-left:auto;background:#ecf6f2;border-color:transparent;width:fit-content;max-width:80%}.bubble p{margin:9px 0 0}.bubble small{display:block;border-left:2px solid #c8d7d6;padding-left:9px;margin-bottom:6px}.tools{margin:-17px 8px 24px}.composer{margin:10px 20px 4px;padding:9px 10px;border:1px solid #cfded9;border-radius:15px}.composer textarea{resize:none;width:100%;height:60px;padding:4px;font-size:15px}.composer .row{font-size:13px}.meta{margin:0 22px 12px;font-size:11px;color:#767f86}.content{padding:16px 20px}.outline{font-size:12px;padding:2px 7px;border:1px solid #dfe4e8}h1{font-size:25px;margin:13px 0 6px;line-height:1.45}.pill{font-size:12px;padding:2px 6px;border-radius:5px}.sub{margin-top:14px;gap:20px;height:42px}.sub b{height:100%;line-height:40px;color:#397d74;border-bottom:2px solid}h4{margin:18px 0 6px}.task{padding:12px 7px}.task .muted{margin-top:5px}.link{color:#39799d;font-size:13px}.task .link{float:right}#pop,#notes{position:fixed;z-index:5;background:white;border:1px solid #dce4e5;box-shadow:0 12px 40px #18252c24;border-radius:12px;padding:9px;width:208px}#pop button{width:100%;justify-content:flex-start;padding:8px}#pop.wide{width:min(480px,94vw);padding:18px}#pop input,#pop textarea,#filter{border:1px solid #ccdcd6;border-radius:6px;padding:8px;width:100%;margin:8px 0}#notes{top:45px;right:12px;width:310px;padding:14px;max-height:85vh;overflow:auto}#notes.pin{position:static;flex:none;max-height:100%;box-shadow:none;border-radius:0}.focus #chat{flex:1}.focus article,.work #chat,.work #side,.collapsed #side{display:none}.focus.work article{display:flex}#exit{position:fixed;bottom:6px;right:8px;font-size:12px;background:#eff3f5;color:#567;opacity:.65}#exit:hover{opacity:1}@media(max-width:1160px){.search span,kbd,.meta span,.extra{display:none}.content{padding:12px}.feed{padding:12px}.tabs{gap:1px}.segment button{padding-inline:12px}#side{width:210px;padding-inline:9px}#chat{flex-basis:38vw}.old{padding:0 12px;gap:7px}}@media(max-width:980px){#side{display:none}.showSide #side{display:block;position:absolute;left:52px;background:white;height:75vh;box-shadow:3px 4px 15px #0001;z-index:2}#chat{flex-basis:46vw}#reader{gap:4px;padding:0 6px;flex-wrap:wrap;height:auto;min-height:46px}#reader em,.old .badge,.old .extra,.search span,#pin{display:none}.actions{gap:0}.lights{gap:7px;margin-right:0}.segment button{padding-inline:9px}header{padding:0 8px}.actions .primary{padding-inline:7px}.old{font-size:13px}} button.search[title]{padding:4px 10px}.old [data-act=ws]{background:#f7f8f9;border:1px solid #e1e5e9}.old [data-act=ws] svg{width:12px} </style>
+<body><nav id=reader class=line><b>顶栏对比</b><div class=row><button id=before>现有双层 · 约 80 px</button><button id=after>建议单层 · 46 px</button></div><em>多出约 34 px</em><div class=grow></div><button id=reset>重置</button><button id=help>功能说明</button><button id=hide>沉浸预览</button></nav><div id=stage><div id=app><div id=chrome></div><main id=bodyArea><aside></aside><section id=side></section><section id=chat></section><article></article></main></div><div id=notes hidden><button id=pin>固定在右侧</button><div id=cards></div></div></div><button id=exit hidden>返回对比</button><div id=pop hidden></div>
+<script>/** @typedef {{id:string,title:string,text:string,position?:string}} FeatureNote */
+/** @typedef {{id:string,notes:FeatureNote[],states:Array<{id:string,notes:FeatureNote[]}>}} PrototypeScene */
+
+/**
+ * Framework-independent task feature cards. Plain text only; no application requests.
+ * @param {HTMLElement} root
+ * @param {{notes:FeatureNote[],activePosition?:string,onHighlight:(position?:string,reveal?:boolean)=>void}} options
+ */
+function mountFeatureNotes(root, options) {
+  const doc=root.ownerDocument;
+  let fingerprint='';
+  /** @type {Array<{node:HTMLElement,position?:string}>} */
+  let cards=[];
+  root.classList.add('prototype-features');
+  function update({notes,activePosition}) {
+    const next=JSON.stringify(notes);
+    if(next!==fingerprint) {
+      fingerprint=next;cards=[];root.replaceChildren();
+      const hint=doc.createElement('p');
+      hint.className='prototype-features-hint';
+      hint.textContent=notes.length?'本次任务在当前画面中的功能。悬停查看对应区域，点击定位。':'此页面尚未提供与本次任务相关的功能说明。';
+      root.append(hint);
+      for(const note of notes) {
+        const node=doc.createElement(note.position?'button':'section');
+        node.className='prototype-feature';node.dataset.featureNote=note.id;
+        const title=doc.createElement('strong'),body=doc.createElement('span');
+        title.textContent=note.title;body.textContent=note.text;node.append(title,body);
+        if(note.position) {
+          node.setAttribute('type','button');
+          node.addEventListener('pointerenter',event=>{if(event.pointerType!=='touch')options.onHighlight(note.position);});
+          node.addEventListener('pointerleave',()=>{if(!node.matches(':focus-visible'))options.onHighlight();});
+          node.addEventListener('focus',()=>options.onHighlight(note.position));
+          node.addEventListener('blur',()=>options.onHighlight());
+          node.addEventListener('click',()=>options.onHighlight(note.position,true));
+        }
+        root.append(node);cards.push({node,position:note.position});
+      }
+    }
+    for(const card of cards)card.node.classList.toggle('is-active',Boolean(card.position&&card.position===activePosition));
+  }
+  update(options);
+  return {update,destroy(){options.onHighlight();root.replaceChildren();root.classList.remove('prototype-features');}};
+}
+
+/** @param {Document} doc */
+function createRegionHighlighter(doc) {
+  /** @param {string|null|undefined} position @param {boolean} [reveal] */
+  return (position,reveal=false)=>{
+    doc.querySelectorAll('[data-prototype-highlight]').forEach(el=>el.removeAttribute('data-prototype-highlight'));
+    if(!position)return;
+    const nodes=[...doc.querySelectorAll('[data-prototype-position]')].filter(el=>el.getAttribute('data-prototype-position')===position&&el.getClientRects().length);
+    nodes.forEach(el=>el.setAttribute('data-prototype-highlight','true'));
+    if(reveal)nodes[0]?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});
+  };
+}
+
+/**
+ * Optional sandbox reading bridge. Card highlights never invoke onSelect.
+ * @param {{pages:PrototypeScene[],getSelection:()=>{page:string,state:string},onSelect:(page:string,state:string)=>void}} options
+ * @param {Window} [win]
+ */
+function connectPrototype(options,win=window) {
+  const doc=win.document,paint=createRegionHighlighter(doc);
+  let nonce='';
+  const notes=(page,state)=>{
+    const scene=options.pages.find(p=>p.id===page);
+    return scene?[...scene.notes,...(scene.states.find(s=>s.id===state)?.notes||[])]:[];
+  };
+  const receive=event=>{
+    const m=event.data;
+    if(event.source!==win.parent||!m||typeof m.nonce!=='string'||!m.nonce)return;
+    const scene=options.pages.find(p=>p.id===m.page);
+    if(!scene||(m.state!==''&&!scene.states.some(s=>s.id===m.state)))return;
+    if(m.type==='buildr:prototype:select'){
+      nonce=m.nonce;paint(null);options.onSelect(m.page,m.state);
+      win.requestAnimationFrame(()=>{
+        const current=options.getSelection();
+        if(nonce===m.nonce&&current.page===m.page&&current.state===m.state&&win.parent!==win)
+          win.parent.postMessage({type:'buildr:prototype:rendered',nonce,page:m.page,state:m.state},'*');
+      });
+      return;
+    }
+    const current=options.getSelection();
+    if(m.type!=='buildr:prototype:highlight'||m.nonce!==nonce||m.page!==current.page||m.state!==current.state)return;
+    if(m.position!==null&&(typeof m.position!=='string'||!notes(m.page,m.state).some(n=>n.position===m.position)))return;
+    paint(m.position,m.reveal===true);
+  };
+  const region=target=>{
+    const current=options.getSelection(),declared=notes(current.page,current.state);
+    let node=target?.nodeType===1?target:null;
+    while(node){const position=node.getAttribute('data-prototype-position');if(position&&declared.some(n=>n.position===position))return position;node=node.parentElement;}
+    return null;
+  };
+  const inform=position=>{
+    paint(position);
+    if(win.parent!==win&&nonce)win.parent.postMessage({type:'buildr:prototype:highlight',nonce,...options.getSelection(),position},'*');
+  };
+  const enter=event=>inform(region(event.target));
+  const leave=event=>inform(region(event.relatedTarget));
+  win.addEventListener('message',receive);
+  doc.addEventListener('pointerover',enter);doc.addEventListener('pointerout',leave);
+  doc.addEventListener('focusin',enter);doc.addEventListener('focusout',leave);
+  if(win.parent!==win)win.parent.postMessage({type:'buildr:prototype:ready'},'*');
+  return {
+    report(page,state=''){paint(null);if(win.parent!==win&&nonce)win.parent.postMessage({type:'buildr:prototype:state',nonce,page,state},'*');},
+    destroy(){nonce='';win.removeEventListener('message',receive);doc.removeEventListener('pointerover',enter);doc.removeEventListener('pointerout',leave);doc.removeEventListener('focusin',enter);doc.removeEventListener('focusout',leave);paint(null);},
+  };
+}
+
+const $=s=>document.querySelector(s),icons={side:'M3 4h18v16H3zM10 4v16',layout:'M3 4h18v16H3zM15 4v16',down:'M6 9l6 6 6-6',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',plus:'M4 12h16M12 4v16',more:'M4 12h.5m7.5 0h.5m7.5 0h.5',talk:'M21 11a9 8 0 0 1-12 8L3 21l2-5a9 8 0 1 1 16-5ZM8 10h8m-8 4h5',list:'M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1',gear:'M12 2l9 5v10l-9 5-9-5V7zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',close:'M6 6l12 12M6 18L18 6',back:'M20 12H4m7-7-7 7 7 7',up:'M12 20V4m-7 7 7-7 7 7',copy:'M8 7h12v15H8zM15 4V2H4v15',file:'M4 3h16v18H4zM8 8h8m-8 4h6m-6 4h8',meter:'M3 19a10 10 0 1 1 18 0zM12 15l5-6'};
+const I=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k=='more'?3:1.65}" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[k]}"/></svg>`,B=(k,t,a='',c='')=>`<button title="${t}" aria-label="${t}" class="${c}" data-act="${a}">${I(k)}</button>`,space='<div class=grow></div>',logo=`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="width:21px;height:21px">
+                <path d="M6.2 4.9 11.2 2 14.8 4.1 9.8 7v2.6L6.2 7.5Z" fill="#1f92f6" />
+                <path d="M10.9 6.36 14.8 4.1 18.3 6.1Q19 6.5 19 7.4V10.5L15.2 12.7V8.8Z" fill="#f8af08" />
+                <path d="M10.7 11.4 13.2 10 18.3 12.9Q19 13.3 19 14.2V16.7Q19 17.6 18.3 18L16.3 19.1 13.5 17.5 15.2 16.5V15.3L10.7 12.7Z" fill="#14b3a4" />
+                <path d="M6.2 8.7 9.8 10.8V17.2L11.8 18.4 13.5 17.5 16.5 19.2 11.8 22 4.8 18V16.8L6.2 16Z" fill="#1f92f6" />
+              </svg>`,lights='<div class=lights aria-label="窗口控制示意"><i></i><i></i><i></i></div>',pages=JSON.parse($('#buildr-prototype').textContent).pages,paint=createRegionHighlighter(document),features=mountFeatureNotes($('#cards'),{notes:[],onHighlight:paint});let old=false,work=false,ws='Buildr',bridge;
+function draw(){paint(null);pop.hidden=true;before.className=old?'on':'';after.className=old?'':'on';bodyArea.classList.toggle('work',work);const modes=`<nav class="${old?'':'segment'}" data-prototype-position=mode><button class="${work?'':'on'}" data-act=agent>智能体</button><button class="${work?'on':''}" data-act=work>工作台</button></nav>`,switcher=`<button data-act=ws>${old?'<small>工作空间</small>':logo}<b>${ws}</b>${I('down')}</button>`,more=B('more','更多操作','more'),delegate=`<button class=primary data-act=give>${old?I('plus'):''}交给 Agent</button>`;
+chromeEl.innerHTML=old?`<div data-prototype-position=old><div class="native row line">${lights}<b>Buildr Dev · 热更新</b></div><div class="old row line">${logo}<b>Buildr</b><span class=badge>开发版</span>${modes}${switcher}${space}${B('search','全局搜索','search')}${more}${delegate}</div></div>`:`<header><div class=row data-prototype-position=left>${lights}${B('side','切换侧栏','side')}${switcher}<span class=badge>DEV</span></div>${modes}<div class="actions row" data-prototype-position=right><button class=search data-act=search title="全局搜索 ⌘K">${I('search')}<span>搜索</span><kbd>⌘K</kbd></button>${B('layout','切换布局','layout')}${more}${B('plus','新建','new')}${delegate}</div></header>`;features.update({notes:pages[+old].notes});document.querySelectorAll('.ws').forEach(n=>n.textContent=ws)}
+const chromeEl=$('#chrome'),groups=[['Buildr','目标管理列表布局优化','对话搜索与筛选','工作台导航体验','整理版本说明','检查项目变更'],['设计空间','组件状态与交互规范','工作空间切换体验','文档阅读布局','更新图标资源'],['默认','整理本周工作','新项目准备','产品体验记录']];
+$('aside').innerHTML=B('plus','新建对话','new')+B('talk','对话','side')+B('list','目标','layout','on')+space+B('meter','用量')+B('gear','设置');
+side.innerHTML=`<div class=line><div class=row><b>助手</b>${space}${B('plus','添加助手','new')}</div><div class="assistant row">${I('file')}工作${space}<small>V1</small></div><div class="assistant row on">${I('down')}${I('file')}工作 V2</div><div class=hint>请留在这条回复继续深入讨论。</div></div><div class=row><b>对话</b>${B('search','搜索对话','find')}${space}<small>隐藏与归档</small>${I('down')}</div><input id=filter placeholder=搜索对话 hidden>${groups.map(([g,...list])=>`<div class=line><div class="group row">${I('down')}${g} ${list.length}${space}${I('plus')}</div>${list.map((s,i)=>`<div class="item ${s==groups[0][1]?'on':''}">${s}</div>`).join('')}<div class=item style="color:#397d74;font-size:12px">加载更多</div></div>`).join('')}`;
+chat.innerHTML=`<div class="tabs row line"><b>工作 V2</b>${space}${I('talk')}深度讨论 ${B('gear','对话设置')}</div><div class="scroll feed"><div class="bubble mine">目标列表里，我想先看清每个目标做到了哪一步，再决定要不要点进去。</div><div class=bubble>可以先把列表里的信息分成三列：<b>目标、最近进展、状态</b>。<p>目标名称留出两行，最近进展显示最后一次更新，状态固定在右边。这样扫一眼就能比较，不需要逐个打开。</p></div><div class="muted row tools">${I('copy')}${I('talk')} 深入讨论　◇ 目标管理列表布局优化</div><div class="bubble mine"><small>助手：目标名称留出两行，最近进展显示最后一次更新。</small>任务浮窗打开再关闭，列表能留在原来的位置吗？</div><div class=bubble>可以。关闭浮窗时保留筛选条件、排序和滚动位置，焦点回到刚才那条任务。<p>如果任务状态发生变化，只更新对应行，不把整个列表滚回顶部。</p></div><div class="muted row tools">${I('copy')} ${I('talk')} 深入讨论</div></div><div class=composer><textarea placeholder="提出问题，或说明要在哪个工作空间完成什么任务"></textarea><div class=row>${B('plus','添加内容')}${space}<b>ChatGPT / GPT-6.3–Astra</b><small class=extra>Codex</small>低 ${I('down')}${B('up','发送示意','','on')}</div></div><div class=meta>所属工作空间：<b class=ws>Buildr</b><span style="float:right">Enter 发送 · Shift+Enter 换行</span></div>`;
+$('article').innerHTML=`<div class="tabs row line"><button class=on>目标</button><button>任务</button><button>${I('file')}软件开发 ${I('close')}</button>${space}${B('plus','打开页面','new')}${B('close','收起目标','layout')}</div><div class="content scroll"><div class=row>${I('back')}目标列表${space}<button class=outline>编辑目标</button><button class=outline>修改状态</button></div><h1>目标管理列表布局与任务浮窗稳定性优化</h1><div class=row><span class=pill>进行中</span><span class="pill ws">Buildr</span></div><div class=row style="margin-top:13px"><button class="primary outline" data-act=give>围绕此目标继续</button><button class=outline>独立复核</button></div><div class="row line sub"><b>总览</b><strong>任务 <span class=pill>2</span></strong>资料 0　 进展 11</div><h4>预期结果</h4>任务执行更新时，浮窗位置和内部顺序保持稳定，避免上下跳动、反复换位和闪烁。缩减「目标与进展」列的空间占比，优化目标管理列表整体布局。<h4>最新进展</h4>执行中<h4><span class=link style="float:right">查看全部 2</span>最近任务</h4>${['评估目标详情页的信息架构与精简方案','优化任务浮窗稳定性与目标管理列表布局'].map(t=>`<div class="line task"><b>${t}</b><div class=muted><span class=link>打开对话</span><span class=ws>Buildr</span> · 执行中</div>执行中</div>`).join('')}</div>`;
+function menu(a,b){let wide=['search','give','draft'].includes(a);pop.className=wide?'wide':'';pop.hidden=false;const entries={ws:['Buildr','设计空间','默认'],more:['安装信息','检查更新…','重启 Buildr','退出 Buildr'],new:['新建对话','提出新目标','新建任务'],layout:['对话与目标','仅对话','仅目标'],search:groups.flat().slice(1,6)};pop.innerHTML=(a=='search'?'<b>全局搜索</b><input placeholder="搜索目标、任务和对话">':'')+(entries[a]?.map((x,i)=>`<button data-act=choose data-i=${i}>${x}</button>`).join('')||`<b>${a=='give'?'交给 Agent':b.textContent}</b><textarea rows=4 placeholder="描述你希望完成的工作"></textarea><small>${ws} · 仅演示，不会提交</small><button class=primary data-act=done>完成预览</button>`);let r=b.getBoundingClientRect();pop.style.left=(wide?(innerWidth-pop.offsetWidth)/2:Math.max(5,Math.min(r.left,innerWidth-pop.offsetWidth-10)))+'px';pop.style.top=(wide?125:Math.min(innerHeight-pop.offsetHeight-6,r.bottom+5))+'px';pop.dataset.kind=a;let input=pop.querySelector('input,textarea');input?.focus();if(a=='search')input.oninput=()=>pop.querySelectorAll('button').forEach(x=>x.hidden=!x.textContent.includes(input.value))}
+function select(v,reset=false){old=v;if(reset){ws='Buildr';work=false;bodyArea.className='';$('#filter').hidden=true;$('#filter').value='';$('#filter').oninput();$('.composer textarea').value=''}draw();bridge?.report(pages[+old].id,'')}
+$('#filter').oninput=()=>side.querySelectorAll('.item').forEach(i=>i.hidden=!i.textContent.includes($('#filter').value));before.onclick=()=>select(true);after.onclick=()=>select(false);$('#reset').onclick=()=>select(old,true);hide.onclick=()=>{reader.hidden=true;exit.hidden=false};exit.onclick=()=>{reader.hidden=false;exit.hidden=true};help.onmouseenter=help.onclick=()=>notes.hidden=false;pin.onclick=()=>pin.textContent=notes.classList.toggle('pin')?'取消固定':'固定在右侧';document.onclick=e=>{if(!notes.contains(e.target)&&!help.contains(e.target)&&!notes.classList.contains('pin'))notes.hidden=true;let b=e.target.closest('button'),a=b?.dataset.act;if(!pop.contains(e.target))pop.hidden=true;if(!a)return;if(a=='choose'){let k=pop.dataset.kind,i=+b.dataset.i;if(k=='ws')ws=b.textContent;if(k=='layout'){work=i==2;bodyArea.classList.toggle('focus',i==1)}if(k=='new')return menu('draft',b);if(k=='more'){pop.innerHTML='<small>仅作演示，未执行系统操作。</small>';return}if(k=='search'){work=false;$('.tabs b').textContent=b.textContent}draw();return}if(a=='done'){pop.hidden=true;return}if(a=='side'){work=false;bodyArea.classList.toggle(matchMedia('(max-width:980px)').matches?'showSide':'collapsed');draw();return}if(a=='work'||a=='agent'){work=a=='work';bodyArea.classList.remove('focus');draw();return}if(a=='find'){let f=$('#filter');f.hidden=!f.hidden;f.value='';f.oninput();f.focus();return}menu(a,b)};document.onkeydown=e=>{if(e.key=='Escape'){pop.hidden=true;notes.hidden=true;$('#filter').hidden=true;$('#filter').value='';$('#filter').oninput();paint(null)}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()=='k'){e.preventDefault();menu('search',$('[data-act=search]'))}};draw();if(parent!==window){bridge=connectPrototype({pages,getSelection:()=>({page:pages[+old].id,state:''}),onSelect:p=>{old=p=='double';work=false;bodyArea.className='';draw()}})}
+</script></body></html>

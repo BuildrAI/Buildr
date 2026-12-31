@@ -217,3 +217,25 @@ ChatGPT API 账号卡片 MUST 区分模型目录观察时间与额度观察时�
 #### Scenario: 切换筛选连续保存
 - **WHEN** 第一笔保存尚未返回，用户切换筛选并提交同一供应商的第二笔保存
 - **THEN** 两笔操作各自保留点击时的目标；首笔成功时第二笔使用本页确认的新版本，真正的版本冲突仍不覆盖当前偏好。
+
+### Requirement: ChatGPT 订阅按上游使用许可判断额度
+系统 MUST 将 ChatGPT 订阅的套餐窗口、Credits 余额和上游使用许可分开处理，MUST NOT 单凭套餐窗口为零拒绝请求，也不得从余额推断许可。
+
+#### Scenario: 套餐用尽仍允许使用
+- **WHEN** 周窗口剩余 0%，上游允许使用并报告 Credits 余额
+- **THEN** 账号卡片和概览同时展示余额和真实窗口，发送与接续通过额度检查
+
+#### Scenario: 明确拒绝或许可未知
+- **WHEN** 新鲜观察明确拒绝使用
+- **THEN** 即使有余额也阻断请求，许可未知或观察过期时由上游实际判定
+
+### Requirement: ChatGPT 套餐许可与超额使用资格
+系统 MUST 将 rate_limit.allowed 和 limit_reached 视为套餐状态。套餐拒绝时，若上游声明 has_credits 或 unlimited 且未报告超额或消费上限已触发，系统 MUST 允许模型请求到达上游。
+
+#### Scenario: 讨论期间套餐用尽
+- **WHEN** 讨论已开始，额度刷新显示套餐拒绝但 Credits 可用
+- **THEN** 已建立的模型网关与新请求均可继续，实际模型调用的拒绝仍须传回
+
+#### Scenario: 消费受限
+- **WHEN** 套餐拒绝且 overage_limit_reached 或 spend_control.reached 为真
+- **THEN** 余额为正也不能放行

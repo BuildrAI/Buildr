@@ -5,7 +5,7 @@ import {conversationObservationKey,isCurrentConversationEvent,mergeConversationV
 import type {ConversationView} from './types.ts';
 
 /** Fixed data binding; only explicit navigation may ask the host to open another conversation. */
-export function useChildConversation(host:AgentConversationsContextValue,summary:ConversationView,visible:boolean,onClose:()=>void,onUpdate:(chat:ConversationView)=>void):AgentConversationsContextValue {
+export function useChildConversation(host:AgentConversationsContextValue,summary:Pick<ConversationView,'id'|'workspaceId'|'revision'>,visible:boolean,onClose:()=>void,onUpdate:(chat:ConversationView)=>void):AgentConversationsContextValue {
   const {api}=host;
   const pageVisible=usePageVisibility();
   const scope=useMemo(()=>({workspaceId:summary.workspaceId,conversationId:summary.id}),[summary.workspaceId,summary.id]);

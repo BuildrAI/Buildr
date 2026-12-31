@@ -1,4 +1,7 @@
-import {useCallback, useMemo, useRef, useState, type ReactNode} from 'react';
+import {AssistantWorkArea} from '../../app/AssistantWorkArea';
+import {BotProvider} from '../workbench/assistant/BotPicker';
+import {useAssistantSurface} from '../workbench/assistant/AssistantSurface';
+import {useContext, useCallback, useMemo, useRef, useState, type ReactNode} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
 import {HarnessConversationSurface, LocalFilePreviewModal, conversationFileLink, type HarnessConversationHost, type HarnessDirectoryFiles, type HarnessFileContent, type ConversationFilePreview} from '../../../../buildr-harness-web/src/conversation';
 import {resolveTaskBriefReference, taskBriefHref} from '../../lib/taskBriefLinks';
@@ -40,7 +43,10 @@ function readLocalFile(path:string,cwd:string,signal?:AbortSignal){
 }
 
 type Workspace = {id: string; name: string; rootPath: string};
-export function ConversationWorkspace({defaultWorkspaceId, workspaces, headerAction}: {defaultWorkspaceId: string | null; workspaces: Workspace[]; headerAction?: ReactNode}) {
+export function ConversationWorkspace(props: Parameters<typeof BoundWorkspace>[0]) {
+  return <BotProvider><BoundWorkspace {...props}/></BotProvider>;
+}
+function BoundWorkspace({defaultWorkspaceId, workspaces, headerAction}: {defaultWorkspaceId: string | null; workspaces: Workspace[]; headerAction?: ReactNode}) {
   const context = useAgentConversations();
   const navigate = useNavigate(), location = useLocation();
   const [previewFile, setPreviewFile] = useState<ConversationFilePreview | null>(null);
@@ -97,15 +103,18 @@ export function ConversationWorkspace({defaultWorkspaceId, workspaces, headerAct
           ? await readExplorerFile(observed.workspaceId, located.target, signal, {editorFile:codeApi.editorFile,file:codeApi.explorerFile})
           : await readLocalFile(located.absolute, observed.cwd, signal);
         signal.throwIfAborted();
-        setPreviewFile({path:located.absolute,value:{...value,path:located.kind==='repo'&&!/\.html?$/i.test(path)?located.absolute:value.path},fragment,line});
+        setPreviewFile({path:located.absolute,value:{...value,path:located.kind==='repo'&&!/\.html?$/i.test(path)?located.absolute:value.path},fragment,line,fileUrl:!literal&&/^file:/i.test(reference)&&/\.html?$/i.test(path)?reference:undefined});
         return false;
       } finally {
         if (opening.current === request) opening.current = null;
       }
     },
   }), []);
+  const workSurface = useAssistantSurface(workspaces,defaultWorkspaceId,context);
   const host: HarnessConversationHost = {
+    workSurface,
     modeSwitchInHost: true,
+    canReserveHistory: useContext(AssistantWorkArea)?.canReserveHistory,
     diagramRendererPath: '/mermaid-renderer.html',
     requestLayout(action, full) {
       if (action === 'collapse') context.setOpen(false);
@@ -125,7 +134,7 @@ export function ConversationWorkspace({defaultWorkspaceId, workspaces, headerAct
   };
   return <section data-selected-workspace={context.conversation?.workspaceId} data-selected-conversation={context.conversation?.id}
     className={'development-harness-frame in-shell' + (context.full ? ' is-full' : '') + (!context.open ? ' is-collapsed' : '')}>
-    <HarnessConversationSurface headerAction={headerAction} onReturnToHost={desktopReturnToHost()} workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} open={context.open} full={context.full} view={context.view}
+    <HarnessConversationSurface headerAction={workSurface?.active && workSurface.displayInSidebar ? null : headerAction} onReturnToHost={desktopReturnToHost()} workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} open={context.open} full={context.full} view={context.view}
       command={context.command} sequence={context.sequence} files={files} host={host}
       onOpenChange={context.setOpen} onSideChange={context.setSide} onWidthChange={context.setWidth}
       onConversationChange={onConversationChange} onViewChange={context.setView} onResult={context.reply}/>

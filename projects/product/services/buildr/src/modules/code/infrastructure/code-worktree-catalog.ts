@@ -211,9 +211,11 @@ export function readCodeWorktreeCatalog(root: string, repositories: Repository[]
       continue;
     }
     if (!evidence) continue;
-    if (id === taskId) requestedTaskHasEvidence = true;
+    const isRequestedTask = id === taskId;
+    if (isRequestedTask) requestedTaskHasEvidence = true;
     for (const recorded of evidence.evidence.repositories) {
       if (Date.now() >= deadline) { associationUniquenessUnknown = true; diagnostics.push({ code: 'code_worktree_associations_truncated', message: '任务 ' + id + ' 的目录关联达到本次时间上限，保留已确认的成员。', repositoryId: null }); break; }
+      if (!isRequestedTask && !worktrees.some(item => sameFilesystemPath(item.path, recorded.checkoutPath))) continue;
       let common: string;
       try { common = readCommon(recorded.sourceRepository); } catch {
         associationUniquenessUnknown = true;
@@ -226,7 +228,7 @@ export function readCodeWorktreeCatalog(root: string, repositories: Repository[]
         if (member) {
           if (member.kind === 'main') continue;
           let tasks = associations.get(member); if (!tasks) { tasks = new Set(); associations.set(member, tasks); } tasks.add(id);
-        } else {
+        } else if (isRequestedTask) {
           const unavailablePath = canonicalCheckoutPath(recorded.checkoutPath);
           const unavailableId = 'checkout-' + crypto.createHash('sha256').update(JSON.stringify({ unavailable: true, common, path: unavailablePath })).digest('hex');
           if (!worktrees.some(item => item.repositoryId === repository.id && item.id === unavailableId && item.taskId === id)) worktrees.push({ id: unavailableId, repositoryId: repository.id, groupId: 'task:' + id, path: unavailablePath, branch: null, kind: 'task', taskId: id, available: false });

@@ -20,7 +20,7 @@ function readPreviewCandidateDigest(env: NodeJS.ProcessEnv = process.env): strin
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : null;
 }
 
-export function createAgentServiceModule(options: { readLocalInstance?(): unknown; readProductIdentity(): unknown; resolveWebProfile(identity: unknown): { dataRoot: string; profile?: string; overridden?: boolean }; runtime?: AgentRuntimeUnit }) {
+export function createAgentServiceModule(options: { botWorkspace?(id:string): {rootPath:string;systemInstructions:string} | undefined; readLocalInstance?(): unknown; readProductIdentity(): unknown; resolveWebProfile(identity: unknown): { dataRoot: string; profile?: string; overridden?: boolean }; excludedActivityConversations?: () => Array<{ workspaceId: string; id: string }>; runtime?: AgentRuntimeUnit }) {
   return {
     id: 'agent-service', requires: [WORKSPACE_APPLICATION, TASK_QUERY_APPLICATION, AGENT_ASSETS_SOURCE_QUERY],
     create(requires: Record<string, any>) {
@@ -39,16 +39,25 @@ export function createAgentServiceModule(options: { readLocalInstance?(): unknow
       const registeredWorkspaceIds = () => ['@default', ...requires[WORKSPACE_APPLICATION].listRegisteredWorkspaces().workspaces.filter((entry: any) => entry.workspace?.id && entry.status !== 'identity_conflict').map((entry: any) => entry.workspace.id)];
       const assertSource = (sourceId: string) => { if(sourceId !== 'buildr')throw new AgentServiceError('agent_host_source_mismatch','工作对象不属于此接入来源。',409); };
       const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+      function executionWorkspace(id:string) {
+        if (id === '@default') return defaultWorkspace();
+        const bot = options.botWorkspace?.(id);
+        if (!bot) return requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(id);
+        if (requires[WORKSPACE_APPLICATION].listRegisteredWorkspaces().workspaces.some((e:any) => e.workspace?.id === id))
+          throw new AgentServiceError('agent_scope_binding_changed','助手与工作空间身份冲突。',409);
+        return bot;
+      }
       const host: AgentHostCapabilities = {
         async resolveExecutionScope({ ref, expectedRevision }) {
           assertSource(ref.sourceId);
-          const workspace = ref.id === '@default' ? defaultWorkspace() : requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(ref.id);
+          const workspace = executionWorkspace(ref.id);
           const rootPath = fs.realpathSync(workspace.rootPath), info = fs.statSync(rootPath);
           // The observation version identifies the directory, not the mount it sits on:
           // device numbers change across restarts and must not invalidate stored conversations.
-          const revision = digest([ref,rootPath,info.ino,info.birthtimeMs]);
+          const systemInstructions = workspace.systemInstructions;
+          const revision = digest([ref,rootPath,info.ino,info.birthtimeMs,...(systemInstructions ? [systemInstructions] : [])]);
           if(expectedRevision && revision !== expectedRevision)throw new AgentServiceError('agent_scope_binding_changed','执行环境已变化。',409);
-          return { ref, rootPath, revision };
+          return { ref, rootPath, revision, ...(systemInstructions ? {systemInstructions} : {}) };
         },
         async verifyWorkObject({ ref, expectedRevision }) {
           assertSource(ref.sourceId);
@@ -64,7 +73,7 @@ export function createAgentServiceModule(options: { readLocalInstance?(): unknow
           return { ref, revision };
         },
         observeParticipation:createParticipationSourceObserver({
-          root(ref){assertSource(ref.sourceId);return (ref.id==='@default'?defaultWorkspace():requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(ref.id)).rootPath;},
+          root(ref){assertSource(ref.sourceId);return executionWorkspace(ref.id).rootPath;},
           query:requires[AGENT_ASSETS_SOURCE_QUERY],identity:options.readProductIdentity,
         }),
         async listExecutionScopes({ sourceId }) {
@@ -186,7 +195,7 @@ export function createAgentServiceModule(options: { readLocalInstance?(): unknow
         try { await active?.then(value=>value.disconnect()); }
         catch(error) { if(error!==initialization.signal.reason)throw error; }
       };
-      const agentHttp = createAgentServiceHttpContribution(resolve, { defaultWorkspace, registeredWorkspaceIds, executionScopeKeys:async()=>{try{return (await (await connect()).scopeCatalog()).scopes.map(value=>value.key);}catch(error){if(error instanceof AgentServiceError&&error.code==='agent_capability_unavailable')return registeredWorkspaceIds();throw error;}}, runtimeStatus, restartRuntime, runtimeAligning, prepareDefaultWorkspace: () => {fs.mkdirSync(defaultWorkspace().rootPath,{recursive:true});} });
+      const agentHttp = createAgentServiceHttpContribution(resolve, { defaultWorkspace, registeredWorkspaceIds, excludedActivityConversations: options.excludedActivityConversations, executionScopeKeys:async()=>{try{return (await (await connect()).scopeCatalog()).scopes.map(value=>value.key);}catch(error){if(error instanceof AgentServiceError&&error.code==='agent_capability_unavailable')return registeredWorkspaceIds();throw error;}}, runtimeStatus, restartRuntime, runtimeAligning, prepareDefaultWorkspace: () => {fs.mkdirSync(defaultWorkspace().rootPath,{recursive:true});} });
       const programmaticHttp = createProgrammaticHttpContribution(resolve, agentHttp, {
         dataRoot: () => profile().dataRoot,
         scopeKeys:async()=>(await (await connect()).scopeCatalog()).scopes.map(value=>value.key),
@@ -207,7 +216,11 @@ export function createAgentServiceModule(options: { readLocalInstance?(): unknow
           .filter((entry: any) => entry.workspace?.id && entry.status !== 'identity_conflict')
           .map((entry: any) => ({ id: entry.workspace.id, name: entry.workspace.name ?? entry.workspace.id })),
       });
-      return { provides: { [AGENT_SERVICE_APPLICATION]: { start, close, status:async()=>(await connect()).lifecycle.status(), runtimeStatus, generate: async (input: Parameters<AgentOperations['models']['generate']>[0]) => (await resolve()).models.generate(input) } }, contributions: { cli: createAgentCliContributions(options.readLocalInstance), http: [agentHttp, programmaticHttp] }, lifecycle: { start: async () => { void maintainHostConnection(); }, stop: close } };
+      const assistantPort = async () => {
+        const ops = await resolve();
+        return { conversations:ops.conversations, subscribe:ops.conversations.subscribe, connections:ops.connections, catalog:() => ops.models.catalog.list(), generate:ops.models.generate };
+      };
+      return { provides: { [AGENT_SERVICE_APPLICATION]: { start, close, assistantPort, status:async()=>(await connect()).lifecycle.status(), runtimeStatus, generate: async (input: Parameters<AgentOperations['models']['generate']>[0]) => (await resolve()).models.generate(input) } }, contributions: { cli: createAgentCliContributions(options.readLocalInstance), http: [agentHttp, programmaticHttp] }, lifecycle: { start: async () => { void maintainHostConnection(); }, stop: close } };
     },
   };
 }

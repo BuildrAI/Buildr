@@ -9,6 +9,20 @@
 - 避免混用：目录内的普通文件、依赖和临时内容不会自动成为受治理资产。
 - 来源：[数据设计](architecture/buildr-data-design.md)。
 
+## 工作模式（Work Mode）
+
+- 定义：当前以智能体交流为主，还是以工作台中的直接操作为主。
+- 适用范围：组合网页的「智能体 / 工作台」切换。
+- 避免混用：工作空间是两种模式下可选的工作范围；改变模式或浏览范围不等于更改执行授权。
+- 来源：[组合网页](../../openspec/specs/harness-web-composition/spec.md)。
+
+## 领域工作台（Domain Workbench）
+
+- 定义：面向某一类工作的专业环境，组合人可操作的界面及智能体可使用的工作方法、工具和对象。
+- 适用范围：当前内置的软件开发工作台，以及规划中的内容创作、跨领域组合等环境。
+- 避免混用：不是工作空间的唯一类型，也不是工作台模式本身。内置工作台不意味着已支持第三方代码加载。
+- 来源：[产品与架构方向](../../docs/plans/agent-build-workbench.md)、[组合边界](architecture/harness-products.md)。
+
 ## 资源管理器（Explorer）
 
 - 定义：Harness 提供的目录级文件工作界面，在准确范围浏览、搜索、阅读和编辑文件；不要求是 Git 仓库。
@@ -219,6 +233,48 @@
 - 避免混用：不是跨机器同步协议；复盘正文不保存在其中。
 - 来源：[数据设计](architecture/buildr-data-design.md)。
 
+## 助手（Agent Bot）
+
+- 定义：在主聊接收要求、组织分工、跟进目标和汇报结果的助手，简称 Bot。用户可以在主聊与深度讨论之间切换注意力。
+- 适用范围：Buildr 组合网页的「智能体」模式。
+- 避免混用：不是单个执行方、模型或预先定义的职能。普通对话不自动归某位助手调度。
+- 来源：[Bot 产品模式](flows/development-bot-handoff.md)。
+
+## 主聊（Main Chat）
+
+- 定义：同一助手接收交办、补充和追问，呈现公开反馈与待处理事项的对话入口。
+- 适用范围：一个助手实例下的多个目标。
+- 避免混用：主聊是用户看到的对话，不等于背后的答复会话或决策会话。答复确认不表示执行已开始。
+- 来源：[双队列与有序转述](architecture/agent-bot-v2-queues.md)。
+
+## 深度讨论（Deep Discussion）
+
+- 定义：助手任务下有「深度讨论」标记的专注对话。逐轮交流留在原处，主聊可以按需查阅，明确交办后由助手安排执行。
+- 适用范围：同一助手和目标下的讨论、接续与交办。
+- 避免混用：“话题”可以描述讨论的内容，不是另一个需要创建和管理的对象。讨论结论不是执行授权或回执。
+- 来源：[讨论与交办](flows/agent-bot-v2.md)及[助手行为规范](../../openspec/specs/agent-bot/spec.md)。
+
+## 目标（Goal）
+
+- 定义：用户希望达成的目的及相关进展、证据、待处理和验收事项。查明原因、讨论清楚和实施方案都可以是目的；目标可随有效要求演进。
+- 适用范围：助手的「目标」视图，沿用工作台记录；可以跨工作空间组织多个执行任务。
+- 避免混用：不是空间内的项目，也不是某条正式任务的 `intent`。
+- 来源：[Bot 产品模式](flows/development-bot-handoff.md)。
+
+## 目标推进循环（Goal Loop）
+
+- 定义：决策会话结合最新有效要求、分工和执行回执反复判断下一步，宿主核验后推进、等待、反馈或收尾的机制。
+- 适用范围：助手组织执行和复核目标，包括单项与整体判断。
+- 避免混用：不是一个独立模型型号，不是原生执行器的工具循环，也不代表无限重试或替用户验收。
+- 来源：[Agent Bot 架构](architecture/agent-bot-v2.md)与[执行回执复核](flows/agent-bot-v2-review.md)。
+
+## 执行任务（Execution Task）
+
+- 定义：助手在指定工作空间组织的一个执行单元；派发后与一条 Buildr 统一对话一一对应。
+- 适用范围：助手任务列表及其执行详情。
+- 避免混用：不等于厂商原生会话或空间正式任务。任务列表还可以有深度讨论；一场讨论交办后可以安排多个执行任务。
+- 来源：[Bot 产品模式](flows/development-bot-handoff.md)。
+
 ## 正式任务（Formal Task）
 
 - 定义：目标与交付意图已经对齐、以稳定任务（Task）标识进入 Buildr 管理的工作。
@@ -383,7 +439,7 @@
 ## Buildr Web 启动器（Buildr Web Launcher）
 
 - 定义：启动已绑定 Buildr 安装并打开浏览器的平台图形入口。
-- 适用范围：正式名称 Buildr Development（旧名 Buildr Web），以及源码开发入口 Buildr Development Dev（旧名 Buildr Web Dev）；macOS 默认安装到 `/Applications`（早期版本为 `~/Applications` 或旧名入口，管理命令会兼容识别并按真实位置操作）。
+- 适用范围：正式名称 Buildr（旧名 Buildr Development、Buildr Web），以及源码开发入口 Buildr Dev（旧名 Buildr Development Dev、Buildr Web Dev）；macOS 默认安装到 `/Applications`（早期版本为 `~/Applications` 或旧名入口，管理命令会兼容识别并按真实位置操作）。
 - 避免混用：不是独立安装更新渠道，不复制 Node.js 或取得工作空间（Workspace）数据所有权。
 - 来源：[技术架构](architecture/technical.md)。
 

@@ -7,6 +7,7 @@ import type { SourceControlWorktree } from '../source-control-model';
 import { agentConversationsApi } from '../../harness-ui/api/agent-conversations-api';
 import { useOptionalAgentConversations } from '../../harness-ui/AgentConversationsContext';
 import { modelCatalogRefreshMs } from '../../harness-ui/page-visibility';
+import type { ConnectionView } from '../../harness-ui/types';
 import type { ExecutionModelSource } from '../../../lib/execution-model';
 import type { SourceControlActions } from '../source-control-actions';
 
@@ -21,6 +22,7 @@ type Props = {
 
 export function SourceControlCommitPanel({ active = true, workspaceId, repository, worktree, actions, version }: Props) {
   const conversations = useOptionalAgentConversations();
+  const [connections, setConnections] = useState<ConnectionView[]>([]);
   const [standaloneModelCatalog, setStandaloneModelCatalog] = useState<ExecutionModelSource[]>([]);
   const [standaloneModelsLoading, setStandaloneModelsLoading] = useState(!conversations);
   const [standaloneModelError, setStandaloneModelError] = useState('');
@@ -40,8 +42,8 @@ export function SourceControlCommitPanel({ active = true, workspaceId, repositor
     const refresh = async () => {
       const current = ++generation;
       try {
-        const catalog = await agentConversationsApi.modelCatalog();
-        if (!disposed && current === generation) { setStandaloneModelCatalog(catalog.models); setStandaloneModelError(catalog.diagnostic || ''); }
+        const [catalog, ready] = await Promise.all([agentConversationsApi.modelCatalog(), agentConversationsApi.connections().catch(() => ({connections:[]}))]);
+        if (!disposed && current === generation) { setConnections(ready.connections); setStandaloneModelCatalog(catalog.models); setStandaloneModelError(catalog.diagnostic || ''); }
       } catch (error) {
         if (!disposed && current === generation) setStandaloneModelError(error instanceof Error ? error.message : '无法读取模型目录');
       } finally { if (!disposed && current === generation) setStandaloneModelsLoading(false); }
@@ -53,5 +55,5 @@ export function SourceControlCommitPanel({ active = true, workspaceId, repositor
     return () => { disposed = true; window.clearInterval(timer); window.removeEventListener('focus', focused); };
   }, [active, hasConversations, conversationCatalogReady, refreshConversationCatalog]);
 
-  return <HarnessSourceControlCommitPanel active={active} workspaceId={workspaceId} repository={repository} worktree={worktree} actions={actions} version={version} modelCatalog={modelCatalog} modelsLoading={modelsLoading} modelError={modelError} />;
+  return <HarnessSourceControlCommitPanel active={active} workspaceId={workspaceId} repository={repository} worktree={worktree} actions={actions} version={version} connections={conversations?.connections ?? connections} modelCatalog={modelCatalog} modelsLoading={modelsLoading} modelError={modelError} />;
 }

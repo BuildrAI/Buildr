@@ -1,3 +1,4 @@
+import { useReloadField, useReloadView } from '../../../lib/reload-view';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Empty, Form, Input, Select, Typography } from 'antd';
@@ -10,7 +11,7 @@ import { workspaceHref } from '../../../lib/labels';
 import { TaskTable, taskProjectGroup } from '../components/TaskTable';
 import { isIndexedTaskQuery } from '../task-search';
 import { useTaskListContexts } from '../hooks/useTaskListContexts';
-import { TaskFilters } from '../components/TaskFilters';
+import { TaskFilters, TaskStatusTabs } from '../components/TaskFilters';
 import { useWorkbenchPreferences } from '../../workbench/hooks/useWorkbenchPreferences';
 import { captureTaskListPosition, loadTaskListPosition, taskListScrollHost } from '../taskNavigation';
 
@@ -39,11 +40,16 @@ export function TasksPage() {
   const preferences = useWorkbenchPreferences(workspaceId);
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const [pendingPin, setPendingPin] = useState<string>();
-  const restorePosition = useRef(loadTaskListPosition(location.pathname + location.search));
+  const saved = useReloadView('tasks:scroll', (): {top: number; count: number} => {
+    const host = taskListScrollHost();
+    return {top: host instanceof Window ? window.scrollY : host.scrollTop, count: tasks.length};
+  }) as {top: number; count: number} | undefined;
+  const restorePosition = useRef(saved && Number.isFinite(saved.top) && Number.isSafeInteger(saved.count)
+    ? saved : loadTaskListPosition(location.pathname + location.search));
   const navigate = useNavigate();
   const href = (path: string) => workspaceHref(workspaceId, path);
 
-  const [q, setQ] = useState(searchParams.get('q') || '');
+  const [q, setQ] = useReloadField<string>('tasks:input', searchParams.get('q') || '');
   const query = searchParams.get('q') || '';
   const updateFilters = useCallback((values: Record<string, string>) => {
     const next = new URLSearchParams(searchParams);
@@ -142,7 +148,11 @@ export function TasksPage() {
     host.scrollTo({ top: position.top });
     restorePosition.current = null;
   }, [tasks.length, loading, hasMore, loadingMore, loadMoreError, loadMore]);
-  useEffect(() => setQ(query), [query]);
+  const previousQuery = useRef(query);
+  useEffect(() => {
+    if (previousQuery.current !== query) setQ(query);
+    previousQuery.current = query;
+  }, [query]);
   const prefetchTaskId = hasMore && visibleTasks.length >= 40
     ? visibleTasks[Math.max(0, visibleTasks.length - 11)]?.record.taskId
     : undefined;
@@ -306,9 +316,9 @@ export function TasksPage() {
               }} />
           </div>
         </div>
-        <div className="task-state-tabs" role="tablist" aria-label="任务状态">
-          {([['open', '未结束'], ['active', '进行中'], ['todo', '待办'], ['completed', '已完成'], ['all', '全部']] as const).map(([value, label]) => <Button key={value} role="tab" aria-selected={status === value} type="text" className={status === value ? 'active' : ''} data-task-status={value} onClick={() => updateFilters({ status: value })}>{label}</Button>)}
-        </div>
+        <TaskStatusTabs status={status}
+          options={([['open', '未结束'], ['active', '进行中'], ['todo', '待办'], ['completed', '已完成'], ['all', '全部']] as const)}
+          onChange={value => updateFilters({ status: value })} />
         <div className="task-workbench-filterline">
         <Input
           id="task-filter-q"

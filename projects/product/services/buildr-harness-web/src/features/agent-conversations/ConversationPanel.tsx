@@ -17,6 +17,7 @@ import { finalReplyIds, forkableReplyIds } from './conversation-fork.ts';
 import { currentConversationRequests } from './conversation-state.ts';
 import { conversationModelLabel } from './conversation-model-label.ts';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { SplitDivider } from '../../components/SplitDivider.tsx';
 import { readOptionalPreference, writeOptionalPreference } from '../../lib/optional-preferences.ts';
 import { Alert, App, Button, Dropdown, Input, Modal, Popover, Select, Spin, Tag } from 'antd';
@@ -27,8 +28,10 @@ import type { ApiError } from '../../api/index.ts';
 import { CopyButton } from '../../components/CopyButton.tsx';
 import { copyText } from '../../lib/copyText.ts';
 import { copyConversationIdTitle } from './conversation-activity.ts';
+import { ConversationPrompt, type PromptProps } from './ConversationPrompt.tsx';
 import { useAgentConversations } from './AgentConversationsContext.tsx';
 import {useEarlierConversationEntries} from './useEarlierConversationEntries.ts';
+import {browserFileHint, chatFileTarget} from '../../lib/localFileLink.ts';
 import {conversationImageSource,conversationImageLinkSource} from './conversation-markdown-images.ts';
 import { ConversationImagePreview } from './ConversationImagePreview.tsx';
 import {FOCUS_HISTORY_DEFAULT_WIDTH, FOCUS_HISTORY_MIN_WIDTH, canSplitFocusHistory, clampFocusHistoryWidth, focusHistoryMaxWidth, needsConversationObservation, conversationObservationFeedback, carryExpandedProcessBlocks, conversationContinuationText, conversationRecoveryAction, canCloseUncertainConversation, canContinueConversation, canSettleRetainedRun} from './conversation-state.ts';
@@ -40,15 +43,15 @@ import { ConversationExecutionNotice } from './ConversationExecutionNotice.tsx';
 import { ConversationActiveToolsNotice } from './ConversationActiveToolsNotice.tsx';
 import { ConversationFailureNotice } from './ConversationFailureNotice.tsx';
 import { pendingSubmission, clearPendingSubmission } from './conversation-pending.ts';
-import { ConversationAgentSelect, ConversationOptions } from './ConversationOptions.tsx';
+import { ConversationOptions } from './ConversationOptions.tsx';
 import { ConversationDock } from './ConversationDock.tsx';
 import { ConversationMessageImages } from './ConversationMessageImages.tsx';
 import { ConversationComposer } from './ConversationComposer.tsx';
 import { ConversationTurn } from './ConversationTurn.tsx';
 import { ConversationTranscript } from './ConversationTranscript.tsx';
-import { imageSelectionError, conversationDocumentTypes } from './conversation-images.ts';
+import { imageSelectionError, attachmentCountLimit, conversationDocumentTypes } from './conversation-images.ts';
 import { uploadConversationMaterials } from './conversation-material-upload.ts';
-import {conversationPermissionKey,conversationPermissionStorageKey,conversationRunIdentity,executionAgentName,executionTargetChanges,permissionModeLabels,readConversationPermission,resolveNativeExecutionAccountId,selectedConversationModel,selectedConversationPermission,supportsConversationPermission,validConversationChoice,writeConversationPermission,type ConversationChoice,type PermissionMode} from './conversation-options.ts';
+import {conversationPermissionKey,conversationPermissionStorageKey,conversationRunIdentity,conversationRunTier,executionAgentName,executionTargetChanges,permissionModeLabels,readConversationPermission,resolveNativeExecutionAccountId,selectedConversationModel,selectedConversationPermission,supportsConversationPermission,validConversationChoice,writeConversationPermission,type ConversationChoice,type PermissionMode} from './conversation-options.ts';
 import { appendDraftAttachment, canGenerateConversationTitle, conversationConflictNeedsRefresh, conversationTurnBinding, executionLocked, groupConversationStream, conversationStreamTurns, conversationTurnExecution, conversationTurnTiming, conversationTurnLatestEntry, conversationTurnExpansionKey, conversationTurnExpanded, conversationProcessExpansionAfterSettle, participantExecutionPairs, removeSubmittedAttachments, shouldSendOnKey, latestConversationParticipant, processBlockKey, type ConversationSelection } from './conversation-state.ts';
 import { conversationActionKey, conversationInputAttemptAccepted, conversationInputAttemptMatches, createConversationActions, createConversationInputAttempts, reconcileConversationInputAttempt } from './conversation-actions.ts';
 import { useNewConversationImages } from './useNewConversationImages.ts';
@@ -74,8 +77,9 @@ const statusLabels = {starting:'正在准备执行',running:'正在执行','wait
 const unconfirmedSupplementMessage='消息是否送达仍待确认，请勿重复发送；输入已保留。';
 type Prepared = {conversation:ConversationView;input:SendDraft;preview:SendPreview;clientRequestId:string;selection:ConversationSelection;recovery:ConversationSendRecovery};
 type SendOperation={selection:ConversationSelection;continueRunId?:string};
-type Props={development?:boolean;workspaces:ConversationWorkspace[];defaultWorkspaceId:string|null;portalTarget?:HTMLElement|null;embedded?:boolean;accessory?:ReactNode|((conversationVisible:boolean)=>ReactNode);headerAction?:ReactNode;onReturnToHost?:()=>void;onCreateChild?:()=>void};
-export function ConversationPanel({development=false,workspaces,defaultWorkspaceId,portalTarget,embedded=false,accessory,headerAction,onReturnToHost,onCreateChild}:Props){
+export type OpeningFormatter = (text: string) => PromptProps['reading'];
+type Props={formatOpening?:OpeningFormatter;development?:boolean;workspaces:ConversationWorkspace[];defaultWorkspaceId:string|null;portalTarget?:HTMLElement|null;embedded?:boolean;accessory?:ReactNode|((conversationVisible:boolean)=>ReactNode);headerAction?:ReactNode;onReturnToHost?:()=>void;onCreateChild?:()=>void};
+export function ConversationPanel({development=false,workspaces,defaultWorkspaceId,portalTarget,embedded=false,formatOpening,accessory,headerAction,onReturnToHost,onCreateChild}:Props){
   const context=useAgentConversations(),chat=context.conversation;
   const {message:appMessage}=App.useApp();
   const engineeringAnchor=useRef<HTMLSpanElement>(null);
@@ -113,6 +117,9 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const effectivePanelWidth=!threePaneWorkspaceOpen&&threePane?.panelWidth&&threePane.panelWidth>0?threePane.panelWidth:panelWidth;
   const canSplitHistory=threePaneWorkspaceOpen?Boolean(threePane?.canSplitHistory):canSplitFocusHistory(effectivePanelWidth,viewportWidth);
   const focusSplit=Boolean(context.full&&!embedded&&canSplitHistory);
+  // Narrow agent history floats above the thread instead of replacing it.
+  const floatingHistory=composition.modeSwitchInHost===true && context.full && !embedded && !focusSplit && context.view==='history';
+  const keepThread=focusSplit || floatingHistory;
   const effectiveHistoryMinWidth=threePaneWorkspaceOpen?threePane!.historyMinWidth:FOCUS_HISTORY_MIN_WIDTH;
   const effectiveHistoryDefaultWidth=threePaneWorkspaceOpen?threePane!.defaultHistoryWidth:FOCUS_HISTORY_DEFAULT_WIDTH;
   const historyMaxWidth=threePaneWorkspaceOpen?threePane!.historyMaxWidth:focusHistoryMaxWidth(effectivePanelWidth);
@@ -168,7 +175,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const permissionStorageKey=conversationPermissionStorageKey(permissionProfile,context.scope,draftWorkspaceId);
   const savedPermission=(()=>{try{return readConversationPermission(permissionStorageKey,sessionStorage);}catch{return;}})();
   const rememberedPermission=context.scope&&(!chat?.childOf||chat.run)?undefined:modulePreference.permission?rememberedConversationPermission(modulePreference,draftWorkspaceId):savedPermission??rememberedConversationPermission(modulePreference,draftWorkspaceId);
-  const permissionMode=selectedConversationPermission(permissionChoices[permissionKey]??(context.scope&&(!chat?.childOf||chat.run)?savedPermission:savedPermission??rememberedPermission),chat?.run,connection);
+  const permissionMode=selectedConversationPermission(permissionChoices[permissionKey]??(context.scope&&(!chat?.childOf||chat.run)?savedPermission:savedPermission??rememberedPermission),chat?.run);
   const permissionAvailable=supportsConversationPermission(connection,permissionMode);
   const {attachments,setAttachments,available:attachmentsAvailable}=useConversationAttachments(context.api,chat,permissionProfile);
   const attachmentKey=draftSlot;
@@ -316,8 +323,23 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   useEffect(()=>()=>fileOpenRequest.current?.abort(),[context.selectionGeneration,context.scope?.workspaceId,context.scope?.conversationId]);
   useEffect(()=>{setMoreOpen(false);setLocationOpen(false);},[context.selectionGeneration,context.open,context.side,context.full,context.view,context.settings]);
   useEffect(()=>{earlier.followLayout();setAtBottom(bottom.current);},[chat?.id,chat?.entries.length,chat?.entries.at(-1)?.text,chat?.requests.length,chat?.run?.status,chat?.pendingSend?.id]);
-  const conversationVisible=!showFocusSettings&&isConversationViewVisible(context.open,context.view,focusSplit);
-  useLayoutEffect(()=>{const node=stream.current;if(!node?.getClientRects().length)return;if(bottom.current)earlier.followLayout();else{node.scrollTop=readPosition.current;earlier.remember();}setAtBottom(bottom.current);},[portalTarget,context.view,focusSplit,context.open]);
+  const workSurface = embedded ? undefined : composition.workSurface;
+  // Collapsing the history split must not replace an active host composer with the list.
+  const hadSurfaceSplit = useRef(false);
+  useLayoutEffect(()=>{
+    if (composition.modeSwitchInHost && !embedded) {
+      context.setHistoryFits?.(canSplitHistory);
+      return;
+    }
+    if(hadSurfaceSplit.current && !focusSplit && workSurface?.active && context.full && context.view==='history')
+      context.setView('conversation');
+    hadSurfaceSplit.current = !!(focusSplit && workSurface?.active && context.view==='history');
+  },[composition.modeSwitchInHost,embedded,canSplitHistory,context.setHistoryFits,focusSplit,workSurface?.active,context.full,context.view,context.setView]);
+  const showSurface = workSurface?.active && (context.full || workSurface.displayInSidebar) && !showFocusSettings && (context.view !== 'history' || keepThread);
+  const showThread = showSurface && workSurface?.thread && chat?.workspaceId === workSurface.thread.workspaceId && chat?.id === workSurface.thread.conversationId;
+  const threadSlot = showSurface ? workSurface?.threadSlot ?? null : null;
+  const conversationVisible=(!showSurface || !!showThread)&&!showFocusSettings&&isConversationViewVisible(context.open,context.view,keepThread);
+  useLayoutEffect(()=>{const node=stream.current;if(!node?.getClientRects().length)return;if(bottom.current)earlier.followLayout();else{node.scrollTop=readPosition.current;earlier.remember();}setAtBottom(bottom.current);},[portalTarget,threadSlot,showThread,context.view,focusSplit,context.open]);
   const hasMessageList=Boolean(chat?.entries.length)&&!context.loading;
   useEffect(()=>{
     const node=stream.current,list=streamContent.current;
@@ -352,14 +374,24 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     fileOpenRequest.current=request;
     const stillCurrent=()=>!request.signal.aborted&&fileOpenRequest.current===request&&context.isSelectionCurrent(selection);
     setFileLinkFailure(null);
+    const target=chatFileTarget(fileUrl);
     try{
-      const image=literal?null:conversationImageLinkSource(chat.cwd,path);
-      if(image){setOpeningFile(null);setImageLink({selection,reference:path,load:signal=>loadImage(image,signal)});return;}
+      if(target?.kind==='html' && window.buildrOpenBrowserFile){
+        const result=await window.buildrOpenBrowserFile(target.url);
+        if(result==='failed')throw new Error('无法用默认浏览器打开，请检查文件是否存在或可用。');
+        return;
+      }
+      // file: URLs were already decoded. Do not split encoded # or decode % twice.
+      const image=target?.kind==='image'?target.path:literal?null:conversationImageLinkSource(chat.cwd,path);
+      if(image){setOpeningFile(null);setImageLink({selection,reference:target?.url??path,load:signal=>loadImage(image,signal)});return;}
       if(!host.openFile)throw new Error('此入口未提供来源文件打开，请复制路径核对。');
       setOpeningFile(selection);
       const shouldExitFull=await host.openFile(chat,fileUrl??path,literal,request.signal);
       if(stillCurrent()&&shouldExitFull!==false)context.setFull(false);
-    }catch(failure){if(stillCurrent())setFileLinkFailure({selection,reference:path,message:failure instanceof Error?failure.message:'无法打开来源文件。'});}
+    }catch(failure){
+      const reason=failure instanceof Error?failure.message:'无法打开来源文件。';
+      if(stillCurrent())setFileLinkFailure({selection,reference:target?.url??path,message:target?`${reason} ${browserFileHint}`:reason});
+    }
     finally{if(stillCurrent()){fileOpenRequest.current=null;setOpeningFile(null);}}
   };
   const findFileAction=chat&&host.findExplorerFile?async(reference:string,signal:AbortSignal)=>{
@@ -391,7 +423,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     if(submissionIdentity.current.requestId===submitted.input.clientRequestId)submissionIdentity.current.requestId=crypto.randomUUID();
     const createdScope={workspaceId:result.workspaceId,conversationId:result.id};
     const acceptedRun=result.run;
-    setPermissionChoices(previous=>({...previous,[conversationPermissionKey(createdScope,'')]:submitted.input.permissionMode||'default'}));
+    setPermissionChoices(previous=>({...previous,[conversationPermissionKey(createdScope,'')]:submitted.input.permissionMode??'full-access'}));
     setChoices(previous=>({...previous,[result.id]:{connectionId:submitted.input.connectionId,model:acceptedRun?.model??submitted.input.model,modelAccountId:acceptedRun?.modelAccountId??submitted.input.modelAccountId,modelAccountIdentity:acceptedRun?.modelAccountIdentity??submitted.input.modelAccountIdentity,serviceTier:acceptedRun?.serviceTier??submitted.input.serviceTier,reasoningEffort:acceptedRun?.reasoningEffort??submitted.input.reasoningEffort}}));
     await newImages.refresh().catch(fail);
     if(context.isSelectionCurrent(selection))await context.openConversation(result.workspaceId,result.id,{preserveVisibility:true,preserveHistoryView:focusSplit&&context.view==='history'});
@@ -754,7 +786,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     try {
       const selected=typeof files==='function'?await files():Array.from(files!);
       if(!context.isSelectionCurrent(selection))return;
-      const validation=imageSelectionError(selected,images.length,connection?.capabilities.maxImageBytes);
+      const validation=imageSelectionError(selected,images.length,connection?.capabilities.maxImageBytes,images.reduce((sum,f)=>sum+f.size,0));
       if(validation){setError(validation);return;}
       if(!chat){await newImages.add(selected);return;}
       const current=chat;
@@ -767,7 +799,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       if(context.isSelectionCurrent(selection))await context.refresh();
     }catch(failure){if(context.isSelectionCurrent(selection))fail(failure);}finally{actions.finish(key);}
   };
-  const updateMetadata=async(input:{title?:string;hidden?:boolean;taskId?:string|null;taskIds?:string[];taskLinks?:TaskLink[]})=>{if(!chat)return;const selection=context.getSelection();try{context.apply(await context.api.update(chat,input),chat.revision);if(context.isSelectionCurrent(selection)){setRename(false);if(input.hidden!==undefined)context.setView('history');}return true;}catch(failure){if(context.isSelectionCurrent(selection))fail(failure);return false;}};
+  const updateMetadata=async(input:{archiveAction?:'archive'|'restore';title?:string;hidden?:boolean;taskId?:string|null;taskIds?:string[];taskLinks?:TaskLink[]})=>{if(!chat)return;const selection=context.getSelection();try{context.apply(await context.api.update(chat,input),chat.revision);if(context.isSelectionCurrent(selection)){setRename(false);if(input.hidden!==undefined)context.setView('history');}return true;}catch(failure){if(context.isSelectionCurrent(selection))fail(failure);return false;}};
   const closeConversation=async()=>{
     if(!chat||!canCloseUncertainConversation(chat))return;
     const key=actionKey(chat,'close');if(!actions.begin(key))return;
@@ -841,12 +873,13 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const showExecutionNotice=(!outputPaused||!stopping)&&(run?.status==='unknown'||run?.status==='tools-active');
   const noticeHasStop=showExecutionNotice&&!run?.resourcesReleased&&!run?.stopRequested;
   const runConnection=context.connections.find(item=>item.id===chat?.participants.find(participant=>participant.id===run?.participantId)?.connectionId);
+  const requestedTier=run&&conversationRunTier(run,context.modelCatalog);
   const runIdentity=run?conversationRunIdentity(run,runConnection,context.modelCatalog):'';
   const participantPairs=participantExecutionPairs(chat).map(pair=>({...pair,modelName:conversationModelLabel(pair.model,context.connections,context.modelCatalog,pair)}));
   const workspace=workspaces.find(item=>item.id===chat?.workspaceId);
   const titleStatus=chat?.titleState;
   const titleLabels={pending:'输入受理后会先显示首条消息标题，并同时生成智能标题',generating:'正在并行生成智能标题',generated:'标题已自动生成',fallback:'标题来自首条用户消息，智能标题生成后会自动替换',manual:'标题已手动设置',failed:'智能标题未生成，当前名称已保留',unavailable:'当前执行方无法自动生成标题，可手动命名',unknown:'旧对话未记录标题生成状态'};
-  const settings=<div className="ac-location-settings">{chat&&<div className="ac-location-section"><strong className="ac-location-label">标题</strong><span>{titleLabels[titleStatus?.status??'unknown']}</span>{titleStatus?.reason&&<small>{titleStatus.reason}</small>}{canGenerateConversationTitle(chat)&&<div><Button size="small" loading={generatingTitle} onClick={()=>void generateTitle()}>生成简短标题</Button></div>}</div>}<div className="ac-location-section"><strong className="ac-location-label">工作空间</strong>{chat?<><span>{workspace?.name||(chat.workspaceId==='@default'?'默认工作空间':chat.workspaceId)}</span><code>{chat.cwd}</code></>:<div className="ac-location-controls"><Select className="ac-workspace-select" classNames={{popup:{root:'ac-panel-popup'}}} aria-label="新对话工作空间" allowClear={!scopeMissing&&draftWorkspaceId!=='@default'} value={scopeMissing||draftWorkspaceId==='@default'?undefined:draftWorkspaceId} placeholder={scopeMissing?'选择工作空间':'默认工作空间'} options={workspaces.filter(item=>item.id!=='@default').map(item=>({value:item.id,label:item.name}))} onChange={(value:string|undefined)=>{const workspaceId=value||'@default';draft.setWorkspace(workspaceId);context.newConversation({preserveVisibility:true,preserveHistoryView:focusSplit&&context.view==='history',scope:{workspaceId}});setPrepared(null);}}/>{host.chooseWorkspace&&<Button className="ac-workspace-add-btn" icon={<PlusOutlined aria-hidden/>} onClick={()=>{setLocationOpen(false);host.chooseWorkspace?.();}}>添加工作空间</Button>}</div>}</div></div>;
+  const settings=<div className="ac-location-settings">{requestedTier&&<div className="ac-location-section"><strong className="ac-location-label">本轮请求档位</strong><span>{requestedTier}</span></div>}{chat&&<div className="ac-location-section"><strong className="ac-location-label">标题</strong><span>{titleLabels[titleStatus?.status??'unknown']}</span>{titleStatus?.reason&&<small>{titleStatus.reason}</small>}{canGenerateConversationTitle(chat)&&<div><Button size="small" loading={generatingTitle} onClick={()=>void generateTitle()}>生成简短标题</Button></div>}</div>}<div className="ac-location-section"><strong className="ac-location-label">工作空间</strong>{chat?<><span>{workspace?.name||(chat.workspaceId==='@default'?'默认工作空间':chat.workspaceId)}</span><code>{chat.cwd}</code></>:<div className="ac-location-controls"><Select className="ac-workspace-select" classNames={{popup:{root:'ac-panel-popup'}}} aria-label="新对话工作空间" allowClear={!scopeMissing&&draftWorkspaceId!=='@default'} value={scopeMissing||draftWorkspaceId==='@default'?undefined:draftWorkspaceId} placeholder={scopeMissing?'选择工作空间':'默认工作空间'} options={workspaces.filter(item=>item.id!=='@default').map(item=>({value:item.id,label:item.name}))} onChange={(value:string|undefined)=>{const workspaceId=value||'@default';draft.setWorkspace(workspaceId);context.newConversation({preserveVisibility:true,preserveHistoryView:focusSplit&&context.view==='history',scope:{workspaceId}});setPrepared(null);}}/>{host.chooseWorkspace&&<Button className="ac-workspace-add-btn" icon={<PlusOutlined aria-hidden/>} onClick={()=>{setLocationOpen(false);host.chooseWorkspace?.();}}>添加工作空间</Button>}</div>}</div></div>;
   const transcript=useMemo(()=>groupConversationStream(visibleEntries,chat?.run,chat?.retainedRuns),[visibleEntries,chat?.run,chat?.retainedRuns]);
   const liveToolId=!outputPaused&&chat?.run?.status==='running'?[...visibleEntries].reverse().find(entry=>entry.kind==='tool'&&entry.runId===chat.run!.id)?.id??null:null;
   const modelWarning=conversationModelWarning(context.modelCatalogReady,choice.modelAccountId,selectedSourceModel,!seededChoice&&rawChoice.modelAccountId&&!choice.modelAccountId?{accountId:rawChoice.modelAccountId,accountIdentity:rawChoice.modelAccountIdentity,cleared:true}:undefined,context.modelCatalog);
@@ -911,7 +944,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     if(activeSend.current||sending||uploading||actions.has(uploadKey)||context.loading||Boolean(context.scope&&!chat)){
       setError('当前无法添加复制的附件，请稍后重试。');return;
     }
-    if(source.ids.length+images.length>9){setError('未添加复制的附件：每次最多添加 9 份附件。');return;}
+    if(source.ids.length+images.length>attachmentCountLimit){setError('未添加复制的附件：每次最多添加 20 份附件。');return;}
     const controller=new AbortController();attachmentPaste.current=controller;
     void upload(()=>readCopiedMessageAttachments(source,context.api.readImage,controller.signal)).finally(()=>{
       if(attachmentPaste.current===controller)attachmentPaste.current=null;
@@ -948,15 +981,21 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       return text?<div className="ac-handoff-receipt" key={entry.id}><span>{text}</span>{Boolean(entry.handoff?.changes.length)&&<Button type="link" size="small" onClick={()=>{setSelectedHandoff(entry);}}>交接内容</Button>}</div>:null;
     }
     const text=entry.kind==='notice'&&entry.id.startsWith('reply-')?conversationReplyText(entry.text):conversationSystemNoticeText(entry);
-    const body=<>{entry.role==='assistant'?<MarkdownHost markdown={entry.text} className="markdown-body" options={markdownOptions} findFileAction={findFileAction}/>:<p>{text}</p>}{entry.attachments?.length?<ConversationMessageImages conversation={chat!} ids={entry.attachments} read={context.api.readImage}/>:null}{entry.deliveryDiagnostic&&<small className="ac-input-diagnostic" role="status">{entry.deliveryDiagnostic}</small>}{entry.status==='unknown'&&<Tag color="warning">是否送达待确认</Tag>}</>;
-    return <article key={entry.id} className={'ac-message is-'+entry.role} data-entry-id={entry.id} data-message-provider={entry.provider}>{entry.role==='user'?<div className="ac-user-bubble">{body}</div>:body}{entry.role==='user'&&copyUserMessage(text,entry.attachments)}{entry.role==='assistant'&&finalReplies.has(entry.id)&&<span className="ac-reply-actions"><CopyButton type="text" text={entry.text} ariaLabel="复制回复" failureMessage="复制失败，请手动选择文字。"/>{chat&&forkableReplies.has(entry.id)&&<ConversationForkAction conversation={chat} entryId={entry.id}/>}</span>}</article>;
+    const images=entry.attachments?.length?<ConversationMessageImages conversation={chat!} ids={entry.attachments} read={context.api.readImage}/>:null;
+    const diagnostic=<>{entry.deliveryDiagnostic&&<small className="ac-input-diagnostic" role="status">{entry.deliveryDiagnostic}</small>}{entry.status==='unknown'&&<Tag color="warning">是否送达待确认</Tag>}</>;
+    return <article key={entry.id} className={'ac-message is-'+entry.role} data-entry-id={entry.id} data-message-provider={entry.provider}>
+      {entry.role==='user'
+        ? <ConversationPrompt inline id={entry.id} text={text} images={images} diagnostic={diagnostic} copyAction={value=>copyUserMessage(value,entry.attachments)}/>
+        : <>{entry.role==='assistant'?<MarkdownHost markdown={entry.text} className="markdown-body" options={markdownOptions} findFileAction={findFileAction}/>:<p>{text}</p>}{images}{diagnostic}</>}
+      {entry.role==='assistant'&&finalReplies.has(entry.id)&&<span className="ac-reply-actions"><CopyButton type="text" text={entry.text} ariaLabel="复制回复" failureMessage="复制失败，请手动选择文字。"/>{chat&&forkableReplies.has(entry.id)&&<ConversationForkAction conversation={chat} entryId={entry.id}/>}</span>}</article>;
   };
   const fileError=fileLinkFailure&&context.isSelectionCurrent(fileLinkFailure.selection)&&<Alert type="warning" message={fileLinkFailure.message} description={<code>{fileLinkFailure.reference}</code>} closable onClose={()=>setFileLinkFailure(null)} action={<CopyButton type="text" text={fileLinkFailure.reference} ariaLabel="复制来源路径" failureMessage="复制失败，请手动复制来源路径。"/>}/>;
+  const hostHeading = showThread && workSurface.thread?.heading;
   const threadHeader=<header className={"ac-thread-header"+(standalone?" ac-thread-header-in-stream":"")} data-run-status={run&&['running','completed'].includes(run.status)?run.status:undefined}>
-        {!embedded&&!context.open&&<Button type="text" icon={<UnorderedListOutlined/>} aria-label="查看对话列表" title="对话列表" onClick={()=>context.openHistory(null,{preserveVisibility:true})}/>}
-        <div className="ac-thread-heading">
+        {!hostHeading&&!embedded&&(!context.open||workSurface&&viewportWidth<=HARNESS_MOBILE_BREAKPOINT)&&<Button type="text" icon={<UnorderedListOutlined/>} aria-label="查看对话列表" title="对话列表" onClick={()=>context.openHistory(null,{preserveVisibility:true})}/>}
+        {hostHeading || <div className="ac-thread-heading">
         {chat?<button type="button" className="ac-thread-title" aria-label="重命名对话" title={chat.title} onClick={()=>{setTitle(chat.title);setRename(true);}}>{chat.title}</button>:<strong className="ac-thread-title ac-thread-title-static">{context.loading?'正在读取对话…':context.scope?'对话':'新对话'}</strong>}
-        </div>
+        </div>}
         <div className="ac-thread-actions">
           {typeof accessory==='function'?accessory(conversationVisible):accessory}
           {subagents.agents.length>0&&<Button ref={subagentMenu} type="text" className="ac-subagent-entry" icon={<ApartmentOutlined aria-hidden="true"/>} title="子智能体总览" aria-label={`子智能体（${subagents.agents.length}）`} aria-expanded={subagentPaneOpen} aria-controls={subagentPaneOpen?subagentPaneId:undefined} onClick={event=>{
@@ -969,7 +1008,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
             menu={{items:[
             ...(onReturnToHost?[{key:'return-to-host',label:'返回 DSH'},{type:'divider' as const}]:[]),
             ...(onCreateChild?[{key:'create-child',label:'创建子对话',icon:<PlusOutlined aria-hidden/>},{type:'divider' as const}]:[]),
-            ...(!standalone?[
+            ...(!standalone && !(composition.modeSwitchInHost && context.full)?[
               {key:'collapse',label:'收起对话'},
               ...(!composition.modeSwitchInHost?[{key:'full',label:context.full?'恢复分屏':'专注对话'}]:[]),
               ...(!composition.modeSwitchInHost || (!context.full && viewportWidth > HARNESS_MOBILE_BREAKPOINT) ? [{key:'side',label:composition.modeSwitchInHost
@@ -980,8 +1019,11 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
             {key:'generate-title',label:generatingTitle?'正在生成标题…':'生成简短标题',disabled:generatingTitle||!canGenerateConversationTitle(chat)},
             {key:'rename',label:'重命名',disabled:!chat},
             {key:'copy-id',label:chat?copyConversationIdTitle(chat.id):'复制对话 ID',disabled:!chat},
-            {key:'hide',label:chat?.hidden?'恢复到最近对话':canCloseUncertainConversation(chat)?'关闭对话':'从最近对话隐藏',disabled:!chat}
-          ].filter(item=>!embedded||!['full','side','hide'].includes(item.key||'')),onClick:({key})=>{
+            ...(chat && !chat.assistantManaged && (!chat.archived || chat.userArchived) ? [{key:'archive',label:chat.archived?'恢复归档对话':'归档对话'}] : []),
+            {key:'hide',label:chat?.hidden?'恢复到最近对话':canCloseUncertainConversation(chat)?'关闭对话':'从最近对话隐藏',disabled:!chat||!!chat.archived}
+          ].filter(item=>hostHeading
+            ? ['return-to-host','create-child','copy-id'].includes(item.key||'')
+            : !embedded||!['full','side','hide'].includes(item.key||'')),onClick:({key})=>{
             setMoreOpen(false);
             if(standalone&&['collapse','full','side'].includes(key))return;
             if(!embedded&&composition.requestLayout&&(key==='collapse'||key==='full')){composition.requestLayout(key,key==='full'?!context.full:undefined);return;}
@@ -994,6 +1036,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
             else if(key==='generate-title')void generateTitle();
             else if(key==='rename'&&chat){setTitle(chat.title);setRename(true);}
             else if(key==='copy-id'&&chat)void copyText(chat.id).then(copied=>copied?appMessage.success('对话 ID 已复制'):appMessage.warning('复制失败，请手动选择对话 ID 复制。'));
+            else if(key==='archive'&&chat) void updateMetadata({archiveAction:chat.archived?'restore':'archive'});
             else if(key==='hide'&&chat){if(!chat.hidden&&canCloseUncertainConversation(chat))void closeConversation();else void updateMetadata({hidden:!chat.hidden});}
           }}}><Button type="text" icon={<EllipsisOutlined/>} aria-label="更多对话操作" title="更多"/></Dropdown>
           {headerAction}
@@ -1008,7 +1051,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     if(drag.moved&&threePaneWorkspaceOpen)threePane?.onResizeHistory(drag.latest,true);
     threePane?.onHistoryDragChange?.(false);
   };
-  const panel=<section id={panelId} className={'ac-panel'+(context.full?' is-full':'')+(historyResizing?' is-resizing':'')+(embedded?' ac-child-panel':'')} aria-label={embedded?'子对话':'内部对话'} data-dock={context.side} data-conversation-id={chat?.id} data-can-split-history={canSplitHistory?'true':'false'} data-three-pane={focusSplit&&threePaneWorkspaceOpen?'true':undefined}>
+  const panel=<section id={panelId} className={'ac-panel'+(context.full?' is-full':'')+(historyResizing?' is-resizing':'')+(embedded?' ac-child-panel':'')} aria-label={embedded?'子对话':'内部对话'} data-dock={context.side} data-conversation-id={chat?.id} data-floating-history={floatingHistory || undefined} data-can-split-history={canSplitHistory?'true':'false'} data-three-pane={focusSplit&&threePaneWorkspaceOpen?'true':undefined}>
     {context.view==='history'&&!focusSplit&&<ConversationHistory workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} hiddenBySettings={showFocusSettings}
       headerAction={onReturnToHost&&<><Dropdown trigger={['click']} menu={{items:[{key:'return-to-host',label:'返回 DSH'}],onClick:onReturnToHost}}><Button type="text" icon={<EllipsisOutlined/>} aria-label="更多对话操作" title="更多"/></Dropdown>{headerAction}</>}/>}
     {focusSplit&&context.view==='history'&&<>
@@ -1023,7 +1066,31 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
         onDoubleClick={()=>{if(threePaneWorkspaceOpen)threePane!.onResizeHistory(effectiveHistoryDefaultWidth,true);else commitHistoryWidth(effectiveHistoryDefaultWidth);}}/>}
     </>}
     {ownsSettings&&<AgentConnectionSettings inMain={focusSettings}/>}
-    <div className="ac-conversation-split" hidden={showFocusSettings||context.view==='history'&&!focusSplit}>
+    {workSurface && <div className="ac-host-work-surface" hidden={!showSurface}
+      style={showThread && !threadSlot && workSurface.thread?.primaryWidth ? {flex:`0 0 ${workSurface.thread.primaryWidth}%`} : undefined}>
+      {workSurface.content}
+      {showSurface && workSurface.thread && !showThread && !threadSlot && <div role="status">{context.error || '正在打开执行对话…'}</div>}
+    </div>}
+    {showSurface && workSurface?.thread && !showThread && threadSlot && createPortal(
+      <div className="bot-task-thread-fallback" role="status">
+        {workSurface.thread.heading}
+        {context.error ? (
+          <>
+            <Alert type="warning" showIcon message={context.error} />
+            <div className="bot-line">
+              <Button size="small" onClick={() => void context.openConversation(workSurface.thread!.workspaceId, workSurface.thread!.conversationId, { preserveSurface: true })}>
+                重新读取
+              </Button>
+            </div>
+          </>
+        ) : (
+          '正在打开执行对话…'
+        )}
+      </div>,
+      threadSlot,
+    )}
+    {(() => {
+      const conversationSplit = <div className="ac-conversation-split" hidden={!!showSurface&&!showThread||showFocusSettings||context.view==='history'&&!keepThread}>
     <div className="ac-conversation-view">
       {!standalone&&threadHeader}
       {chat?.childOf&&<div className="ac-child-origin"><span title={chat.childOf.title}>背景来自「{chat.childOf.title}」 · {new Date(chat.childOf.createdAt).toLocaleString()}</span><span>仅继承创建时背景；后续按你的新要求独立处理。</span></div>}
@@ -1063,7 +1130,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
             const unverified=Boolean(turnRun&&turnRun.status==='unknown'&&!execution.current&&!turnRun.supersededBy);
             const turnSubagents=subagents.agents.filter(agent=>agent.entry.runId&&turnEntryRunIds.has(agent.entry.runId));
             const turnWaiting=subagentWaitingLabel(execution.current?run:undefined,subagents.agents)??(execution.current&&backgroundSubagents.length?'后台子智能体仍在运行':execution.waiting);
-            return <ConversationTurn key={turn.key} id={turn.key} runId={resolvedRunId} prompt={shownPrompt?{id:shownPrompt.id,text:shownPrompt.text,copyAction:copyUserMessage(shownPrompt.text,shownPrompt.attachments),images:shownPrompt.attachments?.length?<ConversationMessageImages conversation={chat} ids={shownPrompt.attachments} read={context.api.readImage}/>:undefined,diagnostic:prompt?(prompt.deliveryDiagnostic?<small className="ac-input-diagnostic" role="status">{prompt.deliveryDiagnostic}</small>:prompt.status==='failed'?<small className="ac-input-diagnostic" role="status">未送达</small>:prompt.status==='unknown'&&(execution.current||turnExpanded)?<Tag color={execution.current?'warning':'default'}>{execution.current?'是否送达待确认':'历史送达未确认'}</Tag>:undefined):<small className="ac-continuation-prompt-label">继续上次要求</small>}:undefined}
+            return <ConversationTurn key={turn.key} id={turn.key} runId={resolvedRunId} prompt={shownPrompt?{id:shownPrompt.id,text:shownPrompt.text,reading:index===0&&prompt?formatOpening?.(prompt.text):undefined,copyAction:value=>copyUserMessage(value,shownPrompt.attachments),images:shownPrompt.attachments?.length?<ConversationMessageImages conversation={chat} ids={shownPrompt.attachments} read={context.api.readImage}/>:undefined,diagnostic:prompt?(prompt.deliveryDiagnostic?<small className="ac-input-diagnostic" role="status">{prompt.deliveryDiagnostic}</small>:prompt.status==='failed'?<small className="ac-input-diagnostic" role="status">未送达</small>:prompt.status==='unknown'&&(execution.current||turnExpanded)?<Tag color={execution.current?'warning':'default'}>{execution.current?'是否送达待确认':'历史送达未确认'}</Tag>:undefined):<small className="ac-continuation-prompt-label">继续上次要求</small>}:undefined}
               onCollapseProcess={processKeys.some(key=>expandedToolGroups[key]===true)?()=>setExpandedToolGroups(previous=>({...previous,...Object.fromEntries(processKeys.map(key=>[key,false]))})):undefined} collapseLabel={hasExpandedProcess?'收起处理过程':'收起工具调用'} identity={execution.current?runIdentity:turnIdentity(latestAssistant||assistant||latestEntry||prompt)} executing={executing&&!turnPaused} showExecutionIndicator={Boolean(assistant||hasProcess||executing)} startedAt={timing.startedAt} finishedAt={timing.finishedAt} processExpanded={turnExpanded} summary={!turnExpanded&&turnSubagents.length>0?<ConversationTurnSubagents agents={turnSubagents} onSelect={openSubagent} onOverview={openSubagentOverview}/>:undefined} onToggleProcess={hasProcess||hasQuietContinuation||hasSupplement||turnSubagents.length>0?()=>setExpandedToolGroups(previous=>({...previous,[turnExpansionKey]:!turnExpanded,...Object.fromEntries(settled.flatMap(item=>item.type==='process-block'?[[processBlockKey(item.entries),!turnExpanded]]:[]))})):undefined}>
               {executing&&turnWaiting&&<small className="ac-input-diagnostic" role="status">{turnWaiting}</small>}
               {unverified&&turnExpanded&&<small className="ac-input-diagnostic" title={turnRun?.diagnostic}>{turnRun?.attentionSettled?'历史执行提醒已结束；原记录仍保留。':<>历史执行结果未确认，不影响当前对话。原记录保留在可展开的处理过程中。{canSettleRetainedRun(chat,turnRun)&&<Button type="link" size="small" loading={Boolean(chat&&actions.has(actionKey(chat,'settle-retained',turnRun!.id)))} onClick={()=>void settleRetained(turnRun!)} title="仅结束提醒：原执行结果仍未知，不终止可能仍在运行的进程，不会重发原操作。">结束提醒</Button>}</>}</small>}
@@ -1084,7 +1151,8 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
         </div>
       </div>
       {!atBottom&&<div className="ac-scroll-latest"><Button className="ac-scroll-latest-button" shape="circle" icon={<ArrowDownOutlined/>} aria-label="向下到底" title="向下到底，回到最新消息" onClick={scrollToLatest}/></div>}
-      <div className="ac-compose-wrap" data-run-status={run?.status==='stopped'?'stopped':undefined}>{fileError}{openingFile&&context.isSelectionCurrent(openingFile)&&<div role="status" className="ac-input-diagnostic">正在打开文件…</div>}
+      {chat?.nativeArchiveNotice && <div role="status">{chat.nativeArchiveNotice}</div>}
+      {chat?.archived ? <div className="ac-compose-wrap" role="status">{chat.userArchived ? '此对话已归档。可从更多操作恢复。' : '此执行会话已归档。请在助手的目标详情中恢复。'}</div> : <div className="ac-compose-wrap" data-run-status={run?.status==='stopped'?'stopped':undefined}>{fileError}{openingFile&&context.isSelectionCurrent(openingFile)&&<div role="status" className="ac-input-diagnostic">正在打开文件…</div>}
 
         {showExecutionNotice&&run?.status==='tools-active'&&<ConversationActiveToolsNotice key={run.id} tools={run.tools.filter(tool=>!backgroundSubagentKeys.has(tool.id))} subagents={backgroundSubagents.length} onOpenSubagents={backgroundSubagents.length?()=>openSubagent(backgroundSubagents[0].entry.id):undefined} resourcesReleased={run.resourcesReleased} stopRequested={run.stopRequested===true} feedback={feedback} diagnostic={run.diagnostic} canContinue={Boolean(chat&&conversationSendRoute(chat,executionChanged)==='send')} observing={observing} stopping={stopping} onObserve={()=>void observe()} onStop={toolId=>void stop(toolId)}/>}
         {showExecutionNotice&&run?.status==='unknown'&&<ConversationExecutionNotice run={run} feedback={feedback} streamError={context.streamError} continuing={sending} continueDisabled={!canSend} onContinue={canContinueConversation(chat)&&!executionChanged?()=>void prepare(false,false,run.id):undefined} observing={observing} stopping={stopping} onObserve={()=>void observe()} onStop={()=>void stop()}/>}{!outputPaused&&<ConversationCompactionNotice run={run}/>}{(!outputPaused||Boolean(actionError))&&run&&locked&&run.status!=='unknown'&&run.status!=='tools-active'&&<div className="ac-execution-statusbar" role="status" data-execution-state={run.status}>{run.stopRequested?<span>停止已请求，等待结束确认</span>:!waitingQuestions.length&&run.status!=='running'&&<span>{statusLabels[run.status]}</span>}</div>}{!chat&&newImages.error&&<Alert type="warning" message={newImages.error} action={<Button size="small" onClick={()=>void newImages.refresh().catch(fail)}>重新读取图片</Button>}/>} {!chat&&unconfirmedFirst&&<ConversationFirstSubmissionNotice submission={unconfirmedFirst} busy={sending} onRetry={()=>void prepare(false,false,undefined,true)}/>}{!outputPaused&&run&&run.status!=='stopped'&&run.status!=='running'&&run.status!=='completed'&&run.status!=='unknown'&&run.status!=='tools-active'&&(!locked||Boolean(run.diagnostic))&&<div className="ac-run-status" role="status" data-run-status={run.status}>{!locked&&<>{run.interrupted?'执行未完成':statusLabels[run.status]}{runIdentity&&` · ${runIdentity}`} · {permissionModeLabels[run.permissionMode||'default']}</>}{run.status==='failed'?<ConversationFailureNotice run={run} inputStatus={failedRunInputStatus}/>:run.diagnostic&&<p>{run.diagnostic}</p>}</div>} {connectionWarning}{modelWarning&&<Alert type="warning" showIcon message={modelWarning}/>}{earlier.error&&<Alert type="warning" showIcon message={earlier.error}/>} {actionError&&<Alert type="warning" showIcon message={actionError} closable onClose={()=>{setError('');setReplyFailure(null);setDefaultRootError('');}}/>} {feedback&&run?.status!=='unknown'&&run?.status!=='tools-active'&&<small role="status">{feedback}</small>}{(!draft.available||!attachmentsAvailable)&&<Alert type="warning" message="浏览器存储不可用，刷新后无法恢复未发送草稿。"/>}
@@ -1105,16 +1173,18 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
           onChooseModel={()=>{setPrepared(null);setReviewOpen(false);requestAnimationFrame(()=>{const trigger=document.getElementById(panelId)?.querySelector<HTMLButtonElement>('.ac-model-trigger');trigger?.focus();trigger?.click();});}}/>}
         <ConversationComposer images={images} materialDisabled={sending||uploading||context.loading||Boolean(context.scope&&!chat)} addDisabled={sending||context.loading||Boolean(context.scope&&!chat)} uploading={uploading} onAdd={upload} onBlocked={()=>setError('当前正在发送或上传，请稍后再添加附件。')} onRemove={id=>{if(!chat){void newImages.remove(id).catch(fail);}else setAttachments(previous=>({...previous,[attachmentKey]:(previous[attachmentKey]||[]).filter(item=>item.id!==id)}));setPrepared(null);setReviewOpen(false);}}
           input={{id:embedded?'agent-child-conversation-input-'+chat?.id:'agent-conversation-input','aria-label':embedded?'子对话输入':'对话输入',disabled:context.loading||Boolean(context.scope&&!chat),placeholder:currentConversationRequests(chat).length?'原轮等待回答或授权，请使用上方卡片；输入会保留…':locked&&!chat?.run?.resourcesReleased&&!chat?.run?.stopRequested?'追加要求到当前执行，不另开会话…':'提出问题，或描述想完成的工作',value:draft.text,onPaste:pasteMessageAttachments,onChange:event=>{draftEditVersion.current++;draft.setText(event.target.value);setPrepared(null);setReviewOpen(false);},autoSize:{minRows:2,maxRows:8},onCompositionStart:()=>{composing.current=true;},onCompositionEnd:()=>{composing.current=false;},onKeyDown:event=>{if(shouldSendOnKey({key:event.key,shiftKey:event.shiftKey,isComposing:composing.current||event.nativeEvent.isComposing,keyCode:event.nativeEvent.keyCode})){event.preventDefault();if(canSend&&!review)void prepare(false);}}}}
-          access={<><ConversationAgentSelect connections={context.connections} value={choice} disabled={sending} onChange={select}/><Select<PermissionMode> className="ac-choice ac-permission-select" aria-label="执行权限" placement="topLeft" variant="borderless" size="small" suffixIcon={null} labelRender={({label})=><span className="ac-permission-label"><SafetyCertificateOutlined/>{label}</span>} value={permissionMode} disabled={sending||uploading||context.loading||Boolean(context.scope&&!chat)} popupMatchSelectWidth={false} classNames={{popup:{root:'ac-panel-popup ac-choice-popup'}}} title="权限更改用于本对话下一轮。完全访问会跳过逐次工具审批；业务问题仍需回复，系统与厂家限制继续有效。" options={[{value:'default',label:'默认权限',disabled:!supportsConversationPermission(connection,'default')},{value:'full-access',label:'完全访问',disabled:!supportsConversationPermission(connection,'full-access')}]} onChange={selectPermission}/></>}
-          execution={<><ConversationOptions showAgent={false} key={choiceKey+':'+context.side+':'+context.open} connections={context.connections} value={choice} disabled={sending} onChange={select}/><Button type="primary" shape="circle" icon={<ArrowUpOutlined/>} aria-label="发送对话" title={waitingHandoffAvailable?waitingHandoffLabel:'发送'} disabled={Boolean(review)||!canSend||(!waitingHandoffAvailable&&!sendText.trim()&&!images.length)} loading={sending} onClick={()=>void prepare(false)}/></>}/>
-        <div className="ac-location-meta"><span>所属工作空间：<Popover rootClassName="ac-panel-popup" title="对话信息" trigger="click" open={locationOpen} onOpenChange={setLocationOpen} content={settings}><button type="button" className="ac-location-name" aria-label="对话信息与工作空间" title={(chat?.cwd||newCwd)||undefined}>{chat?(workspace?.name||(chat.workspaceId==='@default'?'默认工作空间':chat.workspaceId)):(scopeMissing?'请选择工作空间':workspaces.find(item=>item.id===draftWorkspaceId)?.name||'默认工作空间')}</button></Popover></span>{chat&&composition.renderContext?<span className="ac-engineering-context"><ConversationContextSlot conversation={chat} apply={context.apply}/></span>:window.parent!==window&&<span ref={engineeringAnchor} className="ac-engineering-context-anchor"/>}<small className="ac-location-keys">{review?'确认后发送 · Shift+Enter 换行':'Enter 发送 · Shift+Enter 换行'}</small></div>
-      </div>
+          access={<><Select<PermissionMode> className="ac-choice ac-permission-select" aria-label="执行权限" placement="topLeft" variant="borderless" size="small" suffixIcon={null} labelRender={({label})=><span className="ac-permission-label"><SafetyCertificateOutlined/>{label}</span>} value={permissionMode} disabled={sending||uploading||context.loading||Boolean(context.scope&&!chat)} popupMatchSelectWidth={false} classNames={{popup:{root:'ac-panel-popup ac-choice-popup'}}} title="权限更改仅用于新执行，不会批准已有请求。完全访问仍受系统和执行方限制。" options={[{value:'default',label:'默认权限',disabled:!supportsConversationPermission(connection,'default')},{value:'full-access',label:'完全访问',disabled:!supportsConversationPermission(connection,'full-access')}]} onChange={selectPermission}/></>}
+          execution={<><ConversationOptions key={choiceKey+':'+context.side+':'+context.open} connections={context.connections} value={choice} disabled={sending} onChange={select}/><Button type="primary" shape="circle" icon={<ArrowUpOutlined/>} aria-label="发送对话" title={waitingHandoffAvailable?waitingHandoffLabel:'发送'} disabled={Boolean(review)||!canSend||(!waitingHandoffAvailable&&!sendText.trim()&&!images.length)} loading={sending} onClick={()=>void prepare(false)}/></>}/>
+        <div className="ac-location-meta"><span>所属工作空间：<Popover rootClassName="ac-panel-popup" title="对话信息" trigger="click" open={locationOpen} onOpenChange={setLocationOpen} content={settings}><button type="button" className="ac-location-name" aria-label="对话信息与工作空间" title={(chat?.cwd||newCwd)||undefined}>{chat?(workspace?.name||(chat.workspaceId==='@default'?'默认工作空间':chat.workspaceId)):(scopeMissing?'请选择工作空间':workspaces.find(item=>item.id===draftWorkspaceId)?.name||'默认工作空间')}</button></Popover></span>{chat&&composition.renderContext?<span className="ac-engineering-context"><ConversationContextSlot conversation={chat} apply={context.apply}/></span>:window.parent!==window&&<span ref={engineeringAnchor} className="ac-engineering-context-anchor"/>}<small className="ac-location-keys">{review&&!review.preview.fits?'草稿已保留，请调整输入或选择模型':review?'确认后发送 · Shift+Enter 换行':'Enter 发送 · Shift+Enter 换行'}</small></div>
+      </div>}
     <ConversationHandoffDrawer loadHistory={chat?(input,signal)=>context.api.historySource(chat.workspaceId,chat.id,input,signal):undefined} loadEntry={chat?(entry,signal)=>context.api.entry(chat.workspaceId,chat.id,entry,signal,viewedHandoff?.handoff?.sourceId):undefined} onOpenFile={path=>void openProcessFile(path)} open={Boolean(viewedHandoff)} side={context.side} material={viewedHandoff?.handoff??null} delivery={viewedHandoff&&viewedHandoff.status!=='accepted'?viewedHandoff.status==='failed'?'failed':'unknown':undefined} received={viewedHandoff?.status==='accepted'} issue={viewedHandoff&&viewedHandoff.status!=='accepted'?'尚未确认接收，请先核对原执行。':undefined} onClose={()=>setSelectedHandoff(null)}/>
     <Modal open={rename} title="重命名对话" centered getContainer={false} styles={{mask:{position:'absolute'},wrapper:{position:'absolute'}}} onCancel={()=>setRename(false)} onOk={()=>void updateMetadata({title:title.trim()})} okButtonProps={{disabled:!title.trim()}} okText="保存" cancelText="取消"><Input aria-label="对话名称" value={title} onChange={event=>setTitle(event.target.value)}/></Modal>
     </div>
     {subagentOverviewOpen&&<ConversationSubagentOverview id={subagentPaneId} agents={subagents.agents} currentRunId={run?.id} focusRunId={subagentView.focusRunId} hasEarlier={chat?.nextEntryCursor!==undefined} loading={earlier.loading} error={earlier.error} onLoadEarlier={earlier.readEarlierFromOverview} onSelect={openSubagent} onClose={()=>closeSubagent()}/>}
     {selectedSubagent&&<ConversationSubagentPane id={subagentPaneId} agents={subagents.agents} agent={selectedSubagent} onSelect={openSubagent} onOverview={()=>openSubagentOverview(undefined,selectedSubagent.entry.runId)} onClose={closeSubagent} onOpenFile={path=>void openProcessFile(path)} loadEntry={loadToolEntry} markdownOptions={markdownOptions}/>}
-    </div>
+    </div>;
+      return threadSlot ? createPortal(conversationSplit, threadSlot) : conversationSplit;
+    })()}
   </section>;
   return <>{embedded?panel:<ConversationDock focusSettings={focusSettings} panel={panel} portalTarget={portalTarget} workspaces={workspaces}/>}
     {imageLink&&context.isSelectionCurrent(imageLink.selection)&&<ConversationImagePreview key={imageLink.selection.generation+':'+imageLink.reference} href={imageLink.href} load={imageLink.load} reference={imageLink.reference} onClose={()=>setImageLink(null)}/>}

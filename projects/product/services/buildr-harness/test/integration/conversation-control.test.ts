@@ -39,6 +39,13 @@ test('packaged control subprocess reads, observes and precisely stops without ex
     writePrivate(path.join(controlRoot(root),'instance.json'),{identity,origin:channel.origin,token});
     const entry=path.resolve(import.meta.dirname,'../../../buildr/node_modules/@buildr-ai/buildr-harness/build/process/conversation-control.js');
     const invoke=(...args:string[])=>execute(process.execPath,[entry,JSON.stringify(binding),...args],{timeout:10000});
+    const prefix=conversationControlInstruction(binding,process.execPath);
+    assert.match(prefix,/help.*link-task/);
+    assert.doesNotMatch(prefix,/expectedRevision|nextCursor|clientRequestId/);
+    const {help}=JSON.parse((await invoke('help')).stdout);
+    for(const key of ['expectedRevision','clientRequestId','workspaceId','nextCursor','detail.revision','未知结果不重放']) assert.ok(help.includes(key));
+    await assert.rejects(invoke('help','{}'));
+    assert.equal(calls.length,0);
     const read=JSON.parse((await invoke('read')).stdout);
     assert.deepEqual(read.retainedRuns,[run]);assert.equal(read.entries,undefined);
     assert.equal(JSON.stringify(read).includes(token),false);

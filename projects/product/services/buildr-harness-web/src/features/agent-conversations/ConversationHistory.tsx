@@ -1,18 +1,18 @@
+import { useConversationHost } from '../../integration/ConversationHost';
 import { settleConversationDraftIds, shouldShowConversationDraft, workspaceConversationDraftIds } from './conversation-draft-presence.ts';
 import { applyConfirmedSeenActivity, executionStatsSignature } from './conversation-seen-hold.ts';
 import { useConversationDraftPresenceDetail, useConversationDraftSubmittedIds } from './useConversationDraftPresence.ts';
-import { ConversationExecutionSummary } from './ConversationExecutionSummary.tsx';
 import { conversationModelSourceLabel, conversationModelLabel } from './conversation-model-label.ts';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Alert, Button, Empty, Tooltip } from 'antd';
-import { ArrowLeftOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CloseOutlined, DownOutlined, UpOutlined, PlusOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import { useAgentConversations } from './AgentConversationsContext.tsx';
 import { ConversationActivityStatus } from './ConversationActivityStatus.tsx';
 import { activityState, sendActivity, conversationMetadata, copyConversationIdTitle } from './conversation-activity.ts';
 import type { ExecutionFilter } from './ConversationExecutionStats.tsx';
 import { ScopedSearch } from '../../workbench/ui/ScopedSearch.tsx';
 import { CopyButton } from '../../components/CopyButton.tsx';
-import { DEFAULT_HISTORY_GROUP, historyGroupOrder, moveHistoryGroup, writeHistoryGroupPreference } from './conversation-history-groups.ts';
+import { DEFAULT_HISTORY_GROUP, excludeAssistantFromHistory, historyGroupOrder, moveHistoryGroup, writeHistoryGroupPreference } from './conversation-history-groups.ts';
 import { useHistoryGroupPreference } from './useHistoryGroupPreference.ts';
 import type { ConversationSummary } from './types.ts';
 import { conversationChildIndent, type ConversationHistoryBranch } from './conversation-children.ts';
@@ -133,6 +133,8 @@ function ConversationHistoryRowTooltip({
 
 export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWorkspaceId,keepHistoryOpen=false,hiddenBySettings=false,headerAction}:{workspaces:ConversationWorkspace[];defaultWorkspaceId:string|null;keepHistoryOpen?:boolean;hiddenBySettings?:boolean;headerAction?:import('react').ReactNode}) {
   const context=useAgentConversations();
+  const surface=useConversationHost().workSurface;
+  const disclosure=surface?.historyDisclosure;
   const keyboardNavRef = useRef(false);
   const [tooltipDismissNonce, setTooltipDismissNonce] = useState(0);
   const dismissRowTooltips = useCallback(() => {
@@ -201,8 +203,24 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   const settledDraftIds=settleConversationDraftIds({liveIds:presence.ids,previousIds:settledRef.current,activeEditingId,activeStatusIds,pendingSendIds,submittedIds:submittedSet});
   settledRef.current=settledDraftIds;
   const initial=context.historyWorkspaceId??'';
-  const [workspaceId,setWorkspaceId]=useState(initial),[query,setQuery]=useState(''),[hidden,setHidden]=useState(false),[filter,setFilter]=useState<ExecutionFilter>(null);
-  const searchQuery=useDebouncedValue(query,250);
+  const [workspaceId,setWorkspaceId]=useState(initial),[hidden,setHidden]=useState(false),[filter,setFilter]=useState<ExecutionFilter>(null);
+  const searchId=useId();
+  const searchButton=useRef<HTMLButtonElement>(null);
+  const [query,setQuery]=useState<string|null>(null);
+  const searching=query!==null;
+  const searchQuery=useDebouncedValue(query??'',query?250:0);
+  // Searching can reveal a folded list without changing the user's saved preference.
+  const expanded=searching||disclosure?.expanded!==false;
+  const closeSearch=()=>{
+    setQuery(null);
+    setWorkspaceId(initial);
+    setFilter(null);
+    searchButton.current?.focus();
+  };
+  const toggleHistory=()=>{
+    if(searching)closeSearch();
+    if(disclosure?.expanded===expanded)disclosure.toggle();
+  };
   const groupOrder=useHistoryGroupPreference();
   const [preferenceError,setPreferenceError]=useState('');
   const [draggingGroup,setDraggingGroup]=useState(''),[dropGroup,setDropGroup]=useState(''),[dropAfter,setDropAfter]=useState(false);
@@ -219,7 +237,7 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
     statsStateRef.current={sig:nextStatsSig,tick:statsStateRef.current.tick+1};
   }
   // 统计不受搜索、执行筛选、草稿或纯已读确认波动影响，独立于逐键查询读取。
-  const {page, error, retry}=useConversationHistoryPage(context.api,{workspaceId:workspaceId||undefined,query:'',hidden:false},1,true,context.historyCache,statsStateRef.current.tick);
+  const {page, error, retry}=useConversationHistoryPage(context.api,{workspaceId:workspaceId||undefined,query:'',hidden:false,excludeAssistantManaged:true},1,true,context.historyCache,statsStateRef.current.tick);
   const stats=page?.stats;
   const scopeKey=JSON.stringify([workspaceId,searchQuery,hidden,agent,model]);
   const reportGroup=useCallback((id:string,result:HistoryGroupResult)=>{
@@ -232,10 +250,12 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   },[scopeKey]);
   const modelName=(id:string)=>conversationModelLabel(id,context.connections,context.modelCatalog);
   const workspaceName=(id:string)=>id===DEFAULT_HISTORY_GROUP?'默认':workspaces.find(item=>item.id===id)?.name||id;
+  const excludeAssistantManaged=excludeAssistantFromHistory(Boolean(surface),searchQuery,hidden,agent,model);
   const renderRow=(row:ConversationSummary,depth:number,branch?:ConversationHistoryBranch,toggle?:()=>void)=>{
+    if (excludeAssistantManaged && surface?.separate(row.workspaceId,row.id)) return null;
     const meta=conversationMetadata(row,undefined,row.run?.model?conversationModelLabel(row.run.model,context.connections,context.modelCatalog,{modelAccountId:row.run.modelAccountId}):undefined);
     const openRow=()=>{dismissRowTooltips();context.setSettings(false);void context.openConversation(row.workspaceId,row.id,{preserveVisibility:true,preserveHistoryView:keepHistoryOpen});};
-    return <div key={row.workspaceId+':'+row.id} style={conversationChildIndent(depth)} className={'ac-history-row'+(depth?' ac-conversation-child-row':'')+(context.scope?.workspaceId===row.workspaceId&&context.scope.conversationId===row.id?' is-selected':'')}>
+    return <div key={row.workspaceId+':'+row.id} style={conversationChildIndent(depth)} className={'ac-history-row'+(depth?' ac-conversation-child-row':'')+(!surface?.active&&context.scope?.workspaceId===row.workspaceId&&context.scope.conversationId===row.id?' is-selected':'')}>
       <ConversationHistoryRowTooltip rowId={row.id} meta={meta} hidden={hiddenBySettings} dismissNonce={tooltipDismissNonce} keyboardNavRef={keyboardNavRef} onOpenRow={openRow}>
         <span className="ac-history-row-title">
           <span className="ac-history-row-heading">
@@ -245,7 +265,7 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
               <RightOutlined aria-hidden="true" rotate={branch.expanded?90:0}/><span>{branch.count}</span>
             </button>}
           </span>
-          <ConversationActivityStatus state={activityState(row)}/><DraftStatusBadge visible={shouldShowConversationDraft(row,settledDraftIds)} immediateHide={activityState(row)!==null}/>
+          {row.archived ? <small>已归档</small> : <ConversationActivityStatus state={activityState(row)}/>}<DraftStatusBadge visible={shouldShowConversationDraft(row,settledDraftIds)} immediateHide={activityState(row)!==null}/>
         </span>
         {sendActivity(row)?.reason&&<span className="ac-send-reason">{sendActivity(row)?.reason}</span>}
         {row.searchSnippet&&<span className="ac-history-row-snippet" title={row.searchSnippet}>{row.searchSnippet}</span>}
@@ -262,7 +282,7 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
     if(index>=movable.length-1)return;
     reorder(id,movable[index+2]??'end');
   };
-  const sortGroup=(id:string)=><ConversationHistoryGroup key={id+scopeKey} workspaceId={id} name={workspaceName(id)} query={searchQuery} hidden={hidden} agent={agent} model={model} draftConversationIds={workspaceConversationDraftIds(id,settledDraftIds,presence,activeEditingScope)} activeViewingId={activeEditingScope?.workspaceId===id?activeEditingScope.conversationId:null} selectedId={context.scope?.workspaceId===id?context.scope.conversationId:undefined} renderRow={renderRow} onResult={reportGroup}
+  const sortGroup=(id:string)=><ConversationHistoryGroup key={id+scopeKey} workspaceId={id} name={workspaceName(id)} query={searchQuery} hidden={hidden} excludeAssistantManaged={excludeAssistantManaged} agent={agent} model={model} draftConversationIds={workspaceConversationDraftIds(id,settledDraftIds,presence,activeEditingScope)} activeViewingId={activeEditingScope?.workspaceId===id?activeEditingScope.conversationId:null} selectedId={context.scope?.workspaceId===id?context.scope.conversationId:undefined} renderRow={renderRow} onResult={reportGroup}
     onNew={!hidden?()=>{
       context.setSettings(false);
       context.newConversation({scope:{workspaceId:id},preserveVisibility:true,preserveHistoryView:keepHistoryOpen});
@@ -282,24 +302,51 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
     return Boolean(result&&!result.busy&&!result.error&&result.total!==undefined);
   });
   const empty=groupsSettled&&visibleGroups.every(id=>groupResults.values[id]?.total===0);
+  const openSurface = () => {
+    context.setSettings(false);
+    if (!keepHistoryOpen) context.setView('conversation');
+    surface?.open();
+  };
   return <section className="ac-history" aria-label="对话列表" hidden={hiddenBySettings}>
-    <div className="ac-history-body">
-      <div className="ac-history-toolbar">
+    <div className="ac-history-body" data-split={disclosure ? (expanded ? "open" : "closed") : undefined}>
+      {(showBackToConversation||!context.open||headerAction)&&<div className="ac-history-navigation">
         {showBackToConversation&&<Button type="text" icon={<ArrowLeftOutlined/>} aria-label="返回当前对话" title="返回当前对话" onClick={()=>context.setView('conversation')}/>}
-        <ScopedSearch label="搜索对话" placeholder="搜索对话" query={query} onQueryChange={setQuery} scopeLabel="对话列表工作空间"
-          scope={workspaceId} options={[{value:'',label:'全部工作空间'},...workspaces.map(item=>({value:item.id,label:item.name}))]}
-          onScopeChange={value=>{setWorkspaceId(value);setFilter(null);}} />
         {!context.open&&<Button type="text" icon={<PlusOutlined/>} aria-label="新建对话" title="新建对话" onClick={()=>context.newConversation({preserveVisibility:true,preserveHistoryView:keepHistoryOpen})}/>}
         {headerAction}
+      </div>}
+      {surface && (surface.renderEntries ? surface.renderEntries(openSurface) :
+        <button type="button" className="ac-pinned-surface" aria-pressed={surface.active} onClick={openSurface}>{surface.entry}</button>)}
+      <div className="ac-history-groups-heading ac-history-heading">
+        {disclosure ? <button type="button" className="ac-history-toggle" aria-expanded={expanded} onClick={toggleHistory}>
+          对话 {expanded ? <DownOutlined/> : <UpOutlined/>}
+        </button> : <strong>对话</strong>}
+        <Button type="text" size="small" ref={searchButton} icon={searching?<CloseOutlined/>:
+          <SearchOutlined className="ac-history-search-icon" />}
+          aria-label={searching?'关闭对话搜索':'搜索对话'} title={searching?'关闭对话搜索':'搜索对话'}
+          aria-expanded={searching} aria-controls={searching?searchId:undefined} onClick={searching?closeSearch:()=>setQuery('')}/>
+        {expanded&&<Button type="text" size="small" className="ac-history-archive" onClick={()=>setHidden(value=>!value)}>{hidden?'返回最近':'隐藏与归档'}</Button>}
       </div>
-      
-      <ConversationExecutionSummary stats={stats} stale={!!error} filter={filter} onFilter={setFilter} sourceLabel={id=>conversationModelSourceLabel(id,context.modelCatalog)} modelLabel={(id,accountId)=>conversationModelLabel(id,context.connections,context.modelCatalog,{modelAccountId:accountId})}/>
+      {searching&&<div id={searchId} className="ac-history-toolbar">
+        <ScopedSearch autoFocus onEscape={closeSearch} label="搜索对话" placeholder="搜索对话" query={query} onQueryChange={setQuery} scopeLabel="对话列表工作空间"
+          scope={workspaceId} options={[{value:'',label:'全部工作空间'},...workspaces.map(item=>({value:item.id,label:item.name}))]}
+          extraGroup={stats?.modelExecutions?.length ? {
+            label: error ? '按执行模型筛选（未更新）' : '按执行模型筛选',
+            options: stats.modelExecutions.map(row=>({
+              key: JSON.stringify([row.accountId,row.model]),
+              label: `${conversationModelSourceLabel(row.accountId,context.modelCatalog)} · ${conversationModelLabel(row.model,context.connections,context.modelCatalog,{modelAccountId:row.accountId})}`,
+              selected: model===row.model,
+              onSelect: ()=>setFilter(model===row.model?null:{kind:'model',value:row.model}),
+            })),
+          } : undefined}
+          onScopeChange={value=>{setWorkspaceId(value);setFilter(null);}} />
+      </div>}
       {filter&&<div className="ac-execution-filter"><span>执行中 · {filter.kind==='model'?modelName(filter.value):filter.value}</span><Button type="link" size="small" onClick={()=>setFilter(null)}>清除筛选</Button></div>}
       {error&&<Alert type="warning" showIcon message={error} action={<Button size="small" onClick={retry}>重试</Button>}/>}
-      <div className="ac-history-groups-heading"><strong>对话</strong><Button type="text" size="small" onClick={()=>setHidden(value=>!value)}>{hidden?'返回最近':'查看隐藏'}</Button></div>
+      <div className="ac-history-items" hidden={!expanded}>
       {preferenceError&&<Alert type="warning" showIcon message={preferenceError}/>}
       {visibleGroups.map(sortGroup)}
       {empty&&<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的对话"/>}
+      </div>
     </div>
   </section>;
 }

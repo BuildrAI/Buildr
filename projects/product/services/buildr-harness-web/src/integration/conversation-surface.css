@@ -1,3 +1,8 @@
 .harness-conversation-surface{position:relative;display:flex;flex:1;min-height:0;min-width:0;overflow:visible}
 .harness-conversation-surface>.ac-panel{flex:1;min-width:0;height:100%}
 .ac-engineering-context{display:inline-flex;align-items:center;gap:4px;min-width:0;font-size:var(--font-size-meta)}
+
+.ac-host-work-surface{display:flex;min-height:0;min-width:0;flex:1;overflow:hidden;container:host-work / inline-size}
+.ac-host-work-surface[hidden]{display:none}
+.ac-pinned-surface{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:9px;flex:none;padding:10px 12px;background:#fff;color:var(--soft-ink,#21332c);border:1px solid var(--soft-line,#dfe8e4);border-radius:8px;font:inherit;font-weight:600;cursor:pointer}
+.ac-pinned-surface[aria-pressed=true],.ac-pinned-surface:hover{color:#166944;background:#eaf5ef;border-color:#c8e3d4}

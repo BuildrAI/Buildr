@@ -30,6 +30,7 @@ export function checkedGateway(gateway?: ExecutorGateway, context?: GatewayValid
     !gateway.identity ||
     !gateway.apiKey ||
     gateway.models.length !== 1 ||
+    (gateway.restrictedGeneration && (gateway.nativeModel || gateway.models[0].tools !== false)) ||
     !gateway.models[0].id
   ) {
     throw new Error('agent_gateway_lease_invalid');

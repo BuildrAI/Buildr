@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { prepareAgentRuntimeAsync } from '../../src/process/runtime-preparation.ts';
-import { validateAgentRuntime } from '../../src/process/runtime-unit.ts';
+import { prepareAgentRuntime, validateAgentRuntime } from '../../src/process/runtime-unit.ts';
 import { AGENT_EXECUTION_CONTRACTS } from '../../src/execution-contracts.ts';
 import { controlRoot, readLock, readProcessRecord, writePrivate } from '../../src/process/ownership.ts';
 import { connectAgentProcess } from '../../src/process/client.ts';
@@ -72,4 +72,49 @@ test('a hard-linked package descriptor prepares, while private and materialized 
   assert.throws(()=>validateAgentRuntime(dataRoot,runtime),error=>error instanceof AgentServiceError&&error.code==='agent_process_storage_unsafe'&&/runtime-contracts\.json/.test(error.message));
   const record=path.join(controlRoot(dataRoot),'probe.json');writePrivate(record,{ok:true});fs.linkSync(record,path.join(root,'probe-link.json'));
   assert.throws(()=>writePrivate(record,{ok:false}),error=>error instanceof AgentServiceError&&error.code==='agent_process_storage_unsafe'&&/probe\.json/.test(error.message));
+});
+
+test('Windows runtime publication retries transient locks with a bound and cleans cancelled stages',{skip:process.platform!=='win32'},t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'runtime-publication-retry-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const makeInput=(name:string)=>{
+    const directory=path.join(root,name),packageRoot=path.join(directory,'package'),dataRoot=path.join(directory,'data'),node=path.join(directory,'node');
+    fs.mkdirSync(path.join(packageRoot,'build'),{recursive:true});
+    fs.writeFileSync(path.join(packageRoot,'package.json'),'{}');
+    fs.writeFileSync(path.join(packageRoot,'build/runtime-contracts.json'),JSON.stringify({contracts:AGENT_EXECUTION_CONTRACTS,storageVersion:0}));
+    fs.writeFileSync(path.join(packageRoot,'build/entry.js'),'// publication fixture\n');
+    fs.writeFileSync(node,'fixture node');
+    return {dataRoot,packageRoot,node,entry:'build/entry.js'};
+  };
+  const isRuntimeStage=(source:fs.PathLike)=>typeof source==='string'&&path.basename(source).startsWith('.stage-')&&path.basename(path.dirname(source))==='runtimes';
+  const rename=fs.renameSync;
+  try{
+    const input=makeInput('retry'),original=fs.renameSync;let attempts=0;
+    fs.renameSync=(source,destination)=>{
+      if(isRuntimeStage(source)&&++attempts<3)throw Object.assign(new Error('transient directory handle'),{code:'EBUSY'});
+      return original(source,destination);
+    };
+    const runtime=prepareAgentRuntime(input);assert.equal(attempts,3);validateAgentRuntime(input.dataRoot,runtime);
+  }finally{fs.renameSync=rename;}
+  try{
+    const input=makeInput('bounded'),original=fs.renameSync;let attempts=0;
+    fs.renameSync=(source,destination)=>{
+      if(isRuntimeStage(source)){attempts++;throw Object.assign(new Error('persistent directory handle'),{code:'EPERM'});}
+      return original(source,destination);
+    };
+    assert.throws(()=>prepareAgentRuntime(input),{code:'EPERM'});
+    assert.equal(attempts,5);
+    const units=path.join(controlRoot(input.dataRoot),'runtimes');
+    assert.deepEqual(fs.readdirSync(units).filter(name=>name.startsWith('.stage-')),[]);
+  }finally{fs.renameSync=rename;}
+  try{
+    const input=makeInput('cancelled'),original=fs.renameSync;let attempts=0,cancelled=false;
+    fs.renameSync=(source,destination)=>{
+      if(isRuntimeStage(source)){attempts++;cancelled=true;throw Object.assign(new Error('transient directory handle'),{code:'EPERM'});}
+      return original(source,destination);
+    };
+    assert.throws(()=>prepareAgentRuntime(input,()=>{if(cancelled)throw new Error('cancelled');}),/cancelled/);
+    assert.equal(attempts,1);
+    const units=path.join(controlRoot(input.dataRoot),'runtimes');
+    assert.deepEqual(fs.readdirSync(units).filter(name=>name.startsWith('.stage-')),[]);
+  }finally{fs.renameSync=rename;}
 });

@@ -52,7 +52,7 @@ export function HarnessApp({environment,desktop=false}:{environment?:HarnessWork
       if(window.parent!==window){await engineeringFile('open',conversation.workspaceId,conversation.id,reference,signal);return;}
       const {path,fragment,line}=conversationFileLink(reference,literal);
       const value=await request<HarnessFileContent>('/api/v1/harness/files',{conversationId:conversation.id,path},signal);
-      signal?.throwIfAborted();setFile({path:value.path||path,value,fragment,line});return false;
+      signal?.throwIfAborted();setFile({path:value.path||path,value,fragment,line,fileUrl:!literal&&/^file:/i.test(reference)&&/\.html?$/i.test(path)?reference:undefined});return false;
     },
   }),[]);
   return <ConversationHostProvider host={composition}><HarnessDirectoryFilesProvider host={host}><AgentConversationsProvider standalone={standalone}><Workspace standalone={standalone} environment={environment} desktop={desktop}/></AgentConversationsProvider><LocalFilePreviewModal file={file} onClose={()=>setFile(null)}/></HarnessDirectoryFilesProvider></ConversationHostProvider>;

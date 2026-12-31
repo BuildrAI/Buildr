@@ -719,3 +719,33 @@ test('Antigravity readHistory truncates oversized durable tool output and input 
   assert.equal(fullDetail.input, hugeInput);
   assert.equal(fullDetail.text, hugeOutput);
 });
+
+for (const mode of ['success','error','stop']) test(`Antigravity child-image-${mode}: a dispatch is not the result`, {timeout:15000}, async t => {
+  const h = await createHarness(t, { scenario:`child-image-${mode}`, autoAllow:true });
+  const rt = await h.openRuntime();
+  const contextRef = await rt.createContext({cwd:h.cwd,permissionMode:'default'});
+  const finished = Promise.withResolvers<void>(), events: ExecutorEvent[] = [];
+  await rt.send({contextRef,cwd:h.cwd,text:'image fixture',images:[],clientRequestId:'fixture',onEvent:e=>{
+    events.push(e);
+    if (e.type==='completed') finished.resolve();
+  }});
+  const active=await rt.observe({contextRef});
+  assert.equal(active.backgroundWork,true);
+  assert.deepEqual(active.waitingSubagents,['spawn']);
+  assert.equal(events.some(e=>e.type==='completed'),false);
+  if (mode==='stop') {
+    await rt.stop({contextRef,executionRef:active.executionRef!});
+    assert.equal((await h.readFixtureJsonl('fixture-prompts.jsonl')).length,1);
+    return;
+  }
+  await finished.promise;
+  assert.equal(events.filter(e=>e.type==='completed').length,1);
+  const prompts=await h.readFixtureJsonl('fixture-prompts.jsonl');
+  assert.equal(prompts.length,2);
+  assert.match(prompts[1].text,mode==='error'?/MODEL_CAPACITY_EXHAUSTED/:/cover\.png/);
+  assert.doesNotMatch(prompts[1].text,/private-error-body|reference\.jpg/);
+  const result=(await rt.readHistory({contextRef,cwd:h.cwd})).find(i=>i.id==='spawn');
+  assert.equal(result?.status,mode==='error'?'failed':'completed');
+  if(mode==='success')assert.match(result?.presentedFiles?.[0]?.path??'',/cover\.png$/);
+  else assert.equal(result?.presentedFiles,undefined);
+});

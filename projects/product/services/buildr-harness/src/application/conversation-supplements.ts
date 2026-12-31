@@ -1,3 +1,4 @@
+import { attachmentLimits } from '../domain/attachment-intake.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { ExecutorInputRejected, type AgentRuntime, type ConversationView, type ExecutorImage, type ExecutorObservation, type SupplementInput, type SupplementResult } from '../contracts.ts';
 import { AgentServiceError, fail, nonempty, type StoredConversation, type StoredParticipant } from '../domain/agent-state.ts';
@@ -66,7 +67,7 @@ export class ConversationSupplements {
   send(workspaceId: string, id: string, raw: SupplementInput): Promise<SupplementResult> {
     const input: SupplementInput = { ...(raw.sameRunOnly !== undefined ? {sameRunOnly:raw.sameRunOnly} : {}), runId: nonempty(raw.runId, '执行身份'), participantId: nonempty(raw.participantId, '参与者身份'), generation: nonempty(raw.generation, '服务代次'), clientRequestId: nonempty(raw.clientRequestId, '请求身份', 200), text: raw.text, attachmentIds: raw.attachmentIds ?? [] };
     if (typeof input.text !== 'string' || Buffer.byteLength(input.text) > 64 * 1024) fail('agent_input_too_large', '输入过长，请缩小本次指令。', 413);
-    if (!Array.isArray(input.attachmentIds) || input.attachmentIds.length > 9 || input.attachmentIds.some(value => typeof value !== 'string')) fail('agent_attachments_invalid', '每次最多添加9份附件。');
+    if (!Array.isArray(input.attachmentIds) || input.attachmentIds.length > attachmentLimits.count || input.attachmentIds.some(value => typeof value !== 'string')) fail('agent_attachments_invalid', '每次最多添加20份附件。');
     if (!input.text.trim() && !input.attachmentIds.length) fail('agent_input_empty', '请填写内容或添加图片、视频。');
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex');
     const record = this.ports.load(workspaceId, id), previous = record.attempts.find(item => item.clientRequestId === input.clientRequestId);

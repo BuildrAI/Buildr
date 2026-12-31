@@ -4,6 +4,7 @@ import { AddWorkspaceDialogView } from './AddWorkspaceDialogView';
 
 const storageKey = 'buildr.workspace-preparation';
 type Props = {
+  inline?: boolean;
   open: boolean;
   onClose(): void;
   onSettled(value: WorkspacePreparation): void;
@@ -11,7 +12,7 @@ type Props = {
   incoming?: WorkspacePreparation | null;
 };
 
-export function AddWorkspaceDialog({ open, onClose, onSettled, onProgress, incoming }: Props) {
+export function AddWorkspaceDialog({ inline, open, onClose, onSettled, onProgress, incoming }: Props) {
   const [value, setValue] = useState<WorkspacePreparation | null>(null);
   const [name, setName] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const mounted = useRef(true), latest = useRef<WorkspacePreparation | null>(null), choosing = useRef(false);
@@ -93,6 +94,6 @@ export function AddWorkspaceDialog({ open, onClose, onSettled, onProgress, incom
     catch (reason) { if (mounted.current) setError(reason instanceof Error ? reason.message : '准备尚未开始，请重试。'); }
     finally { starting.current = false; if (mounted.current) setBusy(false); }
   };
-  return <AddWorkspaceDialogView open={open} value={value} name={name} busy={busy} error={error} mode={incoming ? 'prepare' : 'add'}
+  return <AddWorkspaceDialogView inline={inline} open={open} value={value} name={name} busy={busy} error={error} mode={incoming ? 'prepare' : 'add'}
     onName={setName} onChoose={() => void choose()} onConfirm={() => void prepare()} onClose={onClose} />;
 }

@@ -211,6 +211,23 @@ export function cleanupVerificationTimingEvidence(summary: any, options: any = {
   return { ok: true, status: 'cleaned', code: 'cleanup.removed', cleanupReference };
 }
 
+// The ordinary CLI is the final consumer only for its own default success
+// output. Failed runs remain available to --failed-from and later diagnosis.
+export function finishVerificationOutput(summary: ReturnType<typeof createVerificationTimingSummary>,
+  paths: ReturnType<typeof createVerificationEvidencePaths>, env: NodeJS.ProcessEnv = process.env) {
+  if (summary.status !== 'passed' || env.BUILDR_TIMING_OUTPUT || env.BUILDR_DIAGNOSTICS_OUTPUT ||
+      summary.evidenceLifecycle?.evidenceRetention !== 'transient' || summary.run.id !== paths.runId ||
+      summary.summaryPath !== paths.timingOutput || summary.evidenceLifecycle.cleanupReference !== paths.evidenceDirectory)
+    return 'retained';
+  try {
+    const current = JSON.parse(fs.readFileSync(paths.timingOutput, 'utf8'));
+    if (current.run?.id !== paths.runId || current.status !== 'passed' ||
+        fs.readdirSync(paths.evidenceDirectory).some(name => name !== 'timing.json' && name !== 'diagnostics'))
+      return 'deferred';
+    return cleanupVerificationTimingEvidence(summary).ok ? 'cleaned' : 'deferred';
+  } catch { return 'deferred'; }
+}
+
 export function validateVerificationTimingEvidence(summary: any, currentSource: any, expectedKind: any = 'candidate'): any  {
   const findings: any[] = [];
   const expect: any = (condition: any, code: any, message: any) => {

@@ -1,0 +1,21 @@
+.buildr-mysql-grid-tools{display:flex;flex:none;align-items:center;gap:6px;padding:4px 10px;border-bottom:1px solid var(--soft-line);overflow-x:auto;white-space:nowrap;font-size:var(--font-size-secondary);color:var(--soft-muted)}
+.buildr-mysql-grid-tools .ant-input-affix-wrapper{flex:1 1 180px;min-width:116px;max-width:220px}
+.buildr-mysql-grid-tools .ant-btn{flex:none}
+.buildr-mysql-result .buildr-mysql-grid{overflow:auto;overscroll-behavior:contain;min-height:56px;position:relative;font-size:var(--font-size-secondary)}
+.buildr-mysql-grid:focus-visible{outline:2px solid var(--soft-primary);outline-offset:-2px}
+.buildr-mysql-grid-track{display:grid;grid-template-columns:var(--mysql-grid-columns) minmax(0,1fr);width:max(100%,var(--mysql-grid-width))}
+.buildr-mysql-grid-header{position:sticky;top:0;z-index:2;height:34px;background:var(--soft-bg,#f0f5f2)}
+.buildr-mysql-grid-body{position:relative}
+.buildr-mysql-grid-row{position:absolute;inset-inline-start:0;height:32px}
+.buildr-mysql-grid-track>div{box-sizing:border-box;min-width:0;border-inline-end:1px solid var(--soft-line);border-block-end:1px solid var(--soft-line)}
+.buildr-mysql-grid-number{position:sticky;inset-inline-start:0;z-index:1;display:grid;place-items:center;color:var(--soft-muted);background:var(--soft-bg,#f7f9f8);font-variant-numeric:tabular-nums}
+.buildr-mysql-grid-heading{position:relative}
+.buildr-mysql-grid-heading button{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;height:100%;border:0;padding:0 12px 0 10px;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.buildr-mysql-grid-heading button span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.buildr-mysql-grid-heading button span:last-child{color:var(--soft-muted)}
+.buildr-mysql-grid-resizer{position:absolute;inset:0 -4px 0 auto;width:9px;z-index:1;cursor:col-resize;touch-action:none}
+.buildr-mysql-grid-resizer:hover,.buildr-mysql-grid-resizer:active{background:var(--soft-primary);opacity:.22}
+.buildr-mysql-grid-row .buildr-mysql-cell{height:100%;padding:0 10px;cursor:cell}
+.buildr-mysql-grid-row [aria-selected=true]{background:color-mix(in srgb,var(--soft-primary) 11%,var(--soft-surface,#fff))}
+.buildr-mysql-grid:focus [data-cursor=true]{box-shadow:inset 0 0 0 2px var(--soft-primary)}
+.buildr-mysql-grid-empty{position:sticky;left:0;padding:12px;color:var(--soft-muted);text-align:center}

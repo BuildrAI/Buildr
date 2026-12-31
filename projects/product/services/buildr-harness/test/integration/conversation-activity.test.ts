@@ -812,3 +812,24 @@ test('markSeen short-circuits read-only when already seen through requested vers
  const versionAfter=(probe.prepare('PRAGMA data_version').get() as {data_version:number}).data_version;
  assert.equal(versionAfter,versionBefore,'already-seen markSeen must not commit any SQLite write transaction');
 });
+
+test('excludeAssistantManaged and excludeConversations exclude assistant task sessions from counts, stats and rows',t=>{
+ const repo=fixture(t);
+ const ordinary=record('ordinary'),managed=record('managed'),legacy=record('legacy');
+ managed.view.assistantManaged=true;
+ for(const row of [ordinary,managed,legacy]){
+  message(row,'u','hello');
+  row.view.run={id:'run-'+row.view.id,participantId:'p',provider:'codex',generation:'g',status:'running',accepted:true,tools:[],model:'m-'+row.view.id,modelAccountId:'acct',startedAt:row.view.updatedAt,updatedAt:row.view.updatedAt};
+  repo.saveConversation(row);
+ }
+ const all=repo.querySummaries(['w1'],{activeOnly:true,limit:20});
+ assert.equal(all.activityCounts.active,3);
+ assert.equal(all.activityCounts.running,3);
+ assert.equal(all.stats.modelExecutions.length,3);
+ const filtered=repo.querySummaries(['w1'],{activeOnly:true,excludeAssistantManaged:true,excludeConversations:[{workspaceId:'w1',id:'legacy'}],limit:20});
+ assert.deepEqual(filtered.conversations.map(row=>row.id),['ordinary']);
+ assert.equal(filtered.total,1);
+ assert.equal(filtered.activityCounts.active,1);
+ assert.equal(filtered.activityCounts.running,1);
+ assert.deepEqual(filtered.stats.modelExecutions.map(item=>item.model),['m-ordinary']);
+});

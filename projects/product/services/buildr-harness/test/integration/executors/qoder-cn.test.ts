@@ -872,6 +872,10 @@ test('Qoder CN cold read refuses an unsettled background launch and recovers onc
     { type: 'user', uuid: contResultId, parentUuid: contAssistantId, message: { content: [{ type: 'tool_result', tool_use_id: 'cont-tool-2', content: 'clean' }] } },
     { type: 'assistant', uuid: contFinalId, parentUuid: contResultId, timestamp: '2026-11-17T06:01:05.000Z', message: { content: [{ type: 'text', text: '后台续跑已完成' }], stop_reason: 'end_turn' } },
   ].map(row => JSON.stringify({ sessionId: contextId, cwd: workspace, isSidechain: false, ...row }));
+  for(const row of [contRows[0]!.replace('bg-tool-1','another'), contRows[0]!.replace('<status>completed</status>',''), contRows[0]!.replace('completed','running')]) {
+    await writeFile(file,[...baseRows,row,...contRows.slice(1)].join('\n')+'\n');
+    assert.equal(await createQoderCnExecutor().readPersistedExecution!(input),undefined);
+  }
   await writeFile(file, [...baseRows, ...contRows].join('\n') + '\n');
   const evidence = await createQoderCnExecutor().readPersistedExecution!(input);
   assert.equal(evidence?.observation.status, 'idle');

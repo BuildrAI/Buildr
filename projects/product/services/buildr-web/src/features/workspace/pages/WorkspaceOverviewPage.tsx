@@ -6,6 +6,7 @@ import { WorkspaceViewActiveContext, useWorkspacePageTabs } from '../../../app/p
 import { useResourcePreview } from '../../../app/resource-preview';
 import { WorkspaceStage } from '../../../components/WorkspaceStage';
 import { workspaceHref } from '../../../lib/labels';
+import { WorkspaceGitAttention } from '../components/WorkspaceGitAttention';
 import { WorkspaceComposition } from '../components/WorkspaceComposition';
 import { emptyComposition } from '../components/composition-data';
 import { useWorkspaceComposition } from '../components/useWorkspaceComposition';
@@ -24,6 +25,7 @@ export function WorkspaceOverviewPage() {
   const warning=composition.error||composition.data?.diagnostics.map(d=>d.message).join('；');
   return <WorkspaceStage pageTabs={tabs.tabs} onClosePageTab={tabs.close}>
     <header className="page-header"><div><p className="eyebrow">{workspace?.name||'工作空间'}</p><h1 id="workspace-overview-title">工作空间总览</h1><p className="page-copy">了解项目的用途、实现组成和代码位置。</p></div></header>
+    {workspaceId && <WorkspaceGitAttention workspaceId={workspaceId} active={active} />}
     {composition.loading&&!composition.data?<Spin aria-label="正在读取组成" />:composition.error&&!composition.data?<Alert type="warning" message="总览暂时无法读取" description={composition.error} action={<Button onClick={composition.reload}>重试</Button>} />:<WorkspaceComposition data={composition.data||emptyComposition} error={warning||undefined} onRetry={composition.reload} onOpen={open} />}
   </WorkspaceStage>;
 }

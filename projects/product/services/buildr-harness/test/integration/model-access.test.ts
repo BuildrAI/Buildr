@@ -1,3 +1,4 @@
+import { createCodexModelProvider } from "../../src/model-access/providers/codex.ts";
 import { createHash } from 'node:crypto';
 import { antigravityModelVariant } from '../../src/domain/antigravity-model.ts';
 import { createCustomModelProvider } from '../../src/model-access/providers/custom.ts';
@@ -480,7 +481,11 @@ test('single generation uses the selected account without tools or persistent co
  try{
   const added=await access.accounts.add({provider:'fixture'}),ready=await checkEnabled(access,added.id);
   const input={accountId:ready.id,modelId:model.id,expectedIdentity:ready.identity,expectedRevision:ready.revision,agentId:'commit-message',conversationId:'temporary-1',runId:'run-1',prompt:'only supplied material',signal:new AbortController().signal};
-  assert.equal(await access.generate(input),'{"commitMessage":"ok"}');
+  let sample: import('../../src/contracts.ts').TurnTimings | undefined;
+  assert.equal(await access.generate({...input, onUsage: u => { sample = u.timings; }}),'{"commitMessage":"ok"}');
+  assert.ok(sample && sample.gatewayArrivalMs! >= 0 && sample.gatewayReadyMs! >= 0 && sample.providerReturnMs! >= 0);
+  assert.ok(sample.gatewayMs! >= sample.providerReturnMs!);
+  assert.equal(sample.providerFirstTextMs, undefined);
   assert.deepEqual(inputs[0].body.tools,[]);assert.deepEqual(inputs[0].body.messages,[{role:'user',content:'only supplied material'}]);assert.equal(inputs[0].modelId,model.id);
   await assert.rejects(access.generate({...input,expectedIdentity:'other'}),/来源已变化/);assert.equal(inputs.length,1);
   await access.generate({...input,conversationId:'temporary-2',runId:'run-2'});assert.equal(inputs[1].context.conversationId,'temporary-2');
@@ -490,7 +495,7 @@ test('single generation uses the selected account without tools or persistent co
 test('single generation honors explicit reasoning in the selected tier and rejects unsupported effort before inference',async()=>{
  const root=await mkdtemp(join(tmpdir(),'buildr-model-generate-reasoning-')),inputs:ProviderInferenceInput[]=[];
  const offering:ModelOffering={...model,reasoningEfforts:[{id:'high',label:'高'},{id:'low',label:'低'}],defaultServiceTier:'standard',serviceTiers:[
-  {id:'standard',label:'标准',reasoningEfforts:[{id:'high',label:'高'},{id:'low',label:'低'}]},
+  {id:'standard',label:'标准',reasoningEfforts:[{id:'persistent',label:'Keep working on long-running tasks'},{id:'high',label:'高'},{id:'low',label:'低'}]},
   {id:'fast',label:'快速',reasoningEfforts:[{id:'medium',label:'中'}]}]};
  const source:ModelProvider={id:'fixture',label:'Fixture',async open(){return{protocol:'chat-completions',async inspect(){return{status:'ready',models:[offering]};},async beginLogin(){},async cancelLogin(){},async infer(input){inputs.push(input);return chat({content:'ok'});},async close(){}};}};
  const access=createModelAccess({root,providers:[source]});
@@ -498,10 +503,11 @@ test('single generation honors explicit reasoning in the selected tier and rejec
   const added=await access.accounts.add({provider:'fixture'}),ready=await checkEnabled(access,added.id);
   const base={accountId:ready.id,modelId:model.id,expectedIdentity:ready.identity,expectedRevision:ready.revision,agentId:'commit-message',conversationId:'temporary-reasoning',runId:'run-reasoning',prompt:'given material',signal:new AbortController().signal};
   await access.generate({...base,serviceTier:'standard',reasoningEffort:'high'});assert.equal(inputs.at(-1)!.body.reasoning_effort,'high');assert.deepEqual(inputs.at(-1)!.body.tools,[]);
+  await access.generate({...base,serviceTier:'standard',reasoningEffort:'persistent'});assert.equal(inputs.at(-1)!.body.reasoning_effort,'persistent');
   await access.generate({...base,serviceTier:'standard'});assert.equal(inputs.at(-1)!.body.reasoning_effort,'low','omitting effort keeps the existing minimum-cost default, not the previous explicit choice');
   await access.generate({...base,serviceTier:'fast',reasoningEffort:'medium'});assert.equal(inputs.at(-1)!.body.reasoning_effort,'medium');
   const before=inputs.length;
-  for(const [serviceTier,reasoningEffort] of [['fast','high'],['standard','medium'],['standard','invented']]) await assert.rejects(access.generate({...base,serviceTier,reasoningEffort}),{code:'model_reasoning_effort_invalid'});
+  for(const [serviceTier,reasoningEffort] of [['fast','persistent'],['fast','high'],['standard','medium'],['standard','invented']]) await assert.rejects(access.generate({...base,serviceTier,reasoningEffort}),{code:'model_reasoning_effort_invalid'});
   assert.equal(inputs.length,before,'invalid tier reasoning must not reach the provider');
  }finally{await access.close();await rm(root,{recursive:true,force:true});}
 });
@@ -859,4 +865,78 @@ test('legacy variant preference migration preserves disabled state, inherits ena
     await access.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('同一受限租约按轮观测首个上游请求，不把空白、推理或上一轮算作首段正文', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'buildr-restricted-metrics-'));
+  const access = createModelAccess({ root, providers: [provider(async ({ body, context }) => {
+    assert.deepEqual(body.tools, []);
+    return frames([
+      { type: 'response.reasoning_text.delta', delta: 'private' },
+      { type: 'response.output_text.delta', delta: context.runId === 'one' ? '正文' : ' ' },
+      { type: 'response.completed', response: { status: 'completed', output: [] } },
+    ]);
+  }, 'responses')] });
+  t.after(async () => { await access.close(); await rm(root, { recursive: true, force: true }); });
+  const account = await checkEnabled(access, (await access.accounts.add({provider:'fixture'})).id);
+  const input = { accountId: account.id, modelId: model.id, agentId: 'codex', conversationId: 'restricted', textOnly: true };
+  async function observe(runId: string) {
+    const timings: import('../../src/contracts.ts').TurnTimings = {};
+    const lease = await access.leases.create({ ...input, runId }, timings);
+    const response = await fetch(lease.baseUrl + '/responses', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + lease.apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: lease.model, stream: true, input: [], tools: [{type:'web_search'}] }),
+    });
+    assert.match(await response.text(), /response.completed/);
+    assert.ok(timings.gatewayMs! >= timings.providerReturnMs! && timings.gatewayReadyMs! >= 0);
+    assert.ok(Object.values(timings).every(v => Number.isSafeInteger(v) && v >= 0));
+    return { id: lease.identity, timings };
+  }
+  const a = await observe('one'), saved = { ...a.timings }, b = await observe('two');
+  assert.equal(a.id, b.id);
+  assert.ok(a.timings.providerFirstTextMs! >= a.timings.providerReturnMs!);
+  assert.equal(b.timings.providerFirstTextMs, undefined);
+  assert.deepEqual(a.timings, saved);
+});
+
+test('Codex discussion keeps its gateway when plan runs out and stops at the overage cap', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'buildr-codex-overage-'));
+  let allowed = true, capped = false, calls = 0;
+  const source = createCodexModelProvider({owner:{
+    inspect: async () => ({status:'ready'}), identity: async () => 'codex:fixture',
+    async request(path) {
+      if (path.startsWith('/codex/models')) return Response.json({models:[{slug:model.id}]});
+      if (path === '/wham/usage') return Response.json({
+        rate_limit:{allowed, limit_reached:!allowed, primary_window:{used_percent:allowed ? 99 : 100}},
+        credits:{has_credits:true, unlimited:false, overage_limit_reached:capped, balance:'73515.1851900000'},
+        spend_control:{reached:false},
+      });
+      assert.equal(path, '/codex/responses');
+      calls++;
+      return new Response('data: {"type":"response.completed","response":{"id":"resp_test","status":"completed","output":[]}}\n\n', {headers:{'content-type':'text/event-stream'}});
+    },
+  }});
+  const access = createModelAccess({root,providers:[source]});
+  try {
+    await access.ensureLinked();
+    await checkEnabled(access, source.id);
+    const input = {accountId:source.id, modelId:model.id, agentId:'codex', conversationId:'discussion', runId:'one'};
+    const lease = await access.leases.create(input);
+    const send = async () => {
+      const response = await fetch(lease.baseUrl+'/responses', {method:'POST',
+        headers:{Authorization:'Bearer '+lease.apiKey,'Content-Type':'application/json'},
+        body:JSON.stringify({model:lease.model,input:'test',stream:true})});
+      await response.text();
+      return response.status;
+    };
+    assert.equal(await send(), 200);
+    allowed = false;
+    await access.accounts.check(source.id);
+    assert.equal(await send(), 200);
+    assert.ok(await access.leases.create({...input,conversationId:'new'}));
+    capped = true;
+    await access.accounts.check(source.id);
+    assert.equal(await send(), 429);
+    assert.equal(calls, 2);
+  } finally { await access.close(); await rm(root,{recursive:true,force:true}); }
 });

@@ -36,7 +36,8 @@ const { getWorkspaceId, setWorkspaceId } = await import('../src/api/workspaceSta
 const context = { documentDigest: 'sha256-' + 'a'.repeat(64), sourceIdentity: 'sha256-' + 'b'.repeat(64) };
 const document = (content = '# 实际链接正文', imageContext = context) => ({ path: 'docs/guide.md', name: 'guide.md', exists: true, content, provenance: 'task-worktree-candidate', imageContext });
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
-const settle = async () => { for (let index = 0; index < 8; index += 1) await Promise.resolve(); };
+// Drain the entire response promise chain, independent of the number of client layers.
+const settle = () => new Promise(resolve => setImmediate(resolve));
 function find(view, predicate) {
   if (!view || typeof view !== 'object') return null;
   if (predicate(view)) return view;

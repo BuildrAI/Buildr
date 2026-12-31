@@ -1,3 +1,4 @@
+import { dshSessionCache } from '../../domain/cache-usage.ts';
 import { diagnosticCode } from '../../storage/execution-log.ts';
 import { regenerableToolCaches, toolCacheReclaimable } from '../../storage/tool-cache.ts';
 import { dshNativeContent } from './content.ts';
@@ -24,6 +25,10 @@ import { ExecutorInputRejected, type ExecutorSupplementInput, type ExecutorInput
 import { checkedGateway, consumerBinding, gatewayModel, gatewayEffort, type ExecutorGateway } from '../model-gateway.ts';
 import type { ExecutorForkInput, ExecutorTitleInput } from '../../contracts.ts';
 import { generateGatewayTitle, generateModelTitle, titleTokenCap } from '../model-title.ts';
+export function dshInstructions(shared: string): string {
+  return `Buildr 隔离 DSH 前台 shell 超时会终止命令，不自动转后台。有限命令设置合理的有限 timeoutMs，长任务留足时间。只有需持续运行或用户要保留的服务才显式 run_in_background，保留 jobId 与停止方式。\n${shared}`;
+}
+
 const capabilities = { systemPrompt: { append: true }, interaction: { policy: interactionPolicy.version, nonBlockingQuestions: false }, supplement: true, text: true, images: true, maxImageBytes: 8 * 1024 * 1024, approval: true, questions: true, stop: true, resume: true, maxInputBytes: 96 * 1024 };
 // @deepseek-ai/dsh-llm-pi-ai Config.reasoningEfforts uses these THINKING_LEVELS keys (0.2.1-rc.3).
 const dshReasoningEfforts = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
@@ -51,7 +56,7 @@ export function dshCommandDeadlinePatch() {
   return [{id:'tool-bash',name:'@deepseek-ai/dsh-tool-bash',config:{promoteOnTimeout:false}},
     {id:'tool-pwsh',name:'@deepseek-ai/dsh-tool-pwsh',config:{promoteOnTimeout:false}}];
 }
-interface ActiveTurn { contextCompaction?: import('../../contracts.ts').ContextCompaction; lineage: DshExecutionLineage; accepted?: boolean; lastSeq?: number; inputIds?: Set<string>; restoring?: Promise<void>; reconnects?: number; retryTimer?: ReturnType<typeof setTimeout>; reject?: (error: Error) => void; observationDiagnostic?: string; observationLost?: boolean; stopRequested?: boolean; stopConfirmed?:boolean; stopping?:Promise<ExecutorObservation>; cancellation?: Promise<void>; supplementInputs?: Set<string>; supplementAdmissions?: number; supplementUnknown?: boolean; pendingEnd?: any; finish?: () => void; id: string; input: ExecutorSendInput; nativeTurn?: number; contextWindow?: number; terminal?: 'completed' | 'stopped' | 'failed'; diagnostic?: string; tools: Map<string, { id: string; label: string; status: 'running' | 'completed' | 'unknown' }>; pending: Map<string, { request: ExecutorRequest; resolve?: (value: string) => void; answer?: (value: { answers: any[] }) => void; reject?: (error: Error) => void; wait?: any }>; stream?: any; pump?: Promise<void>; streamTimer?: ReturnType<typeof setTimeout>; streamDirty?: boolean; streamEmittedAt?: number; streamAttempt?: { id: string; turn: number; step: number; nextIndex: number; text: string }; }
+interface ActiveTurn { cacheRead?: symbol; contextCompaction?: import('../../contracts.ts').ContextCompaction; lineage: DshExecutionLineage; accepted?: boolean; lastSeq?: number; inputIds?: Set<string>; restoring?: Promise<void>; reconnects?: number; retryTimer?: ReturnType<typeof setTimeout>; reject?: (error: Error) => void; observationDiagnostic?: string; observationLost?: boolean; stopRequested?: boolean; stopConfirmed?:boolean; stopping?:Promise<ExecutorObservation>; cancellation?: Promise<void>; supplementInputs?: Set<string>; supplementAdmissions?: number; supplementUnknown?: boolean; pendingEnd?: any; finish?: () => void; id: string; input: ExecutorSendInput; nativeTurn?: number; contextWindow?: number; terminal?: 'completed' | 'stopped' | 'failed'; diagnostic?: string; tools: Map<string, { id: string; label: string; status: 'running' | 'completed' | 'unknown' }>; pending: Map<string, { request: ExecutorRequest; resolve?: (value: string) => void; answer?: (value: { answers: any[] }) => void; reject?: (error: Error) => void; wait?: any }>; stream?: any; pump?: Promise<void>; streamTimer?: ReturnType<typeof setTimeout>; streamDirty?: boolean; streamEmittedAt?: number; streamAttempt?: { id: string; turn: number; step: number; nextIndex: number; text: string }; }
 export function createDshExecutor(): AgentExecutor {
   return {
     nativeContent: dshNativeContent,
@@ -67,6 +72,7 @@ export function createDshExecutor(): AgentExecutor {
         gateway: { protocol: 'responses' },
       },
       runtimeTraits: {
+        reloadPromptOnResume: true,
         sharedNativeHome: true,
         transientAccountProbe: true,
       },
@@ -128,7 +134,8 @@ export class DshRuntime implements AgentRuntime {
     const patches = patch ? JSON.parse(await readFile(patch, 'utf8')) : [];
     patches.push(...dshCommandDeadlinePatch());
     patches.push({insert:[{id:'buildr-command-deadline',name:fileURLToPath(new URL(import.meta.url.endsWith('.ts')?'./command-deadline-plugin.ts':'./command-deadline-plugin.js',import.meta.url))}]});
-    patches.push({insert:[{id:'buildr-interaction',name:fileURLToPath(new URL(import.meta.url.endsWith('.ts')?'./interaction-plugin.ts':'./interaction-plugin.js',import.meta.url)),config:{instructions:(options.interaction??interactionPolicy).instructions}}]});
+    const instructions = dshInstructions((options.interaction ?? interactionPolicy).instructions);
+    patches.push({insert:[{id:'buildr-interaction',name:fileURLToPath(new URL(import.meta.url.endsWith('.ts')?'./interaction-plugin.ts':'./interaction-plugin.js',import.meta.url)),config:{instructions}}]});
     patches.push({insert:[{id:'buildr-narration-reminder',name:fileURLToPath(new URL(import.meta.url.endsWith('.ts')?'./narration-reminder-plugin.ts':'./narration-reminder-plugin.js',import.meta.url)),config:{threshold:6}}]});
     patches.push({insert:[{id:'buildr-fork-transfer',name:fileURLToPath(new URL(import.meta.url.endsWith('.ts')?'./fork-transfer-plugin.ts':'./fork-transfer-plugin.js',import.meta.url)),config:{addressFile:forkBridge.addressFile}}]});
     await writeFile(forkPatch, JSON.stringify(patches), {mode:0o600});
@@ -141,7 +148,7 @@ export class DshRuntime implements AgentRuntime {
       throw error;
     }
     const runtime = new DshRuntime(binding.identity, host, host.client,options.diagnostics);
-    runtime.participationInstruction = instructionParticipation('interaction-policy',(options.interaction ?? interactionPolicy).instructions);
+    runtime.participationInstruction = instructionParticipation('interaction-policy', instructions);
     runtime.bindingData = binding.data; runtime.metadata.version = version;
     runtime.gateway = gateway; runtime.modelBridge=modelBridge;
     runtime.forkBridge={...forkBridge,patch:forkPatch};
@@ -542,6 +549,15 @@ export class DshRuntime implements AgentRuntime {
       if (!turn.supplementAdmissions && !turn.supplementInputs.size && turn.pendingEnd) { const end = turn.pendingEnd; turn.pendingEnd = undefined; this.event(turn, end); }
     }
   }
+  private async readSessionCache(turn: ActiveTurn) {
+    const sessionId = turn.input.contextRef.id;
+    const read = turn.cacheRead = Symbol();
+    let cache = null;
+    try {
+      cache = dshSessionCache(dshValue(await bounded(this.client.remote.session.projections({ sessionId }), 1200)));
+    } catch { /* Older native servers may not expose the token meter. */ }
+    if (turn.cacheRead === read && this.turns.get(sessionId) === turn && !this.disposed) turn.input.onEvent({ type: 'context-usage', cache });
+  }
   private event(turn: ActiveTurn, event: any): void {
     this.flushAssistant(turn);
     const data = event.data ?? {}; const emit = (event: import('../../contracts.ts').ExecutorEvent) => turn.input.onEvent(withExecutionFault(event));
@@ -580,7 +596,11 @@ export class DshRuntime implements AgentRuntime {
     }
     if (event.type === 'request/context' && Number.isSafeInteger(data.contextWindow) && data.contextWindow > 0) turn.contextWindow = data.contextWindow;
     if (event.type === 'assistant/message' && data.usage && Number.isSafeInteger(data.usage.inputTokens) && data.usage.inputTokens >= 0) {
-      emit({ type: 'context-usage', usedTokens: data.usage.inputTokens, ...(turn.contextWindow ? { windowTokens: turn.contextWindow } : {}) });
+      emit({ type: 'context-usage', usedTokens: data.usage.inputTokens,
+        ...(turn.contextWindow ? { windowTokens: turn.contextWindow } : {}) });
+    }
+    if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
+      void this.readSessionCache(turn).catch(() => {});
     }
     if (event.type === 'user/message' && turn.supplementInputs?.delete(data.source?.rpcId)) { turn.pendingEnd = undefined; if (!turn.supplementInputs.size) turn.supplementUnknown = false; }
     if (event.type === 'turn/end' && ((turn.supplementAdmissions ?? 0) > 0 || turn.supplementInputs?.size)) { turn.pendingEnd = event; if (turn.stopRequested) turn.supplementUnknown = true; emit({ type: 'observation', observation: this.activeObservation(turn) }); return; }

@@ -7,7 +7,10 @@ import { codeFailure, codeGit, gitCommonDirectory, localPath, relativeCodePath, 
 import { editableSourceRevision, fileEditingFailure, readEditableFile, saveObservedEditableFile, type EditableFileLocation, type FileReadOnlyPolicy } from '../infrastructure/editable-file.ts';
 import type { MarkdownImageContext } from '../../../infrastructure/filesystem/markdown-images.ts';
 
-export type EditorFileSelector = { kind: 'code'; repositoryId: string; checkoutId: string; path: string } | { kind: 'project'; projectCode: string; path: string };
+export type EditorFileSelector =
+  | { kind: 'code'; repositoryId: string; checkoutId: string; path: string }
+  | { kind: 'project'; projectCode: string; path: string }
+  | { kind: 'workspace'; path: string };
 export type SaveEditorFileInput = { selector: EditorFileSelector; expectedFileId: string; expectedSourceRevision: string; expectedRevision: string; content: string };
 export type OpenFileFolderInput = { selector: EditorFileSelector };
 type Dependencies = {
@@ -19,8 +22,31 @@ type Dependencies = {
 };
 
 export function createFileEditingApplication(dependencies: Dependencies) {
+  function workspaceSourceLocation(root: string): string {
+    let rootPath: string;
+    try { rootPath = fs.realpathSync(root); } catch { throw fileEditingFailure('file_source_unavailable', '工作空间目录当前不可读取。', 404); }
+    let stat: fs.Stats;
+    try { stat = fs.statSync(rootPath); } catch { throw fileEditingFailure('file_source_unavailable', '工作空间目录当前不可读取。', 404); }
+    if (!stat.isDirectory()) throw fileEditingFailure('file_source_unavailable', '工作空间目录当前不可读取。', 404);
+    if (rootPath.split(path.sep).some(segment => segment.toLowerCase() === '.git')) throw fileEditingFailure('file_path_forbidden', 'Git 管理目录不能编辑。', 403);
+    try {
+      const metadata = gitCommonDirectory(rootPath);
+      if (insideFilesystemPath(metadata, rootPath)) throw fileEditingFailure('file_path_forbidden', 'Git 管理目录不能编辑。', 403);
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'file_path_forbidden') throw error;
+    }
+    return rootPath;
+  }
+  function workspaceCodeSource(rootPath: string): CodeSource {
+    return { repositoryId: '@workspace', checkoutId: null, worktreeId: null, worktreeGroupId: null, taskId: null, commitHash: null, location: rootPath, version: '当前文件', kind: 'workspace', allowNonGit: true };
+  }
   function location(root: string, selector: EditorFileSelector): EditableFileLocation {
     relativeCodePath(selector.path);
+    if (selector.kind === 'workspace') {
+      const rootPath = workspaceSourceLocation(root);
+      localPath(workspaceCodeSource(rootPath), selector.path);
+      return { rootPath, path: selector.path, sourceRevision: editableSourceRevision(rootPath, ['workspace']), locationLabel: path.basename(rootPath) || '工作空间目录', versionLabel: '当前文件' };
+    }
     if (selector.kind === 'code') {
       const source = dependencies.codeSource(root, selector);
       if(source.commitHash)throw fileEditingFailure('file_read_only','历史文件保持只读。',403);
@@ -114,6 +140,22 @@ export function createFileEditingApplication(dependencies: Dependencies) {
         try { observedCheckoutId = gitCheckoutReadId(source.location); }
         catch { throw codeFailure('code_checkout_unavailable', '所选检出目录已不存在，请重新核对。', 404); }
         if (observedCheckoutId !== source.checkoutId) throw codeFailure('code_checkout_changed', '检出目录身份已变化，请重新选择目录。', 409);
+        return openResolvedDirectory(directory);
+      }
+      if (input.selector.kind === 'workspace') {
+        const relative = relativeCodePath(input.selector.path);
+        const rootPath = workspaceSourceLocation(root);
+        const sourceRevision = editableSourceRevision(rootPath, ['workspace']);
+        const realFile = localPath(workspaceCodeSource(rootPath), relative);
+        let fileStat: fs.Stats;
+        try { fileStat = fs.statSync(realFile); } catch { throw fileEditingFailure('file_missing', '所选文件不存在，或当前不可读取。', 404); }
+        if (!fileStat.isFile()) throw codeFailure('code_file_expected', '所选路径不是普通文件。', 400);
+        const directory = path.dirname(realFile);
+        assertDirectoryInside(rootPath, directory, 'file_path_forbidden', '不能打开所选范围之外的目录。');
+        const latestRootPath = workspaceSourceLocation(root);
+        if (!sameFilesystemPath(latestRootPath, rootPath) || editableSourceRevision(latestRootPath, ['workspace']) !== sourceRevision) {
+          throw fileEditingFailure('file_source_changed', '工作空间目录身份已变化，请重新打开文件。', 409);
+        }
         return openResolvedDirectory(directory);
       }
       if (input.selector.kind === 'project') {

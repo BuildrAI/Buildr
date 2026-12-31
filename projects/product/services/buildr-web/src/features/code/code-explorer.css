@@ -5,3 +5,6 @@
 .code-scm-pending { height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:12px; padding:24px; text-align:center; }
 .code-scm-pending>.anticon { font-size:var(--icon-size-display); color:var(--soft-primary); }
 .code-scm-pending h2 { font-size:var(--font-size-title); margin:0; }.code-scm-pending p { color:var(--soft-muted); }
+.code-browse-source-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.code-browse-source-hint { color:var(--soft-muted); font-size:var(--font-size-meta); line-height:1.4; }
+.code-browse-source-footer .ant-btn-link { height:auto; padding:0; font-size:var(--font-size-meta); }

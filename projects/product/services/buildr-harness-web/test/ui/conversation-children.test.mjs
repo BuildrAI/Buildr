@@ -247,7 +247,7 @@ test('嵌入式子对话面板独立标识并隔离收起操作不折叠宿主�
 
 test('对话列表将子对话展开按钮置于标题后方且不产生嵌套按钮', () => {
   const historyCache = createConversationHistoryCache();
-  const key = JSON.stringify(['w', '', false, undefined, undefined, HISTORY_GROUP_LIMIT, JSON.stringify([])]);
+  const key = JSON.stringify(['w', '', false, undefined, undefined, undefined, HISTORY_GROUP_LIMIT, JSON.stringify([])]);
   const parent = {
     id: 'parent-row',
     workspaceId: 'w',
@@ -284,7 +284,8 @@ test('对话列表将子对话展开按钮置于标题后方且不产生嵌套�
   assert.match(headingMatch[1], /<button type="button" class="ac-history-row-open"[^>]*><strong>父对话标题<\/strong><\/button><button type="button" class="ac-history-child-toggle"/);
   assert.match(html, /aria-description="Codex · GPT-5"/);
   assert.doesNotMatch(html, /<strong>对话列表<\/strong>|<small[^>]*>Codex · GPT-5/);
-  assert.match(html, /class="scoped-search-picker"/);
+  assert.match(html, /<strong>对话<\/strong><button\b[^>]*aria-label="搜索对话"/);
+  assert.doesNotMatch(html, /<input\b[^>]*aria-label="搜索对话"|class="scoped-search-picker"/);
   assert.doesNotMatch(html, /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*<button\b/, '不应出现 button 嵌套 button');
 });
 
@@ -301,4 +302,22 @@ test('对话列表标题与子对话展开按钮样式确保紧邻标题且右�
   assert.match(conversationCss, /\.ac-history-child-toggle\{[^}]*flex:none;[^}]*height:20px;[^}]*font-size:var\(--font-size-meta\)/);
   assert.match(conversationCss, /\.ac-history-child-toggle>\.anticon\{font-size:var\(--icon-size-tiny\)\}/);
   assert.doesNotMatch(conversationCss, /\.ac-history-row:not\(:has\(>\.ac-history-row-main>small\)\)\s*\.ac-history-child-toggle/);
+});
+
+test('带助手入口的列表使用已排除助手的分组缓存，普通对话不足五条时不补空行', () => {
+  const historyCache = createConversationHistoryCache();
+  const host = {workSurface: {entry: '助手', separate: (_, id) => id.startsWith('managed')}};
+  for (const total of [0, 1, 2, 4, 5, 8]) {
+    const conversations = Array.from({length: Math.min(total, 5)}, (_, i) => ({
+      id: `ordinary-${i}`, workspaceId: 'w', title: `普通对话${i}`, updatedAt: '2026-11-22T00:00:00Z',
+    }));
+    const key = JSON.stringify(['w', '', false, true, undefined, undefined, HISTORY_GROUP_LIMIT, JSON.stringify([])]);
+    historyCache.pages.set(key, {page: {conversations, total, nextCursor: total > 5 ? 'more' : undefined}, error: '', version: 'global:1'});
+    const html = withDomGlobals(() => renderToStaticMarkup(React.createElement(App, null,
+      React.createElement(ConversationHostProvider, {host},
+        React.createElement(AgentConversationsViewProvider, {value: createPanelContextValue({historyCache, view: 'history'})},
+          React.createElement(ConversationHistory, {workspaces: [{id: 'w', name: 'Buildr', rootPath: '/fixture'}], defaultWorkspaceId: 'w'}))))));
+    assert.equal(html.match(/data-conversation-id="ordinary-/g)?.length ?? 0, Math.min(total, 5));
+    assert.equal(html.includes('加载更多'), total > 5);
+  }
 });

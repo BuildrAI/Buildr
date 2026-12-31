@@ -21,7 +21,12 @@ export const serviceVerificationChecks = [
     sourcePaths:['test/e2e/development-live.ts','tools/development/dev-*','src/web/http/**','services/buildr-harness/src/process/**'],
     command:node('tools/development/run-isolated-workspace-check.ts','--script',path.join(root,'test/e2e/development-live.ts'),'--','--recovery'),
     resources:['workspace-saturating','app-runtime'],schedulingCostMs:90000,timeoutMs:300000,prepare:sharedCheckPreparation},
- {id:'harness-frame-browser',type:'E2E',name:'Development composes the complete Harness conversation',sourcePaths:['src/web/http/**','services/buildr-web/src/features/harness-ui/**','services/buildr-harness-web/src/**'],command:{file:process.execPath,args:['tools/development/run-isolated-workspace-check.ts','--script','test/e2e/harness-frame.ts'],cwd:'.'},resources:['browser-runtime'],schedulingCostMs:60000,timeoutMs:180000},
+ {id:'harness-frame-browser',type:'E2E',name:'Development composes the complete Harness conversation',sourcePaths:[
+    'test/e2e/harness-frame.ts', 'src/web/http/**', 'services/buildr-web/src/features/harness-ui/**', 'services/buildr-harness-web/src/**',
+    'services/buildr-web/src/app/AppLayout.tsx', 'services/buildr-web/src/app/DevelopmentHarnessShell.tsx',
+    'services/buildr-web/src/app/AssistantWorkArea.ts', 'services/buildr-web/src/app/work-area.ts',
+    'services/buildr-web/src/app/development-harness-shell.css', 'services/buildr-web/src/features/workbench/assistant/**',
+  ],command:{file:process.execPath,args:['tools/development/run-isolated-workspace-check.ts','--script','test/e2e/harness-frame.ts'],cwd:'.'},resources:['browser-runtime'],schedulingCostMs:60000,timeoutMs:180000},
   {
     id: 'harness-products-consumption', type: 'E2E', name: 'Real Harness and Development package coexistence and retained restart',
     sourcePaths: ['src/**', 'services/buildr-harness/**', 'services/buildr-harness/**', 'services/buildr-harness-web/**', 'services/buildr-harness-web/**'],

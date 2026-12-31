@@ -1,3 +1,4 @@
+import { AGENT_SERVICE_HTTP_SCHEMAS, AGENT_SERVICE_HTTP_VALIDATORS } from "../../src/interfaces/http/agent-service-http-contracts.ts";
 import Ajv2020 from 'ajv/dist/2020.js';
 import { AGENT_OPERATION_SCHEMAS } from '../../src/operation-schemas.ts';
 import { codexItem } from '../../src/executors/codex/items.ts';
@@ -446,6 +447,10 @@ test('context usage stores the latest executor observation and ignores invalid c
     await waitUntil(()=>native.sends.length,value=>value===1);
     native.sends[0]!.onEvent({type:'context-usage',usedTokens:12000,windowTokens:500000});
     assert.deepEqual(f.service.conversations.read('workspace-one',created.id).run?.contextUsage,{usedTokens:12000,windowTokens:500000});
+    for(const cache of [{input:100,cached:80},{input:100,cached:80},null,{input:50,cached:0}]) {
+      native.sends[0]!.onEvent({type:'context-usage',usedTokens:12000,cache});
+    }
+    assert.deepEqual(f.service.conversations.read('workspace-one',created.id).sessionCache,{input:50,cached:0});
     native.sends[0]!.onEvent({type:'context-usage',usedTokens:-1});
     assert.equal(f.service.conversations.read('workspace-one',created.id).run?.contextUsage?.usedTokens,12000);
     native.sends[0]!.onEvent({type:'context-usage',usedRatio:0.25});
@@ -521,7 +526,7 @@ test('video ownership, metadata, bytes, revision and visual capability reject in
     assert.throws(()=>f.service.conversations.addAttachment('workspace-one',other.id,{...input,expectedRevision:other.revision}),{code:'agent_attachment_missing'});
     assert.throws(()=>f.service.conversations.addAttachment('workspace-one',chat.id,{...input,expectedRevision:chat.revision}),{code:'agent_revision_conflict'});
     const upload=(extra:Record<string,unknown>)=>f.service.conversations.addAttachment('workspace-one',chat.id,{...input,expectedRevision:f.service.conversations.read('workspace-one',chat.id).revision,...extra});
-    assert.throws(()=>upload({bytes:Buffer.from('bad')}),{code:'agent_video_invalid'});
+    assert.throws(()=>upload({bytes:Buffer.from('bad')}),{code:'agent_video_invalid',message:'视频内容与声明类型不符。'});
     assert.throws(()=>upload({bytes:Buffer.alloc(32*1024*1024+1)}),{code:'agent_video_invalid',status:413});
     assert.throws(()=>upload({video:{duration:2,frames:[]}}),{code:'agent_video_invalid'});
     assert.throws(()=>upload({video:{duration:2,frames:[{id:frame.id,time:3}]}}),{code:'agent_video_invalid'});
@@ -648,6 +653,34 @@ test('child conversations freeze all prior rounds and never replay inherited mes
     await f.service.close();const cold=createAgentService(f.options);
     try{assert.equal(cold.conversations.read('workspace-one',child.id).childOf?.conversationId,parent.id);assert.equal((await cold.conversations.createChild('workspace-one',parent.id,input)).id,child.id);assert.equal(native.sends.length,calls+2);}finally{await cold.close();}
   }finally{await f.close();}
+});
+
+test('replayed question keeps its card; a changed native question replaces the old answer target', async () => {
+  const local = fake('local', {question:true}), f = fixture([local.executor]);
+  try {
+    await connected(f.service,'local');
+    const c = f.service.conversations, chat = await c.create('workspace-one',{});
+    send(f.service,chat.id,'local','核对范围');
+    const read = () => c.read('workspace-one',chat.id);
+    const first = await waitUntil(read, v => !!v.requests.length);
+    const update = (title:string) => local.sends[0].onEvent({type:'request',request:{id:'question-one',kind:'question',title}});
+    update('新的范围？');
+    const changed = await waitUntil(read, v => v.requests[0]?.title === '新的范围？');
+    assert.notEqual(changed.requests[0].id, first.requests[0].id);
+    assert.equal(changed.requests[0].questions, undefined);
+    update('新的范围？');
+    const current = read();
+    assert.deepEqual(current.requests, changed.requests);
+    assert.equal(current.revision, changed.revision);
+    const {runId,participantId,generation} = first.requests[0];
+    await assert.rejects(c.reply('workspace-one',chat.id,first.requests[0].id,{expectedRevision:current.revision,runId,participantId,generation,answer:'旧答案'}));
+    assert.deepEqual(local.replies,[]);
+    local.sends[0].onEvent({type:'request-resolved',requestId:'question-one'});
+    assert.equal(read().requests.length,0);
+    update('新的范围？');
+    assert.equal(read().requests.length,0);
+    assert.equal(read().run?.status,'running');
+  } finally { await f.close(); }
 });
 
 test('child creation from a waiting parent preserves the parent control and treats questions as background',async()=>{
@@ -985,20 +1018,21 @@ test('Codex live tool output reaches conversation SSE without persisting a body,
   } finally {release?.();await f.close();}
 });
 
-test('documents: first send restores nine named originals without requiring vision and rejects a tenth',async()=>{
+test('documents: first send restores 20 named originals without requiring vision and rejects a 21st',async()=>{
  const native=fake('local'),f=fixture([native.executor]),id=randomUUID();
  try {
   await connected(f.service,'local');
   let staged=f.service.conversations.readDraft('@default',id);
-  for(let i=0;i<9;i++)staged=f.service.conversations.addDraftImage('@default',id,{expectedRevision:staged.revision,name:`说明${i}.md`,mimeType:'text/markdown',bytes:Buffer.from(`# 内容 ${i}`)});
-  assert.equal(staged.images.length,9);
-  assert.throws(()=>f.service.conversations.addDraftImage('@default',id,{expectedRevision:staged.revision,name:'第十份.md',mimeType:'text/markdown',bytes:Buffer.from('extra')}),{code:'agent_attachment_capacity'});
+  for(let i=0;i<20;i++)staged=f.service.conversations.addDraftImage('@default',id,{expectedRevision:staged.revision,name:`说明${i}.md`,mimeType:'text/markdown',bytes:Buffer.from(`# 内容 ${i}`)});
+  assert.equal(staged.images.length,20);
+  assert.throws(()=>f.service.conversations.addDraftImage('@default',id,{expectedRevision:staged.revision,name:'第二十一份.md',mimeType:'text/markdown',bytes:Buffer.from('extra')}),{code:'agent_attachment_capacity'});
+  assert.deepEqual(f.service.conversations.readDraft('@default',id),staged);
   const input={connectionId:'local',text:'读取这些文档',attachmentIds:staged.images.map(image=>image.id),clientRequestId:randomUUID(),expectedDraftRevision:staged.revision};
   const first=await f.service.conversations.startDraft('workspace-one',id,input);
   await waitUntil(()=>f.service.conversations.read('workspace-one',first.conversation.id),view=>view.run?.status==='completed');
   assert.equal(native.sends.length,1);assert.equal(native.sends[0]!.images.length,0);
-  assert.match(native.sends[0]!.text,/用户附加文档/);assert.match(native.sends[0]!.text,/说明8.md/);
-  for(let i=0;i<9;i++){
+  assert.match(native.sends[0]!.text,/用户附加文档/);assert.match(native.sends[0]!.text,/说明19.md/);
+  for(let i=0;i<20;i++){
    const read=f.service.conversations.readAttachment('workspace-one',first.conversation.id,staged.images[i]!.id);
    assert.equal(read.name,`说明${i}.md`);assert.equal(read.bytes.toString(),`# 内容 ${i}`);
   }
@@ -1053,4 +1087,115 @@ test('canonical work objects deduplicate full identities and legacy updates pres
       assert.deepEqual(current.taskLinks,[]);
     } finally {repo.stopReadModels();}
   } finally {await f.close();}
+});
+
+test('封存与隐藏不同：已归档执行拒绝发送和编辑，普通隐藏对话仍可继续', async () => {
+  const native = fake(), f = fixture([native.executor]), scope = 'workspace-one';
+  try {
+    await connected(f.service, 'local');
+    const c = f.service.conversations;
+    const session = await c.create(scope, {});
+    await dispatchOperation(f.service, 'conversations.update', [scope, session.id, {expectedRevision: session.revision, archived: true, hidden: true}]);
+    const archived = c.read(scope, session.id);
+    assert.equal(archived.archived, true);
+    assert.throws(() => send(f.service, session.id, 'local', '新要求'), {code:'agent_conversation_archived'});
+    assert.throws(() => c.queueSend(scope,session.id,{expectedRevision:archived.revision,clientRequestId:randomUUID(),connectionId:"local",text:"排队"}), {code:"agent_conversation_archived"});
+    await assert.rejects(c.update(scope, session.id, {expectedRevision: archived.revision, hidden:false}), {code:'agent_conversation_archived'});
+    assert.equal(c.read(scope,session.id).revision, archived.revision);
+    const normal = await c.create(scope, {});
+    await c.update(scope, normal.id, {expectedRevision:normal.revision,hidden:true});
+    send(f.service, normal.id, 'local', '继续');
+    assert.equal(c.read(scope,normal.id).hidden,false);
+  } finally { await f.close(); }
+});
+
+test('普通归档可明确恢复，不能通过普通入口恢复助手，旧版本不写入', async () => {
+  const f = fixture([]), scope = 'workspace-one';
+  try {
+    const c = f.service.conversations;
+    const session = await c.create(scope, {});
+    const archived = await c.update(scope,session.id,{expectedRevision:session.revision,archiveAction:'archive'});
+    assert.ok(archived.archived && archived.userArchived && archived.hidden);
+    await assert.rejects(c.update(scope,session.id,{expectedRevision:session.revision,archiveAction:'restore'}),{code:'agent_revision_conflict'});
+    const restored = await c.update(scope,session.id,{expectedRevision:archived.revision,archiveAction:'restore'});
+    assert.ok(!restored.archived && !restored.hidden && !restored.run);
+    const managed = await c.update(scope,session.id,{expectedRevision:restored.revision,archived:true,hidden:true});
+    await assert.rejects(c.update(scope,session.id,{expectedRevision:managed.revision,archiveAction:'restore'}),{code:'agent_archive_managed'});
+  } finally { await f.close(); }
+});
+
+for (const outcome of ['changed','unchanged','unknown'] as const) test(`普通对话只恢复自己实际归档的原线程：${outcome}`, async()=>{
+  const native=fake('codex'), open=native.executor.open.bind(native.executor), calls:boolean[]=[];
+  native.executor.open=async options=>{
+    const runtime=await open(options);
+    runtime.setContextArchived=async ({archived,contextRef})=>{
+      assert.ok(native.contexts.has(contextRef.id));calls.push(archived);
+      if(outcome==='unknown') throw Error('unconfirmed');
+      return outcome;
+    };
+    return runtime;
+  };
+  const f=fixture([native.executor]), scope='workspace-one';
+  try {
+    const c=f.service.conversations;await connected(f.service,'codex');
+    const {id}=await c.create(scope,{});send(f.service,id,'codex','原会话');
+    const current=await waitUntil(()=>c.read(scope,id),v=>v.run?.status==='completed');
+    const saved=await c.update(scope,id,{expectedRevision:current.revision,archiveAction:'archive'});
+    assert.ok(saved.archived);assert.equal(!!saved.nativeArchiveNotice,outcome==='unknown');
+    assert.throws(()=>send(f.service,id,'codex','不能发送'),{code:'agent_conversation_archived'});
+    const result=await c.update(scope,id,{expectedRevision:saved.revision,archiveAction:'restore'});
+    assert.equal(result.archived,false);assert.equal(native.sends.length,1);
+    assert.deepEqual(calls,outcome==='changed'?[true,false]:[true]);
+  } finally {await f.close();}
+});
+
+test('web submission receipt and upload identity stay scoped to the original conversation',async()=>{
+  const {createAgentServiceHttpContribution}=await import('../../src/interfaces/http/agent-service-http.ts');
+  const native=fake('local',{images:true});const f=fixture([native.executor]);
+  try{
+    await connected(f.service,'local');const workspaceId='workspace-one';
+    const chat=await f.service.conversations.create(workspaceId,{});
+    const uploadId=randomUUID(),clientRequestId=randomUUID();
+    const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64');
+    const api=createAgentServiceHttpContribution(()=>f.service);
+    const context={workspaceId,searchParams:new URLSearchParams(),authorizeRead(){},authorizeMutation(){}};
+    const prefix='/agent-conversations/'+chat.id;
+    const upload=()=>api.handle({...context,suffix:prefix+'/attachments',request:{method:'POST',headers:{'x-buildr-upload-id':uploadId,'content-type':'image/png','x-buildr-conversation-revision':chat.revision}},readBinaryBody:async()=>bytes});
+    const saved=await upload();assert.equal(saved.body.id,uploadId);assert.equal((await upload()).status,409);
+    const draft={expectedRevision:saved.body.revision,connectionId:'local',text:'hello',attachmentIds:[uploadId]};
+    const preview=f.service.conversations.prepareSend(workspaceId,chat.id,draft);
+    f.service.conversations.send(workspaceId,chat.id,{...draft,previewToken:preview.token,clientRequestId});
+    const receipt=async(id:string)=>api.handle({...context,suffix:prefix+'/submissions/'+id,request:{method:'GET',headers:{}}});
+    assert.equal((await receipt(clientRequestId)).body.conversation.id,chat.id);
+    assert.deepEqual((await receipt(randomUUID())).body,{found:false});
+  }finally{await f.close();}
+});
+
+test('history pages omit legacy cache aggregates without dropping native session snapshots', async t => {
+  const f = fixture([fake('codex').executor]);
+  t.after(() => f.close());
+  const scope = 'workspace-one';
+  const service = f.service.conversations;
+  await connected(f.service, 'codex');
+  for (let i = 0; i < 2; i++) {
+    const chat = await service.create(scope, {});
+    send(f.service, chat.id, 'codex', 'history');
+    await waitUntil(() => service.read(scope, chat.id), view => view.run?.status === 'completed');
+  }
+  const db = new DatabaseSync(path.join(f.options.dataRoot, 'agent-service/conversations.sqlite'));
+  try {
+    db.exec(`UPDATE conversations SET summary=json_set(summary,
+      '$.cacheUsage',json_object('input',50,'cached',20,'missing',1),
+      '$.sessionCache',json_object('input',10,'cached',8))`);
+  } finally { db.close(); }
+  const first = await service.listAll([scope], {limit:1});
+  assert.ok(first.nextCursor);
+  const second = await service.listAll([scope], {limit:1,cursor:first.nextCursor});
+  assert.notEqual(first.conversations[0]!.id, second.conversations[0]!.id);
+  for (const page of [first, second]) {
+    const row = page.conversations[0]!;
+    assert.equal('cacheUsage' in row, false);
+    assert.deepEqual(row.sessionCache, {input:10,cached:8});
+    assert.ok(AGENT_SERVICE_HTTP_VALIDATORS.validate(AGENT_SERVICE_HTTP_SCHEMAS.conversations.$id, JSON.parse(JSON.stringify(page))).valid);
+  }
 });

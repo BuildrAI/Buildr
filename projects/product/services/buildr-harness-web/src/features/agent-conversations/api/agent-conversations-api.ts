@@ -1,3 +1,5 @@
+import {confirmDelivery,uploadOnce} from './delivery.ts';
+import {safeRead,transient} from '../../../network.ts';
 import type { AgentModelGatewayQuotaModelGatewayQuota } from '../../../../build/generated/agent-service-http-dto';
 import type { HarnessSystemPromptSystemPrompt, HarnessSystemPromptInputSystemPromptInput } from '../../../../build/generated/agent-service-http-dto';
 import { timeAttachmentStage } from './attachment-timing.ts';
@@ -148,41 +150,50 @@ export function createAgentConversationsClient(client: ApiClient, session: Sessi
       if(generation===activityReadGeneration)activitySnapshot=result; return result;
     },
     pending(signal?: AbortSignal) { return read<{conversations: PendingConversation[]}>(appPath + '/pending-summary', signal); },
-    listAll(options:{draftConversationIds?:string[];workspaceId?:string;activeOnly?:boolean;hidden?:boolean;query?:string;agent?:string;model?:string;activityState?:Exclude<ActivityFilter,null>;cursor?:string;limit?:number;signal?:AbortSignal}={}) {const params=new URLSearchParams();for(const [key,value] of Object.entries(options))if(key!=='signal'&&value!==undefined)params.set(key,key==='draftConversationIds'?JSON.stringify(value):String(value));return read<ConversationPage>(appPath+'/conversations'+(params.size?'?'+params:''),options.signal);},
+    listAll(options:{draftConversationIds?:string[];workspaceId?:string;activeOnly?:boolean;hidden?:boolean;excludeAssistantManaged?:boolean;query?:string;agent?:string;model?:string;activityState?:Exclude<ActivityFilter,null>;cursor?:string;limit?:number;signal?:AbortSignal}={}) {const params=new URLSearchParams();for(const [key,value] of Object.entries(options))if(key!=='signal'&&value!==undefined)params.set(key,key==='draftConversationIds'?JSON.stringify(value):String(value));return read<ConversationPage>(appPath+'/conversations'+(params.size?'?'+params:''),options.signal);},
     seen(conversation:ConversationView,through:number) {return request<{activity:NonNullable<ConversationView['activity']>}>(path(conversation.workspaceId,conversation.id)+'/seen',post({through}));},
     list(workspaceId: string, options: {taskId?: string; cursor?: string; hidden?: boolean; query?: string; signal?: AbortSignal} = {}) { const params = new URLSearchParams(); if (options.taskId) params.set('taskId', options.taskId); if (options.cursor) params.set('cursor', options.cursor); if (options.hidden) params.set('hidden', 'true'); if (options.query) params.set('query', options.query); return read<{conversations: ConversationSummary[]; nextCursor?: string}>(path(workspaceId) + (params.size ? '?' + params : ''), options.signal); },
     draftImages(id:string) {return request<DraftImages>(path('@default')+'/drafts/'+encodeURIComponent(id));},
     removeDraftImage(id:string,expectedRevision:string,imageId:string) {return request<DraftImages>(path('@default')+'/drafts/'+encodeURIComponent(id)+'/attachments/'+encodeURIComponent(imageId),{method:'DELETE',body:JSON.stringify({expectedRevision})});},
-    startDraft(workspaceId:string,id:string,input:StartDraftInput) {return request<{conversation:ConversationView}>(path(workspaceId)+'/drafts/'+encodeURIComponent(id)+'/send',post(input));},
+    startDraft(workspaceId:string,id:string,input:StartDraftInput) {
+      const root=path(workspaceId)+'/drafts/'+encodeURIComponent(id);
+      return confirmDelivery(()=>request<{conversation:ConversationView}>(root+'/send',{...post(input),signal:AbortSignal.timeout(30000)}),async signal=>{
+        const receipt=await request<{found:boolean;conversation?:ConversationView}>(root+'/submissions/'+encodeURIComponent(input.clientRequestId),{signal});
+        if(receipt.found===true&&receipt.conversation?.workspaceId===workspaceId)return {conversation:receipt.conversation};
+      });
+    },
     lookupDraft(workspaceId:string,id:string,requestId:string) {return request<{found:boolean;conversation?:ConversationView}>(path(workspaceId)+'/drafts/'+encodeURIComponent(id)+'/submissions/'+encodeURIComponent(requestId));},
     async uploadDraftImage(id:string,revision:string,file:File,metadata?:{frame?:boolean;video?:{duration:number;frames:Array<{id:string;time:number}>}}) {
       const bytes=await timeAttachmentStage('read-file',()=>file.arrayBuffer());
-      const send=()=>timeAttachmentStage('request',()=>fetcher(path('@default')+'/drafts/'+encodeURIComponent(id)+'/attachments',{method:'POST',cache:'no-store',headers:{...session.writeHeaders(),'content-type':file.type,'x-buildr-draft-revision':revision,'x-buildr-image-name':encodeURIComponent(file.name),...(metadata?.frame?{'x-buildr-frame':'true'}:{}),...(metadata?.video?{'x-buildr-video':JSON.stringify(metadata.video)}:{})},body:bytes}));
-      let response=await send();
-      if(response.status===403&&session.refreshSession){const body=await response.clone().json().catch(()=>null);if(body?.error?.code==='session_forbidden'&&await session.refreshSession())response=await send();}
-      const body=await response.json();
-      if(!response.ok){const error:ApiError=new Error(body.error?.message||'草稿图片保存失败。');error.status=response.status;error.code=body.error?.code;throw error;}
-      return body as DraftImages;
+      const uploadId=crypto.randomUUID();
+      const send=(signal:AbortSignal)=>timeAttachmentStage('request',()=>fetcher(path('@default')+'/drafts/'+encodeURIComponent(id)+'/attachments',{signal,method:'POST',cache:'no-store',headers:{...session.writeHeaders(),'x-buildr-upload-id':uploadId,'content-type':file.type,'x-buildr-draft-revision':revision,'x-buildr-image-name':encodeURIComponent(file.name),...(metadata?.frame?{'x-buildr-frame':'true'}:{}),...(metadata?.video?{'x-buildr-video':JSON.stringify(metadata.video)}:{})},body:bytes}));
+      return confirmDelivery(()=>uploadOnce<DraftImages>(send,session),async signal=>{
+        const state=await request<DraftImages>(path('@default')+'/drafts/'+encodeURIComponent(id),{signal});
+        const saved=state.images.find(image=>image.id===uploadId);
+        if(saved&&saved.size===bytes.byteLength&&saved.mimeType===file.type&&saved.name===file.name)return state;
+      });
     },
     async readDraftImage(id:string,imageId:string,signal?:AbortSignal):Promise<Blob> {
-      const send=()=>fetcher(path('@default')+'/drafts/'+encodeURIComponent(id)+'/attachments/'+encodeURIComponent(imageId),{cache:'no-store',signal,headers:session.writeHeaders()});
+      return safeRead(async attemptSignal=>{
+      const send=()=>fetcher(path('@default')+'/drafts/'+encodeURIComponent(id)+'/attachments/'+encodeURIComponent(imageId),{cache:'no-store',signal:signal??attemptSignal,headers:session.writeHeaders()});
       let response=await send();
       if(response.status===403&&session.refreshSession){const body=await response.clone().json().catch(()=>null);if(body?.error?.code==='session_forbidden'&&await session.refreshSession())response=await send();}
+      if([502,503,504].includes(response.status))throw Object.assign(new Error(),{status:response.status});
       if(!response.ok)throw new Error('草稿图片读取失败，请重新添加或稍后重试。');
       const blob = await response.blob();
       const encodedName = response.headers.get('content-disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
       if (encodedName) { try { return new File([blob], decodeURIComponent(encodedName), {type:blob.type}); } catch { /* Old responses need no name. */ } }
       return blob;
+      },signal);
     },
     create(input: {workspaceId: string; cwd?: string; taskId?: string; taskLinks?:{workspaceId:string;taskId:string}[]}) { return request<ConversationView>(path(input.workspaceId), post({cwd: input.cwd, taskId: input.taskId,taskLinks:input.taskLinks})); },
     async read(workspaceId: string, id: string, signal?: AbortSignal) {
-      const deadline = AbortSignal.timeout(15_000);
-      const observation = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      const observation = signal ?? new AbortController().signal;
       for (const delay of [500, 1500, 3000, 0]) {
         try {
           return await read<ConversationView>(path(workspaceId, id), observation);
         } catch (failure) {
-          if (observation.aborted || !delay || (failure as ApiError)?.status !== 503) throw failure;
+          if (observation.aborted || !delay || !transient(failure)) throw failure;
           await waitForConversationRead(delay, observation);
         }
       }
@@ -198,19 +209,42 @@ export function createAgentConversationsClient(client: ApiClient, session: Sessi
     entryReference(workspaceId:string,id:string,entryId:string,revision:string,signal?:AbortSignal) { return read<ConversationEntry>(path(workspaceId,id)+'/entry-detail/'+encodeURIComponent(entryId)+'?'+new URLSearchParams({revision}),signal); },
     entry(workspaceId:string,id:string,entry:ConversationEntry,signal?:AbortSignal,sourceId?:string) {return request<ConversationEntry>(path(workspaceId,id)+'/entry-detail/'+encodeURIComponent(entry.id)+'?'+new URLSearchParams({revision:entry.detail!.revision,...(sourceId?{sourceId}:{})}),{signal});},
     entries(workspaceId: string, id: string, cursor: number, signal?: AbortSignal) { return request<ConversationView>(path(workspaceId, id) + '/entries?' + new URLSearchParams({before: String(cursor)}), {signal}); },
-    update(conversation: ConversationView, input: {title?: string; hidden?: boolean; taskId?: string | null; taskIds?: string[];taskLinks?:{workspaceId:string;taskId:string}[]}) { return request<ConversationView>(path(conversation.workspaceId, conversation.id), {method: 'PATCH', body: JSON.stringify({...input, expectedRevision: conversation.revision})}); },
+    update(conversation: ConversationView, input: {title?: string; archiveAction?: 'archive'|'restore'; hidden?: boolean; taskId?: string | null; taskIds?: string[];taskLinks?:{workspaceId:string;taskId:string}[]}) { return request<ConversationView>(path(conversation.workspaceId, conversation.id), {method: 'PATCH', body: JSON.stringify({...input, expectedRevision: conversation.revision})}); },
     fork(conversation:ConversationView,entryId:string,clientRequestId:string) {return request<ConversationView>(path(conversation.workspaceId,conversation.id)+'/fork',post({expectedRevision:conversation.revision,entryId,clientRequestId}));},
     createChild(conversation:ConversationView,input:{expectedRevision:string;clientRequestId:string}) {return request<ConversationView>(path(conversation.workspaceId,conversation.id)+'/children',post(input));},
     children(workspaceId:string,id:string,options:{cursor?:string;signal?:AbortSignal}={}) {return read<ConversationPage>(path(workspaceId,id)+'/children'+(options.cursor?'?'+new URLSearchParams({cursor:options.cursor}):''),options.signal);},
     generateTitle(conversation:ConversationView) {return request<ConversationView>(path(conversation.workspaceId,conversation.id)+'/generate-title',post({expectedRevision:conversation.revision}));},
     prepare(conversation: ConversationView, input: SendInput) { return request<SendPreview>(path(conversation.workspaceId, conversation.id) + '/prepare-send', post(input)); },
-    send(conversation: ConversationView, input: SendInput & {previewToken?: string; clientRequestId: string}) { return request<{conversation: ConversationView}>(path(conversation.workspaceId, conversation.id) + '/send', post(input)); },
-    queueSend(conversation: ConversationView, input: SendInput & {clientRequestId: string; expectedPendingRevision?: string; previousRunId?: string}) { return request<ConversationView>(path(conversation.workspaceId, conversation.id) + '/pending-send', post(input)); },
+    send(conversation: ConversationView, input: SendInput & {previewToken?: string; clientRequestId: string}) {
+      const root=path(conversation.workspaceId,conversation.id);
+      return confirmDelivery(()=>request<{conversation:ConversationView}>(root+'/send',{...post(input),signal:AbortSignal.timeout(30000)}),async signal=>{
+        const receipt=await request<{found:boolean;conversation?:ConversationView}>(root+'/submissions/'+encodeURIComponent(input.clientRequestId),{signal});
+        const saved=receipt.conversation;
+        if(receipt.found===true&&saved?.id===conversation.id&&saved.workspaceId===conversation.workspaceId)return {conversation:saved};
+      });
+    },
+    queueSend(conversation: ConversationView, input: SendInput & {clientRequestId: string; expectedPendingRevision?: string; previousRunId?: string}) {
+      const root=path(conversation.workspaceId,conversation.id);
+      return confirmDelivery(()=>request<ConversationView>(root+'/pending-send',{...post(input),signal:AbortSignal.timeout(30000)}),async signal=>{
+        const saved=await request<ConversationView>(root,{signal});
+        if(saved.id===conversation.id&&saved.workspaceId===conversation.workspaceId&&saved.pendingSend?.id===input.clientRequestId)return saved;
+        const receipt=await request<{found:boolean;conversation?:ConversationView}>(root+'/submissions/'+encodeURIComponent(input.clientRequestId),{signal});
+        if(receipt.found===true&&receipt.conversation?.id===conversation.id&&receipt.conversation.workspaceId===conversation.workspaceId)return receipt.conversation;
+      });
+    },
     cancelPendingSend(conversation: ConversationView, expectedPendingRevision: string) { return request<ConversationView>(path(conversation.workspaceId, conversation.id) + '/cancel-pending-send', post({expectedPendingRevision})); },
     supplement(conversation: ConversationView, input: Pick<SupplementInput,'text'|'attachmentIds'|'clientRequestId'|'sameRunOnly'>, owner?:Pick<SupplementInput,'runId'|'participantId'|'generation'>) {
       const run=owner?{id:owner.runId,participantId:owner.participantId,generation:owner.generation}:conversation.run;
       if(!run)return Promise.reject(new Error('原执行已结束，请核对后再发送；输入已保留。'));
-      return request<SupplementResult>(path(conversation.workspaceId,conversation.id)+'/supplement',post({...input,runId:run.id,participantId:run.participantId,generation:run.generation}));
+      const root=path(conversation.workspaceId,conversation.id);
+      return confirmDelivery(()=>request<SupplementResult>(root+'/supplement',{
+        ...post({...input,runId:run.id,participantId:run.participantId,generation:run.generation}),signal:AbortSignal.timeout(30000),
+      }),async signal=>{
+        const receipt=await request<{found:boolean;accepted?:boolean;runId?:string;conversation?:ConversationView}>(root+'/submissions/'+encodeURIComponent(input.clientRequestId),{signal});
+        const saved=receipt.conversation;
+        if(receipt.found===true&&receipt.accepted===true&&receipt.runId===run.id&&saved?.id===conversation.id&&saved.workspaceId===conversation.workspaceId)
+          return {conversation:saved,delivery:'accepted' as const};
+      });
     },
     stop(conversation: ConversationView, toolId?: string) { return stopConversationWithRecovery(conversation,current=>{const run=current.run!;return request<ConversationView>(path(current.workspaceId,current.id)+'/stop',post({expectedRevision:current.revision,runId:run.id,participantId:run.participantId,generation:run.generation,toolId}));},()=>request<ConversationView>(path(conversation.workspaceId,conversation.id)+'?limit=1')); },
     stopAll(conversation:ConversationView,clientRequestId=crypto.randomUUID()) { return stopAllWithRecovery(conversation,clientRequestId,current=>request<ConversationView>(path(current.workspaceId,current.id)+'/stop-all',post({expectedRevision:current.revision,clientRequestId,observedScope:conversationStopAllObservedScope(current)})),()=>request<ConversationView>(path(conversation.workspaceId,conversation.id)+'?limit=1')); },
@@ -221,25 +255,31 @@ export function createAgentConversationsClient(client: ApiClient, session: Sessi
     async upload(conversation: ConversationView, file: File, video?: { duration: number; frames: Array<{ id: string; time: number }> }) {
       const bytes = await timeAttachmentStage('read-file',()=>file.arrayBuffer());
       const revisionHeader:Record<string,string>=conversation.attachmentRevision?{'x-buildr-attachment-revision':conversation.attachmentRevision}:{'x-buildr-conversation-revision':conversation.revision};
-      const send = () => timeAttachmentStage('request',()=>fetcher(path(conversation.workspaceId,conversation.id) + '/attachments', {method:'POST',cache:'no-store',headers:{...session.writeHeaders(),'content-type':file.type,'x-buildr-image-name':encodeURIComponent(file.name),...revisionHeader,...(video?{'x-buildr-video':JSON.stringify(video)}:{})},body:bytes}));
-      let response = await send();
-      if(response.status===403 && session.refreshSession){const body=await response.clone().json().catch(()=>null);if(body?.error?.code==='session_forbidden' && await session.refreshSession())response=await send();}
-      const body=await response.json();
-      if(!response.ok){const error:ApiError=new Error(body.error?.message||'附件上传失败。');error.status=response.status;error.code=body.error?.code;error.details=body.error?.details;throw error;}
-      return body as AttachmentView;
+      const uploadId=crypto.randomUUID();
+      const send = (signal:AbortSignal) => timeAttachmentStage('request',()=>fetcher(path(conversation.workspaceId,conversation.id) + '/attachments', {signal,method:'POST',cache:'no-store',headers:{...session.writeHeaders(),'x-buildr-upload-id':uploadId,'content-type':file.type,'x-buildr-image-name':encodeURIComponent(file.name),...revisionHeader,...(video?{'x-buildr-video':JSON.stringify(video)}:{})},body:bytes}));
+      return confirmDelivery(()=>uploadOnce<AttachmentView>(send,session),async signal=>{
+        const data=await this.readImage(conversation,uploadId,signal);
+        const original=new Uint8Array(bytes);
+        if(data.size!==bytes.byteLength||!new Uint8Array(await data.arrayBuffer()).every((v,i)=>v===original[i]))return;
+        const state=await request<ConversationView>(path(conversation.workspaceId,conversation.id),{signal});
+        if(state.id===conversation.id&&state.workspaceId===conversation.workspaceId)return {id:uploadId,name:file.name,size:data.size,mimeType:file.type,revision:state.revision,attachmentRevision:state.attachmentRevision};
+      });
     },
     async readImage(conversation: Pick<ConversationView, 'workspaceId' | 'id'>, id: string, signal?: AbortSignal): Promise<Blob> {
-      const send = () => fetcher(path(conversation.workspaceId, conversation.id) + '/attachments/' + encodeURIComponent(id), { cache: 'no-store', signal, headers: session.writeHeaders() });
+      return safeRead(async attemptSignal=>{
+      const send = () => fetcher(path(conversation.workspaceId, conversation.id) + '/attachments/' + encodeURIComponent(id), { cache: "no-store", signal:signal??attemptSignal, headers: session.writeHeaders() });
       let response = await send();
       if (response.status === 403 && session.refreshSession) {
         const body = await response.clone().json().catch(() => null);
         if (body?.error?.code === 'session_forbidden' && await session.refreshSession()) response = await send();
       }
+      if([502,503,504].includes(response.status))throw Object.assign(new Error(),{status:response.status});
       if (!response.ok) throw new Error('附件读取失败，请重新加载。');
       const blob = await response.blob();
       const encodedName = response.headers.get('content-disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
       if (encodedName) { try { return new File([blob], decodeURIComponent(encodedName), {type:blob.type}); } catch { /* Old responses need no name. */ } }
       return blob;
+      },signal);
     },
     async subscribe(workspaceId: string, id: string, signal: AbortSignal, onEvent: (event: ConversationEvent) => void, cursor?: number) {
       let transfer='delta-v2';
