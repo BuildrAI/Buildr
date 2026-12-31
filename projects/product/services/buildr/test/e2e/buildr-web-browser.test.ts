@@ -690,6 +690,8 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     await target.getByRole('link', { name: '进入工作空间' }).click();
     await page.waitForURL(`${workspaceUrl}/tasks`);
     await page.locator('#tasks-state').waitFor({ state: 'visible' });
+    // The task list and the shell's workspace metadata load independently.
+    await page.locator('#shell-workspace-name').filter({ hasText: /^browser-e2e$/ }).waitFor();
     assert.equal((await page.locator('#shell-workspace-name').innerText()).trim(), 'browser-e2e');
     assert.equal(await page.title(), 'browser-e2e · Buildr Dev');
     await showPrimaryNavigation(page, 'workbench');
@@ -723,6 +725,8 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     await page.locator('#action-prompt-output').waitFor({ state: 'visible' });
     assert.match(await page.locator('#action-prompt-output').inputValue(), /项目：另一项目（other）/);
     await page.getByRole('button', { name: '关闭', exact: true }).click();
+    // Do not carry the pointer from the drawer onto the conversation peek trigger.
+    await page.mouse.move(0, 0);
     await page.setViewportSize({ width: 1024, height: 720 });
     await page.goto(`${url}/?catalog=1`);
     await page.locator('#workspace-grid .workspace-card').nth(1).waitFor({ state: 'visible' });
