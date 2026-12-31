@@ -1,0 +1,23 @@
+.bot-task-toolbar > .ant-btn {
+  color: inherit;
+}
+.bot-task-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 8px 16px;
+  color: var(--soft-muted);
+  font-size: var(--font-size-secondary);
+}
+.bot-task-search .ant-input-prefix {
+  color: #a8b3ad;
+}
+.bot-task-snippet {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--soft-muted);
+  font-size: var(--font-size-secondary);
+}

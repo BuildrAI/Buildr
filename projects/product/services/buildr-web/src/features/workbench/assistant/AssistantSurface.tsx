@@ -1583,7 +1583,8 @@ function Assistant({
       <div className="bot-workbench-body" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
-          <TaskSessions jobs={state.jobs} discussionTasks={discussionTasks} workspace={area ? currentWorkspace : null} names={names}
+          <TaskSessions key={area ? currentWorkspace : null} models={Object.fromEntries(models.map(m => [m.id, modelName(m)]))}
+            jobs={state.jobs} discussionTasks={discussionTasks} workspace={area ? currentWorkspace : null} names={names}
             archive={archive} setArchive={setArchive} open={openTask} inspect={visitGoal}
             busy={busy} control={control} locate={id => locate({ id })}
             notice={(issue || missingTaskNotice) && <Alert className="bot-task-notice" type="info" showIcon closable

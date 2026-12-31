@@ -948,6 +948,17 @@ async function assistantJourney(url: string, scope: string) {
     await heading.getByText(jobTitle, { exact: true }).waitFor();
     await heading.getByRole('button', { name: '返回列表' }).click();
     const sessions = page.locator('.bot-tasks-list-view:visible');
+    await sessions.getByRole('button', { name: '搜索任务', exact: true }).click();
+    const taskSearch = sessions.getByRole('textbox', { name: '搜索任务' });
+    await taskSearch.fill('新助手单独收到');
+    await sessions.getByText('没有匹配的任务').waitFor();
+    await taskSearch.fill('请在嵌套网页验收核对说明');
+    await sessions.locator('.bot-task-snippet').filter({ hasText: '嵌套网页验收核对说明' }).waitFor();
+    await sessions.getByRole('button', { name: jobTitle, exact: true }).click();
+    await heading.getByText(jobTitle, { exact: true }).waitFor();
+    await heading.getByRole('button', { name: '返回列表' }).click();
+    await taskSearch.press('Escape');
+    await taskSearch.waitFor({ state: 'hidden' });
     await sessions.getByRole('button', { name: /已归档/ }).click();
     await sessions.getByRole('button', { name: /活跃/ }).click();
     await sessions.getByRole('button', { name: `任务操作：${jobTitle}` }).click();

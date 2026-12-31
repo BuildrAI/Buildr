@@ -586,6 +586,7 @@ export function createAgentService(options: AgentServiceOptions) {
       lookupDraft: (scope: string, id: string, requestId: string) => conversations.drafts.lookup(scope, id, requestId),
       lookupRequest: (workspaceId:string,id:string,clientRequestId:string) => conversations.lookupRequest(workspaceId,id,clientRequestId),
       recoverInterrupted: () => conversations.recoverInterrupted(),
+      searchWithin: (workspaceId: string, input: Parameters<ConversationRepository['searchWithin']>[1]) => repository.searchWithin(workspaceId, input),
       listAll: (workspaceIds: string[], input: Parameters<ConversationApplication['listAll']>[1] = {}) => conversations.listAll(workspaceIds, input),
       activityEpoch: (workspaceIds: string[]) => conversations.activityEpoch(workspaceIds),
       modelAccountReferences: (accountIds: string[]) => conversations.modelAccountReferences(accountIds),

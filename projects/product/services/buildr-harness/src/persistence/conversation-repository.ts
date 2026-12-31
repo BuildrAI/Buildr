@@ -1,3 +1,4 @@
+import { conversationSearchTerms as searchTerms } from '../domain/conversation-search.ts';
 import { NativeContentReader } from '../storage/native-content.ts';
 import { PendingSendRepository } from './pending-send-repository.ts';
 import { normalizeParticipation } from '../domain/participation.ts';
@@ -25,10 +26,10 @@ const hasWork = (db: DatabaseSync) => ConversationEntryStore.available(db)
   ? LEGACY_HAS_WORK.replace("json_array_length(json_extract(body,'$.view.entries'))", 'entry_count') : LEGACY_HAS_WORK;
 // Legacy/offline readers must inspect optional JSON fields without materializing a full record.
 const HAS_UNFINISHED = "EXISTS(SELECT 1 FROM json_each(body,'$.view.retainedRuns') AS retained WHERE json_extract(retained.value,'$.status') IN ('starting','running','waiting-approval','waiting-question','stopping','unknown','tools-active') OR EXISTS(SELECT 1 FROM json_each(retained.value,'$.tools') AS tool WHERE COALESCE(json_extract(tool.value,'$.status'),'unknown')<>'completed')) OR json_array_length(body,'$.view.requests')>0 OR json_extract(body,'$.view.run.status') IN ('starting','running','waiting-approval','waiting-question','stopping','unknown','tools-active') OR EXISTS(SELECT 1 FROM json_each(body,'$.view.run.tools') AS tool WHERE COALESCE(json_extract(tool.value,'$.status'),'unknown')<>'completed')";
-const SEARCH_TERM_LIMIT = 6;
 const SEARCH_ENTRY = "(json_extract(entry.value,'$.kind')='message' AND json_extract(entry.value,'$.role') IN ('user','assistant') AND coalesce(json_extract(entry.value,'$.thinking'),0)=0 AND instr(lower(json_extract(entry.value,'$.text')),lower(?))>0)";
-const searchTerms = (query?: string) => (query ?? '').trim().split(/\s+/).filter(Boolean).slice(0, SEARCH_TERM_LIMIT);
 const searchClause = (terms: string[], title: string) => terms.map(() => `(instr(lower(id),lower(?))>0 OR instr(lower(${title}),lower(?))>0 OR EXISTS(SELECT 1 FROM conversation_search_entries AS entry WHERE entry.owner_id=id AND ${SEARCH_ENTRY}))`).join(' AND ');
+const snippetParameters = (terms: string[]) => [...terms.flatMap(term => [term, term]), ...terms];
+const cleanSnippet = (value?: string | null) => value?.replace(/\s+/g, ' ').trim() || undefined;
 const searchSnippet = (terms: string[]) => {
   const text = "json_extract(entry.value,'$.text')";
   const starts = terms.map(() => `CASE WHEN instr(lower(${text}),lower(?))>0 THEN instr(lower(${text}),lower(?)) ELSE 1000000 END`).join(',');
@@ -502,6 +503,24 @@ export class ConversationRepository {
       return counts;
     } finally { db.close(); }
   }
+  // A host-owned list supplies the membership and ordering, including archived rows.
+  // Never broaden an empty allowlist into an ordinary history search.
+  searchWithin(workspaceId: string, input: { ids: string[]; query: string }) {
+    if (!Array.isArray(input?.ids) || input.ids.length > 200 || input.ids.some(id => typeof id !== 'string' || !id || id.length > 256) ||
+        typeof input.query !== 'string' || input.query.length > 200) fail('agent_search_invalid', '对话搜索范围无效。', 400);
+    const terms = searchTerms(input.query);
+    if (!input.ids.length || !terms.length) return [];
+    const db = this.open(false);
+    if (!db) return [];
+    try {
+      const modern = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version >= 2;
+      const title = modern ? "json_extract(summary,'$.title')" : "json_extract(body,'$.view.title')";
+      const rows = db.prepare(`SELECT id, ${searchSnippet(terms)} AS snippet FROM conversations
+        WHERE workspace_id=? AND id IN (SELECT value FROM json_each(?)) AND ${searchClause(terms, title)}`)
+        .all(...snippetParameters(terms), workspaceId, JSON.stringify(input.ids), ...terms.flatMap(term => [term, term, term]));
+      return rows.map(row => ({ id: String(row.id), snippet: cleanSnippet(row.snippet as string | null) }));
+    } finally { db.close(); }
+  }
   listConversations(workspaceId: string, options: { parentConversationId?: string; taskId?: string; workspaceIds?:string[]; before?: string; limit: number; includeHidden?: boolean; query?: string; active?: boolean; attention?: boolean }): ConversationReadState[] {
     const db = this.open(false); if (!db) return [];
     try {
@@ -745,10 +764,10 @@ export class ConversationRepository {
         where.push('(sort_priority < ? OR (sort_priority=? AND (order_at < ? OR (order_at=? AND id < ?))))');values.push(cursor.priority,cursor.priority,cursor.at,cursor.at,cursor.id);
       }
       const snippet=terms.length?`, ${searchSnippet(terms)} AS search_snippet`:'';
-      const snippetValues=terms.length?[...terms.flatMap(term=>[term,term]),...terms]:[];
+      const snippetValues=snippetParameters(terms);
       const rows=db.prepare(`SELECT summary,sort_priority,list_active,user_at,activity_at,pending_decision_count,send_activity,id,order_at${snippet} FROM ${source} WHERE ${where.join(' AND ')} ORDER BY sort_priority DESC,order_at DESC,id DESC LIMIT ?`).all(...snippetValues,...values,input.limit+1) as Array<{summary:string;sort_priority:number;list_active:number;user_at:string;activity_at:string;pending_decision_count:number;send_activity:string|null;id:string;order_at:string;search_snippet?:string|null}>;
       const chosen=rows.slice(0,input.limit),last=chosen.at(-1);
-      return {conversations:chosen.map(row=>{const view=JSON.parse(row.summary) as ConversationView;const snippetText=row.search_snippet?.replace(/\s+/g,' ').trim();return {...view,...(snippetText?{searchSnippet:snippetText}:{}),activity:view.activity?{...view.activity,userInputAt:row.user_at||undefined,updatedAt:row.activity_at,pendingDecisionCount:row.pending_decision_count,pendingSend:row.send_activity?JSON.parse(row.send_activity):undefined,active:Boolean(row.list_active)||row.pending_decision_count>0}:undefined,entries:[],requests:[],run:view.run?{...view.run,tools:[]}:undefined,participants:view.participants.map(participant=>({...participant,contextId:''}))};}),total,activityCounts:{...counts},stats,nextCursor:rows.length>input.limit&&last?Buffer.from(JSON.stringify({scope,epoch,priority:last.sort_priority,at:last.order_at,id:last.id})).toString('base64url'):undefined};
+      return {conversations:chosen.map(row=>{const view=JSON.parse(row.summary) as ConversationView;const snippetText=cleanSnippet(row.search_snippet);return {...view,...(snippetText?{searchSnippet:snippetText}:{}),activity:view.activity?{...view.activity,userInputAt:row.user_at||undefined,updatedAt:row.activity_at,pendingDecisionCount:row.pending_decision_count,pendingSend:row.send_activity?JSON.parse(row.send_activity):undefined,active:Boolean(row.list_active)||row.pending_decision_count>0}:undefined,entries:[],requests:[],run:view.run?{...view.run,tools:[]}:undefined,participants:view.participants.map(participant=>({...participant,contextId:''}))};}),total,activityCounts:{...counts},stats,nextCursor:rows.length>input.limit&&last?Buffer.from(JSON.stringify({scope,epoch,priority:last.sort_priority,at:last.order_at,id:last.id})).toString('base64url'):undefined};
     }finally{db.close();}
   }
   /** Cheap change key for activity projections: epoch, row counts, unprojected

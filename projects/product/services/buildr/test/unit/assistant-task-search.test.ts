@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { searchTasks } from '../../src/modules/workbench/application/assistant-task-search.ts';
+import type { AssistantPort } from '../../src/modules/workbench/application/assistant-contract.ts';
+
+test('任务搜索只提交当前助手已绑定的执行会话，按空间和未满足词项分组', async () => {
+  const requests: unknown[] = [];
+  const connect = async () => ({ conversations: {
+    async searchWithin(scope: string, input: { ids: string[]; query: string }) {
+      requests.push({ scope, ...input });
+      return [...input.ids, 'another-bot', 'ordinary'].map(id => ({ id, snippet: '消息命中' }));
+    },
+  } } as unknown as AssistantPort);
+  const task = { id: 'job', title: '文档检查', scope: 'w', conversation: 'bound' };
+  const jobs = [task, { ...task, id: 'discussion', discussion: {}, conversation: 'd' },
+    { ...task, id: 'different', scope: 'other', conversation: 'o' },
+    { ...task, id: 'lost', scope: 'missing', conversation: 'unavailable' },
+    { ...task, id: 'queued', conversation: undefined }];
+  assert.deepEqual(await searchTasks(jobs, ['w', 'other'], connect, '  文档  消息  ', 'w'), [{ id: 'job', snippet: '消息命中' }]);
+  assert.deepEqual(requests, [{ scope: 'w', ids: ['bound'], query: '消息' }]);
+  const offline = async () => assert.fail('title and task id need no history');
+  assert.deepEqual(await searchTasks(jobs, [], offline, 'QUEU 文档'), [{ id: 'queued' }]);
+  assert.deepEqual(await searchTasks(jobs, [], offline, '  '), []);
+});
+
+test('按任务集合分批检索，不因普通对话分页遗漏归档任务', async () => {
+  const jobs = Array.from({ length: 205 }, (_, i) => ({ id: `task-${i}`, scope: 'w', conversation: `c-${i}`, title: '记录', archived: true }));
+  const sizes: number[] = [];
+  const connect = async () => ({ conversations: {
+    async searchWithin(_: string, { ids }: { ids: string[] }) {
+      sizes.push(ids.length);
+      return ids.filter(id => id === 'c-204').map(id => ({ id, snippet: '命中' }));
+    },
+  } } as unknown as AssistantPort);
+  assert.deepEqual(await searchTasks(jobs, ['w'], connect, '命中'), [{ id: 'task-204', snippet: '命中' }]);
+  assert.deepEqual(sizes, [200, 5]);
+});

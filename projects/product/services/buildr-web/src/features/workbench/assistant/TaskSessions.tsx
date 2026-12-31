@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { phase, problem, type Job } from './api';
 import { useBot } from './BotPicker';
 import { TaskMenu, type TaskControls } from './TaskActions';
-import { taskGroups } from './assistant-view-state';
+import { useTaskSearch } from './TaskSearch';
 
 function TaskName({ job, fromDiscussion }: { job: Job; fromDiscussion: boolean }) {
   return <>
@@ -33,11 +33,12 @@ function TaskState({ job }: { job: Job }) {
   </span>;
 }
 
-export function TaskSessions({ jobs, discussionTasks, workspace, names, archive, setArchive, open, inspect, busy, notice, control, locate }: TaskControls & {
+export function TaskSessions({ jobs, discussionTasks, workspace, names, models, archive, setArchive, open, inspect, busy, notice, control, locate }: TaskControls & {
   jobs: Job[];
   discussionTasks: ReadonlySet<string>;
   workspace?: string | null;
   names: Record<string, string>;
+  models: Record<string, string>;
   archive: boolean;
   setArchive(archive: boolean): void;
   open(job: Job): void;
@@ -45,18 +46,23 @@ export function TaskSessions({ jobs, discussionTasks, workspace, names, archive,
   locate(id: string): void;
   notice: React.ReactNode;
 }) {
-  const groups = taskGroups(jobs, workspace);
-  const rows = archive ? groups.archived : groups.active;
+  const search = useTaskSearch(jobs, workspace, names, models);
+  const rows = archive ? search.archived : search.active;
+  const pending = search.loading || search.error;
+  const empty = search.filtered ? '没有匹配的任务' : archive ? '暂无归档任务' : '暂无活跃任务';
   return <>
     <div className="bot-task-toolbar">
       <div className="goal-tabs" role="group" aria-label="任务范围">
-        <button type="button" aria-pressed={!archive} onClick={() => setArchive(false)}>活跃 <small>{groups.active.length}</small></button>
-        <button type="button" aria-pressed={archive} onClick={() => setArchive(true)}>已归档 <small>{groups.archived.length}</small></button>
+        <button type="button" aria-pressed={!archive} onClick={() => setArchive(false)}>活跃 <small>{pending ? '–' : search.active.length}</small></button>
+        <button type="button" aria-pressed={archive} onClick={() => setArchive(true)}>已归档 <small>{pending ? '–' : search.archived.length}</small></button>
       </div>
+      {search.toggle}
     </div>
+    {search.toolbar}
     {notice}
-    <div className="bot-tasks-list">
-      {!rows.length ? <p className="bot-muted">{archive ? '暂无归档任务' : '暂无活跃任务'}</p> :
+    {search.loading && <p role="status" className="bot-muted">正在搜索…</p>}
+    {!pending && <div className="bot-tasks-list">
+      {!rows.length ? <p className="bot-muted" role="status">{empty}</p> :
         <div className="bot-task-columns" aria-hidden>
           <span>任务名称</span><span>所属目标</span><span>工作空间</span><span>状态</span>
         </div>}
@@ -69,9 +75,10 @@ export function TaskSessions({ jobs, discussionTasks, workspace, names, archive,
             <TaskState job={job} />
             <TaskMenu job={job} busy={busy} control={control} locate={locate} />
           </div>
+          {search.hits?.get(job.id) && <span className="bot-task-snippet" title={search.hits.get(job.id)}>{search.hits.get(job.id)}</span>}
         </div>
       ))}
-    </div>
+    </div>}
   </>;
 }
 

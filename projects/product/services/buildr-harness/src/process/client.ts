@@ -23,7 +23,7 @@ import { validateOperation } from './operations.ts';
 
 /** These projections can be served without registering a host callback. */
 const LOCAL_READS = new Set([
-  'conversations.listAll', 'conversations.listChildren', 'conversations.activityEpoch',
+  'conversations.listAll', 'conversations.searchWithin', 'conversations.listChildren', 'conversations.activityEpoch',
   'conversations.pending', 'conversations.pendingSummary', 'connections.list',
   'models.accounts.list', 'models.catalog.list',
 ]);

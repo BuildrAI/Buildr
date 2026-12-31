@@ -23,3 +23,4 @@ export {EmbeddedConversation} from './features/agent-conversations/EmbeddedConve
 
 export {ComposerFooter} from './features/agent-conversations/ComposerFooter';
 export {UsageFooter} from './features/agent-conversations/UsageFooter';
+export {ScopedSearch} from './workbench/ui/ScopedSearch';

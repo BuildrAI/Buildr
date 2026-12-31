@@ -30,6 +30,7 @@ export type AssistantPort = {
   conversations: Pick<
     AgentOperations['conversations'],
     | 'update'
+    | 'searchWithin'
     | 'readDraft'
     | 'startDraft'
     | 'lookupDraft'

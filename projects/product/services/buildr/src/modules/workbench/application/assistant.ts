@@ -1,3 +1,4 @@
+import { searchTasks } from './assistant-task-search.ts';
 import { afterStop } from './assistant-cancel-cleanup.ts';
 import { discuss, type DiscussionAction } from './assistant-discussion.ts';
 import type { DiscussionEvidence } from '../domain/assistant.ts';
@@ -462,6 +463,7 @@ export function assistantCore(
   };
   const app = {
     discuss: (raw: DiscussionAction) => discussion(raw, true),
+    searchTasks: (query: string, workspace?: string) => searchTasks(store.jobs(), scopes(), connect, query, workspace),
     timeline: store.timeline,
     location: store.location,
     view,

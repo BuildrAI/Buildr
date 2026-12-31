@@ -222,6 +222,30 @@ test('search matches conversation id substrings while keeping title and message 
   assert.deepEqual(repo.listConversations('w1',{limit:10,query:'9b2c 关键词'}).map(r=>r.view.id).sort(),['id-and-message-9b2c']);
 });
 
+test('scoped search matches only exact bindings including hidden history and only visible content', t => {
+  const repo = fixture(t);
+  const job = record('bound-7F3A'), ordinary = record('ordinary'), other = record('other', 'w2');
+  job.view.hidden = true;
+  job.view.archived = true;
+  for (const row of [job, ordinary, other]) {
+    message(row, 'request', '第一行\n 搜索片段' + '文'.repeat(200));
+    message(row, 'answer', '第二词', 'message', 'assistant');
+    message(row, 'notice', '不可搜索', 'notice', 'system');
+    message(row, 'thought', '不可搜索', 'message', 'assistant');
+    row.view.entries.at(-1)!.thinking = true;
+    repo.saveConversation(row);
+  }
+  const search = (query: string, ids = [job.view.id, other.view.id]) => repo.searchWithin('w1', { ids, query });
+  const matches = search('标题 7f3a 搜索片段 第二词');
+  assert.deepEqual(matches.map(m => m.id), [job.view.id]);
+  assert.match(matches[0]!.snippet!, /^第一行 搜索片段/);
+  assert.ok(matches[0]!.snippet!.length <= 120);
+  assert.deepEqual(search('不可搜索'), []);
+  assert.deepEqual(search('搜索片段', []), []);
+  assert.deepEqual(search('  '), []);
+  assert.deepEqual(search('搜索片段', [other.view.id]), []);
+});
+
 test('legacy reads are zero-write, upgrade establishes seen baseline, then counts only new messages',t=>{
   const repo=fixture(t),r=record();message(r,'old','historical');
   const db=new DatabaseSync(repo.filename);db.exec('CREATE TABLE connections(id TEXT PRIMARY KEY,provider TEXT,revision TEXT,body TEXT); CREATE TABLE conversations(id TEXT PRIMARY KEY,workspace_id TEXT,task_id TEXT,hidden INTEGER,updated_at TEXT,revision TEXT,body TEXT); PRAGMA user_version=1;');

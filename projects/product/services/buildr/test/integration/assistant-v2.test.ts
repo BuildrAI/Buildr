@@ -121,6 +121,25 @@ import { createBotV2 } from '../../src/modules/workbench/application/bot-v2.ts';
 import { assistantStore } from '../../src/modules/workbench/persistence/assistant-store.ts';
 import { setImmediate as turn } from 'node:timers/promises';
 
+test('任务搜索的实例边界先于空间、归档和同名任务匹配，不能注入额外会话', async t => {
+  const { root, bots } = setup(t), f = decisionFixture(t);
+  const a = randomUUID(), b = randomUUID();
+  const first = receiptFor(f).job, second = receiptFor(f).job;
+  const store = (id: string) => assistantStore(() => path.join(root, 'agent-bot-v2', id));
+  bots.create(a); bots.create(b);
+  store(a).save({ ...first, archived: true });
+  store(a).save({ ...receiptFor(f).job, discussion: {} });
+  store(b).save(second);
+  const search = (id: string, extra: Record<string, string> = {}) => botInstancesHttp(bots).handleTopLevel({
+    request: { method: 'GET' }, pathname: `/api/v1/agent-bot-v2/instances/${id}/assistant/task-search`,
+    searchParams: new URLSearchParams({ query: '校对', workspace: f.scope, ...extra }), authorizeRead() {},
+  });
+  assert.deepEqual((await search(a))?.body, [{ id: first.id }]);
+  assert.deepEqual((await search(b))?.body, [{ id: second.id }]);
+  assert.deepEqual((await search(a, { workspace: randomUUID() }))?.body, []);
+  await assert.rejects(search(a, { conversation: second.conversation! }), /搜索条件无效/);
+});
+
 test('原生快照忽略旧库和复核，替换而不累加，跨实例隔离且重启保留', async t => {
   const { root, bots, reopen } = setup(t);
   const a = randomUUID(), b = randomUUID();

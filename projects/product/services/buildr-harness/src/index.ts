@@ -1,4 +1,5 @@
 export * from './contracts.ts';
+export { conversationSearchTerms } from './domain/conversation-search.ts';
 export { conversationEventEncoder, conversationEventDecoder } from './domain/conversation-transfer.ts';
 export type { ConversationDelta, ConversationPatch, TransferEvent } from './domain/conversation-transfer.ts';
 export { finalReplyEntry, finalReplyForRun } from './domain/conversation-activity.ts';

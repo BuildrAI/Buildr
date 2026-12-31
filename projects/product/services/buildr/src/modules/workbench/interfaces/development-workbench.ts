@@ -80,6 +80,13 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
             if (range !== '1h' && range !== 'today' && range !== '7d') throw workTaskError('请选择最近一小时、今天或最近七天。');
             return {status:200,body:assistant.diagnostics(range)};
           }
+          if (action === 'task-search') {
+            const query = searchParams.get('query')?.trim();
+            const workspace = searchParams.get('workspace') ?? undefined;
+            if (!query || query.length > 200 || (workspace !== undefined && (!workspace || workspace.length > 128)) ||
+                searchParams.size !== (workspace ? 2 : 1)) throw workTaskError('任务搜索条件无效。');
+            return { status: 200, body: await assistant.searchTasks(query, workspace) };
+          }
           if (action === 'bindings') return { status:200, body:assistant.bindings() };
           if (action === 'sources') return { status:200, body:assistant.sources(searchParams.get('id') ?? '') };
           if (action === 'choices') return { status:200, body:await assistant.choices() };
