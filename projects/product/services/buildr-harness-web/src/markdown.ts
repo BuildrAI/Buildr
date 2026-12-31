@@ -211,8 +211,8 @@ function closesFence(line: string, fence: { marker: string; length: number }) {
 // of emphasis. Adapt only those narrow spellings; code, escapes and all other
 // emphasis remain under the normal Markdown lexer.
 const cjkStrongSpellings = [
-  // Closing punctuation glued to Han text: **保留事项：**较宽
-  /^\*\*(?!\*)([^\s*\\`\n][^*\\`\n]*[，。；：！？、）】》」』])\*\*(?=\p{Script=Han})/u,
+  // Closing punctuation glued to a letter or number: **验证限制：**24 小时
+  /^\*\*(?!\*)([^\s*\\`\n][^*\\`\n]*[，。；：！？、）】》」』])\*\*(?=[\p{L}\p{N}])/u,
   // A quote or bracket glued to the opener: 按**"改了哪个文件"**选组 / 按**（见上）**处理
   /^\*\*(?!\*)(\p{P}(?:[^*\\`\n]*[^\s*\\`\n])?)\*\*(?!\*)/u,
 ];

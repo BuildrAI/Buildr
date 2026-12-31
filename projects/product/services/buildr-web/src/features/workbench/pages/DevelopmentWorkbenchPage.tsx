@@ -424,14 +424,15 @@ function WorkRows({ workspace, status, q, selected, located, taskHref, onFacets,
   </>;
 }
 
-export function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose, goal = false }: {
-  goal?: boolean;
+export function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose, goalTasksEndpoint }: {
+  goalTasksEndpoint?: string;
   mode: FormMode;
   task?: WorkTask;
   registeredWorkspaces: AssociationWorkspace[];
   onSaved(task: WorkTask): void;
   onClose(): void;
 }) {
+  const goal = goalTasksEndpoint !== undefined;
   const [title, setTitle] = useState(task?.title ?? '');
   const [expected, setExpected] = useState(task?.expected ?? '');
   const [workspaceIds, setWorkspaceIds] = useState<string[]>(task?.workspaceIds ?? []);
@@ -464,7 +465,8 @@ export function WorkForm({ mode, task, registeredWorkspaces, onSaved, onClose, g
         ...(!goal && mode === 'edit' ? { progress, nextStep, ...attentionField } : {}),
       };
       const input = task ? { expectedRevision: task.revision, ...payload } : { requestId, ...payload };
-      const saved = await api(task ? taskEndpoint(task.id) : endpoint, {
+      const collection = goalTasksEndpoint ?? endpoint;
+      const saved = await api(task ? collection + '/' + encodeURIComponent(task.id) : collection, {
         method: task ? 'PATCH' : 'POST', body: JSON.stringify(input),
       }) as WorkTask;
       onSaved(saved);

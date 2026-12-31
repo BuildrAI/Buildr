@@ -154,6 +154,9 @@ test('renderMarkdown 渲染标题、段落、列表与强调', async () => {
 
 test('renderMarkdown 兼容中文标点闭合加粗，不改写正文与字面量', async () => {
   const { renderMarkdown } = await loadRenderer();
+  const adjacent = renderMarkdown('**验证限制：**24 小时');
+  assert.equal(adjacent.querySelector('strong')?.textContent, '验证限制：');
+  assert.equal(adjacent.textContent, '验证限制：24 小时');
   for (const input of ['**保留事项：**较宽', '**注意！**请检查', '[**保留事项：**较宽](https://example.com)']) {
     const root = renderMarkdown(input);
     assert.ok(root.querySelector('strong'));

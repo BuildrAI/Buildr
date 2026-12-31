@@ -37,3 +37,13 @@ test('消息裸链接不包含右括号、中文标点与后续正文', () => {
   assert.deepEqual(link.children, [url]);
   assert.equal(after.join(''), tail);
 });
+
+test('消息中的中文加粗标签紧接数字或字母时只加粗标签', () => {
+  for (const body of ['24 小时', 'Buildr Dev']) {
+    const [paragraph] = renderMarkdown(`**验证限制：**${body}`, document).children;
+    const [label, ...rest] = paragraph.children;
+    assert.equal(label.tag, 'strong');
+    assert.deepEqual(label.children, ['验证限制：']);
+    assert.equal(rest.join(''), body);
+  }
+});

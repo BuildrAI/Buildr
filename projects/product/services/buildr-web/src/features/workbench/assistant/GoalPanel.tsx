@@ -484,7 +484,7 @@ export function GoalPanel(props: Props) {
       )}
       {editing && (
         <WorkForm
-          goal
+          goalTasksEndpoint={endpoint + 'tasks'}
           mode={editing === 'create' ? 'create' : 'edit'}
           task={editing === 'create' ? undefined : editing}
           registeredWorkspaces={workspaces}
