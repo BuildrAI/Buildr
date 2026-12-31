@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  discussionOpening, discussionScope, discussionWorkspace, discussionActions, discussionTaskIds, taskWorkspaceNames,
+  discussionOpening, discussionScope, discussionWorkspace, discussionActions, discussionHeaderState, discussionTaskIds, taskWorkspaceNames,
   pendingCards,
   assistantInitial, sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
@@ -340,4 +340,20 @@ test('讨论菜单只允许当前状态对应的提问、交办和归档操作',
   assert.deepEqual(keys({requests:[{}]}), ['ask']);
   for (const patch of [{archived:true},{cancelled:true},{stopping:'s'},{discussion:undefined},{conversation:undefined}])
     assert.deepEqual(keys(patch), []);
+});
+
+test('讨论标题栏区分可交办、等待、已交办和只读历史，不把目标归属当成交办', () => {
+  const draft = discussionHeaderState();
+  assert.equal(draft.canHandoff, false);
+  assert.equal(draft.showGoal, false);
+  const job = { discussion:{}, conversation:'c', phase:'restored', requests:[], goal:'g' };
+  const state = patch => discussionHeaderState({...job, ...patch});
+  assert.deepEqual(state({}), { status:undefined, showGoal:false, canHandoff:true });
+  assert.deepEqual(state({phase:'running'}), { status:'讨论中', showGoal:false, canHandoff:false });
+  assert.deepEqual(state({requests:[{}]}), { status:'待处理', showGoal:false, canHandoff:false });
+  const discussion = { handedOff:'message' };
+  assert.deepEqual(state({discussion}), { status:'已交办', showGoal:true, canHandoff:false });
+  assert.equal(state({discussion, goal:''}).showGoal, false);
+  assert.deepEqual(state({discussion, archived:true}), { status:'已归档', showGoal:true, canHandoff:false });
+  assert.deepEqual(state({archived:true}), { status:'已归档', showGoal:false, canHandoff:false });
 });

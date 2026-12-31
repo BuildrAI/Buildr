@@ -265,6 +265,17 @@ export function discussionActions(job: Job) {
   return actions;
 }
 
+export function discussionHeaderState(job?: Job) {
+  const handedOff = !!job?.discussion?.handedOff;
+  const status = job?.archived ? '已归档' : handedOff ? '已交办' :
+    job?.requests.length ? '待处理' : job?.phase === 'running' ? '讨论中' : undefined;
+  return {
+    status,
+    showGoal: handedOff && !!job?.goal,
+    canHandoff: !!job && discussionActions(job).some(action => action.key === 'handoff'),
+  };
+}
+
 export function goalNeedsCheck(jobs: readonly { phase: string; archived?: boolean; cancelled?: boolean; replacedBy?: string; paused?: boolean; stopping?: unknown }[]) {
   const current = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy);
   return current.some(j => j.phase === 'blocked' && !j.paused) &&

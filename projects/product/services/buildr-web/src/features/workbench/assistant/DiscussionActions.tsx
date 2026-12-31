@@ -10,7 +10,7 @@ type Client = ReturnType<typeof assistantClient>;
 
 // The directory lists only ids and titles. Resolve inactive rows on demand,
 // through their own instance, without switching the current conversation.
-export function DiscussionActions({ client, item, job, busy, start, archived, dismiss }: {
+export function DiscussionActions({ client, item, job, busy, start, archived, dismiss, offsetY }: {
   client: Client;
   item: { id: string; title: string };
   job?: Job;
@@ -18,6 +18,7 @@ export function DiscussionActions({ client, item, job, busy, start, archived, di
   start(entry: DiscussionEntry): void;
   archived(): void;
   dismiss?(): void;
+  offsetY?: number;
 }) {
   const { message } = App.useApp();
   const [open, setOpen] = useState(false);
@@ -65,6 +66,7 @@ export function DiscussionActions({ client, item, job, busy, start, archived, di
   }));
   if (job && !items?.length) return null;
   return <Dropdown trigger={['click']} placement="bottomRight" open={open} onOpenChange={toggle}
+    align={offsetY === undefined ? undefined : {offset: [0, offsetY]}}
     menu={{className:'bot-discussion-actions', onClick:({domEvent}) => domEvent.stopPropagation(),
       items: items?.length ? items : [{key:'status', disabled:true, label:error || (current ? '暂无可用操作' : '正在读取…')}],
     }}>

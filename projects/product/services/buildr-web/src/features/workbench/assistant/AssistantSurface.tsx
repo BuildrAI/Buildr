@@ -1,5 +1,6 @@
 import { discussionKey, openKey, receiptView } from './operations';
 import { DiscussionActions } from './DiscussionActions';
+import { DiscussionHeader } from './DiscussionHeader';
 import { DiscussionLabel } from './DiscussionLabel';
 import { createPortal } from 'react-dom';
 import { AssistantWorkArea } from '../../../app/AssistantWorkArea';
@@ -66,10 +67,10 @@ import type { useAgentConversations } from '../../harness-ui/AgentConversationsC
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import { canEdit } from '../pages/DevelopmentWorkbenchPage';
 import { GoalPanel } from './GoalPanel';
-import { TaskGoal, TaskHeading, TaskSessions, TaskSource } from './TaskSessions';
+import { TaskHeading, TaskSessions, TaskSource } from './TaskSessions';
 import {
   ASSISTANT_DEFAULT_RATIO,
-  discussionActions, discussionOpening, discussionScope, discussionTaskIds,
+  discussionOpening, discussionScope, discussionTaskIds,
   pendingCards, sidebarSelection, taskWorkspaceNames,
   taskNote,
   assistantRatioStorageKey,
@@ -1058,13 +1059,13 @@ function Assistant({
     updateViewState(prev=>({...prev,discussionId:undefined}));
   },[updateViewState]);
   useEffect(()=>{
-    if (!focused || discussion || !active) return;
+    if (!focused || discussion || settings || !active) return;
     const close = (event: KeyboardEvent) => {
       if (event.key==='Escape' && !event.defaultPrevented && !document.querySelector('.ant-modal-wrap:not([style*="display: none"]), .ant-select-open, .ant-dropdown:not(.ant-dropdown-hidden)')) returnToChat();
     };
     window.addEventListener('keydown',close);
     return ()=>window.removeEventListener('keydown',close);
-  },[focused,discussion,active,returnToChat]);
+  },[focused,discussion,settings,active,returnToChat]);
   const begin = () => void perform(async()=>{
     if (!starting || draftBlocked || !question.trim() || openingPending) return;
     if (!temporaryChoice && invalidDiscussion) throw Error('原讨论推理强度不可用，请重新选择。');
@@ -1109,35 +1110,36 @@ function Assistant({
     }))}] : []),
   ];
   const pending = outbox.items.filter(item => !events.some(event => event.id === item.id));
-  const mainPane = (
-    <div className="bot-focus-host">
-    <section className="bot-main" inert={focused}>
-      <header className="bot-bar">
-        <b title={name}>{name}</b>
-        <div className="bot-line">
-          {receipts.length > 0 && <Button size="small" type="text" aria-expanded={showReceipts}
-            onClick={() => setShowReceipts(value => !value)}>待核对 {receipts.length}</Button>}
-          {failed && (
-            <Button type="link" size="small" onClick={retry}>
-              历史加载失败，重试
-            </Button>
-          )}
-          <Dropdown trigger={['click']} placement="bottomRight" open={menuOpen} onOpenChange={setMenuOpen} menu={{items: discussionMenu, className: 'bot-discussion-menu', onClick: () => setMenuOpen(false)}}>
-            <Button type="text" disabled={busy} aria-label="深度讨论" title="深度讨论" icon={<BulbOutlined aria-hidden />} />
-          </Dropdown>
-          <Button
-            type="text"
-            id="assistant-settings"
-            aria-label="助手设置"
-            aria-haspopup="dialog"
-            title="助手设置"
-            disabled={busy}
-            icon={<SettingOutlined />}
-            onClick={() => setSettings(true)}
-          />
-          {area?.headerAction}
-        </div>
-      </header>
+  const mainHeader = (
+    <header className="bot-bar">
+      <b title={name}>{name}</b>
+      <div className="bot-line">
+        {receipts.length > 0 && <Button size="small" type="text" aria-expanded={showReceipts}
+          onClick={() => setShowReceipts(value => !value)}>待核对 {receipts.length}</Button>}
+        {failed && (
+          <Button type="link" size="small" onClick={retry}>
+            历史加载失败，重试
+          </Button>
+        )}
+        <Dropdown trigger={['click']} placement="bottomRight" open={menuOpen} onOpenChange={setMenuOpen} menu={{items: discussionMenu, className: 'bot-discussion-menu', onClick: () => setMenuOpen(false)}}>
+          <Button type="text" disabled={busy} aria-label="深度讨论" title="深度讨论" icon={<BulbOutlined aria-hidden />} />
+        </Dropdown>
+        <Button
+          type="text"
+          id="assistant-settings"
+          aria-label="助手设置"
+          aria-haspopup="dialog"
+          title="助手设置"
+          disabled={busy}
+          icon={<SettingOutlined />}
+          onClick={() => setSettings(true)}
+        />
+        {area?.headerAction}
+      </div>
+    </header>
+  );
+  const chatContent = (
+    <div className="bot-chat-content" inert={focused}>
       <div className="bot-notices" aria-label="主聊提醒" role="region">
         {[error,state.issue,modelIssue,goalIssue].map((message,index)=>message && <Alert key={index} type="warning" message={message} />)}
         {outbox.error && <Alert type="warning" message={outbox.error} />}
@@ -1509,26 +1511,17 @@ function Assistant({
           <CacheCaption key={botId} visible={active} revision={state.activityRevision} />
         </ComposerFooter>
       </div>
-    </section>
-    {focused && <div className="bot-focus-layer">
+    </div>
+  );
+  const discussionLayer = focused && (
+    <div className="bot-focus-layer">
       <button type="button" tabIndex={-1} aria-label="关闭讨论遮罩" className="bot-focus-shade" onClick={returnToChat}/>
       <section className="bot-focus-sheet" role="dialog" aria-label="深度讨论">
-        <div className="bot-discussion-bar">
-          <span className="bot-discussion-badge" title="深度讨论"><BulbOutlined /><span> 深度讨论</span></span>
-          {selectedDiscussion && <DiscussionActions client={bot} item={selectedDiscussion} job={selectedDiscussion} busy={busy}
-            start={startDiscussion} archived={() => {
-              updateViewState(prev => prev.discussionId === selectedDiscussion.id ? {...prev, discussionId:undefined} : prev);
-              void refresh();
-            }} />}
-          <strong title={selectedDiscussion?.title}>{starting ? '新建讨论' : selectedDiscussion?.title}</strong>
-          {selectedDiscussion?.discussion?.handedOff ? <small>已交办</small> : selectedDiscussion && !selectedDiscussion.archived && !selectedDiscussion.cancelled &&
-            <Button type="primary" size="small" disabled={busy || !discussionActions(selectedDiscussion).some(a => a.key === 'handoff') || handoffPending}
-              onClick={()=>startDiscussion({action:'handoff',job:selectedDiscussion})}>交给助手执行</Button>}
-          <Button className="bot-discussion-close" type="text" size="small" title="返回主聊 (Esc)" aria-label="返回主聊" icon={<CloseOutlined/>} onClick={returnToChat}/>
-        </div>
-        {selectedDiscussion?.discussion?.handedOff && selectedDiscussion.goal && (
-          <div className="bot-discussion-goal"><TaskGoal job={selectedDiscussion} inspect={visitGoal} /></div>
-        )}
+        <DiscussionHeader job={selectedDiscussion} starting={starting} busy={busy} handoffPending={handoffPending}
+          start={startDiscussion} inspect={visitGoal} close={returnToChat} archived={id => {
+            updateViewState(prev => prev.discussionId === id ? {...prev, discussionId:undefined} : prev);
+            void refresh();
+          }} />
         {!discussion && (starting ? openingPending : handoffPending) && <Alert type="warning" message={discussionWarning}/>}
         {!discussion && (issue || error) && <Alert type="warning" message={issue || error}/>}
         {starting ? <>
@@ -1585,8 +1578,16 @@ function Assistant({
             revision={selectedDiscussion.revision ?? ''} visible={active} close={returnToChat} workspaces={workspaces.map(w=>({rootPath:'',...w}))}/>
         </div> : <div role="status" className="bot-focus-welcome">{selectedDiscussion?.detail || (!selectedDiscussion && jobsLoaded && !busy ? '正在读取讨论，请稍候。' : '正在准备讨论…')}</div>}
       </section>
-    </div>}
     </div>
+  );
+  const mainPane = (
+    <section className="bot-main">
+      {mainHeader}
+      <div className="bot-focus-host">
+        {chatContent}
+        {discussionLayer}
+      </div>
+    </section>
   );
 
   const workbenchTitle = name;

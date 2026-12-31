@@ -960,7 +960,8 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(ex.sends.length, 1, '追溯要求及目标往返不派发');
     // Header and bubble entries share a draft. Only the explicit first send starts a discussion.
     const beforeDiscussion = assistant.view().messages.map((m: {id: string}) => m.id);
-    await page.locator('.bot-main').getByRole('button',{name:'深度讨论',exact:true}).click();
+    const discussionMenu = page.locator('.bot-main .bot-bar').getByRole('button',{name:'深度讨论',exact:true});
+    await discussionMenu.click();
     await page.getByRole('menuitem',{name:'新建讨论',exact:true}).click();
     const discussion = page.getByRole('dialog', {name:'深度讨论', exact:true});
     await discussion.locator('.ant-select').first().click();
@@ -1001,7 +1002,14 @@ async function assistantJourney(url: string, scope: string) {
       console.error('Discussion readiness', {phase: job?.phase, bound: !!job?.conversation, requests: job?.requests.length});
       throw error;
     }
-    assert.equal(await page.locator('.bot-main').evaluate(node=>node.hasAttribute('inert')), true);
+    // The covered chat cannot receive input, but the assistant toolbar stays interactive.
+    assert.equal(await input.evaluate(node => !!node.closest('[inert]')), true);
+    await discussionMenu.click();
+    const newDiscussion = page.getByRole('menuitem', {name:'新建讨论', exact:true});
+    await newDiscussion.waitFor();
+    await page.keyboard.press('Escape');
+    await newDiscussion.waitFor({state:'hidden'});
+    await discussion.waitFor();
     assert.ok(assistant.view().jobs.some((j: {discussion?: unknown; conversation?: string; phase: string}) => j.discussion && j.conversation && j.phase === 'restored'));
     const discussionId = assistant.view().jobs.find((j: {discussion?: unknown}) => !!j.discussion)!.conversation;
     assert.equal(opened.request().postDataJSON().scope, primaryId);
@@ -1060,8 +1068,13 @@ async function assistantJourney(url: string, scope: string) {
       await page.locator(`.bot-main [data-message-id="answer:${id}"]`).waitFor({state:'attached'});
     }
     await historyBar.click();
-    await page.locator('.bot-focus-shade').click({position:{x:10,y:12}});
+    const shade = page.locator('.bot-focus-shade');
+    const [mask, sheet] = await Promise.all([shade.boundingBox(), discussion.boundingBox()]);
+    assert.ok(mask && sheet && sheet.y > mask.y);
+    await shade.click({position:{x:mask.width / 2, y:(sheet.y - mask.y) / 2}});
+    await discussion.waitFor({state:'hidden'});
     await input.waitFor();
+    assert.equal(await input.evaluate(node => !!node.closest('[inert]')), false);
     await page.locator(`.bot-main [data-message-id="${replies[0]}"] .bot-new-output`).waitFor();
     assert.equal(await page.locator('.bot-main .bot-new-output').count(),1);
     await openDeliveredGoals();
