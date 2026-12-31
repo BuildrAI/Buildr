@@ -1624,3 +1624,46 @@ test('正式管理按容量分页，同一目标各页不重不漏',async t=>{
   assert.equal(ids.length,10);
   assert.equal(new Set(ids).size,10);
 });
+
+test('管理决策返回前插入其他目标回执：只派发一次，使用新快照',async t=>{
+  const f=decisionFixture(t,1,botCapacity(),false,true);
+  const r=receiptFor(f);
+  let calls=0;
+  f.port.generate=async()=>{
+    calls++;
+    assert.ok(r.collect());
+    return '{"management":"closeout"}';
+  };
+  f.app.accept({...f.input,text:'检查完成的目标并归档'});
+  await f.app.step();
+  assert.equal(calls,1);
+  const managers=f.store.jobs().filter(j=>j.management);
+  assert.equal(managers.length,1);
+  assert.equal(managers[0]!.management!.rows[0]!.tasks[0]!.run,r.job.run);
+  assert.equal(f.app.view().pending,0);
+});
+
+test('三现场回执矛盾只续派指定任务，不提前交付',async t=>{
+  const f=decisionFixture(t,3);
+  f.port.generate=async()=>JSON.stringify({actions:f.scopes.map(scope=>({kind:'new',scope,title:'对照数量',expected:'解释三地差异',brief:'核实本地数量'})),instructionIds:[f.input.id]});
+  f.app.accept({...f.input,text:'对照三个空间的数量'});
+  await f.app.step();
+  const jobs=f.store.jobs();
+  assert.equal(jobs.length,3);
+  const goal=f.goals.read(jobs[0]!.goal);
+  const views=jobs.map((job,i)=>{
+    const conversation=randomUUID(),run=randomUUID(),revision=randomUUID();
+    Object.assign(job,{conversation,run,revision,phase:'checking'});
+    assert.ok(f.store.collect(job,{task:job.id,goal:goal.id,scope:job.scope,conversation,run,
+      assignment:job.title,status:'completed',sources:job.sources,requests:[job.request],steps:[],files:[],final:i===1?'数量 7':'数量 5'}));
+    return {id:conversation,workspaceId:job.scope,revision,requests:[],entries:[],run:{id:run,status:'completed',accepted:true,tools:[]}};
+  });
+  f.port.conversations={read:async (s:string)=>views.find(r=>r.workspaceId===s)} as unknown as AssistantPort['conversations'];
+  f.port.generate=async request=>{
+    assert.match(request.prompt,/数量 7/);assert.match(request.prompt,/数量 5/);
+    return JSON.stringify({verdict:'follow',task:jobs[1]!.id,summary:'第二处数量不一致',brief:'核对差异',safe:true});
+  };
+  await f.app.step();
+  assert.deepEqual(f.store.jobs().filter(j=>j.phase==='queued').map(j=>j.scope),[f.scopes[1]]);
+  assert.equal(f.goals.read(goal.id).delivery,undefined);
+});
