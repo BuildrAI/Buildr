@@ -17,7 +17,7 @@ function fixture(t: TestContext) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version }));
   const notes = path.join(root, 'notes.md');
-  fs.writeFileSync(notes, '共同更新说明');
+  fs.writeFileSync(notes, '- 重新打开对话时恢复草稿。');
   const pair = generateKeyPairSync('ed25519');
   const files = new Map<string, { dir: string; assets: string[] }>();
   function prepare(arch: 'arm64' | 'x64', overrides = {}, key = pair) {
@@ -90,7 +90,7 @@ function fixture(t: TestContext) {
       );
       assert.equal(args[args.indexOf('--target') + 1], commit);
       assert.ok(args.includes('--prerelease') && args.includes('--latest=false'));
-      assert.match(args[args.indexOf('--notes') + 1], /^共同更新说明/);
+      assert.match(args[args.indexOf('--notes') + 1], /^## 更新内容\n\n- 重新打开对话时恢复草稿。\n\n## 安装与校验/);
       assert.ok(!tags.has(tag));
       tags.add(tag);
       if (state.timeout === tag) throw Error('timeout');

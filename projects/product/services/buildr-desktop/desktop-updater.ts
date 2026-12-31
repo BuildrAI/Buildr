@@ -1,3 +1,5 @@
+import { updateDetail } from './release-notes.ts';
+import { updatePolicy, UpdateLimit } from './update-policy.ts';
 import { installedWindowsRoot, launchSetup } from './windows-update.ts';
 import { app, BrowserWindow, dialog, net } from 'electron';
 import fs from 'node:fs';
@@ -30,9 +32,12 @@ export async function performUpdate(
     if (!fs.existsSync(path.join(process.resourcesPath, 'update-public.pem')))
       throw Error('本机构建未配置更新公钥，请使用发行版');
     const key = fs.readFileSync(path.join(process.resourcesPath, 'update-public.pem'), 'utf8');
-    const request: typeof fetch = (url, opts) =>
-      net.fetch(url as string, { ...opts, credentials: 'omit', cache: 'no-store' });
-    const update = await check(current, key, request, arch);
+    const policy = updatePolicy(
+      path.join(app.getPath('userData'), `desktop-releases-${arch}-v1.json`),
+      (url, opts) => net.fetch(url as string, { ...opts, credentials: 'omit', cache: 'no-store' }),
+    );
+    const { request } = policy;
+    const update = await check(current, key, request, arch, policy);
     if (!update) {
       if (!silent) await dialog.showMessageBox(win, { message: `Buildr ${current} 暂无适用于本机的更新` });
       return;
@@ -41,7 +46,7 @@ export async function performUpdate(
       (
         await dialog.showMessageBox(win, {
           message: `更新 Buildr ${current} → ${update.version}？`,
-          detail: `${update.notes}\n\n${Math.ceil(update.size / 1024 ** 2)} MB。请先保存输入。下载完成后若后台空闲，将退出并重启。`,
+          detail: updateDetail(update.notes, update.size),
           buttons: ['稍后', '立即更新'],
           cancelId: 0,
           defaultId: 1,
@@ -110,7 +115,9 @@ export async function performUpdate(
     if (!silent || installing)
       dialog.showErrorBox(
         '未完成更新',
-        `${error instanceof Error ? error.message : '请检查网络'}\n当前应用未替换。请检查任务或刷新后再试。`,
+        error instanceof UpdateLimit
+          ? error.message
+          : `${error instanceof Error ? error.message : '请检查网络'}\n当前应用未替换。请检查任务或刷新后再试。`,
       );
   } finally {
     running = false;

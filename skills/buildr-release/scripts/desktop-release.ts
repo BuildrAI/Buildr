@@ -1,3 +1,4 @@
+import { releaseBody } from '../../../projects/product/services/buildr-desktop/release-notes.ts';
 import { authenticate } from '../../../projects/product/services/buildr-desktop/feed.ts';
 import {
   distribution,
@@ -185,8 +186,7 @@ export function release(args: string[], base = desktop, invoke = run) {
     const assets = packages.flatMap((p) => p.assets);
     if (new Set(assets).size !== assets.length) throw Error('安装包名称冲突');
     if (action === 'publish') {
-      const changes = fs.readFileSync(rest[3], 'utf8').trim();
-      if (!changes) throw Error('请提供版本说明');
+      const changes = releaseBody(fs.readFileSync(rest[3], 'utf8'));
       preflight(packages.slice(0, 2));
       for (const p of packages) p.verify(p.dir);
       try {
@@ -228,8 +228,7 @@ export function release(args: string[], base = desktop, invoke = run) {
   const status = packages.map(() => '未发起');
   let count = packages.length;
   if (action === 'publish') {
-    const changes = fs.readFileSync(rest[arches.length], 'utf8').trim();
-    if (!changes) throw Error('请提供版本说明');
+    const changes = releaseBody(fs.readFileSync(rest[arches.length], 'utf8'));
     preflight(packages);
     count = 0;
     for (const pkg of packages) {

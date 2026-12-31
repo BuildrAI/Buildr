@@ -5,6 +5,9 @@
 默认只向 BuildrAI/Buildr 的同一条 GitHub Pre-release 发布三份安装包：Apple 芯片 DMG、Intel DMG、Windows x64 Setup。公开可下载，不设 Latest，不发 npm 或插件。准备和验证不等于公开授权。
 
 1. 核对 GitHub 账号、目标仓库、版本、标签和草稿。同步 Desktop package.json 与锁文件的版本，不改 CLI。确认干净固定提交已在目标仓库、源码可公开。统一标签为 desktop-v<版本>，若已存在同版独立 Intel 标签也停止，不覆盖。
+
+   **准备共同说明 `NOTES_FILE`**：从已公开的上一桌面版（含 Pre-release，排除草稿，不用 GitHub Latest、CLI 版本或用户本机版本）解析标签对应的准确提交。按本次平台核对基线；历史分端时分别比较。用 `git log --oneline "$PREVIOUS..$COMMIT"` 找候选，再用 `git diff --stat "$PREVIOUS" "$COMMIT"` 及相关实现、测试核实最终差异；基线不清先查发布记录，不猜。合并同类项，剔除已撤回、仅内部重构、制包与安装信息。按影响选 1–5 条，一行 `- ` 加最多 72 字纯文本，写清场景和实际结果，限定平台差异。如「重新打开深度讨论时，会恢复上次没发出的草稿。」不要写「优化体验」或复制提交标题。没有可证实变化时说明情况，不凑数。授权前逐条对照差异并预览；标题和安装段由脚本添加，发布后回读正文核对分区与原稿。
+
 2. 按 [Desktop README](../../../services/buildr-desktop/README.md) 准备环境和长期更新公钥，核对前一版指纹。桌面目录执行 `npm run package:desktop`，只构建一次前端。独立签名环境分别执行 `node sign-update.ts --arch=arm64`、`node sign-update.ts --arch=x64`、`node sign-update.ts --windows`，各从标准输入读取同一私钥，普通构建不接触私钥。验收许可、安装、升级及原包；source.json 只留本地，不公开演练包。
 3. 仓库根执行下列 check，确认三端同一版本、提交、应用载荷摘要、公钥和三份原包摘要。commit 为空仅表示本地演练。取得对准确提交、三份摘要和共同说明的公开授权才执行 publish。参数顺序为 Apple、Intel、Windows。
 
