@@ -1,7 +1,7 @@
 import { discussionTitle } from './assistant-discussion.ts';
 import { idleDeadline } from '../domain/assistant.ts';
 import { afterStop, finishCleanup, holdCleanup } from './assistant-cancel-cleanup.ts';
-import { blocksGoal } from '../domain/assistant.ts';
+import { blocksGoal, reconsider } from '../domain/assistant.ts';
 import { randomUUID } from 'node:crypto';
 import type { ConversationView } from '@buildr-ai/buildr-harness';
 import type { Job } from './assistant-contract.ts';
@@ -32,6 +32,7 @@ function observe(job: Job, view: ConversationView) {
     job.runRequests = undefined;
     job.acceptedAction = undefined;
     job.recheckRun = undefined;
+    job.reviewBasis = job.reviewIssue = job.reviewInterrupted = undefined;
     job.missingSince = undefined;
     job.result = undefined;
     job.failures = 0;
@@ -96,6 +97,7 @@ function receipt(store: AssistantStore, job: Job, view: ConversationView) {
   observe(job, view);
   job.acceptedAction = { kind: job.supplement ? 'supplement' : job.priorRequest ? 'continue' : 'start', run: job.run };
   job.runRequests = [...new Set([...(job.runRequests ?? []), job.request])];
+  job.reviewBasis = job.reviewIssue = undefined;
   job.priorRequest = undefined;
   job.priorSources = undefined;
   job.priorAssignment = undefined;
@@ -123,6 +125,25 @@ async function reconcile(host: Host, job: Job) {
     return holdCleanup(store,job,'清理请求与当前轮次不一致。');
   receipt(store, job, found.conversation);
 }
+function reviewChange(host: Host, job: Job, roster?: Map<string, Job>): Job['reviewIssue'] {
+  const basis = job.reviewBasis;
+  const issue = host.store.requirementConflict(job, new Set(basis?.covered ?? job.lifecycle?.coveredSources));
+  if (issue || !basis) return issue;
+  if (basis.progression.some(p => host.goals.readProgression(p.scope).revision !== p.revision))
+    return {reason: '工作空间推进要求已变化'};
+  for (const peer of basis.peers) {
+    if (peer.id === job.id) continue;
+    const current = roster ? roster.get(peer.id) : host.store.get(peer.id);
+    if (!current) return {reason: `关联分工 ${peer.id} 已移除`};
+    // Finishing another member of this very batch is expected, not new authority.
+    const sameBatch = job.lifecycle && current.lifecycle?.id === job.lifecycle.id;
+    if (current.goal !== job.goal || current.cancelled || current.archived || current.paused || current.stopping ||
+        current.cleanup || current.requests.length || (!sameBatch && (current.run !== peer.run ||
+          current.revision !== peer.revision || current.request !== peer.request)))
+      return {reason: `关联分工 ${peer.id} 的复核依据已变化`};
+  }
+}
+
 async function send(host: Host, job: Job) {
   const {
     goals,
@@ -133,6 +154,16 @@ async function send(host: Host, job: Job) {
   const model = choice((await port.catalog()).models, job.selection);
   requireThat(job.selection.connection && host.scopes().includes(job.scope), '工作空间或执行组合不可用。');
   const current = job.conversation ? bound(job, await c.read(job.scope, job.conversation)) : undefined;
+  function stale(issue: NonNullable<Job['reviewIssue']>) {
+    if (reconsider(job, issue)) {
+      store.save(job, `${job.detail} ${issue.message ?? ''}`);
+      return;
+    }
+    job.reviewIssue = issue;
+    report(store, job, `${issue.reason}，旧决定未派发。`);
+  }
+  if (job.reviewBasis && current && (current.revision !== job.revision || active(current) || current.run?.id !== job.run))
+    return stale({reason: '复核后原执行已变化，未发送旧补办决定。'});
   if (current) {
     if (job.cleanup) requireThat(!active(current) && current.revision === job.revision, '清理前原会话已变化。',409);
     if (job.attempts > 0)
@@ -188,9 +219,13 @@ async function send(host: Host, job: Job) {
     requireThat(!others.some(other => other.links.some(l => links.some(k =>
       k.taskId === l.taskId && k.workspaceId === l.workspaceId))), '关联工程任务仍被其他任务使用，已保留现场。', 409);
   } else if (job.goal && blocksGoal(inbox.events, job.goal)) return;
-  requireThat(job.discussion || job.cleanup || !store.superseded(job, new Set(job.lifecycle?.coveredSources)), '本批之后收到新的相关要求，旧决定未派发，请按最新要求核对。');
+  if (!job.discussion && !job.cleanup) {
+    const issue = reviewChange(host, job);
+    if (issue) return stale(issue);
+  }
   const independent = !!job.discussion && !job.goal;
   const goal = independent ? undefined : goals.read(job.goal);
+  if (job.reviewBasis && goal?.revision !== job.goalRevision) return stale({reason: '目标版本已变化'});
   requireThat(independent || (goal && goal.revision === job.goalRevision && goal.status === 'active' && goal.workspaceIds?.includes(job.scope)),
     '目标或范围已变化，未派发旧要求。',
   );
@@ -227,7 +262,34 @@ async function send(host: Host, job: Job) {
         staged = await c.addDraftImage(job.scope, job.id, { ...file, expectedRevision: staged!.revision });
       }
     }
+    // The draft/attachment calls above may have yielded. Revalidate even
+    // when the incoming correction has already left the pending queue.
+    if (job.reviewBasis) {
+      // A sibling may have received a direct intervention before the event
+      // consumer updates its job. The local receipt alone cannot fence it.
+      for (const peer of job.reviewBasis.peers) {
+        if (peer.id === job.id) continue;
+        const other = store.get(peer.id);
+        if (!other.conversation || (job.lifecycle && other.lifecycle?.id === job.lifecycle.id &&
+            other.lifecycle.request && !other.priorRequest)) continue;
+        const view = await c.read(other.scope, other.conversation, {limit: 1, compactTools: true});
+        if (view.id !== other.conversation || view.workspaceId !== other.scope || view.revision !== peer.revision ||
+            view.run?.id !== peer.run || view.run?.status !== 'completed' || !view.run.accepted ||
+            view.requests.length || view.pendingSend || view.archived || active(view)) {
+          job.phase = 'queued'; // still before the send boundary
+          return stale({reason: `关联分工 ${peer.id} 的执行现场已变化`});
+        }
+      }
+    }
     const latest = store.get(job.id);
+    if (job.reviewBasis && latest.version === job.version) {
+      const issue = reviewChange(host, job) ?? (goals.read(job.goal).revision !== job.goalRevision ||
+        store.inbox().stamp !== inbox.stamp ? {reason: '发送前现场或要求已变化'} : undefined);
+      if (issue) {
+        job.phase = 'queued'; // no send has been attempted
+        return stale(issue);
+      }
+    }
     requireThat(
       latest.version === job.version &&
         (independent || store.inbox().stamp === inbox.stamp) &&
@@ -333,7 +395,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
           j.closedRevision !== goal.revision ||
           j.idleReview ||
           Date.now() < idleDeadline(j) ||
-          store.superseded(j),
+          reviewChange(host, j),
       )
     )
       return;
@@ -362,6 +424,16 @@ function closeout(host: Host, job: Job, view: ConversationView) {
     if (siblings.find(j=>j.id===job.id)?.version!==job.version) return;
     const inbox=store.inbox();
     if (blocksGoal(inbox.events,goal.id)) return;
+    const roster = new Map(siblings.map(j => [j.id, j]));
+    for (const changed of siblings) {
+      if (!changed.reviewBasis) continue;
+      const issue = reviewChange(host, changed, roster);
+      if (!issue) continue;
+      store.settle(inbox.stamp, siblings, [{ ...changed, phase: 'checking', checkedRun: undefined,
+        reviewBasis: undefined, reviewIssue: issue, detail: '交付依据已变化，重新整体复核。' }],
+        { role:'notice', goal:goal.id, task:changed.id, quoteId:issue.message, text:issue.reason });
+      return;
+    }
     const prior=siblings.some(j=>j.closeout==='recorded' && j.closedRevision===goal.revision);
     const changes=siblings.filter(j=>j.closeout!=='recorded' || j.closedRevision!==goal.revision).map(j=>({...j}));
     const reason=goal.status!=='active' ? '目标已结束' : goal.attention?.kind==='decision' ? '仍有待决定事项' :

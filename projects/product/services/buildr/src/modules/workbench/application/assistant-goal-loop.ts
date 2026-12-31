@@ -18,6 +18,8 @@ import {
   DEFAULT_FINISH_BRIEF,
   archiveChecks,
   coversGoal,
+  reviewedSources,
+  boundCompletion,
   reviewBlocker,
   buildLifecycleUpdates,
   selectFinishTasks,
@@ -66,7 +68,7 @@ summary 是完整工作台记录，不是主聊增量。feedback 是本轮已发
 const taskRules = `本次仅复核 focus 指定任务的分工，不是验收整个目标。siblings 只供辨认依赖，不能操作。独立结果充分就 deliver，及时向主聊反馈用户所求的结论、建议和理由，不等无关实施或验证。只求建议时，未采纳或未实施不是缺口，不据此补办。仅内部中间证据无须单独答复时可加 notify:false。须人决定或确实受阻才 wait。若必须等另一在途任务的新证据或复核结论，返回 verdict:"defer"、dependsOn:对应任务ID 和 summary:依赖原因，不向用户提问。已取回的依赖见 dependency。`;
 const blockerRules = `- 整体复核时对照 attention 与最新要求逐项重看。普通续办也要核对旧阻塞。仅原需决策完全属于外部事实、当前执行回执证明已解除时附 resolvedBlocker:{"kind":"external","revision":当前版本数字,"quote":"证明解除的本轮回执逐字原文"}。若仍需用户作出新的决定，同时填 needsUser:true、verdict:wait，并在 resolvedBlocker 内加 nextQuestion（只写现在需要用户回答的具体问题）。仅缺其他证据且无新决定时填 needsUser:false 并列明 missingRequired。人工决定、审批、验收和无关补充不得凭回报解除。`;
 const goalRules = `补充不撤销旧要求。逐项对照原话、持续要求及直接介入，用户否定过的成果须有后续针对性证据或用户明确改变要求。不要把可选建议当授权，也不要把未批准方案当作问题已解决。整体体验被否定后只改文字不代表整体达成；仍可安全推进则补办，需体验则交付预览并保留待验收。
-选择 finish、archive 或归档批次 deliver 时必须附 coverage:[{"key":"coverageKeys 中的原值","status":"met|superseded|open","basis":"针对该项的实际成果及验证，或用户明确替代依据，或具体缺口"}]，每个键恰好一次（消息 ID 对应 original，数组从 0 开始）。同一来源有任一有效要求未满足即 open，不能收尾归档。formalTasks 表示本次执行关联的工程任务，核对其与实施回报的对应关系；后续明确的实施要求可取代早期仅调查限制，保留未被取代的要求。工程回执不能单独证明原要求；需预览则 deliver 且 retention:acceptance，不设 archiveReady。本次综合核对全部分工及共同结果。已单项反馈的内容见 feedback，仍需核验整体一致性和缺口。withdrawn 为取消或已归档的分工，不能据此推断原要求已满足。wait 时若仅一项需要人决定，task 指明该项。`;
+已有其他任务完成且不影响本项的要求不重复补办。按新更正或撤回调整，不能仅凭来源出现在回执就判为完成。重审只可 follow 有明确缺口的原分工，列明 missingRequired 和对应 open 项，不再整批发收尾。整体复核选择 deliver、finish、archive 或任何补办时必须附 coverage:[{"key":"coverageKeys 中的原值","status":"met|superseded|open","basis":"针对该项的实际成果及验证，或用户明确替代依据，或具体缺口"}]，每个键恰好一次（消息 ID 对应 original，数组从 0 开始）。同一来源有任一有效要求未满足即 open，不能收尾归档。formalTasks 表示本次执行关联的工程任务，核对其与实施回报的对应关系；后续明确的实施要求可取代早期仅调查限制，保留未被取代的要求。工程回执不能单独证明原要求；需预览则 deliver 且 retention:acceptance，不设 archiveReady。本次综合核对全部分工及共同结果。已单项反馈的内容见 feedback，仍需核验整体一致性和缺口。withdrawn 为取消或已归档的分工，不能据此推断原要求已满足。wait 时若仅一项需要人决定，task 指明该项。`;
 
 // Keep the existing single reviewer for a complete set. Otherwise review only the
 // ready assignment: unrelated live runs are neither evidence nor action targets.
@@ -99,6 +101,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         const r = getReceipt(j);
         return r?.status !== 'completed' || !r.final.trim();
       }));
+  const rechecking = roster.some(j => !!j.recheckRun);
   const dependencyOf = (j: Job) => roster.find((other) => other.id === j.waitingFor);
   const leader = partial
     ? pending.find((j) => {
@@ -138,13 +141,23 @@ export async function reviewGoal(host: Host, trigger: Job) {
     return {quoteId: source?.id, quote: source?.text.slice(0,160)};
   }
   let interrupted = false;
+  let conflict: Job['reviewIssue'];
+  let covered = new Set<string>();
+  const basisFor = (target: Job): NonNullable<Job['reviewBasis']> => ({
+    covered: [...covered], attempts: target.attempts,
+    progression: progression.map(({scope, revision}) => ({scope, revision})),
+    peers: peers.map(({id, run, revision, request}) => ({id, run, revision, request})),
+  });
   function finish(deliver: boolean, text: string, reply?: Answer, reported: Job[] = [], failure?: string) {
     const messageId = randomUUID();
-    const changes = (deliver || lifecycle ? peers : [affected]).map((j) => ({
+    const reviewed = deliver || lifecycle ? peers : peers.filter(j => j === affected || j.recheckRun);
+    const changes = reviewed.map((j) => ({
       ...j,
       lifecycle: undefined,
       waitingFor: undefined,
-      reviewInterrupted: interrupted || undefined,
+      reviewInterrupted: interrupted || !!conflict || undefined,
+      reviewIssue: conflict,
+      reviewBasis: deliver && !partial ? basisFor(j) : undefined,
       recheckRun: undefined,
       taskDelivery: partial && deliver ? { run: j.run!, feedback: j.taskDelivery?.feedback } : undefined,
       lastReport: reply && reported.includes(j) ? { run: j.run!, messageId } : j.lastReport,
@@ -153,7 +166,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       readOnlyRun: deliver && readOnly ? j.run : undefined,
       checkedRun: j.run,
       phase: deliver ? ('delivered' as const) : ('blocked' as const),
-      detail: peers.length === 1 ? text : j.result?.slice(-1200) || j.detail || text,
+      detail: conflict || peers.length === 1 ? text : j.result?.slice(-1200) || j.detail || text,
       goalSummary: partial ? undefined : text,
       summaryMessage: !partial && reply ? messageId : undefined,
       goalRevision: deliver && !partial ? (reviewable ? goal.revision : newest.goalRevision) : j.goalRevision,
@@ -356,6 +369,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       direct: j.direct,
       interventions: j.interventions,
       recheckRun: j.recheckRun,
+      reviewIssue: j.reviewIssue,
       acceptedAction: j.acceptedAction,
       assignment: j.assignment ?? j.title,
       phase: j.phase,
@@ -487,9 +501,10 @@ ${progressionRules}
       }
       requireThat(verdict==='wait','尚未核实归档结果，未交付。');
     }
+    covered = reviewedSources(peers, receipts, coverageKeys, decision.coverage);
     const resolution = !partial && reviewable && goal.attention?.kind === 'decision' &&
       goals.reviewableDecision(goal.id, goal.revision) &&
-      !peers.some(j => j.priorRequest || j.requests.length || store.superseded(j))
+      !peers.some(j => j.priorRequest || j.requests.length || store.superseded(j, covered))
       ? reviewBlocker(goal, peers, receipts, decision.resolvedBlocker, batchConfirmed) : undefined;
     const update = typeof decision.update === 'string' ? decision.update.trim().slice(0, 2000) : '';
     const correction = typeof decision.correction === 'string' ? decision.correction.trim().slice(0, 2000) : '';
@@ -650,20 +665,29 @@ ${progressionRules}
     }
     const rejected = (reason: string) => report(false, `未派发新的执行：${reason}`, reason);
     const blockedNext = (reason: string) => {
+      // A stale decision is not a failed execution. Wait for an in-flight
+      // owner or reconsider once with the exact conflict in the evidence.
+      if (conflict && leader.reviewIssue?.message !== conflict.message && boundCompletion(leader, getReceipt(leader))) {
+        const owner = partial && roster.find(j => j !== leader && j.sources.includes(conflict!.message!) &&
+          !j.waitingFor && ['queued', 'sending', 'running', 'waiting'].includes(j.phase));
+        store.settle(inbox.stamp, roster, [{ ...leader, reviewIssue: conflict, waitingFor: owner ? owner.id : undefined,
+          detail: `原执行已完成，重新核对：${reason}` }],
+          { ...note, text: reason, quoteId: conflict.message, visible: false }, undefined, background);
+        return;
+      }
       const completed = !affected.priorRequest && getReceipt(affected);
       if (!completed || completed.status !== 'completed' || !completed.final.trim()) return rejected(reason);
       const result = completed.final.trim();
       const facts = `「${affected.title}」原执行已完成。后续未派发：${reason}\n原执行回报：${result.slice(0, 500)}${result.length > 500 ? '…（完整回报见任务对话）' : ''}`;
       return report(false, facts, reason);
     };
-    // A completed peer can account for shared instructions only after whole-goal
-    // coverage validation. This never changes the inputs of a historical run.
-    const covered = new Set<string>();
-    const pendingReason = () => {
+    const pendingReason = (targets = peers) => {
       const waiting = peers.find(j => j.requests.length);
       if (waiting) return `请先答复「${waiting.title}」执行对话中的请求。`;
-      const changed = peers.find(j => store.superseded(j, covered));
-      if (changed) return `「${changed.title}」收到后续要求，请按最新要求核对。`;
+      for (const job of targets) {
+        conflict = store.requirementConflict(job, covered);
+        if (conflict) return `「${job.title}」收到后续要求：${conflict.reason}（消息 ${conflict.message}）。`;
+      }
     };
     if (partial && decision.task && decision.task !== leader.id) return await rejected('只能处理本次回报的任务。');
     if (verdict === 'defer') {
@@ -693,7 +717,7 @@ ${progressionRules}
     // imagined gap; the model must still justify coverage and archive readiness.
     if (lifecycle && lifecycle.mode !== 'idle' && batchConfirmed && !lifecycle.reconciled &&
         verdict === 'wait' && !decision.needsUser && !decision.retention &&
-        peers.some(j => j.lifecycle?.run) && !peers.some(j => j.requests.length || store.superseded(j, new Set(j.lifecycle?.coveredSources))) &&
+        peers.some(j => j.lifecycle?.run) && !peers.some(j => j.requests.length || store.superseded(j, covered)) &&
         !goal.attention && goal.delivery !== 'keep' && reviewable) {
       store.settle(inbox.stamp, roster, peers.map(j => ({...j,
         lifecycle: { ...j.lifecycle!, reconciled: true }, detail: '本批回执已齐，正在复核剩余缺口。',
@@ -757,7 +781,7 @@ ${progressionRules}
     const starting = verdict === 'finish' || verdict === 'archive';
     const closing = lifecycle && verdict === 'deliver' && decision.retention !== 'acceptance' && decision.retention !== 'keep';
     const readyForDelivery = decision.retention === 'ready';
-    if (!partial && verdict === 'deliver' && (readyForDelivery || configured) && !decision.needsUser) {
+    if (!partial && verdict === 'deliver' && (readyForDelivery || configured || (rechecking && !lifecycle)) && !decision.needsUser) {
       if (!reviewable || messages.length !== ids.length || !Array.isArray(decision.missingRequired) ||
           !coversGoal(coverageKeys, decision.coverage))
         return await rejected('尚未核实全部推进要求，请按当前版本补齐验证依据或明确豁免依据。');
@@ -777,10 +801,6 @@ ${progressionRules}
       }
       if (messages.length !== ids.length || !coversGoal(coverageKeys, decision.coverage))
         return archiveDenied('尚未核实全部要求，已保留目标，未自动收尾归档。');
-      for (const receipt of receipts) {
-        if (receipt?.goal !== goal.id || receipt.status !== 'completed') continue;
-        for (const source of receipt.sources) if (ids.includes(source)) covered.add(source);
-      }
     }
     if (verdict === 'deliver') {
       if (decision.needsUser === true) {
@@ -792,6 +812,13 @@ ${progressionRules}
         receipts.some((r) => !r || r.status !== 'completed' || !r.final.trim())
       )
         return await report(false, '执行未确认完成，不能自动交付。请核对原结果。');
+      if (!partial) {
+        const reason = pendingReason();
+        if (reason) return await blockedNext(reason);
+        if (Array.isArray(decision.coverage) && decision.coverage.some((item: any) => item?.status === 'open' &&
+            !(item.key === 'attention' && ['acceptance', 'keep'].includes(decision.retention))))
+          return await rejected('存在尚未解决的要求，不能交付。');
+      }
       if (closing) {
         if (!batchConfirmed || (archiving && decision.archiveReady !== true))
           return archiveDenied('收尾或归档证据不完整。');
@@ -853,6 +880,8 @@ ${progressionRules}
         delivery = verdict === 'finish' || readyForDelivery ? 'ready' : 'idle';
         return await report(true, summary);
       }
+      if (finishTargets.length && rechecking)
+        return await rejected('重新复核不能重发收尾，只有原授权内的实际缺口可以接续。');
       const sent: Job[] = [];
       for (const target of finishTargets) {
         const promptText = buildFollowDispatchPrompt({
@@ -870,6 +899,7 @@ ${progressionRules}
         if (Buffer.byteLength(promptText) > 60000) return await rejected('收尾必要资料过长。');
         sent.push({
           ...target,
+          reviewBasis: basisFor(target),
           assignment: DEFAULT_FINISH_BRIEF,
           goalRevision: goal.revision,
           phase: 'queued',
@@ -882,7 +912,7 @@ ${progressionRules}
           closings: 0,
           fileSource: undefined,
           fileIndexes: undefined,
-          result: undefined,
+          result: target.result,
           checkedRun: undefined,
           recheckRun: undefined,
           closeout: undefined,
@@ -960,12 +990,21 @@ ${progressionRules}
       goal.delivery!=='keep' && goals.reviewableDecision(goal.id,goal.revision) &&
       decision.internalOnly===true && !decision.needsUser && verdict==='follow' && decision.authorizedCheck===true;
     if (goal.attention && !acceptanceCheck && !internalCheck) return await rejected('目标仍有待处理事项，未继续补办。');
-    const reason = pendingReason();
+    const reason = pendingReason([target]);
     if (reason) return await blockedNext(reason);
     if (receipts.some((r) => r?.status !== 'completed' || !r.final.trim()))
       return await rejected('存在未确认完成的执行回报。');
-    if (peers.some((j) => j.recheckRun && (j.id !== target.id || j.recheckRun !== j.run || verdict !== 'follow')))
-      return await rejected('重新复核只允许接续原轮所属任务。');
+    if (rechecking) {
+      const gaps = decision.missingRequired;
+      const open = coversGoal(coverageKeys, decision.coverage, true) && decision.coverage.some((item: any) =>
+        item.status === 'open' && (target.sources.includes(item.key) || item.key === 'expected' ||
+          item.key === `progression[${progression.findIndex(p => p.scope === target.scope)}]` ||
+          item.key.startsWith(`tasks[${peers.indexOf(target)}].`)));
+      if (partial || verdict !== 'follow' || peers.some(j => j.recheckRun && j.recheckRun !== j.run) ||
+          !boundCompletion(target, getReceipt(target)) || !open || !Array.isArray(gaps) || !gaps.length ||
+          !gaps.every((v: unknown) => typeof v === 'string' && v.trim()))
+        return await rejected('重新复核只允许接续有明确缺口的原任务。');
+    }
     if (
       redirect &&
       (!auto ||
@@ -1008,6 +1047,8 @@ ${progressionRules}
             updated: Date.now(),
           }
         : target),
+      reviewBasis: basisFor(target),
+      reviewIssue: undefined,
       title: fresh ? brief.slice(0, 120) : target.title,
       assignment: brief,
       scope,
@@ -1024,7 +1065,7 @@ ${progressionRules}
       closings: 0,
       fileSource: undefined,
       fileIndexes: undefined,
-      result: undefined,
+      result: fresh ? undefined : target.result,
       checkedRun: undefined,
       closeout: undefined,
       closedRevision: undefined,
@@ -1038,6 +1079,12 @@ ${progressionRules}
       next.priorAssignment = target.assignment;
     }
     const updates: Job[] = [next];
+    // The reviewed gap can belong to a different original assignment. Keep
+    // the other reports, but do not schedule a second review while it runs.
+    for (const peer of peers) if (peer !== target && peer.recheckRun) updates.push({
+      ...peer, phase: 'delivered', checkedRun: peer.run, taskDelivery: {run: peer.run!}, recheckRun: undefined,
+      detail: '原执行已完成，等待关联分工补齐缺口。',
+    });
     if (additional) updates.push({...target,attempts:next.attempts,waitingFor:next.id,phase:'checking',checkedRun:undefined,detail:'等待补充分工回执。'});
     if (verdict === 'review')
       updates.push({

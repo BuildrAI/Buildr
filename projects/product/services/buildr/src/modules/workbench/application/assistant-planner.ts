@@ -1,3 +1,4 @@
+import { reconsider } from '../domain/assistant.ts';
 import { managementSnapshot } from './bot-management.ts';
 import { lookup, lookupRule } from './bot-lookup.ts';
 import { readDiscussion } from './assistant-discussion.ts';
@@ -842,7 +843,9 @@ async function processWork(
           '待派发任务已变化。',
           409,
         );
-        held.push({ ...prior, phase: 'blocked', checkedRun: prior.run, detail: '新要求已搁置原派发。' });
+        const heldJob = { ...prior };
+        held.push(reconsider(heldJob, {message: first.id, reason: '新要求已搁置原派发'}) ? heldJob :
+          { ...prior, phase: 'blocked', checkedRun: prior.run, detail: '新要求已搁置原派发。' });
       }
     }
     const decisionTargets = new Set<string>();

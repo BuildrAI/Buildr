@@ -1,3 +1,4 @@
+import { boundCompletion, completionSources } from './assistant-lifecycle.ts';
 import { searchTasks } from './assistant-task-search.ts';
 import { afterStop } from './assistant-cancel-cleanup.ts';
 import { discuss, type DiscussionAction } from './assistant-discussion.ts';
@@ -197,6 +198,7 @@ export function assistantCore(
           readOnlyRun,
           goalSummary,
           reviewError,
+          reviewBasis,
           archivePlan,
           taskDelivery,
           lastReport,
@@ -216,7 +218,7 @@ export function assistantCore(
             !job.requests.length &&
             !!job.run &&
             job.checkedRun === job.run &&
-            !!job.result && !!reviewableGoal(job),
+            !!reviewableGoal(job) && goals.read(job.goal).delivery !== 'keep',
           model: selection.model,
           serviceTier: selection.serviceTier,
           connection: selection.connection,
@@ -263,48 +265,37 @@ export function assistantCore(
     if (input.action === 'recheck') {
       const goal = reviewableGoal(job);
       const inbox = store.inbox();
-      requireThat(
-        job.phase === 'blocked' &&
-          !job.cancelled &&
-          !job.stopping &&
-          !job.paused &&
-          !job.replacedBy &&
-          !job.priorRequest &&
-          !job.requests.length &&
-          job.conversation &&
-          job.run &&
-          job.checkedRun === job.run &&
-          store.receipt(job, job.run)?.status === 'completed' &&
-          !inbox.events.length &&
-          !store.superseded(job),
-        '只能重新复核已确认完成且没有新要求的阻塞回报。',
-        409,
-      );
-      requireThat(goal, '目标或范围已变化，请按最新目标处理。', 409);
-      const v = await (
-        await connect()
-      ).conversations.read(job.scope, job.conversation, { limit: 1, compactTools: true });
-      requireThat(
-        v.workspaceId === job.scope &&
-          v.id === job.conversation &&
-          v.revision === job.revision &&
-          v.run?.id === job.run &&
-          v.run.status === 'completed' &&
-          !v.requests.length &&
-          !v.pendingSend &&
-          !v.retainedRuns?.length &&
-          !v.run.tools.some((t) => t.status !== 'completed') &&
-          goals.read(job.goal).revision === goal.revision,
-        '原执行或目标已变化，未重审。',
-        409,
-      );
-      if (goal.revision === job.progressRevision) job.goalRevision = goal.revision;
-      job.recheckRun = job.run;
-      job.phase = 'checking';
-      job.failures = 0;
-      job.checkedRun = undefined;
-      job.detail = '已请求重新复核原回报，未重发执行。';
-      requireThat(store.save(job, job.detail, inbox.stamp), '输入已变化，未重审。', 409);
+      requireThat(goal && goal.delivery !== 'keep', '目标或范围已变化，请按最新目标处理。', 409);
+      const peers = store.jobs().filter(j => j.goal === job.goal && !j.archived && !j.cancelled && !j.replacedBy);
+      const receipts = peers.map(j => j.run ? store.receipt(j, j.run) : undefined);
+      requireThat(job.phase === 'blocked' && peers.some(j => j.id === job.id && j.version === job.version) &&
+        !inbox.events.length && !inbox.awaitingRelay && peers.every((j, i) =>
+          ['blocked', 'delivered'].includes(j.phase) && !j.stopping && !j.cleanup && !j.paused &&
+          !j.lifecycle && !j.requests.length && j.conversation && j.run && j.checkedRun === j.run &&
+          goal.workspaceIds?.includes(j.scope) && scopes().includes(j.scope) && boundCompletion(j, receipts[i])),
+        '只能重新复核已确认完成且没有在途操作的阻塞回报。', 409);
+      // Review the complete roster together. These sources permit reading the
+      // original reports only; the model must still establish actual coverage.
+      const sources = completionSources(peers, receipts);
+      const conversations = (await connect()).conversations;
+      for (const peer of peers) {
+        const issue = store.requirementConflict(peer, sources);
+        requireThat(!issue, `后续要求尚未核对：${issue?.message} ${issue?.reason}`, 409);
+        const v = await conversations.read(peer.scope, peer.conversation!, {limit: 1, compactTools: true});
+        requireThat(v.workspaceId === peer.scope && v.id === peer.conversation && !v.archived &&
+          v.revision === peer.revision && v.run?.id === peer.run && v.run?.status === 'completed' && v.run.accepted &&
+          !v.requests.length && !v.pendingSend && !v.retainedRuns?.length && !v.stopRequest &&
+          v.run.tools.every(t => t.status === 'completed'), '原执行或目标已变化，未重审。', 409);
+      }
+      const updates = peers.map((j, i) => ({
+        ...j, goalRevision: goal.revision === j.progressRevision ? goal.revision : j.goalRevision,
+        recheckRun: j.run, phase: 'checking' as const, failures: 0, checkedRun: undefined,
+        reviewInterrupted: undefined, reviewIssue: undefined, reviewError: undefined, result: receipts[i]!.final,
+        detail: '已请求重新复核原回报，未重发执行。',
+      })).filter((_, i) => peers[i]!.phase === 'blocked');
+      requireThat(currentInput() && goals.read(job.goal).revision === goal.revision && peers.every(j => scopes().includes(j.scope)) &&
+        store.settle(inbox.stamp, peers, updates, {goal: job.goal, task: job.id, role: 'notice', text: updates[0]!.detail}),
+        '输入或任务已变化，未重审。', 409);
     } else if (input.action === 'pause' || input.action === 'resume') {
       requireThat(
         !job.cancelled && !job.stopping && job.phase !== 'sending' && !!job.paused !== (input.action === 'pause'),

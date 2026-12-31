@@ -8,14 +8,42 @@ export type GoalLifecycleMode = 'finish' | 'archive';
 
 // Each key identifies a source in this review, not a durable requirement or permission.
 export const archiveChecks = ['deliveryIntegration', 'worktreesBranches', 'instancesResources', 'conflictsAcceptance', 'operationResults'];
-export function coversGoal(keys: string[], coverage: unknown) {
+export function coversGoal(keys: string[], coverage: unknown, allowOpen = false) {
   if (!Array.isArray(coverage) || coverage.length !== keys.length) return false;
   const remaining = new Set(keys);
   return coverage.every((item) =>
     remaining.delete(item?.key) &&
-    (item.status === 'met' || (!archiveChecks.includes(item.key) && item.status === 'superseded')) &&
+    (item.status === 'met' || (allowOpen && item.status === 'open') || (!archiveChecks.includes(item.key) && item.status === 'superseded')) &&
     typeof item.basis === 'string' && !!item.basis.trim(),
   );
+}
+
+// A completed run is admissible for reconsideration, not by itself proof
+// that the goal is met. Never promote an earlier request or a prior run.
+export function boundCompletion(job: Job, receipt: ExecutionReceipt | undefined): receipt is ExecutionReceipt {
+  return !!receipt && receipt.status === 'completed' && !!receipt.final.trim() &&
+    receipt.task === job.id && receipt.goal === job.goal && receipt.scope === job.scope &&
+    receipt.conversation === job.conversation && receipt.run === job.run &&
+    !job.priorRequest && receipt.requests.includes(job.request);
+}
+
+export function completionSources(peers: Job[], receipts: (ExecutionReceipt | undefined)[]) {
+  const sources = new Set<string>();
+  peers.forEach((job, i) => {
+    const receipt = receipts[i];
+    if (job.paused || job.stopping || job.cleanup || job.requests.length || job.cancelled || job.archived ||
+        job.replacedBy || !boundCompletion(job, receipt)) return;
+    for (const id of receipt.sources) if (job.sources.includes(id)) sources.add(id);
+  });
+  return sources;
+}
+
+// Cross-assignment discharge requires both a current receipt and an explicit
+// finding on that very message. An open item may justify follow, never closure.
+export function reviewedSources(peers: Job[], receipts: (ExecutionReceipt | undefined)[], keys: string[], coverage: unknown) {
+  if (!keys.length || !coversGoal(keys, coverage, true) || !Array.isArray(coverage)) return new Set<string>();
+  const sources = completionSources(peers, receipts);
+  return new Set<string>(coverage.filter(item => item.status !== 'open' && sources.has(item.key)).map(item => item.key));
 }
 
 // A receipt may settle a factual obstacle, never a choice, approval or acceptance.

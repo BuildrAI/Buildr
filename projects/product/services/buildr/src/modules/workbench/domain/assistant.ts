@@ -122,6 +122,14 @@ export type Job = {
   replacedBy?: string;
   goalSummary?: string;
   reviewInterrupted?: boolean;
+  reviewIssue?: { message?: string; reason: string };
+  // Only valid for the queued action or the unrecorded delivery it accompanies.
+  reviewBasis?: {
+    covered: string[];
+    progression: {scope: string; revision: number}[];
+    peers: Pick<Job, 'id' | 'run' | 'revision' | 'request'>[];
+    attempts: number;
+  };
   reviewError?: string;
   archivePlan?: {
     safetyReviewed?: true;
@@ -207,6 +215,22 @@ export type Job = {
   acceptedAction?: { kind: string; run?: string };
   supplement?: boolean;
 };
+// A queued continuation has not crossed the send boundary. Restore the
+// original assignment; never do this for sending or unknown operations.
+export function reconsider(job: Job, issue: NonNullable<Job['reviewIssue']>) {
+  if (!job.reviewBasis || !job.priorRequest || !job.run || job.phase !== 'queued') return false;
+  job.request = job.priorRequest;
+  job.assignment = job.priorAssignment;
+  job.sources = job.priorSources ?? job.sources;
+  job.attempts = job.reviewBasis.attempts;
+  job.priorRequest = job.priorAssignment = job.priorSources = undefined;
+  job.lifecycle = job.reviewBasis = undefined;
+  job.phase = 'checking';
+  job.checkedRun = undefined;
+  job.reviewIssue = issue;
+  job.detail = `原执行已完成，旧决定未发送，重新核对：${issue.reason}`;
+  return true;
+}
 export function requireThat(condition: unknown, reason: string, status = 400): asserts condition {
   if (!condition) throw Object.assign(new Error(reason), { code: 'development_workbench_assistant_invalid', status });
 }

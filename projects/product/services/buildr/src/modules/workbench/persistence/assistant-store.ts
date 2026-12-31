@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Event, Input, Job, ExecutionReceipt } from '../domain/assistant.ts';
-import { retention, type Metric, isGoalHint, requireThat } from '../domain/assistant.ts';
+import { retention, type Metric, isGoalHint, reconsider, requireThat } from '../domain/assistant.ts';
 
 type SessionWindow = NonNullable<import('../domain/assistant.ts').Usage['sessionWindow']>;
 type CacheSnapshot = { input: number; cached: number } | null;
@@ -138,6 +138,32 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       : db.prepare('INSERT INTO jobs VALUES (?,1,?,?)').run(job.id, job.conversation ?? null, body);
     requireThat(result.changes, '执行任务已变化，请重新核对。', 409);
     db.prepare('DELETE FROM goal_turns WHERE task=? AND version<=?').run(job.id, job.version);
+  }
+  function requirementConflict(job: Job, covered?: ReadonlySet<string>): Job['reviewIssue'] {
+    if (!job.sources.length) return;
+    return use(false, db => {
+      const anchor = job.sources.at(-1)!;
+      const start = db.prepare('SELECT seq FROM messages WHERE id=?').get(anchor);
+      if (!start) return { message: anchor, reason: '原分工的来源消息不可核实' };
+      const rows = db.prepare('SELECT body,pending FROM messages WHERE digest IS NOT NULL AND seq>? ORDER BY seq DESC');
+      for (const row of rows.iterate(Number(start.seq))) {
+        const { id: message, input, goal } = decode<Event>(row);
+        if (!input || (input.discussion && input.mode === 'chat')) continue;
+        if (input.previousTasks || input.task) {
+          if (input.previousTasks ? input.previousTasks.includes(job.id) : input.task === job.id)
+            return { message, reason: '新消息直接指向本任务' };
+          continue;
+        }
+        // A catalogue hint is not an assignment. The committed owner wins
+        // over workspace overlap, even for a single explicitly selected scope.
+        if (isGoalHint(input) && input.instructionGoal !== job.goal && goal !== job.goal) continue;
+        const owner = input.instructionGoal ?? goal ?? input.goal;
+        if (owner && owner !== job.goal) continue;
+        if (!owner && (input.catalog || !input.scopes.includes(job.scope))) continue;
+        if (!row.pending && goal === job.goal && covered?.has(message)) continue;
+        return { message, reason: row.pending ? '新消息尚未处理' : owner ? '目标要求缺少有效覆盖依据' : '工作空间要求尚未确定归属' };
+      }
+    });
   }
   function operationStatus(id: string) {
     return use(false, db => {
@@ -358,11 +384,14 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
                   : !input.scopes.includes(job.scope))
           )
             continue;
-          job.phase = 'blocked';
-          job.detail = '派发前收到更新，原决定已搁置，请按最新要求接续。';
-          job.checkedRun = job.run;
+          const issue = { message: input.id, reason: '派发前收到新的相关要求' };
+          if (!reconsider(job, issue)) {
+            job.phase = 'blocked';
+            job.detail = '派发前收到更新，原决定已搁置，请按最新要求接续。';
+            job.checkedRun = job.run;
+          }
           save(db, job);
-          append(db, { task: job.id, goal: job.goal, text: job.detail });
+          append(db, { task: job.id, goal: job.goal, quoteId: input.id, text: job.detail! });
         }
         const event: Event = {
           id: input.id,
@@ -383,41 +412,9 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         );
       });
     },
+    requirementConflict,
     superseded(job: Job, covered?: ReadonlySet<string>) {
-      return use(false, (db) => {
-        const rows = db
-          .prepare(
-            'SELECT body FROM messages WHERE digest IS NOT NULL AND seq>(SELECT seq FROM messages WHERE id=?) ORDER BY seq',
-          )
-          .iterate(job.sources.at(-1)!);
-        for (const row of rows) {
-          const event = decode<Event>(row);
-          const next = event.input!;
-          if (next.discussion && next.mode === 'chat') continue;
-          // Only committed goal-wide instructions reviewed against a completed sibling
-          // receipt count. Never suppress a targeted or unassigned intervention.
-          if (covered?.has(event.id) && event.goal === job.goal && next.instructionGoal === job.goal &&
-              !next.task && !next.previousTasks) continue;
-          if (isGoalHint(next)) {
-            // The input retains the original hint even after planning. Only the
-            // committed instruction belongs to the target, not a failed answer.
-            if (next.instructionGoal === job.goal) return true;
-            continue;
-          }
-          if (next.catalog && !next.goal && !next.task && event.goal !== job.goal) continue;
-          if (
-            next.previousTasks
-              ? next.previousTasks.includes(job.id)
-              : next.task
-                ? next.task === job.id
-                : next.goal
-                  ? next.goal === job.goal
-                  : next.scopes.includes(job.scope)
-          )
-            return true;
-        }
-        return false;
-      });
+      return !!requirementConflict(job, covered);
     },
     files(id: string) {
       return use(false, (db) => {
