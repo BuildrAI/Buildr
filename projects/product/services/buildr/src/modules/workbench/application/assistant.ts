@@ -1,3 +1,4 @@
+import { onlyReleased, reviewPageSize } from './assistant-receipts.ts';
 import { turnBinding } from './assistant-model.ts';
 import { boundCompletion, completionSources } from './assistant-lifecycle.ts';
 import { searchTasks } from './assistant-task-search.ts';
@@ -17,6 +18,7 @@ export type AssistantAction = {
   action: 'recheck' | 'pause' | 'resume' | 'cancel' | 'archive' | 'reply';
   id: string;
   version: number;
+  goalRevision?: number;
   request?: string;
   answer?: unknown;
 };
@@ -155,14 +157,38 @@ export function assistantCore(
         }),
     };
   }
-  function reviewableGoal(job: Pick<Job, 'goal' | 'goalRevision' | 'progressRevision' | 'scope' | 'links'>) {
+  function reviewableGoal(job: Job, peers: Job[]) {
     const goal = goals.read(job.goal);
-    return goal.status === 'active' && !goal.attention && goal.workspaceIds?.includes(job.scope) &&
-      scopes().includes(job.scope) && (goal.revision === job.goalRevision || goal.revision === job.progressRevision ||
-        goals.reviewChange(goal.id, job.goalRevision, goal.revision, job.links)) ? goal : undefined;
+    if (goal.status !== 'active' || goal.attention || goal.delivery === 'keep' || job.phase !== 'blocked' ||
+        !peers.length || !peers.every(j => ['blocked', 'delivered'].includes(j.phase) && !j.discussion &&
+          !j.stopping && !j.cleanup && !j.paused && !j.lifecycle && !j.requests.length && j.conversation &&
+          j.run && j.checkedRun === j.run && goal.workspaceIds?.includes(j.scope) && scopes().includes(j.scope))) return;
+    const receipts = peers.map(j => store.receipt(j, j.run!));
+    if (!peers.every((j, i) => boundCompletion(j, receipts[i]))) return;
+    const sources = completionSources(peers, receipts);
+    const links = peers.flatMap(j => j.links);
+    // The old assignment may predate the message handled by another worker.
+    // Only accept a newer baseline from a bound, same-scope assignment with
+    // its own committed goal input. Never promote a stale job by revision alone.
+    const direct = goal.revision === job.goalRevision || goal.revision === job.progressRevision ||
+      goals.reviewChange(goal.id, job.goalRevision, goal.revision, links);
+    const anchor = job.sources.at(-1);
+    if (!direct && !(anchor && peers.some((j, i) => j.scope === job.scope && j.goalRevision > job.goalRevision &&
+        (j.goalRevision === goal.revision || goals.reviewChange(goal.id, j.goalRevision, goal.revision, links)) &&
+        store.laterSource(job.goal, anchor, j.sources.filter(id => !job.sources.includes(id) && receipts[i]!.sources.includes(id)))))) return;
+    return {goal, receipts, sources, direct};
+  }
+  function recheckPeers(jobs: Job[], goal: string) {
+    return jobs.filter(j => j.goal === goal && !j.archived && !j.cancelled && !j.replacedBy && !j.discussion);
   }
   function view(before?: number) {
     const { messages, jobs, pending, earlier, thinking } = store.view(before);
+    const revisions = new Map<string, number>();
+    for (const job of jobs) {
+      if (!job.executionCompleted || job.discussion || job.archived || job.replacedBy || job.cancelled) continue;
+      const review = reviewableGoal(job, recheckPeers(jobs, job.goal));
+      if (review) revisions.set(job.id, review.goal.revision);
+    }
     const titles = goals.titles([...new Set([
       ...messages.flatMap(m => [m.goal, m.input?.goal].filter((id): id is string => !!id)),
       ...jobs.map(j => j.goal),
@@ -223,15 +249,8 @@ export function assistantCore(
           questionTask: job.requests.some(r => r.kind === 'question')
             ? [titles.get(job.goal), priorRequest ? priorAssignment : assignment].filter((text, i, all) => text && text !== job.title && all.indexOf(text) === i)
                 .map(text => text!.length > 180 ? text!.slice(0, 180) + '…' : text).join(' · ') : undefined,
-          canRecheck:
-            job.executionCompleted &&
-            !job.paused &&
-            !job.replacedBy &&
-            !priorRequest &&
-            !job.requests.length &&
-            !!job.run &&
-            job.checkedRun === job.run &&
-            !!reviewableGoal(job) && goals.read(job.goal).delivery !== 'keep',
+          canRecheck: revisions.has(job.id),
+          recheckRevision: revisions.get(job.id),
           model: selection.model,
           requestedModel: binding?.requested,
           verificationModel: verifier?.modelId,
@@ -278,25 +297,27 @@ export function assistantCore(
     requireThat(!job.cleanup || job.cancelled || input.action === 'reply' || (input.action === 'cancel' && job.phase === 'blocked'), '正在核对取消收尾，请先处理原会话。', 409);
     requireThat(!job.discussion || input.action === 'archive', '请在原讨论中处理问题或停止讨论。', 409);
     if (input.action === 'recheck') {
-      const goal = reviewableGoal(job);
       const inbox = store.inbox();
-      requireThat(goal && goal.delivery !== 'keep', '目标或范围已变化，请按最新目标处理。', 409);
-      const peers = store.jobs().filter(j => j.goal === job.goal && !j.archived && !j.cancelled && !j.replacedBy);
-      const receipts = peers.map(j => j.run ? store.receipt(j, j.run) : undefined);
-      requireThat(job.phase === 'blocked' && peers.some(j => j.id === job.id && j.version === job.version) &&
-        !inbox.events.length && !inbox.awaitingRelay && peers.every((j, i) =>
-          ['blocked', 'delivered'].includes(j.phase) && !j.stopping && !j.cleanup && !j.paused &&
-          !j.lifecycle && !j.requests.length && j.conversation && j.run && j.checkedRun === j.run &&
-          goal.workspaceIds?.includes(j.scope) && scopes().includes(j.scope) && boundCompletion(j, receipts[i])),
-        '只能重新复核已确认完成且没有在途操作的阻塞回报。', 409);
-      // Review the complete roster together. These sources permit reading the
-      // original reports only; the model must still establish actual coverage.
-      const sources = completionSources(peers, receipts);
+      const peers = recheckPeers(store.jobs(), job.goal);
+      const review = reviewableGoal(job, peers);
+      requireThat(review && (input.goalRevision === review.goal.revision ||
+        (input.goalRevision === undefined && review.direct)), '目标或范围已变化，请按最新目标处理。', 409);
+      const {goal, receipts, sources} = review;
+      requireThat(peers.some(j => j.id === job.id && j.version === job.version) &&
+        !inbox.events.length && !inbox.awaitingRelay, '只能重新复核已确认完成且没有在途操作的阻塞回报。', 409);
       const conversations = (await connect()).conversations;
       for (const peer of peers) {
         const issue = store.requirementConflict(peer, sources);
         requireThat(!issue, `后续要求尚未核对：${issue?.message} ${issue?.reason}`, 409);
-        const v = await conversations.read(peer.scope, peer.conversation!, {limit: 1, compactTools: true});
+        const v = await conversations.read(peer.scope, peer.conversation!, {
+          limit: peer.releaseEvidence ? reviewPageSize : 1, compactTools: true,
+        });
+        // The harness can release a finished run between an interrupted review
+        // and the click. Adopt only the same snapshot used by whole review.
+        if (v.revision !== peer.revision && onlyReleased(peer, v)) {
+          peer.revision = v.revision;
+          peer.releaseEvidence = undefined;
+        }
         requireThat(v.workspaceId === peer.scope && v.id === peer.conversation && !v.archived &&
           v.revision === peer.revision && v.run?.id === peer.run && v.run?.status === 'completed' && v.run.accepted &&
           !v.requests.length && !v.pendingSend && !v.retainedRuns?.length && !v.stopRequest &&
@@ -305,7 +326,7 @@ export function assistantCore(
       const updates = peers.map((j, i) => ({
         ...j, goalRevision: goal.revision === j.progressRevision ? goal.revision : j.goalRevision,
         recheckRun: j.run, phase: 'checking' as const, failures: 0, checkedRun: undefined,
-        reviewInterrupted: undefined, reviewIssue: undefined, reviewError: undefined, result: receipts[i]!.final,
+        reviewBlockedRun: undefined, reviewInterrupted: undefined, reviewIssue: undefined, reviewError: undefined, result: receipts[i]!.final,
         detail: '已请求重新复核原回报，未重发执行。',
       })).filter((_, i) => peers[i]!.phase === 'blocked');
       requireThat(currentInput() && goals.read(job.goal).revision === goal.revision && peers.every(j => scopes().includes(j.scope)) &&

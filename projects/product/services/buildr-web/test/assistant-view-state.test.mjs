@@ -311,7 +311,12 @@ test('标题行可重新复核时不再单独提示，暂停和独立中断原�
   assert.equal(taskActions(job).recheck, true);
   assert.equal(taskNotice(job), undefined);
   assert.equal(taskNotice({...job, summaryMessage:'m', detail:'已在主聊反馈'}), undefined);
-  assert.equal(taskNotice({...job, reviewInterrupted:true, detail:'复核中断'}).note, '复核中断');
+  for (const patch of [{reviewInterrupted:true}, {reviewIssue:{reason:'未派发'}}, {reviewBlockedRun:'r',run:'r'}]) {
+    assert.equal(taskNotice({...job, ...patch, detail:'原执行已完成，后续需复核'}), undefined);
+  }
+  for (const patch of [{canRecheck:false,reviewInterrupted:true},{executionCompleted:false},{run:'new',reviewBlockedRun:'old'},
+    {phase:'unknown'}, {reviewInterrupted:true,requests:[{}]}])
+    assert.equal(taskNotice({...job, ...patch, detail:'独立异常'}).note, '独立异常');
   assert.equal(taskNotice({...job, paused:true}).actions.resume, true);
   for (const patch of [{paused:true}, {archived:true}, {stopping:true}, {replacedBy:'other'}, {cancelled:true}, {discussion:{}}])
     assert.equal(taskActions({...job,...patch}).recheck, false);

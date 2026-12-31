@@ -1,4 +1,5 @@
-import type { ExecutionReceipt } from '../domain/assistant.ts';
+import { boundCompletion, type ExecutionReceipt } from '../domain/assistant.ts';
+export { boundCompletion } from '../domain/assistant.ts';
 import type { Goals, Job } from './assistant-contract.ts';
 import { requireThat } from './assistant-contract.ts';
 
@@ -18,15 +19,6 @@ export function coversGoal(keys: string[], coverage: unknown, allowOpen = false)
   );
 }
 
-// A completed run is admissible for reconsideration, not by itself proof
-// that the goal is met. Never promote an earlier request or a prior run.
-export function boundCompletion(job: Job, receipt: ExecutionReceipt | undefined): receipt is ExecutionReceipt {
-  return !!receipt && (!job.binding || receipt.modelEvidence?.matches === true) && receipt.status === 'completed' && !!receipt.final.trim() &&
-    receipt.task === job.id && receipt.goal === job.goal && receipt.scope === job.scope &&
-    receipt.conversation === job.conversation && receipt.run === job.run &&
-    !job.priorRequest && receipt.requests.includes(job.request);
-}
-
 export function completionSources(peers: Job[], receipts: (ExecutionReceipt | undefined)[]) {
   const sources = new Set<string>();
   peers.forEach((job, i) => {
@@ -44,6 +36,28 @@ export function reviewedSources(peers: Job[], receipts: (ExecutionReceipt | unde
   if (!keys.length || !coversGoal(keys, coverage, true) || !Array.isArray(coverage)) return new Set<string>();
   const sources = completionSources(peers, receipts);
   return new Set<string>(coverage.filter(item => item.status !== 'open' && sources.has(item.key)).map(item => item.key));
+}
+
+// A follow can repair a *specific* open message handled by another worker.
+// The decision must map the gap to this assignment; an open flag alone is not
+// permission. Keep the key outside reviewedSources, including after a restart.
+export function repairSource(
+  target: Job, peers: Job[], receipts: (ExecutionReceipt | undefined)[], keys: string[],
+  decision: {coverage?: unknown; missingRequired?: unknown; task?: unknown; needsUser?: unknown},
+) {
+  const { coverage, missingRequired } = decision;
+  if (decision.task !== target.id || decision.needsUser || !Array.isArray(missingRequired) || !missingRequired.length ||
+      !missingRequired.every(v => typeof v === 'string' && v.trim()) || !Array.isArray(coverage) ||
+      !coversGoal(keys, coverage, true) || !peers.every((j, i) => boundCompletion(j, receipts[i]))) return;
+  const items = coverage.filter(item => item.repairTask !== undefined);
+  if (items.length !== 1 || items[0].status !== 'open' || items[0].repairTask !== target.id) return;
+  const message: string = items[0].key;
+  const targetReceipt = receipts[peers.indexOf(target)];
+  const owner = peers.find((j, i) => j.goal === target.goal && j.scope === target.scope &&
+    j.sources.includes(message) && receipts[i]!.sources.includes(message));
+  if (owner && target.sources.some(id => targetReceipt?.sources.includes(id) &&
+      coverage.some(item => item.key === id && item.status !== 'superseded')))
+    return { message, owner: owner.id, task: target.id };
 }
 
 // A receipt may settle a factual obstacle, never a choice, approval or acceptance.

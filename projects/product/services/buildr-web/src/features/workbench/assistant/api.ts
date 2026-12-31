@@ -60,6 +60,10 @@ export type Job = {
   paused?: boolean;
   reviewInterrupted?: boolean;
   canRecheck?: boolean;
+  recheckRevision?: number;
+  reviewBlockedRun?: string;
+  run?: string;
+  reviewIssue?: {message?: string; reason: string};
   executionCompleted?: boolean;
   summaryMessage?: string;
   cancelled?: boolean;
@@ -215,7 +219,7 @@ export const phase = (job: Job) =>
               running: '执行中',
               waiting: '等待处理',
               checking: '核对中',
-              blocked: job.reviewInterrupted ? '待重新复核' : job.executionCompleted ? '原执行已完成 · 后续需核对' : '需核对',
+              blocked: job.executionCompleted ? '原执行已完成 · 后续需核对' : job.reviewInterrupted ? '待重新复核' : '需核对',
               unknown: '送达待核对',
               delivered: job.delivery === 'ready' ? '待交付' : '已交付',
               cancelled: '已取消',

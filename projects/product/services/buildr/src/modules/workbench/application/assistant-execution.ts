@@ -2,7 +2,7 @@ import { checkBinding, runModel } from './assistant-model.ts';
 import { discussionTitle } from './assistant-discussion.ts';
 import { idleDeadline } from '../domain/assistant.ts';
 import { afterStop, finishCleanup, holdCleanup } from './assistant-cancel-cleanup.ts';
-import { blocksGoal, reconsider } from '../domain/assistant.ts';
+import { blocksGoal, reconsider, boundCompletion } from '../domain/assistant.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ConversationView } from '@buildr-ai/buildr-harness';
 import type { Job } from './assistant-contract.ts';
@@ -32,7 +32,7 @@ function observe(job: Job, view: ConversationView) {
   if (job.run !== view.run?.id) {
     job.runRequests = undefined;
     job.acceptedAction = undefined;
-    job.recheckRun = undefined;
+    job.recheckRun = job.reviewBlockedRun = undefined;
     job.reviewBasis = job.reviewIssue = job.reviewInterrupted = undefined;
     job.missingSince = undefined;
     job.result = undefined;
@@ -142,7 +142,18 @@ async function reconcile(host: Host, job: Job) {
 }
 function reviewChange(host: Host, job: Job, roster?: Map<string, Job>): Job['reviewIssue'] {
   const basis = job.reviewBasis;
-  const issue = host.store.requirementConflict(job, new Set(basis?.covered ?? job.lifecycle?.coveredSources));
+  const repair = basis?.repair;
+  if (repair) {
+    const owner = repair.owner === job.id ? job : host.store.get(repair.owner);
+    const prior = (j: Job) => j === job ? { ...j, request: job.priorRequest!, priorRequest: undefined } : j;
+    const receipt = owner.run ? host.store.receipt(owner, owner.run) : undefined;
+    if (repair.request !== job.request || repair.task !== job.id || !job.priorRequest || !job.run || job.lifecycle ||
+        !basis?.peers.some(p => p.id === owner.id) || owner.goal !== job.goal || owner.scope !== job.scope ||
+        !boundCompletion(prior(job), host.store.receipt(job, job.run)) || !boundCompletion(prior(owner), receipt) ||
+        !owner.sources.includes(repair.message) || !receipt.sources.includes(repair.message))
+      return { message: repair.message, reason: '补办要求与原回执的绑定已变化' };
+  }
+  const issue = host.store.requirementConflict(job, new Set(basis?.covered ?? job.lifecycle?.coveredSources), repair?.message);
   if (issue || !basis) return issue;
   if (basis.progression.some(p => host.goals.readProgression(p.scope).revision !== p.revision))
     return {reason: '工作空间推进要求已变化'};
@@ -178,7 +189,9 @@ async function send(host: Host, job: Job) {
     job.reviewIssue = issue;
     report(store, job, `${issue.reason}，旧决定未派发。`);
   }
-  if (job.reviewBasis && current && (current.revision !== job.revision || active(current) || current.run?.id !== job.run))
+  if (job.reviewBasis && current && (current.revision !== job.revision || active(current) || current.run?.id !== job.run ||
+      (job.reviewBasis.repair && (current.archived || current.stopRequest || !current.run?.accepted ||
+        current.run.status !== 'completed' || current.retainedRuns?.length))))
     return stale({reason: '复核后原执行已变化，未发送旧补办决定。'});
   if (current) {
     if (job.cleanup) requireThat(!active(current) && current.revision === job.revision, '清理前原会话已变化。',409);
@@ -316,7 +329,8 @@ async function send(host: Host, job: Job) {
         const view = await c.read(other.scope, other.conversation, {limit: 1, compactTools: true});
         if (view.id !== other.conversation || view.workspaceId !== other.scope || view.revision !== peer.revision ||
             view.run?.id !== peer.run || view.run?.status !== 'completed' || !view.run.accepted ||
-            view.requests.length || view.pendingSend || view.archived || active(view)) {
+            view.requests.length || view.pendingSend || view.archived || active(view) ||
+            (job.reviewBasis.repair && (view.stopRequest || view.retainedRuns?.length))) {
           job.phase = 'queued'; // still before the send boundary
           return stale({reason: `关联分工 ${peer.id} 的执行现场已变化`});
         }

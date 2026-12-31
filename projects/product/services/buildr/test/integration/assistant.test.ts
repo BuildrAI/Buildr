@@ -5568,15 +5568,17 @@ register('V2 多任务静置到期在重启后自动唤醒，不依赖查看或�
 
 // Later goal-wide messages, including a read-only assignment with no
 // instructionGoal, belong to the search worker, not the discussion worker.
-async function reviewSiblings(t: TestContext, instruction = true) {
+async function reviewSiblings(t: TestContext, instruction = true, newer = false, readOnly = false) {
   const f = fixture(t);
   const { app, input, action, controls, steps, views } = f;
   const first = input('优化讨论界面');
   app.accept(first);
   await steps(2);
   const discussion = app.view().jobs[0]!;
+  if (newer) f.goals.update(discussion.goal, {expectedRevision: discussion.goalRevision, nextStep: '追加核查'});
   const later = { ...input('核查搜索统计', []), routing: 'task' as const };
-  controls.actions = [{ ...action(), goal: discussion.goal, brief: '只核查搜索统计' }];
+  if (readOnly) controls.chat = JSON.stringify({text:'只查原因',needsDecision:true,reviewOnly:true});
+  controls.actions = [{ ...action(), kind:readOnly?'review':'new', goal: discussion.goal, brief: '只核查搜索统计' }];
   controls.ids = instruction ? [later.id] : [];
   app.accept(later);
   await steps(2);
@@ -5589,6 +5591,7 @@ async function reviewSiblings(t: TestContext, instruction = true) {
   const store = assistantStore(() => f.root);
   assert.equal(store.get(search.id).phase, 'delivered');
   assert.equal(!!store.events([later.id])[0]!.input!.instructionGoal, instruction);
+  if (readOnly) assert.equal(store.events([later.id])[0]!.reviewOnly,true);
   complete(discussion.conversation!);
   return { ...f, first, later, discussion, search, store };
 }
@@ -5606,7 +5609,9 @@ for (const mode of ['ready', 'follow', 'withdraw', 'changed', 'finish', 'peer-ch
       assert.equal(store.get(discussion.id).phase, 'checking');
       await steps(4);
       assert.equal(store.get(discussion.id).reviewIssue?.message, later.id);
-      assert.equal(store.get(discussion.id).reviewInterrupted, true);
+      assert.equal(store.get(discussion.id).reviewInterrupted, undefined);
+      assert.equal(store.get(discussion.id).reviewBlockedRun, discussion.run);
+      assert.equal(app.view().jobs.find(j => j.id === discussion.id)!.executionCompleted, true);
       assert.equal(calls.length, 2);
       return;
     }
@@ -5832,4 +5837,134 @@ for (const stale of [false,true]) test(`按分工选模：同名来源优先原�
   if (stale) { msg.executor.model=model.id; model.enabled=false; }
   app.accept(msg); await steps(2);
   assert.deepEqual(calls.map(c=>c.modelAccountId),stale?[]:['a']);
+});
+
+for (const mode of ['follow','recheck','unbound','readonly','wrong','withdraw','changed','decision','empty','unsafe'] as const)
+  test(`混合追加消息仅补对应原分工的缺口：${mode}`, async t => {
+    const {app, steps, controls, calls, goals, store, discussion, search, later, input, views, open} = await reviewSiblings(t,true,false,mode==='readonly');
+    if (mode === 'recheck') {
+      controls.review = {verdict:'wait', summary:'核查完成，界面仍有缺口'};
+      await steps(4);
+      const job = store.get(discussion.id);
+      await app.control({action:'recheck', id:job.id, version:job.version});
+    }
+    controls.review = {verdict:'follow', task:discussion.id, brief:'仅修复展示', safe:mode !== 'unsafe',
+      needsUser: mode === 'decision', missingRequired:mode === 'empty' ? [] : ['展示未修正']};
+    controls.coverage = (data: any) => data.coverageKeys.map((key: string) => {
+      const message = data.original.find((m: any) => m.id === later.id);
+      return key === (message.coverageKey ?? message.id)
+        ? {key, status:'open', basis:'调查已有结论，尚缺展示修复',
+          repairTask:mode === 'unbound' ? undefined : mode === 'wrong' ? search.id : discussion.id}
+        : {key, status:'met', basis:'已有回执'};
+    });
+    await steps(1);
+    for (let n = 0; n < 3 && store.get(discussion.id).phase === 'checking'; n++) await steps(1);
+    const queued = store.get(discussion.id);
+    if (['unbound','readonly','wrong','decision','empty','unsafe'].includes(mode)) {
+      assert.equal(queued.phase,'blocked');
+      assert.equal(queued.reviewBlockedRun,discussion.run);
+      assert.equal(calls.length,2);
+      return;
+    }
+    assert.equal(queued.phase,'queued',queued.detail);
+    assert.equal(queued.reviewBasis?.repair?.message,later.id);
+    assert.equal(queued.reviewBasis?.covered.includes(later.id),false);
+    assert.equal(store.requirementConflict(queued,new Set(queued.reviewBasis?.covered))?.message,later.id);
+    const resumed = open();
+    if (mode === 'changed') views.get(search.conversation!).revision = randomUUID();
+    if (mode === 'withdraw') resumed.accept({...input('不再改界面'), task:discussion.id,goal:discussion.goal,
+      goalRevision:goals.read(discussion.goal).revision});
+    if (mode !== 'withdraw') await resumed.step();
+    if (mode === 'withdraw' || mode === 'changed') {
+      assert.equal(calls.length,2);
+      assert.equal(store.get(discussion.id).phase,'checking');
+      assert.equal(store.get(discussion.id).reviewBasis,undefined);
+      return;
+    }
+    assert.equal(calls.length,3);
+    assert.ok(calls[2].text.includes(later.text));
+    assert.equal(store.get(search.id).run,search.run);
+    assert.equal(store.get(discussion.id).reviewBasis,undefined);
+    controls.review={verdict:'deliver',retention:'ready',missingRequired:[],notify:false};
+    controls.coverage=undefined;
+    for (let i=0;i<5;i++) await resumed.step();
+    assert.equal(goals.read(discussion.goal).delivery,'ready');
+    assert.equal(calls.length,3);
+  });
+
+test('旧分工由同目标新版已完成来源恢复复核，过期按钮和未复核范围变更不可用', async t => {
+  const {app, steps, controls, calls, goals, store, discussion, search} = await reviewSiblings(t, true, true);
+  assert.ok(search.goalRevision > discussion.goalRevision);
+  controls.review = {verdict:'wait', summary:'原回执待核对'};
+  await steps(4);
+  const row = () => app.view().jobs.find(j => j.id === discussion.id)!;
+  const blocked = row();
+  assert.equal(blocked.executionCompleted,true);
+  assert.equal(blocked.canRecheck,true);
+  assert.equal(blocked.recheckRevision,search.goalRevision);
+  const req = {action:'recheck' as const, id:blocked.id, version:blocked.version, goalRevision:blocked.recheckRevision};
+  await assert.rejects(app.control({...req, goalRevision:undefined}), /目标或范围已变化/);
+  goals.update(discussion.goal, {expectedRevision:search.goalRevision, progress:'保留用户进展'});
+  await assert.rejects(app.control(req), /目标或范围已变化/);
+  assert.equal(store.get(blocked.id).version,blocked.version);
+  await app.control({...req, goalRevision:row().recheckRevision});
+  controls.review = {verdict:'deliver', retention:'ready', missingRequired:[], notify:false};
+  await steps(5);
+  assert.equal(goals.read(discussion.goal).delivery,'ready');
+  assert.equal(store.get(blocked.id).run,blocked.run);
+  assert.equal(store.get(blocked.id).reviewBlockedRun,undefined);
+  assert.equal(calls.length,2);
+});
+
+test('后续复核未能派发不把已交付分工降级，复核不循环', async t => {
+  const {app,input,action,controls,steps,views,calls,root} = fixture(t);
+  app.accept(input('移除横条'));
+  await steps(2);
+  const prior = app.view().jobs[0]!;
+  const done = (id:string) => Object.assign(views.get(id),{revision:randomUUID()}).run.status='completed';
+  done(prior.conversation!);
+  controls.review = {verdict:'deliver',retention:'ready',missingRequired:[],notify:false};
+  await steps(5);
+  const store=assistantStore(()=>root);
+  assert.equal(store.get(prior.id).phase,'delivered');
+  const later = {...input('顶部提示仍在，并调查原因',[]),routing:'task' as const};
+  controls.actions = [{...action(),goal:prior.goal,brief:'仅调查原因'}];
+  controls.ids=[later.id];
+  app.accept(later);
+  await steps(2);
+  const peer=app.view().jobs.find(j=>j.id!==prior.id)!;
+  done(peer.conversation!);
+  controls.review={verdict:'follow',task:prior.id,brief:'只改提示',missingRequired:['提示仍在']};
+  controls.coverage=(data:any)=>data.coverageKeys.map((key:string)=>({key,status:key===later.id?'open':'met',basis:'尚需核对'}));
+  await steps(7);
+  assert.equal(store.get(prior.id).phase,'delivered');
+  assert.equal(store.get(prior.id).run,prior.run);
+  assert.equal(store.get(peer.id).reviewBlockedRun,peer.run);
+  assert.equal(store.get(peer.id).reviewIssue?.message,later.id);
+  assert.equal(calls.length,2);
+});
+
+for (const modified of [false,true]) test(`中断后重审仅接受资源释放等价变化：${modified}`, async t => {
+  const {app, input, steps, views, controls, calls,root} = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const [v]=views.values();
+  v.run.status='completed'; v.revision=randomUUID();
+  controls.onReview=()=>{throw Object.assign(new Error('中断'),{name:'TimeoutError'});};
+  await steps(3);
+  const before=app.view().jobs[0]!;
+  assert.equal(before.canRecheck,true);
+  assert.ok(assistantStore(()=>root).get(before.id).releaseEvidence);
+  v.run.resourcesReleased=true;v.revision=randomUUID();v.updatedAt=new Date().toISOString();
+  if(modified)v.entries.push({sequence:2,role:'user',kind:'message',text:'先停下'});
+  const act=app.control({id:before.id,version:before.version,goalRevision:before.recheckRevision,action:'recheck'});
+  if(modified){
+    await assert.rejects(act,/变化/);
+    assert.equal(app.view().jobs[0]!.version,before.version);
+  }else{
+    await act;
+    const after=app.view().jobs[0]!;
+    assert.equal(after.phase,'checking');assert.equal(after.run,before.run);assert.equal(after.revision,v.revision);
+  }
+  assert.equal(calls.length,1);
 });

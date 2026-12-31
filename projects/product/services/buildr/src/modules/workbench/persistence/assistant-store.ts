@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Event, Input, Job, ExecutionReceipt } from '../domain/assistant.ts';
-import { retention, type Metric, isGoalHint, reconsider, requireThat } from '../domain/assistant.ts';
+import { boundCompletion, retention, type Metric, isGoalHint, reconsider, requireThat } from '../domain/assistant.ts';
 
 type SessionWindow = NonNullable<import('../domain/assistant.ts').Usage['sessionWindow']>;
 type CacheSnapshot = { input: number; cached: number } | null;
@@ -144,7 +144,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     requireThat(result.changes, '执行任务已变化，请重新核对。', 409);
     db.prepare('DELETE FROM goal_turns WHERE task=? AND version<=?').run(job.id, job.version);
   }
-  function requirementConflict(job: Job, covered?: ReadonlySet<string>): Job['reviewIssue'] {
+  function requirementConflict(job: Job, covered?: ReadonlySet<string>, repairMessage?: string): Job['reviewIssue'] {
     if (!job.sources.length) return;
     return use(false, db => {
       const anchor = job.sources.at(-1)!;
@@ -165,7 +165,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         const owner = input.instructionGoal ?? goal ?? input.goal;
         if (owner && owner !== job.goal) continue;
         if (!owner && (input.catalog || !input.scopes.includes(job.scope))) continue;
-        if (!row.pending && goal === job.goal && covered?.has(message)) continue;
+        if (!row.pending && goal === job.goal && (covered?.has(message) || message === repairMessage)) continue;
         return { message, reason: row.pending ? '新消息尚未处理' : owner ? '目标要求缺少有效覆盖依据' : '工作空间要求尚未确定归属' };
       }
     });
@@ -473,13 +473,12 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         return {
           messages: messages.filter(m=>m.role!=='assistant' || m.visible!==false),
           earlier: rows.length > 100,
-          jobs: jobs(db).map(job => ({
-            ...job,
-            executionCompleted: job.phase === 'blocked' && !!job.run && job.checkedRun === job.run &&
-              !job.priorRequest && hasReceipts(db) && !!db.prepare(`SELECT 1 FROM assistant_receipts
-                WHERE task=? AND conversation=? AND run=? AND json_extract(body,'$.status')='completed'
-                AND length(trim(json_extract(body,'$.final')))>0`).get(job.id, job.conversation ?? '', job.run),
-          })),
+          jobs: jobs(db).map(job => {
+            const row = job.phase === 'blocked' && job.run && job.checkedRun === job.run && hasReceipts(db) &&
+              db.prepare('SELECT body FROM assistant_receipts WHERE task=? AND conversation=? AND run=?')
+                .get(job.id, job.conversation ?? '', job.run);
+            return { ...job, executionCompleted: !!row && boundCompletion(job, decode<ExecutionReceipt>(row)) };
+          }),
           thinking: unanswered(db),
           pending: Number(db.prepare('SELECT count(*) AS n FROM messages WHERE pending=1').get()!.n),
         };
@@ -538,6 +537,13 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         requireThat(markdown, '未找到这条交办的讨论原文。', 404);
         return { markdown };
       });
+    },
+    // Look for a committed, later source without loading unrelated messages or attachments.
+    laterSource(goal: string, anchor: string, ids: string[]) {
+      return use(false, db => !!db.prepare(`SELECT 1 FROM messages
+        WHERE seq>(SELECT seq FROM messages WHERE id=?) AND pending=0 AND digest IS NOT NULL
+          AND id IN (SELECT value FROM json_each(?)) AND json_extract(body,'$.goal')=? LIMIT 1`)
+        .get(anchor, JSON.stringify(ids), goal));
     },
     events(ids: string[]) {
       return use(false, (db) =>

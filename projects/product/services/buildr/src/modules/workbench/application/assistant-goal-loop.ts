@@ -19,6 +19,7 @@ import {
   archiveChecks,
   coversGoal,
   reviewedSources,
+  repairSource,
   boundCompletion,
   reviewBlocker,
   buildLifecycleUpdates,
@@ -72,6 +73,7 @@ summary 是完整工作台记录，不是主聊增量。feedback 是本轮已发
 const taskRules = `本次仅复核 focus 指定任务的分工，不是验收整个目标。siblings 只供辨认依赖，不能操作。独立结果充分就 deliver，及时向主聊反馈用户所求的结论、建议和理由，不等无关实施或验证。只求建议时，未采纳或未实施不是缺口，不据此补办。仅内部中间证据无须单独答复时可加 notify:false。须人决定或确实受阻才 wait。若必须等另一在途任务的新证据或复核结论，返回 verdict:"defer"、dependsOn:对应任务ID 和 summary:依赖原因，不向用户提问。已取回的依赖见 dependency。`;
 const blockerRules = `- 整体复核时对照 attention 与最新要求逐项重看。普通续办也要核对旧阻塞。仅原需决策完全属于外部事实、当前执行回执证明已解除时附 resolvedBlocker:{"kind":"external","revision":当前版本数字,"quote":"证明解除的本轮回执逐字原文"}。若仍需用户作出新的决定，同时填 needsUser:true、verdict:wait，并在 resolvedBlocker 内加 nextQuestion（只写现在需要用户回答的具体问题）。仅缺其他证据且无新决定时填 needsUser:false 并列明 missingRequired。人工决定、审批、验收和无关补充不得凭回报解除。`;
 const goalRules = `补充不撤销旧要求。逐项对照原话、持续要求及直接介入，用户否定过的成果须有后续针对性证据或用户明确改变要求。不要把可选建议当授权，也不要把未批准方案当作问题已解决。整体体验被否定后只改文字不代表整体达成；仍可安全推进则补办，需体验则交付预览并保留待验收。
+仅在普通整体复核确认某条追加消息仍有明确缺口、原授权允许对应原分工安全补办时，返回 follow、safe:true、task、非空 missingRequired 和仅限缺口的 brief，并在对应的唯一 open 消息 coverage 项上附 repairTask（与 task 同一原任务 ID）。例如调查已解释但修复未完成，指向原实施任务，不重做调查。reviewOnly 消息仅可接续只读分工。不得将更正、撤回、待确认或无关要求作为补办许可。不确定则 wait。
 已有其他任务完成且不影响本项的要求不重复补办。按新更正或撤回调整，不能仅凭来源出现在回执就判为完成。重审只可 follow 有明确缺口的原分工，列明 missingRequired 和对应 open 项，不再整批发收尾。整体复核选择 deliver、finish、archive 或任何补办时必须附 coverage:[{"key":"coverageKeys 中的原值","status":"met|superseded|open","basis":"针对该项的实际成果及验证，或用户明确替代依据，或具体缺口"}]，每个键恰好一次（消息 ID 对应 original，数组从 0 开始）。同一来源有任一有效要求未满足即 open，不能收尾归档。formalTasks 表示本次执行关联的工程任务，核对其与实施回报的对应关系；后续明确的实施要求可取代早期仅调查限制，保留未被取代的要求。工程回执不能单独证明原要求；需预览则 deliver 且 retention:acceptance，不设 archiveReady。本次综合核对全部分工及共同结果。已单项反馈的内容见 feedback，仍需核验整体一致性和缺口。withdrawn 为取消或已归档的分工，不能据此推断原要求已满足。wait 时若仅一项需要人决定，task 指明该项。`;
 
 // Keep the existing single reviewer for a complete set. Otherwise review only the
@@ -174,12 +176,16 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const verified = receiptsFor(reported).concat(cited);
     const quotes = !deliver && reply && raw ? mentionedResults(raw, reply.text, peers) : undefined;
     const explained = quotes ? peers.filter(j => quotes.has(j.id)) : [affected];
-    const reviewed = deliver || lifecycle ? peers : peers.filter(j => j === affected || j.recheckRun);
+    // A rejected dispatch is a review result. Do not demote an already
+    // delivered sibling or leave the actual reviewer spinning in checking.
+    const reviewer = !deliver && affected.phase === 'delivered' ? leader : affected;
+    const reviewed = deliver || lifecycle ? peers : peers.filter(j => j === reviewer || j.recheckRun);
     const changes = reviewed.map((j) => ({
       ...j,
       lifecycle: undefined,
       waitingFor: undefined,
-      reviewInterrupted: interrupted || !!conflict || undefined,
+      reviewBlockedRun: !deliver && boundCompletion(j, getReceipt(j)) ? j.run : undefined,
+      reviewInterrupted: interrupted || undefined,
       reviewIssue: conflict,
       reviewBasis: deliver && !partial ? basisFor(j) : undefined,
       recheckRun: undefined,
@@ -403,7 +409,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     progress: goal.progress,
     attention: goal.attention,
     instructions,
-    original: messages.map(m => ({...messageFacts(m), coverageKey: messageKeys.get(m.id)})),
+    original: messages.map(m => ({...messageFacts(m), reviewOnly: m.reviewOnly, coverageKey: messageKeys.get(m.id)})),
     workspaceNames: catalog,
 
     previousReceipts: prior,
@@ -421,6 +427,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       interventions: j.interventions,
       recheckRun: j.recheckRun,
       reviewIssue: j.reviewIssue,
+      executionCompleted: (j.run && j.reviewBlockedRun === j.run && boundCompletion(j, receipts[i])) || undefined,
       acceptedAction: j.acceptedAction,
       ...(j.verifier && {verificationModel: j.verifier.modelId, needsVerification: needsVerification(j)}),
       verifies: j.verifies,
@@ -846,11 +853,11 @@ ${progressionRules}
       const facts = `「${affected.title}」原执行已完成。后续未派发：${reason}\n原执行回报：${result.slice(0, 500)}${result.length > 500 ? '…（完整回报见任务对话）' : ''}`;
       return report(false, facts, reason);
     };
-    const pendingReason = (targets = peers) => {
+    const pendingReason = (targets = peers, repairMessage?: string) => {
       const waiting = peers.find(j => j.requests.length);
       if (waiting) return `请先答复「${waiting.title}」执行对话中的请求。`;
       for (const job of targets) {
-        conflict = store.requirementConflict(job, covered);
+        conflict = store.requirementConflict(job, covered, repairMessage);
         if (conflict) return `「${job.title}」收到后续要求：${conflict.reason}（消息 ${conflict.message}）。`;
       }
     };
@@ -1164,14 +1171,25 @@ ${progressionRules}
       goal.delivery!=='keep' && goals.reviewableDecision(goal.id,goal.revision) &&
       decision.internalOnly===true && !decision.needsUser && verdict==='follow' && decision.authorizedCheck===true;
     if (goal.attention && !acceptanceCheck && !internalCheck) return await rejected('目标仍有待处理事项，未继续补办。');
-    const reason = pendingReason([target]);
+    const repair = !partial && !lifecycle && !management && verdict === 'follow' && goal.delivery !== 'keep' &&
+      messages.length === ids.length ? repairSource(target, peers, receipts, coverageKeys, decision) : undefined;
+    const sourceEvent = repair && messages.find(m => m.id === repair.message);
+    const input = sourceEvent?.input;
+    const repairing = repair && sourceEvent?.goal === target.goal &&
+      (!sourceEvent.reviewOnly || target.review) && input?.mode === 'auto' &&
+      !input.task && !input.previousTasks && (!input.instructionGoal || input.instructionGoal === target.goal) &&
+      input.scopes.includes(target.scope) ? repair : undefined;
+    const reason = pendingReason([target], repairing?.message);
     if (reason) return await blockedNext(reason);
+    if (verdict === 'follow' && (decision.needsUser || (Array.isArray(decision.coverage) &&
+        decision.coverage.some((item: any) => item?.repairTask !== undefined) && !repairing)))
+      return await rejected('补办缺口与原任务不匹配或仍需用户决定。');
     if (receipts.some((r) => r?.status !== 'completed' || !r.final.trim()))
       return await rejected('存在未确认完成的执行回报。');
     if (rechecking) {
       const gaps = decision.missingRequired;
       const open = coversGoal(coverageKeys, decision.coverage, true) && decision.coverage.some((item: any) =>
-        item.status === 'open' && (target.sources.includes(item.key) || item.key === 'expected' ||
+        item.status === 'open' && (item.key === repairing?.message || target.sources.includes(item.key) || item.key === 'expected' ||
           item.key === `progression[${progression.findIndex(p => p.scope === target.scope)}]` ||
           item.key.startsWith(`tasks[${peers.indexOf(target)}].`)));
       if (partial || verdict !== 'follow' || peers.some(j => j.recheckRun && j.recheckRun !== j.run) ||
@@ -1190,6 +1208,7 @@ ${progressionRules}
     const review = target.review || verdict === 'review';
     const fresh = verdict !== 'follow';
     const original = fresh ? store.events(target.sources).map((e) => e.text) : [];
+    if (repairing && sourceEvent) original.push(sourceEvent.text);
     const promptText = buildFollowDispatchPrompt({
       supplement: goals.readProgression(scope).supplement,
       instruction: archiving ? `归档复核不授予工程权限。${acceptanceCheck || internalCheck || lifecycle?.evidenceGap ? '仅只读核实事实，不代替用户验收或批准，不变更成果、不删除资源。若仅有可回收诊断，说明归属、风险及是否有真实待决，不要求用户选择。' : '仅核实当前现场和原授权内可确认安全的常规事项，不丢弃成果。'}需取舍时报告具体位置、独有内容与风险，等待决定。\n${brief}` : brief,
@@ -1226,6 +1245,8 @@ ${progressionRules}
         : target),
       reviewBasis: basisFor(target),
       reviewIssue: undefined,
+      reviewBlockedRun: undefined,
+      reviewInterrupted: undefined,
       title: fresh ? executionTitle(undefined, brief, goal.title) : target.title,
       assignment: brief,
       scope,
@@ -1249,6 +1270,7 @@ ${progressionRules}
       detail: '已排队，等待执行对话受理。',
       acceptedAction: undefined,
     };
+    if (repairing) next.reviewBasis!.repair = { ...repairing, request: next.request };
     if (!fresh) {
       if (lifecycle) next.lifecycle = { ...lifecycle, request: next.request, run: undefined };
       next.priorRequest = target.request;
@@ -1258,7 +1280,7 @@ ${progressionRules}
     const updates: Job[] = [next];
     // The reviewed gap can belong to a different original assignment. Keep
     // the other reports, but do not schedule a second review while it runs.
-    for (const peer of peers) if (peer !== target && peer.recheckRun) updates.push({
+    for (const peer of peers) if (peer !== target && (peer.recheckRun || (repairing && peer.phase === 'checking'))) updates.push({
       ...peer, phase: 'delivered', checkedRun: peer.run, taskDelivery: {run: peer.run!}, recheckRun: undefined,
       detail: '原执行已完成，等待关联分工补齐缺口。',
     });

@@ -220,11 +220,15 @@ export function goalJobs(jobs: Job[], goal: string) {
 
 function hasReviewReply(job: Job) {
   return job.phase === 'blocked' && !!job.executionCompleted && !!job.summaryMessage &&
-    !!job.conversation && !job.reviewInterrupted && !job.paused && !job.stopping && !job.archived;
+    !!job.conversation && !job.reviewInterrupted && !job.reviewIssue && !job.paused && !job.stopping && !job.archived;
 }
 
 export function taskNotice(job: Job) {
   const actions = taskActions(job);
+  // The heading already owns the action and the review explanation. Do
+  // not filter unrelated alerts by text (including unknown send results).
+  if (actions.recheck && job.phase === 'blocked' && job.executionCompleted && !job.requests.length &&
+      (job.reviewInterrupted || job.reviewIssue || (job.run && job.reviewBlockedRun === job.run))) return;
   const note = job.conversation && taskNote(job);
   const paused = job.paused && !job.archived && !job.cancelled && !job.stopping;
   const completed = job.executionCompleted && !job.archived && !hasReviewReply(job) && !actions.recheck;

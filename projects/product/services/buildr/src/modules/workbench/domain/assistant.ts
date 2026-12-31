@@ -127,6 +127,15 @@ export type ExecutionReceipt = {
   files: string[];
 };
 
+// A completed run is admissible for reconsideration, not by itself proof
+// that the goal is met. Never promote an earlier request or a prior run.
+export function boundCompletion(job: Job, receipt: ExecutionReceipt | undefined): receipt is ExecutionReceipt {
+  return !!receipt && (!job.binding || receipt.modelEvidence?.matches === true) && receipt.status === 'completed' && !!receipt.final.trim() &&
+    receipt.task === job.id && receipt.goal === job.goal && receipt.scope === job.scope &&
+    receipt.conversation === job.conversation && receipt.run === job.run &&
+    !job.priorRequest && receipt.requests.includes(job.request);
+}
+
 export type Job = {
   binding?: ModelBinding;
   verifier?: ModelBinding;
@@ -140,10 +149,14 @@ export type Job = {
   replacedBy?: string;
   goalSummary?: string;
   reviewInterrupted?: boolean;
+  // This is a review outcome, not a change to the bound execution receipt.
+  reviewBlockedRun?: string;
   reviewIssue?: { message?: string; reason: string };
   // Only valid for the queued action or the unrecorded delivery it accompanies.
   reviewBasis?: {
     covered: string[];
+    // One pending follow only. Never used by delivery, archive or another task.
+    repair?: { message: string; owner: string; task: string; request: string };
     progression: {scope: string; revision: number}[];
     peers: Pick<Job, 'id' | 'run' | 'revision' | 'request'>[];
     attempts: number;

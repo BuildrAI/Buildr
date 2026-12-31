@@ -226,6 +226,9 @@ export function buildFollowDispatchPrompt(input: {
       ]) + '\n\n' + progressionPrompt(input.supplement ?? ''),
     });
   } else {
+    if (input.original.length) sections.push({
+      title: '补办来源（仅补明确缺口，遵循最新更正和撤回，不增加授权）', content: formatList(input.original),
+    });
     sections.push({
       title: '本轮边界',
       content: [
