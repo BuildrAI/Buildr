@@ -6,7 +6,7 @@ import type { DiscussionEntry } from './DiscussionDialog';
 import { DiscussionLabel } from './DiscussionLabel';
 import { assistantInitial, byHandoff, type DiscussionRow, sidebarDisclosure } from './assistant-view-state';
 import { advance, type Progress } from './bot-unread';
-import { useCallback, createContext, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, createContext, useContext, useId, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App, Button, Input, Modal } from 'antd';
 import { RightOutlined, RobotOutlined, PlusOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import './bot-list.css';
@@ -189,13 +189,14 @@ async function readBots(signal?: AbortSignal) {
   return result;
 }
 export function BotPicker({
-  compact = false, active, selected, currentDiscussions, navigate,
+  compact = false, grouped, active, selected, currentDiscussions, navigate,
   name,
   waiting,
   open,
   onArchived,
 }: {
   compact?: boolean;
+  grouped: boolean;
   selected?: string;
   currentDiscussions?: (DiscussionRow & {job: Job})[];
   onArchived(id: string): void;
@@ -209,6 +210,9 @@ export function BotPicker({
   const { id, select, setDialog, retire } = bot;
   const [pending,setPending] = useState<string[]>([]);
   const { order, reorder, disclosure, discussions, setDiscussions, ids, setIds, blocked, dots, observe, reading } = useContext(DirectoryContext)!;
+  const rowsId = useId();
+  const group = grouped && !compact ? disclosure('assistants') : undefined;
+  const collapsed = group?.expanded === false;
   const { message } = App.useApp();
   const [mounted] = useState(() => Date.now());
   const [draft, edit] = useState<string | null>(null);
@@ -254,13 +258,13 @@ export function BotPicker({
   }, [revision, setIds, observe, setDiscussions, retire]);
   useEffect(() => {
     const row = current.current;
-    if (row?.parentElement) {
+    if (!collapsed && row?.parentElement) {
       const list = row.closest<HTMLElement>('.bot-directory-rows, .bot-shortcuts');
       if (!list) return;
       if (row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)
         list.scrollTop = row.offsetTop;
     }
-  }, [id, active, ids.length, compact]);
+  }, [id, active, ids.length, compact, collapsed]);
   function enter(key: string, task?: string, entry?: DiscussionEntry) {
     if (blocked && key !== id) return;
     open();
@@ -325,7 +329,14 @@ export function BotPicker({
   return (
     <nav className="bot-directory" aria-label="助手列表">
       <div className="ac-history-groups-heading">
-        <strong>助手</strong>
+        {group ? <button type="button" className="bot-directory-disclosure" aria-expanded={group.expanded}
+          aria-controls={rowsId} onClick={group.toggle}>
+          助手
+          {collapsed && (waiting > 0 || rows.some(row => row.since !== undefined)) &&
+            <span role="img" className="bot-directory-dot" data-pending={waiting > 0}
+              aria-label={waiting > 0 ? `${waiting} 待处理` : '有新消息'} />}
+          <RightOutlined aria-hidden="true"/>
+        </button> : <strong>助手</strong>}
         {loaded && failures >= 3 && (
           <Button type="text" size="small" className="bot-directory-retry"
             title="助手列表同步失败，点击重试" aria-label="助手列表同步失败，点击重试"
@@ -341,7 +352,7 @@ export function BotPicker({
           onClick={() => edit('')}
         />
       </div>
-      <div className="bot-directory-rows">
+      <div className="bot-directory-rows" id={rowsId} inert={collapsed} aria-hidden={collapsed}>
         {loaded && !rows.length && <Button type="link" disabled={blocked||busy} onClick={()=>edit('')}>创建助手</Button>}
         {pending.map(id=><DeleteAssistant key={id} id={id} resume name={botLabel(id)} retire={item=>{retire(item);refresh(n=>n+1);}}/>)}
         {rows.map(({ key, title, since }) => {

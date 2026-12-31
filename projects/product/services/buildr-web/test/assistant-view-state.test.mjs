@@ -237,7 +237,7 @@ test('侧栏切换讨论与右栏的任务选择相互独立', () => {
   assert.equal(sidebarSelection(next).taskId,'old');
 });
 
-test('普通对话和各助手折叠互不干扰，刷新按配置恢复，禁用存储仍可操作', t => {
+test('助手组、各助手和普通对话折叠互不干扰，刷新按配置恢复，禁用存储仍可操作', t => {
   const saved = new Map();
   const previous = Object.getOwnPropertyDescriptor(globalThis,'localStorage');
   t.after(() => previous ? Object.defineProperty(globalThis,'localStorage',previous) : delete globalThis.localStorage);
@@ -245,8 +245,14 @@ test('普通对话和各助手折叠互不干扰，刷新按配置恢复，禁�
   let choices = new Map();
   const section = (id,profile='dev') => sidebarDisclosure(profile,id,choices,update => { choices=update(choices); });
   section('bot:a').toggle();
+  assert.equal(section('assistants').expanded,true);
+  section('assistants').toggle();
+  assert.equal(section('history').expanded,true);
   section('history').toggle();
   choices = new Map();
+  assert.equal(section('assistants').expanded,false);
+  assert.equal(section('assistants','other').expanded,true);
+  section('assistants').toggle();
   assert.equal(section('history').expanded,false);
   assert.equal(section('bot:a').expanded,false);
   assert.equal(section('bot:b').expanded,true);

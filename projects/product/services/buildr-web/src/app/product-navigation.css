@@ -111,6 +111,8 @@
 .has-product-navigation .development-shell-body :is(.bot-bar, .ac-thread-header, .harness-workspace-bar) :is(button, a, input, [role=button], [role=tab], .ac-thread-heading) { -webkit-app-region: no-drag; }
 
 .ac-product-navigation {
+  --nav-accent: var(--cindy-workspace-accent, #007566);
+  --nav-selection: var(--soft-primary-bg, #e3eee9);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -136,27 +138,64 @@
   background: transparent;
 }
 .ac-product-navigation .anticon { font-size: var(--icon-size-regular); }
-/* The disclosure uses text feedback; conversation titles share their row's hover. */
-.ac-product-navigation button:hover:where(:not(.ac-history-toggle, .ac-history-row-open)) { background-color: color-mix(in srgb, var(--soft-ink) 6%, transparent); }
+/* Only independent actions get a hover surface, never a navigation label. */
+.ac-product-navigation button:where(.ant-btn, .development-mode-menu, .ac-quota-entry):enabled:hover {
+  background-color: color-mix(in srgb, var(--soft-ink) 6%, transparent);
+}
 .ac-navigation-heading { display: flex; align-items: center; justify-content: space-between; }
 .ac-navigation-heading .development-mode-menu { font-size: var(--font-size-heading); font-weight: 650; align-self: flex-start; margin-block: 0 4px; }
 .ac-navigation-heading .development-mode-menu .anticon,
-.ac-product-navigation :is(.ac-history-toggle, .bot-directory-toggle) .anticon { font-size: var(--icon-size-small); color: var(--soft-muted); }
-.ac-product-navigation .ac-history-child-toggle > .anticon { font-size: var(--icon-size-small); }
-.ac-product-navigation .ac-history-body[data-split] .ac-history-heading { background: transparent; padding-inline-end: 32px; }
-.ac-product-navigation .ac-history-toggle .anticon { inset-inline-end: 10px; }
-.ac-product-navigation .ac-history-toggle:focus-visible { outline: none; color: color-mix(in srgb, var(--soft-ink) 55%, black); }
-.ac-product-navigation .ac-history-toggle:hover { color: var(--cindy-workspace-accent, #007566); }
-.ac-product-navigation .ac-history-toggle:is(:hover, :focus-visible) .anticon { color: inherit; }
+.ac-product-navigation :is(.ac-history-toggle, .bot-directory-disclosure, .bot-directory-toggle) .anticon {
+  font-size: var(--icon-size-small);
+  color: var(--soft-muted);
+}
+.ac-product-navigation :is(.ac-history-child-toggle, .ac-history-group-toggle) > .anticon { font-size: var(--icon-size-small); }
+.ac-product-navigation .ac-history-body[data-split] .ac-history-groups-heading {
+  position: relative;
+  flex: none;
+  background: transparent;
+  padding-inline: 6px 32px;
+}
+.ac-product-navigation .bot-directory-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-size-reading, 16px);
+  font-weight: 600;
+  color: var(--soft-ink);
+  cursor: pointer;
+}
+.bot-directory-disclosure::before { content: ""; position: absolute; inset: 0; }
+.bot-directory-disclosure[aria-expanded=true] .anticon { transform: rotate(90deg); }
+.ac-product-navigation :is(.ac-history-toggle, .bot-directory-disclosure) .anticon { position: absolute; inset-inline-end: 10px; }
+.ac-product-navigation :is(.ac-history-toggle, .bot-directory-disclosure):focus-visible { outline: none; color: color-mix(in srgb, var(--soft-ink) 55%, black); }
+.ac-product-navigation :is(.ac-history-toggle, .bot-directory-disclosure):is(:hover, :focus-visible) .anticon { color: inherit; }
 /* Outline the same full-width hit area that receives pointer clicks. */
-.ac-product-navigation .ac-history-toggle:focus-visible::before { border-radius: 7px; outline: 2px solid var(--soft-primary); outline-offset: -3px; }
-.ac-product-navigation .ac-history-heading > .ant-btn { width: 28px; height: 28px; padding: 0; }
-.ac-product-navigation .ac-history-heading > .ant-btn:focus-visible { outline: 2px solid var(--soft-primary); outline-offset: -2px; }
+.ac-product-navigation :is(.ac-history-toggle, .bot-directory-disclosure):focus-visible::before,
+.ac-product-navigation :is(.ant-btn, .ac-pinned-surface, .bot-directory-toggle, .ac-history-group-toggle, button[aria-pressed]):focus-visible,
+.ac-product-navigation .ac-history-row:has(.ac-history-row-open:focus-visible) {
+  border-radius: 7px;
+  outline: 2px solid var(--soft-primary);
+  outline-offset: -2px;
+}
+.ac-product-navigation .ac-history-groups-heading > .ant-btn { position: relative; width: 28px; height: 28px; padding: 0; }
 .ac-product-navigation .ac-history-body { padding: 10px 0 0; gap: 8px; }
 .ac-product-navigation :is(.ac-history-body, .ac-history-items) { scrollbar-width: none; }
 .ac-product-navigation :is(.ac-history-body, .ac-history-items)::-webkit-scrollbar { display: none; }
 .ac-product-navigation .bot-directory { background: inherit; }
-.ac-product-navigation .ac-history-heading, .ac-product-navigation .bot-directory > .ac-history-groups-heading { padding-inline: 9px; }
+.ac-product-navigation .bot-directory-rows[aria-hidden=true] { height: 0; visibility: hidden; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .ac-product-navigation .bot-directory-rows {
+    interpolate-size: allow-keywords;
+    transition: height 180ms ease, opacity 150ms ease, visibility 180ms;
+  }
+  .bot-directory-disclosure .anticon,
+  .ac-product-navigation :is(.ac-history-group-toggle, .ac-history-child-toggle) .anticon svg { transition: transform 180ms ease; }
+}
 .ac-product-navigation footer {
   display: flex;
   justify-content: space-between;
@@ -181,8 +220,8 @@
   height: 36px;
   padding: 0;
   justify-content: center;
-  color: var(--soft-muted);
 }
+.ac-product-navigation[data-expanded=false] > button:not([aria-pressed=true]) { color: var(--soft-muted); }
 .ac-product-navigation footer .ant-btn .ant-btn-icon .anticon { font-size: var(--icon-size-regular); }
 .ac-product-navigation .ac-new-conversation.ant-btn .ant-btn-icon .anticon { font-size: var(--icon-size-navigation); }
 .ac-product-navigation .bot-shortcuts {
@@ -208,10 +247,45 @@
   gap: 1px;
   outline-offset: -2px;
 }
-.ac-product-navigation > :is(.product-workspaces, .product-plans, .product-models)[aria-pressed=true],
-.ac-product-navigation .bot-shortcuts button[aria-pressed=true] { color: var(--soft-primary); background: var(--soft-primary-bg, #e3eee9); }
+/* A disclosure changes visibility, not the current destination. The assistant
+   name and its arrow share feedback but remain separate click/drag targets. */
+.ac-product-navigation .bot-directory-rows .ac-pinned-surface[aria-pressed=false],
+.ac-product-navigation .bot-directory-toggle:focus-visible,
+.ac-product-navigation :is(.bot-directory-toggle, .ac-history-group-toggle, .ac-history-row):hover {
+  background: transparent;
+  border-color: transparent;
+}
+.ac-product-navigation .bot-directory-entry .ac-pinned-surface {
+  min-height: 36px;
+  padding-block: 6px;
+  gap: 10px;
+}
+.ac-product-navigation .ac-history-row-main { color: var(--soft-ink); }
+.ac-product-navigation .ac-history-row-open > strong { font-weight: 400; }
+.ac-product-navigation > button[aria-pressed=true],
+.ac-product-navigation .bot-shortcuts button[aria-pressed=true],
+.ac-product-navigation .bot-directory-rows .ac-pinned-surface[aria-pressed=true],
+.ac-product-navigation .ac-history-row.is-selected {
+  background: var(--nav-selection);
+  border-color: transparent;
+  color: var(--soft-selected-ink);
+}
+.ac-product-navigation .ac-history-row.is-selected .ac-history-row-main,
+.ac-product-navigation .bot-directory-child[aria-pressed=true] .bot-discussion-label,
+.ac-product-navigation .bot-directory-child[aria-pressed=true] .bot-discussion-label > .anticon { color: inherit; }
+.ac-product-navigation .ac-pinned-surface[aria-pressed=true] + .bot-directory-toggle .anticon { color: var(--soft-selected-ink); }
+.ac-product-navigation > button[aria-pressed]:enabled:hover,
+.ac-product-navigation .bot-shortcuts button:enabled:hover,
+.ac-product-navigation :is(.ac-history-toggle, .bot-directory-disclosure, .ac-history-group-toggle):hover,
+.ac-product-navigation .bot-directory-entry:hover .ac-pinned-surface:enabled,
+.ac-product-navigation .bot-directory-entry:hover .bot-directory-toggle .anticon,
+.ac-product-navigation .bot-directory-child:enabled:hover .bot-discussion-label,
+.ac-product-navigation .ac-history-row .ac-history-row-main:hover { color: var(--nav-accent); }
+.ac-product-navigation .bot-directory-child:enabled:hover .bot-discussion-label > .anticon,
+.ac-product-navigation .ac-history-group-toggle:hover > :is(.anticon, small) { color: inherit; }
+.ac-product-navigation .ac-history-child-toggle:not([aria-disabled]):hover { color: var(--nav-accent); }
 .bot-shortcuts .bot-directory-dot { position: absolute; top: 1px; right: 1px; width: 6px; height: 6px; }
-.bot-shortcuts .bot-directory-dot[data-pending=true] { background: #c57614; }
+.ac-product-navigation .bot-directory-dot[data-pending=true] { background: #c57614; }
 .ac-nav-backdrop { position: absolute; inset: 0; z-index: 22; background: #16292220; border: 0; }
 .ac-product-navigation[data-floating=true] {
   position: absolute;
