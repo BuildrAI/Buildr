@@ -1,0 +1,36 @@
+.ac-composer-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-rows: 22px;
+  align-items: center;
+  column-gap: 6px;
+  padding: 9px 3px 14px;
+  flex: none;
+  white-space: nowrap;
+  line-height: 22px;
+  font-size: var(--font-size-meta, 12px);
+  color: var(--soft-muted, #68766f);
+}
+.ac-composer-footer .ac-location-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  container-type: inline-size;
+}
+.ac-location-meta > span:first-child { flex: 0 1 auto; min-width: 2em; }
+.ac-location-meta .ac-engineering-context { flex: none; }
+.ac-footer-hint { container-type: inline-size; text-align: right; }
+.ac-footer-hint > small {
+  display: block;
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container (max-width: 15em) {
+  .ac-footer-hint > .ac-location-keys { display: none; }
+}
+@container (max-width: 18em) {
+  .ac-location-meta .ac-workspace-prefix { display: none; }
+}

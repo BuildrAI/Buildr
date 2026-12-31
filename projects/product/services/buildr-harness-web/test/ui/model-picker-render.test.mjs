@@ -123,3 +123,12 @@ test('主聊隐藏上下文而非显示缺报占位', async () => {
   assert.match(html, /缓存命中率 74.6%/);
   assert.doesNotMatch(html, /上下文|ant-progress/);
 });
+
+test('共享输入底栏保留统计，按场景展示位置与发送或复核提示', async () => {
+  const { ComposerFooter } = await import('../../src/features/agent-conversations/ComposerFooter.tsx');
+  const render = props => renderToStaticMarkup(React.createElement(ComposerFooter, props, '缓存命中 74%'));
+  assert.match(render({}), /class="ac-location-meta"><\/div>缓存命中 74%.*Enter 发送 · Shift\+Enter 换行/);
+  const review = render({location:'Buildr', reviewHint:'请调整输入'});
+  assert.match(review, /Buildr.*缓存命中 74%.*请调整输入/);
+  assert.doesNotMatch(review, /Enter 发送/);
+});

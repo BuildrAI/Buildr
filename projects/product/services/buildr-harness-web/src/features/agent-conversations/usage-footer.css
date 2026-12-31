@@ -1,10 +1,8 @@
 .ac-usage-footer {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 0 10px;
-  margin-inline-start: auto;
+  justify-content: center;
+  gap: 10px;
   color: var(--soft-muted, #68766f);
   font-size: var(--font-size-meta, 12px);
   font-variant-numeric: tabular-nums;
@@ -26,8 +24,3 @@
 .ac-usage-footer .ant-progress { color: inherit; line-height: 1; }
 .ac-usage-footer > button[data-warning] { color: var(--ant-color-warning-text, #ad5700); }
 .ac-usage-footer > button:hover { background: var(--ant-color-fill-tertiary, #80808016); }
-
-.ac-compose-wrap:has(.ac-usage-footer) { container-type: inline-size; }
-@container (max-width: 740px) {
-  .ac-location-meta:has(.ac-usage-footer) .ac-location-keys:not([data-review]) { display: none; }
-}

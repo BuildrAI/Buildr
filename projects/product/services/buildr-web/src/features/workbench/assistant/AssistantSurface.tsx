@@ -48,6 +48,7 @@ import {
   nextServiceTier,
   tierReasoningEffort,
   ConversationComposer,
+  ComposerFooter,
   attachmentMimeType,
   imageSelectionError,
   assistantAttachmentAccept,
@@ -1495,7 +1496,9 @@ function Assistant({
             />
           </>}
         />
-        <CacheCaption key={botId} visible={active} revision={state.activityRevision} />
+        <ComposerFooter>
+          <CacheCaption key={botId} visible={active} revision={state.activityRevision} />
+        </ComposerFooter>
       </div>
     </section>
     {focused && <div className="bot-focus-layer">

@@ -20,4 +20,5 @@ export {attachmentMimeType,imageSelectionError,assistantAttachmentAccept,convers
 export { modelRoutes } from './lib/model-routes';
 export {EmbeddedConversation} from './features/agent-conversations/EmbeddedConversation';
 
+export {ComposerFooter} from './features/agent-conversations/ComposerFooter';
 export {UsageFooter} from './features/agent-conversations/UsageFooter';
