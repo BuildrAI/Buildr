@@ -247,7 +247,15 @@
 .bot-task-heading .bot-task-name { flex: 1 1 0; overflow: hidden; }
 .bot-task-heading .bot-task-goal {
   margin-left: auto;
-  max-width: 36%;
+  flex: none;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  font-size: var(--icon-size-label);
+}
+.bot-task-heading .bot-task-goal:is(:hover, :focus-visible) {
+  background: var(--soft-selected);
 }
 .bot-task-heading .bot-task-state {
   flex: none;
@@ -267,10 +275,6 @@
   font-size: var(--font-size-secondary);
 }
 .bot-task-heading .bot-task-recheck .ant-btn:enabled { color: var(--soft-primary); }
-@container task-heading (max-width: 460px) {
-  .bot-task-heading .bot-task-goal span:last-child { display: none; }
-  .bot-task-heading .bot-task-goal { flex: none; padding: 6px; }
-}
 .bot-task-heading .bot-task-name { cursor: default; }
 .bot-row-actions {
   position: relative;
