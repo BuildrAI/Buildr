@@ -36,6 +36,7 @@ export function botInstancesHttp(bots: Bots) {
       if (request.method === 'GET') ctx.authorizeRead();
       else if (request.method === 'POST' && match[2] === 'assistant/attachments') ctx.authorizeMutation();
       else ctx.authorizeWrite();
+      if (request.method === 'POST' && match[2] === 'tasks') throw workTaskError('请在主聊中交办目标。', 405);
       const { goals, assistant } = bots.open(match[1]!);
       const handler = developmentWorkbenchHttp(goals, undefined, assistant, { activityState: true });
       return handler.handleTopLevel({ ...ctx, pathname: '/api/v1/development-workbench/' + match[2] });

@@ -1572,11 +1572,12 @@ function Assistant({
   );
 
   const workbenchTitle = name;
+  const panelVisible = area ? area.assistantTabSelected && area.open : active && panelOpen;
   const taskPane = (
       <div className="bot-workbench-body" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
-          <TaskSessions key={area ? currentWorkspace : null} models={Object.fromEntries(models.map(m => [m.id, modelName(m)]))}
+          <TaskSessions visible={panelVisible && tab === 'tasks' && !detailTaskId}
             discussionActions={rowDiscussionActions}
             jobs={state.jobs} workspace={area ? currentWorkspace : null} names={names}
             archive={archive} setArchive={setArchive} open={openTask} inspect={visitGoal}
@@ -1659,7 +1660,7 @@ function Assistant({
       </div></>}
       <div className="bot-workbench-body" hidden={tab !== 'goals'} role="tabpanel" aria-label="目标">
         <GoalPanel
-          visible={active && panelOpen && tab === 'goals'}
+          visible={panelVisible && tab === 'goals'}
           jump={id => locate({ id })}
           busy={busy}
           setReferencing={setReferencing}

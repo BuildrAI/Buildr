@@ -112,6 +112,10 @@ test('V2 HTTP 无授权不创建，陌生实例不回退，受理回执只属于
   assert.deepEqual(bots.list(), []);
   await assert.rejects(call(`/${a}/assistant/state`));
   for (const id of [a, b]) await call('', { id });
+  const goal = { title: '手工目标', expected: '不能创建' };
+  await assert.rejects(call(`/${a}/tasks`, goal, false), /拒绝/);
+  await assert.rejects(call(`/${a}/tasks`, goal), { status: 405 });
+  assert.equal(bots.open(a).goals.list({ status: 'all' }).tasks.length, 0);
   assert.equal((await call(`/${a}/assistant/messages`, input))?.status, 202);
   for (const id of [a, b])
     assert.deepEqual((await call(`/${id}/assistant/receipt`))?.body, { id: input.id, accepted: id === a });

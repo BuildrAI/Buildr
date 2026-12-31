@@ -1,15 +1,26 @@
 import { DeliveryHint } from './DeliveryHelp';
 import { AimOutlined, ArrowLeftOutlined, BulbOutlined } from '@ant-design/icons';
-import { Button } from 'antd';
+import { Alert, Button } from 'antd';
 import { useEffect, useState } from 'react';
 import { phase, problem, type Job } from './api';
 import { useBot } from './BotPicker';
 import { TaskMenu, type TaskControls } from './TaskActions';
 import { useTaskSearch } from './TaskSearch';
+import { splitHits, taskExcerpt, taskTerms } from './search-state';
 
-function TaskName({ job }: { job: Job }) {
+function highlighted(text: string, terms: string[]) {
+  const [before, first, ...after] = splitHits(text, terms);
+  if (!first) return text;
+  return <span className="bot-hit-line">
+    {before && <span className="bot-hit-before"><bdi>{before}</bdi></span>}
+    <mark>{first}</mark>
+    <span>{after.map((part, i) => i % 2 ? <mark key={i}>{part}</mark> : part)}</span>
+  </span>;
+}
+
+function TaskName({ job, terms = [] }: { job: Job; terms?: string[] }) {
   return <>
-    <strong title={job.title}>{job.review ? '复核 · ' : ''}{job.title}</strong>
+    <strong title={job.title}>{job.review ? '复核 · ' : ''}{highlighted(job.title, terms)}</strong>
     {job.discussion && <BulbOutlined className="bot-task-bulb" aria-label="深度讨论" title="深度讨论" />}
   </>;
 }
@@ -34,12 +45,12 @@ function TaskState({ job }: { job: Job }) {
   </span>;
 }
 
-export function TaskSessions({ jobs, discussionActions, workspace, names, models, archive, setArchive, open, inspect, busy, notice, control, locate }: TaskControls & {
+export function TaskSessions({ jobs, discussionActions, workspace, names, visible, archive, setArchive, open, inspect, busy, notice, control, locate }: TaskControls & {
   jobs: Job[];
   discussionActions(job: Job): React.ReactNode;
   workspace?: string | null;
   names: Record<string, string>;
-  models: Record<string, string>;
+  visible: boolean;
   archive: boolean;
   setArchive(archive: boolean): void;
   open(job: Job): void;
@@ -47,9 +58,10 @@ export function TaskSessions({ jobs, discussionActions, workspace, names, models
   locate(id: string): void;
   notice: React.ReactNode;
 }) {
-  const search = useTaskSearch(jobs, workspace, names, models);
+  const search = useTaskSearch(jobs, workspace, names, archive, visible);
+  const terms = taskTerms(search.text);
   const rows = archive ? search.archived : search.active;
-  const pending = search.loading || search.error;
+  const pending = search.error;
   const empty = search.filtered ? '没有匹配的任务' : archive ? '暂无归档任务' : '暂无活跃任务';
   return <>
     <div className="bot-task-toolbar">
@@ -57,28 +69,33 @@ export function TaskSessions({ jobs, discussionActions, workspace, names, models
         <button type="button" aria-pressed={!archive} onClick={() => setArchive(false)}>活跃 <small>{pending ? '–' : search.active.length}</small></button>
         <button type="button" aria-pressed={archive} onClick={() => setArchive(true)}>已归档 <small>{pending ? '–' : search.archived.length}</small></button>
       </div>
-      {search.toggle}
+      {search.toolbar}
     </div>
-    {search.toolbar}
+    {search.error && <Alert type="warning" showIcon message={search.error} action={<Button size="small" onClick={search.retry}>重试</Button>} />}
     {notice}
-    {search.loading && <p role="status" className="bot-muted">正在搜索…</p>}
-    {!pending && <div className="bot-tasks-list">
+    {!pending && <div className="bot-tasks-list" aria-busy={search.loading}>
       {!rows.length ? <p className="bot-muted" role="status">{empty}</p> :
         <div className="bot-task-columns" aria-hidden>
           <span>任务名称</span><span>所属目标</span><span>工作空间</span><span>状态</span>
         </div>}
-      {rows.map(job => (
-        <div key={job.id} className="bot-task">
-          <button type="button" className="bot-task-name" onClick={() => open(job)}><TaskName job={job} /></button>
+      {rows.map(job => {
+        const hit = search.hit(job);
+        const excerpt = hit && taskExcerpt(job, hit, terms);
+        return <div key={job.id} className="bot-task">
+          <button type="button" className="bot-task-name" onClick={() => open(job)}>
+            <TaskName job={job} terms={terms} />
+          </button>
           <TaskGoal job={job} inspect={inspect} />
           <span className="bot-task-space" title={names[job.scope]}>{names[job.scope] || '工作空间不可用'}</span>
           <div className="bot-row-actions">
             <TaskState job={job} />
             {job.discussion ? discussionActions(job) : <TaskMenu job={job} busy={busy} control={control} locate={locate} />}
           </div>
-          {search.hits?.get(job.id) && <span className="bot-task-snippet" title={search.hits.get(job.id)}>{search.hits.get(job.id)}</span>}
-        </div>
-      ))}
+          {excerpt && <span className="bot-task-snippet" title={excerpt.text}>
+            {excerpt.label && <span>{excerpt.label}</span>}{highlighted(excerpt.text, terms)}
+          </span>}
+        </div>;
+      })}
     </div>}
   </>;
 }

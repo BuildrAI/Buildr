@@ -7,7 +7,7 @@ type SearchJob = Pick<Job, 'id' | 'scope' | 'title' | 'conversation'>;
 export async function searchTasks(jobs: SearchJob[], scopes: string[], connect: () => Promise<AssistantPort>,
   query: string, workspace?: string) {
   const terms = conversationSearchTerms(query.trim().slice(0, 200));
-  const matches: { id: string; snippet?: string }[] = [];
+  const matches: { id: string; title?: string; snippet?: string }[] = [];
   if (!terms.length) return matches;
   const available = new Set(scopes);
   const groups = new Map<string, { scope: string; query: string; tasks: Map<string, string> }>();
@@ -34,7 +34,7 @@ export async function searchTasks(jobs: SearchJob[], scopes: string[], connect: 
       const hits = await conversations.searchWithin(group.scope, { ids: ids.slice(start, start + 200), query: group.query });
       for (const hit of hits) {
         const id = group.tasks.get(hit.id);
-        if (id) matches.push({ id, snippet: hit.snippet });
+        if (id) matches.push({ id, ...(hit.title ? { title: hit.title } : {}), snippet: hit.snippet });
       }
     }
   }

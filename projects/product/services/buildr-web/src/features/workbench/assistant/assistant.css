@@ -810,8 +810,13 @@
 .bot-evidence a > .anticon { flex: none; margin-inline-end: 4px; }
 .bot-evidence a:hover { text-decoration: underline; }
 .goal-status-bar { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--soft-line); }
-.goal-status-bar .task-state-tabs { min-width: 0; flex: 1; border-bottom: 0; }
-.goal-status-bar > .ant-btn { flex: none; color: var(--soft-muted); }
+.goal-status-options { display: flex; align-items: center; min-width: 0; gap: 5px; overflow-x: auto; scrollbar-width: thin; }
+.goal-status-options .task-state-tabs { width: auto; flex: none; border-bottom: 0; overflow: visible; }
+.goal-status-options .task-state-tabs .ant-btn { gap: 5px; }
+.goal-status-options .task-tab-badge { margin-left: 0; padding-inline: 5px; }
+.goal-status-options > .ant-btn { flex: none; color: var(--soft-muted); }
+.goal-board:has(> .goal-status-bar) { gap: 7px; }
+.goal-board > .development-workspace-filter-wrap { margin-bottom: 0; }
 .bot-composer:has(> .ac-composer-footer) { margin-bottom: 0; }
 .bot-composer > .ac-composer-footer { margin-top: -6px; }
 .bot-chat-content > .bot-composer > .ac-composer-footer {
@@ -932,7 +937,6 @@
   align-items: center;
   gap: 8px;
 }
-.goal-tools .ant-input-affix-wrapper,
 .goal-tools .ant-btn:first-child {
   margin-right: auto;
   min-width: 0;
@@ -948,7 +952,7 @@
   line-height: 1.45;
 }
 .goal-table {
-  margin-top: -14px;
+  margin-top: -7px;
 }
 .goal-entry,
 .goal-column-head {

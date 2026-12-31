@@ -26,7 +26,8 @@ const hasWork = (db: DatabaseSync) => ConversationEntryStore.available(db)
   ? LEGACY_HAS_WORK.replace("json_array_length(json_extract(body,'$.view.entries'))", 'entry_count') : LEGACY_HAS_WORK;
 // Legacy/offline readers must inspect optional JSON fields without materializing a full record.
 const HAS_UNFINISHED = "EXISTS(SELECT 1 FROM json_each(body,'$.view.retainedRuns') AS retained WHERE json_extract(retained.value,'$.status') IN ('starting','running','waiting-approval','waiting-question','stopping','unknown','tools-active') OR EXISTS(SELECT 1 FROM json_each(retained.value,'$.tools') AS tool WHERE COALESCE(json_extract(tool.value,'$.status'),'unknown')<>'completed')) OR json_array_length(body,'$.view.requests')>0 OR json_extract(body,'$.view.run.status') IN ('starting','running','waiting-approval','waiting-question','stopping','unknown','tools-active') OR EXISTS(SELECT 1 FROM json_each(body,'$.view.run.tools') AS tool WHERE COALESCE(json_extract(tool.value,'$.status'),'unknown')<>'completed')";
-const SEARCH_ENTRY = "(json_extract(entry.value,'$.kind')='message' AND json_extract(entry.value,'$.role') IN ('user','assistant') AND coalesce(json_extract(entry.value,'$.thinking'),0)=0 AND instr(lower(json_extract(entry.value,'$.text')),lower(?))>0)";
+const VISIBLE_MESSAGE = "json_extract(entry.value,'$.kind')='message' AND json_extract(entry.value,'$.role') IN ('user','assistant') AND coalesce(json_extract(entry.value,'$.thinking'),0)=0";
+const SEARCH_ENTRY = `(${VISIBLE_MESSAGE} AND instr(lower(json_extract(entry.value,'$.text')),lower(?))>0)`;
 const searchClause = (terms: string[], title: string) => terms.map(() => `(instr(lower(id),lower(?))>0 OR instr(lower(${title}),lower(?))>0 OR EXISTS(SELECT 1 FROM conversation_search_entries AS entry WHERE entry.owner_id=id AND ${SEARCH_ENTRY}))`).join(' AND ');
 const snippetParameters = (terms: string[]) => [...terms.flatMap(term => [term, term]), ...terms];
 const cleanSnippet = (value?: string | null) => value?.replace(/\s+/g, ' ').trim() || undefined;
@@ -34,7 +35,7 @@ const searchSnippet = (terms: string[]) => {
   const text = "json_extract(entry.value,'$.text')";
   const starts = terms.map(() => `CASE WHEN instr(lower(${text}),lower(?))>0 THEN instr(lower(${text}),lower(?)) ELSE 1000000 END`).join(',');
   const match = terms.map(() => `instr(lower(${text}),lower(?))>0`).join(' OR ');
-  return `(SELECT substr(${text},max(1,min(${starts},1000000)-40),120) FROM conversation_search_entries AS entry WHERE entry.owner_id=id AND json_extract(entry.value,'$.kind')='message' AND json_extract(entry.value,'$.role') IN ('user','assistant') AND coalesce(json_extract(entry.value,'$.thinking'),0)=0 AND (${match}) ORDER BY entry.sequence LIMIT 1)`;
+  return `(SELECT substr(${text},max(1,min(${starts},1000000)-40),120) FROM conversation_search_entries AS entry WHERE entry.owner_id=id AND ${VISIBLE_MESSAGE} AND (${match}) ORDER BY entry.sequence LIMIT 1)`;
 };
 
 /** Sole owner of the application's private interaction database. Reads never initialize it. */
@@ -515,10 +516,25 @@ export class ConversationRepository {
     try {
       const modern = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version >= 2;
       const title = modern ? "json_extract(summary,'$.title')" : "json_extract(body,'$.view.title')";
-      const rows = db.prepare(`SELECT id, ${searchSnippet(terms)} AS snippet FROM conversations
-        WHERE workspace_id=? AND id IN (SELECT value FROM json_each(?)) AND ${searchClause(terms, title)}`)
-        .all(...snippetParameters(terms), workspaceId, JSON.stringify(input.ids), ...terms.flatMap(term => [term, term, term]));
-      return rows.map(row => ({ id: String(row.id), snippet: cleanSnippet(row.snippet as string | null) }));
+      // Only excerpt a term that actually needs the message. A repeated title or
+      // conversation ID in an earlier message must not displace the relevant text.
+      const text = "json_extract(entry.value,'$.text')";
+      const position = `instr(lower(${text}),lower(term.value))`;
+      const start = `max(1,min(length(${text})-51,${position}-max(0,(52-length(term.value))/2)))`;
+      const rows = db.prepare(`SELECT c.id, ${title} AS title,
+        (SELECT substr(${text},${start},max(52,length(term.value)))
+          FROM conversation_search_entries AS entry CROSS JOIN json_each(?) AS term
+          WHERE entry.owner_id=c.id AND ${VISIBLE_MESSAGE}
+            AND instr(lower(c.id),lower(term.value))=0
+            AND instr(lower(coalesce(${title},'')),lower(term.value))=0 AND ${position}>0
+          ORDER BY entry.sequence, ${position} LIMIT 1) AS snippet
+        FROM conversations AS c WHERE workspace_id=? AND id IN (SELECT value FROM json_each(?)) AND ${searchClause(terms, title)}`)
+        .all(JSON.stringify(terms), workspaceId, JSON.stringify(input.ids), ...terms.flatMap(term => [term, term, term]));
+      return rows.map(row => {
+        const label = String(row.title ?? '');
+        const titleHit = terms.some(term => label.toLowerCase().includes(term.toLowerCase()));
+        return { id: String(row.id), ...(titleHit ? { title: label } : {}), snippet: cleanSnippet(row.snippet as string | null) };
+      });
     } finally { db.close(); }
   }
   listConversations(workspaceId: string, options: { parentConversationId?: string; taskId?: string; workspaceIds?:string[]; before?: string; limit: number; includeHidden?: boolean; query?: string; active?: boolean; attention?: boolean }): ConversationReadState[] {

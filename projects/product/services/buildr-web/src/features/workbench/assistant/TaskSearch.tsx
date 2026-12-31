@@ -1,86 +1,77 @@
-import { CloseOutlined, SearchOutlined } from '@ant-design/icons';
-import { Alert, Button } from 'antd';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScopedSearch } from '../../../../../buildr-harness-web/src/conversation';
 import { problem, type Job } from './api';
 import { useBot } from './BotPicker';
 import { taskGroups } from './assistant-view-state';
-import './task-search.css';
+import { InlineSearch, useSearchDelay } from './InlineSearch';
 
-type Hit = { id: string; snippet?: string };
-type Result = { key: string; revisions: string; hits?: Map<string, string | undefined>; error?: string };
+type Hit = { id: string; snippet?: string; title?: string };
+type Result = { owner: string; text: string; revisions: string; hits?: Map<string, Hit>; error?: string };
+const binding = (job: Job) => JSON.stringify([job.id, job.scope, job.conversation, job.title]);
 
-function useMatches(jobs: Job[], query: string, scope: string) {
+function useMatches(jobs: Job[], text: string, scope: string, archive: boolean, visible: boolean) {
   const { id, get } = useBot();
   const [result, setResult] = useState<Result>();
   const [attempt, retry] = useState(0);
-  const text = query.trim().slice(0, 200);
-  // Ignore status-only list refreshes, but never display a snippet against a new binding.
-  const key = text && JSON.stringify([id, scope, text, attempt, jobs.map(j => [j.id, j.scope, j.conversation, j.title])]);
-  const revisions = text && JSON.stringify(jobs.map(j => j.revision));
-  const current = key && result?.key === key ? result : undefined;
-  // Stream updates coalesce behind the outstanding read instead of cancelling it on every token.
+  const owner = JSON.stringify([id, scope]);
+  const revisions = text && JSON.stringify(jobs.map(job => [binding(job), job.revision]));
+  const previousResult = text && result?.owner === owner ? result : undefined;
+  const current = previousResult?.text === text ? previousResult : undefined;
   const refresh = !!current && !current.error && current.revisions !== revisions;
+  const previous = useRef<{ scope: string; archive: boolean; attempt: number } | null>(null);
   useEffect(() => {
-    if (!key) {
-      setResult(undefined);
-      return;
-    }
-    if (current && !refresh) return;
+    const last = previous.current;
+    previous.current = visible ? { scope, archive, attempt } : null;
+    if (!text) setResult(undefined);
+    if (!text || !visible) return;
+    const switched = !last || last.scope !== scope || last.archive !== archive || last.attempt !== attempt;
+    if (!switched && current && !refresh) return;
     const controller = new AbortController();
     const { signal } = controller;
     const params = new URLSearchParams({ query: text });
     if (scope) params.set('workspace', scope);
+    // Keep the last completed read, including an empty one, while the same query
+    // refreshes. Index by the original binding so reused rows cannot inherit text.
+    const bindings = new Map(jobs.map(job => [job.id, binding(job)]));
     const timer = setTimeout(() => {
       void get<Hit[]>('assistant/task-search?' + params, signal).then(rows => {
-        if (!signal.aborted) setResult({ key, revisions, hits: new Map(rows.map(row => [row.id, row.snippet])) });
+        if (signal.aborted) return;
+        const hits = new Map<string, Hit>();
+        for (const row of rows) {
+          const bindingKey = bindings.get(row.id);
+          if (bindingKey) hits.set(bindingKey, row);
+        }
+        setResult({ owner, text, revisions, hits });
       }).catch(reason => {
-        if (!signal.aborted) setResult({ key, revisions, error: problem(reason) });
+        if (!signal.aborted) setResult({ owner, text, revisions, error: problem(reason) });
       });
-    }, refresh ? 1000 : 250);
+    }, !switched && refresh ? 1000 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [get, key, text, scope, current, refresh]);
-  return { hits: current?.hits, loading: !!key && !current, error: current?.error, retry: () => retry(n => n + 1) };
+    // Stream updates coalesce until this read settles, instead of cancelling on every token.
+  }, [get, owner, text, scope, archive, visible, attempt, current, refresh]);
+  // Keep the rows and their highlights together until a replacement arrives.
+  return { text: previousResult?.hits ? previousResult.text : '',
+    hit: (job: Job) => previousResult?.hits?.get(binding(job)), loading: !!text && !current,
+    error: current?.error, retry: () => retry(n => n + 1) };
 }
 
 export function useTaskSearch(jobs: Job[], workspace: string | null | undefined, names: Record<string, string>,
-  models: Record<string, string>) {
-  const button = useRef<HTMLButtonElement>(null);
-  const field = useId();
+  archive: boolean, visible: boolean) {
   const [query, setQuery] = useState<string | null>(null);
-  const [selected, select] = useState('');
-  const [model, filter] = useState('');
-  const scope = workspace || selected;
-  const searching = query !== null;
-  const label = searching ? '关闭任务搜索' : '搜索任务';
-  const close = () => {
-    setQuery(null);
-    select('');
-    filter('');
-    button.current?.focus();
-  };
-  const toggle = <Button type="text" size="small" ref={button} title={label} aria-label={label}
-    aria-expanded={searching} aria-controls={searching ? field : undefined} onClick={searching ? close : () => setQuery('')}
-    icon={searching ? <CloseOutlined /> : <SearchOutlined className="ac-history-search-icon" />} />;
+  const [selected, select] = useState<string>();
+  useEffect(() => select(undefined), [workspace]);
+  const scope = selected ?? workspace ?? '';
+  const text = query?.trim().slice(0, 200) ?? '';
+  const delay = useSearchDelay(text, visible, JSON.stringify([scope, archive]));
   const groups = taskGroups(jobs, scope);
-  const running = (job: Job) => !job.archived && !job.paused && !job.cancelled && !job.replacedBy &&
-    (job.stopping || job.phase === 'running' || job.phase === 'sending');
-  const executing = new Set(groups.active.filter(running).map(j => j.model).filter(id => models[id]));
-  const candidates = searching ? [...groups.active, ...groups.archived] : [];
-  const { hits, loading, error, retry } = useMatches(candidates, query ?? '', scope);
-  const matches = (job: Job) => (!model || (running(job) && job.model === model)) && (!hits || hits.has(job.id));
-  const options = workspace ? [{ value: workspace, label: names[workspace] || '当前工作空间' }] : [
-    { value: '', label: '全部工作空间' }, ...Object.entries(names).map(([value, label]) => ({ value, label })),
-  ];
-  const toolbar = searching && <div id={field} className="bot-task-search">
-    <ScopedSearch autoFocus onEscape={close} label="搜索任务" placeholder="搜索任务" query={query} onQueryChange={setQuery}
-      scopeLabel="任务列表工作空间" scope={scope} options={options} onScopeChange={value => { select(value); filter(''); }}
-      extraGroup={executing.size ? { label: '按执行模型筛选', options: [...executing].map(id => ({
-        key: id, label: models[id], selected: model === id, onSelect: () => filter(model === id ? '' : id),
-      })) } : undefined} />
-    {model && <div>执行中 · {models[model] || '模型不可用'}<Button type="link" size="small" onClick={() => filter('')}>清除筛选</Button></div>}
-    {error && <Alert type="warning" showIcon message={error} action={<Button size="small" onClick={retry}>重试</Button>} />}
-  </div>;
-  return { toggle, toolbar, hits, loading, error, filtered: !!(query?.trim() || selected || model),
-    active: groups.active.filter(matches), archived: groups.archived.filter(matches) };
+  const matches = useMatches([...groups.active, ...groups.archived], text, scope, archive, visible && !delay.waiting);
+  const include = (job: Job) => !matches.text || !!matches.hit(job);
+  const options = [{ value: '', label: '全部工作空间' },
+    ...Object.entries(names).map(([value, label]) => ({ value, label }))];
+  const toolbar = <InlineSearch name="任务" compose={delay.compose} onOpen={() => setQuery('')} onClose={() => { setQuery(null); select(undefined); }}>
+    {query !== null && <ScopedSearch autoFocus label="搜索任务" placeholder="搜索任务" query={query} onQueryChange={setQuery}
+      scopeLabel="任务列表工作空间" scope={scope} options={options} onScopeChange={select} />}
+  </InlineSearch>;
+  return { toolbar, ...matches, filtered: !!matches.text || selected !== undefined,
+    active: groups.active.filter(include), archived: groups.archived.filter(include) };
 }

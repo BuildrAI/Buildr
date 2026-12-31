@@ -203,14 +203,14 @@ try{
   await createAssistantDialog.getByLabel('助手名称').fill('窄屏助手');
   await createAssistantDialog.getByRole('button',{name:/创\s*建/}).click();
   await landing.getByLabel('给助手发消息').fill('助手未发草稿');
+  const landingBots = runtimeProvide(runtime, WORKBENCH_APPLICATION).bots;
+  const [landingBot] = landingBots.list();
+  landingBots.open(landingBot!).goals.create({title:'助手接续目标', expected:'保留原始要求与执行关联', status:'active'});
   await openGoals(landing);
   await buttonSettingsRoundTrip(landing);
   assert.equal(await landing.getByLabel('给助手发消息').inputValue(),'助手未发草稿');
   assert.ok(await landing.locator('.goal-board').isVisible());
-  await landing.getByRole('button',{name:'新建目标',exact:true}).click();
-  await landing.getByLabel('目标标题',{exact:true}).fill('助手接续目标');
-  await landing.getByLabel('目标预期',{exact:true}).fill('保留原始要求与执行关联');
-  await landing.getByRole('dialog').getByRole('button',{name:/保\s*存/}).click();
+  await landing.locator('.goal-open').filter({hasText:'助手接续目标'}).click();
   await landing.getByRole('heading',{name:'助手接续目标',exact:true}).waitFor();
   await landing.getByRole('button',{name:'目标列表',exact:true}).click();
   await landing.locator('.goal-entry').filter({hasText:'助手接续目标'}).getByRole('button',{name:'引用',exact:true}).click();
@@ -975,10 +975,15 @@ async function assistantJourney(url: string, scope: string) {
     const sessions = page.locator('.bot-tasks-list-view:visible');
     await sessions.getByRole('button', { name: '搜索任务', exact: true }).click();
     const taskSearch = sessions.getByRole('textbox', { name: '搜索任务' });
-    await taskSearch.fill('新助手单独收到');
+    await taskSearch.pressSequentially('新助手单独收到');
     await sessions.getByText('没有匹配的任务').waitFor();
     await taskSearch.fill('请在嵌套网页验收核对说明');
-    await sessions.locator('.bot-task-snippet').filter({ hasText: '嵌套网页验收核对说明' }).waitFor();
+    const messageMatch = sessions.locator('.bot-task-snippet mark').filter({ hasText: '嵌套网页验收核对说明' });
+    await messageMatch.waitFor();
+    await sessions.getByRole('button', { name: /已归档/ }).click();
+    await sessions.getByText('没有匹配的任务').waitFor();
+    await sessions.getByRole('button', { name: /活跃/ }).click();
+    await messageMatch.waitFor();
     await sessions.getByRole('button', { name: jobTitle, exact: true }).click();
     await heading.getByText(jobTitle, { exact: true }).waitFor();
     await heading.getByRole('button', { name: '返回列表' }).click();
@@ -1131,7 +1136,28 @@ async function assistantJourney(url: string, scope: string) {
     await row.getByRole('button',{name:'测试目标 的 1 个执行任务',exact:true}).waitFor();
     // Test transport retries against a stable goal, not a concurrent automatic review.
     assistant.stop();
-    const search = page.getByLabel('搜索目标');
+    await page.getByRole('button', { name: '搜索目标', exact: true }).click();
+    const search = page.getByRole('textbox', { name: '搜索目标' });
+    const selectedStatus = page.locator('.goal-board [data-task-status][aria-selected=true]');
+    assert.equal(await selectedStatus.getAttribute('data-task-status'), 'delivered');
+    const allMatches = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith(`/instances/${primaryId}/tasks`) &&
+        url.searchParams.get('q') === '测试目标' && url.searchParams.get('status') === 'all';
+    });
+    await search.pressSequentially('测试目标');
+    assert.ok((await allMatches).ok());
+    await row.waitFor();
+    assert.equal(await selectedStatus.getAttribute('data-task-status'), 'all');
+    await page.locator('.goal-board [data-task-status=live]').click();
+    await search.fill('测试目');
+    await clearGoals.waitFor();
+    assert.equal(await selectedStatus.getAttribute('data-task-status'), 'live');
+    await page.locator('.goal-board [data-workspace-filter=unassigned]').click();
+    await search.fill('');
+    await row.waitFor();
+    assert.equal(await selectedStatus.getAttribute('data-task-status'), 'delivered');
+    assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), 'all');
     const add = row.getByRole('button', { name: '引用', exact:true });
     const reference = page.locator('.goal-reference');
     await search.fill('测试目标');

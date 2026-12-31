@@ -1,15 +1,16 @@
 import { DeliveryHelp, DeliveryHint } from './DeliveryHelp';
+import { InlineSearch, useSearchDelay } from './InlineSearch';
+import { goalQuery, type GoalSearch, type GoalStatusFilter } from './search-state';
 import { GoalHistory } from './GoalHistory';
 import {useBot} from './BotPicker';
 import { blockedReview, goalJobs, goalNeedsCheck } from './assistant-view-state';
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Button, Empty, Input, Popconfirm, Popover, Skeleton, Tabs, Modal } from 'antd';
 import {
   ArrowLeftOutlined,
   RightOutlined,
-  PlusOutlined,
   SearchOutlined,
   UnorderedListOutlined,
   MessageOutlined,
@@ -71,10 +72,14 @@ const time = (at: string | number) =>
     hour12: false,
   });
 export function GoalPanel(props: Props) {
-  const { endpoint, get, post, goalWorkspace: workspace, selectGoalWorkspace } = useBot();
+  const { endpoint, get, post, goalWorkspace, selectGoalWorkspace } = useBot();
   const { id, inspect, jobs, messages, workspaces, focus, open, target, onUpdated } = props;
-  const [q, query] = useState(''),
-    [status, filter] = useState<'live' | 'delivered' | 'review' | 'todo' | 'closed'>('live');
+  const [browseStatus, browse] = useState<GoalStatusFilter>('live');
+  const [search, setSearch] = useState<GoalSearch>({ query: null });
+  const q = search.query?.trim() ?? '';
+  const status = search.filters?.status ?? browseStatus;
+  const workspace = search.filters?.workspace ?? goalWorkspace;
+  const delay = useSearchDelay(q, props.visible && !id, workspace);
   const [fetchedPage, show] = useState<WorkList>(),
     [cursor, more] = useState(''),
     [tick, reload] = useState(0),
@@ -83,17 +88,35 @@ export function GoalPanel(props: Props) {
   // a cursor reset must not move the trigger while the user picks a session.
   const [peek, setPeek] = useState<{ id: string; page: WorkList; count: number; revision: string }>();
   const page = peek?.page ?? fetchedPage;
-  function chooseWorkspace(value: string) {
-    if (value === workspace) return;
-    selectGoalWorkspace(value);
+  function resetPage() {
     more('');
     show(undefined);
     setPeek(undefined);
   }
+  function query(value: string | null) {
+    if ((value?.trim() ?? '') !== q) {
+      more('');
+      setPeek(undefined);
+    }
+    setSearch(goalQuery(search, value, goalWorkspace));
+  }
+  function chooseWorkspace(value: string) {
+    if (value === workspace) return;
+    if (search.filters) setSearch({ ...search, filters: { status, workspace: value } });
+    else selectGoalWorkspace(value);
+    resetPage();
+  }
+  function filter(value: GoalStatusFilter) {
+    delay.flush();
+    if (value === status) return;
+    if (search.filters) setSearch({ ...search, filters: { status: value, workspace } });
+    else browse(value);
+    resetPage();
+  }
   const [panelIssue, panelFail] = useState('');
   const [error, fail] = useState(''),
     [detail, read] = useState<Goal>();
-  const [editing, edit] = useState<Goal | 'create'>();
+  const [editing, edit] = useState<Goal>();
   const names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
   const revisionKey = peek?.revision ?? jobs.filter(j => !id || j.goal === id).map((j) => `${j.id}:${j.goal}:${j.version}:${j.goalRevision}`).join();
   useEffect(() => setPeek(undefined), [props.visible, id, q, workspace, status, tick]);
@@ -108,8 +131,7 @@ export function GoalPanel(props: Props) {
     reload((n) => n + 1);
   };
   const reset = () => {
-    more('');
-    query('');
+    if (q) return query('');
     filter('live');
     chooseWorkspace('all');
   };
@@ -125,6 +147,7 @@ export function GoalPanel(props: Props) {
     more('');
   }, [revisionKey]);
   useEffect(() => {
+    if (!props.visible || delay.waiting) return;
     panelFail('');
     load(true);
     const params = new URLSearchParams({ q, workspace, status, limit: '25', ...(cursor ? { cursor } : {}) });
@@ -139,9 +162,9 @@ export function GoalPanel(props: Props) {
       show((old) => cursor && old
         ? { ...next, tasks: [...new Map([...old.tasks, ...next.tasks].map((row) => [row.id, row])).values()] }
         : next);
-    }, panelFail, '目标列表暂时无法更新，正在重连。', 100, readyGeneration);
+    }, panelFail, '目标列表暂时无法更新，正在重连。', 0, readyGeneration);
     return stop;
-  }, [id, q, workspace, status, cursor, tick, revisionKey]);
+  }, [get, props.visible, delay.waiting, id, q, workspace, status, cursor, tick, revisionKey]);
   const [reference, setReference] = useState<WorkSummary>();
   useEffect(() => {
     if (!reference || id) return;
@@ -212,37 +235,26 @@ export function GoalPanel(props: Props) {
   const materialCount = (goal?.materials?.length ?? 0) + (goal?.links?.length ?? 0);
   const needsDecision = goal && isWaiting(goal) && goal.attention?.kind === 'decision';
   const totals = page?.facets?.statuses;
+  const statusBar = useRef<HTMLDivElement>(null);
+  const expanded = search.query !== null;
+  useLayoutEffect(() => {
+    const bar = statusBar.current;
+    const selected = bar?.querySelector('[aria-selected="true"]');
+    if (!props.visible || !bar || !selected) return;
+    const bounds = bar.getBoundingClientRect(), tab = selected.getBoundingClientRect();
+    if (tab.left < bounds.left) bar.scrollLeft -= bounds.left - tab.left;
+    else if (tab.right > bounds.right) bar.scrollLeft += tab.right - bounds.right;
+  }, [props.visible, status, expanded, !!totals]);
   const progress = goal && ((['completed','abandoned'].includes(goal.status) && goal.result?.summary) ||
     blockedReview(goal, latest, messages) || goal.progress || latest?.detail);
 
   return (
-    <section className="bot-goals goal-board" aria-label="目标" aria-busy={loading}>
-      <div className="goal-tools">
-        {id ? (
-          <Button type="text" size="small" aria-label="目标列表" icon={<ArrowLeftOutlined />} onClick={() => inspect()}>
-            目标列表
-          </Button>
-        ) : (
-          <Input
-            type="search"
-            aria-label="搜索目标"
-            prefix={<SearchOutlined />}
-            placeholder="搜索目标或预期结果"
-            allowClear
-            maxLength={300}
-            value={q}
-            onChange={(e) => {
-              query(e.target.value);
-              more('');
-            }}
-          />
-        )}
-        {!id && (
-          <Button type="primary" aria-label="新建目标" icon={<PlusOutlined />} onClick={() => edit('create')}>
-            新建目标
-          </Button>
-        )}
-      </div>
+    <section className="bot-goals goal-board" aria-label="目标" aria-busy={loading && !(id ? goal : page)}>
+      {id && <div className="goal-tools">
+        <Button type="text" size="small" aria-label="目标列表" icon={<ArrowLeftOutlined />} onClick={() => inspect()}>
+          目标列表
+        </Button>
+      </div>}
       {panelIssue && <Alert type="warning" message={panelIssue} action={<Button size="small" onClick={refresh}>重试</Button>} />}
       {error && <Alert type="error" message={error} />}
       {!id ? (
@@ -254,21 +266,27 @@ export function GoalPanel(props: Props) {
             onChange={chooseWorkspace}
           />
           <div className="goal-status-bar">
-          <TaskStatusTabs
-            status={status}
-            options={[
-              ['live', '活跃', totals?.live],
-              ['review', '需我处理', totals?.review],
-              ['todo', '待办', totals?.todo],
-              ['delivered', '已交付', totals?.delivered],
-              ['closed', '已完成', totals && totals.completed + totals.abandoned],
-            ]}
-            onChange={(value) => {
-              filter(value);
-              more('');
-            }}
-          />
-          <DeliveryHelp />
+            <div className="goal-status-options" ref={statusBar}>
+              <TaskStatusTabs<GoalStatusFilter>
+                status={status}
+                showZero
+                options={[
+                  ['all', '全部状态', totals?.all],
+                  ['live', '活跃', totals?.live],
+                  ['review', '需我处理', totals?.review],
+                  ['todo', '待办', totals?.todo],
+                  ['delivered', '已交付', totals?.delivered],
+                  ['closed', '已完成', totals && totals.completed + totals.abandoned],
+                ]}
+                onChange={filter}
+              />
+              <DeliveryHelp />
+            </div>
+            <InlineSearch name="目标" compose={delay.compose} onOpen={() => query('')} onClose={() => query(null)}>
+              {search.query !== null && <Input autoFocus allowClear maxLength={300} aria-label="搜索目标"
+                prefix={<SearchOutlined />} placeholder="搜索目标或预期结果" value={search.query}
+                onChange={event => query(event.target.value)} />}
+            </InlineSearch>
           </div>
           <div className="goal-table">
             <div className="goal-column-head">
@@ -359,7 +377,7 @@ export function GoalPanel(props: Props) {
                 </div>
               );
             })}
-            {page && !page.tasks.length && !panelIssue && !error && !loading && (
+            {page && !page.tasks.length && !panelIssue && !error && (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={workspace !== 'all' || q || status !== 'live' ? '没有符合筛选条件的目标' : '暂无活跃目标'}
@@ -375,7 +393,7 @@ export function GoalPanel(props: Props) {
             )}
           </div>
           {page?.nextCursor && (
-            <Button type="link" disabled={loading} onClick={() => more(page.nextCursor!)}>
+            <Button type="link" disabled={loading || delay.waiting} onClick={() => more(page.nextCursor!)}>
               更多目标
             </Button>
           )}
@@ -482,8 +500,8 @@ export function GoalPanel(props: Props) {
       {editing && (
         <WorkForm
           goalTasksEndpoint={endpoint + 'tasks'}
-          mode={editing === 'create' ? 'create' : 'edit'}
-          task={editing === 'create' ? undefined : editing}
+          mode="edit"
+          task={editing}
           registeredWorkspaces={workspaces}
           onClose={() => edit(undefined)}
           onSaved={saved}

@@ -372,3 +372,35 @@ test('讨论标题栏区分可交办、等待、已交办和只读历史，不�
   assert.deepEqual(state({discussion, archived:true}), { status:'已归档', showGoal:true, canHandoff:false });
   assert.deepEqual(state({archived:true}), { status:'已归档', showGoal:false, canHandoff:false });
 });
+
+import { goalQuery, splitHits, taskExcerpt, taskTerms } from '../src/features/workbench/assistant/search-state.ts';
+
+test('目标首次有效输入临时跨状态，改词沿用手选条件，清空或退出不再覆盖浏览条件', () => {
+  const opened = goalQuery({ query: null }, '', 'a');
+  assert.equal(goalQuery(opened, '   ', 'a').filters, undefined);
+  const first = goalQuery(opened, '搜索', 'a');
+  assert.deepEqual(first.filters, { status: 'all', workspace: 'a' });
+  const selected = { status: 'closed', workspace: 'b' };
+  const next = goalQuery({ ...first, filters: selected }, '检索', 'a');
+  assert.deepEqual(next.filters, selected);
+  for (const end of [null, '', '  ']) {
+    const restored = goalQuery(next, end, 'a');
+    assert.equal(restored.filters, undefined);
+    assert.deepEqual(goalQuery(restored, '再次搜索', 'a').filters, first.filters);
+  }
+});
+
+test('任务只突出实际词项，保留原文，短标识始终包含匹配位置', () => {
+  assert.deepEqual(taskTerms(' A  B\tC D E F G'), ['A','B','C','D','E','F']);
+  assert.deepEqual(splitHits('a.+ [C] <b>', ['A.+', '[c]']), ['', 'a.+', ' ', '[C]', ' <b>']);
+  const job = { id: '01234567-89ab-cdef-0123-456789abcdef', title: '标题', conversation: 'conversation-12345678' };
+  assert.equal(taskExcerpt(job, { snippet: '标题再现' }, ['标题']), undefined);
+  assert.deepEqual(taskExcerpt(job, { snippet: '一条消息' }, ['标题', '消息']), { label: '', text: '一条消息' });
+  assert.deepEqual(taskExcerpt(job, { title: '别名' }, ['别名']), { label: '会话', text: '别名' });
+  for (const id of ['01234567','cdef-01','89ABCDEF']) {
+    const excerpt = taskExcerpt(job, {}, [id]);
+    assert.equal(excerpt.label, 'ID');
+    assert.ok(excerpt.text.length <= 14 && excerpt.text.includes(id.toLowerCase()));
+  }
+  assert.equal(taskExcerpt(job, {}, ['vers']).label, '会话 ID');
+});

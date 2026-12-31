@@ -228,6 +228,8 @@ test('scoped search matches only exact bindings including hidden history and onl
   job.view.hidden = true;
   job.view.archived = true;
   for (const row of [job, ordinary, other]) {
+    message(row, 'context', '测试标题 bound-7f3a');
+    message(row, 'long', '前'.repeat(100) + '高亮' + '后'.repeat(100));
     message(row, 'request', '第一行\n 搜索片段' + '文'.repeat(200));
     message(row, 'answer', '第二词', 'message', 'assistant');
     message(row, 'notice', '不可搜索', 'notice', 'system');
@@ -239,7 +241,12 @@ test('scoped search matches only exact bindings including hidden history and onl
   const matches = search('标题 7f3a 搜索片段 第二词');
   assert.deepEqual(matches.map(m => m.id), [job.view.id]);
   assert.match(matches[0]!.snippet!, /^第一行 搜索片段/);
-  assert.ok(matches[0]!.snippet!.length <= 120);
+  assert.equal(matches[0]!.title, '测试标题');
+  assert.ok(matches[0]!.snippet!.length <= 52);
+  assert.equal(search('高亮')[0]!.snippet, '前'.repeat(25) + '高亮' + '后'.repeat(25));
+  assert.equal(search('标题')[0]!.snippet, undefined);
+  assert.equal(search('7f3a')[0]!.snippet, undefined);
+  assert.equal(search('第二词')[0]!.title, undefined);
   assert.deepEqual(search('不可搜索'), []);
   assert.deepEqual(search('搜索片段', []), []);
   assert.deepEqual(search('  '), []);
