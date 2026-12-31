@@ -1,3 +1,5 @@
+import { DeleteAssistant } from './DeleteAssistant';
+import { reconcileRetirement, type Retirement } from './retirement';
 import { DiscussionActions } from './DiscussionActions';
 import type { DiscussionEntry } from './DiscussionDialog';
 import { DiscussionLabel } from './DiscussionLabel';
@@ -29,6 +31,7 @@ type Directory = {
 };
 const DirectoryContext = createContext<Directory | null>(null);
 type Context = ReturnType<typeof assistantClient> & {
+  retire(item:Retirement,announce?:boolean):void;
   goalWorkspace: string;
   selectGoalWorkspace(workspace: string): void;
   select(id: string, task?: string, entry?: DiscussionEntry): void;
@@ -83,21 +86,58 @@ export function BotProvider({ children }: { children: ReactNode }) {
     const id = readOptionalPreference(key, () => sessionStorage);
     return { id: validInstance(id) ? id : '', switching: false };
   });
+  const {message} = App.useApp();
+  const [retired] = useState(()=>new Map<string,string>());
+  const retire = useCallback((item:Retirement,announce=true) => {
+    const {id,state} = item;
+    if (!validInstance(id) || !['pending','deleted'].includes(state)) return;
+    if (retired.get(id)==='deleted' || retired.get(id)===state) return;
+    retired.set(id,state);
+    setIds(previous=>previous.filter(key=>key!==id));
+    setDots(previous=>{const next=new Map(previous);next.delete(id);return next;});
+    setReading(previous=>previous===id?'':previous);
+    remember(previous=>{const next=new Map(previous);next.delete('bot:'+id);return next;});
+    setDiscussions(previous=>{const next={...previous};delete next[id];return next;});
+    set(previous=>previous.id===id?{id:'',switching:false}:previous);
+    void reconcileRetirement(profile(),item).then(()=>{
+      if(announce && state==='deleted') message.info('服务端专属数据已清理。其他客户端重连后清理，尚未确认清除。');
+    },error=>{
+      retired.delete(id);
+      message.warning({key:'bot-cleanup-'+id,content:problem(error)});
+    });
+  },[message,retired]);
+  useEffect(()=>{if(!current.id){setDialog(undefined);setBlocked(false);}},[current.id]);
+  // A reconnected tab may never expand its sidebar. Only explicit tombstones,
+  // not an empty or partially loaded directory, can authorize local eviction.
+  useEffect(()=>{
+    const controller = new AbortController();
+    const sync = async () => {
+      try {
+        const result = await api(instancesPath+'?retirements=1',{signal:controller.signal}) as {retirements?:Retirement[]};
+        if (!controller.signal.aborted) for (const item of result.retirements ?? []) retire(item,false);
+      } catch { /* The next connection or directory observation retries. */ }
+    };
+    void sync();
+    window.addEventListener('online',sync);
+    window.addEventListener('focus',sync);
+    return ()=>{controller.abort();window.removeEventListener('online',sync);window.removeEventListener('focus',sync);};
+  },[retire]);
   // Bind the client and its storage once. An in-flight callback always sees
   // its original owner, even when a different assistant is now selected.
   const context = useMemo(
     () => ({
       ...assistantClient(assistantScope(profile(), current.id)),
+      retire,
       switching: current.switching,
       target: current.target,
       select(id: string, target?: string, entry?: DiscussionEntry) {
-        if (id === current.id || !validInstance(id)) return;
+        if (id === current.id || !validInstance(id) || retired.has(id)) return;
         writeOptionalPreference(key, id, () => sessionStorage);
         setDialog(entry);
         set({ id, switching: true, target });
       },
     }),
-    [current, key],
+    [current, key, retire, retired],
   );
   // Directory activity and shell layout changes don't change the message client.
   const bot = useMemo(() => ({
@@ -132,10 +172,10 @@ export function useBotObserver() {
   return { observe, setReading };
 }
 async function readBots(signal?: AbortSignal) {
-  const result = (await api(instancesPath + '?alerts=1&discussions=1', {
+  const result = (await api(instancesPath + '?alerts=1&discussions=1&retirements=1', {
     headers: { 'x-buildr-session': '' },
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
-  })) as { ids: string[]; discussions?: Discussions; alerts?: Record<string, number> };
+  })) as { ids: string[]; retirements?:Retirement[]; discussions?: Discussions; alerts?: Record<string, number> };
   if (!Array.isArray(result.ids) || !result.ids.every(validInstance)) throw Error('助手列表无法核实。');
   return result;
 }
@@ -157,7 +197,8 @@ export function BotPicker({
   open: () => void;
 }) {
   const bot = useBot();
-  const { id, select, setDialog } = bot;
+  const { id, select, setDialog, retire } = bot;
+  const [pending,setPending] = useState<string[]>([]);
   const { disclosure, discussions, setDiscussions, ids, setIds, blocked, dots, observe, reading } = useContext(DirectoryContext)!;
   const { message } = App.useApp();
   const [mounted] = useState(() => Date.now());
@@ -176,9 +217,11 @@ export function BotPicker({
     let timer: number;
     async function poll() {
       try {
-        const { ids, alerts, discussions } = await readBots(controller.signal);
+        const { ids, alerts, discussions, retirements=[] } = await readBots(controller.signal);
         if (controller.signal.aborted) return;
         setIds(ids);
+        setPending(retirements.filter(item=>item.state==='pending').map(item=>item.id));
+        for(const item of retirements) retire(item,false);
         if (discussions) setDiscussions(discussions);
         for (const key of ids) {
           const seq = alerts?.[key];
@@ -199,7 +242,7 @@ export function BotPicker({
       window.removeEventListener('focus', retry);
       window.removeEventListener('online', retry);
     };
-  }, [revision, setIds, observe, setDiscussions]);
+  }, [revision, setIds, observe, setDiscussions, retire]);
   useEffect(() => {
     const row = current.current;
     if (row?.parentElement) {
@@ -287,6 +330,8 @@ export function BotPicker({
         />
       </div>
       <div className="bot-directory-rows">
+        {loaded && !rows.length && <Button type="link" disabled={blocked||busy} onClick={()=>edit('')}>创建助手</Button>}
+        {pending.map(id=><DeleteAssistant key={id} id={id} resume name={botLabel(id)} retire={item=>{retire(item);refresh(n=>n+1);}}/>)}
         {rows.map(({ key, title, since }) => {
           const live = key === id ? currentDiscussions : undefined;
           const items: (DiscussionRow & {job?: Job})[] = live ?? [...(discussions[key] ?? [])].sort(byHandoff);

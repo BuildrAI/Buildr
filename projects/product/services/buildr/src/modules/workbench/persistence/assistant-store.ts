@@ -885,6 +885,11 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         AND json_extract(body,'$.archived') IS NOT 1 AND json_extract(body,'$.cancelled') IS NOT 1
       ORDER BY json_extract(body,'$.updated') DESC, rowid DESC
     `).all().map(({id,title,handedOff}) => ({id:String(id), title:String(title), handedOff:!!handedOff}))),
+    retirement: () => use(false, db => {
+      const count = (table:string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)
+        ? Number(db.prepare(`SELECT count(*) n FROM ${table}`).get()!.n) : 0;
+      return { jobs: jobs(db), messages: count('messages'), uploads: count('uploads'), receipts: count('assistant_receipts') };
+    }),
     managedJobs: () => use(false, jobs),
     bindings: () =>
       use(false, (db) =>

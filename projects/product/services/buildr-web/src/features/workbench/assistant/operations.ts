@@ -57,6 +57,7 @@ export function createLedger(key: string) {
   }
   function publish() {
     try {
+      if (retiredLedgers.has(key)) return;
       sessionStorage.setItem(key, JSON.stringify([...pending.keys()]));
       sessionStorage.setItem(key + ':targets', JSON.stringify(Object.fromEntries(pending)));
       sessionStorage.setItem(key + ':notices', JSON.stringify(Object.fromEntries(details)));
@@ -106,4 +107,11 @@ export function createLedger(key: string) {
       }));
     },
   };
+}
+
+const retiredLedgers = new Set<string>();
+export function forgetOperations(suffix:string) {
+  const key = 'buildr.assistant.operations.v1'+suffix;
+  retiredLedgers.add(key);
+  ledgers.delete(key);
 }

@@ -1,3 +1,4 @@
+import { DeleteAssistant } from './DeleteAssistant';
 import { usePlans } from '../plans/Plans';
 import { discussionKey, openKey, receiptView } from './operations';
 import { DiscussionActions } from './DiscussionActions';
@@ -1807,6 +1808,7 @@ function Assistant({
             {invalidDiscussion && <Alert type="warning" message="原讨论推理强度不可用，请重新选择。" />}
             {!executor && <Alert type="warning" message="当前讨论与任务模型没有可用的 Harness，请检查连接或重新选择。仍可使用主聊。" />}
           </section>
+          <DeleteAssistant id={botId} name={name} retire={bot.retire}/>
         </div>
       </Drawer>
     </div>

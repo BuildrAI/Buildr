@@ -68,6 +68,24 @@ export function planStore(root: () => string) {
     return run;
   }
   return {
+    retirement(owner: string, purge = false) {
+      return use(purge, db => {
+        const owned = `plan IN (SELECT id FROM plans WHERE owner=?) OR json_extract(body,'$.plan.owner')=?`;
+        const read = () => ({
+          plans: db.prepare('SELECT id,body FROM plans WHERE owner=? ORDER BY id').all(owner),
+          runs: db.prepare(`SELECT id,json_extract(body,'$.state') state,json_extract(body,'$.delivery') delivery FROM runs WHERE ${owned} ORDER BY id`).all(owner,owner),
+        });
+        const before = read();
+        if (purge) {
+          requireThat(!before.runs.some(run => run.state === 'running'), '计划仍在运行。',409);
+          db.prepare(`DELETE FROM runs WHERE ${owned}`).run(owner,owner);
+          db.prepare('DELETE FROM plans WHERE owner=?').run(owner);
+          const after = read();
+          requireThat(!after.plans.length && !after.runs.length, '助手计划尚未清除。',409);
+        }
+        return before;
+      });
+    },
     get: (id: string, owner?: string) => use(false, (db) => read(db, id, owner)),
     list(owner?: string) {
       return use(false, (db) =>
@@ -127,14 +145,14 @@ export function planStore(root: () => string) {
         return { plan: save(db, plan), run: undefined };
       });
     },
-    due(now: number) {
-      const sql = 'SELECT body FROM plans WHERE next<=? ORDER BY next LIMIT 32';
+    due(now: number, available: (plan: Plan) => boolean = () => true) {
+      const sql = 'SELECT body FROM plans WHERE next<=? ORDER BY next';
       if (!use(false, (db) => db.prepare(sql).get(now))) return [];
       return use(true, (db) =>
         db
           .prepare(sql)
           .all(now)
-          .map((row) => claim(db, decode<Plan>(row), now, false)),
+          .map(decode<Plan>).filter(available).slice(0,32).map(plan => claim(db, plan, now, false)),
       );
     },
     unfinished: () =>

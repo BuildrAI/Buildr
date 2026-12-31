@@ -19,6 +19,7 @@ import process from 'node:process';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AgentServiceOptions, ConnectionAccountImpact, ConnectionView, ExecutorModelSourceObservation, PreparationInput, ProgramUpgradeInput, RunView, SendDraft } from '../contracts.ts';
 import { ConversationRepository } from '../persistence/conversation-repository.ts';
+import { nativeSelection, clearNativeSelection } from './assistant-native-cleanup.ts';
 import { NativeContentResolver } from './native-content-resolver.ts';
 import { ConnectionApplication } from '../application/connection-application.ts';
 import { ConversationApplication } from '../application/conversation-application.ts';
@@ -333,6 +334,7 @@ export function createAgentService(options: AgentServiceOptions) {
       }
       if (restricted) {
         const { instance, role, steerRun, visibility } = restricted;
+        if (repository.retired(instance)) throw new AgentServiceError('agent_instance_deleted','助手已删除。',409);
         const model = models.catalog.list().models.find(m => m.accountId === request.accountId && m.modelId === request.modelId);
         const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
         const support = harnessId && connections.descriptor(harnessId)?.capabilities.restrictedSessions;
@@ -596,6 +598,19 @@ export function createAgentService(options: AgentServiceOptions) {
       lookupDraft: (scope: string, id: string, requestId: string) => conversations.drafts.lookup(scope, id, requestId),
       lookupRequest: (workspaceId:string,id:string,clientRequestId:string) => conversations.lookupRequest(workspaceId,id,clientRequestId),
       recoverInterrupted: () => conversations.recoverInterrupted(),
+      async retireAssistant(instance: string, input: Parameters<ConversationRepository['retireAssistant']>[1]) {
+        const preview = repository.retireAssistant(instance, {...input,expected:undefined}, restrictedPool.busy(instance));
+        const native = preview.committed ? preview.pendingNative : preview.active ? [] : nativeSelection(root,repository,preview.ids);
+        if (input.expected === undefined) return {...preview,native};
+        if (input.native && (!native.length || JSON.stringify(input.native)!==JSON.stringify(native)))
+          throw new AgentServiceError('agent_native_changed','原生会话清单已变化，请重新预览。',409);
+        const result = repository.retireAssistant(instance,input,restrictedPool.busy(instance));
+        events.retire(result.ids);
+        await restrictedPool.retire(instance);
+        if (input.native) clearNativeSelection(root,repository,native);
+        if (result.pendingNative.length) repository.completeNativeRetirement(instance);
+        return {...result,native};
+      },
       searchWithin: (workspaceId: string, input: Parameters<ConversationRepository['searchWithin']>[1]) => repository.searchWithin(workspaceId, input),
       listAll: (workspaceIds: string[], input: Parameters<ConversationApplication['listAll']>[1] = {}) => conversations.listAll(workspaceIds, input),
       activityEpoch: (workspaceIds: string[]) => conversations.activityEpoch(workspaceIds),

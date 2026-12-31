@@ -2106,3 +2106,42 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
     assert.equal(writes,scenario==='archive'?1:0, f.store.get(r.job.id).detail);
     if(scenario==='archive') assert.ok(f.store.get(r.job.id).sealed);
   });
+
+import { planStore } from '../../src/modules/workbench/persistence/plan-store.ts';
+test('删除：名称、范围及额外成果逐项确认，冻结后可跨重启续清，零助手不重建', async t=>{
+  const {root}=setup(t), owner=randomUUID(), name='独立助手';
+  let fail=true;
+  const port = {conversations:{retireAssistant:async (_id:string,input:{expected?:string})=>{
+    if (input.expected && fail) throw Error('中断');
+    return {ids:[],revision:'test',committed:!!input.expected,active:0,attachments:0,retained:0};
+  }}} as unknown as import('../../src/modules/workbench/application/assistant-contract.ts').AssistantPort;
+  const start=()=>botInstances(()=>root,(where,id)=>{
+    const goals=createDevelopmentWorkbench(where);
+    return {goals,assistant:createBotV2(id,where,goals,()=>[],async()=>port)};
+  },async()=>port);
+  let bots=start();bots.create(owner);
+  const prior=bots.open(owner),dir=bots.workspace(owner)!;
+  prior.assistant.accept(message('等待处理'));
+  prior.goals.create({title:'旧目标',expected:'不能恢复'});
+  const plans=planStore(()=>root), settings={name:'例行',instruction:'执行',zone:'UTC',mode:'due' as const,notify:'never' as const,schedule:{kind:'once' as const,at:Date.now()+600000}};
+  for(const key of [owner,null]) plans.create(randomUUID(),key,settings,Date.now());
+  const preview=async()=>{
+    const item=await bots.deletion(owner,{action:'preview',name});
+    assert.equal(item.state,'preview');return item;
+  };
+  const confirm=(ticket:string,extras?:string[],confirmation=name)=>bots.deletion(owner,{action:'confirm',ticket,name,confirmation,extras});
+  const first=await preview();assert.equal(first.goals,1);assert.equal(first.plans,1);
+  await assert.rejects(confirm(first.ticket,[],'错误'));
+  writeFileSync(path.join(dir,'成果.txt'),'我的文件');
+  await assert.rejects(confirm(first.ticket),/变化/);
+  const next=await preview();assert.deepEqual(next.extras,['workspace/成果.txt']);
+  await assert.rejects(confirm(next.ticket),/额外/);
+  assert.ok(existsSync(dir));
+  await assert.rejects(confirm((await preview()).ticket,next.extras),/中断/);
+  assert.equal(bots.status(owner).state,'pending');assert.throws(()=>prior.assistant.accept(message('迟到')));
+  fail=false;bots=start();assert.deepEqual(bots.list(),[]);assert.throws(()=>bots.create(owner));
+  assert.equal((await confirm((await preview()).ticket,next.extras)).state,'deleted');
+  assert.equal(existsSync(dir),false);assert.deepEqual(plans.list().map(plan=>plan.owner),[null]);
+  bots=start();bots.start();assert.deepEqual(bots.list(),[]);assert.equal(bots.records()[0]?.state,'deleted');
+  assert.throws(()=>bots.create(owner));assert.throws(()=>bots.open(owner));bots.create(randomUUID());assert.equal(bots.list().length,1);bots.stop();
+});

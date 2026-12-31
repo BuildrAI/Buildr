@@ -110,3 +110,11 @@
   width: calc(100% - 17px);
   margin-inline-start: 17px;
 }
+.bot-model-settings .bot-danger { border-top: 1px solid #d84a4a66; padding-top: 18px; }
+.bot-danger strong { color: #d23e3e; }
+.bot-delete-preview { max-height: 62vh; overflow: auto; overflow-wrap: anywhere; padding: 0 4px; }
+.bot-delete-preview dl { display:grid; grid-template-columns: repeat(3,1fr); gap: 8px; }
+.bot-delete-preview dl div { background: var(--soft-surface, #8881); border-radius: 6px; padding: 8px; }
+.bot-delete-preview dd { font-size: var(--font-size-body); font-weight: 600; margin: 2px 0 0; }
+.bot-delete-preview label { display:block; margin-block: 10px; }
+.bot-delete-preview ul { max-height: 120px; overflow:auto; white-space:pre-wrap; }

@@ -72,6 +72,7 @@ export function localPlans(
     }
     return value;
   }
+  const available = (plan: Plan) => !plan.owner || !bots.frozen(plan.owner);
   function deliver(run: PlanRun) {
     if (run.delivery !== 'pending') return;
     let delivered = false;
@@ -131,7 +132,7 @@ export function localPlans(
     return work;
   }
   function tick() {
-    return Promise.all(store.due(clock()).map(launch));
+    return Promise.all(store.due(clock(),available).map(launch));
   }
   function mutate(raw: any, owner?: string) {
     requireThat(typeof raw?.id === 'string' && workTaskId.test(raw.id), '请核对计划身份。');
@@ -146,6 +147,7 @@ export function localPlans(
       return store.create(raw.id, selected, settings(raw, selected, now), now);
     }
     const plan = store.get(raw.id, owner);
+    requireThat(available(plan), '助手正在删除。',409);
     requireThat(raw.owner === undefined || raw.owner === plan.owner, '不支持迁移归属。');
     requireThat(raw.action !== 'end' || raw.confirm === true, '请确认结束计划。');
     const edited = raw.action === 'edit' ? settings(raw, plan.owner, now, plan) : undefined;
@@ -154,8 +156,12 @@ export function localPlans(
     return changed.plan;
   }
   return {
-    list: store.list,
-    detail: store.detail,
+    list: (owner?:string) => store.list(owner).filter(available),
+    detail(id:string, owner?:string) {
+      const item = store.detail(id,owner);
+      requireThat(available(item.plan), '助手正在删除。',409);
+      return item;
+    },
     mutate,
     tick,
     context: () => ({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone, workspaces: names() }),
@@ -183,6 +189,7 @@ export function localPlans(
       timer = setInterval(wake, 5000);
       timer.unref();
       for (const run of store.unfinished()) {
+        if (!available(run.plan)) continue;
         if (run.state === 'running') finish(run, 'unknown', '后台中断，未取得完整回执，未自动重试。');
         else deliver(run);
       }

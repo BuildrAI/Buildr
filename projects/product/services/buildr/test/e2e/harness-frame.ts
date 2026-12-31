@@ -634,7 +634,7 @@ try{
 
  await page.close();
  await assistantJourney(restarted.url,initialWorkspaceId);
- assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'passed',checks:['scope-and-work-area-roundtrip','discussion-with-development','assistant-discussion-open-return','assistant-v2-switch-draft-send','assistant-chat-image-dispatch','authenticated-surface','same-complete-component','workspace-selection','embedded-focused-draft-retention','expanded-and-collapsed-reload-preference','focus-history-reload-persistence','split-mode-reload-persistence','quota-eviction-preference-persistence','new-conversation-workspace-keeps-history','embedded-rail-exits-history-only','stream-diagram-fit-no-scrollbars','mermaid-top-layer-zoom-preview','no-window-bridge-execution','settings-in-surface','development-task-association-and-navigation','in-place-restart-session-recovery','collapsed-unique-rail-peek-and-quota','sidebar-history-group-new-and-back','full-page-settings-restore-workbench','split-left-right-dock-persistence'],realModelCalls:0}));
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'passed',checks:['assistant-deletion','scope-and-work-area-roundtrip','discussion-with-development','assistant-discussion-open-return','assistant-v2-switch-draft-send','assistant-chat-image-dispatch','authenticated-surface','same-complete-component','workspace-selection','embedded-focused-draft-retention','expanded-and-collapsed-reload-preference','focus-history-reload-persistence','split-mode-reload-persistence','quota-eviction-preference-persistence','new-conversation-workspace-keeps-history','embedded-rail-exits-history-only','stream-diagram-fit-no-scrollbars','mermaid-top-layer-zoom-preview','no-window-bridge-execution','settings-in-surface','development-task-association-and-navigation','in-place-restart-session-recovery','collapsed-unique-rail-peek-and-quota','sidebar-history-group-new-and-back','full-page-settings-restore-workbench','split-left-right-dock-persistence'],realModelCalls:0}));
 }finally{await browser.close();await activeApp.shutdown();await runtimeProvide(runtime,AGENT_SERVICE_APPLICATION).close();await stopAgentProcess({dataRoot:process.env.BUILDR_APP_DATA_DIR!,mode:'stop-owned'});}
 
 // Serve the production UI and real inbox. Only the downstream model and executor are local fixtures.
@@ -746,7 +746,8 @@ async function assistantJourney(url: string, scope: string) {
         catalog: async () => ({ models: [tiny, m] }),
         connections: { list: async () => service.connections.list() },
         generate: service.models.generate,
-        conversations: service.conversations,
+        // Keep model calls isolated, but exercise deletion through the real process transport.
+        conversations: {...service.conversations, retireAssistant:(await original()).conversations.retireAssistant},
       }) as unknown as Awaited<ReturnType<typeof original>>;
     runtimeProvide(runtime, WORKBENCH_APPLICATION).bots.start();
     await page.goto(url + '/');
@@ -774,6 +775,19 @@ async function assistantJourney(url: string, scope: string) {
       return name;
     };
     const primaryLabel = '助手 V2 · ' + primaryId.slice(0,6);
+    await newBot('删除验证');
+    await page.locator('#assistant-settings').click();
+    await page.getByRole('button',{name:'删除助手',exact:true}).click();
+    const removal = page.getByRole('dialog',{name:'删除助手',exact:true});
+    const confirm = removal.getByRole('button',{name:'永久删除'});
+    await removal.getByLabel('确认助手名称').fill('错误');
+    assert.equal(await confirm.isDisabled(),true);
+    await removal.getByLabel('确认助手名称').fill('删除验证');
+    await confirm.click();
+    await removal.waitFor({state:'hidden'});
+    await directory.getByRole('button',{name:'删除验证'}).waitFor({state:'hidden'});
+    assert.equal(bots.records().filter((item:{state:string})=>item.state==='deleted').length,1);
+    assert.ok(bots.list().includes(primaryId));
     await newBot('独立助手');
     await sidebarToggle(page).click();
     await directory.getByRole('button',{name:primaryLabel}).click();

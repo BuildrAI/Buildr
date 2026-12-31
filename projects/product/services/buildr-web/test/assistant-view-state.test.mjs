@@ -444,3 +444,13 @@ test('任务只突出实际词项，保留原文，短标识始终包含匹配�
   }
   assert.equal(taskExcerpt(job, {}, ['vers']).label, '会话 ID');
 });
+
+import {clearPreferences} from '../src/features/workbench/assistant/retirement.ts';
+test('重连清除已删助手、独占讨论草稿及选择，不波及其他助手和普通会话',()=>{
+  const id=crypto.randomUUID(), other=crypto.randomUUID(), chat=crypto.randomUUID();
+  const selected='buildr.assistant.selected:dev', draft='buildr.assistant.draft.v1dev:v2:', files='buildr.agent-conversation.attachments:dev';
+  const data=new Map([[selected,id],[draft+id,'删'],[draft+other,'留'],[files,JSON.stringify({[chat]:['image'],normal:['keep']})]]);
+  const storage={get length(){return data.size;},key:i=>[...data.keys()][i],getItem:key=>data.get(key),removeItem:key=>data.delete(key),setItem:(key,value)=>data.set(key,value)};
+  clearPreferences(storage,'dev',{id,state:'deleted',conversations:[chat]});
+  assert.deepEqual([...data],[[draft+other,'留'],[files,JSON.stringify({normal:['keep']})]]);
+});

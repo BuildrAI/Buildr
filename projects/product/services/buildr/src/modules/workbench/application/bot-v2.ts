@@ -385,6 +385,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   }
   return {
     ...app,
+    deletionBusy: () => active.size,
     planNotice(run: import('../domain/local-plans.ts').PlanRun) {
       if (run.plan.owner !== instance) throw Error('助手不匹配。');
       execution.planNotice(run);

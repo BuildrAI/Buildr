@@ -14,6 +14,7 @@ export function botInstancesHttp(bots: Bots) {
           const ids = bots.list();
           return { status: 200, body: {
             ids,
+            ...(ctx.searchParams.has('retirements') ? { retirements:bots.records() } : {}),
             ...(ctx.searchParams.get('alerts') === '1' ? { alerts: bots.alertHeads(ids) } : {}),
             ...(ctx.searchParams.get('discussions') === '1' ? { discussions: bots.discussions(ids) } : {}),
           } };
@@ -27,6 +28,17 @@ export function botInstancesHttp(bots: Bots) {
         return null;
       }
       if (!pathname.startsWith(base + '/')) return null;
+      const deletion = /^([a-f0-9-]{36})\/deletion$/.exec(pathname.slice(base.length + 1));
+      if (deletion) {
+        const id = deletion[1]!;
+        if (request.method === 'GET') {
+          ctx.authorizeRead();
+          return {status:200,body:bots.status(id)};
+        }
+        if (request.method !== 'POST') return null;
+        ctx.authorizeWrite();
+        return {status:200,body:await bots.deletion(id,await ctx.readJsonBody(1024*1024))};
+      }
       const match =
         /^([a-f0-9-]{36})\/((?:assistant\/[^/]+|tasks(?:\/[a-f0-9-]{36}(?:\/status|\/materials\/[a-f0-9-]{36})?)?))$/.exec(
           pathname.slice(base.length + 1),
@@ -39,7 +51,8 @@ export function botInstancesHttp(bots: Bots) {
       if (request.method === 'POST' && match[2] === 'tasks') throw workTaskError('请在主聊中交办目标。', 405);
       const { goals, assistant } = bots.open(match[1]!);
       const handler = developmentWorkbenchHttp(goals, undefined, assistant, { activityState: true });
-      return handler.handleTopLevel({ ...ctx, pathname: '/api/v1/development-workbench/' + match[2] });
+      const handle = () => handler.handleTopLevel({ ...ctx, pathname: '/api/v1/development-workbench/' + match[2] });
+      return request.method === 'GET' ? handle() : bots.writing(match[1]!,handle);
     },
   };
 }

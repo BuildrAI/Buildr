@@ -92,7 +92,7 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
         return { goals, assistant:createBotV2(id,root,goals,() => [...options[0](),id],async () => ({ ...await connectBot(), plans: planChat(plans, id) }),
           () => ({...options[2](),[id]:botWorkspaceName}),
           () => ({...options[3](),[id]:'仅处理通用调研、助手目标管理和回执汇总，不能代查其他工作空间。'})) };
-      });
+      },connectBot);
       plans = localPlans(dataRoot, bots, options[2], connectBot, planInputs(
         scope => requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(scope),
         root => tasks.list(root, { status: 'open', pageSize: '100' })));

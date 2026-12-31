@@ -88,6 +88,10 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
   }
   return {
     generate,
+    busy(instance: string) { return [...busy].some(key => JSON.parse(key)[1] === instance); },
+    async retire(instance: string) {
+      for (const [key, session] of sessions) if (JSON.parse(key)[1] === instance && !busy.has(key)) await release(key, session);
+    },
     close() {
       for (const s of sessions.values()) clearTimeout(s.timer);
       sessions.clear();

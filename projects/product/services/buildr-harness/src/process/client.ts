@@ -383,6 +383,7 @@ export async function connectAgentProcess(input: AgentProcessConnectionOptions):
         const legacy = await call('/operations', { contract: AGENT_EXECUTION_CONTRACTS.operations, sourceId: options.sourceId, operation: 'conversations.pending', args: [] });
         result = { conversations: legacy.conversations.map(pendingConversationSummary) };
       }
+      if (name==='conversations.retireAssistant' && result.committed) windows.retire(args[0]);
       return ['conversations.readAttachment','conversations.readDraftImage'].includes(name) ? { bytes: Buffer.from(result.base64, 'base64'), mimeType: result.mimeType, name: result.name } : withPending(result);
     };
   }

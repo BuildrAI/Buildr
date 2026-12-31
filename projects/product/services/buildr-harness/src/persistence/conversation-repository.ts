@@ -1,3 +1,4 @@
+import { retireAssistant, type RetirementInput } from './assistant-retirement.ts';
 import { conversationSearchTerms as searchTerms } from '../domain/conversation-search.ts';
 import { NativeContentReader } from '../storage/native-content.ts';
 import { PendingSendRepository } from './pending-send-repository.ts';
@@ -244,6 +245,23 @@ export class ConversationRepository {
     finally { db.close(); }
   }
   /** Scope discovery reads saved authority references, including offline hosts. */
+  retireAssistant(instance: string, input: RetirementInput, busy: boolean) {
+    const db = this.open(input.expected !== undefined);
+    try { return retireAssistant(db, this.directory, instance, input, busy); }
+    finally { db?.close(); }
+  }
+  completeNativeRetirement(instance:string) {
+    const db = this.open(true)!;
+    try {
+      db.prepare("UPDATE retired_assistants SET body=json_set(body,'$.pendingNative',json('[]')) WHERE id=?").run(instance);
+    } finally { db.close(); }
+  }
+  retired(instance: string) {
+    const db = this.open(false);
+    try { return !!(db?.prepare("SELECT 1 FROM sqlite_master WHERE name='retired_assistants'").get() &&
+      db.prepare('SELECT 1 FROM retired_assistants WHERE id=?').get(instance)); }
+    finally { db?.close(); }
+  }
   listScopeKeys(): string[] {
     const db = this.open(false);
     if (!db) return [];
@@ -397,7 +415,7 @@ export class ConversationRepository {
   }
   /** All durable native tool references, including legacy encodings and rows
    * no longer reachable from the current read model. */
-  readNativeToolReferences(): { complete: boolean; references: NativeToolContent[] } {
+  readNativeToolReferences(exclude: string[] = []): { complete: boolean; references: NativeToolContent[] } {
     let db: DatabaseSync | undefined;
     try {
       db = this.open(false);
@@ -405,7 +423,7 @@ export class ConversationRepository {
       if (!ConversationEntryStore.available(db)) return { complete: false, references: [] };
       db.exec('BEGIN');
       const references: NativeToolContent[] = [];
-      for (const row of db.prepare("SELECT codec,body,body_bytes,content_revision FROM conversation_entry_contents WHERE codec IN ('native-tool','native-v1','native-v2','native-v2-zstd')").iterate()) {
+      for (const row of db.prepare("SELECT codec,body,body_bytes,content_revision FROM conversation_entry_contents WHERE codec IN ('native-tool','native-v1','native-v2','native-v2-zstd') AND conversation_id NOT IN (SELECT value FROM json_each(?))").iterate(JSON.stringify(exclude))) {
         const reference = ConversationEntryStore.reference(row as { content_revision: string; codec: string; body_bytes: number; body: string | Uint8Array });
         if (!reference) throw new Error('native_reference_unreadable');
         references.push(reference);

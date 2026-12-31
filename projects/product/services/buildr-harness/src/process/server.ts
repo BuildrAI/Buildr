@@ -532,6 +532,9 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
         return;
       }
       if (route !== '/operations' || input.contract !== AGENT_EXECUTION_CONTRACTS.operations || typeof input.sourceId !== 'string' || typeof input.operation !== 'string' || !Array.isArray(input.args)) throw new AgentServiceError('agent_process_operation_invalid', '执行操作契约不匹配。');
+      if (input.operation === 'conversations.retireAssistant' &&
+          (caller?.caller.kind !== 'first-party-user' || caller.caller.product !== 'buildr-development' || input.sourceId !== 'buildr' || !accepting || retiring))
+        throw new AgentServiceError('agent_caller_operation_denied','仅当前开发工作台可以清理助手。',403);
       if (!caller) operationScopes(input.sourceId, input.operation, input.args);
       validateOperation(input.operation, input.args);
       const name: string = input.operation;
@@ -591,6 +594,7 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
       if (name === 'conversations.send' && await conversationBusy(input.args[0],input.args[1]) && !service.allowsReleasedContinuation(input.args[0],input.args[1],input.args[2])) throw new AgentServiceError('agent_conversation_busy','上一轮仍未释放，可以提交待发送内容。',409);
       if (name === 'conversations.send' && new PendingSendRepository(path.join(options.dataRoot,'agent-service')).read(input.args[0],input.args[1])) throw new AgentServiceError('agent_pending_conflict','已有待发送内容，请等待、修改或取消。',409);
       let result: any = await dispatchOperation(service, input.operation, input.args);
+      if (name==='conversations.retireAssistant' && result.committed) windows.retire(input.args[0]);
       if (name === 'connections.disconnect' || name === 'models.accounts.disconnect') {
         const revoke = name === 'connections.disconnect' ? {connectionId:input.args[0]} : {accountId:input.args[0]};
         const released=await Promise.allSettled(readProcessInstances(options.dataRoot).filter(record=>record.identity.instanceId!==instanceId&&!record.stopped&&live(record.identity.pid)).map(record=>request(record.origin,record.token,'/revoke',revoke)));
