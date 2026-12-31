@@ -16,8 +16,12 @@ export function managementSnapshot(store:AssistantStore, goals:Goals, scopes:str
       if (!peers.every(j=>g.workspaceIds!.includes(j.scope))) continue;
       rows.push({index:rows.length,id:g.id,revision:g.revision,title:g.title,expected:g.expected,
         attention:g.attention,delivery:g.delivery,progress:g.progress?.slice(-900),instructions:store.instructions(g.id),
-        tasks:peers.map(j=>({id:j.id,version:j.version,run:j.run,title:j.title,phase:j.phase,
-          priorReview:j.goalSummary?.slice(-500),receipt:j.run && store.receipt(j,j.run)?.final.slice(-1200)}))});
+        tasks:peers.map(j=>{
+          const receipt=j.run ? store.receipt(j,j.run) : undefined;
+          return {id:j.id,version:j.version,run:j.run,title:j.title,phase:j.phase,
+            goalRevision:j.goalRevision,receiptStatus:receipt?.status,pendingRequests:j.requests.length,
+            dispatchUnconfirmed:!!j.priorRequest,priorReview:j.goalSummary?.slice(-500),receipt:receipt?.final.slice(-1200)};
+        })});
     }
     cursor=page.nextCursor??undefined;
   } while(cursor);

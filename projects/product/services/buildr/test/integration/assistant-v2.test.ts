@@ -1506,12 +1506,13 @@ for (const retention of ['idle', 'acceptance', 'keep']) test(`V2 显式收尾复
   assert.equal(view.archived, !manual);
 });
 
-for (const mode of ['empty','missing','readonly','error','archive','stale']) test(`V2 正式管理：${mode}`, async t => {
+for (const mode of ['empty','missing','readonly','error','archive','stale','recheck']) test(`V2 正式管理：${mode}`, async t => {
   const f = decisionFixture(t,mode==='empty'?0:1,botCapacity(),false,true);
   const r = mode==='empty' ? undefined : receiptFor(f);
   const view = {...r?.view, archived:false, hidden:false};
   if (r) {
-    Object.assign(r.job,{phase:'delivered',checkedRun:r.job.run,closeout:'recorded',closedRevision:r.goal.revision});
+    Object.assign(r.job,mode==='recheck'?{phase:'blocked',checkedRun:r.job.run,goalSummary:'旧复核未派发'}:
+      {phase:'delivered',checkedRun:r.job.run,closeout:'recorded',closedRevision:r.goal.revision});
     assert.ok(r.collect());
   }
   const input = {...f.input,text:mode==='readonly'?'只查目标状态':'查一下已经完成的目标，可以收尾归档了'};
@@ -1535,13 +1536,22 @@ for (const mode of ['empty','missing','readonly','error','archive','stale']) tes
   const job=f.store.jobs().find(j=>j.scope===scope)!;
   assert.equal(job.phase,'queued');
   assert.equal(job.management?.rows.some(row=>row.id===job.goal)??false,false);
+  if(mode==='recheck') {
+    const row=JSON.parse(job.prompt.split('宿主只读快照（本页）：\n').at(-1)!.split('\n')[0]!)[0];
+    assert.equal(row.tasks[0].phase,'blocked');
+    assert.equal(row.tasks[0].goalRevision,row.revision);
+    assert.equal(row.tasks[0].receiptStatus,'completed');
+    assert.equal(row.tasks[0].pendingRequests,0);
+    assert.equal(row.tasks[0].dispatchUnconfirmed,false);
+    assert.match(job.prompt,/申请宿主重新复核/);
+  }
   if(mode==='stale') f.goals.update(r!.goal.id,{expectedRevision:r!.goal.revision,progress:'变更'});
   Object.assign(job,{conversation,run,revision,phase:'checking'});
   assert.ok(f.store.collect(job,{task:job.id,goal:job.goal,scope,conversation,run,assignment:job.title,
     status:mode==='error'?'failed':'completed',sources:job.sources,requests:[job.request],steps:[],files:[],
     final:JSON.stringify({results:!r||mode==='missing'?[]:[{index:0,action:'archive',reason:'完成'}]})}));
   for(let i=0;i<5;i++) await f.app.step();
-  assert.equal(view.archived,mode==='archive');
+  assert.equal(view.archived,mode==='archive'||mode==='recheck');
   assert.equal(f.store.get(job.id).phase,['error','missing'].includes(mode)?'blocked':'delivered');
   if(mode==='archive') {
     assert.equal(f.goals.read(r!.goal.id).status,'completed');
