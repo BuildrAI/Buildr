@@ -264,7 +264,7 @@ try{
  await switchMode(page,'工作台');await page.locator('.development-harness-frame.is-full').waitFor({state:'hidden'});assert.equal(await input.inputValue(),'不会发送的验收草稿');
  await frame.getByRole('button',{name:'更多对话操作',exact:true}).click();await frame.getByText('收起对话',{exact:true}).click();await page.locator('#agent-conversation-panel').waitFor({state:'hidden'});if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-harness-collapsed.png')});assert.equal(await page.locator('#agent-conversation-panel').isVisible(),false);assert.equal(await page.locator('.development-harness-rail').count(),0);assert.equal(await page.locator('.ac-collapsed-rail').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);assert.equal(await page.locator('.development-conversation-slot').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);await page.reload();await page.locator('.ac-collapsed-rail').waitFor({state:'visible'});assert.equal(await page.locator('#agent-conversation-panel').isVisible(),false);assert.equal(await page.locator('.development-conversation-slot').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);await page.locator('.harness-conversation-surface').evaluate((node:HTMLElement)=>{node.dataset.acceptanceIdentity='retained';});
  const collapsedRail=page.locator('.ac-collapsed-rail');
- const collapsedCurrent=collapsedRail.getByRole('button',{name:'展开当前对话',exact:true}), collapsedQuota=page.getByRole('button',{name:'供应商额度',exact:true}), collapsedSettings=page.getByRole('button',{name:'设置',exact:true});
+ const collapsedCurrent=collapsedRail.getByRole('button',{name:'展开当前对话',exact:true}), collapsedQuota=page.getByRole('img',{name:'供应商额度',exact:true}), collapsedSettings=page.getByRole('button',{name:'设置',exact:true});
  // The fixed navigation rail stays available: both actions work without opening the conversation dock.
  await collapsedSettings.click();
  await page.getByRole('region',{name:'设置',exact:true}).getByRole('button',{name:'返回应用',exact:true}).click();
@@ -284,16 +284,12 @@ try{
  assert.ok(collapsedPreviewBounds&&collapsedPreviewBounds.x>=0&&collapsedPreviewBounds.x+collapsedPreviewBounds.width<=1440,'collapsed quota overview fits within viewport');
  await collapsedQuota.click();
  const collapsedPage=page.getByRole('region',{name:'设置',exact:true});
- await collapsedPage.waitFor();
- assert.equal(await page.locator('.development-shell-body').isVisible(),false,'额度页不与工程或对话并排');
- assert.equal(await page.locator('.development-harness-frame.is-full').isVisible(),false);
- assert.equal(await collapsedPage.getByRole('button',{name:'模型',exact:true}).getAttribute('aria-current'),'page');
- await collapsedPage.getByText('账号与额度',{exact:true}).waitFor();
- await collapsedPage.getByRole('button',{name:'关闭设置',exact:true}).click();
- await collapsedPage.waitFor({state:'hidden'});
+ assert.equal(await collapsedPage.isVisible(),false,'点击额度不进入设置');
+ await page.locator('#workbench-overview').hover();
+ await collapsedPreview.waitFor({state:'hidden'});
  assert.equal(await page.locator('.harness-conversation-surface').getAttribute('data-acceptance-identity'),'retained');
  await collapsedCurrent.waitFor();
- assert.equal(await page.locator('#agent-conversation-panel').isVisible(),false,'额度页返回不强制打开侧聊');
+ assert.equal(await page.locator('#agent-conversation-panel').isVisible(),false,'查看额度不强制打开侧聊');
  await collapsedCurrent.click();await page.locator('#agent-conversation-panel').waitFor({state:'visible'});assert.equal(await input.inputValue(),'不会发送的验收草稿');
 
  const conversation=await page.evaluate(async(workspaceId)=>{const token=document.querySelector('meta[name="buildr-session"]')!.getAttribute('content')!;const response=await fetch(`/api/v1/workspaces/${workspaceId}/agent-conversations`,{method:'POST',headers:{'content-type':'application/json','x-buildr-session':token},body:'{}'});const value=await response.json();if(!response.ok)throw Error(JSON.stringify(value));return value;},initialWorkspaceId);
@@ -352,7 +348,7 @@ try{
  await page.locator('#task-edit-title').waitFor({state:'visible'});
  assert.equal(await page.locator('#task-edit-title').inputValue(),'工作环境隐藏后保留的草稿');
  await page.keyboard.press('Escape');if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-harness-embedded.png')});
- const splitRail=frame.locator('#product-navigation'), splitGear=splitRail.getByRole('button',{name:'设置',exact:true}), splitQuota=splitRail.getByRole('button',{name:'供应商额度',exact:true});
+ const splitRail=frame.locator('#product-navigation'), splitGear=splitRail.getByRole('button',{name:'设置',exact:true}), splitQuota=splitRail.getByRole('img',{name:'供应商额度',exact:true});
  const splitSettings=page.getByRole('region',{name:'设置',exact:true}), splitPreview=page.getByTestId('account-quota-overview');
  const [splitQuotaBox, splitGearBox]=await Promise.all([splitQuota.boundingBox(), splitGear.boundingBox()]);
  assert.ok(splitQuotaBox && splitGearBox && (splitQuotaBox.y<splitGearBox.y || splitQuotaBox.x<splitGearBox.x));
@@ -362,8 +358,10 @@ try{
  await splitQuota.hover();await splitPreview.waitFor({state:'visible'});
  const splitPreviewBounds=await splitPreview.boundingBox();
  assert.ok(splitPreviewBounds&&splitPreviewBounds.x>=0&&splitPreviewBounds.x+splitPreviewBounds.width<=1440,'split quota overview fits within viewport');
- await splitQuota.click();await splitSettings.waitFor();await splitPreview.waitFor({state:'hidden'});
- assert.equal(await splitSettings.getByRole('button',{name:'模型',exact:true}).getAttribute('aria-current'),'page');
+ await splitQuota.click();
+ assert.equal(await splitSettings.isVisible(),false,'分屏中点击额度不进入设置');
+ await splitGear.click();await splitSettings.waitFor();await splitPreview.waitFor({state:'hidden'});
+ await splitSettings.getByRole('button',{name:'模型',exact:true}).click();
  await splitSettings.getByText('账号与额度',{exact:true}).waitFor();
  await splitSettings.evaluate(async (node:HTMLElement)=>{await Promise.all(node.getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>{})));await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));});
  if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-split-settings.png')});
@@ -435,7 +433,7 @@ try{
  await page.waitForFunction(()=>document.querySelector('[aria-label="对话信息与工作空间"]')?.textContent?.trim()==='默认工作空间');
  assert.equal(await frame.locator('.ac-product-navigation[data-expanded=true][data-floating=false]').isVisible(),true,'clearing workspace back to default preserves open history list');
  const rail=frame.locator('#product-navigation'), settings=frame.getByRole('region',{name:'设置',exact:true});
- const gear=rail.getByRole('button',{name:'设置',exact:true}), quota=rail.getByRole('button',{name:'供应商额度',exact:true});
+ const gear=rail.getByRole('button',{name:'设置',exact:true}), quota=rail.getByRole('img',{name:'供应商额度',exact:true});
  const preview=page.getByTestId('account-quota-overview');
  await input.fill('设置往返保留的草稿');
  await gear.hover();assert.equal(await preview.isVisible(),false);
@@ -455,10 +453,9 @@ try{
  await gear.click();await settings.waitFor();
  await page.keyboard.press('Escape');await settings.waitFor({state:'hidden'});
  assert.equal(await page.locator('.development-harness-frame.is-full').isVisible(),true,'退出设置不收起主对话');
- await quota.hover();await preview.waitFor();await quota.click();await settings.waitFor();
- assert.equal(await settings.locator('.ac-focus-settings-nav').getByRole('button',{name:'模型',exact:true}).getAttribute('aria-current'),'page');
- await settings.getByText('账号与额度',{exact:true}).waitFor();
- await settings.getByRole('button',{name:'关闭设置',exact:true}).click();await settings.waitFor({state:'hidden'});
+ await quota.hover();await preview.waitFor();await quota.click();
+ assert.equal(await settings.isVisible(),false,'专注模式点击额度不进入设置');
+ await gear.hover();await preview.waitFor({state:'hidden'});
  await frame.locator('.ac-product-navigation[data-expanded=true][data-floating=false]').waitFor({state:'visible'});
  const group=frame.locator('.ac-product-navigation[data-expanded=true][data-floating=false] [data-history-workspace]').filter({has:page.getByRole('button',{name:'在切换工作空间验收新建对话',exact:true})});
  await group.locator('.ac-history-group-toggle').click();

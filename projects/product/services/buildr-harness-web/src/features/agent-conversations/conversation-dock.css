@@ -43,7 +43,7 @@
 .ac-focus-history-divider.is-dragging::before,.ac-focus-history-divider.is-dragging::after{background:var(--soft-primary)}
 .ac-panel[data-three-pane=true] .ac-focus-history-pane .ac-history-body{padding-inline:12px}
 
-.ac-quota-entry.ant-btn{margin-top:auto;flex-shrink:0}
+.ac-collapsed-rail>.ac-quota-entry{margin-top:auto;width:40px;height:40px;font-size:var(--icon-size-navigation)}
 .ac-quota-entry+.ac-account-settings.ant-btn{margin-top:3px}
 
 .ac-panel[data-floating-history=true] > .ac-history {

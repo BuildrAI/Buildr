@@ -1,0 +1,75 @@
+.ac-quota-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--soft-muted);
+  cursor: default;
+  user-select: none;
+}
+.ac-quota-entry.ant-popover-open { color: var(--soft-primary); }
+
+/* Give the border room even when the popup shifts against a viewport edge. */
+.ac-quota-popover.ant-popover { padding-inline: 8px; }
+.ac-quota-popover .ant-popover-inner {
+  padding: 6px;
+  border: 1px solid var(--soft-line, #e3e9e8);
+  border-radius: 10px;
+  background: var(--soft-surface, #fff);
+  box-shadow: 0 8px 28px #253b3820;
+}
+.ac-quota-popover .ant-popover-title {
+  margin: 0;
+  padding: 6px 9px 10px;
+  border-bottom: 1px solid var(--soft-line, #e3e9e8);
+  color: var(--soft-ink);
+  font-size: var(--font-size-body);
+  font-weight: 600;
+}
+.ac-account-quota-overview {
+  /* Leave space for the rail, popup gap and title. Very large lists remain reachable. */
+  max-height: calc(100dvh - 172px);
+  overflow: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  padding-inline: 9px;
+  color: var(--soft-ink);
+  font-size: var(--font-size-secondary);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.ac-account-quota-overview::-webkit-scrollbar { display: none; }
+.ac-account-quota-list {
+  width: min(calc(360px * var(--quota-columns, 1) - 32px), 100vw - 48px);
+  column-count: var(--quota-columns, 1);
+  column-gap: 32px;
+  column-rule: 1px solid var(--soft-line);
+}
+.ac-account-quota-list section, .ac-account-quota-list .ant-alert {
+  break-inside: avoid;
+  padding-block: 10px;
+}
+.ac-account-quota-list section + section,
+.ac-account-quota-list section + .ac-account-quota-magpie { border-top: 1px solid var(--soft-line); }
+.ac-account-quota-list header, .ac-account-quota-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ac-account-quota-list strong { font-weight: 600; }
+.ac-account-quota-rows { display: grid; gap: 3px; margin-top: 5px; }
+.ac-account-quota-rows + .ac-account-quota-rows { margin-top: 9px; }
+.ac-account-quota-label { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; color: var(--soft-muted); }
+.ac-account-quota-value, .ac-account-quota-meta {
+  flex: 0 0 auto;
+  max-width: 60%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ac-account-quota-meta, .ac-account-quota-list small { color: var(--soft-muted); }
+.ac-account-quota-list small { font-size: var(--font-size-meta); }
+.ac-account-quota-group { font-size: var(--font-size-meta); color: var(--soft-muted); }
+.ac-account-quota-warning { display: block; margin-top: 4px; }
+.ac-account-quota-magpie-title { display: block; padding-top: 10px; break-after: avoid; color: var(--soft-primary); }
+.ac-account-quota-list .ant-spin { display: block; padding: 16px; }

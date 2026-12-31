@@ -39,13 +39,7 @@ export function AgentConnectionSettings({inMain=false,about,navigationWidth}: {i
  const [mode,setMode]=useState<SettingsMode>('accounts');
  const [showDisabled,setShowDisabled]=useState(false);
  const [accounts,setAccounts]=useState<ModelAccount[]>([]),[providers,setProviders]=useState<ModelProviderView[]>([]),[selection,setSelection]=useState<AccountSelection>({sourceId:'all',tab:'quota'});
- const handledQuota=useRef(0);
  const returnButton=useRef<HTMLButtonElement>(null);
- useLayoutEffect(()=>{
-  const request=context.quotaSettingsRequest??0;
-  if(!request||request===handledQuota.current)return;
-  handledQuota.current=request;setMode('accounts');setSelection({sourceId:'all',tab:'quota'});
- },[context.quotaSettingsRequest]);
  useLayoutEffect(()=>{if(inMain&&context.settings)returnButton.current?.focus();},[inMain,context.settings]);
  const setSettings=context.setSettings;
  const back=useCallback(()=>{setSettings(false);requestAnimationFrame(() => document.getElementById('agent-focus-settings-entry')?.focus());},[setSettings]);

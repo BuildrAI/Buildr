@@ -45,7 +45,7 @@ const { ConversationHostProvider } = await import('../../src/integration/Convers
 const { AgentConversationsViewProvider } = await import('../../src/features/agent-conversations/AgentConversationsContext.tsx');
 const { AgentConnectionSettings } = await import('../../src/features/agent-conversations/AgentConnectionSettings.tsx');
 const { ConversationDockSurface } = await import('../../src/features/agent-conversations/ConversationDockSurface.tsx');
-const { AccountQuotaButton } = await import('../../src/features/agent-conversations/AccountQuotaButton.tsx');
+const { AccountQuotaPreview } = await import('../../src/features/agent-conversations/AccountQuotaPreview.tsx');
 const { ConversationActivity } = await import('../../src/features/agent-conversations/ConversationActivity.tsx');
 const { ConversationPanel } = await import('../../src/features/agent-conversations/ConversationPanel.tsx');
 
@@ -176,7 +176,7 @@ test('ConversationDockSurface 正确透传设置激活状态、侧栏切换与�
       panel: React.createElement('div', { 'data-slot': 'panel' }),
       activity: React.createElement('div', { 'data-slot': 'activity' }),
       focusSettings: true,
-      quotaEntry: React.createElement('button', { type: 'button', 'aria-label': '额度入口' }),
+      quotaEntry: React.createElement('span', { 'aria-label': '额度入口' }),
       settingsActive: true,
       open: true,
       full: true,
@@ -185,7 +185,6 @@ test('ConversationDockSurface 正确透传设置激活状态、侧栏切换与�
       onToggle: no,
       onNew: no,
       onSettings: no,
-      onQuota: no,
     }))));
   assert.ok(html.includes('data-slot="panel"'));
   assert.ok(html.includes('data-slot="activity"'));
@@ -196,18 +195,13 @@ test('ConversationDockSurface 正确透传设置激活状态、侧栏切换与�
   assert.match(html, /ac-account-settings is-active/);
 });
 
-test('AccountQuotaButton 根据 dedicated 参数区分供应商额度与设置标签', () => {
-  const dedicatedHtml = renderWithHost(
-    createContextValue(),
-    React.createElement(AccountQuotaButton, { dedicated: true, onClick: () => {} }),
-  );
-  assert.match(dedicatedHtml, /aria-label="供应商额度"/);
-
-  const settingsHtml = renderWithHost(
-    createContextValue(),
-    React.createElement(AccountQuotaButton, { dedicated: false, onClick: () => {} }),
-  );
-  assert.match(settingsHtml, /aria-label="设置"/);
+test('额度标识在展开和收起时均不是可点击或可聚焦的入口', () => {
+  for (const showLabel of [true, false]) {
+    const html = renderWithHost(createContextValue(), React.createElement(AccountQuotaPreview, { showLabel }));
+    assert.match(html, /aria-label="供应商额度"/);
+    assert.doesNotMatch(html, /<button|<a |tabindex=|role="button"|aria-label="设置"/i);
+    assert.equal(html.includes('额度</span>'), showLabel);
+  }
 });
 
 test('ConversationActivity 在专注设置打开时取消历史入口激活态', () => {

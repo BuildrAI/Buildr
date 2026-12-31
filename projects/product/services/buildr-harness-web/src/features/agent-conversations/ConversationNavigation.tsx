@@ -7,7 +7,7 @@ import {useAgentConversations} from './AgentConversationsContext';
 import {ConversationHistory, type ConversationWorkspace} from './ConversationHistory';
 import {ActivityBadge} from './ConversationActivityEntry';
 import {activityReminder} from './conversation-activity';
-import {AccountQuotaButton} from './AccountQuotaButton';
+import {AccountQuotaPreview} from './AccountQuotaPreview';
 
 type Props = {
   navigation: NonNullable<HarnessConversationHost['navigation']>;
@@ -100,7 +100,7 @@ export function ConversationNavigation({navigation, surface, workspaces, width, 
           onNavigate={leaveOverlay} hiddenBySettings={settings}/>
           : surface?.renderEntries?.(() => surface.open(), true)}
         <footer>
-          <AccountQuotaButton dedicated showLabel={expanded} onClick={() => context.openQuotaSettings?.()}/>
+          <AccountQuotaPreview showLabel={expanded}/>
           <Button type="text" className="ac-account-settings" id="agent-focus-settings-entry" title="设置" aria-label="设置"
             icon={<SettingOutlined/>} onClick={() => context.setSettings(true)}>{expanded && '设置'}</Button>
         </footer>
