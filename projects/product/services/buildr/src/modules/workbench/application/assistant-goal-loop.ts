@@ -430,7 +430,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const resultRequest = async (role: 'decision' | 'answer', rules: string, data: Parameters<typeof resultWindow>[1]) => {
       const metric = role === 'decision' ? 'check' : 'answer';
       const budget = modelBudget(model);
-      if (previous.length || prior.some(r => r.feedback || r.shown)) rules += '\n' + changeRules;
+      if (data.mode !== 'recap' && (previous.length || prior.some(r => r.feedback || r.shown))) rules += '\n' + changeRules;
       if (peers.length > 1 && (role === 'decision' || data.mode === 'blocked' || data.mode === 'issue'))
         rules += '\n' + mentionRules;
       if (milestones.length) {

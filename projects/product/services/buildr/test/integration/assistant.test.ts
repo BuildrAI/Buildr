@@ -1392,7 +1392,7 @@ test('旧版单项内联答复重启后只作为去重背景，不再次展开�
 });
 
 test('要求交付时完整总结：保留早到的已发结果和后续联合证据', async (t) => {
-  const { app, controls, input, action, views, steps, goals } = fixture(t);
+  const { app, controls, input, action, views, steps, goals, prompts } = fixture(t);
   controls.actions = [action(), { ...action(), brief: '核对设置' }];
   app.accept(input('分项核查，最后把两项结果完整总结给我'));
   await steps(2);
@@ -1407,6 +1407,8 @@ test('要求交付时完整总结：保留早到的已发结果和后续联合�
   views.get(b.conversation!).run.status = 'completed';
   await steps(5);
   assert.equal(controls.last.mode, 'recap');
+  assert.doesNotMatch(prompts.at(-1)!, /回执重列旧表/);
+  assert.match(prompts.at(-1)!, /不因已告知省略/);
   assert.deepEqual(controls.last.tasks.map((j: any) => j.receipt.final), Object.values(controls.finals));
   assert.equal(app.view().messages.at(-1)?.text, controls.report);
   assert.equal(goals.read(a.goal).attention?.kind, 'acceptance');

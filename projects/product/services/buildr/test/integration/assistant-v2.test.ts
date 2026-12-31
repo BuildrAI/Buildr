@@ -1346,6 +1346,12 @@ test('V2 增量直答的新增证据必须对应本任务原文和用户气泡�
       anchors:[{task:valid?job.id:randomUUID(),anchor:'蓝色'}]});
     await f.app.step();
     assert.deepEqual(f.calls.map(c=>c.restricted?.role),valid?['decision','decision']:['decision','decision','answer','answer']);
+    assert.doesNotMatch(f.calls[0]!.prompt, /回执重列旧表/);
+    for (const call of f.calls.slice(1)) {
+      assert.match(call.prompt, /直接发布的 summary 和另行整理的正文/);
+      assert.match(call.prompt, /回执重列旧表时只取变化值/);
+      assert.ok(call.prompt.includes('尺寸已核清。'));
+    }
     assert.equal(f.store.view().messages.some(m=>m.text==='新增颜色为蓝色。'),valid);
   }
 });

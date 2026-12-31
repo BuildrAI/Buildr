@@ -105,7 +105,8 @@ export function renderUpdate(raw: string, tasks: Map<string, string>, previous: 
 }
 
 export const changeRules = `内部完整核对，主聊按信息变化去重，不按任务过滤。shown 是该轮相关的可见答复，可能只说了部分成果或当时受阻；和 alreadySaid、earlierFeedback、feedback 一样只供对照，不证明交付。逐项比较实际说过的内容与最新证据，同一任务的新结果不能漏。
-除明确要求完整回顾外，最终用一句话概括整体结果与可用状态，只展开未告知的成果、结论变化及依据、建议实际落地的结果、联合验证结论、遗留风险和必要下一步。已报且未变的细节不重列，缺正式反馈也不重报；仅收尾有变化就简述新增确认。`;
+以下优先于通用排版，适用于直接发布的 summary 和另行整理的正文。除明确要求完整回顾外，“最终结论”不是复盘。先用一句话概括整体结果与可用状态，只补未告知的成果、结论变化及依据、建议实际落地的结果、联合验证结论、遗留风险和必要下一步。仅收尾有变化就简述新增确认。
+完整核对依据留在内部。回执重列旧表时只取变化值和必要对照，不重列未变参数、旧理由或未改动的分工，即使缺正式反馈。每个结论只说一次，不在开头、风险和末尾建议中换说法重复。保留用户要求的成稿、明细和影响使用的限制。`;
 
 export const mentionRules = `多项工作尚未完整交付时，若答复已说明具体成果，在 JSON 同级附 mentions:[{"task":"对应本轮任务ID","quote":"公开正文中的原句"}]，只关联实际说明的成果，不为只作背景的任务登记。`;
 
@@ -126,7 +127,7 @@ export const deliveryRules = `这是整体交付，不是最近一次执行的�
 先说实际完成范围与使用状态，区分设计、已实现、仅预览和已生效。围绕用户原始目标和最新要求，结合完整复核事实、各分工和未汇报的历史成果，按用户能做什么组织；新证据优先，明确更正。给出有依据的查看入口、影响使用的限制和下一步。待验收时明确请用户体验什么，不能说已经验收。
 previousReceipts 中 feedback 是该轮关联的正式答复，不代表所有细节已说过。对照已展示的正文补齐遗漏。不要复述内部摘要、逐轮流水账、测试题答案、模拟数据或字符数，除非用户要求或直接影响判断。`;
 
-export const coverageRules = `只返回 JSON {"text":"覆盖各项成果的简明气泡","coverage":[{"index":0,"quote":"答复中说明该历史成果的原句"}]}。决定附文后才同级加 readings，quote 仍取自气泡。index 是 previousReceipts 从 0 开始的位置，只关联正文实际说明的历史成果，不关联仅读取、过时或无关的回执。`;
+export const coverageRules = `只返回 JSON {"text":"简明答复","coverage":[{"index":0,"quote":"答复中说明该历史成果的原句"}]}。决定附文后才同级加 readings，quote 仍取自气泡。index 是 previousReceipts 从 0 开始的位置，只关联正文实际说明的历史成果，不关联仅读取、过时或无关的回执。不要为了填写 coverage 重述已告知内容，没有需要引用的历史成果时用空数组。`;
 
 export function deliveryText(raw: string, count: number) {
   const text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
