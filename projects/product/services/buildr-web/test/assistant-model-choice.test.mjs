@@ -149,3 +149,13 @@ test('首配尊重服务档位，不支持的讨论强度在主动切换时恢�
     assert.equal(discussionChoice(next).effort, ids.includes('high') ? 'high' : next.executor.effort);
   }
 });
+
+
+test('共享默认组件同时用于主聊与执行，失效时不切换，既有配置优先',()=>{
+  const routes=[{...shared,executors:[google,codex]}];
+  const result=initialOptions({},routes,true,recent,true);
+  assert.equal(result.assistant.connection,'codex');
+  assert.equal(result.executor.connection,'codex');
+  assert.deepEqual(initialOptions({},[{...shared,executors:[google]}],true,recent,true),{});
+  assert.deepEqual(initialOptions({executor:prior},routes,true,recent,true).executor,prior);
+});

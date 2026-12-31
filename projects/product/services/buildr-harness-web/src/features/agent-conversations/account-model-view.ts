@@ -24,11 +24,11 @@ export function inferModelFamily(label:string):string {
   return stripped||'其他';
 }
 function resetLabel(value?:string):string {if(!value)return '重置时间未提供';const ms=Date.parse(value);return Number.isFinite(ms)?`${new Date(ms).toLocaleString()} 重置`:'重置时间未提供';}
-export function modelSourceViews(accounts:ModelAccount[],connections:ConnectionView[],includeDisabled=false):ModelSourceView[]{
+export function modelSourceViews(accounts:ModelAccount[],connections:ConnectionView[],includeDisabled=false,includeDisconnected=false):ModelSourceView[]{
  // A source that owns its credentials has exactly one row whose id is the provider id
  // (see ModelAccess.ensureLinked); it must stay visible while logged out.
  const linkedSource=(account:ModelAccount)=>account.id===account.provider;
- const visible=accounts.filter(account=>!isLegacyDuplicateEmptySource(account,accounts,waiting)&&(includeDisabled||account.sourceEnabled!==false)&&(account.connectionId||linkedSource(account)||account.authType==='api-key'||Boolean(account.singleton)||isAlwaysVisibleLegacyProvider(account.provider)||account.provider==='custom'||account.status==='ready'||account.models.length||waiting(account.loginAttempt)));
+ const visible=accounts.filter(account=>!isLegacyDuplicateEmptySource(account,accounts,waiting)&&(includeDisabled||account.sourceEnabled!==false)&&(includeDisconnected||account.connectionId||linkedSource(account)||account.authType==='api-key'||Boolean(account.singleton)||isAlwaysVisibleLegacyProvider(account.provider)||account.provider==='custom'||account.status==='ready'||account.models.length||waiting(account.loginAttempt)));
  const sources:ModelSourceView[]=visible.map(account=>{
   const provider=account.connectionId||(account.provider.startsWith('native-')?account.provider.slice('native-'.length):account.provider),connection=connections.find(connection=>connection.id===account.connectionId);
   const login=account.connectionId?connection?.loginAttempt:account.loginAttempt;

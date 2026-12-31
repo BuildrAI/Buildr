@@ -53,12 +53,13 @@ type Props={
   connections?:ReadonlyArray<{id:string;label:string}>;
   configuredProviders?:string[];
   busy?:boolean;
+  onExisting?(id:string):void;
   onClose():void;
   onSave(input:ProviderConnectionInput):Promise<void>;
 };
 
 /** Provider onboarding shared by built-in declarations and user-declared endpoints; credentials never echo stored values. */
-export function ProviderConnectionDrawer({open,initial,providers,connections,configuredProviders=[],busy,onClose,onSave}:Props){
+export function ProviderConnectionDrawer({open,initial,providers,connections,configuredProviders=[],busy,onExisting,onClose,onSave}:Props){
   const [form]=Form.useForm<ProviderConnectionInput>();
   const fallback=providers.find(provider=>provider.custom)??providers[0];
   const kind=Form.useWatch('kind',form)??initial?.kind??fallback?.id??'custom';
@@ -76,14 +77,14 @@ export function ProviderConnectionDrawer({open,initial,providers,connections,con
   const locked=Boolean(busy)||saving;
   const configured=(id:string)=>id!=='custom'&&configuredProviders.includes(id);
   const options=[
-    {label:'订阅账号',options:providers.filter(item=>!item.custom&&item.authentication?.type!=='api-key').map(item=>({value:item.id,label:providerLabel(item,configured(item.id),connections),disabled:!editing&&(Boolean(item.connectionId)||configured(item.id))}))},
-    {label:'API Key',options:providers.filter(item=>!item.custom&&item.authentication?.type==='api-key').map(item=>({value:item.id,label:providerLabel(item,configured(item.id),connections),disabled:!editing&&configured(item.id)}))},
-    {label:'其他',options:providers.filter(item=>item.custom).map(item=>({value:item.id,label:item.id==='magpie'&&configured(item.id)?'Magpie（已接入）':providerLabel(item,false,connections),disabled:!editing&&configured(item.id)}))},
+    {label:'订阅账号',options:providers.filter(item=>!item.custom&&item.authentication?.type!=='api-key').map(item=>({value:item.id,label:providerLabel(item,configured(item.id),connections),disabled:!onExisting&&!editing&&(Boolean(item.connectionId)||configured(item.id))}))},
+    {label:'API Key',options:providers.filter(item=>!item.custom&&item.authentication?.type==='api-key').map(item=>({value:item.id,label:providerLabel(item,configured(item.id),connections),disabled:!onExisting&&!editing&&configured(item.id)}))},
+    {label:'其他',options:providers.filter(item=>item.custom).map(item=>({value:item.id,label:item.id==='magpie'&&configured(item.id)?'Magpie（已接入）':providerLabel(item,false,connections),disabled:!onExisting&&!editing&&configured(item.id)}))},
   ].filter(group=>group.options.length);
   const hint=magpie?'连接本机 Magpie，登录和额度在 Magpie 中管理。地址留空时自动发现。':custom
     ?'配置显示名称、协议、Base URL 与模型列表路径。'
     :provider?.authentication?.description
-      ??(provider?.connectionId?`由${connectionName(provider.connectionId,connections)}智能体接入管理；请在“智能体”页完成登录。`
+      ??(provider?.connectionId?`由${connectionName(provider.connectionId,connections)}运行组件提供，选择后进入连接管理。`
         :provider?.authentication?.type==='oauth'?'保存后使用官方账号登录，并自动发现可用的模型与额度。'
           :'保存后开始官方登录，并自动发现可用的模型与额度。');
   const connect=!magpie&&!custom&&!apiKey&&!provider?.connectionId;
@@ -108,6 +109,7 @@ export function ProviderConnectionDrawer({open,initial,providers,connections,con
       {saving&&connect&&<p className="amm-provider-form-hint" role="status">正在准备本地代理组件并初始化配置，首次下载可能需要数十秒，请稍候…</p>}
       <Form.Item label="接入方式" name="kind" rules={[{required:true,message:'请选择接入方式'}]}>
         <Select aria-label="接入方式" options={options} virtual={false} disabled={editing} onChange={value=>{
+          if(onExisting&&(configured(value)||providers.some(item=>item.id===value&&item.connectionId))){onExisting(value);return;}
           const next=providerInitial(providers.find(item=>item.id===value));
           form.setFieldsValue({...next,apiKey:undefined});
           setClearKey(false);

@@ -3,8 +3,8 @@ const stages = {
   refresh: '刷新登录凭据', catalog: '读取 ChatGPT 模型列表', login: '完成官方登录',
 };
 const hints = {
-  program: '无法与 Codex 程序正常通信。请在“设置 → 智能体”检查 Codex 的接入和版本，再重新读取。',
-  program_timeout: 'Codex 程序响应超时。请在“设置 → 智能体”检查 Codex 后重试。',
+  program: '无法与 Codex 程序正常通信。请在“模型 → 高级设置”检查 Codex 的接入和版本，再重新读取。',
+  program_timeout: 'Codex 程序响应超时。请在“模型 → 高级设置”检查 Codex 后重试。',
   permission: '无法访问本机配置。请检查 Buildr 的文件访问权限。',
   missing: '缺少账号身份或登录资料。请重新登录 ChatGPT。',
   unsafe: '登录文件不符合安全要求。请检查 Buildr 独立配置，不要复制其他应用的凭据。',
@@ -44,7 +44,7 @@ export function codexDiagnostic(raw: string | undefined, at: string | undefined,
     if (stage === 'refresh' || stage === 'credential') hint = '请重新读取，若凭据仍不可用，请重新登录 ChatGPT。';
     if (stage === 'login') hint = '请确认浏览器已完成官方授权，然后重新登录。';
     if (stage === 'identity') hint = '请确认当前登录账号后重试，必要时重新登录。';
-    if (stage === 'account') hint = '请在“设置 → 智能体”检查 Codex 后重新读取；仍失败时请复制脱敏诊断。';
+    if (stage === 'account') hint = '请在“模型 → 高级设置”检查 Codex 后重新读取；仍失败时请复制脱敏诊断。';
   }
   if (!http && safe === 'invalid' && ['credential', 'identity', 'refresh'].includes(stage)) hint = '登录资料格式异常。请重新登录 ChatGPT。';
   const time = Date.parse(at ?? '');

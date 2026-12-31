@@ -568,7 +568,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
         management={managementOpen ? guiding=><WorkspaceManager guiding={guiding} directAdd={managementPage === 'add'}
           onLeave={() => setManagementPage(undefined)} onSaved={workspaceSettingsSaved} /> : undefined}
         workspaceControl={<WorkspaceSwitcher local workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} />} workspaceOnly={cindyEmbed} workspaceId={workspaceId} conversation={headerAction => <ConversationWorkspace headerAction={headerAction} defaultWorkspaceId={workspaceId} workspaces={[{id:'@default',name:'默认工作空间',rootPath:''},...registry.flatMap(entry => entry.workspace ? [{id:entry.workspace.id,name:entry.workspace.name,rootPath:entry.rootPath}] : [])]} />}
-        header={({mode, onModeChange}) => <AppShellHeader managing={managementOpen} primaryNavigation="rail" developmentTopbar modeNavigation={
+        header={({mode, onModeChange, openComponents}) => <AppShellHeader managing={managementOpen} primaryNavigation="rail" developmentTopbar modeNavigation={
           embeddedNavigation && <nav className="development-mode-navigation" aria-label={cindyEmbed ? '主导航' : '产品模式'}>
             {!cindyEmbed && <button type="button" aria-current={mode === 'agent' ? 'page' : undefined}
               disabled={managementOpen} onClick={() => onModeChange('agent')}>智能体</button>}
@@ -591,7 +591,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
             {!isGlobal ? <Button className="shell-menu-toggle" aria-label="打开导航菜单" icon={<MenuOutlined />} onClick={() => setNavigationOpen(true)} /> : null}
             {desktopMode && desktopSidebar && mode === (cindyEmbed ? 'workspace' : 'workbench') ? <Button type="text" className="harness-workspace-toggle" title="切换 DSH 工作区侧栏" aria-label="切换 DSH 工作区侧栏" icon={<WorkspacePanelIcon open={false} />} onClick={toggleDesktopRightSidebar} /> : null}
             <InstallationInfoDialog open={installationInfoOpen} onClose={() => setInstallationInfoOpen(false)} />
-            <UpdateEntry ref={updateEntryRef} showEntry={mode !== 'agent'} enabled={webProfile !== 'desktop'} checkOnly={Boolean(preview)} openAgentAction={openAgentAction} onCompleted={webProfile === 'development' ? devUpdateCompleted : undefined} />
+            <UpdateEntry openComponents={openComponents} ref={updateEntryRef} showEntry={mode !== 'agent'} enabled={webProfile !== 'desktop'} checkOnly={Boolean(preview)} openAgentAction={openAgentAction} onCompleted={webProfile === 'development' ? devUpdateCompleted : undefined} />
             {mode === 'agent' && desktopMode && embeddedNavigation && <Button type="text" id="return-buildr-dsh" onClick={desktopReturnToHost()}>返回 DSH</Button>}
             {mode !== 'agent' && maintenanceItems.length > 0 && <Dropdown menu={{items: maintenanceItems}}
               trigger={['hover', 'click']} placement="bottomRight">

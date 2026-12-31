@@ -1,0 +1,22 @@
+.models-overview { color:var(--soft-ink); container-type:inline-size; padding-bottom:24px; }
+.models-overview .model-pair { display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px 18px;background:var(--soft-surface-muted,rgba(125,145,145,.07));padding:18px;border-radius:12px; }
+.model-pair > div,.model-source-name span {min-width:0}
+.model-pair .ant-select {display:block;width:100%;margin-top:8px}
+.model-pair small {grid-column:1/-1}
+.models-overview small {display:block;color:var(--soft-muted,#737b85);font-size:13px;line-height:1.6;}
+.models-overview header {display:flex;align-items:center;gap:10px;margin:26px 0 12px;flex-wrap:wrap}
+.models-overview h3 {margin:0 auto 0 0;font-size:16px}
+.model-sources {border-block:1px solid var(--soft-border,#e2e6ea);margin-bottom:12px}
+.model-source-row {display:grid;align-items:center;grid-template-columns:minmax(170px,1fr) 92px 150px 162px 84px;gap:6px;padding:15px 0}
+.model-source-row + .model-source-row {border-top:1px solid var(--soft-border,#e2e6ea)}
+.model-source-row .ant-btn {padding-inline:5px;font-size:13px;overflow:hidden}
+.model-source-name {display:flex;align-items:center;gap:12px;cursor:pointer;background:none;border:0;text-align:left;color:inherit;font:inherit;min-width:0}
+.model-source-name small,.model-source-name strong {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.model-source-name .amm-provider-mark {flex:none}
+.model-source-name:hover strong {text-decoration:underline}
+.models-content .account-model-manager {display:block;height:auto;min-height:0}
+.models-content .amm-main {padding:0;overflow:visible}
+.models-content .amm-content {overflow:visible}
+.models-content .model-back {margin:0 0 14px}
+@container (max-width:720px){.model-source-row{grid-template-columns:minmax(0,1fr) auto auto}.model-source-name{grid-column:span 2}.model-source-row .ant-btn{font-size:12px}.models-overview .model-pair{grid-template-columns:1fr}}
+@container (max-width:420px){.model-source-row{grid-template-columns:1fr auto}.model-source-name{grid-column:1/-1}.model-source-row .ant-btn{justify-self:start}}

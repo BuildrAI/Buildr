@@ -27,7 +27,7 @@ export interface ModelSourceView {
 export type AccountSettingsTab='quota'|'models';
 export interface AccountSelection {sourceId:string;tab:AccountSettingsTab;}
 interface Props {
-  advanced?:ReactNode;
+  detailOnly?:boolean; advanced?:ReactNode;
   refreshingIds?:string[];
   sources:ModelSourceView[];selection:AccountSelection;busy:boolean;
   renderMagpieQuota?(sourceId:string):ReactNode;
@@ -47,7 +47,7 @@ interface Props {
 }
 const statusLabel={ready:'已登录','not-authenticated':'未登录',expired:'登录已过期',failed:'暂不可用'};
 const customStatusLabel={ready:'已连接','not-authenticated':'待配置',expired:'已失效',failed:'暂不可用'};
-const sourceStatusLabel=(source:Pick<ModelSourceView,'status'|'authType'|'provider'>)=>source.provider==='custom'||source.provider==='magpie'
+export const sourceStatusLabel=(source:Pick<ModelSourceView,'status'|'authType'|'provider'>)=>source.provider==='custom'||source.provider==='magpie'
   ?customStatusLabel[source.status]
   :source.authType==='api-key'
     ?({ready:'已连接','not-authenticated':'未配置',expired:'密钥失效',failed:'暂不可用'} as const)[source.status]
@@ -74,7 +74,7 @@ function UsageQuota({source}:{source:ModelSourceView}){
 }
 
 /** Shared candidate view. Sources, selection and every operation are supplied by its host. */
-export function AccountModelManager({advanced,sources,selection,busy,onSelect,onRefresh,onLogin,onDisconnect,onPrepare,onEnable,onContext,onCancelLogin,onConfigureKey,onCustomDiscover,onCustomModels,onAddProvider,onEditProvider,onOpenProvider,renderMagpieQuota,onDeleteProvider,onDeleteUsage,onLogoutManaged,onSwitchManagedAccount,onManagedAccountImpact,refreshingIds=[],showDisabled=false,onShowDisabled,onSourceEnabled}:Props){
+export function AccountModelManager({detailOnly,advanced,sources,selection,busy,onSelect,onRefresh,onLogin,onDisconnect,onPrepare,onEnable,onContext,onCancelLogin,onConfigureKey,onCustomDiscover,onCustomModels,onAddProvider,onEditProvider,onOpenProvider,renderMagpieQuota,onDeleteProvider,onDeleteUsage,onLogoutManaged,onSwitchManagedAccount,onManagedAccountImpact,refreshingIds=[],showDisabled=false,onShowDisabled,onSourceEnabled}:Props){
   const [query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[upstreamProvider,setUpstreamProvider]=useState('all'),[family,setFamily]=useState('all');
   const {message}=App.useApp();
   async function copyDiagnostic(text:string){
@@ -205,7 +205,7 @@ export function AccountModelManager({advanced,sources,selection,busy,onSelect,on
   </article>{isMagpieDetail&&renderMagpieQuota!(source.id)}</Fragment>;
   }
   return <><div className="account-model-manager">
-    <aside className="amm-source-list" aria-label="供应商" data-prototype-position="account-sources">
+    {!detailOnly&&<aside className="amm-source-list" aria-label="供应商" data-prototype-position="account-sources">
       <div className="amm-source-heading"><p className="amm-nav-caption">供应商</p></div>
       {onAddProvider&&<div className="amm-add-provider"><Button block icon={<PlusOutlined aria-hidden="true"/>} disabled={busy} onClick={onAddProvider}>添加供应商</Button></div>}
       {onShowDisabled&&<Checkbox className="amm-show-disabled" checked={showDisabled} onChange={event=>onShowDisabled(event.target.checked)}>显示已停用{disabledCount?` (${disabledCount})`:''}</Checkbox>}
@@ -213,7 +213,7 @@ export function AccountModelManager({advanced,sources,selection,busy,onSelect,on
       {sourceGroups.map(group=><Fragment key={group.key}><p className="amm-source-group-label">{group.label}</p>{group.items.map(source=><button key={source.id} className={selection.sourceId===source.id?'active':''} onClick={()=>choose(source.id)}><span className={`amm-provider-mark is-${source.provider}`}>{source.providerLabel.slice(0,1)}</span><span>{source.providerLabel}<small title={source.provider==='custom'?source.custom?.baseUrl??source.accountLabel:source.accountLabel}>{sidebarDetail(source)}</small></span><i className={source.status==='ready'?'connected':'disconnected'} aria-label={sourceStatusLabel(source)}/></button>)}</Fragment>)}
       {!sourceGroups.length&&<p className="amm-source-empty">暂无供应商</p>}
       <div className="amm-nav-note">连接一次<br/>对话和助手共享模型</div>
-    </aside>
+    </aside>}
     <main className="amm-main">
       <div className="amm-main-heading"><div><h2>{selected?.providerLabel||'全部供应商'}</h2><p>{selected?selected.provider==='magpie'?selected.custom?.baseUrl||'本机 Magpie':selected.provider==='custom'?selected.custom?.baseUrl||'自定义模型端点':selected.authType==='api-key'?(selected.status==='ready'?`${selected.accountLabel} · API Key`:`使用 API Key 连接 ${selected.vendorLabel||selected.providerLabel} 官方 API`):selected.status==='ready'?`${selected.accountLabel} · ${selected.planLabel}`:'登录后自动同步模型与额度':'集中管理登录、套餐额度和可选模型'}</p></div><Space size={4}>{selected?.provider==='magpie'&&onOpenProvider&&<Button disabled={busy||selected.status!=='ready'} onClick={()=>onOpenProvider(selected.id)}>打开 Magpie</Button>}{(selected?.provider==='custom'||selected?.provider==='magpie')&&onEditProvider&&<Button onClick={()=>onEditProvider(selected.id)}>编辑接入</Button>}<Button icon={<ReloadOutlined/>} loading={busy||refreshingIds.some(id=>!selected||id===selected.id)} onClick={()=>onRefresh(selected?.id||'all')}>刷新</Button></Space></div>
       <Tabs className="amm-tabs" activeKey={selection.tab} onChange={tab=>onSelect({...selection,tab:tab as AccountSettingsTab})} items={[{key:'quota',label:'账号与额度'},{key:'models',label:<span>模型 <span className="amm-tab-count">{selected?.diagnosticCopy&&!rows.length?'待确认':`${enabled}/${rows.length}`}</span></span>}]}/>

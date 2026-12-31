@@ -67,7 +67,7 @@ export function withAssistant(options: Options, model: Model, assistant: Combo):
 
 export function initialOptions(saved: Options, models: Model[], v2: boolean, recent?: {
   modelAccountId?: string; modelAccountIdentity?: string; model?: string; connectionId: string;
-} | null): Options {
+} | null, strictRoute = false): Options {
   const { assistant } = saved;
   if (assistant) {
     if (saved.executor) return saved;
@@ -78,8 +78,12 @@ export function initialOptions(saved: Options, models: Model[], v2: boolean, rec
   const match = models.find(m => m.chat && m.accountId === recent.modelAccountId &&
     m.identity === recent.modelAccountIdentity && m.modelId === recent.model);
   if (!match) return saved;
-  const connection = match.executors.find(e => e.id === recent.connectionId) ?? match.executors[0];
-  return withAssistant(saved, match, mainChoice(match, { model: match.id, identity: match.identity, connection: connection?.id }, v2));
+  const exact = match.executors.find(e => e.id === recent.connectionId);
+  if (strictRoute && !exact) return saved;
+  const connection = exact ?? match.executors[0];
+  const options = withAssistant(saved, match, mainChoice(match, { model: match.id, identity: match.identity, connection: connection?.id }, v2));
+  if (!saved.executor && options.executor && connection) options.executor = {...options.executor,connection:connection.id};
+  return options;
 }
 
 export function discussionChoice({ executor, discussionEffort }: Options, temporary?: Combo): Combo | undefined {

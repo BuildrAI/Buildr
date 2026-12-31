@@ -885,10 +885,11 @@ function Assistant({
     return observeRead('choices',signal=>get<{models:Model[]}>('assistant/choices',signal),v=>{
       const ranked = v.models.map(m => ({ ...m, executors: modelRoutes(m, m.executors) }));
       update(ranked);
-      const recent = readModelDefault() ?? readConversationModelPreference();
+      const sharedDefault = readModelDefault();
+      const recent = sharedDefault ?? readConversationModelPreference();
       configure(previous => {
         const saved=parseOptions(readOptionalPreference(prefs));
-        return initialOptions(saved.assistant?previous:saved, ranked, !!botId, recent);
+        return initialOptions(saved.assistant?previous:saved, ranked, !!botId, recent, !!sharedDefault);
       });
       setLoaded(true);
     },modelFail,reconnecting,0,readyGeneration);

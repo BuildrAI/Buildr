@@ -111,6 +111,12 @@ try{
   await landing.addInitScript(() => Object.defineProperty(window, 'buildrMacTitleBar', {value:true}));
   await landing.goto(url+'/');
   await landing.locator('.models-page').waitFor();
+  await landing.getByRole('button',{name:'添加供应商',exact:true}).click();
+  await landing.getByLabel('接入方式',{exact:true}).first().waitFor();
+  await landing.getByLabel('关闭供应商配置').first().click();
+  await landing.getByText(/管理全部运行组件/).click();
+  await landing.locator('.ac-program-updates').waitFor();
+  await landing.locator('.models-page .model-back').click();
   await landing.locator('#product-navigation .ac-new-conversation').click();
   const landingFrame=landing;
   const landingInput=landingFrame.getByRole('textbox',{name:'对话输入',exact:true});
@@ -376,8 +382,8 @@ try{
  assert.ok(splitPreviewBounds&&splitPreviewBounds.x>=0&&splitPreviewBounds.x+splitPreviewBounds.width<=1440,'split quota overview fits within viewport');
  assert.equal(await splitSettings.isVisible(),false,'分屏中点击额度不进入设置');
  await splitGear.click();await splitSettings.waitFor();await splitPreview.waitFor({state:'hidden'});
- await splitSettings.getByRole('button',{name:'模型',exact:true}).click();
- await splitSettings.getByText('账号与额度',{exact:true}).waitFor();
+ assert.equal(await splitSettings.locator('.ac-focus-settings-nav button').filter({hasText:/^(模型|智能体)$/}).count(),0);
+ await splitSettings.getByRole('button',{name:'程序接入',exact:true}).click();
  await splitSettings.evaluate(async (node:HTMLElement)=>{await Promise.all(node.getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>{})));await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));});
  if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-split-settings.png')});
  await splitSettings.getByRole('button',{name:'关闭设置',exact:true}).click();await splitSettings.waitFor({state:'hidden'});

@@ -164,11 +164,12 @@ export function saveModelDefault(value:ConversationModelPreference){
 }
 export function modelDefaults(connections:ConnectionView[],catalog:CatalogModel[]){
  return catalog.flatMap(item=>{
-  const route=modelHarnesses(connections,item)[0];
+  const routes=modelHarnesses(connections,item);
+  const route=routes[0];
   if(!route||!item.accountIdentity)return [];
   const value:ConversationModelPreference={version:1,connectionId:route.id,modelAccountId:item.accountId,
    modelAccountIdentity:item.accountIdentity,model:item.modelId,serviceTier:item.defaultServiceTier};
   const recommended=route.models.some(model=>model.id===item.modelId&&model.isDefault);
-  return [{value,recommended,label:item.modelId+' · '+catalogSourceName(item)}];
+  return [{value,recommended,routes,label:item.modelId+' · '+catalogSourceName(item)}];
  }).sort((a,b)=>Number(b.recommended)-Number(a.recommended));
 }

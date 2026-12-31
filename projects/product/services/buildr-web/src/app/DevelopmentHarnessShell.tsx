@@ -24,7 +24,7 @@ const tools = {
   'source-control': {title: '源代码管理', icon: <ApartmentOutlined />},
 };
 type Mode = 'agent' | 'workbench' | 'workspace';
-type HeaderLayout = {mode: Mode; onModeChange(mode: Mode): void};
+type HeaderLayout = {openComponents?:()=>void;mode: Mode; onModeChange(mode: Mode): void};
 
 export function DevelopmentHarnessShell({hasWorkspace, header, management, about, agentMenuItems, onManage, leaveManagement, workspaceControl, children, conversation, workspaceId, workspaceOnly = false}: {
   hasWorkspace?: boolean;
@@ -71,8 +71,12 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
   useEffect(()=>{
     if(guide==='workspace'&&hasWorkspace){progress('done');setModelsOpen(false);leaveManagement();}
   },[guide,hasWorkspace,progress,leaveManagement]);
+  const [modelDestination,setModelDestination]=useState<{accountId?:string;connectionId?:string;components?:boolean}>();
+  const openModels=(target?:typeof modelDestination)=>{
+    leaveManagement();setPlansOpen(false);setModelsOpen(true);setModelDestination(target);
+  };
   const modelEntry=(expanded:boolean,close:()=>void)=><button type="button" className="product-models" aria-label="模型" title="模型" aria-pressed={modelsOpen}
-    onClick={()=>{leaveManagement();setPlansOpen(false);setModelsOpen(true);close();}}><SlidersOutlined/>{expanded&&<span>模型</span>}</button>;
+    onClick={()=>{openModels();close();}}><SlidersOutlined/>{expanded&&<span>模型</span>}</button>;
   const [plansOpen, setPlansOpen] = useState(false);
   useLayoutEffect(() => {
     if (management || !shared) setPlansOpen(false);
@@ -266,7 +270,7 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
   const chat = <div className="development-conversation-slot" hidden={workspaceOnly}>
     <AssistantWorkArea.Provider value={shared ? {
       navigation: {
-        firstSetup: !guide, models: modelsTarget, onModelsReady: reportModels, settings: settingsTarget, about, onSettingsChange: setSettingsOpen,
+        modelDestination, openModels, firstSetup: !guide, models: modelsTarget, onModelsReady: reportModels, settings: settingsTarget, about, onSettingsChange: setSettingsOpen,
         sidebar: sidebarTarget, toggle: toggleTarget, covered, modeMenu, workspaceEntry: null,
         page: {
           active: pageOpen,
@@ -356,7 +360,7 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
     + (agent && open && activeAssistant ? ' has-assistant-split' : '') + (!context.open ? ' is-conversation-collapsed' : '') + (context.side === 'left' ? ' is-conversation-left' : '')}
     style={{'--development-conversation-width': `${context.width}px`} as CSSProperties}>
     {shared && <div className="development-settings-page" ref={setSettingsTarget} />}
-    {header({mode, onModeChange: selectMode})}
+    {header({mode, onModeChange: selectMode,openComponents:shared?()=>openModels({components:true}):undefined})}
     {shared && <>
       <div className="development-sidebar-toggle" ref={setToggleTarget} hidden={covered}/>
       <div className="development-sidebar" ref={setSidebarTarget} inert={covered}/>

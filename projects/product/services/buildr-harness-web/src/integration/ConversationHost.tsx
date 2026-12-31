@@ -18,6 +18,8 @@ export type HarnessConversationHost = {
   diagramRendererPath?: string;
   /** The product supplies page regions, never a second conversation or settings store. */
   navigation?: {
+    openModels?(target:{accountId?:string;connectionId?:string;components?:boolean}):void;
+    modelDestination?:{accountId?:string;connectionId?:string;components?:boolean};
     firstSetup?: boolean;
     models?: HTMLElement | null;
     onModelsReady?(usable:boolean,configured:boolean):void;
