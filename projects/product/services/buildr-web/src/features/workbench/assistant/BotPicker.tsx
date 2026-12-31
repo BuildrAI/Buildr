@@ -114,12 +114,18 @@ async function readBots(signal?: AbortSignal) {
   if (!Array.isArray(result.ids) || !result.ids.every(validInstance)) throw Error('助手列表无法核实。');
   return result;
 }
+const initials = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+export function assistantInitial(name: string) {
+  return initials.segment(name.trim())[Symbol.iterator]().next().value?.segment ?? '助';
+}
+
 export function BotPicker({
-  active, selected, currentDiscussions, navigate,
+  compact = false, active, selected, currentDiscussions, navigate,
   name,
   waiting,
   open,
 }: {
+  compact?: boolean;
   selected?: string;
   currentDiscussions?: Discussions[string];
   navigate: (task?: string) => void;
@@ -219,6 +225,23 @@ export function BotPicker({
   }));
   const counts = new Map<string, number>();
   for (const row of rows) counts.set(row.title, (counts.get(row.title) ?? 0) + 1);
+  if (compact) {
+    const seen = new Map<string, number>();
+    return <nav className="bot-shortcuts" aria-label="助手列表">
+      {rows.map(({key, title, since}) => {
+        const letter = assistantInitial(title);
+        const ordinal = (seen.get(letter) ?? 0) + 1;
+        seen.set(letter, ordinal);
+        const label = counts.get(title)! > 1 ? `${title} · ${key.slice(0, 6)}` : title;
+        const pending = key === id && waiting > 0;
+        return <button key={key} type="button" title={label} aria-label={label + (pending ? `，${waiting} 待处理` : since !== undefined ? '，有新消息' : '')}
+          aria-pressed={active && key === id} disabled={busy || (blocked && key !== id)} onClick={() => enter(key)}>
+          {letter}{ordinal > 1 && <sub>{ordinal}</sub>}
+          {(pending || since !== undefined) && <span className="bot-directory-dot" data-pending={pending}/>}
+        </button>;
+      })}
+    </nav>;
+  }
   return (
     <nav className="bot-directory" aria-label="助手列表">
       <div className="ac-history-groups-heading">

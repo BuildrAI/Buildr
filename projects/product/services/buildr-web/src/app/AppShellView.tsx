@@ -57,7 +57,7 @@ export function AppShellHeader({managing,workspaceControl,isGlobal,primaryNaviga
             </span>
           ) : null}
 
-          {workspaceControl ?? <WorkspaceSwitcher workspaceName={workspaceName} workspaceMenuItems={workspaceMenuItems} />}
+          {workspaceControl === undefined ? <WorkspaceSwitcher workspaceName={workspaceName} workspaceMenuItems={workspaceMenuItems} /> : workspaceControl}
           </>;
   return (
         <header className={"topbar" + (useDevelopmentTopbar ? " development-topbar" : "")} ref={headerRef}

@@ -25,7 +25,8 @@ export const serviceVerificationChecks = [
     'test/e2e/harness-frame.ts', 'src/web/http/**', 'services/buildr-web/src/features/harness-ui/**', 'services/buildr-harness-web/src/**',
     'services/buildr-web/src/app/AppLayout.tsx', 'services/buildr-web/src/app/DevelopmentHarnessShell.tsx',
     'services/buildr-web/src/app/AssistantWorkArea.ts', 'services/buildr-web/src/app/work-area.ts',
-    'services/buildr-web/src/app/development-harness-shell.css', 'services/buildr-web/src/features/workbench/assistant/**',
+    'services/buildr-web/src/app/development-harness-shell.css', 'services/buildr-web/src/app/product-navigation.css',
+    'services/buildr-web/src/features/workbench/assistant/**',
   ],command:{file:process.execPath,args:['tools/development/run-isolated-workspace-check.ts','--script','test/e2e/harness-frame.ts'],cwd:'.'},resources:['browser-runtime'],schedulingCostMs:60000,timeoutMs:180000},
   {
     id: 'harness-products-consumption', type: 'E2E', name: 'Real Harness and Development package coexistence and retained restart',

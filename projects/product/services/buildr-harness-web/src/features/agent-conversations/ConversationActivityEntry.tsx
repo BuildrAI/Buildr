@@ -10,7 +10,7 @@ import { useHistoryGroupPreference } from './useHistoryGroupPreference.ts';
 import { CopyButton } from '../../components/CopyButton.tsx';
 import './conversation-activity.css';
 export type ActivityItem={id:string;workspaceId:string;title:string;childOf?:Pick<NonNullable<ConversationSummary['childOf']>,'workspaceId'|'conversationId'>;meta:string;state:ActivityState;reason?:string;userInputAt?:string;updatedAt?:string;executing?:boolean};
-export type ActivityPopupControl={open?:boolean;onOpenChange?(value:boolean):void};
+export type ActivityPopupControl={sidebar?:{expanded:boolean;toggle():void;show():void};open?:boolean;onOpenChange?(value:boolean):void};
 type Props=ActivityPopupControl&{counts?:ActivityCounts;countsStale?:boolean;summary?:ReactNode;historyPlacement?:'header'|'footer';menuClassName?:string;emptyDescription?:string;items:ActivityItem[];total:number;error?:string;hasMore?:boolean;workspaces:Array<{id:string;name:string}>;selectedId?:string;active?:boolean;side?:'left'|'right';onOpen(item:ActivityItem):void;onHistory():void;onToggleHistory?():void;onMore?():void};
 /** Shared by the product and offline prototype. It never reads or mutates conversations. */
 export function ConversationActivityEntry(props:Props) {
@@ -52,7 +52,7 @@ export function ConversationActivityEntry(props:Props) {
       {props.hasMore&&<Button type="text" className="ac-activity-more" onClick={props.onMore}>显示更多对话</Button>}</div>
       {props.historyPlacement==='footer'&&<footer className="ac-activity-history-footer"><Button type="text" aria-label="全部对话" onClick={history}>全部对话<ArrowRightOutlined aria-hidden="true"/></Button></footer>}
     </section>}>
-    <Button ref={entry} type="text" className={'ac-conversation-icon ac-all-conversations'+(props.active?' is-active':'')+(stale?' is-stale':'')} aria-label={`所有对话，${reminder}`} aria-expanded={Boolean(props.active||open)} aria-pressed={Boolean(props.active)} aria-controls="agent-conversation-panel" title="对话列表" aria-haspopup="dialog"
+    <Button ref={entry} type="text" className={'ac-conversation-icon ac-all-conversations'+(props.active?' is-active':'')+(stale?' is-stale':'')} aria-label={props.sidebar ? (props.sidebar.expanded ? '收起侧栏' : '展开侧栏') : `所有对话，${reminder}`} aria-description={props.sidebar ? reminder : undefined} aria-expanded={props.sidebar?.expanded ?? Boolean(props.active||open)} aria-pressed={Boolean(props.active)} aria-controls={props.sidebar ? 'product-navigation' : 'agent-conversation-panel'} title={props.sidebar ? (props.sidebar.expanded ? '收起侧栏' : '展开侧栏') : '对话列表'} aria-haspopup="dialog"
       onFocus={()=>{if(pointerFocus.current)return;dismissed.current=false;setOpen(true);}} onBlur={event=>{pointerFocus.current=false;if(event.relatedTarget instanceof Element&&event.relatedTarget.closest('.ac-activity-menu'))return;setOpen(false);}}
       onPointerEnter={()=>{if(!pointerFocus.current)dismissed.current=false;}}
       // Pointer focus precedes click. Cancel both focus-open and the pending hover,
@@ -60,7 +60,9 @@ export function ConversationActivityEntry(props:Props) {
       onPointerDown={()=>{pointerFocus.current=true;dismiss();}} onPointerCancel={()=>{pointerFocus.current=false;}}
       onKeyDown={event=>{if(event.key==='Escape'){dismiss();event.currentTarget.blur();}}}
       onClick={()=>{pointerFocus.current=false;dismiss();(props.onToggleHistory??props.onHistory)();}}>
-      <UnorderedListOutlined aria-hidden="true"/>{badge&&<span className={'ac-activity-count'+(badge.kind==='attention'?' ac-attention-count':'')} data-count-kind={badge.kind} aria-label={`${badge.count} 个${badge.label}对话`}>{badge.count>99?'99+':badge.count}</span>}
+      {props.sidebar ? <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <rect x="2" y="3" width="16" height="14" rx="3"/><path d="M8 3v14"/>
+      </svg> : <UnorderedListOutlined aria-hidden="true"/>}{badge&&<span className={'ac-activity-count'+(badge.kind==='attention'?' ac-attention-count':'')} data-count-kind={badge.kind} aria-label={`${badge.count} 个${badge.label}对话`}>{badge.count>99?'99+':badge.count}</span>}
     </Button>
   </Popover>;
 }

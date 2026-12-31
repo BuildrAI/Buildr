@@ -424,7 +424,7 @@ export function useAssistantSurface(
       </>
     ),
     historyDisclosure,
-    renderEntries: open => <BotPicker selected={viewState.discussionId}
+    renderEntries: (open, compact) => <BotPicker compact={compact} selected={viewState.discussionId}
       currentDiscussions={visible && jobsLoaded ? visibleDiscussions(state.jobs) : undefined}
       navigate={task => {
         if (!task && !discussion) return;

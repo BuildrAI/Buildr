@@ -527,10 +527,12 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
       <RuntimeConfigurationOutcome workspaceId={workspaceId} />
       <WorkspaceReadCacheProvider scopeKey={workspaceId || 'global'}>
       <WorkbenchPreferencesProvider workspaceId={workspaceId}>
-      <DevelopmentHarnessShell management={managementOpen ? mode => <WorkspaceManager mode={mode} onLeave={() => setManagementOpen(false)} onSaved={workspaceSettingsSaved} /> : undefined}
+      <DevelopmentHarnessShell workspaceEntry={<button type="button" className="product-workspaces" onClick={() => setManagementOpen(true)}>
+        <AppstoreOutlined/><span>工作空间</span>
+      </button>} management={managementOpen ? mode => <WorkspaceManager mode={mode} onLeave={() => setManagementOpen(false)} onSaved={workspaceSettingsSaved} /> : undefined}
         workspaceControl={<WorkspaceSwitcher local workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} />} workspaceOnly={cindyEmbed} workspaceId={workspaceId} conversation={headerAction => <ConversationWorkspace headerAction={headerAction} defaultWorkspaceId={workspaceId} workspaces={[{id:'@default',name:'默认工作空间',rootPath:''},...registry.flatMap(entry => entry.workspace ? [{id:entry.workspace.id,name:entry.workspace.name,rootPath:entry.rootPath}] : [])]} />}
         header={({mode, onModeChange}) => <AppShellHeader managing={managementOpen} primaryNavigation="rail" developmentTopbar modeNavigation={
-          <nav className="development-mode-navigation" aria-label={cindyEmbed ? '主导航' : '产品模式'}>
+          embeddedNavigation && <nav className="development-mode-navigation" aria-label={cindyEmbed ? '主导航' : '产品模式'}>
             {!cindyEmbed && <button type="button" aria-current={mode === 'agent' ? 'page' : undefined}
               disabled={managementOpen} onClick={() => onModeChange('agent')}>智能体</button>}
             {cindyEmbed && <Link to={workbenchDestination} aria-current={mode === 'workbench' ? 'page' : undefined}
@@ -545,7 +547,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
         } isGlobal={isGlobal} brandHref={embedPath(isGlobal ? '/' : workspaceHref('/tasks'))} development={webProfile === 'development'}
           workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems}
           workspaceControl={embeddedNavigation ? undefined : mode === 'agent'
-            ? <button type="button" className="workspace-switcher" aria-label="工作空间管理" aria-pressed={managementOpen} onClick={() => setManagementOpen(true)}><AppstoreOutlined /><strong>工作空间管理</strong></button>
+            ? null
             : <><strong className="development-domain">软件开发</strong><span inert={managementOpen}><WorkspaceSwitcher workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} /></span></>}
           area={area} workbenchHref={workspaceHref('/tasks')} codeHref={codeEntryPath}
           workspaceDestination={{to:workspaceDestination.current.path,state:workspaceDestination.current.state}} actions={<>

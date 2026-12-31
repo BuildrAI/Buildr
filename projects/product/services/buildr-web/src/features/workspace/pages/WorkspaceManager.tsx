@@ -58,7 +58,7 @@ export function WorkspaceManager({ mode, onLeave, onSaved }: Props) {
       {list && <Button type="text" className="wm-back" icon={<ArrowLeftOutlined />} disabled={!!removing} onClick={onLeave}>
         {mode === 'agent' ? '返回智能体' : '返回工作台'}
       </Button>}
-      {!editing && <div className="wm-heading"><h1>{adding ? '添加工作空间' : pending ? '移除工作空间' : '工作空间管理'}</h1>
+      {!editing && <div className="wm-heading"><h1>{adding ? '添加工作空间' : pending ? '移除工作空间' : '工作空间'}</h1>
         {list && !!entries.length && actions}
       </div>}
       {failure && <Alert type="error" showIcon message={failure} action={<Button disabled={refreshing} onClick={() => void refresh()}>重新读取</Button>} />}

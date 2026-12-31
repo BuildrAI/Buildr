@@ -1,0 +1,150 @@
+/* The left column belongs to the window, not to the movable conversation pane. */
+.app-shell.development-work-environment-shell.has-product-navigation {
+  --nav-bg: var(--soft-sidebar, #f6f8f8);
+  --window-inset: 6px;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 44px minmax(0, 1fr);
+}
+.app-shell.development-work-environment-shell.has-product-navigation:has(> [data-native-titlebar=mac]) { --window-inset: 86px; }
+.has-product-navigation > .development-shell-body { grid-area: 2 / 2; }
+.has-product-navigation.is-workbench > .development-shell-body { grid-row: 1 / -1; }
+.has-product-navigation > .development-sidebar {
+  grid-area: 2 / 1;
+  min-height: 0;
+  display: flex;
+  background: var(--nav-bg);
+  box-shadow: inset -1px 0 var(--soft-line);
+}
+.has-product-navigation > .development-settings-page { grid-area: 1 / 1 / -1 / -1; }
+.has-product-navigation > .workspace-manager { grid-area: 2 / 1 / -1 / -1; }
+.has-product-navigation.is-settings-page > .development-topbar,
+.has-product-navigation > [hidden] { display: none !important; }
+.has-product-navigation > .development-sidebar-toggle {
+  position: absolute;
+  z-index: 31;
+  inset: 4px auto auto var(--window-inset);
+  -webkit-app-region: no-drag;
+}
+.development-sidebar-toggle .ac-all-conversations.ant-btn { width: 36px; height: 36px; color: var(--soft-ink); background: transparent; }
+.development-sidebar-toggle .ac-all-conversations.ant-btn:hover { background: var(--soft-line); }
+.app-shell.has-product-navigation:not(.is-workspace-only) > .development-topbar {
+  grid-area: 1 / 1 / 2 / -1;
+  display: flex;
+  gap: 6px;
+  padding-inline: calc(var(--window-inset) + 42px) 8px;
+}
+.app-shell.has-product-navigation.is-workbench:not(.is-managing) > .development-topbar {
+  grid-column: 1 / 2;
+  position: absolute;
+  inset: 0;
+  background: var(--nav-bg);
+  border: 0;
+  gap: 2px;
+}
+.has-product-navigation.is-workbench > .development-topbar :is(.brand-link strong, .workbench-search-trigger-label, #open-agent-action > span:not(.ant-btn-icon)) { display: none; }
+.has-product-navigation.is-workbench > .development-topbar .topbar-actions { gap: 2px; }
+.has-product-navigation.is-workbench > .development-topbar .topbar-actions > button { width: 30px; min-width: 0; padding-inline: 0; }
+.has-product-navigation.is-workbench > .development-topbar:has(.preview-identity:not(.hidden)) :is(.brand-link, .development-environment-badge) { display: none; }
+.has-product-navigation.is-workbench > .development-topbar .preview-identity:not(.hidden) { display: flex; padding-inline: 3px; }
+.has-product-navigation.is-workbench:has(.ac-product-navigation[data-expanded=false]) > .development-topbar {
+  padding: 0;
+  min-width: calc(var(--window-inset) + 44px);
+}
+.has-product-navigation.is-workbench:has(.ac-product-navigation[data-expanded=false]) > .development-topbar > * { display: none; }
+.has-product-navigation.is-workbench:has(.development-topbar[data-native-titlebar]):has(.ac-product-navigation[data-expanded=false]) > .development-shell-body {
+  --nav-title-inset: 88px;
+}
+.has-product-navigation.is-workbench .development-conversation-slot :is(.bot-bar:not(.bot-workbench-header), .ac-conversation-view > .ac-thread-header) {
+  padding-inline-start: var(--nav-title-inset, 14px);
+  box-sizing: border-box;
+  height: 44px;
+}
+.has-product-navigation.is-workbench .development-engineering-region > .harness-workspace-bar { height: 44px; box-sizing: border-box; }
+.has-product-navigation:has(> [data-native-titlebar=mac]) .development-shell-body :is(.bot-bar, .ac-thread-header, .harness-workspace-bar) { -webkit-app-region: drag; }
+.has-product-navigation .development-shell-body :is(.bot-bar, .ac-thread-header, .harness-workspace-bar) :is(button, a, input, [role=button], [role=tab], .ac-thread-heading) { -webkit-app-region: no-drag; }
+.has-product-navigation.is-managing > .development-topbar { padding-inline-start: var(--window-inset); }
+
+.ac-product-navigation {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  box-sizing: border-box;
+  gap: 3px;
+  padding: 6px 8px 8px;
+  color: var(--soft-ink);
+  font-size: var(--font-size-body);
+}
+.ac-product-navigation > button, .ac-product-navigation footer .ant-btn, .ac-product-navigation .bot-shortcuts button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 10px;
+  border-radius: 8px;
+  height: 36px;
+  gap: 10px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+}
+.ac-product-navigation .anticon { font-size: var(--icon-size-regular); }
+.ac-product-navigation button:hover { background-color: color-mix(in srgb, var(--soft-ink) 6%, transparent); }
+.ac-product-navigation > .development-mode-menu { font-size: var(--font-size-heading); font-weight: 650; align-self: flex-start; margin-block: 0 4px; }
+.development-mode-menu .anticon { font-size: var(--font-size-meta); color: var(--soft-muted); }
+.ac-product-navigation .ac-history-body { padding: 10px 0 0; gap: 8px; }
+.ac-product-navigation .bot-directory { background: inherit; }
+.ac-product-navigation .ac-history-heading, .ac-product-navigation .bot-directory > .ac-history-groups-heading { padding-inline: 9px; }
+.ac-product-navigation footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 6px;
+  margin-top: auto;
+  border-top: 1px solid var(--soft-line);
+}
+.ac-product-navigation footer .ant-btn { width: auto; margin: 0; color: var(--soft-muted); gap: 7px; }
+.ac-product-navigation[data-expanded=false] { align-items: center; padding-inline: 6px; }
+.ac-product-navigation[data-expanded=false] footer { flex-direction: column; gap: 4px; }
+.ac-product-navigation[data-expanded=false] :is(.ac-new-conversation, footer .ant-btn) { width: 38px; padding: 0; justify-content: center; }
+.bot-shortcuts { overflow-y: auto; scrollbar-width: none; min-height: 0; padding-block: 4px; }
+.ac-product-navigation .bot-shortcuts button {
+  position: relative;
+  justify-content: center;
+  font-weight: 600;
+  width: 38px;
+  padding: 0;
+  gap: 1px;
+  margin-block: 2px;
+  outline-offset: -2px;
+}
+.bot-shortcuts button[aria-pressed=true] { color: var(--soft-primary); background: var(--soft-primary-bg, #e3eee9); }
+.bot-shortcuts .bot-directory-dot { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; }
+.bot-shortcuts .bot-directory-dot[data-pending=true] { background: #c57614; }
+.ac-nav-backdrop { position: absolute; inset: 0; z-index: 22; background: #16292220; border: 0; }
+.development-sidebar:has([data-floating=true]) { width: 52px; }
+.ac-product-navigation[data-floating=true] {
+  position: absolute;
+  inset: 44px auto 0 0;
+  z-index: 24;
+  isolation: isolate;
+  max-width: 100%;
+  background: #f6f7f8;
+  box-shadow: 5px 10px 20px #172d4018;
+}
+.app-shell.has-product-navigation.is-workbench:has([data-floating=true]) > .development-topbar { width: min(300px, 100vw); z-index: 25; }
+@media (max-width: 760px) {
+  .has-product-navigation.is-workspace > .development-topbar .brand-link { display: none; }
+  .has-product-navigation.is-workspace > .development-topbar .topbar-identity { flex: 1; overflow: hidden; }
+  .has-product-navigation.is-workspace > .development-topbar .topbar-identity > span { min-width: 0; }
+  .has-product-navigation.is-workspace > .development-topbar .topbar-actions { gap: 0; }
+  .has-product-navigation .development-shell-body { min-width: 0; }
+}
+
+/* A narrow work region cannot use the desktop catalog's viewport column count. */
+.has-product-navigation .development-engineering-region .workspace-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+}

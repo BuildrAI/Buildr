@@ -139,3 +139,12 @@
 .harness-workspace-bar .workspace-switcher { flex:0 1 auto; min-width:56px; max-width:140px; padding-inline:6px; gap:4px }
 .harness-workspace-bar .workspace-switcher .context-label { display:none }
 @media(max-width:760px){.development-domain { display:none }}
+
+/* Page settings live outside both panes, including when the conversation is docked and closed. */
+.development-settings-page:empty,
+.development-shell-body[hidden],
+.is-settings-page > .workspace-manager { display: none; }
+.development-settings-page { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.development-settings-page:has(+ [data-native-titlebar=mac]) .ac-focus-settings-nav { padding-top: 44px; }
+.development-settings-page:has(+ [data-native-titlebar=mac]) .ac-focus-settings-topbar { -webkit-app-region: drag; }
+.development-settings-page .ac-focus-settings-topbar button { -webkit-app-region: no-drag; }

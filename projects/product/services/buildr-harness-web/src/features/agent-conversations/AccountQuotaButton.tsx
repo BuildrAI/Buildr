@@ -21,7 +21,7 @@ import { useGoogleAccountRefresh } from './useGoogleAccountRefresh.ts';
 import type { ModelAccount } from './types.ts';
 import './account-quota-button.css';
 
-type Props = { onClick?(): void; dedicated?:boolean };
+type Props = { onClick?(): void; dedicated?:boolean; showLabel?:boolean };
 type MagpieQuotaState = { revision: string; status: 'loading' | 'ready' | 'failed'; snapshot?: GatewayQuotaSnapshot };
 type OverviewEntry =
   | { kind: 'standard'; key: string; sortName: string; subSort: string; account: ModelAccount }
@@ -29,7 +29,7 @@ type OverviewEntry =
   | { kind: 'magpie-fallback'; key: string; sortName: string; subSort: string; account: ModelAccount; status: 'loading' | 'empty' | 'failed' };
 
 /** Shows the cached overview first, with a bounded Google-only refresh while visible. */
-export function AccountQuotaButton({ onClick, dedicated=false }: Props) {
+export function AccountQuotaButton({ onClick, dedicated=false, showLabel=false }: Props) {
   const { api, settings, full, side } = useAgentConversations();
   const [open, setOpen] = useState(false), [accounts, setAccounts] = useState<ModelAccount[]>([]);
   const [magpieQuotas, setMagpieQuotas] = useState<Record<string, MagpieQuotaState>>({});
@@ -251,6 +251,6 @@ export function AccountQuotaButton({ onClick, dedicated=false }: Props) {
       onPointerDown={() => { pointerFocus.current = true; dismiss(); }}
       onPointerCancel={() => { pointerFocus.current = false; }}
       onKeyDown={event => { if (event.key === 'Escape') { dismiss(); event.currentTarget.blur(); } }}
-      onClick={() => { pointerFocus.current = false; dismiss(); onClick?.(); }}/>
+      onClick={() => { pointerFocus.current = false; dismiss(); onClick?.(); }}>{showLabel && '额度'}</Button>
   </Popover>;
 }

@@ -111,10 +111,12 @@ function BoundWorkspace({defaultWorkspaceId, workspaces, headerAction}: {default
     },
   }), []);
   const workSurface = useAssistantSurface(workspaces,defaultWorkspaceId,context);
+  const area = useContext(AssistantWorkArea);
   const host: HarnessConversationHost = {
+    navigation: area?.navigation,
     workSurface,
     modeSwitchInHost: true,
-    canReserveHistory: useContext(AssistantWorkArea)?.canReserveHistory,
+    canReserveHistory: !area?.navigation,
     diagramRendererPath: '/mermaid-renderer.html',
     requestLayout(action, full) {
       if (action === 'collapse') context.setOpen(false);

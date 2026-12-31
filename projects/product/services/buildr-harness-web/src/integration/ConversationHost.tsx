@@ -16,13 +16,26 @@ export type HarnessThreePaneHost = {
 /** Trusted first-party composition, not a plugin permission boundary. */
 export type HarnessConversationHost = {
   diagramRendererPath?: string;
+  /** The product supplies page regions, never a second conversation or settings store. */
+  navigation?: {
+    settings: HTMLElement | null;
+    sidebar: HTMLElement | null;
+    toggle: HTMLElement | null;
+    modeMenu: ReactNode;
+    workspaceEntry: ReactNode;
+    /** Minimum space for the work region or the current dock, outside the navigation. */
+    reservedWidth: number;
+    workbenchExpanded: boolean;
+    setWorkbenchExpanded(value: boolean): void;
+    onSettingsChange(open: boolean): void;
+  };
   /** A host-owned pinned workspace may display the existing live thread alongside it. */
   workSurface?: {
     /** Explicit opt-in: the host keeps its live surface when the conversation is docked. */
     displayInSidebar?: boolean;
     entry: ReactNode;
     historyDisclosure?: {expanded: boolean; toggle(): void};
-    renderEntries?(open: () => void): ReactNode;
+    renderEntries?(open: () => void, compact?: boolean): ReactNode;
     content: ReactNode; active: boolean; open(): void; dismiss(): void;
     separate(workspaceId: string, conversationId: string): boolean;
     /** A managed thread may supply its own navigation instead of the ordinary title. */

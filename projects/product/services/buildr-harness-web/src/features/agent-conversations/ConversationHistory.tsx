@@ -131,7 +131,7 @@ function ConversationHistoryRowTooltip({
   );
 }
 
-export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWorkspaceId,keepHistoryOpen=false,hiddenBySettings=false,headerAction}:{workspaces:ConversationWorkspace[];defaultWorkspaceId:string|null;keepHistoryOpen?:boolean;hiddenBySettings?:boolean;headerAction?:import('react').ReactNode}) {
+export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWorkspaceId,keepHistoryOpen=false,hiddenBySettings=false,headerAction,onNavigate}:{onNavigate?():void;workspaces:ConversationWorkspace[];defaultWorkspaceId:string|null;keepHistoryOpen?:boolean;hiddenBySettings?:boolean;headerAction?:import('react').ReactNode}) {
   const context=useAgentConversations();
   const surface=useConversationHost().workSurface;
   const disclosure=surface?.historyDisclosure;
@@ -254,7 +254,7 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   const renderRow=(row:ConversationSummary,depth:number,branch?:ConversationHistoryBranch,toggle?:()=>void)=>{
     if (excludeAssistantManaged && surface?.separate(row.workspaceId,row.id)) return null;
     const meta=conversationMetadata(row,undefined,row.run?.model?conversationModelLabel(row.run.model,context.connections,context.modelCatalog,{modelAccountId:row.run.modelAccountId}):undefined);
-    const openRow=()=>{dismissRowTooltips();context.setSettings(false);void context.openConversation(row.workspaceId,row.id,{preserveVisibility:true,preserveHistoryView:keepHistoryOpen});};
+    const openRow=()=>{onNavigate?.();dismissRowTooltips();context.setSettings(false);void context.openConversation(row.workspaceId,row.id,{preserveVisibility:!onNavigate,preserveHistoryView:keepHistoryOpen});};
     return <div key={row.workspaceId+':'+row.id} style={conversationChildIndent(depth)} className={'ac-history-row'+(depth?' ac-conversation-child-row':'')+(!surface?.active&&context.scope?.workspaceId===row.workspaceId&&context.scope.conversationId===row.id?' is-selected':'')}>
       <ConversationHistoryRowTooltip rowId={row.id} meta={meta} hidden={hiddenBySettings} dismissNonce={tooltipDismissNonce} keyboardNavRef={keyboardNavRef} onOpenRow={openRow}>
         <span className="ac-history-row-title">
@@ -285,7 +285,8 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   const sortGroup=(id:string)=><ConversationHistoryGroup key={id+scopeKey} workspaceId={id} name={workspaceName(id)} query={searchQuery} hidden={hidden} excludeAssistantManaged={excludeAssistantManaged} agent={agent} model={model} draftConversationIds={workspaceConversationDraftIds(id,settledDraftIds,presence,activeEditingScope)} activeViewingId={activeEditingScope?.workspaceId===id?activeEditingScope.conversationId:null} selectedId={context.scope?.workspaceId===id?context.scope.conversationId:undefined} renderRow={renderRow} onResult={reportGroup}
     onNew={!hidden?()=>{
       context.setSettings(false);
-      context.newConversation({scope:{workspaceId:id},preserveVisibility:true,preserveHistoryView:keepHistoryOpen});
+      onNavigate?.();
+      context.newConversation({scope:{workspaceId:id},preserveVisibility:!onNavigate,preserveHistoryView:keepHistoryOpen});
       requestAnimationFrame(()=>document.getElementById('agent-conversation-input')?.focus());
     }:undefined}
     className={'ac-history-group ac-history-workspace'+(draggingGroup===id?' is-dragging':'')+(dropGroup===id&&draggingGroup&&draggingGroup!==id?' is-drop-target'+(dropAfter?' is-drop-after':''):'')}
@@ -303,15 +304,16 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   });
   const empty=groupsSettled&&visibleGroups.every(id=>groupResults.values[id]?.total===0);
   const openSurface = () => {
+    onNavigate?.();
     context.setSettings(false);
     if (!keepHistoryOpen) context.setView('conversation');
     surface?.open();
   };
   return <section className="ac-history" aria-label="对话列表" hidden={hiddenBySettings}>
     <div className="ac-history-body" data-split={disclosure ? (expanded ? "open" : "closed") : undefined}>
-      {(showBackToConversation||!context.open||headerAction)&&<div className="ac-history-navigation">
+      {(showBackToConversation||(!context.open&&!onNavigate)||headerAction)&&<div className="ac-history-navigation">
         {showBackToConversation&&<Button type="text" icon={<ArrowLeftOutlined/>} aria-label="返回当前对话" title="返回当前对话" onClick={()=>context.setView('conversation')}/>}
-        {!context.open&&<Button type="text" icon={<PlusOutlined/>} aria-label="新建对话" title="新建对话" onClick={()=>context.newConversation({preserveVisibility:true,preserveHistoryView:keepHistoryOpen})}/>}
+        {!context.open&&!onNavigate&&<Button type="text" icon={<PlusOutlined/>} aria-label="新建对话" title="新建对话" onClick={()=>context.newConversation({preserveVisibility:!onNavigate,preserveHistoryView:keepHistoryOpen})}/>}
         {headerAction}
       </div>}
       {surface && (surface.renderEntries ? surface.renderEntries(openSurface) :

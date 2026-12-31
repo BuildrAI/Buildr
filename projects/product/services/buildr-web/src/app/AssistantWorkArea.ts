@@ -1,3 +1,4 @@
+import type {HarnessConversationHost} from '../../../buildr-harness-web/src/conversation';
 import {createContext, type ReactNode} from 'react';
 import type {AssistantWorkbenchTab} from '../features/workbench/assistant/assistant-view-state';
 
@@ -15,10 +16,10 @@ export type AssistantDock = {
 };
 
 export const AssistantWorkArea = createContext<{
+  navigation?: HarnessConversationHost['navigation'];
   target: HTMLElement | null;
   open: boolean;
   assistantTabSelected: boolean;
-  canReserveHistory: boolean;
   register(dock: AssistantDock | null): void;
   reveal(): void;
   headerAction: ReactNode;

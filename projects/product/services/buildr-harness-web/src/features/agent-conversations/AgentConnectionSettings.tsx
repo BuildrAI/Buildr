@@ -47,7 +47,7 @@ export function AgentConnectionSettings({inMain=false}: {inMain?:boolean}={}){
  },[context.quotaSettingsRequest]);
  useLayoutEffect(()=>{if(inMain&&context.settings)closeButton.current?.focus();},[inMain,context.settings]);
  const setSettings=context.setSettings;
- const back=useCallback(()=>{setSettings(false);document.getElementById('agent-focus-settings-entry')?.focus();},[setSettings]);
+ const back=useCallback(()=>{setSettings(false);requestAnimationFrame(() => document.getElementById('agent-focus-settings-entry')?.focus());},[setSettings]);
  const [providerEditing,setProviderEditing]=useState<ProviderConnectionInitial|null>(null);
  useLayoutEffect(()=>{
   if(!inMain||!context.settings)return;
