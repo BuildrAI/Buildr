@@ -4,7 +4,6 @@ import { CopyButton } from './CopyButton';
 import { Alert, Button, Input } from 'antd';
 
 export const ACTION_LABELS: Record<string, string> = {
-  workspace: '工作空间',
   project: '项目',
   service: '服务',
   start: '任务',

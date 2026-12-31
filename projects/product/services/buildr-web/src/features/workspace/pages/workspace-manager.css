@@ -18,7 +18,7 @@
 @container workspace-list (max-width: 630px) {
   .wm-list .plans-filter .ant-input-affix-wrapper { width: 100%; }
   .wm-list .plans-status { gap: 6px 12px; }
-  .wm-row .plan-icon, .wm-list .plans-create-label, .wm-list .wm-agent-label { display: none; }
+  .wm-row .plan-icon, .wm-list .plans-create-label { display: none; }
   .wm-list .plans-controls .ant-btn { width: 32px; padding-inline: 0; }
 }
 @container workspace-list (max-width: 460px) {

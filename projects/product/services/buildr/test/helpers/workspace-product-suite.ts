@@ -298,7 +298,9 @@ suiteTest('manifest-registry-integration', '目录选择候选以结构化结果
   const candidate: any = path.join(temporaryRoot(t), 'not-initialized'); fs.mkdirSync(candidate);
   const result: any = runtime.inspectLocalWorkspaceCandidate(candidate, runtime.listRegisteredWorkspaces().revision);
   assert.equal(result.status, 'uninitialized');
-  assert.match(result.prompt, new RegExp(candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.equal(result.rootPath, path.resolve(candidate));
+  assert.ok(result.message);
+  assert.equal('prompt' in result, false);
   assert.deepEqual(runtime.listRegisteredWorkspaces().workspaces, []);
 });
 
@@ -409,7 +411,7 @@ suiteTest('manifest-registry', 'sync 显式迁移 legacy Workspace，并在 iden
   assert.equal(sha256(path.join(conflictRoot, '.buildr', 'workspace.yml')), before);
 });
 
-suiteTest('buildr-web-http', 'Buildr Web Runtime 只监听 loopback，并保护写 API、revision 与 prompt-only 创建', async (t: any) => {
+suiteTest('buildr-web-http', 'Buildr Web Runtime 只监听 loopback，并保护写 API、请求体大小与 revision', async (t: any) => {
   let phase = 'workspace-setup';
   try {
   const root: any = initWorkspace(t);
@@ -491,10 +493,10 @@ suiteTest('buildr-web-http', 'Buildr Web Runtime 只监听 loopback，并保护�
   assert.equal(response.status, 415);
 
   phase = 'oversize-body';
-  response = await fetch(`${url}/api/v1/prompts/workspace-create`, {
-    method: 'POST',
+  response = await fetch(`${url}${apiBase}`, {
+    method: 'PUT',
     headers: { origin: url, 'content-type': 'application/json', 'x-buildr-session': sessionToken },
-    body: JSON.stringify({ name: 'Large', description: 'x'.repeat(40 * 1024) }),
+    body: JSON.stringify({ revision: current.revision, description: 'x'.repeat(40 * 1024) }),
   });
   assert.equal(response.status, 413);
 
@@ -518,18 +520,6 @@ suiteTest('buildr-web-http', 'Buildr Web Runtime 只监听 loopback，并保护�
   });
   assert.equal(response.status, 409);
   assert.equal((await response.json()).error.code, 'workspace_revision_conflict');
-
-  phase = 'prompt-only-create';
-  response = await fetch(`${url}/api/v1/prompts/workspace-create`, {
-    method: 'POST',
-    headers: { origin: url, 'content-type': 'application/json', 'x-buildr-session': sessionToken },
-    body: JSON.stringify({ name: 'Next', description: 'Next workspace', targetPath: '' }),
-  });
-  assert.equal(response.status, 200);
-  const prompt: any = await response.json();
-  assert.match(prompt.prompt, /先读取并遵循当前可用的 Buildr Skill/);
-  assert.match(prompt.prompt, /目标位置尚未指定/);
-  assert.equal(prompt.copiedMeansCreated, false);
   } catch (cause) {
     // Fixed phase labels retain the original error without copying request data.
     throw new Error(`[buildr-web-http-scenario] phase=${phase}`, { cause });

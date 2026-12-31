@@ -56,25 +56,6 @@ Buildr MUST 返回基于 canonical Manifest bytes 的 revision，并对页面修
 - **AND** MUST NOT 自动 merge 或覆盖实际文件
 - **AND** 页面 MUST 提示用户刷新后重新判断
 
-### Requirement: 新增 Workspace 必须生成可复制 Agent prompt
-Buildr SHALL 保留可复制智能体（Agent）指令作为可选能力，并提供选择本机目录后直接初始化、登记与准备的主要入口。普通添加 MUST NOT 要求用户复制指令、理解同步或运行时投射。
-
-#### Scenario: 添加普通目录
-- **WHEN** 用户选择目录并确认名称
-- **THEN** MUST 自动初始化、登记、准备入口和检查结果，成功后说明选择该目录即可开始新对话
-
-#### Scenario: 已有目录或准备失败
-- **WHEN** 目录已有身份或之前准备失败
-- **THEN** MUST 接续同一身份并允许重试，MUST NOT 重复登记或覆盖未知用户内容
-
-#### Scenario: 生成 Workspace 新增 prompt
-- **WHEN** 用户选择可选智能体指令并填写名称、说明和位置
-- **THEN** MUST 返回可复制指令并保留目标核对与授权说明
-
-#### Scenario: 复制 prompt
-- **WHEN** 指令复制成功
-- **THEN** MUST 说明复制不等于创建
-
 ### Requirement: 本地应用写 API 必须使用最小安全边界
 Buildr MUST 保护本地页面的写操作，避免其他网页或任意路径输入利用本地应用修改 Workspace。
 
@@ -348,25 +329,6 @@ Buildr MUST 为项目与服务提供独立管理视图和稳定的项目详情�
 - **WHEN** 用户在独立视图修改项目或服务 metadata 或生成创建 prompt
 - **THEN** HTTP API MUST 继续执行已有 session、Origin、JSON、body size、字段白名单和 revision conflict 约束
 
-### Requirement: 新 Workspace 动作必须统一表达为交给 Agent
-全局目录 SHALL 提供直接添加工作空间入口；可选智能体（Agent）指令仍不得把复制冒充创建。顶栏交给智能体按钮 SHALL 仅在进入某空间后显示。
-
-#### Scenario: 目录中添加
-- **WHEN** 用户打开全局目录
-- **THEN** MUST 能选择本机目录、确认并查看真实准备及失败重试结果
-
-#### Scenario: 生成新 Workspace prompt
-- **WHEN** 用户选择可选指令入口
-- **THEN** MUST 调用既有指令生成能力并展示完整结果
-
-#### Scenario: 复制新 Workspace prompt
-- **WHEN** 指令被复制
-- **THEN** MUST 保留当前空间上下文并说明尚未创建
-
-#### Scenario: 顶栏交给 Agent 仅在工作空间内显示
-- **WHEN** 用户停留在全局目录
-- **THEN** MUST 隐藏顶栏交给智能体按钮并保留直接添加入口
-
 ### Requirement: 项目与服务创建必须使用抽屉式 Agent Action
 Buildr MUST 将直接对象登记与“交给 Agent”入口区分。创建项目使用抽屉并支持可选服务，新增服务使用抽屉，内联新增代码库；顶栏继续提供不产生登记副作用的智能体动作。
 
@@ -564,7 +526,7 @@ Buildr MUST 提供解释 Workspace 心智的全局 Workspace 页面，并 MUST �
 - **WHEN** 用户打开根路由
 - **THEN** 页面 MUST 展示全部已登记 Workspace 的真实身份和可用状态
 - **AND** MUST 用普通语言说明 Workspace 是用户与 Agent 共同工作的顶层目录
-- **AND** MUST 提供登记已有 Workspace、让 Agent 创建 Workspace、移除登记和进入 Workspace 的明确操作
+- **AND** MUST 提供直接添加 Workspace、移除登记和进入 Workspace 的明确操作
 - **AND** MUST 说明登记只保存本机入口，不移动或修改 Workspace 源资产
 
 #### Scenario: 进入 Workspace
@@ -761,18 +723,18 @@ Buildr MUST 在用户级 Workspace Registry 为空时提供可理解的首次运
 #### Scenario: 首次打开空 Registry
 - **WHEN** 用户第一次打开 Buildr Web 且 Workspace Registry 为空
 - **THEN** 页面 MUST 说明 Workspace、Project 与 Service 分别代表什么以及三者关系
-- **AND** MUST 将“添加已有工作空间”作为主操作，将“让 Agent 创建工作空间”作为次操作
+- **AND** MUST 提供直接添加工作空间的主操作，不提供智能体创建指令
 - **AND** MUST NOT 首先展示 Change、Rules、Skills、runtime 或 CLI 教学
 
 #### Scenario: 选择已有 Workspace
 - **WHEN** 首次运行用户选择一个包含合法 Buildr Workspace identity 的目录
-- **THEN** Buildr MUST 登记该 Workspace 并进入其“开始”页
+- **THEN** Buildr MUST 接续该 Workspace 的身份并展示准备结果
 - **AND** MUST NOT 复制、迁移或修改 Workspace 源资产
 
 #### Scenario: 选择未初始化目录
 - **WHEN** 用户通过 native directory picker 选择可读取但尚未初始化的目录
 - **THEN** Buildr MUST 保持 Registry 不变并显示该目录尚不是 Buildr Workspace
-- **AND** 页面 MUST 提供重新选择和生成带该 candidate 位置的 Workspace 初始化 Agent Action
+- **AND** 旧目录检查 MUST 只返回候选位置及诊断，不生成初始化指令；用户可重新选择或通过直接添加流程确认初始化
 - **AND** 页面 MUST NOT 自动执行 init
 
 #### Scenario: 选择需要迁移或修复的目录
@@ -1687,8 +1649,12 @@ Buildr Web生成Start Work Agent prompt时 MUST要求Agent在任务分流前通�
 
 #### Scenario: 添加与准备
 - **WHEN** 用户从管理、目录或快捷入口添加工作空间
-- **THEN** 同一抽屉支持选择目录、确认、后台准备和失败重试；快捷入口保留发起现场及未发送草稿
+- **THEN** 同一抽屉支持选择目录、确认、初始化、登记、后台准备和失败重试；已有目录接续同一身份，不重复登记、不覆盖未知内容；快捷入口保留发起现场及未发送草稿
 
 #### Scenario: 移除登记
 - **WHEN** 用户请求移除
 - **THEN** 先核对目标，确认时说明只取消登记、不删除文件，取消零写入，版本冲突不得覆盖
+
+#### Scenario: 直接添加取代创建指令
+- **WHEN** 打开管理页、全局目录或空间内智能体动作选择器
+- **THEN** MUST NOT 提供工作空间创建指令，原专属请求不再生成指令；目录保留直接添加，顶栏交给智能体仅在空间内显示并保留项目、服务等动作

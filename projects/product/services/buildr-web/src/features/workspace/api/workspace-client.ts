@@ -27,9 +27,6 @@ export function createWorkspaceClient(api: ApiClient) {
       return api(progressionUrl(id), { method: 'PUT', body: JSON.stringify({ revision, supplement }) }) as Promise<WorkspaceProgression>;
     },
     composition(options: ReadOptions = {}): Promise<WorkspaceCompositionResponse> { return api('/api/v1/workspace-composition', options) as Promise<WorkspaceCompositionResponse>; },
-    workspaceCreatePrompt(input: { name: string; description: string; targetPath: string }): Promise<{ prompt: string }> {
-      return api('/api/v1/prompts/workspace-create', { method: 'POST', body: JSON.stringify(input) }) as Promise<{ prompt: string }>;
-    },
     listRegistered(options:ReadOptions={}): Promise<WorkspaceRegistry> {
       return shared<WorkspaceRegistry>('/api/v1/workspaces',options.signal);
     },

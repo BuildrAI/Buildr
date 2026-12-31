@@ -70,18 +70,21 @@ export function ProgressionSettings({ workspaceId, drafts, disabled, setSaving, 
   return <form id="workspace-progression-form" className="plans-form" onSubmit={save}>
     {error && <Alert type="error" showIcon message={error} action={<Button size="small" onClick={() => setRetry(i => i + 1)}>重新读取</Button>} />}
     {!current ? !error && <Skeleton active /> : <>
-      <h3>默认推进目标</h3>
-      <small>{current.boundary}</small>
+      <div className="workspace-progression-intro">
+        <h3>默认推进目标</h3>
+        <p>助手默认把你已授权的开发工作推进到<strong>待交付</strong>。完成并核实本轮任务、下方基础要求和补充要求后，助手就会停止自主推进，等你验收。</p>
+        <small>待交付不代表已验收。助手默认不会部署、发布或上线。你对本轮任务的明确要求优先，仍须遵守项目规则和安全限制。</small>
+      </div>
       <div className="plan-summary workspace-progression-base">
         <strong>基础推进要求</strong> <Tag>内置</Tag>
         {current.baseRequirements.map(item => <div key={item}><CheckOutlined />{item}</div>)}
       </div>
       <label>工作空间补充要求
       <Input.TextArea id="workspace-supplement" value={text} disabled={disabled} maxLength={2000}
-        autoSize={{ minRows: 5, maxRows: 12 }} placeholder="例如：关键流程变更需在本地验证真实业务场景。"
+        autoSize={{ minRows: 9, maxRows: 16 }} placeholder="例如：关键流程变更需在本地验证真实业务场景。"
         onChange={e => edit(e.target.value, draft?.revision ?? current.revision)} />
       </label>
-      <small>补充要求与基础要求一起生效。留空时仅使用基础要求。</small>
+      <small>留空时只使用基础要求。补充要求不会扩大助手的权限。</small>
       {conflict && <Alert type="warning" showIcon message="推进目标已更新，当前输入已保留" description={<>
         <p>最新内容：{current.supplement || '仅使用基础要求'}</p>
         <div className="plans-footer workspace-settings-conflict-actions">

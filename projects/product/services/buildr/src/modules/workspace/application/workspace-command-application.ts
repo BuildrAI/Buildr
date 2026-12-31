@@ -16,7 +16,7 @@ export type WorkspaceCommandApplicationRuntime = { registryRepository: RegistryR
   readWorkspaceRecord(targetRoot: string): any;
   publicWorkspace(record: any): any;
   workspaceRegistryEntry(root: string): any;
-  recoveryPrompt(rootPath: string, kind: string): string;
+  recoveryPrompt(rootPath: string): string;
   canonicalWorkspaceManagementIdentity(root: string): any;
   withWorkspaceManagementClaim(root: string, operation: () => any): any;
   releaseWorkspaceManagementClaim(root: string, workspaceId: string): boolean;
@@ -232,7 +232,7 @@ export function registerWorkspaceCommandApplication(runtime: WorkspaceCommandApp
         return {
           status: 'migration_required', rootPath: root, workspace: candidate.workspace,
           message: '该目录需要先由 Agent 完成 Workspace metadata 迁移或修复，尚未登记。',
-          prompt: runtime.recoveryPrompt(root, 'migration_required'),
+          prompt: runtime.recoveryPrompt(root),
         };
       }
       return { status: 'canonical', rootPath: root, registry: registerLocalWorkspace({ rootPath: root, revision }) };
@@ -242,7 +242,6 @@ export function registerWorkspaceCommandApplication(runtime: WorkspaceCommandApp
       return {
         status: 'uninitialized', rootPath: root,
         message: '该目录尚不是可登记的 Buildr Workspace，或其 metadata 无法读取。',
-        prompt: runtime.recoveryPrompt(root, 'uninitialized'),
       };
     }
   }

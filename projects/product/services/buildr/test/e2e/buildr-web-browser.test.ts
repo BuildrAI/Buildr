@@ -642,14 +642,6 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
 
   if (selected('project') || selected('service') || selected('shell')) await t.test('领域动作表单独立生成指令且不写入登记数据', async () => {
     const before = runtime.listProjects(workspaceRoot);
-    await page.goto(`${url}/?catalog=1`);
-    await page.locator('#create-workspace-agent').click();
-    await page.locator('#action-name').fill('独立工作空间');
-    await page.locator('#action-description').fill('领域表单重构验证');
-    await page.getByRole('button', { name: '生成工作空间指令', exact: true }).click();
-    await page.locator('#action-prompt-output').waitFor({ state: 'visible' });
-    assert.match(await page.locator('#action-prompt-output').inputValue(), /独立工作空间/);
-    await page.getByRole('button', { name: '关闭', exact: true }).click();
     await page.goto(`${workspaceUrl}/projects`);
     await page.locator('#open-agent-action').click();
     await page.getByRole('dialog').getByRole('button', { name: /创建项目/ }).click();
@@ -669,7 +661,7 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     await page.locator('#action-prompt-output').waitFor({ state: 'visible' });
     const prompt = await page.locator('#action-prompt-output').inputValue();
     assert.match(prompt, /独立服务/);
-    assert.doesNotMatch(prompt, /独立项目|独立工作空间/);
+    assert.doesNotMatch(prompt, /独立项目/);
     await page.getByRole('button', { name: '关闭', exact: true }).click();
     assert.deepEqual(runtime.listProjects(workspaceRoot), before);
   });
@@ -756,7 +748,11 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     await page.goto(`${url}/?catalog=1`);
     await page.locator('#workspace-empty').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#empty-add-workspace').count(), 1);
-    assert.equal(await page.locator('#empty-create-workspace').count(), 1);
+    await page.locator('#empty-add-workspace').click();
+    await page.locator('#workspace-choose-directory').waitFor({ state: 'visible' });
+    await page.locator('.workspace-add-dialog:visible').getByRole('button', { name: /^取\s*消$/ }).click();
+    await page.locator('#workspace-add-form').waitFor({ state: 'hidden' });
+    assert.equal(runtime.listRegisteredWorkspaces().workspaces.length, 0);
     assert.equal(await page.getByRole('button', { name: '稍后处理' }).count(), 0);
     current = runtime.registerLocalWorkspace({ rootPath: workspaceRoot, revision: current.revision });
     runtime.registerLocalWorkspace({ rootPath: otherRoot, revision: current.revision });

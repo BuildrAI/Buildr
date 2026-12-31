@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { App, Button } from 'antd';
-import { PlusOutlined, ReloadOutlined, RobotOutlined } from '@ant-design/icons';
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { WorkEnvironmentVisibleContext } from '../../../app/work-environment-visibility';
 import { useAppShell } from '../../../app/AppShellContext';
 import { useCindyEmbed, withCindyEmbed } from '../../../app/cindy-embed';
@@ -10,7 +10,6 @@ import { workspacePreparationApi, type WorkspacePreparation } from '../api/works
 import type { WorkspaceResponse } from '../api/workspace-api';
 import { AddWorkspaceDialog } from '../components/AddWorkspaceDialog';
 import { WorkspaceSettingsDrawer } from '../components/WorkspaceSettingsDrawer';
-import { WorkspaceAgentAction } from '../components/WorkspaceAgentAction';
 import { WorkspaceDetails } from '../components/WorkspaceDetails';
 import { WorkspacesCatalogView, type WorkspaceEntry } from '../components/WorkspacesCatalogView';
 import { useWorkspaceCatalog } from './useWorkspaceCatalog';
@@ -27,7 +26,6 @@ export function WorkspacesPage({ management }: { management?: Management }) {
   const [opening, setOpening] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(!!management?.directAdd);
   const [preparation, setPreparation] = useState<WorkspacePreparation | null>(null);
-  const [agent, showAgent] = useState(false);
   const [details, inspect] = useState<WorkspaceEntry>();
   const [editing, edit] = useState<string>();
   const [added, setAdded] = useState(0);
@@ -80,10 +78,6 @@ export function WorkspacesPage({ management }: { management?: Management }) {
   const controls = <>
     <Button type="text" aria-label="刷新工作空间" title="刷新工作空间" icon={<ReloadOutlined />} loading={refreshing}
       disabled={!!removing} onClick={() => void refresh()} />
-    <Button id={management ? undefined : registry?.workspaces.length ? 'create-workspace-agent' : 'empty-create-workspace'} type="text"
-      title="让智能体创建" aria-label="让智能体创建" icon={<RobotOutlined />} onClick={() => showAgent(true)}>
-      <span className="wm-agent-label">让智能体创建</span>
-    </Button>
     <Button id={management ? undefined : registry?.workspaces.length ? 'add-workspace' : 'empty-add-workspace'} type="primary" icon={<PlusOutlined />}
       aria-label="添加工作空间" title="添加工作空间" disabled={disabled || !registry} onClick={() => {
         setOpening(null);
@@ -99,7 +93,6 @@ export function WorkspacesPage({ management }: { management?: Management }) {
         {inProgress ? '查看准备进度' : '继续准备'}</Button> : message}
       error={failure} removing={removing} refreshing={refreshing} onRetry={() => void refresh()}
       onOpen={management ? undefined : openPreparedWorkspace} onDetails={inspect} onSettings={settings} />
-    {agent && <WorkspaceAgentAction standalone onBack={() => showAgent(false)} />}
     {details && !editing && <WorkspaceDetails entry={details} removing={!!removing} readRegistry={readRegistry}
       remove={remove} edit={id => { if (!management) inspect(undefined); settings(id); }} close={() => inspect(undefined)} />}
     {management && editing && <WorkspaceSettingsDrawer editing open workspaceId={editing} onClose={() => edit(undefined)}

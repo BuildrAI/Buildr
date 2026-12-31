@@ -16,5 +16,6 @@
 .workspace-settings-conflict dd { margin: 3px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workspace-settings-conflict-actions { justify-content: flex-start; }
 
+.workspace-progression-intro p { margin: 6px 0; }
 .workspace-progression-base > div { display: flex; align-items: baseline; gap: 9px; margin-top: 9px; }
 .workspace-progression-base .anticon { color: var(--soft-primary); }

@@ -19,7 +19,6 @@ function scopedResource(resource: string, options: { getWorkspaceId: () => strin
     resource.startsWith('/api/v1/app/') ||
     resource.startsWith('/api/v1/update/') ||
     resource.startsWith('/api/v1/installation/') ||
-    resource === '/api/v1/prompts/workspace-create' ||
     resource === '/api/v1/conversation-file'
   ) {
     return resource;

@@ -116,7 +116,7 @@ export function WorkspacesCatalogView({
         <FolderOutlined />
         {empty && emptyEyebrow}
         <strong>{!entries ? '正在读取工作空间…' : empty ? '还没有工作空间' : '没有匹配的工作空间'}</strong>
-        {empty && <span>{emptyDescription || '选择已有文件夹，或让智能体帮你创建。'}</span>}
+        {empty && <span>{emptyDescription || '添加一个本机文件夹，作为你的工作空间。'}</span>}
         {!!entries?.length && <Button type="link" onClick={() => { search(''); select('全部'); }}>
           {term && filter === '全部' ? '清除搜索' : '清除筛选'}
         </Button>}

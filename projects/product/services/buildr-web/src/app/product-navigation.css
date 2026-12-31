@@ -11,6 +11,12 @@
   grid-template-rows: 44px minmax(0, 1fr);
 }
 .app-shell.development-work-environment-shell.has-product-navigation:has(> [data-native-titlebar=mac]) { --window-inset: 86px; }
+/* In agent mode the title bar covers only the sidebar; the grid paints the rest. */
+.app-shell.has-product-navigation:has(> .plans-page) { background: var(--soft-surface, #fff); }
+.app-shell.has-product-navigation.is-workspace:has(> .plans-page) > .development-topbar {
+  background: transparent;
+  border-bottom: 0;
+}
 .has-product-navigation > .development-shell-body { grid-area: 2 / 2; }
 .has-product-navigation.is-workbench > .development-shell-body { grid-row: 1 / -1; }
 .has-product-navigation > .development-sidebar {
