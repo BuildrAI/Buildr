@@ -39,7 +39,7 @@ Desktop 从包内直接读取页面，独立版后台只提供本机 API。选�
 
 构建机使用 macOS 和官方 Node 24.21.0。按 preparation.yml 准备 Harness 和 Buildr 前后端后，在本目录执行 `npm ci`，确认 Electron 42.11.16 已安装（如 npm 跳过下载，运行 `node node_modules/electron/install.js`）。执行 `npm run package:app` 默认按当前 Node 架构构建，也可指定 `npm run package:app -- --arch=x64` 或 `--arch=arm64`。Intel 输出 `.dev/x64/Buildr.app`，Apple 芯片输出 `.dev/Buildr.app`，不会覆盖旧包。仅作本地测试，临时签名不证明发布者身份。可在首次启动前移到用户应用程序目录。
 
-双击打开；使用 Application Support 下独立的 Buildr Candidate 和 Buildr Desktop Candidate。未配置外部工具或账号时在设置中补齐。不要向测试版导入正在使用的工作空间。Mac 关窗隐藏，Windows 关窗可选择最小化保留运行。⌘R 重新核验并刷新。⌘Q 或菜单退出需确认；退出前自行保存未发送草稿。确认后记录运行中的会话、取消排队发送并停止任务，核验后台退出。下次启动逐项询问是否接续，默认不继续；状态不明请先核对原对话。停止不撤销已发生的操作。窗口菜单可重试或定位日志。不支持 npm 覆盖更新。
+双击打开；使用 Application Support 下独立的 Buildr Candidate 和 Buildr Desktop Candidate。未配置外部工具或账号时在设置中补齐。不要向测试版导入正在使用的工作空间。Mac 关窗隐藏，Windows 关窗可选择最小化保留运行。⌘R 重新核验并刷新。⌘Q 或菜单退出需确认；退出前自行保存未发送草稿。确认后记录运行中的会话、取消排队发送并停止任务，核验后台退出。下次启动在一个窗口勾选要继续的任务并一次确认，默认不选；关闭或按 Esc 不继续，未选任务保留历史；状态不明请先核对原对话。停止不撤销已发生的操作。窗口菜单可重试或定位日志。不支持 npm 覆盖更新。
 
 验收：用隔离主目录及仅系统 PATH 启动移出检出的应用，验证单实例、取消退出、恢复窗口和持久化。用隔离的空对话和设置检验后台重启后回读，不发送真实指令。另在全新 macOS 用户下验证 Finder 首启；隔离目录不能替代该项。真实供应商登录和公开分发不在此验证范围内。
 

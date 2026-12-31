@@ -168,58 +168,102 @@ export async function quitDesktop(target: Target, backend: Backend) {
   throw Error('后台仍忙或尚未确认停止');
 }
 
+export type ResumeRow = { title: string; directory: string; model: string; permission: string };
+export type Picker = (rows: ResumeRow[], notices: string[]) => Promise<number[]>;
+
+function matches(ref: Saved, view: View) {
+  const run = view.run;
+  return (
+    run &&
+    run.id === ref.runId &&
+    run.generation === ref.generation &&
+    run.status !== 'completed' &&
+    view.stopRequest?.id === ref.stopId &&
+    view.stopRequest.runIds.includes(run.id)
+  );
+}
+function resumable(view: View) {
+  const run = view.run;
+  const connectionId = view.participants.find((p) => p.id === run?.participantId)?.connectionId;
+  if (
+    !run ||
+    !connectionId ||
+    !run.accepted ||
+    run.status !== 'stopped' ||
+    active(run) ||
+    view.requests.length ||
+    view.pendingSend ||
+    view.retainedRuns?.some(active) ||
+    run.tools.some((t) => t.status !== 'completed')
+  )
+    return;
+  return { run, connectionId };
+}
+
 export async function offerSessions(
   data: string,
   backend: Backend,
-  ask: (detail: string) => boolean,
+  ask: Picker,
   warn: (message: string) => void,
   request = fetch,
 ) {
   const { saved, save, call, read } = sessions(data, backend, request);
-  for (const ref of [...saved]) {
+  if (!saved.length) return;
+  const options: { ref: Saved; revision: string; row: ResumeRow }[] = [];
+  const retry: Saved[] = [];
+  const notices: string[] = [];
+  const seen = new Set<string>();
+  for (const ref of saved) {
     let view: View;
     try {
       view = await read(ref);
     } catch {
-      warn('无法核对上次退出的会话，已保留记录，未自动继续。');
+      retry.push(ref);
       continue;
     }
-    const run = view.run;
-    const consume = () => {
-      saved.splice(saved.indexOf(ref), 1);
-      save();
-    };
-    if (
-      !run ||
-      run.id !== ref.runId ||
-      run.generation !== ref.generation ||
-      run.status === 'completed' ||
-      view.stopRequest?.id !== ref.stopId ||
-      !view.stopRequest.runIds.includes(run.id)
-    ) {
-      consume();
+    if (!matches(ref, view)) continue;
+    const key = endpoint(ref);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const ready = resumable(view);
+    if (!ready) {
+      notices.push(`“${view.title}”暂不能接续，请核对原对话。`);
       continue;
     }
-    const connectionId = view.participants.find((p) => p.id === run.participantId)?.connectionId;
-    if (
-      !connectionId ||
-      !run.accepted ||
-      run.status !== 'stopped' ||
-      active(run) ||
-      view.requests.length ||
-      view.pendingSend ||
-      view.retainedRuns?.some(active) ||
-      run.tools.some((t) => t.status !== 'completed')
-    ) {
-      warn(`“${view.title}”无法安全接续，请打开原对话核对执行结果和待处理问题。`);
-      consume();
+    const { run } = ready;
+    options.push({
+      ref,
+      revision: view.revision,
+      row: {
+        title: view.title,
+        directory: view.cwd || view.workspaceId,
+        model: run.model || run.provider,
+        permission: run.permissionMode === 'full-access' ? '完全访问' : '默认权限',
+      },
+    });
+  }
+  if (retry.length) notices.push(`${retry.length} 个会话无法核对，已保留记录。`);
+  const selected = options.length
+    ? new Set(
+        await ask(
+          options.map((o) => o.row),
+          notices,
+        ),
+      )
+    : new Set<number>();
+  // Consume decisions before the first send; never persist consent or replay unknown outcomes.
+  saved.splice(0, saved.length, ...retry);
+  save();
+  const failures: string[] = options.length ? [] : notices;
+  for (const [index, { ref, revision, row }] of options.entries()) {
+    if (!selected.has(index)) continue;
+    const view = await read(ref).catch(() => undefined);
+    const ready = view && view.revision === revision && matches(ref, view) && resumable(view);
+    if (!view || !ready) {
+      failures.push(`“${row.title}”状态已变化或无法核对，未继续。`);
       continue;
     }
-    const yes = ask(
-      `${view.title}\n${view.cwd ?? view.workspaceId} · ${run.model || run.provider} · ${run.permissionMode === 'full-access' ? '完全访问' : '默认权限'}\n将从原对话继续，不会自动回答问题或批准操作。`,
-    );
-    consume(); // Never persist consent or retry a send after an uncertain response.
-    if (!yes) continue;
+    const { run, connectionId } = ready;
     const {
       model,
       modelAccountId,
@@ -245,7 +289,8 @@ export async function offerSessions(
         permissionMode,
       });
     } catch {
-      warn(`“${view.title}”的接续结果未确认，请核对原对话，不会自动重试。`);
+      failures.push(`“${row.title}”接续结果未确认，请核对原对话，不会自动重试。`);
     }
   }
+  if (failures.length) warn(failures.join('\n'));
 }

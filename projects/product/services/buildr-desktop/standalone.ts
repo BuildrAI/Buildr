@@ -1,3 +1,4 @@
+import { pickSessions } from './resume-picker.ts';
 import { quitDesktop, offerSessions } from './quit-session.ts';
 import {bindBrowserFiles} from './file-handoff.ts';
 import { performUpdate } from './desktop-updater.ts';
@@ -283,10 +284,8 @@ async function connect() {
       if (!offered && backend) {
         offered = true;
         const warn = (message: string) => dialog.showMessageBoxSync(win, { type: 'warning', message });
-        await offerSessions(data, backend, detail => dialog.showMessageBoxSync(win, {
-          message: '继续上次退出时停止的任务？', detail,
-          buttons: ['不继续', '继续执行'], defaultId: 0, cancelId: 0,
-        }) === 1, warn).catch(() => warn('无法处理上次退出记录，请核对原对话。'));
+        await offerSessions(data, backend, (rows, notices) => pickSessions(win, rows, notices), warn)
+          .catch(() => warn('无法处理上次退出记录，请核对原对话。'));
       }
       if (windows && !checked) {
         // Remove only the known downloaded file, never a whole user-controlled directory.
@@ -345,7 +344,7 @@ else {
     activate();
     const choice = dialog.showMessageBoxSync(win, {
       message: '退出 Buildr？',
-      detail: '退出将保存任务会话，停止运行中的任务和后台，并取消排队发送。下次打开时，会询问是否继续可接续的任务。未保存的输入可能丢失。',
+      detail: '退出将保存任务会话，停止运行中的任务和后台，并取消排队发送。下次打开时，可勾选要继续的任务。未保存的输入可能丢失。',
       buttons: closeWindow ? ['取消', '退出', '最小化并继续运行'] : ['取消', '退出'],
       defaultId: 0, cancelId: 0,
     });
