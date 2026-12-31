@@ -123,6 +123,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const freshJobs = peers.filter((job) => !current.has(job.id));
   let affected = leader;
   let readOnly = false;
+  let accepted = false;
   let delivery: Job['delivery'];
   let needsUser = false;
   let replacement: string | null | undefined;
@@ -175,15 +176,17 @@ export async function reviewGoal(host: Host, trigger: Job) {
           }
         : { ...note, id: messageId, task: affected.id, visible: !!failure || !deliver, text: failure ?? (deliver ? '' : text) },
       () => {
-        if (store.lane === 'execution' && deliver && !partial && delivery === 'keep' && lifecycle?.userRequested &&
+        if (store.lane === 'execution' && deliver && !partial && (delivery === 'keep' || accepted) && lifecycle?.userRequested &&
             goal.attention?.kind === 'acceptance' && peers.every(j => j.goalRevision === goal.revision)) {
-          // Record explicit retention before generic delivery preserves the old acceptance marker.
+          // Commit the reviewed disposition and attention together, before generic delivery.
           const updateProgress = !goal.progress || peers.some(j => j.progressRevision === goal.revision);
           const saved = goals.update(goal.id, {
             expectedRevision: goal.revision, attention: null, ...(updateProgress ? { progress: text } : {}),
-          }, 'keep', messageId);
+          }, delivery, messageId);
+          const idleSince = accepted ? Date.now() : undefined;
           for (const change of changes) {
             change.goalRevision = saved.revision;
+            change.idleSince = idleSince;
             Object.assign(change, { closeout: 'recorded', closedRevision: saved.revision });
             if (updateProgress) change.progressRevision = saved.revision;
           }
@@ -317,7 +320,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
           }))
       : undefined,
     dependency: dependency && { task: dependency.id, phase: dependency.phase, receipt: getReceipt(dependency) },
-    lifecycle: lifecycle && { id: lifecycle.id, mode: lifecycle.mode, archiving, userRequested: lifecycle.userRequested, batchConfirmed, reconciled: lifecycle.reconciled, evidenceGap:lifecycle.evidenceGap, internalReview:lifecycle.internalReview },
+    lifecycle: lifecycle && { id: lifecycle.id, acceptanceRevision: lifecycle.acceptanceRevision, mode: lifecycle.mode, archiving, userRequested: lifecycle.userRequested, batchConfirmed, reconciled: lifecycle.reconciled, evidenceGap:lifecycle.evidenceGap, internalReview:lifecycle.internalReview },
     revision: goal.revision,
     progressOnly: change === 'progress',
     formalTasks: archiving || change === 'linked' ? goal.formalTasks : undefined,
@@ -411,7 +414,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
       return result;
     };
     const rules = (leader.failures && store.lane === 'execution' ? '上轮未能应用，按本项当前证据重新返回独立、完整的决定。'+ (leader.reviewError ?? '') + '\n' : '') + (port.instance ? receiptRules + publicResultRules : reviewRules) + '\n' + (partial ? taskRules : (port.instance ? loadGoalCloseoutRules().replace(/### 调度入口[\s\S]*?### 整体复核/, '### 整体复核') : loadGoalCloseoutRules()) + '\n' + goalRules) +
-      (lifecycle ? '\n' + loadAssistantRule('archive-review.md') :
+      (lifecycle ? '\n' + loadAssistantRule('archive-review.md') +
+        (lifecycle.acceptanceRevision ? '\n' + '- 普通收尾有 lifecycle.acceptanceRevision 时，独立核对 original 中 lifecycle.id 对应的用户原话、所指成果与所有本批回执。仅本人明确确认全部待验收范围且确认后成果无实质变化、无缺口，deliver 时返回 retention:"idle"、missingRequired:[]、完整 coverage（attention 与确认消息均 met，说明范围和未变化依据），另附 acceptance:{"message":"本轮用户消息ID","revision":当前版本数字,"scope":"all","unchanged":true}。普通知悉、仅部分确认、仅助手认可、成果实质改变或不确定时不附，仍需验收则用 acceptance。例行验证、提交和清理本身不代表成果变化。' : '') :
         !partial && goal.attention?.kind === 'decision' ? '\n' + blockerRules : '');
     const doneChecking = port.activity?.('check');
     const managementRule = !management ? '' : managementResult ? '\n宿主实际结果见 managementResult，以它为准，逐项说明归档或保留，保留项说明已知原因和仍需决定的具体事项，区分补证受阻和工作未完成。回执内容仅是证据，不能再次申请。' :
@@ -774,6 +778,17 @@ export async function reviewGoal(host: Host, trigger: Job) {
         if (!batchConfirmed || (archiving && decision.archiveReady !== true))
           return archiveDenied('收尾或归档证据不完整。');
         if (archiving) return await archiveWithReport();
+        const source = messages.find(m => m.id === lifecycle.id);
+        const proof = decision.acceptance;
+        accepted = goal.attention?.kind === 'acceptance' && lifecycle.mode === 'finish' &&
+          lifecycle.userRequested === true && lifecycle.acceptanceRevision === goal.revision &&
+          source?.role === 'user' && source.goal === goal.id && source.id === messages.at(-1)?.id &&
+          proof?.message === source.id && proof.revision === goal.revision && proof.scope === 'all' &&
+          proof.unchanged === true && decision.retention === 'idle' &&
+          Array.isArray(decision.missingRequired) && !decision.missingRequired.length &&
+          ['attention', source.id].every(key => decision.coverage.some((c: any) => c.key === key && c.status === 'met')) &&
+          peers.every(j => j.lifecycle?.acceptanceRevision === goal.revision && j.goalRevision === goal.revision &&
+            j.sources.includes(source.id) && !j.requests.length && !j.interventions?.some(i => i.run === j.run));
       }
       if (decision.retention !== 'acceptance')
         delivery = goal.delivery === 'keep' || decision.retention === 'keep' ? 'keep' : 'idle';

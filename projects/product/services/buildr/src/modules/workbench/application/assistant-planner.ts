@@ -746,7 +746,14 @@ async function processWork(
             );
           }
           for (const planItem of plans) {
-            const moved = applyGoalState(goals, planItem.goal, nextStates.get(planItem.id));
+            // Acknowledging the request is not settlement: keep attention until whole-goal review.
+            const pending = store.lane === 'decision' && planItem.mode === 'finish' && !planItem.archiveRequested &&
+              planItem.goal.attention?.kind === 'acceptance';
+            const next = nextStates.get(planItem.id);
+            const acceptanceRevision = pending && next === 'active' && selected.size === 1 &&
+              batch.length === 1 && !later.length && result.state.some((s: any) => s.goal === planItem.id && s.message === first.id)
+              ? planItem.goal.revision : undefined;
+            const moved = pending ? planItem.goal : applyGoalState(goals, planItem.goal, next);
             if (moved.revision !== planItem.goal.revision) {
               decision.revisions.set(planItem.id, moved.revision);
               planItem.goal = moved;
@@ -758,7 +765,7 @@ async function processWork(
               : [];
             updates.push(
               ...buildLifecycleUpdates({
-                lifecycleId: first.id,
+                lifecycleId: first.id, acceptanceRevision,
                 userRequested: true,
                 mode: planItem.mode,
                 archiveRequested: planItem.archiveRequested,

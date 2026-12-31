@@ -115,6 +115,7 @@ export function validateGoalLifecycle(input: {
 
 export function buildLifecycleUpdates(input: {
   lifecycleId: string;
+  acceptanceRevision?: number;
   archiveRequested?: boolean;
   mode: GoalLifecycleMode;
   goal: ReturnType<Goals['read']>;
@@ -131,6 +132,7 @@ export function buildLifecycleUpdates(input: {
     const next = sentById.get(j.id);
     const lifecycle = {
       id: lifecycleId, mode,
+      ...(input.acceptanceRevision !== undefined && { acceptanceRevision: input.acceptanceRevision }),
       ...(input.archiveRequested && { archiveRequested: true }),
       ...(input.coveredSources?.length && { coveredSources: input.coveredSources }),
       ...(input.userRequested ? { userRequested: true } : {}),

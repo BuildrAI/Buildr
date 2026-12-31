@@ -185,6 +185,7 @@ export type Job = {
     mode: 'finish' | 'archive' | 'idle';
     archiveRequested?: boolean;
     userRequested?: boolean;
+    acceptanceRevision?: number;
     coveredSources?: string[];
     reconciled?: boolean;
     evidenceGap?: string;

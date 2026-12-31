@@ -1758,3 +1758,53 @@ for (const scenario of ['verified','manual','approval','missingProof','stale','u
   assert.equal(view.archived,scenario==='verified',f.store.get(job.id).detail);
   assert.equal(f.goals.read(goal.id).status,scenario==='verified'?'completed':'active');
 });
+
+for (const scenario of ['confirmed','noted','fresh','pending','revision','unbound','partial','changed','stale','wrong-message','assistant','blocked'] as const)
+  test(`V2 当前成果验收：${scenario}`, async t => {
+    const f = decisionFixture(t);
+    const base = f.goals.create({title:'弹窗',expected:'调整布局与恢复行为',status:'active',workspaceIds:[f.scope]});
+    const goal = f.goals.update(base.id,{expectedRevision:base.revision,attention:{kind:'acceptance',reason:'请核对效果'}});
+    const rows = [0,1].map(i => receiptFor(f,i,goal));
+    for (const r of rows) {
+      Object.assign(r.job,{phase:'delivered',checkedRun:r.job.run,closeout:'recorded',closedRevision:goal.revision});
+      assert.ok(r.collect());
+    }
+    f.port.conversations = {read:async (_:string,id:string) => structuredClone(rows.find(r=>r.view.id===id)!.view)} as unknown as AssistantPort['conversations'];
+    const text = scenario==='noted' ? '知道了' : scenario==='partial' ? '只确认布局' : '我看了，可以';
+    const input = {...f.input,text,goal:goal.id,goalRevision:goal.revision};
+    const fresh = scenario==='fresh' || scenario==='pending';
+    const state = {goal:goal.id,revision:goal.revision,next:scenario==='noted'?'acceptance':'active',message:scenario==='unbound'?undefined:input.id};
+    f.port.generate = async () => JSON.stringify({actions:[],state:[state],lifecycles:[{goal:goal.id,mode:'finish',finishTasks:fresh?rows.map(r=>r.job.id):[]}]});
+    f.app.accept(input);
+    await f.app.step();
+    assert.equal(f.goals.read(goal.id).attention?.kind,'acceptance');
+    assert.equal(f.store.get(rows[0]!.job.id).lifecycle?.id,input.id);
+    if (scenario==='revision') f.goals.update(goal.id,{expectedRevision:goal.revision,expected:'改用另一方案'});
+    if (fresh) for (const r of rows) {
+      const j = f.store.get(r.job.id), run = randomUUID();
+      assert.equal(j.phase,'queued');
+      r.view.run.id = run;
+      Object.assign(j,{phase:'checking',run,priorRequest:scenario==='pending'?j.priorRequest:undefined,revision:r.view.revision});
+      assert.ok(f.store.collect(j,{task:j.id,goal:goal.id,scope:f.scope,conversation:r.view.id,run,
+        assignment:j.title,status:'completed',sources:j.sources,requests:[j.request],final:'仅核对，成果未改动，无阻塞',steps:[],files:[]}));
+    }
+    f.port.generate = async () => JSON.stringify({
+      verdict:scenario==='blocked'?'wait':'deliver',publish:'result',summary:'核对两项成果',retention:'idle',missingRequired:[],
+      acceptance:scenario==='assistant'?undefined:{message:scenario==='wrong-message'?randomUUID():input.id,
+        revision:goal.revision+Number(scenario==='stale'),scope:scenario==='partial'?'layout':'all',unchanged:scenario!=='changed'},
+      coverage:['expected','attention',input.id].map(key=>({key,status:'met',basis:'两项成果与展示一致'})),
+    });
+    await f.app.step();
+    await f.app.step();
+    const saved = f.goals.read(goal.id), ok = scenario==='confirmed' || scenario==='fresh';
+    assert.equal(saved.status,'active');
+    assert.equal(saved.attention?.kind,ok?undefined:'acceptance');
+    assert.equal(saved.delivery,ok?'idle':undefined);
+    assert.equal(f.goals.list({status:'delivered'}).tasks.length,Number(ok));
+    for (const row of rows) {
+      const job = f.store.get(row.job.id);
+      if (scenario!=='revision' && scenario!=='pending') assert.equal(job.phase,scenario==='blocked'?'blocked':'delivered');
+      assert.equal(!!job.idleSince,ok);
+      if (ok) assert.equal(job.closedRevision,saved.revision);
+    }
+  });
