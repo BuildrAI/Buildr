@@ -267,6 +267,7 @@ export function GoalPanel(props: Props) {
                   ['live', '活跃', totals?.live],
                   ['review', '需我处理', totals?.review],
                   ['todo', '待办', totals?.todo],
+                  ['ready', '待交付', totals?.ready],
                   ['delivered', '已交付', totals?.delivered],
                   ['closed', '已完成', totals && totals.completed + totals.abandoned],
                 ]}

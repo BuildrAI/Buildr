@@ -66,7 +66,7 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
           seen.set(bot,botWorkspaceName);
         }
         return Array.from(seen, ([id, name]) => ({ id, name }));
-      });
+      }, dataRoot);
       const development = makeGoals(dataRoot);
       const options = [() => requires[WORKSPACE_APPLICATION]
         .listRegisteredWorkspaces().workspaces.filter((entry:any) => entry.status === 'ready').map((entry:any) => entry.workspace?.id).filter(Boolean),connect,

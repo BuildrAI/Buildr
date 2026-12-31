@@ -958,6 +958,27 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     assert.equal(page.url(), `${workspaceUrl}/services`);
     assert.equal(await page.locator('[data-nav="settings"]').count(), 0);
     assert.equal(await page.getByText('技术事实', { exact: true }).count(), 0);
+    const assistantTab = page.locator('#workspace-settings-drawer').getByRole('tab', {name:'助手',exact:true});
+    const loaded = page.waitForResponse((response: import('playwright-core').Response) => response.url().endsWith(`/workspace-progression/${initialWorkspaceId}`));
+    await assistantTab.click();
+    const settingsResponse = await loaded;
+    assert.equal(settingsResponse.status(), 200, await settingsResponse.text());
+    const supplement = page.locator('#workspace-supplement');
+    await supplement.fill('关键路径须验证真实场景');
+    const saveGoal = async () => {
+      const response = page.waitForResponse((r: import('playwright-core').Response) => r.url().endsWith(`/workspace-progression/${initialWorkspaceId}`) && r.request().method() === 'PUT');
+      await page.locator('button[form="workspace-progression-form"]').click();
+      assert.equal((await response).status(), 200);
+      await page.locator('button[form="workspace-progression-form"]:disabled').waitFor();
+    };
+    await saveGoal();
+    await page.getByRole('button', { name: '关闭工作空间设置', exact: true }).click();
+    await openSettings();
+    await assistantTab.click();
+    assert.equal(await supplement.inputValue(), '关键路径须验证真实场景');
+    await supplement.fill('');
+    await saveGoal();
+    await page.getByRole('tab', {name:'基本信息',exact:true}).click();
     await page.locator('#workspace-description-input').fill('保持设置草稿');
     await page.getByRole('button', { name: '关闭工作空间设置', exact: true }).click();
     await openSettings();

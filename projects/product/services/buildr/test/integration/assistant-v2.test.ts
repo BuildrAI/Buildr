@@ -1837,3 +1837,96 @@ for (const scenario of ['confirmed','noted','fresh','pending','revision','unboun
       if (ok) assert.equal(job.closedRevision,saved.revision);
     }
   });
+
+test('推进要求跨助手实例共享但按工作空间隔离，清空不恢复旧版写入权', t => {
+  const {root} = setup(t);
+  const a = randomUUID(), b = randomUUID();
+  const app = createDevelopmentWorkbench(() => root, undefined, () => root,
+    () => [a,b].map(id => ({ id, name: '同名空间' })));
+  const bot = createDevelopmentWorkbench(() => path.join(root, 'another-bot'), undefined, undefined, undefined, () => root);
+  const initial = app.workspaceProgression(a);
+  assert.equal(initial.supplement, '');
+  assert.equal(initial.baseRequirements.length, 4);
+  assert.throws(() => app.workspaceProgression(randomUUID()));
+  assert.throws(() => app.workspaceProgression(a, { revision: 0, supplement: 'x', baseRequirements: [] }));
+  assert.throws(() => app.workspaceProgression(a, { revision: 0, supplement: 'x'.repeat(2001) }));
+  const change = { revision: initial.revision, supplement: '  真实场景验证  ' };
+  const saved = app.workspaceProgression(a, change);
+  assert.equal(bot.readProgression(a).supplement, '真实场景验证');
+  assert.equal(bot.readProgression(b).supplement, '');
+  assert.throws(() => app.workspaceProgression(a, change), { status: 409 });
+  assert.equal(app.workspaceProgression(a).revision, saved.revision);
+  const cleared = app.workspaceProgression(a, { revision: saved.revision, supplement: '  ' });
+  assert.deepEqual(cleared.baseRequirements, initial.baseRequirements);
+  assert.throws(() => app.workspaceProgression(a, change), { status: 409 });
+  assert.equal(bot.readProgression(a).supplement, '');
+});
+
+for (const scenario of ['ready','missing','uncovered','changed','follow'] as const)
+  test(`默认推进目标参与实际派发、复核和待交付登记：${scenario}`, async t => {
+    const f = decisionFixture(t, 2);
+    const shared = createDevelopmentWorkbench(() => f.root, undefined, () => f.root,
+      () => f.scopes.map(id => ({id, name:'项目'})));
+    const supplement = '确认开发版实际生效，验证真实场景';
+    shared.workspaceProgression(f.scope, {revision:0,supplement});
+    shared.workspaceProgression(f.scopes[1]!, {revision:0,supplement:'不同空间的要求'});
+    const r = receiptFor(f);
+    f.app.accept({...f.input, mode:'chat'});
+    await f.app.step();
+    f.calls.length = 0;
+    r.job.sources = [f.input.id];
+    assert.ok(r.collect());
+    f.port.conversations = { read: async () => r.view } as unknown as AssistantPort['conversations'];
+    f.port.generate = async ({prompt}) => {
+      const data = JSON.parse(prompt.split('\n').at(-1)!);
+      if (scenario === 'changed') shared.workspaceProgression(f.scope, {revision:1,supplement:'补充新验证'});
+      if (scenario === 'follow') return JSON.stringify({verdict:'follow',safe:true,task:r.job.id,
+        summary:'尚缺实景验证',brief:'补测并回报',missingRequired:['实景验证']});
+      return JSON.stringify({verdict:'deliver',retention:'ready',summary:'本轮修改与验证均已完成。',publish:'result',
+        missingRequired:scenario === 'missing' ? ['实景验证'] : [],
+        coverage:data.coverageKeys.filter((key:string) => scenario !== 'uncovered' || key === 'expected')
+          .map((key:string) => ({key,status:'met',basis:'已核对本地运行结果和工程收尾'}))});
+    };
+    await f.app.step();
+    const evidence = JSON.parse(f.calls[0]!.prompt.split('\n').at(-1)!);
+    assert.deepEqual(evidence.progression,[{scope:f.scope,revision:1,supplement}]);
+    assert.ok(evidence.coverageKeys.includes('progression[0]'));
+    const job = f.store.get(r.job.id);
+    if (scenario === 'follow') {
+      assert.equal(job.phase,'queued');
+      assert.ok(job.prompt.includes(supplement));
+      assert.ok(!job.prompt.includes('不同空间的要求'));
+    }
+    if (scenario === 'ready') await f.app.step();
+    const goal = f.goals.read(r.goal.id);
+    assert.equal(goal.delivery,scenario === 'ready' ? 'ready' : undefined);
+    assert.equal(goal.status, 'active');
+    assert.equal(goal.attention, undefined);
+    assert.equal(f.goals.list({status:'ready'}).tasks.length,Number(scenario === 'ready'));
+    assert.equal(f.goals.list({status:'delivered'}).tasks.length,0);
+    assert.equal(f.store.get(r.job.id).idleSince,undefined);
+    if (scenario !== 'ready') assert.notEqual(job.phase,'delivered');
+    else assert.equal(f.goals.update(goal.id,{expectedRevision:goal.revision,expected:'追加检查'}).delivery,undefined);
+  });
+
+
+test('首次执行只发送目的空间要求，后续清空恢复内置要求', async t => {
+  const f = decisionFixture(t, 2);
+  const shared = createDevelopmentWorkbench(() => f.root, undefined, () => f.root,
+    () => f.scopes.map(id => ({id, name:'项目'})));
+  shared.workspaceProgression(f.scope, {revision:0,supplement:'执行本地实景验证'});
+  shared.workspaceProgression(f.scopes[1]!, {revision:0,supplement:'其他工作空间的要求'});
+  f.port.generate = async () => JSON.stringify({standalone:f.scope, title:'项目核查', work:'核查当前项目'});
+  f.app.accept(f.input);
+  await f.app.step();
+  const first = f.store.jobs()[0]!;
+  assert.equal(first.scope, f.scope);
+  assert.match(first.prompt, /执行本地实景验证/);
+  assert.doesNotMatch(first.prompt, /其他工作空间的要求/);
+  shared.workspaceProgression(f.scope, {revision:1,supplement:''});
+  f.app.accept({...f.input, id:randomUUID(),text:'另一项检查'});
+  await f.app.step();
+  const second = f.store.jobs().find(j => j.id !== first.id)!;
+  assert.match(second.prompt, /集成和推送/);
+  assert.doesNotMatch(second.prompt, /执行本地实景验证|其他工作空间的要求/);
+});

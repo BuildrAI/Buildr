@@ -174,7 +174,7 @@ export function GoalHistory({ goal, jobs, messages, open, jump, visible, tick }:
                   </button>
                   {related.map((j) => (
                     <button key={j.id} type="button" onClick={() => open(j)}>
-                      {j.summaryMessage === message.id && j.phase === 'delivered' ? '已交付 · ' : ''}
+                      {j.summaryMessage === message.id && j.phase === 'delivered' ? (j.delivery === 'ready' ? '待交付 · ' : '已交付 · ') : ''}
                       {j.title} →
                     </button>
                   ))}
@@ -207,7 +207,7 @@ export function GoalHistory({ goal, jobs, messages, open, jump, visible, tick }:
                     <p>{change.response}</p>
                   </details>
                 )}
-                {change.delivery && <div>{change.delivery === 'keep' ? '已交付，保留现场' : '已交付'}</div>}
+                {change.delivery && <div>{change.delivery === 'ready' ? '待交付' : change.delivery === 'keep' ? '已交付，保留现场' : '已交付'}</div>}
                 {change.stage &&
                   (change.outcome ? (
                     <details>

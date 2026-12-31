@@ -194,7 +194,7 @@ export type Job = {
     run?: string;
   };
   readOnlyRun?: string;
-  delivery?: 'idle' | 'keep';
+  delivery?: 'ready' | 'idle' | 'keep';
   idleSince?: number;
   idleReview?: boolean;
   fileSource?: string;

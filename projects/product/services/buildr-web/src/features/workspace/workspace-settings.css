@@ -67,3 +67,11 @@
 .workspace-card.has-settings .workspace-card-heading { padding-right: 34px; }
 .workspace-card.has-settings .workspace-health { font-size: var(--font-size-meta); }
 .workspace-card-main:focus-visible { outline: 2px solid var(--soft-primary); outline-offset: -3px; }
+
+.workspace-settings-drawer .workspace-settings-marker:has(+ .ant-tabs) { padding-bottom: 0; margin-bottom: 8px; border: none; }
+#workspace-progression-form h3 { margin: 0; font-size: var(--font-size-subheading); }
+#workspace-progression-form p { margin: 6px 0 16px; line-height: 1.65; font-size: var(--font-size-secondary); color: var(--soft-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+#workspace-progression-form label { display: block; margin-bottom: 8px; font-weight: 500; }
+.workspace-progression-base { padding: 14px 16px; border: 1px solid var(--soft-line); border-radius: 10px; margin-bottom: 20px; }
+.workspace-progression-base > div { display: flex; align-items: baseline; gap: 9px; margin-top: 9px; }
+.workspace-progression-base .anticon { color: var(--soft-primary); }

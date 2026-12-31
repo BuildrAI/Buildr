@@ -21,7 +21,7 @@ export function lookup(raw: Record<string,unknown>, store: Pick<AssistantStore,'
       case 'receipts': return jobs.length ? store.receipts(jobs.map(j => j.id)).filter(r => jobs.some(j =>
         j.id === r.task && j.scope === r.scope && j.goal === r.goal && j.conversation === r.conversation))
         .map(({task,goal,scope,run,status,final}) => ({task,goal,scope,run,status,final:final.slice(-1200),truncated:final.length>1200})) : [];
-      default: return items.filter(g => kind === 'goals' || g.delivery || g.status === 'completed')
+      default: return items.filter(g => kind === 'goals' || (g.delivery && g.delivery !== 'ready') || g.status === 'completed')
         .map(({id,title,workspaceIds,revision,status,delivery,progress}) => ({id,title,workspaceIds,revision,status,delivery,progress:progress?.slice(-800)}));
     }
   };

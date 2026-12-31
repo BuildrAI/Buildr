@@ -1,3 +1,4 @@
+import { progressionPrompt } from './assistant-progression.ts';
 import { createHash } from 'node:crypto';
 import { executionScope } from './assistant-routing.ts';
 import { loadTaskCloseoutRules } from './assistant-rules.ts';
@@ -101,6 +102,7 @@ const assignmentScope = '仅执行本轮分工，不接管原话中其他任务�
 
 export function buildMainDispatchPrompt(input: {
   instruction: string;
+  supplement?: string;
   sharedInput?: boolean;
   pendingReason?: string;
   isFresh: boolean;
@@ -163,13 +165,14 @@ export function buildMainDispatchPrompt(input: {
           : '由你负责业务澄清和专业判断，按适用规则与风险选择必要验证。主动关联实际接续的正式任务。',
         executionScope,
         '按需用 `buildr development-workbench history` 查目标归档。回报实际成果、证据和未决事项。',
-      ]),
+      ]) + '\n\n' + progressionPrompt(input.supplement ?? ''),
     });
-  } else if (input.sharedInput || input.review || input.finish) {
+  } else {
     sections.push({ title: '本轮边界', content: [
       input.sharedInput && assignmentScope,
       input.review && '独立复核：只读检查，不改动成果。',
       input.finish && buildTaskCloseoutNote(),
+      progressionPrompt(input.supplement ?? ''),
     ].filter(Boolean).join('\n\n') });
   }
   return formatDispatchPrompt(input.instruction, kind, [...sections, questionGuidance]);
@@ -177,6 +180,7 @@ export function buildMainDispatchPrompt(input: {
 
 export function buildFollowDispatchPrompt(input: {
   instruction: string;
+  supplement?: string;
   verdict: 'follow' | 'review' | 'reroute' | 'add';
   review: boolean;
   finish: boolean;
@@ -219,7 +223,7 @@ export function buildFollowDispatchPrompt(input: {
         `仅限原任务和用户原有授权；以最新纠正为准，不重复已生效或未知的操作。${assignmentScope}`,
         input.review ? '独立复核，只读，不修改。' : '',
         '完成后请交代实际成果与证据、未完成事项和待决定问题。',
-      ]),
+      ]) + '\n\n' + progressionPrompt(input.supplement ?? ''),
     });
   } else {
     sections.push({
@@ -228,6 +232,7 @@ export function buildFollowDispatchPrompt(input: {
         '仅限原任务和用户原有授权；不重复已生效或未知的操作。',
         input.review ? '独立复核，只读，不修改。' : '',
         input.finish ? buildTaskCloseoutNote() : '',
+        progressionPrompt(input.supplement ?? ''),
       ]
         .filter(Boolean)
         .join('\n\n'),

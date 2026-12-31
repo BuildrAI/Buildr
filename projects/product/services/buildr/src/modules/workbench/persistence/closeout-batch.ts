@@ -27,6 +27,7 @@ export function collectCloseouts(db:DatabaseSync, append:(db:DatabaseSync,event:
         return label+'需核对，未归档';
       }
       if(peers.some(j=>j.lifecycle || j.phase!=='delivered'||j.closeout!=='recorded'))return;
+      if(peers.some(j=>j.delivery==='ready'))return label+'待交付';
       return label+(peers.some(j=>j.delivery)?'已交付，保留目标':'已交付，待验收');
     });
     if(results.includes(undefined))continue;

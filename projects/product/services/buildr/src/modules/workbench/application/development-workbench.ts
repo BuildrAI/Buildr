@@ -1,3 +1,4 @@
+import { baseRequirements, progressionBoundary, progressionStore } from './assistant-progression.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
@@ -41,7 +42,7 @@ export type WorkTask = {
   status: TaskStatus;
   nextStep?: string;
   attention?: WorkAttention;
-  delivery?: 'idle' | 'keep';
+  delivery?: 'ready' | 'idle' | 'keep';
   result?: { summary: string };
   links: WorkLink[];
   materials?: WorkMaterial[];
@@ -190,11 +191,12 @@ function requestTaskId(requestId: string): string {
   return `${key.slice(0, 8)}-${key.slice(8, 12)}-8${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`;
 }
 
-type TaskView = 'live' | 'delivered' | 'closed' | 'all' | 'open' | 'todo' | 'active' | 'review' | 'completed' | 'abandoned';
+type TaskView = 'ready' | 'live' | 'delivered' | 'closed' | 'all' | 'open' | 'todo' | 'active' | 'review' | 'completed' | 'abandoned';
 const taskViews: Record<TaskView, true> = {
   all: true,
   open: true,
   live: true,
+  ready: true,
   delivered: true,
   todo: true,
   active: true,
@@ -208,7 +210,8 @@ function matchesStatusView(task: StoredWorkTask, view: TaskView): boolean {
   switch (view) {
     case 'all': return true;
     case 'live': return !task.delivery && (task.status === 'todo' || task.status === 'active');
-    case 'delivered': return task.status === 'active' && !!task.delivery;
+    case 'ready': return task.status === 'active' && task.delivery === 'ready';
+    case 'delivered': return task.status === 'active' && (task.delivery === 'idle' || task.delivery === 'keep');
     case 'open': return task.status === 'todo' || task.status === 'active';
     case 'todo': return task.status === 'todo';
     case 'active': return task.status === 'active' && !task.attention && !task.delivery;
@@ -348,7 +351,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   throw workTaskError('无法读取正式任务来源。', 409);
 }, resolveMaterialWorkspace: ResolveMaterialWorkspace = () => {
   throw materialError('workspace_unavailable', '资料工作空间当前未登记或不可用。', 404);
-}, listWorkspaces?: ListWorkspaces) {
+}, listWorkspaces?: ListWorkspaces, progressionRoot = dataRoot) {
   function workspaceCatalog() {
     const names = new Map<string, string>();
     for (const entry of listWorkspaces?.() ?? []) {
@@ -435,6 +438,21 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       if (write) db.exec('CREATE TABLE IF NOT EXISTS workbench_tasks (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, updated_at TEXT NOT NULL, body TEXT NOT NULL)');
       return run(db);
     } finally { db.close(); }
+  }
+
+  const progression = progressionStore((write, run) => useDatabase(write, run, progressionRoot()));
+  function workspaceProgression(workspaceId: string, input?: unknown) {
+    if (!isWorkspaceId(workspaceId) || !workspaceCatalog().names.has(workspaceId))
+      throw workTaskError('请核对已登记的工作空间。', 404);
+    resolveMaterialWorkspace(workspaceId);
+    const settings = { workspaceId, baseRequirements, boundary: progressionBoundary };
+    if (input === undefined) return { ...settings, ...progression.read(workspaceId) };
+    const { revision, supplement } = fields(input, ['revision', 'supplement']);
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0)
+      throw workTaskError('请先读取当前推进目标版本。');
+    const saved = progression.save(workspaceId, revision, text(supplement, 2000, '工作空间补充要求', true));
+    if (!saved) throw workTaskError('推进目标已被其他操作修改，请核对最新内容。', 409);
+    return { ...settings, ...saved };
   }
 
   function readStored(id: string, root = dataRoot()): StoredWorkTask {
@@ -547,7 +565,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const matchesStatus = matchesStatusView(raw, filter);
     const matchesSearch = matchesSearchQuery(raw, q);
     const matchesWorkspace = matchesWorkspaceFilter(ids, workspace);
-    const resolvedStatus = matchesStatus ? filter : task.delivery ? 'delivered' : task.attention ? 'review' : task.status;
+    const resolvedStatus = matchesStatus ? filter : task.delivery === 'ready' ? 'ready' : task.delivery ? 'delivered' : task.attention ? 'review' : task.status;
     if (query.workspace === undefined) {
       return { task, status: resolvedStatus, matchesSearch };
     }
@@ -569,7 +587,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       unassigned: 0,
       workspaces: {} as Record<string, number>,
       attention: 0,
-      statuses: { live: 0, delivered: 0, open: 0, review: 0, active: 0, todo: 0, completed: 0, abandoned: 0, all: 0 },
+      statuses: { live: 0, ready: 0, delivered: 0, open: 0, review: 0, active: 0, todo: 0, completed: 0, abandoned: 0, all: 0 },
     };
     const matched: { rank: number; task: StoredWorkTask }[] = [];
     for (const row of allRows) {
@@ -588,6 +606,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       if (workspaceOk) {
         facets.statuses.all += 1;
         if (matchesStatusView(row, 'live')) facets.statuses.live++;
+        if (matchesStatusView(row, 'ready')) facets.statuses.ready++;
         if (matchesStatusView(row, 'delivered')) facets.statuses.delivered++;
         if (matchesStatusView(row, 'open')) facets.statuses.open += 1;
         if (matchesStatusView(row, 'todo')) facets.statuses.todo += 1;
@@ -827,5 +846,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const current = readStored(id);
     return current.revision === revision && current.attention?.kind === 'decision' && !current.manualDecision;
   }
-  return { readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  return { workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

@@ -45,7 +45,7 @@ export type WorkSummary = {
   workspaceIds?: string[];
   workspaces?: WorkTaskWorkspace[];
   status: 'todo' | 'active' | 'completed' | 'abandoned';
-  delivery?: 'idle' | 'keep';
+  delivery?: 'ready' | 'idle' | 'keep';
   attention?: WorkAttention | null;
   revision: number;
   updatedAt: string;
@@ -58,7 +58,7 @@ export type WorkTask = WorkSummary & {
   materials?: WorkMaterial[];
   formalTasks?: FormalTask[];
 };
-export type StatusFilter = 'delivered' | 'open' | 'review' | 'active' | 'todo' | 'completed' | 'abandoned' | 'all';
+export type StatusFilter = 'ready' | 'delivered' | 'open' | 'review' | 'active' | 'todo' | 'completed' | 'abandoned' | 'all';
 type WorkFacets = {
   all: number;
   unassigned: number;
@@ -86,7 +86,7 @@ const manualStatuses: { value: ManualStatus; label: string; reasonLabel?: string
 const endpoint = '/api/v1/development-workbench/tasks';
 export const statuses = [
   ['open', '未结束'], ['review', '需我处理'], ['active', '进行中'], ['todo', '待办'],
-  ['delivered', '已交付'], ['completed', '已完成'], ['abandoned', '已取消'], ['all', '全部'],
+  ['ready', '待交付'], ['delivered', '已交付'], ['completed', '已完成'], ['abandoned', '已取消'], ['all', '全部'],
 ] as const;
 const statusSet = new Set<StatusFilter>(statuses.map(([value]) => value));
 
@@ -104,7 +104,7 @@ export const isWaiting = (task: Pick<WorkSummary, 'status' | 'attention'>) =>
 const taskStatus = (task: Pick<WorkSummary, 'status' | 'attention'>): ManualStatus =>
   task.status === 'active' && task.attention ? task.attention.kind : task.status;
 export const statusLabel = (task: Pick<WorkSummary, 'status' | 'attention' | 'delivery'>) =>
-  task.delivery ? '已交付' :
+  task.delivery === 'ready' ? '待交付' : task.delivery ? '已交付' :
   manualStatuses.find(({ value }) => value === taskStatus(task))?.label ?? task.status;
 export const canEdit = (task: Pick<WorkSummary, 'status'>) => task.status === 'todo' || task.status === 'active';
 const errorText = (error: unknown) => error instanceof Error ? error.message : '工作台请求失败。';

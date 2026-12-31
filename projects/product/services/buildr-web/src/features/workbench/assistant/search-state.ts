@@ -1,4 +1,4 @@
-export type GoalStatusFilter = 'all' | 'live' | 'review' | 'todo' | 'delivered' | 'closed';
+export type GoalStatusFilter = 'all' | 'live' | 'review' | 'todo' | 'ready' | 'delivered' | 'closed';
 export type GoalSearch = {
   query: string | null;
   filters?: { status: GoalStatusFilter; workspace: string };

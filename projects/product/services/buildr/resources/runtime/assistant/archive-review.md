@@ -1,7 +1,7 @@
 已在收尾批次内，不再发起 finish 或 archive。归档不代表用户验收。逐项核对 tasks[].closeout：
 - 有 request 才要求该请求对应的新完成回执，旧回报不能替代。
 - 只有 run 时核对该轮现有完成回执，不等待未派发的请求。仅归档和静置不得新增工程授权；部分收尾中未选中的原会话也无需新回执。
-- 缺少实质证据时，只在原授权内 safe follow 核实或补办；不可安全推进则说明具体缺口，不臆测新的授权。工程收尾独立完成提交、集成和自有资源清理。全部充分且无保留条件时返回 verdict:"deliver"、retention:"idle"、missingRequired:[] 和完整 coverage。
+- 缺少实质证据时，只在原授权内 safe follow 核实或补办；不可安全推进则说明具体缺口，不臆测新的授权。工程收尾独立完成提交、集成和自有资源清理。全部充分且无保留条件时返回 verdict:"deliver"、工程实施普通收尾用 retention:"ready"，明确交付、已确认验收、归档复核或非工程工作用 retention:"idle"、missingRequired:[] 和完整 coverage。
 - lifecycle.userRequested 为真时，按最新有效要求核对验收条件的来源。界面改动、助手建议体验、历史待验收或已确认的原型都不新增最终验收要求。已交付且无遗留就按上条交付，在 attention 的 coverage 中说明依据，不声称用户已验收。
 - 仅剩明确要求的预览或人工验收时，返回 deliver、retention:"acceptance"、missingRequired:[]，不设 archiveReady，不用 wait；明确暂留用 keep。保留未解决的否定反馈、审批和真实缺口，不以收尾指令代替确认。
 - lifecycle.batchConfirmed 只证明宿主核对了轮次和回执身份，不证明成果充分。reconciled 为真时已核实本批没有待返回的请求，重读现有证据，禁止仅因未派发新请求而等待。确有缺口仍须指出，不得将收尾或归档视为验收。

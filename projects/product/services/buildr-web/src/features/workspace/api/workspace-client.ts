@@ -4,6 +4,14 @@ import type { WorkspaceMetadataUpdateRequestMetadataUpdateRequest, WorkspacePick
 export type WorkspaceRegistry = WorkspaceRegistryResponseRegistryResponse;
 export type WorkspaceCompositionResponse = WorkspaceCompositionWorkspaceCompositionResponse;
 export type WorkspaceResponse = WorkspaceReadResponseWorkspaceReadResponse;
+export type WorkspaceProgression = {
+  workspaceId: string;
+  revision: number;
+  baseRequirements: string[];
+  boundary: string;
+  supplement: string;
+};
+const progressionUrl = (id: string) => `/api/v1/development-workbench/workspace-progression/${encodeURIComponent(id)}`;
 type ReadOptions = Pick<RequestInit, 'signal'>;
 
 export function createWorkspaceClient(api: ApiClient) {
@@ -12,6 +20,12 @@ export function createWorkspaceClient(api: ApiClient) {
     shared.invalidate(); try {return await api(url,options);} finally {shared.invalidate();}
   };
   return {
+    progression(id: string, options: ReadOptions = {}) {
+      return api(progressionUrl(id), { ...options, headers: { 'x-buildr-session': '' } }) as Promise<WorkspaceProgression>;
+    },
+    saveProgression(id: string, revision: number, supplement: string) {
+      return api(progressionUrl(id), { method: 'PUT', body: JSON.stringify({ revision, supplement }) }) as Promise<WorkspaceProgression>;
+    },
     composition(options: ReadOptions = {}): Promise<WorkspaceCompositionResponse> { return api('/api/v1/workspace-composition', options) as Promise<WorkspaceCompositionResponse>; },
     workspaceCreatePrompt(input: { name: string; description: string; targetPath: string }): Promise<{ prompt: string }> {
       return api('/api/v1/prompts/workspace-create', { method: 'POST', body: JSON.stringify(input) }) as Promise<{ prompt: string }>;

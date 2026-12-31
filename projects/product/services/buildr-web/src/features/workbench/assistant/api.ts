@@ -69,7 +69,7 @@ export type Job = {
   stopping?: string;
   result?: string;
   idleReview?: boolean;
-  delivery?: 'idle' | 'keep';
+  delivery?: 'ready' | 'idle' | 'keep';
   idleSince?: number;
 };
 export type State = {
@@ -83,7 +83,7 @@ export type State = {
 };
 export type Goal = WorkTask & {
   goalChanges?: Array<{ revision: number; at: string; description?: {before: string; after: string};
-    delivery?: 'idle' | 'keep'; stage?: WorkTask['status']; outcome?: string; attention?: WorkTask['attention']; response?: string }>;
+    delivery?: 'ready' | 'idle' | 'keep'; stage?: WorkTask['status']; outcome?: string; attention?: WorkTask['attention']; response?: string }>;
 };
 export type Workspace = { id: string; name: string };
 export type Combo = { model: string; identity: string; serviceTier?: string; connection?: string; effort?: string; decisionEffort?: string };
@@ -203,7 +203,7 @@ export const phase = (job: Job) =>
               checking: '核对中',
               blocked: job.reviewInterrupted ? '待重新复核' : job.executionCompleted ? '原执行已完成 · 后续需核对' : '需核对',
               unknown: '送达待核对',
-              delivered: '已交付',
+              delivered: job.delivery === 'ready' ? '待交付' : '已交付',
               cancelled: '已取消',
             } as Record<string, string>
           )[job.phase];

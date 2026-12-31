@@ -84,6 +84,7 @@ test('收尾核对派发提示词直接嵌入随包任务收尾规则', () => {
   const taskRules = loadTaskCloseoutRules();
   const main = buildMainDispatchPrompt({
     instruction: '收尾',
+    supplement: '复验本地订单',
     isFresh: false,
     review: false,
     finish: true,
@@ -95,6 +96,7 @@ test('收尾核对派发提示词直接嵌入随包任务收尾规则', () => {
   });
   const follow = buildFollowDispatchPrompt({
     instruction: '收尾',
+    supplement: '复验本地订单',
     verdict: 'follow',
     review: false,
     finish: true,
@@ -103,6 +105,11 @@ test('收尾核对派发提示词直接嵌入随包任务收尾规则', () => {
     original: ['收尾'],
     instructions: [],
   });
+  for (const prompt of [main, follow]) {
+    assert.match(prompt, /复验本地订单/);
+    assert.match(prompt, /集成和推送/);
+    assert.match(prompt, /待交付/);
+  }
   assert.ok(main.includes(taskRules));
   assert.ok(follow.includes(taskRules));
 });
@@ -211,7 +218,8 @@ test('改派保留旧直接输入和新的逐条记录，已包含的汇总后�
     direct: '旧记录\n只读\n只读', interventions: [{ sequence: 5, text: '只读' }, { sequence: 6, text: '只读' }],
   });
   assert.ok(prompt.includes('旧记录'));
-  assert.equal(prompt.split('只读').length, 3);
+  const direct = prompt.split('### 直接介入记录\n')[1]!.split('### 调度规则')[0]!;
+  assert.equal(direct.split('只读').length, 3);
   assert.match(prompt, /历史要求\n- 允许修改\n- 请勿修改/);
   assert.ok(prompt.includes('不重复已生效或未知的操作'));
 });
