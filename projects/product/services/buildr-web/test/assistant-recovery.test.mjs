@@ -349,3 +349,26 @@ test('新建讨论仅保护相同空间、问题和附件，不持久化正文',
   assert.notEqual(original, await openKey('other','draft text',[]));
   assert.notEqual(original, await openKey('space','draft text',[{id:'image'}]));
 });
+
+test('新建讨论独立恢复空间、引用和附件，清空不影响主聊或其他助手', t => {
+  const store = new Map();
+  globalThis.sessionStorage = {
+    getItem: key => store.get(key), setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key),
+  };
+  t.after(() => delete globalThis.sessionStorage);
+  const empty = {text: '', files: [], review: false};
+  const opening = {...empty, workspace: 'space-a', text: '引用主聊（仅作背景）：\n内容\n\n问题 ',
+    files: [{id: 'one', name: 'one.txt', size: 1, mimeType: 'text/plain'}]};
+  assert.ok(saveDraft('a', {...empty, text: '主聊'}));
+  assert.ok(saveDraft('a', opening, 'discussion'));
+  assert.deepEqual(readDraft('a', 'discussion'), opening);
+  assert.deepEqual(readDraft('b', 'discussion'), empty);
+  assert.ok(saveDraft('b', {...empty, text: '另一份'}, 'discussion'));
+  assert.ok(saveDraft('a', empty, 'discussion'));
+  assert.deepEqual(readDraft('a', 'discussion'), empty);
+  assert.equal(readDraft('a').text, '主聊');
+  assert.equal(readDraft('b', 'discussion').text, '另一份');
+  globalThis.sessionStorage.setItem = () => { throw Error('quota'); };
+  assert.equal(saveDraft('b', opening, 'discussion'), false);
+  assert.equal(readDraft('b', 'discussion').text, '另一份');
+});

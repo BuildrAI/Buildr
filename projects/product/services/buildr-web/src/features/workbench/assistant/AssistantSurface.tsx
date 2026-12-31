@@ -12,6 +12,7 @@ import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation'
 import { CacheCaption } from './CacheCaption';
 import { PendingOperation, readyGeneration } from './api';
 import {exited,reconnecting} from '../../../../../buildr-harness-web/src/http.ts';
+import { useDiscussionDraft } from './useDiscussionDraft';
 import { readDraft, saveDraft, changeFiles, restoreFiles, snapshotFiles, type Attachment, type Draft } from './draft';
 import { checkReceipt, queued } from './outbox';
 import { useOutbox } from './useOutbox';
@@ -1000,12 +1001,13 @@ function Assistant({
   const cards = pendingCards(state.jobs);
   const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
   const discussions = visibleDiscussions(state.jobs);
-  const [question, editQuestion] = useState('');
-  const [discussionFiles, setDiscussionFiles] = useState<Attachment[]>([]);
-  const [scope, chooseScope] = useState<string>();
+  const defaultSpace = workspaces.find(w=>w.id===currentWorkspace)?.id ?? (workspaces.length===1 ? workspaces[0]?.id : undefined);
+  const { question, editQuestion, discussionFiles, addFiles, removeFile: removeDiscussionFile, chooseScope, scope,
+    restoring, missingFiles, discardMissing, storageWarning, clearDiscussion } = useDiscussionDraft(profile, suffix, defaultSpace);
+  const attachmentsBlocked = restoring || missingFiles.length > 0;
   const [choice, chooseModel] = useState<Combo>();
   const discussionModel = choice ?? executionChoice;
-  const selectedSpace = scope ?? workspaces.find(w=>w.id===currentWorkspace)?.id ?? (workspaces.length===1 ? workspaces[0]?.id : undefined);
+  const selectedSpace = workspaces.find(w=>w.id===scope)?.id;
   const selectedDiscussion = state.jobs.find(j=>j.discussion && j.id===viewState.discussionId);
   const starting = viewState.discussionId === 'new';
   const [draftKey, setDraftKey] = useState('');
@@ -1034,7 +1036,7 @@ function Assistant({
     return ()=>window.removeEventListener('keydown',close);
   },[focused,discussion,active,returnToChat]);
   const begin = () => void perform(async()=>{
-    if (!starting || !question.trim() || openingPending) return;
+    if (!starting || attachmentsBlocked || !question.trim() || openingPending) return;
     if (!selectedSpace || !discussionModel?.connection || !options.assistant) throw Error('请选择讨论空间和模型。');
     const target = await openKey(selectedSpace, question, discussionFiles);
     if (operations.snapshot().includes(target)) return;
@@ -1044,7 +1046,7 @@ function Assistant({
       attachmentIds:discussionFiles.length ? discussionFiles.map(f=>f.id) : undefined,
       assistant:options.assistant,executor:discussionModel}, target) as {id:string};
     if (result.id !== id) throw Error('请从侧栏核对原讨论。');
-    editQuestion(''); setDiscussionFiles([]);
+    clearDiscussion();
     updateViewState(prev=>prev.discussionId==='new'?{...prev,discussionId:id}:prev);
   });
   const submitDiscussion = (value:string) => void perform(async()=>{
@@ -1493,19 +1495,23 @@ function Assistant({
             }))}}><Button type="text" disabled={busy}>引用主聊消息</Button></Dropdown>}
           </div>
           <div className="bot-composer">
-            <ConversationComposer images={discussionFiles} materialDisabled={busy} addDisabled={busy} attachmentAccept={assistantAttachmentAccept}
+            {storageWarning && <Alert type="warning" message={storageWarning}/>}
+            {restoring && <div role="status">正在恢复讨论附件…</div>}
+            {!!missingFiles.length && <Alert type="warning" message={`附件未恢复：${missingFiles.map(f=>f.name).join('、')}。请移除后重新添加。`}
+              action={<Button size="small" onClick={discardMissing}>移除未恢复附件</Button>}/>}
+            <ConversationComposer images={discussionFiles} materialDisabled={busy || restoring} addDisabled={busy || restoring} attachmentAccept={assistantAttachmentAccept}
               onAdd={async added=>{
                 const issue=imageSelectionError([...discussionFiles.map(f=>f.file),...added],0);
                 if(issue) return fail(issue);
-                setDiscussionFiles(prev=>[...prev,...added.map(file=>({file,id:crypto.randomUUID(),name:file.name,size:file.size,mimeType:attachmentMimeType(file)}))]);
-              }} onRemove={id=>setDiscussionFiles(prev=>prev.filter(f=>f.id!==id))} onBlocked={()=>fail('发送中，请稍候。')}
+                await addFiles(added.map(file=>({file,id:crypto.randomUUID(),name:file.name,size:file.size,mimeType:attachmentMimeType(file)})));
+              }} onRemove={removeDiscussionFile} onBlocked={()=>fail('发送中，请稍候。')}
               input={{autoFocus:true,'aria-label':'讨论问题',variant:'borderless',autoSize:{minRows:2,maxRows:9},disabled:busy,
                 placeholder:'输入讨论问题…',value:question,onChange:e=>editQuestion(e.target.value),onKeyDown:e=>{
                   if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();begin();}
                 }}} access={null} execution={<>
                   <ModelChoice execution composer models={models} value={discussionModel} busy={busy || !loaded} select={chooseModel}/>
                   <Button type="primary" shape="circle" icon={<ArrowUpOutlined/>} aria-label="开始讨论" loading={busy}
-                    disabled={!selectedSpace || !question.trim() || !loaded || openingPending} onClick={begin}/>
+                    disabled={attachmentsBlocked || !selectedSpace || !question.trim() || !loaded || openingPending} onClick={begin}/>
                 </>}/>
           </div>
         </> : selectedDiscussion?.conversation ? <div className="bot-focus-thread" data-discussion-history={selectedDiscussion.discussion?.handedOff || selectedDiscussion.archived ? true : undefined}>

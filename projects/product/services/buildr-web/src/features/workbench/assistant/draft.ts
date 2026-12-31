@@ -4,6 +4,7 @@ export type Attachment = { id: string; file: File; name: string; size: number; m
 export type FileRef = Omit<Attachment, 'file'>;
 export type Attempt = { key: string; id: string; snapshot: string; keepMissing?: boolean };
 export type Draft = {
+  workspace?: string;
   text: string;
   files: FileRef[];
   unavailable?: FileRef[];
@@ -15,10 +16,10 @@ export type Draft = {
   attempt?: Attempt;
   staged?: Record<string, number>;
 };
-const key = 'buildr.assistant.draft.v1';
-export function readDraft(profile: string): Draft {
+const keys = { chat: 'buildr.assistant.draft.v1', discussion: 'buildr.assistant.discussion.draft.v1:' };
+export function readDraft(profile: string, kind: keyof typeof keys = 'chat'): Draft {
   try {
-    const value = JSON.parse(sessionStorage.getItem(key + profile) ?? 'null');
+    const value = JSON.parse(sessionStorage.getItem(keys[kind] + profile) ?? 'null');
     if (
       typeof value?.text === 'string' &&
       Array.isArray(value.files) &&
@@ -31,10 +32,10 @@ export function readDraft(profile: string): Draft {
   }
   return { text: '', files: [], review: false };
 }
-export function saveDraft(profile: string, value: Draft) {
+export function saveDraft(profile: string, value: Draft, kind: keyof typeof keys = 'chat') {
   try {
-    if (value.text || value.files.length || value.unavailable?.length || value.attempt) sessionStorage.setItem(key + profile, JSON.stringify(value));
-    else sessionStorage.removeItem(key + profile);
+    if (value.text || value.files.length || value.unavailable?.length || value.attempt) sessionStorage.setItem(keys[kind] + profile, JSON.stringify(value));
+    else sessionStorage.removeItem(keys[kind] + profile);
     return true;
   } catch {
     return false;
