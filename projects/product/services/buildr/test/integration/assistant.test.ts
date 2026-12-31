@@ -1867,6 +1867,8 @@ test('明确点名目标且没有派发也可更正；混合目标不群发原�
   app.accept(msg);
   await steps(1);
   delete controls.findGoal;
+  const facts = JSON.parse(prompts[1]!.split('\n').at(-1)!).lookupResults;
+  assert.deepEqual(facts[0].results.map((row:any) => [row.id,row.expected,row.expectedTruncated]), [[g.id,'核对',false]]);
   app.accept({ ...input('回忆要求'), goal: g.id, goalRevision: g.revision });
   await steps(1);
   assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n').at(-1)!).instructions, [msg.text]);
