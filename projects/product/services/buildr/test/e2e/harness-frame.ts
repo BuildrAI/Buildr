@@ -1047,7 +1047,8 @@ async function assistantJourney(url: string, scope: string) {
     await discussion.getByRole('button', {name:'开始讨论'}).click();
     const opened = await opening;
     assert.ok(opened.ok(), await opened.text());
-    await page.locator('.bot-discussion-bar').getByRole('button', {name:'交给助手执行'}).waitFor();
+    const handoff = page.locator('.bot-discussion-bar').getByRole('button', {name:'给助手执行', exact:true});
+    await handoff.waitFor();
     try {
       await page.waitForFunction(() => !!document.querySelector('.bot-discussion-bar .ant-btn-primary:enabled'));
     } catch (error) {
@@ -1055,6 +1056,11 @@ async function assistantJourney(url: string, scope: string) {
       console.error('Discussion readiness', {phase: job?.phase, bound: !!job?.conversation, requests: job?.requests.length});
       throw error;
     }
+    await handoff.click();
+    const confirmation = page.getByRole('dialog', { name: '交给助手执行', exact:true });
+    await confirmation.getByRole('button', { name: /取\s*消/ }).click();
+    await confirmation.waitFor({state:'hidden'});
+    assert.equal(ex.sends.length, 2, '取消交办不得派发任务');
     // The covered chat cannot receive input, but the assistant toolbar stays interactive.
     assert.equal(await input.evaluate(node => !!node.closest('[inert]')), true);
     await discussionMenu.click();

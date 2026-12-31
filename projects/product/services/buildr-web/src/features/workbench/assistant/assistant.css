@@ -1414,7 +1414,7 @@ button.bot-quote {
   text-overflow: ellipsis;
 }
 
-/* One reading hierarchy on the left, a stable action group on the right. */
+/* Share one line: only the two names shrink, never the actions or status. */
 .bot-discussion-bar {
   display: flex;
   flex: none;
@@ -1434,9 +1434,14 @@ button.bot-quote {
   color: var(--soft-selected-ink);
   font-size: var(--icon-size-navigation);
 }
-.bot-discussion-subject { flex: 1; min-width: 0; }
-.bot-discussion-title { display: flex; align-items: center; gap: 6px; }
-.bot-discussion-title h2 {
+.bot-discussion-subject {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+}
+.bot-discussion-subject h2 {
   margin: 0;
   min-width: 0;
   overflow: hidden;
@@ -1459,7 +1464,21 @@ button.bot-quote {
   line-height: 1.5;
 }
 .bot-discussion-status[data-handed-off='true'] { color: var(--soft-selected-ink); background: var(--soft-selected); }
-.bot-discussion-subject .bot-task-goal { margin-top: 3px; width: fit-content; line-height: 1.5; }
+.bot-discussion-subject .bot-discussion-archive {
+  flex: none;
+  height: 28px;
+  padding-inline: 6px;
+  font-size: var(--font-size-secondary);
+}
+.bot-discussion-archive:not(:disabled, :hover, :active) { color: var(--soft-muted); }
+.bot-discussion-subject .bot-task-goal {
+  flex: 1 0 29%;
+  max-width: max-content;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--bot-line);
+  line-height: 1.5;
+}
+.bot-discussion-subject .bot-task-goal .anticon { flex: none; }
 .bot-discussion-tools { display: flex; align-items: center; gap: 4px; flex: none; }
 .bot-discussion-tools .ant-btn { height: 30px; border-radius: 8px; }
 .bot-discussion-tools .ant-btn-icon-only { width: 30px; color: var(--soft-muted); }
@@ -1476,7 +1495,6 @@ button.bot-quote {
   background: var(--soft-selected);
   border-color: transparent;
 }
-.bot-discussion-handoff .bot-handoff-short { display: none; }
 .bot-discussion-form { display: grid; gap: 12px; padding: 8px 0; }
 .bot-discussion-form small, .bot-discussion-reference { color: #52635e; line-height: 1.6; }
 .bot-discussion-reference { padding: 8px 12px; border-left: 3px solid #6ba48f; background: #f5f9f7; overflow-wrap: anywhere; }
@@ -1526,12 +1544,17 @@ button.bot-quote {
   .bot-focus-sheet { --discussion-gutter: 14px; border-radius: 12px; }
   .bot-discussion-bar { gap: 8px; padding-block: 10px; }
   .bot-discussion-mark { width: 28px; height: 28px; border-radius: 8px; font-size: var(--icon-size-regular); }
-  .bot-discussion-title h2 { font-size: var(--font-size-body); }
+  .bot-discussion-subject { gap: 4px; }
+  .bot-discussion-subject h2 { font-size: var(--font-size-body); }
+  .bot-discussion-subject .bot-task-goal { padding-inline-start: 6px; }
+  .bot-discussion-subject .bot-discussion-archive { padding-inline: 4px; }
   .bot-discussion-tools { gap: 2px; }
   .bot-discussion-tools .bot-discussion-handoff { margin-inline-end: 0; padding-inline: 8px; }
-  .bot-discussion-handoff .bot-handoff-full { display: none; }
-  .bot-discussion-handoff .bot-handoff-short { display: inline; }
+  .bot-discussion-handoff .anticon { display: none; }
 }
 @container focus-host (max-width: 380px) {
-  .bot-discussion-mark { display: none; }
+  .bot-discussion-mark, .bot-discussion-status .anticon { display: none; }
+  .bot-discussion-status { padding-inline: 4px; }
+  .bot-discussion-bar { gap: 4px; padding-inline: 8px; }
+  .bot-discussion-tools .bot-discussion-handoff { padding-inline: 5px; }
 }

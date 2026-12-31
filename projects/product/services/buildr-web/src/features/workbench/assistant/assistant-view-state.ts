@@ -272,10 +272,15 @@ export function discussionHeaderState(job?: Job) {
   const handedOff = !!job?.discussion?.handedOff;
   const status = job?.archived ? '已归档' : handedOff ? '已交办' :
     job?.requests.length ? '待处理' : job?.phase === 'running' ? '讨论中' : undefined;
+  const actions = job ? discussionActions(job) : [];
+  // Keep the toolbar stable during a turn without granting any extra actions.
+  const waiting = !!job?.discussion && !!job.conversation && !job.archived && !job.cancelled && !job.stopping &&
+    (job.phase === 'running' || !!job.requests.length);
   return {
     status,
     showGoal: handedOff && !!job?.goal,
-    canHandoff: !!job && discussionActions(job).some(action => action.key === 'handoff'),
+    archive: actions.some(a => a.key === 'archive') ? 'ready' : waiting ? 'disabled' : 'hidden',
+    handoff: actions.some(a => a.key === 'handoff') ? 'ready' : waiting && !handedOff && !job?.paused ? 'disabled' : 'hidden',
   };
 }
 

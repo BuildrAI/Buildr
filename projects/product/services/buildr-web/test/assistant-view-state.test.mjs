@@ -358,19 +358,20 @@ test('讨论菜单只允许当前状态对应的提问、交办和归档操作',
 });
 
 test('讨论标题栏区分可交办、等待、已交办和只读历史，不把目标归属当成交办', () => {
-  const draft = discussionHeaderState();
-  assert.equal(draft.canHandoff, false);
-  assert.equal(draft.showGoal, false);
+  const hidden = { archive:'hidden', handoff:'hidden' };
+  assert.deepEqual(discussionHeaderState(), {status:undefined, showGoal:false, ...hidden});
   const job = { discussion:{}, conversation:'c', phase:'restored', requests:[], goal:'g' };
   const state = patch => discussionHeaderState({...job, ...patch});
-  assert.deepEqual(state({}), { status:undefined, showGoal:false, canHandoff:true });
-  assert.deepEqual(state({phase:'running'}), { status:'讨论中', showGoal:false, canHandoff:false });
-  assert.deepEqual(state({requests:[{}]}), { status:'待处理', showGoal:false, canHandoff:false });
+  assert.deepEqual(state({}), { status:undefined, showGoal:false, archive:'ready', handoff:'ready' });
+  assert.deepEqual(state({phase:'running'}), { status:'讨论中', showGoal:false, archive:'disabled', handoff:'disabled' });
+  assert.deepEqual(state({requests:[{}]}), { status:'待处理', showGoal:false, archive:'disabled', handoff:'disabled' });
   const discussion = { handedOff:'message' };
-  assert.deepEqual(state({discussion}), { status:'已交办', showGoal:true, canHandoff:false });
+  assert.deepEqual(state({discussion}), { status:'已交办', showGoal:true, archive:'ready', handoff:'hidden' });
   assert.equal(state({discussion, goal:''}).showGoal, false);
-  assert.deepEqual(state({discussion, archived:true}), { status:'已归档', showGoal:true, canHandoff:false });
-  assert.deepEqual(state({archived:true}), { status:'已归档', showGoal:false, canHandoff:false });
+  assert.deepEqual(state({discussion, archived:true}), { status:'已归档', showGoal:true, ...hidden });
+  assert.deepEqual(state({archived:true}), { status:'已归档', showGoal:false, ...hidden });
+  for (const patch of [{cancelled:true},{stopping:'s'},{conversation:undefined}])
+    assert.deepEqual(state(patch), {status:undefined, showGoal:false, ...hidden});
 });
 
 import { goalQuery, splitHits, taskExcerpt, taskSearchScope, taskTerms } from '../src/features/workbench/assistant/search-state.ts';

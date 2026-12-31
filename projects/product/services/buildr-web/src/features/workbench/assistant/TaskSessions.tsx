@@ -1,6 +1,6 @@
 import { DeliveryHint } from './DeliveryHelp';
 import { AimOutlined, ArrowLeftOutlined, BulbOutlined } from '@ant-design/icons';
-import { Alert, Button } from 'antd';
+import { Alert, Button, Tooltip } from 'antd';
 import { useEffect, useState } from 'react';
 import { phase, problem, type Job } from './api';
 import { useBot } from './BotPicker';
@@ -26,14 +26,15 @@ function TaskName({ job, terms = [] }: { job: Job; terms?: string[] }) {
   </>;
 }
 
-export function TaskGoal({ job, inspect }: { job: Job; inspect(id: string): void }) {
+export function TaskGoal({ job, inspect, tooltip }: { job: Job; inspect(id: string): void; tooltip?: boolean }) {
   if (!job.goal) return <span className="bot-task-no-goal" aria-label="暂无所属目标">—</span>;
   const label = job.goalTitle || '查看所属目标';
-  return <button type="button" className="bot-task-goal" title={label}
+  const link = <button type="button" className="bot-task-goal" title={tooltip ? undefined : label}
     aria-label={`所属目标：${label}`} onClick={() => inspect(job.goal)}>
     <AimOutlined aria-hidden />
     <span>{label}</span>
   </button>;
+  return tooltip ? <Tooltip title={label} trigger={['hover', 'focus']} placement="bottom">{link}</Tooltip> : link;
 }
 
 function TaskState({ job }: { job: Job }) {

@@ -3,7 +3,8 @@ import { Button } from 'antd';
 import type { Job } from './api';
 import { discussionHeaderState } from './assistant-view-state';
 import { useBot } from './BotPicker';
-import { DiscussionActions } from './DiscussionActions';
+import { useDiscussionArchive } from './DiscussionActions';
+import { discussionKey } from './operations';
 import type { DiscussionEntry } from './DiscussionDialog';
 import { TaskGoal } from './TaskSessions';
 
@@ -17,28 +18,26 @@ export function DiscussionHeader({ job, starting, busy, handoffPending, start, i
   archived(id: string): void;
   close(): void;
 }) {
-  const bot = useBot();
-  const { status, showGoal, canHandoff } = discussionHeaderState(job);
+  const { archive, saving, pending } = useDiscussionArchive(useBot(), archived);
+  const state = discussionHeaderState(job);
+  const locked = busy || saving || handoffPending || (job && pending.includes(discussionKey('archive', job.id)));
   return <header className="bot-discussion-bar">
     <span className="bot-discussion-mark" title="深度讨论"><BulbOutlined aria-hidden /></span>
     <div className="bot-discussion-subject">
-      <div className="bot-discussion-title">
-        <h2 title={job?.title}>{starting ? '新建讨论' : job?.title || '深度讨论'}</h2>
-        {status && <span className="bot-discussion-status" data-handed-off={!!job?.discussion?.handedOff && !job.archived}>
-          {job?.discussion?.handedOff && !job.archived && <CheckOutlined aria-hidden />}{status}
-        </span>}
-      </div>
-      {job && showGoal && <TaskGoal job={job} inspect={inspect} />}
+      <h2 title={job?.title}>{starting ? '新建讨论' : job?.title || '深度讨论'}</h2>
+      {state.status && <span className="bot-discussion-status" data-handed-off={!!job?.discussion?.handedOff && !job.archived}>
+        {job?.discussion?.handedOff && !job.archived && <CheckOutlined aria-hidden />}{state.status}
+      </span>}
+      {job && state.archive !== 'hidden' && <Button className="bot-discussion-archive" type="text" size="small"
+        title="归档讨论" autoInsertSpace={false} disabled={locked || state.archive !== 'ready'}
+        onClick={() => void archive(job)}>归档</Button>}
+      {job && state.showGoal && <TaskGoal job={job} inspect={inspect} tooltip />}
     </div>
     <div className="bot-discussion-tools">
-      {job && canHandoff && <Button className="bot-discussion-handoff" type="primary" size="small"
-        aria-label="交给助手执行" title="交给助手执行" disabled={busy || handoffPending}
-        onClick={() => start({action:'handoff', job})}>
-        <span className="bot-handoff-full">交给助手执行</span><span className="bot-handoff-short">交办</span>
-        <ArrowRightOutlined aria-hidden />
+      {job && state.handoff !== 'hidden' && <Button className="bot-discussion-handoff" type="primary" size="small"
+        disabled={locked || state.handoff !== 'ready'} onClick={() => start({action:'handoff', job})}>
+        给助手执行<ArrowRightOutlined aria-hidden />
       </Button>}
-      {job && <DiscussionActions key={job.id} client={bot} item={job} job={job} busy={busy}
-        offsetY={showGoal ? 24 : undefined} start={start} archived={() => archived(job.id)} />}
       <Button type="text" size="small" className="bot-discussion-close" title="返回主聊 (Esc)"
         aria-label="返回主聊" icon={<CloseOutlined />} onClick={close} />
     </div>

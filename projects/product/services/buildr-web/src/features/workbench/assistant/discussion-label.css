@@ -32,6 +32,8 @@
   margin-inline-start: -2px;
   color: color-mix(in srgb, var(--soft-primary) 60%, var(--soft-muted));
 }
+/* Reserve the same trailing column regardless of title length or menu visibility. */
+.bot-directory-discussion .bot-discussion-sent { margin-inline-start: auto; }
 .bot-discussion-label-text {
   min-width: 0;
   overflow: hidden;
@@ -89,7 +91,7 @@
 .bot-discussion-more { flex: none; }
 @media (hover: hover) {
   .bot-discussion-more:not(:focus-visible, [aria-expanded='true']) { opacity: 0; pointer-events: none; }
-  :is(.bot-directory-discussion-row, .bot-task, .bot-discussion-bar, .bot-discussion-menu .ant-dropdown-menu-item):hover .bot-discussion-more {
+  :is(.bot-directory-discussion-row, .bot-task, .bot-discussion-menu .ant-dropdown-menu-item):hover .bot-discussion-more {
     opacity: 1;
     pointer-events: auto;
   }
