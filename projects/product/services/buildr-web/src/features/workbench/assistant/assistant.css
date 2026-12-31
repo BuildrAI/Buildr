@@ -849,6 +849,15 @@
 }
 .bot-model-settings .ac-model-label { flex: 1; }
 .bot-model-settings .ant-input { height: 36px; }
+.bot-effort-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.bot-effort-setting .ant-select { min-width: 132px; }
 .bot-settings-actions { display: flex; justify-content: space-between; padding-block: 4px; }
 .bot-settings-actions .ant-btn-primary { min-width: 80px; }
 .bot-composer .ac-compose-toolbar,

@@ -652,7 +652,9 @@ async function assistantJourney(url: string, scope: string) {
             async inspect() {
               return {
                 status: 'ready',
-                models: [{ id: 'local', label: 'Local', images: true, tools: true, contextWindow: 500000 }],
+                models: [{ id: 'local', label: 'Local', images: true, tools: true, contextWindow: 500000,
+                  reasoningEfforts: ['low', 'medium', 'high', 'xhigh'].map(id => ({id, label:id})),
+                  defaultReasoningEffort: 'medium' }],
               };
             },
             async beginLogin() {},
@@ -787,7 +789,12 @@ async function assistantJourney(url: string, scope: string) {
     await page.locator('#assistant-executor').click();
     await page.locator('.ac-model-picker:visible').click();
     await model.and(page.locator('[title*="500,000"]')).click();
+    await page.locator('.ac-depth-labels:visible').getByRole('button', {name:'极高', exact:true}).click();
     await page.locator('.bot-model-settings strong').first().click();
+    const discussionEffort = page.locator('.bot-effort-setting').filter({hasText:'深度讨论推理强度'});
+    await discussionEffort.getByText('跟随任务', {exact:true}).waitFor();
+    await discussionEffort.locator('.ant-select').click();
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:/^高$/}).click();
     await page.getByRole('dialog', { name: '助手设置', exact: true }).getByRole('button',{name:/完\s*成/}).click();
     await page.getByRole('dialog', {name: '助手设置', exact: true}).waitFor({ state: 'hidden' });
     assert.equal(await input.inputValue(), '你好');
@@ -898,6 +905,7 @@ async function assistantJourney(url: string, scope: string) {
     await history.getByRole('button',{name:'回到最新'}).click();
     assert.equal(ex.sends.length, 1);
     assert.match(ex.sends[0].text, /核对说明/);
+    assert.equal(ex.sends[0].reasoningEffort, 'xhigh');
     assert.equal(ex.sends[0].permissionMode, 'full-access');
     assert.deepEqual(instanceRoles, ['answer','decision']);
     assert.deepEqual(roles, ['answer', 'decision', 'answer', 'decision', 'answer', 'decision', 'decision', 'answer']);
@@ -983,6 +991,7 @@ async function assistantJourney(url: string, scope: string) {
     assert.ok(assistant.view().jobs.some((j: {discussion?: unknown; conversation?: string; phase: string}) => j.discussion && j.conversation && j.phase === 'restored'));
     const discussionId = assistant.view().jobs.find((j: {discussion?: unknown}) => !!j.discussion)!.conversation;
     assert.equal(opened.request().postDataJSON().scope, primaryId);
+    assert.equal(ex.sends[1].reasoningEffort, 'high');
     assert.match(ex.sends[1].text, /已核对测试证据，说明符合要求。[\s\S]*有哪些备选阅读方式？/);
     const source = '/api/v1/workspaces/'+primaryId+'/agent-conversations/'+discussionId;
     const slot = await page.locator('.bot-focus-thread').elementHandle();

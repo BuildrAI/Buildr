@@ -4960,6 +4960,28 @@ test('深度讨论：用户原话与摘要分离，末轮原文独立于模型�
   assert.equal(answer?.discussionHandoff, undefined);
 });
 
+test('深度讨论：同一模型交办新任务使用任务强度，原讨论保持首发选择', async t => {
+  const {app, input, root, scope, controls, views, steps, calls} = fixture(t);
+  controls.tiers = [{id:'default', reasoningEfforts:['high','xhigh'].map(id => ({id, label:id}))}];
+  const opening = input('讨论书签方案');
+  const shared = {...opening.executor, serviceTier:'default'};
+  const {id} = await app.discuss({...opening, action:'open', scope, executor:{...shared, effort:'high'}});
+  await steps(2);
+  const discussion = () => app.view().jobs.find(job => job.id === id)!;
+  const thread = views.get(discussion().conversation!);
+  thread.revision = randomUUID();
+  thread.entries.push({sequence:thread.entries.length + 1, role:'assistant', kind:'message', text:'讨论结论：墨绿书签'});
+  thread.run.status = 'completed';
+  await steps(2);
+  await app.discuss({...input('执行书签方案'), action:'handoff', task:id, version:discussion().version,
+    executor:{...shared, effort:'xhigh'}});
+  await steps(4);
+  assert.deepEqual(calls.map(c => [c.model, c.serviceTier, c.reasoningEffort]), [
+    ['m', 'default', 'high'], ['m', 'default', 'xhigh'],
+  ]);
+  assert.equal(assistantStore(() => root).get(id).selection.effort, 'high');
+});
+
 test('深度讨论：按需查阅不执行，整次交办可分工但不回放讨论，拒绝重复交办', async t => {
   const {app, finish, request, calls, steps, prompts, job, action, controls, views, goals} = await discussionFixture(t);
   finish();

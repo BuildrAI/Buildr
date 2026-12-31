@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseOptions, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue} from '../src/features/workbench/assistant/model-choice.ts';
+import {
+  parseOptions, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue,
+  initialOptions, withAssistant, withExecutor, discussionChoice,
+} from '../src/features/workbench/assistant/model-choice.ts';
 import {modelRoutes} from '../../buildr-harness-web/src/lib/model-routes.ts';
 
 const codex = {id:'codex'}, google = {id:'antigravity'};
@@ -42,4 +45,77 @@ test('V2 initial, restored, follow and tier-specific decision effort', () => {
   assert.equal(mainChoice(model,{...saved,serviceTier:'fast'},false,saved).decisionEffort,undefined);
   assert.deepEqual(availableEfforts(model,{serviceTier:'fast'}),[]);
   assert.equal(mainChoice({...model,efforts:[]},legacy,true).decisionEffort,undefined);
+});
+
+const shared = {
+  id: 'a::m', modelId: 'm', accountId: 'a', identity: 'one', chat: true, executors: [codex],
+  defaultServiceTier: 'default',
+  efforts: ['low', 'medium', 'high', 'xhigh'].map(id => ({id, label: id})),
+  serviceTiers: [{id: 'default'}, {id: 'fast', reasoningEfforts: [{id: 'low', label: 'Low'}]}],
+};
+const recent = {connectionId: 'codex', modelAccountId: 'a', modelAccountIdentity: 'one', model: 'm'};
+const base = chooseAssistantModel(shared);
+const restore = options => initialOptions(parseOptions(JSON.stringify(options)), [shared], true, recent);
+
+test('首次手选、自动匹配和先选任务均使用同一执行组合，讨论高、任务极高', () => {
+  const chat = mainChoice(shared, base, true);
+  const taskFirst = withExecutor({}, shared, base);
+  for (const options of [withAssistant({}, shared, chat), restore({}), withAssistant(taskFirst, shared, chat)]) {
+    assert.equal(options.assistant.effort, 'low');
+    assert.equal(options.assistant.decisionEffort, 'medium');
+    assert.deepEqual(options.executor, {...base, effort: 'xhigh'});
+    assert.deepEqual(discussionChoice(restore(options)), {...base, effort: 'high'});
+  }
+  assert.equal(initialOptions({}, [{...shared, identity:'other'}], true, recent).executor, undefined);
+});
+
+test('旧偏好保留原任务组合，未指定任务时也不继承主聊强度或自动升档', () => {
+  const assistant = {...base, effort:'low', decisionEffort:'medium'};
+  for (const executor of [undefined, {...base, effort:'medium'}]) {
+    const saved = restore({assistant, executor});
+    assert.deepEqual(saved.executor, executor ?? base);
+    assert.equal(saved.discussionEffort, undefined);
+    assert.deepEqual(discussionChoice(saved), saved.executor);
+    const next = withExecutor(saved, shared, {...base, effort:'low'});
+    assert.equal(discussionChoice(restore(next)).effort, 'low');
+  }
+});
+
+test('旧主聊模型已失效时，重新选择主聊或任务都不套用新助手的推荐强度', () => {
+  const saved = restore({assistant:{...base, identity:'retired'}});
+  assert.equal(saved.executor, undefined);
+  for (const next of [withAssistant(saved, shared, base), withExecutor(saved, shared, base)]) {
+    assert.deepEqual(next.executor, base);
+    assert.equal(next.discussionEffort, undefined);
+    assert.deepEqual(discussionChoice(next), base);
+  }
+});
+
+test('独立讨论值跨刷新和主聊修改保留；临时选择不影响任务，跟随时不冻结原强度', () => {
+  const selected = restore({...restore({}), discussionEffort:'medium'});
+  const changed = withAssistant(selected, shared, {...selected.assistant, decisionEffort:'high'});
+  const next = withExecutor(changed, shared, {...base, effort:'low'});
+  const temporary = {...base, serviceTier:'fast', effort:'low'};
+  assert.deepEqual(discussionChoice(selected, temporary), temporary);
+  assert.deepEqual(selected.executor, {...base, effort:'xhigh'});
+  assert.deepEqual(discussionChoice(restore(next)), {...base, effort:'medium'});
+  const follow = restore({...next, discussionEffort:undefined});
+  assert.equal(discussionChoice(follow).effort, 'low');
+  const after = withExecutor(follow, shared, {...base, effort:'high'});
+  assert.equal(discussionChoice(restore(after)).effort, 'high');
+});
+
+test('首配尊重服务档位，不支持的讨论强度在主动切换时恢复跟随', () => {
+  const fast = {...base, serviceTier:'fast'};
+  const limited = withExecutor({}, shared, fast);
+  assert.deepEqual(discussionChoice(limited), fast);
+  const switched = withExecutor(restore({}), shared, {...fast, effort:'low'});
+  assert.equal(switched.discussionEffort, undefined);
+  assert.equal(discussionChoice(switched).effort, 'low');
+  for (const ids of [[], ['high'], ['xhigh']]) {
+    const model = {...shared, efforts: ids.map(id => ({id, label:id}))};
+    const next = withExecutor({}, model, base);
+    assert.equal(next.executor.effort, ids.includes('xhigh') ? 'xhigh' : undefined);
+    assert.equal(discussionChoice(next).effort, ids.includes('high') ? 'high' : next.executor.effort);
+  }
 });

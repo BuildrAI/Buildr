@@ -6,7 +6,10 @@ import { AssistantWorkArea } from '../../../app/AssistantWorkArea';
 import { DiscussionDialog, type DiscussionEntry } from './DiscussionDialog';
 import { atFeedBottom } from './feed-scroll';
 import { useHistoryDisclosure, useBotObserver, BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
-import { parseOptions, type Options, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue } from './model-choice';
+import {
+  parseOptions, type Options, initialOptions, mainChoice, availableEfforts, chooseAssistantModel,
+  assistantModelIssue, withAssistant, withExecutor, discussionChoice,
+} from './model-choice';
 import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
 import { CacheCaption } from './CacheCaption';
 import { PendingOperation, readyGeneration } from './api';
@@ -99,18 +102,20 @@ function readSessionStorage(): Storage | undefined {
   }
 }
 
-function initialOptions(saved: Options, models: Model[], v2: boolean): Options {
-  if (saved.assistant) return saved;
-  const recent = readConversationModelPreference();
-  if (!recent?.modelAccountId || !recent.modelAccountIdentity) return saved;
-  const match = models.find(
-    (m) =>
-      m.chat &&
-      m.accountId === recent.modelAccountId &&
-      m.identity === recent.modelAccountIdentity &&
-      m.modelId === recent.model,
+function EffortSetting({ label, follow, efforts, value, disabled, onChange }: {
+  label: string; follow: string; efforts: Model['efforts']; value?: string; disabled: boolean;
+  onChange(value?: string): void;
+}) {
+  return (
+    <div className="bot-effort-setting">
+      {label}
+      <Select aria-label={label} disabled={disabled} value={value ?? ''}
+        onChange={(next: string) => onChange(next || undefined)}
+        options={[{ value: '', label: follow }, ...efforts.map(item => ({
+          value: item.id, label: reasoningEffortLabel(item),
+        }))]} />
+    </div>
   );
-  return match ? { ...saved, assistant: mainChoice(match, { model: match.id, identity: match.identity, connection: (match.executors.find(e => e.id === recent.connectionId) ?? match.executors[0])?.id }, v2) } : saved;
 }
 function sourceName(m: Model) {
   return m.provider ? catalogSourceName({ ...m, accountLabel: m.account }) : m.account;
@@ -129,7 +134,7 @@ function ModelChoice({
 }: {
   models: Model[];
   value?: Combo;
-  select(v: Combo): void;
+  select(v: Combo, model: Model): void;
   onOpen?(): void;
   composer?: boolean;
   execution?: boolean;
@@ -156,7 +161,7 @@ function ModelChoice({
   function choose(key: string, requested?: string) {
     const m = models.find(item => item.id === key);
     const next = m && chooseAssistantModel(m, value, requested);
-    if (m && next) select(mainChoice(m, next, !!id && !execution && !value, value));
+    if (m && next) select(mainChoice(m, next, !!id && !execution && !value, value), m);
   }
   const tiers = model?.serviceTiers;
   const tierId = value?.serviceTier ?? model?.defaultServiceTier;
@@ -193,12 +198,12 @@ function ModelChoice({
           if (!model || !value) return;
           const serviceTier = nextServiceTier(tiers, value.serviceTier, model.defaultServiceTier);
           const next = tiers?.find((item) => item.id === serviceTier);
-          select(mainChoice(model, { ...value, serviceTier, effort: tierReasoningEffort(next, model.efforts, value.effort) }, false, value));
+          select(mainChoice(model, { ...value, serviceTier, effort: tierReasoningEffort(next, model.efforts, value.effort) }, false, value), model);
         }}
         reasoning={reasoning}
         onSelectModel={id => choose(id)}
         onSelectEffort={(effort) => {
-          if (value && model) select({ ...value, effort });
+          if (value && model) select({ ...value, effort }, model);
         }}
       />
     </>
@@ -728,12 +733,7 @@ function Assistant({
   const assistant = models.find(
     (m) => m.chat && m.id === options.assistant?.model && m.identity === options.assistant.identity,
   );
-  const defaultExecution = assistant?.executors[0];
-  const executionChoice =
-    options.executor ??
-    (assistant && defaultExecution
-      ? { model: assistant.id, identity: assistant.identity, serviceTier: assistant.defaultServiceTier, connection: defaultExecution.id }
-      : undefined);
+  const executionChoice = options.executor;
   const executor = models.find(
     (m) =>
       m.id === executionChoice?.model &&
@@ -744,6 +744,9 @@ function Assistant({
     (m) => m.id === options.assistant?.model && m.identity === options.assistant.identity,
   );
   const decisionOptions = botId && assistant && options.assistant ? availableEfforts(assistant, options.assistant) : [];
+  const discussionOptions = executor && executionChoice ? availableEfforts(executor, executionChoice) : [];
+  const invalidDiscussion = !!executor && !!options.discussionEffort &&
+    !discussionOptions.some(item => item.id === options.discussionEffort);
   const decision = options.assistant?.decisionEffort;
   const invalidDecision = !!botId && !!decision && !decisionOptions.some(item => item.id === decision);
   const chatError =
@@ -845,10 +848,9 @@ function Assistant({
     configure(next);
     writeOptionalPreference(prefs, JSON.stringify(next));
   };
-  const selectAssistant = (assistant: Combo) => {
+  const selectAssistant = (assistant: Combo, model: Model) => {
     fail('');
-    // Preserve the effective task choice of older profiles that had no explicit executor.
-    saveOptions({ assistant, executor: executionChoice });
+    saveOptions(withAssistant(options, model, assistant));
   };
   const select = (item?: Goal) => {
     setReply(undefined);
@@ -875,7 +877,8 @@ function Assistant({
     return observeRead('choices',signal=>get<{models:Model[]}>('assistant/choices',signal),v=>{
       const ranked = v.models.map(m => ({ ...m, executors: modelRoutes(m, m.executors) }));
       update(ranked);
-      configure(previous=>initialOptions(previous,ranked,!!botId));
+      const recent = readConversationModelPreference();
+      configure(previous => initialOptions(previous, ranked, !!botId, recent));
       setLoaded(true);
     },modelFail,reconnecting,0,readyGeneration);
   }, [active, settings, catalogVersion]);
@@ -1032,8 +1035,8 @@ function Assistant({
     quote, quoteMessage, resolvingScope, scopeWarning, restoring, missingFiles, discardMissing, storageWarning,
     clearDiscussion } = useDiscussionDraft(profile, suffix, get);
   const draftBlocked = resolvingScope || restoring || missingFiles.length > 0;
-  const [choice, chooseModel] = useState<Combo>();
-  const discussionModel = choice ?? executionChoice;
+  const [temporaryChoice, chooseModel] = useState<Combo>();
+  const discussionModel = discussionChoice(options, temporaryChoice);
   const selectedSpace = discussionScope(scope, botId, workspaces);
   const discussionSpaceName = resolvingScope ? '正在读取…' : !selectedSpace ? '工作空间不可用'
     : selectedSpace === botId ? '助手工作空间' : names[selectedSpace];
@@ -1066,6 +1069,7 @@ function Assistant({
   },[focused,discussion,active,returnToChat]);
   const begin = () => void perform(async()=>{
     if (!starting || draftBlocked || !question.trim() || openingPending) return;
+    if (!temporaryChoice && invalidDiscussion) throw Error('原讨论推理强度不可用，请重新选择。');
     if (!selectedSpace || !discussionModel?.connection || !options.assistant) throw Error('请核对讨论空间和模型。');
     const target = await openKey(selectedSpace, question, discussionFiles, quote?.id);
     if (operations.snapshot().includes(target)) return;
@@ -1076,6 +1080,7 @@ function Assistant({
       assistant:options.assistant,executor:discussionModel}, target) as {id:string};
     if (result.id !== id) throw Error('请从侧栏核对原讨论。');
     clearDiscussion();
+    chooseModel(undefined);
     updateViewState(prev=>prev.discussionId==='new'?{...prev,discussionId:id}:prev);
   });
   const submitDiscussion = (value:string) => void perform(async()=>{
@@ -1390,7 +1395,7 @@ function Assistant({
             type="link"
             size="small"
             disabled={busy}
-            onClick={() => selectAssistant({ model: suggestion.id, identity: suggestion.identity, connection: suggestion.executors[0]?.id })}
+            onClick={() => selectAssistant({ model: suggestion.id, identity: suggestion.identity, connection: suggestion.executors[0]?.id }, suggestion)}
           >
             使用 {suggestion.label}
             {suggestion.images ? ' · 可看图' : ''}
@@ -1765,35 +1770,36 @@ function Assistant({
               value={options.assistant}
               select={selectAssistant}
             />
-            {options.assistant && (decisionOptions.length > 0 || invalidDecision) && (
-              <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 10}}>
-                决策推理强度
-                <Select aria-label="决策推理强度" style={{minWidth: 132}} disabled={busy || !settingsReady}
-                  value={decision ?? ''} onChange={(value: string) => {
-                    if (options.assistant) selectAssistant({...options.assistant, decisionEffort: value || undefined});
-                  }} options={[{value: '', label: '跟随答复'}, ...decisionOptions.map(item => ({
-                    value: item.id, label: reasoningEffortLabel(item),
-                  }))]} />
-              </div>
+            {assistant && options.assistant && (decisionOptions.length > 0 || invalidDecision) && (
+              <EffortSetting label="决策推理强度" follow="跟随答复" efforts={decisionOptions}
+                disabled={busy || !settingsReady} value={decision} onChange={decisionEffort => {
+                  if (options.assistant) selectAssistant({ ...options.assistant, decisionEffort }, assistant);
+                }} />
             )}
             {chatError && <Alert type="warning" message={chatError} />}
           </section>
           <section>
-            <strong>任务模型</strong>
-            <p>仅用于新任务。已开始的任务沿用原模型和档位。</p>
+            <strong>讨论与任务模型</strong>
+            <p>新讨论和新任务共用模型。模型栏中的推理强度用于新任务，包括从讨论交办的新任务。已有会话不变。</p>
             <div className="bot-execution">
               <ModelChoice
                 execution
                 busy={busy || !settingsReady}
                 models={models}
                 value={executionChoice}
-                select={(next) => {
+                select={(next, model) => {
                   fail('');
-                  saveOptions({ ...options, executor: next });
+                  saveOptions(withExecutor(options, model, next));
                 }}
               />
             </div>
-            {!executor && <Alert type="warning" message="当前任务模型没有可用的 Harness，请检查连接或重新选择。仍可使用主聊。" />}
+            {(discussionOptions.length > 0 || invalidDiscussion) && (
+              <EffortSetting label="深度讨论推理强度" follow="跟随任务" efforts={discussionOptions}
+                disabled={busy || !settingsReady} value={options.discussionEffort}
+                onChange={discussionEffort => saveOptions({ ...options, discussionEffort })} />
+            )}
+            {invalidDiscussion && <Alert type="warning" message="原讨论推理强度不可用，请重新选择。" />}
+            {!executor && <Alert type="warning" message="当前讨论与任务模型没有可用的 Harness，请检查连接或重新选择。仍可使用主聊。" />}
           </section>
         </div>
       </Drawer>
