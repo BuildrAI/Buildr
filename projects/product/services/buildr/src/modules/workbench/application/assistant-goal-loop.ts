@@ -309,7 +309,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
   ];
   // Only the transport uses short keys. Bind them to this exact ordered
   // snapshot and restore the durable IDs before any coverage or action check.
-  const historical = rechecking && !partial && !lifecycle;
+  // A successful follow starts another run, clearing recheckRun. The next
+  // whole review still has to reconcile the prior and supplementary reports.
+  // Keep this transport budget separate from the authority to follow.
+  const historical = !partial && !lifecycle && (rechecking || peers.some(j => j.attempts > 0));
   const aliases = new Map(historical ? messages.map((m, i) => [`original[${i}]`, m.id] as const) : []);
   const messageKeys = new Map([...aliases].map(([key, id]) => [id, key]));
   const batchConfirmed = lifecycle && peers.every((j, i) => {

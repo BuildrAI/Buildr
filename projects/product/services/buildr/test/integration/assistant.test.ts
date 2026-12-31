@@ -5491,6 +5491,17 @@ for (const mode of ['ready', 'follow', 'withdraw', 'changed', 'finish', 'peer-ch
       assert.equal(calls.length, 3);
       assert.match(calls[2].text, /只补对齐验证/);
       assert.equal(store.get(search.id).run, search.run);
+      const observed: any[] = [];
+      controls.review = { verdict: 'deliver', retention: 'ready', missingRequired: [], notify: false };
+      controls.coverage = (data: any) => {
+        observed.push(data);
+        return data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '补充验证已核对' }));
+      };
+      for (let i = 0; i < 5; i++) await resumed.step();
+      assert.ok(observed[0].coverageKeys.includes('original[1]'));
+      assert.equal(observed[0].tasks.some((j: any) => j.recheckRun), false);
+      assert.equal(calls.length, 3);
+      assert.equal(goal().delivery, 'ready');
     }
   });
 
