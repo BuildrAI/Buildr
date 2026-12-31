@@ -142,7 +142,7 @@ export function ModelPicker({onOpen,harness,selectedKey,modelLabel,summaryLabel,
       {!compact&&accelerated&&<ThunderboltFilled className="ac-tier-mark" aria-hidden="true"/>}
       {!compact&&<span className="ac-model-label">{summaryLabel || modelLabel}</span>}
       {!compact&&!summaryLabel&&harnessLabel&&<span className="ac-harness-label">{harnessLabel}</span>}
-      {!compact&&!summaryLabel&&reasoning.options.length>0&&<span className="ac-model-effort">{reasoning.label}</span>}
+      {!compact&&reasoning.options.length>0&&<span className="ac-model-effort">{reasoning.label}</span>}
       <DownOutlined/>
     </Button>
   </Popover>;

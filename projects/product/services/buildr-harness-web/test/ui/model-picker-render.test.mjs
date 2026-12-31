@@ -36,6 +36,8 @@ registerHooks({
 });
 
 const { ModelPicker } = await import('../../src/components/ModelPicker.tsx');
+const { modelPickerReasoning } = await import('../../src/lib/model-picker.ts');
+const efforts = [{ id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }, { id: 'persistent', label: 'Keep working' }];
 
 function renderPicker(overrides = {}) {
   const no = () => {};
@@ -46,13 +48,7 @@ function renderPicker(overrides = {}) {
       { id: 'native-codex', label: 'ChatGPT', options: [{ value: 'codex:gpt-5', label: 'GPT-5' }] },
       { id: 'native-qoder', label: 'Qoder', options: [{ value: 'qoder:qwen', label: 'Qwen' }] },
     ],
-    reasoning: {
-      options: [{ id: 'medium', label: '标准' }, { id: 'high', label: '高' }],
-      index: 0,
-      ordered: [{ id: 'medium', label: '标准' }, { id: 'high', label: '高' }],
-      inherited: false,
-      label: '标准',
-    },
+    reasoning: modelPickerReasoning(efforts, 'medium'),
     disabled: false,
     unavailable: false,
     tierSwitchable: true,
@@ -72,7 +68,7 @@ test('ModelPicker 默认触发器渲染完整选择器标签、推理档位与�
   assert.match(html, /class="[^"]*ac-model-trigger/);
   assert.match(html, /aria-label="模型与推理强度"/);
   assert.ok(html.includes('GPT-5'));
-  assert.ok(html.includes('标准'));
+  assert.match(html, /class="ac-model-effort">中</);
   assert.match(html, /class="[^"]*ac-tier-mark/);
 });
 
@@ -80,7 +76,7 @@ test('ModelPicker 紧凑模式与不可用状态渲染正确的触发器语义�
   const compactHtml = renderPicker({ compact: true, accelerated: true });
   assert.match(compactHtml, /class="[^"]*execution-model-trigger/);
   assert.match(compactHtml, /aria-label="选择执行模型"/);
-  assert.equal(compactHtml.includes('ac-tier-mark'), false);
+  assert.doesNotMatch(compactHtml, /ac-tier-mark|ac-model-effort/);
 
   const unavailableHtml = renderPicker({ unavailable: true });
   assert.match(unavailableHtml, /<button[^>]*disabled/);
@@ -93,20 +89,27 @@ test('默认快速时仍可切回标准，闪电与档位提示跟随实际选�
   assert.equal(standard, 'default');
   const html = renderPicker({summaryLabel:'GPT-5',accelerated:isAcceleratedTier(tiers,standard,'priority'),tierLabel:'标准服务'});
   assert.doesNotMatch(html, /ac-tier-mark/);
-  assert.match(html, /title="GPT-5 · 标准服务 · 标准"/);
+  assert.match(html, /title="GPT-5 · 标准服务 · 中"/);
+  assert.match(html, /class="ac-model-effort">中</);
   const fast = nextServiceTier(tiers,standard,'priority');
   assert.match(renderPicker({summaryLabel:'GPT-5',accelerated:isAcceleratedTier(tiers,fast,'priority')}), /ac-tier-mark/);
 });
 
-test('输入框在模型简称左侧显示加速标记，保留完整悬停信息', () => {
+test('输入框在模型简称左侧显示加速标记、右侧显示当前强度，保留完整悬停信息', () => {
   const html = renderPicker({
     modelLabel: 'ChatGPT / team/GPT-5', summaryLabel: 'team/GPT-5',
     harness: { selected: 'codex', options: () => [{ id: 'codex', label: 'Codex' }] },
   });
-  assert.match(html, /title="ChatGPT \/ team\/GPT-5 · Codex · Fast · 标准"/);
-  assert.match(html, /ac-tier-mark.*class="ac-model-label">team\/GPT-5</);
-  assert.doesNotMatch(html, />Codex<|ac-harness-label/);
-  assert.doesNotMatch(html, /ac-model-effort|>ChatGPT/);
+  assert.match(html, /title="ChatGPT \/ team\/GPT-5 · Codex · Fast · 中"/);
+  assert.match(html, /ac-tier-mark.*class="ac-model-label">team\/GPT-5<.*class="ac-model-effort">中</);
+  assert.doesNotMatch(html, />Codex<|ac-harness-label|>ChatGPT/);
+});
+
+test('输入框摘要显示继承或显式选择的统一强度名称，无可用强度时省略', () => {
+  const summary = reasoning => renderPicker({ summaryLabel: 'GPT-5', reasoning });
+  assert.match(summary(modelPickerReasoning(efforts, undefined, 'high')), /class="ac-model-effort">高</);
+  assert.match(summary(modelPickerReasoning(efforts, 'persistent', 'high')), /class="ac-model-effort">持续</);
+  assert.doesNotMatch(summary(modelPickerReasoning([])), /ac-model-effort/);
 });
 
 test('输入框没有可切换的服务档位时不显示加速标记', async () => {
