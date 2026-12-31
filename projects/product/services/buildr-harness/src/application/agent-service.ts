@@ -355,6 +355,7 @@ export function createAgentService(options: AgentServiceOptions) {
           try {
             const timings: import('../contracts.ts').TurnTimings = {};
             const tokens = restrictedUsage();
+            let sessionWindow: import('../domain/cache-usage.ts').SessionWindow | undefined;
             let sessionCache: import('../domain/cache-usage.ts').SessionCache | null = null;
             let nativeReusedBytes: number | undefined;
             const text = await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
@@ -362,9 +363,9 @@ export function createAgentService(options: AgentServiceOptions) {
               keepWarm: !!visibility && restricted.keepWarm === true,
               promptCacheKey: request.promptCacheKey,
               stablePrefix: visibility && !steerRun ? restricted.stablePrefix : undefined,
-              onSessionCache: value => { sessionCache = value; },
+              onSessionCache: (value, context) => { sessionCache = value; sessionWindow = context; },
               onReuse: bytes => { nativeReusedBytes = bytes; } }, tokens.record);
-            try { request.onUsage?.({timings,nativeReusedBytes,sessionCache,...tokens.read()}); } catch { /* observer failure is not a failed turn */ }
+            try { request.onUsage?.({timings,nativeReusedBytes,sessionCache,sessionWindow,...tokens.read()}); } catch { /* observer failure is not a failed turn */ }
             return text;
           } catch (error) {
             diagnostics({event:'restricted-session-failed',provider:model.provider,runId:request.runId,phase:role,code:diagnosticCode(error)});

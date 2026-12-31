@@ -1,3 +1,4 @@
+import { DeliveryHint } from './DeliveryHelp';
 import { AimOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { useEffect, useState } from 'react';
@@ -26,6 +27,7 @@ function TaskState({ job }: { job: Job }) {
   const waiting = !job.archived && !job.cancelled && !job.replacedBy && !job.stopping && !job.paused && job.requests.length;
   const status = job.archived ? 'archived' : job.stopping ? 'stopping' : job.paused ? 'paused' : waiting ? 'waiting' : job.phase;
   const label = waiting ? `${waiting} 待处理` : status === 'blocked' && !job.reviewInterrupted ? '需核对' : phase(job);
+  if (status === 'delivered') return <DeliveryHint><span className="bot-task-state" data-phase={status} tabIndex={0}>{label}</span></DeliveryHint>;
   return <span className="bot-task-state" title={phase(job)} data-phase={status}>
     {label}
   </span>;

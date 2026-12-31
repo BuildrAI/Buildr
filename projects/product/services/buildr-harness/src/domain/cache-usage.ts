@@ -16,3 +16,12 @@ export function dshSessionCache(projection: any) {
   if (![uncachedInputTokens, cacheReadTokens, cacheWriteTokens].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
   return sessionCache(uncachedInputTokens + cacheReadTokens + cacheWriteTokens, cacheReadTokens);
 }
+
+export type SessionWindow = { usedTokens: number; windowTokens: number };
+
+export function codexSessionWindow(usage: any): SessionWindow | undefined {
+  const usedTokens = usage?.last?.totalTokens;
+  const windowTokens = usage?.modelContextWindow;
+  if (Number.isSafeInteger(usedTokens) && usedTokens >= 0 && Number.isSafeInteger(windowTokens) && windowTokens > 0)
+    return { usedTokens, windowTokens };
+}

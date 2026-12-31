@@ -158,6 +158,10 @@ test('原生快照忽略旧库和复核，替换而不累加，跨实例隔离�
   planner.recordMetric({ kind: 'call', role: 'decision', usage: { input: 2552, cached: 1000 } });
   planner.recordMetric({ kind: 'call', role: 'check', usage: { input: 5, cached: 6 } });
   assert.deepEqual((await query(a))?.body, old);
+  const context = {usedTokens: 30, windowTokens: 100};
+  writer.recordMetric({kind:'call',role:'answer',usage:{sessionCache:null,sessionWindow:context}});
+  planner.recordMetric({kind:'call',role:'decision',usage:{sessionCache:null,sessionWindow:{...context, usedTokens:99}}});
+  assert.deepEqual((await query(a))?.body, {...old, context});
   for (const cached of [90, 90, 10]) writer.recordMetric({ kind: 'call', role: 'answer', usage: { sessionCache: {input:100,cached} } });
   planner.recordMetric({kind:'call',role:'decision',usage:{sessionCache:{input:200,cached:0}}});
   planner.recordMetric({kind:'call',role:'check',usage:{sessionCache:{input:300,cached:250}}});

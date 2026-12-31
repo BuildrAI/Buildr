@@ -1,3 +1,4 @@
+import { UsageFooter } from './UsageFooter';
 import {useOptionalAgentConversations} from './AgentConversationsContext.tsx';
 import { useEffect } from 'react';
 import {ModelPicker} from '../../components/ModelPicker.tsx';
@@ -17,10 +18,9 @@ type Props = {
   onChange(value:ConversationChoice,remember?:boolean):void;
 };
 
-export function ConversationOptions({connections,modelCatalog,value,disabled,onChange}:Props) {
+export function ConversationUsage({value, modelCatalog}: Pick<Props, 'value' | 'modelCatalog'>) {
   const context=useOptionalAgentConversations();
   const shared=modelCatalog??context?.modelCatalog??[];
-  const original=connections.find(item=>item.id===value.connectionId);
   const nativeModelId=value.model;
   const selectedShared=shared.find(item=>item.accountId===(value.modelAccountId??'native-'+value.connectionId)&&item.modelId===nativeModelId);
   const cache=context?.conversation?.sessionCache;
@@ -28,13 +28,38 @@ export function ConversationOptions({connections,modelCatalog,value,disabled,onC
   const rate=percent===null ? '—' : percent>99.9 && percent<100 ? '>99.9%' : percent>0 && percent<0.1 ? '<0.1%' : `${Number(percent.toFixed(1))}%`;
   const usageReport=conversationUsageReport(context?.contextReport,context?.conversation);
   const tier=selectedShared?.serviceTiers?.find(tier=>tier.id===(value.serviceTier??selectedShared.defaultServiceTier));
-  const accelerated=isAcceleratedTier(selectedShared?.serviceTiers, tier?.id, selectedShared?.defaultServiceTier);
-  const effectiveShared=selectedShared?{...selectedShared,reasoningEfforts:tier?.reasoningEfforts??selectedShared.reasoningEfforts,defaultReasoningEffort:tier?.defaultReasoningEffort??selectedShared.defaultReasoningEffort}:undefined;
   const configuredWindow=selectedShared?.contextWindowOverride===undefined?(tier?.contextWindow??selectedShared?.contextWindow):Math.min(selectedShared.contextWindowOverride,tier?.contextWindow??selectedShared.reportedContextWindow??selectedShared.contextWindowOverride);
   const reportWindow=usageReport?contextReportWindow(usageReport,shared):undefined;
   const usedPercent=contextUsedPercent(usageReport,reportWindow);
   const reportSource=usageReport&&shared.find(item=>item.accountId===usageReport.modelAccountId&&item.modelId===usageReport.model&&(!usageReport.modelAccountIdentity||item.accountIdentity===usageReport.modelAccountIdentity));
   const reportLabel=usageReport?(reportSource?catalogSourceName(reportSource)+' / '+reportSource.label:usageReport.model||usageReport.modelSourceLabel||modelSourceName(usageReport.provider??'')):undefined;
+  const contextDetails = <ContextUsageSummary configuredWindow={configuredWindow} report={usageReport} reportWindow={reportWindow} reportLabel={reportLabel}/>;
+  const cacheDetails = <div>
+      <strong>原生会话缓存命中率 · {rate}</strong>
+      {cache?.input ? <>
+        <div>已报告输入：{cache.input.toLocaleString()} Token</div>
+        <div>缓存命中：{cache.cached.toLocaleString()} Token</div>
+        <div>未命中：{(cache.input-cache.cached).toLocaleString()} Token</div>
+      </> : <div>暂无可用的缓存读数</div>}
+
+    </div>;
+  if (context?.conversation?.assistantManaged) return <UsageFooter cacheLabel={rate} cacheDetails={cacheDetails}
+    contextPercent={usedPercent} contextDetails={contextDetails} />;
+  return <>
+    <Popover trigger={['hover','click']} placement="top" content={contextDetails}><Button type="text" size="small" className="ac-context-trigger" aria-label="上下文窗口与用量"><Progress type="circle" size={14} strokeWidth={15} percent={usedPercent??0} showInfo={false}/></Button></Popover>
+    {context?.conversation && <Popover trigger={['hover','click']} placement="top" content={cacheDetails}><Button type="text" size="small" aria-label={`原生会话缓存命中率 ${rate}`} style={{fontVariantNumeric:'tabular-nums',paddingInline:3}}>缓存 {rate}</Button></Popover>}
+  </>;
+}
+
+export function ConversationOptions({connections,modelCatalog,value,disabled,onChange}:Props) {
+  const context=useOptionalAgentConversations();
+  const shared=modelCatalog??context?.modelCatalog??[];
+  const original=connections.find(item=>item.id===value.connectionId);
+  const nativeModelId=value.model;
+  const selectedShared=shared.find(item=>item.accountId===(value.modelAccountId??'native-'+value.connectionId)&&item.modelId===nativeModelId);
+  const tier=selectedShared?.serviceTiers?.find(tier=>tier.id===(value.serviceTier??selectedShared.defaultServiceTier));
+  const accelerated=isAcceleratedTier(selectedShared?.serviceTiers, tier?.id, selectedShared?.defaultServiceTier);
+  const effectiveShared=selectedShared?{...selectedShared,reasoningEfforts:tier?.reasoningEfforts??selectedShared.reasoningEfforts,defaultReasoningEffort:tier?.defaultReasoningEffort??selectedShared.defaultReasoningEffort}:undefined;
   const candidates=shared.filter(item=>item.enabled!==false||item.accountId===value.modelAccountId&&item.modelId===value.model);
   const routes=new Map(candidates.map(item=>[item,modelHarnesses(connections,item)]));
   const groups=conversationModelGroups(undefined,candidates.map(item=>routes.get(item)?.length?item:{...item,available:false}));
@@ -56,16 +81,7 @@ export function ConversationOptions({connections,modelCatalog,value,disabled,onC
   const modelLabel=(selectedShared?(selectedShared.provider==='magpie'?magpieModelLabel(selectedShared.label):catalogSourceName(selectedShared)+' / '+selectedShared.label)+(selectedShared.enabled===false?'（已停用）':''):undefined)||model?.label||value.model||'请选择模型';
   const unavailable=disabled||(!original?.models.length&&!shared.some(item=>item.available));
   return <div className="ac-execution-options">
-    <Popover trigger={['hover','click']} placement="top" content={<ContextUsageSummary configuredWindow={configuredWindow} report={usageReport} reportWindow={reportWindow} reportLabel={reportLabel}/>}><Button type="text" size="small" className="ac-context-trigger" aria-label="上下文窗口与用量"><Progress type="circle" size={14} strokeWidth={15} percent={usedPercent??0} showInfo={false}/></Button></Popover>
-    {context?.conversation && <Popover trigger={['hover','click']} placement="top" content={<div>
-      <strong>原生会话缓存命中率 · {rate}</strong>
-      {cache?.input ? <>
-        <div>已报告输入：{cache.input.toLocaleString()} Token</div>
-        <div>缓存命中：{cache.cached.toLocaleString()} Token</div>
-        <div>未命中：{(cache.input-cache.cached).toLocaleString()} Token</div>
-      </> : <div>暂无可用的缓存读数</div>}
-
-    </div>}><Button type="text" size="small" aria-label={`原生会话缓存命中率 ${rate}`} style={{fontVariantNumeric:'tabular-nums',paddingInline:3}}>缓存 {rate}</Button></Popover>}
+    {!context?.conversation?.assistantManaged && <ConversationUsage value={value} modelCatalog={shared} />}
     <ModelPicker selectedKey={selectedShared?'shared:'+selectedShared.accountId+'::'+selectedShared.modelId:value.modelAccountId?'shared:'+value.modelAccountId+'::'+value.model:value.model||''} modelLabel={modelLabel}
       summaryLabel={context?.conversation?.assistantManaged ? selectedShared?.label || model?.label || value.model : undefined}
       defaultLabel={value.model?defaultModel?.label:'请选择模型'} reasoning={reasoning} disabled={disabled} unavailable={unavailable}

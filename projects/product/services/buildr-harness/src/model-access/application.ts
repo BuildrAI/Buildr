@@ -47,7 +47,7 @@ const selectionModels = (models: ModelOffering[]) => models.map(model => ({
 })).sort(byId);
 function conflict(actual: string, expected: string | undefined) { if (expected !== undefined && expected !== actual) throw new ModelAccessError('model_revision_conflict', '模型供应商已变化，请刷新后重试。'); }
 interface Stored { version: 1; accounts: ModelAccountView[]; preferences?:Record<string,Record<string,ModelPreference>>; removedProviders?:string[] }
-export type GenerationUsage = { sessionCache?: import('../domain/cache-usage.ts').SessionCache | null; nativeReusedBytes?:number; timings?:import('../contracts.ts').TurnTimings; input?:number; output?:number; cached?:number; reusedBytes?:number; reset?:boolean };
+export type GenerationUsage = { sessionWindow?: import('../domain/cache-usage.ts').SessionWindow; sessionCache?: import('../domain/cache-usage.ts').SessionCache | null; nativeReusedBytes?:number; timings?:import('../contracts.ts').TurnTimings; input?:number; output?:number; cached?:number; reusedBytes?:number; reset?:boolean };
 type GenerationInput = ModelLeaseInput & { imageDataUrl?: string; imageDataUrls?: string[]; prompt: string; signal: AbortSignal; reasoningEffort?: string; onUsage?:(usage:GenerationUsage)=>void };
 type TurnTimings = import('../contracts.ts').TurnTimings;
 interface LeaseRecord {

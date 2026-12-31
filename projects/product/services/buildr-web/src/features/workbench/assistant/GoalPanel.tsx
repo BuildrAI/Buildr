@@ -1,3 +1,4 @@
+import { DeliveryHelp, DeliveryHint } from './DeliveryHelp';
 import { GoalHistory } from './GoalHistory';
 import {useBot} from './BotPicker';
 import { blockedReview, goalJobs, goalNeedsCheck } from './assistant-view-state';
@@ -38,6 +39,7 @@ import { problem, phase, type Goal, type Job, type Message, type Workspace } fro
 function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
   if (task.status === 'active' && !task.attention && !task.delivery && goalNeedsCheck(jobs))
     return <div className="task-compact-status"><span className="workbench-attention-label decision">需核对</span></div>;
+  if (task.delivery) return <DeliveryHint><div tabIndex={0}><WorkStatus task={task} /></div></DeliveryHint>;
   return <WorkStatus task={task} />;
 }
 
@@ -259,6 +261,7 @@ export function GoalPanel(props: Props) {
               more('');
             }}
           />
+          <div className="goal-status-bar">
           <TaskStatusTabs
             status={status}
             options={[
@@ -273,6 +276,8 @@ export function GoalPanel(props: Props) {
               more('');
             }}
           />
+          <DeliveryHelp />
+          </div>
           <div className="goal-table">
             <div className="goal-column-head">
               <span>目标与进展</span>

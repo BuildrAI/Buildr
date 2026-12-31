@@ -1476,7 +1476,6 @@ function Assistant({
           }}
           access={null}
           execution={<>
-            <CacheCaption visible={active} revision={state.activityRevision} />
             <ModelChoice
               composer
               onOpen={() => reloadCatalog(v => v + 1)}
@@ -1496,6 +1495,7 @@ function Assistant({
             />
           </>}
         />
+        <CacheCaption key={botId} visible={active} revision={state.activityRevision} />
       </div>
     </section>
     {focused && <div className="bot-focus-layer">
@@ -1564,9 +1564,6 @@ function Assistant({
           {!detailJob?.conversation && <div className="bot-task-detail-head">{taskHeading}</div>}
           {issue && !discussion && <Alert type="warning" message={issue} />}
           {detailJob && <TaskNotice job={detailJob} busy={busy} control={control} />}
-          {detailJob?.phase === 'delivered' && !detailJob.archived && detailJob.delivery === 'idle' && detailJob.idleSince && (
-            <Alert className="bot-task-notice" type="info" message="已交付，可继续追问或修改。最后一次相关互动满 24 小时后复核，确认安全才归档。" />
-          )}
           {detailJob?.idleReview && !detailJob.archived && (
             <Alert className="bot-task-notice" type="info" message={detailJob.phase === 'checking' ? '已静置满 24 小时，正在复核归档条件。' : '暂未归档，请查看复核结果。'} />
           )}

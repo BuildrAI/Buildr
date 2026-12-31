@@ -107,3 +107,12 @@ test('助手摘要只展示模型和 Harness，保留完整悬停信息', () => 
   assert.match(html, />Codex</);
   assert.doesNotMatch(html, /ac-tier-mark|ac-model-effort|>ChatGPT/);
 });
+
+test('助手底栏分别显示缓存和上下文，仅高水位窗口警示', async () => {
+  const { UsageFooter } = await import('../../src/features/agent-conversations/UsageFooter.tsx');
+  const render = contextPercent => renderToStaticMarkup(React.createElement(UsageFooter, {cacheLabel:'99%',contextPercent}));
+  assert.match(render(89), /aria-label="缓存命中率 99%".*anticon-database.*aria-label="上下文用量 89%".*ant-progress-circle/);
+  assert.doesNotMatch(render(89), /data-warning/);
+  assert.match(render(90), /aria-label="上下文用量 90%" data-warning="true"/);
+  assert.match(render(), /上下文用量 —/);
+});

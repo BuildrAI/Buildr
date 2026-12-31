@@ -37,10 +37,10 @@ function fixture() {
   const emit = (method: string, data: object, id?: number) =>
     listeners.forEach((f) => f({ method, id, params: { threadId: `s${thread}`, turnId: `t${turn}`, ...data } }));
   const timings: import('../../src/contracts.ts').TurnTimings = {};
-  const snapshots: unknown[] = [];
+  const snapshots: unknown[] = [], windows: unknown[] = [];
   const generate = (key: string, run: string, steerRun?: string) =>
     sessions.generate({
-      key, timings, onSessionCache: value => snapshots.push(value),
+      key, timings, onSessionCache: (value, context) => { snapshots.push(value); windows.push(context); },
       run,
       steerRun,
       model: 'model',
@@ -53,7 +53,7 @@ function fixture() {
     emit('item/completed', { item: { type: 'agentMessage', phase: 'final_answer', text: '答案' } });
     emit('turn/completed', { turn: { id: `t${turn}`, status: 'completed' } });
   };
-  return { snapshots, sessions, emit, calls, writes, generate, finish, timings };
+  return { snapshots, windows, sessions, emit, calls, writes, generate, finish, timings };
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 test('受限原生线程复用、分离、精确追加、只提交最终正文', async (t) => {
@@ -232,11 +232,12 @@ test('受限线程只接受当前轮原生累计快照，允许重置和补报',
   });
   usage({}, {threadId:'other'});
   usage({}, {turnId:'old'});
-  usage({inputTokens:100});
+  usage({}, {tokenUsage:{last:{totalTokens:40},modelContextWindow:100}});
   usage({inputTokens:100,cachedInputTokens:70});
   usage({inputTokens:0,cachedInputTokens:0});
   usage({inputTokens:20,cachedInputTokens:0});
   f.finish();
   await done;
+  assert.deepEqual(f.windows,[{usedTokens:40,windowTokens:100},undefined,undefined,undefined]);
   assert.deepEqual(f.snapshots,[null,{input:100,cached:70},null,{input:20,cached:0}]);
 });

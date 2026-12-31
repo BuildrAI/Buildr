@@ -19,3 +19,5 @@ export {ImageThumbnail} from './features/agent-conversations/ConversationImageIn
 export {attachmentMimeType,imageSelectionError,assistantAttachmentAccept,conversationDocumentTypes} from './features/agent-conversations/conversation-images';
 export { modelRoutes } from './lib/model-routes';
 export {EmbeddedConversation} from './features/agent-conversations/EmbeddedConversation';
+
+export {UsageFooter} from './features/agent-conversations/UsageFooter';

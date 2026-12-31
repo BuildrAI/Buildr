@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cacheRows } from '../src/features/workbench/assistant/cache-caption.ts';
+import { cacheRows, windowPercent } from '../src/features/workbench/assistant/cache-caption.ts';
 
 const empty = null;
 const sample = (input, cached) => ({ input, cached });
 const labels = totals => cacheRows(totals).map(row => row.label);
 
-test('双环区分无调用与实际零命中，保留精确的核对数字', () => {
+test('缓存详情区分无调用与实际零命中，保留精确的核对数字', () => {
   const rows = cacheRows({ answer: empty, decision: sample(7448, 0) });
   assert.deepEqual(rows, [
     { role: '答复', percent: null, label: '暂无原生用量', tokens: undefined },
@@ -31,4 +31,12 @@ test('加载、读取失败与异常数据不冒充调用结果，异常不影�
   for (const answer of [sample(0, 0), sample(1, 2), sample(1, -1), sample(3, NaN), sample(9, undefined)]) {
     assert.deepEqual(labels({ answer, decision: sample(2, 1) }), ['数据异常', '50%']);
   }
+});
+
+test('原生窗口独立于累计缓存，缺报不算零，满载封顶', () => {
+  assert.equal(windowPercent(), undefined);
+  assert.equal(windowPercent({usedTokens:2,windowTokens:0}), undefined);
+  assert.equal(windowPercent({usedTokens:0,windowTokens:100}), 0);
+  assert.equal(windowPercent({usedTokens:899,windowTokens:1000}), 89);
+  assert.equal(windowPercent({usedTokens:110,windowTokens:100}), 100);
 });

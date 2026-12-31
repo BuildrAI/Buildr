@@ -1,4 +1,4 @@
-import { codexSessionCache } from '../../domain/cache-usage.ts';
+import { codexSessionCache, codexSessionWindow } from '../../domain/cache-usage.ts';
 import { bounded, type NativeRpc, type RpcMessage } from '../native-process.ts';
 import type { RestrictedTurn } from '../../contracts.ts';
 
@@ -134,7 +134,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       }
       if ((p.turnId ?? p.turn?.id) !== active.turn || active.ended) return;
       if (event.method === 'thread/tokenUsage/updated') {
-        input.onSessionCache?.(codexSessionCache(p.tokenUsage));
+        input.onSessionCache?.(codexSessionCache(p.tokenUsage), codexSessionWindow(p.tokenUsage));
         return;
       }
       if (p.item?.type === 'contextCompaction') compacted = true;
