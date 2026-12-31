@@ -2284,14 +2284,13 @@ test('三个常驻原生会话按权限复用，复核建议必须回到原决�
     reads.set(r.view.id,r.view);
     assert.ok(r.collect());
     await f.app.step();
-    const [intake, audit, confirmation] = f.stages.filter(s=>s.restricted?.role==='decision').slice(-3);
-    assert.match(intake!.prompt, /"source":"receipt_route"/);
+    const [audit, confirmation] = f.stages.slice(-2);
+    assert.ok(!f.stages.some(s=>s.prompt.includes('"source":"receipt_route"')));
     assert.match(audit!.prompt, /"source":"goal_review"/);
     assert.match(confirmation!.prompt, /"source":"review_result"/);
-    assert.equal(key(intake!),key(decision!));
     assert.equal(key(confirmation!),key(decision!));
     assert.notEqual(key(audit!),key(decision!));
-    assert.equal(key(audit!),key(f.stages[3]!));
+    assert.equal(key(audit!),key(f.stages[2]!));
     assert.ok(confirmation!.prompt.includes(r.goal.id));
     assert.equal(f.store.get(r.job.id).delivery,'keep');
   }
@@ -2349,4 +2348,28 @@ test('答复首轮立即启动，五秒时只追加一次并一次性转述，�
   assert.equal(seen.filter(x=>x==='steer').length,1);
   assert.equal(seen.filter(x=>x==='answer').length,2);
   assert.ok(seen.some(x=>x.startsWith('第一条,第二条,第三条')),JSON.stringify(seen));
+});
+
+for (const complete of [true, false]) test('单次只读回执按证据完整性直接决定或独立核查：'+complete, async t => {
+  const f = decisionFixture(t);
+  f.app.accept(f.input);
+  await f.app.step();
+  const job = f.store.jobs()[0]!;
+  const conversation = randomUUID(), run = randomUUID(), revision = randomUUID();
+  Object.assign(job, {review:true, phase:'checking', conversation, run, revision});
+  const final = complete ? '已核查菜单。'.repeat(170)+'共有三项' : '尚未确认菜单数量';
+  assert.ok(f.store.collect(job, {task:job.id, goal:job.goal!, scope:f.scope, conversation, run,
+    assignment:job.title, status:'completed', sources:job.sources, requests:[job.request], final, steps:[], files:[]}));
+  f.port.conversations = { read:async()=>({id:conversation,workspaceId:f.scope,revision,requests:[],entries:[],
+    run:{id:run,status:'completed',accepted:true,tools:[]}}) } as unknown as AssistantPort['conversations'];
+  f.routing.route = complete ? JSON.stringify({verdict:'deliver',summary:'共有三项',publish:'result',retention:'idle',missingRequired:[]}) : '{"review":true}';
+  f.port.generate = async () => JSON.stringify({verdict:'wait',needsUser:true,summary:'请确认范围'});
+  const count = f.stages.length;
+  await f.app.step();
+  const turns = f.stages.slice(count);
+  assert.match(turns[0]!.prompt, /"source":"receipt_route"/);
+  assert.ok(turns[0]!.prompt.includes(final));
+  assert.equal(turns.some(r=>r.prompt.includes('"source":"goal_review"')), !complete);
+  assert.equal(turns.some(r=>r.prompt.includes('"source":"review_result"')), !complete);
+  assert.equal(f.store.get(job.id).phase==='delivered',complete);
 });
