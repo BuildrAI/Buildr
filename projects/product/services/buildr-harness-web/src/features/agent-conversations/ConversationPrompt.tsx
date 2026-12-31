@@ -9,6 +9,7 @@ import { dispatchSectionsForReading, instructionForReading, parseDispatchContext
 export type PromptProps = {
   id: string;
   text: string;
+  reading?: { body: string; note: string };
   images?: ReactNode;
   copyAction?: (text: string) => ReactNode;
   diagnostic?: ReactNode;
@@ -69,8 +70,8 @@ function DispatchDetails({ dispatch, instruction }: { dispatch: ParsedDispatchCo
 }
 
 /** Both the turn head and a dispatch appended to a running turn use this view. */
-export function ConversationPrompt({ text, images, copyAction, diagnostic, inline }: PromptProps & { inline?: boolean }) {
-  const dispatch = useMemo(() => parseDispatchContext(text), [text]);
+export function ConversationPrompt({ text, reading, images, copyAction, diagnostic, inline }: PromptProps & { inline?: boolean }) {
+  const dispatch = useMemo(() => reading ? undefined : parseDispatchContext(text), [text, reading]);
   const instruction = dispatch && instructionForReading(dispatch.instruction);
   const content = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
@@ -85,14 +86,15 @@ export function ConversationPrompt({ text, images, copyAction, diagnostic, inlin
     // Markdown and attachments can arrive after the outer box has hit its cap.
     if (node.firstElementChild) observer.observe(node.firstElementChild);
     return () => observer.disconnect();
-  }, [text, images, expanded]);
+  }, [text, reading?.body, reading?.note, images, expanded]);
   if (inline && !dispatch) return <><div className="ac-user-bubble"><p>{text}</p>{images}{diagnostic}</div>{copyAction?.(text)}</>;
   return <>
     <div className={'ac-user-bubble' + (dispatch ? ' is-dispatch' : '')}>
       <div ref={content} className={'ac-turn-prompt-content' + (expanded ? ' is-expanded' : long ? ' is-clipped' : '')} tabIndex={expanded ? 0 : undefined}>
         <div className="ac-prompt-body">
-          {instruction ? <DispatchText text={instruction} /> : text && <p>{text}</p>}
+          {instruction ? <DispatchText text={instruction} /> : text && <p>{reading?.body ?? text}</p>}
           {images}
+          {reading && <p className="ac-prompt-note">{reading.note}</p>}
         </div>
       </div>
       {long && <button type="button" className="ac-turn-prompt-toggle" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? '收起内容' : '展开内容'}</button>}

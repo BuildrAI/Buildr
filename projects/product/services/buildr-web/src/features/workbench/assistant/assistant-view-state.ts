@@ -260,3 +260,13 @@ export function sidebarDisclosure(profile: string, section: string, choices: Map
     writeOptionalPreference(key, expanded ? 'closed' : 'open');
   }};
 }
+
+// Read the workbench opening envelope only; leave the original message intact.
+export function discussionOpening(text: string) {
+  const marker = '\n\n讨论问题：\n';
+  if (!text.startsWith('【Buildr 深度讨论】')) return;
+  const boundary = text.indexOf(marker);
+  if (boundary < 0) return;
+  const body = text.slice(boundary + marker.length);
+  if (body.trim()) return { body, note: text.slice(0, boundary) };
+}

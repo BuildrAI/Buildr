@@ -24,6 +24,7 @@
 .ac-turn-prompt-content{max-height:100px;overflow:clip;overflow-wrap:anywhere}
 .ac-turn-prompt-content.is-expanded{height:auto;max-height:35vh;overflow:auto;scrollbar-width:thin}
 .ac-prompt-body>p{white-space:pre-wrap;margin:0}
+.ac-prompt-body>p.ac-prompt-note{margin-top:8px;font-size:var(--font-size-secondary);line-height:1.55;color:var(--soft-muted,#65766f)}
 .ac-turn-prompt-toggle{display:block;margin-top:6px;padding:0;border:0;background:transparent;font:inherit;font-size:var(--font-size-meta);color:var(--soft-primary,#397d74);cursor:pointer}
 .ac-turn-identity{display:flex;align-items:center;gap:6px 10px;min-height:27px;margin-bottom:0;flex-wrap:wrap}
 .ac-turn-identity>.ac-message-identity{min-width:0;margin:0;overflow-wrap:anywhere}

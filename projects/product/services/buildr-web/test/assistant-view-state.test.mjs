@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  discussionOpening,
   pendingCards,
   sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
@@ -265,4 +266,14 @@ test('已完成且主聊有复核答复时不再展示内部清单，异常仍�
   assert.equal(taskNotice({...job,canRecheck:true}).actions.recheck,true);
   for (const change of [{reviewInterrupted:true},{executionCompleted:false},{summaryMessage:undefined},{phase:'unknown'}])
     assert.equal(taskNotice({...job,...change}).note,job.detail);
+});
+
+test('discussion opening keeps the entire question before the guidance', () => {
+  const note = '【Buildr 深度讨论】讨论说明';
+  const body = '第一行\n\n讨论问题：\n引用的问题';
+  const marker = '\n\n讨论问题：\n';
+  assert.deepEqual(discussionOpening(note + marker + body), { body, note });
+  for (const text of [body, note, note + marker, '普通消息' + marker + body]) {
+    assert.equal(discussionOpening(text), undefined);
+  }
 });

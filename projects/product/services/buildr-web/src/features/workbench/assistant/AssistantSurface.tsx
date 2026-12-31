@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { AssistantWorkArea } from '../../../app/AssistantWorkArea';
 import { DiscussionDialog, type DiscussionEntry } from './DiscussionDialog';
 import { atFeedBottom } from './feed-scroll';
-import { sidebarSelection } from './assistant-view-state';
+import { discussionOpening, sidebarSelection } from './assistant-view-state';
 import { useHistoryDisclosure, useBotObserver, BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
 import { pendingCards } from './assistant-view-state';
 import { parseOptions, type Options, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue } from './model-choice';
@@ -1509,7 +1509,7 @@ function Assistant({
                 </>}/>
           </div>
         </> : selectedDiscussion?.conversation ? <div className="bot-focus-thread" data-discussion-history={selectedDiscussion.discussion?.handedOff || selectedDiscussion.archived ? true : undefined}>
-          <EmbeddedConversation key={selectedDiscussion.id} workspaceId={selectedDiscussion.scope} id={selectedDiscussion.conversation}
+          <EmbeddedConversation formatOpening={discussionOpening} key={selectedDiscussion.id} workspaceId={selectedDiscussion.scope} id={selectedDiscussion.conversation}
             revision={selectedDiscussion.revision ?? ''} visible={active} close={returnToChat} workspaces={workspaces.map(w=>({rootPath:'',...w}))}/>
         </div> : <div role="status" className="bot-focus-welcome">{selectedDiscussion?.detail || (!selectedDiscussion && jobsLoaded && !busy ? '正在读取讨论，请稍候。' : '正在准备讨论…')}</div>}
       </section>
