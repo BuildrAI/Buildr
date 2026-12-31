@@ -60,7 +60,10 @@ export type Event = {
   executionQuote?: string;
   quote?: string;
   quoteId?: string;
-  discussionHandoff?: { title: string; truncated: boolean };
+  discussionHandoff?: {
+    title: string; truncated: boolean; preview?: string;
+    summary?: { background: string; plan: string };
+  };
   seq?: number;
   id: string;
   at: number;

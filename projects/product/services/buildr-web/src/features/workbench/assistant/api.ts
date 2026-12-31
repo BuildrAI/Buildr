@@ -18,7 +18,10 @@ export type Message = {
   processing?: boolean;
   quote?: string;
   quoteId?: string;
-  discussionHandoff?: { title: string; truncated: boolean };
+  discussionHandoff?: {
+    title: string; truncated: boolean; hasPreview?: boolean;
+    summary?: { background: string; plan: string };
+  };
   seq: number;
   id: string;
   text: string;

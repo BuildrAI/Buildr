@@ -48,6 +48,11 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
             if (!id || id.length > 128 || searchParams.size !== 1) throw workTaskError('请提供消息标识。');
             return { status: 200, body: { id, accepted: assistant.accepted(id) } };
           }
+          if (action === 'discussion-preview') {
+            const message = searchParams.get('message');
+            if (!message || message.length > 128 || searchParams.size !== 1) throw workTaskError('请提供消息标识。');
+            return { status: 200, body: assistant.discussionPreview(message) };
+          }
           if (action === 'attachment') return {status:200,body:assistant.attachment(searchParams.get('message')??'',Number(searchParams.get('index')??-1))};
           if (action === 'history') {
             const input = Object.fromEntries(searchParams);

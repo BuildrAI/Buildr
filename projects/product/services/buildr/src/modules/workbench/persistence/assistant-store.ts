@@ -300,7 +300,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     accepted(id: string) {
       return use(false, (db) => !!db.prepare('SELECT 1 FROM messages WHERE id=? AND digest IS NOT NULL').get(id));
     },
-    accept(input: Input, bytes: Uint8Array | undefined, verify: () => void) {
+    accept(input: Input, bytes: Uint8Array | undefined, verify: () => void, discussionHandoff?: Event['discussionHandoff']) {
       const digest = createHash('sha256')
         .update(JSON.stringify(input))
         .update(bytes ?? '')
@@ -361,6 +361,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           id: input.id,
           reference,
           input,
+          discussionHandoff,
           role: 'user',
           at: Date.now(),
           text: input.text,
@@ -515,6 +516,15 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           const event = decode<Event>(row);
           return event.role === 'assistant' && event.goal === goal && event.quoteId === source ? [event] : [];
         });
+      });
+    },
+    discussionPreview(message: string) {
+      return use(false, db => {
+        const row = db.prepare('SELECT body FROM messages WHERE id=?').get(message);
+        const event = row && decode<Event>(row);
+        const markdown = event?.role === 'user' && event.discussionHandoff?.preview;
+        requireThat(markdown, '未找到这条交办的讨论原文。', 404);
+        return { markdown };
       });
     },
     events(ids: string[]) {

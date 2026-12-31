@@ -564,6 +564,14 @@ function Assistant({
     return () => { live = false; };
   }, [unrestored]);
   const [preview, openPreview] = useState<Preview>();
+  const previewRequest = useRef<AbortController | undefined>(undefined);
+  useLayoutEffect(() => () => previewRequest.current?.abort(), [botId]);
+  function showReading(p: Preview) {
+    previewRequest.current?.abort();
+    followed.current = pauseFollowing();
+    markTail(readingTail ?? events.at(-1)?.seq ?? 0);
+    openPreview(p);
+  }
   const followed = useRef(false);
   const [readingTail, markTail] = useState<number>();
   const area = useContext(AssistantWorkArea);
@@ -598,7 +606,21 @@ function Assistant({
   );
   const unread = readingTail !== undefined && events.some(e => e.seq > readingTail && alertsReader(e));
   const [continuing, resume] = useState(saved.continuing);
+  async function showDiscussion(message: string) {
+    const item = { title: '讨论末轮原文' };
+    showReading({ message, item });
+    const { signal } = previewRequest.current = new AbortController();
+    try {
+      const { markdown } = await get<{ markdown: string }>(
+        'assistant/discussion-preview?message=' + encodeURIComponent(message), signal,
+      );
+      if (!signal.aborted) openPreview({ message, item: { ...item, markdown } });
+    } catch (error) {
+      if (!signal.aborted) openPreview({ message, item, failure: problem(error) });
+    }
+  }
   const closeReading = () => {
+    previewRequest.current?.abort();
     openPreview(undefined);
     if (!unread) {
       markTail(undefined);
@@ -1131,11 +1153,7 @@ function Assistant({
                     </div>
                   )}
                   <div className="bubble-content">
-                    {event.role === 'assistant' ? <AssistantReply event={event} open={p=>{
-                      followed.current = pauseFollowing();
-                      markTail(readingTail ?? events.at(-1)?.seq ?? 0);
-                      openPreview(p);
-                    }} /> : event.role === 'notice' ? <span role="status">
+                    {event.role === 'assistant' ? <AssistantReply event={event} open={showReading} /> : event.role === 'notice' ? <span role="status">
                       {!event.confirmation && <strong className="bot-warning">请注意：</strong>}{event.noticeSummary ?? event.text}
                       {!event.confirmation && event.task && state.jobs.some(j => j.id === event.task) ? (
                         <Button type="link" size="small" onClick={() => openTask(state.jobs.find(j => j.id === event.task))}>查看任务</Button>
@@ -1144,6 +1162,20 @@ function Assistant({
                       )}
                     </span> : event.text}
                   </div>
+                  {event.role === 'user' && event.discussionHandoff && (
+                    <section className="bot-discussion-summary" aria-label="深度讨论摘要">
+                      <small>深度讨论摘要{event.discussionHandoff.truncated && ' · 仅依据部分讨论内容'}</small>
+                      {event.discussionHandoff.summary ? <>
+                        <p><strong>背景</strong>{event.discussionHandoff.summary.background}</p>
+                        <p><strong>方案</strong>{event.discussionHandoff.summary.plan}</p>
+                      </> : <p><strong>讨论主题</strong>{event.discussionHandoff.title}</p>}
+                      {event.discussionHandoff.hasPreview && (
+                        <button type="button" onClick={() => void showDiscussion(event.id)}>
+                          预览讨论方案 <span>末轮原文 ›</span>
+                        </button>
+                      )}
+                    </section>
+                  )}
                   {event.attachments?.length ? (
                     <MessageAttachments messageId={event.id} attachments={event.attachments} />
                   ) : (

@@ -14,13 +14,17 @@ export type DiscussionAction = {
 
 const guidance = '【Buildr 深度讨论】在此与用户专注讨论，可只读调查。不要实施、派发或修改；如用户希望实施，请提示通过对话上方的「交给助手执行」交办，由助手统一调度。讨论记录不回传主聊。';
 
+function visibleMessage(e: ConversationView['entries'][number]) {
+  return e.kind === 'message' && !e.subagent && !e.thinking && !e.parentToolId &&
+    (e.role === 'assistant' || e.role === 'user') && !!e.text;
+}
+
 function excerpt(view: ConversationView, opening: string) {
   // Don't copy tool payloads, intermediate reasoning, approvals or attachments.
   const lines: string[] = [];
   let remaining = 12000, truncated = !!view.nextEntryCursor;
   for (const e of [...view.entries].reverse()) {
-    if (e.kind !== 'message' || e.subagent || e.thinking || e.parentToolId ||
-        (e.role !== 'assistant' && e.role !== 'user') || !e.text) continue;
+    if (!visibleMessage(e)) continue;
     // The discussion-only host instructions do not travel to an execution session.
     const text = e.role === 'user' && e.text === opening && opening.startsWith(guidance) ? opening.slice(guidance.length).trimStart() : e.text;
     const line = `${e.role === 'user' ? '用户' : '助手'}：${text}`;
@@ -51,7 +55,7 @@ export async function readDiscussion(store: AssistantStore, port: AssistantPort,
 export async function discuss(
   raw: DiscussionAction, store: AssistantStore, goals: Goals, port: AssistantPort,
   scopes: string[], names: Record<string, string>, v2: boolean,
-  accept: (message: Incoming, evidence: DiscussionEvidence) => {id: string},
+  accept: (message: Incoming, evidence: DiscussionEvidence, preview?: string) => {id: string},
 ) {
   requireThat(raw && ['open', 'continue', 'ask', 'handoff'].includes(raw.action) &&
     typeof raw.id === 'string' && workTaskId.test(raw.id), '讨论操作无效。');
@@ -100,6 +104,10 @@ export async function discuss(
   requireThat(raw.action === 'ask' || input.executor?.connection, '请先选择执行模型。');
   const evidence = { task: job.id, title: job.title, version: job.version, revision: view.revision, ...excerpt(view, job.prompt) };
   requireThat(evidence.excerpt, '当前无法读取讨论内容，请打开原讨论核对。', 409);
+  // Capture the original before the excerpt budget, never a model reconstruction.
+  const last = raw.action === 'handoff' ? view.entries.findLast(visibleMessage) : undefined;
+  const preview = last?.role === 'assistant' && (!last.runId || last.runId === job.run) && last.text.trim()
+    ? last.text : undefined;
   return accept({ ...msg, goal: goal?.id, goalRevision: goal?.revision,
-    ...(!goal && { routing: undefined, scopes: [job.scope] }) }, evidence);
+    ...(!goal && { routing: undefined, scopes: [job.scope] }) }, evidence, preview);
 }

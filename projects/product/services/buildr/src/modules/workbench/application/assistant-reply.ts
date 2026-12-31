@@ -85,7 +85,7 @@ async function publishAnswer(store: AssistantStore, goals: Goals, port: Assistan
   const first = batch[0]!, input = first.input!;
   const handoff = input.mode === 'auto' ? input.discussion : undefined;
   const responseStyle = handoff
-    ? '本次是深度讨论交接。直接在 text 中写三个简短的 Markdown 段落，段间空行，分别以 **背景**、**讨论方案**、**下一步** 开头。背景点明具体对象、现状和要解决的问题；讨论方案提炼最终选择、关键理由和保留的限制，区分已定与待确认，不把建议当决定；下一步结合本次原话说明将做什么、交付什么或还需确认什么。依据不足就明说，不补写方案，不照搬对话。'
+    ? '本次是深度讨论交接。text 结合讨论直接简短回应本次用户指令，说明将做什么或询问必要的未决问题，不复述摘要，不套用三段模板。另在同一 JSON 顶层附加 "discussionSummary":{"background":"现状及要解决的问题","plan":"讨论形成的做法和关键边界"}，仅用于在用户原话下展示讨论摘要。各用一句简短纯文本，区分建议与已定事项，缺少依据时说明尚未明确，不推测或添加授权。'
     : '交办或补充只用一句短句确认期望结果或变化，不列步骤、参数、表格，不推测原因或设计方案。';
   const direct = localOnly(input);
   const route = store.lane === 'answer' && !direct;
@@ -126,6 +126,12 @@ async function publishAnswer(store: AssistantStore, goals: Goals, port: Assistan
   const clean = generated.raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   if (!direct && input.mode === 'auto' && clean.startsWith('{')) {
     const reply = JSON.parse(clean);
+    if (handoff && first.discussionHandoff) {
+      const { background, plan } = reply.discussionSummary ?? {};
+      if (typeof background === 'string' && background.trim() && typeof plan === 'string' && plan.trim()) {
+        first.discussionHandoff.summary = { background: background.trim(), plan: plan.trim() };
+      }
+    }
     if (route && reply.promisedWork === true) first.promisedWork = true;
     if (reply.operation !== undefined) {
       requireThat(batch.length === 1 && reply.needsDecision === true && workOperations.includes(reply.operation) &&
@@ -147,7 +153,6 @@ async function publishAnswer(store: AssistantStore, goals: Goals, port: Assistan
   }
   const saved = store.batch(stamp, batch, settle, () => renewInteraction(store, goals, ctx.revisions, interaction, input), {
     id: `answer:${first.id}`, ...message, readings, scopes: input.scopes,
-    ...(handoff && { discussionHandoff: { title: handoff.title, truncated: handoff.truncated } }),
     ...(route && first.reference ? { quoteId:first.id, quote:first.text.slice(0,160) } : {}),
     goal: isGoalHint(input) ? undefined : input.goal, task: input.task,
   });

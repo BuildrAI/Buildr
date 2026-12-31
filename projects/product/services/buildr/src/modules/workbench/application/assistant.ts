@@ -59,7 +59,7 @@ export function assistantCore(
     };
   }
   let stopped = false, issue = '';
-  const accept = (raw: Incoming, v2 = false, evidence?: DiscussionEvidence) => {
+  const accept = (raw: Incoming, v2 = false, evidence?: DiscussionEvidence, preview?: string) => {
     const input = incoming(raw, v2);
     if (evidence) input.discussion = evidence;
     const chunks = (raw.files ?? (raw.file ? [raw.file] : [])).map(({ data }) => {
@@ -103,7 +103,8 @@ export function assistantCore(
           409,
         );
       }
-    });
+    }, evidence && input.mode === 'auto'
+      ? { title: evidence.title, truncated: evidence.truncated, preview } : undefined);
     changed();
     return { id: input.id };
   };
@@ -156,8 +157,12 @@ export function assistantCore(
       ...jobs.map(j => j.goal),
     ])]);
     return {
-      messages: messages.map(({ input, operation: _operation, lastError: _lastError, inFlight: _inFlight, ...event }) => ({
+      messages: messages.map(({ input, discussionHandoff, operation: _operation, lastError: _lastError, inFlight: _inFlight, ...event }) => ({
         ...event,
+        ...(discussionHandoff && { discussionHandoff: {
+          title: discussionHandoff.title, truncated: discussionHandoff.truncated,
+          ...(discussionHandoff.summary && { summary: discussionHandoff.summary }), hasPreview: !!discussionHandoff.preview,
+        } }),
         // A quoted goal belongs to the input even if planning fails or routes elsewhere.
         goalReference: input?.goal ? { id: input.goal, revision: input.goalRevision, title: titles.get(input.goal) } : undefined,
         goalTitle: event.goal ? titles.get(event.goal) : undefined,
@@ -451,7 +456,7 @@ export function assistantCore(
   const discussion = async (raw: DiscussionAction, v2: boolean) => {
     const port = await connect();
     const result = await discuss(raw, store, goals, port, scopes(), names(), v2,
-      (message, evidence) => accept(message, v2, evidence));
+      (message, evidence, preview) => accept(message, v2, evidence, preview));
     changed();
     return result;
   };
@@ -463,6 +468,7 @@ export function assistantCore(
     waitForActivity,
     choices,
     accept: (raw: Incoming) => accept(raw, true),
+    discussionPreview: store.discussionPreview,
     attachment: (message: string, index: number) => store.attachment(message, index),
     operationReceipt: store.operationReceipt,
     operation: store.operation,
