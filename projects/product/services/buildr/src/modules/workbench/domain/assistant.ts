@@ -186,6 +186,8 @@ export type Job = {
     userRequested?: boolean;
     coveredSources?: string[];
     reconciled?: boolean;
+    evidenceGap?: string;
+    internalReview?: number;
     request?: string;
     run?: string;
   };

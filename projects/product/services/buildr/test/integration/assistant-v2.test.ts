@@ -1719,3 +1719,38 @@ test('管理汇总只传递本批次已核实的阻塞原因，不另发答复',
   assert.match(reports[0]!,/current需决定是否保留记录/);
   assert.doesNotMatch(reports[0]!,/(stale|otherRun)需决定/);
 });
+
+import { prepareCloseouts } from '../../src/modules/workbench/application/bot-management.ts';
+for (const scenario of ['verified','manual','approval','missingProof','stale','unbound','old']) test(`历史内部待决须经原现场补证：${scenario}`, async t=>{
+  const f=decisionFixture(t);
+  const base=f.goals.create({title:'弹窗',expected:'居中',status:'active',workspaceIds:[f.scope]});
+  const goal=f.goals.update(base.id,{expectedRevision:base.revision,attention:{kind:'decision',reason:'是否清理临时记录'}},undefined,scenario==='manual'?undefined:randomUUID());
+  const input={...message('检查完成目标并归档'),assistant:f.pick,scopes:[f.scope]};
+  f.app.accept(input);await f.app.step();
+  const r=receiptFor(f,0,goal);
+  r.job.phase='blocked';assert.ok(r.collect());
+  const job=f.store.get(r.job.id);
+  const manager:Job={...job,goal:randomUUID(),id:randomUUID(),management:{source:input.id,count:1,request:randomUUID(),rows:[{id:goal.id,revision:goal.revision,title:goal.title,tasks:[job]}]}};
+  const event=f.store.events([input.id])[0]!;
+  const {updates,batch}=prepareCloseouts(f.store,f.goals,[f.scope],manager,event,[{index:0,action:'verify',reason:'查临时记录',internalOnly:scenario!=='approval'}]);
+  if(scenario==='manual'||scenario==='approval'){assert.equal(updates.length,0);return;}
+  assert.ok(updates.length,batch.retained.join());const review=updates[0]!;
+  assert.equal(review.lifecycle?.internalReview,goal.revision);
+  f.store.save(review);
+  const view={...r.view,archived:false,hidden:false};
+  f.port.conversations={read:async()=>structuredClone(view),update:async()=>structuredClone(Object.assign(view,{revision:randomUUID(),archived:true,hidden:true}))} as unknown as AssistantPort['conversations'];
+  const decide=()=>JSON.stringify({verdict:'deliver',retention:'idle',publish:'result',archiveReady:true,missingRequired:[],summary:'无遗留',
+    resolvedBlocker:{kind:'external',internalOnly:true,revision:goal.revision-Number(scenario==='stale'),quote:scenario==='missingProof'?'未找到':scenario==='old'?'已核对':'仅受管诊断，无业务取舍'},
+    coverage:[...archiveChecks,'expected','attention',input.id].map(key=>({key,status:'met',basis:'核实无遗留'}))});
+  if(scenario!=='old'){
+    f.port.generate=async()=>JSON.stringify({verdict:'follow',safe:true,authorizedCheck:true,internalOnly:true,task:job.id,summary:'需核对',brief:'只读核对诊断'});
+    await f.app.step();
+    const next=f.store.get(job.id);assert.equal(next.phase,'queued',next.detail);
+    assert.equal(next.conversation,job.conversation);assert.equal(f.goals.read(goal.id).attention?.kind,'decision');
+    const run=randomUUID();view.run.id=run;
+    assert.ok(f.store.collect({...next,run,phase:'checking',priorRequest:undefined},{task:job.id,scope:f.scope,goal:goal.id,conversation:view.id,run,assignment:'只读核查',status:'completed',sources:next.sources,requests:scenario==='unbound'?[]:[next.request],files:[],steps:[],final:'仅受管诊断，无业务取舍',receivedAt:new Date(Date.parse(goal.updatedAt)+1000).toISOString()}));
+  }
+  f.port.generate=async()=>decide();await f.app.step();await f.app.step();
+  assert.equal(view.archived,scenario==='verified',f.store.get(job.id).detail);
+  assert.equal(f.goals.read(goal.id).status,scenario==='verified'?'completed':'active');
+});

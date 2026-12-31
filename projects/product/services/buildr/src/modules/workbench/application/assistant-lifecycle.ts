@@ -32,8 +32,16 @@ export function reviewBlocker(
     const r = receipts[i];
     if (!r || r.status !== 'completed' || r.goal !== goal.id || r.task !== job.id || r.scope !== job.scope ||
         r.run !== job.run || r.conversation !== job.conversation || !r.final.includes(quote)) return false;
-    if (job.lifecycle) return batchConfirmed && job.lifecycle.userRequested && job.lifecycle.mode === 'finish' &&
-      !!job.lifecycle.request && r.requests.includes(job.lifecycle.request);
+    if (job.lifecycle) {
+      const batch=job.lifecycle;
+      if(!batchConfirmed || !batch.userRequested || !batch.request || !r.requests.includes(batch.request)) return false;
+      if(batch.mode==='finish') return true;
+      // Historical internal questions need a fresh read-only observation, not
+      // a re-interpretation of a previous receipt or an implied approval.
+      return batch.mode==='archive' && batch.internalReview===revision && job.goalRevision===revision &&
+        (proof as Record<string,unknown>).internalOnly===true && !nextQuestion && !r.files.length &&
+        !!r.receivedAt && Date.parse(r.receivedAt)>Date.parse(goal.updatedAt);
+    }
     return job.phase === 'checking' && !job.recheckRun && job.goalRevision === goal.revision &&
       r.requests.includes(job.request) && !!r.receivedAt && Date.parse(r.receivedAt) > Date.parse(goal.updatedAt);
   });

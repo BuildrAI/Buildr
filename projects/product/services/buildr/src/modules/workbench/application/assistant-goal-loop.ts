@@ -316,7 +316,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
           }))
       : undefined,
     dependency: dependency && { task: dependency.id, phase: dependency.phase, receipt: getReceipt(dependency) },
-    lifecycle: lifecycle && { id: lifecycle.id, mode: lifecycle.mode, archiving, userRequested: lifecycle.userRequested, batchConfirmed, reconciled: lifecycle.reconciled },
+    lifecycle: lifecycle && { id: lifecycle.id, mode: lifecycle.mode, archiving, userRequested: lifecycle.userRequested, batchConfirmed, reconciled: lifecycle.reconciled, evidenceGap:lifecycle.evidenceGap, internalReview:lifecycle.internalReview },
     revision: goal.revision,
     progressOnly: change === 'progress',
     formalTasks: archiving || change === 'linked' ? goal.formalTasks : undefined,
@@ -716,7 +716,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       return;
     }
     const archiveDenied = (reason: string) => {
-      if (decision.needsUser === true || archiving) needsUser = true;
+      if (decision.needsUser === true || (archiving && !lifecycle?.evidenceGap)) needsUser = true;
       return report(false, summary, reason, false, undefined, true);
     };
     async function archiveWithReport() {
@@ -748,7 +748,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       if (!reviewable)
         return await rejected('目标范围或要求已变化，请核对最新版本。');
       if (archiving && Array.isArray(decision.coverage) && decision.coverage.some((c: any) => c?.status === 'open')) {
-        needsUser = true;
+        needsUser = !lifecycle?.evidenceGap;
         const gaps = decision.coverage.filter((c: any) => c?.status === 'open').map((c: any) => String(c.basis));
         return await report(false, `暂未归档：${gaps.join('；')}`, undefined, false, gaps);
       }
@@ -920,7 +920,11 @@ export async function reviewGoal(host: Host, trigger: Job) {
       batchConfirmed && verdict === 'follow' && decision.authorizedCheck === true && !decision.needsUser &&
       !change && goal.delivery !== 'keep' && lifecycle.mode !== 'idle';
     if (!reviewable || (change && verdict !== 'follow')) return await rejected('目标已变化，请核对最新版本。');
-    if (goal.attention && !acceptanceCheck) return await rejected('目标仍有待处理事项，未继续补办。');
+    const internalCheck = goal.attention?.kind==='decision' && archiving && lifecycle?.mode==='archive' &&
+      lifecycle.userRequested && lifecycle.internalReview===goal.revision && batchConfirmed && !change &&
+      goal.delivery!=='keep' && goals.reviewableDecision(goal.id,goal.revision) &&
+      decision.internalOnly===true && !decision.needsUser && verdict==='follow' && decision.authorizedCheck===true;
+    if (goal.attention && !acceptanceCheck && !internalCheck) return await rejected('目标仍有待处理事项，未继续补办。');
     const reason = pendingReason();
     if (reason) return await blockedNext(reason);
     if (receipts.some((r) => r?.status !== 'completed' || !r.final.trim()))
@@ -939,7 +943,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const fresh = verdict !== 'follow';
     const original = fresh ? store.events(target.sources).map((e) => e.text) : [];
     const promptText = buildFollowDispatchPrompt({
-      instruction: archiving ? `归档复核不授予工程权限。${acceptanceCheck ? '仅只读核对原有证据，不代替用户验收，不变更成果。' : '仅核实当前现场和原授权内可确认安全的常规事项，不丢弃成果。'}需取舍时报告具体位置、独有内容与风险，等待决定。\n${brief}` : brief,
+      instruction: archiving ? `归档复核不授予工程权限。${acceptanceCheck || internalCheck || lifecycle?.evidenceGap ? '仅只读核实事实，不代替用户验收或批准，不变更成果、不删除资源。若仅有可回收诊断，说明归属、风险及是否有真实待决，不要求用户选择。' : '仅核实当前现场和原授权内可确认安全的常规事项，不丢弃成果。'}需取舍时报告具体位置、独有内容与风险，等待决定。\n${brief}` : brief,
       verdict,
       review,
       finish: lifecycle?.mode === 'finish',

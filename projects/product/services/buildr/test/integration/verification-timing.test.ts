@@ -14,6 +14,7 @@ import { cleanupVerificationHarnessRoot, createVerificationPhaseRecorder, parseV
 import {
   collectVerificationSourceIdentity,
   cleanupVerificationTimingEvidence,
+  finishVerificationOutput,
   createVerificationTimingSummary,
   createVerificationEvidencePaths,
   formatVerificationTimingSummary,
@@ -775,4 +776,19 @@ test('verification facts consume safe progress records and preserve separate pri
   const output = [progress({ causeCode: 'ERR_ASSERTION', timeout: false }), progress({ causeCode: 'ERR_ASSERTION', timeout: true, childErrorCode: 'ETIMEDOUT' })].join('\n');
   assert.deepEqual(verificationFailureFacts({ stderr: output, failureCode: 'capability-timeout' }).map(item => item.kind), ['assertion', 'timeout', 'timeout']);
   assert.deepEqual(verificationFailureFacts({ stderr: progress({ causeCode: 'ERR_ASSERTION' }) }), [{ stage: 'execution', kind: 'unknown', code: 'ERR_ASSERTION' }]);
+});
+
+for (const mode of ['success','failed','explicit','diagnostics','changed','extra']) test(`消费后临时证据回收：${mode}`, t=>{
+  const env:NodeJS.ProcessEnv={};
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'test-output-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  if(mode==='explicit') env.BUILDR_TIMING_OUTPUT=path.join(root,'result.json');
+  if(mode==='diagnostics') env.BUILDR_DIAGNOSTICS_OUTPUT=path.join(root,'logs');
+  const paths=createVerificationEvidencePaths('unit',{env});
+  t.after(()=>fs.rmSync(paths.evidenceDirectory,{recursive:true,force:true}));
+  const summary=writeVerificationTimingEvidence({...paths,kind:'unit',startedAt:0,finishedAt:1,status:mode==='failed'?'failed':'passed'});
+  if(mode==='changed') fs.writeFileSync(paths.timingOutput,'{}');
+  if(mode==='extra') fs.writeFileSync(path.join(paths.evidenceDirectory,'foreign'),'preserve');
+  assert.equal(finishVerificationOutput(summary,paths,env),mode==='success'?'cleaned':['changed','extra'].includes(mode)?'deferred':'retained');
+  assert.equal(fs.existsSync(paths.timingOutput),mode!=='success');
 });

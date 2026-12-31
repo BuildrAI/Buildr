@@ -15,7 +15,7 @@ export function managementSnapshot(store:AssistantStore, goals:Goals, scopes:str
       const peers = jobs.filter(j=>j.goal===g.id);
       if (!peers.every(j=>g.workspaceIds!.includes(j.scope))) continue;
       rows.push({index:rows.length,id:g.id,revision:g.revision,title:g.title,expected:g.expected,
-        attention:g.attention,delivery:g.delivery,progress:g.progress?.slice(-900),instructions:store.instructions(g.id),
+        attention:g.attention,reviewableDecision:g.attention?.kind==='decision' && goals.reviewableDecision(g.id,g.revision),delivery:g.delivery,progress:g.progress?.slice(-900),instructions:store.instructions(g.id),
         tasks:peers.map(j=>{
           const receipt=j.run ? store.receipt(j,j.run) : undefined;
           return {id:j.id,version:j.version,run:j.run,title:j.title,phase:j.phase,
@@ -34,7 +34,7 @@ export function prepareCloseouts(store:AssistantStore, goals:Goals, scopes:strin
   const updates:Job[]=[];
   const jobs=store.jobs().filter(j=>!j.archived&&!j.cancelled&&!j.replacedBy);
   requireThat(Array.isArray(results) && results.length===request.rows.length && results.every((r,i)=>
-    r?.index===i && ['archive','report'].includes(r.action) && typeof r.reason==='string' && r.reason.trim()),'管理回执缺项或顺序不符，未提交归档。');
+    r?.index===i && ['archive','report','verify'].includes(r.action) && typeof r.reason==='string' && r.reason.trim()),'管理回执缺项或顺序不符，未提交归档。');
   for (const [index,row] of request.rows.entries()) {
     const label=`「${row.title}」`;
     const result=results[index];
@@ -45,10 +45,18 @@ export function prepareCloseouts(store:AssistantStore, goals:Goals, scopes:strin
       requireThat(goal.id!==manager.goal && goal.revision===row.revision && goal.workspaceIds?.length &&
         goal.workspaceIds.every(id=>scopes.includes(id)&&event.input?.scopes.includes(id)) &&
         peers.length===row.tasks.length && peers.every(j=>row.tasks.some(t=>t.id===j.id&&t.version===j.version&&t.run===j.run)), '目标范围或版本已变化');
-      requireThat(goal.delivery!=='keep' && goal.attention?.kind!=='decision','明确保留或仍需决定');
+      const verify=result.action==='verify';
+      const internal=goal.attention?.kind==='decision';
+      requireThat(goal.delivery!=='keep' && (!internal || (verify && result.internalOnly===true &&
+        goals.reviewableDecision(goal.id,row.revision))), '明确保留或仍需决定');
       validateGoalLifecycle({goal,peers,mode:'archive',expectedGoalRevision:row.revision,userRequested:true,allowedPhases:['delivered','blocked']});
       requireThat(peers.length && peers.every(j=>j.run && store.receipt(j,j.run)?.status==='completed'), '缺少完成回执');
-      updates.push(...buildLifecycleUpdates({lifecycleId:event.id,mode:'archive',goal,peers,sent:[],userRequested:true,appendSources:[event.id]}));
+      const pending=buildLifecycleUpdates({lifecycleId:event.id,mode:'archive',goal,peers,sent:[],userRequested:true,appendSources:[event.id]});
+      if(verify) for(const job of pending) {
+        job.lifecycle!.evidenceGap=result.reason.trim().slice(0,600);
+        if(internal) job.lifecycle!.internalReview=row.revision;
+      }
+      updates.push(...pending);
       batch.targets.push({goal:goal.id,title:goal.title,tasks:peers.map(j=>j.id)});
     } catch(error) { batch.retained.push(label+'未归档：'+diagnostic(error)); }
   }

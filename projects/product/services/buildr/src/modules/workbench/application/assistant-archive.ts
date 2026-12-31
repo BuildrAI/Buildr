@@ -31,7 +31,9 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     requireThat(first.lifecycle?.mode === 'idle' || (first.lifecycle?.userRequested &&
       (first.lifecycle.mode === 'archive' || first.lifecycle.archiveRequested)), '缺少归档请求或静置复核。', 409);
     requireThat(goal.status === 'active', '目标已不是进行中状态，未归档。', 409);
-    requireThat(goal.attention?.kind !== 'decision' || (resolvedBlocker && first.lifecycle?.userRequested && first.lifecycle.mode === 'finish'), '目标仍有待决定事项，未归档。', 409);
+    requireThat(goal.attention?.kind !== 'decision' || (resolvedBlocker && first.lifecycle?.userRequested &&
+      (first.lifecycle.mode === 'finish' || (first.lifecycle.mode==='archive' && first.lifecycle.internalReview===reviewedRevision &&
+        goals.reviewableDecision(goal.id,reviewedRevision)))), '目标仍有待决定事项，未归档。', 409);
     requireThat(first.lifecycle?.userRequested || (!goal.attention && goal.delivery !== 'keep'), '目标仍待验收或要求保留，未归档。', 409);
     // goal.executionSessions holds external Cindy partner session links (with optional deviceId),
     // not Buildr Harness j.conversation IDs; preserve them as history without blocking archive.
