@@ -145,9 +145,9 @@
 .ac-product-navigation .ac-history-child-toggle > .anticon { font-size: var(--icon-size-small); }
 .ac-product-navigation .ac-history-body[data-split] .ac-history-heading { background: transparent; padding-inline-end: 32px; }
 .ac-product-navigation .ac-history-toggle .anticon { inset-inline-end: 10px; }
-.ac-product-navigation .ac-history-toggle:is(:hover, :focus-visible) { color: color-mix(in srgb, var(--soft-ink) 55%, black); }
+.ac-product-navigation .ac-history-toggle:focus-visible { outline: none; color: color-mix(in srgb, var(--soft-ink) 55%, black); }
+.ac-product-navigation .ac-history-toggle:hover { color: var(--cindy-workspace-accent, #007566); }
 .ac-product-navigation .ac-history-toggle:is(:hover, :focus-visible) .anticon { color: inherit; }
-.ac-product-navigation .ac-history-toggle:focus-visible { outline: none; }
 /* Outline the same full-width hit area that receives pointer clicks. */
 .ac-product-navigation .ac-history-toggle:focus-visible::before { border-radius: 7px; outline: 2px solid var(--soft-primary); outline-offset: -3px; }
 .ac-product-navigation .ac-history-heading > .ant-btn { width: 28px; height: 28px; padding: 0; }
