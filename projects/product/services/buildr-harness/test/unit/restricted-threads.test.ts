@@ -2,25 +2,27 @@ import { turnSnapshot } from '../../src/application/turn-snapshot.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { restrictedThreads } from '../../src/executors/codex/restricted.ts';
-import type { RpcMessage } from '../../src/executors/native-process.ts';
+import { bounded, type RpcMessage } from '../../src/executors/native-process.ts';
 
-function fixture() {
+function fixture(startDelay = 0) {
   const listeners = new Set<(event: RpcMessage) => void>();
   const calls: [string, any][] = [];
   const writes: unknown[] = [];
   let thread = 0,
     turn = 0;
   const rpc = {
-    async call(method: string, p: any) {
+    async call(method: string, p: any, timeoutMs = 30_000) {
       calls.push([method, p]);
       if (method === 'config/read') return { config: { mcp_servers: { private: {} } } };
-      if (method === 'thread/start')
+      if (method === 'thread/start') {
+        if (startDelay) await bounded(new Promise(resolve => setTimeout(resolve, startDelay)), timeoutMs);
         return {
           thread: { id: `s${++thread}`, cwd: p.cwd },
           model: p.model,
           sandbox: { type: 'readOnly', networkAccess: false },
           approvalPolicy: 'never',
         };
+      }
       if (method === 'turn/start') return { turn: { id: `t${++turn}` } };
       if (method === 'turn/steer') return { turnId: p.expectedTurnId };
     },
@@ -343,4 +345,24 @@ test('原生结束计时仅关联最后一条流，迟到的旧完成事件不�
   f.finish();
   await second;
   assert.ok(f.timings.gatewayToTurnMs! >= f.timings.finalToTurnMs!);
+});
+
+test('冷启动超过五秒仍只建一次原生线程，尚未开轮的追加明确退回', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture(6200);
+  t.after(() => f.sessions.close());
+  const first = f.generate('answer', 'first');
+  await tick();
+  t.mock.timers.tick(5000);
+  assert.equal(await f.generate('answer', 'extra', 'first'), 'not-active');
+  t.mock.timers.tick(1200);
+  await tick();
+  f.finish();
+  assert.equal(await first, '答案');
+  const next = f.generate('answer', 'next');
+  await tick();
+  f.finish();
+  assert.equal(await next, '答案');
+  assert.equal(f.calls.filter(([name]) => name === 'thread/start').length, 1);
+  assert.equal(f.calls.filter(([name]) => name === 'turn/start').length, 2);
 });

@@ -28,6 +28,8 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       const servers = Object.fromEntries(
         Object.keys(current.config.mcp_servers ?? {}).map((name) => [name, { enabled: false }]),
       );
+      // Use the standard native thread/start deadline. A cold process may
+      // still be initializing when the host's one-shot steer window closes.
       const result = await rpc.call(
         'thread/start',
         {
@@ -57,7 +59,6 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
             },
           },
         },
-        5000,
       );
       const id = result.thread?.id;
       if (!id || auxiliary.has(id)) throw Error('agent_session_identity_unknown');
