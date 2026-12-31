@@ -32,13 +32,17 @@ import {
   naturalBlockedRules,
   naturalBlockedText,
   blockedText,
+  changeRules,
   coverageRules,
   deliveryRules,
   deliveryText,
   excerpts,
   feedbackFor,
   incrementalRules,
+  mentionedResults,
+  mentionRules,
   renderUpdate,
+  repeatsBlock,
   reportRules,
 } from './assistant-report.ts';
 
@@ -90,6 +94,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const pending = roster.filter((j) => ready(j) && j.phase === 'checking');
   if (!pending.length) return;
   const getReceipt = (j: Job) => (j.run ? store.receipt(j, j.run) : undefined);
+  const receiptsFor = (jobs: Job[]) => jobs.flatMap(j => getReceipt(j) ?? []);
   const needsVerification = (job: Job) => !!job.verifier && !roster.some(peer =>
     peer.verifies?.task === job.id && peer.verifies.run === job.run && peer.review &&
     peer.binding?.selection.model === job.verifier!.selection.model &&
@@ -127,7 +132,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const change = !partial && goal.revision !== newest.goalRevision &&
     goals.reviewChange(goal.id, newest.goalRevision, goal.revision, peers.flatMap(j => j.links));
   const reviewable = goal.revision === newest.goalRevision || !!change;
-  const { current, previous } = feedbackFor(store, roster);
+  const { current, previous, shown } = feedbackFor(store, roster);
   const freshJobs = peers.filter((job) => !current.has(job.id));
   let affected = leader;
   let readOnly = false;
@@ -152,8 +157,11 @@ export async function reviewGoal(host: Host, trigger: Job) {
     progression: progression.map(({scope, revision}) => ({scope, revision})),
     peers: peers.map(({id, run, revision, request}) => ({id, run, revision, request})),
   });
-  function finish(deliver: boolean, text: string, reply?: Answer, reported: Job[] = [], failure?: string) {
+  function finish(deliver: boolean, text: string, reply?: Answer, reported: Job[] = [], failure?: string, raw?: string) {
     const messageId = randomUUID();
+    const verified = receiptsFor(reported).concat(cited);
+    const quotes = !deliver && reply && raw ? mentionedResults(raw, reply.text, peers) : undefined;
+    const explained = quotes ? peers.filter(j => quotes.has(j.id)) : [affected];
     const reviewed = deliver || lifecycle ? peers : peers.filter(j => j === affected || j.recheckRun);
     const changes = reviewed.map((j) => ({
       ...j,
@@ -188,6 +196,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
             id: messageId,
             task: affected.id,
             ...reply,
+            disclosure: { goalRevision: goal.revision, receipts: deliver ? verified : receiptsFor(explained), quotes },
             ...(!deliver && needsUser && { userQuestion: 'decision' as const }),
             readings: materials,
             ...quoteFor(affected, messages.at(-1)),
@@ -239,7 +248,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         }
       },
       background,
-      reported.flatMap(j => getReceipt(j) ?? []).concat(cited),
+      verified,
     );
   }
   const ids = [...new Set(peers.flatMap((j) => j.sources))];
@@ -282,7 +291,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       const linked = history.find(h => h.task === r.task && h.conversation === r.conversation && h.run === r.run);
       const legacy = jobs.find(j => j.id === r.task && j.conversation === r.conversation && j.lastReport?.run === r.run);
       const message = linked?.message ?? (legacy?.lastReport && store.events([legacy.lastReport.messageId])[0]);
-      const feedback = message?.goal === goal.id && message.role === 'assistant' ? message.text.slice(0, 600) : undefined;
+      const feedback = message?.goal === goal.id && message.role === 'assistant' && message.visible !== false ? message.text.slice(0, 600) : undefined;
       return { r, feedback };
     });
   // Keep unreported work ahead of already surfaced rounds in the bounded prompt.
@@ -290,6 +299,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const prior = selectedHistory.map(({ r, feedback }) => ({
     task: r.task, scope: r.scope, workspace: r.workspaceName, run: r.run, receivedAt: r.receivedAt,
     sources: r.sources, status: r.status, feedback,
+    shown: feedback ? undefined : shown(r.task, r.conversation, r.run),
     excerpt: r.final.length > 1200 ? r.final.slice(0, 800) + '…' + r.final.slice(-400) : r.final,
   }));
   const archiving = lifecycle?.mode === 'idle' || !!(lifecycle?.userRequested &&
@@ -375,6 +385,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       remaining: Math.max(0, 2 - j.attempts),
       title: j.title,
       feedback: current.get(j.id)?.slice(0, 900),
+      shown: current.has(j.id) ? undefined : shown(j.id, j.conversation, j.run),
       waitingFor: j.waitingFor,
       workspace: j.workspaceName,
       scope: j.scope,
@@ -419,6 +430,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const resultRequest = async (role: 'decision' | 'answer', rules: string, data: Parameters<typeof resultWindow>[1]) => {
       const metric = role === 'decision' ? 'check' : 'answer';
       const budget = modelBudget(model);
+      if (previous.length || prior.some(r => r.feedback || r.shown)) rules += '\n' + changeRules;
+      if (peers.length > 1 && (role === 'decision' || data.mode === 'blocked' || data.mode === 'issue'))
+        rules += '\n' + mentionRules;
       if (milestones.length) {
         rules += '\npublicProgress 是同一工作已发给用户的阶段消息，不证明完成或授权。结合回执先回应其中待核事项是否解决，再说新增结论或更正；除明确要求回顾外不复述已报细节。';
         data = { ...data, publicProgress: excerpts(milestones) };
@@ -542,6 +556,7 @@ ${progressionRules}
       attention: goal.attention, lifecycle: evidence.lifecycle, delivery: goal.delivery,
     };
     async function report(deliver: boolean, facts: string, reason?: string, archive = false, missing?: string[], archiveBlocked = false) {
+      let authored: string | undefined;
       if (missing) {
         const context = {
           source: 'goal_report', workbench, mode: 'blocked', goalId: goal.id, goal: goal.title, expected: goal.expected,
@@ -553,8 +568,10 @@ ${progressionRules}
         try {
           const write = (repair = '') => resultRequest('answer',
             [reportRules, answerStyle, port.instance ? naturalBlockedRules : blockedRules, partial ? '只说明当前分工，不推断整个目标。' : '', repair].join('\n'), context);
-          const parse = (value: Awaited<ReturnType<typeof write>>) =>
-            (port.instance ? naturalBlockedText : blockedText)(value.raw, summary) ? value.reply() : undefined;
+          const parse = (value: Awaited<ReturnType<typeof write>>) => {
+            authored = value.raw;
+            return (port.instance ? naturalBlockedText : blockedText)(value.raw, summary) ? value.reply() : undefined;
+          };
           reply = parse(await write());
           if (!reply && (await unchanged()))
             reply = parse(await write(port.instance ? '只返回含非空 text 的 JSON，用自己的话解释，不复制复核材料。' : '请重新组织为三个不同的短句，提供完整 text，只返回指定 JSON，不复制复核材料。'));
@@ -566,29 +583,32 @@ ${progressionRules}
         }
         if (!(await unchanged())) return;
         if (!reply) return unavailable(facts);
-        return finish(false, facts, reply);
+        return finish(false, facts, reply, [], undefined, authored);
       }
       const closing = deliver && (!!lifecycle || archive);
       const acceptance = deliver && !partial && !delivery && !archive;
-      const whole = closing || acceptance || recap || backlog;
+      const whole = closing || acceptance || recap;
       const trackHistory = deliver && backlog;
-      const incremental = deliver && previous.length > 0 && !whole;
+      // A blocked explanation may already contain every verbatim anchor in
+      // this run. Resolving that blocker is a change of state, not a new run.
+      const incremental = deliver && previous.length > 0 && !whole && !trackHistory && !evidence.tasks.some(t => t.shown);
+      const summarize = deliver && !partial && !recap && previous.length > 0;
       const covered = incremental ? freshJobs : peers;
       const selected = evidence.tasks.filter((task) => covered.some((job) => job.id === task.task));
       const sources = new Map(selected.map((task) => [task.task, task.receipt?.final ?? '']));
       const paths = (deliver ? selected.map(t => t.receipt) : [reason ? getReceipt(affected) : undefined]).flatMap(r => r?.files ?? []);
       // Never publish an internal summary on rejection, incomplete historical
       // coverage or an outstanding side effect. The old writer remains a fallback.
-      if (port.instance && reviewable && !trackHistory && !reason && !archiveBlocked && !correction &&
+      if (port.instance && reviewable && !recap && !trackHistory && !reason && !archiveBlocked && !correction &&
           (!archive || peers[0] === leader) && decision.notify !== false &&
           affected === leader && (deliver || (verdict === 'wait' && needsUser && !decision.readings))) {
         const direct = publicResult(reviewed.receiptReply('result'), decision.readings, paths, sources,
           previous, incremental, decision.anchors);
-        if (direct) {
+        if (direct && !(summarize && repeatsBlock(direct.reply.text, previous))) {
           if (!(await unchanged())) return;
           materials = direct.readings;
           if (archive) return direct.reply;
-          return finish(deliver, facts, direct.reply, deliver ? covered : []);
+          return finish(deliver, facts, direct.reply, deliver ? covered : [], undefined, reviewed.raw);
         }
       }
       // Keep the full goal summary on the workbench, not in the incremental writer's input.
@@ -600,6 +620,7 @@ ${progressionRules}
         ...(incremental
           ? {
               alreadySaid: excerpts(previous),
+              goal: goal.title,
               tasks: selected.map(({ task, title, assignment, receipt, workspace, direct }) => ({
                 task,
                 title,
@@ -619,7 +640,7 @@ ${progressionRules}
                 original: evidence.original,
                 instructions,
                 previousReceipts: prior,
-                alreadySaid: whole && previous.length ? excerpts(previous) : undefined,
+                alreadySaid: previous.length ? excerpts(previous) : undefined,
                 stage: acceptance ? '待验收' : closing ? '收尾' : undefined,
                 correction: correction || undefined,
                 update: update || undefined,
@@ -628,6 +649,7 @@ ${progressionRules}
             : {
                 goal: goal.title, expected: goal.expected, original: evidence.original, instructions,
                 tasks: evidence.tasks, previousReceipts: prior, focus: affected.id,
+                alreadySaid: previous.length ? excerpts(previous) : undefined,
                 title: affected.title,
                 assignment: affected.assignment,
                 direct: affected.direct,
@@ -639,19 +661,18 @@ ${progressionRules}
       const guidance = [
         reportRules, readingRules, reportReadings,
         delivery === 'ready' ? '本轮工程成果待交付，不宣称已交付、已验收、已发布或已归档。' : '', '只表达决策已确认的结论和证据，不重新调查，不判断目标是否达成。',
-        deliver && whole && !partial ? (milestones.length && !recap
+        deliver && (whole || trackHistory) && !partial && !recap ? (milestones.length
           ? '结合 publicProgress 和执行证据，先答清之前的疑点，用一句话概括最终成果及可用范围，不重列已报参数、保留项和实施步骤。保留新限制、必要入口和未汇报成果；待验收时指出需要体验的内容。'
           : deliveryRules) : '',
         partial && trackHistory ? '结合本任务尚未汇报的历史回报说明实际成果，不能只说收尾核对完成。' : '',
         trackHistory ? coverageRules : '',
         archiveBlocked ? '本次工作台未归档。先说明对应执行的实际结果及可核实入口，再单独说明未归档的原因，不把历史待决定当成当前交付失败，不要求重复执行。' : '',
-        closing ? '归档尚未提交，不预告成功。结合收尾前回报与本次核对，简述实际成果、如何查看和限制，不重复已反馈细节，不用工程清理或归档通知代替成果。' : '',
+        closing ? '归档尚未提交，不预告成功。结合收尾前回报与本次核对，简述实际成果、如何查看和限制，不用工程清理或归档通知代替成果。' : '',
         partial ? '只答复本任务，不暗示目标完成，不展开其他任务。' : '',
+        recap && deliver ? '用户明确要求完整总结：按当前证据完整回顾所有分工的结果和限制，不因已告知省略。' : '',
         incremental
           ? incrementalRules
-          : recap && deliver
-            ? '按用户要求完整回顾所有分工的结果和限制。'
-            : trackHistory ? '' : '默认直接回答，决定附文后才返回含 text 和 readings 的 JSON。',
+          : trackHistory ? '' : '默认直接回答，决定附文后才返回含 text 和 readings 的 JSON。',
       ].join('\n');
       const done = port.activity?.('report');
       let reply: Answer | undefined;
@@ -663,18 +684,25 @@ ${progressionRules}
           materials = result.readings;
           return result.text;
         };
-        const original = await write();
-        const raw = parse(original.raw);
-        if (trackHistory) {
-          const result = deliveryText(original.raw, prior.length);
-          if (result.text) reply = original.reply();
-          if (reply) cited = result.indexes.map(i => selectedHistory[i].r).filter(r => r.status === 'completed');
-        } else if (incremental ? renderUpdate(raw, sources, previous, !!correction) : raw.trim()) reply = original.reply();
-        if (incremental && !reply && (await unchanged())) {
-          const retry = await write(
-            '\n上次格式、覆盖或去重不合要求。请为每项选择旧答复未提及、原回报和新正文中均出现的 anchor。不要遗漏分工；没有任务时只写新增结论。',
-          );
-          if (renderUpdate(parse(retry.raw), sources, previous, !!correction)) reply = retry.reply();
+        const accept = (response: Awaited<ReturnType<typeof write>>, retry = false) => {
+          authored = response.raw;
+          const raw = parse(response.raw);
+          if (incremental) return renderUpdate(raw, sources, previous, !!correction) ? response.reply() : undefined;
+          if (!raw.trim()) return;
+          // Ask once for a concise synthesis. Repeated safety limitations
+          // are preferable to dropping a necessary final answer altogether.
+          if (!retry && summarize && repeatsBlock(raw, previous)) return;
+          if (trackHistory) {
+            const result = deliveryText(response.raw, prior.length);
+            cited = result.indexes.map(i => selectedHistory[i].r).filter(r => r.status === 'completed');
+          }
+          return response.reply();
+        };
+        reply = accept(await write());
+        if ((incremental || summarize) && !reply && (await unchanged())) {
+          reply = accept(await write(incremental
+            ? '\n上次格式、覆盖或去重不合要求。请为每项选择旧答复未提及、原回报和新正文中均出现的 anchor。不要遗漏分工；没有任务时只写新增结论。'
+            : '\n上次重复了已告知段落。简述整体状态，只展开变化、未报成果、验证和仍有的风险，保留必要更正和操作入口。'), true);
         }
       } catch (error) {
         if (error instanceof Handoff || port.lifetime?.aborted || ['agent_operation_result_unknown','agent_session_unconfirmed'].includes((error as {code?:string}).code ?? '')) throw error;
@@ -685,7 +713,7 @@ ${progressionRules}
       if (!(await unchanged())) return;
       if (!reply) return unavailable(facts, deliver && !delivery && !archive);
       if (archive) return reply;
-      finish(deliver, facts, reply, deliver ? (covered.length ? covered : [affected]) : []);
+      finish(deliver, facts, reply, deliver ? (covered.length ? covered : [affected]) : [], undefined, authored);
     }
     const rejected = (reason: string) => report(false, `未派发新的执行：${reason}`, reason);
     const blockedNext = (reason: string) => {
@@ -791,7 +819,7 @@ ${progressionRules}
         return archiveDenied('工作台未确认历史待决定事项已经解除。');
       const answer = await report(true, summary, undefined, true);
       if (!answer) return;
-      const error = await archiveGoal(host, peers, inbox.stamp, summary, goal.revision, covered, answer, peers.flatMap(j => getReceipt(j) ?? []).concat(cited), materials, resolved);
+      const error = await archiveGoal(host, peers, inbox.stamp, summary, goal.revision, covered, answer, receiptsFor(peers).concat(cited), materials, resolved);
       if (error) {
         needsUser = true;
         if (store.inbox().stamp !== inbox.stamp) {
@@ -1146,7 +1174,8 @@ ${progressionRules}
       inbox.stamp,
       roster,
       updates,
-      publish ? { ...note, ...milestone, id, ...quoteFor(target, source) } : { ...note, text: '' },
+      publish ? { ...note, ...milestone, id, ...quoteFor(target, source),
+        disclosure: { goalRevision: goal.revision, receipts: receiptsFor([target]) } } : { ...note, text: '' },
       () => {
         if ((redirect || additional) && !goal.workspaceIds?.includes(scope)) {
           const replace = redirect &&

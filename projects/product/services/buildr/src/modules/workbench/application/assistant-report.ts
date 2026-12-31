@@ -3,17 +3,25 @@ import type { AssistantStore } from '../persistence/assistant-store.ts';
 
 export const missingReport = '工作已有结果，但暂时无法整理答复。请以原始执行回报为准，尚未确认整体验收。';
 
-// Only follow pointers written with a successful reply. Acceptance, progress, a
-// public acknowledgement or an internal review alone never prove notification.
+// Keep verified report pointers separate from visible but partial explanations.
+// Only the former can establish that this exact execution was reported.
 export function feedbackFor(store: AssistantStore, jobs: Job[]) {
   const ids = new Set(jobs.flatMap((j) => (j.lastReport ? [j.lastReport.messageId] : [])));
   const messages = new Map((ids.size ? store.events([...ids]) : []).map((event) => [event.id, event]));
   const current = new Map<string, string>();
   const previous = new Set<string>();
+  const disclosures = jobs.length ? store.disclosures(jobs[0]!.goal, jobs.map(j => j.id)) : [];
+  const shown = (task: string, conversation: string | undefined, run: string | undefined) => {
+    const match = disclosures.find(d => d.task === task && d.conversation === conversation && d.run === run);
+    if (match) return {
+      goalRevision: match.goalRevision, jobVersion: match.jobVersion,
+      text: (match.quote ?? match.message.text).slice(0, 600),
+    };
+  };
   for (const job of jobs) {
     const ref = job.lastReport;
     const message = ref && messages.get(ref.messageId);
-    if (ref && message?.role === 'assistant' && message.goal === job.goal) {
+    if (ref && message?.role === 'assistant' && message.visible !== false && message.goal === job.goal) {
       previous.add(message.text);
       if (ref.run === job.run) current.set(job.id, message.text);
     } else if (
@@ -25,12 +33,16 @@ export function feedbackFor(store: AssistantStore, jobs: Job[]) {
       current.set(job.id, job.taskDelivery.feedback);
     }
   }
-  return { current, previous: [...previous] };
+  for (const { message } of disclosures.toReversed()) {
+    previous.delete(message.text);
+    previous.add(message.text);
+  }
+  return { current, previous: [...previous], shown };
 }
 
 // Bound background separately: it must never crowd out current results.
 export function excerpts(texts: string[]) {
-  return texts.slice(-8).map((text) => (text.length > 900 ? text.slice(0, 900) + '…' : text));
+  return texts.slice(-8).map((text) => (text.length > 900 ? text.slice(0, 600) + '…' + text.slice(-300) : text));
 }
 
 export const reportRules =
@@ -38,8 +50,21 @@ export const reportRules =
 export const incrementalRules = `这是增量答复。alreadySaid 仅用于去重，不是新证据。按 tasks 的 title 和 assignment 逐项回答本次新成果，不能只说测试通过或重复上次的主题。即使新回报先复述背景，也要优先交代这次解决了什么、用户如何使用。只有实质变化才补充联合结论和限制；有 correction 时必须在 conclusion 明确指出原结论哪里改变及新依据。
 只返回 JSON {"text":"气泡仅概述各项新增结果，不重复旧段落","items":[{"task":"对应任务标识","anchor":"本项回报中的新增关键短语","text":"包含这个短语的用户可读新增结果"}],"conclusion":"可选的新增联合结论或更正"}。决定附文后才同级加 readings。每个给定任务恰好一项，items 的 text 与 conclusion 必须是气泡中逐字出现的段落，anchor 从对应 receipt.final 原样选取一个之前没说过的具体结果短语，在 text 中使用该短语。不要写任务标识到正文，不重复相同内容。没有新增任务时 items 为空，conclusion 只写新增结论或更正。`;
 
-// Check the assignment, the quoted evidence and the actual text together. An
-// otherwise valid task ID on a paraphrase of the previous result is not enough.
+const normalize = (s: string) => s.replace(/[\s*`]/g, '');
+
+// Check verbatim blocks only. Whether a conclusion has changed is the
+// reviewer's decision; never strip or rewrite individual sentences here.
+export function repeatsBlock(reply: string, previous: string[]) {
+  const seen = new Set(previous.flatMap(s => [s, ...s.split(/\n\n+/)]).map(normalize));
+  return seen.has(normalize(reply)) || reply.split(/\n\n+/).some(block => {
+    const key = normalize(block);
+    if (seen.has(key)) return true;
+    seen.add(key);
+    return false;
+  });
+}
+
+// Check the assignment, the quoted evidence and the actual text together.
 export function renderUpdate(raw: string, tasks: Map<string, string>, previous: string[], needsCorrection: boolean) {
   let result;
   try {
@@ -53,16 +78,9 @@ export function renderUpdate(raw: string, tasks: Map<string, string>, previous: 
     return;
   }
   if (!Array.isArray(result?.items) || result.items.length !== tasks.size) return;
-  const normalize = (s: string) => s.replace(/[\s*`]/g, '');
   const history = previous.map(normalize);
-  const seen = new Set(previous.flatMap((s) => [s, ...s.split(/\n\n+/)]).map(normalize));
   const reply = typeof result.text === 'string' ? result.text.trim() : '';
-  if (!reply || reply.split(/\n\n+/).some((block: string) => {
-    const key = normalize(block);
-    if (seen.has(key)) return true;
-    seen.add(key);
-    return false;
-  })) return;
+  if (!reply || repeatsBlock(reply, previous)) return;
   const items = new Map<string, string>();
   for (const item of result.items) {
     const { task, text, anchor } = item ?? {};
@@ -86,9 +104,27 @@ export function renderUpdate(raw: string, tasks: Map<string, string>, previous: 
   return reply || undefined;
 }
 
+export const changeRules = `内部完整核对，主聊按信息变化去重，不按任务过滤。shown 是该轮相关的可见答复，可能只说了部分成果或当时受阻；和 alreadySaid、earlierFeedback、feedback 一样只供对照，不证明交付。逐项比较实际说过的内容与最新证据，同一任务的新结果不能漏。
+除明确要求完整回顾外，最终用一句话概括整体结果与可用状态，只展开未告知的成果、结论变化及依据、建议实际落地的结果、联合验证结论、遗留风险和必要下一步。已报且未变的细节不重列，缺正式反馈也不重报；仅收尾有变化就简述新增确认。`;
+
+export const mentionRules = `多项工作尚未完整交付时，若答复已说明具体成果，在 JSON 同级附 mentions:[{"task":"对应本轮任务ID","quote":"公开正文中的原句"}]，只关联实际说明的成果，不为只作背景的任务登记。`;
+
+export function mentionedResults(raw: string, text: string, jobs: Job[]) {
+  const quotes = new Map<string, string>();
+  try {
+    const { mentions } = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+    if (mentions === undefined) return;
+    if (Array.isArray(mentions)) for (const ref of mentions) {
+      if (typeof ref?.quote === 'string' && ref.quote.trim() && text.includes(ref.quote) &&
+          jobs.some(job => job.id === ref.task)) quotes.set(ref.task, ref.quote);
+    }
+  } catch { return; }
+  return quotes;
+}
+
 export const deliveryRules = `这是整体交付，不是最近一次执行的进展。即使前面谈过方案或分项，也要让用户只读气泡就知道整个目标做成了什么。完整覆盖结果不等于展开所有细节，不必照搬执行回报。
 先说实际完成范围与使用状态，区分设计、已实现、仅预览和已生效。围绕用户原始目标和最新要求，结合完整复核事实、各分工和未汇报的历史成果，按用户能做什么组织；新证据优先，明确更正。给出有依据的查看入口、影响使用的限制和下一步。待验收时明确请用户体验什么，不能说已经验收。
-previousReceipts 中 feedback 是该轮关联的实际答复，不代表所有细节已说过；无反馈证明的有效成果优先补齐。不要复述内部摘要、逐轮流水账、测试题答案、模拟数据或字符数，除非用户要求或直接影响判断。`;
+previousReceipts 中 feedback 是该轮关联的正式答复，不代表所有细节已说过。对照已展示的正文补齐遗漏。不要复述内部摘要、逐轮流水账、测试题答案、模拟数据或字符数，除非用户要求或直接影响判断。`;
 
 export const coverageRules = `只返回 JSON {"text":"覆盖各项成果的简明气泡","coverage":[{"index":0,"quote":"答复中说明该历史成果的原句"}]}。决定附文后才同级加 readings，quote 仍取自气泡。index 是 previousReceipts 从 0 开始的位置，只关联正文实际说明的历史成果，不关联仅读取、过时或无关的回执。`;
 

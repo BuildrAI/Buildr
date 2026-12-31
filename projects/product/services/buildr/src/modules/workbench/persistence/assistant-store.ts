@@ -43,6 +43,11 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           body TEXT NOT NULL, PRIMARY KEY(task,conversation,run));
         CREATE TABLE IF NOT EXISTS assistant_reports(task TEXT, conversation TEXT, run TEXT,
           message TEXT REFERENCES messages(id) ON DELETE CASCADE, PRIMARY KEY(task,conversation,run,message));
+        CREATE TABLE IF NOT EXISTS assistant_disclosures(
+          task TEXT, conversation TEXT, run TEXT, message TEXT REFERENCES messages(id) ON DELETE CASCADE,
+          goalRevision INTEGER NOT NULL, jobVersion INTEGER NOT NULL, quote TEXT,
+          PRIMARY KEY(task,conversation,run,message),
+          FOREIGN KEY(task,conversation,run) REFERENCES assistant_receipts(task,conversation,run) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS pending_closeouts(source TEXT PRIMARY KEY,body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS relay_results(run TEXT PRIMARY KEY, message TEXT UNIQUE, basis TEXT, result TEXT);
         CREATE TABLE IF NOT EXISTS goal_turns(task TEXT, version INTEGER, stage TEXT, basis TEXT, run TEXT, result TEXT,
@@ -521,7 +526,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           const row = find.get(`milestone:${goal}:${source}`);
           if (!row) return [];
           const event = decode<Event>(row);
-          return event.role === 'assistant' && event.goal === goal && event.quoteId === source ? [event] : [];
+          return event.role === 'assistant' && event.visible !== false && event.goal === goal && event.quoteId === source ? [event] : [];
         });
       });
     },
@@ -708,12 +713,32 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           .map(row => ({ position: Number(row.position), receipt: decode<ExecutionReceipt>(row) }));
       });
     },
+    // A visible explanation can accompany a rejected follow-up, a wait or a
+    // milestone. It is context for writing, never a successful delivery.
+    disclosures(goal: string, ids: string[]) {
+      return use(false, db => {
+        if (!ids.length || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_disclosures'").get()) return [];
+        return db.prepare(`SELECT d.*, m.seq, m.body FROM assistant_disclosures d
+          JOIN messages m ON m.id=d.message
+          JOIN assistant_receipts r USING(task,conversation,run)
+          WHERE d.task IN (SELECT value FROM json_each(?)) AND json_extract(r.body,'$.goal')=?
+            AND json_extract(m.body,'$.goal')=? AND json_extract(m.body,'$.role')='assistant'
+            AND json_extract(m.body,'$.visible') IS NOT 0
+          ORDER BY m.seq DESC LIMIT 128`).all(JSON.stringify(ids), goal, goal).map(row => ({
+            task: String(row.task), conversation: String(row.conversation), run: String(row.run),
+            goalRevision: Number(row.goalRevision), jobVersion: Number(row.jobVersion),
+            quote: typeof row.quote === 'string' ? row.quote : undefined,
+            message: { ...decode<Event>(row), seq: Number(row.seq) },
+          }));
+      });
+    },
     reportHistory(goal: string, ids: string[]) {
       return use(false, (db) => {
         if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_reports'").get()) return [];
         return db.prepare(`SELECT r.task,r.conversation,r.run,m.seq,m.body FROM assistant_reports r
           JOIN messages m ON m.id=r.message WHERE r.task IN (SELECT value FROM json_each(?))
           AND json_extract(m.body,'$.goal')=? AND json_extract(m.body,'$.role')='assistant'
+          AND json_extract(m.body,'$.visible') IS NOT 0
           ORDER BY m.seq DESC LIMIT 128`).all(JSON.stringify(ids), goal).map(row => ({
             task: String(row.task), conversation: String(row.conversation), run: String(row.run), message: { ...decode<Event>(row), seq: Number(row.seq) },
           }));
@@ -778,6 +803,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         archiveCount?: number;
         confirmation?: boolean;
         noticeSummary?: string;
+        disclosure?: { goalRevision: number; receipts: ExecutionReceipt[]; quotes?: Map<string, string> };
       },
       beforeSave?: () => void,
       background?: ReadonlySet<string>,
@@ -823,7 +849,21 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           // the job transition are one transaction; no delivery pointer uses it.
           const milestone = reviewGoal && note.role === 'assistant' && !reported.length && note.quoteId &&
             note.id === `milestone:${reviewGoal}:${note.quoteId}` && updates.some(j => j.phase === 'queued');
-          requireThat(append(db, note).changes || milestone, '答复已变化。', 409);
+          const { disclosure, ...message } = note;
+          const inserted = append(db, message).changes;
+          requireThat(inserted || milestone, '答复已变化。', 409);
+          if (inserted && note.role === 'assistant' && note.visible !== false && note.id) {
+            // The receipt key identifies an immutable result, not just the
+            // task. Record the version observed before advancing to a new run.
+            for (const r of disclosure?.receipts ?? reported) {
+              const owner = observed.find(j => j.id === r.task && j.conversation === r.conversation && j.scope === r.scope);
+              if (!owner || r.goal !== note.goal || r.status !== 'completed') continue;
+              const quote = disclosure?.quotes?.get(r.task);
+              if (quote && !note.text.includes(quote)) continue;
+              db.prepare('INSERT INTO assistant_disclosures VALUES (?,?,?,?,?,?,?)')
+                .run(r.task, r.conversation, r.run, note.id, disclosure?.goalRevision ?? owner.goalRevision, owner.version, quote ?? null);
+            }
+          }
           if (note.archiveCount !== undefined) append(db, {
             role: 'notice', visible: false, goal: note.goal, task: note.task,
             text: `已完成并归档 ${note.archiveCount} 个执行会话，历史保留。`,

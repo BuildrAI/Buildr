@@ -1303,6 +1303,8 @@ for (const mode of ['milestone','silent','denied']) test(`V2 自主补办不按�
   if(mode!=='denied'){
     assert.equal(job.lastReport,undefined);
     assert.equal(f.store.reportHistory(r.goal.id,[r.job.id]).length,0);
+    const shown = f.store.disclosures(r.goal.id, [r.job.id]);
+    assert.deepEqual(shown.map(item => [item.run, item.message.text]), mode === 'milestone' ? [[r.job.run, summary]] : []);
     const run=randomUUID();r.view.run.id=run;
     assert.ok(f.store.collect({...job,run,phase:'checking',priorRequest:undefined},{task:job.id,goal:job.goal,scope:f.scope,
       conversation:r.view.id,run,assignment:'核验材料',status:'completed',sources:job.sources,requests:[],steps:[],files:[],final:'材料待核清'}));

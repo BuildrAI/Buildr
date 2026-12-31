@@ -168,12 +168,13 @@ export function assistantWindows(history?: {
 // background may shrink. Never shift receipt indexes or clip a live requirement.
 type ResultContext = {
   source?: string;
+  mode?: string;
   publicProgress?: string[];
   earlierFeedback?: string[];
   alreadySaid?: string[];
   workspaceDescriptions?: Record<string, string>;
-  previousReceipts?: { feedback?: string; excerpt: string }[];
-  tasks?: { assignment?: string; receipt?: { assignment?: string } }[];
+  previousReceipts?: { feedback?: string; shown?: {text:string}; excerpt: string }[];
+  tasks?: { assignment?: string; receipt?: { assignment?: string }; shown?: {text:string} }[];
 };
 export function resultWindow(rules: string, data: ResultContext, budget: number) {
   const encode = (value: ResultContext) => rules + '\n' + JSON.stringify(value);
@@ -184,8 +185,12 @@ export function resultWindow(rules: string, data: ResultContext, budget: number)
     workspaceDescriptions: undefined,
     publicProgress: data.publicProgress?.slice(-1),
     earlierFeedback: data.earlierFeedback?.slice(-1),
-    tasks: data.tasks?.map(task => task.receipt && task.assignment === task.receipt.assignment
-      ? { ...task, receipt: { ...task.receipt, assignment: undefined } } : task),
+    tasks: data.tasks?.map(task => ({
+      ...task, shown: undefined,
+      receipt: task.receipt && task.assignment === task.receipt.assignment
+        ? { ...task.receipt, assignment: undefined } : task.receipt,
+    })),
+    previousReceipts: data.previousReceipts?.map(row => ({ ...row, shown: undefined })),
   };
   const exact = encode(reduced);
   if (Buffer.byteLength(exact) <= budget) return { prompt: exact, compact: true };
@@ -194,7 +199,7 @@ export function resultWindow(rules: string, data: ResultContext, budget: number)
     prompt = encode({
       ...reduced,
       alreadySaid: data.alreadySaid?.slice(-2),
-      previousReceipts: data.previousReceipts?.map(row => !row.feedback ? row : {
+      previousReceipts: reduced.previousReceipts?.map(row => !row.feedback ? row : {
         ...row, feedback: row.feedback.slice(0, 120), excerpt: row.excerpt.length <= size ? row.excerpt : row.excerpt.slice(0, size) + '…',
       }),
     });

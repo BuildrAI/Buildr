@@ -1133,6 +1133,108 @@ test('选择器先交付、设置后交付：复核保留全部事实，重启�
   assert.ok(!('lastReport' in reboot.view().jobs[0]));
 });
 
+test('受阻时已展示不等于核实交付：重启后同一任务的新版本仅展开变化、落地和风险', async t => {
+  const { app, input, action, controls, steps, views, open, root, goals, prompts, calls } = fixture(t);
+  app.accept(input('评估容量并核对试运行结果'));
+  await steps(2);
+  const job = app.view().jobs[0]!;
+  const view = views.get(job.conversation!);
+  const first = job.run!;
+  const detail = '首批容量为 30 件，建议分两箱。';
+  const blocked = detail + '\n\n试运行记录尚未取得。';
+  controls.finals = { [first]: detail + '装载上限仍待核实。' };
+  controls.review = { verdict: 'wait', missingRequired: ['试运行记录'], needsUser: false };
+  controls.write = () => JSON.stringify({ text: blocked });
+  view.run.status = 'completed';
+  await steps(4);
+  const store = assistantStore(() => root);
+  const [shown] = store.disclosures(job.goal, [job.id]);
+  assert.equal(shown!.message.text, blocked);
+  assert.equal(shown!.message.id, app.view().messages.at(-1)!.id);
+  assert.equal(shown!.conversation, job.conversation);
+  assert.equal(shown!.run, first);
+  assert.ok(shown!.jobVersion > 0 && shown!.goalRevision > 0);
+  assert.equal(store.disclosures(randomUUID(), [job.id]).length, 0);
+  assert.equal(store.reportHistory(job.goal, [job.id]).length, 0);
+  assert.equal(store.get(job.id).lastReport, undefined);
+  app.stop();
+
+  const reboot = open();
+  t.after(() => reboot.stop());
+  const change = '已按建议分箱。更正容量为 28 件，联合试运行通过，仍需防潮。';
+  const reports: any[] = [];
+  controls.actions = [{ ...action(), kind: 'continue', task: job.id, goal: job.goal, brief: '落实分箱并核实新批次' }];
+  controls.review = { verdict: 'deliver', retention: 'acceptance', correction: '更正容量为 28 件' };
+  controls.closeoutResult = change;
+  controls.write = (data: any) => {
+    reports.push(data);
+    return JSON.stringify({ text: reports.length === 1 ? detail + '\n\n' + change : change, coverage: [] });
+  };
+  reboot.accept({ ...input('按建议分箱，复核更新后的容量和试运行记录'), task: job.id, goal: job.goal,
+    goalRevision: goals.read(job.goal).revision });
+  for (let i = 0; i < 7; i++) await reboot.step();
+  const review = JSON.parse(prompts.findLast(p => p.includes('"source":"goal_review"'))!.split('\n').at(-1)!);
+  assert.equal(review.previousReceipts[0].shown.text, blocked);
+  assert.equal(review.previousReceipts[0].feedback, undefined);
+  assert.match(review.previousReceipts[0].excerpt, /装载上限仍待核实/);
+  assert.equal(review.tasks[0].receipt.final, change);
+  assert.equal(reports.length, 2);
+  assert.deepEqual(reports[0].alreadySaid, [blocked]);
+  assert.equal(reboot.view().messages.at(-1)?.text, change);
+  assert.deepEqual(store.reportHistory(job.goal, [job.id]).map(r => r.run), [view.run.id]);
+  assert.deepEqual(store.disclosures(job.goal, [job.id]).map(r => r.run), [view.run.id, first]);
+  assert.equal(calls.length, 2);
+});
+
+test('多项受阻说明只关联本轮正文实际引用的成果，不代替交付', async t => {
+  const { jobs, complete, steps, controls, root } = await parallelWork(t, 3);
+  const [a, b, c] = jobs;
+  const text = '数量已核对，包装待确认。';
+  controls.review = { verdict: 'wait', missingRequired: ['规格'] };
+  controls.write = () => JSON.stringify({text, mentions:[
+    {task:a.id, quote:'数量已核对'}, {task:b.id, quote:'包装待确认'},
+    {task:c.id, quote:'颜色已验证'}, {task:randomUUID(), quote:text},
+  ]});
+  jobs.forEach((_, i) => complete(i));
+  await steps(6);
+  const store = assistantStore(() => root);
+  const ids = jobs.map(j => j.id);
+  assert.deepEqual(new Map(store.disclosures(a.goal, ids).map(d => [d.run, d.quote])),
+    new Map([[a.run, '数量已核对'], [b.run, '包装待确认']]));
+  assert.deepEqual(store.reportHistory(a.goal, ids), []);
+});
+
+test('同轮从受阻转为核实交付，不强求已展示成果提供新短语', async t => {
+  const { app, root, input, controls, steps, views, calls } = fixture(t);
+  const store = assistantStore(() => root);
+  app.accept(input('只核对尺寸'));
+  await steps(2);
+  const first = app.view().jobs[0]!;
+  const result = '直径 12 毫米。';
+  controls.finals = { [first.run!]: result };
+  controls.review = { verdict: 'wait', missingRequired: ['核对口径'] };
+  controls.write = () => JSON.stringify({ text: result + '口径待核对。' });
+  views.get(first.conversation!).run.status = 'completed';
+  await steps(4);
+  const blocked = app.view().jobs[0]!;
+  assert.equal(blocked.phase, 'blocked');
+  assert.equal(store.reportHistory(first.goal, [first.id]).length, 0);
+  const final = '口径核对一致，原尺寸结论有效。';
+  controls.review = { verdict: 'deliver', retention: 'keep', missingRequired: [] };
+  controls.write = (data: any) => {
+    controls.last = data;
+    return final;
+  };
+  await app.control({id:first.id, version:blocked.version, action:'recheck'});
+  await steps(5);
+  assert.equal(controls.last.mode, 'result');
+  assert.equal(controls.last.tasks[0].shown.text, result + '口径待核对。');
+  assert.equal(app.view().messages.at(-1)?.text, final);
+  assert.equal(store.disclosures(first.goal, [first.id]).length, 2);
+  assert.equal(store.reportHistory(first.goal, [first.id]).length, 1);
+  assert.equal(calls.length, 1);
+});
+
 test('已有分项反馈后进入待验收：不能静默，完整交付一次', async (t) => {
   const { jobs, app, complete, steps, controls, open, goal, reviews } = await parallelWork(t);
   complete(0);
@@ -1267,6 +1369,7 @@ test('增量重写前有新输入：不再生成、不发布也不登记旧反�
   assert.equal(writes, 1);
   assert.equal(app.view().messages.at(-1)?.text, '先等等');
   assert.equal(assistantStore(() => root).get(jobs[1].id).lastReport, undefined);
+  assert.deepEqual(assistantStore(() => root).disclosures(jobs[1].goal, [jobs[1].id]), []);
 });
 
 test('旧版单项内联答复重启后只作为去重背景，不再次展开旧回报', async (t) => {
