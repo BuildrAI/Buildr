@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   byHandoff, visibleDiscussions, discussionOpening, discussionScope, discussionWorkspace, discussionActions, discussionHeaderState, taskWorkspaceNames,
+  blankDiscussionWorkspace, discussionWorkspaceKey,
   pendingCards,
   assistantInitial, sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
@@ -27,7 +28,24 @@ test('折叠助手快捷入口取前两个完整字素，不拆组合字符，�
   assert.equal(assistantInitial('  '), '助手');
 });
 
-test('讨论仅按目标完整归属预选，空选用当前助手，旧选择不可用时不得静默换空间', () => {
+test('空白讨论只沿用本助手可选的空间，清空或移除后回到助手默认', () => {
+  const profile = 'development:v2:one';
+  const workspaces = [{id: '@default'}, {id: 'first'}, {id: 'last'}];
+  const store = memoryStorage();
+  store.setItem('buildr.assistant.goal-workspace:development', 'first');
+  store.setItem(discussionWorkspaceKey(profile), 'last');
+  const open = key => blankDiscussionWorkspace(store.getItem(discussionWorkspaceKey(key)), workspaces);
+  assert.equal(open(profile), 'last');
+  assert.equal(open('development:v2:two'), undefined);
+  assert.equal(open('release:v2:one'), undefined);
+  for (const value of ['', 'removed', '@default']) {
+    store.setItem(discussionWorkspaceKey(profile), value);
+    assert.equal(discussionScope(open(profile), 'bot', workspaces), 'bot');
+  }
+  assert.equal(store.getItem('buildr.assistant.goal-workspace:development'), 'first');
+});
+
+test('气泡讨论仅按目标完整归属预选，空选用当前助手，旧选择不可用时不得静默换空间', () => {
   const workspaces = [{id: 'visible'}];
   for (const ids of [undefined, [], ['visible', 'offline']]) {
     const selection = discussionWorkspace(ids);

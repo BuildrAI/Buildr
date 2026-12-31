@@ -5,6 +5,7 @@ import { DiscussionHeader } from './DiscussionHeader';
 import { DiscussionLabel } from './DiscussionLabel';
 import { createPortal } from 'react-dom';
 import { AssistantWorkArea } from '../../../app/AssistantWorkArea';
+import { AppShellContext } from '../../../app/AppShellContext';
 import { DiscussionDialog, type DiscussionEntry } from './DiscussionDialog';
 import { atFeedBottom } from './feed-scroll';
 import { useHistoryDisclosure, useBotObserver, BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
@@ -1032,9 +1033,11 @@ function Assistant({
   const cards = pendingCards(state.jobs);
   const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
   const discussions = visibleDiscussions(state.jobs);
+  const openWorkspaceAddition = useContext(AppShellContext)?.openWorkspaceAddition;
+  const starting = viewState.discussionId === 'new';
   const { question, editQuestion, discussionFiles, addFiles, removeFile: removeDiscussionFile, chooseScope, scope,
     quote, quoteMessage, resolvingScope, scopeWarning, restoring, missingFiles, discardMissing, storageWarning,
-    clearDiscussion } = useDiscussionDraft(profile, suffix, get);
+    clearDiscussion } = useDiscussionDraft(profile, suffix, get, workspaces, starting);
   // Pass one set of handlers to all rows. A sidebar toggle must not rebuild
   // the tooltip trees for the whole loaded message history.
   const discussMessage = useCallback((event: Message) => {
@@ -1064,7 +1067,6 @@ function Assistant({
   const discussionSpaceName = resolvingScope ? '正在读取…' : !selectedSpace ? '工作空间不可用'
     : selectedSpace === botId ? '助手工作空间' : names[selectedSpace];
   const selectedDiscussion = state.jobs.find(j=>j.discussion && j.id===viewState.discussionId);
-  const starting = viewState.discussionId === 'new';
   const [draftKey, setDraftKey] = useState('');
   useEffect(() => {
     let current = true;
@@ -1525,7 +1527,7 @@ function Assistant({
               <div className="ac-location-settings">
                 <ConversationWorkspacePicker label="讨论工作空间" disabled={busy || resolvingScope}
                   workspaces={scope === botId ? [...workspaces, {id: botId, name: '助手工作空间'}] : workspaces}
-                  value={scope} onChange={chooseScope} />
+                  value={scope} onChange={chooseScope} onMenuAdd={openWorkspaceAddition} />
                 {resolvingScope && <small role="status">正在读取目标工作空间…</small>}
                 {scopeWarning && <Alert type="warning" message={scopeWarning} />}
                 {!selectedSpace && <Alert type="warning" message="原工作空间不可用，请重新选择或清空以使用助手默认工作空间。" />}

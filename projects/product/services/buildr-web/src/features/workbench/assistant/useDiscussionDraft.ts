@@ -2,10 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { changeFiles, readDraft, restoreFiles, saveDraft, type Attachment, type FileRef } from './draft';
 import type { Goal, Message } from './api';
 import type { useBot } from './BotPicker';
-import { discussionWorkspace } from './assistant-view-state';
+import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
+import { blankDiscussionWorkspace, discussionWorkspace, discussionWorkspaceKey } from './assistant-view-state';
 
-export function useDiscussionDraft(profile: string, suffix: string, get: ReturnType<typeof useBot>['get']) {
+export function useDiscussionDraft(profile: string, suffix: string, get: ReturnType<typeof useBot>['get'],
+  workspaces: readonly {id: string}[], starting: boolean) {
   const [saved] = useState(() => readDraft(profile, 'discussion'));
+  const preferenceKey = discussionWorkspaceKey(profile);
+  const [remembered, remember] = useState(() => readOptionalPreference(preferenceKey));
   const [question, editQuestion] = useState(saved.text);
   const [scope, chooseScope] = useState(typeof saved.workspace === 'string' ? saved.workspace : undefined);
   const [quote, setQuote] = useState(saved.reply);
@@ -17,6 +21,13 @@ export function useDiscussionDraft(profile: string, suffix: string, get: ReturnT
   const [volatile, setVolatile] = useState<string[]>([]);
   const [failed, setFailed] = useState(false);
   const persisted = useRef(saved.files);
+
+  // A restored draft owns its scope, including an empty or unavailable selection.
+  const blank = !question && !quote && !pendingGoal && !restoring && !discussionFiles.length && !missingFiles.length;
+  const defaultScope = blankDiscussionWorkspace(remembered, workspaces);
+  useLayoutEffect(() => {
+    if (starting && blank) chooseScope(defaultScope);
+  }, [starting, blank, defaultScope]);
 
   const quoteMessage = useCallback((message?: Message) => {
     setQuote(message && {id: message.id, summary: message.text || message.fileName || ''});
@@ -75,7 +86,12 @@ export function useDiscussionDraft(profile: string, suffix: string, get: ReturnT
   const storageWarning = failed ? '无法保存讨论草稿，刷新后可能丢失或恢复旧内容。'
     : discussionFiles.some(item => volatile.includes(item.id)) ? '部分附件仅在当前页面可用，刷新后需重新添加。' : '';
   return { question, editQuestion, quote, quoteMessage, scope, resolvingScope: !!pendingGoal, scopeWarning,
-    chooseScope: (value?: string) => { warnScope(''); chooseScope(value); },
+    chooseScope: (value?: string) => {
+      warnScope('');
+      chooseScope(value);
+      remember(value ?? null);
+      writeOptionalPreference(preferenceKey, value ?? '');
+    },
     discussionFiles, restoring, missingFiles, storageWarning, addFiles,
     removeFile: (id: string) => setFiles(prev => prev.filter(item => item.id !== id)),
     discardMissing: () => setMissing([]),

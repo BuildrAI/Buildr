@@ -13,6 +13,7 @@ import './workspace-manager.css';
 const noop = () => {};
 type Props = {
   mode: string;
+  directAdd?: boolean;
   onLeave(): void;
   onSaved(id: string, data: WorkspaceResponse): void;
 };
@@ -25,7 +26,7 @@ function status(entry: WorkspaceEntry) {
   return <Tag color="success">可用</Tag>;
 }
 
-export function WorkspaceManager({ mode, onLeave, onSaved }: Props) {
+export function WorkspaceManager({ mode, directAdd = false, onLeave, onSaved }: Props) {
   const { message: toast } = App.useApp();
   const { openAgentAction, workspaceRegistryRevision, refreshWorkspaceRegistry } = useAppShell();
   const { registry, removing, remove, refresh, refreshing, failure, message } = useWorkspaceCatalog({
@@ -35,7 +36,7 @@ export function WorkspaceManager({ mode, onLeave, onSaved }: Props) {
   const [query, setQuery] = useState('');
   const [editing, edit] = useState<string | null>(null);
   const [pending, confirm] = useState<{entry: WorkspaceEntry; observed: NonNullable<typeof registry>} | null>(null);
-  const [adding, add] = useState(false);
+  const [adding, add] = useState(directAdd);
   const [progress, report] = useState<WorkspacePreparation | null>(null);
   const list = !editing && !pending && !adding;
   useEffect(() => {
@@ -63,7 +64,7 @@ export function WorkspaceManager({ mode, onLeave, onSaved }: Props) {
       </div>}
       {failure && <Alert type="error" showIcon message={failure} action={<Button disabled={refreshing} onClick={() => void refresh()}>重新读取</Button>} />}
       {editing && <WorkspaceSettingsDrawer inline open workspaceId={editing} onClose={() => edit(null)} onSaved={onSaved} />}
-      <AddWorkspaceDialog inline open={adding} onClose={() => add(false)} onProgress={report} onSettled={value => {
+      <AddWorkspaceDialog inline open={adding} onClose={directAdd && progress?.status !== 'preparing' ? onLeave : () => add(false)} onProgress={report} onSettled={value => {
         refreshWorkspaceRegistry();
         if (value.status === 'ready') { setQuery(''); void toast.success(`已添加「${value.name}」`); }
       }} />

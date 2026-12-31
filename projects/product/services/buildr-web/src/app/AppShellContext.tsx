@@ -14,6 +14,7 @@ export type AppShellContextValue = {
   workspace: WorkspaceShellInfo | null;
   setWorkspace: (data: { workspace: { name: string }; rootPath: string }) => void;
   openWorkspaceSettings: (workspaceId: string) => void;
+  openWorkspaceAddition?: () => void;
   workspaceRegistryRevision: number;
   refreshWorkspaceRegistry: () => void;
   openAgentAction: (action?: string, context?: AgentActionContext) => void;
