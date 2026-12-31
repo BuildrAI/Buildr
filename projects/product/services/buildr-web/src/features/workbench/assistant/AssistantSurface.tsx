@@ -1666,7 +1666,6 @@ function Assistant({
       <div className="bot-workbench-body" hidden={tab !== 'goals'} role="tabpanel" aria-label="目标">
         <GoalPanel
           visible={active && panelOpen && tab === 'goals'}
-          scope={area ? currentWorkspace : null}
           jump={id => locate({ id })}
           busy={busy}
           setReferencing={setReferencing}

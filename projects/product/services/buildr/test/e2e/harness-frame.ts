@@ -836,14 +836,38 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(await page.getByText('新助手单独收到',{exact:true}).count(),0);
     assert.equal(await input.inputValue(),'');
     await input.fill('仅属于乙的草稿');
+    // Goals share one manual range across assistants; their conversation drafts stay separate.
+    await openGoals(page);
+    const selectedWorkspace = page.locator('.goal-board [data-workspace-filter][aria-pressed=true]');
+    const goalListRequest = () => page.waitForRequest(request => {
+      const target = new URL(request.url());
+      return target.pathname.startsWith('/api/v1/agent-bot-v2/instances/') &&
+        target.pathname.endsWith('/tasks') && target.searchParams.has('workspace');
+    });
+    assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), 'all');
+    await page.locator(`.goal-board [data-workspace-filter="${scope}"]`).click();
+    const clearGoals = page.locator('.goal-board').getByRole('button', {name:'清除筛选'});
+    await clearGoals.waitFor();
+    assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), scope);
     await chooseBot(firstBot);
     await page.locator('.bot-main .bot-bar b').filter({hasText:firstBot}).waitFor();
     assert.equal(await input.inputValue(),'仅属于甲的草稿');
-    await page.reload();
+    assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), scope);
+    await clearGoals.waitFor();
+    const [restoredList] = await Promise.all([goalListRequest(), page.reload()]);
+    assert.equal(new URL(restoredList.url()).searchParams.get('workspace'), scope);
     await page.locator('.bot-main .bot-bar b').filter({hasText:firstBot}).waitFor();
     assert.equal(await input.inputValue(),'仅属于甲的草稿');
+    assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), scope);
+    await page.locator('.goal-board [data-workspace-filter="unassigned"]').click();
+    await clearGoals.waitFor();
+    assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), 'unassigned');
+    const [clearedList] = await Promise.all([goalListRequest(), clearGoals.click()]);
+    assert.equal(new URL(clearedList.url()).searchParams.get('workspace'), 'all');
+    assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), 'all');
     await chooseBot(secondBot);
     await page.locator('.bot-main .bot-bar b').filter({hasText:secondBot}).waitFor();
+    assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), 'all');
     assert.equal(await input.inputValue(),'仅属于乙的草稿');
     await page.locator('#assistant-settings').click();
     await page.getByLabel('助手显示名称').fill(firstBot);
@@ -1035,6 +1059,7 @@ async function assistantJourney(url: string, scope: string) {
     await page.locator(`[data-workspace-navigation="${scope}"]:visible`).click();
     await page.waitForURL(u=>u.pathname==='/workspaces/'+scope+'/tasks');
     await page.locator('.development-tool-tab',{hasText:'软件开发'}).click();
+    assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), 'all', '外层空间不能改写隐藏的目标列表');
     await switchMode(page,'工作台');
     await page.getByRole('button',{name:'展开当前对话',exact:true}).click();
     await page.locator('.bot-discussion-bar').waitFor();

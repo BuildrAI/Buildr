@@ -9,6 +9,7 @@ import { RightOutlined, RobotOutlined, PlusOutlined, ExclamationCircleOutlined }
 import './bot-list.css';
 import { api } from '../../../api';
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
+import { normalizeWorkbenchWorkspaceFilter } from '../development-workbench-workspace-filter';
 import { assistantClient, type Job, problem } from './api';
 import { assistantScope, instancesPath, validInstance } from './instance';
 
@@ -28,6 +29,8 @@ type Directory = {
 };
 const DirectoryContext = createContext<Directory | null>(null);
 type Context = ReturnType<typeof assistantClient> & {
+  goalWorkspace: string;
+  selectGoalWorkspace(workspace: string): void;
   select(id: string, task?: string, entry?: DiscussionEntry): void;
   switching: boolean;
   target?: string;
@@ -46,6 +49,14 @@ function profile() {
     : document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content') || 'local';
 }
 export function BotProvider({ children }: { children: ReactNode }) {
+  // Keep the list filter above the assistant-keyed subtree, even without browser storage.
+  const goalWorkspaceKey = 'buildr.assistant.goal-workspace:' + profile();
+  const [goalWorkspace, setGoalWorkspace] = useState(() =>
+    normalizeWorkbenchWorkspaceFilter(readOptionalPreference(goalWorkspaceKey)));
+  function selectGoalWorkspace(workspace: string) {
+    setGoalWorkspace(workspace);
+    writeOptionalPreference(goalWorkspaceKey, workspace);
+  }
   const [dialog, setDialog] = useState<DiscussionEntry>();
   const [discussions, setDiscussions] = useState<Discussions>({});
   const [choices, remember] = useState(() => new Map<string, boolean>());
@@ -94,7 +105,7 @@ export function BotProvider({ children }: { children: ReactNode }) {
   );
   return (
     <DirectoryContext.Provider value={{ disclosure, discussions, setDiscussions, ids, setIds, blocked, setBlocked, dots, observe, reading, setReading }}>
-      <BotContext.Provider value={{ ...context, dialog, setDialog }} key={current.id}>
+      <BotContext.Provider value={{ ...context, dialog, setDialog, goalWorkspace, selectGoalWorkspace }} key={current.id}>
         {children}
       </BotContext.Provider>
     </DirectoryContext.Provider>

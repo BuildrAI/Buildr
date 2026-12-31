@@ -44,7 +44,6 @@ function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
 }
 
 type Props = {
-  scope: string | null;
   visible: boolean;
   jump(id: string): void;
   busy: boolean;
@@ -72,11 +71,9 @@ const time = (at: string | number) =>
     hour12: false,
   });
 export function GoalPanel(props: Props) {
-  const {endpoint,get,post}=useBot();
+  const { endpoint, get, post, goalWorkspace: workspace, selectGoalWorkspace } = useBot();
   const { id, inspect, jobs, messages, workspaces, focus, open, target, onUpdated } = props;
-  const scope = props.scope || 'all';
-  const [workspace, setWorkspace] = useState(scope),
-    [q, query] = useState(''),
+  const [q, query] = useState(''),
     [status, filter] = useState<'live' | 'delivered' | 'review' | 'todo' | 'closed'>('live');
   const [fetchedPage, show] = useState<WorkList>(),
     [cursor, more] = useState(''),
@@ -86,11 +83,9 @@ export function GoalPanel(props: Props) {
   // a cursor reset must not move the trigger while the user picks a session.
   const [peek, setPeek] = useState<{ id: string; page: WorkList; count: number; revision: string }>();
   const page = peek?.page ?? fetchedPage;
-  // A top-level scope change updates the next list, not the identity of an open goal or draft.
-  const [lastScope, rememberScope] = useState(scope);
-  if (lastScope !== scope) {
-    rememberScope(scope);
-    setWorkspace(scope);
+  function chooseWorkspace(value: string) {
+    if (value === workspace) return;
+    selectGoalWorkspace(value);
     more('');
     show(undefined);
     setPeek(undefined);
@@ -116,7 +111,7 @@ export function GoalPanel(props: Props) {
     more('');
     query('');
     filter('live');
-    setWorkspace('all');
+    chooseWorkspace('all');
   };
   useEffect(() => {
     if (id) show(undefined);
@@ -256,10 +251,7 @@ export function GoalPanel(props: Props) {
             registered={workspaces}
             workspace={workspace}
             facets={page?.facets}
-            onChange={(value) => {
-              setWorkspace(value);
-              more('');
-            }}
+            onChange={chooseWorkspace}
           />
           <div className="goal-status-bar">
           <TaskStatusTabs
