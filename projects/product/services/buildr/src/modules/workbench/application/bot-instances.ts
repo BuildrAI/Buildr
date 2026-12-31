@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { workTaskError, workTaskId } from './development-workbench.ts';
 import type { createBotV2 } from './bot-v2.ts';
-import { assistantStore } from '../persistence/assistant-store.ts';
+import { assistantStore, type AssistantStore } from '../persistence/assistant-store.ts';
 import type { Goals } from './assistant-contract.ts';
 
 export type Bot = { assistant: ReturnType<typeof createBotV2>; goals: Goals };
@@ -56,7 +56,7 @@ export function botInstances(dataRoot: () => string, build: (root: () => string,
     list,
     workspace(id:string) { return list().includes(id) ? botWorkspace(locate(id)) : undefined; },
     discussions(ids: string[]) {
-      const entries: Record<string, {id:string; title:string}[]> = {};
+      const entries: Record<string, ReturnType<AssistantStore['discussionEntries']>> = {};
       for (const id of ids) {
         try {
           entries[id] = assistantStore(() => locate(id)).discussionEntries();

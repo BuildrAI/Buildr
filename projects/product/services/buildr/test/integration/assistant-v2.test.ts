@@ -1370,7 +1370,7 @@ for (const allowed of [true, false]) test(`V2 静置归档后仅保留当前可�
   assert.equal(f.store.jobs().length,1);
 });
 
-test('侧栏隔离各助手，只列出所有未归档讨论的标识和标题', t => {
+test('侧栏隔离各助手，可见讨论只返回标识、标题和交办布尔状态', t => {
   const {root,bots} = setup(t);
   const f = decisionFixture(t), a = randomUUID(), b = randomUUID();
   bots.create(a); bots.create(b);
@@ -1381,8 +1381,9 @@ test('侧栏隔离各助手，只列出所有未归档讨论的标识和标题',
   store.save({...receiptFor(f,1).job, discussion:{}, archived:true});
   const expected = Array.from({length:6}, (_,i) => {
     const {job} = receiptFor(f,i+2);
-    store.save({...job, discussion:{}});
-    return {id:job.id,title:job.title};
+    const handedOff = i % 2 === 0;
+    store.save({...job, discussion:handedOff ? {handedOff:randomUUID()} : {}});
+    return {id:job.id, title:job.title, handedOff};
   });
   assert.deepEqual(bots.discussions([a,b]), {[a]:expected.reverse(), [b]:[]});
 });

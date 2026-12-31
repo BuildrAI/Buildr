@@ -1,7 +1,7 @@
 import { DiscussionActions } from './DiscussionActions';
 import type { DiscussionEntry } from './DiscussionDialog';
 import { DiscussionLabel } from './DiscussionLabel';
-import { assistantInitial, sidebarDisclosure } from './assistant-view-state';
+import { assistantInitial, byHandoff, type DiscussionRow, sidebarDisclosure } from './assistant-view-state';
 import { advance, type Progress } from './bot-unread';
 import { useCallback, createContext, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App, Button, Input, Modal } from 'antd';
@@ -13,7 +13,7 @@ import { normalizeWorkbenchWorkspaceFilter } from '../development-workbench-work
 import { assistantClient, type Job, problem } from './api';
 import { assistantScope, instancesPath, validInstance } from './instance';
 
-type Discussions = Record<string, {id: string; title: string}[]>;
+type Discussions = Record<string, DiscussionRow[]>;
 type Directory = {
   disclosure: (section: string) => {expanded: boolean; toggle(): void};
   discussions: Discussions;
@@ -144,7 +144,7 @@ export function BotPicker({
 }: {
   compact?: boolean;
   selected?: string;
-  currentDiscussions?: Job[];
+  currentDiscussions?: (DiscussionRow & {job: Job})[];
   onArchived(id: string): void;
   navigate: (task?: string) => void;
   active: boolean;
@@ -285,7 +285,7 @@ export function BotPicker({
       <div className="bot-directory-rows">
         {rows.map(({ key, title, since }) => {
           const live = key === id ? currentDiscussions : undefined;
-          const items = live ?? discussions[key] ?? [];
+          const items: (DiscussionRow & {job?: Job})[] = live ?? [...(discussions[key] ?? [])].sort(byHandoff);
           const client = key === id ? bot : assistantClient(assistantScope(profile(), key));
           const {expanded, toggle} = disclosure('bot:' + key);
           const currentTask = active && key === id && expanded ? selected : undefined;
@@ -317,13 +317,13 @@ export function BotPicker({
             <RightOutlined rotate={expanded ? 90 : 0}/>
           </button>
           </div>
-          {expanded && items.map((item, index) => <div key={item.id} className="bot-directory-discussion-row">
+          {expanded && items.map(item => <div key={item.id} className="bot-directory-discussion-row">
             <button type="button" className="ac-pinned-surface bot-directory-child bot-directory-discussion" title={item.title}
               aria-pressed={currentTask === item.id} disabled={busy || blocked}
               onClick={() => enter(key, item.id)}>
-              <DiscussionLabel title={item.title} />
+              <DiscussionLabel title={item.title} handedOff={item.handedOff} />
             </button>
-            <DiscussionActions client={client} item={item} job={live?.[index]}
+            <DiscussionActions client={client} item={item} job={item.job}
               busy={busy || blocked} start={entry => enter(key, item.id, entry)}
               archived={() => {
                 if (key === id) onArchived(item.id);

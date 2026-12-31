@@ -828,10 +828,12 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     // Only execution assignments participate in planning, receipt review and delivery.
     jobs: () => use(false, db => jobs(db).filter(job => !job.discussion)),
     discussionEntries: () => use(false, db => db.prepare(`
-      SELECT id, json_extract(body,'$.title') AS title FROM jobs
-      WHERE json_type(body,'$.discussion')='object' AND json_extract(body,'$.archived') IS NOT 1
+      SELECT id, json_extract(body,'$.title') AS title,
+             length(json_extract(body,'$.discussion.handedOff')) > 0 AS handedOff
+      FROM jobs WHERE json_type(body,'$.discussion')='object'
+        AND json_extract(body,'$.archived') IS NOT 1 AND json_extract(body,'$.cancelled') IS NOT 1
       ORDER BY json_extract(body,'$.updated') DESC, rowid DESC
-    `).all().map(({id,title}) => ({id:String(id), title:String(title)}))),
+    `).all().map(({id,title,handedOff}) => ({id:String(id), title:String(title), handedOff:!!handedOff}))),
     managedJobs: () => use(false, jobs),
     bindings: () =>
       use(false, (db) =>

@@ -18,7 +18,11 @@
   font-size: inherit;
   margin: 0;
 }
-.bot-discussion-label > span:last-child {
+.bot-discussion-label > .bot-discussion-sent {
+  font-size: var(--icon-size-label);
+  color: var(--soft-primary);
+}
+.bot-discussion-label-text {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -59,8 +63,8 @@
   padding: 6px;
 }
 .bot-discussion-menu.ant-dropdown-menu {
-  width: min(265px, 90vw);
-  max-height: 60vh;
+  width: min(360px, 92vw);
+  max-height: min(68vh, 540px);
   overflow-y: auto;
 }
 

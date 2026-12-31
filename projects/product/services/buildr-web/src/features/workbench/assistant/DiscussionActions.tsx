@@ -8,7 +8,7 @@ import { discussionKey } from './operations';
 
 type Client = ReturnType<typeof assistantClient>;
 
-// The directory lists only ids and titles. Resolve inactive rows on demand,
+// The directory omits control state. Resolve inactive rows on demand,
 // through their own instance, without switching the current conversation.
 export function DiscussionActions({ client, item, job, busy, start, archived, dismiss, offsetY }: {
   client: Client;

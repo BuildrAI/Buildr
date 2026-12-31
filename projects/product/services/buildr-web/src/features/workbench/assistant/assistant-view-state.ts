@@ -164,6 +164,19 @@ export function reconcileRestoredTaskSelection(
   };
 }
 
+export type DiscussionRow = { id: string; title: string; handedOff?: boolean };
+
+// Directory snapshots already arrive newest first. Keep that order within each group.
+export function byHandoff(a: DiscussionRow, b: DiscussionRow) {
+  return Number(!!a.handedOff) - Number(!!b.handedOff);
+}
+
+export function visibleDiscussions(jobs: Job[]) {
+  return jobs.filter(job => job.discussion && !job.archived && !job.cancelled)
+    .map(job => ({ id:job.id, title:job.title, handedOff:!!job.discussion?.handedOff, job }))
+    .sort((a, b) => byHandoff(a, b) || b.job.updated - a.job.updated);
+}
+
 // Use the committed handoff message, not goal membership alone. A discussion
 // can be archived or in a different workspace from its execution sessions.
 export function discussionTaskIds(jobs: Job[]) {

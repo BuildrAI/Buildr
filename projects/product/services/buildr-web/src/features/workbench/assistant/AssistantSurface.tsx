@@ -71,7 +71,7 @@ import { GoalPanel } from './GoalPanel';
 import { TaskHeading, TaskSessions, TaskSource } from './TaskSessions';
 import {
   ASSISTANT_DEFAULT_RATIO,
-  discussionOpening, discussionScope, discussionTaskIds,
+  discussionOpening, discussionScope, discussionTaskIds, visibleDiscussions,
   pendingCards, sidebarSelection, taskWorkspaceNames,
   taskNote,
   assistantRatioStorageKey,
@@ -212,9 +212,6 @@ function ModelChoice({
 
 const empty: State = { jobs: [], messages: [], earlier: false, pending: 0 };
 type HostContext = ReturnType<typeof useAgentConversations>;
-function visibleDiscussions(jobs: State['jobs']) {
-  return jobs.filter(j => j.discussion && !j.archived && !j.cancelled).sort((a,b) => b.updated - a.updated);
-}
 
 export function useAssistantSurface(
   workspaces: Workspace[],
@@ -1092,23 +1089,19 @@ function Assistant({
     if (discussion.initial===text && value===text && !files.length && !material && !reply && !goal) draft('');
     returnToChat();
   });
-  const history = state.jobs.filter(j=>j.discussion && j.archived);
   const [menuOpen, setMenuOpen] = useState(false);
   const discussionMenu = [
     { key: 'new', label: <DiscussionLabel />, onClick: () => updateViewState(prev=>({...prev,discussionId:'new'})) },
-    ...(discussions.length || history.length ? [{ type: 'divider' as const }] : []),
+    ...(discussions.length ? [{ type: 'divider' as const }] : []),
     ...discussions.map(item => ({
       key: item.id,
-      onClick: () => openTask(item),
+      onClick: () => openTask(item.job),
       label: <div className="bot-discussion-option">
-        <DiscussionLabel title={item.title} />
-        <DiscussionActions client={bot} item={item} job={item} busy={busy} dismiss={() => setMenuOpen(false)}
+        <DiscussionLabel title={item.title} handedOff={item.handedOff} />
+        <DiscussionActions client={bot} item={item} job={item.job} busy={busy} dismiss={() => setMenuOpen(false)}
           start={entry => startDiscussion({...entry, initial:text})} archived={() => void refresh()} />
       </div>,
     })),
-    ...(history.length ? [{key:'history',label:'已归档讨论',children:history.map(item=>({
-      key:'history-'+item.id,label:item.title.slice(0,26),onClick:()=>openTask(item),
-    }))}] : []),
   ];
   const pending = outbox.items.filter(item => !events.some(event => event.id === item.id));
   const mainHeader = (

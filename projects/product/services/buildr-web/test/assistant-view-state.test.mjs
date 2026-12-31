@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  discussionOpening, discussionScope, discussionWorkspace, discussionActions, discussionHeaderState, discussionTaskIds, taskWorkspaceNames,
+  byHandoff, visibleDiscussions, discussionOpening, discussionScope, discussionWorkspace, discussionActions, discussionHeaderState, discussionTaskIds, taskWorkspaceNames,
   pendingCards,
   assistantInitial, sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
@@ -299,6 +299,19 @@ test('discussion opening keeps the entire question before the guidance', () => {
   }
 });
 
+
+test('讨论按真实交办分组，目录和当前助手同序，保留同组更新时间及原始操作对象', () => {
+  const row = (id, updated, handedOff) => ({id, title:id, updated, discussion:{handedOff}});
+  const jobs = [row('old', 1), row('done', 6, 'message'), row('new', 4), row('before', 3, 'other'),
+    {...row('archived', 9, 'old'), archived:true}, {...row('gone', 7), cancelled:true}, {id:'task',updated:10}];
+  const rows = visibleDiscussions(jobs);
+  assert.deepEqual(rows.map(row => row.id), ['new','old','done','before']);
+  assert.deepEqual(rows.map(row => row.handedOff), [false,false,true,true]);
+  assert.equal(rows[2].job, jobs[1]);
+  const directory = [{id:'done',handedOff:true}, {id:'new',handedOff:false}, {id:'before',handedOff:true}, {id:'old'}];
+  assert.deepEqual(directory.sort(byHandoff).map(row=>row.id), rows.map(row=>row.id));
+  assert.deepEqual(visibleDiscussions(jobs.slice(4)), []);
+});
 
 test('任务列表按可见状态稳定排序，目标浮窗、归档、原快照保持建立顺序', () => {
   const rows = ['delivered', 'blocked', 'running', 'paused', 'checking', 'queued', 'cancelled', 'waiting', 'restored']

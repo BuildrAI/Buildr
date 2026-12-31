@@ -4907,7 +4907,7 @@ test('深度讨论：目录与窗口同步迟到的主题，不展示首句、�
   const store = assistantStore(() => root);
   function check(title: string) {
     assert.equal(job().title, title);
-    assert.deepEqual(store.discussionEntries(), [{id:job().id, title}]);
+    assert.deepEqual(store.discussionEntries(), [{id:job().id, title, handedOff:false}]);
   }
   check('深度讨论');
   finish();
@@ -5159,7 +5159,8 @@ test('深度讨论：过期目标不交办，同一问题重新打开保持已�
 });
 
 test('深度讨论：交办后随目标封存，但不算作执行回执或第二项成果', async t => {
-  const {app, finish, request, steps, job, goals, calls, views, controls, action, thread} = await discussionFixture(t,true);
+  const {root, app, finish, request, steps, job, goals, calls, views, controls, action, thread} = await discussionFixture(t,true);
+  const store = assistantStore(() => root);
   finish();
   await steps(2);
   const goal = job().goal;
@@ -5168,6 +5169,7 @@ test('深度讨论：交办后随目标封存，但不算作执行回执或第�
   controls.actions = [{...action(), goal}];
   await app.discuss(request('handoff', '核对书签后归档'));
   await steps(4);
+  assert.deepEqual(store.discussionEntries(), [{id:job().id, title:job().title, handedOff:true}]);
   const worker = app.view().jobs.find(j => !j.discussion)!;
   const result = views.get(worker.conversation!);
   result.run.status = 'completed';
@@ -5177,6 +5179,7 @@ test('深度讨论：交办后随目标封存，但不算作执行回执或第�
   await steps(7);
   assert.equal(goals.read(goal).status, 'completed', JSON.stringify(app.view().messages));
   assert.ok(job().archived && job().sealed && thread.hidden && thread.archived);
+  assert.deepEqual(store.discussionEntries(), []);
   assert.equal(job().goal, worker.goal);
   assert.ok(worker.sources.includes(job().discussion!.handedOff!));
   assert.equal(app.view().jobs.find(j => j.id === job().id)?.goalTitle, goals.read(goal).title);
