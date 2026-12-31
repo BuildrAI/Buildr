@@ -686,9 +686,13 @@ test('queue-only conversation stop publishes its committed cancellation and pres
 test('Harness system prompt has durable defaults, optimistic concurrency and validated HTTP/IPC settings',async t=>{
   const native=fake(),f=fixture([native.executor]);t.after(()=>f.close());
   const before=f.service.systemPrompt.read();
-  assert.equal(before.enabled,true);assert.ok(before.text.trim(),'the default system prompt is non-empty');
+  assert.equal(before.enabled,true);
+  assert.equal(before.text,'');
+  assert.equal(before.defaultText,'');
   assert.equal(fs.existsSync(path.join(f.options.dataRoot,'agent-service/system-prompt.json')),false,'reading defaults does not write');
   const saved=f.service.systemPrompt.save({expectedRevision:before.revision,enabled:true,text:'Use concise replies. {{literal}}'});
+  assert.equal(saved.text,'Use concise replies. {{literal}}');
+  assert.equal(saved.defaultText,'');
   assert.notEqual(saved.revision,before.revision);
   assert.throws(()=>f.service.systemPrompt.save({expectedRevision:before.revision,enabled:false,text:'stale'}),{code:'agent_revision_conflict'});
   assert.deepEqual(await dispatchOperation(f.service,'systemPrompt.read',[]),saved);
@@ -701,6 +705,13 @@ test('Harness system prompt has durable defaults, optimistic concurrency and val
   const read=await http.handleTopLevel(context);assert.equal(read.status,200);assert.deepEqual(read.body,saved);assert.equal(reads,1);
   const changed=await http.handleTopLevel({...context,request:{method:'POST'},readJsonBody:async()=>({expectedRevision:saved.revision,enabled:false,text:saved.text})});
   assert.equal(changed.body.enabled,false);assert.equal(writes,1);
+  const settings=new HarnessSystemPromptSettings(f.options.dataRoot);
+  const disabled=settings.read();
+  assert.equal(disabled.enabled,false);
+  assert.equal(disabled.text,saved.text);
+  assert.equal(disabled.defaultText,'');
+  settings.save({expectedRevision:disabled.revision,enabled:true,text:disabled.defaultText});
+  assert.deepEqual(settings.read(),before);
 });
 
 for (const provider of ['claude-code','qoder','qoder-cn','dsh','antigravity','codex']) {

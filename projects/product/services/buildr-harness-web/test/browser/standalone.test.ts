@@ -510,19 +510,20 @@ test('standalone production UI sends through real source HTTP, isolates two draf
       }
     };
     const promptSaves:Array<unknown>=[];a.on('response',response=>{if(response.url().endsWith('/system-prompt')&&response.request().method()!=='GET')promptSaves.push({status:response.status(),input:response.request().postDataJSON()});});
-    await until(()=>promptText.inputValue(),value=>value.includes('简洁'),'system prompt default loaded');
+    await until(()=>promptText.isEditable(),value=>value,'system prompt default loaded');
+    assert.equal(await promptText.inputValue(),'');
     await promptText.fill('浏览器验收：简洁表达，不省略风险。');
     await savePrompt();
     await a.getByText('已保存，下一轮应用',{exact:true}).waitFor();
     assert.equal((await client.operations.systemPrompt.read()).text,'浏览器验收：简洁表达，不省略风险。');
     await a.getByRole('switch',{name:'启用 Buildr Harness 系统提示词',exact:true}).click();
     await savePrompt();
-    await until(()=>client.operations.systemPrompt.read(),value=>!value.enabled,'system prompt disabled');
+    const disabledPrompt=await until(()=>client.operations.systemPrompt.read(),value=>!value.enabled,'system prompt disabled');
     await a.getByRole('button',{name:'恢复默认内容',exact:true}).click();
-    const defaultPrompt=(await client.operations.systemPrompt.read()).defaultText;
-    await until(()=>promptText.inputValue(),value=>value===defaultPrompt,'default prompt editor restored');
+    await until(()=>promptText.inputValue(),value=>value==='','default prompt editor restored');
+    assert.deepEqual(await client.operations.systemPrompt.read(),disabledPrompt,'restoring the editor does not save');
     await savePrompt();
-    try {await until(()=>client.operations.systemPrompt.read(),value=>value.enabled&&value.text===value.defaultText,'system prompt restored');} catch(error) {t.diagnostic(JSON.stringify({saved:await client.operations.systemPrompt.read(),requests:promptSaves,ui:await a.locator('section[aria-label="Buildr Harness 系统提示词"]').innerText()}));throw error;}
+    try {await until(()=>client.operations.systemPrompt.read(),value=>value.enabled&&value.text===''&&value.defaultText==='','system prompt restored');} catch(error) {t.diagnostic(JSON.stringify({saved:await client.operations.systemPrompt.read(),requests:promptSaves,ui:await a.locator('section[aria-label="Buildr Harness 系统提示词"]').innerText()}));throw error;}
     await a.locator('#agent-focus-settings .ac-focus-settings-nav').getByRole('button', {name: '程序接入', exact: true}).click();
     const newAccess = a.getByRole('button', {name: '新建接入', exact: true});
     await until(() => newAccess.isEnabled(), value => value, 'programmatic settings discovery');

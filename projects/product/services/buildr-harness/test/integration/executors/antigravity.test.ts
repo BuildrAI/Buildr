@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import type { ExecutorEvent } from '../../../src/contracts.ts';
 import { ExecutorInputRejected } from '../../../src/contracts.ts';
 import { AgentServiceError } from '../../../src/domain/agent-state.ts';
-import { interactionPolicy } from '../../../src/domain/interaction-policy.ts';
+import { coreInteractionPolicy, interactionPolicy } from '../../../src/domain/interaction-policy.ts';
 import { createHarness } from '../../support/antigravity-harness.ts';
 
 test('Antigravity accepts device-only fingerprint drift but still rejects a changed executable', async t => {
@@ -137,15 +137,13 @@ test('3.1 & 3.2: interaction policy injection, policy change handling, model/eff
   const h = await createHarness(t);
   const rt = await h.openRuntime();
 
-  // 1. Create context injects unified Buildr interaction policy + system prompt without adapter-specific overrides.
+  // 1. With no custom prompt, only the shared work instructions are appended.
   const ctx = await rt.createContext({ cwd: h.cwd, permissionMode: 'full-access' });
   const sessionsLog1 = await h.readFixtureJsonl('fixture-sessions.jsonl');
   const createdEntry = sessionsLog1.find(row => row.method === 'session/new' && row.sessionId === ctx.id);
   assert.ok(createdEntry);
   assert.equal(createdEntry.skipPermissions, true);
-  assert.match(String(createdEntry.appendPrompt), /开始每一段工具执行前/);
-  assert.match(String(createdEntry.appendPrompt), /简体中文/);
-  assert.equal(createdEntry.appendPrompt, interactionPolicy.instructions);
+  assert.equal(createdEntry.appendPrompt, coreInteractionPolicy.instructions);
 
   // 2. Run first turn in full-access: tool executes WITHOUT approval prompt.
   const fullAccessEvents: ExecutorEvent[] = [];

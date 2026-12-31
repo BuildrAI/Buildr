@@ -39,22 +39,24 @@ test('DSH registers the common instruction as an additional native section, not 
 });
 
 import {coreInteractionPolicy,defaultSystemPrompt,composeInteractionPolicy} from '../../src/domain/interaction-policy.ts';
-import {DEFAULT_SYSTEM_PROMPT_TEXT} from '../../src/domain/system-prompt.ts';
 import {createClaudeExecutor} from '../../src/executors/claude/index.ts';
 import {createQoderCnExecutor} from '../../src/executors/qoder-cn/index.ts';
 import {createAntigravityExecutor} from '../../src/executors/antigravity/index.ts';
 
-test('the default editable prompt appends without replacing the core or losing completeness requirements',()=>{
-  assert.ok(interactionPolicy.instructions.startsWith(coreInteractionPolicy.instructions));
-  assert.equal(interactionPolicy.instructions.split(DEFAULT_SYSTEM_PROMPT_TEXT).length,2);
-  assert.match(DEFAULT_SYSTEM_PROMPT_TEXT,/回复、进展和文档默认用简体中文/);
-  assert.match(DEFAULT_SYSTEM_PROMPT_TEXT,/内部排查与推演不发成可见消息/);
-  assert.match(DEFAULT_SYSTEM_PROMPT_TEXT,/阶段变化时简短说明[^。\n]*不逐步播报操作/);
-  assert.match(DEFAULT_SYSTEM_PROMPT_TEXT,/不罗列文件路径[^。\n]*必需的链接与操作信息照常提供[^。\n]*保持准确/);
-  assert.match(DEFAULT_SYSTEM_PROMPT_TEXT,/简洁只约束表达[^。\n]*重要风险、失败、不确定性和待决定事项须如实讲清影响/);
-  assert.equal(composeInteractionPolicy(coreInteractionPolicy,{...defaultSystemPrompt,enabled:false}).instructions,coreInteractionPolicy.instructions);
-  const literal='Literal {{cwd}} and <instructions> remain user-authored text';
-  assert.ok(composeInteractionPolicy(coreInteractionPolicy,{...defaultSystemPrompt,text:literal}).instructions.endsWith(literal));
+test('the empty default adds nothing to the core interaction and reporting requirements', () => {
+  assert.equal(defaultSystemPrompt.text, '');
+  assert.equal(defaultSystemPrompt.defaultText, '');
+  assert.equal(interactionPolicy.instructions, coreInteractionPolicy.instructions);
+  assert.match(interactionPolicy.instructions, /核对本轮所有有效要求的真实结果[^。\n]*重要风险[^。\n]*未完成或未确认事项和原因/);
+});
+
+test('only enabled custom text is appended, verbatim and once', () => {
+  const text = 'Literal {{cwd}} and <instructions> remain user-authored text';
+  const prompt = { ...defaultSystemPrompt, text };
+  assert.equal(composeInteractionPolicy(coreInteractionPolicy, prompt).instructions,
+    `${coreInteractionPolicy.instructions}\n\n# Buildr Harness 系统提示词\n${text}`);
+  assert.equal(composeInteractionPolicy(coreInteractionPolicy, { ...prompt, enabled: false }).instructions,
+    coreInteractionPolicy.instructions);
 });
 
 test('all six built-in adapters declare native append support; handshake may narrow runtime support',()=>{
