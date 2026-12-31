@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { CopyOutlined, CommentOutlined, BulbOutlined, AimOutlined } from '@ant-design/icons';
 import { App, Tooltip } from 'antd';
 import {useBot} from './BotPicker';
@@ -73,7 +74,7 @@ async function copy(get:Get, source: Message, message: ReturnType<typeof App.use
     message.warning('仅复制了文字和文件名，未复制附件');
   }
 }
-export function BubbleActions({
+export const BubbleActions = memo(function BubbleActions({
   item,
   disabled,
   reply,
@@ -82,9 +83,9 @@ export function BubbleActions({
 }: {
   item: Message;
   disabled: boolean;
-  reply: (summary: string) => void;
-  discuss: () => void;
-  inspect: () => void;
+  reply: (id: string, summary: string) => void;
+  discuss: (item: Message) => void;
+  inspect: (goal?: string) => void;
 }) {
   const {get}=useBot();
   const { message } = App.useApp();
@@ -99,23 +100,23 @@ export function BubbleActions({
       <Tooltip title="引用" trigger={['hover', 'focus']}>
         <button type="button" className="bubble-tool" aria-label="引用消息" disabled={disabled} onClick={(e) => {
           const body = e.currentTarget.closest('.bubble-row')?.querySelector<HTMLElement>('.bubble-content');
-          reply((body?.innerText || item.text || item.fileName || '').replace(/\s+/g, ' ').trim());
+          reply(item.id, (body?.innerText || item.text || item.fileName || '').replace(/\s+/g, ' ').trim());
         }}>
           <CommentOutlined />
         </button>
       </Tooltip>
       <Tooltip title="讨论" trigger={['hover', 'focus']}>
-        <button type="button" className="bubble-tool" aria-label="讨论" disabled={disabled} onClick={discuss}>
+        <button type="button" className="bubble-tool" aria-label="讨论" disabled={disabled} onClick={() => discuss(item)}>
           <BulbOutlined />
         </button>
       </Tooltip>
       {item.goal && item.goalTitle && (
         <Tooltip title={item.goalTitle} trigger={['hover', 'focus']}>
-          <button type="button" className="bubble-tool bubble-goal" aria-label={`所属目标：${item.goalTitle}`} onClick={inspect}>
+          <button type="button" className="bubble-tool bubble-goal" aria-label={`所属目标：${item.goalTitle}`} onClick={() => inspect(item.goal)}>
             <AimOutlined />
           </button>
         </Tooltip>
       )}
     </footer>
   );
-}
+});

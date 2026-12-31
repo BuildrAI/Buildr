@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { changeFiles, readDraft, restoreFiles, saveDraft, type Attachment, type FileRef } from './draft';
 import type { Goal, Message } from './api';
 import type { useBot } from './BotPicker';
@@ -18,12 +18,12 @@ export function useDiscussionDraft(profile: string, suffix: string, get: ReturnT
   const [failed, setFailed] = useState(false);
   const persisted = useRef(saved.files);
 
-  function quoteMessage(message?: Message) {
+  const quoteMessage = useCallback((message?: Message) => {
     setQuote(message && {id: message.id, summary: message.text || message.fileName || ''});
     warnScope('');
     setPendingGoal(message?.goal);
     if (message) chooseScope(undefined);
-  }
+  }, []);
 
   useEffect(() => {
     if (!pendingGoal) return;

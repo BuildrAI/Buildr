@@ -9,7 +9,7 @@ const facade = source => ({ url: 'data:text/javascript,' + encodeURIComponent(so
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier.endsWith('.css')) return facade('export default {};');
-    if (context.parentURL?.endsWith('/AgentConversationsContext.tsx')) {
+    if (context.parentURL?.endsWith('/AgentConversationsContext.tsx') || context.parentURL?.endsWith('/lib/reload-view.ts')) {
       if (specifier === 'react-router-dom') return facade('export const useLocation = () => window.location;');
       if (specifier === 'react/jsx-runtime') {
         return facade('export const jsx = (type, props) => typeof type === "function" ? type(props) : { type, props }; export const jsxs = jsx; export const Fragment = Symbol.for("react.fragment");');
@@ -108,6 +108,7 @@ function mountContext() {
   const refSlots = [];
   let stateCursor = 0;
   let refCursor = 0;
+  let updates = 0;
   activeHarness = {
     useRef(initial) {
       const index = refCursor++;
@@ -117,7 +118,9 @@ function mountContext() {
       const index = stateCursor++;
       if (!(index in stateSlots)) stateSlots[index] = typeof initial === 'function' ? initial() : initial;
       const setter = next => {
-        stateSlots[index] = typeof next === 'function' ? next(stateSlots[index]) : next;
+        const value = typeof next === 'function' ? next(stateSlots[index]) : next;
+        if (!Object.is(value, stateSlots[index])) updates++;
+        stateSlots[index] = value;
       };
       return [stateSlots[index], setter];
     },
@@ -127,8 +130,27 @@ function mountContext() {
     refCursor = 0;
     return AgentConversationsProvider({ children: null });
   };
-  return { render };
+  return { render, updates: () => updates };
 }
+
+test('侧栏开合只保存视图，不触发宿主更新，切换模式仍可恢复', () => withBrowserGlobals(() => {
+  const { render, updates } = mountContext();
+  render().setFull(true);
+  for (const view of ['history', 'conversation']) {
+    const agent = render();
+    const before = updates();
+    agent.setView(view);
+    assert.equal(updates(), before);
+    assert.equal(JSON.parse(mockStorage.getItem('buildr.harness-panel-session:local')).view, view);
+    agent.setFull(false);
+    const workbench = render();
+    assert.equal(workbench.viewRef.current, 'conversation');
+    workbench.restoreAgentMode();
+    const restored = render();
+    assert.equal(restored.full, true);
+    assert.equal(restored.viewRef.current, view);
+  }
+}));
 
 test('startTextConversation 仅在启动成功或需核对恢复时才展开对话侧栏，不可用时不误展开', () => withBrowserGlobals(async () => {
   const { render } = mountContext();

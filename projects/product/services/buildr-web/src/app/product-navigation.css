@@ -44,7 +44,8 @@
 .development-settings-page .ac-focus-settings-nav { box-sizing: border-box; }
 @media (prefers-reduced-motion: no-preference) {
   .ac-navigation-track[data-moving] { transition: width var(--nav-motion); }
-  .has-product-navigation.is-workbench:has(.ac-navigation-track[data-moving]) .development-conversation-slot :is(.bot-bar:not(.bot-workbench-header), .ac-conversation-view > .ac-thread-header) {
+  /* Keep :has() on the sidebar, not the shell containing the entire transcript. */
+  .has-product-navigation.is-workbench > .development-sidebar:has(.ac-navigation-track[data-moving]) + .development-shell-body .development-conversation-slot :is(.bot-bar:not(.bot-workbench-header), .ac-conversation-view > .ac-thread-header) {
     transition: margin-inline-start var(--nav-motion);
   }
 }
@@ -79,31 +80,29 @@
 .has-product-navigation.is-workbench > .development-topbar .preview-identity:not(.hidden) { display: flex; padding-inline: 3px; }
 /* A later native drag rectangle wins over an earlier no-drag rectangle
    regardless of z-index. Start the chat header AFTER the window tools. */
-.has-product-navigation:has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) {
-  --nav-title-inset: max(0px, var(--window-tools) - var(--nav-rail));
-}
-.app-shell.has-product-navigation.is-workbench:not(.is-managing):has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) > .development-topbar {
+.app-shell.has-product-navigation.is-workbench:not(.is-managing) > .development-topbar:has(~ .development-sidebar .ac-product-navigation:is([data-expanded=false], [data-floating=true])) {
   padding: 0;
   width: max(var(--nav-rail), var(--window-tools));
   background: var(--soft-surface);
 }
-.has-product-navigation.is-workbench:not(.is-managing):has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) > .development-topbar > * { display: none; }
+.has-product-navigation.is-workbench:not(.is-managing) > .development-topbar:has(~ .development-sidebar .ac-product-navigation:is([data-expanded=false], [data-floating=true])) > * { display: none; }
 .has-product-navigation.is-workbench .development-conversation-slot { container: conversation / inline-size; }
 .has-product-navigation.is-workbench .development-conversation-slot :is(.bot-bar:not(.bot-workbench-header), .ac-conversation-view > .ac-thread-header) {
-  margin-inline-start: var(--nav-title-inset, 0px);
+  margin-inline-start: 0;
   border-bottom: none;
   padding-inline-start: 14px;
   box-sizing: border-box;
   height: 44px;
 }
-@container conversation (max-width: 440px) {
-  .has-product-navigation.is-workbench:has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) .development-conversation-slot :is(.bot-bar:not(.bot-workbench-header), .ac-conversation-view > .ac-thread-header) {
+.has-product-navigation.is-workbench > .development-sidebar:has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) + .development-shell-body .development-conversation-slot :is(.bot-bar:not(.bot-workbench-header), .ac-conversation-view > .ac-thread-header) {
+  margin-inline-start: max(0px, var(--window-tools) - var(--nav-rail));
+  @container conversation (max-width: 440px) {
     margin-inline-start: 0;
     margin-block-start: 44px;
   }
 }
 .has-product-navigation.is-workbench .development-engineering-region > .harness-workspace-bar { height: 44px; box-sizing: border-box; }
-.has-product-navigation:has(> [data-native-titlebar=mac]) .development-shell-body :is(.bot-bar, .ac-thread-header, .harness-workspace-bar) { -webkit-app-region: drag; }
+.has-product-navigation > .development-topbar[data-native-titlebar=mac] ~ .development-shell-body :is(.bot-bar, .ac-thread-header, .harness-workspace-bar) { -webkit-app-region: drag; }
 .has-product-navigation .development-shell-body :is(.bot-bar, .ac-thread-header, .harness-workspace-bar) :is(button, a, input, [role=button], [role=tab], .ac-thread-heading) { -webkit-app-region: no-drag; }
 .has-product-navigation.is-managing > .development-topbar { padding-inline-start: var(--window-inset); }
 

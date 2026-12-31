@@ -126,12 +126,7 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
   }, [workspaceOnly, location, agent, navigate]);
 
   // The inactive mode's layout belongs to this tab, not to the current panel or a new deep link.
-  const [agentHistory, rememberHistory] = useReloadField<boolean>('agent:history', false);
   const [sidebarOpen, rememberSidebar] = useReloadField<boolean>('workbench:sidebar', !shared);
-  // A file or task link can also leave agent mode without going through the mode switch.
-  useLayoutEffect(() => {
-    if (agent) rememberHistory(context.view === 'history');
-  }, [agent, context.view, rememberHistory]);
   const selectMode = (mode: Mode) => {
     if (!workspaceOnly) {
       if (agent === (mode === 'agent')) return;
@@ -141,8 +136,7 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
       } else {
         rememberSidebar(context.open);
         setWorkbenchExpanded(false);
-        context.setFull(true);
-        context.setView(agentHistory ? 'history' : 'conversation');
+        context.restoreAgentMode();
       }
     } else if (mode === 'workspace' && legacyPage) {
       const last = workspaceLocation.current;

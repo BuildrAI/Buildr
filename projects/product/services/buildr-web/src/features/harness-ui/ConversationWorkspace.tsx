@@ -136,7 +136,7 @@ function BoundWorkspace({defaultWorkspaceId, workspaces, headerAction}: {default
   };
   return <section data-selected-workspace={context.conversation?.workspaceId} data-selected-conversation={context.conversation?.id}
     className={'development-harness-frame in-shell' + (context.full ? ' is-full' : '') + (!context.open ? ' is-collapsed' : '')}>
-    <HarnessConversationSurface headerAction={workSurface?.active && workSurface.displayInSidebar ? null : headerAction} onReturnToHost={desktopReturnToHost()} workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} open={context.open} full={context.full} view={context.view}
+    <HarnessConversationSurface headerAction={workSurface?.active && workSurface.displayInSidebar ? null : headerAction} onReturnToHost={desktopReturnToHost()} workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} open={context.open} full={context.full} view={context.viewRef.current}
       command={context.command} sequence={context.sequence} files={files} host={host}
       onOpenChange={context.setOpen} onSideChange={context.setSide} onWidthChange={context.setWidth}
       onConversationChange={onConversationChange} onViewChange={context.setView} onResult={context.reply}/>

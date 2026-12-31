@@ -87,6 +87,7 @@ import {
   type Combo,
   type Goal,
   type Job,
+  type Message,
   type Model,
   type State,
   type Workspace,
@@ -913,7 +914,7 @@ function Assistant({
     void check();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [active, operations, reconcileOperations, unknown]);
-  const perform = async (fn: () => Promise<void>) => {
+  const perform = useCallback(async (fn: () => Promise<void>) => {
     if (busy || inFlight.current) return;
     inFlight.current = true;
     lock(true);
@@ -927,7 +928,7 @@ function Assistant({
       lock(false);
       await refresh();
     }
-  };
+  }, [busy, refresh]);
   const clearSent = (keepMissing = false) => {
     attempt.current = undefined;
     staged.current = {};
@@ -1023,6 +1024,28 @@ function Assistant({
   const { question, editQuestion, discussionFiles, addFiles, removeFile: removeDiscussionFile, chooseScope, scope,
     quote, quoteMessage, resolvingScope, scopeWarning, restoring, missingFiles, discardMissing, storageWarning,
     clearDiscussion } = useDiscussionDraft(profile, suffix, get);
+  // Pass one set of handlers to all rows. A sidebar toggle must not rebuild
+  // the tooltip trees for the whole loaded message history.
+  const discussMessage = useCallback((event: Message) => {
+    fail('');
+    quoteMessage(event);
+    updateViewState(prev => ({...prev, discussionId: 'new'}));
+  }, [quoteMessage, updateViewState]);
+  const inspectMessageGoal = useCallback((id?: string) => {
+    inspectGoal(id);
+    switchTab('goals');
+  }, [inspectGoal, switchTab]);
+  const replyToMessage = useCallback((id: string, summary: string) => {
+    void perform(async () => {
+      // Quoting only supplies message context; never bind the source message's goal.
+      choose(undefined);
+      resume(undefined);
+      refer(undefined);
+      setReview(false);
+      setReply({ id, summary });
+      requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
+    });
+  }, [perform]);
   const draftBlocked = resolvingScope || restoring || missingFiles.length > 0;
   const [temporaryChoice, chooseModel] = useState<Combo>();
   const discussionModel = discussionChoice(options, temporaryChoice);
@@ -1244,26 +1267,9 @@ function Assistant({
                   <BubbleActions
                     item={event}
                     disabled={busy || referencing}
-                    discuss={() => {
-                      fail('');
-                      quoteMessage(event);
-                      updateViewState(prev => ({...prev, discussionId: 'new'}));
-                    }}
-                    inspect={() => {
-                      inspectGoal(event.goal);
-                      switchTab('goals');
-                    }}
-                    reply={(summary) =>
-                      void perform(async () => {
-                        // Quoting only supplies message context; never bind the source message's goal.
-                        select(undefined);
-                        resume(undefined);
-                        refer(undefined);
-                        setReview(false);
-                        setReply({ id: event.id, summary });
-                        requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
-                      })
-                    }
+                    discuss={discussMessage}
+                    inspect={inspectMessageGoal}
+                    reply={replyToMessage}
                   />
                 )}
               </div>

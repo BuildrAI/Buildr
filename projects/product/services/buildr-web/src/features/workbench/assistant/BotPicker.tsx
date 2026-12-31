@@ -53,10 +53,6 @@ export function BotProvider({ children }: { children: ReactNode }) {
   const goalWorkspaceKey = 'buildr.assistant.goal-workspace:' + profile();
   const [goalWorkspace, setGoalWorkspace] = useState(() =>
     normalizeWorkbenchWorkspaceFilter(readOptionalPreference(goalWorkspaceKey)));
-  function selectGoalWorkspace(workspace: string) {
-    setGoalWorkspace(workspace);
-    writeOptionalPreference(goalWorkspaceKey, workspace);
-  }
   const [dialog, setDialog] = useState<DiscussionEntry>();
   const [discussions, setDiscussions] = useState<Discussions>({});
   const [choices, remember] = useState(() => new Map<string, boolean>());
@@ -103,9 +99,17 @@ export function BotProvider({ children }: { children: ReactNode }) {
     }),
     [current, key],
   );
+  // Directory activity and shell layout changes don't change the message client.
+  const bot = useMemo(() => ({
+    ...context, dialog, setDialog, goalWorkspace,
+    selectGoalWorkspace(workspace: string) {
+      setGoalWorkspace(workspace);
+      writeOptionalPreference(goalWorkspaceKey, workspace);
+    },
+  }), [context, dialog, goalWorkspace, goalWorkspaceKey]);
   return (
     <DirectoryContext.Provider value={{ disclosure, discussions, setDiscussions, ids, setIds, blocked, setBlocked, dots, observe, reading, setReading }}>
-      <BotContext.Provider value={{ ...context, dialog, setDialog, goalWorkspace, selectGoalWorkspace }} key={current.id}>
+      <BotContext.Provider value={bot} key={current.id}>
         {children}
       </BotContext.Provider>
     </DirectoryContext.Provider>
