@@ -113,7 +113,7 @@ export function BotProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     const sync = async () => {
       try {
-        const result = await api(instancesPath+'?retirements=1',{signal:controller.signal}) as {retirements?:Retirement[]};
+        const result = await api(instancesPath+'?retirements=1',{headers:{'x-buildr-session':''},signal:controller.signal}) as {retirements?:Retirement[]};
         if (!controller.signal.aborted) for (const item of result.retirements ?? []) retire(item,false);
       } catch { /* The next connection or directory observation retries. */ }
     };

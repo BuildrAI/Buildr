@@ -611,6 +611,7 @@ export function createAgentService(options: AgentServiceOptions) {
         if (result.pendingNative.length) repository.completeNativeRetirement(instance);
         return {...result,native};
       },
+      titlesWithin: (workspaceId: string, ids: string[]) => repository.titlesWithin(workspaceId, ids),
       searchWithin: (workspaceId: string, input: Parameters<ConversationRepository['searchWithin']>[1]) => repository.searchWithin(workspaceId, input),
       listAll: (workspaceIds: string[], input: Parameters<ConversationApplication['listAll']>[1] = {}) => conversations.listAll(workspaceIds, input),
       activityEpoch: (workspaceIds: string[]) => conversations.activityEpoch(workspaceIds),

@@ -17,7 +17,7 @@ const guidance = '【Buildr 深度讨论】在此与用户专注讨论，可只�
 
 const placeholder = '深度讨论';
 const openingLabel = '\n\n讨论问题：\n';
-const machineId = /^(?:[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}|[\da-f]{32,64})$/i;
+export const machineId = /^(?:[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}|[\da-f]{32,64})$/i;
 
 export function discussionTitle(job: Job, view: ConversationView) {
   const status = view.titleState?.status;

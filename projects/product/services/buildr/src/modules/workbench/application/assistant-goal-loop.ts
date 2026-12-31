@@ -3,7 +3,7 @@ import { prepareCloseouts } from './bot-management.ts';
 import { publicResult, publicResultRules } from './bot-public-result.ts';
 import { checkpointTurn, Handoff } from './bot-turn-checkpoint.ts';
 import type { Answer } from '../domain/assistant-answer.ts';
-import { blocksGoal } from '../domain/assistant.ts';
+import { blocksGoal, executionTitle } from '../domain/assistant.ts';
 import { answerStyle, readingRules, readReport, reportReadings } from './assistant-reading.ts';
 import { archiveGoal } from './assistant-archive.ts';
 import { onlyReleased, reviewPageSize } from './assistant-receipts.ts';
@@ -1198,7 +1198,7 @@ ${progressionRules}
         : target),
       reviewBasis: basisFor(target),
       reviewIssue: undefined,
-      title: fresh ? brief.slice(0, 120) : target.title,
+      title: fresh ? executionTitle(undefined, brief, goal.title) : target.title,
       assignment: brief,
       scope,
       workspaceName: catalog[scope] ?? target.workspaceName,

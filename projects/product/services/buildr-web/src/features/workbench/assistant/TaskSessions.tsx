@@ -47,7 +47,8 @@ function TaskState({ job }: { job: Job }) {
   const status = job.archived ? 'archived' : job.stopping ? 'stopping' : job.paused ? 'paused' : waiting ? 'waiting' : job.phase;
   const label = waiting ? `${waiting} 待处理` : status === 'blocked' && !job.reviewInterrupted ? '需核对' : phase(job);
   if (status === 'delivered') return <DeliveryHint><span className="bot-task-state" data-phase={status} tabIndex={0}>{label}</span></DeliveryHint>;
-  return <span className="bot-task-state" title={phase(job)} data-phase={status}>
+  return <span className="bot-task-state" title={status === 'blocked' && job.reviewInterrupted && !job.canRecheck
+    ? '当前不满足重新复核条件，请查看任务提示并核对最新目标。' : phase(job)} data-phase={status}>
     {label}
   </span>;
 }

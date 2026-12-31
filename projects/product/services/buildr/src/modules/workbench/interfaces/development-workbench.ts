@@ -115,7 +115,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
                 await new Promise<void>(resolve => setImmediate(resolve));
                 if (!abort.signal.aborted) {
                   authorizeRead();
-                  return { status: 200, body: { ...activity, state: assistant.view() } };
+                  return { status: 200, body: { ...activity, state: await assistant.displayView() } };
                 }
               }
               return { status: 200, body: activity };
@@ -126,7 +126,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           if (action === 'state') {
             const before = searchParams.has('before') ? Number(searchParams.get('before')) : undefined;
             if (before !== undefined && (!Number.isSafeInteger(before) || before <= 0)) throw workTaskError('请提供有效的历史位置。');
-            return { status:200, body:assistant.view(before) };
+            return { status:200, body:await assistant.displayView(before) };
           }
         } else if (request.method === 'POST') {
           authorizeWrite();

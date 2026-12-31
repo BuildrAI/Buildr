@@ -1,3 +1,4 @@
+import { displayTitles } from './assistant-task-search.ts';
 import { assistantCore } from './assistant.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { answerBatch } from './assistant-reply.ts';
@@ -383,6 +384,11 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     retireLegacy();
     syncJobs();
   }
+  function view(before?: number) {
+    const state = app.view(before);
+    if (state.pending && running) reconcileDelivery();
+    return state;
+  }
   return {
     ...app,
     deletionBusy: () => active.size,
@@ -403,9 +409,10 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       goals.update(run.goal, { expectedRevision: 1, status: ok ? 'completed' : 'abandoned', result: { summary: run.summary } });
       changed();
     },
-    view(before?: number) {
-      const state = app.view(before);
-      if (state.pending && running) reconcileDelivery();
+    view,
+    async displayView(before?: number) {
+      const state = view(before);
+      await displayTitles(state.jobs, scopes(), args[3]);
       return state;
     },
     accept(input: Parameters<typeof app.accept>[0]) {

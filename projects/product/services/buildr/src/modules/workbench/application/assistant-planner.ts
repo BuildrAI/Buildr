@@ -1,6 +1,6 @@
 import { modelInstructions, resolveModel } from './assistant-model.ts';
 import type { ModelRequest, ModelBinding } from '../domain/assistant.ts';
-import { reconsider } from '../domain/assistant.ts';
+import { executionTitle, reconsider } from '../domain/assistant.ts';
 import { managementSnapshot } from './bot-management.ts';
 import { lookup, lookupRule } from './bot-lookup.ts';
 import { readDiscussion } from './assistant-discussion.ts';
@@ -237,9 +237,7 @@ function prepareJobs(
     return {
       id: prior?.id ?? randomUUID(),
       version: prior?.version ?? 0,
-      title:
-        prior?.title ??
-        (typeof a.taskTitle === 'string' && a.taskTitle.trim() ? a.taskTitle.trim() : a.brief).slice(0, 120),
+      title: prior?.title ?? executionTitle(a.taskTitle, a.brief, target.title),
       goal: target.id,
       goalRevision: target.revision,
       assignedRevision: !a.goal && input.catalog ? target.revision : prior?.assignedRevision,

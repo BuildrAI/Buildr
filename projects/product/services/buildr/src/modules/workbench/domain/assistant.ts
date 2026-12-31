@@ -285,3 +285,13 @@ export function idleDeadline(job: Job) {
   if (job.archiveAfterDelivery) return 0;
   return (job.idleSince ?? job.updated) + 24 * 60 * 60 * 1000;
 }
+
+// The assignment stays in the dispatch prompt; only the display fallback has a short budget.
+export function executionTitle(taskTitle: unknown, brief: string, goal: string) {
+  const supplied = typeof taskTitle === 'string' ? taskTitle.trim() : '';
+  if (supplied && supplied !== brief.trim() && !/[\r\n]/u.test(supplied)) return Array.from(supplied).slice(0, 120).join('');
+  const short = brief.trim();
+  if (short && !/[\r\n]/u.test(short) && Array.from(short).length <= 32) return short;
+  const name = Array.from(goal.trim().replace(/\s+/gu, ' ') || '执行任务');
+  return name.length > 32 ? name.slice(0, 31).join('') + '…' : name.join('');
+}

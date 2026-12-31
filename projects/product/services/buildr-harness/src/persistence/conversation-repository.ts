@@ -524,6 +524,21 @@ export class ConversationRepository {
   }
   // A host-owned list supplies the membership and ordering, including archived rows.
   // Never broaden an empty allowlist into an ordinary history search.
+  titlesWithin(workspaceId: string, ids: string[]) {
+    if (!Array.isArray(ids) || ids.length > 200 || ids.some(id => typeof id !== 'string' || !id || id.length > 256))
+      fail('agent_search_invalid', '对话标题范围无效。', 400);
+    const db = ids.length ? this.open(false) : undefined;
+    if (!db) return [];
+    try {
+      const modern = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version >= 2;
+      const source = modern ? 'summary' : "json_extract(body,'$.view')";
+      return db.prepare(`SELECT id, json_extract(${source},'$.title') AS title,
+        json_extract(${source},'$.titleState.status') AS status FROM conversations
+        WHERE workspace_id=? AND id IN (SELECT value FROM json_each(?))`)
+        .all(workspaceId, JSON.stringify(ids)).map(row => ({ id: String(row.id), title: String(row.title ?? ''), status: String(row.status ?? 'unknown') }));
+    } finally { db.close(); }
+  }
+
   searchWithin(workspaceId: string, input: { ids: string[]; query: string }) {
     if (!Array.isArray(input?.ids) || input.ids.length > 200 || input.ids.some(id => typeof id !== 'string' || !id || id.length > 256) ||
         typeof input.query !== 'string' || input.query.length > 200) fail('agent_search_invalid', '对话搜索范围无效。', 400);

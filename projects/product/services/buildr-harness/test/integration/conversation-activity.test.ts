@@ -237,6 +237,7 @@ test('scoped search matches only exact bindings including hidden history and onl
     row.view.entries.at(-1)!.thinking = true;
     repo.saveConversation(row);
   }
+  assert.deepEqual(repo.titlesWithin('w1', [job.view.id, other.view.id]).map(row => [row.id, row.title]), [[job.view.id, '测试标题']]);
   const search = (query: string, ids = [job.view.id, other.view.id]) => repo.searchWithin('w1', { ids, query });
   const matches = search('标题 7f3a 搜索片段 第二词');
   assert.deepEqual(matches.map(m => m.id), [job.view.id]);
