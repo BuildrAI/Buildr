@@ -293,8 +293,6 @@ export function idleDeadline(job: Job) {
 export function executionTitle(taskTitle: unknown, brief: string, goal: string) {
   const supplied = typeof taskTitle === 'string' ? taskTitle.trim() : '';
   if (supplied && supplied !== brief.trim() && !/[\r\n]/u.test(supplied)) return Array.from(supplied).slice(0, 120).join('');
-  const short = brief.trim();
-  if (short && !/[\r\n]/u.test(short) && Array.from(short).length <= 32) return short;
-  const name = Array.from(goal.trim().replace(/\s+/gu, ' ') || '执行任务');
+  const name = Array.from(brief.trim().split(/[\r\n]/u, 1)[0] || goal.trim().replace(/\s+/gu, ' ') || '执行任务');
   return name.length > 32 ? name.slice(0, 31).join('') + '…' : name.join('');
 }

@@ -44,32 +44,39 @@ export async function searchTasks(jobs: SearchJob[], scopes: string[], connect: 
 }
 
 // Project names onto the response only. Never modify the dispatch record or review basis.
-export async function displayTitles(jobs: (SearchJob & { discussion?: Job['discussion']; goalTitle?: string })[],
-  scopes: string[], connect: () => Promise<AssistantPort>) {
-  const groups = new Map<string, Map<string, SearchJob>>();
+type DisplayJob = SearchJob & Partial<Pick<Job, 'discussion' | 'links'>> & { goalTitle?: string };
+export async function displayTitles(jobs: DisplayJob[], scopes: string[], connect: () => Promise<AssistantPort>,
+  linkedTaskTitle?: (key: Job['links'][number]) => string | undefined) {
+  const groups = new Map<string, Map<string, DisplayJob>>();
+  const fallback = new Set<DisplayJob>();
   for (const job of jobs) {
     if (job.discussion) continue;
-    if (/[\r\n]/u.test(job.title) || job.title.length === 120) {
-      job.title = executionTitle(undefined, job.title, job.goalTitle || job.title.split(/[\r\n]/u, 1)[0]!);
-    }
+    // Old jobs stored a 120-unit assignment prefix, or a shortened goal name.
+    if (/[\r\n]/u.test(job.title) || job.title.length === 120 || job.title === job.goalTitle || job.title.endsWith('…')) fallback.add(job);
     if (!job.conversation || !scopes.includes(job.scope)) continue;
     let group = groups.get(job.scope);
     if (!group) groups.set(job.scope, group = new Map());
     group.set(job.conversation, job);
   }
-  if (!groups.size) return;
-  const port = await connect().catch(() => undefined);
-  if (!port) return;
-  for (const [scope, group] of groups) {
+  const port = groups.size ? await connect().catch(() => undefined) : undefined;
+  if (port) for (const [scope, group] of groups) {
     const ids = [...group.keys()];
     for (let i = 0; i < ids.length; i += 200) {
       try {
         for (const row of await port.conversations.titlesWithin(scope, ids.slice(i, i + 200))) {
           const job = group.get(row.id);
           const title = row.title.trim();
-          if (job && title && (row.status === 'manual' || (row.status === 'generated' && title !== job.id && title !== row.id && !machineId.test(title)))) job.title = title;
+          if (job && title && (row.status === 'manual' || (row.status === 'generated' && title !== job.id && title !== row.id && !machineId.test(title)))) {
+            job.title = title;
+            fallback.delete(job);
+          }
         }
       } catch { /* A missing batch or older service must not block the assistant. */ }
     }
+  }
+  for (const job of fallback) {
+    const first = scopes.includes(job.scope) && job.links?.find(link => link.workspaceId === job.scope);
+    const name = first && linkedTaskTitle?.(first)?.trim();
+    job.title = executionTitle(undefined, name || job.title, '执行任务');
   }
 }

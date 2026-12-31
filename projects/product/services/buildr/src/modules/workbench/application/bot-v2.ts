@@ -412,7 +412,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     view,
     async displayView(before?: number) {
       const state = view(before);
-      await displayTitles(state.jobs, scopes(), args[3]);
+      await displayTitles(state.jobs, scopes(), args[3], goals.linkedTaskTitle);
       return state;
     },
     accept(input: Parameters<typeof app.accept>[0]) {

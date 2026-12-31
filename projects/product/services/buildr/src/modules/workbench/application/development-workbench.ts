@@ -903,5 +903,9 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const row=readStored(id);
     return row.releaseSync?.revision===row.revision ? row.releaseSync : undefined;
   }
-  return { releaseSync, deliveryEvidence, reviewedDelivery, workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, readReceiptArtifact, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  function linkedTaskTitle(key: FormalTaskKey) {
+    try { return resolveFormalTask(formalTaskKey(key)).title; }
+    catch { return undefined; }
+  }
+  return { linkedTaskTitle, releaseSync, deliveryEvidence, reviewedDelivery, workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, readReceiptArtifact, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }
