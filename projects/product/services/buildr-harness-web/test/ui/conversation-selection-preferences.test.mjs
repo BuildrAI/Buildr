@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {conversationPreferenceKeys,modelPreferenceFromChoice,preferredConversationChoice,readConversationModelPreference,readConversationModulePreference,rememberedConversationAgent,rememberedConversationPermission,rememberConversationAgent,rememberConversationPermission,rememberReasoningEffort,restoreReasoningChoice,reasoningMemoryKey,writeConversationModelPreference,writeConversationModulePreference} from '../../src/features/agent-conversations/conversation-preferences.ts';
+import {modelDefaults,conversationPreferenceKeys,modelPreferenceFromChoice,preferredConversationChoice,readConversationModelPreference,readConversationModulePreference,rememberedConversationAgent,rememberedConversationPermission,rememberConversationAgent,rememberConversationPermission,rememberReasoningEffort,restoreReasoningChoice,reasoningMemoryKey,writeConversationModelPreference,writeConversationModulePreference} from '../../src/features/agent-conversations/conversation-preferences.ts';
 import {validConversationChoice} from '../../src/features/agent-conversations/conversation-options.ts';
 
 function storage(initial={}){const values=new Map(Object.entries(initial));return{getItem:key=>values.get(key)??null,setItem:(key,value)=>{values.set(key,value);},removeItem:key=>{values.delete(key);},dump:()=>Object.fromEntries(values)};}
@@ -168,4 +168,14 @@ test('兼容性字段缺失时前端保留模型记忆交由服务端校验，�
  assert.equal(preferredConversationChoice({version:1,agent:{connectionId:'qoder'}},memory,legacyConnections,catalog).model,'swe-2');
  const declaredIncompatible=catalog.map(item=>item.accountId==='devin'?{...item,executorCompatibility:[{connectionId:'qoder',compatible:false,reasonCode:'agent_model_source_unsupported',reason:'仅支持原生模型'}]}:item);
  assert.equal(preferredConversationChoice({version:1,agent:{connectionId:'qoder'}},memory,legacyConnections,declaredIncompatible).model,undefined);
+});
+
+test('共享默认仅接受可用身份和可发送的执行路径，不采用停用模型',()=>{
+ const ready={...connections[0],configPath:'/managed'};
+ const rows=modelDefaults([ready],[catalog[0],{...catalog[0],enabled:false},{...catalog[0],accountIdentity:''}]);
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].recommended,true);
+ assert.equal(rows[0].value.modelAccountIdentity,catalog[0].accountIdentity);
+ assert.deepEqual(modelDefaults([{...ready,sendGate:{state:'paused'}}],catalog),[]);
+ assert.equal(preferredConversationChoice({version:1},rows[0].value,[ready],[{...catalog[0],accountIdentity:'changed'}]).model,undefined);
 });

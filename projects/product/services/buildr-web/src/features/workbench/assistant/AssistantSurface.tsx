@@ -60,7 +60,7 @@ import {
   attachmentMimeType,
   imageSelectionError,
   assistantAttachmentAccept,
-  readConversationModelPreference,
+  readConversationModelPreference, readModelDefault,
   modelPickerReasoning,
   HarnessRequestCard,
   type HarnessConversationHost,
@@ -876,12 +876,20 @@ function Assistant({
     },goalFail,reconnecting,0,readyGeneration);
   }, [goal, projected, active, material]);
   useEffect(() => {
+    const refreshDefault=()=>reloadCatalog(value=>value+1);
+    window.addEventListener('buildr:model-default',refreshDefault);
+    return ()=>window.removeEventListener('buildr:model-default',refreshDefault);
+  },[]);
+  useEffect(() => {
     if (!active) return;
     return observeRead('choices',signal=>get<{models:Model[]}>('assistant/choices',signal),v=>{
       const ranked = v.models.map(m => ({ ...m, executors: modelRoutes(m, m.executors) }));
       update(ranked);
-      const recent = readConversationModelPreference();
-      configure(previous => initialOptions(previous, ranked, !!botId, recent));
+      const recent = readModelDefault() ?? readConversationModelPreference();
+      configure(previous => {
+        const saved=parseOptions(readOptionalPreference(prefs));
+        return initialOptions(saved.assistant?previous:saved, ranked, !!botId, recent);
+      });
       setLoaded(true);
     },modelFail,reconnecting,0,readyGeneration);
   }, [active, settings, catalogVersion]);
@@ -1020,7 +1028,7 @@ function Assistant({
       attempt.current = { id, key, snapshot, keepMissing };
       storageFail(!persistDraft({ ...current, attempt: attempt.current }));
       await outbox.enqueue(queued(id, body, files), () => {});
-      writeOptionalPreference(prefs, JSON.stringify(options));
+      if(!readModelDefault()||parseOptions(readOptionalPreference(prefs)).assistant)writeOptionalPreference(prefs, JSON.stringify(options));
       markTail(undefined);
       resumeFollowing();
       clearSent(keepMissing);

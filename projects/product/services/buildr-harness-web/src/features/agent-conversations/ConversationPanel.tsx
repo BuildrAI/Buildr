@@ -69,7 +69,7 @@ import { ConversationSubagentOverview, ConversationTurnSubagents } from './Conve
 import { ConversationSubagentPane, SubagentDispatchCard } from './ConversationSubagents.tsx';
 import { conversationSubagents, subagentWaitingLabel } from './conversation-subagents.ts';
 import { ConversationProcessBlock } from './ConversationProcessBlock.tsx';
-import {modelPreferenceFromChoice,preferredConversationChoice,readConversationModelPreference,readConversationModulePreference,rememberConversationAgent,rememberConversationPermission,rememberedConversationPermission,writeConversationModelPreference,writeConversationModulePreference} from './conversation-preferences.ts';
+import {modelDefaults,readModelDefault,saveModelDefault,modelPreferenceFromChoice,preferredConversationChoice,readConversationModelPreference,readConversationModulePreference,rememberConversationAgent,rememberConversationPermission,rememberedConversationPermission,writeConversationModelPreference,writeConversationModulePreference} from './conversation-preferences.ts';
 import {isQuietAutomaticContinuation,conversationSystemNoticeText,visibleConversationEntries,conversationModelWarning,conversationActionError,conversationHandoffReceipt,conversationNativeSessionDiagnostic,conversationNativeSessionIssue,conversationNativeSessionSummary,latestVisibleConversationMessage} from './conversation-notices.ts';
 import { findSeenFallbackTarget, isConversationViewVisible, seenAttemptKey } from './seen-activity-refresh.ts';
 import { revealConversationAnswer } from './conversation-reading.ts';
@@ -174,7 +174,22 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const [handoffSelections,setHandoffSelections]=useState<Record<string,string>>({});
   const choiceKey=draftSlot;
   const lastParticipant=latestConversationParticipant(chat);
-  const newConversationChoice=useMemo(()=>context.scope&&!chat?.childOf?undefined:preferredConversationChoice(modulePreference,modelPreference,context.connections,context.modelCatalog),[context.scope,chat?.childOf,modulePreference,modelPreference,context.connections,context.modelCatalog]);
+  const defaults=useMemo(()=>modelDefaults(context.connections,context.modelCatalog),[context.connections,context.modelCatalog]);
+  const [sharedDefault,setSharedDefault]=useState(readModelDefault);
+  const reportModels=page?.onModelsReady;
+  useEffect(()=>{
+    if(!reportModels||!context.connectionsReady||!context.catalogObserved||context.modelCatalogError)return;
+    const first=defaults[0]?.value;
+    if(first&&!readModelDefault()&&!readConversationModelPreference()&&page?.models){
+      if(saveModelDefault(first))setSharedDefault(first);
+    }
+    reportModels(!!first,!!readModelDefault()||!!readConversationModelPreference());
+  },[reportModels,defaults,page?.models,context.connectionsReady,context.catalogObserved,context.modelCatalogError]);
+  const newConversationChoice=useMemo(()=>{
+    if(context.scope&&!chat?.childOf)return;
+    if(sharedDefault&&page)return preferredConversationChoice({version:1,agent:{connectionId:sharedDefault.connectionId}},sharedDefault,context.connections,context.modelCatalog);
+    return preferredConversationChoice(modulePreference,modelPreference,context.connections,context.modelCatalog);
+  },[context.scope,chat?.childOf,modulePreference,modelPreference,context.connections,context.modelCatalog,sharedDefault,!!page]);
   const seededChoice=choices[choiceKey];
   const defaultConnection=context.scope
     ?context.connections.find(item=>item.id===lastParticipant?.connectionId)||context.connections.find(item=>item.status==='ready')||context.connections[0]
@@ -1110,6 +1125,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     </>}
     {page && <ConversationNavigation navigation={page} surface={workSurface} workspaces={workspaces}
       fits={canSplitHistory} width={effectiveHistoryWidth} divider={historyDivider}/>}
+    {page?.models && createPortal(<AgentConnectionSettings modelsPage defaults={defaults} currentDefault={sharedDefault??modelPreference} onDefault={setSharedDefault}/>,page.models)}
     {ownsSettings && (page
       ? page.settings && createPortal(<AgentConnectionSettings inMain about={page.about} navigationWidth={viewportWidth>760 ? effectiveHistoryWidth : undefined}/>, page.settings)
       : <AgentConnectionSettings inMain={focusSettings}/>)}

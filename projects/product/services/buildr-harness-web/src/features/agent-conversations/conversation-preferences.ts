@@ -1,5 +1,5 @@
 import type {CatalogModel,ConnectionView} from './types.ts';
-import {restoreModelSeriesChoice,catalogModelCompatibility,choiceReasoningOptions,selectedConversationModel,type ConversationChoice,type PermissionMode} from './conversation-options.ts';
+import {modelHarnesses,catalogSourceName,restoreModelSeriesChoice,catalogModelCompatibility,choiceReasoningOptions,selectedConversationModel,type ConversationChoice,type PermissionMode} from './conversation-options.ts';
 
 type PreferenceStorage=Pick<Storage,'getItem'|'setItem'|'removeItem'>;
 export type ConversationModulePreference={version:1;agent?:{connectionId:string};permission?:{mode?:PermissionMode;workspaceId?:string;workspaces?:Record<string,PermissionMode>}};
@@ -151,4 +151,24 @@ export function restoreReasoningChoice(choice:ConversationChoice,connection:Conn
  if(!effort)return choice;
  const options=choiceReasoningOptions(choice,connection,catalog);
  return {...choice,reasoningEffort:options?.some(item=>item.id===effort)?effort:undefined};
+}
+
+// An explicit default is independent of the last route used in a conversation.
+const defaultKey=()=>conversationPreferenceKeys().model+':default';
+export function readModelDefault(){
+ const value=parseModelPreference(parsed(stored(defaultStorage(),defaultKey())));
+ return value?.modelAccountIdentity&&value.modelAccountId&&value.model?value:null;
+}
+export function saveModelDefault(value:ConversationModelPreference){
+ try{localStorage.setItem(defaultKey(),JSON.stringify(value));window.dispatchEvent(new Event('buildr:model-default'));return true;}catch{return false;}
+}
+export function modelDefaults(connections:ConnectionView[],catalog:CatalogModel[]){
+ return catalog.flatMap(item=>{
+  const route=modelHarnesses(connections,item)[0];
+  if(!route||!item.accountIdentity)return [];
+  const value:ConversationModelPreference={version:1,connectionId:route.id,modelAccountId:item.accountId,
+   modelAccountIdentity:item.accountIdentity,model:item.modelId,serviceTier:item.defaultServiceTier};
+  const recommended=route.models.some(model=>model.id===item.modelId&&model.isDefault);
+  return [{value,recommended,label:item.modelId+' · '+catalogSourceName(item)}];
+ }).sort((a,b)=>Number(b.recommended)-Number(a.recommended));
 }

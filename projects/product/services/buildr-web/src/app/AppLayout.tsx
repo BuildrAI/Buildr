@@ -172,6 +172,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
   const [taskListResetToken, setTaskListResetToken] = useState(0);
   const [navigationRevision, setNavigationRevision] = useState(0);
   const refreshNavigation = useCallback(() => setNavigationRevision((value) => value + 1), []);
+  const [registryLoaded,setRegistryLoaded] = useState(false);
   const [registry, setRegistry] = useState<WorkspaceEntry[]>([]);
   const [workspaceRegistryRevision, setWorkspaceRegistryRevision] = useState(0);
   const [settingsWorkspaceId, setSettingsWorkspaceId] = useState<string | null>(null);
@@ -255,6 +256,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
       try {
         const data = await workspaceApi.listRegistered({ signal: controller.signal });
         if (!controller.signal.aborted) {
+          setRegistryLoaded(true);
           setRegistry((data.workspaces || []).map(entry=>({...entry,workspace:entry.workspace??undefined})));
         }
       } catch {
@@ -560,11 +562,11 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
       <RuntimeConfigurationOutcome workspaceId={workspaceId} />
       <WorkspaceReadCacheProvider scopeKey={workspaceId || 'global'}>
       <WorkbenchPreferencesProvider workspaceId={workspaceId}>
-      <DevelopmentHarnessShell about={<section aria-label="安装信息"><h2>Buildr</h2><InstallationInfo/></section>}
+      <DevelopmentHarnessShell hasWorkspace={workspaceId ? true : registryLoaded ? registry.some(entry=>!!entry.workspace) : undefined} about={<section aria-label="安装信息"><h2>Buildr</h2><InstallationInfo/></section>}
         agentMenuItems={[...returnItems, ...exitItems]}
         onManage={() => setManagementPage('list')} leaveManagement={() => setManagementPage(undefined)}
-        management={managementOpen && <WorkspaceManager directAdd={managementPage === 'add'}
-          onLeave={() => setManagementPage(undefined)} onSaved={workspaceSettingsSaved} />}
+        management={managementOpen ? guiding=><WorkspaceManager guiding={guiding} directAdd={managementPage === 'add'}
+          onLeave={() => setManagementPage(undefined)} onSaved={workspaceSettingsSaved} /> : undefined}
         workspaceControl={<WorkspaceSwitcher local workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} />} workspaceOnly={cindyEmbed} workspaceId={workspaceId} conversation={headerAction => <ConversationWorkspace headerAction={headerAction} defaultWorkspaceId={workspaceId} workspaces={[{id:'@default',name:'默认工作空间',rootPath:''},...registry.flatMap(entry => entry.workspace ? [{id:entry.workspace.id,name:entry.workspace.name,rootPath:entry.rootPath}] : [])]} />}
         header={({mode, onModeChange}) => <AppShellHeader managing={managementOpen} primaryNavigation="rail" developmentTopbar modeNavigation={
           embeddedNavigation && <nav className="development-mode-navigation" aria-label={cindyEmbed ? '主导航' : '产品模式'}>

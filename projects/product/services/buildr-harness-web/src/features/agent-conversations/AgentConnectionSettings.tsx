@@ -4,8 +4,9 @@ import {ProgrammaticAccessSettings} from './ProgrammaticAccessSettings.tsx';
 import {ModelLoginPages} from './model-login-pages.ts';
 import {AgentProgramUpdates} from './AgentProgramUpdates.tsx';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
-import {Alert,App,Button} from 'antd';
-import {ApiOutlined,ArrowLeftOutlined,CloseOutlined,FileTextOutlined,InfoCircleOutlined,RobotOutlined,SlidersOutlined} from '@ant-design/icons';
+import {saveModelDefault,type ConversationModelPreference,type modelDefaults} from './conversation-preferences.ts';
+import {Alert,App,Button,Select} from 'antd';
+import {ApiOutlined,ArrowLeftOutlined,CloseOutlined,FileTextOutlined,InfoCircleOutlined,SlidersOutlined} from '@ant-design/icons';
 import './focus-settings.css';
 import {DrawerShell} from '../../components/DrawerShell.tsx';
 import {useAgentConversations} from './AgentConversationsContext.tsx';
@@ -22,7 +23,6 @@ const waiting=(value:{state:string}|undefined)=>!!value&&['initializing','waitin
 type SettingsMode='accounts'|'agents'|'programmatic'|'system-prompt'|'about';
 const SETTINGS_NAV_ITEMS:Array<{key:SettingsMode;label:string;icon:ReactNode}>=[
  {key:'accounts',label:'模型',icon:<SlidersOutlined aria-hidden="true"/>},
- {key:'agents',label:'智能体',icon:<RobotOutlined aria-hidden="true"/>},
  {key:'programmatic',label:'程序接入',icon:<ApiOutlined aria-hidden="true"/>},
  {key:'system-prompt',label:'系统提示词',icon:<FileTextOutlined aria-hidden="true"/>},
 ];
@@ -32,20 +32,21 @@ function providerAccount(accounts:ModelAccount[],provider:ModelProviderView){
   :provider.linked?account.id===provider.id||account.provider===provider.id
   :account.provider===provider.id&&!account.connectionId);
 }
-export function AgentConnectionSettings({inMain=false,about,navigationWidth}: {inMain?:boolean;about?:ReactNode;navigationWidth?:number}={}){
+export function AgentConnectionSettings({modelsPage=false,defaults=[],currentDefault,onDefault,inMain=false,about,navigationWidth}: {modelsPage?:boolean;defaults?:ReturnType<typeof modelDefaults>;currentDefault?:ConversationModelPreference|null;onDefault?(value:ConversationModelPreference):void;inMain?:boolean;about?:ReactNode;navigationWidth?:number}={}){
  const sections = about ? [...SETTINGS_NAV_ITEMS, {key:'about' as const,label:'关于 Buildr',icon:<InfoCircleOutlined aria-hidden="true"/>}] : SETTINGS_NAV_ITEMS;
  const context=useAgentConversations(),{message}=App.useApp();
+ const visible=modelsPage||context.settings;
  const [programGeneration,setProgramGeneration]=useState(0),[startProgram,setStartProgram]=useState(false);
  const [mode,setMode]=useState<SettingsMode>('accounts');
  const [showDisabled,setShowDisabled]=useState(false);
  const [accounts,setAccounts]=useState<ModelAccount[]>([]),[providers,setProviders]=useState<ModelProviderView[]>([]),[selection,setSelection]=useState<AccountSelection>({sourceId:'all',tab:'quota'});
  const returnButton=useRef<HTMLButtonElement>(null);
- useLayoutEffect(()=>{if(inMain&&context.settings)returnButton.current?.focus();},[inMain,context.settings]);
+ useLayoutEffect(()=>{if(inMain&&visible)returnButton.current?.focus();},[inMain,visible]);
  const setSettings=context.setSettings;
  const back=useCallback(()=>{setSettings(false);requestAnimationFrame(() => document.getElementById('agent-focus-settings-entry')?.focus());},[setSettings]);
  const [providerEditing,setProviderEditing]=useState<ProviderConnectionInitial|null>(null);
  useLayoutEffect(()=>{
-  if(!inMain||!context.settings)return;
+  if(!inMain||!visible)return;
   const hasVisibleOverlay=()=>Array.from(document.querySelectorAll<HTMLElement>('.ant-modal-wrap, .ant-drawer-open, .ant-select-dropdown, .ant-dropdown, .ant-popover')).some(node=>{
    if(node.closest('[hidden], .ant-select-dropdown-hidden, .ant-dropdown-hidden, .ant-popover-hidden'))return false;
    const style=getComputedStyle(node);
@@ -61,7 +62,7 @@ export function AgentConnectionSettings({inMain=false,about,navigationWidth}: {i
   };
   window.addEventListener('keydown',onKeyDown);
   return()=>window.removeEventListener('keydown',onKeyDown);
- },[inMain,context.settings,providerEditing,back]);
+ },[inMain,visible,providerEditing,back]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[program,setProgram]=useState<string|null>(null),[pendingLogin,setPendingLogin]=useState<string|null>(null),[preparing,setPreparing]=useState<Record<string,boolean>>({});
  const [googleRefreshFailed,setGoogleRefreshFailed]=useState(false);
  const [refreshingIds,setRefreshingIds]=useState<string[]>([]);
@@ -83,35 +84,35 @@ export function AgentConnectionSettings({inMain=false,about,navigationWidth}: {i
   setAccounts(result.accounts);accountsRef.current=result.accounts;setProviders(result.providers);
   void context.refreshModelCatalog().catch(()=>{});
  },[context.api,context.refreshModelCatalog]);
- useGoogleAccountRefresh(context.settings&&mode==='accounts',context.api,
+ useGoogleAccountRefresh(visible&&mode==='accounts',context.api,
   ()=>{setGoogleRefreshFailed(false);void refresh().catch(()=>{});},()=>setGoogleRefreshFailed(true));
  const act=async(operation:()=>Promise<void>):Promise<boolean>=>{if(gate.current)return false;gate.current=true;setBusy(true);setError('');try{await operation();await refresh();return true;}catch(failure){setError(failure instanceof Error?failure.message:'操作未完成。');await refresh().catch(()=>{});return false;}finally{gate.current=false;setBusy(false);}};
  const revisions=context.connections.map(connection=>connection.id+':'+connection.revision).join(',');
  useEffect(()=>{
-  if(!context.settings)return;
+  if(!visible)return;
   const controller=new AbortController();
   accountRead.current=controller;
   return()=>{accountRead.current=null;controller.abort();};
- },[context.settings]);
- useEffect(()=>{if(!context.settings)setProviderEditing(null);},[context.settings]);
+ },[visible]);
+ useEffect(()=>{if(!visible)setProviderEditing(null);},[visible]);
  useEffect(()=>{
-  if(!context.settings)return;
+  if(!visible)return;
   const controller=accountRead.current;
   void refresh().catch(failure=>{if(controller&&!controller.signal.aborted&&mode==='accounts')setError(failure instanceof Error?failure.message:'供应商读取失败。');});
- },[context.settings,mode,revisions,refresh]);
+ },[visible,mode,revisions,refresh]);
  const active=[...context.connections.filter(connection=>waiting(connection.loginAttempt)).map(connection=>'native:'+connection.id+':'+connection.loginAttempt!.id),...accounts.filter(account=>!account.connectionId&&waiting(account.loginAttempt)).map(account=>account.id+':'+account.loginAttempt!.id)].join(',');
- useEffect(()=>{if(!context.settings||!active)return;const controller=new AbortController();let reading=false;const timer=setInterval(()=>{if(reading)return;reading=true;void (async()=>{const updates=await Promise.all(active.split(',').map(async key=>{const parts=key.split(':');if(parts[0]==='native'){const connection=await context.api.loginAttempt(parts[1],parts[2],controller.signal);return{kind:'native' as const,connection,settled:!waiting(connection.loginAttempt)};}const account=await context.api.modelLoginAttempt(parts[0],parts[1],controller.signal);return{kind:'standalone' as const,account,settled:!waiting(account.loginAttempt)};}));if(controller.signal.aborted)return;const settled=updates.some(item=>item.settled);try{await refresh();if(settled)void context.refreshConnections().catch(()=>{});}finally{for(const item of updates){if(item.kind==='native')context.updateConnection(item.connection);else update(item.account);}}})().catch(failure=>{if(!controller.signal.aborted)setError(failure instanceof Error?failure.message:'登录观察失败。');}).finally(()=>{reading=false;});},750);return()=>{controller.abort();clearInterval(timer);};},[context.settings,active,context.api,context.updateConnection,context.refreshConnections,refresh]);
+ useEffect(()=>{if(!visible||!active)return;const controller=new AbortController();let reading=false;const timer=setInterval(()=>{if(reading)return;reading=true;void (async()=>{const updates=await Promise.all(active.split(',').map(async key=>{const parts=key.split(':');if(parts[0]==='native'){const connection=await context.api.loginAttempt(parts[1],parts[2],controller.signal);return{kind:'native' as const,connection,settled:!waiting(connection.loginAttempt)};}const account=await context.api.modelLoginAttempt(parts[0],parts[1],controller.signal);return{kind:'standalone' as const,account,settled:!waiting(account.loginAttempt)};}));if(controller.signal.aborted)return;const settled=updates.some(item=>item.settled);try{await refresh();if(settled)void context.refreshConnections().catch(()=>{});}finally{for(const item of updates){if(item.kind==='native')context.updateConnection(item.connection);else update(item.account);}}})().catch(failure=>{if(!controller.signal.aborted)setError(failure instanceof Error?failure.message:'登录观察失败。');}).finally(()=>{reading=false;});},750);return()=>{controller.abort();clearInterval(timer);};},[visible,active,context.api,context.updateConnection,context.refreshConnections,refresh]);
  const loginPages=useRef<ModelLoginPages|null>(null);
  if(!loginPages.current)loginPages.current=new ModelLoginPages(()=>window.open('about:blank','_blank'));
  useEffect(()=>{loginPages.current!.observe(accounts);},[accounts]);
  useEffect(()=>()=>loginPages.current!.close(),[]);
  const onPending=useCallback((id:string,value:boolean)=>setPreparing(previous=>previous[id]===value?previous:{...previous,[id]:value}),[]);
  const nativeLogin=async(connection:ConnectionView)=>{context.updateConnection(await context.api.login(connection));};
- useEffect(()=>{if(!pendingLogin||preparing[pendingLogin]||busy)return;const connection=context.connections.find(connection=>connection.id===pendingLogin);if(connection?.enabled){setPendingLogin(null);setProgram(null);void act(()=>nativeLogin(connection));}},[pendingLogin,preparing,revisions,busy]);
+ useEffect(()=>{if(!pendingLogin||preparing[pendingLogin]||busy)return;const connection=context.connections.find(connection=>connection.id===pendingLogin);if(connection?.enabled&&connection.configPath){setPendingLogin(null);setProgram(null);void act(()=>nativeLogin(connection));}},[pendingLogin,preparing,revisions,busy]);
  function login(id:string){if(gate.current)return;const account=accountsRef.current.find(account=>account.id===id);const reserved=account&&!account.connectionId?loginPages.current!.reserve(id):undefined;void act(async()=>{
   let account=accountsRef.current.find(account=>account.id===id);
   if(!account){const provider=providers.some(item=>item.id===id&&item.linked)?id:newModelSourceProvider(id);if(!provider)throw new Error('供应商已变化，请刷新后重试。');account=await context.api.addModelAccount(provider);update(account);setSelection(current=>({...current,sourceId:account!.id}));}
-  if(account.connectionId){const connection=context.connections.find(connection=>connection.id===account!.connectionId);if(!connection)throw new Error('请重新读取本机智能体程序。');if(!(connection.enabled||connection.executable)||!connection.configPath){setMode('agents');setProgram(connection.id);return;}const target=connection.enabled?connection:await context.api.connect(connection.id,connection.revision);if(target!==connection)context.updateConnection(target);await nativeLogin(target);}
+  if(account.connectionId){const connection=context.connections.find(connection=>connection.id===account!.connectionId);if(!connection)throw new Error('请重新读取本机智能体程序。');if(!(connection.enabled||connection.executable)||!connection.configPath){setSelection({sourceId:account.id,tab:'quota'});setPendingLogin(connection.id);setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(connection.id);return;}const target=connection.enabled?connection:await context.api.connect(connection.id,connection.revision);if(target!==connection)context.updateConnection(target);await nativeLogin(target);}
   else {const result=await context.api.modelAccountAction(account,'login-attempts');reserved?.bind(result.loginAttempt?.id);update(result);}
  }).then(success=>{if(!success)reserved?.close();});}
  function configureKey(id:string,key:string){return act(async()=>{let account=accounts.find(item=>item.id===id);if(!account){const provider=newModelSourceProvider(id),declared=provider?providers.find(item=>item.id===provider):undefined;if(!provider||(declared&&declared.authentication?.type!=='api-key'))throw new Error('供应商已变化，请刷新后重试。');account=await context.api.addModelAccount(provider);update(account);setSelection(current=>({...current,sourceId:account!.id}));}const configured=await context.api.configureModelAccount(account,key);update(configured);setSelection(current=>({...current,sourceId:configured.id}));});}
@@ -253,12 +254,26 @@ export function AgentConnectionSettings({inMain=false,about,navigationWidth}: {i
  const selectedSource=sources.find(source=>source.id===selection.sourceId&&(showDisabled||source.sourceEnabled!==false));
  const selectedSourceLabel=selectedSource?.providerLabel||'全部供应商';
  const crumbLabel=mode==='accounts'?`${activeSectionLabel} / ${selectedSourceLabel}`:activeSectionLabel;
+ const componentId=accounts.find(account=>account.id===selection.sourceId)?.connectionId??(selectedSource?.provider==='magpie'?'codex':undefined);
+ const defaultIndex=defaults.findIndex(({value})=>value.model===currentDefault?.model&&value.modelAccountId===currentDefault?.modelAccountId&&value.modelAccountIdentity===currentDefault?.modelAccountIdentity);
  const renderContent=(hideModeTabs:boolean)=>mode==='about' ? about : <>
  {error&&<Alert type="warning" showIcon message={error} style={{marginBottom:16}}/>}
  {mode==='accounts'&&googleRefreshFailed&&<Alert type="warning" showIcon message="Google AI 刷新未完成，已保留上次观察。" style={{marginBottom:16}}/>}
- <AgentModelSetup hideModeTabs={hideModeTabs} systemPromptContent={context.settings&&mode==='system-prompt'?<HarnessSystemPromptSettings/>:undefined} showDisabled={showDisabled} onShowDisabled={setShowDisabled} onSourceEnabled={setSourceEnabled} programmaticContent={context.settings&&mode==='programmatic'?<ProgrammaticAccessSettings/>:undefined} executorContent={<AgentProgramUpdates scope="settings" active={context.settings&&mode==='agents'} connections={context.connections} accounts={accounts} preparationId={program} onPrepare={id=>{setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(id);}} onManageAccount={(accountId,startLogin)=>{setMode('accounts');setSelection({sourceId:accountId,tab:'quota'});if(startLogin)login(accountId);}} onDetails={(id,open)=>{if(open&&program!==id){setStartProgram(false);setProgram(id);}else if(!open&&program===id)setProgram(null);}} renderPreparation={id=>{const item=context.connections.find(item=>item.id===id);return item&&<AgentProgramPreparation key={id+programGeneration} connection={item} onPending={onPending} autoStart={program===id&&startProgram}/>;}}/>} refreshingIds={refreshingIds} mode={mode} onMode={setMode} executors={context.connections.map(item=>({id:item.id,label:item.label,prepared:item.enabled&&!!item.configPath,checking:preparing[item.id]}))} expandedExecutor={program} onPrepareExecutor={id=>{setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(id);}} onToggleExecutor={id=>{setStartProgram(false);setProgram(current=>current===id?null:id);}} renderExecutor={id=>{const item=context.connections.find(item=>item.id===id);return item&&<AgentProgramPreparation key={id+programGeneration} connection={item} onPending={onPending} autoStart={startProgram}/>;}} sources={sources.map(({program:_,...source})=>source)} selection={selection} busy={busy} onSelect={setSelection} onRefresh={check} onLogin={login} onDisconnect={disconnect} onPrepare={id=>{setMode('agents');setStartProgram(false);setProgram(accounts.find(account=>account.id===id)?.connectionId??null);}} onCancelLogin={cancel} onConfigureKey={async(id,key)=>{if(!await configureKey(id,key))throw new Error('API Key 配置未完成。');}} onAddProvider={()=>setProviderEditing({kind:'custom',label:'',baseUrl:'',protocol:'chat-completions',modelsPath:DEFAULT_CUSTOM_MODELS_PATH,useApiKey:false})} onEditProvider={editProvider} renderMagpieQuota={id=>{const account=accounts.find(item=>item.id===id);return account&&<MagpieQuotaPanel key={id} accountId={id} revision={account.revision} enabled={account.enabled&&account.sourceEnabled!==false} refreshToken={magpieQuotaRefresh[id]??0} read={context.api.modelGatewayQuota}/>;}} onOpenProvider={id=>void act(async()=>{const account=await context.api.modelAccount(id);await context.api.openModelSettings(account);})} onDeleteProvider={deleteProvider} onDeleteUsage={async id=>(await context.api.modelAccountUsage(id)).references} onLogoutManaged={logoutManaged} onSwitchManagedAccount={switchManagedAccount} onManagedAccountImpact={managedAccountImpact} onCustomModels={saveCustomModels} onCustomDiscover={input=>context.api.discoverCustomModels({baseUrl:input.baseUrl,protocol:input.protocol,modelsPath:input.modelsPath,useApiKey:input.useApiKey,...(input.accountId?{accountId:input.accountId}:{}),...(input.apiKey?{apiKey:input.apiKey}:{})})} onEnable={values=>changes(values)} onContext={(sourceId,modelId,contextWindow)=>changes([{sourceId,modelId,contextWindow}])}/>
+ <AgentModelSetup advanced={mode==='accounts'&&componentId&&<details key={componentId} open={program===componentId||undefined}>
+   <summary>高级设置 · 运行组件</summary>
+   <AgentProgramUpdates scope="settings" active={visible} onlyConnection={componentId} connections={context.connections} accounts={accounts} preparationId={program} onPrepare={id=>{setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(id);}} onManageAccount={(accountId,startLogin)=>{setMode('accounts');setSelection({sourceId:accountId,tab:'quota'});if(startLogin)login(accountId);}} onDetails={(id,open)=>{if(open&&program!==id){setStartProgram(false);setProgram(id);}else if(!open&&program===id)setProgram(null);}} renderPreparation={id=>{const item=context.connections.find(item=>item.id===id);return item&&<AgentProgramPreparation key={id+programGeneration} connection={item} onPending={onPending} autoStart={program===id&&startProgram}/>;}}/>
+ </details>} hideModeTabs={hideModeTabs} systemPromptContent={visible&&mode==='system-prompt'?<HarnessSystemPromptSettings/>:undefined} showDisabled={showDisabled} onShowDisabled={setShowDisabled} onSourceEnabled={setSourceEnabled} programmaticContent={visible&&mode==='programmatic'?<ProgrammaticAccessSettings/>:undefined}  refreshingIds={refreshingIds} mode={mode} onMode={setMode} executors={context.connections.map(item=>({id:item.id,label:item.label,prepared:item.enabled&&!!item.configPath,checking:preparing[item.id]}))} expandedExecutor={program} onPrepareExecutor={id=>{setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(id);}} onToggleExecutor={id=>{setStartProgram(false);setProgram(current=>current===id?null:id);}} renderExecutor={id=>{const item=context.connections.find(item=>item.id===id);return item&&<AgentProgramPreparation key={id+programGeneration} connection={item} onPending={onPending} autoStart={startProgram}/>;}} sources={sources.filter(source=>!modelsPage||['codex','antigravity','magpie','custom'].includes(source.provider)||source.models.length||source.status==='ready'||source.loginPending||showDisabled).map(({program:_,...source})=>source)} selection={selection} busy={busy} onSelect={setSelection} onRefresh={check} onLogin={login} onDisconnect={disconnect} onPrepare={login} onCancelLogin={cancel} onConfigureKey={async(id,key)=>{if(!await configureKey(id,key))throw new Error('API Key 配置未完成。');}} onAddProvider={()=>setProviderEditing({kind:'custom',label:'',baseUrl:'',protocol:'chat-completions',modelsPath:DEFAULT_CUSTOM_MODELS_PATH,useApiKey:false})} onEditProvider={editProvider} renderMagpieQuota={id=>{const account=accounts.find(item=>item.id===id);return account&&<MagpieQuotaPanel key={id} accountId={id} revision={account.revision} enabled={account.enabled&&account.sourceEnabled!==false} refreshToken={magpieQuotaRefresh[id]??0} read={context.api.modelGatewayQuota}/>;}} onOpenProvider={id=>void act(async()=>{const account=await context.api.modelAccount(id);await context.api.openModelSettings(account);})} onDeleteProvider={deleteProvider} onDeleteUsage={async id=>(await context.api.modelAccountUsage(id)).references} onLogoutManaged={logoutManaged} onSwitchManagedAccount={switchManagedAccount} onManagedAccountImpact={managedAccountImpact} onCustomModels={saveCustomModels} onCustomDiscover={input=>context.api.discoverCustomModels({baseUrl:input.baseUrl,protocol:input.protocol,modelsPath:input.modelsPath,useApiKey:input.useApiKey,...(input.accountId?{accountId:input.accountId}:{}),...(input.apiKey?{apiKey:input.apiKey}:{})})} onEnable={values=>changes(values)} onContext={(sourceId,modelId,contextWindow)=>changes([{sourceId,modelId,contextWindow}])}/>
+
  </>;
- return <>{inMain ? (context.settings&&<section className="ac-focus-settings agent-conversation-settings model-account-settings" id="agent-focus-settings" aria-label="设置">
+ return <>{modelsPage?<section className="agent-conversation-settings model-account-settings">
+   <h3>默认模型</h3>
+   <Select aria-label="默认模型" style={{width:'min(100%, 460px)'}} value={defaultIndex<0?undefined:defaultIndex}
+     placeholder={currentDefault?'原选择不可用，请重新选择':'请选择可用模型'} options={defaults.map(({label},value)=>({label,value}))}
+     onChange={index=>{const value=defaults[index].value;if(saveModelDefault(value))onDefault?.(value);else message.error('无法保存默认模型。');}}/>
+   <p>用于新对话和助手，使用时可以切换。</p>
+   {!sources.some(source=>source.provider==='magpie')&&<Button disabled={busy} onClick={()=>setProviderEditing({kind:'magpie',label:'Magpie',baseUrl:''})}>通过 Magpie 连接其他订阅</Button>}
+   {renderContent(true)}
+ </section>:inMain ? (visible&&<section className="ac-focus-settings agent-conversation-settings model-account-settings" id="agent-focus-settings" aria-label="设置">
   <aside className="ac-focus-settings-nav" aria-label="设置分类" style={{flexBasis:navigationWidth}}>
    <button ref={returnButton} type="button" className="ac-focus-settings-nav-item ac-focus-settings-back" onClick={back}>
     <ArrowLeftOutlined aria-hidden="true"/>返回应用
@@ -278,7 +293,7 @@ export function AgentConnectionSettings({inMain=false,about,navigationWidth}: {i
     </div>
    </div>
   </div>
- </section>) : <DrawerShell open={context.settings} title="设置" onClose={()=>context.setSettings(false)} closeAriaLabel="关闭设置" width="min(800px,100vw)" rootClassName="agent-conversation-settings model-account-settings">{renderContent(false)}</DrawerShell>}
- {providerEditing&&<ProviderConnectionDrawer key={providerEditing.accountId??providerEditing.kind} open initial={providerEditing} providers={providers} connections={context.connections} configuredProviders={configuredProviderIds} busy={busy} onClose={()=>setProviderEditing(null)} onSave={saveProvider}/>}
+ </section>) : <DrawerShell open={visible} title="设置" onClose={()=>context.setSettings(false)} closeAriaLabel="关闭设置" width="min(800px,100vw)" rootClassName="agent-conversation-settings model-account-settings">{renderContent(false)}</DrawerShell>}
+ {providerEditing&&<ProviderConnectionDrawer key={providerEditing.accountId??providerEditing.kind} open initial={providerEditing} providers={modelsPage?providers.filter(item=>item.custom||item.connectionId==='codex'||item.connectionId==='antigravity'):providers} connections={context.connections} configuredProviders={configuredProviderIds} busy={busy} onClose={()=>setProviderEditing(null)} onSave={saveProvider}/>}
  </>;
 }

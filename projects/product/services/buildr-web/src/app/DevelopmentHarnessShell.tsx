@@ -3,7 +3,7 @@ import {useReloadField, useReloadView} from '../lib/reload-view';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {useLocation, useNavigate, type Location} from 'react-router-dom';
 import {Button, Dropdown, type MenuProps} from 'antd';
-import {CalendarOutlined, AppstoreOutlined, DownOutlined, CheckOutlined, AimOutlined, CheckSquareOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
+import {SlidersOutlined, CalendarOutlined, AppstoreOutlined, DownOutlined, CheckOutlined, AimOutlined, CheckSquareOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
 import {WorkspacePanelIcon} from '../../../buildr-harness-web/src/shell';
 import {ResizablePanels} from '../components/ResizablePanels';
 import {useAgentConversations} from '../features/harness-ui/AgentConversationsContext';
@@ -26,13 +26,14 @@ const tools = {
 type Mode = 'agent' | 'workbench' | 'workspace';
 type HeaderLayout = {mode: Mode; onModeChange(mode: Mode): void};
 
-export function DevelopmentHarnessShell({header, management, about, agentMenuItems, onManage, leaveManagement, workspaceControl, children, conversation, workspaceId, workspaceOnly = false}: {
+export function DevelopmentHarnessShell({hasWorkspace, header, management, about, agentMenuItems, onManage, leaveManagement, workspaceControl, children, conversation, workspaceId, workspaceOnly = false}: {
+  hasWorkspace?: boolean;
   about?: ReactNode;
   agentMenuItems?: MenuProps['items'];
   workspaceControl?: ReactNode;
   onManage(): void;
   leaveManagement(): void;
-  management?: ReactNode;
+  management?: (guiding:boolean)=>ReactNode;
   header: (layout: HeaderLayout) => ReactNode;
   children: (visible: boolean) => ReactNode;
   conversation: (headerAction: ReactNode) => ReactNode;
@@ -48,6 +49,29 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
   const [toggleTarget, setToggleTarget] = useState<HTMLDivElement | null>(null);
   const [workbenchExpanded, setWorkbenchExpanded] = useReloadField<boolean>('workbench:navigation', false);
   const [settingsTarget, setSettingsTarget] = useState<HTMLDivElement | null>(null);
+  const [modelsTarget,setModelsTarget]=useState<HTMLElement|null>(null);
+  const [modelsOpen,setModelsOpen]=useState(false);
+  const guideKey='buildr.models.guide:'+(document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content')||'local');
+  const [guide,setGuide]=useState(()=>{try{return localStorage.getItem(guideKey);}catch{return null;}});
+  const checked=useRef(false);
+  const progress=useCallback((stage:'workspace'|'done')=>{
+    setGuide(stage);
+    try{localStorage.setItem(guideKey,stage);}catch{/* Keep the current session usable. */}
+  },[guideKey]);
+  const reportModels=useCallback((usable:boolean,configured:boolean)=>{
+    if(!shared||guide||hasWorkspace===undefined)return;
+    if(usable||(!checked.current&&configured)){
+      const onboarding=checked.current;
+      progress(onboarding&&!hasWorkspace?'workspace':'done');
+      if(onboarding&&hasWorkspace)setModelsOpen(false);
+    }else if(!checked.current&&!management&&location.pathname==='/'&&!location.search){setModelsOpen(true);}
+    checked.current=true;
+  },[shared,guide,hasWorkspace,progress,management,location.pathname,location.search]);
+  useEffect(()=>{
+    if(guide==='workspace'&&hasWorkspace){progress('done');setModelsOpen(false);leaveManagement();}
+  },[guide,hasWorkspace,progress,leaveManagement]);
+  const modelEntry=(expanded:boolean,close:()=>void)=><button type="button" className="product-models" aria-label="模型" title="模型" aria-pressed={modelsOpen}
+    onClick={()=>{leaveManagement();setPlansOpen(false);setModelsOpen(true);close();}}><SlidersOutlined/>{expanded&&<span>模型</span>}</button>;
   const [plansOpen, setPlansOpen] = useState(false);
   useLayoutEffect(() => {
     if (management || !shared) setPlansOpen(false);
@@ -55,8 +79,9 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settings = shared && settingsOpen;
   const covered = settings;
-  const pageOpen = plansOpen || !!management;
+  const pageOpen = modelsOpen || plansOpen || !!management;
   const leavePage = () => {
+    setModelsOpen(false);
     setPlansOpen(false);
     if (management) leaveManagement();
   };
@@ -238,20 +263,22 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
   const chat = <div className="development-conversation-slot" hidden={workspaceOnly}>
     <AssistantWorkArea.Provider value={shared ? {
       navigation: {
-        settings: settingsTarget, about, onSettingsChange: setSettingsOpen,
+        models: modelsTarget, onModelsReady: reportModels, settings: settingsTarget, about, onSettingsChange: setSettingsOpen,
         sidebar: sidebarTarget, toggle: toggleTarget, covered, modeMenu, workspaceEntry: null,
         page: {
           active: pageOpen,
           leave: leavePage,
           renderEntry: (expanded, closeOverlay) => (<>
+            {!guide && modelEntry(expanded,closeOverlay)}
             <button type="button" className="product-workspaces" aria-label="工作空间" title="工作空间" aria-pressed={!!management}
-              onClick={() => { setPlansOpen(false); onManage(); closeOverlay(); }}>
+              onClick={() => { setModelsOpen(false); setPlansOpen(false); onManage(); closeOverlay(); }}>
               <AppstoreOutlined/>{expanded && <span>工作空间</span>}
             </button>
             <button type="button" className="product-plans" aria-label="计划" title="计划" aria-pressed={plansOpen}
-              onClick={() => { leaveManagement(); setPlansOpen(true); closeOverlay(); }}>
+              onClick={() => { setModelsOpen(false); leaveManagement(); setPlansOpen(true); closeOverlay(); }}>
               <CalendarOutlined/>{expanded && <span>计划</span>}
             </button>
+            {guide && modelEntry(expanded,closeOverlay)}
           </>),
         },
         reservedWidth: agent ? (open ? workMinimum : 0) : (context.open ? context.width : 0) + 52,
@@ -337,7 +364,13 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
         storageKey={activeAssistant?.ratioKey ?? 'buildr.work-area.ratio'}
         separatorLabel={activeAssistant ? '调整助手与工作区宽度' : '调整对话与工作区宽度'}/>
     </div>
+    {modelsOpen && shared && <section className="plans-page models-page" hidden={covered} aria-label="模型">
+      <h2>模型</h2>
+      {!guide && <p><strong>① 连接模型</strong>　→　② 创建工作空间　→　③ 开始使用</p>}
+      {guide==='workspace'&&<p>✓ 已连接模型　<Button type="primary" onClick={()=>{setModelsOpen(false);onManage();}}>创建工作空间 →</Button></p>}
+      <div className="models-content" ref={setModelsTarget}/>
+    </section>}
     {plansOpen && !covered && <PlansPage/>}
-    {!covered && management}
+    {!covered && management?.(guide==='workspace')}
   </div>;
 }
