@@ -265,7 +265,7 @@ try{
  await frame.getByRole('button',{name:'更多对话操作',exact:true}).click();await frame.getByText('收起对话',{exact:true}).click();await page.locator('#agent-conversation-panel').waitFor({state:'hidden'});if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-harness-collapsed.png')});assert.equal(await page.locator('#agent-conversation-panel').isVisible(),false);assert.equal(await page.locator('.development-harness-rail').count(),0);assert.equal(await page.locator('.ac-collapsed-rail').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);assert.equal(await page.locator('.development-conversation-slot').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);await page.reload();await page.locator('.ac-collapsed-rail').waitFor({state:'visible'});assert.equal(await page.locator('#agent-conversation-panel').isVisible(),false);assert.equal(await page.locator('.development-conversation-slot').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);await page.locator('.harness-conversation-surface').evaluate((node:HTMLElement)=>{node.dataset.acceptanceIdentity='retained';});
  const collapsedRail=page.locator('.ac-collapsed-rail');
  const collapsedCurrent=collapsedRail.getByRole('button',{name:'展开当前对话',exact:true}), collapsedQuota=page.getByRole('button',{name:'供应商额度',exact:true}), collapsedSettings=page.getByRole('button',{name:'设置',exact:true});
- // The collapsed navigation is a toolbar: both actions work without opening the conversation dock.
+ // The fixed navigation rail stays available: both actions work without opening the conversation dock.
  await collapsedSettings.click();
  await page.getByRole('region',{name:'设置',exact:true}).getByRole('button',{name:'返回应用',exact:true}).click();
  await collapsedCurrent.waitFor();
@@ -473,18 +473,19 @@ try{
  const listToggle=sidebarToggle(page);
  await listToggle.click();
  await input.hover();
- // Peek without pinning: returning from a full page restores the collapsed layout and the same composer.
- const temporaryNavigation=frame.locator('#product-navigation[data-preview=true]');
- await listToggle.hover();
- await temporaryNavigation.getByRole('button',{name:'设置',exact:true}).click();
+ // Opening a full page from the rail keeps the same collapsed state and composer.
+ await gear.click();
+ await settings.getByRole('button',{name:'关于 Buildr',exact:true}).click();
+ await settings.getByRole('region',{name:'安装信息'}).getByText(/当前版本/).waitFor();
  await settings.getByRole('button',{name:'返回应用',exact:true}).click();
  await listToggle.waitFor();
  assert.equal(await listToggle.getAttribute('aria-pressed'),'false');
  assert.equal(await input.inputValue(),'列表开合不丢草稿');
- await listToggle.hover();
- await temporaryNavigation.waitFor();
  await listToggle.click();
  await frame.locator('.ac-product-navigation[data-expanded=true][data-floating=false]').waitFor({state:'visible'});
+ await rail.getByRole('button',{name:'筛选活动对话'}).click();
+ await rail.getByRole('region',{name:'活动对话',exact:true}).waitFor();
+ await rail.getByRole('button',{name:'返回列表'}).click();
  assert.ok(await retainedInput?.evaluate(node=>node.isConnected));
  assert.equal(await input.inputValue(),'列表开合不丢草稿');
  await input.fill('');

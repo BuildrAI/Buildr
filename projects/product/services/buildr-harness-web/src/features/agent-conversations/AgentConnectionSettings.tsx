@@ -5,7 +5,7 @@ import {ModelLoginPages} from './model-login-pages.ts';
 import {AgentProgramUpdates} from './AgentProgramUpdates.tsx';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Alert,App,Button} from 'antd';
-import {ApiOutlined,ArrowLeftOutlined,CloseOutlined,FileTextOutlined,RobotOutlined,SlidersOutlined} from '@ant-design/icons';
+import {ApiOutlined,ArrowLeftOutlined,CloseOutlined,FileTextOutlined,InfoCircleOutlined,RobotOutlined,SlidersOutlined} from '@ant-design/icons';
 import './focus-settings.css';
 import {DrawerShell} from '../../components/DrawerShell.tsx';
 import {useAgentConversations} from './AgentConversationsContext.tsx';
@@ -19,7 +19,7 @@ import {DEFAULT_CUSTOM_MODELS_PATH,type CustomProviderModelInput} from './custom
 import {ProviderConnectionDrawer,type ProviderConnectionInitial,type ProviderConnectionInput} from './ProviderConnectionDrawer.tsx';
 import type {ModelAccount,ConnectionView,ModelProviderView} from './types.ts';
 const waiting=(value:{state:string}|undefined)=>!!value&&['initializing','waiting-browser','checking'].includes(value.state);
-type SettingsMode='accounts'|'agents'|'programmatic'|'system-prompt';
+type SettingsMode='accounts'|'agents'|'programmatic'|'system-prompt'|'about';
 const SETTINGS_NAV_ITEMS:Array<{key:SettingsMode;label:string;icon:ReactNode}>=[
  {key:'accounts',label:'模型',icon:<SlidersOutlined aria-hidden="true"/>},
  {key:'agents',label:'智能体',icon:<RobotOutlined aria-hidden="true"/>},
@@ -32,10 +32,11 @@ function providerAccount(accounts:ModelAccount[],provider:ModelProviderView){
   :provider.linked?account.id===provider.id||account.provider===provider.id
   :account.provider===provider.id&&!account.connectionId);
 }
-export function AgentConnectionSettings({inMain=false}: {inMain?:boolean}={}){
+export function AgentConnectionSettings({inMain=false,about}: {inMain?:boolean;about?:ReactNode}={}){
+ const sections = about ? [...SETTINGS_NAV_ITEMS, {key:'about' as const,label:'关于 Buildr',icon:<InfoCircleOutlined aria-hidden="true"/>}] : SETTINGS_NAV_ITEMS;
  const context=useAgentConversations(),{message}=App.useApp();
  const [programGeneration,setProgramGeneration]=useState(0),[startProgram,setStartProgram]=useState(false);
- const [mode,setMode]=useState<'agents'|'accounts'|'programmatic'|'system-prompt'>('accounts');
+ const [mode,setMode]=useState<SettingsMode>('accounts');
  const [showDisabled,setShowDisabled]=useState(false);
  const [accounts,setAccounts]=useState<ModelAccount[]>([]),[providers,setProviders]=useState<ModelProviderView[]>([]),[selection,setSelection]=useState<AccountSelection>({sourceId:'all',tab:'quota'});
  const handledQuota=useRef(0);
@@ -254,11 +255,11 @@ export function AgentConnectionSettings({inMain=false}: {inMain?:boolean}={}){
   const sources=modelSourceViews(previewModelPreferences(accounts,pendingPreferences),context.connections,true);
   const configuredProviderIds=providers.filter(provider=>Boolean(providerAccount(accounts,provider))).map(provider=>provider.id);
  const setSourceEnabled=(id:string,enabled:boolean)=>{void act(async()=>{await preferenceQueue.settled;let current=accountsRef.current.find(a=>a.id===id);if(!current){const provider=newModelSourceProvider(id);if(!provider)throw new Error('供应商已变化，请刷新后重试。');current=await context.api.addModelAccount(provider);}else current=await context.api.modelAccount(id);update(await context.api.modelSourceEnabled(current,enabled));if(!current.connectionId)void context.refreshConnections().catch(()=>{});if(!enabled)setSelection({sourceId:'all',tab:selection.tab});});};
- const activeSectionLabel=SETTINGS_NAV_ITEMS.find(item=>item.key===mode)?.label??'设置';
+ const activeSectionLabel=sections.find(item=>item.key===mode)?.label??'设置';
  const selectedSource=sources.find(source=>source.id===selection.sourceId&&(showDisabled||source.sourceEnabled!==false));
  const selectedSourceLabel=selectedSource?.providerLabel||'全部供应商';
  const crumbLabel=mode==='accounts'?`${activeSectionLabel} / ${selectedSourceLabel}`:activeSectionLabel;
- const renderContent=(hideModeTabs:boolean)=><>
+ const renderContent=(hideModeTabs:boolean)=>mode==='about' ? about : <>
  {error&&<Alert type="warning" showIcon message={error} style={{marginBottom:16}}/>}
  {mode==='accounts'&&googleRefreshFailed&&<Alert type="warning" showIcon message="Google AI 刷新未完成，已保留上次观察。" style={{marginBottom:16}}/>}
  <AgentModelSetup hideModeTabs={hideModeTabs} systemPromptContent={context.settings&&mode==='system-prompt'?<HarnessSystemPromptSettings/>:undefined} showDisabled={showDisabled} onShowDisabled={setShowDisabled} onSourceEnabled={setSourceEnabled} programmaticContent={context.settings&&mode==='programmatic'?<ProgrammaticAccessSettings/>:undefined} executorContent={<AgentProgramUpdates scope="settings" active={context.settings&&mode==='agents'} connections={context.connections} accounts={accounts} preparationId={program} onPrepare={id=>{setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(id);}} onManageAccount={(accountId,startLogin)=>{setMode('accounts');setSelection({sourceId:accountId,tab:'quota'});if(startLogin)login(accountId);}} onDetails={(id,open)=>{if(open&&program!==id){setStartProgram(false);setProgram(id);}else if(!open&&program===id)setProgram(null);}} renderPreparation={id=>{const item=context.connections.find(item=>item.id===id);return item&&<AgentProgramPreparation key={id+programGeneration} connection={item} onPending={onPending} autoStart={program===id&&startProgram}/>;}}/>} refreshingIds={refreshingIds} mode={mode} onMode={setMode} executors={context.connections.map(item=>({id:item.id,label:item.label,prepared:item.enabled&&!!item.configPath,checking:preparing[item.id]}))} expandedExecutor={program} onPrepareExecutor={id=>{setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(id);}} onToggleExecutor={id=>{setStartProgram(false);setProgram(current=>current===id?null:id);}} renderExecutor={id=>{const item=context.connections.find(item=>item.id===id);return item&&<AgentProgramPreparation key={id+programGeneration} connection={item} onPending={onPending} autoStart={startProgram}/>;}} sources={sources.map(({program:_,...source})=>source)} selection={selection} busy={busy} onSelect={setSelection} onRefresh={check} onLogin={login} onDisconnect={disconnect} onPrepare={id=>{setMode('agents');setStartProgram(false);setProgram(accounts.find(account=>account.id===id)?.connectionId??null);}} onCancelLogin={cancel} onConfigureKey={async(id,key)=>{if(!await configureKey(id,key))throw new Error('API Key 配置未完成。');}} onAddProvider={()=>setProviderEditing({kind:'custom',label:'',baseUrl:'',protocol:'chat-completions',modelsPath:DEFAULT_CUSTOM_MODELS_PATH,useApiKey:false})} onEditProvider={editProvider} renderMagpieQuota={id=>{const account=accounts.find(item=>item.id===id);return account&&<MagpieQuotaPanel key={id} accountId={id} revision={account.revision} enabled={account.enabled&&account.sourceEnabled!==false} refreshToken={magpieQuotaRefresh[id]??0} read={context.api.modelGatewayQuota}/>;}} onOpenProvider={id=>void act(async()=>{const account=await context.api.modelAccount(id);await context.api.openModelSettings(account);})} onDeleteProvider={deleteProvider} onDeleteUsage={async id=>(await context.api.modelAccountUsage(id)).references} onLogoutManaged={logoutManaged} onSwitchManagedAccount={switchManagedAccount} onManagedAccountImpact={managedAccountImpact} onCustomModels={saveCustomModels} onCustomDiscover={input=>context.api.discoverCustomModels({baseUrl:input.baseUrl,protocol:input.protocol,modelsPath:input.modelsPath,useApiKey:input.useApiKey,...(input.accountId?{accountId:input.accountId}:{}),...(input.apiKey?{apiKey:input.apiKey}:{})})} onEnable={values=>changes(values)} onContext={(sourceId,modelId,contextWindow)=>changes([{sourceId,modelId,contextWindow}])}/>
@@ -269,7 +270,7 @@ export function AgentConnectionSettings({inMain=false}: {inMain?:boolean}={}){
     <ArrowLeftOutlined aria-hidden="true"/>返回应用
    </button>
    <nav className="ac-focus-settings-nav-list">
-    {SETTINGS_NAV_ITEMS.map(item=><button key={item.key} type="button" className={`ac-focus-settings-nav-item${mode===item.key?' is-active':''}`} aria-current={mode===item.key?'page':undefined} onClick={()=>setMode(item.key)}>{item.icon}<span className="ac-focus-settings-nav-label">{item.label}</span></button>)}
+    {sections.map(item=><button key={item.key} type="button" className={`ac-focus-settings-nav-item${mode===item.key?' is-active':''}`} aria-current={mode===item.key?'page':undefined} onClick={()=>setMode(item.key)}>{item.icon}<span className="ac-focus-settings-nav-label">{item.label}</span></button>)}
    </nav>
   </aside>
   <div className="ac-focus-settings-main">

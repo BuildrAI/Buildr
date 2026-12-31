@@ -199,12 +199,12 @@ export function BotPicker({
   useEffect(() => {
     const row = current.current;
     if (row?.parentElement) {
-      const list = row.closest<HTMLElement>('.bot-directory-rows');
+      const list = row.closest<HTMLElement>('.bot-directory-rows, .bot-shortcuts');
       if (!list) return;
       if (row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)
         list.scrollTop = row.offsetTop;
     }
-  }, [id, active, ids.length]);
+  }, [id, active, ids.length, compact]);
   function enter(key: string, task?: string, entry?: DiscussionEntry) {
     if (blocked && key !== id) return;
     open();
@@ -255,7 +255,7 @@ export function BotPicker({
         seen.set(letter, ordinal);
         const label = counts.get(title)! > 1 ? `${title} · ${key.slice(0, 6)}` : title;
         const pending = key === id && waiting > 0;
-        return <button key={key} type="button" title={label} aria-label={label + (pending ? `，${waiting} 待处理` : since !== undefined ? '，有新消息' : '')}
+        return <button key={key} ref={active && key === id ? current : null} type="button" title={label} aria-label={label + (pending ? `，${waiting} 待处理` : since !== undefined ? '，有新消息' : '')}
           aria-pressed={active && key === id} disabled={busy || (blocked && key !== id)} onClick={() => enter(key)}>
           {letter}{ordinal > 1 && <sub>{ordinal}</sub>}
           {(pending || since !== undefined) && <span className="bot-directory-dot" data-pending={pending}/>}

@@ -1,12 +1,10 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Button} from 'antd';
-import {FormOutlined, PlusOutlined, SettingOutlined} from '@ant-design/icons';
+import {FormOutlined, SettingOutlined} from '@ant-design/icons';
 import type {HarnessConversationHost} from '../../integration/ConversationHost';
-import {usePanePeek} from '../../components/usePanePeek';
 import {useAgentConversations} from './AgentConversationsContext';
 import {ConversationHistory, type ConversationWorkspace} from './ConversationHistory';
-import {ConversationActivity} from './ConversationActivity';
 import {ActivityBadge} from './ConversationActivityEntry';
 import {activityReminder} from './conversation-activity';
 import {AccountQuotaButton} from './AccountQuotaButton';
@@ -23,21 +21,20 @@ type Props = {
 /** One navigation tree stays on the left even when the thread moves to the right. */
 export function ConversationNavigation({navigation, surface, workspaces, width, fits, divider}: Props) {
   const context = useAgentConversations();
-  const [reminders, setReminders] = useState(false);
+  const [overlay, setOverlay] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const {full, view, setView, settings} = context;
   const {workbenchExpanded, setWorkbenchExpanded} = navigation;
   const pinned = full ? view === 'history' : workbenchExpanded;
-  const pane = useRef<HTMLElement>(null);
-  const peek = usePanePeek({enabled: !pinned && !settings && !navigation.covered,
-    paneRef: pane, railRef: button});
-  const expanded = pinned || peek.open;
-  const floating = peek.open || (pinned && !fits);
-  const {close} = peek;
-  useEffect(() => { close(); }, [full, close]);
+  // Only an explicit click opens an overlay. Resizing must not cover the thread
+  // or overwrite either mode's saved desktop preference.
+  const floating = !fits && overlay && !navigation.covered;
+  const expanded = fits ? pinned : floating;
+  const label = expanded ? '收起侧栏' : '展开侧栏';
+  useEffect(() => { setOverlay(false); }, [full, fits, navigation.covered]);
   const setExpanded = (next: boolean) => {
-    close();
-    if (full) setView(next ? 'history' : 'conversation');
+    if (!fits) setOverlay(next);
+    else if (full) setView(next ? 'history' : 'conversation');
     else setWorkbenchExpanded(next);
   };
   useEffect(() => {
@@ -47,59 +44,43 @@ export function ConversationNavigation({navigation, surface, workspaces, width, 
       setView('conversation');
     }
   }, [full, view, setView, setWorkbenchExpanded]);
-  useEffect(() => { setReminders(false); }, [settings, full, expanded, navigation.covered]);
   useEffect(() => {
-    if (!peek.open) return;
+    if (!floating) return;
     const escape = (event: KeyboardEvent) => {
-      // Hover does not take focus from the composer. Escape can still dismiss it.
-      if (event.key !== 'Escape' || event.defaultPrevented || reminders || pane.current?.contains(event.target as Node)) return;
-      if (event.target instanceof Element && event.target.closest('.ant-dropdown, .ant-popover, .ant-modal, .ant-drawer')) return;
-      close();
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest('.ant-dropdown, .ant-popover, .ant-modal, .ant-drawer, .ant-select-open')) return;
+      setOverlay(false);
+      button.current?.focus();
     };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, [peek.open, reminders, close]);
-  const leaveOverlay = () => {
-    if (peek.open) close();
-    else if (floating) setExpanded(false);
-  };
+  }, [floating]);
+  const leaveOverlay = () => setOverlay(false);
   const newChat = () => {
-    context.newConversation({preserveHistoryView: full && pinned && fits});
+    context.newConversation({preserveHistoryView: full && pinned});
     leaveOverlay();
     requestAnimationFrame(() => document.getElementById('agent-conversation-input')?.focus());
   };
   const toggle = navigation.toggle && createPortal(
-    <Button ref={button} type="text" aria-label={pinned ? '收起侧栏' : '展开侧栏'}
-      className={'ac-conversation-icon ac-all-conversations' + (pinned ? ' is-active' : '') + (context.activityError ? ' is-stale' : '')}
+    <Button ref={button} type="text" aria-label={label} title={label}
+      className={'ac-conversation-icon ac-all-conversations' + (expanded ? ' is-active' : '') + (context.activityError ? ' is-stale' : '')}
       aria-description={activityReminder(context.activityCounts, Boolean(context.activityError))}
-      aria-expanded={expanded} aria-pressed={pinned} aria-controls="product-navigation"
-      onPointerEnter={event => peek.enter('toggle', event.pointerType, event.currentTarget)}
-      onPointerLeave={event => peek.exit('toggle', event.pointerType)}
+      aria-expanded={expanded} aria-pressed={expanded} aria-controls="product-navigation"
       onClick={event => {
         if (event.detail > 0) event.currentTarget.blur();
-        setExpanded(!pinned);
+        setExpanded(!expanded);
       }}>
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
         <rect x="2" y="3" width="16" height="14" rx="3"/><path d="M8 3v14"/>
       </svg>
-      <ActivityBadge counts={context.activityCounts}/>
+      {!expanded && <ActivityBadge counts={context.activityCounts}/>}
     </Button>, navigation.toggle);
   return <>{toggle}{navigation.sidebar && createPortal(<>
-    {floating && !peek.open && <button type="button" className="ac-nav-backdrop" aria-label="关闭临时侧栏" onClick={leaveOverlay}/>}
-    <aside ref={pane} data-preview={peek.open} className="ac-product-navigation" id="product-navigation" aria-label="侧栏" data-expanded={expanded} data-floating={floating}
-      onPointerEnter={event => { if (peek.open) peek.enter('sidebar', event.pointerType); }}
-      onPointerLeave={event => peek.exit('sidebar', event.pointerType)}
-      style={{width: expanded ? width : undefined}} onKeyDown={event => {
-        if (event.key === 'Escape' && !event.defaultPrevented && floating && !reminders) {
-          event.preventDefault(); leaveOverlay(); button.current?.focus();
-        }
-      }}>
-      {expanded && <div className="ac-navigation-heading">
-        {navigation.modeMenu}
-        <ConversationActivity workspaces={workspaces} open={reminders} onOpenChange={setReminders}
-          sidebar={{show: () => setExpanded(true), navigate: leaveOverlay}}/>
-      </div>}
-      <Button type="text" className="ac-new-conversation" aria-label="新聊天" title="新聊天（普通对话）" icon={expanded ? <PlusOutlined/> : <FormOutlined/>} onClick={newChat}>
+    {floating && <button type="button" className="ac-nav-backdrop" aria-label="关闭临时侧栏" onClick={leaveOverlay}/>}
+    <aside className="ac-product-navigation" id="product-navigation" aria-label="侧栏" data-expanded={expanded} data-floating={floating}
+      style={{width: expanded ? width : undefined}}>
+      {expanded && <div className="ac-navigation-heading">{navigation.modeMenu}</div>}
+      <Button type="text" className="ac-new-conversation" aria-label="新聊天" title="新聊天（普通对话）" icon={<FormOutlined/>} onClick={newChat}>
         {expanded && '新聊天'}
       </Button>
       {expanded && navigation.workspaceEntry}

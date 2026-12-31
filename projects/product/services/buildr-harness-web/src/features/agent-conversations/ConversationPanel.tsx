@@ -1092,7 +1092,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     {page && <ConversationNavigation navigation={page} surface={workSurface} workspaces={workspaces}
       fits={canSplitHistory} width={effectiveHistoryWidth} divider={historyDivider}/>}
     {ownsSettings && (page
-      ? page.settings && createPortal(<AgentConnectionSettings inMain/>, page.settings)
+      ? page.settings && createPortal(<AgentConnectionSettings inMain about={page.about}/>, page.settings)
       : <AgentConnectionSettings inMain={focusSettings}/>)}
     {workSurface && <div className="ac-host-work-surface" hidden={!showSurface}
       style={showThread && !threadSlot && workSurface.thread?.primaryWidth ? {flex:`0 0 ${workSurface.thread.primaryWidth}%`} : undefined}>

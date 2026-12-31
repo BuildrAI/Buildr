@@ -1,5 +1,5 @@
 import {lifecycle,transient} from '../../../buildr-harness-web/src/http.ts';
-import { InstallationInfoDialog } from '../features/installation/components/InstallationInfoDialog';
+import { InstallationInfo, InstallationInfoDialog } from '../features/installation/components/InstallationInfoDialog';
 import { WorkspacePreparationNotice } from '../features/workspace/components/WorkspacePreparationNotice';
 import { AgentConversationsProvider } from '../features/harness-ui/AgentConversationsContext';
 import { ConversationWorkspace } from '../features/harness-ui/ConversationWorkspace';
@@ -520,6 +520,21 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     );
   }
 
+  const returnItems = desktopMode ? [{ key: 'return-dsh', label: <span id="return-buildr-dsh">返回 DSH</span>, onClick: desktopReturnToHost() }] : [];
+  const exitItems = webProfile === 'desktop' ? [] : [
+    { key: 'quit', danger: true, icon: <CloseCircleOutlined />, label: <span id="quit-buildr">退出 Buildr</span>, onClick: () => { void quit(); } },
+  ];
+  const maintenanceItems = [
+    ...returnItems,
+    // Embedded hosts without the product settings page still need installation details.
+    ...(embeddedNavigation ? [{ key: 'installation-info', icon: <InfoCircleOutlined />, label: '安装信息', onClick: () => setInstallationInfoOpen(true) }] : []),
+    ...(webProfile === 'desktop' ? [] : [
+      { key: 'check-update', icon: <SyncOutlined />, label: <span id="check-buildr-update">检查更新…</span>, onClick: () => updateEntryRef.current?.check() },
+      { key: 'restart', icon: <PoweroffOutlined />, disabled: Boolean(preview), title: preview ? '托管预览由开发工具重新启动' : undefined, label: <span id="restart-buildr">重启 Buildr</span>, onClick: () => { void restart(); } },
+      { key: 'restart-agent', icon: <SyncOutlined />, disabled: Boolean(preview) || agentRestarting, label: <span id="restart-buildr-harness">重启 Agent 执行服务</span>, onClick: () => { void restartAgent(); } },
+      ...exitItems,
+    ]),
+  ];
   return (
     <AppShellContext.Provider value={shellValue}>
       <DesktopLinkFallbackNotice />
@@ -527,7 +542,8 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
       <RuntimeConfigurationOutcome workspaceId={workspaceId} />
       <WorkspaceReadCacheProvider scopeKey={workspaceId || 'global'}>
       <WorkbenchPreferencesProvider workspaceId={workspaceId}>
-      <DevelopmentHarnessShell workspaceEntry={<button type="button" className="product-workspaces" onClick={() => setManagementOpen(true)}>
+      <DevelopmentHarnessShell about={<section aria-label="安装信息"><h2>Buildr</h2><InstallationInfo/></section>}
+        agentMenuItems={[...returnItems, ...exitItems]} workspaceEntry={<button type="button" className="product-workspaces" onClick={() => setManagementOpen(true)}>
         <AppstoreOutlined/><span>工作空间</span>
       </button>} management={managementOpen ? mode => <WorkspaceManager mode={mode} onLeave={() => setManagementOpen(false)} onSaved={workspaceSettingsSaved} /> : undefined}
         workspaceControl={<WorkspaceSwitcher local workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} />} workspaceOnly={cindyEmbed} workspaceId={workspaceId} conversation={headerAction => <ConversationWorkspace headerAction={headerAction} defaultWorkspaceId={workspaceId} workspaces={[{id:'@default',name:'默认工作空间',rootPath:''},...registry.flatMap(entry => entry.workspace ? [{id:entry.workspace.id,name:entry.workspace.name,rootPath:entry.rootPath}] : [])]} />}
@@ -554,22 +570,12 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
             {!isGlobal ? <Button className="shell-menu-toggle" aria-label="打开导航菜单" icon={<MenuOutlined />} onClick={() => setNavigationOpen(true)} /> : null}
             {desktopMode && desktopSidebar && mode === (cindyEmbed ? 'workspace' : 'workbench') ? <Button type="text" className="harness-workspace-toggle" title="切换 DSH 工作区侧栏" aria-label="切换 DSH 工作区侧栏" icon={<WorkspacePanelIcon open={false} />} onClick={toggleDesktopRightSidebar} /> : null}
             <InstallationInfoDialog open={installationInfoOpen} onClose={() => setInstallationInfoOpen(false)} />
-            <UpdateEntry ref={updateEntryRef} enabled={webProfile !== 'desktop'} checkOnly={Boolean(preview)} openAgentAction={openAgentAction} onCompleted={webProfile === 'development' ? devUpdateCompleted : undefined} />
-            <Dropdown
-              menu={{ items: [
-                ...(desktopMode ? [{ key: 'return-dsh', label: <span id="return-buildr-dsh">返回 DSH</span>, onClick: () => desktopReturnToHost()?.() }, { type: 'divider' as const }] : []),
-                { key: 'installation-info', icon: <InfoCircleOutlined />, label: '安装信息', onClick: () => setInstallationInfoOpen(true) },
-                ...(webProfile === 'desktop' ? [{ key: 'desktop-info', disabled: true, label: '独立测试版 · 通过桌面应用更新和退出' }] : [
-                { key: 'check-update', icon: <SyncOutlined />, label: <span id="check-buildr-update">检查更新…</span>, onClick: () => updateEntryRef.current?.check() },
-                { key: 'restart', icon: <PoweroffOutlined />, disabled: Boolean(preview), title: preview ? '托管预览由开发工具重新启动' : undefined, label: <span id="restart-buildr">重启 Buildr</span>, onClick: () => { void restart(); } },
-                { key: 'restart-agent', icon: <SyncOutlined />, disabled: Boolean(preview) || agentRestarting, label: <span id="restart-buildr-harness">重启 Agent 执行服务</span>, onClick: () => { void restartAgent(); } },
-                { key: 'quit', danger: true, icon: <CloseCircleOutlined />, label: <span id="quit-buildr">退出 Buildr</span>, onClick: () => { void quit(); } },
-                ]),
-              ] }}
-              trigger={['hover']} placement="bottomRight"
-            >
-              <Button id="more-actions" className="nav-more" aria-label="更多操作" type="text" icon={<EllipsisOutlined />} loading={quitting || agentRestarting} />
-            </Dropdown>
+            <UpdateEntry ref={updateEntryRef} showEntry={mode !== 'agent'} enabled={webProfile !== 'desktop'} checkOnly={Boolean(preview)} openAgentAction={openAgentAction} onCompleted={webProfile === 'development' ? devUpdateCompleted : undefined} />
+            {mode === 'agent' && desktopMode && embeddedNavigation && <Button type="text" id="return-buildr-dsh" onClick={desktopReturnToHost()}>返回 DSH</Button>}
+            {mode !== 'agent' && maintenanceItems.length > 0 && <Dropdown menu={{items: maintenanceItems}}
+              trigger={['hover', 'click']} placement="bottomRight">
+              <Button id="more-actions" className="nav-more" aria-label="工作台维护" title="工作台维护" type="text" icon={<EllipsisOutlined />} loading={quitting || agentRestarting} />
+            </Dropdown>}
             <div
               id="preview-identity"
               className={preview ? 'preview-identity' : 'preview-identity hidden'}
@@ -592,7 +598,7 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
                 </>
               ) : null}
             </div>
-            {!isGlobal && area !== 'workbench' ? (
+            {!isGlobal && mode !== 'agent' && area !== 'workbench' ? (
               <Tooltip styles={{ root: { pointerEvents: 'none' } }} title="交给 Agent">
                 <Button id="open-agent-action" aria-label="交给 Agent" type="primary" icon={<PlusOutlined />} onClick={() => openAgentAction()}>
                   交给 Agent

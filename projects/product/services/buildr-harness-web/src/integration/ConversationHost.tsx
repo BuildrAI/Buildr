@@ -19,6 +19,7 @@ export type HarnessConversationHost = {
   /** The product supplies page regions, never a second conversation or settings store. */
   navigation?: {
     settings: HTMLElement | null;
+    about?: ReactNode;
     sidebar: HTMLElement | null;
     toggle: HTMLElement | null;
     covered?: boolean;

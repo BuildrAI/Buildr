@@ -23,7 +23,7 @@ registerHooks({
   },
   load(url,context,next){
     if(url.endsWith('.css'))return {format:'module',source:'',shortCircuit:true};
-    if(url.endsWith('.tsx'))return {format:'module',source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext}}).outputText,shortCircuit:true};
+    if(url.endsWith('.tsx'))return {format:'module',source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText,shortCircuit:true};
     return next(url,context);
   }
 });
@@ -33,6 +33,21 @@ const {ConversationExecutionSummary}=await import('../../src/features/agent-conv
 const counts={active:8,running:3,waiting:2,unseen:2,unknown:1,attention:5};
 const render=(props={})=>renderToStaticMarkup(React.createElement(ConversationActivityEntry,{items:[],workspaces:[],total:8,counts,onOpen(){},onHistory(){},...props}));
 
+test('内联活动清单复用空间身份、待处理优先级、执行详情和分页，不额外生成提醒弹层',()=>{
+  const html=render({inline:{navigate(){}},summary:'执行组合明细',hasMore:true,
+    workspaces:[{id:'a',name:'设计'},{id:'b',name:'研发'}],items:[
+      {id:'running',workspaceId:'a',title:'处理中',state:'running'},
+      {id:'waiting',workspaceId:'a',title:'需要决定',state:'waiting'},
+      {id:'failed',workspaceId:'b',title:'提交异常',state:'send-failed',reason:'已断开'},
+    ]});
+  assert.match(html,/<details>.*执行组合明细.*<\/details>/);
+  assert.match(html,/data-activity-workspace="a"[^>]*aria-label="设计"/);
+  assert.match(html,/data-activity-workspace="b"[^>]*aria-label="研发"/);
+  assert.match(html,/需要决定.*待决策.*处理中.*执行中/);
+  assert.match(html,/提交异常.*发送失败.*已断开/);
+  assert.match(html,/显示更多对话/);
+  assert.doesNotMatch(html,/ac-activity-popover|ac-all-conversations/);
+});
 test('单角标优先待决策加待查看，不从一页条目推算，也不计未知执行',()=>{
   const html=render();
   assert.match(html,/4 个待处理对话/);assert.match(html,/待处理 4（待决策 2、待查看 2），执行中 3/);

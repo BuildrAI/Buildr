@@ -8,10 +8,10 @@ import { buildUpdateView, updateEntryVisible } from '../lib/update-view';
 import { UpdateDialog } from './UpdateDialog';
 
 export type UpdateEntryHandle = { check():void };
-type Props = { enabled:boolean; checkOnly?:boolean; openAgentAction(action?:string,context?:Record<string,unknown>):void; onCompleted?():void };
+type Props = { enabled:boolean; showEntry?:boolean; checkOnly?:boolean; openAgentAction(action?:string,context?:Record<string,unknown>):void; onCompleted?():void };
 const storageKey='buildr.pending-update';
 function pendingUpdate():{id:string;version:string}|null {try{const value=JSON.parse(sessionStorage.getItem(storageKey)||'null');return typeof value?.id==='string'&&typeof value?.version==='string'?value:null;}catch{return null;}}
-export const UpdateEntry=forwardRef<UpdateEntryHandle,Props>(function UpdateEntry({enabled,checkOnly=false,onCompleted},ref){
+export const UpdateEntry=forwardRef<UpdateEntryHandle,Props>(function UpdateEntry({enabled,showEntry=true,checkOnly=false,onCompleted},ref){
   const {notification}=App.useApp();
   const flow=useUpdateFlow({enabled,onCompleted});
   const [open,setOpen]=useState(()=>Boolean(pendingUpdate())),[busy,setBusy]=useState(false),[actionError,setActionError]=useState(''),[selectedTrack,setSelectedTrack]=useState('');
@@ -40,7 +40,7 @@ export const UpdateEntry=forwardRef<UpdateEntryHandle,Props>(function UpdateEntr
   const remember=()=>{const current=flow.job;if(current?.id&&current.version){try{sessionStorage.setItem(storageKey,JSON.stringify({id:current.id,version:current.version}));}catch{}}setShowCompleted(true);};
   const close=()=>{setOpen(false);if(['completed','latest'].includes(view.phase)){try{sessionStorage.removeItem(storageKey);}catch{}setShowCompleted(false);}};
   if(!enabled)return null;
-  const visible=updateEntryVisible(flow.awareness,flow.job,flow.connection);
+  const visible=showEntry&&updateEntryVisible(flow.awareness,flow.job,flow.connection);
   const active=['downloading','installing','launcher-updating','restarting','verifying','workspaces-updating'].includes(view.phase);
   return <>
     {visible&&<Tooltip title={view.phase.endsWith('error')?'更新有待恢复的事项':view.phase==='ready'?'更新已准备好':active?'更新正在进行':'有新版本可更新'}><Button id="update-entry" className={'shell-update-entry'+(view.phase.endsWith('error')?' has-warning':'')} aria-label="软件更新" type="text" icon={active?<SyncOutlined spin/>:view.phase.endsWith('error')?<ExclamationCircleOutlined/>:<DownloadOutlined/>} onClick={()=>{setOpen(true);setActionError('');}}/></Tooltip>}

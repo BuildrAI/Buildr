@@ -1,7 +1,7 @@
 import {useReloadField, useReloadView} from '../lib/reload-view';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {useLocation, useNavigate, type Location} from 'react-router-dom';
-import {Button, Dropdown} from 'antd';
+import {Button, Dropdown, type MenuProps} from 'antd';
 import {DownOutlined, CheckOutlined, AimOutlined, CheckSquareOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
 import {WorkspacePanelIcon} from '../../../buildr-harness-web/src/shell';
 import {ResizablePanels} from '../components/ResizablePanels';
@@ -25,7 +25,9 @@ const tools = {
 type Mode = 'agent' | 'workbench' | 'workspace';
 type HeaderLayout = {mode: Mode; onModeChange(mode: Mode): void};
 
-export function DevelopmentHarnessShell({header, management, workspaceEntry, workspaceControl, children, conversation, workspaceId, workspaceOnly = false}: {
+export function DevelopmentHarnessShell({header, management, about, agentMenuItems, workspaceEntry, workspaceControl, children, conversation, workspaceId, workspaceOnly = false}: {
+  about?: ReactNode;
+  agentMenuItems?: MenuProps['items'];
   workspaceControl?: ReactNode;
   workspaceEntry?: ReactNode;
   management?: (mode: Mode) => ReactNode;
@@ -41,21 +43,6 @@ export function DevelopmentHarnessShell({header, management, workspaceEntry, wor
   const desktopSidebar = useDesktopNativeSidebar();
   const shared = !workspaceOnly && !desktopSidebar;
   const [sidebarTarget, setSidebarTarget] = useState<HTMLDivElement | null>(null);
-  // Reserve only the rendered shortcuts, not a permanent rail. A floating
-  // navigation must not change the title offset or the current panel widths.
-  useLayoutEffect(() => {
-    const shell = sidebarTarget?.parentElement;
-    if (!sidebarTarget || !shell) return;
-    const measure = () => {
-      if (!sidebarTarget.hidden && sidebarTarget.querySelector('.ac-product-navigation[data-expanded=false]')) {
-        shell.style.setProperty('--shortcut-width', `${sidebarTarget.offsetWidth}px`);
-      }
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(sidebarTarget);
-    return () => { observer.disconnect(); shell.style.removeProperty('--shortcut-width'); };
-  }, [sidebarTarget]);
   const [toggleTarget, setToggleTarget] = useState<HTMLDivElement | null>(null);
   const [workbenchExpanded, setWorkbenchExpanded] = useReloadField<boolean>('workbench:navigation', false);
   const [settingsTarget, setSettingsTarget] = useState<HTMLDivElement | null>(null);
@@ -232,11 +219,11 @@ export function DevelopmentHarnessShell({header, management, workspaceEntry, wor
   const minChat = 360;
   const modeMenu = <Dropdown trigger={['click']} placement="bottomLeft" menu={{
     selectable: true, selectedKeys: [agent ? 'agent' : 'workbench'],
-    items: (['agent', 'workbench'] as const).map(key => ({
+    items: [...(['agent', 'workbench'] as const).map(key => ({
       key, label: key === 'agent' ? '智能体' : '工作台',
       icon: (key === 'agent') === agent ? <CheckOutlined/> : <span/>,
       onClick: () => selectMode(key),
-    })),
+    })), ...(agent && agentMenuItems?.length ? [{type: 'divider' as const}, ...agentMenuItems] : [])],
   }}>
     <button type="button" className="development-mode-menu" aria-label={`产品模式：${agent ? '智能体' : '工作台'}`} aria-haspopup="menu">
       {agent ? '智能体' : '工作台'} <DownOutlined/>
@@ -245,7 +232,7 @@ export function DevelopmentHarnessShell({header, management, workspaceEntry, wor
   const chat = <div className="development-conversation-slot" hidden={workspaceOnly}>
     <AssistantWorkArea.Provider value={shared ? {
       navigation: {
-        settings: settingsTarget, onSettingsChange: setSettingsOpen,
+        settings: settingsTarget, about, onSettingsChange: setSettingsOpen,
         sidebar: sidebarTarget, toggle: toggleTarget, covered, modeMenu, workspaceEntry,
         reservedWidth: agent ? (open ? workMinimum : 0) : (context.open ? context.width : 0) + 52,
         workbenchExpanded, setWorkbenchExpanded,

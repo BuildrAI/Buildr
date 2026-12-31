@@ -149,3 +149,19 @@
 .ac-history-toggle .anticon{position:absolute;inset-inline-end:4px;font-size:var(--font-size-meta);color:var(--soft-muted)}
 .ac-history-body[data-split=open] .ac-history-items{display:flex;flex-direction:column;gap:10px;min-height:0;flex:1;overflow:auto}
 .ac-history-items>.ac-history-group{flex:none}
+
+/* Product sidebar: one scroll surface for statistics, groups and pagination. */
+.ac-history-heading .ac-history-activity.ant-btn {
+  min-width: 24px;
+  padding-inline: 6px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+  color: var(--soft-muted);
+}
+.ac-history-heading .ac-history-activity[data-count-kind] { background: #e9f1ed; color: #386654; }
+.ac-history-heading .ac-history-activity[data-count-kind=attention] { background: #fff0d8; color: #914905; }
+.ac-history-heading .ac-history-activity[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; }
+.ac-inline-activity { flex: none; min-width: 0; color: var(--soft-ink); }
+.ac-inline-activity .ac-activity-items { max-height: none; overflow: visible; }
+.ac-inline-activity summary { cursor: pointer; color: var(--soft-muted); padding: 5px 8px; width: fit-content; font-size: var(--font-size-secondary); }
+.ac-inline-activity .ac-execution-summary { margin: 4px 8px; }
