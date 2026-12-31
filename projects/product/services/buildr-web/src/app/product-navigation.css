@@ -130,15 +130,22 @@
   background: transparent;
 }
 .ac-product-navigation .anticon { font-size: var(--icon-size-regular); }
-/* History headings and conversation titles already highlight their entire row. */
+/* The disclosure uses text feedback; conversation titles share their row's hover. */
 .ac-product-navigation button:hover:where(:not(.ac-history-toggle, .ac-history-row-open)) { background-color: color-mix(in srgb, var(--soft-ink) 6%, transparent); }
 .ac-navigation-heading { display: flex; align-items: center; justify-content: space-between; }
 .ac-navigation-heading .development-mode-menu { font-size: var(--font-size-heading); font-weight: 650; align-self: flex-start; margin-block: 0 4px; }
 .ac-navigation-heading .development-mode-menu .anticon,
 .ac-product-navigation :is(.ac-history-toggle, .bot-directory-toggle) .anticon { font-size: var(--icon-size-small); color: var(--soft-muted); }
-.ac-product-navigation .ac-history-body[data-split] .ac-history-heading { border-radius: 7px; padding-inline-end: 32px; }
+.ac-product-navigation .ac-history-child-toggle > .anticon { font-size: var(--icon-size-small); }
+.ac-product-navigation .ac-history-body[data-split] .ac-history-heading { background: transparent; padding-inline-end: 32px; }
 .ac-product-navigation .ac-history-toggle .anticon { inset-inline-end: 10px; }
+.ac-product-navigation .ac-history-toggle:is(:hover, :focus-visible) { color: color-mix(in srgb, var(--soft-ink) 55%, black); }
+.ac-product-navigation .ac-history-toggle:is(:hover, :focus-visible) .anticon { color: inherit; }
+.ac-product-navigation .ac-history-toggle:focus-visible { outline: none; }
+/* Outline the same full-width hit area that receives pointer clicks. */
+.ac-product-navigation .ac-history-toggle:focus-visible::before { border-radius: 7px; outline: 2px solid var(--soft-primary); outline-offset: -3px; }
 .ac-product-navigation .ac-history-heading > .ant-btn { width: 28px; height: 28px; padding: 0; }
+.ac-product-navigation .ac-history-heading > .ant-btn:focus-visible { outline: 2px solid var(--soft-primary); outline-offset: -2px; }
 .ac-product-navigation .ac-history-body { padding: 10px 0 0; gap: 8px; }
 .ac-product-navigation :is(.ac-history-body, .ac-history-items) { scrollbar-width: none; }
 .ac-product-navigation :is(.ac-history-body, .ac-history-items)::-webkit-scrollbar { display: none; }
