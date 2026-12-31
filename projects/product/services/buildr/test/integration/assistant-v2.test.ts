@@ -128,13 +128,15 @@ test('任务搜索的实例边界先于空间、归档和同名任务匹配，�
   const store = (id: string) => assistantStore(() => path.join(root, 'agent-bot-v2', id));
   bots.create(a); bots.create(b);
   store(a).save({ ...first, archived: true });
-  store(a).save({ ...receiptFor(f).job, discussion: {} });
+  const original = { ...receiptFor(f).job, goal: '', discussion: {} };
+  store(a).save(original);
+  assert.deepEqual(store(a).jobs().map(j => j.id), [first.id], '讨论不进入执行集合');
   store(b).save(second);
   const search = (id: string, extra: Record<string, string> = {}) => botInstancesHttp(bots).handleTopLevel({
     request: { method: 'GET' }, pathname: `/api/v1/agent-bot-v2/instances/${id}/assistant/task-search`,
     searchParams: new URLSearchParams({ query: '校对', workspace: f.scope, ...extra }), authorizeRead() {},
   });
-  assert.deepEqual((await search(a))?.body, [{ id: first.id }]);
+  assert.deepEqual((await search(a))?.body, [{ id: first.id }, { id: original.id }]);
   assert.deepEqual((await search(b))?.body, [{ id: second.id }]);
   assert.deepEqual((await search(a, { workspace: randomUUID() }))?.body, []);
   await assert.rejects(search(a, { conversation: second.conversation! }), /搜索条件无效/);

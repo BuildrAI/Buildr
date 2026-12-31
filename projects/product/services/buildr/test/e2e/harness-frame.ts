@@ -1052,6 +1052,19 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(ex.sends[1].reasoningEffort, 'high');
     assert.match(ex.sends[1].text, /已核对测试证据，说明符合要求。[\s\S]*有哪些备选阅读方式？/);
     const source = '/api/v1/workspaces/'+primaryId+'/agent-conversations/'+discussionId;
+    // The task row reopens the discussion's own binding, never the execution session.
+    await discussion.getByRole('button', {name:'返回主聊', exact:true}).click();
+    await page.locator('.bot-workbench-tabs').getByRole('tab').filter({hasText:'任务'}).click();
+    await heading.getByRole('button', { name: '返回列表' }).click();
+    const originalDiscussion = sessions.locator('.bot-task-name').filter({has: page.getByRole('img', {name:'深度讨论', exact:true})});
+    await originalDiscussion.waitFor();
+    assert.equal(reads.filter(path => path === source).length, 1);
+    const reopened = page.waitForRequest(r => r.method() === 'GET' && new URL(r.url()).pathname === source);
+    await originalDiscussion.click();
+    await reopened;
+    await discussion.waitFor();
+    assert.equal(ex.sends.length, 2, '从任务打开讨论不派发新要求');
+    await openGoals(page);
     const slot = await page.locator('.bot-focus-thread').elementHandle();
     assert.ok(slot);
     await page.locator('.goal-board').waitFor();
@@ -1067,7 +1080,7 @@ async function assistantJourney(url: string, scope: string) {
     assert.ok(await slot.evaluate(node=>node.isConnected && node.getClientRects().length > 0));
     await switchMode(page,'智能体');
     page.off('request', captureRead);
-    assert.equal(reads.filter(path => path === source).length,1,'mode changes must not reopen the managed conversation');
+    assert.equal(reads.filter(path => path === source).length,2,'mode changes must not reopen the managed conversation');
     assert.ok(await slot.evaluate(node=>node.isConnected && node.getClientRects().length > 0));
     await page.getByRole('button', {name:'返回主聊', exact:true}).click();
     await input.waitFor();

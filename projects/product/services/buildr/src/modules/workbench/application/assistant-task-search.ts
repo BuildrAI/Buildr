@@ -1,7 +1,7 @@
 import { conversationSearchTerms } from '@buildr-ai/buildr-harness';
 import type { AssistantPort, Job } from './assistant-contract.ts';
 
-type SearchJob = Pick<Job, 'id' | 'scope' | 'title' | 'conversation' | 'discussion'>;
+type SearchJob = Pick<Job, 'id' | 'scope' | 'title' | 'conversation'>;
 
 /** Membership comes from this instance's jobs, never from the global conversation list. */
 export async function searchTasks(jobs: SearchJob[], scopes: string[], connect: () => Promise<AssistantPort>,
@@ -12,7 +12,7 @@ export async function searchTasks(jobs: SearchJob[], scopes: string[], connect: 
   const available = new Set(scopes);
   const groups = new Map<string, { scope: string; query: string; tasks: Map<string, string> }>();
   for (const job of jobs) {
-    if (job.discussion || (workspace && workspace !== job.scope)) continue;
+    if (workspace && workspace !== job.scope) continue;
     const label = `${job.title}\n${job.id}`.toLowerCase();
     const remaining = terms.filter(term => !label.includes(term.toLowerCase()));
     if (!remaining.length) {

@@ -3,14 +3,13 @@
   flex: 1;
   min-width: 0;
   align-items: center;
-  gap: 7px;
-  color: #52685b;
+  gap: 6px;
+  color: var(--soft-ink);
   font-size: var(--font-size-body);
-  font-weight: 550;
+  font-weight: 400;
   line-height: 20px;
 }
 .bot-discussion-label[data-new] {
-  font-weight: 400;
   color: var(--soft-primary, #307e72);
 }
 .bot-discussion-label > .anticon {
@@ -18,9 +17,20 @@
   font-size: inherit;
   margin: 0;
 }
-.bot-discussion-label > .bot-discussion-sent {
-  font-size: var(--icon-size-label);
-  color: var(--soft-primary);
+.bot-discussion-label:not([data-new]) > .anticon {
+  color: var(--soft-muted);
+}
+.bot-directory-discussion[aria-pressed='true'] .bot-discussion-label {
+  color: var(--soft-selected-ink);
+  font-weight: 500;
+}
+.bot-discussion-sent {
+  display: inline-flex;
+  flex: none;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  margin-inline-start: -2px;
+  color: color-mix(in srgb, var(--soft-primary) 60%, var(--soft-muted));
 }
 .bot-discussion-label-text {
   min-width: 0;
@@ -79,7 +89,7 @@
 .bot-discussion-more { flex: none; }
 @media (hover: hover) {
   .bot-discussion-more:not(:focus-visible, [aria-expanded='true']) { opacity: 0; pointer-events: none; }
-  :is(.bot-directory-discussion-row, .bot-discussion-bar, .bot-discussion-menu .ant-dropdown-menu-item):hover .bot-discussion-more {
+  :is(.bot-directory-discussion-row, .bot-task, .bot-discussion-bar, .bot-discussion-menu .ant-dropdown-menu-item):hover .bot-discussion-more {
     opacity: 1;
     pointer-events: auto;
   }

@@ -194,7 +194,7 @@ export function GoalPanel(props: Props) {
     items.map((j) => (
       <div key={j.id} className="goal-job">
         <button type="button" className="bot-row" onClick={() => j.conversation ? open(j) : focus(j)}>
-          <b>{j.discussion && <span className="bot-discussion-badge">深度讨论</span>}{j.title}</b>
+          <b>{j.title}</b>
           <small>
             {names[j.scope] || '工作空间不可用'} · {phase(j)}
           </small>
@@ -323,7 +323,7 @@ export function GoalPanel(props: Props) {
                                   else focus(row);
                                 }}
                               >
-                                <b>{row.discussion && <span className="bot-discussion-badge">深度讨论</span>}{row.title}</b>
+                                <b>{row.title}</b>
                                 <span className="goal-peek-meta">
                                   <small>{names[row.scope] || '工作空间不可用'}</small>
                                   {phase(row)}

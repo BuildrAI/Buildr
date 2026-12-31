@@ -463,7 +463,7 @@ export function assistantCore(
   };
   const app = {
     discuss: (raw: DiscussionAction) => discussion(raw, true),
-    searchTasks: (query: string, workspace?: string) => searchTasks(store.jobs(), scopes(), connect, query, workspace),
+    searchTasks: (query: string, workspace?: string) => searchTasks(store.managedJobs(), scopes(), connect, query, workspace),
     timeline: store.timeline,
     location: store.location,
     view,

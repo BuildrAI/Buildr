@@ -71,7 +71,7 @@ import { GoalPanel } from './GoalPanel';
 import { TaskHeading, TaskSessions, TaskSource } from './TaskSessions';
 import {
   ASSISTANT_DEFAULT_RATIO,
-  discussionOpening, discussionScope, discussionTaskIds, visibleDiscussions,
+  discussionOpening, discussionScope, visibleDiscussions,
   pendingCards, sidebarSelection, taskWorkspaceNames,
   taskNote,
   assistantRatioStorageKey,
@@ -393,8 +393,7 @@ export function useAssistantSurface(
     reveal?.();
     updateViewState(prev => ({ ...prev, panelOpen: true, tab: 'goals', goalId }));
   };
-  const discussionTasks = useMemo(() => discussionTaskIds(state.jobs), [state.jobs]);
-  const heading = <TaskHeading job={selectedJob} fromDiscussion={!!selectedJob && discussionTasks.has(selectedJob.id)} back={() => openTask()} inspect={visitGoal} />;
+  const heading = <TaskHeading job={selectedJob} back={() => openTask()} inspect={visitGoal} />;
   const discussion = !!viewState.discussionId;
   const pendingCount = new Set(pendingCards(state.jobs).map(card => card.item.id)).size;
   useLayoutEffect(() => {
@@ -481,7 +480,6 @@ export function useAssistantSurface(
         openTask={openTask}
         visitGoal={visitGoal}
         taskHeading={heading}
-        discussionTasks={discussionTasks}
         refresh={refresh}
       />
     ),
@@ -508,7 +506,6 @@ type Props = {
   onThreadSlotChange(node: HTMLElement | null): void;
   openTask(job?: Job): void;
   visitGoal(id: string): void;
-  discussionTasks: ReadonlySet<string>;
   taskHeading: React.ReactNode;
   refresh(): Promise<void>;
 };
@@ -534,7 +531,6 @@ function Assistant({
   openTask,
   visitGoal,
   taskHeading,
-  discussionTasks,
   refresh,
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
@@ -1090,6 +1086,14 @@ function Assistant({
     returnToChat();
   });
   const [menuOpen, setMenuOpen] = useState(false);
+  const onDiscussionArchived = (id: string) => {
+    updateViewState(prev => prev.discussionId === id ? {...prev, discussionId:undefined} : prev);
+    void refresh();
+  };
+  const rowDiscussionActions = (job: Job, dismiss?: () => void) => (
+    <DiscussionActions client={bot} item={job} job={job} busy={busy} dismiss={dismiss}
+      start={entry => startDiscussion({...entry, initial:text})} archived={() => onDiscussionArchived(job.id)} />
+  );
   const discussionMenu = [
     { key: 'new', label: <DiscussionLabel />, onClick: () => updateViewState(prev=>({...prev,discussionId:'new'})) },
     ...(discussions.length ? [{ type: 'divider' as const }] : []),
@@ -1098,8 +1102,7 @@ function Assistant({
       onClick: () => openTask(item.job),
       label: <div className="bot-discussion-option">
         <DiscussionLabel title={item.title} handedOff={item.handedOff} />
-        <DiscussionActions client={bot} item={item} job={item.job} busy={busy} dismiss={() => setMenuOpen(false)}
-          start={entry => startDiscussion({...entry, initial:text})} archived={() => void refresh()} />
+        {rowDiscussionActions(item.job, () => setMenuOpen(false))}
       </div>,
     })),
   ];
@@ -1499,10 +1502,7 @@ function Assistant({
       <button type="button" tabIndex={-1} aria-label="关闭讨论遮罩" className="bot-focus-shade" onClick={returnToChat}/>
       <section className="bot-focus-sheet" role="dialog" aria-label="深度讨论">
         <DiscussionHeader job={selectedDiscussion} starting={starting} busy={busy} handoffPending={handoffPending}
-          start={startDiscussion} inspect={visitGoal} close={returnToChat} archived={id => {
-            updateViewState(prev => prev.discussionId === id ? {...prev, discussionId:undefined} : prev);
-            void refresh();
-          }} />
+          start={startDiscussion} inspect={visitGoal} close={returnToChat} archived={onDiscussionArchived} />
         {!discussion && (starting ? openingPending : handoffPending) && <Alert type="warning" message={discussionWarning}/>}
         {!discussion && (issue || error) && <Alert type="warning" message={issue || error}/>}
         {starting ? <>
@@ -1577,7 +1577,8 @@ function Assistant({
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
           <TaskSessions key={area ? currentWorkspace : null} models={Object.fromEntries(models.map(m => [m.id, modelName(m)]))}
-            jobs={state.jobs} discussionTasks={discussionTasks} workspace={area ? currentWorkspace : null} names={names}
+            discussionActions={rowDiscussionActions}
+            jobs={state.jobs} workspace={area ? currentWorkspace : null} names={names}
             archive={archive} setArchive={setArchive} open={openTask} inspect={visitGoal}
             busy={busy} control={control} locate={id => locate({ id })}
             notice={(issue || missingTaskNotice) && <Alert className="bot-task-notice" type="info" showIcon closable

@@ -1,5 +1,5 @@
 import { DeliveryHint } from './DeliveryHelp';
-import { AimOutlined, ArrowLeftOutlined } from '@ant-design/icons';
+import { AimOutlined, ArrowLeftOutlined, BulbOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { useEffect, useState } from 'react';
 import { phase, problem, type Job } from './api';
@@ -7,14 +7,15 @@ import { useBot } from './BotPicker';
 import { TaskMenu, type TaskControls } from './TaskActions';
 import { useTaskSearch } from './TaskSearch';
 
-function TaskName({ job, fromDiscussion }: { job: Job; fromDiscussion: boolean }) {
+function TaskName({ job }: { job: Job }) {
   return <>
     <strong title={job.title}>{job.review ? '复核 · ' : ''}{job.title}</strong>
-    {fromDiscussion && <span className="bot-discussion-badge" title="来自深度讨论交办">讨论</span>}
+    {job.discussion && <BulbOutlined className="bot-task-bulb" aria-label="深度讨论" title="深度讨论" />}
   </>;
 }
 
 export function TaskGoal({ job, inspect }: { job: Job; inspect(id: string): void }) {
+  if (!job.goal) return <span className="bot-task-no-goal" aria-label="暂无所属目标">—</span>;
   const label = job.goalTitle || '查看所属目标';
   return <button type="button" className="bot-task-goal" title={label}
     aria-label={`所属目标：${label}`} onClick={() => inspect(job.goal)}>
@@ -33,9 +34,9 @@ function TaskState({ job }: { job: Job }) {
   </span>;
 }
 
-export function TaskSessions({ jobs, discussionTasks, workspace, names, models, archive, setArchive, open, inspect, busy, notice, control, locate }: TaskControls & {
+export function TaskSessions({ jobs, discussionActions, workspace, names, models, archive, setArchive, open, inspect, busy, notice, control, locate }: TaskControls & {
   jobs: Job[];
-  discussionTasks: ReadonlySet<string>;
+  discussionActions(job: Job): React.ReactNode;
   workspace?: string | null;
   names: Record<string, string>;
   models: Record<string, string>;
@@ -68,12 +69,12 @@ export function TaskSessions({ jobs, discussionTasks, workspace, names, models, 
         </div>}
       {rows.map(job => (
         <div key={job.id} className="bot-task">
-          <button type="button" className="bot-task-name" onClick={() => open(job)}><TaskName job={job} fromDiscussion={discussionTasks.has(job.id)} /></button>
+          <button type="button" className="bot-task-name" onClick={() => open(job)}><TaskName job={job} /></button>
           <TaskGoal job={job} inspect={inspect} />
           <span className="bot-task-space" title={names[job.scope]}>{names[job.scope] || '工作空间不可用'}</span>
           <div className="bot-row-actions">
             <TaskState job={job} />
-            <TaskMenu job={job} busy={busy} control={control} locate={locate} />
+            {job.discussion ? discussionActions(job) : <TaskMenu job={job} busy={busy} control={control} locate={locate} />}
           </div>
           {search.hits?.get(job.id) && <span className="bot-task-snippet" title={search.hits.get(job.id)}>{search.hits.get(job.id)}</span>}
         </div>
@@ -82,8 +83,7 @@ export function TaskSessions({ jobs, discussionTasks, workspace, names, models, 
   </>;
 }
 
-export function TaskHeading({ job, fromDiscussion, back, inspect }: {
-  fromDiscussion: boolean;
+export function TaskHeading({ job, back, inspect }: {
   job?: Job;
   back(): void;
   inspect(id: string): void;
@@ -91,7 +91,7 @@ export function TaskHeading({ job, fromDiscussion, back, inspect }: {
   return <div className="bot-task-heading">
     <Button type="text" size="small" icon={<ArrowLeftOutlined />} aria-label="返回列表" title="返回列表" onClick={back} />
     {job && <>
-      <span className="bot-task-name" title={job.title}><TaskName job={job} fromDiscussion={fromDiscussion} /></span>
+      <span className="bot-task-name" title={job.title}><TaskName job={job} /></span>
       <TaskState job={job} />
       <TaskGoal job={job} inspect={inspect} />
     </>}

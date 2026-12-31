@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  byHandoff, visibleDiscussions, discussionOpening, discussionScope, discussionWorkspace, discussionActions, discussionHeaderState, discussionTaskIds, taskWorkspaceNames,
+  byHandoff, visibleDiscussions, discussionOpening, discussionScope, discussionWorkspace, discussionActions, discussionHeaderState, taskWorkspaceNames,
   pendingCards,
   assistantInitial, sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
@@ -326,15 +326,17 @@ test('任务列表按可见状态稳定排序，目标浮窗、归档、原快�
   assert.deepEqual(jobs, before);
 });
 
-test('交办消息只标识同一目标的实际执行来源，不混入独立讨论或误标普通任务', () => {
-  const discussion = {id:'d', goal:'g', scope:'a', discussion:{handedOff:'handoff'}, archived:true};
-  const task = {id:'t', goal:'g', scope:'b', sources:['before','handoff','after']};
-  const jobs = [discussion, {...discussion, archived:false, id:'other', discussion:{}}, task,
-    {...task,id:'sibling',sources:['before']}, {...task,id:'different',goal:'other'}, {...task,id:'old',archived:true}];
-  assert.deepEqual([...discussionTaskIds(jobs)], ['t','old']);
-  assert.deepEqual(taskGroups(jobs).active.map(j=>j.id), ['t','sibling','different']);
-  assert.deepEqual(taskGroups(jobs).archived.map(j=>j.id), ['old']);
-  assert.deepEqual(taskGroups(jobs,'a'), {active:[],archived:[]});
+test('原讨论和交办后的执行任务按各自身份、空间和状态列出，不依据同目标或来源替代原会话', () => {
+  const handed = {id:'d', goal:'g', scope:'a', phase:'restored', discussion:{handedOff:'handoff'}, conversation:'original'};
+  const task = {id:'t', goal:'g', scope:'b', phase:'running', sources:['handoff'], conversation:'execution'};
+  const active = {...handed, id:'new', goal:'', discussion:{}, conversation:'open'};
+  const history = {...handed, id:'history', archived:true, conversation:'past'};
+  const done = {...task, id:'done', phase:'delivered', conversation:'delivered'};
+  const old = {...task, id:'old', archived:true, conversation:'archived'};
+  const jobs = [done, handed, history, active, task, old];
+  assert.deepEqual(taskGroups(jobs), {active:[task, active, handed, done], archived:[history, old]});
+  assert.deepEqual(taskGroups(jobs,'a'), {active:[active, handed], archived:[history]});
+  assert.deepEqual(taskGroups(jobs,'b'), {active:[task, done], archived:[old]});
 });
 
 test('助手自有空间按实例命名，普通空间与不可用空间不混淆', () => {

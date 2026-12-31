@@ -66,7 +66,7 @@ export function useTaskSearch(jobs: Job[], workspace: string | null | undefined,
   const running = (job: Job) => !job.archived && !job.paused && !job.cancelled && !job.replacedBy &&
     (job.stopping || job.phase === 'running' || job.phase === 'sending');
   const executing = new Set(groups.active.filter(running).map(j => j.model).filter(id => models[id]));
-  const candidates = searching ? jobs.filter(j => !j.discussion && (!scope || j.scope === scope)) : [];
+  const candidates = searching ? [...groups.active, ...groups.archived] : [];
   const { hits, loading, error, retry } = useMatches(candidates, query ?? '', scope);
   const matches = (job: Job) => (!model || (running(job) && job.model === model)) && (!hits || hits.has(job.id));
   const options = workspace ? [{ value: workspace, label: names[workspace] || '当前工作空间' }] : [

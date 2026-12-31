@@ -114,8 +114,8 @@
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(88px, .55fr) minmax(118px, .38fr);
   align-items: center;
   gap: 6px 18px;
-  padding: 12px 8px;
-  border-bottom: 1px solid var(--bot-line);
+  padding: 10px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--soft-line) 65%, transparent);
 }
 .bot-task-columns {
   padding-block: 9px;
@@ -125,6 +125,8 @@
 }
 .bot-task {
   position: relative;
+  min-height: 46px;
+  box-sizing: border-box;
 }
 .bot-task:is(:hover, :focus-within) {
   background: #f7faf8;
@@ -167,10 +169,23 @@
   text-overflow: ellipsis;
 }
 .bot-task-name strong {
-  font-weight: 600;
+  font-weight: 500;
 }
-.bot-task-space,
-.bot-task-name .anticon {
+.bot-task-name .bot-task-bulb {
+  flex: none;
+  color: var(--soft-primary);
+  font-size: var(--icon-size-label);
+}
+.bot-task .bot-task-goal {
+  color: var(--soft-muted);
+}
+.bot-task .bot-task-goal:is(:hover, :focus-visible) {
+  color: var(--soft-primary);
+}
+.bot-task-no-goal {
+  color: color-mix(in srgb, var(--soft-muted) 55%, transparent);
+}
+.bot-task-space {
   color: var(--soft-muted);
   font-size: var(--font-size-secondary);
 }
@@ -233,7 +248,6 @@
   flex: none;
   max-width: 27%;
 }
-.bot-task-name .bot-discussion-badge { flex: none; }
 @container task-heading (max-width: 460px) {
   .bot-task-heading .bot-task-goal span:last-child { display: none; }
   .bot-task-heading .bot-task-goal { flex: none; padding: 6px; }
@@ -246,7 +260,12 @@
   min-width: 0;
   gap: 4px;
 }
-.bot-row-actions .ant-btn { margin-left: auto; flex: none; }
+.bot-row-actions .ant-btn { margin-left: auto; flex: none; color: var(--soft-muted); }
+@media (hover: hover) {
+  .bot-task:not(:hover, :focus-within) .bot-row-actions .ant-btn:not(.ant-dropdown-open, .bot-discussion-more) {
+    opacity: .6;
+  }
+}
 .bot-task-detail-view > .bot-task-notice {
   max-height: 30%;
   overflow: auto;
@@ -1388,21 +1407,6 @@ button.bot-quote {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.bot-work .bot-discussion-badge,
-.goal-peek .bot-discussion-badge {
-  display: inline-block;
-  margin-right: 8px;
-  padding: 1px 7px;
-  border-radius: 5px;
-  background: #dbf1e9;
-  color: #145541;
-  font-size: var(--font-size-secondary);
-  font-weight: 500;
-  vertical-align: 1px;
-  line-height: 1.5;
-}
-.bot-work .bot-task-name .bot-discussion-badge { margin-right: 0; }
 
 /* One reading hierarchy on the left, a stable action group on the right. */
 .bot-discussion-bar {

@@ -177,17 +177,6 @@ export function visibleDiscussions(jobs: Job[]) {
     .sort((a, b) => byHandoff(a, b) || b.job.updated - a.job.updated);
 }
 
-// Use the committed handoff message, not goal membership alone. A discussion
-// can be archived or in a different workspace from its execution sessions.
-export function discussionTaskIds(jobs: Job[]) {
-  const handoffs = new Map<string, string>();
-  for (const job of jobs) {
-    if (job.goal && job.discussion?.handedOff) handoffs.set(job.discussion.handedOff, job.goal);
-  }
-  return new Set(jobs.filter(job => !job.discussion && job.goal &&
-    job.sources?.some(source => handoffs.get(source) === job.goal)).map(job => job.id));
-}
-
 export function taskWorkspaceNames(workspaces: {id: string; name: string}[], botId: string): Record<string, string> {
   const names = Object.fromEntries(workspaces.filter(w => w.name.trim() && w.name !== w.id).map(w => [w.id, w.name]));
   if (botId) names[botId] = '助手工作空间';
@@ -195,7 +184,8 @@ export function taskWorkspaceNames(workspaces: {id: string; name: string}[], bot
 }
 
 function taskPriority(job: Job) {
-  if (job.cancelled || job.replacedBy || job.phase === 'cancelled') return 6;
+  if (job.cancelled || job.replacedBy || job.phase === 'cancelled') return 7;
+  if (job.discussion?.handedOff) return 5;
   if (job.stopping) return 2;
   if (job.paused) return 4;
   if (job.requests?.length || job.phase === 'waiting') return 0;
@@ -203,7 +193,7 @@ function taskPriority(job: Job) {
     case 'running': case 'sending': case 'checking': return 1;
     case 'queued': return 2;
     case 'restored': return 4;
-    case 'delivered': return 5;
+    case 'delivered': return 6;
     default: return 3; // blocked, unknown or an unrecognized state needing review
   }
 }
@@ -212,7 +202,7 @@ function taskPriority(job: Job) {
 export function taskGroups(jobs: Job[], workspace?: string | null) {
   const active: Job[] = [], archived: Job[] = [];
   for (const job of jobs) {
-    if (job.discussion || (workspace && job.scope !== workspace)) continue;
+    if (workspace && job.scope !== workspace) continue;
     (job.archived ? archived : active).push(job);
   }
   active.sort((a, b) => taskPriority(a) - taskPriority(b));

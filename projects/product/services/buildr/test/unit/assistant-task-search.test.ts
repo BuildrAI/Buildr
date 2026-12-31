@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { searchTasks } from '../../src/modules/workbench/application/assistant-task-search.ts';
 import type { AssistantPort } from '../../src/modules/workbench/application/assistant-contract.ts';
 
-test('任务搜索只提交当前助手已绑定的执行会话，按空间和未满足词项分组', async () => {
+test('任务搜索只提交当前助手已绑定的执行与讨论会话，按空间和未满足词项分组', async () => {
   const requests: unknown[] = [];
   const connect = async () => ({ conversations: {
     async searchWithin(scope: string, input: { ids: string[]; query: string }) {
@@ -12,12 +12,14 @@ test('任务搜索只提交当前助手已绑定的执行会话，按空间和�
     },
   } } as unknown as AssistantPort);
   const task = { id: 'job', title: '文档检查', scope: 'w', conversation: 'bound' };
-  const jobs = [task, { ...task, id: 'discussion', discussion: {}, conversation: 'd' },
+  const jobs = [task, { ...task, id: 'discussion', discussion: { handedOff: 'm' }, conversation: 'd' },
     { ...task, id: 'different', scope: 'other', conversation: 'o' },
     { ...task, id: 'lost', scope: 'missing', conversation: 'unavailable' },
     { ...task, id: 'queued', conversation: undefined }];
-  assert.deepEqual(await searchTasks(jobs, ['w', 'other'], connect, '  文档  消息  ', 'w'), [{ id: 'job', snippet: '消息命中' }]);
-  assert.deepEqual(requests, [{ scope: 'w', ids: ['bound'], query: '消息' }]);
+  assert.deepEqual(await searchTasks(jobs, ['w', 'other'], connect, '  文档  消息  ', 'w'), [
+    { id: 'job', snippet: '消息命中' }, { id: 'discussion', snippet: '消息命中' },
+  ]);
+  assert.deepEqual(requests, [{ scope: 'w', ids: ['bound', 'd'], query: '消息' }]);
   const offline = async () => assert.fail('title and task id need no history');
   assert.deepEqual(await searchTasks(jobs, [], offline, 'QUEU 文档'), [{ id: 'queued' }]);
   assert.deepEqual(await searchTasks(jobs, [], offline, '  '), []);
