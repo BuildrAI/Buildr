@@ -111,7 +111,7 @@
 .bot-task-columns,
 .bot-task {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(88px, .55fr) minmax(118px, .38fr);
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) clamp(88px, 11cqi, 136px) 108px;
   align-items: center;
   gap: 6px 18px;
   padding: 10px 8px;
@@ -219,6 +219,8 @@
     grid-row: 1;
     justify-self: end;
   }
+  /* Start the metadata row below the name and its optional excerpt. */
+  .bot-task > :is(.bot-task-goal, .bot-task-no-goal) { grid-column: 1; }
   .bot-task-space { justify-self: end; }
   .bot-task-toolbar .goal-tabs { gap: 12px; }
 }

@@ -53,16 +53,19 @@
 }
 .bot-task:has(.bot-task-snippet) { row-gap: 3px; }
 .bot-task-snippet {
-  grid-column: 1 / 3;
+  grid-column: 1;
   grid-row: 2;
-  display: flex;
-  align-items: center;
-  gap: 5px;
   min-width: 0;
   color: var(--soft-muted);
   font-size: var(--font-size-secondary);
   white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bot-task-snippet:has(.bot-hit-line) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
 }
 .bot-task-name strong:has(.bot-hit-line) { display: flex; align-items: center; min-width: 0; }
 .bot-hit-line {
