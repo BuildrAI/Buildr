@@ -45,10 +45,9 @@
   border: 0;
   gap: 2px;
 }
-.has-product-navigation.is-workbench > .development-topbar :is(.brand-link strong, .workbench-search-trigger-label, #open-agent-action > span:not(.ant-btn-icon)) { display: none; }
+.has-product-navigation.is-workbench > .development-topbar #open-agent-action > span:not(.ant-btn-icon) { display: none; }
 .has-product-navigation.is-workbench > .development-topbar .topbar-actions { gap: 2px; }
 .has-product-navigation.is-workbench > .development-topbar .topbar-actions > button { width: 30px; min-width: 0; padding-inline: 0; }
-.has-product-navigation.is-workbench > .development-topbar:has(.preview-identity:not(.hidden)) :is(.brand-link, .development-environment-badge) { display: none; }
 .has-product-navigation.is-workbench > .development-topbar .preview-identity:not(.hidden) { display: flex; padding-inline: 3px; }
 /* A later native drag rectangle wins over an earlier no-drag rectangle
    regardless of z-index. Start the chat header AFTER the window tools. */
@@ -110,11 +109,14 @@
   background: transparent;
 }
 .ac-product-navigation .anticon { font-size: var(--icon-size-regular); }
-.ac-product-navigation button:hover { background-color: color-mix(in srgb, var(--soft-ink) 6%, transparent); }
+/* The history toggle's hit area spans the row, but its button only wraps the label. */
+.ac-product-navigation button:hover:where(:not(.ac-history-toggle)) { background-color: color-mix(in srgb, var(--soft-ink) 6%, transparent); }
 .ac-navigation-heading { display: flex; align-items: center; justify-content: space-between; }
 .ac-navigation-heading .development-mode-menu { font-size: var(--font-size-heading); font-weight: 650; align-self: flex-start; margin-block: 0 4px; }
 .ac-navigation-heading .development-mode-menu .anticon { font-size: var(--font-size-meta); color: var(--soft-muted); }
 .ac-product-navigation .ac-history-body { padding: 10px 0 0; gap: 8px; }
+.ac-product-navigation :is(.ac-history-body, .ac-history-items) { scrollbar-width: none; }
+.ac-product-navigation :is(.ac-history-body, .ac-history-items)::-webkit-scrollbar { display: none; }
 .ac-product-navigation .bot-directory { background: inherit; }
 .ac-product-navigation .ac-history-heading, .ac-product-navigation .bot-directory > .ac-history-groups-heading { padding-inline: 9px; }
 .ac-product-navigation footer {

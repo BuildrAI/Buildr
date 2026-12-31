@@ -704,7 +704,9 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     assert.equal(await page.getByLabel('工作台二级导航',{exact:true}).locator('[data-nav="tasks"]').evaluate((item: any) => item.classList.contains('active')), true);
     assert.deepEqual(await page.getByLabel('工作台二级导航',{exact:true}).locator('[data-nav]').allTextContents(), ['任务', '概览']);
     const expectedProjectCount: any = selected('articles') ? 3 : 2;
+    await page.goto(`${workspaceUrl}/projects`);
     await page.locator('#open-agent-action').click();
+    await page.getByRole('dialog').getByRole('button', { name: /用 Agent 开始/ }).click();
     await page.locator('#action-project').waitFor({ state: 'visible' });
     await openAntdSelect(page, 'action-project');
     await page.waitForFunction(
@@ -731,8 +733,13 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     await page.getByRole('button', { name: '关闭', exact: true }).click();
     await page.setViewportSize({ width: 1024, height: 720 });
     await page.goto(`${url}/?catalog=1`);
-    await page.locator('#workspace-grid .workspace-card').first().waitFor({ state: 'visible' });
-    assert.equal(await page.locator('#workspace-grid').evaluate((grid: any) => getComputedStyle(grid).gridTemplateColumns.split(' ').length), 2);
+    // The work region uses auto-fill: empty grid tracks are not workspace cards.
+    const catalogCards = page.locator('#workspace-grid .workspace-card');
+    await catalogCards.nth(1).waitFor({ state: 'visible' });
+    assert.equal(await catalogCards.evaluateAll((cards: Element[]) => {
+      const [first, second] = cards.map(card => card.getBoundingClientRect());
+      return cards.length === 2 && first.top === second.top && first.right <= second.left;
+    }), true, '两个工作空间在中等宽度下并排且不重叠');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     await page.setViewportSize({ width: 1280, height: 720 });
     let current: any = runtime.listRegisteredWorkspaces();

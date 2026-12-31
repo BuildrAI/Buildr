@@ -546,12 +546,11 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
           </nav>
         } isGlobal={isGlobal} brandHref={embedPath(isGlobal ? '/' : workspaceHref('/tasks'))} development={webProfile === 'development'}
           workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems}
-          workspaceControl={embeddedNavigation ? undefined : mode === 'agent'
-            ? null
-            : <><strong className="development-domain">软件开发</strong><span inert={managementOpen}><WorkspaceSwitcher workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} /></span></>}
+          showIdentity={embeddedNavigation || mode !== 'agent'}
+          workspaceControl={embeddedNavigation ? undefined : <><strong className="development-domain">软件开发</strong><span inert={managementOpen}><WorkspaceSwitcher workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} /></span></>}
           area={area} workbenchHref={workspaceHref('/tasks')} codeHref={codeEntryPath}
           workspaceDestination={{to:workspaceDestination.current.path,state:workspaceDestination.current.state}} actions={<>
-            {!isGlobal ? <WorkbenchSearch key={workspaceId} /> : null}
+            {!isGlobal && mode !== 'agent' ? <WorkbenchSearch key={workspaceId} /> : null}
             {!isGlobal ? <Button className="shell-menu-toggle" aria-label="打开导航菜单" icon={<MenuOutlined />} onClick={() => setNavigationOpen(true)} /> : null}
             {desktopMode && desktopSidebar && mode === (cindyEmbed ? 'workspace' : 'workbench') ? <Button type="text" className="harness-workspace-toggle" title="切换 DSH 工作区侧栏" aria-label="切换 DSH 工作区侧栏" icon={<WorkspacePanelIcon open={false} />} onClick={toggleDesktopRightSidebar} /> : null}
             <InstallationInfoDialog open={installationInfoOpen} onClose={() => setInstallationInfoOpen(false)} />
@@ -593,17 +592,11 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
                 </>
               ) : null}
             </div>
-            {!isGlobal ? (
-              <Tooltip styles={{ root: { pointerEvents: 'none' } }} title={area === 'workbench' ? '提出新目标' : '交给 Agent'}>
-              <Button
-                id="open-agent-action"
-                aria-label={area === 'workbench' ? '提出新目标' : '交给 Agent'}
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => openAgentAction(area === "workbench" ? "start" : undefined)}
-              >
-                {area === "workbench" ? "提出新目标" : "交给 Agent"}
-              </Button>
+            {!isGlobal && area !== 'workbench' ? (
+              <Tooltip styles={{ root: { pointerEvents: 'none' } }} title="交给 Agent">
+                <Button id="open-agent-action" aria-label="交给 Agent" type="primary" icon={<PlusOutlined />} onClick={() => openAgentAction()}>
+                  交给 Agent
+                </Button>
               </Tooltip>
             ) : null}
 </>} />}>
