@@ -39,7 +39,9 @@
 
 以开头的发布说明为例，程序空间可以只读核实行为，文档空间可以按授权修改说明。如果程序证据与文档冲突，先补查有疑点的一方，不重做已确认的工作，更不能从修订说明推导出发布权限。
 
-> **版本辨析：** [V2 主规范](../../../openspec/specs/agent-bot-v2/spec.md)中的“工作台临时执行”仍描述旧通道。[统一执行变更](../../../openspec/changes/unify-bot-goal-execution/specs/agent-bot-v2/spec.md)已明确移除它。当前新盘点使用正式管理目标和执行任务；[调度器](../../../services/buildr/src/modules/workbench/application/bot-v2.ts)的 `retireLegacy` 只提示核对旧版未确认的盘点，不重放。下文的临时线程、临时资料是模型运行或可见范围的概念，不是独立的 Temporary Session 业务通道。
+**工作台盘点也走正式任务。** 只问已有事实，证据足够就直接答；需要实际盘点时，在助手空间建立管理目标并按需分工。盘点不包含自己，管理任务提出建议，原目标分别复核，宿主办理后再汇总实际结果。详见 [V2 主规范](../../../openspec/specs/agent-bot-v2/spec.md)和[批量归档示例](../flows/agent-bot-v2-review.md)。
+
+旧版独立临时执行通道已退出。[调度器](../../../services/buildr/src/modules/workbench/application/bot-v2.ts)的 `retireLegacy` 只提示核对旧版未确认的盘点，不重放。下文的临时线程和临时资料指模型运行或可见范围，不是另一条业务执行通道。
 
 ### 同一个目标，两种注意力分配方式
 
