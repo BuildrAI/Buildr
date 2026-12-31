@@ -2,6 +2,8 @@
 .app-shell.development-work-environment-shell.has-product-navigation {
   --nav-bg: var(--soft-sidebar, #f6f8f8);
   --window-inset: 6px;
+  --shortcut-start: calc(var(--window-inset) + 36px);
+  --shortcut-end: calc(var(--shortcut-start) + var(--shortcut-width, 106px));
   position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -48,18 +50,34 @@
 .has-product-navigation.is-workbench > .development-topbar .topbar-actions > button { width: 30px; min-width: 0; padding-inline: 0; }
 .has-product-navigation.is-workbench > .development-topbar:has(.preview-identity:not(.hidden)) :is(.brand-link, .development-environment-badge) { display: none; }
 .has-product-navigation.is-workbench > .development-topbar .preview-identity:not(.hidden) { display: flex; padding-inline: 3px; }
-.has-product-navigation.is-workbench:has(.ac-product-navigation[data-expanded=false]) > .development-topbar {
+/* A later native drag rectangle wins over an earlier no-drag rectangle
+   regardless of z-index. Start the chat header AFTER the window tools. */
+.has-product-navigation:has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) {
+  --nav-title-inset: var(--shortcut-end);
+  --nav-header-line: transparent;
+}
+.app-shell.has-product-navigation.is-workbench:not(.is-managing):has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) > .development-topbar {
   padding: 0;
-  min-width: calc(var(--window-inset) + 44px);
+  width: var(--shortcut-end);
+  background: var(--soft-surface);
 }
-.has-product-navigation.is-workbench:has(.ac-product-navigation[data-expanded=false]) > .development-topbar > * { display: none; }
-.has-product-navigation.is-workbench:has(.development-topbar[data-native-titlebar]):has(.ac-product-navigation[data-expanded=false]) > .development-shell-body {
-  --nav-title-inset: 88px;
+.has-product-navigation.is-workbench:not(.is-managing):has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) > .development-topbar > * { display: none; }
+.app-shell.has-product-navigation.is-workspace:not(.is-managing) > .development-topbar {
+  padding-inline-start: calc(var(--nav-title-inset, var(--shortcut-start)) + 6px);
 }
+.has-product-navigation.is-workbench .development-conversation-slot { container: conversation / inline-size; }
 .has-product-navigation.is-workbench .development-conversation-slot :is(.bot-bar:not(.bot-workbench-header), .ac-conversation-view > .ac-thread-header) {
-  padding-inline-start: var(--nav-title-inset, 14px);
+  margin-inline-start: var(--nav-title-inset, 0px);
+  border-bottom-color: var(--nav-header-line, var(--soft-line));
+  padding-inline-start: 14px;
   box-sizing: border-box;
   height: 44px;
+}
+@container conversation (max-width: 560px) {
+  .has-product-navigation.is-workbench:has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) .development-conversation-slot :is(.bot-bar:not(.bot-workbench-header), .ac-conversation-view > .ac-thread-header) {
+    margin-inline-start: 0;
+    margin-block-start: 44px;
+  }
 }
 .has-product-navigation.is-workbench .development-engineering-region > .harness-workspace-bar { height: 44px; box-sizing: border-box; }
 .has-product-navigation:has(> [data-native-titlebar=mac]) .development-shell-body :is(.bot-bar, .ac-thread-header, .harness-workspace-bar) { -webkit-app-region: drag; }
@@ -76,7 +94,7 @@
   color: var(--soft-ink);
   font-size: var(--font-size-body);
 }
-.ac-product-navigation > button, .ac-product-navigation footer .ant-btn, .ac-product-navigation .bot-shortcuts button {
+.ac-product-navigation > button, .ac-navigation-heading .development-mode-menu, .ac-product-navigation footer .ant-btn, .ac-product-navigation .bot-shortcuts button {
   display: flex;
   flex: none;
   align-items: center;
@@ -93,8 +111,9 @@
 }
 .ac-product-navigation .anticon { font-size: var(--icon-size-regular); }
 .ac-product-navigation button:hover { background-color: color-mix(in srgb, var(--soft-ink) 6%, transparent); }
-.ac-product-navigation > .development-mode-menu { font-size: var(--font-size-heading); font-weight: 650; align-self: flex-start; margin-block: 0 4px; }
-.development-mode-menu .anticon { font-size: var(--font-size-meta); color: var(--soft-muted); }
+.ac-navigation-heading { display: flex; align-items: center; justify-content: space-between; }
+.ac-navigation-heading .development-mode-menu { font-size: var(--font-size-heading); font-weight: 650; align-self: flex-start; margin-block: 0 4px; }
+.ac-navigation-heading .development-mode-menu .anticon { font-size: var(--font-size-meta); color: var(--soft-muted); }
 .ac-product-navigation .ac-history-body { padding: 10px 0 0; gap: 8px; }
 .ac-product-navigation .bot-directory { background: inherit; }
 .ac-product-navigation .ac-history-heading, .ac-product-navigation .bot-directory > .ac-history-groups-heading { padding-inline: 9px; }
@@ -106,37 +125,73 @@
   margin-top: auto;
   border-top: 1px solid var(--soft-line);
 }
-.ac-product-navigation footer .ant-btn { width: auto; margin: 0; color: var(--soft-muted); gap: 7px; }
-.ac-product-navigation[data-expanded=false] { align-items: center; padding-inline: 6px; }
-.ac-product-navigation[data-expanded=false] footer { flex-direction: column; gap: 4px; }
-.ac-product-navigation[data-expanded=false] :is(.ac-new-conversation, footer .ant-btn) { width: 38px; padding: 0; justify-content: center; }
-.bot-shortcuts { overflow-y: auto; scrollbar-width: none; min-height: 0; padding-block: 4px; }
+.ac-product-navigation footer .ant-btn.ac-account-settings, .ac-product-navigation footer .ant-btn { width: auto; margin: 0; color: var(--soft-muted); gap: 7px; }
+/* In compact mode only the top tools occupy space. The page starts at x=0. */
+.has-product-navigation > .development-sidebar:has(> .ac-product-navigation[data-expanded=false]) {
+  position: absolute;
+  grid-area: auto;
+  inset: 0 auto auto var(--shortcut-start);
+  z-index: 30;
+  max-width: min(232px, 100% - var(--shortcut-start) - 4px);
+  background: transparent;
+  box-shadow: none;
+  -webkit-app-region: no-drag;
+}
+.ac-product-navigation[data-expanded=false] {
+  flex-direction: row;
+  min-width: 0;
+  height: 44px;
+  align-items: center;
+  padding: 0;
+  gap: 2px;
+}
+.ac-product-navigation[data-expanded=false] footer { margin: 0; padding: 0; border: 0; gap: 1px; }
+.ac-product-navigation[data-expanded=false] :is(.ac-new-conversation, footer .ant-btn) {
+  width: 32px;
+  height: 34px;
+  padding: 0;
+  justify-content: center;
+  color: var(--soft-muted);
+}
+/* Override the icon-only button theme: text labels must not size the glyphs. */
+.ac-product-navigation :is(.ac-new-conversation, footer .ant-btn) .ant-btn-icon .anticon { font-size: var(--icon-size-regular); }
+.ac-product-navigation .bot-shortcuts { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.ac-product-navigation .bot-shortcuts:empty { display: none; }
 .ac-product-navigation .bot-shortcuts button {
   position: relative;
   justify-content: center;
   font-weight: 600;
-  width: 38px;
-  padding: 0;
+  min-width: 40px;
+  height: 32px;
+  white-space: nowrap;
+  padding: 0 5px;
   gap: 1px;
-  margin-block: 2px;
+  margin: 0;
   outline-offset: -2px;
 }
 .bot-shortcuts button[aria-pressed=true] { color: var(--soft-primary); background: var(--soft-primary-bg, #e3eee9); }
-.bot-shortcuts .bot-directory-dot { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; }
+.bot-shortcuts .bot-directory-dot { position: absolute; top: 1px; right: 1px; width: 6px; height: 6px; }
 .bot-shortcuts .bot-directory-dot[data-pending=true] { background: #c57614; }
 .ac-nav-backdrop { position: absolute; inset: 0; z-index: 22; background: #16292220; border: 0; }
-.development-sidebar:has([data-floating=true]) { width: 52px; }
+.has-product-navigation > .development-sidebar:has(> .ac-product-navigation[data-floating=true]) { display: contents; }
 .ac-product-navigation[data-floating=true] {
   position: absolute;
   inset: 44px auto 0 0;
   z-index: 24;
   isolation: isolate;
   max-width: 100%;
-  background: #f6f7f8;
+  background: var(--nav-bg);
+  border-radius: 0 12px 12px 0;
   box-shadow: 5px 10px 20px #172d4018;
 }
-.app-shell.has-product-navigation.is-workbench:has([data-floating=true]) > .development-topbar { width: min(300px, 100vw); z-index: 25; }
 @media (max-width: 760px) {
+  .app-shell.has-product-navigation.is-workspace:not(.is-managing, .is-settings-page):has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) {
+    grid-template-rows: 88px minmax(0, 1fr);
+  }
+  .app-shell.has-product-navigation.is-workspace:not(.is-managing):has(.ac-product-navigation:is([data-expanded=false], [data-floating=true])) > .development-topbar {
+    align-self: end;
+    padding-inline-start: 8px;
+  }
   .has-product-navigation.is-workspace > .development-topbar .brand-link { display: none; }
   .has-product-navigation.is-workspace > .development-topbar .topbar-identity { flex: 1; overflow: hidden; }
   .has-product-navigation.is-workspace > .development-topbar .topbar-identity > span { min-width: 0; }

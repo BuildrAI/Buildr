@@ -148,18 +148,19 @@ function renderWithHost(contextValue, element, host = { standalone: true }) {
       React.createElement(AgentConversationsViewProvider, { value: contextValue }, element)))));
 }
 
-test('专注主区打开设置时渲染完整设置视图与 Esc 关闭提示，关闭时不渲染主区设置容器', () => {
+test('专注主区打开设置时渲染完整设置视图与返回应用按钮，不显示 Esc 提示，关闭时不渲染主区设置容器', () => {
   const openHtml = renderWithHost(
     createContextValue({ settings: true, full: true }),
     React.createElement(AgentConnectionSettings, { inMain: true }),
   );
   assert.match(openHtml, /<section[^>]*id="agent-focus-settings"/);
-  assert.match(openHtml, /<h1[^>]*id="agent-focus-settings-heading"[^>]*>设置<\/h1>/);
+  assert.match(openHtml, /<section[^>]*id="agent-focus-settings"[^>]*aria-label="设置"/);
+  assert.match(openHtml, /<button[^>]*ac-focus-settings-back[^>]*>.*返回应用<\/button>/);
   for (const label of ['模型', '智能体', '程序接入', '系统提示词']) {
     assert.ok(openHtml.includes(label), `focus settings should render nav item "${label}"`);
   }
   assert.match(openHtml, /aria-label="关闭设置"/);
-  assert.ok(openHtml.includes('按 Esc 关闭'));
+  assert.doesNotMatch(openHtml, /按 Esc 关闭|关闭设置 \(Esc\)/);
 
   const closedHtml = renderWithHost(
     createContextValue({ settings: false, full: true }),

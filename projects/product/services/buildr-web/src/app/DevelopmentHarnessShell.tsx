@@ -41,6 +41,21 @@ export function DevelopmentHarnessShell({header, management, workspaceEntry, wor
   const desktopSidebar = useDesktopNativeSidebar();
   const shared = !workspaceOnly && !desktopSidebar;
   const [sidebarTarget, setSidebarTarget] = useState<HTMLDivElement | null>(null);
+  // Reserve only the rendered shortcuts, not a permanent rail. A floating
+  // navigation must not change the title offset or the current panel widths.
+  useLayoutEffect(() => {
+    const shell = sidebarTarget?.parentElement;
+    if (!sidebarTarget || !shell) return;
+    const measure = () => {
+      if (!sidebarTarget.hidden && sidebarTarget.querySelector('.ac-product-navigation[data-expanded=false]')) {
+        shell.style.setProperty('--shortcut-width', `${sidebarTarget.offsetWidth}px`);
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(sidebarTarget);
+    return () => { observer.disconnect(); shell.style.removeProperty('--shortcut-width'); };
+  }, [sidebarTarget]);
   const [toggleTarget, setToggleTarget] = useState<HTMLDivElement | null>(null);
   const [workbenchExpanded, setWorkbenchExpanded] = useReloadField<boolean>('workbench:navigation', false);
   const [settingsTarget, setSettingsTarget] = useState<HTMLDivElement | null>(null);
@@ -231,7 +246,7 @@ export function DevelopmentHarnessShell({header, management, workspaceEntry, wor
     <AssistantWorkArea.Provider value={shared ? {
       navigation: {
         settings: settingsTarget, onSettingsChange: setSettingsOpen,
-        sidebar: sidebarTarget, toggle: toggleTarget, modeMenu, workspaceEntry,
+        sidebar: sidebarTarget, toggle: toggleTarget, covered, modeMenu, workspaceEntry,
         reservedWidth: agent ? (open ? workMinimum : 0) : (context.open ? context.width : 0) + 52,
         workbenchExpanded, setWorkbenchExpanded,
       },

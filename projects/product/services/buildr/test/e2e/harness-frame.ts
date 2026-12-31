@@ -17,7 +17,7 @@ const currentMode = (page: Page, mode: '智能体'|'工作台') => page.locator(
 const sidebarToggle = (page: Page) => page.locator('.development-sidebar-toggle button');
 async function showNavigation(page: Page) {
   await sidebarToggle(page).waitFor();
-  if (!await page.locator('.development-mode-menu').isVisible()) await sidebarToggle(page).click();
+  if (await sidebarToggle(page).getAttribute('aria-pressed') !== 'true') await sidebarToggle(page).click();
 }
 async function switchMode(page: Page, mode: '智能体'|'工作台', behindDialog = false) {
   await sidebarToggle(page).waitFor();
@@ -36,7 +36,7 @@ async function buttonSettingsRoundTrip(page: Page) {
   await page.getByRole('button',{name:'设置',exact:true}).click();
   await page.getByRole('region',{name:'设置',exact:true}).waitFor();
   assert.equal(await page.locator('.development-engineering-region').isVisible(), false);
-  await page.getByRole('button',{name:'关闭设置',exact:true}).click();
+  await page.getByRole('button',{name:'返回应用',exact:true}).click();
 }
 async function openGoals(page: import('playwright-core').Page) {
   const panel = page.locator('.bot-workbench-tabs');
@@ -265,8 +265,11 @@ try{
  await frame.getByRole('button',{name:'更多对话操作',exact:true}).click();await frame.getByText('收起对话',{exact:true}).click();await page.locator('#agent-conversation-panel').waitFor({state:'hidden'});if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-harness-collapsed.png')});assert.equal(await page.locator('#agent-conversation-panel').isVisible(),false);assert.equal(await page.locator('.development-harness-rail').count(),0);assert.equal(await page.locator('.ac-collapsed-rail').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);assert.equal(await page.locator('.development-conversation-slot').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);await page.reload();await page.locator('.ac-collapsed-rail').waitFor({state:'visible'});assert.equal(await page.locator('#agent-conversation-panel').isVisible(),false);assert.equal(await page.locator('.development-conversation-slot').evaluate(node=>Math.round(node.getBoundingClientRect().width)),52);await page.locator('.harness-conversation-surface').evaluate((node:HTMLElement)=>{node.dataset.acceptanceIdentity='retained';});
  const collapsedRail=page.locator('.ac-collapsed-rail');
  const collapsedCurrent=collapsedRail.getByRole('button',{name:'展开当前对话',exact:true}), collapsedQuota=page.getByRole('button',{name:'供应商额度',exact:true}), collapsedSettings=page.getByRole('button',{name:'设置',exact:true});
- const [collapsedQuotaBox, collapsedSettingsBox]=await Promise.all([collapsedQuota.boundingBox(), collapsedSettings.boundingBox()]);
- assert.ok(collapsedQuotaBox&&collapsedSettingsBox&&collapsedQuotaBox.y<collapsedSettingsBox.y,'collapsed rail places dedicated quota entry above settings');
+ // The collapsed navigation is a toolbar: both actions work without opening the conversation dock.
+ await collapsedSettings.click();
+ await page.getByRole('region',{name:'设置',exact:true}).getByRole('button',{name:'返回应用',exact:true}).click();
+ await collapsedCurrent.waitFor();
+ assert.equal(await page.locator('#agent-conversation-panel').isVisible(),false,'设置返回不强制打开侧聊');
  await collapsedCurrent.hover();
  const peekingPanel=page.locator('#agent-conversation-panel.is-peeking');
  await peekingPanel.waitFor({state:'visible'});
@@ -469,6 +472,17 @@ try{
  const retainedInput=await input.elementHandle();
  const listToggle=sidebarToggle(page);
  await listToggle.click();
+ await input.hover();
+ // Peek without pinning: returning from a full page restores the collapsed layout and the same composer.
+ const temporaryNavigation=frame.locator('#product-navigation[data-preview=true]');
+ await listToggle.hover();
+ await temporaryNavigation.getByRole('button',{name:'设置',exact:true}).click();
+ await settings.getByRole('button',{name:'返回应用',exact:true}).click();
+ await listToggle.waitFor();
+ assert.equal(await listToggle.getAttribute('aria-pressed'),'false');
+ assert.equal(await input.inputValue(),'列表开合不丢草稿');
+ await listToggle.hover();
+ await temporaryNavigation.waitFor();
  await listToggle.click();
  await frame.locator('.ac-product-navigation[data-expanded=true][data-floating=false]').waitFor({state:'visible'});
  assert.ok(await retainedInput?.evaluate(node=>node.isConnected));

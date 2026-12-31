@@ -1,5 +1,12 @@
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences.ts';
 import type { Job, Message } from './api';
+const initials = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+export function assistantInitial(name: string) {
+  const characters = initials.segment(name.trim())[Symbol.iterator]();
+  const first = characters.next().value?.segment;
+  return first ? first + (characters.next().value?.segment ?? '') : '助手';
+}
+
 export type AssistantWorkbenchTab = 'goals' | 'tasks';
 
 export type AssistantThreadRef = {

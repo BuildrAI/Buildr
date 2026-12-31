@@ -4,8 +4,8 @@ import {ProgrammaticAccessSettings} from './ProgrammaticAccessSettings.tsx';
 import {ModelLoginPages} from './model-login-pages.ts';
 import {AgentProgramUpdates} from './AgentProgramUpdates.tsx';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
-import {Alert,App,Button,Tooltip} from 'antd';
-import {ApiOutlined,CloseOutlined,FileTextOutlined,RobotOutlined,SlidersOutlined} from '@ant-design/icons';
+import {Alert,App,Button} from 'antd';
+import {ApiOutlined,ArrowLeftOutlined,CloseOutlined,FileTextOutlined,RobotOutlined,SlidersOutlined} from '@ant-design/icons';
 import './focus-settings.css';
 import {DrawerShell} from '../../components/DrawerShell.tsx';
 import {useAgentConversations} from './AgentConversationsContext.tsx';
@@ -39,13 +39,13 @@ export function AgentConnectionSettings({inMain=false}: {inMain?:boolean}={}){
  const [showDisabled,setShowDisabled]=useState(false);
  const [accounts,setAccounts]=useState<ModelAccount[]>([]),[providers,setProviders]=useState<ModelProviderView[]>([]),[selection,setSelection]=useState<AccountSelection>({sourceId:'all',tab:'quota'});
  const handledQuota=useRef(0);
- const closeButton=useRef<HTMLButtonElement>(null);
+ const returnButton=useRef<HTMLButtonElement>(null);
  useLayoutEffect(()=>{
   const request=context.quotaSettingsRequest??0;
   if(!request||request===handledQuota.current)return;
   handledQuota.current=request;setMode('accounts');setSelection({sourceId:'all',tab:'quota'});
  },[context.quotaSettingsRequest]);
- useLayoutEffect(()=>{if(inMain&&context.settings)closeButton.current?.focus();},[inMain,context.settings]);
+ useLayoutEffect(()=>{if(inMain&&context.settings)returnButton.current?.focus();},[inMain,context.settings]);
  const setSettings=context.setSettings;
  const back=useCallback(()=>{setSettings(false);requestAnimationFrame(() => document.getElementById('agent-focus-settings-entry')?.focus());},[setSettings]);
  const [providerEditing,setProviderEditing]=useState<ProviderConnectionInitial|null>(null);
@@ -263,20 +263,19 @@ export function AgentConnectionSettings({inMain=false}: {inMain?:boolean}={}){
  {mode==='accounts'&&googleRefreshFailed&&<Alert type="warning" showIcon message="Google AI 刷新未完成，已保留上次观察。" style={{marginBottom:16}}/>}
  <AgentModelSetup hideModeTabs={hideModeTabs} systemPromptContent={context.settings&&mode==='system-prompt'?<HarnessSystemPromptSettings/>:undefined} showDisabled={showDisabled} onShowDisabled={setShowDisabled} onSourceEnabled={setSourceEnabled} programmaticContent={context.settings&&mode==='programmatic'?<ProgrammaticAccessSettings/>:undefined} executorContent={<AgentProgramUpdates scope="settings" active={context.settings&&mode==='agents'} connections={context.connections} accounts={accounts} preparationId={program} onPrepare={id=>{setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(id);}} onManageAccount={(accountId,startLogin)=>{setMode('accounts');setSelection({sourceId:accountId,tab:'quota'});if(startLogin)login(accountId);}} onDetails={(id,open)=>{if(open&&program!==id){setStartProgram(false);setProgram(id);}else if(!open&&program===id)setProgram(null);}} renderPreparation={id=>{const item=context.connections.find(item=>item.id===id);return item&&<AgentProgramPreparation key={id+programGeneration} connection={item} onPending={onPending} autoStart={program===id&&startProgram}/>;}}/>} refreshingIds={refreshingIds} mode={mode} onMode={setMode} executors={context.connections.map(item=>({id:item.id,label:item.label,prepared:item.enabled&&!!item.configPath,checking:preparing[item.id]}))} expandedExecutor={program} onPrepareExecutor={id=>{setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(id);}} onToggleExecutor={id=>{setStartProgram(false);setProgram(current=>current===id?null:id);}} renderExecutor={id=>{const item=context.connections.find(item=>item.id===id);return item&&<AgentProgramPreparation key={id+programGeneration} connection={item} onPending={onPending} autoStart={startProgram}/>;}} sources={sources.map(({program:_,...source})=>source)} selection={selection} busy={busy} onSelect={setSelection} onRefresh={check} onLogin={login} onDisconnect={disconnect} onPrepare={id=>{setMode('agents');setStartProgram(false);setProgram(accounts.find(account=>account.id===id)?.connectionId??null);}} onCancelLogin={cancel} onConfigureKey={async(id,key)=>{if(!await configureKey(id,key))throw new Error('API Key 配置未完成。');}} onAddProvider={()=>setProviderEditing({kind:'custom',label:'',baseUrl:'',protocol:'chat-completions',modelsPath:DEFAULT_CUSTOM_MODELS_PATH,useApiKey:false})} onEditProvider={editProvider} renderMagpieQuota={id=>{const account=accounts.find(item=>item.id===id);return account&&<MagpieQuotaPanel key={id} accountId={id} revision={account.revision} enabled={account.enabled&&account.sourceEnabled!==false} refreshToken={magpieQuotaRefresh[id]??0} read={context.api.modelGatewayQuota}/>;}} onOpenProvider={id=>void act(async()=>{const account=await context.api.modelAccount(id);await context.api.openModelSettings(account);})} onDeleteProvider={deleteProvider} onDeleteUsage={async id=>(await context.api.modelAccountUsage(id)).references} onLogoutManaged={logoutManaged} onSwitchManagedAccount={switchManagedAccount} onManagedAccountImpact={managedAccountImpact} onCustomModels={saveCustomModels} onCustomDiscover={input=>context.api.discoverCustomModels({baseUrl:input.baseUrl,protocol:input.protocol,modelsPath:input.modelsPath,useApiKey:input.useApiKey,...(input.accountId?{accountId:input.accountId}:{}),...(input.apiKey?{apiKey:input.apiKey}:{})})} onEnable={values=>changes(values)} onContext={(sourceId,modelId,contextWindow)=>changes([{sourceId,modelId,contextWindow}])}/>
  </>;
- return <>{inMain ? (context.settings&&<section className="ac-focus-settings agent-conversation-settings model-account-settings" id="agent-focus-settings" aria-labelledby="agent-focus-settings-heading">
+ return <>{inMain ? (context.settings&&<section className="ac-focus-settings agent-conversation-settings model-account-settings" id="agent-focus-settings" aria-label="设置">
   <aside className="ac-focus-settings-nav" aria-label="设置分类">
-   <div className="ac-focus-settings-nav-title"><h1 id="agent-focus-settings-heading">设置</h1></div>
+   <button ref={returnButton} type="button" className="ac-focus-settings-nav-item ac-focus-settings-back" onClick={back}>
+    <ArrowLeftOutlined aria-hidden="true"/>返回应用
+   </button>
    <nav className="ac-focus-settings-nav-list">
     {SETTINGS_NAV_ITEMS.map(item=><button key={item.key} type="button" className={`ac-focus-settings-nav-item${mode===item.key?' is-active':''}`} aria-current={mode===item.key?'page':undefined} onClick={()=>setMode(item.key)}>{item.icon}<span className="ac-focus-settings-nav-label">{item.label}</span></button>)}
    </nav>
-   <div className="ac-focus-settings-nav-footer">按 Esc 关闭</div>
   </aside>
   <div className="ac-focus-settings-main">
    <header className="ac-focus-settings-topbar">
     <span className="ac-focus-settings-crumb">{crumbLabel}</span>
-    <Tooltip title="关闭设置 (Esc)" trigger="hover">
-     <Button ref={closeButton} type="text" className="ac-focus-settings-close" aria-label="关闭设置" icon={<CloseOutlined aria-hidden="true"/>} onClick={back}/>
-    </Tooltip>
+    <Button type="text" className="ac-focus-settings-close" aria-label="关闭设置" title="关闭设置" icon={<CloseOutlined aria-hidden="true"/>} onClick={back}/>
    </header>
    <div className={`ac-focus-settings-scroll${mode==='accounts'?' is-master-detail':''}`}>
     <div className={`ac-focus-settings-body${mode==='accounts'?' is-accounts':mode==='system-prompt'?' is-system-prompt':''}`}>

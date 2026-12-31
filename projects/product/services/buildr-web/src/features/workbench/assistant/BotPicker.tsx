@@ -1,7 +1,7 @@
 import { DiscussionActions } from './DiscussionActions';
 import type { DiscussionEntry } from './DiscussionDialog';
 import { DiscussionLabel } from './DiscussionLabel';
-import { sidebarDisclosure } from './assistant-view-state';
+import { assistantInitial, sidebarDisclosure } from './assistant-view-state';
 import { advance, type Progress } from './bot-unread';
 import { useCallback, createContext, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App, Button, Input, Modal } from 'antd';
@@ -124,11 +124,6 @@ async function readBots(signal?: AbortSignal) {
   if (!Array.isArray(result.ids) || !result.ids.every(validInstance)) throw Error('助手列表无法核实。');
   return result;
 }
-const initials = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
-export function assistantInitial(name: string) {
-  return initials.segment(name.trim())[Symbol.iterator]().next().value?.segment ?? '助';
-}
-
 export function BotPicker({
   compact = false, active, selected, currentDiscussions, navigate,
   name,

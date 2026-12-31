@@ -21,6 +21,7 @@ export type HarnessConversationHost = {
     settings: HTMLElement | null;
     sidebar: HTMLElement | null;
     toggle: HTMLElement | null;
+    covered?: boolean;
     modeMenu: ReactNode;
     workspaceEntry: ReactNode;
     /** Minimum space for the work region or the current dock, outside the navigation. */

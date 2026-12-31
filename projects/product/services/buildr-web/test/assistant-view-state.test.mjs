@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   discussionOpening, discussionScope, discussionWorkspace, discussionActions, discussionTaskIds, taskWorkspaceNames,
   pendingCards,
-  sidebarDisclosure, sidebarSelection,
+  assistantInitial, sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
   goalJobs,
   taskGroups,
@@ -18,6 +18,14 @@ import {
   serializeAssistantViewState,
   writeAssistantViewState,
 } from '../src/features/workbench/assistant/assistant-view-state.ts';
+
+test('折叠助手快捷入口取前两个完整字素，不拆组合字符，保留单字名', () => {
+  assert.equal(assistantInitial(' 工程助手 '), '工程');
+  assert.equal(assistantInitial('云'), '云');
+  assert.equal(assistantInitial('👩🏽‍💻开发'), '👩🏽‍💻开');
+  assert.equal(assistantInitial('e\u0301书房'), 'e\u0301书');
+  assert.equal(assistantInitial('  '), '助手');
+});
 
 test('讨论仅按目标完整归属预选，空选用当前助手，旧选择不可用时不得静默换空间', () => {
   const workspaces = [{id: 'visible'}];
