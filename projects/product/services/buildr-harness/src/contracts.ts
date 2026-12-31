@@ -311,6 +311,7 @@ export type TurnTimings = Partial<Record<
   // ready and completion are relative to arrival. Provider times start at infer.
   | 'gatewayArrivalMs' | 'gatewayReadyMs' | 'providerReturnMs' | 'providerFirstTextMs' | 'gatewayMs', number>>;
 export type RestrictedTurn = {
+  extendedDecision?: boolean;
   onSessionCache?: (value: import('./domain/cache-usage.ts').SessionCache | null, context?: import('./domain/cache-usage.ts').SessionWindow) => void;
   keepWarm?: boolean;
   promptCacheKey?: string;

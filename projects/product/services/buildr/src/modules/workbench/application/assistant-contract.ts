@@ -241,7 +241,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { lookup?:boolean; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
+  thread?: { recheck?: boolean; lookup?:boolean; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -263,6 +263,9 @@ export async function generate(
     : undefined;
   let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = {};
   const started = performance.now();
+  // A historical whole-goal review is a single bounded, tool-free turn.
+  // Keep ordinary chat, routing and receipt turns on their original deadline.
+  const extendedDecision = role === 'decision' && metric === 'check' && !!thread?.receipt && thread.recheck === true;
   const text = await requestGeneration(port, {
     ...(port.instance && route.mode === 'restricted'
       ? { restricted: {
@@ -270,6 +273,7 @@ export async function generate(
           // A full snapshot still needs an explicit visibility boundary.
           // Unscoped explanations cannot inherit another goal's history.
           visibility: createHash('sha256').update(thread?.visibility ?? channel ?? runId).digest('hex'),
+          ...(extendedDecision && {extendedDecision: true}),
           ...(thread?.keepWarm ? {keepWarm:true} : {}),
           ...(thread?.incremental ? { stablePrefix: prompt.lastIndexOf('\n\n') + 2 } : {}),
         } } : {}),
@@ -288,7 +292,7 @@ export async function generate(
     runId,
     serviceTier: pick.serviceTier,
     reasoningEffort,
-    signal: AbortSignal.timeout(90000),
+    signal: AbortSignal.timeout(extendedDecision ? 240_000 : 90_000),
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
   }, port.instance && role === 'decision' && metric === 'check' ? thread?.receipt : undefined, !!port.instance && role==='decision' && thread?.lookup===true);

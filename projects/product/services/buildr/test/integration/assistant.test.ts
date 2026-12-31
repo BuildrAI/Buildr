@@ -5461,11 +5461,13 @@ for (const mode of ['ready', 'follow', 'withdraw', 'changed', 'finish', 'peer-ch
       assert.equal(goal().attention, undefined);
       assert.equal(calls.length, 2);
       assert.equal(store.get(prior.id).run, prior.run);
+      assert.deepEqual(new Set(store.get(prior.id).reviewBasis?.covered), new Set([first.id, later.id]));
       return;
     }
     controls.review = {verdict: 'follow', task: prior.id, brief: '只补对齐验证', missingRequired: ['对齐验证']};
     controls.coverage = (data: any) => data.coverageKeys.map((key: string) => ({key,
-      status: key === first.id ? 'open' : 'met', basis: key === first.id ? '缺对齐验证' : '统计已核实'}));
+      status: key === data.original.find((m: any) => m.id === first.id).coverageKey ? 'open' : 'met',
+      basis: key === 'original[0]' ? '缺对齐验证' : '统计已核实'}));
     await resumed.step();
     assert.equal(store.get(prior.id).phase, 'queued');
     if (mode === 'peer-changed') {

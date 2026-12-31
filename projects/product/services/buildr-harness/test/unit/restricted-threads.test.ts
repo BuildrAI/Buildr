@@ -38,9 +38,9 @@ function fixture() {
     listeners.forEach((f) => f({ method, id, params: { threadId: `s${thread}`, turnId: `t${turn}`, ...data } }));
   const timings: import('../../src/contracts.ts').TurnTimings = {};
   const snapshots: unknown[] = [], windows: unknown[] = [];
-  const generate = (key: string, run: string, steerRun?: string) =>
+  const generate = (key: string, run: string, steerRun?: string, extendedDecision = false) =>
     sessions.generate({
-      key, timings, onSessionCache: (value, context) => { snapshots.push(value); windows.push(context); },
+      key, timings, extendedDecision, onSessionCache: (value, context) => { snapshots.push(value); windows.push(context); },
       run,
       steerRun,
       model: 'model',
@@ -240,4 +240,22 @@ test('受限线程只接受当前轮原生累计快照，允许重置和补报',
   await done;
   assert.deepEqual(f.windows,[{usedTokens:40,windowTokens:100},undefined,undefined,undefined]);
   assert.deepEqual(f.snapshots,[null,{input:100,cached:70},null,{input:20,cached:0}]);
+});
+
+for (const extended of [false, true]) test(`受限决策保持有界等待，不自动重发：${extended ? '长复核' : '普通'}`, async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const f = fixture();
+  t.after(() => f.sessions.close());
+  const result = f.generate('decision', 'r1', undefined, extended);
+  const rejected = assert.rejects(result, /agent_session_timeout/);
+  await tick();
+  t.mock.timers.tick(90_000);
+  await tick();
+  if (extended) {
+    assert.equal(f.calls.some(([method]) => method === 'turn/interrupt'), false);
+    t.mock.timers.tick(150_000);
+  }
+  await rejected;
+  assert.equal(f.calls.filter(([method]) => method === 'turn/interrupt').length, 1);
+  assert.equal(f.calls.filter(([method]) => method === 'turn/start').length, 1);
 });

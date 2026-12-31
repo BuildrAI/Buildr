@@ -174,7 +174,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       active.turn = result.turn?.id;
       if (!active.turn) throw Error('agent_session_turn_unknown');
       pending.forEach(observe);
-      const text = await bounded(done.promise, 90000, 'agent_session_timeout');
+      const text = await bounded(done.promise, input.extendedDecision ? 240_000 : 90_000, 'agent_session_timeout');
       signal.throwIfAborted();
       if (!input.keepWarm) {
         s.timer = setTimeout(() => void release(key, s), 300000);

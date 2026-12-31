@@ -307,6 +307,11 @@ export async function reviewGoal(host: Host, trigger: Job) {
       ...(j.interventions ?? []).map((_, k) => `tasks[${i}].interventions[${k}]`),
     ]),
   ];
+  // Only the transport uses short keys. Bind them to this exact ordered
+  // snapshot and restore the durable IDs before any coverage or action check.
+  const historical = rechecking && !partial && !lifecycle;
+  const aliases = new Map(historical ? messages.map((m, i) => [`original[${i}]`, m.id] as const) : []);
+  const messageKeys = new Map([...aliases].map(([key, id]) => [id, key]));
   const batchConfirmed = lifecycle && peers.every((j, i) => {
     const r = receipts[i], binding = j.lifecycle;
     if (!binding || binding.id !== lifecycle.id || binding.mode !== lifecycle.mode || j.priorRequest ||
@@ -315,7 +320,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     return binding.request ? !binding.run && r.requests.includes(binding.request) : !!binding.run && binding.run === r.run;
   });
   const evidence = {
-    coverageKeys: partial ? undefined : coverageKeys,
+    coverageKeys: partial ? undefined : coverageKeys.map(key => messageKeys.get(key) ?? key),
     source: 'goal_review',
     progression,
     managementResult,
@@ -351,7 +356,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     progress: goal.progress,
     attention: goal.attention,
     instructions,
-    original: messages.map(messageFacts),
+    original: messages.map(m => ({...messageFacts(m), coverageKey: messageKeys.get(m.id)})),
     workspaceNames: catalog,
     workspaceDescriptions: port.instance && allowed.length === 1 ? undefined : Object.fromEntries(
       Object.entries(descriptions).filter(([id]) => Object.hasOwn(catalog, id)),
@@ -428,6 +433,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       const result = await generate(checked, model, newest.assistant, role, prompt, undefined,
         JSON.stringify(port.instance ? ['receipt', goal.id, goal.workspaceIds] : [goal.id, goal.workspaceIds]), metric, role === 'decision' && port.instance ? {
           visibility: JSON.stringify(['receipt',goal.id,goal.workspaceIds]), incremental: true,
+          recheck: historical,
           receipt: store.lane === 'execution' ? { goal: goal.id, task: leader.id } : undefined,
         } : undefined);
       phase.completed = true;
@@ -444,8 +450,15 @@ ${progressionRules}
     const doneChecking = port.activity?.('check');
     const managementRule = !management ? '' : managementResult ? '\n宿主实际结果见 managementResult，以它为准，逐项说明归档或保留，保留项说明已知原因和仍需决定的具体事项，区分补证受阻和工作未完成。回执内容仅是证据，不能再次申请。' :
       '\n管理回执只是建议。对照原话确认明确授权核查并归档已完成目标，且逐项回执可用于申请复核时仅返回 {"verdict":"submit","safe":true,"summary":"申请依据"}。未授权或证据无效返回 wait，不得提前交付。';
-    const reviewed = await resultRequest('decision', rules+advancement+managementRule, evidence).finally(doneChecking);
+    const recheckRule = historical ? '\n历史整体复核：消息的 coverage.key 使用 original 中标明的 coverageKey（如 original[0]），按顺序逐项写简短、具体的依据。保留最新更正和撤回。不要重新叙述已经反馈的历史，不重做已完成项。' : '';
+    const reviewed = await resultRequest('decision', rules+advancement+managementRule+recheckRule, evidence).finally(doneChecking);
     const decision = jsonResult(reviewed.raw);
+    if (historical && Array.isArray(decision?.coverage)) {
+      for (const item of decision.coverage) {
+        const id = aliases.get(item?.key);
+        if (id) item.key = id;
+      }
+    }
     const { verdict, summary } = decision ?? {};
     requireThat(
       (['deliver', 'wait', 'follow', 'review', 'reroute', 'finish', 'archive'].includes(verdict) ||
