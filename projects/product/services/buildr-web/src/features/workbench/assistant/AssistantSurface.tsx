@@ -37,7 +37,7 @@ import {
   SettingOutlined,
 } from '@ant-design/icons';
 import { Drawer, Select } from 'antd';
-import { reasoningEffortLabel } from '../../../lib/model-picker';
+import { effortSettingOptions } from '../../../lib/model-picker';
 import { TaskNotice } from './TaskActions';
 import { EngineeringEvidence } from './EngineeringEvidence';
 import {
@@ -111,9 +111,7 @@ function EffortSetting({ label, follow, efforts, value, disabled, onChange }: {
       {label}
       <Select aria-label={label} disabled={disabled} value={value ?? ''}
         onChange={(next: string) => onChange(next || undefined)}
-        options={[{ value: '', label: follow }, ...efforts.map(item => ({
-          value: item.id, label: reasoningEffortLabel(item),
-        }))]} />
+        options={effortSettingOptions(efforts, follow)} />
     </div>
   );
 }

@@ -1,15 +1,11 @@
-export function reasoningEffortLabel(effort:{id:string;label:string}) {
-  const labels:Record<string,string>={minimal:'最小',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高',ultra:'极致',none:'无',off:'关闭',disabled:'关闭',auto:'自动',adaptive:'自适应'};
-  return effort.id==='xhigh'&&effort.label==='Extra' ? '额外' : labels[effort.id]||effort.label;
-}
+import { reasoningEffortLabel, sortReasoningEfforts, type ExecutionReasoningEffort } from '../../../buildr-harness-web/src/workbench-model.ts';
+export { reasoningEffortLabel, reasoningEffortRank, sortReasoningEfforts } from '../../../buildr-harness-web/src/workbench-model.ts';
 
-/** Rank only explicit depth values. Auto/adaptive/unknown choices are not depth steps. */
-export function reasoningEffortRank(id:string):number|undefined {
-  const ranks:Record<string,number>={off:0,none:0,disabled:0,minimal:1,low:2,medium:3,high:4,xhigh:5,max:6,ultra:7};
-  return ranks[id.toLowerCase()];
-}
-export function sortReasoningEfforts<T extends {id:string}>(options:readonly T[]):T[]{
-  return options.map((value,index)=>({value,index,rank:reasoningEffortRank(value.id)})).sort((a,b)=>(a.rank??Infinity)-(b.rank??Infinity)||a.index-b.index).map(item=>item.value);
+export function effortSettingOptions(efforts: readonly ExecutionReasoningEffort[], follow: string) {
+  return [
+    { value: '', label: follow },
+    ...sortReasoningEfforts(efforts).map(item => ({ value: item.id, label: reasoningEffortLabel(item) })),
+  ];
 }
 
 export type ModelPickerGroup={id:string;label:string;options:{value:string;label:string;disabled?:boolean;title?:string}[]};

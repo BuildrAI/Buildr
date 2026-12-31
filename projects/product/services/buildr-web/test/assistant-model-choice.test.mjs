@@ -5,10 +5,40 @@ import {
   initialOptions, withAssistant, withExecutor, discussionChoice,
 } from '../src/features/workbench/assistant/model-choice.ts';
 import {modelRoutes} from '../../buildr-harness-web/src/lib/model-routes.ts';
+import {effortSettingOptions} from '../src/lib/model-picker.ts';
+import {modelPickerReasoning} from '../../buildr-harness-web/src/lib/model-picker.ts';
 
 const codex = {id:'codex'}, google = {id:'antigravity'};
 const gemini = {id:'g::gemini',modelId:'gemini',identity:'g',provider:'native-antigravity',chat:true};
 const prior = {model:'o::gpt',identity:'o',connection:'codex',effort:'max',serviceTier:'priority'};
+
+test('助手设置与输入框共用七档名称和顺序，跟随项置顶、不改变选值或原目录', () => {
+  const ids = ['persistent', 'xhigh', 'low', 'ultra', 'high', 'medium', 'max'];
+  const efforts = ids.map(id => ({id, label: id === 'persistent' ? 'Keep working on long-running tasks' : id}));
+  const expected = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
+  const labels = ['低', '中', '高', '极高', '最高', '极致', '持续'];
+  for (const follow of ['跟随答复', '跟随任务']) {
+    const options = effortSettingOptions(efforts, follow);
+    assert.deepEqual(options.map(o => o.value), ['', ...expected]);
+    assert.deepEqual(options.map(o => o.label), [follow, ...labels]);
+    for (const {value, label} of options.slice(1)) {
+      const picker = modelPickerReasoning(efforts, value, 'medium');
+      assert.equal(picker.options[picker.index].id, value);
+      assert.equal(picker.label, label);
+    }
+  }
+  assert.deepEqual(efforts.map(e => e.id), ids);
+});
+
+test('跟随项之外只呈现可用档位，保留未识别的供应商选项', () => {
+  const options = effortSettingOptions([
+    {id:'vendor', label:'厂商平衡档'}, {id:'xhigh', label:'Extra'}, {id:'low', label:'Low'},
+  ], '跟随任务');
+  assert.deepEqual(options, [
+    {value:'', label:'跟随任务'}, {value:'low', label:'低'}, {value:'xhigh', label:'极高'},
+    {value:'vendor', label:'厂商平衡档'},
+  ]);
+});
 
 test('switching from Codex uses only Gemini routes, not old options or an incompatible request', () => {
   const row = {...gemini, executors:modelRoutes(gemini,[codex,google])};
