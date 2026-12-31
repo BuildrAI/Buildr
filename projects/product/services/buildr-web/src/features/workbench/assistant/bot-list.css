@@ -118,3 +118,6 @@
 .bot-delete-preview dd { font-size: var(--font-size-body); font-weight: 600; margin: 2px 0 0; }
 .bot-delete-preview label { display:block; margin-block: 10px; }
 .bot-delete-preview ul { max-height: 120px; overflow:auto; white-space:pre-wrap; }
+.bot-directory-entry [draggable="true"] { cursor: grab; }
+.bot-directory-entry[data-drop="before"] { box-shadow: inset 0 2px var(--soft-primary); }
+.bot-directory-entry[data-drop="after"] { box-shadow: inset 0 -2px var(--soft-primary); }

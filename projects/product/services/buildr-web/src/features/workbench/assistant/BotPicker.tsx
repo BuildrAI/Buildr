@@ -1,3 +1,4 @@
+import { moveBot, orderedBots, readOrder } from './bot-order';
 import { DeleteAssistant } from './DeleteAssistant';
 import { reconcileRetirement, type Retirement } from './retirement';
 import { DiscussionActions } from './DiscussionActions';
@@ -24,6 +25,8 @@ type Directory = {
   setReading: (key: string) => void;
   dots: Map<string, Progress>;
   observe: (id: string, alert: number, read?: number) => void;
+  order: string[];
+  reorder(ids: string[]): void;
   ids: string[];
   setIds: (ids: string[]) => void;
   blocked: boolean;
@@ -61,6 +64,12 @@ export function BotProvider({ children }: { children: ReactNode }) {
   const [choices, remember] = useState(() => new Map<string, boolean>());
   function disclosure(section: string) {
     return sidebarDisclosure(profile(), section, choices, remember);
+  }
+  const orderKey = 'buildr.assistant.order:' + profile();
+  const [order, setOrder] = useState(() => readOrder(readOptionalPreference(orderKey)));
+  function reorder(next: string[]) {
+    setOrder(next);
+    writeOptionalPreference(orderKey, JSON.stringify(next));
   }
   const [ids, setIds] = useState<string[]>([]);
   const [blocked, setBlocked] = useState(false);
@@ -148,7 +157,7 @@ export function BotProvider({ children }: { children: ReactNode }) {
     },
   }), [context, dialog, goalWorkspace, goalWorkspaceKey]);
   return (
-    <DirectoryContext.Provider value={{ disclosure, discussions, setDiscussions, ids, setIds, blocked, setBlocked, dots, observe, reading, setReading }}>
+    <DirectoryContext.Provider value={{ order, reorder, disclosure, discussions, setDiscussions, ids, setIds, blocked, setBlocked, dots, observe, reading, setReading }}>
       <BotContext.Provider value={bot} key={current.id}>
         {children}
       </BotContext.Provider>
@@ -199,7 +208,7 @@ export function BotPicker({
   const bot = useBot();
   const { id, select, setDialog, retire } = bot;
   const [pending,setPending] = useState<string[]>([]);
-  const { disclosure, discussions, setDiscussions, ids, setIds, blocked, dots, observe, reading } = useContext(DirectoryContext)!;
+  const { order, reorder, disclosure, discussions, setDiscussions, ids, setIds, blocked, dots, observe, reading } = useContext(DirectoryContext)!;
   const { message } = App.useApp();
   const [mounted] = useState(() => Date.now());
   const [draft, edit] = useState<string | null>(null);
@@ -287,7 +296,10 @@ export function BotPicker({
     setIds([...new Set([...ids, next])]);
     enter(next);
   }
-  const rows = [...new Set([...ids, id].filter(validInstance))].map(key => ({
+  const [drag, setDrag] = useState<{source: string; target?: string}>();
+  const visible = orderedBots([...ids, id].filter(validInstance), order);
+  const canDrag = loaded && !busy && !blocked && visible.length > 1;
+  const rows = visible.map(key => ({
     key, title: key === id ? name : botLabel(key),
     since: key === reading ? undefined : dots.get(key)?.since,
   }));
@@ -339,7 +351,9 @@ export function BotPicker({
           const {expanded, toggle} = disclosure('bot:' + key);
           const currentTask = active && key === id && expanded ? selected : undefined;
           return <div className="bot-directory-group" key={key}>
-          <div className="bot-directory-entry">
+          <div className="bot-directory-entry" data-drop={drag?.target === key
+            ? visible.indexOf(drag.source) < visible.indexOf(key) ? 'after' : 'before'
+            : undefined}>
           <button
             ref={active && key === id ? current : null}
             type="button"
@@ -347,6 +361,31 @@ export function BotPicker({
             aria-pressed={active && key === id && !currentTask}
             disabled={busy || (blocked && key !== id)}
             title={title}
+            draggable={canDrag}
+            onDragStart={event => {
+              if (!canDrag) return event.preventDefault();
+              event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.setData('application/x-buildr-assistant', key);
+              setDrag({source: key});
+            }}
+            onDragOver={event => {
+              if (!canDrag || !drag || drag.source === key || !visible.includes(drag.source)) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
+              if (drag.target !== key) setDrag({...drag, target: key});
+            }}
+            onDragLeave={event => {
+              if (drag?.target === key && !event.currentTarget.contains(event.relatedTarget as Node | null))
+                setDrag({source: drag.source});
+            }}
+            onDrop={event => {
+              if (!canDrag || !drag || event.dataTransfer.getData('application/x-buildr-assistant') !== drag.source) return;
+              event.preventDefault();
+              const next = moveBot(visible, drag.source, key);
+              if (next !== visible) reorder(next);
+              setDrag(undefined);
+            }}
+            onDragEnd={() => setDrag(undefined)}
             onClick={() => enter(key)}
           >
             <RobotOutlined />
