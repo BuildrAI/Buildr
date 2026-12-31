@@ -775,6 +775,10 @@
 .goal-status-bar > .ant-btn { flex: none; color: var(--soft-muted); }
 .bot-composer:has(> .ac-composer-footer) { margin-bottom: 0; }
 .bot-composer > .ac-composer-footer { margin-top: -6px; }
+.bot-main > .bot-composer > .ac-composer-footer {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.bot-main > .bot-composer > .ac-composer-footer > .ac-location-meta:empty { display: none; }
 .bot-cache-summary {
   min-width: 128px;
   font-size: var(--font-size-secondary, 12px);
