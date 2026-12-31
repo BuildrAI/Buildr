@@ -284,9 +284,19 @@ test('已完成且主聊有复核答复时不再展示内部清单，异常仍�
   const job = { conversation:'c', phase:'blocked', executionCompleted:true, summaryMessage:'m', detail:'**内部复核**', requests:[] };
   assert.equal(taskNotice(job), undefined);
   assert.equal(taskNotice({...job,paused:true}).actions.resume,true);
-  assert.equal(taskNotice({...job,canRecheck:true}).actions.recheck,true);
   for (const change of [{reviewInterrupted:true},{executionCompleted:false},{summaryMessage:undefined},{phase:'unknown'}])
     assert.equal(taskNotice({...job,...change}).note,job.detail);
+});
+
+test('标题行可重新复核时不再单独提示，暂停和独立中断原因仍可见', () => {
+  const job = { conversation:'c', phase:'blocked', executionCompleted:true, canRecheck:true, requests:[] };
+  assert.equal(taskActions(job).recheck, true);
+  assert.equal(taskNotice(job), undefined);
+  assert.equal(taskNotice({...job, summaryMessage:'m', detail:'已在主聊反馈'}), undefined);
+  assert.equal(taskNotice({...job, reviewInterrupted:true, detail:'复核中断'}).note, '复核中断');
+  assert.equal(taskNotice({...job, paused:true}).actions.resume, true);
+  for (const patch of [{paused:true}, {archived:true}, {stopping:true}, {replacedBy:'other'}, {cancelled:true}, {discussion:{}}])
+    assert.equal(taskActions({...job,...patch}).recheck, false);
 });
 
 test('discussion opening keeps the entire question before the guidance', () => {

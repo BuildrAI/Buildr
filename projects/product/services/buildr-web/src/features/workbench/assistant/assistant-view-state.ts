@@ -227,8 +227,8 @@ export function taskNotice(job: Job) {
   const actions = taskActions(job);
   const note = job.conversation && taskNote(job);
   const paused = job.paused && !job.archived && !job.cancelled && !job.stopping;
-  const completed = job.executionCompleted && !job.archived && !hasReviewReply(job);
-  if (note || paused || completed || actions.recheck) return { actions, note, paused, completed };
+  const completed = job.executionCompleted && !job.archived && !hasReviewReply(job) && !actions.recheck;
+  if (note || paused || completed) return { actions, note, paused, completed };
 }
 
 // A dispatch note can be the reply itself or its trailing excerpt, not a second diagnostic.

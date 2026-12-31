@@ -74,7 +74,7 @@ import {
   ASSISTANT_DEFAULT_RATIO,
   discussionOpening, discussionScope, visibleDiscussions,
   pendingCards, sidebarSelection, taskWorkspaceNames,
-  taskNote,
+  taskActions, taskNote,
   assistantRatioStorageKey,
   readAssistantViewState,
   reconcileRestoredTaskSelection,
@@ -254,6 +254,7 @@ export function useAssistantSurface(
   const [error, fail] = useState('');
   const [missingTaskNotice, setMissingTaskNotice] = useState('');
   const [threadSlot, setThreadSlot] = useState<HTMLElement | null>(null);
+  const [recheckSlot, setRecheckSlot] = useState<HTMLSpanElement | null>(null);
 
   const area = useContext(AssistantWorkArea);
   const register = area?.register, reveal = area?.reveal;
@@ -394,7 +395,7 @@ export function useAssistantSurface(
     reveal?.();
     updateViewState(prev => ({ ...prev, panelOpen: true, tab: 'goals', goalId }));
   };
-  const heading = <TaskHeading job={selectedJob} back={() => openTask()} inspect={visitGoal} />;
+  const heading = <TaskHeading job={selectedJob} back={() => openTask()} inspect={visitGoal} recheckRef={setRecheckSlot} />;
   const discussion = !!viewState.discussionId;
   const pendingCount = new Set(pendingCards(state.jobs).map(card => card.item.id)).size;
   useLayoutEffect(() => {
@@ -480,6 +481,7 @@ export function useAssistantSurface(
         openTask={openTask}
         visitGoal={visitGoal}
         taskHeading={heading}
+        recheckSlot={recheckSlot}
         refresh={refresh}
       />
     ),
@@ -506,6 +508,7 @@ type Props = {
   openTask(job?: Job): void;
   visitGoal(id: string): void;
   taskHeading: React.ReactNode;
+  recheckSlot: HTMLSpanElement | null;
   refresh(): Promise<void>;
 };
 
@@ -529,6 +532,7 @@ function Assistant({
   openTask,
   visitGoal,
   taskHeading,
+  recheckSlot,
   refresh,
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
@@ -1594,6 +1598,11 @@ function Assistant({
         </div>
         <div className="bot-task-detail-view" hidden={!detailTaskId}>
           {!detailJob?.conversation && <div className="bot-task-detail-head">{taskHeading}</div>}
+          {/* The conversation host renders the heading, but the assistant owns the operation lock. */}
+          {recheckSlot && detailJob && taskActions(detailJob).recheck && createPortal(
+            <Button size="small" disabled={busy} onClick={() => control(detailJob, 'recheck')}>重新复核</Button>,
+            recheckSlot,
+          )}
           {issue && !discussion && <Alert type="warning" message={issue} />}
           {detailJob && <TaskNotice job={detailJob} busy={busy} control={control} />}
           {detailJob?.idleReview && !detailJob.archived && (

@@ -102,16 +102,18 @@ export function TaskSessions({ jobs, discussionActions, names, visible, archive,
   </>;
 }
 
-export function TaskHeading({ job, back, inspect }: {
+export function TaskHeading({ job, back, inspect, recheckRef }: {
   job?: Job;
   back(): void;
   inspect(id: string): void;
+  recheckRef(node: HTMLSpanElement | null): void;
 }) {
   return <div className="bot-task-heading">
     <Button type="text" size="small" icon={<ArrowLeftOutlined />} aria-label="返回列表" title="返回列表" onClick={back} />
     {job && <>
       <span className="bot-task-name" title={job.title}><TaskName job={job} /></span>
       <TaskState job={job} />
+      <span className="bot-task-recheck" ref={recheckRef} />
       <TaskGoal job={job} inspect={inspect} />
     </>}
   </div>;
