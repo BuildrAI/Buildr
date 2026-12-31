@@ -66,7 +66,9 @@ export function ConversationOptions({connections,modelCatalog,value,disabled,onC
       </> : <div>暂无可用的缓存读数</div>}
 
     </div>}><Button type="text" size="small" aria-label={`原生会话缓存命中率 ${rate}`} style={{fontVariantNumeric:'tabular-nums',paddingInline:3}}>缓存 {rate}</Button></Popover>}
-    <ModelPicker selectedKey={selectedShared?'shared:'+selectedShared.accountId+'::'+selectedShared.modelId:value.modelAccountId?'shared:'+value.modelAccountId+'::'+value.model:value.model||''} modelLabel={modelLabel} defaultLabel={value.model?defaultModel?.label:'请选择模型'} reasoning={reasoning} disabled={disabled} unavailable={unavailable}
+    <ModelPicker selectedKey={selectedShared?'shared:'+selectedShared.accountId+'::'+selectedShared.modelId:value.modelAccountId?'shared:'+value.modelAccountId+'::'+value.model:value.model||''} modelLabel={modelLabel}
+      summaryLabel={context?.conversation?.assistantManaged ? selectedShared?.label || model?.label || value.model : undefined}
+      defaultLabel={value.model?defaultModel?.label:'请选择模型'} reasoning={reasoning} disabled={disabled} unavailable={unavailable}
       tierSwitchable={!!selectedShared?.serviceTiers&&selectedShared.serviceTiers.length>1} tierDisabled={disabled||selectedShared?.enabled===false||!selectedShared?.available} tierLabel={tier?.label} accelerated={accelerated}
       groups={groups}
       harness={{options:key=>{const item=byKey.get(key);return item?routes.get(item)??[]:[];},selected:value.connectionId,

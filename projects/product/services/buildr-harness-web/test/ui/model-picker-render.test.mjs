@@ -96,3 +96,14 @@ test('默认快速时仍可切回标准，闪电与档位提示跟随实际选�
   assert.match(html, /title="GPT-5 · 标准服务 · 标准"/);
   assert.equal(isAcceleratedTier(tiers,nextServiceTier(tiers,standard,'priority'),'priority'),true);
 });
+
+test('助手摘要只展示模型和 Harness，保留完整悬停信息', () => {
+  const html = renderPicker({
+    modelLabel: 'ChatGPT / team/GPT-5', summaryLabel: 'team/GPT-5',
+    harness: { selected: 'codex', options: () => [{ id: 'codex', label: 'Codex' }] },
+  });
+  assert.match(html, /title="ChatGPT \/ team\/GPT-5 · Codex · Fast · 标准"/);
+  assert.match(html, />team\/GPT-5</);
+  assert.match(html, />Codex</);
+  assert.doesNotMatch(html, /ac-tier-mark|ac-model-effort|>ChatGPT/);
+});

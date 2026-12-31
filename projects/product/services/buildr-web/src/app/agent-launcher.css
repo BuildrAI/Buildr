@@ -27,5 +27,5 @@
 .has-workbench-tools .harness-workspace-tab:not(.is-active,:hover,:focus-within)>.ant-btn{opacity:0}
 .has-workbench-tools .harness-workspace-tab>.development-tool-tab{padding-inline:5px;gap:4px}
 .has-workbench-tools .harness-workspace-bar>.ant-btn{flex:none}
-.has-workbench-tools .agent-panel-size{margin-inline-start:auto}
+.has-workbench-tools .agent-panel-collapse{margin-inline-start:auto}
 .is-workbench .harness-workspace-toggle[aria-expanded=true]{color:var(--soft-primary);background:var(--soft-selected)}

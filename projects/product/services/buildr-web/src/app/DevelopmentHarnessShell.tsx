@@ -2,7 +2,7 @@ import {useReloadField, useReloadView} from '../lib/reload-view';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {useLocation, useNavigate, type Location} from 'react-router-dom';
 import {Button} from 'antd';
-import {FullscreenOutlined, FullscreenExitOutlined, AimOutlined, CheckSquareOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
+import {AimOutlined, CheckSquareOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
 import {FOCUS_SPLIT_MIN_PANEL_WIDTH} from '../../../buildr-harness-web/src/conversation';
 import {WorkspacePanelIcon} from '../../../buildr-harness-web/src/shell';
 import {ResizablePanels} from '../components/ResizablePanels';
@@ -53,13 +53,11 @@ export function DevelopmentHarnessShell({header, management, workspaceControl, c
   const activeAssistant = shared && assistant?.active ? assistant : null;
   const assistantTab = agent && activeAssistant && view === 'assistant' ? activeAssistant.tab : undefined;
   const open = !agent || (shared && (expanded || !!assistantTab));
-  const [maximized, maximize] = useState(false);
   const strip = useRef<HTMLDivElement>(null);
   const pendingClose = useRef<{id: WorkModule; token: string} | null>(null);
   useLayoutEffect(() => {
-    if (!open || !agent) maximize(false);
-    else strip.current?.querySelector('[aria-selected=true], .is-active')?.scrollIntoView({inline:'nearest', block:'nearest'});
-  }, [open, agent, view, current, assistantTab, maximized]);
+    if (open && agent) strip.current?.querySelector('[aria-selected=true], .is-active')?.scrollIntoView({inline:'nearest', block:'nearest'});
+  }, [open, agent, view, current, assistantTab]);
   const scope = activeAssistant ? activeAssistant.threadScope : context.conversation?.workspaceId;
   const filesReady = canUseFiles(workspaceId, scope, agent);
   const allowed = (id: WorkModule) => id === 'development' || filesReady;
@@ -230,7 +228,6 @@ export function DevelopmentHarnessShell({header, management, workspaceControl, c
     if (next) activate(next);
     else fallback();
   };
-  const sizeLabel = maximized ? '还原分栏' : '放大工作区';
   const pinned = activeAssistant && <div role="tablist" aria-label={activeAssistant.name + '工作台'} className="bot-workbench-tabs">
         <button type="button" role="tab" aria-selected={assistantTab === 'goals'} onClick={() => activeAssistant.select('goals')}>{agent && <AimOutlined/>}目标</button>
         <button type="button" role="tab" aria-selected={assistantTab === 'tasks'} onClick={() => activeAssistant.select('tasks')}>{agent && <CheckSquareOutlined/>}任务{activeAssistant.waiting > 0 && <small>{activeAssistant.waiting}</small>}</button>
@@ -261,9 +258,7 @@ export function DevelopmentHarnessShell({header, management, workspaceControl, c
       {!assistantTab && workspaceControl}
       <div ref={strip} className="agent-tab-strip">{tabItems}</div>
       <Button className="harness-workspace-add" type="text" size="small" aria-label="打开工作区模块" title="新建标签页" aria-expanded={home} icon={<PlusOutlined/>} onClick={addTab} />
-      {agent && <Button className="agent-panel-size" size="small" type="text" title={sizeLabel} aria-label={sizeLabel}
-        icon={maximized ? <FullscreenExitOutlined/> : <FullscreenOutlined/>} onClick={() => maximize(!maximized)}/>}
-      {agent && <Button size="small" type="text" title={assistantTab ? '收起目标' : '收起工作区'} aria-label={assistantTab ? '收起目标' : '收起工作区'} icon={<CloseOutlined/>} onClick={collapse} />}
+      {agent && <Button className="agent-panel-collapse" size="small" type="text" title={assistantTab ? '收起目标' : '收起工作区'} aria-label={assistantTab ? '收起目标' : '收起工作区'} icon={<CloseOutlined/>} onClick={collapse} />}
     </header>}
     {unavailable && <div className="harness-workspace-home">当前对话无法访问此空间的工作标签，请切换工作空间或选择其他标签。</div>}
     {home && agent && open && <AgentLauncher key={filesReady ? workspaceId : null} workspaceId={filesReady ? workspaceId : null}
@@ -283,7 +278,7 @@ export function DevelopmentHarnessShell({header, management, workspaceControl, c
     style={{'--development-conversation-width': `${context.width}px`} as CSSProperties}>
     {header({mode, onModeChange: selectMode})}
     <div className="development-shell-body" hidden={!!management}>
-      <ResizablePanels className="work-area-split" first={chat} second={workArea} firstHidden={workspaceOnly || (agent && open && maximized)} secondHidden={!open}
+      <ResizablePanels className="work-area-split" first={chat} second={workArea} firstHidden={workspaceOnly} secondHidden={!open}
         onAxisSizeChange={setAvailableWidth} minFirst={minChat} minSecond={workMinimum} initialRatio={activeAssistant ? ASSISTANT_DEFAULT_RATIO : 0.52}
         storageKey={activeAssistant?.ratioKey ?? 'buildr.work-area.ratio'}
         separatorLabel={activeAssistant ? '调整助手与工作区宽度' : '调整对话与工作区宽度'}/>

@@ -30,6 +30,7 @@ import {
   EllipsisOutlined,
   ArrowUpOutlined,
   CloseOutlined,
+  BulbOutlined,
   CommentOutlined,
   RobotOutlined,
   SettingOutlined,
@@ -173,6 +174,7 @@ function ModelChoice({
           select: (key, connection) => choose(key, connection),
         }}
         selectedKey={model?.id || ''}
+        summaryLabel={composer ? model?.name : undefined}
         modelLabel={model ? modelName(model) : (execution ? '选择执行模型' : '选择主聊模型')}
         popupPlacement={composer ? 'topRight' : 'bottomLeft'}
         id={execution ? (composer?'discussion-model':'assistant-executor') : composer ? 'assistant-chat-model' : 'assistant-model'}
@@ -1116,7 +1118,7 @@ function Assistant({
             </Button>
           )}
           <Dropdown trigger={['click']} placement="bottomRight" open={menuOpen} onOpenChange={setMenuOpen} menu={{items: discussionMenu, className: 'bot-discussion-menu', onClick: () => setMenuOpen(false)}}>
-            <Button type="text" disabled={busy} aria-label="深度讨论" title="深度讨论" icon={<CommentOutlined aria-hidden />} />
+            <Button type="text" disabled={busy} aria-label="深度讨论" title="深度讨论" icon={<BulbOutlined aria-hidden />} />
           </Dropdown>
           <Button
             type="text"
@@ -1454,16 +1456,17 @@ function Assistant({
           })}
           input={{
             'aria-label': '给助手发消息',
+            className: 'ac-assistant-input',
             variant: 'borderless',
             autoSize: { minRows: 2, maxRows: 9 },
             value: text,
             disabled: working || !!unrestored.length,
             onChange: (e) => draft(e.target.value),
             placeholder: job
-              ? '补充要求或说明需要调整的地方'
+              ? '补充要求，或说明哪里要改'
               : goal
-                ? '围绕这个目标提问，或说明下一步要做什么'
-                : '提出问题，或说明要在哪个工作空间完成什么任务',
+                ? '这个目标下一步做什么？'
+                : '想问什么，或想让我做什么？',
             onKeyDown: (e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -1499,7 +1502,7 @@ function Assistant({
       <button type="button" tabIndex={-1} aria-label="关闭讨论遮罩" className="bot-focus-shade" onClick={returnToChat}/>
       <section className="bot-focus-sheet" role="dialog" aria-label="深度讨论">
         <div className="bot-discussion-bar">
-          <span className="bot-discussion-badge"><CommentOutlined /> 深度讨论</span>
+          <span className="bot-discussion-badge"><BulbOutlined /> 深度讨论</span>
           <strong title={selectedDiscussion?.title}>{starting ? '新建讨论' : selectedDiscussion?.title}</strong>
           {selectedDiscussion?.discussion?.handedOff ? <small>已交办</small> : selectedDiscussion && !selectedDiscussion.archived &&
             <Button type="primary" size="small" disabled={busy || selectedDiscussion.phase!=='restored' || handoffPending}
@@ -1509,7 +1512,7 @@ function Assistant({
         {!discussion && (starting ? openingPending : handoffPending) && <Alert type="warning" message={discussionWarning}/>}
         {!discussion && (issue || error) && <Alert type="warning" message={issue || error}/>}
         {starting ? <>
-          <div className="bot-focus-welcome"><CommentOutlined/><b>想专注聊点什么？</b>
+          <div className="bot-focus-welcome"><BulbOutlined/><b>想专注聊点什么？</b>
             <Select aria-label="讨论工作空间" showSearch optionFilterProp="label" placeholder="选择工作空间" value={selectedSpace}
               disabled={busy} onChange={chooseScope} options={workspaces.map(w=>({value:w.id,label:w.name}))}/>
             {events.some(e=>e.role!=='notice' && !!e.text) && <Dropdown trigger={['click']} menu={{items:events.filter(e=>e.role!=='notice' && !!e.text).slice(-10).reverse().map(e=>({
@@ -1527,8 +1530,8 @@ function Assistant({
                 if(issue) return fail(issue);
                 await addFiles(added.map(file=>({file,id:crypto.randomUUID(),name:file.name,size:file.size,mimeType:attachmentMimeType(file)})));
               }} onRemove={removeDiscussionFile} onBlocked={()=>fail('发送中，请稍候。')}
-              input={{autoFocus:true,'aria-label':'讨论问题',variant:'borderless',autoSize:{minRows:2,maxRows:9},disabled:busy,
-                placeholder:'输入讨论问题…',value:question,onChange:e=>editQuestion(e.target.value),onKeyDown:e=>{
+              input={{autoFocus:true,className:'ac-assistant-input','aria-label':'讨论问题',variant:'borderless',autoSize:{minRows:2,maxRows:9},disabled:busy,
+                placeholder:'想深入聊什么？',value:question,onChange:e=>editQuestion(e.target.value),onKeyDown:e=>{
                   if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();begin();}
                 }}} access={null} execution={<>
                   <ModelChoice execution composer models={models} value={discussionModel} busy={busy || !loaded} select={chooseModel}/>
