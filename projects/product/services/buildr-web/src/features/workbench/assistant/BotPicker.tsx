@@ -115,12 +115,13 @@ async function readBots(signal?: AbortSignal) {
   return result;
 }
 export function BotPicker({
-  active, selected, navigate,
+  active, selected, currentDiscussions, navigate,
   name,
   waiting,
   open,
 }: {
   selected?: string;
+  currentDiscussions?: Discussions[string];
   navigate: (task?: string) => void;
   active: boolean;
   name: string;
@@ -239,7 +240,7 @@ export function BotPicker({
       </div>
       <div className="bot-directory-rows">
         {rows.map(({ key, title, since }) => {
-          const items = discussions[key] ?? [];
+          const items = key === id && currentDiscussions ? currentDiscussions : discussions[key] ?? [];
           const {expanded, toggle} = disclosure('bot:' + key);
           const currentTask = active && key === id && expanded ? selected : undefined;
           return <div className="bot-directory-group" key={key}>

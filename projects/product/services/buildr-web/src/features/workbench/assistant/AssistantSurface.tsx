@@ -201,6 +201,10 @@ function ModelChoice({
 
 const empty: State = { jobs: [], messages: [], earlier: false, pending: 0 };
 type HostContext = ReturnType<typeof useAgentConversations>;
+function visibleDiscussions(jobs: State['jobs']) {
+  return jobs.filter(j => j.discussion && !j.archived && !j.cancelled).sort((a,b) => b.updated - a.updated);
+}
+
 export function useAssistantSurface(
   workspaces: Workspace[],
   _current: string | null,
@@ -415,6 +419,7 @@ export function useAssistantSurface(
     ),
     historyDisclosure,
     renderEntries: open => <BotPicker selected={viewState.discussionId}
+      currentDiscussions={visible && jobsLoaded ? visibleDiscussions(state.jobs) : undefined}
       navigate={task => {
         if (!task && !discussion) return;
         setMissingTaskNotice('');
@@ -994,7 +999,7 @@ function Assistant({
     });
   const cards = pendingCards(state.jobs);
   const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
-  const discussions = state.jobs.filter(j => j.discussion && !j.archived && !j.cancelled).sort((a,b) => b.updated - a.updated);
+  const discussions = visibleDiscussions(state.jobs);
   const [question, editQuestion] = useState('');
   const [discussionFiles, setDiscussionFiles] = useState<Attachment[]>([]);
   const [scope, chooseScope] = useState<string>();

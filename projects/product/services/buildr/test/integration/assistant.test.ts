@@ -4778,16 +4778,18 @@ register('V2 归档写入未确认时已发布成果不撤销，不重复派发�
   assert.equal(goals.read(next.view().jobs[0]!.goal).status,'active');
 });
 
-async function discussionFixture(t: TestContext, linked=false) {
+async function discussionFixture(t: TestContext, linked=false, question='如何设计专注阅读？') {
   const f = fixture(t);
   const { app, input, scope, views, steps } = f;
   const goal = linked ? f.goals.create({title:'原目标',expected:'研究',workspaceIds:[scope],status:'active',requestId:randomUUID()}) : undefined;
-  const { id } = await app.discuss({ ...input('如何设计专注阅读？'), action: 'open', scope, goal:goal?.id, goalRevision:goal?.revision });
+  const { id } = await app.discuss({ ...input(question), action: 'open', scope, goal:goal?.id, goalRevision:goal?.revision });
   await steps(2);
   const job = () => app.view().jobs.find(j => j.id === id)!;
   assert.ok(job().discussion);
   assert.ok(job().conversation, job().detail);
   const thread = views.get(job().conversation!);
+  thread.titleState = {status:'generated'};
+  thread.title = '专注阅读设计';
   function finish() {
     thread.revision = randomUUID();
     thread.entries.push({ sequence: thread.entries.length + 1, role: 'assistant', kind: 'message', text: '讨论结论：墨绿书签' });
@@ -4798,6 +4800,42 @@ async function discussionFixture(t: TestContext, linked=false) {
   });
   return { ...f, job, thread, finish, request };
 }
+
+test('深度讨论：目录与窗口同步迟到的主题，不展示首句、回退或机器标识', async t => {
+  const question = '讨论一个问题，现在 goal loop 在正常情况会把目标推到已交付或直接收尾归档是吧？希望可以继续追加追问，默认终点是否应为已交付？';
+  const {root, job, thread, finish, steps, calls, prompts, open, app} = await discussionFixture(t, false, question);
+  const store = assistantStore(() => root);
+  function check(title: string) {
+    assert.equal(job().title, title);
+    assert.deepEqual(store.discussionEntries(), [{id:job().id, title}]);
+  }
+  check('深度讨论');
+  finish();
+  async function publish(status: string, title: string) {
+    Object.assign(thread, {titleState:{status}, title, revision:randomUUID()});
+    await steps(1);
+  }
+  await publish('fallback', question.slice(0, 32));
+  check('深度讨论');
+  // Simulate a persisted prefix from before the upgrade, at the same conversation revision.
+  store.save({...store.get(job().id), title:question.slice(0, 64)});
+  assert.equal(job().title, question.slice(0, 64));
+  await steps(1);
+  check('深度讨论');
+  await publish('generated', randomUUID());
+  check('深度讨论');
+  await publish('generated', 'Goal Loop 的交付与归档边界');
+  check('Goal Loop 的交付与归档边界');
+  await publish('failed', thread.id);
+  check('Goal Loop 的交付与归档边界');
+  await publish('manual', '目标何时归档');
+  check('目标何时归档');
+  assert.equal(calls.length, 1);
+  assert.equal(prompts.length, 0);
+  app.stop();
+  const next = open(); t.after(() => next.stop());
+  assert.equal(next.view().jobs[0]!.title, '目标何时归档');
+});
 
 for (const kind of ['legacy','independent','linked','busy','wrong'] as const) {
   test(`主聊结束深度讨论：${kind}`, async t => {
@@ -4904,7 +4942,7 @@ test('深度讨论：用户原话与摘要分离，末轮原文独立于模型�
   const messages = open().view().messages;
   const user = messages.find(m => m.id === handoff.id);
   assert.equal(user?.text, handoff.text);
-  assert.deepEqual(user?.discussionHandoff, {title:'如何设计专注阅读？', truncated:true, summary, hasPreview:true});
+  assert.deepEqual(user?.discussionHandoff, {title:'专注阅读设计', truncated:true, summary, hasPreview:true});
   assert.doesNotMatch(JSON.stringify(messages), /仅在预览可见|隐藏内容/);
   assert.equal(open().discussionPreview(handoff.id).markdown, preview);
   assert.throws(() => app.discussionPreview(`answer:${handoff.id}`), /未找到/);
@@ -4931,7 +4969,7 @@ test('深度讨论：按需查阅不执行，整次交办可分工但不回放�
   await steps(4);
   assert.equal(job().discussion?.handedOff, handoff.id, JSON.stringify(app.view().messages));
   assert.deepEqual(app.view().messages.find(m => m.id === handoff.id)?.discussionHandoff,
-    {title:'如何设计专注阅读？', truncated:false, hasPreview:true});
+    {title:'专注阅读设计', truncated:false, hasPreview:true});
   const goal = job().goal;
   assert.equal(goals.read(goal).expected, action().expected);
   assert.equal(calls.length, 3);

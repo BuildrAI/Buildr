@@ -1,3 +1,4 @@
+import { discussionTitle } from './assistant-discussion.ts';
 import { idleDeadline } from '../domain/assistant.ts';
 import { afterStop, finishCleanup, holdCleanup } from './assistant-cancel-cleanup.ts';
 import { blocksGoal } from '../domain/assistant.ts';
@@ -24,6 +25,7 @@ function bound(job: Job, view: ConversationView) {
 }
 function observe(job: Job, view: ConversationView) {
   bound(job, view);
+  if (job.discussion) job.title = discussionTitle(job, view);
   job.conversation = view.id;
   job.revision = view.revision;
   if (job.run !== view.run?.id) {
@@ -483,9 +485,8 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
       return;
     }
     if (job.discussion && !job.stopping) {
-      if (job.revision === view.revision && job.phase === 'restored') return;
       const phase = active(view) || view.pendingSend || view.requests.length ? 'running' : 'restored';
-      if (job.revision !== view.revision || job.phase !== phase) {
+      if (job.revision !== view.revision || job.phase !== phase || job.title !== discussionTitle(job, view)) {
         observe(job, view);
         job.phase = phase;
         job.detail = job.discussion.handedOff ? '已交办，后续进展在主聊反馈。' :

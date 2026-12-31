@@ -14,6 +14,21 @@ export type DiscussionAction = {
 
 const guidance = '【Buildr 深度讨论】在此与用户专注讨论，可只读调查。不要实施、派发或修改；如用户希望实施，请提示通过对话上方的「交给助手执行」交办，由助手统一调度。讨论记录不回传主聊。';
 
+const placeholder = '深度讨论';
+const openingLabel = '\n\n讨论问题：\n';
+const machineId = /^(?:[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}|[\da-f]{32,64})$/i;
+
+export function discussionTitle(job: Job, view: ConversationView) {
+  const status = view.titleState?.status;
+  const title = view.title?.trim();
+  if (status === 'manual' && title) return title;
+  if (status === 'generated' && title && !machineId.test(title) && title !== view.id && title !== job.id) return title;
+  // Old jobs stored exactly the first 64 UTF-16 units of the question.
+  const prefix = guidance + openingLabel;
+  if (job.prompt.startsWith(prefix) && job.title === job.prompt.slice(prefix.length, prefix.length + 64)) return placeholder;
+  return job.title;
+}
+
 function visibleMessage(e: ConversationView['entries'][number]) {
   return e.kind === 'message' && !e.subagent && !e.thinking && !e.parentToolId &&
     (e.role === 'assistant' || e.role === 'user') && !!e.text;
@@ -73,9 +88,9 @@ export async function discuss(
       previous.workspaceIds?.includes(scope)), '目标已变化或工作空间不匹配，请刷新。', 409);
     const question = input.text.trim();
     // Empty goal = independent discussion. Only a committed handoff can bind it.
-    const job: Job = { id: input.id, title: question.slice(0, 64), version: 0, scope, workspaceName: names[scope],
+    const job: Job = { id: input.id, title: placeholder, version: 0, scope, workspaceName: names[scope],
       goal: previous?.id ?? '', goalRevision: previous?.revision ?? 0, discussion: {},
-      prompt: `${guidance}\n\n讨论问题：\n${question}`, sources: [],
+      prompt: guidance + openingLabel + question, sources: [],
       selection, assistant: input.assistant, review: false, request: randomUUID(), phase: 'queued',
       attempts: 0, failures: 0, closings: 0, lastSequence: 0, requests: [], links: [], updated: Date.now() };
     return store.openDiscussion(job, input.attachmentIds);
