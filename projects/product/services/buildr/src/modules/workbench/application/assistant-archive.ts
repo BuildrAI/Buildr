@@ -165,11 +165,10 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
       ...j, revision: changed.get(j) ?? j.revision, archived: true, sealed: true, detail: '深度讨论已归档',
     });
     const messageId = plan?.message ?? randomUUID();
-    const requestedArchive = first.lifecycle?.userRequested && first.lifecycle.mode === 'archive' ? goal.title : undefined;
-    const note = plan ? {role:'notice' as const,goal:goal.id,task:first.id,visible:!!requestedArchive,confirmation:!!requestedArchive,
-      noticeSummary:requestedArchive ? `已归档目标「${requestedArchive}」。` : undefined,
-      text:`已完成并归档 ${executionCount} 个执行会话，历史保留。`}
-      : {id:messageId,goal:goal.id,task:first.id,...answer!,archiveCount:executionCount,requestedArchive,readings};
+    const note = plan
+      ? { role: 'notice' as const, goal: goal.id, task: first.id, visible: false,
+          text: `已完成并归档 ${executionCount} 个执行会话，历史保留。` }
+      : { id: messageId, goal: goal.id, task: first.id, ...answer!, archiveCount: executionCount, readings };
     requireThat(
       store.settle(stamp, peers, updates, note, () => {
         goals.completeArchived(goal.id, {

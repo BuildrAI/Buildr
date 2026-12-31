@@ -6,7 +6,7 @@ export function operationLedger(suffix: string) {
   return ledgers.get(key)!;
 }
 
-export function discussionKey(action: 'ask' | 'handoff', task: string) {
+export function discussionKey(action: 'ask' | 'handoff' | 'archive', task: string) {
   return `${action}:${task}`;
 }
 

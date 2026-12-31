@@ -1559,6 +1559,9 @@ for (const mode of ['empty','missing','readonly','error','archive','stale','rech
   assert.equal(f.store.get(job.id).phase,['error','missing'].includes(mode)?'blocked':'delivered');
   if(mode==='archive') {
     assert.equal(f.goals.read(r!.goal.id).status,'completed');
+    const history = f.app.view().messages.find(m => m.role === 'notice' && m.goal === r!.goal.id && m.text.includes('已完成并归档'));
+    assert.equal(history?.visible, false);
+    assert.equal(history?.noticeSummary, undefined);
     assert.equal(f.app.view().messages.filter(m=>m.role==='assistant' && m.id!==`answer:${input.id}`).length,1);
   }
 });

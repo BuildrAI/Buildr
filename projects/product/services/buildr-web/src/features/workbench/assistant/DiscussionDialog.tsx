@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Alert, Input, Modal } from 'antd';
 import type { Job } from './api';
 
-export type DiscussionEntry = { action: 'ask' | 'handoff'; job: Job; initial?: string };
+export type DiscussionEntry = { action: 'ask' | 'handoff'; job: Pick<Job, 'id' | 'title' | 'version'>; initial?: string };
 
 const labels = {
   ask: ['引用讨论', '在主聊提问', '想了解这场讨论的哪些内容？'],

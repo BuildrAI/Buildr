@@ -765,7 +765,6 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         role: 'assistant' | 'notice';
         visible?: boolean;
         archiveCount?: number;
-        requestedArchive?: string;
         confirmation?: boolean;
         noticeSummary?: string;
       },
@@ -815,8 +814,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
             note.id === `milestone:${reviewGoal}:${note.quoteId}` && updates.some(j => j.phase === 'queued');
           requireThat(append(db, note).changes || milestone, '答复已变化。', 409);
           if (note.archiveCount !== undefined) append(db, {
-            role: 'notice', visible: !!note.requestedArchive, confirmation: !!note.requestedArchive, goal: note.goal, task: note.task,
-            noticeSummary: note.requestedArchive ? `已归档目标「${note.requestedArchive}」。` : undefined,
+            role: 'notice', visible: false, goal: note.goal, task: note.task,
             text: `已完成并归档 ${note.archiveCount} 个执行会话，历史保留。`,
           });
           for (const r of reported) {

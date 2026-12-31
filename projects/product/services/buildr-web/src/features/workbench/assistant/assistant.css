@@ -1382,7 +1382,11 @@ button.bot-quote {
   background: #fff;
   border-bottom: 1px solid var(--bot-line);
 }
-.bot-discussion-bar small { flex: 1; }
+.bot-discussion-bar small { flex: none; color: var(--soft-muted); }
+.bot-discussion-bar .bot-discussion-close { margin-inline-start: auto; }
+.bot-discussion-bar > :not(strong) { flex-shrink: 0; }
+.bot-discussion-goal { flex: none; min-width: 0; padding: 6px 12px; border-bottom: 1px solid var(--bot-line); }
+.bot-discussion-goal .bot-task-goal { width: fit-content; }
 .bot-discussion-form { display: grid; gap: 12px; padding: 8px 0; }
 .bot-discussion-form small, .bot-discussion-reference { color: #52635e; line-height: 1.6; }
 .bot-discussion-reference { padding: 8px 12px; border-left: 3px solid #6ba48f; background: #f5f9f7; overflow-wrap: anywhere; }
@@ -1396,8 +1400,12 @@ button.bot-quote {
 .bot-focus-layer { position:absolute; inset:0; z-index:10; display:flex; justify-content:center; padding-top:min(96px, 14vh); }
 .bot-focus-shade { position:absolute; inset:0; border:0; background:rgb(23 51 47 / 14%); cursor:pointer; }
 .bot-focus-sheet { position:relative; display:flex; flex-direction:column; min-width:0; width:min(100%,800px); background:white; border-radius:15px 15px 0 0; overflow:hidden; box-shadow:0 -4px 24px #133d3524; }
-.bot-focus-sheet .bot-discussion-bar { flex-wrap:nowrap; padding:10px; flex:none; }
-.bot-discussion-bar strong { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bot-focus-sheet .bot-discussion-bar { flex-wrap:nowrap; padding:10px; gap:6px; flex:none; }
+.bot-work .bot-discussion-bar .bot-discussion-badge, .bot-work .bot-task-name .bot-discussion-badge { margin-right:0; }
+@container focus-host (max-width: 420px) {
+  .bot-discussion-bar .bot-discussion-badge > span:last-child { display: none; }
+}
+.bot-discussion-bar strong { flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .bot-focus-welcome { flex:1; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:12px; min-height:0; overflow:auto; }
 .bot-focus-welcome > .anticon { font-size:var(--font-size-page); color:var(--soft-primary); }
 .bot-focus-welcome > b { font-size:var(--font-size-heading); }

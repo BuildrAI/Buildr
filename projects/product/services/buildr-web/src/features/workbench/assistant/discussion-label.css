@@ -63,3 +63,20 @@
   max-height: 60vh;
   overflow-y: auto;
 }
+
+/* Keep the title width fixed when the pointer enters a row. */
+.bot-directory-discussion-row { position: relative; }
+.bot-directory-discussion-row .ac-pinned-surface.bot-directory-discussion { padding-inline-end: 34px; }
+.bot-directory-discussion-row .bot-discussion-more {
+  position: absolute;
+  inset-inline-end: 5px;
+  inset-block-start: 6px;
+}
+.bot-discussion-more { flex: none; }
+@media (hover: hover) {
+  .bot-discussion-more:not(:focus-visible, [aria-expanded='true']) { opacity: 0; pointer-events: none; }
+  :is(.bot-directory-discussion-row, .bot-discussion-bar, .bot-discussion-menu .ant-dropdown-menu-item):hover .bot-discussion-more {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

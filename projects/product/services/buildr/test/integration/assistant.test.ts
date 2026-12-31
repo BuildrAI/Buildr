@@ -2463,7 +2463,13 @@ for(const text of ['可以收尾归档吗？','不要归档','仅归档','确认
  if(text==='确认收尾') controls.onVisibility=(hidden:boolean)=>{if(hidden)app.accept({...input('暂停归档'),mode:'chat',goal:goal.id,goalRevision:goal.revision})};
  app.accept(input(text));await steps(8);
  const success=['仅归档','收尾归档'].includes(text);
- if(success) assert.equal(app.view().messages.at(-1)!.confirmation, text==='仅归档');
+ if (success) {
+   const notice = app.view().messages.at(-1)!;
+   assert.equal(notice.role, 'notice');
+   assert.equal(notice.visible, false);
+   assert.equal(notice.noticeSummary, undefined);
+   assert.match(notice.text, /归档 1 个执行会话/);
+ }
  assert.equal(calls.length,1);assert.equal(goals.read(goal.id).status,success?'completed':'active');assert.equal(!!v.hidden,success);
 });
 
@@ -5052,6 +5058,9 @@ test('深度讨论：交办后随目标封存，但不算作执行回执或第�
   await steps(7);
   assert.equal(goals.read(goal).status, 'completed', JSON.stringify(app.view().messages));
   assert.ok(job().archived && job().sealed && thread.hidden && thread.archived);
+  assert.equal(job().goal, worker.goal);
+  assert.ok(worker.sources.includes(job().discussion!.handedOff!));
+  assert.equal(app.view().jobs.find(j => j.id === job().id)?.goalTitle, goals.read(goal).title);
   assert.equal(calls.length, 2);
   assert.ok(app.view().messages.some(m => m.text.includes('归档 1 个执行会话')));
   assert.doesNotMatch(JSON.stringify(app.view().messages), /墨绿书签/);

@@ -1,3 +1,5 @@
+import { DiscussionActions } from './DiscussionActions';
+import type { DiscussionEntry } from './DiscussionDialog';
 import { DiscussionLabel } from './DiscussionLabel';
 import { sidebarDisclosure } from './assistant-view-state';
 import { advance, type Progress } from './bot-unread';
@@ -7,7 +9,7 @@ import { RightOutlined, RobotOutlined, PlusOutlined, ExclamationCircleOutlined }
 import './bot-list.css';
 import { api } from '../../../api';
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences';
-import { assistantClient, problem } from './api';
+import { assistantClient, type Job, problem } from './api';
 import { assistantScope, instancesPath, validInstance } from './instance';
 
 type Discussions = Record<string, {id: string; title: string}[]>;
@@ -25,7 +27,13 @@ type Directory = {
   setBlocked: (value: boolean) => void;
 };
 const DirectoryContext = createContext<Directory | null>(null);
-type Context = ReturnType<typeof assistantClient> & { select: (id: string, task?: string) => void; switching: boolean; target?: string };
+type Context = ReturnType<typeof assistantClient> & {
+  select(id: string, task?: string, entry?: DiscussionEntry): void;
+  switching: boolean;
+  target?: string;
+  dialog?: DiscussionEntry;
+  setDialog(entry?: DiscussionEntry): void;
+};
 const BotContext = createContext<Context | null>(null);
 export function useBot() {
   const value = useContext(BotContext);
@@ -38,6 +46,7 @@ function profile() {
     : document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content') || 'local';
 }
 export function BotProvider({ children }: { children: ReactNode }) {
+  const [dialog, setDialog] = useState<DiscussionEntry>();
   const [discussions, setDiscussions] = useState<Discussions>({});
   const [choices, remember] = useState(() => new Map<string, boolean>());
   function disclosure(section: string) {
@@ -74,9 +83,10 @@ export function BotProvider({ children }: { children: ReactNode }) {
       ...assistantClient(assistantScope(profile(), current.id)),
       switching: current.switching,
       target: current.target,
-      select(id: string, target?: string) {
+      select(id: string, target?: string, entry?: DiscussionEntry) {
         if (id === current.id || !validInstance(id)) return;
         writeOptionalPreference(key, id, () => sessionStorage);
+        setDialog(entry);
         set({ id, switching: true, target });
       },
     }),
@@ -84,7 +94,7 @@ export function BotProvider({ children }: { children: ReactNode }) {
   );
   return (
     <DirectoryContext.Provider value={{ disclosure, discussions, setDiscussions, ids, setIds, blocked, setBlocked, dots, observe, reading, setReading }}>
-      <BotContext.Provider value={context} key={current.id}>
+      <BotContext.Provider value={{ ...context, dialog, setDialog }} key={current.id}>
         {children}
       </BotContext.Provider>
     </DirectoryContext.Provider>
@@ -124,17 +134,20 @@ export function BotPicker({
   name,
   waiting,
   open,
+  onArchived,
 }: {
   compact?: boolean;
   selected?: string;
-  currentDiscussions?: Discussions[string];
+  currentDiscussions?: Job[];
+  onArchived(id: string): void;
   navigate: (task?: string) => void;
   active: boolean;
   name: string;
   waiting: number;
   open: () => void;
 }) {
-  const { id, select } = useBot();
+  const bot = useBot();
+  const { id, select, setDialog } = bot;
   const { disclosure, discussions, setDiscussions, ids, setIds, blocked, dots, observe, reading } = useContext(DirectoryContext)!;
   const { message } = App.useApp();
   const [mounted] = useState(() => Date.now());
@@ -186,11 +199,13 @@ export function BotPicker({
         list.scrollTop = row.offsetTop;
     }
   }, [id, active, ids.length]);
-  function enter(key: string, task?: string) {
+  function enter(key: string, task?: string, entry?: DiscussionEntry) {
     if (blocked && key !== id) return;
     open();
-    if (key === id) navigate(task);
-    else select(key, task);
+    if (key === id) {
+      navigate(task);
+      if (entry) setDialog(entry);
+    } else select(key, task, entry);
   }
   async function create() {
     const label = draft?.trim();
@@ -263,7 +278,9 @@ export function BotPicker({
       </div>
       <div className="bot-directory-rows">
         {rows.map(({ key, title, since }) => {
-          const items = key === id && currentDiscussions ? currentDiscussions : discussions[key] ?? [];
+          const live = key === id ? currentDiscussions : undefined;
+          const items = live ?? discussions[key] ?? [];
+          const client = key === id ? bot : assistantClient(assistantScope(profile(), key));
           const {expanded, toggle} = disclosure('bot:' + key);
           const currentTask = active && key === id && expanded ? selected : undefined;
           return <div className="bot-directory-group" key={key}>
@@ -294,12 +311,19 @@ export function BotPicker({
             <RightOutlined rotate={expanded ? 90 : 0}/>
           </button>
           </div>
-          {expanded && items.map(item => <button key={item.id} type="button"
-            className="ac-pinned-surface bot-directory-child bot-directory-discussion" title={item.title}
-            aria-pressed={currentTask === item.id} disabled={busy || blocked}
-            onClick={() => enter(key, item.id)}>
-            <DiscussionLabel title={item.title} />
-          </button>)}
+          {expanded && items.map((item, index) => <div key={item.id} className="bot-directory-discussion-row">
+            <button type="button" className="ac-pinned-surface bot-directory-child bot-directory-discussion" title={item.title}
+              aria-pressed={currentTask === item.id} disabled={busy || blocked}
+              onClick={() => enter(key, item.id)}>
+              <DiscussionLabel title={item.title} />
+            </button>
+            <DiscussionActions client={client} item={item} job={live?.[index]}
+              busy={busy || blocked} start={entry => enter(key, item.id, entry)}
+              archived={() => {
+                if (key === id) onArchived(item.id);
+                refresh(n => n + 1);
+              }} />
+          </div>)}
           {expanded && <button type="button" className="ac-pinned-surface bot-directory-child bot-directory-new"
             aria-pressed={currentTask === 'new'} disabled={busy || blocked}
             onClick={() => enter(key, 'new')}>

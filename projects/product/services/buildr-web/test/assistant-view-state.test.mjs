@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  discussionOpening, discussionScope, discussionWorkspace,
+  discussionOpening, discussionScope, discussionWorkspace, discussionActions, discussionTaskIds, taskWorkspaceNames,
   pendingCards,
   sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
@@ -133,7 +133,7 @@ test('reconcileRestoredTaskSelection syncs thread with authoritative job convers
   assert.equal(noConv.next.thread, undefined);
 });
 
-test('执行交替更新时两个入口均保留建立顺序，最近进展独立取最新未归档任务', () => {
+test('同级任务交替更新时保留建立顺序，最近进展独立取最新未归档任务', () => {
   const a = { id: 'a', goal: 'g', scope: 'w', updated: 2, phase: 'running' };
   const b = { ...a, id: 'b', updated: 1 };
   const old = { ...a, id: 'old', updated: 99, archived: true };
@@ -289,4 +289,47 @@ test('discussion opening keeps the entire question before the guidance', () => {
   for (const text of [body, note, note + marker, '普通消息' + marker + body]) {
     assert.equal(discussionOpening(text), undefined);
   }
+});
+
+
+test('任务列表按可见状态稳定排序，目标浮窗、归档、原快照保持建立顺序', () => {
+  const rows = ['delivered', 'blocked', 'running', 'paused', 'checking', 'queued', 'cancelled', 'waiting', 'restored']
+    .map((id, i) => ({id, phase:id === 'paused' ? 'running' : id, paused:id === 'paused', scope:'w', goal:'g', updated:i, requests:[]}));
+  const ask = {...rows[0], id:'question', requests:[{}]};
+  const jobs = [...rows, ask, {...rows[0], id:'old', archived:true}, {...ask, id:'new', archived:true}];
+  const before = structuredClone(jobs);
+  const {active, archived} = taskGroups(jobs);
+  assert.deepEqual(active.map(j=>j.id), ['waiting','question','running','checking','queued','blocked','paused','restored','delivered','cancelled']);
+  assert.deepEqual(archived.map(j=>j.id), ['old','new']);
+  assert.deepEqual(goalJobs(jobs,'g').rows, before);
+  assert.deepEqual(jobs, before);
+});
+
+test('交办消息只标识同一目标的实际执行来源，不混入独立讨论或误标普通任务', () => {
+  const discussion = {id:'d', goal:'g', scope:'a', discussion:{handedOff:'handoff'}, archived:true};
+  const task = {id:'t', goal:'g', scope:'b', sources:['before','handoff','after']};
+  const jobs = [discussion, {...discussion, archived:false, id:'other', discussion:{}}, task,
+    {...task,id:'sibling',sources:['before']}, {...task,id:'different',goal:'other'}, {...task,id:'old',archived:true}];
+  assert.deepEqual([...discussionTaskIds(jobs)], ['t','old']);
+  assert.deepEqual(taskGroups(jobs).active.map(j=>j.id), ['t','sibling','different']);
+  assert.deepEqual(taskGroups(jobs).archived.map(j=>j.id), ['old']);
+  assert.deepEqual(taskGroups(jobs,'a'), {active:[],archived:[]});
+});
+
+test('助手自有空间按实例命名，普通空间与不可用空间不混淆', () => {
+  const names = taskWorkspaceNames([{id:'w',name:'Buildr'},{id:'lost',name:'lost'}], 'bot');
+  assert.deepEqual(names, {w:'Buildr', bot:'助手工作空间'});
+  assert.equal(names.other, undefined);
+});
+
+test('讨论菜单只允许当前状态对应的提问、交办和归档操作', () => {
+  const job = {id:'d', discussion:{}, conversation:'c', phase:'restored', requests:[]};
+  const keys = patch => discussionActions({...job,...patch}).map(a=>a.key);
+  assert.deepEqual(keys({}), ['ask','handoff','archive']);
+  assert.deepEqual(keys({discussion:{handedOff:'m'}}), ['ask','archive']);
+  assert.deepEqual(keys({phase:'running'}), ['ask']);
+  assert.deepEqual(keys({phase:'blocked'}), ['ask','archive']);
+  assert.deepEqual(keys({requests:[{}]}), ['ask']);
+  for (const patch of [{archived:true},{cancelled:true},{stopping:'s'},{discussion:undefined},{conversation:undefined}])
+    assert.deepEqual(keys(patch), []);
 });

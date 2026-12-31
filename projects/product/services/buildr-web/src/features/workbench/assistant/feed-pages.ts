@@ -77,7 +77,8 @@ export function followFeed(options: {
 // Historical events predate explicit visibility and confirmation flags.
 export function inChat(message: State['messages'][number]) {
   if (message.role !== 'notice') return true;
-  if (message.confirmation === undefined && /^已完成并归档 \d+ 个执行会话，历史保留。$/.test(message.text)) return false;
+  // Older explicit archives used the same count record with a visible confirmation.
+  if (message.confirmation !== false && /^已完成并归档 \d+ 个执行会话，历史保留。$/.test(message.text)) return false;
   if (message.visible !== undefined) return message.visible;
   if (!message.text || message.goal || message.task) return false;
   return message.text !== '正在核对控制对象和状态。' && !/^已受理 \d+ 个目标收尾：[^\n]+。$/.test(message.text);

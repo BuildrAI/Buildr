@@ -157,14 +157,45 @@ export function reconcileRestoredTaskSelection(
   };
 }
 
-// The assistant snapshot is already in creation order. Activity updates change
-// the contents of a row, not its position in either list.
+// Use the committed handoff message, not goal membership alone. A discussion
+// can be archived or in a different workspace from its execution sessions.
+export function discussionTaskIds(jobs: Job[]) {
+  const handoffs = new Map<string, string>();
+  for (const job of jobs) {
+    if (job.goal && job.discussion?.handedOff) handoffs.set(job.discussion.handedOff, job.goal);
+  }
+  return new Set(jobs.filter(job => !job.discussion && job.goal &&
+    job.sources?.some(source => handoffs.get(source) === job.goal)).map(job => job.id));
+}
+
+export function taskWorkspaceNames(workspaces: {id: string; name: string}[], botId: string): Record<string, string> {
+  const names = Object.fromEntries(workspaces.filter(w => w.name.trim() && w.name !== w.id).map(w => [w.id, w.name]));
+  if (botId) names[botId] = '助手工作空间';
+  return names;
+}
+
+function taskPriority(job: Job) {
+  if (job.cancelled || job.replacedBy || job.phase === 'cancelled') return 6;
+  if (job.stopping) return 2;
+  if (job.paused) return 4;
+  if (job.requests?.length || job.phase === 'waiting') return 0;
+  switch (job.phase) {
+    case 'running': case 'sending': case 'checking': return 1;
+    case 'queued': return 2;
+    case 'restored': return 4;
+    case 'delivered': return 5;
+    default: return 3; // blocked, unknown or an unrecognized state needing review
+  }
+}
+
+// Stable sort retains creation order when only progress or timestamps change.
 export function taskGroups(jobs: Job[], workspace?: string | null) {
   const active: Job[] = [], archived: Job[] = [];
   for (const job of jobs) {
-    if (workspace && job.scope !== workspace) continue;
+    if (job.discussion || (workspace && job.scope !== workspace)) continue;
     (job.archived ? archived : active).push(job);
   }
+  active.sort((a, b) => taskPriority(a) - taskPriority(b));
   return { active, archived };
 }
 
@@ -213,6 +244,18 @@ export function taskActions(job: Job) {
     archive: active && !job.requests.length && ['blocked', 'cancelled', 'delivered', 'restored'].includes(job.phase),
     cancel: follow && (ongoing || (job.phase === 'blocked' && !job.executionCompleted)),
   };
+}
+
+export function discussionActions(job: Job) {
+  const actions: { key: 'ask' | 'handoff' | 'archive'; label: string }[] = [];
+  if (!job.discussion || job.archived || job.cancelled || job.stopping || !job.conversation) return actions;
+  if (!job.paused) {
+    actions.push({key: 'ask', label: '在主聊提问'});
+    if (!job.discussion.handedOff && job.phase === 'restored' && !job.requests.length)
+      actions.push({key: 'handoff', label: '交给助手执行'});
+  }
+  if (taskActions(job).archive) actions.push({key: 'archive', label: '归档讨论'});
+  return actions;
 }
 
 export function goalNeedsCheck(jobs: readonly { phase: string; archived?: boolean; cancelled?: boolean; replacedBy?: string; paused?: boolean; stopping?: unknown }[]) {

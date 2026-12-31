@@ -201,7 +201,10 @@ test('日常记录不打扰，确认只显示，异常与答复共用 NEW 和阅
   const notice = { role: 'notice', text: '已完成并归档 1 个执行会话，历史保留。', visible: true };
   const confirmation = { ...notice, confirmation: true, text: '已暂停跟进' };
   const failure = { ...notice, task: 't', text: '未确认目标归档。', id: 'failure', seq: 4 };
-  for (const event of [notice, { role:'notice', text:'已受理 2 个目标收尾：甲、乙。' },
+  const archived = { ...notice, task:'t', goal:'g', confirmation:true, noticeSummary:'已归档目标「甲」。' };
+  assert.equal(inChat({ ...archived, role:'assistant' }), true);
+  assert.equal(inChat({ ...archived, confirmation:false, noticeSummary:'部分失败' }), true);
+  for (const event of [notice, archived, { role:'notice', text:'已受理 2 个目标收尾：甲、乙。' },
       { role:'notice', visible:false, text:'排队' }]) {
     assert.equal(inChat(event), false);
     assert.equal(alertsReader(event), false);
