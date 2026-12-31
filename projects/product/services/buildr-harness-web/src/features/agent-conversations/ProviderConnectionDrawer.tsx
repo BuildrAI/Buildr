@@ -41,7 +41,7 @@ function connectionName(connectionId:string,connections?:ReadonlyArray<{id:strin
 }
 
 function providerLabel(provider:ProviderConnectionOption,configured:boolean,connections?:ReadonlyArray<{id:string;label:string}>):string {
-  if(provider.connectionId)return `${provider.label}（由${connectionName(provider.connectionId,connections)}智能体接入）`;
+  if(provider.connectionId)return `${provider.label}（由${connectionName(provider.connectionId,connections)} 运行组件接入）`;
   if(configured&&!provider.custom)return `${provider.label}（已接入）`;
   return provider.label;
 }
@@ -94,7 +94,7 @@ export function ProviderConnectionDrawer({open,initial,providers,connections,con
     setSaving(true);setError('');
     try{
       const next:ProviderConnectionInput=magpie?{kind:'magpie',label:'Magpie',accountId:initial?.accountId,baseUrl:values.baseUrl?.trim(),prepareLocalGateway}:custom
-        ?{kind:values.kind,label:values.label.trim(),baseUrl:values.baseUrl?.trim(),protocol:values.protocol,modelsPath:values.modelsPath?.trim()||DEFAULT_CUSTOM_MODELS_PATH,useApiKey:Boolean(values.apiKey?.trim()||(hasKey&&!clearKey)),...(values.apiKey?.trim()?{apiKey:values.apiKey.trim()}:{})}
+        ?{kind:values.kind,accountId:initial?.accountId,label:values.label.trim(),baseUrl:values.baseUrl?.trim(),protocol:values.protocol,modelsPath:values.modelsPath?.trim()||DEFAULT_CUSTOM_MODELS_PATH,useApiKey:Boolean(values.apiKey?.trim()||(hasKey&&!clearKey)),...(values.apiKey?.trim()?{apiKey:values.apiKey.trim()}:{})}
         :{kind:values.kind,label:provider?.label??values.label,...(values.apiKey?.trim()?{apiKey:values.apiKey.trim()}:{})};
       await onSave(next);
     }catch(failure){setError(failure instanceof Error?failure.message:'供应商接入未完成。');}

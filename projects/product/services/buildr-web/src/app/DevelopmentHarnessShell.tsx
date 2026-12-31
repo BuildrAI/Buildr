@@ -73,7 +73,7 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
   },[guide,hasWorkspace,progress,leaveManagement]);
   const [modelDestination,setModelDestination]=useState<{accountId?:string;connectionId?:string;components?:boolean}>();
   const openModels=(target?:typeof modelDestination)=>{
-    leaveManagement();setPlansOpen(false);setModelsOpen(true);setModelDestination(target);
+    leaveManagement();setPlansOpen(false);setModelsOpen(true);setModelDestination(target??{});
   };
   const modelEntry=(expanded:boolean,close:()=>void)=><button type="button" className="product-models" aria-label="模型" title="模型" aria-pressed={modelsOpen}
     onClick={()=>{openModels();close();}}><SlidersOutlined/>{expanded&&<span>模型</span>}</button>;

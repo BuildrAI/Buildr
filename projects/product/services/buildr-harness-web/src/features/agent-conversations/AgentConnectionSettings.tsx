@@ -43,15 +43,19 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  const [components,setComponents]=useState(!!destination?.components);
  const [showDisabled,setShowDisabled]=useState(false);
  const [accounts,setAccounts]=useState<ModelAccount[]>([]),[providers,setProviders]=useState<ModelProviderView[]>([]),[selection,setSelection]=useState<AccountSelection>({sourceId:'all',tab:'quota'});
+ const [accountsLoaded,setAccountsLoaded]=useState(false);
  const applied=useRef<typeof destination>(undefined);
  useEffect(()=>{
-   if(!destination||applied.current===destination||(!accounts.length&&!destination.components))return;
+   if(!destination||applied.current===destination)return;
+   const targeted=!!(destination.accountId||destination.connectionId);
+   if(targeted&&!destination.components&&!accountsLoaded)return;
    applied.current=destination;
-   const account=accounts.find(a=>a.id===destination.accountId)??accounts.find(a=>a.connectionId===destination.connectionId);
-   setComponents(!!destination.components||!account);
-   if(account){setShowDisabled(account.sourceEnabled===false);setSelection({sourceId:account.id,tab:'quota'});}
-   setStartProgram(false);
- },[destination,accounts]);
+   const account=destination.accountId?accounts.find(a=>a.id===destination.accountId)
+     :destination.connectionId?accounts.find(a=>a.connectionId===destination.connectionId):undefined;
+   setComponents(!!destination.components||(targeted&&!account));
+   if(account?.sourceEnabled===false)setShowDisabled(true);
+   setSelection({sourceId:account?.id??'all',tab:'quota'});
+ },[destination,accounts,accountsLoaded]);
  const returnButton=useRef<HTMLButtonElement>(null);
  useLayoutEffect(()=>{if(inMain&&visible)returnButton.current?.focus();},[inMain,visible]);
  const setSettings=context.setSettings;
@@ -93,7 +97,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
   });
   if(!result)return;
   if(controller.signal.aborted||generation!==readGeneration.current)return;
-  setAccounts(result.accounts);accountsRef.current=result.accounts;setProviders(result.providers);
+  setAccountsLoaded(true);setAccounts(result.accounts);accountsRef.current=result.accounts;setProviders(result.providers);
   void context.refreshModelCatalog().catch(()=>{});
  },[context.api,context.refreshModelCatalog]);
  useGoogleAccountRefresh(visible&&mode==='accounts',context.api,
@@ -110,7 +114,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  useEffect(()=>{
   if(!visible||productSettings)return;
   const controller=accountRead.current;
-  void refresh().catch(failure=>{if(controller&&!controller.signal.aborted&&mode==='accounts')setError(failure instanceof Error?failure.message:'供应商读取失败。');});
+  void refresh().catch(failure=>{if(controller&&!controller.signal.aborted&&mode==='accounts'){setAccountsLoaded(true);setError(failure instanceof Error?failure.message:'供应商读取失败。');}});
  },[visible,mode,revisions,refresh]);
  const active=[...context.connections.filter(connection=>waiting(connection.loginAttempt)).map(connection=>'native:'+connection.id+':'+connection.loginAttempt!.id),...accounts.filter(account=>!account.connectionId&&waiting(account.loginAttempt)).map(account=>account.id+':'+account.loginAttempt!.id)].join(',');
  useEffect(()=>{if(!visible||productSettings||!active)return;const controller=new AbortController();let reading=false;const timer=setInterval(()=>{if(reading)return;reading=true;void (async()=>{const updates=await Promise.all(active.split(',').map(async key=>{const parts=key.split(':');if(parts[0]==='native'){const connection=await context.api.loginAttempt(parts[1],parts[2],controller.signal);return{kind:'native' as const,connection,settled:!waiting(connection.loginAttempt)};}const account=await context.api.modelLoginAttempt(parts[0],parts[1],controller.signal);return{kind:'standalone' as const,account,settled:!waiting(account.loginAttempt)};}));if(controller.signal.aborted)return;const settled=updates.some(item=>item.settled);try{await refresh();if(settled)void context.refreshConnections().catch(()=>{});}finally{for(const item of updates){if(item.kind==='native')context.updateConnection(item.connection);else update(item.account);}}})().catch(failure=>{if(!controller.signal.aborted)setError(failure instanceof Error?failure.message:'登录观察失败。');}).finally(()=>{reading=false;});},750);return()=>{controller.abort();clearInterval(timer);};},[visible,active,context.api,context.updateConnection,context.refreshConnections,refresh]);

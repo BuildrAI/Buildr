@@ -31,7 +31,7 @@ export function ModelsOverview({sources,defaults,current,disabled,showDisabled,r
     </section>
     <header><h3>供应商</h3>{hidden>0&&<Checkbox checked={showDisabled} onChange={e=>onShowDisabled(e.target.checked)}>显示已停用 ({hidden})</Checkbox>}
       <Button aria-label="刷新供应商" title="刷新供应商" icon={<ReloadOutlined/>} loading={refreshing} onClick={onRefresh}/>
-      <Button type="primary" icon={<PlusOutlined/>} disabled={disabled} onClick={onAdd}>添加供应商</Button></header>
+      <Button aria-label="添加供应商" type="primary" icon={<PlusOutlined/>} disabled={disabled} onClick={onAdd}>添加供应商</Button></header>
     <div className="model-sources">{rows.map(s=>{
       const open=(tab:AccountSelection['tab'])=>onSelect({sourceId:s.id,tab});
       const enabled=s.models.filter(m=>m.enabled).length;

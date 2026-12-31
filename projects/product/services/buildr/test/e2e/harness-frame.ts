@@ -116,7 +116,8 @@ try{
   await landing.getByLabel('关闭供应商配置').first().click();
   await landing.getByText(/管理全部运行组件/).click();
   await landing.locator('.ac-program-updates').waitFor();
-  await landing.locator('.models-page .model-back').click();
+  await landing.locator('#product-navigation .product-models').click();
+  await landing.locator('.models-page .models-overview').waitFor();
   await landing.locator('#product-navigation .ac-new-conversation').click();
   const landingFrame=landing;
   const landingInput=landingFrame.getByRole('textbox',{name:'对话输入',exact:true});
@@ -375,7 +376,9 @@ try{
  const [splitQuotaBox, splitGearBox]=await Promise.all([splitQuota.boundingBox(), splitGear.boundingBox()]);
  assert.ok(splitQuotaBox && splitGearBox && (splitQuotaBox.y<splitGearBox.y || splitQuotaBox.x<splitGearBox.x));
  await splitGear.hover();await page.waitForTimeout(260);assert.equal(await splitPreview.isVisible(),false,'gear does not open quota overview in split mode');
- await splitGear.click();await splitSettings.waitFor();await splitSettings.getByRole('button',{name:'系统提示词',exact:true}).click();
+ await splitGear.click();await splitSettings.waitFor();
+ assert.equal(await splitSettings.getByRole('button',{name:'程序接入',exact:true}).getAttribute('aria-current'),'page');
+ await splitSettings.getByRole('button',{name:'系统提示词',exact:true}).click();
  await splitSettings.getByRole('button',{name:'关闭设置',exact:true}).click();await splitSettings.waitFor({state:'hidden'});
  await splitQuota.click();await splitPreview.waitFor({state:'visible'});
  const splitPreviewBounds=await splitPreview.boundingBox();
@@ -383,7 +386,7 @@ try{
  assert.equal(await splitSettings.isVisible(),false,'分屏中点击额度不进入设置');
  await splitGear.click();await splitSettings.waitFor();await splitPreview.waitFor({state:'hidden'});
  assert.equal(await splitSettings.locator('.ac-focus-settings-nav button').filter({hasText:/^(模型|智能体)$/}).count(),0);
- await splitSettings.getByRole('button',{name:'程序接入',exact:true}).click();
+ assert.equal(await splitSettings.getByRole('button',{name:'系统提示词',exact:true}).getAttribute('aria-current'),'page');
  await splitSettings.evaluate(async (node:HTMLElement)=>{await Promise.all(node.getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>{})));await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));});
  if(process.env.BUILDR_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.BUILDR_SCREENSHOT_DIR,'development-split-settings.png')});
  await splitSettings.getByRole('button',{name:'关闭设置',exact:true}).click();await splitSettings.waitFor({state:'hidden'});
