@@ -845,7 +845,6 @@
 }
 .bot-model-settings .ac-model-label { flex: 1; }
 .bot-model-settings .ant-input { height: 36px; }
-.bot-composer .ac-harness-label { flex: none; max-width: 32%; }
 .bot-settings-actions { display: flex; justify-content: space-between; padding-block: 4px; }
 .bot-settings-actions .ant-btn-primary { min-width: 80px; }
 .bot-composer .ac-compose-toolbar,

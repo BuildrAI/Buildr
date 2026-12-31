@@ -2,7 +2,6 @@ import { UsageFooter } from './UsageFooter';
 import {useOptionalAgentConversations} from './AgentConversationsContext.tsx';
 import { useEffect } from 'react';
 import {ModelPicker} from '../../components/ModelPicker.tsx';
-import { Button, Popover, Progress } from 'antd';
 import { type ConnectionView, type CatalogModel } from './types.ts';
 import { contextReportWindow, contextUsedPercent, conversationUsageReport } from './conversation-state.ts';
 import { ContextUsageSummary } from './ContextUsageSummary.tsx';
@@ -43,12 +42,8 @@ export function ConversationUsage({value, modelCatalog}: Pick<Props, 'value' | '
       </> : <div>暂无可用的缓存读数</div>}
 
     </div>;
-  if (context?.conversation?.assistantManaged) return <UsageFooter cacheLabel={rate} cacheDetails={cacheDetails}
+  return <UsageFooter cacheLabel={rate} cacheDetails={cacheDetails}
     contextPercent={usedPercent} contextDetails={contextDetails} />;
-  return <>
-    <Popover trigger={['hover','click']} placement="top" content={contextDetails}><Button type="text" size="small" className="ac-context-trigger" aria-label="上下文窗口与用量"><Progress type="circle" size={14} strokeWidth={15} percent={usedPercent??0} showInfo={false}/></Button></Popover>
-    {context?.conversation && <Popover trigger={['hover','click']} placement="top" content={cacheDetails}><Button type="text" size="small" aria-label={`原生会话缓存命中率 ${rate}`} style={{fontVariantNumeric:'tabular-nums',paddingInline:3}}>缓存 {rate}</Button></Popover>}
-  </>;
 }
 
 export function ConversationOptions({connections,modelCatalog,value,disabled,onChange}:Props) {
@@ -81,9 +76,8 @@ export function ConversationOptions({connections,modelCatalog,value,disabled,onC
   const modelLabel=(selectedShared?(selectedShared.provider==='magpie'?magpieModelLabel(selectedShared.label):catalogSourceName(selectedShared)+' / '+selectedShared.label)+(selectedShared.enabled===false?'（已停用）':''):undefined)||model?.label||value.model||'请选择模型';
   const unavailable=disabled||(!original?.models.length&&!shared.some(item=>item.available));
   return <div className="ac-execution-options">
-    {!context?.conversation?.assistantManaged && <ConversationUsage value={value} modelCatalog={shared} />}
     <ModelPicker selectedKey={selectedShared?'shared:'+selectedShared.accountId+'::'+selectedShared.modelId:value.modelAccountId?'shared:'+value.modelAccountId+'::'+value.model:value.model||''} modelLabel={modelLabel}
-      summaryLabel={context?.conversation?.assistantManaged ? selectedShared?.label || model?.label || value.model : undefined}
+      summaryLabel={selectedShared?.label || model?.label || value.model || modelLabel}
       defaultLabel={value.model?defaultModel?.label:'请选择模型'} reasoning={reasoning} disabled={disabled} unavailable={unavailable}
       tierSwitchable={!!selectedShared?.serviceTiers&&selectedShared.serviceTiers.length>1} tierDisabled={disabled||selectedShared?.enabled===false||!selectedShared?.available} tierLabel={tier?.label} accelerated={accelerated}
       groups={groups}

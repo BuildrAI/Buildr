@@ -87,11 +87,16 @@ export function ModelPicker({onOpen,harness,selectedKey,modelLabel,summaryLabel,
   const selectEffort=(index:number)=>{const effort=reasoning.options[index];if(effort)onSelectEffort(effort.id);};
   const visibleGroups=filterModelGroups(groups,query);
   const harnessLabel=harness?.options(selectedKey).find(item=>item.id===harness.selected)?.label;
+  const selectedLabel = (label: React.ReactNode) => harnessLabel ? (
+    <span className="ac-selected-model">
+      <span>{label}</span><small className="ac-harness-label" title={harnessLabel}>{harnessLabel}</small>
+    </span>
+  ) : label;
   const controls=<div ref={controlsRef} className="ac-model-controls" role="dialog" aria-label="模型与推理强度设置" onKeyDown={event=>{
     if(event.key==='Escape'){event.stopPropagation();setOpen(false);setModelListOpen(false);setQuery('');trigger.current?.focus();}
   }}>
     <div className="ac-model-top-row">{tierSwitchable?<Button type="text" size="small" className={'ac-tier-lightning'+(accelerated?' is-active':'')} disabled={tierDisabled} aria-label="切换服务档位" aria-pressed={accelerated} title={tierLabel||'切换服务档位'} onClick={onCycleTier}>{accelerated?<ThunderboltFilled/>:<ThunderboltOutlined/>}</Button>:<Button type="text" size="small" className="ac-tier-lightning" disabled aria-label="服务档位不可切换" title="该模型未提供可切换的快速档位"><ThunderboltOutlined/></Button>}<Select<string> className="ac-model-picker" aria-label="执行模型" title="模型" variant="borderless" size="small" suffixIcon={null}
-      value={selectedKey} labelRender={({label})=>selectedKey?label:defaultLabel}
+      value={selectedKey} labelRender={({label})=>selectedKey?selectedLabel(label ?? summaryLabel ?? modelLabel):defaultLabel}
       disabled={unavailable} open={open&&modelListOpen&&!unavailable} onDropdownVisibleChange={next=>{setModelListOpen(next);if(!next)setQuery('');}}
       notFoundContent={<span className="ac-model-search-empty">{groups.length?'没有匹配的模型':'暂无可选模型'}</span>}
       popupMatchSelectWidth placement={popupPlacement} dropdownAlign={popupAlign} virtual={false} listHeight={248}
@@ -107,7 +112,7 @@ export function ModelPicker({onOpen,harness,selectedKey,modelLabel,summaryLabel,
         if(!routes||!routes.length||!harness)return data.label;
         const shown=expanded===key;
         return <div className="ac-route-option">
-          <div className="ac-route-row"><span>{data.label}</span>
+          <div className="ac-route-row"><span>{key===selectedKey ? selectedLabel(data.label) : data.label}</span>
             <button type="button" aria-label={`${data.label} 的 Harness`} title="选择 Harness" aria-expanded={shown}
               onMouseDown={e=>e.preventDefault()} onKeyDown={e=>{if(e.key!=='Escape')e.stopPropagation();}}
               onClick={e=>{e.stopPropagation();setExpanded(shown?undefined:key);}}><ControlOutlined/></button>
@@ -136,7 +141,7 @@ export function ModelPicker({onOpen,harness,selectedKey,modelLabel,summaryLabel,
       title={modelLabel+(harnessLabel?` · ${harnessLabel}`:'')+(tierLabel?` · ${tierLabel}`:'')+(reasoning.options.length?` · ${reasoning.label}${reasoning.inherited?'（默认）':''}`:'')} disabled={unavailable}>
       {!compact&&!summaryLabel&&accelerated&&<ThunderboltFilled className="ac-tier-mark" aria-hidden="true"/>}
       {!compact&&<span className="ac-model-label">{summaryLabel || modelLabel}</span>}
-      {!compact&&harnessLabel&&<span className="ac-harness-label">{harnessLabel}</span>}
+      {!compact&&!summaryLabel&&harnessLabel&&<span className="ac-harness-label">{harnessLabel}</span>}
       {!compact&&!summaryLabel&&reasoning.options.length>0&&<span className="ac-model-effort">{reasoning.label}</span>}
       <DownOutlined/>
     </Button>

@@ -7,7 +7,7 @@ type Props = {
   cacheLabel: string;
   cacheDetails: ReactNode;
   contextPercent?: number;
-  contextDetails: ReactNode;
+  contextDetails?: ReactNode;
   onInspect?: () => void;
 };
 
@@ -21,11 +21,11 @@ export function UsageFooter({ cacheLabel, cacheDetails, contextPercent, contextD
         <DatabaseOutlined aria-hidden />缓存命中 {cacheLabel}
       </button>
     </Popover>
-    <Popover placement="top" trigger="click" content={contextDetails} onOpenChange={inspect}>
+    {contextDetails !== undefined && <Popover placement="top" trigger="click" content={contextDetails} onOpenChange={inspect}>
       <button type="button" aria-label={`上下文用量 ${label}`} data-warning={warning || undefined}>
         <Progress aria-hidden type="circle" size={13} strokeWidth={15} strokeColor="currentColor" percent={contextPercent ?? 0} showInfo={false} />
         上下文 {label}
       </button>
-    </Popover>
+    </Popover>}
   </div>;
 }

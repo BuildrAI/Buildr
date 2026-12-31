@@ -97,22 +97,29 @@ test('默认快速时仍可切回标准，闪电与档位提示跟随实际选�
   assert.equal(isAcceleratedTier(tiers,nextServiceTier(tiers,standard,'priority'),'priority'),true);
 });
 
-test('助手摘要只展示模型和 Harness，保留完整悬停信息', () => {
+test('输入框只展示模型，保留完整悬停信息', () => {
   const html = renderPicker({
     modelLabel: 'ChatGPT / team/GPT-5', summaryLabel: 'team/GPT-5',
     harness: { selected: 'codex', options: () => [{ id: 'codex', label: 'Codex' }] },
   });
   assert.match(html, /title="ChatGPT \/ team\/GPT-5 · Codex · Fast · 标准"/);
   assert.match(html, />team\/GPT-5</);
-  assert.match(html, />Codex</);
+  assert.doesNotMatch(html, />Codex<|ac-harness-label/);
   assert.doesNotMatch(html, /ac-tier-mark|ac-model-effort|>ChatGPT/);
 });
 
-test('助手底栏分别显示缓存和上下文，仅高水位窗口警示', async () => {
+test('普通与任务底栏在缺报时仍显示上下文，仅高水位窗口警示', async () => {
   const { UsageFooter } = await import('../../src/features/agent-conversations/UsageFooter.tsx');
-  const render = contextPercent => renderToStaticMarkup(React.createElement(UsageFooter, {cacheLabel:'99%',contextPercent}));
+  const render = contextPercent => renderToStaticMarkup(React.createElement(UsageFooter, {cacheLabel:'99%',contextPercent,contextDetails:'窗口详情'}));
   assert.match(render(89), /aria-label="缓存命中率 99%".*anticon-database.*aria-label="上下文用量 89%".*ant-progress-circle/);
   assert.doesNotMatch(render(89), /data-warning/);
   assert.match(render(90), /aria-label="上下文用量 90%" data-warning="true"/);
   assert.match(render(), /上下文用量 —/);
+});
+
+test('主聊隐藏上下文而非显示缺报占位', async () => {
+  const { UsageFooter } = await import('../../src/features/agent-conversations/UsageFooter.tsx');
+  const html = renderToStaticMarkup(React.createElement(UsageFooter, {cacheLabel:'74.6%',cacheDetails:'缓存详情'}));
+  assert.match(html, /缓存命中率 74.6%/);
+  assert.doesNotMatch(html, /上下文|ant-progress/);
 });

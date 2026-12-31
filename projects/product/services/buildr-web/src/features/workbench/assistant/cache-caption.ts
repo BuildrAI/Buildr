@@ -1,5 +1,5 @@
 type Totals = { input: number; cached: number } | null;
-export type CacheTotals = { answer: Totals; decision: Totals; context?: { usedTokens: number; windowTokens: number } };
+export type CacheTotals = { answer: Totals; decision: Totals };
 
 function formatRate(percent: number) {
   if (percent > 0 && percent < 0.1) return '<0.1%';
@@ -27,11 +27,4 @@ export function cacheRows(totals?: CacheTotals | null) {
     { role: '答复', ...summarize(totals?.answer, totals === undefined) },
     { role: '决策', ...summarize(totals?.decision, totals === undefined) },
   ];
-}
-
-export function windowPercent(context: CacheTotals['context']) {
-  if (!context) return;
-  const { usedTokens, windowTokens } = context;
-  if (!Number.isSafeInteger(usedTokens) || usedTokens < 0 || !Number.isSafeInteger(windowTokens) || windowTokens <= 0) return;
-  return Math.min(100, Math.floor(usedTokens / windowTokens * 100));
 }

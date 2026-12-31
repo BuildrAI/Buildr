@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { UsageFooter } from '../../../../../buildr-harness-web/src/conversation';
 import { exited } from '../../../../../buildr-harness-web/src/http.ts';
 import { useBot } from './BotPicker';
-import { cacheRows, windowPercent, type CacheTotals } from './cache-caption';
+import { cacheRows, type CacheTotals } from './cache-caption';
 
 export function CacheCaption({ visible, revision }: { visible: boolean; revision?: string }) {
   const { get } = useBot();
@@ -50,8 +50,6 @@ export function CacheCaption({ visible, revision }: { visible: boolean; revision
   }, [revision]);
 
   const rows = cacheRows(totals);
-  const context = totals?.context;
-  const percent = windowPercent(context);
   return <UsageFooter
     cacheLabel={rows[0].percent === null ? '—' : rows[0].label}
     onInspect={() => refresh.current()}
@@ -61,13 +59,6 @@ export function CacheCaption({ visible, revision }: { visible: boolean; revision
         <div className="bot-cache-row">{row.role}<strong>{row.label}</strong></div>
         {row.tokens && <div className="bot-cache-secondary">{row.tokens}</div>}
       </div>)}
-    </div>}
-    contextPercent={percent}
-    contextDetails={<div><strong>答复会话上下文窗口</strong>
-      {context && percent !== undefined ? <>
-        <div>已用 {context.usedTokens.toLocaleString()} / {context.windowTokens.toLocaleString()} Token</div>
-        <div>使用率 {percent}% · 剩余 {100 - percent}%</div>
-      </> : <div>{totals === undefined ? '读取中' : totals === null ? '读取失败' : '尚未收到原生窗口报告'}</div>}
     </div>}
   />;
 }

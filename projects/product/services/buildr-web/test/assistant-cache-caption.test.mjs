@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cacheRows, windowPercent } from '../src/features/workbench/assistant/cache-caption.ts';
+import { cacheRows } from '../src/features/workbench/assistant/cache-caption.ts';
 
 const empty = null;
 const sample = (input, cached) => ({ input, cached });
@@ -31,12 +31,4 @@ test('加载、读取失败与异常数据不冒充调用结果，异常不影�
   for (const answer of [sample(0, 0), sample(1, 2), sample(1, -1), sample(3, NaN), sample(9, undefined)]) {
     assert.deepEqual(labels({ answer, decision: sample(2, 1) }), ['数据异常', '50%']);
   }
-});
-
-test('原生窗口独立于累计缓存，缺报不算零，满载封顶', () => {
-  assert.equal(windowPercent(), undefined);
-  assert.equal(windowPercent({usedTokens:2,windowTokens:0}), undefined);
-  assert.equal(windowPercent({usedTokens:0,windowTokens:100}), 0);
-  assert.equal(windowPercent({usedTokens:899,windowTokens:1000}), 89);
-  assert.equal(windowPercent({usedTokens:110,windowTokens:100}), 100);
 });

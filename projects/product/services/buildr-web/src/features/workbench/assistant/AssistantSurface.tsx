@@ -1456,7 +1456,7 @@ function Assistant({
           })}
           input={{
             'aria-label': '给助手发消息',
-            className: 'ac-assistant-input',
+            className: 'ac-message-input',
             variant: 'borderless',
             autoSize: { minRows: 2, maxRows: 9 },
             value: text,
@@ -1530,7 +1530,7 @@ function Assistant({
                 if(issue) return fail(issue);
                 await addFiles(added.map(file=>({file,id:crypto.randomUUID(),name:file.name,size:file.size,mimeType:attachmentMimeType(file)})));
               }} onRemove={removeDiscussionFile} onBlocked={()=>fail('发送中，请稍候。')}
-              input={{autoFocus:true,className:'ac-assistant-input','aria-label':'讨论问题',variant:'borderless',autoSize:{minRows:2,maxRows:9},disabled:busy,
+              input={{autoFocus:true,className:'ac-message-input','aria-label':'讨论问题',variant:'borderless',autoSize:{minRows:2,maxRows:9},disabled:busy,
                 placeholder:'想深入聊什么？',value:question,onChange:e=>editQuestion(e.target.value),onKeyDown:e=>{
                   if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();begin();}
                 }}} access={null} execution={<>
