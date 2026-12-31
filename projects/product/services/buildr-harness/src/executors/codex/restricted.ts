@@ -144,7 +144,9 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       }
       if (event.method === 'turn/completed') {
         active.ended = true;
-        if (p.turn?.status !== 'completed' || !final.trim()) done.reject(Error('agent_session_no_final'));
+        if (p.turn?.status === 'failed' && p.turn.error?.codexErrorInfo === 'contextWindowExceeded')
+          done.reject(Error('model_context_window_exceeded'));
+        else if (p.turn?.status !== 'completed' || !final.trim()) done.reject(Error('agent_session_no_final'));
         else done.resolve(final);
       } else if (!['userMessage', 'agentMessage', 'reasoning', 'contextCompaction'].includes(p.item?.type)) {
         done.reject(Error('agent_session_tool_forbidden'));

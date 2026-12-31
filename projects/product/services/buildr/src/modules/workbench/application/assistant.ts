@@ -9,7 +9,7 @@ import { generationPolicy, validateAttachmentBytes, attachmentLimits } from '@bu
 import { workTaskId } from './development-workbench.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AssistantPort, Incoming, Goals, Job } from './assistant-contract.ts';
-import { activityPriority, chatIssue, diagnostic, incoming, modelBudget, promptReserve, requireThat } from './assistant-contract.ts';
+import { activityPriority, chatIssue, diagnostic, incoming, modelBudget, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { bindDirectory } from './assistant-routing.ts';
 
@@ -142,7 +142,7 @@ export function assistantCore(
             accountId: m.accountId,
             name: m.label,
             window: m.contextWindow,
-            inputBudget: modelBudget(m) - promptReserve,
+            inputBudget: modelBudget(m),
             requiresConnection: !!policy.required,
             routeIssue: policy.routeIssue,
             images: !issue && policy.resolve(policy.required, { images: false, session: false }).images,

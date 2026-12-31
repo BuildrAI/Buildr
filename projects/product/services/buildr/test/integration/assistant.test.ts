@@ -965,6 +965,51 @@ test('跨批次撤回不能放行旧决定；附件只能在指定的一个空�
   assert.equal(app.view().messages.filter((m) => m.role === 'user').length, 9);
 });
 
+test('主聊按模型窗口容纳超过旧上限的实际提示，小窗口优先保留本条和指定目标', async t => {
+  const {app, goals, scope, input, steps, prompts, controls} = fixture(t);
+  controls.window = 475000;
+  controls.actions = [];
+  const selected = goals.create({title:'指定目标', expected:'保留关键要求', status:'active', workspaceIds:[scope],requestId:randomUUID()});
+  for (let i=0; i<90; i++) {
+    const g = goals.create({title:'背景'+i, expected:'背景'.repeat(115),status:'active',workspaceIds:[scope],requestId:randomUUID()});
+    goals.update(g.id,{expectedRevision:g.revision,progress:'进展'.repeat(115)});
+  }
+  const ask = async (text:string, goal?:string) => {
+    app.accept(goal ? {...input(text),goal,goalRevision:goals.read(goal).revision} : {...input(text,[]),routing:'task'});
+    await steps(1);
+  };
+  await ask('完整现场');
+  assert.ok(Buffer.byteLength(prompts[0]!) > 96000);
+  controls.window = 22000;
+  prompts.length = 0;
+  await ask('短消息核查');
+  assert.ok(prompts.length);
+  for (const prompt of prompts) {
+    assert.ok(Buffer.byteLength(prompt) <= 22000 - 5120);
+    assert.match(prompt,/短消息核查/);
+  }
+  prompts.length = 0;
+  await ask('核实关联资料',selected.id);
+  assert.match(prompts[0]!,/保留关键要求/);
+  assert.match(prompts[0]!,/核实关联资料/);
+});
+
+test('主聊必要输入超限在本地停止，原生会话报告超限时保留来源且不重试', async t => {
+  const {app,input,steps,prompts,controls} = fixture(t);
+  controls.window = 16000;
+  app.accept(input('超长输入'.repeat(1000)));
+  await steps(3);
+  assert.equal(prompts.length,0);
+  assert.match(app.view().messages.at(-1)!.text,/Buildr 本地输入预算/);
+  controls.window = 475000;
+  controls.beforeGeneration = () => { throw Object.assign(new Error('原生模型会话报告上下文窗口已满，未派发。'),
+    {status:409,code:'model_context_window_exceeded'}); };
+  app.accept(input('重新核查'));
+  await steps(3);
+  assert.equal(prompts.length,1);
+  assert.match(app.view().messages.at(-1)!.text,/原生模型会话报告/);
+});
+
 test('500 与 500K：本地容量错误不重试，下一条直接回复且不执行', async (t) => {
   const { app, controls, input, steps, calls, prompts } = fixture(t);
   controls.window = 500;

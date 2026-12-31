@@ -80,7 +80,7 @@ export async function generateAntigravityAuxiliary(options: {
   const chat = 'prompt' in input;
   const instructions = chat ? '仅返回文本。禁止使用任何工具、访问文件、执行命令或访问网络。' : TITLE_SYSTEM_INSTRUCTIONS;
   if (chat) {
-    if (!options.configure || !input.identity || !input.model || Buffer.byteLength(input.prompt)>96000) throw new Error('agent_generation_invalid');
+    if (!options.configure || !input.identity || !input.model) throw new Error('agent_generation_invalid');
     await verifyAccount(input.identity);
   } else {
     if (Buffer.byteLength(input.description) > 8 * 1024) throw new Error('agent_title_input_invalid');

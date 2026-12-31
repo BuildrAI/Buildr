@@ -259,3 +259,14 @@ for (const extended of [false, true]) test(`受限决策保持有界等待，不
   assert.equal(f.calls.filter(([method]) => method === 'turn/interrupt').length, 1);
   assert.equal(f.calls.filter(([method]) => method === 'turn/start').length, 1);
 });
+
+test('原生窗口耗尽按当前轮结构化失败上报，不把一般失败误报为窗口不足', async t => {
+  const f = fixture();
+  t.after(() => f.sessions.close());
+  for (const [index, info] of ['contextWindowExceeded', 'other'].entries()) {
+    const run = f.generate('answer', 'run' + index);
+    await tick();
+    f.emit('turn/completed', { turn: { id: 't'+(index+1), status:'failed', error:{codexErrorInfo:info} } });
+    await assert.rejects(run, index === 0 ? /model_context_window_exceeded/ : /agent_session_no_final/);
+  }
+});

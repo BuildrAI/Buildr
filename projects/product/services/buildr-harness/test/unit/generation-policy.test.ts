@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { generationPolicy } from '../../src/model-access/generation-policy.ts';
+import { generationPolicy, generationInputBytes } from '../../src/model-access/generation-policy.ts';
 const model = { available: true, provider: 'future', modelId: 'm', images: true } as any;
 const route = { id: 'runtime', enabled: true, configPath: 'fixture', capabilities: {
   text: true, restrictedSessions: { providers: ['future'], steer: true },
@@ -21,4 +21,11 @@ test('模型限定由 Harness 提供，UI 无需匹配品牌', () => {
   const native = {...google, provider:'native-antigravity', sharing:{kind:'executor-exclusive',executors:['antigravity']}};
   assert.match(generationPolicy(native).routeIssue!,/Antigravity/);
   assert.equal(generationPolicy(native,[{...route,id:'antigravity'}]).resolve('antigravity',input).mode,'tool-free');
+});
+
+test('原生生成按模型窗口保留协议和输出空间，大窗口不截为 96 KB', () => {
+  assert.equal(generationInputBytes({contextWindow:475000}),469880);
+  assert.equal(generationInputBytes({contextWindow:500}),0);
+  assert.equal(generationInputBytes({contextWindow:16000,maxOutputTokens:1000}),13976);
+  assert.equal(generationInputBytes({}),58880);
 });

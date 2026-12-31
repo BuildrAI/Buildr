@@ -579,7 +579,9 @@ for (const mode of ['chat', 'auto'] as const) {
         conversations: {},
         async generate({ restricted, prompt, onUsage }: any) {
           const cached = restricted.keepWarm ? (restricted.role === 'answer' ? 70 : 40) : 99;
-          onUsage({input:10, cached:1, sessionCache:{input:100,cached}});
+          if (!prompt.includes('缺少全部用量')) {
+            onUsage({input:10, cached:1, sessionCache:prompt.includes('仅网关统计') ? undefined : {input:100,cached}});
+          }
           requests.push({ role: restricted.role, visibility: restricted.visibility, prompt });
           if (restricted.role === 'decision') return '{"actions":[],"state":[],"answerOnly":true}';
           return JSON.stringify({
@@ -601,9 +603,11 @@ for (const mode of ['chat', 'auto'] as const) {
     assert.deepEqual(app.cacheTotals(),expected);
     await send({ files: [file] });
     await send({ files: [file] });
-    assert.deepEqual(app.cacheTotals(),expected);
+    const isolated = {input:100,cached:99};
+    assert.deepEqual(app.cacheTotals(),{answer:isolated,decision:mode === 'auto' ? isolated : null});
     await send({ recentReading: { message: original, index: 0 } });
     await send();
+    assert.deepEqual(app.cacheTotals(),expected);
     for (const role of mode === 'auto' ? ['answer', 'decision'] : ['answer']) {
       const turns = requests.filter(r => r.role === role);
       assert.equal(turns.length, 5);
@@ -613,6 +617,10 @@ for (const mode of ['chat', 'auto'] as const) {
       assert.doesNotMatch(turns[4]!.prompt, /仅本条附件原文|一次性阅读正文/);
       assert.equal(turns[0]!.visibility, turns[4]!.visibility);
       assert.equal(new Set(turns.map(r => r.visibility)).size, 3);
+    }
+    for (const text of ['仅网关统计','缺少全部用量']) {
+      await send({text});
+      assert.deepEqual(app.cacheTotals(),{answer:null,decision:null});
     }
   });
 }
@@ -1438,7 +1446,7 @@ test('V2 已有目标交办保存时无关目标回执不吞掉分工',async t=>
   assert.equal(f.app.view().pending,0);
 });
 
-import { fitHistory } from '../../src/modules/workbench/application/assistant-context.ts';
+import { fitHistory, fitPrompt } from '../../src/modules/workbench/application/assistant-context.ts';
 import { answerBatch } from '../../src/modules/workbench/application/assistant-reply.ts';
 import { decideBatch } from '../../src/modules/workbench/application/assistant-planner.ts';
 
@@ -1446,6 +1454,20 @@ test('最终协议超限只移除最早的可选历史，不删要求或引用',
   const data={recent:['旧'.repeat(100),'新'],current:'完整要求',reference:'明确引用'};
   const result=fitHistory(data,100,()=>JSON.stringify(data));
   assert.deepEqual(JSON.parse(result),{recent:['新'],current:'完整要求',reference:'明确引用'});
+});
+
+test('按实际超额缩减过期回执和无关任务摘要，保留当前目标和可见任务', () => {
+  const data = {recent:[], selectedGoal:'focus', goals:[{id:'focus'},{id:'other'}],
+    tasks:[{id:'a',goal:'focus',last:'当前进度'}, {id:'b',goal:'other',last:'无关进度'.repeat(80)}],
+    receipts:[{goal:'focus',currentRun:true,final:'当前回执'}, {goal:'other',currentRun:false,final:'历史回执'}]};
+  const ctx = {data,jobs:new Map(),revisions:new Map()} as unknown as Parameters<typeof fitPrompt>[0];
+  const compose = () => JSON.stringify(data);
+  const prompt = fitPrompt(ctx,Buffer.byteLength(compose())-150,compose);
+  assert.match(prompt,/当前进度/);
+  assert.match(prompt,/当前回执/);
+  assert.doesNotMatch(prompt,/历史回执|无关进度/);
+  assert.equal(data.tasks.length,2);
+  assert.equal(data.goals.length,2);
 });
 
 for(const changed of [false,true]) test(`返回后未应用的分工重启时核对依据，不重发：变化=${changed}`,async t=>{

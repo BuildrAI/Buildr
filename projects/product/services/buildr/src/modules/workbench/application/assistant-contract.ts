@@ -1,4 +1,4 @@
-import { generationPolicy } from '@buildr-ai/buildr-harness';
+import { generationPolicy, generationInputBytes as modelBudget } from '@buildr-ai/buildr-harness';
 import { requestGeneration } from '../domain/assistant-answer.ts';
 import type { assistantWindows } from './assistant-window.ts';
 import { createHash } from 'node:crypto';
@@ -185,19 +185,17 @@ export function incoming(raw: Incoming, v2 = false): Input {
     ...(mode !== 'chat' && (!automatic || raw.executor) ? { executor: selection(raw.executor!, true) } : {}),
   };
 }
-export function modelBudget(model: CatalogModel) {
-  // Conservative byte allowance, reserving output and protocol space.
-  return Math.min(
-    96000,
-    Math.max(0, (model.contextWindow ?? 64000) - Math.min(4096, model.maxOutputTokens ?? 4096) - 1024),
+export { modelBudget };
+export function requirePromptSpace(available: number, required: number) {
+  if (required > available) throw Object.assign(
+    new Error(`当前消息、必要资料和提示词超出 Buildr 本地输入预算（需要 ${required} 字节，可用 ${available} 字节），未发送给模型。请减少资料或选择更大窗口。`),
+    { code: 'development_workbench_prompt_budget', status: 409 },
   );
 }
-// Reserves space for semantic rules, plan schema, and resource-loaded closeout rules.
-export const promptReserve = 7680;
 export function chatIssue(model: CatalogModel, connection?: string) {
   const reason = generationPolicy(model).issue(connection);
   if (reason) return reason;
-  if (modelBudget(model) < promptReserve + 256)
+  if (modelBudget(model) < 256)
     return `当前窗口只有 ${model.contextWindow} tokens，连短消息也发不出。请另选模型，或在账号设置核对窗口大小（500K 是 50 万）。`;
 }
 export function choice(models: CatalogModel[], pick: Selection, chat = false) {
@@ -242,7 +240,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { recheck?: boolean; lookup?:boolean; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
+  thread?: { mainChat?: true; recheck?: boolean; lookup?:boolean; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -255,14 +253,18 @@ export async function generate(
   port.onSteerSupport?.(route.steer, modelBudget(model));
   const prompt = typeof compose === 'string' ? compose : compose(route.mode === 'restricted');
   const runId = crypto.randomUUID();
-  requireThat(Buffer.byteLength(prompt) <= modelBudget(model), '主聊上下文超出模型容量，未派发。', 409);
+  requirePromptSpace(modelBudget(model), Buffer.byteLength(prompt));
   const key = channel
     ? createHash('sha256')
         .update(JSON.stringify([pick, role, channel]))
         .digest('hex')
         .slice(0, 32)
     : undefined;
-  let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = {};
+  // A main-chat turn can be isolated (quote, attachment, selected goal).
+  // Its native totals still replace the previous reading. Background receipt
+  // work and lookup helpers never participate in the main-chat display.
+  const mainChat = thread?.mainChat && metric !== 'check';
+  let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = mainChat ? { sessionCache: null } : {};
   const started = performance.now();
   // A historical whole-goal review is a single bounded, tool-free turn.
   // Keep ordinary chat, routing and receipt turns on their original deadline.
@@ -279,9 +281,8 @@ export async function generate(
           ...(thread?.incremental ? { stablePrefix: prompt.lastIndexOf('\n\n') + 2 } : {}),
         } } : {}),
     onUsage: (value) => {
-      // Temporary visibility scopes and review threads never replace the main session.
       const { sessionCache, ...diagnostics } = value;
-      usage = thread?.keepWarm ? { ...diagnostics, sessionCache: sessionCache ?? null } : diagnostics;
+      usage = mainChat ? { ...diagnostics, sessionCache: sessionCache ?? null } : diagnostics;
     },
     accountId: model.accountId,
     expectedIdentity: pick.identity,

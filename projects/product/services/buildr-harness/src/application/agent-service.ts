@@ -1,3 +1,4 @@
+import { generationInputBytes } from '../model-access/generation-policy.ts';
 import { restrictedUsage } from '../model-access/restricted-responses.ts';
 import { restrictedSessions } from './restricted-sessions.ts';
 import { imageBytes } from '../domain/attachment-intake.ts';
@@ -342,12 +343,16 @@ export function createAgentService(options: AgentServiceOptions) {
             !uuid.test(instance) || !uuid.test(request.runId) || !['answer','decision'].includes(role) ||
             request.conversationId !== `assistant:${role}:${request.runId}` ||
             steerRun !== undefined && (role !== 'decision' || !uuid.test(steerRun)) ||
-            request.imageDataUrl || request.imageDataUrls || typeof request.prompt !== 'string' || Buffer.byteLength(request.prompt) > 96000)
+            request.imageDataUrl || request.imageDataUrls || typeof request.prompt !== 'string')
           throw new AgentServiceError('agent_session_invalid','受限会话身份或内容无法核实。',409);
         const tier = request.serviceTier ?? model.defaultServiceTier;
         const selected = model.serviceTiers?.find(t => t.id === tier);
         if (tier && !selected || request.reasoningEffort && !(selected?.reasoningEfforts ?? model.reasoningEfforts)?.some(e=>e.id===request.reasoningEffort))
           throw new AgentServiceError('agent_session_invalid','受限会话档位不可用。',409);
+        const contextWindow = selected?.contextWindow === undefined ? model.contextWindow
+          : Math.min(selected.contextWindow, model.contextWindowOverride ?? selected.contextWindow);
+        if (Buffer.byteLength(request.prompt) > generationInputBytes({ ...model, contextWindow }))
+          throw new AgentServiceError('agent_prompt_budget', '请求超过本地模型输入预算，未发送。', 409);
         // Legacy clients use the old partition, never share a new logical session.
         const partition = visibility === undefined ? ['legacy', request.promptCacheKey] : ['scope', visibility];
         const key = JSON.stringify([harnessId, instance, role, partition, model.accountId, model.accountIdentity, model.modelId, tier, request.reasoningEffort]);
@@ -370,6 +375,8 @@ export function createAgentService(options: AgentServiceOptions) {
             return text;
           } catch (error) {
             diagnostics({event:'restricted-session-failed',provider:model.provider,runId:request.runId,phase:role,code:diagnosticCode(error)});
+            if (error instanceof Error && error.message === 'model_context_window_exceeded')
+              throw new AgentServiceError('model_context_window_exceeded', '原生模型会话报告上下文窗口已满，未派发。', 409);
             throw new AgentServiceError('agent_session_unconfirmed','原生会话结果未核实，没有重发或派发。',409);
           }
         });
@@ -384,6 +391,8 @@ export function createAgentService(options: AgentServiceOptions) {
             request.serviceTier ||
             (request.reasoningEffort && !model.reasoningEfforts?.some(e=>e.id===request.reasoningEffort)))
           throw new AgentServiceError('agent_model_harness_unavailable','请核对原生账号、模型和推理档位。',409);
+        if (typeof request.prompt !== 'string' || Buffer.byteLength(request.prompt) > generationInputBytes(model))
+          throw new AgentServiceError('agent_prompt_budget', '请求超过本地模型输入预算，未发送。', 409);
         const urls = request.imageDataUrls ?? (request.imageDataUrl === undefined ? [] : [request.imageDataUrl]);
         const caps = connections.get(harnessId).capabilities;
         if (!Array.isArray(urls) || urls.length > 9 || (request.imageDataUrls && request.imageDataUrl !== undefined) ||

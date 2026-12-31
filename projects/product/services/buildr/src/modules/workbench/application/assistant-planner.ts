@@ -16,7 +16,7 @@ import {
   type GoalLifecycleMode,
 } from './assistant-lifecycle.ts';
 import { loadGoalRoutingRules } from './assistant-rules.ts';
-import { renewInteraction, assignmentRules, batchOf, context, fitHistory, payload, rules, plan, restoreRules, goalStateNext, goalStateOf, type GoalState } from './assistant-context.ts';
+import { renewInteraction, assignmentRules, batchOf, context, fitPrompt, payload, rules, plan, restoreRules, goalStateNext, goalStateOf, type GoalState } from './assistant-context.ts';
 export { goalStateOf, type GoalState } from './assistant-context.ts';
 import { assistantWindows } from './assistant-window.ts';
 import { isGoalHint } from '../domain/assistant.ts';
@@ -417,7 +417,7 @@ async function processWork(
       requireThat(port.plans && batch.length === 1 && !first.steering && !first.operation && input.mode === 'auto', '请单独核对计划请求。');
       const chat = port.plans(input);
       const generated = await generate(checkpoint(port, store, stamp, batch), model, input.assistant, 'decision',
-        () => fitHistory(decision.data, modelBudget(model), () => chat.prompt + payload(decision.data)));
+        () => fitPrompt(decision, modelBudget(model), () => chat.prompt + payload(decision.data)));
       const note: Partial<Event> & { text: string } = { visible: true, confirmation: true, text: '', quoteId: first.id };
       requireThat(store.currentInput(first), '收到新的要求，请重新核对计划。', 409);
       const saved = store.batch(stamp, batch, true, () => {
@@ -470,7 +470,7 @@ async function processWork(
         model,
         input.assistant,
         'decision',
-        session => fitHistory(decision.data, modelBudget(model), () => {
+        session => fitPrompt(decision, modelBudget(model), () => {
           if (first.operation === 'closeDiscussion') {
             return rules + '\n本轮只核对结束深度讨论。仅 current 明确要求关闭某条未交办讨论（含引用其独占自动目标要求收尾）时，只返回 {"closeDiscussion":"discussions 中准确的 id"}。不得取消目标、派发或发起执行收尾。对象不明、仅咨询或混合要求只返回 {"question":"请明确要结束的讨论"}。\n' + payload(decision.data);
           }
@@ -495,7 +495,7 @@ async function processWork(
           return Buffer.byteLength(prompt) <= modelBudget(model) ? prompt : full + data;
         }),
         decision.imageDataUrls,
-        decision.channel, 'decision', { keepWarm: decision.keepWarm, visibility: decision.visibility, incremental: continuous && !first.lastError },
+        decision.channel, 'decision', { mainChat: true, keepWarm: decision.keepWarm, visibility: decision.visibility, incremental: continuous && !first.lastError },
       ).finally(donePlanning)).raw,
     );
     if (raw && Object.hasOwn(raw, 'lookup')) {

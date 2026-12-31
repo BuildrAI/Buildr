@@ -47,4 +47,4 @@ export {harnessWebRoot} from './web-resource.ts';
 export { attachmentLimits, attachmentByteLimit, imageBytes as validateAttachmentBytes } from './domain/attachment-intake.ts';
 
 export { openRestrictedSession } from './restricted-session.ts';
-export { generationPolicy } from './model-access/generation-policy.ts';
+export { generationPolicy, generationInputBytes } from './model-access/generation-policy.ts';

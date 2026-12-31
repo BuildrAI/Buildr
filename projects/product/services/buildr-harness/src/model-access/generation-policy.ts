@@ -1,6 +1,18 @@
 import type { CatalogModel } from './contracts.ts';
 import type { AgentOperations } from '../process/operations.ts';
 
+// No tokenizer is shared by all providers. Budget in tokens first, then use
+// the conservative byte fallback from handoff-material for serialized text.
+// This allowance is never a measurement of native token usage.
+export function generationInputBytes(model: Pick<CatalogModel, 'contextWindow' | 'maxOutputTokens'>) {
+  const windowTokens = model.contextWindow ?? 64000;
+  const outputTokens = Math.min(4096, model.maxOutputTokens ?? 4096);
+  const protocolTokens = 1024;
+  const inputTokens = Math.max(0, windowTokens - outputTokens - protocolTokens);
+  const conservativeBytesPerToken = 1;
+  return Math.floor(inputTokens * conservativeBytesPerToken);
+}
+
 type Connections = Awaited<ReturnType<AgentOperations['connections']['list']>>['connections'];
 
 /** Resolve against the caller's live snapshot. This is discovery, never a lease. */
