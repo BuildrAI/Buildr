@@ -63,9 +63,13 @@ export function ConversationNavigation({navigation, surface, workspaces, width, 
     return () => window.removeEventListener('keydown', escape);
   }, [floating]);
   const leaveOverlay = () => setOverlay(false);
+  const enterConversation = () => {
+    navigation.page?.leave();
+    leaveOverlay();
+  };
   const newChat = () => {
     context.newConversation({preserveHistoryView: full && pinned});
-    leaveOverlay();
+    enterConversation();
     requestAnimationFrame(() => document.getElementById('agent-conversation-input')?.focus());
   };
   const toggle = navigation.toggle && createPortal(
@@ -96,9 +100,10 @@ export function ConversationNavigation({navigation, surface, workspaces, width, 
           {expanded && '新聊天'}
         </Button>
         {expanded && navigation.workspaceEntry}
+        {navigation.page?.renderEntry(expanded, leaveOverlay)}
         {expanded ? <ConversationHistory workspaces={workspaces} defaultWorkspaceId={null} keepHistoryOpen
-          onNavigate={leaveOverlay} hiddenBySettings={settings}/>
-          : surface?.renderEntries?.(() => surface.open(), true)}
+          onNavigate={enterConversation} hiddenBySettings={settings}/>
+          : surface?.renderEntries?.(() => { enterConversation(); surface.open(); }, true)}
         <footer>
           <AccountQuotaPreview showLabel={expanded}/>
           <Button type="text" className="ac-account-settings" id="agent-focus-settings-entry" title="设置" aria-label="设置"

@@ -133,7 +133,7 @@ function ConversationHistoryRowTooltip({
 
 export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWorkspaceId,keepHistoryOpen=false,hiddenBySettings=false,headerAction,onNavigate}:{onNavigate?():void;workspaces:ConversationWorkspace[];defaultWorkspaceId:string|null;keepHistoryOpen?:boolean;hiddenBySettings?:boolean;headerAction?:import('react').ReactNode}) {
   const context=useAgentConversations();
-  const surface=useConversationHost().workSurface;
+  const {workSurface:surface,navigation}=useConversationHost();
   const disclosure=surface?.historyDisclosure;
   const keyboardNavRef = useRef(false);
   const [tooltipDismissNonce, setTooltipDismissNonce] = useState(0);
@@ -256,7 +256,7 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
     if (excludeAssistantManaged && surface?.separate(row.workspaceId,row.id)) return null;
     const meta=conversationMetadata(row,undefined,row.run?.model?conversationModelLabel(row.run.model,context.connections,context.modelCatalog,{modelAccountId:row.run.modelAccountId}):undefined);
     const openRow=()=>{onNavigate?.();dismissRowTooltips();context.setSettings(false);void context.openConversation(row.workspaceId,row.id,{preserveVisibility:!onNavigate,preserveHistoryView:keepHistoryOpen});};
-    return <div key={row.workspaceId+':'+row.id} style={conversationChildIndent(depth)} className={'ac-history-row'+(depth?' ac-conversation-child-row':'')+(!surface?.active&&context.scope?.workspaceId===row.workspaceId&&context.scope.conversationId===row.id?' is-selected':'')}>
+    return <div key={row.workspaceId+':'+row.id} style={conversationChildIndent(depth)} className={'ac-history-row'+(depth?' ac-conversation-child-row':'')+(!navigation?.page?.active&&!surface?.active&&context.scope?.workspaceId===row.workspaceId&&context.scope.conversationId===row.id?' is-selected':'')}>
       <ConversationHistoryRowTooltip rowId={row.id} meta={meta} hidden={hiddenBySettings} dismissNonce={tooltipDismissNonce} keyboardNavRef={keyboardNavRef} onOpenRow={openRow}>
         <span className="ac-history-row-title">
           <span className="ac-history-row-heading">

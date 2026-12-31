@@ -685,7 +685,9 @@ async function assistantJourney(url: string, scope: string) {
                 assert.match(request, /你好，已收到消息/);
               }
               const text =
-                role === 'answer'
+                context.conversationId.startsWith('turn-model:')
+                  ? JSON.stringify({ useModel: null })
+                  : role === 'answer'
                   ? request.includes('Buildr 答复助手') ? '已核对测试证据，说明符合要求。' : picture
                     ? '已收到图像'
                     : '你好，已收到消息'

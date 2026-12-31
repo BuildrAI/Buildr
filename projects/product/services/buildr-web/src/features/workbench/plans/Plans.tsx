@@ -110,33 +110,36 @@ export function usePlans(owner?: string, active = true) {
   }
   const rows = index?.plans.filter((p) => selected === 'all' || (p.owner ?? 'global') === selected);
   const visible = rows?.filter((p) => p.status === status);
+  const filters = (
+    <div className="plans-status" role="group" aria-label="计划状态">
+      {Object.entries(statuses).map(([key, title]) => (
+        <button key={key} type="button" aria-pressed={key === status} onClick={() => filter(key as Plan['status'])}>
+          {title} <small>{rows?.filter((p) => p.status === key).length}</small>
+        </button>
+      ))}
+    </div>
+  );
   const list = (
     <div className="plans-list">
       <div className="plans-toolbar">
-        {!owner && (
-          <h2>
-            <CalendarOutlined /> 计划
-          </h2>
-        )}
-        <span style={{ flex: 1 }} />
-        <Button type="text" aria-label="刷新计划" icon={<ReloadOutlined />} onClick={refresh} />
-        <Button
-          type="primary"
-          aria-label="新建计划"
-          disabled={!index}
-          icon={<PlusOutlined />}
-          onClick={() => open({ edit: true })}
-        >
-          新建计划
-        </Button>
+        {owner ? filters : <h2><CalendarOutlined /> 计划</h2>}
+        <div className="plans-controls">
+          <Button type="text" aria-label="刷新计划" title="刷新计划" icon={<ReloadOutlined />} onClick={refresh} />
+          <Button
+            type="primary"
+            aria-label="新建计划"
+            title="新建计划"
+            disabled={!index}
+            icon={<PlusOutlined />}
+            onClick={() => open({ edit: true })}
+          >
+            <span className="plans-create-label">新建计划</span>
+          </Button>
+        </div>
       </div>
-      <div className="plans-filter">
-        {Object.entries(statuses).map(([key, title]) => (
-          <button key={key} type="button" aria-pressed={key === status} onClick={() => filter(key as Plan['status'])}>
-            {title} <small>{rows?.filter((p) => p.status === key).length}</small>
-          </button>
-        ))}
-        {!owner && (
+      {!owner && (
+        <div className="plans-filter">
+          {filters}
           <Select
             aria-label="按归属筛选"
             value={selected}
@@ -147,8 +150,8 @@ export function usePlans(owner?: string, active = true) {
               ...(index?.owners ?? []).map((id) => ({ value: id, label: botLabel(id) })),
             ]}
           />
-        )}
-      </div>
+        </div>
+      )}
       {error && <Alert type="error" message={error} />}
       <div className="plans-scroll" key={selected + status}>
         {visible?.length ? (
@@ -198,13 +201,10 @@ export function usePlans(owner?: string, active = true) {
     ),
   };
 }
-export function PlansPage({ close }: { close(): void }) {
+export function PlansPage() {
   const plans = usePlans();
   return (
     <section className="plans-page" aria-label="计划">
-      <Button className="plan-return" type="text" onClick={close}>
-        返回
-      </Button>
       {plans.list}
       {plans.drawer}
     </section>

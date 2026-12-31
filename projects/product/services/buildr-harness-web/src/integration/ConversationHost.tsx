@@ -25,6 +25,12 @@ export type HarnessConversationHost = {
     covered?: boolean;
     modeMenu: ReactNode;
     workspaceEntry: ReactNode;
+    /** A host page can take the place of the thread without discarding it. */
+    page?: {
+      active: boolean;
+      leave(): void;
+      renderEntry(expanded: boolean, closeOverlay: () => void): ReactNode;
+    };
     /** Minimum space for the work region or the current dock, outside the navigation. */
     reservedWidth: number;
     workbenchExpanded: boolean;

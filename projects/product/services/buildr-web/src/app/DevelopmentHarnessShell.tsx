@@ -48,6 +48,9 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
   const [workbenchExpanded, setWorkbenchExpanded] = useReloadField<boolean>('workbench:navigation', false);
   const [settingsTarget, setSettingsTarget] = useState<HTMLDivElement | null>(null);
   const [plansOpen, setPlansOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (management || !shared) setPlansOpen(false);
+  }, [management, shared]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settings = shared && settingsOpen;
   const covered = settings || !!management;
@@ -130,6 +133,7 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
   // The inactive mode's layout belongs to this tab, not to the current panel or a new deep link.
   const [sidebarOpen, rememberSidebar] = useReloadField<boolean>('workbench:sidebar', !shared);
   const selectMode = (mode: Mode) => {
+    setPlansOpen(false);
     if (!workspaceOnly) {
       if (agent === (mode === 'agent')) return;
       if (agent) {
@@ -229,7 +233,17 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
     <AssistantWorkArea.Provider value={shared ? {
       navigation: {
         settings: settingsTarget, about, onSettingsChange: setSettingsOpen,
-        sidebar: sidebarTarget, toggle: toggleTarget, covered, modeMenu, workspaceEntry: <>{workspaceEntry}<button type="button" className="product-workspaces" aria-label="计划" aria-pressed={plansOpen} onClick={() => setPlansOpen(true)}><CalendarOutlined/><span>计划</span></button></>,
+        sidebar: sidebarTarget, toggle: toggleTarget, covered, modeMenu, workspaceEntry,
+        page: {
+          active: plansOpen,
+          leave: () => setPlansOpen(false),
+          renderEntry: (expanded, closeOverlay) => (
+            <button type="button" className="product-plans" aria-label="计划" title="计划" aria-pressed={plansOpen}
+              onClick={() => { setPlansOpen(true); closeOverlay(); }}>
+              <CalendarOutlined/>{expanded && <span>计划</span>}
+            </button>
+          ),
+        },
         reservedWidth: agent ? (open ? workMinimum : 0) : (context.open ? context.width : 0) + 52,
         workbenchExpanded, setWorkbenchExpanded,
       },
@@ -293,7 +307,7 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
       }}})}>{cards}</AgentLauncher>}
     <div className="development-assistant-slot" ref={setTarget} hidden={!assistantTab}/>
     <div className="development-engineering-content" hidden={!showEngineering}>
-      <WorkEnvironmentVisibleContext.Provider value={showEngineering && !covered}>{children(showEngineering && !covered)}</WorkEnvironmentVisibleContext.Provider>
+      <WorkEnvironmentVisibleContext.Provider value={showEngineering && !covered && !plansOpen}>{children(showEngineering && !covered && !plansOpen)}</WorkEnvironmentVisibleContext.Provider>
     </div>
   </section>;
   const mode = workspaceOnly ? (legacyPage ? 'workbench' : 'workspace') : (agent ? 'agent' : 'workbench');
@@ -305,7 +319,7 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
     {header({mode, onModeChange: selectMode})}
     {shared && <>
       <div className="development-sidebar-toggle" ref={setToggleTarget} hidden={covered}/>
-      <div className="development-sidebar" onClickCapture={() => setPlansOpen(false)} ref={setSidebarTarget} hidden={!!management} inert={covered}/>
+      <div className="development-sidebar" ref={setSidebarTarget} hidden={!!management} inert={covered}/>
     </>}
     <div className="development-shell-body" hidden={!!management || plansOpen} inert={covered || plansOpen}>
       <ResizablePanels className="work-area-split" fluid={agent && shared} first={chat} second={workArea} firstHidden={workspaceOnly} secondHidden={!open}
@@ -313,7 +327,7 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
         storageKey={activeAssistant?.ratioKey ?? 'buildr.work-area.ratio'}
         separatorLabel={activeAssistant ? '调整助手与工作区宽度' : '调整对话与工作区宽度'}/>
     </div>
-    {plansOpen && !covered && <PlansPage close={() => setPlansOpen(false)}/>}
+    {plansOpen && !covered && <PlansPage/>}
     {management?.(mode)}
   </div>;
 }

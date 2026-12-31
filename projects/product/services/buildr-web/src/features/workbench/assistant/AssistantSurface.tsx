@@ -259,7 +259,7 @@ export function useAssistantSurface(
   const area = useContext(AssistantWorkArea);
   const register = area?.register, reveal = area?.reveal;
   const active = !!id && viewState.active && (!!area || (host.open && host.full));
-  const visible = active && (host.open || !!area?.assistantTabSelected);
+  const visible = active && !area?.navigation?.page?.active && (host.open || !!area?.assistantTabSelected);
   const generation = useRef(0);
   const [initialTail] = useState(() => id ? readTail(profile) : undefined);
   const lastSeen = useRef(initialTail);
