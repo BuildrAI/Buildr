@@ -860,7 +860,12 @@ async function assistantJourney(url: string, scope: string) {
     await page.locator('.bot-main .bot-bar b').filter({hasText:firstBot}).waitFor();
     assert.equal(await input.inputValue(),'仅属于甲的草稿');
     assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), scope);
-    await page.locator('.goal-board [data-workspace-filter="unassigned"]').click();
+    // The previous empty result (including its clear button) stays visible while refreshing.
+    // Observe this read before listening for the separate clear action below.
+    const [unassignedList] = await Promise.all([
+      goalListRequest(), page.locator('.goal-board [data-workspace-filter="unassigned"]').click(),
+    ]);
+    assert.equal(new URL(unassignedList.url()).searchParams.get('workspace'), 'unassigned');
     await clearGoals.waitFor();
     assert.equal(await selectedWorkspace.getAttribute('data-workspace-filter'), 'unassigned');
     const [clearedList] = await Promise.all([goalListRequest(), clearGoals.click()]);
@@ -975,7 +980,15 @@ async function assistantJourney(url: string, scope: string) {
     const sessions = page.locator('.bot-tasks-list-view:visible');
     await sessions.getByRole('button', { name: '搜索任务', exact: true }).click();
     const taskSearch = sessions.getByRole('textbox', { name: '搜索任务' });
-    await taskSearch.pressSequentially('新助手单独收到');
+    const [defaultSearch] = await Promise.all([
+      page.waitForRequest(request => {
+        const url = new URL(request.url());
+        return url.pathname.endsWith(`/instances/${primaryId}/assistant/task-search`) &&
+          url.searchParams.get('query') === '新助手单独收到';
+      }),
+      taskSearch.pressSequentially('新助手单独收到'),
+    ]);
+    assert.equal(new URL(defaultSearch.url()).searchParams.has('workspace'), false);
     await sessions.getByText('没有匹配的任务').waitFor();
     await taskSearch.fill('请在嵌套网页验收核对说明');
     const messageMatch = sessions.locator('.bot-task-snippet mark').filter({ hasText: '嵌套网页验收核对说明' });

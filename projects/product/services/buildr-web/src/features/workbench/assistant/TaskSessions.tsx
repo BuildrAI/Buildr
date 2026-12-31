@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { phase, problem, type Job } from './api';
 import { useBot } from './BotPicker';
 import { TaskMenu, type TaskControls } from './TaskActions';
+import { useVisibleTab } from './InlineSearch';
 import { useTaskSearch } from './TaskSearch';
 import { splitHits, taskExcerpt, taskTerms } from './search-state';
 
@@ -59,13 +60,14 @@ export function TaskSessions({ jobs, discussionActions, workspace, names, visibl
   notice: React.ReactNode;
 }) {
   const search = useTaskSearch(jobs, workspace, names, archive, visible);
+  const tabs = useVisibleTab(archive ? 'archived' : 'active', visible);
   const terms = taskTerms(search.text);
   const rows = archive ? search.archived : search.active;
   const pending = search.error;
   const empty = search.filtered ? '没有匹配的任务' : archive ? '暂无归档任务' : '暂无活跃任务';
   return <>
     <div className="bot-task-toolbar">
-      <div className="goal-tabs" role="group" aria-label="任务范围">
+      <div ref={tabs} className="goal-tabs" role="group" aria-label="任务范围">
         <button type="button" aria-pressed={!archive} onClick={() => setArchive(false)}>活跃 <small>{pending ? '–' : search.active.length}</small></button>
         <button type="button" aria-pressed={archive} onClick={() => setArchive(true)}>已归档 <small>{pending ? '–' : search.archived.length}</small></button>
       </div>

@@ -22,6 +22,6 @@ export function TaskStatusTabs<T extends string>({ status, options, onChange, sh
   return <div className="task-state-tabs" role="tablist" aria-label="任务状态">
     {options.map(([value, label, count]) => <Button key={value} role="tab" aria-selected={status === value}
       type="text" className={status === value ? 'active' : ''} data-task-status={value}
-      onClick={() => onChange(value)}>{label}{count !== undefined && (showZero || count > 0) ? <span className="task-tab-badge" aria-hidden="true">{count}</span> : null}</Button>)}
+      onClick={() => onChange(value)}>{label}{showZero || (count !== undefined && count > 0) ? <span className="task-tab-badge" aria-hidden="true">{count ?? '–'}</span> : null}</Button>)}
   </div>;
 }

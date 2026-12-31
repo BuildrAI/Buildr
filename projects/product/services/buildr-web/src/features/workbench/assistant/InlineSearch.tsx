@@ -1,6 +1,6 @@
-import { CloseOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button } from 'antd';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { CloseOutlined, DownOutlined, SearchOutlined } from '@ant-design/icons';
+import { Button, Dropdown, Input, type InputRef } from 'antd';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './task-search.css';
 
 // Suspend stale reads as soon as typing starts. Changing the filter or leaving
@@ -20,32 +20,98 @@ export function useSearchDelay(text: string, visible: boolean, scope: string) {
   return { waiting, compose, flush: () => apply({ text, scope }) };
 }
 
-export function InlineSearch({ name, onOpen, onClose, compose, children }: {
-  compose(value: boolean): void;
+// Reveal only the clipped edge. Neither a new count nor a manual horizontal
+// scroll should pull a visible tab back to the start or scroll its ancestors.
+export function useVisibleTab(selection: string, visible: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const bar = ref.current;
+    if (!visible || !bar) return;
+    const reveal = () => {
+      const tab = bar.querySelector('[aria-selected="true"], [aria-pressed="true"]');
+      if (!tab || !bar.clientWidth) return;
+      const { left, right } = bar.getBoundingClientRect();
+      const bounds = tab.getBoundingClientRect();
+      if (bounds.left < left) bar.scrollLeft -= left - bounds.left;
+      else if (bounds.right > right) bar.scrollLeft += bounds.right - right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [selection, visible]);
+  return ref;
+}
+
+type WorkspacePicker = { value: string; names: Record<string, string>; select(value: string): void };
+
+export function InlineSearch({ name, query, change, compose, workspace }: {
   name: '目标' | '任务';
-  onOpen(): void;
-  onClose(): void;
-  children: ReactNode;
+  query: string | null;
+  change(value: string | null): void;
+  compose(value: boolean): void;
+  workspace?: WorkspacePicker;
 }) {
+  const root = useRef<HTMLDivElement>(null);
+  const input = useRef<InputRef>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const field = useId();
-  const open = !!children;
-  const label = open ? `关闭${name}搜索` : `搜索${name}`;
-  function close() {
+  const restore = useRef(false);
+  const open = query !== null;
+  const hasText = !!query?.trim();
+  const action = `${hasText ? '清空' : '关闭'}${name}搜索`;
+  useLayoutEffect(() => {
+    if (open) input.current?.focus({ preventScroll: true });
+    else if (restore.current) button.current?.focus({ preventScroll: true });
+    restore.current = false;
+  }, [open]);
+
+  function collapse(restoreFocus: boolean) {
+    restore.current = restoreFocus;
     compose(false);
-    onClose();
-    button.current?.focus();
+    change(null);
   }
-  return <div className="bot-inline-search" onCompositionStart={() => compose(true)}
-    onCompositionEnd={() => compose(false)} onKeyDown={event => {
-    if (open && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented) {
+  const label = workspace?.value ? workspace.names[workspace.value] || '工作空间不可用' : '全部';
+  const picker = workspace && <Dropdown trigger={['click']} placement="bottomRight"
+    getPopupContainer={() => root.current!}
+    popupRender={menu => <div onMouseDown={event => event.preventDefault()}>{menu}</div>}
+    menu={{
+      selectable: true, selectedKeys: [workspace.value],
+      items: [{ key: '', label: '全部' }, ...Object.entries(workspace.names).map(([key, label]) => ({ key, label }))],
+      onClick: ({ key }) => {
+        workspace.select(key);
+        input.current?.focus({ preventScroll: true });
+      },
+    }}>
+    <Button type="text" size="small" className="bot-search-workspace" aria-haspopup="menu"
+      aria-label={'任务列表工作空间：' + label} title={label} onMouseDown={event => event.preventDefault()}>
+      <span>{label}</span><DownOutlined aria-hidden />
+    </Button>
+  </Dropdown>;
+
+  return <div ref={root} className="bot-inline-search" onCompositionStart={() => compose(true)}
+    onCompositionEnd={() => compose(false)} onBlur={event => {
+      if (open && !hasText && !event.currentTarget.contains(event.relatedTarget)) collapse(false);
+    }} onKeyDown={event => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented) return;
       event.stopPropagation();
-      close();
-    }
-  }}>
-    {open && <div id={field} className="bot-search-field">{children}</div>}
-    <Button type="text" size="small" ref={button} title={label} aria-label={label}
-      aria-expanded={open} aria-controls={open ? field : undefined} onClick={open ? close : onOpen}
-      icon={open ? <CloseOutlined /> : <SearchOutlined className="ac-history-search-icon" />} />
+      if (workspace?.value) workspace.select('');
+      collapse(true);
+    }}>
+    {open ? <Input ref={input} className="bot-search-field" aria-label={`搜索${name}`}
+      maxLength={name === '目标' ? 300 : undefined} placeholder={name === '目标' ? '搜索目标或预期结果' : '搜索任务'}
+      prefix={<SearchOutlined />} value={query} onChange={event => change(event.target.value)}
+      suffix={<>
+        <Button type="text" size="small" title={action} aria-label={action} icon={<CloseOutlined />}
+          onMouseDown={event => event.preventDefault()} onClick={() => {
+            if (!hasText) return collapse(true);
+            change('');
+            input.current?.focus({ preventScroll: true });
+          }} />
+        {picker}
+      </>} /> : <>
+      <Button type="text" size="small" ref={button} title={`搜索${name}`} aria-label={`搜索${name}`}
+        onClick={() => change('')} icon={<SearchOutlined className="ac-history-search-icon" />} />
+      {!!workspace?.value && picker}
+    </>}
   </div>;
 }

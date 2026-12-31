@@ -1,17 +1,16 @@
 import { DeliveryHelp, DeliveryHint } from './DeliveryHelp';
-import { InlineSearch, useSearchDelay } from './InlineSearch';
+import { InlineSearch, useSearchDelay, useVisibleTab } from './InlineSearch';
 import { goalQuery, type GoalSearch, type GoalStatusFilter } from './search-state';
 import { GoalHistory } from './GoalHistory';
 import {useBot} from './BotPicker';
 import { blockedReview, goalJobs, goalNeedsCheck } from './assistant-view-state';
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Alert, Button, Empty, Input, Popconfirm, Popover, Skeleton, Tabs, Modal } from 'antd';
+import { useEffect, useState } from 'react';
+import { Alert, Button, Empty, Popconfirm, Popover, Skeleton, Tabs, Modal } from 'antd';
 import {
   ArrowLeftOutlined,
   RightOutlined,
-  SearchOutlined,
   UnorderedListOutlined,
   MessageOutlined,
 } from '@ant-design/icons';
@@ -89,8 +88,8 @@ export function GoalPanel(props: Props) {
   const [peek, setPeek] = useState<{ id: string; page: WorkList; count: number; revision: string }>();
   const page = peek?.page ?? fetchedPage;
   function resetPage() {
+    // Keep rows and facets from the same response until their replacement arrives.
     more('');
-    show(undefined);
     setPeek(undefined);
   }
   function query(value: string | null) {
@@ -235,16 +234,8 @@ export function GoalPanel(props: Props) {
   const materialCount = (goal?.materials?.length ?? 0) + (goal?.links?.length ?? 0);
   const needsDecision = goal && isWaiting(goal) && goal.attention?.kind === 'decision';
   const totals = page?.facets?.statuses;
-  const statusBar = useRef<HTMLDivElement>(null);
-  const expanded = search.query !== null;
-  useLayoutEffect(() => {
-    const bar = statusBar.current;
-    const selected = bar?.querySelector('[aria-selected="true"]');
-    if (!props.visible || !bar || !selected) return;
-    const bounds = bar.getBoundingClientRect(), tab = selected.getBoundingClientRect();
-    if (tab.left < bounds.left) bar.scrollLeft -= bounds.left - tab.left;
-    else if (tab.right > bounds.right) bar.scrollLeft += tab.right - bounds.right;
-  }, [props.visible, status, expanded, !!totals]);
+  const statusBar = useVisibleTab(status, props.visible && !id);
+  const spaces = useVisibleTab(workspace, props.visible && !id);
   const progress = goal && ((['completed','abandoned'].includes(goal.status) && goal.result?.summary) ||
     blockedReview(goal, latest, messages) || goal.progress || latest?.detail);
 
@@ -260,6 +251,7 @@ export function GoalPanel(props: Props) {
       {!id ? (
         <>
           <WorkspaceFilterBar
+            scrollRef={spaces}
             registered={workspaces}
             workspace={workspace}
             facets={page?.facets}
@@ -282,11 +274,7 @@ export function GoalPanel(props: Props) {
               />
               <DeliveryHelp />
             </div>
-            <InlineSearch name="目标" compose={delay.compose} onOpen={() => query('')} onClose={() => query(null)}>
-              {search.query !== null && <Input autoFocus allowClear maxLength={300} aria-label="搜索目标"
-                prefix={<SearchOutlined />} placeholder="搜索目标或预期结果" value={search.query}
-                onChange={event => query(event.target.value)} />}
-            </InlineSearch>
+            <InlineSearch name="目标" query={search.query} change={query} compose={delay.compose} />
           </div>
           <div className="goal-table">
             <div className="goal-column-head">

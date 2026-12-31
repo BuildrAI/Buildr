@@ -373,7 +373,7 @@ test('讨论标题栏区分可交办、等待、已交办和只读历史，不�
   assert.deepEqual(state({archived:true}), { status:'已归档', showGoal:false, canHandoff:false });
 });
 
-import { goalQuery, splitHits, taskExcerpt, taskTerms } from '../src/features/workbench/assistant/search-state.ts';
+import { goalQuery, splitHits, taskExcerpt, taskSearchScope, taskTerms } from '../src/features/workbench/assistant/search-state.ts';
 
 test('目标首次有效输入临时跨状态，改词沿用手选条件，清空或退出不再覆盖浏览条件', () => {
   const opened = goalQuery({ query: null }, '', 'a');
@@ -388,6 +388,21 @@ test('目标首次有效输入临时跨状态，改词沿用手选条件，清�
     assert.equal(restored.filters, undefined);
     assert.deepEqual(goalQuery(restored, '再次搜索', 'a').filters, first.filters);
   }
+});
+
+test('任务浏览跟随顶栏，展开查全部，手选空间收起后仍生效', () => {
+  const jobs = ['buildr', 'other'].flatMap(scope => [
+    { scope, id: scope }, { scope, id: scope + '-old', archived: true },
+  ]);
+  function counts(query, selected) {
+    const scope = taskSearchScope(query, selected, 'buildr');
+    const { active, archived } = taskGroups(jobs, scope);
+    return [scope, active.length, archived.length];
+  }
+  assert.deepEqual(counts(null, ''), ['buildr', 1, 1]);
+  for (const query of ['', '  ', '关键词']) assert.deepEqual(counts(query, ''), ['', 2, 2]);
+  for (const query of ['关键词', '', null]) assert.deepEqual(counts(query, 'other'), ['other', 1, 1]);
+  assert.equal(taskSearchScope(null, '', null), '');
 });
 
 test('任务只突出实际词项，保留原文，短标识始终包含匹配位置', () => {

@@ -119,7 +119,8 @@ function listUrl(workspace: string, status: StatusFilter, q: string, cursor?: st
   return endpoint + '?' + query;
 }
 
-export function WorkspaceFilterBar({ workspace, registered, facets, onChange }: {
+export function WorkspaceFilterBar({ workspace, registered, facets, onChange, scrollRef }: {
+  scrollRef?: React.Ref<HTMLDivElement>;
   workspace: string;
   registered: AssociationWorkspace[];
   facets?: WorkFacets;
@@ -130,12 +131,13 @@ export function WorkspaceFilterBar({ workspace, registered, facets, onChange }: 
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
+    if (scrollRef) return;
     const el = barRef.current;
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < 640));
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [scrollRef]);
 
   const options: { id: string; label: string; count?: number }[] = [
     { id: 'all', label: '全部', count: facets?.all },
@@ -149,9 +151,9 @@ export function WorkspaceFilterBar({ workspace, registered, facets, onChange }: 
   }
   options.push({ id: 'unassigned', label: '未关联', count: facets?.unassigned });
 
-  const collapsible = narrow && options.length > 5;
+  const collapsible = !scrollRef && narrow && options.length > 5;
   return <div ref={barRef} className="development-workspace-filter-wrap">
-    <div className={'development-workspace-chips' + (expanded || !narrow ? ' is-wrapped' : ' is-scrollable')}
+    <div ref={scrollRef} className={'development-workspace-chips' + (!scrollRef && (expanded || !narrow) ? ' is-wrapped' : ' is-scrollable')}
       role="group" aria-label="按工作空间筛选">
       {options.map(item => {
         const selected = workspace === item.id;
@@ -159,7 +161,7 @@ export function WorkspaceFilterBar({ workspace, registered, facets, onChange }: 
           className={'development-workspace-chip' + (selected ? ' is-selected' : '')}
           onClick={() => onChange(item.id)}>
           <span>{item.label}</span>
-          {item.count !== undefined && <span className="development-workspace-chip-count" aria-hidden="true">{item.count}</span>}
+          {(scrollRef || item.count !== undefined) && <span className="development-workspace-chip-count" aria-hidden="true">{item.count ?? '–'}</span>}
         </button>;
       })}
     </div>

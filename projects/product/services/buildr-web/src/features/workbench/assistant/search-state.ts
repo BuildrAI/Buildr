@@ -10,6 +10,11 @@ export function goalQuery(previous: GoalSearch, query: string | null, workspace:
   return { query, filters: previous.filters ?? { status: 'all', workspace } };
 }
 
+// Only normal browsing follows the outer workspace. A compact picker is still a filter.
+export function taskSearchScope(query: string | null, selected: string, browsing?: string | null) {
+  return query === null && !selected ? browsing ?? '' : selected;
+}
+
 // Match the ordinary history search's first six whitespace-separated literal terms.
 export function taskTerms(text: string) {
   return text.trim().slice(0, 200).split(/\s+/).filter(Boolean).slice(0, 6);
