@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Event, Job } from '../domain/assistant.ts';
 
-export type CloseoutBatch = {source:string;quote:string;targets:{goal:string;title:string;tasks:string[]}[];retained:string[]};
+export type CloseoutBatch = {manager?:string;source:string;quote:string;targets:{goal:string;title:string;tasks:string[]}[];retained:string[]};
 // Only unfinished batches need an index. The final notice is the durable result.
 export function collectCloseouts(db:DatabaseSync, append:(db:DatabaseSync,event:Partial<Event>&{text:string})=>unknown) {
   for(const row of db.prepare('SELECT body FROM pending_closeouts').all()) {
@@ -20,7 +20,7 @@ export function collectCloseouts(db:DatabaseSync, append:(db:DatabaseSync,event:
     });
     if(results.includes(undefined))continue;
     const lines=[...results,...batch.retained];
-    append(db,{id:`closeout:${batch.source}`,role:'notice',visible:true,confirmation:true,quoteId:batch.source,quote:batch.quote,
+    append(db,{id:`closeout:${batch.source}`,role:'notice',visible:!batch.manager,confirmation:!batch.manager,task:batch.manager,quoteId:batch.source,quote:batch.quote,
       text:`本次核对 ${lines.length} 个目标：${lines.join('；')}。`});
     db.prepare('DELETE FROM pending_closeouts WHERE source=?').run(batch.source);
   }

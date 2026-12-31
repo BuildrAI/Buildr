@@ -1,3 +1,4 @@
+import { systemPromptDigest } from '../domain/system-prompt.ts';
 import { sessionCache } from '../domain/cache-usage.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { attachmentLimits } from '../domain/attachment-intake.ts';
@@ -1201,7 +1202,15 @@ export class ConversationApplication {
     if (waitingQuestions && modelQuotaFailure(account, offering, Date.parse(this.options.now()))) return undefined;
     return { account, model, offering };
   }
-  private prepare(record: StoredConversation, raw: SendDraft, answerMaterials: string[] = [], prompt = this.options.connections.currentSystemPrompt()): { preview: SendPreview; modelChanged: boolean; text: string; images: ExecutorImage[]; draft: SendDraft;configuration?:string;modelLeaseConfiguration?:string;needsCompression:boolean;fullText:string;participationSegments:ParticipationMatch[]; replacement?: () => ReturnType<ConversationApplication['prepare']> } {
+  private scopePrompt(record: StoredConversation) {
+    const base = this.options.connections.currentSystemPrompt();
+    const instructions = record.hostScope?.systemInstructions;
+    if (!instructions) return base;
+    const text = [base?.enabled && base.text, instructions].filter(Boolean).join('\n\n');
+    return {...defaultSystemPrompt, ...base, enabled:true, text, revision:systemPromptDigest({enabled:true,text})};
+  }
+
+  private prepare(record: StoredConversation, raw: SendDraft, answerMaterials: string[] = [], prompt = this.scopePrompt(record)): { preview: SendPreview; modelChanged: boolean; text: string; images: ExecutorImage[]; draft: SendDraft;configuration?:string;modelLeaseConfiguration?:string;needsCompression:boolean;fullText:string;participationSegments:ParticipationMatch[]; replacement?: () => ReturnType<ConversationApplication['prepare']> } {
     this.options.connections.assertProgramAvailable(raw.connectionId);
     let input = this.draft(raw); expected(record.view.revision, input.expectedRevision);
     const waitingQuestions = input.waitingHandoff ? waitingHandoffQuestions(record, input) : undefined;
@@ -1537,7 +1546,7 @@ export class ConversationApplication {
       if (record.view.run?.id !== repeated.runId) fail('agent_request_already_accepted', '该请求已受理，请读取其原有历史。', 409);
       return { run: structuredClone(record.view.run), conversation: this.view(record) };
     }
-    const prompt = this.options.connections.currentSystemPrompt();
+    const prompt = this.scopePrompt(record);
     const prepared = this.prepare(record, raw, answerMaterials, prompt);
     // Freeze the *pre-submission* range. Native resume happens after the new
     // request is persisted; preparing from the live view would duplicate it.

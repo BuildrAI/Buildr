@@ -1,3 +1,4 @@
+import { botWorkspaceName } from './application/bot-workspace.ts';
 import {botCapacity, scheduledPort} from './application/bot-capacity.ts';
 import { botInstances } from './application/bot-instances.ts';
 import { botInstancesHttp } from './interfaces/bot-instances.ts';
@@ -34,7 +35,7 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
         tasks,
         projects: workspace.readProjectRegistryRecord,
       }) });
-      const makeGoals = (root: () => string) => createDevelopmentWorkbench(root, ({ workspaceId, taskId }) => {
+      const makeGoals = (root: () => string, bot?:string) => createDevelopmentWorkbench(root, ({ workspaceId, taskId }) => {
         const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
         const { record } = tasks.inspect(source.rootPath, taskId);
         return { workspaceName: source.workspace.workspace.name, title: record.title, status: record.status };
@@ -60,6 +61,10 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
             seen.set(id, name);
           }
         }
+        if (bot) {
+          if (seen.has(bot)) throw Error("助手与工作空间身份冲突。");
+          seen.set(bot,botWorkspaceName);
+        }
         return Array.from(seen, ([id, name]) => ({ id, name }));
       });
       const development = makeGoals(dataRoot);
@@ -73,8 +78,10 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
       const limit = botCapacity();
       const connectBot = async () => scheduledPort(await connect(), limit);
       const bots = botInstances(dataRoot,(root,id)=>{
-        const goals = makeGoals(root);
-        return { goals, assistant:createBotV2(id,root,goals,options[0],connectBot,options[2],options[3]) };
+        const goals = makeGoals(root,id);
+        return { goals, assistant:createBotV2(id,root,goals,() => [...options[0](),id],connectBot,
+          () => ({...options[2](),[id]:botWorkspaceName}),
+          () => ({...options[3](),[id]:'仅处理通用调研、助手目标管理和回执汇总，不能代查其他工作空间。'})) };
       });
       return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: { ...application,bots } }, contributions: {
         http: [createWorkbenchHttpContribution(application), developmentWorkbenchHttp(development), botInstancesHttp(bots)],

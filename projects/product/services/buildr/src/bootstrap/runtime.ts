@@ -1,3 +1,4 @@
+import { botPolicy } from '../modules/workbench/application/bot-workspace.ts';
 import { retireLegacyAgentData } from '../modules/installation/infrastructure/retire-legacy-agent-data.ts';
 import { publishPackageResources, ensurePackageResources, observeSharedResourcePublication } from '../infrastructure/product-resources/shared-resources.ts';
 import { AGENT_ASSETS_SOURCE_MODULE } from '../modules/agent-assets/source/module.ts';
@@ -81,7 +82,10 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
   registry.install(createPublicationModule(runtime));
   registry.install(AGENT_ASSETS_SOURCE_MODULE);
   registry.install(createChangeModule(runtime));
-  registry.install(createAgentServiceModule({ readLocalInstance: readLocalBuildrWebInstance, readProductIdentity: readCurrentProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile, excludedActivityConversations: () => registry.provide(WORKBENCH_APPLICATION).bots.bindings().map((b: { scope: string; conversation: string }) => ({ workspaceId: b.scope, id: b.conversation })), ...(options.agentRuntime ? { runtime: options.agentRuntime } : {}) }));
+  registry.install(createAgentServiceModule({ botWorkspace: id => {
+    const rootPath = registry.provide(WORKBENCH_APPLICATION).bots.workspace(id);
+    return rootPath ? {rootPath, systemInstructions:botPolicy} : undefined;
+  }, readLocalInstance: readLocalBuildrWebInstance, readProductIdentity: readCurrentProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile, excludedActivityConversations: () => registry.provide(WORKBENCH_APPLICATION).bots.bindings().map((b: { scope: string; conversation: string }) => ({ workspaceId: b.scope, id: b.conversation })), ...(options.agentRuntime ? { runtime: options.agentRuntime } : {}) }));
   registry.install(createCodeModule({generateModel: input => registry.provide(AGENT_SERVICE_APPLICATION).generate(input)}));
   registry.install(createConnectionSkillsModule({ readProductIdentity: readProfileProductIdentity, resolveWebProfile: webProfileContract.resolveWebProfile }));
   registry.install(SERVICE_RUNTIME_MODULE);

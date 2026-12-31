@@ -1,4 +1,3 @@
-import { runTemporary } from './bot-temporary.ts';
 import { assistantCore } from './assistant.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { answerBatch } from './assistant-reply.ts';
@@ -34,9 +33,11 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   let draining = false;
   // Explicit stepping is also used by offline verification. Capture the roster
   // before planning so callers can observe a queued action before dispatch.
-  async function temporaryStep() {
-    if (temporary.inbox().events.length)
-      await runTemporary(instance, temporary, goals, await core.ready(), scopes, lifetime.signal);
+  function retireLegacy() {
+    const {stamp,events} = temporary.inbox();
+    for (const event of events) temporary.batch(stamp,[event],true,()=>[],{
+      role:'notice',visible:true,quoteId:event.id,text:'旧版盘点未确认结果，未自动重放。请核对历史后再决定是否接续。',
+    });
   }
   async function step() {
     if (running) {
@@ -51,7 +52,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         await answerBatch(answer, goals, await ready(true), names(), descriptions());
       if (decision.inbox().events.length)
         await decideBatch(decision, goals, await ready(true), app.restore, control, names(), descriptions());
-      await temporaryStep();
+      retireLegacy();
     };
     const canStart = startSlots(roster);
     const work = [cycle()];
@@ -177,7 +178,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
             wakeLane(decision);
           } else syncJobs();
         }
-        if (store === decision) { wakeTemporary(); syncJobs(); }
+        if (store === decision) { syncJobs(); }
         if (next) {
           if (next.id === first.id && next.control) later(key, 1500, wake);
           else dirty.add(key);
@@ -315,6 +316,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           changed();
           if (latest.phase === 'queued' || latest.phase === 'checking') dirty.add(id);
           if (decision.inbox().events[0]?.control) wakeLane(decision);
+          if (latest.management?.submitted && !job.management?.submitted) syncJobs();
           if (oldPhase !== latest.phase || latest.phase === 'delivered') syncJobs(latest.goal);
         }
         if (
@@ -329,15 +331,6 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       },
       wake,
     );
-  }
-  function wakeTemporary() {
-    if (!running || !temporary.inbox().events.length) return;
-    launch('temporary', async () => {
-      await temporaryStep();
-      changed();
-      syncJobs();
-      if (temporary.inbox().events.length) dirty.add('temporary');
-    }, wakeTemporary);
   }
   // The last sibling to settle may not be the leader that starts the review.
   function syncJobsForDeadline(goal: string) {
@@ -370,7 +363,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     if (!running) return;
     wakeLane(answer);
     wakeLane(decision);
-    wakeTemporary();
+    retireLegacy();
     syncJobs();
   }
   return {

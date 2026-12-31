@@ -1,3 +1,4 @@
+import { botWorkspace } from './bot-workspace.ts';
 import { lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { workTaskError, workTaskId } from './development-workbench.ts';
@@ -53,6 +54,7 @@ export function botInstances(dataRoot: () => string, build: (root: () => string,
   }
   return {
     list,
+    workspace(id:string) { return list().includes(id) ? botWorkspace(locate(id)) : undefined; },
     discussions(ids: string[]) {
       const entries: Record<string, {id:string; title:string}[]> = {};
       for (const id of ids) {

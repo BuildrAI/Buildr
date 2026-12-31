@@ -173,7 +173,7 @@ export function buildMainDispatchPrompt(input: {
 
 export function buildFollowDispatchPrompt(input: {
   instruction: string;
-  verdict: 'follow' | 'review' | 'reroute';
+  verdict: 'follow' | 'review' | 'reroute' | 'add';
   review: boolean;
   finish: boolean;
   workspaceName?: string;

@@ -19,11 +19,18 @@ export async function requestGeneration(
   models: { generate: Generate },
   request: Parameters<Generate>[0],
   receipt?: Binding,
+  lookup = false,
 ) {
   const raw = await models.generate(request);
   const answer = request.conversationId === `assistant:answer:${request.runId}`;
   return {
     raw,
+    lookupReply():Answer|undefined {
+      if (!lookup || request.conversationId!==`assistant:decision:${request.runId}` || receipt) return;
+      const data=JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));
+      const text=data?.lookupAnswer;
+      if (typeof text==='string' && text.trim() && text.length<=8000 && Object.keys(data).length===1) return issue(text.trim());
+    },
     receiptReply(kind: 'result' | 'milestone'): Answer | undefined {
       // Only the V2 receipt caller supplies this host-side binding. Never accept
       // a text argument here or issue a permit from the public chat history.

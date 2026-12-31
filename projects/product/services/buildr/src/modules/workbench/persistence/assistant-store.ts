@@ -138,7 +138,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         for (const row of rows.iterate(previous.through)) {
           through = Math.max(through, Number(row.seq));
           const event = decode<Event>(row);
-          if (event.role === 'assistant' || (event.role === 'notice' && event.visible && !event.confirmation &&
+          if ((event.role === 'assistant' && event.visible !== false) || (event.role === 'notice' && event.visible && !event.confirmation &&
               !(event.confirmation === undefined && /^已完成并归档 \d+ 个执行会话，历史保留。$/.test(event.text))))
             return { through, latest: Number(row.seq) };
         }
@@ -462,7 +462,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           .map((row) => ({ ...decode<Event>(row), seq: Number(row.seq),
             ...(row.pending ? { processing: true } : {}) }));
         return {
-          messages,
+          messages: messages.filter(m=>m.role!=='assistant' || m.visible!==false),
           earlier: rows.length > 100,
           jobs: jobs(db).map(job => ({
             ...job,
@@ -531,6 +531,14 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       return use(false, (db) =>
         ids.map((id) => decode<Event>(db.prepare('SELECT body FROM messages WHERE id=?').get(id)!)),
       );
+    },
+    managementResult(source:string, task:string) {
+      return use(false,db=>{
+        const row=db.prepare('SELECT body FROM messages WHERE id=?').get(`closeout:${source}`);
+        if (!row) return;
+        const event=decode<Event>(row);
+        if (event.task===task && event.quoteId===source && event.role==='notice') return event.text;
+      });
     },
     restoreResult(message: string, goal: string, text: string, confirmation: boolean) {
       use(true, db => append(db, { id: `restore:${message}`, role: 'notice', visible: true, confirmation, goal, text, quoteId: message }));
@@ -755,6 +763,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       background?: ReadonlySet<string>,
       reported: ExecutionReceipt[] = [],
       onlyUnreported = false,
+      management?: CloseoutBatch,
     ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
@@ -778,8 +787,15 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           if (reported.some(r => db.prepare('SELECT 1 FROM assistant_reports WHERE task=? AND conversation=? AND run=?')
             .get(r.task, r.conversation, r.run))) return false;
         }
+        const source = observed[0]?.lifecycle?.id;
+        const grouped = source && db.prepare("SELECT 1 FROM pending_closeouts WHERE source=? AND json_extract(body,'$.manager') IS NOT NULL").get(source);
+        if (grouped) note = {...note,visible:false};
         checkAnswer(note);
         beforeSave?.();
+        if (management) {
+          requireThat(management.manager === note.task && observed.length>0 && observed.every(j=>j.management?.source===management.source && !j.management.submitted),'管理请求已变化。',409);
+          db.prepare('INSERT INTO pending_closeouts VALUES(?,?)').run(management.source,JSON.stringify(management));
+        }
         for (const job of updates) save(db, job);
         if (note.text) {
           // Do not commit a job's feedback pointer if the corresponding result was not inserted.

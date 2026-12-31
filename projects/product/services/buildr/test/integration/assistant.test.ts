@@ -476,7 +476,7 @@ test('目标跟进最多自动补办两次，用户验收状态不由交付推�
   assert.equal(calls.length, 3);
   assert.deepEqual(calls.map(call => call.permissionMode), ['full-access', 'full-access', 'full-access']);
   assert.match(calls[0]!.text, /加载该工作空间的规则、技能等上下文，起始目录不是文件操作边界/);
-  assert.match(calls[0]!.text, /用户授权和实际执行权限内可跨仓库、跨工作空间操作/);
+  assert.match(calls[0]!.text, /其他工作空间的查看、调查、分析、总结或修改必须分别交给对应现场任务/);
   assert.doesNotMatch(calls[0]!.text, /仅在当前工作空间|仅做本空间|仅限当前空间/);
   for (const call of calls.slice(1)) {
     assert.doesNotMatch(call.text, /加载该工作空间的规则、技能等上下文/);

@@ -132,6 +132,7 @@ export type Job = {
   lastReport?: { run: string; messageId: string };
   // Task-only delivery is not a goal verdict. Older records stored the reply inline.
   taskDelivery?: { run: string; feedback?: string };
+  management?: {count:number;source:string; request:string; rows:{id:string;title:string;revision:number;tasks:{id:string;version:number;run?:string}[]}[]; submitted?:boolean};
   waitingFor?: string;
   runRequests?: string[];
   priorRequest?: string;
