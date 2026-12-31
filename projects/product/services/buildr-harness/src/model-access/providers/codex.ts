@@ -66,7 +66,27 @@ class CodexRuntime implements ModelProviderRuntime {
         const data = record(await response.json()), limits = record(data.rate_limit), windows = [record(limits.primary_window), record(limits.secondary_window)];
         const reported = windows.flatMap((window,index) => typeof window.used_percent === 'number' && window.used_percent >= 0 && window.used_percent <= 100 ? [{ id:index===0?'primary':'secondary',label:window.limit_window_seconds===604800?'每周窗口':window.limit_window_seconds===86400?'每日窗口':index===0?'主要窗口':'次要窗口',limitWindowSeconds:typeof window.limit_window_seconds==='number'?window.limit_window_seconds:undefined,remaining: 100 - window.used_percent, reset: typeof window.reset_at === 'number' ? window.reset_at : undefined }] : []);
         const tightest = [...reported].sort((a, b) => a.remaining - b.remaining)[0];
-        if (tightest) quota = { available: true, planLabel:string(data.plan_type), windows:reported.map(window=>({id:window.id,label:window.label,remainingPercent:window.remaining,limitWindowSeconds:window.limitWindowSeconds,...(window.reset?{resetsAt:new Date(window.reset*1000).toISOString()}:{})})), observedAt: new Date().toISOString(), remainingPercent: tightest.remaining, ...(tightest.reset ? { resetsAt: new Date(tightest.reset * 1000).toISOString() } : {}), summary: 'ChatGPT 套餐上游报告额度' };
+        const credits = record(data.credits);
+        const balance = typeof credits.balance === 'number' ? String(credits.balance) : string(credits.balance);
+        const hasBalance = balance !== undefined && /^-?\d+(?:\.\d+)?$/.test(balance) && Number.isFinite(Number(balance));
+        const usageAllowed = typeof limits.allowed === 'boolean' ? limits.allowed
+          : typeof limits.limit_reached === 'boolean' ? !limits.limit_reached : undefined;
+        if (tightest || hasBalance || usageAllowed !== undefined) {
+          quota = {
+            available: true, planLabel: string(data.plan_type), observedAt: new Date().toISOString(),
+            summary: 'ChatGPT 上游报告额度',
+            ...(usageAllowed !== undefined ? { usageAllowed } : {}),
+            ...(hasBalance ? { balances: [{ currency: 'Credits', total: balance }] } : {}),
+            ...(tightest ? {
+              remainingPercent: tightest.remaining,
+              ...(tightest.reset ? { resetsAt: new Date(tightest.reset * 1000).toISOString() } : {}),
+              windows: reported.map(({ id, label, remaining, limitWindowSeconds, reset }) => ({
+                id, label, remainingPercent: remaining, limitWindowSeconds,
+                ...(reset ? { resetsAt: new Date(reset * 1000).toISOString() } : {}),
+              })),
+            } : {}),
+          };
+        }
       } else await response.body?.cancel();
     } catch { /* Quota observation cannot invalidate an otherwise usable source. */ }
     return quota;

@@ -64,6 +64,8 @@ export interface ModelQuotaObservation {
   observedAt: string;
   available: boolean;
   summary?: string;
+  /** Provider admission is independent of the included plan window. */
+  usageAllowed?: boolean;
   remainingPercent?: number;
   resetsAt?: string;
   planLabel?: string;

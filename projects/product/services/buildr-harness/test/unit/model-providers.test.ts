@@ -627,3 +627,30 @@ test('cached Astra capabilities upgrade once without changing account identity o
   assert.notEqual(model.accountRevision,'old');
   assert.equal(load().accountRevision,model.accountRevision);
 });
+
+test('Codex admission follows upstream permission independently of plan windows and wallet balance', async () => {
+  for (const [limits, balance, denied] of [
+    [{ allowed: true, limit_reached: false }, '73523.9786200000', false],
+    [{ allowed: false }, '42', true],
+    [{ limit_reached: true }, 0, true],
+    [{}, null, false],
+  ] as const) {
+    const runtime = await createCodexModelProvider({owner: {
+      inspect: async () => ({status:'ready'}), identity: async () => 'account-a',
+      async request(path) {
+        return Response.json(path === '/wham/usage'
+          ? {rate_limit:{...limits, primary_window:{used_percent:100, limit_window_seconds:604800}}, credits:{balance}}
+          : {models:[{slug:'model'}]});
+      },
+    }}).open({accountId:'native-codex',configRoot:'unused',environment:{}});
+    try {
+      const {quota} = await runtime.inspect();
+      assert.equal(quota?.windows?.[0]?.remainingPercent, 0);
+      assert.equal(quota?.remainingPercent, 0);
+      assert.deepEqual(quota?.balances, balance === null ? undefined : [{currency:'Credits',total:String(balance)}]);
+      for (const provider of ['native-codex', 'codex']) {
+        assert.equal(modelQuotaFailure({provider,label:'ChatGPT',quota})?.code, denied ? 'model_quota_exhausted' : undefined);
+      }
+    } finally { await runtime.close(); }
+  }
+});
