@@ -27,6 +27,7 @@ export function executionLog(root:string,generation:string,limit=2*1024*1024):Ex
    if(!ready)prepare();
    const row:Record<string,unknown>={schemaVersion:1,time:new Date().toISOString(),pid:process.pid,generation:token(generation),event:token(event.event)};
    if(!row.event)return;
+   if(row.event==='restricted-stream-rejected')row.eventType=token(event.eventType);
    for(const key of ['provider','requestId','conversationId','workspaceId','runId','participantId','contextId','executionId','controlId','ownerGeneration','reason','phase','lockName','code','signal','status','runtimeDigest','previousGeneration'] as const){const value=token(event[key]);if(value!==undefined)row[key]=value;}
    for(const key of ['childPid','exitCode','attempt','previousPid','lockHolderPid','lockHolderThreadId','runningTools','unknownTools','durationMs','cpuMs','persistenceMs','prepareMs','lockWaitMs','sqliteWriteMs','snapshotMs','publicationMs','entryCount','httpStatus','upstreamHttpStatus','toolResultCount'] as const){const value=event[key];if(typeof value==='number'&&Number.isSafeInteger(value))row[key]=value;}
    for(const key of ['accepted','stopRequested','resourcesReleased','confirmed','expected'] as const)if(typeof event[key]==='boolean')row[key]=event[key];

@@ -1053,6 +1053,9 @@ export class ModelAccessApplication {
       }
       const source = binding.textOnly ? restrictedResponse(upstream, this.providers.get(account.provider)?.transportMetadata,
         {
+          rejected: (eventType, reason, durationMs) => this.options.diagnostics?.({
+            event: 'restricted-stream-rejected', ...diagnostic, requestId, eventType, reason, durationMs,
+          }),
           firstText() { if (timings) timings.providerFirstTextMs ??= Math.round(performance.now() - sent); },
           completed(tokens) {
             completed?.();

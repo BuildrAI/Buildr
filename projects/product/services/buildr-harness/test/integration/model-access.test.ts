@@ -943,3 +943,28 @@ test('Codex discussion keeps its gateway when plan runs out and stops at the ove
     assert.equal(calls, 2);
   } finally { await access.close(); await rm(root,{recursive:true,force:true}); }
 });
+
+test('受限流拒绝写入可关联的私有时间记录，不保存事件原值和正文', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'buildr-rejection-'));
+  const { executionLog } = await import('../../src/storage/execution-log.ts');
+  const access = createModelAccess({root, diagnostics:executionLog(root,'fixture'), providers:[provider(async () =>
+    frames([{type:'response.privateToken',delta:'privateBody'}]), 'responses')]});
+  t.after(async () => { await access.close(); await rm(root,{recursive:true,force:true}); });
+  const account = await checkEnabled(access, (await access.accounts.add({provider:'fixture'})).id);
+  const lease = await access.leases.create({accountId:account.id,modelId:model.id,agentId:'codex',conversationId:'restricted',runId:'one',textOnly:true});
+  try {
+    const response = await fetch(lease.baseUrl+'/responses', {method:'POST', headers:{Authorization:'Bearer '+lease.apiKey,'Content-Type':'application/json'},
+      body:JSON.stringify({model:lease.model,stream:true,input:[]})});
+    assert.doesNotMatch(await response.text(), /privateBody/);
+  } catch (error) { assert.ok(error instanceof TypeError); }
+  const raw = await readFile(join(root,'diagnostics',`lifecycle-${process.pid}-fixture.jsonl`),'utf8');
+  assert.doesNotMatch(raw,/privateToken|privateBody/);
+  assert.ok(!raw.includes(lease.apiKey));
+  const rows = raw.trim().split('\n').map(line=>JSON.parse(line));
+  const rejected = rows.filter(row=>row.event==='restricted-stream-rejected');
+  assert.equal(rejected.length,1);
+  const [row] = rejected;
+  assert.equal(row.eventType,'unknown'); assert.equal(row.reason,'event-type');
+  assert.ok(Number.isFinite(Date.parse(row.time)) && row.durationMs >= 0 && row.requestId);
+  assert.ok(rows.some(r=>r.requestId===row.requestId && r.code==='model_restricted_output'));
+});

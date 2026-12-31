@@ -139,6 +139,35 @@ test('受限文本流丢弃 Codex 元数据，保留后续正文，未知事件�
   await assert.rejects(source([...meta, {type:'response.output_item.done',item:{type:'function_call'}}]), /只接受文本/);
 });
 
+test('受限拒绝只观测固定分类，区分事件和最终输出，诊断异常不改变拦截', async () => {
+  const rows: unknown[] = [];
+  const observe = { firstText(){}, completed(){}, rejected(type:string, reason:string, ms:number) {
+    assert.ok(Number.isSafeInteger(ms) && ms >= 0);
+    rows.push([type, reason]); throw Error('sink');
+  } };
+  const headers = {'content-type':'text/event-stream'};
+  const reject = (data:string) => restrictedResponse(new Response(data,{headers}), [], observe).text();
+  const message = {type:'message',role:'assistant',content:[]};
+  for (const [event, reason, label] of [
+    [{type:'ping'}, 'event-type', 'ping'],
+    [{type:'response.privateToken'}, 'event-type', 'unknown'],
+    [{type:'response.output_item.added'}, 'event-missing-item', 'response.output_item.added'],
+    [{type:'response.output_item.done',item:{type:'function_call'}}, 'event-item-type', 'response.output_item.done'],
+    ...[[{...message, role:'user'},'message-role'],[{...message,content:null},'message-content'],
+      [{...message,content:[{type:'privateToken'}]},'part-type']].map(([item,reason]) =>
+      [{type:'response.completed',response:{output:[item]}},`output-${reason}`,'response.completed']),
+  ]) {
+    await assert.rejects(reject(`data: ${JSON.stringify(event)}\n\n`), /只接受文本/);
+    assert.deepEqual(rows.splice(0), [[label,reason]]);
+  }
+  assert.throws(() => restrictedResponse(new Response(null), [], observe), /只接受文本/);
+  assert.throws(() => restrictedResponse(new Response('privateToken'), [], observe), /只接受文本/);
+  await assert.rejects(reject('data: privateToken\n\n'), SyntaxError);
+  await assert.rejects(reject('data: privateToken'), /只接受文本/);
+  await assert.rejects(reject('x'.repeat(8*1024*1024+1)), /只接受文本/);
+  assert.deepEqual(rows, ['missing-body','content-type','invalid-json','trailing-frame','buffer-limit'].map(r=>['none',r]));
+});
+
 import { openRestrictedSession } from '../../src/restricted-session.ts';
 test('受限轮次的观察、精确中断、追加绑定和关闭不跨角色', async () => {
   const session = openRestrictedSession('bot','decision', new AbortController().signal);
