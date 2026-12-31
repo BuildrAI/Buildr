@@ -18,6 +18,7 @@ export type Message = {
   attachments?: { name: string; mimeType: string; size?: number }[];
   executionQuote?: string;
   processing?: boolean;
+  answered?: boolean;
   quote?: string;
   quoteId?: string;
   discussionHandoff?: {

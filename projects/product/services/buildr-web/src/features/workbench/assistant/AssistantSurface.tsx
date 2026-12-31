@@ -21,6 +21,7 @@ import { checkReceipt, queued } from './outbox';
 import { useOutbox } from './useOutbox';
 import { observeRead, outage } from './recovery';
 import { AssistantReply, ReadingPreview, type Preview } from './AssistantReply';
+import { DiscussionSummary } from './AssistantDocuments';
 import { copyDraftFile, pastedDraftFile } from './draft-clipboard';
 import { useNewOutput, useWindowFocus, windowFocused, readTail } from './useNewOutput';
 import { BubbleActions, copiedBubble } from './BubbleActions';
@@ -632,8 +633,8 @@ function Assistant({
   );
   const unread = readingTail !== undefined && events.some(e => e.seq > readingTail && alertsReader(e));
   const [continuing, resume] = useState(saved.continuing);
-  async function showDiscussion(message: string) {
-    const item = { title: '讨论末轮原文' };
+  async function showDiscussion(message: string, title: string) {
+    const item = { title };
     showReading({ message, item });
     const { signal } = previewRequest.current = new AbortController();
     try {
@@ -1240,20 +1241,7 @@ function Assistant({
                       )}
                     </span> : event.text}
                   </div>
-                  {event.role === 'user' && event.discussionHandoff && (
-                    <section className="bot-discussion-summary" aria-label="深度讨论摘要">
-                      <small>深度讨论摘要{event.discussionHandoff.truncated && ' · 仅依据部分讨论内容'}</small>
-                      {event.discussionHandoff.summary ? <>
-                        <p><strong>背景</strong>{event.discussionHandoff.summary.background}</p>
-                        <p><strong>方案</strong>{event.discussionHandoff.summary.plan}</p>
-                      </> : <p><strong>讨论主题</strong>{event.discussionHandoff.title}</p>}
-                      {event.discussionHandoff.hasPreview && (
-                        <button type="button" onClick={() => void showDiscussion(event.id)}>
-                          预览讨论方案 <span>末轮原文 ›</span>
-                        </button>
-                      )}
-                    </section>
-                  )}
+                  {event.discussionHandoff && <DiscussionSummary event={event} open={showDiscussion} />}
                   {event.attachments?.length ? (
                     <MessageAttachments messageId={event.id} attachments={event.attachments} />
                   ) : (

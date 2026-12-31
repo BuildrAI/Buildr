@@ -490,6 +490,9 @@
   border: 1px solid #e1e6eb;
   padding: 10px 14px;
 }
+.bot-message.user:has(> .bot-discussion-summary) {
+  width: 100%;
+}
 .bot-discussion-summary {
   border-top: 1px solid #cddfd6;
   margin-top: 10px;
@@ -499,30 +502,46 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.bot-discussion-summary small, .bot-discussion-summary button span {
+.bot-discussion-summary small {
   font-size: var(--font-size-secondary);
   color: #506e60;
 }
-.bot-discussion-summary p { margin: 5px 0 0; }
-.bot-discussion-summary strong { color: #294e3f; margin-right: .65em; }
-.bot-discussion-summary button {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 3px 12px;
-  width: 100%;
-  margin: 10px 0 -4px;
-  padding: 8px 0 4px;
-  border: none;
-  border-top: 1px solid #cddfd6;
-  background: transparent;
-  color: #146247;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
+.bot-summary-body {
+  display: grid;
+  gap: 5px;
+  margin-top: 5px;
+  overflow: clip;
 }
-.bot-discussion-summary button:hover { text-decoration: underline; }
+.bot-summary-body p { margin: 0; }
+.bot-discussion-summary strong { color: #294e3f; margin-right: .65em; }
+.bot-summary-body[aria-busy="true"] {
+  height: calc(4lh + 5px);
+}
+.bot-summary-body[aria-busy="true"] p {
+  display: flex;
+  align-items: baseline;
+}
+.bot-summary-body p span {
+  flex: 1;
+  align-self: center;
+  display: grid;
+  gap: calc(1lh - .65em);
+}
+.bot-summary-body p span::before, .bot-summary-body p span::after {
+  content: '';
+  height: .65em;
+  border-radius: 4px;
+  background: #d9eae1;
+}
+.bot-summary-body p span::after { width: 62%; }
+.bot-summary-body p:last-child span::after { width: 78%; }
+@media (prefers-reduced-motion: no-preference) {
+  .bot-summary-body {
+    interpolate-size: allow-keywords;
+    transition: height 200ms ease-out, opacity 160ms ease-out;
+  }
+  .bot-summary-body[aria-busy="true"] { opacity: .8; }
+}
 .bot-handoff {
   display: flex;
   flex-wrap: wrap;

@@ -5034,7 +5034,11 @@ test('深度讨论：用户原话与摘要分离，末轮原文独立于模型�
   controls.chat = JSON.stringify({text, needsDecision:true, discussionSummary:{...summary, preview:'虚构'}});
   const handoff = request('handoff', '按讨论的方案实施。');
   await app.discuss(handoff);
-  assert.equal(app.view().messages[0]?.discussionHandoff?.hasPreview, true);
+  const pending = app.view().messages.find(m => m.id === handoff.id);
+  assert.equal(pending?.processing, true);
+  assert.ok(!pending?.answered);
+  assert.deepEqual(pending?.discussionHandoff, {title:'专注阅读设计', truncated:true, hasPreview:true});
+  assert.equal(app.discussionPreview(handoff.id).markdown, preview);
   assert.throws(() => app.discussionPreview('missing'), /未找到/);
   await steps(4);
   assert.match(prompts[0]!, /深度讨论交接.*直接简短回应.*discussionSummary/);
@@ -5042,6 +5046,8 @@ test('深度讨论：用户原话与摘要分离，末轮原文独立于模型�
   const messages = open().view().messages;
   const user = messages.find(m => m.id === handoff.id);
   assert.equal(user?.text, handoff.text);
+  assert.equal(user?.answered, true);
+  assert.equal(user?.seq, pending?.seq);
   assert.deepEqual(user?.discussionHandoff, {title:'专注阅读设计', truncated:true, summary, hasPreview:true});
   assert.doesNotMatch(JSON.stringify(messages), /仅在预览可见|隐藏内容/);
   assert.equal(open().discussionPreview(handoff.id).markdown, preview);
