@@ -91,21 +91,32 @@ test('默认快速时仍可切回标准，闪电与档位提示跟随实际选�
   const tiers = [{id:'default'}, {id:'priority'}];
   const standard = nextServiceTier(tiers, undefined, 'priority');
   assert.equal(standard, 'default');
-  const html = renderPicker({accelerated:isAcceleratedTier(tiers,standard,'priority'),tierLabel:'标准服务'});
+  const html = renderPicker({summaryLabel:'GPT-5',accelerated:isAcceleratedTier(tiers,standard,'priority'),tierLabel:'标准服务'});
   assert.doesNotMatch(html, /ac-tier-mark/);
   assert.match(html, /title="GPT-5 · 标准服务 · 标准"/);
-  assert.equal(isAcceleratedTier(tiers,nextServiceTier(tiers,standard,'priority'),'priority'),true);
+  const fast = nextServiceTier(tiers,standard,'priority');
+  assert.match(renderPicker({summaryLabel:'GPT-5',accelerated:isAcceleratedTier(tiers,fast,'priority')}), /ac-tier-mark/);
 });
 
-test('输入框只展示模型，保留完整悬停信息', () => {
+test('输入框在模型简称左侧显示加速标记，保留完整悬停信息', () => {
   const html = renderPicker({
     modelLabel: 'ChatGPT / team/GPT-5', summaryLabel: 'team/GPT-5',
     harness: { selected: 'codex', options: () => [{ id: 'codex', label: 'Codex' }] },
   });
   assert.match(html, /title="ChatGPT \/ team\/GPT-5 · Codex · Fast · 标准"/);
-  assert.match(html, />team\/GPT-5</);
+  assert.match(html, /ac-tier-mark.*class="ac-model-label">team\/GPT-5</);
   assert.doesNotMatch(html, />Codex<|ac-harness-label/);
-  assert.doesNotMatch(html, /ac-tier-mark|ac-model-effort|>ChatGPT/);
+  assert.doesNotMatch(html, /ac-model-effort|>ChatGPT/);
+});
+
+test('输入框没有可切换的服务档位时不显示加速标记', async () => {
+  const { isAcceleratedTier } = await import('../../src/lib/model-picker.ts');
+  const html = renderPicker({
+    summaryLabel: 'GPT-5', tierSwitchable: false,
+    accelerated: isAcceleratedTier([{id:'default'}], 'default', 'default'),
+    tierLabel: '标准服务',
+  });
+  assert.doesNotMatch(html, /ac-tier-mark/);
 });
 
 test('普通与任务底栏在缺报时仍显示上下文，仅高水位窗口警示', async () => {

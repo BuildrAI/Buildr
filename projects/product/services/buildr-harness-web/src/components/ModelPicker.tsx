@@ -139,7 +139,7 @@ export function ModelPicker({onOpen,harness,selectedKey,modelLabel,summaryLabel,
   return <Popover rootClassName="ac-panel-popup ac-model-popover" trigger="click" placement={popupPlacement} align={popupAlign} destroyOnHidden open={open&&!unavailable} onOpenChange={next=>{if(next&&!unavailable)onOpen?.();setOpen(next&&!unavailable);if(!next){setModelListOpen(false);setQuery('');}}} content={controls}>
     <Button ref={trigger} id={id} type="text" size="small" className={compact?'execution-model-trigger':'ac-model-trigger'} aria-label={compact?'选择执行模型':'模型与推理强度'} aria-haspopup="dialog" aria-expanded={open&&!unavailable}
       title={modelLabel+(harnessLabel?` · ${harnessLabel}`:'')+(tierLabel?` · ${tierLabel}`:'')+(reasoning.options.length?` · ${reasoning.label}${reasoning.inherited?'（默认）':''}`:'')} disabled={unavailable}>
-      {!compact&&!summaryLabel&&accelerated&&<ThunderboltFilled className="ac-tier-mark" aria-hidden="true"/>}
+      {!compact&&accelerated&&<ThunderboltFilled className="ac-tier-mark" aria-hidden="true"/>}
       {!compact&&<span className="ac-model-label">{summaryLabel || modelLabel}</span>}
       {!compact&&!summaryLabel&&harnessLabel&&<span className="ac-harness-label">{harnessLabel}</span>}
       {!compact&&!summaryLabel&&reasoning.options.length>0&&<span className="ac-model-effort">{reasoning.label}</span>}
