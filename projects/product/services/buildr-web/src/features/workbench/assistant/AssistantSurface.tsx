@@ -1642,6 +1642,7 @@ function Assistant({
             <div
               ref={onThreadSlotChange}
               className="bot-task-thread-slot"
+              data-task-execution={detailJob?.conversation && !detailJob.discussion ? true : undefined}
               data-discussion-history={detailJob?.discussion?.handedOff ? true : undefined}
               hidden={!detailJob?.conversation}
             />

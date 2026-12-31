@@ -311,6 +311,9 @@
   min-height: 0;
   overflow: hidden;
 }
+.bot-task-thread-slot[data-task-execution] .ac-turn-prompt-content:not(.is-expanded) {
+  max-height: min(5em, 26vh);
+}
 .bot-task-thread-slot > .ac-conversation-split,
 .bot-task-thread-slot > .bot-task-thread-fallback {
   flex: 1;
@@ -1304,6 +1307,7 @@ button.bot-quote {
   }
 }
 .bubble-row {margin-bottom:14px;min-width:0}
+.bot-chat-content > .bot-feed > div > .bubble-row:last-child { margin-bottom: 0; }
 .bubble-row .bot-message {margin-bottom:0;overflow-wrap:anywhere}
 .bubble-actions {display:flex;align-items:center;gap:3px;min-height:27px;margin:2px 5px 0;color:#75877f;font-size:var(--font-size-secondary)}
 .bubble-actions button {display:inline-flex;align-items:center;justify-content:center;gap:5px;background:none;border:none;color:inherit;cursor:pointer;border-radius:6px;padding:4px 6px;font:inherit}
@@ -1428,6 +1432,9 @@ button.bot-quote {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.bot-chat-content > .bot-activity-strip:has(> [role='status']:empty) {
+  flex-basis: 0;
 }
 .bot-activity-strip > [role='status'] {
   flex: 1;
