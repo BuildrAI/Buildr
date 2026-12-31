@@ -3,7 +3,7 @@ import {useReloadField, useReloadView} from '../lib/reload-view';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {useLocation, useNavigate, type Location} from 'react-router-dom';
 import {Button, Dropdown, type MenuProps} from 'antd';
-import {CalendarOutlined, DownOutlined, CheckOutlined, AimOutlined, CheckSquareOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
+import {CalendarOutlined, AppstoreOutlined, DownOutlined, CheckOutlined, AimOutlined, CheckSquareOutlined, ApartmentOutlined, CloseOutlined, CodeOutlined, FolderOpenOutlined, PlusOutlined} from '@ant-design/icons';
 import {WorkspacePanelIcon} from '../../../buildr-harness-web/src/shell';
 import {ResizablePanels} from '../components/ResizablePanels';
 import {useAgentConversations} from '../features/harness-ui/AgentConversationsContext';
@@ -26,12 +26,13 @@ const tools = {
 type Mode = 'agent' | 'workbench' | 'workspace';
 type HeaderLayout = {mode: Mode; onModeChange(mode: Mode): void};
 
-export function DevelopmentHarnessShell({header, management, about, agentMenuItems, workspaceEntry, workspaceControl, children, conversation, workspaceId, workspaceOnly = false}: {
+export function DevelopmentHarnessShell({header, management, about, agentMenuItems, onManage, leaveManagement, workspaceControl, children, conversation, workspaceId, workspaceOnly = false}: {
   about?: ReactNode;
   agentMenuItems?: MenuProps['items'];
   workspaceControl?: ReactNode;
-  workspaceEntry?: ReactNode;
-  management?: (mode: Mode) => ReactNode;
+  onManage(): void;
+  leaveManagement(): void;
+  management?: ReactNode;
   header: (layout: HeaderLayout) => ReactNode;
   children: (visible: boolean) => ReactNode;
   conversation: (headerAction: ReactNode) => ReactNode;
@@ -53,7 +54,12 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
   }, [management, shared]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settings = shared && settingsOpen;
-  const covered = settings || !!management;
+  const covered = settings;
+  const pageOpen = plansOpen || !!management;
+  const leavePage = () => {
+    setPlansOpen(false);
+    if (management) leaveManagement();
+  };
   const agent = !workspaceOnly && context.open && context.full;
   const legacyPage = location.pathname === '/development-workbench';
   const workspaceLocation = useRef<Location | null>(null);
@@ -133,7 +139,7 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
   // The inactive mode's layout belongs to this tab, not to the current panel or a new deep link.
   const [sidebarOpen, rememberSidebar] = useReloadField<boolean>('workbench:sidebar', !shared);
   const selectMode = (mode: Mode) => {
-    setPlansOpen(false);
+    leavePage();
     if (!workspaceOnly) {
       if (agent === (mode === 'agent')) return;
       if (agent) {
@@ -221,7 +227,7 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
     selectable: true, selectedKeys: [agent ? 'agent' : 'workbench'],
     items: [...(['agent', 'workbench'] as const).map(key => ({
       key, label: key === 'agent' ? '智能体' : '工作台',
-      icon: (key === 'agent') === agent ? <CheckOutlined/> : <span/>,
+      icon: (key === 'agent') === agent ? <CheckOutlined aria-hidden /> : <span/>,
       onClick: () => selectMode(key),
     })), ...(agent && agentMenuItems?.length ? [{type: 'divider' as const}, ...agentMenuItems] : [])],
   }}>
@@ -233,16 +239,20 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
     <AssistantWorkArea.Provider value={shared ? {
       navigation: {
         settings: settingsTarget, about, onSettingsChange: setSettingsOpen,
-        sidebar: sidebarTarget, toggle: toggleTarget, covered, modeMenu, workspaceEntry,
+        sidebar: sidebarTarget, toggle: toggleTarget, covered, modeMenu, workspaceEntry: null,
         page: {
-          active: plansOpen,
-          leave: () => setPlansOpen(false),
-          renderEntry: (expanded, closeOverlay) => (
+          active: pageOpen,
+          leave: leavePage,
+          renderEntry: (expanded, closeOverlay) => (<>
+            <button type="button" className="product-workspaces" aria-label="工作空间" title="工作空间" aria-pressed={!!management}
+              onClick={() => { setPlansOpen(false); onManage(); closeOverlay(); }}>
+              <AppstoreOutlined/>{expanded && <span>工作空间</span>}
+            </button>
             <button type="button" className="product-plans" aria-label="计划" title="计划" aria-pressed={plansOpen}
-              onClick={() => { setPlansOpen(true); closeOverlay(); }}>
+              onClick={() => { leaveManagement(); setPlansOpen(true); closeOverlay(); }}>
               <CalendarOutlined/>{expanded && <span>计划</span>}
             </button>
-          ),
+          </>),
         },
         reservedWidth: agent ? (open ? workMinimum : 0) : (context.open ? context.width : 0) + 52,
         workbenchExpanded, setWorkbenchExpanded,
@@ -307,27 +317,27 @@ export function DevelopmentHarnessShell({header, management, about, agentMenuIte
       }}})}>{cards}</AgentLauncher>}
     <div className="development-assistant-slot" ref={setTarget} hidden={!assistantTab}/>
     <div className="development-engineering-content" hidden={!showEngineering}>
-      <WorkEnvironmentVisibleContext.Provider value={showEngineering && !covered && !plansOpen}>{children(showEngineering && !covered && !plansOpen)}</WorkEnvironmentVisibleContext.Provider>
+      <WorkEnvironmentVisibleContext.Provider value={showEngineering && !covered && !pageOpen}>{children(showEngineering && !covered && !pageOpen)}</WorkEnvironmentVisibleContext.Provider>
     </div>
   </section>;
   const mode = workspaceOnly ? (legacyPage ? 'workbench' : 'workspace') : (agent ? 'agent' : 'workbench');
   return <div className={'development-work-environment-shell app-shell' + (agent ? ' is-workbench' : ' is-workspace')
-    + (workspaceOnly ? ' is-workspace-only' : '') + (agent && open ? ' has-workbench-tools' : '') + (shared ? ' has-product-navigation' : '') + (settings ? ' is-settings-page' : '') + (management ? ' is-managing' : '')
+    + (workspaceOnly ? ' is-workspace-only' : '') + (agent && open ? ' has-workbench-tools' : '') + (shared ? ' has-product-navigation' : '') + (settings ? ' is-settings-page' : '')
     + (agent && open && activeAssistant ? ' has-assistant-split' : '') + (!context.open ? ' is-conversation-collapsed' : '') + (context.side === 'left' ? ' is-conversation-left' : '')}
     style={{'--development-conversation-width': `${context.width}px`} as CSSProperties}>
     {shared && <div className="development-settings-page" ref={setSettingsTarget} />}
     {header({mode, onModeChange: selectMode})}
     {shared && <>
       <div className="development-sidebar-toggle" ref={setToggleTarget} hidden={covered}/>
-      <div className="development-sidebar" ref={setSidebarTarget} hidden={!!management} inert={covered}/>
+      <div className="development-sidebar" ref={setSidebarTarget} inert={covered}/>
     </>}
-    <div className="development-shell-body" hidden={!!management || plansOpen} inert={covered || plansOpen}>
+    <div className="development-shell-body" hidden={pageOpen} inert={covered || pageOpen}>
       <ResizablePanels className="work-area-split" fluid={agent && shared} first={chat} second={workArea} firstHidden={workspaceOnly} secondHidden={!open}
         minFirst={minChat} minSecond={workMinimum} initialRatio={activeAssistant ? ASSISTANT_DEFAULT_RATIO : 0.52}
         storageKey={activeAssistant?.ratioKey ?? 'buildr.work-area.ratio'}
         separatorLabel={activeAssistant ? '调整助手与工作区宽度' : '调整对话与工作区宽度'}/>
     </div>
     {plansOpen && !covered && <PlansPage/>}
-    {management?.(mode)}
+    {!covered && management}
   </div>;
 }

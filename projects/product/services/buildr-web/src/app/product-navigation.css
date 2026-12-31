@@ -50,7 +50,6 @@
   }
 }
 .has-product-navigation > .development-settings-page { grid-area: 1 / 1 / -1 / -1; z-index: 1; }
-.has-product-navigation > .workspace-manager { grid-area: 2 / 1 / -1 / -1; }
 .has-product-navigation.is-settings-page > .development-topbar,
 .has-product-navigation > [hidden] { display: none !important; }
 .has-product-navigation > .development-sidebar-toggle {
@@ -67,7 +66,7 @@
   gap: 6px;
   padding-inline: var(--window-tools) 8px;
 }
-.app-shell.has-product-navigation.is-workbench:not(.is-managing) > .development-topbar {
+.app-shell.has-product-navigation.is-workbench > .development-topbar {
   grid-column: 1 / 2;
   position: absolute;
   inset: 0;
@@ -80,12 +79,12 @@
 .has-product-navigation.is-workbench > .development-topbar .preview-identity:not(.hidden) { display: flex; padding-inline: 3px; }
 /* A later native drag rectangle wins over an earlier no-drag rectangle
    regardless of z-index. Start the chat header AFTER the window tools. */
-.app-shell.has-product-navigation.is-workbench:not(.is-managing) > .development-topbar:has(~ .development-sidebar .ac-product-navigation:is([data-expanded=false], [data-floating=true])) {
+.app-shell.has-product-navigation.is-workbench > .development-topbar:has(~ .development-sidebar .ac-product-navigation:is([data-expanded=false], [data-floating=true])) {
   padding: 0;
   width: max(var(--nav-rail), var(--window-tools));
   background: var(--soft-surface);
 }
-.has-product-navigation.is-workbench:not(.is-managing) > .development-topbar:has(~ .development-sidebar .ac-product-navigation:is([data-expanded=false], [data-floating=true])) > * { display: none; }
+.has-product-navigation.is-workbench > .development-topbar:has(~ .development-sidebar .ac-product-navigation:is([data-expanded=false], [data-floating=true])) > * { display: none; }
 .has-product-navigation.is-workbench .development-conversation-slot { container: conversation / inline-size; }
 .has-product-navigation.is-workbench .development-conversation-slot :is(.bot-bar:not(.bot-workbench-header), .ac-conversation-view > .ac-thread-header) {
   margin-inline-start: 0;
@@ -104,7 +103,6 @@
 .has-product-navigation.is-workbench .development-engineering-region > .harness-workspace-bar { height: 44px; box-sizing: border-box; }
 .has-product-navigation > .development-topbar[data-native-titlebar=mac] ~ .development-shell-body :is(.bot-bar, .ac-thread-header, .harness-workspace-bar) { -webkit-app-region: drag; }
 .has-product-navigation .development-shell-body :is(.bot-bar, .ac-thread-header, .harness-workspace-bar) :is(button, a, input, [role=button], [role=tab], .ac-thread-heading) { -webkit-app-region: no-drag; }
-.has-product-navigation.is-managing > .development-topbar { padding-inline-start: var(--window-inset); }
 
 .ac-product-navigation {
   display: flex;
@@ -165,7 +163,7 @@
   flex-direction: column;
   gap: 3px;
 }
-.ac-product-navigation[data-expanded=false] :is(.ac-new-conversation, .product-plans, footer .ant-btn, footer .ac-quota-entry) {
+.ac-product-navigation[data-expanded=false] :is(.ac-new-conversation, .product-workspaces, .product-plans, footer .ant-btn, footer .ac-quota-entry) {
   width: 38px;
   height: 36px;
   padding: 0;
@@ -197,7 +195,7 @@
   gap: 1px;
   outline-offset: -2px;
 }
-.ac-product-navigation > .product-plans[aria-pressed=true],
+.ac-product-navigation > :is(.product-workspaces, .product-plans)[aria-pressed=true],
 .ac-product-navigation .bot-shortcuts button[aria-pressed=true] { color: var(--soft-primary); background: var(--soft-primary-bg, #e3eee9); }
 .bot-shortcuts .bot-directory-dot { position: absolute; top: 1px; right: 1px; width: 6px; height: 6px; }
 .bot-shortcuts .bot-directory-dot[data-pending=true] { background: #c57614; }
@@ -218,9 +216,4 @@
   .has-product-navigation.is-workspace > .development-topbar .topbar-identity > span { min-width: 0; }
   .has-product-navigation.is-workspace > .development-topbar .topbar-actions { gap: 0; }
   .has-product-navigation .development-shell-body { min-width: 0; }
-}
-
-/* A narrow work region cannot use the desktop catalog's viewport column count. */
-.has-product-navigation .development-engineering-region .workspace-grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
 }

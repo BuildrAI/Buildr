@@ -561,10 +561,10 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
       <WorkspaceReadCacheProvider scopeKey={workspaceId || 'global'}>
       <WorkbenchPreferencesProvider workspaceId={workspaceId}>
       <DevelopmentHarnessShell about={<section aria-label="安装信息"><h2>Buildr</h2><InstallationInfo/></section>}
-        agentMenuItems={[...returnItems, ...exitItems]} workspaceEntry={<button type="button" className="product-workspaces" onClick={() => setManagementPage('list')}>
-        <AppstoreOutlined/><span>工作空间</span>
-      </button>} management={managementOpen ? mode => <WorkspaceManager mode={mode} directAdd={managementPage === 'add'}
-        onLeave={() => setManagementPage(undefined)} onSaved={workspaceSettingsSaved} /> : undefined}
+        agentMenuItems={[...returnItems, ...exitItems]}
+        onManage={() => setManagementPage('list')} leaveManagement={() => setManagementPage(undefined)}
+        management={managementOpen && <WorkspaceManager directAdd={managementPage === 'add'}
+          onLeave={() => setManagementPage(undefined)} onSaved={workspaceSettingsSaved} />}
         workspaceControl={<WorkspaceSwitcher local workspaceName={workspaceLabel} workspaceMenuItems={workspaceMenuItems} />} workspaceOnly={cindyEmbed} workspaceId={workspaceId} conversation={headerAction => <ConversationWorkspace headerAction={headerAction} defaultWorkspaceId={workspaceId} workspaces={[{id:'@default',name:'默认工作空间',rootPath:''},...registry.flatMap(entry => entry.workspace ? [{id:entry.workspace.id,name:entry.workspace.name,rootPath:entry.rootPath}] : [])]} />}
         header={({mode, onModeChange}) => <AppShellHeader managing={managementOpen} primaryNavigation="rail" developmentTopbar modeNavigation={
           embeddedNavigation && <nav className="development-mode-navigation" aria-label={cindyEmbed ? '主导航' : '产品模式'}>

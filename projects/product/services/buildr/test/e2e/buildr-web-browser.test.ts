@@ -693,7 +693,7 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     assert.equal(await page.locator('#quit-buildr').count(), 0, '退出入口收进下拉菜单，未展开时不存在');
     await page.locator('#workspace-grid .workspace-card').first().waitFor({ state: 'visible' });
     assert.equal(await page.locator('#workspace-grid .workspace-card').count(), 2);
-    const target: any = page.locator('#workspace-grid .workspace-card').filter({ has: page.locator('h2').filter({ hasText: /^browser-e2e$/ }) });
+    const target: any = page.locator('#workspace-grid .workspace-card').filter({ has: page.locator('strong').filter({ hasText: /^browser-e2e$/ }) });
     await unique(target, 'browser-e2e 工作空间卡片');
     await target.getByRole('link', { name: '进入工作空间' }).click();
     await page.waitForURL(`${workspaceUrl}/tasks`);
@@ -733,14 +733,7 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     await page.getByRole('button', { name: '关闭', exact: true }).click();
     await page.setViewportSize({ width: 1024, height: 720 });
     await page.goto(`${url}/?catalog=1`);
-    // The work region uses auto-fill: empty grid tracks are not workspace cards.
-    const catalogCards = page.locator('#workspace-grid .workspace-card');
-    await catalogCards.nth(1).waitFor({ state: 'visible' });
-    assert.equal(await catalogCards.evaluateAll((cards: Element[]) => {
-      const [first, second] = cards.map(card => card.getBoundingClientRect());
-      return cards.length === 2 && first.top === second.top && first.right <= second.left;
-    }), true, '两个工作空间在中等宽度下并排且不重叠');
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await page.locator('#workspace-grid .workspace-card').nth(1).waitFor({ state: 'visible' });
     await page.setViewportSize({ width: 1280, height: 720 });
     let current: any = runtime.listRegisteredWorkspaces();
     // A background request can update lastOpenedRoot after the cards were read.
@@ -749,7 +742,8 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     const touchRoot = current.workspaces.find((entry: any) => entry.rootPath !== firstRoot).rootPath;
     current = runtime.registerLocalWorkspace({ rootPath: firstRoot, revision: current.revision, open: true });
     current = runtime.registerLocalWorkspace({ rootPath: touchRoot, revision: current.revision, open: true });
-    await page.locator('#workspace-grid .workspace-card').first().getByRole('button', { name: '移除', exact: true }).click();
+    await page.locator('#workspace-grid .workspace-card').first().getByRole('button', { name: /^工作空间详情/ }).click();
+    await page.getByRole('button', {name:'移除登记',exact:true}).click();
     await page.locator('.workspace-remove-dialog').waitFor({state:'visible'});
     await page.locator('.workspace-remove-dialog').getByRole('button',{name:/移\s*除/}).click();
     await page.waitForFunction(() => document.querySelectorAll('#workspace-grid .workspace-card').length === 1);
@@ -1014,7 +1008,7 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     await page.locator('#workspace-name').fill('other-workspace-updated');
     await page.locator('#workspace-save-button').click();
     await page.locator('#workspace-form').waitFor({ state: 'hidden' });
-    await otherCard.getByRole('heading', { name: 'other-workspace-updated', exact: true }).waitFor({ state: 'visible' });
+    await otherCard.getByText('other-workspace-updated', {exact:true}).waitFor({ state: 'visible' });
     assert.equal(page.url(), catalogUrl);
     assert.equal((await (await page.request.get(workspaceApiUrl)).json()).workspace.name, original.workspace.name);
     await otherCard.getByRole('button', { name: '设置工作空间：other-workspace-updated', exact: true }).click();

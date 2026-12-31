@@ -67,23 +67,24 @@ export function ProgressionSettings({ workspaceId, drafts, disabled, setSaving, 
       if (mounted.current) setSaving(false);
     }
   }
-  return <form id="workspace-progression-form" onSubmit={save}>
+  return <form id="workspace-progression-form" className="plans-form" onSubmit={save}>
     {error && <Alert type="error" showIcon message={error} action={<Button size="small" onClick={() => setRetry(i => i + 1)}>重新读取</Button>} />}
     {!current ? !error && <Skeleton active /> : <>
       <h3>默认推进目标</h3>
-      <p>{current.boundary}</p>
-      <div className="workspace-progression-base">
+      <small>{current.boundary}</small>
+      <div className="plan-summary workspace-progression-base">
         <strong>基础推进要求</strong> <Tag>内置</Tag>
         {current.baseRequirements.map(item => <div key={item}><CheckOutlined />{item}</div>)}
       </div>
-      <label htmlFor="workspace-supplement">工作空间补充要求</label>
+      <label>工作空间补充要求
       <Input.TextArea id="workspace-supplement" value={text} disabled={disabled} maxLength={2000}
         autoSize={{ minRows: 5, maxRows: 12 }} placeholder="例如：关键流程变更需在本地验证真实业务场景。"
         onChange={e => edit(e.target.value, draft?.revision ?? current.revision)} />
-      <p>补充要求与基础要求一起生效。留空时仅使用基础要求。</p>
+      </label>
+      <small>补充要求与基础要求一起生效。留空时仅使用基础要求。</small>
       {conflict && <Alert type="warning" showIcon message="推进目标已更新，当前输入已保留" description={<>
         <p>最新内容：{current.supplement || '仅使用基础要求'}</p>
-        <div className="workspace-settings-conflict-actions">
+        <div className="plans-footer workspace-settings-conflict-actions">
           <Button size="small" onClick={() => edit(current.supplement, current.revision)}>使用最新内容</Button>
           <Button size="small" onClick={() => edit(text, current.revision)}>保留输入继续编辑</Button>
         </div>
