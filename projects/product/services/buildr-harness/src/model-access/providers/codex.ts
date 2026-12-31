@@ -22,8 +22,9 @@ function serviceTiers(row:ProtocolJson,efforts:ModelOffering['reasoningEfforts']
       ...[...tiers].map(([id,label])=>({id,label:id==='priority'?'快速（用量更高）':label,reasoningEfforts:efforts,defaultReasoningEffort:defaultEffort}))]};
 }
 export interface CodexProviderOptions { owner?: {request(path:string,init?:RequestInit):Promise<Response>;inspect():Promise<import("../../contracts.ts").AccountObservation>;identity():Promise<string>}; clientVersion?: () => Promise<string | undefined> | string | undefined; fetch?: typeof fetch; callbackPort?: number; loginTimeoutMs?: number; }
+// Codex emits keepalive during long generations. Drop the entire transport frame.
+export const codexTransportMetadata = ['codex.response.metadata', 'response.metadata', 'codex.rate_limits', 'keepalive'] as const;
 /** Explicit model-account login. Never reads ~/.codex or the desktop credential store. */
-export const codexTransportMetadata = ['codex.response.metadata', 'response.metadata', 'codex.rate_limits'] as const;
 export function createCodexModelProvider(options: CodexProviderOptions = {}): ModelProvider { return { transportMetadata: codexTransportMetadata, id: options.owner?'native-codex':'codex', ...(options.owner?{connectionId:'codex'}:{singleton:true}), label: 'Codex / ChatGPT', authentication: { type: 'oauth', label: 'ChatGPT 账号' }, group: { id: 'chatgpt', label: 'ChatGPT' }, modeLabel: '订阅', sharing: { kind: 'gateway' }, inference: 'gateway', presentation: { vendorLabel: 'OpenAI', sourceLabel: 'ChatGPT', quotaLabel: 'ChatGPT' }, async open(input) { return new CodexRuntime(new PrivateAccount(input.configRoot), options); } }; }
 class CodexRuntime implements ModelProviderRuntime {
   readonly protocol = 'responses' as const;

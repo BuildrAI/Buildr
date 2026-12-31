@@ -896,7 +896,7 @@ test('同账号的后台复核和汇报不能占满转述、答复名额；连�
   await Promise.all(held);
 });
 
-test('复核占用决策轮时先答复，下一轮优先交办，积压回执仍有进展',async t=>{
+test('复核尚未结束时前台可答复并完成交办，积压回执仍按序推进',async t=>{
   const f=decisionFixture(t), gate=Promise.withResolvers<void>();
   const receipts=Array.from({length:6},(_,i)=>receiptFor(f,i));
   for(const r of receipts)assert.ok(r.collect());
@@ -918,10 +918,8 @@ test('复核占用决策轮时先答复，下一轮优先交办，积压回执�
   await until(()=>checks===1);
   f.app.accept(f.input);
   await until(()=>f.app.view().messages.some(m=>m.id==='answer:'+f.input.id));
-  assert.equal(f.calls.filter(r=>r.restricted?.role==='decision').length,1);
-  assert.equal(checks,1);
-  gate.resolve();
   await until(()=>f.app.view().jobs.some(j=>j.title==='菜单核查'));
+  assert.equal(checks,1);
   const decisions=f.calls.filter(r=>r.restricted?.role==='decision');
   assert.ok(decisions.length>=2);
   assert.ok(!decisions[1]!.prompt.includes('goal_review'));
@@ -2211,7 +2209,7 @@ test('活跃目标没有执行中任务时，答复收到明确的空运行清�
   assert.deepEqual(JSON.parse(f.calls[0]!.prompt.split('\n').at(-1)!).visibleRunningTasks,[]);
 });
 
-test('复核占用决策队列时单独记录会话等待，不混入账号容量和 Harness 时间', async t => {
+test('同通道排队时单独记录会话等待，不混入账号容量和 Harness 时间', async t => {
   const f=decisionFixture(t);
   const abort=new AbortController(), hold=Promise.withResolvers<void>();
   const bound=botSessions(randomUUID(),f.store,abort.signal).bind({...f.port,
@@ -2234,4 +2232,29 @@ test('复核占用决策队列时单独记录会话等待，不混入账号容�
   assert.equal(stages.capacityMs!.samples,1);
   assert.equal(stages.harnessMs!.lastMs,17);
   abort.abort();
+});
+
+test('复核生成截止时间从账号准入后起算，排队不占用模型预算', async t => {
+  const f = decisionFixture(t);
+  const limit = botCapacity();
+  const hold = Promise.withResolvers<void>();
+  const occupied = limit(async () => { await hold.promise; return 'busy'; }, 'receipt');
+  const input = {accountId:'a',agentId:'test',modelId:'m',runId:'r',prompt:'p',
+    conversationId:'assistant:decision:r',signal:new AbortController().signal};
+  const blockers = [occupied(input), occupied(input)];
+  const started = Promise.withResolvers<void>();
+  const port = scheduledPort({...f.port, generate: async request => {
+    started.resolve();
+    return new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason)));
+  }}, limit);
+  const signal = port.reviewSignal!('r', 25);
+  const review = port.generateBackground!({...input, signal});
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(signal.aborted, false);
+  hold.resolve();
+  await Promise.all(blockers);
+  await started.promise;
+  const keepAlive = setTimeout(() => {}, 1000);
+  try { await assert.rejects(review, {name:'TimeoutError'}); }
+  finally { clearTimeout(keepAlive); }
 });

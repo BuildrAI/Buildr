@@ -96,16 +96,30 @@ export function botCapacity() {
 // checkpoint out of the Harness payload and never claim an in-turn steer.
 export function scheduledPort(port: AssistantPort, limit: ReturnType<typeof botCapacity>): AssistantPort {
   let pending: { run: string; claim(): void } | undefined;
-  const submit: Generate = request => {
+  let review: { run: string; timeoutMs: number; controller: AbortController } | undefined;
+  const submit: Generate = async request => {
     if (pending && !request.restricted?.steerRun) {
       if (pending.run !== request.runId) throw Error('生成批次已变化。');
       pending.claim();
       pending = undefined;
     }
-    return port.generate(request);
+    // Queue time is not model time. Only the admitted primary turn starts
+    // the clock. Steers inherit that turn's signal and cannot reset it.
+    if (!review || request.restricted?.steerRun || review.run !== request.runId)
+      return port.generate(request);
+    const { controller, timeoutMs } = review;
+    review = undefined;
+    const timer = setTimeout(() => controller.abort(new DOMException('Review timed out', 'TimeoutError')), timeoutMs);
+    timer.unref();
+    try { return await port.generate(request); }
+    finally { clearTimeout(timer); }
   };
   return {
     ...port,
+    reviewSignal(run, timeoutMs) {
+      review = { run, timeoutMs, controller: new AbortController() };
+      return review.controller.signal;
+    },
     onSubmit(run, claim) { pending = { run, claim }; },
     generate: limit(submit),
     generateBackground: limit(submit, 'receipt'),

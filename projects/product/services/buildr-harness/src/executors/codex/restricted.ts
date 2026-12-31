@@ -1,3 +1,4 @@
+import { observeTurnEnd } from '../../domain/turn-timing.ts';
 import { codexSessionCache, codexSessionWindow } from '../../domain/cache-usage.ts';
 import { bounded, type NativeRpc, type RpcMessage } from '../native-process.ts';
 import type { RestrictedTurn } from '../../contracts.ts';
@@ -113,6 +114,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
     const snapshot = turnSnapshot(input.prompt, input.stablePrefix, s.anchor, input.replay);
     let compacted = false;
     let final = '';
+    let finalAt: number | undefined;
     const pending: RpcMessage[] = [];
     const done = Promise.withResolvers<string>();
     void done.promise.catch(() => {});
@@ -147,12 +149,15 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
         if (p.turn?.status === 'failed' && p.turn.error?.codexErrorInfo === 'contextWindowExceeded')
           done.reject(Error('model_context_window_exceeded'));
         else if (p.turn?.status !== 'completed' || !final.trim()) done.reject(Error('agent_session_no_final'));
-        else done.resolve(final);
+        else {
+          if (input.timings) observeTurnEnd(input.timings, finalAt);
+          done.resolve(final);
+        }
       } else if (!['userMessage', 'agentMessage', 'reasoning', 'contextCompaction'].includes(p.item?.type)) {
         done.reject(Error('agent_session_tool_forbidden'));
       } else if (event.method === 'item/completed' && p.item.type === 'agentMessage' && p.item.phase !== 'commentary') {
         if (typeof p.item.text !== 'string' || Buffer.byteLength(p.item.text) > 256 * 1024) abort();
-        else { final = p.item.text; if (final.trim()) firstText(); }
+        else { finalAt = performance.now(); final = p.item.text; if (final.trim()) firstText(); }
       }
     };
     const remove = rpc.onMessage(observe);

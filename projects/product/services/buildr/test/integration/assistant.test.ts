@@ -4928,8 +4928,8 @@ for (const stage of ['复核', '汇报']) {
       const relay = { ...input('按方案实施'), replyTo: ref };
       app.accept(relay);
       await wait(() => app.view().messages.some(m=>m.id==='answer:'+relay.id));
-      if (stage === '汇报') await wait(() => app.view().jobs[0].phase === 'queued');
-      else assert.equal(app.view().jobs[0].phase,'checking');
+      // The relay can now commit before either background stage returns.
+      await wait(() => app.view().jobs[0].phase === 'queued');
       gate.resolve();
       await wait(() => app.view().jobs[1].phase === 'delivered' && app.view().jobs[0].phase === 'running');
       assert.equal(goal().status, 'active');

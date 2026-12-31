@@ -21,6 +21,7 @@ export type AssistantPort = {
   lifetime?: AbortSignal;
   reusedTurn?: () => boolean;
   draining?: () => boolean;
+  reviewSignal?: (run: string, timeoutMs: number) => AbortSignal;
   onSubmit?: (run: string, claim: () => void) => void;
   subscribe?: AgentOperations['conversations']['subscribe'];
   instance?: string;
@@ -280,6 +281,9 @@ export async function generate(
   // A historical whole-goal review is a single bounded, tool-free turn.
   // Keep ordinary chat, routing and receipt turns on their original deadline.
   const extendedDecision = role === 'decision' && metric === 'check' && !!thread?.receipt && thread.recheck === true;
+  const timeoutMs = extendedDecision ? 240_000 : 90_000;
+  const deadline = role === 'decision' && metric === 'check' && thread?.receipt
+    ? port.reviewSignal?.(runId, timeoutMs) : undefined;
   const text = await requestGeneration(port, {
     ...(port.instance && route.mode === 'restricted'
       ? { restricted: {
@@ -306,7 +310,7 @@ export async function generate(
     runId,
     serviceTier: pick.serviceTier,
     reasoningEffort,
-    signal: AbortSignal.timeout(extendedDecision ? 240_000 : 90_000),
+    signal: deadline ?? AbortSignal.timeout(timeoutMs),
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
   }, port.instance && role === 'decision' && metric === 'check' ? thread?.receipt : undefined, !!port.instance && role==='decision' && thread?.lookup===true);

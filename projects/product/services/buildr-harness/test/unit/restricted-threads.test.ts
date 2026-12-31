@@ -132,7 +132,7 @@ test('受限文本流丢弃 Codex 元数据，保留后续正文，未知事件�
     { headers: { 'content-type': 'text/event-stream' } },
   ), codexTransportMetadata).text();
   const text = {type:'response.output_text.delta',delta:'你好'};
-  const meta = ['codex.response.metadata','response.metadata','codex.rate_limits'].map(type =>
+  const meta = ['codex.response.metadata','response.metadata','codex.rate_limits','keepalive'].map(type =>
     ({type, item:{type:'function_call',name:'private'}}));
   assert.equal(await source([...meta, text]), `data: ${JSON.stringify(text)}\n\n`);
   await assert.rejects(source([...meta, {type:'response.unknown'}, text]), /只接受文本/);
@@ -286,4 +286,25 @@ test('append only skips the preceding exchange after a matching completed native
   assert.equal(turnSnapshot(prompt,prefix,anchor,{...replay,previous:'c'.repeat(64)}).prompt,prior+'current-B');
   assert.equal(turnSnapshot(prompt.replace('directory','different'),prefix,anchor,replay).prompt,'different\n\n'+prior+'current-B');
   assert.equal(turnSnapshot(prompt,prefix,anchor,{...replay,start:prompt.length}).prompt,prior+'current-B');
+});
+
+import { observeStream } from '../../src/domain/turn-timing.ts';
+test('原生结束计时仅关联最后一条流，迟到的旧完成事件不冒充当前回传', async t => {
+  const f = fixture();
+  t.after(async () => { await f.sessions.close(); });
+  const first = f.generate('decision','r1');
+  await tick();
+  const old = observeStream(f.timings);
+  observeStream(f.timings);
+  old();
+  f.finish();
+  await first;
+  assert.equal(f.timings.gatewayToTurnMs, undefined);
+  assert.ok(f.timings.finalToTurnMs! >= 0);
+  const second = f.generate('decision','r2');
+  await tick();
+  observeStream(f.timings)();
+  f.finish();
+  await second;
+  assert.ok(f.timings.gatewayToTurnMs! >= f.timings.finalToTurnMs!);
 });

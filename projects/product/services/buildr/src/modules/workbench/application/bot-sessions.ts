@@ -28,6 +28,9 @@ export function planningPort(port: AssistantPort): AssistantPort {
 type Generate = AssistantPort['generate'];
 export function botSessions(instance: string, decisions: AssistantStore, signal: AbortSignal) {
   const decide = decisionLoop(instance, decisions, signal);
+  // Receipts have their own native visibility and never steer user decisions.
+  // Each lane remains FIFO and both still pass through shared account capacity.
+  const check = decisionLoop(instance, decisions, signal);
   const answer = openRestrictedSession(instance, 'answer', signal);
   const overlap = openRestrictedSession(instance, 'answer', signal);
   const report = openRestrictedSession(instance, 'answer', signal);
@@ -67,7 +70,7 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
             .slice(0, 32),
       };
       if (request.conversationId.startsWith('assistant:decision:'))
-        return decide({ request: bound, start, batch, canSteer, review: currentReview, budget, scope, join });
+        return (background ? check : decide)({ request: bound, start, batch, canSteer, review: currentReview, budget, scope, join });
       if (!request.restricted) return start(bound);
       const session = background ? report : secondary ? overlap : answer;
       const prior = tails.get(session);

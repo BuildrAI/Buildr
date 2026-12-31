@@ -16,7 +16,6 @@ export function decisionLoop(instance: string, store: AssistantStore, signal: Ab
   const combine = receiptBatches(session);
   const queue: Entry[] = [];
   let running = false;
-  let preferRelay = true;
 
   async function run(event: Entry) {
     const { request, start, batch, canSteer, review } = event;
@@ -113,13 +112,11 @@ export function decisionLoop(instance: string, store: AssistantStore, signal: Ab
     running = true;
     try {
       while (queue.length) {
-        const preferred = queue.findIndex((e) => !!e.batch === preferRelay);
-        const [event] = queue.splice(Math.max(0, preferred), 1);
-        preferRelay = !event!.batch;
+        const event = queue.shift()!;
         try {
-          event!.resolve(await run(event!));
+          event.resolve(await run(event));
         } catch (error) {
-          event!.reject(error);
+          event.reject(error);
         }
       }
     } finally {

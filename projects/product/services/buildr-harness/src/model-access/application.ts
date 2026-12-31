@@ -1,3 +1,4 @@
+import { observeStream } from '../domain/turn-timing.ts';
 import { withoutTools, restrictedResponse } from './restricted-responses.ts';
 import { openAIBaseModelId, openAIModelOffering } from './providers/openai-api-models.ts';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -52,7 +53,7 @@ type GenerationInput = ModelLeaseInput & { imageDataUrl?: string; imageDataUrls?
 type TurnTimings = import('../contracts.ts').TurnTimings;
 interface LeaseRecord {
   usage?: { run: string; record: (value: unknown) => void };
-  sample?: { run: string; start: number; timings: TurnTimings };
+  sample?: { sampled?: boolean; run: string; start: number; timings: TurnTimings };
   view: ModelGatewayLease; input: ModelLeaseInput; tokenHash: string; requests: Map<AbortController,string>; toolSignatures?: Map<string,string>; cancelledRun?:string; streamFailure?:{code:string;message:string;runId:string} }
 
 /** Owns metadata and local routes. Upstream credentials stay inside provider runtimes. */
@@ -1008,9 +1009,10 @@ export class ModelAccessApplication {
       // Consume at most one sample. A late stream retains its original target.
       const sample = lease.sample?.run === binding.runId ? lease.sample : undefined;
       const usage = lease.usage?.run === binding.runId ? lease.usage : undefined;
-      const timings = sample?.timings;
-      if (sample) {
-        delete lease.sample;
+      const completed = binding.textOnly && sample ? observeStream(sample.timings) : undefined;
+      const timings = sample?.sampled ? undefined : sample?.timings;
+      if (sample && !sample.sampled) {
+        sample.sampled = true;
         sample.timings.gatewayArrivalMs = Math.round(arrived - sample.start);
       }
       const runtime = await this.runtime(account.id), opaque = this.opaque(await this.encryptionKey(),lease.view.identity);
@@ -1053,6 +1055,7 @@ export class ModelAccessApplication {
         {
           firstText() { if (timings) timings.providerFirstTextMs ??= Math.round(performance.now() - sent); },
           completed(tokens) {
+            completed?.();
             if (timings) timings.gatewayMs ??= Math.round(performance.now() - arrived);
             usage?.record(tokens);
           },
