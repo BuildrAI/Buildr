@@ -1,3 +1,4 @@
+import { createCodexModelProvider } from "../../src/model-access/providers/codex.ts";
 import { createHash } from 'node:crypto';
 import { antigravityModelVariant } from '../../src/domain/antigravity-model.ts';
 import { createCustomModelProvider } from '../../src/model-access/providers/custom.ts';
@@ -896,4 +897,46 @@ test('同一受限租约按轮观测首个上游请求，不把空白、推理�
   assert.ok(a.timings.providerFirstTextMs! >= a.timings.providerReturnMs!);
   assert.equal(b.timings.providerFirstTextMs, undefined);
   assert.deepEqual(a.timings, saved);
+});
+
+test('Codex discussion keeps its gateway when plan runs out and stops at the overage cap', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'buildr-codex-overage-'));
+  let allowed = true, capped = false, calls = 0;
+  const source = createCodexModelProvider({owner:{
+    inspect: async () => ({status:'ready'}), identity: async () => 'codex:fixture',
+    async request(path) {
+      if (path.startsWith('/codex/models')) return Response.json({models:[{slug:model.id}]});
+      if (path === '/wham/usage') return Response.json({
+        rate_limit:{allowed, limit_reached:!allowed, primary_window:{used_percent:allowed ? 99 : 100}},
+        credits:{has_credits:true, unlimited:false, overage_limit_reached:capped, balance:'73515.1851900000'},
+        spend_control:{reached:false},
+      });
+      assert.equal(path, '/codex/responses');
+      calls++;
+      return new Response('data: {"type":"response.completed","response":{"id":"resp_test","status":"completed","output":[]}}\n\n', {headers:{'content-type':'text/event-stream'}});
+    },
+  }});
+  const access = createModelAccess({root,providers:[source]});
+  try {
+    await access.ensureLinked();
+    await checkEnabled(access, source.id);
+    const input = {accountId:source.id, modelId:model.id, agentId:'codex', conversationId:'discussion', runId:'one'};
+    const lease = await access.leases.create(input);
+    const send = async () => {
+      const response = await fetch(lease.baseUrl+'/responses', {method:'POST',
+        headers:{Authorization:'Bearer '+lease.apiKey,'Content-Type':'application/json'},
+        body:JSON.stringify({model:lease.model,input:'test',stream:true})});
+      await response.text();
+      return response.status;
+    };
+    assert.equal(await send(), 200);
+    allowed = false;
+    await access.accounts.check(source.id);
+    assert.equal(await send(), 200);
+    assert.ok(await access.leases.create({...input,conversationId:'new'}));
+    capped = true;
+    await access.accounts.check(source.id);
+    assert.equal(await send(), 429);
+    assert.equal(calls, 2);
+  } finally { await access.close(); await rm(root,{recursive:true,force:true}); }
 });

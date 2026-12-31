@@ -629,9 +629,15 @@ test('cached Astra capabilities upgrade once without changing account identity o
 });
 
 test('Codex admission follows upstream permission independently of plan windows and wallet balance', async () => {
-  for (const [limits, balance, denied] of [
+  for (const [limits, balance, denied, wallet, spendReached] of [
     [{ allowed: true, limit_reached: false }, '73523.9786200000', false],
     [{ allowed: false }, '42', true],
+    [{ allowed: false, limit_reached: true }, '73515.1851900000', false, {has_credits:true, overage_limit_reached:false}, false],
+    [{ allowed: false }, '42', true, {has_credits:true, overage_limit_reached:true}, false],
+    [{ allowed: false }, '42', true, {has_credits:true}, true],
+    [{ allowed: true }, '42', false, {has_credits:true, overage_limit_reached:true}, true],
+    [{ limit_reached: true }, null, false, {unlimited:true}],
+    [{ allowed: false }, '42', true, {has_credits:false}],
     [{ limit_reached: true }, 0, true],
     [{}, null, false],
   ] as const) {
@@ -639,7 +645,7 @@ test('Codex admission follows upstream permission independently of plan windows 
       inspect: async () => ({status:'ready'}), identity: async () => 'account-a',
       async request(path) {
         return Response.json(path === '/wham/usage'
-          ? {rate_limit:{...limits, primary_window:{used_percent:100, limit_window_seconds:604800}}, credits:{balance}}
+          ? {rate_limit:{...limits, primary_window:{used_percent:100, limit_window_seconds:604800}}, credits:{balance,...wallet}, spend_control:{reached:spendReached}}
           : {models:[{slug:'model'}]});
       },
     }}).open({accountId:'native-codex',configRoot:'unused',environment:{}});

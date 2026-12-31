@@ -69,8 +69,12 @@ class CodexRuntime implements ModelProviderRuntime {
         const credits = record(data.credits);
         const balance = typeof credits.balance === 'number' ? String(credits.balance) : string(credits.balance);
         const hasBalance = balance !== undefined && /^-?\d+(?:\.\d+)?$/.test(balance) && Number.isFinite(Number(balance));
-        const usageAllowed = typeof limits.allowed === 'boolean' ? limits.allowed
+        // rate_limit describes the included plan. Paid overage has its own eligibility and caps.
+        const planAllowed = typeof limits.allowed === 'boolean' ? limits.allowed
           : typeof limits.limit_reached === 'boolean' ? !limits.limit_reached : undefined;
+        const canUseCredits = (credits.has_credits === true || credits.unlimited === true)
+          && credits.overage_limit_reached !== true && record(data.spend_control).reached !== true;
+        const usageAllowed = planAllowed === false ? canUseCredits : planAllowed;
         if (tightest || hasBalance || usageAllowed !== undefined) {
           quota = {
             available: true, planLabel: string(data.plan_type), observedAt: new Date().toISOString(),
