@@ -7,6 +7,7 @@ import { realpathSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSyn
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { botSessions } from '../../src/modules/workbench/application/bot-sessions.ts';
 import { createDevelopmentWorkbench } from '../../src/modules/workbench/application/development-workbench.ts';
 import { developmentWorkbenchHttp } from '../../src/modules/workbench/interfaces/development-workbench.ts';
 import { botInstances } from '../../src/modules/workbench/application/bot-instances.ts';
@@ -719,7 +720,8 @@ test('V2 活动可按需附带同一实例的公开状态，旧客户端只收�
 
 import type { AssistantPort, Job } from '../../src/modules/workbench/application/assistant-contract.ts';
 
-function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writeReport = false, assistantSpace = false) {
+function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writeReport = false, assistantSpace = false,
+  answer = '{"text":"我会核对。","needsDecision":true}') {
   const { root } = setup(t), scope = randomUUID(), id = randomUUID();
   const scopes = [...(spaces ? [scope] : []), ...Array.from({length: spaces - 1}, () => randomUUID()), ...(assistantSpace ? [id] : [])];
   const goals = createDevelopmentWorkbench(() => root, undefined, () => realpathSync(root));
@@ -736,7 +738,7 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writ
   const app = createBotV2(id, () => root, goals, () => scopes, async () => scheduledPort({...port,
     async generate(request) {
       calls.push(request);
-      if (request.restricted?.role === 'answer' && !(writeReport && request.prompt.includes('goal_report'))) return '{"text":"我会核对。","needsDecision":true}';
+      if (request.restricted?.role === 'answer' && !(writeReport && request.prompt.includes('goal_report'))) return answer;
       return port.generate(request);
     },
   }, limit), () => Object.fromEntries(scopes.map((s,i) => [s,'空间'+i])));
@@ -2173,4 +2175,63 @@ test('复核只读本轮回执点选的资料，拒绝越界与链接，不重�
   await f.app.step();
   assert.equal(calls,2);
   assert.equal(f.store.get(r.job.id).phase,'delivered');
+});
+
+for (const conflict of ['standalone','new','mixed','control']) test('答复限只读，决策不能扩大范围，纠正后只核查一次：'+conflict, async t => {
+  const f = decisionFixture(t,1,botCapacity(),false,false,
+    JSON.stringify({text:'我会只读核查。',needsDecision:true,promisedWork:true,reviewOnly:true}));
+  const check = {kind:'review',scope:f.scope,title:'核查',expected:'现状',brief:'只读核对菜单'};
+  let attempts = 0;
+  f.port.generate = async req => {
+    const data = JSON.parse(req.prompt.split('\n').at(-1)!);
+    assert.equal(data.reviewOnly,true);
+    if (++attempts === 1) {
+      if (conflict === 'standalone') return JSON.stringify({standalone:1,title:'修改',work:'修改菜单'});
+      if (conflict === 'control') return JSON.stringify({control:{action:'cancel'}, actions:[]});
+      return JSON.stringify({actions:[...(conflict === 'mixed' ? [check] : []),{...check,kind:'new'}]});
+    }
+    assert.match(data.previousFailure,/只读/);
+    return JSON.stringify({actions:[check],instructionIds:[f.input.id]});
+  };
+  f.app.accept(f.input);
+  await f.app.step();
+  assert.equal(f.store.jobs().length,0);
+  assert.equal(f.goals.list().tasks.length,0);
+  await f.app.step();
+  assert.equal(attempts,2);
+  assert.deepEqual(f.store.jobs().map(j=>[j.review,j.phase]),[[true,'queued']]);
+  assert.equal(f.calls.filter(c=>c.restricted?.role==='answer').length,1);
+});
+
+test('活跃目标没有执行中任务时，答复收到明确的空运行清单',async t=>{
+  const f=decisionFixture(t);
+  const goal=f.goals.create({title:'核查',expected:'查证',status:'active',workspaceIds:[f.scope]});
+  f.app.accept({...f.input,goal:goal.id,goalRevision:goal.revision,text:'核查还在跑吗？'});
+  await f.app.step();
+  assert.deepEqual(JSON.parse(f.calls[0]!.prompt.split('\n').at(-1)!).visibleRunningTasks,[]);
+});
+
+test('复核占用决策队列时单独记录会话等待，不混入账号容量和 Harness 时间', async t => {
+  const f=decisionFixture(t);
+  const abort=new AbortController(), hold=Promise.withResolvers<void>();
+  const bound=botSessions(randomUUID(),f.store,abort.signal).bind({...f.port,
+    generate:botCapacity()(async request=>{
+      if(request.runId==='first') await hold.promise;
+      request.onUsage?.({timings:{harnessMs:17}});
+      return 'ok';
+    })});
+  const w=assistantWindows();
+  const send=(runId:string)=>bound.generate({accountId:'a',agentId:'test',modelId:'m',runId,
+    conversationId:'assistant:decision:'+runId,prompt:'p',signal:abort.signal,
+    onUsage:u=>w.record(runId==='first'?'check':'decision',u)});
+  const first=send('first'),second=send('second');
+  await new Promise(resolve=>setTimeout(resolve,35));
+  hold.resolve();
+  await Promise.all([first,second]);
+  const stages=w.diagnostics().decision!.stages;
+  assert.ok(stages.sessionWaitMs!.lastMs>=25);
+  assert.equal(stages.sessionWaitMs!.samples,1);
+  assert.equal(stages.capacityMs!.samples,1);
+  assert.equal(stages.harnessMs!.lastMs,17);
+  abort.abort();
 });

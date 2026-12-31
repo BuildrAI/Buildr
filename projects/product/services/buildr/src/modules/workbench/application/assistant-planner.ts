@@ -431,10 +431,10 @@ async function processWork(
       batch.length === 1 && !later.length && !first.lastError && !first.operation &&
       !input.goal && !input.task && !input.previousTasks && !input.file && !input.files && !input.attachmentIds &&
       !input.replyTo && !input.material && !decision.data.restorable && decision.data.scopes.length > 0;
-    const split = continuous && !input.discussion && !first.operation && !input.goal && !input.task && !input.previousTasks && !input.material && !input.file &&
+    const split = !first.reviewOnly && continuous && !input.discussion && !first.operation && !input.goal && !input.task && !input.previousTasks && !input.material && !input.file &&
       !input.files && !input.replyTo && input.mode === 'auto' && !!input.executor;
     const protocol = split ? '多条 current（含追加）若分别是独立新目标，改用 {"decisions":[{"events":["消息id"],"scope":"空间ID","title":"目标","work":"分工与预期"}]}，逐项覆盖本批所有 id，不能遗漏或重复，也不能据此续办或控制。scope 取自 scopes，按 workspaceNames 对应，不能要求用户提供内部 ID。其他情况用原格式。\n' : '';
-    const quick = continuous && batch.length === 1 && !later.length && input.mode === 'auto' &&
+    const quick = !first.reviewOnly && continuous && batch.length === 1 && !later.length && input.mode === 'auto' &&
       input.executor && input.replyTo && !first.lastError && !first.operation && !input.material && !input.discussion &&
       !input.files && !input.file && !input.attachmentIds && !input.previousTasks && !first.reference?.files.length;
     const management = port.instance && decision.data.scopes.includes(port.instance) && continuous && batch.length === 1 && input.mode === 'auto' && input.executor &&
@@ -488,7 +488,7 @@ async function processWork(
             if (Buffer.byteLength(full + shortcut + data) <= modelBudget(model)) return full + shortcut + data;
           }
           if (!simple) return full + protocol + data;
-          const format = standaloneFormat(decision.data);
+          const format = first.reviewOnly ? '' : standaloneFormat(decision.data);
           const prompt = (decision.revisions.size ? full : initialPlan + '\n' + modelInstructions + transient + (searchable ? lookupRule : '')) + format + '\n' + protocol + data;
           return Buffer.byteLength(prompt) <= modelBudget(model) ? prompt : full + data;
         }),
@@ -516,6 +516,16 @@ async function processWork(
         requireThat(reply && store.batch(stamp,batch,true,()=>[],{...reply,quoteId:first.id,scopes:input.scopes}), '查询答复失效。',409);
         return;
       }
+    }
+    // Host-owned relay metadata can only narrow an action. Validate before
+    // any shortcut, lifecycle, model binding or workbench mutation.
+    if (first.reviewOnly) {
+      requireThat(raw && !raw.standalone && !raw.confirmedGoal && !raw.decisions &&
+        !raw.control && !raw.restore && !raw.closeDiscussion && !raw.lifecycle &&
+        !raw.lifecycles?.length && !raw.holdTasks?.length && (!raw.management || raw.management === 'inspect') &&
+        (!raw.actions || (Array.isArray(raw.actions) && raw.actions.every((action: Action) =>
+          action?.kind === 'review' || (action?.kind === 'continue' && action.task && decision.jobs.get(action.task)?.review)))),
+        '本批只允许只读核查。请用 review 或接续原只读任务，不得安排实施或控制。');
     }
     if (first.operation === 'closeDiscussion' || raw?.closeDiscussion != null) {
       const target = decision.data.discussions?.find(d => d.id === raw?.closeDiscussion);

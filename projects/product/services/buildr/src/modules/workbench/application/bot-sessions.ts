@@ -36,7 +36,7 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
     let scope: string | undefined;
     let join: Parameters<NonNullable<AssistantPort['onJoin']>>[0] | undefined;
     let currentReview: (() => boolean) | undefined;
-    const start: Generate = background ? request => {
+    const submit: Generate = background ? request => {
       requireThat(!currentReview || currentReview(), '待复核工作已变化。', 409);
       return (port.generateBackground ?? port.generate)(request);
     } : port.generate;
@@ -44,6 +44,18 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
     let canSteer = false;
     let budget = 0;
     const generate: Generate = async (request) => {
+      // The per-role queue precedes account capacity. Measure only through
+      // admission, not the time spent generating or waiting for usage.
+      const queued = performance.now();
+      const start: Generate = input => {
+        const observe = input.onUsage;
+        if (!observe) return submit(input);
+        const sessionWaitMs = Math.round(performance.now() - queued);
+        return submit({ ...input, onUsage(usage) {
+          const timings = { ...usage.timings, sessionWaitMs };
+          observe({ ...usage, timings });
+        } });
+      };
       const bound = {
         ...request,
         signal: AbortSignal.any([signal, request.signal]),
