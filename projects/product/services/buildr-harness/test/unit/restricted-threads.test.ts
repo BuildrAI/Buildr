@@ -1,3 +1,4 @@
+import { turnSnapshot } from '../../src/application/turn-snapshot.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { restrictedThreads } from '../../src/executors/codex/restricted.ts';
@@ -269,4 +270,20 @@ test('原生窗口耗尽按当前轮结构化失败上报，不把一般失败�
     f.emit('turn/completed', { turn: { id: 't'+(index+1), status:'failed', error:{codexErrorInfo:info} } });
     await assert.rejects(run, index === 0 ? /model_context_window_exceeded/ : /agent_session_no_final/);
   }
+});
+
+test('append only skips the preceding exchange after a matching completed native turn', () => {
+  const header = 'rules\n\ndirectory\n\n';
+  const prior = 'user-A\n\nanswer-A\n\n';
+  const prompt = header + prior + 'current-B';
+  const prefix = header.length + prior.length;
+  const previous = 'a'.repeat(64);
+  const replay = { current: 'b'.repeat(64), previous, start: header.length };
+  const anchor = turnSnapshot(header+'current-A',header.length,undefined,{current:previous}).next!;
+  assert.equal(turnSnapshot(prompt,prefix,anchor,replay).prompt, 'current-B');
+  assert.equal(turnSnapshot(prompt,prefix,undefined,replay).prompt,prompt);
+  assert.equal(turnSnapshot(prompt,prefix,{...anchor,turns:8},replay).prompt,prompt);
+  assert.equal(turnSnapshot(prompt,prefix,anchor,{...replay,previous:'c'.repeat(64)}).prompt,prior+'current-B');
+  assert.equal(turnSnapshot(prompt.replace('directory','different'),prefix,anchor,replay).prompt,'different\n\n'+prior+'current-B');
+  assert.equal(turnSnapshot(prompt,prefix,anchor,{...replay,start:prompt.length}).prompt,prior+'current-B');
 });

@@ -317,6 +317,9 @@ export type RestrictedTurn = {
   promptCacheKey?: string;
   timings?: TurnTimings;
   stablePrefix?: number;
+  // Opaque host checkpoint. Recovery text can be omitted only on the
+  // very next turn of this same, non-compacted native thread.
+  replay?: { current: string; previous?: string; start?: number };
   onReuse?: (bytes: number) => void;
   key: string; run: string; steerRun?: string; identity: string; model: string;
   prompt: string; effort?: string; tier?: string; signal: AbortSignal;

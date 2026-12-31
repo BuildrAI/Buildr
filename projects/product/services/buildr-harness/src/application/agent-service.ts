@@ -319,7 +319,7 @@ export function createAgentService(options: AgentServiceOptions) {
     dispatchWaitingHandoff: (scope:string,id:string,requestId:string) => conversations.dispatchWaitingHandoff(scope,id,requestId),
     revokeModel: (id: string) => models.invalidate(id),
     models: { startRefreshing, generate: async (input: Parameters<typeof models.generate>[0] & {
-      harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; extendedDecision?: boolean; visibility?: string; keepWarm?: boolean; stablePrefix?: number; steerRun?: string };
+      harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; extendedDecision?: boolean; visibility?: string; keepWarm?: boolean; stablePrefix?: number; replay?: import('../contracts.ts').RestrictedTurn['replay']; steerRun?: string };
     }) => {
       const started = performance.now();
       const {harnessId, restricted, ...request} = input;
@@ -370,6 +370,7 @@ export function createAgentService(options: AgentServiceOptions) {
               extendedDecision: role === 'decision' && !steerRun && !!visibility && restricted.extendedDecision === true,
               keepWarm: !!visibility && restricted.keepWarm === true,
               promptCacheKey: request.promptCacheKey,
+              replay: visibility && !steerRun ? restricted.replay : undefined,
               stablePrefix: visibility && !steerRun ? restricted.stablePrefix : undefined,
               onSessionCache: (value, context) => { sessionCache = value; sessionWindow = context; },
               onReuse: bytes => { nativeReusedBytes = bytes; } }, tokens.record);

@@ -67,6 +67,7 @@ export type WorkControl = {
 export const workOperations = ['cancelTask', 'cancelGoal', 'cancelTaskAndContinue', 'cancelGoalAndContinue',
   'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
 export type Event = {
+  locatedGoals?: string[]; // host-resolved lookup candidates, never an operation permit
   planIds?: string[];
   planRequest?: boolean;
   operation?: typeof workOperations[number];

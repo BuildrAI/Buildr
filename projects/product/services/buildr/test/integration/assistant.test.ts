@@ -163,6 +163,10 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       controls.imagesSeen?.push(imageDataUrls);
       controls.keys?.push([conversationId, promptCacheKey]);
       prompts.push(prompt);
+      if (controls.findGoal && conversationId.includes(':answer:') && !prompt.includes('"lookupResults"')) {
+        assert.match(prompt, /"lookup"/);
+        return JSON.stringify({lookup:[{kind:'goals',query:controls.findGoal}]});
+      }
       if (controls.beforeGeneration) await controls.beforeGeneration(prompt);
       if (conversationId.includes(':answer:')) {
         if (prompt.includes('刚才对这条用户消息的调度未能继续')) {
@@ -965,7 +969,7 @@ test('跨批次撤回不能放行旧决定；附件只能在指定的一个空�
   assert.equal(app.view().messages.filter((m) => m.role === 'user').length, 9);
 });
 
-test('主聊按模型窗口容纳超过旧上限的实际提示，小窗口优先保留本条和指定目标', async t => {
+test('主聊大窗口也不预载无关目标，小窗口优先保留本条和指定目标', async t => {
   const {app, goals, scope, input, steps, prompts, controls} = fixture(t);
   controls.window = 475000;
   controls.actions = [];
@@ -979,7 +983,8 @@ test('主聊按模型窗口容纳超过旧上限的实际提示，小窗口优�
     await steps(1);
   };
   await ask('完整现场');
-  assert.ok(Buffer.byteLength(prompts[0]!) > 96000);
+  assert.ok(prompts.length);
+  for (const prompt of prompts) assert.doesNotMatch(prompt,/背景[0-9]|保留关键要求/);
   controls.window = 22000;
   prompts.length = 0;
   await ask('短消息核查');
@@ -1857,9 +1862,11 @@ test('明确点名目标且没有派发也可更正；混合目标不群发原�
   const msg = { ...input('「文档整理」改为仅核对，不发布', []), routing: 'task' as const };
   controls.actions = [];
   controls.ids = [msg.id];
+  controls.findGoal = '文档整理';
   controls.owner = g.id;
   app.accept(msg);
   await steps(1);
+  delete controls.findGoal;
   app.accept({ ...input('回忆要求'), goal: g.id, goalRevision: g.revision });
   await steps(1);
   assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n').at(-1)!).instructions, [msg.text]);
@@ -2125,6 +2132,7 @@ test('参考与执行空间不同：双角色共享候选，只有实际任务�
     status: 'active',
     requestId: 'live',
   });
+  controls.findGoal = '助手页面';
   controls.actions = [{ ...action(other), goal: goal.id, fileNumbers: [1] }];
   controls.uploads = [];
   app.accept({
@@ -2133,10 +2141,12 @@ test('参考与执行空间不同：双角色共享候选，只有实际任务�
     files: [{ name: 'example.txt', mimeType: 'text/plain', data: Buffer.from('示例').toString('base64') }],
   });
   await steps(2);
-  for (const prompt of prompts.slice(0, 2)) {
+  assert.ok(!prompts[0].includes(goal.id));
+  assert.equal(prompts.length,3);
+  for (const prompt of prompts.slice(1)) {
     const ctx = JSON.parse(prompt.split('\n').at(-1)!);
     assert.deepEqual(ctx.workspaceNames, controls.names);
-    assert.ok(ctx.goals.some((g: any) => g.id === goal.id));
+    assert.ok(prompt.includes(goal.id));
     assert.match(prompt, /参考、对比/);
   }
   assert.equal(calls.length, 1);
@@ -2466,10 +2476,12 @@ test('历史截图不决定当前归属：答复、决策和目标复核保留�
   delete old.workspaceName;
   assert.ok(store.collect(store.jobs()[0], old));
   const resumed = open();
+  controls.findGoal = j.goal;
   resumed.accept({ ...input('核对两轮回报', []), routing: 'task' as const });
   await resumed.step();
   for (const p of prompts.slice(-2)) {
     const data = parse(p);
+    if (data.lookupResults) { assert.ok(p.includes(j.goal)); continue; }
     const legacy = data.receipts.find((item: any) => item.run === old.run);
     assert.equal(legacy.scope, scope);
     assert.equal(legacy.receivedAt, undefined);
@@ -3731,6 +3743,7 @@ test('普通目标提示不锁定归属；失败后另一个目标承接，不�
   assert.equal(app.view().messages.find(e => e.id === failed.id)?.goalReference?.id, job.goal);
   delete controls.interrupt;
   controls.actions = [{ ...action(), goal: target.id }];
+  controls.findGoal = '定位';
   const retry = ask();
   controls.ids = [retry.id];
   app.accept(retry);
@@ -4473,6 +4486,7 @@ test('主聊取消重复目标后才接续原任务，重启只观察停止一�
   await steps(2);
   const duplicate = app.view().jobs.find(j => j.id !== original.id)!;
   const message = {...input('在原目标和任务继续推进，取消新目标和任务', []),routing:'task' as const};
+  controls.findGoal = original.goal;
   controls.operation='cancelGoalAndContinue';
   controls.control = {action:'cancel', message:message.id, goal:duplicate.goal};
   controls.actions = [{...action(), kind:'continue', goal:original.goal, task:original.id}];

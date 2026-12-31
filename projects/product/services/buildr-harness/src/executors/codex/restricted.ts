@@ -110,7 +110,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
     clearTimeout(s.timer);
     const active: NonNullable<Session['active']> = { run, ended: false };
     s.active = active;
-    const snapshot = turnSnapshot(input.prompt, input.stablePrefix, s.anchor);
+    const snapshot = turnSnapshot(input.prompt, input.stablePrefix, s.anchor, input.replay);
     let compacted = false;
     let final = '';
     const pending: RpcMessage[] = [];

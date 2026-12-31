@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 
 // Only completed turns on this native thread may supply checkpoints. Keep no text.
-export type ThreadAnchor = { blocks: string[]; turns: number };
-export function turnSnapshot(prompt: string, prefix: number | undefined, anchor?: ThreadAnchor) {
+export type ThreadAnchor = { blocks: string[]; turns: number; completed?: string };
+export function turnSnapshot(prompt: string, prefix: number | undefined, anchor?: ThreadAnchor, replay?: import('../contracts.ts').RestrictedTurn['replay']) {
   if (!prefix || prefix >= prompt.length || !Number.isSafeInteger(prefix) || prefix <= 2 ||
       prompt.slice(prefix - 2, prefix) !== '\n\n') return { prompt, saved: 0, next: undefined };
   const blocks: string[] = [];
@@ -17,6 +17,14 @@ export function turnSnapshot(prompt: string, prefix: number | undefined, anchor?
     blocks.push(hash);
     start = end;
   }
-  const next = { blocks, turns: matched && anchor ? anchor.turns + 1 : 1 };
+  // The prefix ends in optional cold-start history followed by the live
+  // turn. Drop the recovery segment only when the full header matched and
+  // the host identifies precisely the input already consumed on this thread.
+  const completed = typeof replay?.current === 'string' && /^[a-f0-9]{64}$/.test(replay.current) ? replay.current : undefined;
+  const recovery = replay?.start;
+  if (completed && anchor?.completed && anchor.completed === replay?.previous &&
+      recovery !== undefined && Number.isSafeInteger(recovery) && recovery >= 2 &&
+      matched >= recovery && recovery <= prefix && prompt.slice(recovery-2,recovery) === '\n\n') matched = prefix;
+  const next = { blocks, turns: matched && anchor ? anchor.turns + 1 : 1, completed };
   return { prompt: prompt.slice(matched), saved: Buffer.byteLength(prompt.slice(0, matched)), next };
 }

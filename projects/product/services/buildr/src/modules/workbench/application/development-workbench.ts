@@ -1,3 +1,4 @@
+import { readVerifiedReadonlyBytes } from '../../../infrastructure/filesystem/verified-readonly-file.ts';
 import { goalDelivery, type ReadCommits } from './goal-delivery.ts';
 import type { DeliveryPlan, DeliveryFact } from '../domain/goal-delivery.ts';
 import { baseRequirements, progressionBoundary, progressionStore } from './assistant-progression.ts';
@@ -488,6 +489,27 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     throw workTaskError('引用属于不同的工作台数据，请使用原本机应用配置。', 409);
   }
 
+  // Only an absolute, explicitly presented artifact may be resolved by the
+  // receipt consumer. Verify the path from the registered root, including
+  // intermediate directories, before exposing any bytes to the model.
+  function readReceiptArtifact(scope: string, file: string, images: boolean) {
+    const root = resolveMaterialWorkspace(scope);
+    if (!path.isAbsolute(file) || path.normalize(file) !== file) return;
+    const relative = path.relative(root, file).split(path.sep).join('/');
+    if (!relative.startsWith('.buildr/local/artifacts/')) return;
+    if (/\.(?:md|txt)$/i.test(file)) {
+      const bytes = readVerifiedReadonlyBytes(root, relative, 16384);
+      return { text: new TextDecoder('utf-8', {fatal:true}).decode(bytes) };
+    }
+    if (!images || !/\.(?:png|jpe?g|webp)$/i.test(file)) return;
+    const bytes = readVerifiedReadonlyBytes(root, relative, 1024 * 1024);
+    const mime = bytes.subarray(0,8).toString('hex') === '89504e470d0a1a0a' ? 'image/png'
+      : bytes.subarray(0,3).toString('hex') === 'ffd8ff' ? 'image/jpeg'
+      : bytes.toString('ascii',0,4) === 'RIFF' && bytes.toString('ascii',8,12) === 'WEBP' ? 'image/webp' : undefined;
+    if (mime) return { image: 'data:' + mime + ';base64,' + bytes.toString('base64'),
+      digest: createHash('sha256').update(bytes).digest('hex') };
+  }
+
   function readMaterial(taskId: string, materialId: string) {
     if (!workbenchMaterialId.test(materialId)) throw materialError('id_invalid', '工作台资料标识无效。');
     const task = readStored(taskId);
@@ -881,5 +903,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const row=readStored(id);
     return row.releaseSync?.revision===row.revision ? row.releaseSync : undefined;
   }
-  return { releaseSync, deliveryEvidence, reviewedDelivery, workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  return { releaseSync, deliveryEvidence, reviewedDelivery, workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, readReceiptArtifact, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
 }

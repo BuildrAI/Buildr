@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { EventEmitter, on } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { realpathSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -641,7 +641,7 @@ test('生成名额等待与 Harness 处理时间分别计量，只在原用量�
   assert.equal(result.stages.providerReturnMs!.lastMs, 1);
 });
 
-test('精简答复只用于无资料、无在办工作的单条消息，稳定部分不包含当前原文', async t => {
+test('无关在办事项不影响精简答复，稳定部分不包含当前原文', async t => {
   const { root } = setup(t), scope = randomUUID(), goals = createDevelopmentWorkbench(() => root);
   const pick = { model:'a::m', identity:'identity', connection:'runtime' };
   const calls: { prefix:string; turn:string }[] = [];
@@ -684,8 +684,8 @@ test('精简答复只用于无资料、无在办工作的单条消息，稳定�
   assert.match(calls[1]!.prefix,/甲问候/);
   assert.match(calls[1]!.turn,/乙问候/);
   assert.doesNotMatch(calls[2]!.prefix,/在办事项/);
-  assert.match(calls[2]!.turn,/在办事项/);
-  assert.ok(!calls[2]!.prefix.startsWith(calls[0]!.prefix));
+  assert.doesNotMatch(calls[2]!.turn,/在办事项/);
+  assert.ok(calls[2]!.prefix.startsWith(calls[0]!.prefix));
 });
 
 test('V2 活动可按需附带同一实例的公开状态，旧客户端只收到变化标志', async t => {
@@ -722,7 +722,7 @@ import type { AssistantPort, Job } from '../../src/modules/workbench/application
 function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writeReport = false, assistantSpace = false) {
   const { root } = setup(t), scope = randomUUID(), id = randomUUID();
   const scopes = [...(spaces ? [scope] : []), ...Array.from({length: spaces - 1}, () => randomUUID()), ...(assistantSpace ? [id] : [])];
-  const goals = createDevelopmentWorkbench(() => root);
+  const goals = createDevelopmentWorkbench(() => root, undefined, () => realpathSync(root));
   const store = assistantStore(() => root, 'execution');
   const pick = { model: 'a::m', identity: 'identity', connection: 'runtime' };
   const calls: Parameters<AssistantPort['generate']>[0][] = [];
@@ -822,8 +822,8 @@ function receiptFor(f:ReturnType<typeof decisionFixture>, index = 0, existing?:R
     selection:f.pick, assistant:f.pick, review:false, sources:[], request:randomUUID(), prompt:'核对图纸', phase:'checking',
     requests:[], links:[], attempts:0, closings:0, failures:0, updated:Date.now(), lastSequence:0, conversation,run,revision };
   const view = { id:conversation, workspaceId:f.scope,revision,requests:[],entries:[],run:{id:run,status:'completed',accepted:true,tools:[]} };
-  const collect=()=>f.store.collect(job,{task:job.id, goal:goal.id,scope:f.scope,conversation,run,
-    assignment:job.title,status:'completed',sources:[],requests:[],final:'已核对',steps:[],files:[]});
+  const collect=(files:string[]=[])=>f.store.collect(job,{task:job.id, goal:goal.id,scope:f.scope,conversation,run,
+    assignment:job.title,status:'completed',sources:[],requests:[],final:'已核对',steps:[],files});
   return {job,goal,view,collect};
 }
 
@@ -1350,15 +1350,15 @@ test('同范围新状态只更新尾部，不改写已公开历史，答复和�
   const f=decisionFixture(t);
   const g=f.goals.create({title:'图纸',expected:'复核',status:'active',workspaceIds:[f.scope]});
   f.port.generate=async()=>JSON.stringify({actions:[],state:[],answerOnly:true});
-  f.app.accept(f.input);await f.app.step();
+  f.app.accept({...f.input,goal:g.id,goalRevision:g.revision});await f.app.step();
   f.goals.update(g.id,{expectedRevision:g.revision,progress:'校对进入第二阶段'});
-  f.app.accept({...f.input,id:randomUUID(),text:'再看看进度'});await f.app.step();
+  f.app.accept({...f.input,id:randomUUID(),goal:g.id,goalRevision:f.goals.read(g.id).revision,text:'再看看进度'});await f.app.step();
   assert.equal(f.calls.length,4);
   for(const i of [0,1]){
     const a=f.calls[i]!,b=f.calls[i+2]!;
     assert.ok(b.prompt.startsWith(a.prompt.slice(0,a.restricted!.stablePrefix)));
     assert.ok(b.prompt.slice(b.restricted!.stablePrefix).includes('校对进入第二阶段'));
-    assert.ok(b.prompt.slice(0,b.restricted!.stablePrefix).includes(f.input.text));
+    assert.ok(!b.prompt.slice(0,b.restricted!.stablePrefix).includes('校对进入第二阶段'));
   }
 });
 
@@ -2144,4 +2144,33 @@ test('删除：名称、范围及额外成果逐项确认，冻结后可跨重�
   assert.equal(existsSync(dir),false);assert.deepEqual(plans.list().map(plan=>plan.owner),[null]);
   bots=start();bots.start();assert.deepEqual(bots.list(),[]);assert.equal(bots.records()[0]?.state,'deleted');
   assert.throws(()=>bots.create(owner));assert.throws(()=>bots.open(owner));bots.create(randomUUID());assert.equal(bots.list().length,1);bots.stop();
+});
+
+test('复核只读本轮回执点选的资料，拒绝越界与链接，不重复传入分工', async t => {
+  const f = decisionFixture(t), r = receiptFor(f);
+  const dir = path.join(realpathSync(f.root), '.buildr/local/artifacts');
+  mkdirSync(dir,{recursive:true});
+  const file = path.join(dir,'check.md'), other = path.join(realpathSync(f.root),'private.txt');
+  writeFileSync(file,'本项原始证据');
+  writeFileSync(other,'无关资料');
+  symlinkSync(other,path.join(dir,'alias.txt'));
+  assert.equal(f.goals.readReceiptArtifact(f.scope,other,false), undefined);
+  assert.throws(() => f.goals.readReceiptArtifact(f.scope,path.join(dir,'alias.txt'),false));
+  assert.ok(r.collect([file]));
+  f.port.conversations = {read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  let calls = 0;
+  f.port.generate = async request => {
+    const data = JSON.parse(request.prompt.split('\n').at(-1)!);
+    assert.doesNotMatch(request.prompt,/无关资料/);
+    assert.equal(data.tasks[0].receipt.assignment,undefined);
+    if (++calls === 1) {
+      assert.doesNotMatch(request.prompt,/本项原始证据/);
+      return JSON.stringify({readArtifact:{task:r.job.id,index:0}});
+    }
+    assert.equal(data.artifact.text,'本项原始证据');
+    return JSON.stringify({verdict:'deliver',summary:'已核对',retention:'keep',publish:'result'});
+  };
+  await f.app.step();
+  assert.equal(calls,2);
+  assert.equal(f.store.get(r.job.id).phase,'delivered');
 });

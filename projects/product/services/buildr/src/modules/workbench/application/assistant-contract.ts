@@ -242,7 +242,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { mainChat?: true; recheck?: boolean; lookup?:boolean; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
+  thread?: { recovery?: { current: { id:string }[]; recent: unknown[] }; mainChat?: true; recheck?: boolean; lookup?:boolean; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -255,6 +255,15 @@ export async function generate(
   port.onSteerSupport?.(route.steer, modelBudget(model));
   const prompt = typeof compose === 'string' ? compose : compose(route.mode === 'restricted');
   const runId = crypto.randomUUID();
+  const recovery = thread?.incremental && thread.keepWarm && thread.recovery;
+  const stamp = (id: string) => createHash('sha256').update(id).digest('hex');
+  const replay = recovery && recovery.current.length === 1 ? {current:stamp(recovery.current[0]!.id)} : undefined;
+  const rows = recovery && recovery.recent as {id:string;role:string}[];
+  const start = prompt.indexOf('\n\n{"recent":');
+  if (replay && rows && start >= 0 && rows.length === 2 && rows[0]?.role === 'user' &&
+      rows[1]?.role === 'assistant' && rows[1].id === 'answer:' + rows[0].id) {
+    Object.assign(replay,{previous:stamp(rows[0].id),start:start+2});
+  }
   requirePromptSpace(modelBudget(model), Buffer.byteLength(prompt));
   const key = channel
     ? createHash('sha256')
@@ -280,6 +289,7 @@ export async function generate(
           visibility: createHash('sha256').update(thread?.visibility ?? channel ?? runId).digest('hex'),
           ...(extendedDecision && {extendedDecision: true}),
           ...(thread?.keepWarm ? {keepWarm:true} : {}),
+          ...(replay ? {replay} : {}),
           ...(thread?.incremental ? { stablePrefix: prompt.lastIndexOf('\n\n') + 2 } : {}),
         } } : {}),
     onUsage: (value) => {

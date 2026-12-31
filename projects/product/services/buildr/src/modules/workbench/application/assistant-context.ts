@@ -74,6 +74,7 @@ export function context(
   windows: ReturnType<typeof assistantWindows>,
   descriptions: Record<string, string>,
   publicAnswer?: string,
+  requested?: ReadonlySet<string>,
 ) {
   const input = batch[0]!.input!;
   const goal = input.goal ? goals.read(input.goal) : undefined;
@@ -161,7 +162,16 @@ export function context(
   const instructions = focus ? store.instructions(focus) : [];
   const directory = input.scopes.filter((id) => !input.catalog || Object.hasOwn(names, id));
   const shared = input.catalog && !input.task && !input.material && !focus;
-  const discussions = store.managedJobs().filter(j => j.discussion && !j.archived && !j.cancelled &&
+  // Only explicit links and the immediately preceding exchange can supply
+  // working context. Never guess a goal from the user's wording.
+  const compact = !!store.lane && !!shared;
+  const previous = compact && !input.replyTo && !hint
+    ? store.history(batch[0]!.seq!, 0).find(e => e.visible !== false && e.role !== 'notice') : undefined;
+  const source = input.replyTo ? store.events([input.replyTo])[0] : previous;
+  const linkedGoal = source?.goal ?? source?.input?.instructionGoal;
+  const roster = store.jobs();
+  const targets = new Set([hint?.id, linkedGoal, ...(requested ?? [])].filter((id): id is string => !!id));
+  const discussions = compact && batch[0]?.operation !== 'closeDiscussion' ? [] : store.managedJobs().filter(j => j.discussion && !j.archived && !j.cancelled &&
     (focus ? j.goal === focus : directory.includes(j.scope) && (!hint || j.goal === hint.id))).sort((a,b) => b.updated - a.updated).slice(0, 8);
   const data = {
     ...(discussions.length && { discussions: discussions.map(j => ({
@@ -177,7 +187,7 @@ export function context(
       ? { availableNames: Object.values(names).slice(0, 40) }
       : {}),
     scopes: directory,
-    workspaceDescriptions: Object.fromEntries(
+    workspaceDescriptions: compact ? {} : Object.fromEntries(
       directory.filter((id) => descriptions[id]).map((id) => [id, descriptions[id]]),
     ),
     workspaceNames: Object.fromEntries(directory.map((id) => [id, names[id] ?? id])),
@@ -209,7 +219,6 @@ export function context(
     tasks: [] as { id: string; goal: string; last?: string }[],
   };
   const eligible = (ids?: string[]) => !!ids?.length && ids.every((id) => directory.includes(id));
-  const roster = store.jobs();
   const linked = roster.filter(
     (j) =>
       directory.includes(j.scope) &&
@@ -217,7 +226,11 @@ export function context(
       !j.replacedBy &&
       (!input.previousTasks || input.previousTasks.includes(j.id)),
   );
-  const visible = goals
+  if (compact && source && !linkedGoal) {
+    const id = source.id.startsWith('answer:') ? source.id.slice(7) : source.id;
+    for (const job of linked) if (job.sources.includes(id) || job.summaryMessage === source.id) targets.add(job.goal);
+  }
+  const visible = compact && !targets.size && !canRestore ? [] : goals
     .list({ status: 'open', limit: 100 })
     .tasks.filter(
       (g) =>
@@ -225,7 +238,10 @@ export function context(
         (eligible(g.workspaceIds) && !input.previousTasks) ||
         (input.routing && linked.some((j) => j.goal === g.id)),
     );
-  const candidates = focus ? [goal ?? goals.read(focus)] : hint ? [hint, ...visible.filter(g => g.id !== hint.id)] : visible;
+  const candidates = focus ? [goal ?? goals.read(focus)] : [
+    ...(hint ? [hint] : []),
+    ...visible.filter(g => g.id !== hint?.id && (!compact || targets.has(g.id))),
+  ];
   const revisions = new Map<string, number>();
   const jobs = new Map<string, Job>();
   let space = budget - bytes(data);
@@ -242,7 +258,7 @@ export function context(
             nextStep: item.nextStep,
           }
         : {}),
-      ...(shared && item.id !== focus
+      ...(shared && (!compact || item.id === hint?.id || requested?.has(item.id)) && item.id !== focus
         ? {
             progress: item.progress?.slice(-240),
             expected: item.expected?.slice(0, 240),
@@ -266,6 +282,7 @@ export function context(
   }
   const all = linked.reverse().sort((a, b) => Number(b.id === input.task) - Number(a.id === input.task));
   for (const task of all) {
+    if (input.catalog && input.task && task.id !== input.task) continue;
     if (task.archived || !input.scopes.includes(task.scope) || !revisions.has(task.goal)) continue;
     const row = {
       id: task.id,
@@ -283,7 +300,7 @@ export function context(
         ? {
             assignment: publicAnswer !== undefined && task.assignment !== task.title
               ? task.assignment?.slice(0, 300) : undefined,
-            last: task.detail?.slice(-900),
+            last: compact ? undefined : task.detail?.slice(-900),
             input: task.goal === focus ? task.direct?.slice(-900) : undefined,
             waiting: task.requests.length,
           }
@@ -308,8 +325,12 @@ export function context(
     if (old.replacedBy && !old.archived && revisions.has(old.goal) && directory.includes(old.scope))
       evidenceIds.add(old.id);
   }
-  for (const receipt of store.receipts([...evidenceIds])) {
+  for (const receipt of (evidenceIds.size ? store.receipts([...evidenceIds]) : [])) {
+    if (input.catalog && input.task && receipt.task !== input.task) continue;
+    if ((compact || input.task) && data.receipts.length >= 2) break;
+    if (compact && !targets.has(receipt.goal)) continue;
     const owner = roster.find(j => j.id === receipt.task);
+    if (compact && source?.task && source.task !== receipt.task && owner?.replacedBy !== source.task) continue;
     if (!owner || owner.scope !== receipt.scope || owner.goal !== receipt.goal || owner.conversation !== receipt.conversation) continue;
     const row = {
       task: receipt.task,
@@ -376,6 +397,13 @@ export function context(
       return !scopes?.length || eligible(scopes);
     },
   );
+  if (compact || (store.lane && input.catalog && focus)) {
+    // The previous exchange is cold-start recovery, not another copy of
+    // the whole transcript. Explicit references already include their text.
+    const rows = data.recent as ReturnType<typeof messageFacts>[];
+    const lastUser = rows.findLastIndex(row => row.role === 'user');
+    data.recent = input.replyTo || hint ? [] : rows.slice(lastUser < 0 ? -1 : lastUser).slice(-4);
+  }
   // Omitting a document from the next prompt cannot retract it from a native
   // thread. A temporary grant belongs to this input, not to the whole Bot.
   const temporary = input.discussion || input.file || input.files || input.attachmentIds || input.material || input.replyTo;
@@ -383,7 +411,7 @@ export function context(
     focus, directory, shared, input.task, input.previousTasks, input.mode, temporary ? input.id : null,
   ]);
   return {
-    data, stateRule, jobs, revisions, imageDataUrls, focus, visibility, keepWarm: !temporary && !focus && !input.previousTasks && !input.task,
+    data, compact, stateRule, jobs, revisions, imageDataUrls, focus, visibility, keepWarm: !temporary && !focus && !input.previousTasks && !input.task,
     channel: JSON.stringify([focus, input.scopes]),
   };
 }
