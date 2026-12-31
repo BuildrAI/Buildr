@@ -1,3 +1,4 @@
+import { quitDesktop, offerSessions } from './quit-session.ts';
 import {bindBrowserFiles} from './file-handoff.ts';
 import { performUpdate } from './desktop-updater.ts';
 import { prepareUpdate } from './update.ts';
@@ -31,6 +32,8 @@ protocol.registerSchemesAsPrivileged([
 let updating = false;
 let checking = false;
 let checked = false;
+let offered = false;
+let stopping = false;
 async function checkForUpdates(silent = false) {
   if (updating || checking || quitting) return;
   checking = true;
@@ -53,8 +56,8 @@ async function checkForUpdates(silent = false) {
     }
   } finally {
     checking = false;
-    updating = false;
-    if (!quitting && !win.isDestroyed()) win.setEnabled(true);
+    if (!stopping) updating = false;
+    if (!quitting && !stopping && !win.isDestroyed()) win.setEnabled(true);
   }
 }
 
@@ -277,6 +280,14 @@ async function connect() {
         }
       }
       logStartup('page-loaded', Date.now() - startedAt);
+      if (!offered && backend) {
+        offered = true;
+        const warn = (message: string) => dialog.showMessageBoxSync(win, { type: 'warning', message });
+        await offerSessions(data, backend, detail => dialog.showMessageBoxSync(win, {
+          message: '继续上次退出时停止的任务？', detail,
+          buttons: ['不继续', '继续执行'], defaultId: 0, cancelId: 0,
+        }) === 1, warn).catch(() => warn('无法处理上次退出记录，请核对原对话。'));
+      }
       if (windows && !checked) {
         // Remove only the known downloaded file, never a whole user-controlled directory.
         setTimeout(() => {
@@ -329,22 +340,48 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', activate);
   app.on('activate', activate);
-  app.on('before-quit', (event) => {
-    if (!win || quitting) return;
-    if (updating) {
-      event.preventDefault();
+  function confirmQuit(closeWindow = false) {
+    if (updating || stopping || quitting) return;
+    activate();
+    const choice = dialog.showMessageBoxSync(win, {
+      message: '退出 Buildr？',
+      detail: '退出将保存任务会话，停止运行中的任务和后台，并取消排队发送。下次打开时，会询问是否继续可接续的任务。未保存的输入可能丢失。',
+      buttons: closeWindow ? ['取消', '退出', '最小化并继续运行'] : ['取消', '退出'],
+      defaultId: 0, cancelId: 0,
+    });
+    if (choice === 2 && closeWindow) return win.minimize();
+    if (choice !== 1) return;
+    if (connecting) {
+      dialog.showMessageBoxSync(win, {message:'正在连接后台或核对会话，请稍后再退出。'});
       return;
     }
-    if (
-      dialog.showMessageBoxSync(win, {
-        message: '退出 Buildr？',
-        detail: '未保存的输入可能丢失。仅退出桌面窗口，后台和运行中的任务会保留。',
-        buttons: ['取消', '退出'],
-        cancelId: 0,
-      }) !== 1
-    )
-      event.preventDefault();
-    else quitting = true;
+    if (!backend) {
+      if (fs.existsSync(path.join(data, 'instance.json'))) {
+        dialog.showMessageBoxSync(win, {message:'后台身份无法确认，未停止后台。请从窗口菜单重试连接。'});
+        return;
+      }
+      quitting = true;
+      app.quit();
+      return;
+    }
+    stopping = true;
+    updating = true;
+    stopBrowser();
+    win.setEnabled(false);
+    void quitDesktop(target, backend).then(() => {
+      quitting = true;
+      app.quit();
+    }).catch(() => {
+      stopping = updating = false;
+      win.setEnabled(true);
+      dialog.showMessageBoxSync(win, {message:'未能确认后台已退出',
+        detail:'部分任务可能已经停止。请刷新并核对会话和后台状态，再决定是否退出。'});
+    });
+  }
+  app.on('before-quit', (event) => {
+    if (!win || quitting) return;
+    event.preventDefault();
+    confirmQuit();
   });
   void app.whenReady().then(() => {
     if (
@@ -395,7 +432,7 @@ else {
     win.on('close', (e) => {
       if (!quitting) {
         e.preventDefault();
-        if (windows) setImmediate(() => app.quit());
+        if (windows) setImmediate(() => confirmQuit(true));
         else win.hide();
       }
     });
@@ -494,6 +531,7 @@ else {
         }),
       )
       .then(() => void connect());
+    page.on('will-prevent-unload', event => { if (quitting) event.preventDefault(); });
     page.on('render-process-gone', recover);
     setInterval(() => {
       if (!updating && loaded && !connecting && !quitting)

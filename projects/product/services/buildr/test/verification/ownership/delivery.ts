@@ -18,6 +18,8 @@ export default {
       "services/buildr-desktop/main.ts",
       "services/buildr-desktop/file-preload.cjs",
       "services/buildr-desktop/standalone.ts",
+      "services/buildr-desktop/quit-session.ts",
+      "services/buildr-desktop/test/quit-session.test.ts",
       "services/buildr-desktop/update.ts",
       "services/buildr-desktop/windows-*.ts",
       "services/buildr-desktop/test/platform.test.ts",
