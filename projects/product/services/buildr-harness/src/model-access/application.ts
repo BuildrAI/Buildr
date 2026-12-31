@@ -1,3 +1,4 @@
+import { restrictedRecovery } from './restricted-recovery.ts';
 import { observeStream } from '../domain/turn-timing.ts';
 import { withoutTools, restrictedResponse } from './restricted-responses.ts';
 import { openAIBaseModelId, openAIModelOffering } from './providers/openai-api-models.ts';
@@ -67,6 +68,7 @@ export class ModelAccessApplication {
   private readonly runtimeClosures = new Map<string, Promise<void>>();
   private readonly checks = new Map<string, { operation: number; promise: Promise<ModelAccountView> }>();
   private readonly urls = new Map<string, { attemptId: string; url: string }>();
+  private readonly recoverRestricted = restrictedRecovery();
   private readonly leasesByToken = new Map<string, LeaseRecord>();
   private readonly leasesByIdentity = new Map<string, LeaseRecord>();
   private readonly operations = new Map<string, number>();
@@ -1038,7 +1040,21 @@ export class ModelAccessApplication {
       phase = 'provider-request';
       const sent = performance.now();
       if (timings) timings.gatewayReadyMs = Math.round(sent - arrived);
-      const upstream = await runtime.infer({body:translated,modelId:binding.modelId,providerIdentity:binding.expectedIdentity,reasoningEffort:binding.reasoningEffort,signal:AbortSignal.any([controller.signal,upstreamController.signal]),context:{accountId:account.id,agentId:binding.agentId,conversationId:binding.conversationId,runId:binding.runId,requestId,...(binding.promptCacheKey ? {promptCacheKey:binding.promptCacheKey} : {})}});
+      const signal = AbortSignal.any([controller.signal, upstreamController.signal]);
+      const send = () => {
+        const current = this.current(account.id);
+        if (!current.enabled || current.identity !== binding.expectedIdentity || lease?.input.runId !== binding.runId ||
+            lease.cancelledRun === binding.runId || this.leasesByToken.get(lease.tokenHash) !== lease)
+          throw new ModelAccessError('model_run_stopped','原请求已失效。',409);
+        return runtime.infer({body:translated,modelId:binding.modelId,providerIdentity:binding.expectedIdentity,reasoningEffort:binding.reasoningEffort,signal,context:{accountId:account.id,agentId:binding.agentId,conversationId:binding.conversationId,runId:binding.runId,requestId:requestId!,...(binding.promptCacheKey ? {promptCacheKey:binding.promptCacheKey} : {})}});
+      };
+      const upstream = binding.textOnly
+        ? await this.recoverRestricted(JSON.stringify([account.id, binding.expectedIdentity, binding.modelId, binding.serviceTier]),
+          signal, send, (reason, attempt, durationMs, retry, pendingHeaders, advisedMs) => this.options.diagnostics?.({
+            event:'restricted-rate-limit', ...diagnostic, requestId, reason, attempt, durationMs, pendingHeaders, advisedMs,
+            upstreamHttpStatus:429, status:retry ? 'retry' : 'stop',
+          }))
+        : await send();
       // Some adapters return headers, others aggregate a complete response.
       if (timings) timings.providerReturnMs = Math.round(performance.now() - sent);
       upstreamHttpStatus = upstream.status;

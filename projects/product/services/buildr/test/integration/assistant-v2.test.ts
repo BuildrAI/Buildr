@@ -581,7 +581,7 @@ for (const mode of ['chat', 'auto'] as const) {
         async generate({ restricted, prompt, onUsage }: any) {
           const cached = restricted.keepWarm ? (restricted.role === 'answer' ? 70 : 40) : 99;
           if (!prompt.includes('缺少全部用量')) {
-            onUsage({input:10, cached:1, sessionCache:prompt.includes('仅网关统计') ? undefined : {input:100,cached}});
+            onUsage({input:10, cached:1, sessionCache:(!restricted.keepWarm && prompt.includes('临时不报用量')) || prompt.includes('仅网关统计') ? undefined : {input:100,cached}});
           }
           requests.push({ role: restricted.role, visibility: restricted.visibility, prompt });
           if (restricted.role === 'decision') return '{"actions":[],"state":[],"answerOnly":true}';
@@ -604,20 +604,21 @@ for (const mode of ['chat', 'auto'] as const) {
     assert.deepEqual(app.cacheTotals(),expected);
     await send({ files: [file] });
     await send({ files: [file] });
-    const isolated = {input:100,cached:99};
-    assert.deepEqual(app.cacheTotals(),{answer:isolated,decision:mode === 'auto' ? isolated : null});
+    assert.deepEqual(app.cacheTotals(),expected);
+    await send({ files: [file], text: '临时不报用量' });
+    assert.deepEqual(app.cacheTotals(),expected);
     await send({ recentReading: { message: original, index: 0 } });
     await send();
     assert.deepEqual(app.cacheTotals(),expected);
     for (const role of mode === 'auto' ? ['answer', 'decision'] : ['answer']) {
       const turns = requests.filter(r => r.role === role);
-      assert.equal(turns.length, 5);
+      assert.equal(turns.length, 6);
       assert.match(turns[1]!.prompt, /仅本条附件原文/);
-      assert.doesNotMatch(turns[3]!.prompt, /一次性阅读正文|recentReading/);
-      assert.equal(turns[3]!.visibility, turns[0]!.visibility);
-      assert.doesNotMatch(turns[4]!.prompt, /仅本条附件原文|一次性阅读正文/);
-      assert.equal(turns[0]!.visibility, turns[4]!.visibility);
-      assert.equal(new Set(turns.map(r => r.visibility)).size, 3);
+      assert.doesNotMatch(turns[4]!.prompt, /一次性阅读正文|recentReading/);
+      assert.equal(turns[4]!.visibility, turns[0]!.visibility);
+      assert.doesNotMatch(turns[5]!.prompt, /仅本条附件原文|一次性阅读正文/);
+      assert.equal(turns[0]!.visibility, turns[5]!.visibility);
+      assert.equal(new Set(turns.map(r => r.visibility)).size, 4);
     }
     for (const text of ['仅网关统计','缺少全部用量']) {
       await send({text});
@@ -2292,6 +2293,11 @@ test('三个常驻原生会话按权限复用，复核建议必须回到原决�
     assert.notEqual(key(audit!),key(decision!));
     assert.equal(key(audit!),key(f.stages[2]!));
     assert.ok(confirmation!.prompt.includes(r.goal.id));
+    for (const turn of [audit!, confirmation!]) {
+      assert.match(turn.prompt, /按项目规则完成代码提交、集成和推送/);
+      assert.match(turn.prompt, /逐项判断/);
+    }
+    assert.match(confirmation!.prompt, /"readOnly":false/);
     assert.equal(f.store.get(r.job.id).delivery,'keep');
   }
   assert.ok(f.stages.every(r=>r.restricted?.keepWarm));

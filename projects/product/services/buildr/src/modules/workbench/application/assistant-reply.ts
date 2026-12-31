@@ -120,7 +120,7 @@ async function publishAnswer(store: AssistantStore, goals: Goals, port: Assistan
       '\n' + statusEvidence + '\n' + (searchable ? lookupRule : '') +
       payload(ctx.data, session && continuous)),
     ctx.imageDataUrls,
-    ctx.channel, 'answer', { mainChat: true, recovery: ctx.data, keepWarm: ctx.keepWarm, visibility: ctx.visibility, incremental: continuous },
+    ctx.channel, 'answer', { recovery: ctx.data, keepWarm: ctx.keepWarm, visibility: ctx.visibility, incremental: continuous },
   ).finally(() => { port.onBatch?.(undefined); done?.(); });
   if (searchable) {
     const parse = (text: string) => {

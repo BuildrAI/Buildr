@@ -968,3 +968,43 @@ test('受限流拒绝写入可关联的私有时间记录，不保存事件原�
   assert.ok(Number.isFinite(Date.parse(row.time)) && row.durationMs >= 0 && row.requestId);
   assert.ok(rows.some(r=>r.requestId===row.requestId && r.code==='model_restricted_output'));
 });
+
+test('受限 Codex 429 同一请求恢复，普通会话不重发，耗尽额度不重试', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'buildr-restricted-429-'));
+  const events: any[] = [];
+  const calls: string[] = [];
+  const source = createCodexModelProvider({owner:{
+    inspect: async () => ({status:'ready'}), identity: async () => 'codex:fixture',
+    async request(path, init) {
+      if (path.startsWith('/codex/models')) return Response.json({models:[{slug:model.id}]});
+      if (path === '/wham/usage') return Response.json({rate_limit:{allowed:true}});
+      assert.equal(path, '/codex/responses');
+      calls.push(String(init?.body));
+      if (calls.length === 3) return frames([{type:'response.completed',response:{status:'completed',output:[]}}]);
+      return Response.json({error:{code:calls.length > 3 ? 'insufficient_quota' : 'rate_limit_exceeded',
+        message:'private account details tokens per minute'}},{status:429,headers:{'retry-after':'1'}});
+    },
+  }});
+  const access = createModelAccess({root, providers:[source], diagnostics:e=>events.push(e)});
+  t.after(async()=>{await access.close(); await rm(root,{recursive:true,force:true});});
+  await access.ensureLinked();
+  await checkEnabled(access,source.id);
+  async function send(textOnly:boolean,runId:string) {
+    const lease = await access.leases.create({accountId:source.id,modelId:model.id,agentId:'codex',
+      conversationId:textOnly?'restricted':'discussion',runId,textOnly});
+    const response = await fetch(lease.baseUrl+'/responses',{method:'POST',
+      headers:{Authorization:'Bearer '+lease.apiKey,'Content-Type':'application/json'},
+      body:JSON.stringify({model:lease.model,input:'test',stream:true})});
+    assert.doesNotMatch(await response.text(),/private account/);
+    return response.status;
+  }
+  assert.equal(await send(false,'ordinary'),429);
+  assert.equal(calls.length,1);
+  assert.equal(await send(true,'limited'),200);
+  assert.equal(calls[1],calls[2]);
+  assert.equal(await send(true,'quota'),429);
+  assert.equal(calls.length,4);
+  assert.deepEqual(events.filter(e=>e.event==='restricted-rate-limit').map(e=>[e.reason,e.status]),
+    [['tokens','retry'],['quota','stop']]);
+  assert.doesNotMatch(JSON.stringify(events),/private account/);
+});

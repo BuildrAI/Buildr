@@ -1,3 +1,4 @@
+import { markRateLimit } from '../restricted-recovery.ts';
 import { CodexAccessFailure } from '../../domain/codex-access.ts';
 import type { LoginObservation } from '../../contracts.ts';
 import type { ModelProvider, ModelProviderRuntime, ModelProviderObservation, ModelOffering, ProviderInferenceInput, ProtocolJson } from '../contracts.ts';
@@ -187,6 +188,7 @@ class CodexRuntime implements ModelProviderRuntime {
     if(tier&&tier!=='default'&&!this.catalog.get(input.modelId)?.serviceTiers?.some(value=>value.id===tier))return Response.json({error:{code:'model_tier_unavailable'}},{status:400});
     if(tier==='default')delete body.service_tier;
     const response = await this.request('/codex/responses', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', 'x-codex-routing-hint': `model=${input.modelId}`, 'session_id': cacheKey ?? input.context.conversationId }, body: JSON.stringify(body) }, input.signal);
+    if (response.status === 429) return codexLimit(response);
     if (!response.ok) { await response.body?.cancel(); return Response.json({ error: { code: response.status === 401 ? 'model_codex_login_expired' : 'model_codex_upstream_failed' } }, { status: response.status }); }
     if (input.body.stream === true) {
       if (response.headers.has('content-type')) return response;
@@ -241,4 +243,46 @@ async function completedResponse(response: Response, signal: AbortSignal): Promi
     }
     if (!completed || completed.status !== 'completed') throw new Error('model_codex_stream_incomplete'); return completed;
   } finally { signal.removeEventListener('abort', abort); await reader.cancel().catch(() => {}); reader.releaseLock(); }
+}
+
+// Only derived, closed-vocabulary metadata crosses the provider boundary.
+export async function codexLimit(response: Response): Promise<Response> {
+  const reader = response.body?.getReader();
+  let detail: Record<string, unknown> = {};
+  try {
+    let size = 0, text = '';
+    const decoder = new TextDecoder();
+    if (reader) for (;;) {
+      const part = await reader.read();
+      if (part.done) {
+        const data = JSON.parse(text + decoder.decode());
+        detail = data?.error ?? data?.detail ?? data ?? {};
+        break;
+      }
+      size += part.value.length;
+      if (size > 8192) break;
+      text += decoder.decode(part.value, { stream: true });
+    }
+  } catch { /* Missing detail cannot prove which limit was reached. */ }
+  finally { void reader?.cancel().catch(() => {}); reader?.releaseLock(); }
+
+  const h = response.headers;
+  const fields = [detail.type, detail.code, detail.param, detail.message, typeof detail === 'string' ? detail : '']
+    .filter(x => typeof x === 'string').join(' ').toLowerCase();
+  const tokens = /tokens_per_minute|tokens per min|\btpm\b|token_rate_limit/.test(fields) ||
+    h.get('x-ratelimit-remaining-tokens') === '0';
+  const requests = /requests_per_minute|requests per min|\brpm\b|request_rate_limit/.test(fields) ||
+    h.get('x-ratelimit-remaining-requests') === '0';
+  const cause = /usage_limit_reached|insufficient_quota|billing_hard_limit|quota_exceeded/.test(fields) ? 'quota'
+    : /concurren(cy|t)|simultaneous requests/.test(fields) ? 'concurrency'
+    : tokens === requests ? 'unknown' : tokens ? 'tokens' : 'requests';
+  const value = h.get('retry-after')?.trim();
+  const retry = !value ? 0 : /^\d+(\.\d+)?$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  const delay = Math.ceil(Math.max(0, retry || 0, Number(h.get('retry-after-ms')) || 0,
+    typeof detail.retry_after === 'number' ? detail.retry_after * 1000 : 0,
+    typeof detail.resets_in_seconds === 'number' ? detail.resets_in_seconds * 1000 : 0,
+    typeof detail.resets_at === 'number' ? detail.resets_at * 1000 - Date.now() : 0));
+  const masked = Response.json({ error: { code: 'model_codex_upstream_failed' } }, { status: 429 });
+  markRateLimit(masked, { cause, delay });
+  return masked;
 }

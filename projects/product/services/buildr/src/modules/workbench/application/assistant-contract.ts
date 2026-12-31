@@ -244,7 +244,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { recovery?: { current: { id:string }[]; recent: unknown[] }; mainChat?: true; recheck?: boolean; lookup?:boolean; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
+  thread?: { recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; lookup?:boolean; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -275,8 +275,8 @@ export async function generate(
     : undefined;
   // Only the native counters for this role. Isolated helpers cannot
   // replace a long-lived session's reading.
-  const mainChat = thread?.keepWarm || (thread?.mainChat && metric !== 'check');
-  let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = mainChat ? { sessionCache: null } : {};
+  const resident = thread?.keepWarm && route.mode === 'restricted';
+  let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = resident ? { sessionCache: null } : {};
   const started = performance.now();
   // A historical whole-goal review is a single bounded, tool-free turn.
   // Keep ordinary chat, routing and receipt turns on their original deadline.
@@ -300,7 +300,7 @@ export async function generate(
         } } : {}),
     onUsage: (value) => {
       const { sessionCache, ...diagnostics } = value;
-      usage = mainChat ? { ...diagnostics, sessionCache: sessionCache ?? null } : diagnostics;
+      usage = resident ? { ...diagnostics, sessionCache: sessionCache ?? null } : diagnostics;
     },
     accountId: model.accountId,
     expectedIdentity: pick.identity,

@@ -494,7 +494,7 @@ async function processWork(
           return Buffer.byteLength(prompt) <= modelBudget(model) ? prompt : full + data;
         }),
         decision.imageDataUrls,
-        decision.channel, 'decision', { mainChat: true, recovery: decision.data, keepWarm: decision.keepWarm, visibility: decision.visibility, incremental: continuous && !first.lastError },
+        decision.channel, 'decision', { recovery: decision.data, keepWarm: decision.keepWarm, visibility: decision.visibility, incremental: continuous && !first.lastError },
       ).finally(donePlanning)).raw,
     );
     if (raw && Object.hasOwn(raw, 'lookup')) {

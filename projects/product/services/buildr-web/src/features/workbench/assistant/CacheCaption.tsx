@@ -55,7 +55,7 @@ export function CacheCaption({ visible, revision }: { visible: boolean; revision
     onInspect={() => refresh.current()}
     cacheDetails={<div className="bot-cache-summary">
       <div className="bot-cache-heading"><strong>原生会话缓存命中率</strong> · 底栏显示答复</div>
-      <div className="bot-cache-secondary">按各自原生会话累计输入计算，切换会话后单独统计。</div>
+      <div className="bot-cache-secondary">各常驻会话分别统计累计缓存输入 ÷ 累计输入。临时会话不计入，— 表示答复会话暂无可用读数。</div>
       {rows.map(row => <div key={row.role}>
         <div className="bot-cache-row">{row.role}<strong>{row.label}</strong></div>
         {row.tokens && <div className="bot-cache-secondary">{row.tokens}</div>}
