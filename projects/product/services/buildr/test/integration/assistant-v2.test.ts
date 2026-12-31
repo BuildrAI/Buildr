@@ -1667,3 +1667,45 @@ test('三现场回执矛盾只续派指定任务，不提前交付',async t=>{
   assert.deepEqual(f.store.jobs().filter(j=>j.phase==='queued').map(j=>j.scope),[f.scopes[1]]);
   assert.equal(f.goals.read(goal.id).delivery,undefined);
 });
+
+for (const mode of ['authorized','decision','implicit','unsafe','unconfirmed']) test(`显式归档仅允许在原授权内补证，不代验：${mode}`, async t=>{
+  const f=decisionFixture(t);
+  const base=f.goals.create({title:'问题卡片',expected:'调整展示',status:'active',workspaceIds:[f.scope]});
+  const goal=f.goals.update(base.id,{expectedRevision:base.revision,attention:{kind:mode==='decision'?'decision':'acceptance',reason:'待核对效果'}});
+  const input={...message('检查已完成的目标并归档'),assistant:f.pick};
+  f.app.accept(input);
+  await f.app.step();
+  const r=receiptFor(f,0,goal);
+  r.job.sources=[input.id];
+  r.job.lifecycle={id:randomUUID(),mode:'archive',userRequested:mode!=='implicit',run:mode==='unconfirmed'?randomUUID():r.job.run};
+  assert.ok(r.collect());
+  f.port.conversations={read:async()=>structuredClone(r.view)} as unknown as AssistantPort['conversations'];
+  f.port.generate=async()=>JSON.stringify({verdict:'follow',task:r.job.id,safe:mode!=='unsafe',authorizedCheck:true,summary:'需核对原验证',brief:'仅核实原验证记录'});
+  await f.app.step();
+  const next=f.store.get(r.job.id);
+  assert.equal(next.phase==='queued',mode==='authorized');
+  if(mode==='authorized') {
+    assert.equal(next.conversation,r.view.id);
+    assert.equal(next.lifecycle?.request,next.request);
+    assert.match(next.prompt,/不代替用户验收/);
+  }
+  assert.deepEqual(f.goals.read(goal.id).attention,goal.attention);
+});
+
+import { collectCloseouts } from '../../src/modules/workbench/persistence/closeout-batch.ts';
+test('管理汇总只传递本批次已核实的阻塞原因，不另发答复',t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec('CREATE TABLE pending_closeouts(source TEXT,body TEXT); CREATE TABLE jobs(id TEXT,body TEXT); CREATE TABLE messages(id TEXT,body TEXT)');
+  const targets=['current','stale','otherRun'].map(goal=>({goal,title:goal,tasks:[goal]}));
+  db.prepare('INSERT INTO pending_closeouts VALUES(?,?)').run('source',JSON.stringify({source:'source',manager:'manager',targets,retained:[]}));
+  for(const {goal} of targets){
+    db.prepare('INSERT INTO jobs VALUES(?,?)').run(goal,JSON.stringify({goal,sources:['source'],phase:'blocked',run:'run',checkedRun:goal==='otherRun'?'old':'run',goalSummary:goal+'需决定是否保留记录',summaryMessage:goal}));
+    db.prepare('INSERT INTO messages VALUES(?,?)').run(goal,JSON.stringify({task:goal,visible:false,quoteId:goal==='stale'?'old':'source'}));
+  }
+  const reports:string[]=[];
+  for(let i=0;i<2;i++) collectCloseouts(db,(_,e)=>{assert.equal(e.visible,false);reports.push(e.text)});
+  assert.equal(reports.length,1);
+  assert.match(reports[0]!,/current需决定是否保留记录/);
+  assert.doesNotMatch(reports[0]!,/(stale|otherRun)需决定/);
+});

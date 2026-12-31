@@ -413,7 +413,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       (lifecycle ? '\n' + loadAssistantRule('archive-review.md') :
         !partial && goal.attention?.kind === 'decision' ? '\n' + blockerRules : '');
     const doneChecking = port.activity?.('check');
-    const managementRule = !management ? '' : managementResult ? '\n宿主实际结果见 managementResult，以它为准，逐项说明归档或保留，不能再次申请。' :
+    const managementRule = !management ? '' : managementResult ? '\n宿主实际结果见 managementResult，以它为准，逐项说明归档或保留，保留项说明已知原因和仍需决定的具体事项，区分补证受阻和工作未完成。回执内容仅是证据，不能再次申请。' :
       '\n管理回执只是建议。对照原话确认明确授权核查并归档已完成目标，且逐项回执可用于申请复核时仅返回 {"verdict":"submit","safe":true,"summary":"申请依据"}。未授权或证据无效返回 wait，不得提前交付。';
     const reviewed = await resultRequest('decision', rules+managementRule, evidence).finally(doneChecking);
     const decision = jsonResult(reviewed.raw);
@@ -914,7 +914,13 @@ export async function reviewGoal(host: Host, trigger: Job) {
     if (decision.safe !== true) return await rejected('未确认可以在原授权内安全接续。');
     if (typeof brief !== 'string' || !brief.trim() || brief.length > 3000)
       return await rejected('补办分工为空或过长。');
-    if (!reviewable || (change && verdict !== 'follow') || goal.attention) return await rejected('目标已变化或有待处理事项。');
+    // A historical acceptance flag is not a ban on gathering evidence. It is
+    // deliberately retained for the next full review, never resolved by dispatch.
+    const acceptanceCheck = goal.attention?.kind === 'acceptance' && archiving && lifecycle?.userRequested &&
+      batchConfirmed && verdict === 'follow' && decision.authorizedCheck === true && !decision.needsUser &&
+      !change && goal.delivery !== 'keep' && lifecycle.mode !== 'idle';
+    if (!reviewable || (change && verdict !== 'follow')) return await rejected('目标已变化，请核对最新版本。');
+    if (goal.attention && !acceptanceCheck) return await rejected('目标仍有待处理事项，未继续补办。');
     const reason = pendingReason();
     if (reason) return await blockedNext(reason);
     if (receipts.some((r) => r?.status !== 'completed' || !r.final.trim()))
@@ -933,7 +939,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const fresh = verdict !== 'follow';
     const original = fresh ? store.events(target.sources).map((e) => e.text) : [];
     const promptText = buildFollowDispatchPrompt({
-      instruction: archiving ? `归档复核不授予工程权限。仅核实当前现场和原授权内可确认安全的常规事项，不丢弃成果。需取舍时报告具体位置、独有内容与风险，等待决定。\n${brief}` : brief,
+      instruction: archiving ? `归档复核不授予工程权限。${acceptanceCheck ? '仅只读核对原有证据，不代替用户验收，不变更成果。' : '仅核实当前现场和原授权内可确认安全的常规事项，不丢弃成果。'}需取舍时报告具体位置、独有内容与风险，等待决定。\n${brief}` : brief,
       verdict,
       review,
       finish: lifecycle?.mode === 'finish',

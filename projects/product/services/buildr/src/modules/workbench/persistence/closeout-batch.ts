@@ -14,7 +14,18 @@ export function collectCloseouts(db:DatabaseSync, append:(db:DatabaseSync,event:
       const peers=jobs as Job[];
       if(peers.every(j=>j.archived))return label+'已归档';
       if(peers.some(j=>j.cancelled || j.paused || j.replacedBy))return label+'已停止、暂停或更换任务，未统一收尾';
-      if(peers.some(j=>j.phase==='blocked'||j.phase==='unknown'||j.closeout==='manual'))return label+'需核对，未归档';
+      if(peers.some(j=>j.phase==='blocked'||j.phase==='unknown'||j.closeout==='manual')){
+        // A previous review may still be present on a reused job. Only carry a
+        // reason tied to this manager's hidden response and the checked run.
+        const blocked=peers.find(j=>j.phase==='blocked' && !j.lifecycle && j.run && j.checkedRun===j.run &&
+          j.sources.at(-1)===batch.source && j.summaryMessage && j.goalSummary);
+        if(batch.manager && blocked?.summaryMessage) {
+          const event=JSON.parse(String(db.prepare('SELECT body FROM messages WHERE id=?').get(blocked.summaryMessage)?.body??'null')) as Event|null;
+          if(event?.visible===false && event.quoteId===batch.source && event.task && tasks.includes(event.task))
+            return label+'需核对，未归档：'+blocked.goalSummary!.slice(0,500);
+        }
+        return label+'需核对，未归档';
+      }
       if(peers.some(j=>j.lifecycle || j.phase!=='delivered'||j.closeout!=='recorded'))return;
       return label+(peers.some(j=>j.delivery)?'已交付，保留目标':'已交付，待验收');
     });
