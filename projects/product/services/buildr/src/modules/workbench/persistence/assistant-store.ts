@@ -954,12 +954,12 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         return decode<Job>(row);
       });
     },
-    save(job: Job, text?: string, expected?: number, display?: 'alert') {
+    save(job: Job, text?: string, expected?: number, display?: 'alert' | 'status') {
       return use(true, (db) => {
         if (expected !== undefined && stamp(db) !== expected) return false;
         save(db, job);
         // Discussion diagnostics stay in task detail, including uncertain start receipts.
-        if (text && !job.discussion) append(db, { text, role: 'notice', visible: display === 'alert', task: job.id, goal: job.goal });
+        if (text && !job.discussion) append(db, { text, role: 'notice', visible: !!display, confirmation: display === 'status' || undefined, task: job.id, goal: job.goal });
         return true;
       });
     },

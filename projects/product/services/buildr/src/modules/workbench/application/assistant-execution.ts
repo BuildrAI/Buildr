@@ -111,6 +111,7 @@ function receipt(store: AssistantStore, job: Job, view: ConversationView) {
   observe(job, view);
   job.modelEvidence = runModel(view, job.binding);
   job.handoffRun = undefined;
+  job.appendRun = undefined;
   job.acceptedAction = { kind: job.supplement ? 'supplement' : job.priorRequest ? 'continue' : 'start', run: job.run };
   job.runRequests = [...new Set([...(job.runRequests ?? []), job.request])];
   job.reviewBasis = job.reviewIssue = undefined;
@@ -182,6 +183,8 @@ async function send(host: Host, job: Job) {
   requireThat(job.selection.connection && host.scopes().includes(job.scope), '工作空间或执行组合不可用。');
   if (job.binding) await checkBinding(port, model, job.binding);
   const current = job.conversation ? bound(job, await c.read(job.scope, job.conversation)) : undefined;
+  requireThat(!job.appendRun || (current?.run?.id === job.appendRun && current.run.status === 'running' &&
+    !current.stopRequest && !current.run.stopRequested), '原轮已变化或正在停止，未追加或另开执行。', 409);
   function stale(issue: NonNullable<Job['reviewIssue']>) {
     if (reconsider(job, issue)) {
       store.save(job, `${job.detail} ${issue.message ?? ''}`);
@@ -709,16 +712,30 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
       job.closedRevision = undefined;
       job.idleReview = false;
     }
+    const stopUnresolved = run.stopRequested && (run.status === 'unknown' ||
+      (run.status === 'stopped' && run.tools.some(tool => tool.status !== 'completed')));
     if (job.stopping) {
       if (!active(view) && !view.requests.length && !view.pendingSend) {
         afterStop(store, host.goals, job, view);
       } else if (changed) {
+        if (stopUnresolved && !view.requests.length && !view.pendingSend) job.stopNoticeRun = run.id;
         job.detail = '停止尚未确认，将继续核对原执行，不重发。';
         store.save(job);
       }
       return;
     }
     if (view.requests.length || view.pendingSend || active(view)) {
+      if (stopUnresolved && !view.requests.length && !view.pendingSend && !direct) {
+        const notify = job.stopNoticeRun !== run.id;
+        if (changed || notify || job.phase !== 'waiting') {
+          job.stopNoticeRun = run.id;
+          job.phase = 'waiting';
+          job.idleReview = false;
+          job.detail = '已请求停止，执行结果仍待核对，已有工作已保留。';
+          store.save(job, notify ? job.detail : undefined, undefined, notify ? 'status' : undefined);
+        }
+        return;
+      }
       const detail =
         view.requests[0]?.title ||
         view.pendingSend?.reason ||
@@ -747,6 +764,13 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
       else if (job.phase==='delivered' && job.closeout==='recorded' && job.delivery==='ready' && store.lane==='execution')
         await review(host,job);
       else closeout(host, job, view);
+      return;
+    }
+    if (run.status === 'stopped' && (run.stopRequested || job.stopNoticeRun === run.id)) {
+      job.phase = 'blocked';
+      job.checkedRun = run.id;
+      job.detail = '本轮执行已停止，已有工作已保留。';
+      store.save(job, job.detail, undefined, 'status');
       return;
     }
     if (run.status === 'stopped') return report(store, job, '原执行已停止，未自动继续。');

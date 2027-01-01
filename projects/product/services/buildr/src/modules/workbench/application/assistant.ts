@@ -201,7 +201,7 @@ export function assistantCore(
       ...jobs.map(j => j.goal),
     ])]);
     return {
-      messages: messages.map(({ input, discussionHandoff, operation: _operation, lastError: _lastError, inFlight: _inFlight, ...event }) => ({
+      messages: messages.map(({ input, discussionHandoff, operation: _operation, controlResult: _controlResult, lastError: _lastError, inFlight: _inFlight, ...event }) => ({
         ...event,
         ...(discussionHandoff && { discussionHandoff: {
           title: discussionHandoff.title, truncated: discussionHandoff.truncated,
@@ -223,12 +223,14 @@ export function assistantCore(
           cleanup,
           stopContext,
           stoppedFor,
+          stopNoticeRun,
           prompt,
           promptGoalDigest,
           assignment,
           selection,
           binding,
           verifier,
+          appendRun,
           handoffRun,
           proposedTurn,
           assistant,

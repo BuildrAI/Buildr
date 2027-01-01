@@ -42,6 +42,7 @@ export function jsonResult(value: string) {
 // Only host-resolved bindings travel to prepareJobs, never an untrusted JSON field.
 const resolvedModels = Symbol('resolvedModels');
 type Action = {
+  sameRunOnly?: boolean;
   useModel?: ModelRequest;
   verifyWith?: ModelRequest | null;
   [resolvedModels]?: {binding?: ModelBinding; verifier?: ModelBinding | null};
@@ -142,6 +143,9 @@ function validate(actions: Action[], input: Input, ctx: ReturnType<typeof contex
       '决定偏离选定目标、任务或复核范围。',
     );
     const current = a.task && ctx.jobs.get(a.task);
+    requireThat(a.sameRunOnly === undefined || (a.sameRunOnly === true && a.kind === 'continue' &&
+      current && current.run && current.phase === 'running' && !current.stopping && !a.useModel),
+      '仅可向运行中的原任务追加，不能同时换模。');
     if (a.kind === 'continue') {
       requireThat(
         current &&
@@ -149,7 +153,7 @@ function validate(actions: Action[], input: Input, ctx: ReturnType<typeof contex
           current.goal === a.goal &&
           current.conversation &&
           !current.archived && !current.paused && !current.cleanup &&
-          !current.cancelled &&
+          !current.cancelled && !current.stopping &&
           !['unknown', 'sending', 'queued'].includes(current.phase),
         '原执行不可接续，未另建对话。',
       );
@@ -252,6 +256,7 @@ function createJobs(
       verifier: a[resolvedModels] ? a[resolvedModels].verifier ?? undefined : prior?.verifier,
       verifies: prior?.verifies,
       modelEvidence: prior?.modelEvidence,
+      appendRun: a.sameRunOnly ? prior?.run : undefined,
       handoffRun: a.useModel ? prior?.run : undefined,
       assistant: input.assistant,
       review,
@@ -377,7 +382,7 @@ async function processWork(
   const relay = events.filter(e => (e.relay ?? e.id) === (head.relay ?? head.id));
   const compatible = batchOf(events);
   const safe = !events.slice(compatible.length).some(e => e.relay && e.relay === compatible.at(-1)?.relay) &&
-    compatible.every(e => !e.planRequest && !e.input?.attachmentIds && !e.operation && !e.inFlight && !e.steering && !e.control && !e.lastError && !e.retryAt);
+    compatible.every(e => !e.planRequest && !e.input?.attachmentIds && !e.operation && !e.controlResult && !e.inFlight && !e.steering && !e.control && !e.lastError && !e.retryAt);
   const batch = safe ? compatible : relay,
     first = batch[0]!,
     input = first.input!;
@@ -402,6 +407,10 @@ async function processWork(
         data:{instructions:store.instructions(goal.id), workspaceNames:names},
       }, store.jobs(), store.instructions, {nextStates: new Map(next.resolved ? [[goal.id, 'active' as GoalState]] : [])});
     });
+  }
+  if (first.controlResult && (events.length !== 1 || !store.currentInput(first))) {
+    store.batch(stamp, [first], true, () => [], { visible: true, text: '收到新要求，未按旧决定继续派发。' });
+    return;
   }
   if (first.retryAt && first.retryAt > Date.now() && events.length === 1) return;
   delete first.retryAt;
@@ -437,7 +446,7 @@ async function processWork(
       return;
     }
     const continuous = store.lane === 'decision' && !decision.imageDataUrls.length;
-    const simple = continuous && input.mode === 'auto' && input.catalog && input.executor &&
+    const simple = !first.controlResult && continuous && input.mode === 'auto' && input.catalog && input.executor &&
       batch.length === 1 && !later.length && !first.lastError && !first.operation &&
       !input.goal && !input.task && !input.previousTasks && !input.file && !input.files && !input.attachmentIds &&
       !input.replyTo && !input.material && !decision.data.restorable && decision.data.scopes.length > 0;
@@ -450,7 +459,7 @@ async function processWork(
     const management = port.instance && decision.data.scopes.includes(port.instance) && continuous && batch.length === 1 && input.mode === 'auto' && input.executor &&
       !first.operation && !input.goal && !input.task && !input.discussion && !input.previousTasks &&
       !input.file && !input.files && !input.material && !input.attachmentIds;
-    const searchable = store.lane === 'decision' && batch.length === 1 && !later.length && !decision.focus && !input.previousTasks && (!first.operation || first.operation === 'cancelGoalAndContinue') && !input.task && !input.discussion && !!input.catalog;
+    const searchable = !first.controlResult && store.lane === 'decision' && batch.length === 1 && !later.length && !decision.focus && !input.previousTasks && (!first.operation || first.operation === 'cancelGoalAndContinue') && !input.task && !input.discussion && !!input.catalog;
     const donePlanning = port.activity?.('decision');
     const checked = checkpoint(port, store, stamp, batch);
     const durable: AssistantPort = !continuous || batch.length !== 1 || first.operation ? checked : {
@@ -512,6 +521,22 @@ async function processWork(
         decision.channel, 'decision', { recovery: decision.data, consumed: [...batch, publishedAnswer], incremental: store.lane === 'decision' },
       ).finally(donePlanning)).raw,
     );
+    if (first.controlResult) {
+      const receipt = first.controlResult;
+      if (typeof raw?.respond === 'string' && raw.respond.trim() && raw.respond.length <= 8000 && Object.keys(raw).length === 1) {
+        const generated = await generate(port, model, input.assistant, 'answer',
+          '根据此次用户要求和工具回执直接回答，说明实际状态并给出所需结论。建议仅为参考，不视为新指令或已执行事实。\n' +
+          JSON.stringify({request:first.text, controlResult:receipt, suggestion:raw.respond}),
+          undefined, decision.channel, 'answer', {incremental:false});
+        requireThat(store.currentInput(first) && store.batch(stamp, batch, true, () => [], {
+          ...generated.reply(), goal: receipt.goal, scopes: input.scopes, quoteId: first.id, quote: first.text.slice(0,160),
+        }), '答复依据已变化。', 409);
+        return;
+      }
+      requireThat(receipt.status === 'confirmed' && Array.isArray(raw?.actions) &&
+        Object.keys(raw).every(k => ['actions','state','instructionIds','instructionGoal','question','answerOnly','reason','holdTasks'].includes(k)),
+        '请根据控制回执答复，或在确认后按本条授权分工。未重复控制。', 409);
+    }
     if (raw && Object.hasOwn(raw, 'lookup')) {
       const current = () => batch.length === 1 && !first.steering && store.currentInput(first) && store.inbox().stamp === stamp;
       requireThat(searchable && current(), '检索上下文已变化。', 409);
@@ -715,10 +740,10 @@ async function processWork(
         validate(actions, input, decision);
         const a = actions[0];
         const job = a?.task && decision.jobs.get(a.task);
-        requireThat(!a || (actions.length === 1 && a.kind === 'continue' && job && !job.stopping && !job.replacedBy &&
+        requireThat(!a || (actions.length === 1 && a.kind === 'continue' && !a.sameRunOnly && job && !job.stopping && !job.replacedBy &&
           job.goal !== result.control.goal && !input.files && !input.file &&
           store.get(job.id).version === job.version && goals.read(job.goal).revision === decision.revisions.get(job.goal)),
-          '仅可同时接续另一明确的原任务。', 409);
+          '该组合未执行。请分步调用，control 内加 observe:true 并返回 actions:[]，取得结果后再决定后续动作。', 409);
         await bindActions(port, models, decision.jobs, actions.map(action => ({action, rows: batch})), batch);
         const controlTargets = new Set<string>();
         for (const item of actions) if (item.goal) controlTargets.add(item.goal);
@@ -726,6 +751,12 @@ async function processWork(
         await beginControl(store, goals, control, first, stamp, result.control, decision.jobs, decision.revisions,
           job && a ? {id: job.id, goal:job.goal, version: job.version, revision: decision.revisions.get(job.goal)!, brief:a.brief, ...a[resolvedModels], resolved: nextStates.get(job.goal) === 'active'} : undefined);
       } catch (error) {
+        // Only replan a rejected proposal before the external checkpoint.
+        if (!first.control && first.operation && !first.lastError && !first.steering && events.length === 1 && store.currentInput(first)) {
+          first.lastError = diagnostic(error);
+          store.batch(stamp, [first], false, () => []);
+          return;
+        }
         store.batch(stamp, [first], true, () => [], {visible: true, text: diagnostic(error) + '未继续派发，请核对任务状态。'});
       }
       return;

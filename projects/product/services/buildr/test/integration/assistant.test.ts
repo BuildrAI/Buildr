@@ -193,6 +193,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       }
       if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
         controls.interrupt?.();
+        if (controls.decide) return JSON.stringify(controls.decide(JSON.parse(prompt.split('\n').at(-1)!)));
         if (controls.closeDiscussion) {
           const data = JSON.parse(prompt.split('\n').at(-1)!);
           assert.match(prompt, /本轮只核对结束深度讨论/);
@@ -6025,4 +6026,122 @@ for (const modified of [false,true]) test(`中断后重审仅接受资源释放�
     assert.equal(after.phase,'checking');assert.equal(after.run,before.run);assert.equal(after.revision,v.revision);
   }
   assert.equal(calls.length,1);
+});
+
+for (const status of ['stopped', 'unknown']) {
+  test('控制工具回执交回决策，重启不重放，答复不恢复实施 '+status, async t => {
+    const {app,input,action,steps,controls,calls,views,open}=fixture(t);
+    app.accept(input()); await steps(2);
+    const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+    const request=input('暂停改造，重新讨论布局');
+    controls.operation='stopTask';
+    const control={message:request.id,goal:job.goal,task:job.id,action:'stop'};
+    const decisions:any[]=[];
+    controls.decide=(data:any)=>{
+      decisions.push(data);
+      if (data.controlResult) return {respond:'讨论两级布局'};
+      if (data.previousFailure) return {control:{...control,observe:true},actions:[]};
+      return {control,actions:[{...action(),kind:'continue',goal:job.goal,task:job.id}]};
+    };
+    app.accept(request); await steps(4);
+    assert.equal(calls.length,2);
+    assert.equal(decisions.length,2);
+    controls.operation=undefined;
+    controls.chat='建议列表配合右侧抽屉。';
+    const restarted=open();
+    Object.assign(view.run,{status,stopRequested:true});
+    view.revision=randomUUID();
+    for(let i=0;i<6;i++) await restarted.step();
+    assert.equal(calls.length,2);
+    assert.equal(decisions[2]?.controlResult?.status,status==='unknown'?'unknown':'confirmed');
+    assert.equal(decisions[2].current[0].text,request.text);
+    assert.equal(restarted.view().pending,0);
+    assert.equal(restarted.view().messages.at(-1)?.text,controls.chat);
+  });
+}
+
+test('手动停止后同轮诊断变化跨重启只提示一次，新轮独立告知',async t=>{
+  const {app,input,steps,views,open}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+  const current=open();
+  for (const diagnostic of ['进程退出','资源释放','观察未匹配']) {
+    Object.assign(view.run,{status:'unknown',stopRequested:true,diagnostic});
+    view.revision=randomUUID();
+    await (diagnostic==='进程退出'?app:current).step();
+  }
+  const notices=()=>current.view().messages.filter(m=>m.visible && m.task===job.id);
+  assert.equal(notices().length,1);
+  assert.equal(notices()[0]?.confirmation,true);
+  assert.match(notices()[0]!.text,/待核对/);
+  assert.equal(current.view().jobs[0]?.phase,'waiting');
+  view.run.id=randomUUID(); view.revision=randomUUID();
+  await current.step();
+  assert.equal(notices().length,2);
+});
+
+test('同一目标控制完成后由决策另派只读分工，原实施不恢复',async t=>{
+  const {app,input,action,steps,controls,calls,views,goals}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+  const req=input('停止实施，独立评估交互方式');
+  controls.operation='stopTask';
+  controls.decide=(data:any)=>data.controlResult ? {
+    actions:[{...action(),kind:'review',goal:job.goal,brief:'只评估交互方式'}],
+    state:[{goal:job.goal,revision:goals.read(job.goal).revision,next:'active'}],
+    instructionIds:[req.id],
+  }:{control:{message:req.id,goal:job.goal,task:job.id,action:'stop',observe:true},actions:[]};
+  app.accept(req); await steps(2);
+  assert.equal(calls.length,2);
+  view.run.status='stopped'; view.revision=randomUUID();
+  await steps(5);
+  assert.equal(calls.length,3,JSON.stringify(app.view().messages.slice(-2)));
+  assert.match(calls[2].text,/只评估交互方式/);
+  assert.equal(app.view().jobs.find(j=>j.id!==job.id)?.goal,job.goal);
+  assert.equal(view.run.status,'stopped');
+});
+
+for(const ends of [false,true]) test('仅追加工具不降级成新轮 '+ends,async t=>{
+  const {app,input,action,steps,controls,calls,views}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+  controls.actions=[{...action(),kind:'continue',goal:job.goal,task:job.id,sameRunOnly:true}];
+  controls.interrupt=()=>{ if(ends){ view.run.status='completed'; view.revision=randomUUID(); } };
+  app.accept(input('只向当前轮追加说明')); await steps(4);
+  assert.equal(calls.length,ends?1:2);
+  if(!ends) assert.equal(calls[1].sameRunOnly,true);
+});
+
+test('未确认停止的回执拒绝后续实施，也不重放控制',async t=>{
+  const {app,input,action,steps,controls,calls,views}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+  const req=input('停止实施，讨论');
+  controls.operation='stopTask';
+  controls.decide=(data:any)=>data.controlResult ? {actions:[action()]} :
+    {control:{message:req.id,goal:job.goal,task:job.id,action:'stop',observe:true},actions:[]};
+  app.accept(req); await steps(2);
+  Object.assign(view.run,{status:'unknown',stopRequested:true});
+  view.revision=randomUUID();
+  await steps(6);
+  assert.equal(app.view().pending,0);
+  assert.equal(calls.length,2);
+  assert.equal(app.view().jobs.length,1);
+  assert.equal(app.view().jobs[0]?.phase,'waiting');
+});
+
+test('手动停止已确认使用普通状态，不掩盖新轮异常',async t=>{
+  const {app,input,steps,views}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+  Object.assign(view.run,{status:'stopped',stopRequested:true});
+  view.revision=randomUUID();
+  await steps(2);
+  const stopped=app.view().messages.at(-1)!;
+  assert.equal(stopped.confirmation,true);
+  assert.match(stopped.text,/本轮执行已停止/);
+  Object.assign(view.run,{id:randomUUID(),status:'unknown',stopRequested:false,diagnostic:'连接中断'});
+  view.revision=randomUUID();
+  await steps(2);
+  assert.match(app.view().messages.at(-1)!.text,/连接中断/);
 });

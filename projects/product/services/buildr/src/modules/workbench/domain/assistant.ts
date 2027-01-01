@@ -57,6 +57,7 @@ export function blocksGoal(events: Event[], goal: string) {
 }
 export type Reading = {title:string;path:string;after?:string;dense?:boolean} | {title:string;markdown:string};
 export type WorkControl = {
+  observe?: boolean;
   goal: string;
   revision: number;
   whole: boolean;
@@ -78,6 +79,7 @@ export type Event = {
   confirmation?: boolean;
   noticeSummary?: string;
   control?: WorkControl;
+  controlResult?: { operation: string; goal: string; tasks: string[]; status: 'confirmed' | 'unknown'; detail: string };
   readings?: Reading[];
   reference?: { id: string; role: 'assistant' | 'user'; text: string; files: string[] };
   executionQuote?: string;
@@ -239,6 +241,7 @@ export type Job = {
   changedFiles?: boolean;
   stopping?: string;
   stoppedFor?: string;
+  stopNoticeRun?: string;
   stopContext?: { message?: string; run?: string; revision: number };
   paused?: boolean;
   archived?: boolean;
@@ -270,6 +273,7 @@ export type Job = {
   interventions?: { sequence: number; run?: string; recordedAt?: string; text: string }[];
   recheckRun?: string;
   acceptedAction?: { kind: string; run?: string };
+  appendRun?: string;
   supplement?: boolean;
 };
 // A queued continuation has not crossed the send boundary. Restore the

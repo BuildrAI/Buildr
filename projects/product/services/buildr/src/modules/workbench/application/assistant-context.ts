@@ -173,7 +173,7 @@ export function context(
   const source = input.replyTo ? store.events([input.replyTo])[0] : previous;
   const linkedGoal = source?.goal ?? source?.input?.instructionGoal;
   const roster = store.jobs();
-  const targets = new Set([hint?.id, linkedGoal, ...(requested ?? [])].filter((id): id is string => !!id));
+  const targets = new Set([hint?.id, linkedGoal, batch[0]?.controlResult?.goal, ...(requested ?? [])].filter((id): id is string => !!id));
   const discussions = compact && batch[0]?.operation !== 'closeDiscussion' ? [] : store.managedJobs().filter(j => j.discussion && !j.archived && !j.cancelled &&
     (focus ? j.goal === focus : directory.includes(j.scope) && (!hint || j.goal === hint.id))).sort((a,b) => b.updated - a.updated).slice(0, 8);
   const data = {
@@ -191,6 +191,7 @@ export function context(
       ? { additionalAnswers: batch.filter(e => e.relay === e.id && e !== batch[0])
         .map(e => ({ id: e.id, publicAnswer: store.events(['answer:' + e.id])[0]?.text })) } : {}),
     reviewOnly: batch[0]!.reviewOnly,
+    ...(batch[0]!.controlResult && { controlResult: batch[0]!.controlResult }),
     visibleRunningTasks: undefined as string[] | undefined,
     mode: input.mode,
     ...(input.routing && !input.scopes.length && input.mode !== 'chat'
@@ -406,7 +407,9 @@ export function payload(data: ReturnType<typeof context>['data'], continuous = f
   // These constraints must survive policy elision, lookup and repair.
   const boundary = (data.publicAnswer !== undefined && data.reviewOnly
     ? '本批只读。派发仅限 actions 的 review 或 continue 已确认的只读任务，禁止实施、控制、收尾和 standalone。'
-    : '') + (data.previousFailure ? '上次方案未应用。按 previousFailure 纠错，以最新快照和权限重新输出完整决定。' : '');
+    : '') + (data.controlResult
+      ? 'controlResult 是本条已调用工具的现场结果，非新授权。禁止重复控制。可仅返回 {"respond":"给答复模型的讨论结论或说明"} 由主聊答复。结果未确认时仅可答复；已确认时也可按原授权选择普通 actions。不得自行恢复已撤回的实施。'
+      : '') + (data.previousFailure ? '上次方案未应用。按 previousFailure 纠错，以最新快照和权限重新输出完整决定。' : '');
   if (continuous) {
     // Only immutable rules, directory and chronological, authorized messages
     // may be elided. Never put a changing revision ahead of the history.
@@ -460,7 +463,7 @@ export const assignmentRules = `reviewOnly 为真仅用 review 或接续只读�
 权衡提前反馈价值、用户等待、上下文复用、复杂度、耗时、并行收益和协调成本。短咨询也可先交付；共享主题、页面、截图不足以合办。修改冲突或共同验收宜合办，有依赖可合办或顺序执行。常规实施协作与验证交执行会话；用户指定的独立验证由助手另派。`;
 
 export const plan = `只返回 JSON {"actions":[{"kind":"new|continue|review","scope":"空间ID","goal":"已有目标ID或空串","task":"续办任务ID或空串","title":"目标简题","expected":"预期结果","taskTitle":"分工简题","brief":"此执行单元的分工","fileNumbers":[]}],"lifecycles":[{"goal":"已有目标ID","mode":"finish|archive","finishTasks":["可选，需发收尾核对指令的任务ID"]}],"state":[{"goal":"已有目标ID","revision":版本号,"next":"下一状态"}],"instructionIds":[],"reason":"无需执行或待澄清时说明"}。
-只答不承诺执行填 answerOnly:true。宿主统一复核与归档，勿派任务管理系统记录。混合要求见下方收尾规则。
+continue 向运行中的任务追加指令，已结束则接续；仅限原轮追加时加 sameRunOnly:true，原轮结束不另开执行。review 可在原目标另派只读分工。只答不承诺执行填 answerOnly:true。宿主统一复核与归档，勿派任务管理系统记录。混合要求见下方收尾规则。
 fileNumbers 按序列本轮获准且必需的 files 编号或 []；可分给多个相关任务，不群发或用历史附件。
 按 previousFailure 纠错。只更正时填可见关联目标 instructionGoal。holdTasks 仅列被更正或撤回的 queued 任务 ID。instructionIds 列 current 中本目标持续要求、更正、撤回的消息 ID，普通问答填 []。
 最多24项，普通派发限单目标，多目标请分开发送；仅收尾归档 lifecycles 可多目标。scope 只填所选 scopes 候选 ID。闲聊、解释、撤回或不明确时 actions 为空。归属不明或承诺却不能派发必须用 question 澄清。专业讨论、分析或建议仍派只读调查，不授权修改。
