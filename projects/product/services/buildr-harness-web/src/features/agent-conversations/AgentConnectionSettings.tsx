@@ -11,18 +11,22 @@ import {DesktopOutlined,ApiOutlined,ArrowLeftOutlined,CloseOutlined,FileTextOutl
 import './focus-settings.css';
 import {DrawerShell} from '../../components/DrawerShell.tsx';
 import {useAgentConversations} from './AgentConversationsContext.tsx';
-import {AgentProgramPreparation} from './AgentProgramPreparation.tsx';
-import {ModelsWorkspace} from './ModelsWorkspace.tsx';
+import {AgentProgramPreparation,type ProgramPreparationStatus} from './AgentProgramPreparation.tsx';
+import {ModelsOverview,type BackgroundTaskBanner} from './ModelsOverview.tsx';
+import {ModelModalShell} from './ModelModalShell.tsx';
+import {SupplierDetailModal} from './SupplierDetailModal.tsx';
+import type {ModalAsyncTask} from './model-modal-guard.ts';
 import {AccountModelManager,type AccountSelection} from './AccountModelManager.tsx';
 import {ModelPreferenceQueue,previewModelPreferences,type ModelPreferenceChange} from './model-preference-queue.ts';
 import {MagpieQuotaPanel} from './MagpieQuotaPanel.tsx';
 import {Tabs} from 'antd';
 import './agent-model-setup.css';
 import {modelSourceViews,newModelSourceProvider} from './account-model-view.ts';
-import {DEFAULT_CUSTOM_MODELS_PATH,type CustomProviderModelInput} from './custom-provider-model.ts';
-import {compatibleExecutorsForSource,evaluateProviderStatus,hasUsableModel} from './provider-status.ts';
+import {DEFAULT_CUSTOM_MODELS_PATH} from './custom-provider-model.ts';
+import {compatibleExecutorsForSource} from './provider-status.ts';
 import {ProviderConnectionDrawer,type ProviderConnectionInitial,type ProviderConnectionInput,type ProviderWizardCallbacks} from './ProviderConnectionDrawer.tsx';
 import type {DirectSupplierOption,OnboardingCategory} from './provider-presets.ts';
+import type {CustomProviderModelInput,CustomProviderProtocol} from './custom-provider-model.ts';
 import type {ModelAccount,ConnectionView,ModelProviderView} from './types.ts';
 const waiting=(value:{state:string}|undefined)=>!!value&&['initializing','waiting-browser','checking'].includes(value.state);
 type SettingsMode='computer'|'accounts'|'programmatic'|'system-prompt'|'about';
@@ -89,6 +93,8 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  const [googleRefreshFailed,setGoogleRefreshFailed]=useState(false);
  const [refreshingIds,setRefreshingIds]=useState<string[]>([]);
  const [magpieQuotaRefresh,setMagpieQuotaRefresh]=useState<Record<string,number>>({});
+ const [backgroundMeta,setBackgroundMeta]=useState<Record<string,{kind:'login'|'executor'|'magpie';label:string;targetId?:string}>>({});
+ const prepReporterRef=useRef<((task:ModalAsyncTask|null)=>void)|null>(null);
  const checking=useRef(new Set<string>());
  const gate=useRef(false),readGeneration=useRef(0);
  const accountRead=useRef<AbortController|null>(null);
@@ -239,6 +245,21 @@ export function AgentConnectionSettings({productSettings=false,destination,first
   });
   if(!saved)throw new Error('模型列表未保存。');
  }
+ async function saveCustomEndpoint(id:string,input:{label:string;baseUrl:string;protocol:CustomProviderProtocol;modelsPath:string;useApiKey:boolean;apiKey?:string;models:CustomProviderModelInput[]}):Promise<void>{
+  const account=accountsRef.current.find(item=>item.id===id);
+  if(!account?.custom)throw new Error('供应商已变化，请刷新后重试。');
+  let failureMessage='';
+  const saved=await act(async()=>{
+   try{
+    update(await context.api.configureCustomModelAccount(account,{...input,...(input.apiKey?{apiKey:input.apiKey}:{})}));
+   }catch(failure){
+    failureMessage=failure instanceof Error?failure.message:'';
+    throw failure;
+   }
+  });
+  if(!saved)throw new Error(failureMessage||'端点参数保存未完成。');
+  message.success('已保存连接参数。');
+ }
  function editProvider(id:string){
   const account=accountsRef.current.find(item=>item.id===id);
   if(!account?.custom)return;
@@ -325,10 +346,6 @@ export function AgentConnectionSettings({productSettings=false,destination,first
    message.success(connectionId?'已保存该供应商的默认执行器偏好。':'已恢复为自动推荐执行器。');
   });
  }
- function setModelExecutor(sourceId:string,modelId:string,connectionId:string|null){
-  changes([{sourceId,modelId,preferredExecutor:connectionId}]);
-  message.success(connectionId?'已更新该模型的独立执行器。':'已恢复跟随供应商默认。');
- }
  function prepareExecutor(connectionId:string){
   setProviderEditing(null);
   setSelectedSupplierId(undefined);
@@ -349,7 +366,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
    update(latest);
   }
   await refresh();
-  showAccount(latest.id);
+  setSelection({sourceId:'all',tab:'models'});
   if(options.setAsDefault&&modelIds[0]){
    const routeId=options.preferredExecutor||context.connections.find(c=>c.enabled&&c.configPath)?.id||'codex';
    await saveDefaultPreference({
@@ -362,6 +379,49 @@ export function AgentConnectionSettings({productSettings=false,destination,first
    });
   }
  }
+ const handleModalBackground=useCallback((task:ModalAsyncTask,targetId?:string)=>{
+  const kind=task.kind==='login'?'login':task.kind==='magpie-prepare'?'magpie':'executor';
+  const key=`${kind}:${targetId??'global'}`;
+  setBackgroundMeta(prev=>({...prev,[key]:{kind,label:task.label,targetId}}));
+ },[]);
+ const renderInlinePreparation=useCallback((connectionId:string,onStatus:(task:ModalAsyncTask|null)=>void)=>{
+  const item=context.connections.find(c=>c.id===connectionId);
+  if(!item)return <Alert type="warning" showIcon message="未找到对应执行器信息，请刷新后重试。"/>;
+  prepReporterRef.current=onStatus;
+  const handleStatus=(status:ProgramPreparationStatus)=>{
+   onPending(item.id,status.pending);
+   if(status.pending){
+    onStatus({
+     kind:'executor-install',
+     label:`准备 ${item.label || item.id} 执行器`,
+     description:status.message||'正在下载并准备执行器程序…',
+     canBackground:true,
+     canCancel:status.canCancel,
+     cancelLabel:'取消准备',
+     onCancel:status.canCancel?()=>status.cancel():undefined,
+    });
+   }else{
+    onStatus(null);
+   }
+  };
+  return <AgentProgramPreparation visible={visible} key={`inline-${item.id}`} connection={item} autoStart onPending={onPending} onStatusChange={handleStatus}/>;
+ },[context.connections,onPending,visible]);
+ const activeBackgroundTasks=Object.entries(backgroundMeta).reduce<BackgroundTaskBanner[]>((acc,[key,meta])=>{
+  if(meta.kind==='login'){
+   const accItem=accounts.find(a=>a.id===meta.targetId);
+   const conn=accItem?.connectionId?context.connections.find(c=>c.id===accItem.connectionId):undefined;
+   const stillPending=Boolean(waiting(conn?.loginAttempt)||waiting(accItem?.loginAttempt));
+   if(!stillPending)return acc;
+   acc.push({id:key,label:`${accItem?.label||'账号'}登录`,onResume:()=>{if(accItem)showAccount(accItem.id);}});
+  }else if(meta.kind==='executor'){
+   const stillPending=Object.values(preparing).some(Boolean);
+   if(!stillPending)return acc;
+   acc.push({id:key,label:meta.label,onResume:()=>setComponents(true)});
+  }else{
+   acc.push({id:key,label:meta.label,onResume:()=>{const magpie=accountsRef.current.find(a=>a.provider==='magpie');if(magpie)editProvider(magpie.id);else pickSupplier({id:'magpie',label:'Magpie',subtitle:'',keywords:'',flow:'magpie',providerId:'magpie'});}});
+  }
+  return acc;
+ },[]);
  const wizardCallbacks:ProviderWizardCallbacks={
   accounts,
   connections:context.connections,
@@ -378,6 +438,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
   },
   onCancelLogin:account=>cancel(account.id),
   onPrepareExecutor:prepareExecutor,
+  renderExecutorPreparation:renderInlinePreparation,
   onEnableModels:enableModelsForWizard,
   onProbeMagpie:url=>context.api.probeMagpie(url),
   onMagpiePrepareStatus:()=>context.api.magpiePrepareStatus(),
@@ -459,51 +520,83 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  </details>}</>} showDisabled={showDisabled} onShowDisabled={setShowDisabled} onSourceEnabled={setSourceEnabled} refreshingIds={refreshingIds} detailOnly={modelsPage} sources={sources.map(({program:_,...source})=>source)} selection={selection} busy={busy} onSelect={setSelection} onRefresh={check} onLogin={login} onDisconnect={disconnect} onPrepare={login} onCancelLogin={cancel} onConfigureKey={async(id,key)=>{if(!await configureKey(id,key))throw new Error('API Key 配置未完成。');}} onAddProvider={()=>pickSupplier()} onEditProvider={editProvider} renderMagpieQuota={id=>{const account=accounts.find(item=>item.id===id);return account&&<MagpieQuotaPanel key={id} accountId={id} revision={account.revision} enabled={account.enabled&&account.sourceEnabled!==false} refreshToken={magpieQuotaRefresh[id]??0} read={context.api.modelGatewayQuota}/>;}} onOpenProvider={id=>void act(async()=>{const account=await context.api.modelAccount(id);await context.api.openModelSettings(account);})} onDeleteProvider={deleteProvider} onDeleteUsage={async id=>(await context.api.modelAccountUsage(id)).references} onLogoutManaged={logoutManaged} onSwitchManagedAccount={switchManagedAccount} onManagedAccountImpact={managedAccountImpact} onCustomModels={saveCustomModels} onCustomDiscover={input=>context.api.discoverCustomModels({baseUrl:input.baseUrl,protocol:input.protocol,modelsPath:input.modelsPath,useApiKey:input.useApiKey,...(input.accountId?{accountId:input.accountId}:{}),...(input.apiKey?{apiKey:input.apiKey}:{})})} onEnable={values=>changes(values)} onContext={(sourceId,modelId,contextWindow)=>changes([{sourceId,modelId,contextWindow}])}/>
  </div>}
  </section>;
-  const hasUsable=hasUsableModel(sources,context.connections,defaults.length);
-  const autoSelectedSourceId=modelsPage&&!components&&selection.sourceId==='all'&&hasUsable
-   ?(sources.find(item=>item.sourceEnabled!==false&&evaluateProviderStatus(item,context.connections).state==='ready')?.id??sources.find(item=>item.sourceEnabled!==false)?.id??null)
-   :selection.sourceId==='all'?null:selection.sourceId;
+  const activeDetailSource=modelsPage&&!components&&selection.sourceId!=='all'?sources.find(item=>item.id===selection.sourceId):undefined;
+  const anyPreparing=Object.values(preparing).some(Boolean);
+  const componentsAsyncTask:ModalAsyncTask|null=anyPreparing?{
+   kind:'executor-install',
+   label:'正在准备执行器',
+   description:'执行器程序下载或连接正在进行中。',
+   canBackground:true,
+   canCancel:false,
+  }:null;
   return <>{modelsPage?<section className="agent-conversation-settings model-account-settings">
+   {error&&!activeDetailSource&&<Alert type="warning" showIcon message={error} style={{marginBottom:14}}/>}
+   {googleRefreshFailed&&<Alert type="warning" showIcon message="Google AI 刷新未完成，已保留上次观察。" style={{marginBottom:14}}/>}
    {proposed&&<Button type="primary" style={{marginBottom:12}} disabled={busy||!!pendingPreferences.length} onClick={enableRecommended}>启用推荐模型 {proposed.id}</Button>}
-   <ModelsWorkspace
+   <ModelsOverview
     sources={sources}
     connections={context.connections}
     defaults={defaults}
-    currentDefault={currentDefault}
-    configuredProviders={configuredProviderIds}
-    selectedSourceId={autoSelectedSourceId}
-    showComponents={components}
+    current={currentDefault}
+    disabled={busy}
     showDisabled={showDisabled}
+    refreshing={refreshingIds.length>0}
+    backgroundTasks={activeBackgroundTasks}
+    onDefault={value=>{void saveDefaultPreference(value);}}
+    onSelect={next=>showAccount(next.sourceId)}
+    onAdd={()=>pickSupplier()}
+    onPickSupplier={pickSupplier}
+    onRefresh={target=>check(target??'all')}
+    onShowDisabled={setShowDisabled}
+    onComponents={()=>setComponents(true)}
+   />
+   {activeDetailSource&&<SupplierDetailModal
+    key={activeDetailSource.id}
+    open
+    source={activeDetailSource}
+    connections={context.connections}
+    defaults={defaults}
+    currentDefault={currentDefault}
     busy={busy}
-    refreshingIds={refreshingIds}
-    runtimePanel={runtimePanel}
+    refreshing={refreshingIds.includes(activeDetailSource.id)}
     error={error||undefined}
     renderMagpieQuota={id=>{const account=accounts.find(item=>item.id===id);return account&&<MagpieQuotaPanel key={id} accountId={id} revision={account.revision} enabled={account.enabled&&account.sourceEnabled!==false} refreshToken={magpieQuotaRefresh[id]??0} read={context.api.modelGatewayQuota}/>;}}
-    onSelectSource={id=>showAccount(id)}
-    onToggleComponents={open=>{setComponents(open);if(!open){setStartProgram(false);setProgram(null);}}}
-    onShowDisabled={setShowDisabled}
-    onPickSupplier={pickSupplier}
+    renderExecutorPreparation={renderInlinePreparation}
+    onBackgroundTask={task=>handleModalBackground(task,activeDetailSource.id)}
+    onClose={()=>setSelection({sourceId:'all',tab:'models'})}
     onDefault={value=>{void saveDefaultPreference(value);}}
     onProviderExecutor={setProviderExecutor}
-    onModelExecutor={setModelExecutor}
+    onSaveModelSettings={(sourceId,modelId,patch)=>changes([{sourceId,modelId,...patch}])}
     onEnableModels={values=>changes(values)}
-    onContext={(sourceId,modelId,contextWindow)=>changes([{sourceId,modelId,contextWindow}])}
     onRefresh={target=>check(target)}
     onLogin={login}
     onCancelLogin={cancel}
     onDisconnect={disconnect}
     onDeleteProvider={deleteProvider}
     onConfigureKey={async(id,key)=>{if(!await configureKey(id,key))throw new Error('API Key 配置未完成。');}}
-    onEditProvider={editProvider}
+    onOpenMagpieWizard={id=>{setSelection({sourceId:'all',tab:'models'});editProvider(id);}}
     onOpenProvider={id=>void act(async()=>{const account=await context.api.modelAccount(id);await context.api.openModelSettings(account);})}
     onSourceEnabled={setSourceEnabled}
-    onPrepareExecutor={prepareExecutor}
     onCustomModels={saveCustomModels}
     onCustomDiscover={input=>context.api.discoverCustomModels({baseUrl:input.baseUrl,protocol:input.protocol,modelsPath:input.modelsPath,useApiKey:input.useApiKey,...(input.accountId?{accountId:input.accountId}:{}),...(input.apiKey?{apiKey:input.apiKey}:{})})}
+    onTestCustom={input=>context.api.testCustomModels(input)}
+    onSaveCustomEndpoint={saveCustomEndpoint}
     onSwitchManagedAccount={id=>void switchManagedAccount(id)}
     onLogoutManaged={id=>void logoutManaged(id)}
-   />
- </section>:inMain ? (visible&&<section className="ac-focus-settings agent-conversation-settings model-account-settings" id="agent-focus-settings" aria-label="设置">
+   />}
+   {components&&<ModelModalShell
+    open
+    title="执行器管理"
+    subtitle="检查、安装或更新 Codex、DSH、Claude Code 与 Antigravity 等本机执行器"
+    asyncTask={componentsAsyncTask}
+    closeAriaLabel="关闭执行器管理"
+    onBackgroundTask={task=>handleModalBackground(task,'components')}
+    onClose={()=>{setComponents(false);setStartProgram(false);setProgram(null);}}
+    footer={<><span/><Button onClick={()=>{setComponents(false);setStartProgram(false);setProgram(null);}}>关闭</Button></>}
+   >
+    {runtimePanel}
+   </ModelModalShell>}
+  </section>:inMain ? (visible&&<section className="ac-focus-settings agent-conversation-settings model-account-settings" id="agent-focus-settings" aria-label="设置">
   <aside className="ac-focus-settings-nav" aria-label="设置分类" style={{flexBasis:navigationWidth}}>
    <button ref={returnButton} type="button" className="ac-focus-settings-nav-item ac-focus-settings-back" onClick={back}>
     <ArrowLeftOutlined aria-hidden="true"/>返回应用
@@ -524,7 +617,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
    </div>
   </div>
  </section>) : <DrawerShell open={visible} title="设置" onClose={()=>context.setSettings(false)} closeAriaLabel="关闭设置" width="min(800px,100vw)" rootClassName="agent-conversation-settings model-account-settings">{renderContent(false)}</DrawerShell>}
- {providerEditing&&<ProviderConnectionDrawer key={providerEditing.accountId??selectedSupplierId??providerEditing.kind} open initial={providerEditing} initialCategory={providerCategory} initialSupplierId={selectedSupplierId} providers={providers} wizard={modelsPage?wizardCallbacks:undefined} onExisting={modelsPage?id=>{
+ {providerEditing&&<ProviderConnectionDrawer key={providerEditing.accountId??selectedSupplierId??providerEditing.kind} open initial={providerEditing} initialCategory={providerCategory} initialSupplierId={selectedSupplierId} providers={providers} wizard={modelsPage?wizardCallbacks:undefined} onBackgroundTask={task=>handleModalBackground(task,providerEditing.accountId??selectedSupplierId??providerEditing.kind)} onExisting={modelsPage?id=>{
    const provider=providers.find(p=>p.id===id);
    const account=provider&&providerAccount(accounts,provider);
    setProviderEditing(null);

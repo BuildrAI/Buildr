@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert, Button, Checkbox, Form, Input, InputNumber, Radio, Select, Space, Steps, Switch } from 'antd';
-import { CheckCircleOutlined, PlusOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { CheckCircleOutlined, DownloadOutlined, PlusOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { ConnectionView, ModelAccount } from './types.ts';
 import type { ProviderConnectionInitial, ProviderConnectionOption } from './ProviderConnectionDrawer.tsx';
 import { CUSTOM_PROVIDER_PROTOCOLS, DEFAULT_CUSTOM_MODELS_PATH, customProviderEndpoint, customProviderModelsUrl, type CustomProviderModelInput, type CustomProviderProtocol } from './custom-provider-model.ts';
 import { LOCAL_MODEL_PRESETS, OFFICIAL_API_PRESETS, type CustomApiEntryMode } from './provider-presets.ts';
 import { isExecutorReady } from './provider-status.ts';
+import { isCustomEndpointDirty, type ModalAsyncTask } from './model-modal-guard.ts';
 
 export interface CustomTestResultView {
   status: 'ok' | 'no-catalog' | 'auth-failed' | 'unreachable';
@@ -40,8 +41,12 @@ interface Props {
     setAsDefault?: boolean;
   }): Promise<void>;
   onEnableModels(account: ModelAccount, modelIds: string[], options: { preferredExecutor?: string; setAsDefault?: boolean }): Promise<void>;
+  renderExecutorPreparation?(connectionId: string, onStatus: (task: ModalAsyncTask | null) => void): ReactNode;
+  onDirtyChange?(dirty: boolean): void;
+  onAsyncTaskChange?(task: ModalAsyncTask | null): void;
   onBack(): void;
   onClose(): void;
+  onRequestClose?(): void;
 }
 
 export function CustomApiSetupWizard({
@@ -57,8 +62,12 @@ export function CustomApiSetupWizard({
   onSaveOfficial,
   onSaveCustom,
   onEnableModels,
+  renderExecutorPreparation,
+  onDirtyChange,
+  onAsyncTaskChange,
   onBack,
   onClose,
+  onRequestClose,
 }: Props) {
   const editing = Boolean(initial?.accountId);
   const initialLocal = initialLocalPresetId ? LOCAL_MODEL_PRESETS.find(item => item.id === initialLocalPresetId) : undefined;
@@ -86,6 +95,16 @@ export function CustomApiSetupWizard({
   const [manualWindow, setManualWindow] = useState<number | null>(null);
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([]);
   const [setAsDefault, setSetAsDefault] = useState(true);
+  const [prepExecutorId, setPrepExecutorId] = useState<string | null>(null);
+  const [prepTask, setPrepTask] = useState<ModalAsyncTask | null>(null);
+
+  const initialCustomSnapshot = useMemo(() => ({
+    label: initial?.label || initialLocal?.label || '',
+    protocol: (initial?.protocol ?? initialLocal?.protocol ?? 'chat-completions') as CustomProviderProtocol,
+    baseUrl: initial?.baseUrl || initialLocal?.baseUrl || '',
+    modelsPath: initial?.modelsPath ?? initialLocal?.modelsPath ?? DEFAULT_CUSTOM_MODELS_PATH,
+    useApiKey: Boolean(initial?.useApiKey || initial?.credentialConfigured || initialLocal?.useApiKey),
+  }), [initial?.baseUrl, initial?.credentialConfigured, initial?.label, initial?.modelsPath, initial?.protocol, initial?.useApiKey, initialLocal?.baseUrl, initialLocal?.label, initialLocal?.modelsPath, initialLocal?.protocol, initialLocal?.useApiKey]);
 
   const compatibleExecutors = useMemo(
     () => connections.filter(connection => !connection.modelPolicy?.native?.exclusive && (!connection.modelPolicy || Boolean(connection.modelPolicy.gateway))),
@@ -93,6 +112,54 @@ export function CustomApiSetupWizard({
   );
   const readyExecutors = compatibleExecutors.filter(isExecutorReady);
   const [preferredExecutor, setPreferredExecutor] = useState<string | undefined>(readyExecutors[0]?.id ?? compatibleExecutors[0]?.id);
+
+  useEffect(() => {
+    if (prepExecutorId && readyExecutors.some(item => item.id === prepExecutorId)) {
+      setPrepExecutorId(null);
+      setPrepTask(null);
+    }
+  }, [prepExecutorId, readyExecutors]);
+
+  const isDirty = entryMode === 'official'
+    ? (!savedOfficial && officialKey.trim().length > 0)
+    : (isCustomEndpointDirty(
+        { label, protocol, baseUrl, modelsPath, useApiKey, apiKey },
+        initialCustomSnapshot,
+      ) || manualModels.length > 0 || manualId.trim().length > 0);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!onAsyncTaskChange) return;
+    if (saving) {
+      onAsyncTaskChange({
+        kind: 'saving',
+        label: '正在保存配置',
+        description: '正在校验并保存供应商信息，请稍候完成。',
+        canBackground: false,
+        canCancel: false,
+      });
+    } else if (testing) {
+      onAsyncTaskChange({
+        kind: 'testing',
+        label: '正在测试连接',
+        description: '正在探测端点连通性并读取模型列表。',
+        canBackground: false,
+        canCancel: false,
+      });
+    } else if (prepTask) {
+      onAsyncTaskChange(prepTask);
+    } else {
+      onAsyncTaskChange(null);
+    }
+  }, [onAsyncTaskChange, prepTask, saving, testing]);
+
+  useEffect(() => () => {
+    onAsyncTaskChange?.(null);
+    onDirtyChange?.(false);
+  }, [onAsyncTaskChange, onDirtyChange]);
 
   const candidateModels = useMemo(() => {
     const map = new Map<string, CustomProviderModelInput>();
@@ -423,12 +490,38 @@ export function CustomApiSetupWizard({
           </div>
           <div className="setup-wizard-field" style={{ marginTop: 10 }}>
             <label>默认执行器</label>
-            <Select
-              aria-label="自定义 API 默认执行器"
-              value={preferredExecutor}
-              options={compatibleExecutors.map(item => ({ value: item.id, label: `${item.label || item.id}${isExecutorReady(item) ? '' : '（未准备）'}` }))}
-              onChange={setPreferredExecutor}
-            />
+            {readyExecutors.length === 0 && renderExecutorPreparation ? (
+              <div>
+                <Alert
+                  type="warning"
+                  showIcon
+                  message="当前没有就绪的兼容执行器，保存后需完成安装才可用于对话。"
+                  style={{ marginBottom: 8 }}
+                />
+                {!prepExecutorId && (
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<DownloadOutlined />}
+                    onClick={() => setPrepExecutorId(compatibleExecutors[0]?.id ?? 'codex')}
+                  >
+                    原地安装兼容执行器
+                  </Button>
+                )}
+                {prepExecutorId && (
+                  <div className="sdm-inline-prep">
+                    {renderExecutorPreparation(prepExecutorId, setPrepTask)}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <Select
+                aria-label="自定义 API 默认执行器"
+                value={preferredExecutor}
+                options={compatibleExecutors.map(item => ({ value: item.id, label: `${item.label || item.id}${isExecutorReady(item) ? '' : '（未准备）'}` }))}
+                onChange={setPreferredExecutor}
+              />
+            )}
           </div>
           <Checkbox checked={setAsDefault} onChange={event => setSetAsDefault(event.target.checked)}>
             同时设为全局默认模型
@@ -438,9 +531,9 @@ export function CustomApiSetupWizard({
     )}
 
     <div className="setup-wizard-footer">
-      <Button disabled={saving || testing} onClick={editing ? onClose : onBack}>{editing ? '取消' : '上一步'}</Button>
+      <Button disabled={saving || testing} onClick={editing ? (onRequestClose ?? onClose) : onBack}>{editing ? '取消' : '上一步'}</Button>
       <Space>
-        <Button disabled={saving || testing} onClick={onClose}>关闭</Button>
+        <Button disabled={saving || testing} onClick={onRequestClose ?? onClose}>关闭</Button>
         {entryMode === 'official' ? (
           !savedOfficial ? (
             <Button type="primary" loading={saving} disabled={Boolean(busy) || !officialKey.trim()} onClick={() => void handleSaveOfficial()}>

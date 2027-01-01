@@ -5,7 +5,13 @@ import { useAgentConversations } from './AgentConversationsContext.tsx';
 import type { ConnectionView, PreparationView } from './types.ts';
 
 const active = (attempt?: PreparationView) => Boolean(attempt && ['discovering','installing','connecting','waiting-login'].includes(attempt.state));
-export function AgentProgramPreparation({connection,onPending,autoStart=false,visible}:{visible:boolean;connection:ConnectionView;onPending:(id:string,pending:boolean)=>void;autoStart?:boolean}) {
+export interface ProgramPreparationStatus {
+  pending: boolean;
+  canCancel: boolean;
+  message: string;
+  cancel(): Promise<void>;
+}
+export function AgentProgramPreparation({connection,onPending,onStatusChange,autoStart=false,visible}:{visible:boolean;connection:ConnectionView;onPending:(id:string,pending:boolean)=>void;onStatusChange?:(status:ProgramPreparationStatus)=>void;autoStart?:boolean}) {
   const context = useAgentConversations();
   const [attempt,setAttempt] = useState<PreparationView>();
   const [path,setPath] = useState(''), [busy,setBusy] = useState(false), [error,setError] = useState('');
@@ -52,6 +58,11 @@ export function AgentProgramPreparation({connection,onPending,autoStart=false,vi
     catch(failure){if(mounted.current)setError(failure instanceof Error?failure.message:'取消未完成。');}
     finally{if(mounted.current)setBusy(false);}
   };
+  const cancelRef=useRef(cancel);cancelRef.current=cancel;
+  useEffect(()=>{
+    if(!onStatusChange)return;
+    onStatusChange({pending,canCancel:pending&&Boolean(attempt),message:attempt?.message||'正在准备执行器…',cancel:()=>cancelRef.current()});
+  },[pending,attempt?.id,attempt?.message,onStatusChange]);
   const desktopNpm=connection.id!=='antigravity'&&typeof document!=='undefined'&&document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content')==='desktop';
   const localChoice=attempt?.state==='selection-required'&&catalog?.candidates.some(item=>item.source==='path'&&!item.version&&!item.compatible);
   const needsAction=attempt&&['selection-required','installation-required','failed','cancelled'].includes(attempt.state);

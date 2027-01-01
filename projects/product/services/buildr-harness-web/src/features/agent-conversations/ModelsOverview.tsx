@@ -1,8 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Button, Checkbox, Empty, Input, Select, Space, Tag, Tooltip } from 'antd';
+import { Button, Checkbox, Empty, Input, Select, Spin, Tag, Tooltip } from 'antd';
 import {
-  ArrowRightOutlined,
-  DownloadOutlined,
   LockOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -13,9 +11,17 @@ import {
 import { type AccountSelection, type ModelSourceView } from './AccountModelManager.tsx';
 import type { ConversationModelPreference, SharedModelDefaultPreference, modelDefaults } from './conversation-preferences.ts';
 import type { ConnectionView } from './types.ts';
-import { ONBOARDING_CATEGORIES, type OnboardingCategory } from './provider-presets.ts';
-import { evaluateProviderStatus, hasUsableModel, providerSubtitle, type ProviderActionKind } from './provider-status.ts';
+import { DIRECT_SUPPLIER_CATALOG, type DirectSupplierOption, type OnboardingCategory } from './provider-presets.ts';
+import { EXECUTOR_SOURCE_LABELS, evaluateProviderStatus, hasUsableModel, providerSubtitle } from './provider-status.ts';
 import './models-overview.css';
+import './model-modal.css';
+
+export interface BackgroundTaskBanner {
+  id: string;
+  label: string;
+  description?: string;
+  onResume(): void;
+}
 
 type Props = {
   sources: ModelSourceView[];
@@ -25,17 +31,14 @@ type Props = {
   disabled: boolean;
   showDisabled: boolean;
   refreshing: boolean;
+  backgroundTasks?: readonly BackgroundTaskBanner[];
   onDefault(value: SharedModelDefaultPreference): void;
-  onProviderExecutor?(sourceId: string, connectionId: string | null): void;
   onSelect(value: AccountSelection): void;
   onAdd(category?: OnboardingCategory): void;
+  onPickSupplier?(option: DirectSupplierOption): void;
   onRefresh(target?: string): void;
   onShowDisabled(value: boolean): void;
   onComponents(): void;
-  onPrepareExecutor?(connectionId: string): void;
-  onSourceEnabled?(sourceId: string, enabled: boolean): void;
-  onOpenMagpieConfig?(sourceId: string): void;
-  onLogin?(sourceId: string): void;
 };
 
 const STATE_RANK: Record<string, number> = {
@@ -49,6 +52,13 @@ const STATE_RANK: Record<string, number> = {
   disabled: 7,
 };
 
+const QUICK_SUPPLIER_IDS = ['chatgpt', 'google-ai', 'deepseek', 'claude-api', 'magpie', 'ollama', 'custom-endpoint'];
+
+/**
+ * Level-1 supplier list page for model management.
+ * Pairs with large centered modals (`ProviderConnectionDrawer` wizard + `SupplierDetailModal`)
+ * for all onboarding, executor preparation, connection, and per-model customization.
+ */
 export function ModelsOverview({
   sources,
   connections,
@@ -57,43 +67,43 @@ export function ModelsOverview({
   disabled,
   showDisabled,
   refreshing,
+  backgroundTasks = [],
   onDefault,
-  onProviderExecutor,
   onSelect,
   onAdd,
+  onPickSupplier,
   onRefresh,
   onShowDisabled,
   onComponents,
-  onPrepareExecutor,
-  onSourceEnabled,
-  onOpenMagpieConfig,
-  onLogin,
 }: Props) {
   const [search, setSearch] = useState('');
 
   const index = defaults.findIndex(({ value }) =>
     value.model === current?.model
     && value.modelAccountId === current?.modelAccountId
-    && value.modelAccountIdentity === current?.modelAccountIdentity,
+    && (!current?.modelAccountIdentity || value.modelAccountIdentity === current.modelAccountIdentity),
   );
-  const selected = defaults[index];
-  const preferredRoute = selected?.preferredExecutor
-    ? selected.routes.find(item => item.id === selected.preferredExecutor)
+  const selected = index >= 0 ? defaults[index] : undefined;
+  const activeRoute = selected
+    ? (current?.executorOverride && current.connectionId
+        ? selected.routes.find(item => item.id === current.connectionId) ?? selected.routes[0]
+        : selected.routes.find(item => item.id === selected.value.connectionId) ?? selected.routes[0])
     : undefined;
-  const activeRoute = current?.executorOverride && current.connectionId
-    ? selected?.routes.find(item => item.id === current.connectionId)
-    : (selected?.routes.find(item => item.id === current?.connectionId) ?? preferredRoute ?? selected?.routes[0]);
-  const isOverridden = Boolean(
-    current?.executorOverride
-    && preferredRoute
-    && activeRoute
-    && activeRoute.id !== preferredRoute.id,
-  );
-  const selectedSource = selected ? sources.find(s => s.id === selected.value.modelAccountId) : undefined;
-  const isDefaultFixed = Boolean(selectedSource?.sharing?.kind === 'executor-exclusive' || selectedSource?.exclusiveReason || selectedSource?.provider === 'antigravity');
+  const activeSourceLabel = selected
+    ? (current?.executorOverride && current.connectionId !== selected.value.connectionId
+        ? '手动覆盖'
+        : EXECUTOR_SOURCE_LABELS[selected.executorSource])
+    : undefined;
 
   const usable = hasUsableModel(sources, connections, defaults.length);
   const hidden = sources.filter(s => s.sourceEnabled === false).length;
+
+  const quickSuppliers = useMemo(
+    () => QUICK_SUPPLIER_IDS
+      .map(id => DIRECT_SUPPLIER_CATALOG.find(item => item.id === id))
+      .filter((item): item is DirectSupplierOption => Boolean(item)),
+    [],
+  );
 
   const enriched = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -124,70 +134,34 @@ export function ModelsOverview({
 
   const options = defaults.map((item, value) => ({ value, label: item.label }));
 
-  function handleRowAction(source: ModelSourceView, actionKind: ProviderActionKind, fixedExecutorId?: string, firstCompatibleId?: string) {
-    if (actionKind === 'enable-source' && onSourceEnabled) {
-      onSourceEnabled(source.id, true);
-      return;
-    }
-    if (actionKind === 'enable-models') {
-      onSelect({ sourceId: source.id, tab: 'models' });
-      return;
-    }
-    if (actionKind === 'install-executor' && onPrepareExecutor) {
-      onPrepareExecutor(fixedExecutorId ?? firstCompatibleId ?? 'codex');
-      return;
-    }
-    if (actionKind === 'configure-upstream') {
-      if (source.provider === 'magpie' && onOpenMagpieConfig) {
-        onOpenMagpieConfig(source.id);
-        return;
-      }
-      onSelect({ sourceId: source.id, tab: 'quota' });
-      return;
-    }
-    if (actionKind === 'login' && onLogin && source.authType !== 'api-key') {
-      onLogin(source.id);
-      return;
-    }
-    if (actionKind === 'check') {
-      onRefresh(source.id);
-      return;
-    }
-    onSelect({ sourceId: source.id, tab: 'quota' });
-  }
+  const openSupplierModal = (sourceId: string) => onSelect({ sourceId, tab: 'models' });
 
-  return <div className="models-overview">
+  return <div className="models-overview" data-layout="list-modal">
     {!usable && (
       <section className="model-first-guide" aria-label="配置第一个可用模型">
         <div className="model-first-guide-head">
           <div>
-            <h3>配置第一个可用模型</h3>
-            <p className="model-first-guide-steps">
-              <span>选择接入方式</span>
-              <ArrowRightOutlined aria-hidden="true" />
-              <span>准备执行器</span>
-              <ArrowRightOutlined aria-hidden="true" />
-              <span>连接账号或 API</span>
-              <ArrowRightOutlined aria-hidden="true" />
-              <span>启用模型</span>
-            </p>
+            <h3>配置你的第一个模型供应商</h3>
+            <small>直接选择供应商后，Buildr 会在弹窗内带你完成执行器准备、连接和模型启用。</small>
           </div>
           <Button type="primary" icon={<PlusOutlined />} disabled={disabled} onClick={() => onAdd()}>
-            添加模型供应商
+            添加供应商
           </Button>
         </div>
-        <div className="model-first-guide-grid">
-          {ONBOARDING_CATEGORIES.map(category => (
+        <div className="model-first-guide-quick">
+          {quickSuppliers.map(option => (
             <button
-              key={category.id}
+              key={option.id}
               type="button"
               className="model-guide-card"
               disabled={disabled}
-              onClick={() => onAdd(category.id)}
+              onClick={() => onPickSupplier ? onPickSupplier(option) : onAdd()}
             >
-              <strong>{category.title}</strong>
-              <span>{category.subtitle}</span>
-              <small>{category.steps}</small>
+              <div className="model-guide-card-top">
+                <strong>{option.label}</strong>
+                {option.badge && <Tag>{option.badge}</Tag>}
+              </div>
+              <span>{option.subtitle}</span>
             </button>
           ))}
         </div>
@@ -195,8 +169,8 @@ export function ModelsOverview({
     )}
 
     {usable && (
-      <section className="model-pair" aria-label="默认模型与执行器">
-        <div>
+      <section className="model-pair-summary" aria-label="全局默认模型">
+        <div className="model-pair-main">
           <strong>默认模型</strong>
           <Select
             aria-label="默认模型"
@@ -208,68 +182,36 @@ export function ModelsOverview({
             placeholder={current ? '原选择不可用，请重新选择' : '连接供应商并启用模型'}
             onChange={key => {
               const next = defaults[key];
-              const inherited = next.preferredExecutor && next.routes.some(r => r.id === next.preferredExecutor)
-                ? next.preferredExecutor
-                : next.value.connectionId;
-              onDefault({
-                ...next.value,
-                connectionId: inherited,
-                executorOverride: false,
-              } satisfies SharedModelDefaultPreference);
+              if (next) {
+                onDefault({ ...next.value, executorOverride: false });
+              }
             }}
           />
         </div>
-        <div>
-          <div className="model-pair-label">
-            <strong>执行器</strong>
-            {selected && !isDefaultFixed && (
-              isOverridden ? (
-                <Space size={4}>
-                  <Tag color="blue">已覆盖</Tag>
-                  <Button
-                    type="link"
-                    size="small"
-                    style={{ padding: 0, height: 'auto' }}
-                    onClick={() => {
-                      const inherited = preferredRoute?.id ?? selected.routes[0]?.id;
-                      if (inherited) onDefault({ ...selected.value, connectionId: inherited, executorOverride: false });
-                    }}
-                  >
-                    恢复偏好
-                  </Button>
-                </Space>
-              ) : (
-                <Tag>{preferredRoute ? '沿用供应商偏好' : '自动推荐'}</Tag>
-              )
-            )}
-            {selected && isDefaultFixed && <Tag icon={<LockOutlined />}>固定</Tag>}
+        {selected && activeRoute && (
+          <div className="model-pair-executor-badge" aria-label="生效执行器">
+            <span>生效执行器</span>
+            <strong>{activeRoute.label}</strong>
+            <Tag color={selected.executorSource === 'model' ? 'blue' : undefined}>
+              {activeSourceLabel}
+            </Tag>
           </div>
-          {selected && isDefaultFixed ? (
-            <div className="model-pair-fixed">
-              <span>{activeRoute?.label ?? 'Antigravity'}（固定）</span>
-              <small>{selectedSource?.exclusiveReason || '受官方授权限制，此账号仅支持使用固定执行器。'}</small>
-            </div>
-          ) : (
-            <Select
-              aria-label="执行器"
-              disabled={disabled || !selected}
-              value={activeRoute?.id}
-              placeholder={selected ? '原执行器不可用，请重选' : '随模型匹配'}
-              options={selected?.routes.map(r => ({ value: r.id, label: r.label }))}
-              onChange={connectionId => {
-                if (!selected) return;
-                const matchesPreferred = Boolean(preferredRoute && preferredRoute.id === connectionId);
-                onDefault({
-                  ...selected.value,
-                  connectionId,
-                  executorOverride: !matchesPreferred,
-                } satisfies SharedModelDefaultPreference);
-              }}
-            />
-          )}
-        </div>
-        <small>作用于新对话和未单独配置的助手；已有独立配置的对话与助手保持不变。仅列出与当前模型兼容且就绪的执行器。</small>
+        )}
       </section>
+    )}
+
+    {backgroundTasks.length > 0 && (
+      <div className="sdm-background-tasks" role="status" aria-label="后台进行中的任务">
+        <Spin size="small" />
+        <span style={{ flex: '1 1 auto' }}>
+          后台进行中：{backgroundTasks.map(task => task.label).join('、')}
+        </span>
+        {backgroundTasks.map(task => (
+          <Button key={task.id} size="small" onClick={task.onResume}>
+            查看「{task.label}」
+          </Button>
+        ))}
+      </div>
     )}
 
     <header className="model-sources-header">
@@ -325,34 +267,35 @@ export function ModelsOverview({
         <div className="model-source-columns" aria-hidden="true">
           <span>供应商</span>
           <span>状态</span>
-          <span>执行器</span>
+          <span>默认执行器</span>
           <span className="align-right">操作</span>
         </div>
         {enriched.map(({ source, info, subtitle }) => {
           const quota = source.windows.find(w => w.remainingPercent != null);
-          const openQuota = () => onSelect({ sourceId: source.id, tab: 'quota' });
-          const openModels = () => onSelect({ sourceId: source.id, tab: 'models' });
-          return <div key={source.id} className="model-source-row" data-provider={source.provider} data-state={info.state} role="listitem">
+          return <div
+            key={source.id}
+            className="model-source-row is-clickable"
+            data-provider={source.provider}
+            data-state={info.state}
+            role="listitem"
+            onClick={() => openSupplierModal(source.id)}
+          >
             <div className="model-source-main">
-              <button type="button" className="model-source-name" onClick={openQuota}>
+              <div className="model-source-name">
                 <span className={`amm-provider-mark is-${source.provider}`}>{source.providerLabel[0]}</span>
                 <span className="model-source-text">
                   <strong>{source.providerLabel}</strong>
-                  <small>{subtitle || '点击查看详情'}</small>
+                  <small>{subtitle || '点击管理'}</small>
                 </span>
-              </button>
+              </div>
               <div className="model-source-meta">
-                <button type="button" className="model-meta-link" onClick={openModels}>
-                  {info.usableCount} 可用 · {info.enabledCount} 已启用
-                </button>
-                <span className="model-meta-sep">·</span>
-                <button type="button" className="model-meta-link" onClick={openQuota}>
-                  {quota
-                    ? `${quota.label}剩余 ${quota.remainingPercent}%`
-                    : source.provider === 'custom'
-                      ? '额度未知'
-                      : '账号与用量'}
-                </button>
+                <span>{info.usableCount} 可用 · {info.enabledCount} / {source.models.length} 已启用</span>
+                {quota && (
+                  <>
+                    <span className="model-meta-sep">·</span>
+                    <span>{quota.label}剩余 {quota.remainingPercent}%</span>
+                  </>
+                )}
               </div>
             </div>
 
@@ -370,40 +313,11 @@ export function ModelsOverview({
                   </span>
                 </Tooltip>
               ) : info.readyExecutors.length === 0 ? (
-                info.actionKind === 'install-executor' ? (
-                  <Tooltip title={info.detail || '请先安装兼容执行器后使用。'}>
-                    <span className="model-executor-fixed">缺少兼容执行器</span>
-                  </Tooltip>
-                ) : (
-                  <Button
-                    type="link"
-                    size="small"
-                    icon={<DownloadOutlined />}
-                    disabled={disabled}
-                    onClick={() => onPrepareExecutor?.(info.compatibleExecutors[0]?.id ?? 'codex')}
-                  >
-                    安装执行器
-                  </Button>
-                )
-              ) : onProviderExecutor ? (
-                <Select
-                  size="small"
-                  aria-label={`${source.providerLabel} 默认执行器`}
-                  disabled={disabled || source.sourceEnabled === false}
-                  value={source.preferredExecutor ?? '__auto__'}
-                  style={{ width: '100%', maxWidth: 168 }}
-                  options={[
-                    { value: '__auto__', label: `自动推荐（${info.readyExecutors[0]?.label ?? '—'}）` },
-                    ...info.compatibleExecutors.map(item => ({
-                      value: item.id,
-                      label: `${item.label}${item.ready ? '' : '（未准备）'}`,
-                      disabled: !item.ready,
-                    })),
-                  ]}
-                  onChange={value => onProviderExecutor(source.id, value === '__auto__' ? null : value)}
-                />
+                <span className="model-executor-fixed">缺少兼容执行器</span>
               ) : (
-                <span>{info.effectiveExecutor?.label ?? '自动匹配'}</span>
+                <span className="model-source-executor-text">
+                  {info.effectiveExecutor?.label ?? '自动推荐'}
+                </span>
               )}
             </div>
 
@@ -413,7 +327,10 @@ export function ModelsOverview({
                 size="small"
                 aria-label={`${info.actionLabel} ${source.providerLabel}`}
                 disabled={disabled}
-                onClick={() => handleRowAction(source, info.actionKind, info.fixedExecutorId, info.compatibleExecutors[0]?.id)}
+                onClick={event => {
+                  event.stopPropagation();
+                  openSupplierModal(source.id);
+                }}
               >
                 {info.actionLabel} <RightOutlined />
               </Button>

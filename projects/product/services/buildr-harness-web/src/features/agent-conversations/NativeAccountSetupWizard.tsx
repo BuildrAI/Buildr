@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert, Button, Checkbox, Select, Space, Steps, Tag } from 'antd';
 import { CheckCircleOutlined, DownloadOutlined, LoginOutlined } from '@ant-design/icons';
 import type { ConnectionView, ModelAccount } from './types.ts';
 import type { ProviderConnectionOption } from './ProviderConnectionDrawer.tsx';
 import { isExecutorReady } from './provider-status.ts';
+import type { ModalAsyncTask } from './model-modal-guard.ts';
 
 interface Props {
   fixedOnly: boolean;
@@ -15,11 +16,15 @@ interface Props {
   busy?: boolean;
   onStartLogin(providerId: string): Promise<ModelAccount | undefined>;
   onPrepareExecutor(connectionId: string): void;
+  renderExecutorPreparation?(connectionId: string, onStatus: (task: ModalAsyncTask | null) => void): ReactNode;
   onEnableModels(account: ModelAccount, modelIds: string[], options: { preferredExecutor?: string; setAsDefault?: boolean }): Promise<void>;
   onCancelLogin?(account: ModelAccount): void;
   onOpenExisting?(providerId: string): void;
+  onDirtyChange?(dirty: boolean): void;
+  onAsyncTaskChange?(task: ModalAsyncTask | null): void;
   onBack(): void;
   onClose(): void;
+  onRequestClose?(): void;
 }
 
 /**
@@ -37,10 +42,14 @@ export function NativeAccountSetupWizard({
   busy,
   onStartLogin,
   onPrepareExecutor,
+  renderExecutorPreparation,
   onEnableModels,
   onCancelLogin,
+  onDirtyChange,
+  onAsyncTaskChange,
   onBack,
   onClose,
+  onRequestClose,
 }: Props) {
   const candidates = useMemo(() => providers.filter(provider => {
     if (provider.custom || provider.authentication?.type === 'api-key') return false;
@@ -97,6 +106,51 @@ export function NativeAccountSetupWizard({
   const [setAsDefault, setSetAsDefault] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
+  const [prepExecutorId, setPrepExecutorId] = useState<string | null>(null);
+  const [prepTask, setPrepTask] = useState<ModalAsyncTask | null>(null);
+
+  useEffect(() => {
+    if (prepExecutorId && readyExecutors.some(item => item.id === prepExecutorId)) {
+      setPrepExecutorId(null);
+      setPrepTask(null);
+    }
+  }, [prepExecutorId, readyExecutors]);
+
+  useEffect(() => {
+    onDirtyChange?.(false);
+  }, [onDirtyChange]);
+
+  useEffect(() => {
+    if (!onAsyncTaskChange) return;
+    if (working) {
+      onAsyncTaskChange({
+        kind: 'saving',
+        label: '正在处理请求',
+        description: '正在初始化登录或保存已选模型，请稍候。',
+        canBackground: false,
+        canCancel: false,
+      });
+    } else if (prepTask) {
+      onAsyncTaskChange(prepTask);
+    } else if (loginPending) {
+      onAsyncTaskChange({
+        kind: 'login',
+        label: '等待浏览器授权登录',
+        description: '请在打开的官方浏览器页面完成授权，完成后 Buildr 会自动同步模型。',
+        canBackground: true,
+        canCancel: Boolean(account && onCancelLogin),
+        cancelLabel: '取消登录',
+        onCancel: account && onCancelLogin ? () => onCancelLogin(account) : undefined,
+      });
+    } else {
+      onAsyncTaskChange(null);
+    }
+  }, [account, loginPending, onAsyncTaskChange, onCancelLogin, prepTask, working]);
+
+  useEffect(() => () => {
+    onAsyncTaskChange?.(null);
+    onDirtyChange?.(false);
+  }, [onAsyncTaskChange, onDirtyChange]);
 
   const effectiveSelectedModels = useMemo(() => {
     if (selectedModels.length > 0) return selectedModels.filter(id => discoveredModels.some(m => m.id === id));
@@ -206,15 +260,24 @@ export function NativeAccountSetupWizard({
           />
         )}
       </div>
-      {!executorReady && (
+      {!executorReady && !prepExecutorId && (
         <Button
           type="primary"
           icon={<DownloadOutlined />}
           disabled={Boolean(busy) || working}
-          onClick={() => onPrepareExecutor(fixedOnly ? 'antigravity' : (effectiveExecutor ?? compatibleExecutors[0]?.id ?? 'codex'))}
+          onClick={() => {
+            const targetId = fixedOnly ? 'antigravity' : (effectiveExecutor ?? compatibleExecutors[0]?.id ?? 'codex');
+            if (renderExecutorPreparation) setPrepExecutorId(targetId);
+            else onPrepareExecutor(targetId);
+          }}
         >
           {fixedOnly ? '安装 Antigravity' : '安装兼容执行器'}
         </Button>
+      )}
+      {prepExecutorId && renderExecutorPreparation && (
+        <div className="sdm-inline-prep">
+          {renderExecutorPreparation(prepExecutorId, setPrepTask)}
+        </div>
       )}
     </section>
 
@@ -289,7 +352,7 @@ export function NativeAccountSetupWizard({
     <div className="setup-wizard-footer">
       <Button disabled={working} onClick={onBack}>上一步</Button>
       <Space>
-        <Button disabled={working} onClick={onClose}>稍后处理</Button>
+        <Button disabled={working} onClick={onRequestClose ?? onClose}>稍后处理</Button>
         {authenticated && discoveredModels.length > 0 && (
           <Button
             type="primary"

@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Empty, Form, Input, Select, Space, Tag } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { DrawerShell } from '../../components/DrawerShell.tsx';
+import { ModelModalShell, type ModelModalShellHandle } from './ModelModalShell.tsx';
+import type { ModalAsyncTask } from './model-modal-guard.ts';
 import { executionAgentName } from '../../lib/model-picker.ts';
 import { CUSTOM_PROVIDER_PROTOCOLS, customProviderEndpoint, customProviderModelsUrl, DEFAULT_CUSTOM_MODELS_PATH, type CustomProviderModelInput, type CustomProviderProtocol } from './custom-provider-model.ts';
 import { DIRECT_SUPPLIER_CATALOG, type DirectSupplierOption, type OnboardingCategory } from './provider-presets.ts';
@@ -58,6 +60,7 @@ export interface ProviderWizardCallbacks {
   onStartLogin(providerId: string): Promise<ModelAccount | undefined>;
   onCancelLogin?(account: ModelAccount): void;
   onPrepareExecutor(connectionId: string): void;
+  renderExecutorPreparation?(connectionId: string, onStatus: (task: ModalAsyncTask | null) => void): ReactNode;
   onEnableModels(account: ModelAccount, modelIds: string[], options: { preferredExecutor?: string; setAsDefault?: boolean }): Promise<void>;
   onProbeMagpie(url?: string): Promise<MagpieProbeView>;
   onMagpiePrepareStatus(): Promise<MagpiePrepareProgressView>;
@@ -157,11 +160,17 @@ type Props = {
   busy?: boolean;
   wizard?: ProviderWizardCallbacks;
   onExisting?(id: string): void;
-  onClose(): void;
+  onBackgroundTask?(task: ModalAsyncTask): void;
+  onClose(reason?: 'normal' | 'discard' | 'background'): void;
   onSave(input: ProviderConnectionInput): Promise<void>;
 };
 
-/** Provider onboarding: Step 1 direct concrete supplier pick, Step 2 tailored connection & model enablement. */
+/**
+ * Provider onboarding modal wrapper:
+ * - When `wizard` is provided (model management): large centered modal (`ModelModalShell`, stableFrame)
+ *   keeping supplier selection, executor preparation, account connection, and model enablement inside ONE modal.
+ * - Legacy mode (`!wizard`): preserves existing `DrawerShell` for compatibility with settings panel tests.
+ */
 export function ProviderConnectionDrawer({
   open,
   initial,
@@ -173,9 +182,13 @@ export function ProviderConnectionDrawer({
   busy,
   wizard,
   onExisting,
+  onBackgroundTask,
   onClose,
   onSave,
 }: Props) {
+  const modalRef = useRef<ModelModalShellHandle>(null);
+  const [wizardDirty, setWizardDirty] = useState(false);
+  const [wizardAsync, setWizardAsync] = useState<ModalAsyncTask | null>(null);
   const editing = Boolean(initial?.accountId);
   const resolveSupplier = (id?: string) => id ? DIRECT_SUPPLIER_CATALOG.find(item => item.id === id) : undefined;
   const [selectedSupplier, setSelectedSupplier] = useState<DirectSupplierOption | undefined>(() => {
@@ -189,7 +202,11 @@ export function ProviderConnectionDrawer({
   });
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setWizardDirty(false);
+      setWizardAsync(null);
+      return;
+    }
     if (editing && initial?.kind === 'magpie') setSelectedSupplier(resolveSupplier('magpie'));
     else if (editing && initial?.kind === 'custom') setSelectedSupplier(resolveSupplier('custom-endpoint'));
     else if (initialSupplierId) setSelectedSupplier(resolveSupplier(initialSupplierId));
@@ -206,30 +223,49 @@ export function ProviderConnectionDrawer({
         ? `接入 ${selectedSupplier.label}`
         : '添加模型供应商';
 
+    const subtitle = !selectedSupplier && !editing
+      ? '直接选择具体供应商，在同一弹窗内完成执行器准备、连接与模型启用'
+      : selectedSupplier?.subtitle;
+
     const existingMagpie = wizard.accounts.find(item => item.provider === 'magpie');
     const backToPicker = () => {
-      if (editing) onClose();
-      else setSelectedSupplier(undefined);
+      if (editing) {
+        modalRef.current?.requestClose();
+        return;
+      }
+      modalRef.current?.requestGuard(
+        wizardDirty,
+        () => {
+          setWizardDirty(false);
+          setSelectedSupplier(undefined);
+        },
+        '当前步骤有尚未保存的输入，返回选择供应商将丢失这些输入。',
+      );
     };
+    const requestClose = () => modalRef.current?.requestClose();
 
-    return <DrawerShell
+    return <ModelModalShell
+      ref={modalRef}
       open={open}
+      stableFrame
       title={title}
-      onClose={onClose}
+      subtitle={subtitle}
+      dirty={wizardDirty}
+      dirtyDescription="当前配置向导有尚未保存的输入。退出将丢失这些输入，是否继续编辑？"
+      asyncTask={wizardAsync}
       closeAriaLabel="关闭供应商配置"
-      width="min(580px,100vw)"
-      footer={null}
+      onBackgroundTask={onBackgroundTask}
+      onClose={onClose}
     >
       {!selectedSupplier && !editing ? (
         <div className="setup-wizard">
           <DirectSupplierPicker
             configuredProviders={configuredProviders}
-            description="选择具体供应商后，Buildr 会自动带你完成连接、执行器准备与模型启用。"
             onSelect={setSelectedSupplier}
           />
           <div className="setup-wizard-footer">
             <span />
-            <Button onClick={onClose}>取消</Button>
+            <Button onClick={requestClose}>取消</Button>
           </div>
         </div>
       ) : selectedSupplier?.flow === 'native' || selectedSupplier?.flow === 'fixed' ? (
@@ -244,11 +280,15 @@ export function ProviderConnectionDrawer({
           busy={busy}
           onStartLogin={wizard.onStartLogin}
           onPrepareExecutor={wizard.onPrepareExecutor}
+          renderExecutorPreparation={wizard.renderExecutorPreparation}
           onEnableModels={wizard.onEnableModels}
           onCancelLogin={wizard.onCancelLogin}
           onOpenExisting={onExisting}
+          onDirtyChange={setWizardDirty}
+          onAsyncTaskChange={setWizardAsync}
           onBack={backToPicker}
-          onClose={onClose}
+          onClose={() => onClose('normal')}
+          onRequestClose={requestClose}
         />
       ) : selectedSupplier?.flow === 'magpie' ? (
         <MagpieSetupWizard
@@ -262,9 +302,13 @@ export function ProviderConnectionDrawer({
           onOpenSettings={wizard.onOpenMagpieSettings}
           onRefreshAccount={wizard.onRefreshAccount}
           onPrepareExecutor={wizard.onPrepareExecutor}
+          renderExecutorPreparation={wizard.renderExecutorPreparation}
           onEnableModels={wizard.onEnableModels}
+          onDirtyChange={setWizardDirty}
+          onAsyncTaskChange={setWizardAsync}
           onBack={backToPicker}
-          onClose={onClose}
+          onClose={() => onClose('normal')}
+          onRequestClose={requestClose}
         />
       ) : (
         <CustomApiSetupWizard
@@ -281,11 +325,15 @@ export function ProviderConnectionDrawer({
           onSaveOfficial={wizard.onSaveOfficialApiKey}
           onSaveCustom={wizard.onSaveCustomWizard}
           onEnableModels={wizard.onEnableModels}
+          renderExecutorPreparation={wizard.renderExecutorPreparation}
+          onDirtyChange={setWizardDirty}
+          onAsyncTaskChange={setWizardAsync}
           onBack={backToPicker}
-          onClose={onClose}
+          onClose={() => onClose('normal')}
+          onRequestClose={requestClose}
         />
       )}
-    </DrawerShell>;
+    </ModelModalShell>;
   }
 
   return <LegacyProviderConnectionDrawer
@@ -354,7 +402,7 @@ function LegacyProviderConnectionDrawer({
   }
 
   return <DrawerShell open={open} title={editing ? (magpie ? '编辑 Magpie 连接' : '编辑自定义供应商') : '添加供应商'} onClose={() => { if (!saving) onClose(); }} closeAriaLabel="关闭供应商配置"
-    width="min(460px,100vw)" footer={<Space><Button disabled={saving} onClick={onClose}>取消</Button>{magpie && (editing ? baseUrl === initial?.baseUrl : !baseUrl.trim()) && <Button disabled={locked} onClick={() => void form.validateFields().then(values => save(values, true)).catch(() => {})}>{editing ? '启动并连接' : '下载并启动'}</Button>}<Button type="primary" loading={saving} disabled={Boolean(busy)} onClick={() => form.submit()}>{magpie ? '连接 Magpie' : connect ? '保存并登录' : '保存供应商'}</Button></Space>}>
+    width="min(460px,100vw)" footer={<Space><Button disabled={saving} onClick={() => onClose()}>取消</Button>{magpie && (editing ? baseUrl === initial?.baseUrl : !baseUrl.trim()) && <Button disabled={locked} onClick={() => void form.validateFields().then(values => save(values, true)).catch(() => {})}>{editing ? '启动并连接' : '下载并启动'}</Button>}<Button type="primary" loading={saving} disabled={Boolean(busy)} onClick={() => form.submit()}>{magpie ? '连接 Magpie' : connect ? '保存并登录' : '保存供应商'}</Button></Space>}>
     <Form form={form} layout="vertical" requiredMark={false} initialValues={initial ?? providerInitial(fallback)} onFinish={values => void save(values)} onValuesChange={() => setError('')}>
       {error && <p className="amm-provider-form-error" role="alert">{error}</p>}
       {saving && magpie && <p className="amm-provider-form-hint" role="status">正在连接 Magpie；首次下载可能需要一些时间。</p>}

@@ -6,6 +6,7 @@ import { DIRECT_SUPPLIER_CATALOG, LOCAL_MODEL_PRESETS, ONBOARDING_CATEGORIES } f
 import { modelSourceViews } from '../../src/features/agent-conversations/account-model-view.ts';
 import { modelDefaults, resolveSharedDefaultChoice } from '../../src/features/agent-conversations/conversation-preferences.ts';
 import { previewModelPreferences } from '../../src/features/agent-conversations/model-preference-queue.ts';
+import { isCustomEndpointDirty, isModelSettingsDirty, normalizeUrlInput, resolveModalClose } from '../../src/features/agent-conversations/model-modal-guard.ts';
 
 const codex = { id: 'codex', label: 'Codex', enabled: true, configPath: '/x', status: 'ready', models: [], capabilities: { text: true }, modelPolicy: { gateway: { protocol: 'responses' } } };
 const claude = { id: 'claude-code', label: 'Claude Code', enabled: true, configPath: '/x', status: 'ready', models: [], capabilities: { text: true }, modelPolicy: { gateway: { protocol: 'anthropic-messages' } } };
@@ -175,4 +176,36 @@ test('DIRECT_SUPPLIER_CATALOG and previewModelPreferences support direct selecti
   assert.equal(set[0].models[0].preferredExecutor, 'dsh');
   const cleared = previewModelPreferences(set, [[{ sourceId: 'a1', modelId: 'm1', preferredExecutor: null }]]);
   assert.equal(cleared[0].models[0].preferredExecutor, undefined);
+});
+
+test('model modal close guard enforces diff-based dirty detection and honest async priority', () => {
+  assert.equal(resolveModalClose(false, null), 'close');
+  assert.equal(resolveModalClose(true, null), 'confirm-dirty');
+  assert.equal(resolveModalClose(true, {
+    kind: 'login',
+    label: '等待登录',
+    description: '浏览器授权中',
+    canBackground: true,
+    canCancel: true,
+  }), 'confirm-async');
+
+  const initialEndpoint = {
+    label: 'Ollama',
+    protocol: 'chat-completions',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    modelsPath: '/models',
+    useApiKey: false,
+  };
+  assert.equal(isCustomEndpointDirty({ ...initialEndpoint, apiKey: '' }, initialEndpoint), false);
+  // Edited then reverted back to original -> clean again!
+  assert.equal(isCustomEndpointDirty({ ...initialEndpoint, label: 'Ollama ', apiKey: '   ' }, initialEndpoint), false);
+  assert.equal(isCustomEndpointDirty({ ...initialEndpoint, label: 'My Ollama', apiKey: '' }, initialEndpoint), true);
+  assert.equal(isCustomEndpointDirty({ ...initialEndpoint, apiKey: 'sk-123' }, initialEndpoint), true);
+
+  const initialModel = { preferredExecutor: 'codex', contextDraft: '200K' };
+  assert.equal(isModelSettingsDirty({ preferredExecutor: 'codex', contextDraft: '200K' }, initialModel), false);
+  assert.equal(isModelSettingsDirty({ preferredExecutor: 'dsh', contextDraft: '200K' }, initialModel), true);
+  assert.equal(isModelSettingsDirty({ preferredExecutor: 'codex', contextDraft: '128K' }, initialModel), true);
+  assert.equal(isModelSettingsDirty({ preferredExecutor: 'codex', contextDraft: ' 200K ' }, initialModel), false);
+  assert.equal(normalizeUrlInput(' http://127.0.0.1:3425/ '), 'http://127.0.0.1:3425');
 });

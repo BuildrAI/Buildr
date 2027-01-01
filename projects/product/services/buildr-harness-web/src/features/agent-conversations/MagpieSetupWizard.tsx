@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Checkbox, Input, Progress, Select, Space, Steps, Tag } from 'antd';
 import { CheckCircleOutlined, DownloadOutlined, LinkOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { ConnectionView, ModelAccount } from './types.ts';
 import { isExecutorReady } from './provider-status.ts';
+import { normalizeUrlInput, type ModalAsyncTask } from './model-modal-guard.ts';
 
 export interface MagpieProbeView {
   state: 'not-installed' | 'installed-stopped' | 'running-no-upstream' | 'running-models' | 'wrong-service' | 'unreachable';
@@ -35,9 +36,13 @@ interface Props {
   onOpenSettings(account: ModelAccount): Promise<void>;
   onRefreshAccount(account: ModelAccount): Promise<ModelAccount>;
   onPrepareExecutor(connectionId: string): void;
+  renderExecutorPreparation?(connectionId: string, onStatus: (task: ModalAsyncTask | null) => void): ReactNode;
   onEnableModels(account: ModelAccount, modelIds: string[], options: { preferredExecutor?: string; setAsDefault?: boolean }): Promise<void>;
+  onDirtyChange?(dirty: boolean): void;
+  onAsyncTaskChange?(task: ModalAsyncTask | null): void;
   onBack(): void;
   onClose(): void;
+  onRequestClose?(): void;
 }
 
 const formatBytes = (bytes: number) => bytes >= 1024 * 1024
@@ -64,11 +69,18 @@ export function MagpieSetupWizard({
   onOpenSettings,
   onRefreshAccount,
   onPrepareExecutor,
+  renderExecutorPreparation,
   onEnableModels,
+  onDirtyChange,
+  onAsyncTaskChange,
   onBack,
   onClose,
+  onRequestClose,
 }: Props) {
+  const initialUrlNorm = normalizeUrlInput(initialUrl ?? existingAccount?.custom?.baseUrl);
   const [urlInput, setUrlInput] = useState(initialUrl ?? existingAccount?.custom?.baseUrl ?? '');
+  const [prepExecutorId, setPrepExecutorId] = useState<string | null>(null);
+  const [prepTask, setPrepTask] = useState<ModalAsyncTask | null>(null);
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<MagpieProbeView | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -91,6 +103,40 @@ export function MagpieSetupWizard({
   const effectiveExecutor = preferredExecutor && compatibleExecutors.some(item => item.id === preferredExecutor)
     ? preferredExecutor
     : readyExecutors[0]?.id ?? compatibleExecutors[0]?.id;
+
+  const isDirty = normalizeUrlInput(urlInput) !== initialUrlNorm;
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (prepExecutorId && readyExecutors.some(item => item.id === prepExecutorId)) {
+      setPrepExecutorId(null);
+      setPrepTask(null);
+    }
+  }, [prepExecutorId, readyExecutors]);
+
+  useEffect(() => {
+    if (!onAsyncTaskChange) return;
+    if (preparing) {
+      onAsyncTaskChange({
+        kind: 'magpie-prepare',
+        label: '正在准备 Magpie 网关',
+        description: progress?.message || '正在下载、启动或验证本机 Magpie 网关。',
+        canBackground: true,
+        canCancel: false,
+      });
+    } else if (prepTask) {
+      onAsyncTaskChange(prepTask);
+    } else {
+      onAsyncTaskChange(null);
+    }
+  }, [onAsyncTaskChange, prepTask, preparing, progress?.message]);
+
+  useEffect(() => () => {
+    onAsyncTaskChange?.(null);
+    onDirtyChange?.(false);
+  }, [onAsyncTaskChange, onDirtyChange]);
 
   const discoveredModels = account?.models.filter(model => model.kind !== 'combination') ?? [];
   const effectiveSelectedModels = useMemo(() => {
@@ -348,9 +394,26 @@ export function MagpieSetupWizard({
         </div>
 
         {needsExecutor ? (
-          <Button type="primary" icon={<DownloadOutlined />} onClick={() => onPrepareExecutor(compatibleExecutors[0]?.id ?? 'codex')}>
-            安装兼容执行器
-          </Button>
+          <>
+            {!prepExecutorId && (
+              <Button
+                type="primary"
+                icon={<DownloadOutlined />}
+                onClick={() => {
+                  const targetId = compatibleExecutors[0]?.id ?? 'codex';
+                  if (renderExecutorPreparation) setPrepExecutorId(targetId);
+                  else onPrepareExecutor(targetId);
+                }}
+              >
+                安装兼容执行器
+              </Button>
+            )}
+            {prepExecutorId && renderExecutorPreparation && (
+              <div className="sdm-inline-prep">
+                {renderExecutorPreparation(prepExecutorId, setPrepTask)}
+              </div>
+            )}
+          </>
         ) : (
           <div className="setup-wizard-field">
             <label>默认搭配的执行器</label>
@@ -397,7 +460,7 @@ export function MagpieSetupWizard({
     <div className="setup-wizard-footer">
       <Button disabled={preparing} onClick={onBack}>上一步</Button>
       <Space>
-        <Button disabled={preparing} onClick={onClose}>稍后处理</Button>
+        <Button disabled={preparing} onClick={onRequestClose ?? onClose}>稍后处理</Button>
         {isRunning && account && discoveredModels.length > 0 && !needsExecutor && (
           <Button
             type="primary"
