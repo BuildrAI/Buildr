@@ -179,6 +179,11 @@ test('同级任务交替更新时保留建立顺序，最近进展独立取最�
     assert.equal(peek.latest.id, latest);
   }
   assert.equal(goalJobs([old], 'g').latest, undefined);
+  const discussion = {...old, archived:false, discussion:{handedOff:'receipt'}, updated:999};
+  const members = goalJobs([old, discussion, {...discussion,goal:''}], 'g');
+  assert.deepEqual(members.rows, [old, discussion]);
+  assert.deepEqual(members.executions, [old]);
+  assert.equal(members.latest, undefined);
   assert.deepEqual(taskGroups([{ ...a, archived: true }, b, old]).archived.map(j => j.id), ['a', 'old']);
 });
 
@@ -391,7 +396,7 @@ test('讨论菜单只允许当前状态对应的提问、交办和归档操作',
   const job = {id:'d', discussion:{}, conversation:'c', phase:'restored', requests:[]};
   const keys = patch => discussionActions({...job,...patch}).map(a=>a.key);
   assert.deepEqual(keys({}), ['ask','handoff','archive']);
-  assert.deepEqual(keys({discussion:{handedOff:'m'}}), ['ask','archive']);
+  assert.deepEqual(keys({discussion:{handedOff:'m'}}), ['ask']);
   assert.deepEqual(keys({phase:'running'}), ['ask']);
   assert.deepEqual(keys({phase:'blocked'}), ['ask','archive']);
   assert.deepEqual(keys({requests:[{}]}), ['ask']);
@@ -408,7 +413,7 @@ test('讨论标题栏区分可交办、等待、已交办和只读历史，不�
   assert.deepEqual(state({phase:'running'}), { status:'讨论中', showGoal:false, archive:'disabled', handoff:'disabled' });
   assert.deepEqual(state({requests:[{}]}), { status:'待处理', showGoal:false, archive:'disabled', handoff:'disabled' });
   const discussion = { handedOff:'message' };
-  assert.deepEqual(state({discussion}), { status:'已交办', showGoal:true, archive:'ready', handoff:'hidden' });
+  assert.deepEqual(state({discussion}), { status:'已交办', showGoal:true, ...hidden });
   assert.equal(state({discussion, goal:''}).showGoal, false);
   assert.deepEqual(state({discussion, archived:true}), { status:'已归档', showGoal:true, ...hidden });
   assert.deepEqual(state({archived:true}), { status:'已归档', showGoal:false, ...hidden });

@@ -27,7 +27,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     const goal = goals.read(first.goal);
     const all = store.managedJobs().filter((j) => j.goal === goal.id);
     requireThat(!all.some(j => j.discussion && !j.archived && !j.discussion.handedOff),
-      '目标下仍有未交办的深度讨论，请先核对并归档讨论。', 409);
+      '目标下仍有未交办的深度讨论，请先核对并结束讨论。', 409);
     requireThat((first.lifecycle?.mode === 'idle' && goal.status === 'completed' && peers.every(j => j.archiveAfterDelivery)) || (first.lifecycle?.userRequested &&
       (first.lifecycle.mode === 'archive' || first.lifecycle.archiveRequested)), '缺少归档请求或发布交付依据。', 409);
     requireThat(goal.status === 'active' || (goal.status==='completed' && goal.deliveryFact && !goal.deliveryFact.keep && first.lifecycle?.mode==='idle'), '目标已不是进行中状态，未归档。', 409);

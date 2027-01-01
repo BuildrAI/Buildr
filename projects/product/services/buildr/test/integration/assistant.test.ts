@@ -5395,10 +5395,14 @@ test('深度讨论：交办后随目标封存，但不算作执行回执或第�
   await steps(2);
   const goal = job().goal;
   assert.throws(() => goals.update(goal, {expectedRevision: goals.read(goal).revision,
-    status: 'completed', result: {summary: '提前关闭'}}), /先在助手任务中归档深度讨论/);
+    status: 'completed', result: {summary: '提前关闭'}}), /结束未交办的深度讨论/);
   controls.actions = [{...action(), goal}];
   await app.discuss(request('handoff', '核对书签后归档'));
   await steps(4);
+  await assert.rejects(app.control({action:'archive', id:job().id, version:job().version}), /仅随所属目标归档/);
+  assert.ok(!thread.archived && !job().archived);
+  assert.throws(() => goals.update(goal, {expectedRevision: goals.read(goal).revision,
+    status: 'completed', result: {summary: '跳过归档'}}), /请在助手中收尾归档/);
   assert.deepEqual(store.discussionEntries(), [{id:job().id, title:job().title, handedOff:true}]);
   const worker = app.view().jobs.find(j => !j.discussion)!;
   const result = views.get(worker.conversation!);

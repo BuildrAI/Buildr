@@ -303,6 +303,7 @@ export function assistantCore(
     requireThat(job.version === input.version && !job.archived, '执行任务已变化，请核对。', 409);
     requireThat(!job.cleanup || job.cancelled || input.action === 'reply' || (input.action === 'cancel' && job.phase === 'blocked'), '正在核对取消收尾，请先处理原会话。', 409);
     requireThat(!job.discussion || input.action === 'archive', '请在原讨论中处理问题或停止讨论。', 409);
+    requireThat(!job.discussion?.handedOff, '已交办讨论仅随所属目标归档。', 409);
     if (input.action === 'recheck') {
       const inbox = store.inbox();
       const peers = recheckPeers(store.jobs(), job.goal);

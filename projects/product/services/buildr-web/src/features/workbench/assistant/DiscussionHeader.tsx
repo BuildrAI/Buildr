@@ -1,4 +1,5 @@
-import { ArrowRightOutlined, BulbOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
+import { ArrowRightOutlined, BulbOutlined, CloseOutlined } from '@ant-design/icons';
+import { HandoffStatus } from './DiscussionLabel';
 import { Button } from 'antd';
 import type { Job } from './api';
 import { discussionHeaderState } from './assistant-view-state';
@@ -26,11 +27,11 @@ export function DiscussionHeader({ job, starting, busy, handoffPending, start, i
     <div className="bot-discussion-subject">
       <h2 title={job?.title}>{starting ? '新建讨论' : job?.title || '深度讨论'}</h2>
       {state.status && <span className="bot-discussion-status" data-handed-off={!!job?.discussion?.handedOff && !job.archived}>
-        {job?.discussion?.handedOff && !job.archived && <CheckOutlined aria-hidden />}{state.status}
+        {job?.discussion?.handedOff ? <>{job.archived && '已归档 · '}<HandoffStatus /></> : state.status}
       </span>}
       {job && state.archive !== 'hidden' && <Button className="bot-discussion-archive" type="text" size="small"
-        title="归档讨论" autoInsertSpace={false} disabled={locked || state.archive !== 'ready'}
-        onClick={() => void archive(job)}>归档</Button>}
+        title="结束讨论" autoInsertSpace={false} disabled={locked || state.archive !== 'ready'}
+        onClick={() => void archive(job)}>结束讨论</Button>}
       {job && state.showGoal && <TaskGoal job={job} inspect={inspect} tooltip />}
     </div>
     <div className="bot-discussion-tools">

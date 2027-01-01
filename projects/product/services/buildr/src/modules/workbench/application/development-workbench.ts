@@ -820,8 +820,8 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     if (!related.length) return;
     if (current.status === 'completed' || current.status === 'abandoned')
       throw workTaskError('该助手目标已结束，仅可查阅。请新建目标。', 409);
-    if (closing && related.some(j => j.discussion && !j.archived))
-      throw workTaskError('请先在助手任务中归档深度讨论，再结束目标。', 409);
+    if (closing && related.some(j => j.discussion && !j.discussion.handedOff && !j.archived))
+      throw workTaskError('请先核对并结束未交办的深度讨论，再结束目标。', 409);
     if (closing && related.some(j => !j.archived || (j.conversation && !j.sealed)))
       throw workTaskError('请在助手中收尾归档该目标，不能跳过执行会话核对。', 409);
   }

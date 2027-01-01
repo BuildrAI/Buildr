@@ -240,10 +240,11 @@ export function taskGroups(jobs: Job[], workspace?: string | null) {
 export function goalJobs(jobs: Job[], goal: string) {
   const rows = jobs.filter(job => job.goal === goal);
   let latest: Job | undefined;
-  for (const job of rows) {
+  const executions = rows.filter(job => !job.discussion);
+  for (const job of executions) {
     if (!job.archived && (!latest || job.updated > latest.updated)) latest = job;
   }
-  return { rows, latest };
+  return { rows, executions, latest };
 }
 
 function hasReviewReply(job: Job) {
@@ -296,7 +297,7 @@ export function discussionActions(job: Job) {
     if (!job.discussion.handedOff && job.phase === 'restored' && !job.requests.length)
       actions.push({key: 'handoff', label: '交给助手执行'});
   }
-  if (taskActions(job).archive) actions.push({key: 'archive', label: '归档讨论'});
+  if (!job.discussion.handedOff && taskActions(job).archive) actions.push({key: 'archive', label: '结束讨论'});
   return actions;
 }
 
@@ -311,7 +312,7 @@ export function discussionHeaderState(job?: Job) {
   return {
     status,
     showGoal: handedOff && !!job?.goal,
-    archive: actions.some(a => a.key === 'archive') ? 'ready' : waiting ? 'disabled' : 'hidden',
+    archive: actions.some(a => a.key === 'archive') ? 'ready' : waiting && !handedOff ? 'disabled' : 'hidden',
     handoff: actions.some(a => a.key === 'handoff') ? 'ready' : waiting && !handedOff && !job?.paused ? 'disabled' : 'hidden',
   };
 }

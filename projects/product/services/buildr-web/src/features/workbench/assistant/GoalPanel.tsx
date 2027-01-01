@@ -37,6 +37,8 @@ import { Link } from 'react-router-dom';
 import { workspaceHref } from '../../../lib/labels';
 import { problem, phase, type Goal, type Job, type Message, type Workspace } from './api';
 
+import { DiscussionBulb, TaskState } from './TaskSessions';
+
 function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
   const review = task.status === 'active' && !task.attention && !task.delivery ? goalReviewStatus(jobs) : undefined;
   if (review) {
@@ -266,7 +268,7 @@ export function GoalPanel(props: Props) {
     })) as Goal;
     saved(next);
   };
-  const list = goal ? goalJobs(jobs, goal.id).rows : [];
+  const { rows: members, executions: list } = goalJobs(jobs, goal?.id ?? '');
   const recentJobs = [...list].sort((a, b) => b.updated - a.updated);
   const latest = recentJobs.find((j) => j.detail && !j.archived);
   const latestReview = recentJobs.find((j) => !j.archived && !j.cancelled && !j.replacedBy && j.phase === 'blocked' && (j.reviewBlocked || j.reviewInterrupted));
@@ -284,9 +286,9 @@ export function GoalPanel(props: Props) {
     items.map((j) => (
       <div key={j.id} className="goal-job">
         <button type="button" className="bot-row" onClick={() => open(j)}>
-          <b>{j.title}</b>
+          <b>{j.discussion && <DiscussionBulb />}{j.title}</b>
           <small>
-            {names[j.scope] || '工作空间不可用'} · {phase(j)}
+            {names[j.scope] || '工作空间不可用'} · {j.discussion ? <TaskState job={j} /> : phase(j)}
           </small>
           <RightOutlined aria-hidden />
         </button>
@@ -355,8 +357,8 @@ export function GoalPanel(props: Props) {
             </div>
             {!page && loading && !panelIssue && !error && <Skeleton active />}
             {page?.tasks.map((item) => {
-              const { rows, latest: last } = goalJobs(jobs, item.id);
-              const review = item.status === 'active' && !item.attention && !item.delivery ? goalReviewStatus(rows) : undefined;
+              const { rows, executions, latest: last } = goalJobs(jobs, item.id);
+              const review = item.status === 'active' && !item.attention && !item.delivery ? goalReviewStatus(executions) : undefined;
               const priority = (item.delivery || item.attention?.kind === 'acceptance') && item.progress
                 || blockedReview(item, last, messages) || item.attention?.reason
                 || (review?.kind === 'blocked' && item.progress ? item.progress : undefined);
@@ -397,10 +399,10 @@ export function GoalPanel(props: Props) {
                                 title={`${action}：${row.title}`}
                                 onClick={() => open(row)}
                               >
-                                <b>{row.title}</b>
+                                <b>{row.discussion && <DiscussionBulb />}{row.title}</b>
                                 <span className="goal-peek-meta">
                                   <small>{names[row.scope] || '工作空间不可用'}</small>
-                                  {phase(row)}
+                                  {row.discussion ? <TaskState job={row} /> : phase(row)}
                                 </span>
                                 <span className="goal-peek-action" aria-hidden="true">
                                   {row.conversation ? <MessageOutlined /> : action}
@@ -429,7 +431,7 @@ export function GoalPanel(props: Props) {
                     <span className="goal-zero">0</span>
                   )}
                   <WorkspaceBadges task={item} />
-                  <GoalStatus task={item} jobs={rows} />
+                  <GoalStatus task={item} jobs={executions} />
                   <time>{time(Math.max(Date.parse(item.updatedAt), last?.updated ?? 0))}</time>
                   <Button aria-label="引用" className="goal-add" type="link" size="small" loading={reference?.id === item.id} disabled={props.busy || !!reference} onClick={() => setReference(item)}>
                     引用
@@ -533,8 +535,8 @@ export function GoalPanel(props: Props) {
                     </p>)}
                     {goal.deliveryPlan.gap && <p>{goal.deliveryPlan.gap}</p>}
                   </section>}
-                  <h4>所属任务 <small>{list.length}</small></h4>
-                  {list.length ? taskList(list) : <p className="bot-muted">尚未派发执行任务。</p>}
+                  <h4>所属任务 <small>{members.length}</small></h4>
+                  {members.length ? taskList(members) : <p className="bot-muted">尚未派发执行任务。</p>}
                   {!!goal.formalTasks?.length && <>
                     <h4>关联空间任务</h4>
                     {goal.formalTasks.map(({ workspaceId, taskId, title, unavailableReason, workspaceName }) => (

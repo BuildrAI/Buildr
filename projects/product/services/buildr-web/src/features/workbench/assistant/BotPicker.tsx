@@ -1,7 +1,6 @@
 import { moveBot, orderedBots, readOrder } from './bot-order';
 import { DeleteAssistant } from './DeleteAssistant';
 import { reconcileRetirement, type Retirement } from './retirement';
-import { DiscussionActions } from './DiscussionActions';
 import type { DiscussionEntry } from './DiscussionDialog';
 import { DiscussionLabel } from './DiscussionLabel';
 import { assistantInitial, byHandoff, type DiscussionRow, sidebarDisclosure } from './assistant-view-state';
@@ -193,13 +192,11 @@ export function BotPicker({
   name,
   waiting,
   open,
-  onArchived,
 }: {
   compact?: boolean;
   grouped: boolean;
   selected?: string;
   currentDiscussions?: (DiscussionRow & {job: Job})[];
-  onArchived(id: string): void;
   navigate: (task?: string) => void;
   active: boolean;
   name: string;
@@ -207,7 +204,7 @@ export function BotPicker({
   open: () => void;
 }) {
   const bot = useBot();
-  const { id, select, setDialog, retire } = bot;
+  const { id, select, retire } = bot;
   const [pending,setPending] = useState<string[]>([]);
   const { order, reorder, disclosure, discussions, setDiscussions, ids, setIds, blocked, dots, observe, reading } = useContext(DirectoryContext)!;
   const rowsId = useId();
@@ -265,13 +262,12 @@ export function BotPicker({
         list.scrollTop = row.offsetTop;
     }
   }, [id, active, ids.length, compact, collapsed]);
-  function enter(key: string, task?: string, entry?: DiscussionEntry) {
+  function enter(key: string, task?: string) {
     if (blocked && key !== id) return;
     open();
     if (key === id) {
       navigate(task);
-      if (entry) setDialog(entry);
-    } else select(key, task, entry);
+    } else select(key, task);
   }
   async function create() {
     const label = draft?.trim();
@@ -358,7 +354,6 @@ export function BotPicker({
         {rows.map(({ key, title, since }) => {
           const live = key === id ? currentDiscussions : undefined;
           const items: (DiscussionRow & {job?: Job})[] = live ?? [...(discussions[key] ?? [])].sort(byHandoff);
-          const client = key === id ? bot : assistantClient(assistantScope(profile(), key));
           const {expanded, toggle} = disclosure('bot:' + key);
           const currentTask = active && key === id && expanded ? selected : undefined;
           return <div className="bot-directory-group" key={key}>
@@ -422,12 +417,6 @@ export function BotPicker({
               onClick={() => enter(key, item.id)}>
               <DiscussionLabel title={item.title} handedOff={item.handedOff} />
             </button>
-            <DiscussionActions client={client} item={item} job={item.job}
-              busy={busy || blocked} start={entry => enter(key, item.id, entry)}
-              archived={() => {
-                if (key === id) onArchived(item.id);
-                refresh(n => n + 1);
-              }} />
           </div>)}
           {expanded && <button type="button" className="ac-pinned-surface bot-directory-child bot-directory-new"
             aria-pressed={currentTask === 'new'} disabled={busy || blocked}

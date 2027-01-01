@@ -1,3 +1,4 @@
+import { HandoffStatus } from './DiscussionLabel';
 import { DeliveryHint } from './DeliveryHelp';
 import { AimOutlined, ArrowLeftOutlined, BulbOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { Alert, Button, Tooltip } from 'antd';
@@ -20,6 +21,10 @@ function highlighted(text: string, terms: string[]) {
   </span>;
 }
 
+export function DiscussionBulb() {
+  return <BulbOutlined className="bot-task-bulb" aria-label="深度讨论" title="深度讨论" />;
+}
+
 function TaskName({ job, terms = [] }: { job: Job; terms?: string[] }) {
   const execution = job.modelEvidence;
   const title = [job.title, job.requestedModel && `指定：${job.requestedModel.name}`, `绑定：${job.model}`,
@@ -27,8 +32,8 @@ function TaskName({ job, terms = [] }: { job: Job; terms?: string[] }) {
     execution && `最近执行：${execution.actual ?? '未确认'} · ${execution.account ?? '来源未确认'} · ${execution.connection ?? '连接未确认'}`,
     execution?.matches === false && '执行与指定不符'].filter(Boolean).join('\n');
   return <>
+    {job.discussion && <DiscussionBulb />}
     <strong title={title}>{job.review ? '复核 · ' : ''}{highlighted(job.title, terms)}</strong>
-    {job.discussion && <BulbOutlined className="bot-task-bulb" aria-label="深度讨论" title="深度讨论" />}
   </>;
 }
 
@@ -43,7 +48,8 @@ export function TaskGoal({ job, inspect, tooltip, iconOnly }: { job: Job; inspec
   return tooltip || iconOnly ? <Tooltip title={label} trigger={['hover', 'focus']} placement="bottom">{link}</Tooltip> : link;
 }
 
-function TaskState({ job, heading }: { job: Job; heading?: boolean }) {
+export function TaskState({ job, heading }: { job: Job; heading?: boolean }) {
+  if (job.discussion?.handedOff && !job.archived) return <HandoffStatus />;
   const waiting = !job.archived && !job.cancelled && !job.replacedBy && !job.stopping && !job.paused && job.requests.length;
   const status = job.archived ? 'archived' : job.stopping ? 'stopping' : job.paused ? 'paused' : waiting ? 'waiting' : job.phase;
   const review = status === 'blocked' ? reviewState(job) : undefined;

@@ -452,10 +452,6 @@ export function useAssistantSurface(
         updateViewState(prev => sidebarSelection(prev, task));
         if (task) void refresh();
       }} active={visible} name={name} waiting={waiting} open={open}
-      onArchived={task => {
-        if (viewStateRef.current.discussionId === task) updateViewState(prev => ({ ...prev, discussionId: undefined }));
-        void refresh();
-      }}
     />,
     active,
     displayInSidebar: !!area,
@@ -1177,7 +1173,7 @@ function Assistant({
     void refresh();
   };
   const rowDiscussionActions = (job: Job, dismiss?: () => void) => (
-    <DiscussionActions client={bot} item={job} job={job} busy={busy} dismiss={dismiss}
+    <DiscussionActions client={bot} job={job} busy={busy} dismiss={dismiss}
       start={entry => startDiscussion({...entry, initial:text})} archived={() => onDiscussionArchived(job.id)} />
   );
   const discussionMenu = [
@@ -1621,6 +1617,7 @@ function Assistant({
           <EmbeddedConversation formatOpening={discussionOpening} key={selectedDiscussion.id} workspaceId={selectedDiscussion.scope} id={selectedDiscussion.conversation}
             revision={selectedDiscussion.revision ?? ''} visible={active} close={returnToChat} workspaces={workspaces.map(w=>({rootPath:'',...w}))}/>
         </div> : <div role="status" className="bot-focus-welcome">{selectedDiscussion?.detail || (!selectedDiscussion && jobsLoaded && !busy ? '正在读取讨论，请稍候。' : '正在准备讨论…')}</div>}
+        {selectedDiscussion?.discussion?.handedOff && <small className="bot-muted">已交给助手执行，本次讨论仅供回顾</small>}
       </section>
     </div>
   );
@@ -1743,7 +1740,7 @@ function Assistant({
           setReferencing={setReferencing}
           id={viewGoal}
           inspect={inspectGoal}
-          jobs={state.jobs.filter(j => !j.discussion)}
+          jobs={state.jobs}
           messages={events}
           restore={restore}
           open={openTask}
