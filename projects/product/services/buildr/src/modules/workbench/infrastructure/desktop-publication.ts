@@ -101,7 +101,7 @@ export function desktopRepository(root: string) {
     }
     return found;
   }
-  function gaps(record: Publication, tasks: DeliveryTask[]) {
+  function history(record: Pick<Publication, 'tag' | 'commit'>, tasks: DeliveryTask[]) {
     const missing: string[] = [];
     const tag = text('tag', '--list', record.tag);
     if (tag && text('rev-parse', `refs/tags/${record.tag}^{commit}`) !== record.commit)
@@ -117,51 +117,26 @@ export function desktopRepository(root: string) {
         else commits.add(c.hash);
       }
     }
-    if (missing.length) return missing;
-    // Walk task commits in ancestry order, not author dates. Compare the final
-    // intended blob for EVERY product path, including files since removed.
-    const files = new Map<string, string>();
-    const order = text('rev-list', '--topo-order', '--reverse', record.commit).split('\n');
-    for (const commit of order) {
-      if (!commits.has(commit)) continue;
-      const rows = text(
-        'diff-tree',
-        '--root',
-        '--no-commit-id',
-        '--no-renames',
-        '--raw',
-        '--no-abbrev',
-        '-r',
-        '-z',
-        commit,
-      ).split('\0');
-      if (!rows[0]) throw Error('无法证明合并或空提交的内容');
-      for (let i = 0; i + 1 < rows.length; i += 2) {
-        const name = rows[i + 1]!;
-        // Governance, verification and activation mirrors are not runtime files.
-        if (
-          /^(?:projects\/product\/(?:openspec|knowledge)\/|skills\/|\.github\/)/.test(name) ||
-          /\/(?:test|tests)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name)
-        )
-          continue;
-        const blob = rows[i]!.split(' ')[3];
-        if (!blob || !oid.test(blob)) throw Error('无法核对变更内容');
-        files.set(name, blob);
-      }
+    if (missing.length) return { missing };
+    // Walk only the frozen publication. Later changes (including reverts) are
+    // evidence for the agent, not a verdict about the task's functionality.
+    const pending = new Set(commits);
+    const entries: { hash: string; subject: string; task: boolean; references?: string[] }[] = [];
+    let omitted = 0;
+    // Preserve explicit references to task commits even outside the recent
+    // summary window (e.g. git revert). Never send arbitrary commit bodies.
+    const rows = text('log', '--no-show-signature', '--topo-order', '-z', '--format=%H%x00%s%x00%b', record.commit).split('\0');
+    for (let i = 0; i + 2 < rows.length && pending.size; i += 3) {
+      const hash = rows[i]!;
+      const task = pending.delete(hash);
+      const subject = rows[i + 1]!;
+      const references = [...commits].filter(id => subject.includes(id) || rows[i + 2]!.includes(id));
+      if (task || references.length || entries.length < 80)
+        entries.push({ hash, subject: subject.slice(0, 240), task, references: references.length ? references : undefined });
+      else omitted++;
     }
-    if (!files.size) throw Error('没有可验证的制包输入');
-    for (const [name, blob] of files) {
-      const row = text('ls-tree', '-z', record.commit, '--', name);
-      const deleted = /^0+$/.test(blob);
-      if (deleted ? !!row : !row.startsWith('100') || !row.includes(` blob ${blob}\t`)) {
-        missing.push(`已撤销或内容已变化：${name}`);
-      } else if (
-        deleted ? Object.hasOwn(record.inputs, name) : record.inputs[name] !== sha(git(['cat-file', 'blob', blob])!)
-      ) {
-        missing.push(`未核实入包：${name}`);
-      }
-    }
-    return missing;
+    if (pending.size) throw Error('任务提交历史不完整');
+    return { missing, entries, omitted };
   }
-  return { latest, gaps, repositoryId };
+  return { latest, history, repositoryId };
 }

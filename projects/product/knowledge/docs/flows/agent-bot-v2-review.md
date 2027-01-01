@@ -92,7 +92,7 @@ flowchart TD
 
 **怎样找到尚未交付的成果？** 打开目标页，默认“活跃”显示仍需推进的工作。“需我处理”列出决策、授权或验收；“待办”尚未开始；“待交付”可以查看交付平台、提交与剩余条件，追加新工作后重新进入进行中。“已完成”不含取消；用“全部状态”或跨状态搜索找已取消目标。交付时间、方式和版本是记录，不另设已交付页签。
 
-**发布是否等于完成？** 各空间可在助手补充要求中说明交付条件。Buildr 自举空间的[桌面预发布](open-source-release.md)经三端全量回读后，按最新要求复核实际入包内容。缺失、撤销或只能确认部分成果时保留待交付；缺证自动补查。需要本人验收时请在“需我处理”确认。全部条件满足后完成，另行检查关联会话，现场仍有占用或要求保留时不封存。
+**发布是否等于完成？** 各空间可在助手补充要求中说明交付条件。Buildr 自举空间的[桌面预发布](open-source-release.md)经三端全量回读后，宿主核对发布来源、提交归属和制包历史。决策会话结合最新要求、实施和验证回执、提交说明及后续变更判断功能是否交付。证据充分可直接决定，复杂或有疑点时交给复核会话，建议回到决策会话确认。后续修改同一文件不会自动阻止完成，提交在历史中也不能单独证明功能仍然有效。缺失、撤销或只能确认部分成果时保留待交付；缺证自动补查。需要本人验收时请在“需我处理”确认。全部条件满足后完成，另行检查关联会话，现场仍有占用或要求保留时不封存。
 
 核对依据：[管理建议校验](../../../services/buildr/src/modules/workbench/application/bot-management.ts)、[归档复核规则](../../../services/buildr/resources/runtime/assistant/archive-review.md)、[历史阻塞证据校验](../../../services/buildr/src/modules/workbench/application/assistant-lifecycle.ts)、[实际归档](../../../services/buildr/src/modules/workbench/application/assistant-archive.ts)和[批次结果归集](../../../services/buildr/src/modules/workbench/persistence/closeout-batch.ts)。
 

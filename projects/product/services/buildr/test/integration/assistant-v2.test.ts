@@ -2034,10 +2034,10 @@ function desktopFixture(root: string) {
   git('remote','add','origin','https://github.com/BuildrAI/Buildr.git');
   const source='projects/product/services/buildr/src/work.ts';
   const sha=(data:string)=>createHash('sha256').update(data).digest('hex');
-  const commit=(content:string)=>{
+  const commit=(content:string, subject="test change")=>{
     mkdirSync(path.dirname(path.join(cwd,source)),{recursive:true});
     writeFileSync(path.join(cwd,source),content);
-    git('add','--',source);git('commit','-qm','test change\n\nBuildr-Task: example');
+    git('add','--',source);git('commit','-qm',subject+'\n\nBuildr-Task: example');
     return git('rev-parse','HEAD');
   };
   const base=commit('old'), head=commit('new');
@@ -2055,21 +2055,21 @@ function desktopFixture(root: string) {
   return {repo,record,task,emit,commit,base,cwd,source};
 }
 
-test('桌面发布证据：草稿、平台或资产缺失、未包含、撤回、未入包均不能完成',t=>{
+test('桌面发布证据：核验三端回读和提交归属，同文件后续改动交给助手判断',t=>{
   const f=desktopFixture(setup(t).root);
   const read=(extra:object)=>parsePublication(JSON.stringify({...f.record,...extra}),f.record.tag+'.json');
   for(const extra of [{draft:true},{verified:false},{assets:{}},{prerelease:false},{platforms:['darwin-arm64']},{tag:'desktop-v2.0.0'}])
     assert.equal(read(extra),undefined);
   const tasks=[{...f.task,workspaceId:randomUUID(),taskId:'example'}];
-  assert.deepEqual(f.repo.gaps(read({})!,tasks),[]);
-  assert.match(f.repo.gaps(read({commit:f.base})!,tasks).join(),/未包含/);
-  assert.match(f.repo.gaps(read({inputs:{'projects/product/services/other':Object.values(f.record.inputs)[0]!}})!,tasks).join(),/入包/);
-  const reverted=f.commit('old');
-  assert.match(f.repo.gaps(read({commit:reverted})!,tasks).join(),/撤销/);
-  assert.match(f.repo.gaps(read({})!,[{...tasks[0]!,commits:[...f.task.commits,{...f.task.commits[0]!,hash:reverted}]}]).join(),/未包含/);
+  assert.deepEqual(f.repo.history(read({})!,tasks).missing,[]);
+  assert.match(f.repo.history(read({commit:f.base})!,tasks).missing.join(),/未包含/);
+  const later=f.commit('new + more','继续改进');
+  const history=f.repo.history(read({commit:later,inputs:{'projects/product/services/other':Object.values(f.record.inputs)[0]!}})!,tasks);
+  assert.deepEqual(history.entries?.map(c=>[c.subject,c.task]),[['继续改进',false],['test change',true]]);
+  assert.match(f.repo.history(read({})!,[{...tasks[0]!,commits:[...f.task.commits,{...f.task.commits[0]!,hash:later}]}]).missing.join(),/未包含/);
 });
 
-for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap','wait','retry','badPeer','archive','shared','upgrade','resume'] as const)
+for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap','wait','retry','badPeer','archive','shared','upgrade','resume','direct','veto','revert','incomplete'] as const)
   test(`交付整体复核：${scenario}`,async t=>{
     const f=decisionFixture(t), r=receiptFor(f), d=desktopFixture(f.root);
     let complete=scenario!=='retry';
@@ -2102,6 +2102,8 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
       const data=JSON.parse(prompt.split('\n').at(-1)!);
       if(data.publication) {
         reviews++;
+        if (scenario==='revert' && data.commitHistory.entries[0].subject==='撤回图纸改动')
+          return JSON.stringify({verdict:'wait',summary:'本版已撤回图纸改动'});
         assert.equal(data.publication.commit,d.record.commit);
         if(scenario==='newWork') f.goals.update(r.goal.id,{expectedRevision:current().revision,expected:'追加工作'});
         if(scenario==='wait') return JSON.stringify({verdict:'wait',summary:'仍需升级验证',missingRequired:['升级验证']});
@@ -2118,6 +2120,14 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
     assert.equal(current().delivery,'ready');
     assert.equal(current().deliveryPlan?.tasks[0]?.commits[0]?.hash,d.record.commit);
     const revision=current().revision;
+    const later=scenario==='direct' ? d.commit('new + more','同文件追加功能') :
+      scenario==='revert' ? d.commit('old','撤回图纸改动\n\nThis reverts commit '+d.record.commit+'.') : undefined;
+    if (scenario==='direct' || scenario==='incomplete') {
+      f.routing.route=JSON.stringify({verdict:'deliver',summary:'发布包含已验证的图纸改动',retention:'idle',missingRequired:[],
+        coverage:(scenario==='direct'?['publication','deliveryPlan.spaces[0].remaining[0]','expected']:[])
+          .map(key=>({key,status:'met',basis:'图纸核对已通过，发布包含实施提交'}))});
+    }
+    if (scenario==='veto') f.routing.confirm=JSON.stringify({verdict:'wait',summary:'回执与发布条件不一致'});
     d.emit({draft:true});await f.app.step();assert.equal(current().revision,revision);
     if (scenario==='resume') {
       const j=f.store.get(r.job.id);
@@ -2136,7 +2146,7 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
       await until(()=>!!f.store.get(r.job.id).sealed);
       f.app.stop();
     } else {
-      d.emit(scenario==='gap'?{commit:d.base}:{});
+      d.emit(scenario==='gap'?{commit:d.base}:later?{commit:later}:{});
       await f.app.step();
     }
     if(scenario==='retry') {
@@ -2144,7 +2154,10 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
       t.mock.timers.enable({apis:['Date'],now:Date.now()});t.mock.timers.tick(301000);await f.app.step();
     }
     const saved=current();
-    if(scenario==='gap'||scenario==='wait'||scenario==='upgrade') {
+    if(scenario==='veto'||scenario==='revert'||scenario==='incomplete') {
+      assert.equal(saved.delivery,'ready');
+      assert.match(saved.deliveryPlan!.gap!,/不一致|撤回图纸|依据尚不完整/);
+    } else if(scenario==='gap'||scenario==='wait'||scenario==='upgrade') {
       assert.equal(saved.delivery,'ready');assert.match(saved.deliveryPlan!.gap!,/未包含|仍需升级验证|升级验收证据/);
     } else if(scenario==='newWork') {
       assert.equal(saved.expected,'追加工作');assert.equal(saved.delivery,undefined);
@@ -2152,11 +2165,30 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
       assert.equal(saved.attention?.kind,'acceptance');assert.equal(saved.status,'active');
     } else {
       assert.equal(saved.status,'completed');assert.equal(saved.deliveryFact?.version,d.record.version);
-      assert.equal(saved.deliveryFact?.publication?.commit,d.record.commit);
+      assert.equal(saved.deliveryFact?.publication?.commit,later??d.record.commit);
     }
     for(let i=0;i<4;i++)await f.app.step();
     assert.equal(current().revision,saved.revision);
-    assert.equal(reviews,scenario==='gap'?0:1);
+    const direct=scenario==='direct'||scenario==='incomplete';
+    assert.equal(reviews,scenario==='gap'||direct?0:1);
+    const turns=f.stages.map(call=>JSON.parse(call.prompt.split('\n').at(-1)!)).filter(data=>data.publication);
+    const expectedTurns = scenario==='gap' ? [] : direct ? ['receipt_route'] :
+      scenario==='newWork' ? ['receipt_route','goal_review'] : ['receipt_route','goal_review','review_result'];
+    assert.deepEqual(turns.map(data=>data.source),expectedTurns);
+    if (expectedTurns.length===3) {
+      const sessions = f.stages.filter(call=>JSON.parse(call.prompt.split('\n').at(-1)!).publication)
+        .map(call=>call.restricted?.visibility);
+      assert.equal(sessions[0],sessions[2]);
+      assert.notEqual(sessions[0],sessions[1]);
+    }
+    for (const data of turns) {
+      assert.equal(data.publication.commit,later??d.record.commit);
+      assert.equal(data.deliveryPlan.tasks[0].commits[0].hash,d.record.commit);
+      assert.equal(data.tasks[0].receipt.final,'已核对');
+      assert.equal(data.commitHistory.entries[0].hash,data.publication.commit);
+      if (scenario==='revert') assert.deepEqual(data.commitHistory.entries[0].references,[d.record.commit]);
+      assert.ok(!data.publication.inputs);
+    }
     // A still-linked unavailable task prevents session archival, not completion.
     assert.equal(writes,scenario==='archive'?2:0, f.store.get(r.job.id).detail);
     if (discussion) {

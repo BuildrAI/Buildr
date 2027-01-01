@@ -93,6 +93,7 @@ export function goalDelivery(root: (scope: string) => string, readCommits?: Read
       // Never silently drop a task or commit because the backing ref has disappeared.
       const plan = old ? { ...old, spaces: current.spaces } : current;
       const tasks = current.tasks.filter((t) => t.workspaceId === scope);
+      let history: ReturnType<typeof repo.history> | undefined;
       let gap: string | undefined;
       let retry = false;
       if (
@@ -114,14 +115,14 @@ export function goalDelivery(root: (scope: string) => string, readCommits?: Read
         plan.tasks = current.tasks;
         try {
           if (!tasks.length || current.tasks.some((t) => t.workspaceId !== scope)) throw Error('无法核实跨空间交付');
-          const missing = repo.gaps(release, tasks);
-          if (missing.length) gap = missing.join('；').slice(0, 2000);
+          history = repo.history(release, tasks);
+          if (history.missing.length) gap = history.missing.join('；').slice(0, 2000);
         } catch {
           gap = '任务、制包提交或标签证据不足，将自动补查';
           retry = true;
         }
       }
-      return { scope, plan, publication, gap, retry };
+      return { scope, plan, publication, history, gap, retry };
     }
   }
   return { snapshot, inspect };
