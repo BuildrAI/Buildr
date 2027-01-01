@@ -14,6 +14,9 @@
   position: relative;
   overflow: auto;
   max-height: 32vh;
+  padding-bottom: 10px;
+  scroll-padding-bottom: 10px;
+  box-sizing: border-box;
 }
 .bot-directory-rows .ac-pinned-surface {
   position: static;

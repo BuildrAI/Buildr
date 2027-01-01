@@ -369,7 +369,7 @@ export function CustomApiSetupWizard({
 
         {savedOfficial && (
           <div style={{ marginTop: 10 }}>
-            <strong><CheckCircleOutlined style={{ color: 'var(--primary, #1f8a65)' }} /> 验证成功，发现 {savedOfficial.models.length} 个模型</strong>
+            <strong><CheckCircleOutlined style={{ color: 'var(--soft-primary)' }} /> 验证成功，发现 {savedOfficial.models.length} 个模型</strong>
             <div className="setup-wizard-models">
               {savedOfficial.models.map(model => {
                 const checked = effectiveSelectedModels.includes(model.id);

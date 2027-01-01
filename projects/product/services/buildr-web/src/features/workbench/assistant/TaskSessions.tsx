@@ -112,7 +112,7 @@ export function TaskSessions({ jobs, discussionActions, names, visible, archive,
             <TaskName job={job} terms={terms} />
           </button>
           <TaskGoal job={job} inspect={inspect} />
-          <span className="bot-task-space" title={names[job.scope]}>{names[job.scope] || '工作空间不可用'}</span>
+          <span className={`development-workspace-tag${names[job.scope] ? '' : ' unassigned'}`} title={names[job.scope] || '工作空间不可用'}>{names[job.scope] || '工作空间不可用'}</span>
           <div className="bot-row-actions">
             <TaskState job={job} />
             {job.discussion ? discussionActions(job) : <TaskMenu job={job} busy={busy} control={control} locate={locate} />}

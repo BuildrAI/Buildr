@@ -249,13 +249,23 @@
 .development-markdown.markdown-body :not(pre) > code { background: var(--soft-bg); }
 .development-markdown.markdown-body th { background: var(--soft-selected); }
 .development-markdown.markdown-body a { color: var(--soft-primary); }
-.development-markdown.markdown-body h4,
-.development-markdown.markdown-body h5,
+.development-markdown.markdown-body h4 {
+  margin: 6px 0 0;
+  font-size: var(--font-size-reading);
+  font-weight: 700;
+  color: var(--soft-ink);
+}
+.development-markdown.markdown-body h5 {
+  margin: 4px 0 0;
+  font-size: var(--font-size-reading);
+  font-weight: 600;
+  color: var(--soft-ink);
+}
 .development-markdown.markdown-body h6 {
   margin: 4px 0 0;
   font-size: var(--font-size-body);
   font-weight: 600;
-  color: var(--soft-ink);
+  color: var(--soft-muted);
 }
 .development-inline-toggle.ant-btn,
 .development-section-toggle.ant-btn {

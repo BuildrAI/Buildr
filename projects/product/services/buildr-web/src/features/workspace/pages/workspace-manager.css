@@ -10,7 +10,7 @@
 .wm-heading, .wm-info .wm-path { display: flex; white-space: nowrap; }
 .wm-heading { align-items: baseline; gap: 12px; }
 .wm-heading > *, .wm-path > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wm-heading strong { flex-shrink: 0; max-width: 100%; }
+.wm-heading strong { flex-shrink: 0; max-width: 100%; font-size: var(--font-size-body); font-weight: 600; color: var(--soft-ink); }
 .wm-heading strong:not(:only-child) { max-width: 55%; }
 .wm-path span + span { flex: none; max-width: 70%; }
 .wm-row .ant-btn .anticon-edit { display: none; }

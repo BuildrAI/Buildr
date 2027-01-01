@@ -49,6 +49,15 @@
 .plans-form :is(h3, h4) {
   margin: 0;
 }
+.plans-page .plans-toolbar h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--soft-ink);
+}
 .plans-controls {
   margin-inline-start: auto;
   flex-wrap: nowrap;
@@ -62,8 +71,13 @@
 }
 .plans-filter,
 .bot-panel .plans-toolbar {
+  min-height: 38px;
   border-bottom: 1px solid var(--soft-line, #e4eae6);
-  padding-bottom: 8px;
+  padding-bottom: 0;
+}
+.plans-filter .ant-select,
+.plans-filter .ant-input-affix-wrapper {
+  margin-block: 4px;
 }
 .plans-status button,
 .plan-main {
@@ -75,10 +89,26 @@
   color: inherit;
   padding: 6px 0;
 }
+.plans-status button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 38px;
+  margin-bottom: -1px;
+  padding: 0 2px;
+  border-bottom: 2px solid transparent;
+  color: var(--soft-muted);
+}
+.plans-status button:hover {
+  color: var(--soft-ink);
+}
 .plans-status button[aria-pressed='true'] {
-  color: var(--soft-accent, #147563);
+  color: var(--soft-primary);
   font-weight: 600;
-  box-shadow: 0 2px currentColor;
+  border-bottom-color: var(--soft-primary);
+}
+.plans-status button[aria-pressed='true'] small {
+  color: var(--soft-primary);
 }
 .plans-filter .ant-select {
   margin-inline-start: auto;
@@ -121,18 +151,39 @@
   gap: 12px;
   min-width: 0;
 }
+.plan-main strong {
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--soft-ink);
+}
 .plan-icon,
 .plans-empty > .anticon {
-  color: #187660;
-  background: #e6f5f0;
-  padding: 10px;
-  border-radius: 10px;
-  font-size: var(--icon-size-navigation);
+  color: var(--soft-selected-ink, #306b62);
+  background: var(--soft-selected, #e7efec);
+  width: 34px;
+  height: 34px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  font-size: var(--icon-size-regular);
   display: inline-flex;
 }
+.bot-panel .plan-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: var(--icon-size-regular);
+}
 .plan-icon.due {
-  color: #a5640c;
-  background: #fff4df;
+  color: #9a6518;
+  background: #fcf4e6;
+}
+.plan-icon[data-status='ended'],
+.plan-icon[data-status='paused'] {
+  color: var(--soft-muted);
+  background: var(--soft-bg);
 }
 .plan-card {
   margin-block: 8px;
@@ -177,7 +228,14 @@
 }
 .plans-empty strong {
   font-size: var(--font-size-subheading);
+  font-weight: 600;
+  line-height: 1.45;
   color: var(--soft-ink, #26342e);
+}
+.plans-empty > .anticon {
+  width: 40px;
+  height: 40px;
+  font-size: var(--icon-size-large);
 }
 .plans-form {
   gap: 18px;

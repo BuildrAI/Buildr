@@ -137,7 +137,7 @@ function CompactQuota({ source, magpieQuota }: { source: ModelSourceView; magpie
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--font-size-secondary)' }}>
                 剩余 {formatQuotaPercent(w.remainingPercent)}%
-                <Progress type="circle" percent={Number(formatQuotaPercent(w.remainingPercent))} size={16} strokeWidth={8} showInfo={false} strokeColor={w.remainingPercent > 25 ? 'var(--soft-accent, #2b6e61)' : '#b77b35'} />
+                <Progress type="circle" percent={Number(formatQuotaPercent(w.remainingPercent))} size={16} strokeWidth={8} showInfo={false} strokeColor={w.remainingPercent > 25 ? 'var(--soft-primary)' : '#b77b35'} />
               </span>
             </div>
           ))}

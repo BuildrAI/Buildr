@@ -344,8 +344,34 @@
   padding-inline: 8px;
   font-size: var(--font-size-secondary);
 }
-.ac-product-navigation :is(.ac-history-body, .ac-history-items) { scrollbar-width: none; }
-.ac-product-navigation :is(.ac-history-body, .ac-history-items)::-webkit-scrollbar { display: none; }
+.ac-product-navigation .ac-history-body { scrollbar-width: none; }
+.ac-product-navigation .ac-history-body::-webkit-scrollbar { display: none; }
+/* Keep bottom breathing room and subtle scroll-edge hints when sidebar lists overflow. */
+.ac-product-navigation .bot-directory-rows,
+.ac-product-navigation .ac-history-body[data-split] .ac-history-items {
+  padding-bottom: 10px;
+  scroll-padding-bottom: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--soft-muted) 28%, transparent) transparent;
+  background:
+    linear-gradient(var(--nav-bg, var(--soft-sidebar)) 30%, transparent) center top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--nav-bg, var(--soft-sidebar)) 70%) center bottom / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, color-mix(in srgb, var(--soft-ink) 9%, transparent), transparent) center top / 100% 8px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, color-mix(in srgb, var(--soft-ink) 12%, transparent), transparent) center bottom / 100% 10px no-repeat scroll;
+}
+.ac-product-navigation .bot-directory-rows::-webkit-scrollbar,
+.ac-product-navigation .ac-history-body[data-split] .ac-history-items::-webkit-scrollbar {
+  width: 5px;
+}
+.ac-product-navigation .bot-directory-rows::-webkit-scrollbar-thumb,
+.ac-product-navigation .ac-history-body[data-split] .ac-history-items::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--soft-muted) 28%, transparent);
+  border-radius: 999px;
+}
+.ac-product-navigation .bot-directory-rows::-webkit-scrollbar-track,
+.ac-product-navigation .ac-history-body[data-split] .ac-history-items::-webkit-scrollbar-track {
+  background: transparent;
+}
 .ac-product-navigation .bot-directory { background: inherit; }
 .ac-product-navigation .bot-directory-rows[aria-hidden=true] { height: 0; visibility: hidden; opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
@@ -442,7 +468,7 @@
 .models-page[hidden] { display:none; }
 .models-page { overflow:auto; }
 .models-page > * { width:100%; max-width:1160px; margin-inline:auto; }
-.models-page-heading { display:flex; align-items:center; gap:8px; }
+.models-page-heading { display:flex; align-items:center; gap:8px; margin:0 0 14px; font-size:var(--font-size-title); font-weight:600; line-height:1.35; color:var(--soft-ink); }
 .models-content { min-height: 0; flex:1; }
 
 .models-content .ams-setup { margin: 16px 0 0; }

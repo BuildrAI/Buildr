@@ -32,8 +32,14 @@
 .goal-board .development-workspace-chip-count,
 .goal-status-options .task-tab-badge,
 .bot-task-toolbar .goal-tabs small {
-  box-sizing: content-box;
-  min-inline-size: 3ch;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 18px;
+  height: 18px;
+  padding-inline: 5px;
+  line-height: 18px;
   flex: none;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -44,7 +50,7 @@
   white-space: nowrap;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none;
+  scrollbar-width: thin;
 }
 @container sessions (max-width: 490px) {
   .bot-task-toolbar .goal-tabs button { gap: 4px; }

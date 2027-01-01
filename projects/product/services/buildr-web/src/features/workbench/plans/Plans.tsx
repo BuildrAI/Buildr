@@ -61,7 +61,7 @@ export function usePlans(owner?: string, active = true) {
     return (
       <div className={'plan-row' + (card ? ' plan-card' : '')} key={plan.id}>
         <button type="button" className="plan-main" onClick={() => open({ plan, edit: false })}>
-          <span className={'plan-icon ' + plan.mode}>
+          <span className={'plan-icon ' + plan.mode} data-status={plan.status}>
             {plan.mode === 'read' ? <FileSearchOutlined /> : <BellOutlined />}
           </span>
           <span>
