@@ -157,12 +157,13 @@
   background: transparent;
 }
 .ac-product-navigation[data-expanded=true] > button:is(.ac-new-conversation, [aria-pressed]) {
-  height: auto;
+  height: 36px;
   min-height: 36px;
-  padding: 6px 9px;
+  padding: 0 9px;
   gap: 9px;
   font-size: var(--font-size-reading);
   font-weight: 500;
+  line-height: 22px;
 }
 /* Unified 4-tier sidebar hierarchy:
    Tier 1: Core nav (15px / 500 / 36px)
@@ -321,6 +322,7 @@
 .ac-product-navigation .bot-discussion-label[data-new] {
   font-size: var(--font-size-secondary);
   line-height: 22px;
+  color: var(--soft-primary, #307e72);
 }
 .ac-product-navigation .ac-history-body[data-split] .ac-history-row-main {
   padding: 5px 28px 5px 8px;
