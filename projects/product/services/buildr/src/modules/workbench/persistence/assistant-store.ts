@@ -178,6 +178,13 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         const { id: message, input, goal, deliveryGoals, reviewRequest } = decode<Event>(row);
         if ((row.pending && message === recheck) || (!row.pending && reviewRequest)) continue;
         if (!input || (input.discussion && input.mode === 'chat')) continue;
+        // A settled, read-only exchange has no execution assignment. Pending
+        // input, explicit instruction ownership and delivery checks still fence work.
+        if (!row.pending && input.mode==='chat' && !input.instructionGoal && !deliveryGoals &&
+            !input.task && !input.previousTasks && input.goal===goal && goal===job.goal &&
+            db.prepare(`SELECT 1 FROM messages WHERE id=? AND pending=0
+              AND json_extract(body,'$.role')='assistant' AND json_extract(body,'$.goal')=?
+              AND json_extract(body,'$.visible') IS NOT 0`).get('answer:'+message,goal)) continue;
         if (!row.pending && deliveryGoals) {
           if (!deliveryGoals.includes(job.goal) || covered?.has(message)) continue;
           return {message,reason:'交付核查要求尚未覆盖'};
@@ -776,6 +783,20 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     },
     // A visible explanation can accompany a rejected follow-up, a wait or a
     // milestone. It is context for writing, never a successful delivery.
+    replyCandidates(job: Job, since: number) {
+      return use(false,db=>db.prepare(`SELECT u.body AS question,a.body FROM messages u
+        JOIN messages a ON a.id='answer:'||u.id AND a.seq>u.seq
+        WHERE u.pending=0 AND a.pending=0 AND u.digest IS NOT NULL
+        AND json_extract(u.body,'$.at')>=? AND json_extract(u.body,'$.role')='user'
+        AND json_extract(u.body,'$.input.mode')='chat' AND json_extract(u.body,'$.input.instructionGoal') IS NULL
+        AND json_extract(u.body,'$.goal')=? AND json_extract(a.body,'$.goal')=?
+        AND json_extract(a.body,'$.role')='assistant' AND json_extract(a.body,'$.visible') IS NOT 0
+        ORDER BY a.seq DESC LIMIT 6`).all(since,job.goal,job.goal).map(row=>{
+          const user=JSON.parse(String(row.question)) as Event;
+          const answer=decode<Event>(row);
+          return {id:answer.id,text:answer.text,question:user.text,source:user.input?.replyTo,revision:user.input?.goalRevision};
+        }));
+    },
     disclosures(goal: string, ids: string[]) {
       return use(false, db => {
         if (!ids.length || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_disclosures'").get()) return [];
@@ -871,6 +892,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       reported: ExecutionReceipt[] = [],
       onlyUnreported = false,
       management?: CloseoutBatch,
+      reuse?: {id:string;text:string;revision:number},
     ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
@@ -905,6 +927,19 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           const {disclosure, ...message} = note;
           try { reserved = append(db, message).changes; }
           catch (cause) { throw Object.assign(Error('答复写入失败，已保留生成检查点。',{cause}),{code:'assistant_reply_write_failed'}); }
+        }
+        if (reuse) {
+          const r=reported[0], owner=observed.find(j=>j.id===note.task);
+          requireThat(owner?.replyRecovery?.mode==='match' && reported.length===1 && boundCompletion(owner,r) &&
+            !note.text && updates.length===1 && updates[0]?.lastReport?.messageId===reuse.id &&
+            db.prepare(`SELECT 1 FROM messages WHERE id=? AND pending=0 AND json_extract(body,'$.goal')=?
+              AND json_extract(body,'$.role')='assistant' AND json_extract(body,'$.text')=?
+              AND json_extract(body,'$.visible') IS NOT 0 AND NOT EXISTS
+              (SELECT 1 FROM assistant_reports WHERE message=?)`).get(reuse.id,note.goal,reuse.text,reuse.id),
+            '已有答复或回执已变化。',409);
+          db.prepare('INSERT INTO assistant_reports VALUES (?,?,?,?)').run(r.task,r.conversation,r.run,reuse.id);
+          db.prepare('INSERT INTO assistant_disclosures VALUES (?,?,?,?,?,?,NULL)')
+            .run(r.task,r.conversation,r.run,reuse.id,reuse.revision,owner.version);
         }
         beforeSave?.();
         if (management) {

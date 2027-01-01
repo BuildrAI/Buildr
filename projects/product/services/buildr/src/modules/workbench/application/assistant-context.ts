@@ -167,13 +167,14 @@ export function context(
   const shared = input.catalog && !input.task && !input.material && !focus;
   // Only explicit links and the immediately preceding exchange can supply
   // working context. Never guess a goal from the user's wording.
-  const compact = !!store.lane && !!shared;
+  const focusedRead = !!focus && input.mode==='chat' && !!store.lane && !!input.catalog && !input.discussion;
+  const compact = !!store.lane && (!!shared || focusedRead);
   const previous = compact && !input.replyTo && !hint
     ? store.history(batch[0]!.seq!, 0).find(e => e.visible !== false && e.role !== 'notice') : undefined;
   const source = input.replyTo ? store.events([input.replyTo])[0] : previous;
   const linkedGoal = source?.goal ?? source?.input?.instructionGoal;
   const roster = store.jobs();
-  const targets = new Set([hint?.id, linkedGoal, batch[0]?.controlResult?.goal, ...(requested ?? [])].filter((id): id is string => !!id));
+  const targets = new Set([focusedRead ? focus : undefined, hint?.id, linkedGoal, batch[0]?.controlResult?.goal, ...(requested ?? [])].filter((id): id is string => !!id));
   const discussions = compact && batch[0]?.operation !== 'closeDiscussion' ? [] : store.managedJobs().filter(j => j.discussion && !j.archived && !j.cancelled &&
     (focus ? j.goal === focus : directory.includes(j.scope) && (!hint || j.goal === hint.id))).sort((a,b) => b.updated - a.updated).slice(0, 8);
   const data = {
@@ -308,6 +309,7 @@ export function context(
       updatedAt: new Date(task.updated).toISOString(),
       run: task.run,
       summaryMessage: task.summaryMessage,
+      replyRecoveryAvailable: task.phase==='blocked' && !!task.goalSummary && task.reviewBlockedRun===task.run || undefined,
       workspace: task.workspaceName,
       ...(task.goal === focus || shared
         ? {
@@ -350,24 +352,31 @@ export function context(
       evidenceIds.add(old.id);
   }
   const represented = new Set<string>();
-  for (const receipt of (evidenceIds.size ? store.receipts([...evidenceIds]) : [])) {
+  const history=evidenceIds.size ? store.receipts([...evidenceIds]) : [];
+  const matchesSource=(r:typeof history[number])=>!!input.replyTo && r.sources.includes(input.replyTo!);
+  const linkedReceipt=focusedRead && history.some(matchesSource);
+  if (linkedReceipt) history.sort((a,b)=>Number(matchesSource(b))-Number(matchesSource(a)));
+  for (const receipt of history) {
     if (input.catalog && input.task && receipt.task !== input.task) continue;
-    if ((compact || input.task) && data.receipts.length >= 2) break;
+    if (!focusedRead && (compact || input.task) && data.receipts.length >= 2) break;
     if (compact && !targets.has(receipt.goal)) continue;
     const owner = roster.find(j => j.id === receipt.task);
-    if (compact && source?.task && source.task !== receipt.task && owner?.replacedBy !== source.task) continue;
+    if (!focusedRead && compact && source?.task && source.task !== receipt.task && owner?.replacedBy !== source.task) continue;
     if (!owner || owner.scope !== receipt.scope || owner.goal !== receipt.goal || owner.conversation !== receipt.conversation) continue;
     // Only shorten the older background of a searchable, unquoted chat.
     // Explicit targets, corrections and lookup continuations keep the full allowance.
     const indexed = compact && batch.length === 1 && !input.discussion && !input.task &&
       !input.previousTasks && !batch[0]?.operation && !later.length && !input.replyTo && !hint &&
       !requested?.size && owner.run !== receipt.run && represented.has(receipt.task);
-    const limit = indexed ? 320 : 1400;
+    // Keep current evidence, index older runs for exact lookup instead of
+    // replaying their bodies. Explicit source references take priority.
+    const referenced = linkedReceipt ? matchesSource(receipt) : owner.run===receipt.run;
+    const limit = focusedRead ? (referenced ? 3000 : 160) : indexed ? 320 : 1400;
     const row = {
       task: receipt.task,
       receivedAt: receipt.receivedAt,
       workspace: receipt.workspaceName,
-      sources: receipt.sources,
+      sources: focusedRead && !referenced ? undefined : receipt.sources,
       goal: receipt.goal,
       run: receipt.run,
       scope: receipt.scope,
@@ -375,7 +384,7 @@ export function context(
       superseded: !jobs.has(receipt.task),
       currentRun: owner.run === receipt.run,
       final: receipt.final.length > limit
-        ? receipt.final.slice(0, indexed ? 180 : 800) + '…' + receipt.final.slice(indexed ? -140 : -600) : receipt.final,
+        ? receipt.final.slice(0, limit===160 ? 80 : indexed ? 180 : 800) + '…' + receipt.final.slice(limit===160 ? -80 : indexed ? -140 : -(limit-800)) : receipt.final,
       truncated: receipt.final.length > limit,
     };
     const size = bytes(row) + 1;

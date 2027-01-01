@@ -66,7 +66,7 @@ export type WorkControl = {
 };
 // Only recorded by the answer consumer. Not a client field or an operation permit.
 export const workOperations = ['cancelTask', 'cancelGoal', 'cancelTaskAndContinue', 'cancelGoalAndContinue',
-  'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'retryReplyTask', 'recheckTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
+  'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'reconcileReplyTask', 'retryReplyTask', 'recheckTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
 export type Event = {
   decision?: import('./task-question.ts').Decision;
   deliveryGoals?: string[];
@@ -179,6 +179,7 @@ export type Job = {
   reviewInterrupted?: boolean;
   reviewFailure?: 'timeout' | 'cancelled' | 'connection' | 'unconfirmed';
   reviewAlert?: string;
+  replyRecovery?: {mode:'match'|'write';revision:number;run:string;roster:string};
   pendingReply?: { digest:string; reason:string; requested?:boolean; decision:string };
   reviewRetryRun?: string;
   rejectedReview?: string;

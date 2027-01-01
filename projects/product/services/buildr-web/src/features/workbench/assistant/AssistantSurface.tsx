@@ -1074,7 +1074,7 @@ function Assistant({
   const control = (item: Job, action: string, request?: string, answer?: unknown) =>
     perform(async () => {
       await post('control', { id: item.id, version: item.version, action, request, answer,
-        ...((action === 'recheck' || action === 'retryReply') && {goalRevision: item.recheckRevision}) });
+        ...((action === 'recheck' || action === 'retryReply' || action === 'reconcileReply') && {goalRevision: item.recheckRevision}) });
     });
   const cards = pendingCards(state.jobs).filter(c => c.request.kind !== 'question');
   const [questionId, selectQuestion] = useState<string>();
@@ -1661,7 +1661,8 @@ function Assistant({
           {/* The conversation host renders the heading, but the assistant owns the operation lock. */}
           {recheckSlot && detailJob && taskActions(detailJob).recheck && createPortal(
             <>
-              {detailJob.replyIssue && <Button size="small" disabled={busy} onClick={() => control(detailJob, 'retryReply')}>重新整理答复</Button>}
+              {detailJob.replyRecovery==='match' ? <Button size="small" disabled={busy} onClick={() => control(detailJob, 'reconcileReply')}>关联已有答复</Button> :
+               (detailJob.replyIssue || detailJob.replyRecovery==='write') && <Button size="small" disabled={busy} onClick={() => control(detailJob, 'retryReply')}>重新整理答复</Button>}
               <Button size="small" disabled={busy} onClick={() => control(detailJob, 'recheck')}>重新复核</Button>
             </>,
             recheckSlot,

@@ -6470,3 +6470,51 @@ for(const mode of ['relay','changed'] as const) test('答复连接中断后独�
   assert.equal(reviews,0);
   assert.equal(calls.length,1);
 });
+
+for(const mode of ['match','wrong','changed','write','hold'] as const)
+test('历史阻塞答复单独核对 '+mode,async t=>{
+  const {app,input,steps,controls,views,calls,root,goals,prompts}=fixture(t);
+  const source=input();
+  app.accept(source);await steps(2);
+  const [v]=views.values();v.run.status='completed';v.revision=randomUUID();
+  controls.onReport=()=>{throw Error('offline')};
+  await steps(4);
+  const db=assistantStore(()=>root);
+  const original=db.jobs()[0]!;
+  assert.ok(original.pendingReply);
+  db.save({...original,pendingReply:undefined});
+  const id=original.id, goal=original.goal;
+  const revision=goals.read(goal).revision;
+  controls.chat='本轮已核实第三节，未发布。';
+  const request={...input('只整理已有结论',[]),mode:'chat' as const,routing:'task' as const,goal,goalRevision:revision,replyTo:source.id};
+  if(mode!=='write'){
+    app.accept(request);
+    assert.ok(db.requirementConflict(db.get(id)));
+    await steps(3);
+    assert.equal(db.requirementConflict(db.get(id)),undefined);
+    assert.ok(prompts.at(-1)?.includes('lookup'));
+  }
+  const job=app.view().jobs[0]!;
+  assert.equal(job.replyRecovery,mode==='write'?'write':'match');
+  const before=app.view().messages.filter(m=>m.role==='assistant').length;
+  controls.decide=(d:any)=>{
+    assert.equal(d.source,'reply_recovery');
+    assert.equal(d.run,original.run);
+    if(mode==='hold')return {hold:true};
+    if(mode==='changed')goals.update(goal,{expectedRevision:revision,expected:'新要求'});
+    return {task:id,run:mode==='wrong'?'old':d.run,...(mode==='write'?{write:true}:{reuse:d.answers[0].id})};
+  };
+  const op={id,version:job.version,goalRevision:revision,action:mode==='write'?'retryReply' as const:'reconcileReply' as const};
+  await app.control(op);
+  await assert.rejects(app.control(op));
+  await steps(5);
+  const success=mode==='write'||mode==='match';
+  const result=db.get(id);
+  assert.equal(result.phase,success?'delivered':'blocked',result.detail);
+  assert.equal(result.run,original.run);
+  assert.equal(calls.length,1);
+  assert.equal(app.view().messages.filter(m=>m.role==='assistant').length,before+Number(mode==='write'));
+  assert.equal(db.reportHistory(goal,[id]).length,Number(success));
+  if(mode==='match')assert.equal(result.lastReport?.messageId,'answer:'+request.id);
+  assert.equal(goals.read(goal).revision,revision+Number(mode==='changed'));
+});

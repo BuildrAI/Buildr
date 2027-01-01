@@ -36,6 +36,7 @@ function observe(job: Job, view: ConversationView) {
   job.conversation = view.id;
   job.revision = view.revision;
   if (job.run !== view.run?.id) {
+    job.replyRecovery = undefined;
     job.pendingReply = undefined;
     job.rejectedCount = undefined;
     job.reviewRetryRun = job.rejectedReview = job.reviewFailure = undefined;
@@ -629,6 +630,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
     // A persisted idle review from older versions has no release authorization.
     if (job.lifecycle?.mode === 'idle' && !job.archiveAfterDelivery) return;
     if (job.cleanup && job.phase === 'blocked') return;
+    if (job.replyRecovery && job.phase==='checking') return await review(host,job);
     if (job.phase === 'sending' || job.phase === 'unknown') return await reconcile(host, job);
     if (job.phase === 'queued') return await send(host, job);
     if (!job.conversation) return;

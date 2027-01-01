@@ -17,7 +17,7 @@ import { assistantStore } from '../persistence/assistant-store.ts';
 import { bindDirectory } from './assistant-routing.ts';
 
 export type AssistantAction = {
-  action: 'retryReply' | 'recheck' | 'pause' | 'resume' | 'cancel' | 'archive' | 'reply';
+  action: 'reconcileReply' | 'retryReply' | 'recheck' | 'pause' | 'resume' | 'cancel' | 'archive' | 'reply';
   id: string;
   version: number;
   goalRevision?: number;
@@ -191,10 +191,17 @@ export function assistantCore(
   function view(before?: number) {
     const { messages, jobs, pending, earlier, thinking } = store.view(before);
     const revisions = new Map<string, number>();
+    const recovery = new Map<string,'match'|'write'>();
     for (const job of jobs) {
       if (!job.executionCompleted || job.discussion || job.archived || job.replacedBy || job.cancelled) continue;
       const review = reviewableGoal(job, recheckPeers(jobs, job.goal));
-      if (review) revisions.set(job.id, review.goal.revision);
+      if (review) {
+        revisions.set(job.id, review.goal.revision);
+        const r=store.receipt(job,job.run!);
+        if (job.goalSummary && r?.receivedAt && job.reviewBlockedRun===job.run && job.lastReport?.run!==job.run &&
+            !job.reviewIssue && !job.reviewBlocked && !job.rejectedReview && !job.management)
+          recovery.set(job.id,store.replyCandidates(job,Date.parse(r.receivedAt)).length?'match':'write');
+      }
     }
     const titles = goals.titles([...new Set([
       ...messages.flatMap(m => [m.goal, m.input?.goal].filter((id): id is string => !!id)),
@@ -261,7 +268,7 @@ export function assistantCore(
           releaseEvidence,
           readOnlyRun,
           goalSummary,
-          reviewError, rejectedReview, rejectedCount, reviewCheckpoint, pendingReply, reviewRetryRun,
+          reviewError, rejectedReview, rejectedCount, reviewCheckpoint, replyRecovery, pendingReply, reviewRetryRun,
           reviewBasis,
           archivePlan,
           taskDelivery,
@@ -275,6 +282,7 @@ export function assistantCore(
             ? [titles.get(job.goal), priorRequest ? priorAssignment : assignment].filter((text, i, all) => text && text !== job.title && all.indexOf(text) === i)
                 .map(text => text!.length > 180 ? text!.slice(0, 180) + '…' : text).join(' · ') : undefined,
           canRecheck: revisions.has(job.id),
+          replyRecovery: recovery.get(job.id),
           replyIssue: revisions.has(job.id) ? pendingReply?.reason : undefined,
           recheckRevision: revisions.get(job.id),
           model: selection.model,
@@ -323,9 +331,10 @@ export function assistantCore(
     requireThat(!job.cleanup || job.cancelled || input.action === 'reply' || (input.action === 'cancel' && job.phase === 'blocked'), '正在核对取消收尾，请先处理原会话。', 409);
     requireThat(!job.discussion || input.action === 'archive', '请在原讨论中处理问题或停止讨论。', 409);
     requireThat(!job.discussion?.handedOff, '已交办讨论仅随所属目标归档。', 409);
-    if (input.action === 'recheck' || input.action === 'retryReply') {
+    if (input.action === 'recheck' || input.action === 'retryReply' || input.action === 'reconcileReply') {
+      const match=input.action==='reconcileReply';
       const retry = input.action === 'retryReply';
-      requireThat(!retry || job.pendingReply,'未找到已核实的答复依据。',409);
+      const recover=match || (retry && !job.pendingReply);
       const inbox = store.inbox();
       const peers = recheckPeers(store.jobs(), job.goal);
       const review = reviewableGoal(job, peers);
@@ -333,7 +342,7 @@ export function assistantCore(
         (input.goalRevision === undefined && review.direct)), '目标或范围已变化，请按最新目标处理。', 409);
       const {goal, receipts, sources} = review;
       requireThat(peers.some(j => j.id === job.id && j.version === job.version) &&
-        (relay ? relay.operation === (retry ? 'retryReplyTask' : 'recheckTask') && inbox.events.length === 1 && inbox.events[0]?.id === relay.id :
+        (relay ? relay.operation === (match ? 'reconcileReplyTask' : retry ? 'retryReplyTask' : 'recheckTask') && inbox.events.length === 1 && inbox.events[0]?.id === relay.id :
           !inbox.events.length) && !inbox.awaitingRelay, '只能重新复核已确认完成且没有在途操作的阻塞回报。', 409);
       const conversations = (await connect()).conversations;
       for (const peer of peers) {
@@ -353,7 +362,25 @@ export function assistantCore(
           !v.requests.length && !v.pendingSend && !retainedWorkPending(v, true) && !stopPending(v) &&
           v.run.tools.every(t => t.status === 'completed'), '原执行或目标已变化，未重审。', 409);
       }
-      const updates = peers.map((j, i) => ({
+      if (retry && !recover) {
+        const r=store.receipt(job,job.run!);
+        requireThat(!r?.receivedAt || !store.replyCandidates(job,Date.parse(r.receivedAt)).length,
+          '已有主聊答复待核对，请先关联已有答复。',409);
+      }
+      if (recover) {
+        const r=store.receipt(job,job.run!);
+        requireThat(job.goalSummary && r?.receivedAt && job.reviewBlockedRun===job.run && job.lastReport?.run!==job.run &&
+          !job.reviewIssue && !job.reviewBlocked && !job.rejectedReview && !job.management &&
+          peers.every(j=>j.id===job.id || j.phase==='delivered') &&
+          (store.replyCandidates(job,Date.parse(r.receivedAt)).length>0)===match,
+          '已有答复或核对依据不匹配，未变更原任务。',409);
+      }
+      const updates = peers.map((j, i) => recover ? ({
+        ...j,phase:'checking' as const,checkedRun:undefined,
+        replyRecovery:{mode:match?'match' as const:'write' as const,run:j.run!,revision:goal.revision,
+          roster:JSON.stringify(peers.map(p=>[p.id,p.run,p.revision,p.version+Number(p.id===job.id)]).sort())},
+        detail:match?'正在核对已有答复，不重复发送。':'正在核对历史回报，仅整理答复。',
+      }) : ({
         ...j, goalRevision: goal.revision === j.progressRevision ? goal.revision : j.goalRevision,
         reviewFailure: undefined, rejectedReview: undefined, rejectedCount: undefined, reviewRetryRun: undefined, recheckRun: j.run, phase: 'checking' as const, failures: 0, checkedRun: undefined,
         reviewBlockedRun: undefined, reviewBlocked: undefined, reviewInterrupted: undefined, reviewIssue: undefined, reviewError: undefined, result: receipts[i]!.final,
@@ -366,11 +393,11 @@ export function assistantCore(
         const observed = recheckPeers(store.jobs(), job.goal);
         requireThat(observed.length === peers.length && peers.every(p=>observed.some(o=>o.id===p.id && o.version===p.version)) &&
           store.batch(inbox.stamp, [{...relay, reviewRequest:{goal:job.goal, task:job.id, run:job.run!}}], true, () => [],
-            {goal:job.goal,task:job.id,visible:true,confirmation:true,text:updates[0]!.detail}, updates),
+            {goal:job.goal,task:job.id,visible:!recover,confirmation:true,text:updates[0]!.detail}, updates),
           '输入或任务已变化，未重审。', 409);
         return {id:job.id};
       }
-      requireThat(store.settle(inbox.stamp, peers, updates, {goal: job.goal, task: job.id, role: 'notice', text: updates[0]!.detail}),
+      requireThat(store.settle(inbox.stamp, peers, updates, {goal: job.goal, task: job.id, role: 'notice', text: recover?'':updates[0]!.detail}),
         '输入或任务已变化，未重审。', 409);
     } else if (input.action === 'pause' || input.action === 'resume') {
       requireThat(

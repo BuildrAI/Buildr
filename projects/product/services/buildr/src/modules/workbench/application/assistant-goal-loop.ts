@@ -1,3 +1,4 @@
+import { recoverReply } from './assistant-recover-reply.ts';
 import { backfillGoalRevisionWatch, buildBlockedOutcome } from './assistant-blocked-review.ts';
 import { progressionRules } from './assistant-progression.ts';
 import { prepareCloseouts } from './bot-management.ts';
@@ -87,6 +88,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const allJobs = store.jobs();
   const jobs = allJobs.filter((j) => j.goal === trigger.goal);
   const roster = jobs.filter((j) => !j.archived && !j.cancelled && !j.replacedBy);
+  if (trigger.replyRecovery) return recoverReply(host,trigger,roster,inbox.stamp);
+  if (roster.some(j=>j.replyRecovery)) return;
   // A closeout binds the whole roster. A normal continuation or addition
   // has no such binding. Retire the obsolete batch in the review snapshot,
   // including on restart; settlement persists only the jobs it actually
