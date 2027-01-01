@@ -1,3 +1,4 @@
+import { QuestionPanel, QuestionSummary, promptOf } from './TaskQuestion';
 import { DeleteAssistant } from './DeleteAssistant';
 import { usePlans } from '../plans/Plans';
 import { discussionKey, openKey, receiptView } from './operations';
@@ -399,11 +400,14 @@ export function useAssistantSurface(
   };
   const heading = <TaskHeading job={selectedJob} back={() => openTask()} inspect={visitGoal} recheckRef={setRecheckSlot} />;
   const discussion = !!viewState.discussionId;
-  const pendingCount = new Set(pendingCards(state.jobs).map(card => card.item.id)).size;
+  const {operations} = useBot();
+  const unresolved = useSyncExternalStore(operations.subscribe, operations.snapshot);
+  const questionCount = state.jobs.flatMap(item => item.openQuestions ?? []).filter(d => d.status === 'pending' && !unresolved.includes(d.id)).length;
+  const pendingCount = new Set(pendingCards(state.jobs).filter(c => c.request.kind !== 'question').map(card => card.item.id)).size;
   useLayoutEffect(() => {
     if (!register || !id) return;
     register({
-      active, name, discussion, threadScope: activeThread?.workspaceId, waiting: pendingCount, ratioKey: assistantRatioStorageKey(profile),
+      active, name, discussion, threadScope: activeThread?.workspaceId, waiting: pendingCount, questions:questionCount, ratioKey: assistantRatioStorageKey(profile),
       tab: viewState.panelOpen ? viewState.tab : undefined,
       select(tab) {
         // Only entering the assistant should change the conversation pane, not switching its tabs.
@@ -412,13 +416,14 @@ export function useAssistantSurface(
           host.setView('conversation');
           visit(true);
         }
-        updateViewState(prev => ({...prev, active: true, panelOpen: true, tab}));
+        updateViewState(prev => ({...prev, active: true, panelOpen: true, tab,
+          ...(tab === 'tasks' && questionCount ? {taskId:undefined, thread:undefined} : {})}));
         reveal?.();
       },
       hide() { updateViewState(prev => ({...prev, panelOpen: false})); },
     });
     return () => register(null);
-  }, [register, reveal, active, name, discussion, pendingCount, profile, viewState.panelOpen,
+  }, [register, reveal, active, name, discussion, pendingCount, questionCount, profile, viewState.panelOpen,
       viewState.tab, activeThread?.workspaceId, host.open, host.setOpen, host.setView, updateViewState]);
 
   return {
@@ -1040,7 +1045,10 @@ function Assistant({
       await post('control', { id: item.id, version: item.version, action, request, answer,
         ...(action === 'recheck' && {goalRevision: item.recheckRevision}) });
     });
-  const cards = pendingCards(state.jobs);
+  const cards = pendingCards(state.jobs).filter(c => c.request.kind !== 'question');
+  const [questionId, selectQuestion] = useState<string>();
+  const questions = state.jobs.flatMap(item => (item.openQuestions ?? []).map(record => ({item, record})));
+  const waitingQuestions = questions.filter(({record}) => record.status === 'pending' && !unknown.includes(record.id));
   const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
   const discussions = visibleDiscussions(state.jobs);
   const openWorkspaceAddition = useContext(AppShellContext)?.openWorkspaceAddition;
@@ -1237,7 +1245,10 @@ function Assistant({
                 {event.id === newOutput && <div className="bot-new-output" role="separator" aria-label="新消息">
                   <span>NEW</span>
                 </div>}
-                <article className={'bot-message ' + event.role}>
+                {event.decision ? <QuestionSummary record={unknown.includes(event.decision.id) && event.decision.status === 'pending'
+                  ? {...event.decision, status:'unknown'} : event.decision}
+                  source={state.jobs.some(j => j.id === event.task) ? () => openTask(state.jobs.find(j => j.id === event.task)) : undefined}
+                  open={() => selectQuestion(event.decision!.id)}/> : <article className={'bot-message ' + event.role}>
                   {event.goalReference && (
                     <button type="button" className="bot-quote" title="查看引用目标" onClick={() => {
                       inspectGoal(event.goalReference!.id);
@@ -1286,7 +1297,7 @@ function Assistant({
                   ) : (
                     event.fileName && <small>附件：{event.fileName}</small>
                   )}
-                </article>
+                </article>}
                 {event.role !== 'notice' && (
                   <BubbleActions
                     item={event}
@@ -1327,19 +1338,9 @@ function Assistant({
       {cards.length > 0 && (
         <div className="bot-requests">
           {cards.map(({item, request, key}) => (
-            <div key={key} className={request.kind === 'question' ? 'bot-decision' : undefined}>
-              <button className="bot-source" onClick={() => openTask(item)}>
-                {names[item.scope]} · {item.title} ↗
-              </button>
+            <div key={key}>
+              <button className="bot-source" onClick={() => openTask(item)}>{names[item.scope]} · {item.title} ↗</button>
               <HarnessRequestCard
-                decisionContext={request.kind === 'question' && <div className="bot-question-context">
-                  {request.progress && <div>{request.progress.replace(/^决策背景：/, '').trim()}</div>}
-                  {!request.progress && !request.description && <div>本次提问未附进展说明。</div>}
-                  {item.questionTask && <details>
-                    <summary>任务说明</summary>
-                    <div>{item.questionTask}</div>
-                  </details>}
-                </div>}
                 request={request}
                 provider={item.connection}
                 busy={busy || !!item.stopping}
@@ -1604,6 +1605,10 @@ function Assistant({
       <div className="bot-workbench-body" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
+          {waitingQuestions.length > 0 && <section className="decision-list" aria-label="待回答问题">
+            {waitingQuestions.map(({item,record}) => <button key={record.id} onClick={() => selectQuestion(record.id)}>
+              <span>{item.title} · {promptOf(record)}</span>查看并回答</button>)}
+          </section>}
           <TaskSessions visible={panelVisible && tab === 'tasks' && !detailTaskId}
             discussionActions={rowDiscussionActions}
             jobs={state.jobs} names={names}
@@ -1685,9 +1690,10 @@ function Assistant({
           type="button"
           role="tab"
           aria-selected={tab === 'tasks'}
-          onClick={() => switchTab('tasks')}
+          onClick={() => { if (waitingQuestions.length) openTask(undefined); switchTab('tasks'); }}
         >
           任务
+          {waitingQuestions.length > 0 && <small>待回答 {waitingQuestions.length}</small>}
           {waitingTaskCount > 0 && <small>{waitingTaskCount}</small>}
         </button>
         <button type="button" role="tab" aria-selected={tab === 'plans'} onClick={() => switchTab('plans')}>计划</button>
@@ -1731,6 +1737,16 @@ function Assistant({
       ref={root}
       aria-label="助手模式"
     >
+      {questions.map(({item,record}) => <QuestionPanel key={record.id} item={item} record={record}
+        visible={active && questionId === record.id} close={() => selectQuestion(undefined)}
+        busy={busy || unknown.includes(record.id)} submit={async answer => {
+          if (busy || inFlight.current || operations.snapshot().includes(record.id)) return;
+          inFlight.current = true; lock(true);
+          try {
+            await post('control', {id:item.id,version:item.version,action:'reply',request:record.request.id,answer},record.id);
+            selectQuestion(undefined);
+          } finally { try { await refresh(); } finally { inFlight.current = false; lock(false); } }
+        }}/>)}
       {hint && <small className="bot-locate-status" role="status">{hint}</small>}
       {area ? <>
         <div className="bot-primary">{mainPane}</div>

@@ -312,7 +312,7 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
   };
   const pinned = activeAssistant && <div role="tablist" aria-label={activeAssistant.name + '工作台'} className="bot-workbench-tabs">
         <button type="button" role="tab" aria-selected={assistantTab === 'goals'} onClick={() => activeAssistant.select('goals')}>{agent && <AimOutlined/>}目标</button>
-        <button type="button" role="tab" aria-selected={assistantTab === 'tasks'} onClick={() => activeAssistant.select('tasks')}>{agent && <CheckSquareOutlined/>}任务{activeAssistant.waiting > 0 && <small>{activeAssistant.waiting}</small>}</button>
+        <button type="button" role="tab" aria-selected={assistantTab === 'tasks'} onClick={() => activeAssistant.select('tasks')}>{agent && <CheckSquareOutlined/>}任务{!!activeAssistant.questions && <small>待回答 {activeAssistant.questions}</small>}{activeAssistant.waiting > 0 && <small>{activeAssistant.waiting}</small>}</button>
         <button type="button" role="tab" aria-label="计划" aria-selected={assistantTab === 'plans'} onClick={() => activeAssistant.select('plans')}>{agent && <CalendarOutlined/>}计划</button>
     </div>;
   const tabItems =

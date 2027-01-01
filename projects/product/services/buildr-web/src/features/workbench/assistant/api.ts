@@ -6,7 +6,10 @@ import type { HarnessRequest } from '../../../../../buildr-harness-web/src/conve
 import type { WorkTask } from '../pages/DevelopmentWorkbenchPage';
 
 export type Reading = {title:string;path?:string;after?:string;dense?:boolean;markdown?:string};
+export type Decision = {id:string; title:string; request:Job['requests'][number];
+  status:'pending'|'unknown'|'expired'|'answered'; answer?:unknown; answeredAt?:string};
 export type Message = {
+  decision?: Decision;
   planIds?: string[];
   visible?: boolean;
   userQuestion?: 'decision' | 'clarification';
@@ -58,6 +61,7 @@ export type ReviewBlockedOutcome = {
 };
 
 export type Job = {
+  openQuestions?: Decision[];
   requestedModel?: {name:string; source?:string};
   verificationModel?: string;
   modelEvidence?: {run:string; actual?:string; account?:string; connection?:string; matches?:boolean};

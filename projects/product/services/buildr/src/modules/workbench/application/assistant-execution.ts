@@ -1,3 +1,4 @@
+import { observeQuestions } from '../domain/task-question.ts';
 import { checkBinding, runModel } from './assistant-model.ts';
 import { discussionTitle } from './assistant-discussion.ts';
 import { afterStop, finishCleanup, holdCleanup } from './assistant-cancel-cleanup.ts';
@@ -68,8 +69,9 @@ function observe(job: Job, view: ConversationView) {
     const text = entry.text.trim();
     if (!text.startsWith('决策背景：') || request.description?.includes(text) ||
         (job.requests.some(r => r.runId === request.runId) && entry.sequence <= job.lastSequence)) return request;
-    return { ...request, progress: text.length > 360 ? text.slice(0, 360) + '…' : text };
+    return { ...request, progress: text };
   });
+  observeQuestions(job, view);
   job.links = view.taskLinks ?? [];
   // A tool can mutate external state even if it did not report a file change.
   job.changedFiles ||=
@@ -586,10 +588,13 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
     );
     // A busy thread may have produced more than one page since the last poll.
     // Only backfill the gap when we actually missed a range.
-    if (view.nextEntryCursor && (view.entries[0]?.sequence ?? 0) > job.lastSequence + 1) {
+    if (view.nextEntryCursor && ((view.entries[0]?.sequence ?? 0) > job.lastSequence + 1 ||
+        (job.openQuestions?.length && view.revision !== job.revision &&
+          job.openQuestions.some(d => !view.requests.some(r => r.id === d.request.id))))) {
       const complete = bound(job, await port.conversations.read(job.scope, job.conversation, { compactTools: true }));
       if (complete.revision !== view.revision) return;
       view.entries = complete.entries;
+      view.nextEntryCursor = complete.nextEntryCursor;
     }
     // The read can have crossed the start of a sibling's archive writes.
     if (host.deferObservation?.(job)) return;
@@ -676,7 +681,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
     // A sibling may be reviewing this receipt. Don't churn its job version
     // under that reviewer; it will adopt the released revision at settlement.
     const release = store.lane === 'execution' && job.phase === 'checking' && onlyReleased(job, view);
-    const changed = view.revision !== job.revision && !release;
+    const changed = (view.revision !== job.revision && !release) || (!job.openQuestions && job.requests.some(r => r.kind === 'question'));
     const previousRun = job.run;
     const direct = observe(job, view);
     if (!job.priorRequest) job.modelEvidence = runModel(view, job.binding);

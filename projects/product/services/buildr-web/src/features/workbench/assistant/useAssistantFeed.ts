@@ -41,6 +41,21 @@ export function useAssistantFeed(state: State, active: boolean) {
     setLatest(state);
     setPage(mergeFeed(page, state));
   }
+  // A question can settle after its message has slid out of the polling window.
+  const stale = page.messages.find(m => m.seq < (state.messages[0]?.seq ?? 0) && m.decision &&
+    (m.decision.status === 'pending' || m.decision.status === 'unknown') &&
+    !state.jobs.some(j => j.openQuestions?.some(d => d.id === m.id && d.status === m.decision?.status)));
+  useLayoutEffect(() => {
+    if (!active || !stale) return;
+    const controller = new AbortController();
+    void get<Page>('assistant/state?before=' + (stale.seq + 1), controller.signal).then(result => {
+      const fresh = result.messages.find(m => m.id === stale.id);
+      if (!controller.signal.aborted && fresh?.decision && fresh.decision.status !== stale.decision?.status) {
+        setPage(current => ({...current, messages:current.messages.map(m => m === stale ? fresh : m)}));
+      }
+    }).catch(() => { /* Next poll reconciles without resubmitting. */ });
+    return () => controller.abort();
+  }, [active, get, stale, state]);
   const highlight = useRef<Animation | null>(null);
   const navigation = useRef<AbortController | null>(null);
   const [revealed, reveal] = useState<string>();

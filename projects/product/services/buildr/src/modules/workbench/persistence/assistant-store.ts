@@ -134,7 +134,19 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     touched.add(db);
     const plan = job.archivePlan;
     const archivePlan = plan?.members.some(m => m.id === job.id && m.version === job.version + 1) ? plan : undefined;
-    const body = JSON.stringify({ ...job, archivePlan, version: job.version + 1, updated: Date.now() });
+    // Keep the immutable sequence and original timestamp even when another entry answered.
+    for (const decision of job.openQuestions ?? []) {
+      if (decision.status === 'pending' && (job.cancelled || job.archived || job.replacedBy)) decision.status = 'expired';
+      const { id, request } = decision;
+      const row = db.prepare('SELECT body FROM messages WHERE id=?').get(id);
+      if (!row) append(db, { id, decision, visible: true, task: job.id, goal: job.goal,
+        text: request.questions?.map(q => q.label).join(' · ') || request.title });
+      else if (decode<Event>(row).decision?.status !== decision.status) {
+        db.prepare('UPDATE messages SET body=? WHERE id=?').run(JSON.stringify({ ...decode<Event>(row), decision }), id);
+      }
+    }
+    const openQuestions = job.openQuestions?.filter(d => d.status === 'pending' || d.status === 'unknown');
+    const body = JSON.stringify({ ...job, openQuestions, archivePlan, version: job.version + 1, updated: Date.now() });
     const result = job.version
       ? db
           .prepare('UPDATE jobs SET version=version+1,conversation=?,body=? WHERE id=? AND version=?')

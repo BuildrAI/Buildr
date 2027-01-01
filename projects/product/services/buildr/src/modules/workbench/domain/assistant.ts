@@ -67,6 +67,7 @@ export type WorkControl = {
 export const workOperations = ['cancelTask', 'cancelGoal', 'cancelTaskAndContinue', 'cancelGoalAndContinue',
   'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
 export type Event = {
+  decision?: import('./task-question.ts').Decision;
   deliveryGoals?: string[];
   locatedGoals?: string[]; // host-resolved lookup candidates, never an operation permit
   planIds?: string[];
@@ -159,6 +160,7 @@ export type ReviewBlockedOutcome = {
 };
 
 export type Job = {
+  openQuestions?: import('./task-question.ts').Decision[];
   binding?: ModelBinding;
   verifier?: ModelBinding;
   verifies?: { task: string; run: string };

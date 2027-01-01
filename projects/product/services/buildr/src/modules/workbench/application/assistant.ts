@@ -1,3 +1,4 @@
+import { observeQuestions } from '../domain/task-question.ts';
 import { onlyReleased, reviewPageSize } from './assistant-receipts.ts';
 import { turnBinding } from './assistant-model.ts';
 import { boundCompletion, completionSources } from './assistant-lifecycle.ts';
@@ -471,8 +472,9 @@ export function assistantCore(
       // Retire only the confirmed card. Leave revision and new entries for normal polling.
       if (after?.id === job.conversation && after.workspaceId === job.scope &&
           !after.requests.some(r => r.id === req.id) && store.get(job.id).version === job.version) {
+        observeQuestions(job, after);
         job.requests = job.requests.filter(r => r.id !== req.id);
-        job.detail = job.requests[0]?.title || '已回答，正在核对执行状态。';
+        job.detail = job.requests[0]?.title || '正在核对执行状态。';
         if (!job.requests.length && job.phase === 'waiting' && !after.pendingSend) job.phase = 'running';
         store.save(job);
       }

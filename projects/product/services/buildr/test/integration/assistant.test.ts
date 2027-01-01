@@ -508,8 +508,8 @@ test('首次提交回执丢失后重启按原请求对账，结果只交付一�
   assert.equal(calls.length, 1);
   assert.equal(recovered.view().messages.filter((e) => e.text === '第 3 节有依据。').length, 1);
 });
-test('主聊按任务展示当轮决策背景，重复观察不播报，换题与回答撤下旧说明', async t => {
-  const {app, scope, other, controls, action, input, steps, calls, views} = fixture(t);
+test('主聊按任务原位记录决策，换题失效，跨入口仅以接受的回执为准', async t => {
+  const {app, scope, other, controls, action, input, steps, calls, views, open} = fixture(t);
   controls.actions = [action(), action(other)];
   app.accept(input('分别检查', [scope,other]));
   await steps(2);
@@ -530,7 +530,9 @@ test('主聊按任务展示当轮决策背景，重复观察不播报，换题�
     assert.equal(job.requests.length,1);
     assert.equal(job.requests[0].progress,'决策背景：已检查'+job.scope);
   }
-  assert.equal(app.view().messages.length,before);
+  assert.equal(app.view().messages.length,before+2);
+  const initial = app.view().messages.find(m => m.task === b.id && m.decision)!;
+  assert.equal(initial.decision?.status,'pending');
   const v = views.get(a.conversation!);
   v.requests[0] = {...v.requests[0],id:'new',title:'改为内部发布？',description:''};
   v.revision = randomUUID();
@@ -542,6 +544,23 @@ test('主聊按任务展示当轮决策背景，重复观察不播报，换题�
   assert.equal(calls.at(-1).id,a.conversation);
   assert.equal(app.view().jobs.find(j => j.id === a.id)!.requests.length,0);
   assert.deepEqual(app.view().jobs.find(j => j.id === b.id)!.requests,b.requests);
+  assert.equal(app.view().messages.find(m => m.task === a.id && m.decision?.request.id === 'same')?.decision?.status,'expired');
+  const peer = views.get(b.conversation!);
+  const reply = {id:'reply-same',role:'user',kind:'notice',sequence:5,runId:peer.run.id,participantId:'p',
+    status:'unknown',createdAt:'2026-01-01T12:00:00Z',text:JSON.stringify({请求标识:'same',授权性质:'用户答复',回答:'仅内部'})};
+  peer.entries.push(reply);
+  peer.requests = [];
+  peer.revision = randomUUID();
+  await steps(2);
+  assert.equal(app.view().messages.find(m => m.id === initial.id)?.decision?.status,'unknown');
+  reply.status = 'accepted'; peer.revision = randomUUID();
+  await steps(2);
+  const saved = open().view().messages.find(m => m.id === initial.id)!;
+  assert.equal(saved.seq,initial.seq);
+  assert.equal(saved.decision?.answer,'仅内部');
+  assert.equal(saved.decision?.answeredAt,reply.createdAt);
+  assert.equal(saved.decision?.status,'answered');
+  assert.equal(app.view().messages.length,before+3);
 });
 test('审批仅允许原卡片，等待不扣次数，过期不答复', async (t) => {
   const { app, steps, calls, input, views } = fixture(t);

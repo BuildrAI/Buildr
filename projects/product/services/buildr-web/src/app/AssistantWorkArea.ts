@@ -10,6 +10,7 @@ export type AssistantDock = {
   discussion: boolean;
   threadScope?: string;
   waiting: number;
+  questions?: number;
   ratioKey: string;
   select(tab: AssistantWorkbenchTab): void;
   hide(): void;
