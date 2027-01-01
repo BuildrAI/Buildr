@@ -1,3 +1,5 @@
+import type { AssistantStore } from '../persistence/assistant-store.ts';
+import type { Job } from '../domain/assistant.ts';
 import { cacheCounters, countCacheUsage, retention, type Event, type Usage, type Role, type Metric } from '../domain/assistant.ts';
 
 export function messageFacts(event: Event) {
@@ -11,6 +13,39 @@ export function messageFacts(event: Event) {
     task: event.task,
   };
 }
+// Both consumers replay the same published text. Job ownership is only
+// evidence of scope for older reports which lack message-level scopes.
+export function publicHistory(windows: ReturnType<typeof assistantWindows>, role: Role,
+  store: Pick<AssistantStore, 'history'>, jobs: Job[], directory: readonly string[], before: number, space: number) {
+  if (space <= 0) return [];
+  const allowed = new Set(directory);
+  const excluded = new Set(jobs.filter(job => !allowed.has(job.scope)).map(job => job.goal));
+  const owners = new Map(jobs.map(job => [job.id, job.goal]));
+  const identity = JSON.stringify(['public', [...allowed].sort(), [...excluded].sort()]);
+  return windows.recent(role, identity, before, space, store.history, event => {
+    if (event.visible === false || (event.role === 'notice' && !event.visible)) return false;
+    const scopes = event.input?.scopes ?? event.scopes;
+    if (scopes?.some(scope => !allowed.has(scope))) return false;
+    const goal = event.goal ?? (event.task && owners.get(event.task));
+    if (goal && excluded.has(goal)) return false;
+    return !event.task || owners.has(event.task) || !!scopes?.length;
+  }, false, true);
+}
+
+export function publicBubble(event: Event) {
+  const { id, role, at, text } = event;
+  const files = event.input?.files?.map(file => file.name) ?? (event.input?.file ? [event.input.file.name] : undefined);
+  return {
+    ...messageFacts({ id, role, at, text }),
+    ...(event.quote && { quote: event.quote }),
+    // The original bubble carries its own visibility. A later reply may
+    // link to it, but cannot republish an attachment or a revoked quote.
+    ...(event.reference && { replyTo: event.reference.id }),
+    ...(files?.length && { files }),
+    ...(event.discussionHandoff?.summary && { summary: event.discussionHandoff.summary }),
+  };
+}
+
 type Row = { message: ReturnType<typeof messageFacts>; seq: number; size: number };
 type Window = { identity: string; through: number; rows: Row[]; start: number; limited: boolean };
 const stages = [
@@ -76,6 +111,9 @@ export function assistantWindows(history?: {
   readMetrics(from: number, through: number, visit: (event: Metric) => void): void;
 }) {
   const windows = new Map<Role, Window>();
+  // Both lanes share the start of live chat, not a consumption cursor.
+  // A decision may first run many answer-only turns later.
+  let liveFrom: number | undefined;
   const local = countersByRole();
   // Compare only successful native observations. Never persist account or directory identifiers.
   type Identity = { account: string; directory: string; selection: string };
@@ -89,6 +127,7 @@ export function assistantWindows(history?: {
     clear() {
       for (const role of windows.keys()) emit({ role, kind: 'clear' });
       windows.clear();
+      liveFrom = undefined;
     },
     diagnostics(range: '1h' | 'today' | '7d' = '7d') {
       const now = Date.now();
@@ -129,7 +168,11 @@ export function assistantWindows(history?: {
       read: (before: number, after: number) => Event[],
       eligible: (event: Event) => boolean,
       refill = false,
+      published = false,
     ): ReturnType<typeof messageFacts>[] {
+      if (published) liveFrom = Math.min(liveFrom ?? before, before);
+      let recoveryBytes = 32 * 1024;
+      let recoveredExchange = false;
       const previous = windows.get(role);
       const prior = previous?.identity === identity && previous.through <= before ? previous : undefined;
       const after = prior?.through ?? 0;
@@ -139,8 +182,16 @@ export function assistantWindows(history?: {
         cursor = before,
         overflow = false;
       const add = (row: Row) => {
+        // Bound pre-session material only. Always include the preceding
+        // exchange, even if a single published report exceeds the allowance.
+        if (published && row.seq < liveFrom!) {
+          if (recoveredExchange && row.size > recoveryBytes) return false;
+          recoveryBytes -= row.size;
+          if (row.message.role === 'user') recoveredExchange = true;
+        }
         if (row.size > space) {
           limited = overflow = true;
+          if (published) return false;
           const boundary = Math.ceil((row.seq + 1) / 16) * 16;
           while (rows.length > 1 && space < reserve && rows.at(-1)!.seq < boundary) space += rows.pop()!.size;
           return false;
@@ -153,8 +204,8 @@ export function assistantWindows(history?: {
         const page = read(cursor, after);
         for (const event of page) {
           if (!eligible(event)) continue;
-          const row = messageFacts(event);
-          if (!add({ message: row, seq: event.seq!, size: Buffer.byteLength(JSON.stringify(row)) + 1 })) break pages;
+          const row = published ? publicBubble(event) : messageFacts(event);
+          if (!add({ message: row, seq: event.seq!, size: Buffer.byteLength(JSON.stringify(row)) + (published ? 15 : 1) })) break pages;
         }
         if (page.length < 100) break;
         cursor = page.at(-1)!.seq!;
@@ -163,7 +214,7 @@ export function assistantWindows(history?: {
       // An exceptionally large input must not permanently evict the entire history.
       if (prior?.limited && !overflow && space > reserve * 2) {
         windows.delete(role);
-        return this.recent(role, identity, before, space + rows.reduce((n, r) => n + r.size, 0), read, eligible, true);
+        return this.recent(role, identity, before, space + rows.reduce((n, r) => n + r.size, 0), read, eligible, true, published);
       }
       const start = rows.at(-1)?.seq ?? before;
       const reason = refill ? 'refill' : !previous ? 'initial' : previous.identity !== identity ? 'identityChanged'

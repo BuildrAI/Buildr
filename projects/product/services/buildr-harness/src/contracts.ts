@@ -322,9 +322,10 @@ export type RestrictedTurn = {
   timings?: TurnTimings;
   // Zero appends a self-contained turn without replacing the verified policy.
   stablePrefix?: number;
-  // Opaque host checkpoint. Recovery text can be omitted only on the
-  // very next turn of this same, non-compacted native thread.
-  replay?: { current: string; previous?: string; start?: number; append?: number; repeatImages?: boolean };
+  // Completed native thread only. historyStart splits the stable header
+  // from ordered public blocks. consumed fingerprints live inputs that
+  // will appear as public blocks in the next snapshot.
+  replay?: { current: string; historyStart?: number; consumed?: string[]; previous?: string; start?: number; append?: number; repeatImages?: boolean };
   onReuse?: (bytes: number, native: NativeTurnStats) => void;
   key: string; run: string; steerRun?: string; identity: string; model: string;
   prompt: string; effort?: string; tier?: string; signal: AbortSignal;

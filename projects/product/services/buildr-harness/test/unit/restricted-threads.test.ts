@@ -411,3 +411,34 @@ test('原生压缩后清空追加检查点，下一轮明确上报恢复并重�
   }
   assert.deepEqual(observed,[[0,true,false,false],[7,false,true,false],[0,false,false,true]]);
 });
+
+test('主聊气泡跨规则变化、后台回合和滚动窗口只传新增部分，重建后完整恢复', () => {
+  const turn = (header:string, rows:string[], anchor?:Parameters<typeof turnSnapshot>[2]) => {
+    const policy = header+'\n\n';
+    const prefix = policy + rows.map(text => JSON.stringify({recent:[text]})+'\n\n').join('');
+    return turnSnapshot(prefix+'本轮', prefix.length, anchor, {current:'c'.repeat(64),historyStart:policy.length});
+  };
+  const history = Array.from({length:150},(_,i)=>'消息'+i);
+  const one = turn('规则',history);
+  const interleaved = turnSnapshot('回执',0,one.next);
+  const rows = [...history.slice(10),'最新建议'];
+  const two = turn('新规则',rows,interleaved.next);
+  assert.equal(two.prompt,'新规则\n\n{"recent":["最新建议"]}\n\n本轮');
+  assert.equal(turn('新规则',rows,two.next).prompt,'本轮');
+  assert.equal(turn('新规则',rows).prompt, '新规则\n\n'+rows.map(text=>JSON.stringify({recent:[text]})+'\n\n').join('')+'本轮');
+  rows[1] = '有变化';
+  assert.match(turn('新规则',rows,two.next).prompt,/有变化[\s\S]*最新建议/);
+});
+
+test('本轮原话下轮只补公开答复，未参与本轮的决策仍收到原话', async () => {
+  const { createHash } = await import('node:crypto');
+  const header = '规则一\n\n';
+  const user = '{"recent":["用户原话"]}';
+  const reply = '{"recent":["公开答复"]}';
+  const consumed = [createHash('sha256').update(user,'utf16le').digest('hex')];
+  const answer = turnSnapshot(header+'用户原话',header.length,undefined,{current:'a'.repeat(64),consumed});
+  const prefix = header+user+'\n\n'+reply+'\n\n';
+  const replay = {current:'b'.repeat(64),historyStart:header.length};
+  assert.equal(turnSnapshot(prefix+'继续',prefix.length,answer.next,replay).prompt,reply+'\n\n继续');
+  assert.equal(turnSnapshot(prefix+'继续',prefix.length,undefined,replay).prompt,prefix+'继续');
+});

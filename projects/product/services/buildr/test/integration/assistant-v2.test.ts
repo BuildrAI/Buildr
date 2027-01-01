@@ -2397,6 +2397,8 @@ for (const complete of [true, false]) test('单次只读回执按证据完整性
   const turns = f.stages.slice(count);
   assert.match(turns[0]!.prompt, /"source":"receipt_route"/);
   assert.ok(turns[0]!.prompt.includes(final));
+  assert.ok(turns[0]!.restricted?.replay?.historyStart);
+  assert.match(turns[0]!.prompt.slice(0,turns[0]!.restricted!.stablePrefix), /我会核对/);
   assert.equal(turns.some(r=>r.prompt.includes('"source":"goal_review"')), !complete);
   assert.equal(turns.some(r=>r.prompt.includes('"source":"review_result"')), !complete);
   assert.equal(f.store.get(job.id).phase==='delivered',complete);
@@ -2521,4 +2523,57 @@ test('新建线程的身份变化只记录原因，不持久化目录、账号�
     if (e.kind === 'call') reasons.push(e.usage.opening);
   });
   assert.deepEqual(reasons,['first',undefined,'reopened','directory','account','selection']);
+});
+
+test('主聊增量跨越完成未归档、连续纯交流和异步气泡，答复与决策独立补齐', async t => {
+  const f = decisionFixture(t);
+  f.port.generate = async () => JSON.stringify({actions:[], state:[], answerOnly:true});
+  for (let i=0; i<4; i++) {
+    f.app.accept({...f.input, id:randomUUID(), mode:'chat', text:'交流第'+i+'轮'});
+    await f.app.step();
+  }
+  const r = receiptFor(f);
+  r.job.phase = 'delivered';
+  f.goals.update(r.goal.id, {expectedRevision:r.goal.revision, status:'completed', result:{summary:'审查完成'}});
+  assert.ok(r.collect());
+  const report = '检查记录'.repeat(1600) + '建议修复阻塞后的自动推进';
+  const db = new DatabaseSync(path.join(f.root,'assistant.sqlite'));
+  try {
+    for (const [text,role,visible] of [['不可见的后台日志','notice',false],['公开提醒','notice',true],[report,'assistant',true]]) {
+      const id = randomUUID();
+      db.prepare('INSERT INTO messages(id,body) VALUES (?,?)').run(id, JSON.stringify({
+        id, at:Date.now(), role, visible, text, task:r.job.id, goal:r.goal.id,
+      }));
+    }
+  } finally { db.close(); }
+  f.app.accept({...f.input,id:randomUUID(),text:'按你的建议修改'});
+  await f.app.step();
+  const turns = f.calls.slice(-2);
+  assert.deepEqual(turns.map(c=>c.restricted?.role),['answer','decision']);
+  for (const {prompt,restricted} of turns) {
+    assert.ok(restricted?.replay?.historyStart);
+    assert.equal(restricted.replay.consumed?.length,restricted.role === 'answer' ? 1 : 2);
+    let last = -1;
+    for (const text of ['交流第0轮','交流第1轮','交流第2轮','交流第3轮','公开提醒',report,'按你的建议修改']) {
+      const index = prompt.indexOf(text);
+      assert.ok(index > last, text.slice(-20));
+      last = index;
+    }
+    for (const hidden of ['不可见的后台日志',r.goal.id,r.job.id,r.job.run!]) assert.ok(!prompt.includes(hidden));
+  }
+});
+
+test('冷启动完整恢复长报告，决策首次参与时补齐超过恢复预算的跨页增量', async () => {
+  const {assistantWindows,publicHistory} = await import('../../src/modules/workbench/application/assistant-window.ts');
+  const windows = assistantWindows();
+  const rows = Array.from({length:115},(_,index)=>({
+    id:String(index), seq:index, at:index, role:index===1 ? 'user' as const : 'assistant' as const,
+    text:index===2 ? '超长报告'.repeat(4000) : '新消息'.repeat(50),
+  }));
+  const store = {history:(before:number,after:number)=>rows.slice(after,before).reverse().slice(0,100)};
+  const recover = (role:'answer'|'decision', before:number) =>
+    publicHistory(windows,role,store,[],[],before,200000).map(m=>m.text);
+  assert.deepEqual(recover('answer',3),rows.slice(1,3).map(row=>row.text));
+  assert.deepEqual(recover('decision',115),rows.slice(1).map(row=>row.text));
+  assert.deepEqual(recover('answer',115),recover('decision',115));
 });

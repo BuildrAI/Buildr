@@ -3,7 +3,7 @@ import { restoreCandidates } from './assistant-restore.ts';
 import { loadGoalRoutingRules } from './assistant-rules.ts';
 import { dispatchBriefRule } from './assistant-dispatch-prompt.ts';
 import { semanticRules } from './assistant-routing.ts';
-import { assistantWindows, messageFacts } from './assistant-window.ts';
+import { assistantWindows, messageFacts, publicHistory } from './assistant-window.ts';
 import { isGoalHint } from '../domain/assistant.ts';
 import type { CatalogModel } from '@buildr-ai/buildr-harness';
 import type { Event, Goals, Input, Job } from './assistant-contract.ts';
@@ -76,6 +76,7 @@ export function context(
   descriptions: Record<string, string>,
   publicAnswer?: string,
   requested?: ReadonlySet<string>,
+  sessionDirectory?: readonly string[],
 ) {
   const input = batch[0]!.input!;
   const goal = input.goal ? goals.read(input.goal) : undefined;
@@ -303,6 +304,7 @@ export function context(
       state: task.phase,
       updatedAt: new Date(task.updated).toISOString(),
       run: task.run,
+      summaryMessage: task.summaryMessage,
       workspace: task.workspaceName,
       ...(task.goal === focus || shared
         ? {
@@ -367,57 +369,21 @@ export function context(
     used += size;
   }
   space -= used;
-  // Closing a goal removes its executable state, not the public conclusion.
-  // Recall only the linked final bubble as ordinary chat, never the archived
-  // IDs, evidence, files or quote. All contributing scopes must remain visible.
-  const closed = new Map<string, Job>();
-  if (store.lane && shared && !hint && !input.previousTasks) {
-    const outside = new Set(roster.filter(j => !directory.includes(j.scope)).map(j => j.goal));
-    for (const job of roster) {
-      if (job.archived && job.summaryMessage && !outside.has(job.goal)) closed.set(job.id, job);
-    }
-  }
-  const identity = JSON.stringify([
-    [...closed.values()].map(j => [j.id, j.summaryMessage]).sort(),
-    shared,
-    input.assistant,
-    focus,
-    directory,
-    [...evidenceIds].sort(),
-    [...revisions.keys()].sort(),
-    model.contextWindow,
-  ]);
-  data.recent = windows.recent(
-    publicAnswer === undefined ? 'answer' : 'decision',
-    identity,
-    batch[0]!.seq!,
-    store.lane ? Math.min(space, input.replyTo ? 6144 : 16384) : space,
-    (before, after) => store.history(before, after).map(event => {
-      const job = event.task && closed.get(event.task);
-      if (job && job.goal === event.goal && event.id === job.summaryMessage && event.role === 'assistant') {
-        const { id, at, seq, role, text, scopes } = event;
-        return { id, at, seq, role, text, scopes };
-      }
-      return event;
-    }),
-    (event) => {
+  const role = publicAnswer === undefined ? 'answer' : 'decision';
+  const before = batch[0]!.seq!;
+  if (store.lane) {
+    // Working objects constrain actions, never the transcript of this assistant.
+    data.recent = publicHistory(windows, role, store, roster, sessionDirectory ?? directory, before, space);
+  } else {
+    const identity = JSON.stringify([shared, input.assistant, focus, directory, [...evidenceIds].sort(),
+      [...revisions.keys()].sort(), model.contextWindow]);
+    data.recent = windows.recent(role, identity, before, space, store.history, event => {
       if (event.role === 'notice' && !event.goal) return false;
-      if (
-        event.goal !== focus &&
-        !(shared && !focus && (!event.goal || revisions.has(event.goal)))
-      )
-        return false;
+      if (event.goal !== focus && !(shared && !focus && (!event.goal || revisions.has(event.goal)))) return false;
       if (event.task && !evidenceIds.has(event.task)) return false;
       const scopes = event.input?.scopes ?? event.scopes;
       return !scopes?.length || eligible(scopes);
-    },
-  );
-  if (compact || (store.lane && input.catalog && focus)) {
-    // The previous exchange is cold-start recovery, not another copy of
-    // the whole transcript. Explicit references already include their text.
-    const rows = data.recent as ReturnType<typeof messageFacts>[];
-    const lastUser = rows.findLastIndex(row => row.role === 'user');
-    data.recent = input.replyTo || hint ? [] : rows.slice(lastUser < 0 ? -1 : lastUser).slice(-4);
+    });
   }
   return {
     data, compact, stateRule, jobs, revisions, imageDataUrls, focus,
@@ -433,10 +399,10 @@ export function payload(data: ReturnType<typeof context>['data'], continuous = f
     const { recent, scopes, workspaceNames, workspaceDescriptions, ...turn } = data;
     const blocks = [JSON.stringify({scopes,workspaceNames,workspaceDescriptions})];
     for (const message of recent) blocks.push(JSON.stringify({recent:[message]}));
-    const reminder = data.publicAnswer !== undefined ? '按原交办决策 JSON 返回；与本轮答复一致，若本轮用户仅要求梳理范围，则不得升级为实施，历史答复不是授权。'
+    const reminder = data.publicAnswer !== undefined ? '按原交办决策 JSON 返回；按用户原话和主聊上下文独立核对本轮答复，答复不能替代用户授权，若本轮用户仅要求梳理范围，则不得升级为实施，历史答复不是授权。'
       : data.mode === 'auto' ? '按答复规则返回正文及 needsDecision；只承诺调查或梳理须加 reviewOnly:true，无把握必须转述。' : '按原答复规则回复；本轮不派发。';
     // The final section travels on every turn, even with a warm thread.
-    blocks.push('末段是最新工作快照，取代旧状态；只按当前有效要求处理。' + reminder + '\n' + JSON.stringify(turn));
+    blocks.push('recent 是按序发布的主聊气泡。结合上文理解本轮指代，历史和助手承诺不授权。末段是最新工作快照，取代旧状态；只按当前有效要求处理。' + reminder + '\n' + JSON.stringify(turn));
     return blocks.join('\n\n');
   }
   const { recent, ...current } = data;

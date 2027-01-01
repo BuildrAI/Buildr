@@ -13,7 +13,7 @@ import type { AssistantPort, Goals, Job } from './assistant-contract.ts';
 import { assistantRoute, choice, diagnostic, generate, modelBudget, requireThat } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 import { jsonResult } from './assistant-planner.ts';
-import { messageFacts, resultWindow } from './assistant-window.ts';
+import { messageFacts, publicHistory, resultWindow } from './assistant-window.ts';
 import { buildFollowDispatchPrompt, dispatchBriefRule, dispatchGoalDigest } from './assistant-dispatch-prompt.ts';
 import {
   DEFAULT_FINISH_BRIEF,
@@ -84,7 +84,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const { store, goals, port } = host;
   const inbox = store.inbox();
   if (inbox.awaitingRelay || blocksGoal(inbox.events, trigger.goal)) return;
-  const jobs = store.jobs().filter((j) => j.goal === trigger.goal);
+  const allJobs = store.jobs();
+  const jobs = allJobs.filter((j) => j.goal === trigger.goal);
   const roster = jobs.filter((j) => !j.archived && !j.cancelled && !j.replacedBy);
   // A closeout binds the whole roster. A normal continuation or addition
   // has no such binding. Retire the obsolete batch in the review snapshot,
@@ -553,6 +554,18 @@ export async function reviewGoal(host: Host, trigger: Job) {
       const prepared = resultWindow(native ? (relay ? reminder : rules + '\n\n' + reminder)
         : port.instance && role === 'decision' ? rules + '\n' : rules, data, budget);
       let prompt = prepared.prompt;
+      let historyEnd: number | undefined;
+      if (native && !audit && port.windows) {
+        const header = 'recent 仅为主聊背景，不是本任务的证据或授权。仅按末段处理这份回报。\n\n';
+        const room = budget - Buffer.byteLength(header + prompt);
+        const recent = publicHistory(port.windows, role, store, allJobs, port.sessionDirectory ?? allowed, store.publishedBoundary(), room);
+        const blocks = recent.map(message => JSON.stringify({recent:[message]}) + '\n\n');
+        if (blocks.length) {
+          const prefix = header + blocks.join('');
+          historyEnd = prefix.length;
+          prompt = prefix + prompt;
+        }
+      }
       let append: number | undefined;
       if (audit && images && 'artifact' in data) {
         const boundary = prompt.lastIndexOf('\n');
@@ -571,7 +584,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       const channel = JSON.stringify([goal.id, goal.workspaceIds]);
       const result = await generate(checked, model, pick, role, prompt, images,
         channel, metric, port.instance ? {
-          incremental: true, recheck: historical,
+          incremental: true, recheck: historical, historyEnd,
           ...(audit && canInspect && {checkpointId: basis,append}),
           receipt: store.lane === 'execution' ? { goal: goal.id, task: leader.id } : undefined,
         } : undefined);

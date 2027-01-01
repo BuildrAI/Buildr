@@ -35,7 +35,9 @@ test('observation and steps share a window session and reject redirects',()=>{
   const read=windowRequest('get_window_state',{...target,screenshot_out_file:'/tmp/x'},'rev');
   assert.ok(!('screenshot_out_file' in read));
   const act=(args:object)=>windowRequest('run_steps',{...target,steps:[{tool:'click',args}]},'rev');
-  assert.equal(read.session,act({element_token:'s1:2'}).session);
+  const click = act({element_token:'s1:2'});
+  assert.ok('session' in read && 'session' in click);
+  assert.equal(read.session, click.session);
   assert.throws(()=>act({pid:55}));
   assert.throws(()=>act({delivery_mode:'foreground'}));
   assert.throws(()=>windowRequest('list_windows',{},'rev'));

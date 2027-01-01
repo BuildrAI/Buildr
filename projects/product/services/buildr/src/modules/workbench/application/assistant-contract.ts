@@ -1,6 +1,6 @@
 import { generationPolicy, generationInputBytes as modelBudget } from '@buildr-ai/buildr-harness';
 import { requestGeneration } from '../domain/assistant-answer.ts';
-import type { assistantWindows } from './assistant-window.ts';
+import { type assistantWindows, publicBubble } from './assistant-window.ts';
 import { createHash } from 'node:crypto';
 import type { AgentOperations, CatalogModel } from '@buildr-ai/buildr-harness';
 import type { createDevelopmentWorkbench } from './development-workbench.ts';
@@ -259,7 +259,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; lookup?:boolean; append?: number; checkpointId?:string; incremental: boolean; receipt?: { goal: string; task: string } },
+  thread?: { consumed?: Event[]; historyEnd?: number; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; lookup?:boolean; append?: number; checkpointId?:string; incremental: boolean; receipt?: { goal: string; task: string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -271,14 +271,17 @@ export async function generate(
   const runId = crypto.randomUUID();
   const recovery = thread?.incremental && thread.recovery;
   const stamp = (id: string) => createHash('sha256').update(id).digest('hex');
-  const checkpoint = thread?.checkpointId ?? (recovery && recovery.current.length === 1 ? recovery.current[0]!.id : undefined);
-  const replay = checkpoint ? {current:stamp(checkpoint), ...(thread?.append && {append:thread.append, repeatImages:thread.lookup})} : undefined;
-  const rows = recovery && recovery.recent as {id:string;role:string}[];
-  const start = prompt.indexOf('\n\n{"recent":');
-  if (replay && rows && start >= 0 && rows.length === 2 && rows[0]?.role === 'user' &&
-      rows[1]?.role === 'assistant' && rows[1].id === 'answer:' + rows[0].id) {
-    Object.assign(replay,{previous:stamp(rows[0].id),start:start+2});
-  }
+  const checkpoint = thread?.checkpointId ?? (recovery && JSON.stringify(recovery.current.map(item => item.id)));
+  const start = prompt.indexOf('\n\n{"recent":[');
+  const replay = thread?.historyEnd ? {current:stamp(runId), historyStart:start+2} : checkpoint ? {
+    current: stamp(checkpoint),
+    // Current inputs are already present in the live tail. Only acknowledge
+    // their exact public form after this turn succeeds on this native thread.
+    consumed: thread?.consumed?.map(event => createHash('sha256')
+      .update(JSON.stringify({recent:[publicBubble(event)]}), 'utf16le').digest('hex')),
+    ...(thread?.append && {append:thread.append, repeatImages:thread.lookup}),
+    ...(recovery && !thread?.append && start >= 0 && {historyStart: start+2}),
+  } : undefined;
   requirePromptSpace(modelBudget(model), Buffer.byteLength(prompt));
   const key = channel
     ? createHash('sha256')
@@ -322,8 +325,8 @@ export async function generate(
           ...(replay ? {replay} : {}),
           // A self-contained receipt routing/confirmation turn carries no
           // reusable policy and must not displace the last planning header.
-          ...(thread?.incremental ? { stablePrefix: thread.append || (metric === 'decision' && thread.receipt)
-            ? 0 : prompt.lastIndexOf('\n\n') + 2 } : {}),
+          ...(thread?.incremental ? { stablePrefix: thread.historyEnd ?? (thread.append || (metric === 'decision' && thread.receipt)
+            ? 0 : prompt.lastIndexOf('\n\n') + 2) } : {}),
         } } : {}),
     onUsage: (value) => {
       const { sessionCache, ...diagnostics } = value;

@@ -12,7 +12,8 @@ import { createBotV2 } from '../../src/modules/workbench/application/bot-v2.ts';
 import { reviewGoal } from '../../src/modules/workbench/application/assistant-goal-loop.ts';
 import { createDevelopmentWorkbench } from '../../src/modules/workbench/application/development-workbench.ts';
 import { assistantStore } from '../../src/modules/workbench/persistence/assistant-store.ts';
-import type { AssistantPort, ExecutionReceipt, Job } from '../../src/modules/workbench/application/assistant-contract.ts';
+import type { ExecutionReceipt } from '../../src/modules/workbench/domain/assistant.ts';
+import type { AssistantPort, Job } from '../../src/modules/workbench/application/assistant-contract.ts';
 
 function sampleJob(overrides: Partial<Job> = {}): Job {
   return {
@@ -279,10 +280,10 @@ test('reviewGoal syncs multi-task blocked progress, preserves manual edits and i
       connections: {
         list: async () => ({
           connections: [{
-            id: 'conn-1',
+            id: 'conn-1', provider: 'test', label: 'Fixture', revision: '1', status: 'ready', models: [],
             enabled: true,
             configPath: 'fixture',
-            capabilities: { text: true },
+            capabilities: { text: true, images: false, approval: false, questions: false, stop: false, resume: false, maxInputBytes: 128000 },
           }],
         }),
       },
@@ -294,7 +295,7 @@ test('reviewGoal syncs multi-task blocked progress, preserves manual edits and i
         return JSON.stringify(nextDecision);
       },
       conversations: {
-        read: async (scope, id) => ({
+        read: async (scope: string, id: string) => ({
           id,
           workspaceId: scope,
           revision: id === 'conv-1' ? 'rev-1' : 'rev-2',

@@ -1854,7 +1854,8 @@ test('自然派发的唯一目标绑定原话，重启重用公开答复，不�
   const d = JSON.parse(prompts.at(-1)!.split('\n').at(-1)!);
   assert.equal(d.publicAnswer, '我来核对范围。');
   assert.deepEqual(d.instructions, [msg.text]);
-  assert.doesNotMatch(prompts.at(-1)!, /K77/);
+  assert.match(prompts.at(-1)!, /闲聊标志K77/);
+  assert.doesNotMatch(JSON.stringify({...d, recent:undefined}), /K77/);
 });
 test('明确点名目标且没有派发也可更正；混合目标不群发原文', async (t) => {
   const { goals, app, input, scope, steps, controls, action, calls, prompts } = fixture(t);
@@ -2464,9 +2465,11 @@ test('历史截图不决定当前归属：答复、决策和目标复核保留�
     assert.equal(data.goals[0].state, 'acceptance');
     assert.equal(data.goals[0].updatedAt, goal.updatedAt);
     assert.ok(
-      recent.some((m: any) => m.id === first.id && m.goal === j.goal && m.recordedAt === review.original[0].recordedAt),
+      recent.some((m: any) => m.id === first.id && m.recordedAt === review.original[0].recordedAt),
     );
-    assert.ok(recent.some((m: any) => m.task === j.id && m.goal === j.goal));
+    assert.equal(data.tasks[0].goal, j.goal);
+    assert.equal(data.tasks[0].id, j.id);
+    assert.ok(recent.some((m: any) => m.id === data.tasks[0].summaryMessage));
     assert.equal(data.current[0].id, follow.id);
     assert.ok(Date.parse(data.current[0].recordedAt));
     assert.equal(data.current[0].files[0].name, 'old.png');

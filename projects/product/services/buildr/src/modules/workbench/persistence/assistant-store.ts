@@ -494,6 +494,12 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         };
       });
     },
+    // A background turn must not cross a queued user instruction.
+    publishedBoundary() {
+      return use(false, db => Number(db.prepare(`SELECT coalesce(
+        (SELECT min(seq) FROM messages WHERE pending=1), (SELECT max(seq)+1 FROM messages), 1) AS boundary`
+      ).get()!.boundary));
+    },
     history(before: number, after: number) {
       return use(false, (db) =>
         db
