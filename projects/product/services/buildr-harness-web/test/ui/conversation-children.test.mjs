@@ -304,6 +304,19 @@ test('对话列表标题与子对话展开按钮样式确保紧邻标题且右�
   assert.doesNotMatch(conversationCss, /\.ac-history-row:not\(:has\(>\.ac-history-row-main>small\)\)\s*\.ac-history-child-toggle/);
 });
 
+test('项目分组加载中动效内联显示于统计位置，不在展开内容区额外占行', () => {
+  const historyCache = createConversationHistoryCache();
+  const pendingApi = {
+    listAll: () => new Promise(() => {}),
+  };
+  const html = withDomGlobals(() => renderToStaticMarkup(React.createElement(App, null,
+    React.createElement(ConversationHostProvider, {host: {workSurface: {entry: '助手', separate: () => false}}},
+      React.createElement(AgentConversationsViewProvider, {value: createPanelContextValue({api: pendingApi, historyCache, view: 'history'})},
+        React.createElement(ConversationHistory, {workspaces: [{id: 'w1', name: 'Buddy Cindy', rootPath: '/fixture'}], defaultWorkspaceId: 'w1'}))))));
+  assert.doesNotMatch(html, /class="[^"]*ant-spin[^"]*"/, '展开空项目加载时不应渲染独立占行的 Spin 组件');
+  assert.match(html, /class="ac-history-group-name"[^>]*>Buddy Cindy<\/span><small[^>]*>/, '统计槽位应紧邻项目名称后');
+});
+
 test('带助手入口的列表使用已排除助手的分组缓存，普通对话不足五条时不补空行', () => {
   const historyCache = createConversationHistoryCache();
   const host = {workSurface: {entry: '助手', separate: (_, id) => id.startsWith('managed')}};

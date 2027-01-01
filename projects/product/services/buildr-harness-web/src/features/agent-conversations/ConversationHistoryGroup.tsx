@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react';
-import { Alert, Button, Spin } from 'antd';
-import { PlusOutlined, RightOutlined } from '@ant-design/icons';
+import { Alert, Button } from 'antd';
+import { FolderOutlined, LoadingOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
 import { useAgentConversations } from './AgentConversationsContext.tsx';
 import { useConversationHistoryPage } from './useConversationHistoryPage.ts';
 import { HISTORY_GROUP_LIMIT, readCollapsedHistoryGroups, subscribeCollapsedHistoryGroups, writeCollapsedHistoryGroups } from './conversation-history-groups.ts';
@@ -57,13 +57,14 @@ export function ConversationHistoryGroup({workspaceId, name, query, hidden, excl
       onDragStart={event=>{dragged.current=true;headerProps?.onDragStart?.(event);}}
       onKeyDown={event=>{if(event.key==='Enter'||event.key===' ')dragged.current=false;headerProps?.onKeyDown?.(event);}}
       onClick={()=>{if(dragged.current){dragged.current=false;return;}const nextCollapsed=new Set([...readCollapsedHistoryGroups(),...(historyCache?.collapsed??[])]);if(expanded){nextCollapsed.add(workspaceId);if(historyCache)collapseConversationHistory(historyCache,workspaceId);}else{nextCollapsed.delete(workspaceId);historyCache?.collapsed.delete(workspaceId);}writeCollapsedHistoryGroups(nextCollapsed);setExpanded(!expanded);}}>
-      {onNew&&<RightOutlined aria-hidden="true" rotate={expanded?90:0}/>}
-      <span className="ac-history-group-name" title={name}>{name}</span><small>{page ? total : '…'}</small>{!onNew&&<RightOutlined aria-hidden="true" rotate={expanded?90:0}/>}
-    </button>{onNew&&<Button type="text" size="small" icon={<PlusOutlined aria-hidden/>} aria-label={`在${name}新建对话`} title={`在「${name}」新建对话`} onClick={onNew}/>}</h3>
+      {onNew&&<FolderOutlined aria-hidden="true" className="ac-history-group-icon"/>}
+      <span className="ac-history-group-name" title={name}>{name}</span>
+      <small className={busy&&!page?'is-loading':undefined} aria-label={busy&&!page?'正在加载对话数量':undefined}>{page ? total : busy ? <LoadingOutlined spin aria-hidden="true"/> : '…'}</small>
+      <RightOutlined aria-hidden="true" className="ac-history-group-chevron" rotate={expanded?90:0}/>
+    </button>{onNew&&<Button type="text" size="small" className="ac-history-group-add" icon={<PlusOutlined aria-hidden/>} aria-label={`在${name}新建对话`} title={`在「${name}」新建对话`} onClick={onNew}/>}</h3>
     {expanded&&<div id={contentId}>
       <div className="ac-history-list">{foldConversationHistory(visible,openBranches,selectedId,Boolean(query.trim())).map(({row,depth,branch})=>renderRow(row,depth,branch,branch&&!branch.forced?()=>toggleBranch(row.id):undefined))}</div>
       {error && <Alert type="warning" showIcon message={error} action={<Button size="small" onClick={retry}>{retryLabel}</Button>}/>}
-      {busy && !page && <Spin size="small"/>}
       {more&&<div className="ac-history-group-actions"><Button type="text" size="small" className="ac-history-expand" disabled={busy||!page?.nextCursor} loading={busy} onClick={loadMore}>加载更多</Button></div>}
     </div>}
   </section>;
