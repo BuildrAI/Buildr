@@ -8,7 +8,7 @@ import type { ConversationView } from '@buildr-ai/buildr-harness';
 import type { Job } from './assistant-contract.ts';
 import { choice, diagnostic, requireThat } from './assistant-contract.ts';
 import { reviewGoal, type Host } from './assistant-goal-loop.ts';
-import { collect, onlyReleased, rememberRelease, reviewPageSize } from './assistant-receipts.ts';
+import { collect, onlyReleased, rememberRelease, retainedWorkPending, reviewPageSize } from './assistant-receipts.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 
 const finished = (status: string) => ['completed', 'failed', 'stopped'].includes(status);
@@ -112,6 +112,7 @@ function receipt(store: AssistantStore, job: Job, view: ConversationView) {
   job.modelEvidence = runModel(view, job.binding);
   job.handoffRun = undefined;
   job.appendRun = undefined;
+  job.resumeStopped = undefined;
   job.acceptedAction = { kind: job.supplement ? 'supplement' : job.priorRequest ? 'continue' : 'start', run: job.run };
   job.runRequests = [...new Set([...(job.runRequests ?? []), job.request])];
   job.reviewBasis = job.reviewIssue = undefined;
@@ -185,6 +186,20 @@ async function send(host: Host, job: Job) {
   const current = job.conversation ? bound(job, await c.read(job.scope, job.conversation)) : undefined;
   requireThat(!job.appendRun || (current?.run?.id === job.appendRun && current.run.status === 'running' &&
     !current.stopRequest && !current.run.stopRequested), '原轮已变化或正在停止，未追加或另开执行。', 409);
+  const run = current?.run;
+  const resume = !!(current && run && job.resumeStopped?.request === job.request && job.resumeStopped.run === run.id &&
+    !job.reviewBasis && !job.cleanup && !job.lifecycle && !job.appendRun && !job.attempts &&
+    ((run.stopRequested || job.stoppedRun === run.id) && run.status === 'stopped' && run.tools.every(t => t.status === 'completed') ||
+      run.stopRequested && run.status === 'unknown' && run.resourcesReleased && run.executionState !== 'active' &&
+      run.tools.every(t => t.status !== 'running')));
+  if (resume) {
+    requireThat(!current.archived && !retainedWorkPending(current) && run.model === model.modelId &&
+      run.modelAccountId === model.accountId && run.modelAccountIdentity === model.accountIdentity &&
+      run.reasoningEffort === job.selection.effort && run.serviceTier === job.selection.serviceTier &&
+      runModel(current)?.connection === job.selection.connection &&
+      (job.stopNoticeRun === run.id || job.stoppedRun === run.id || current.revision === job.revision),
+      '原执行或执行组合已变化，未接续已停止的任务。', 409);
+  }
   function stale(issue: NonNullable<Job['reviewIssue']>) {
     if (reconsider(job, issue)) {
       store.save(job, `${job.detail} ${issue.message ?? ''}`);
@@ -202,7 +217,7 @@ async function send(host: Host, job: Job) {
     if (job.attempts > 0)
       requireThat(current.revision === job.revision && !active(current), '复核后原执行已变化，未发送旧补办决定。', 409);
     requireThat(
-      !current.requests.length && !current.pendingSend && current.run && current.run.status !== 'unknown',
+      !current.requests.length && !current.pendingSend && current.run && (current.run.status !== 'unknown' || resume),
       '原对话有待答、排队或未知执行；本次未追加，请先核对。',
     );
     requireThat(
@@ -221,12 +236,15 @@ async function send(host: Host, job: Job) {
       }
       return;
     }
-    if (switching && job.handoffRun) requireThat(current.run.status === 'completed' && current.run.accepted &&
+    if (switching && job.handoffRun && !resume) requireThat(current.run.status === 'completed' && current.run.accepted &&
       !current.stopRequest && !current.run.stopRequested && (!current.run.executionState || current.run.executionState === 'ended'),
       '原轮未确认完成，已保留换模要求。', 409);
-    requireThat(!active(current) || current.run.status === 'running', '还有未结束的工具或保留轮，未另开执行。');
+    requireThat(resume || !active(current) || current.run.status === 'running' ||
+      (current.run.status === 'completed' && current.run.tools.every(t => t.status === 'completed') && !retainedWorkPending(current)), '还有未结束的工具或保留轮，未另开执行。');
+    requireThat(current.run.status !== 'running' || (!current.run.stopRequested && !current.stopRequest),
+      '原轮正在停止，未向旧执行追加。', 409);
     job.supplement = current.run.status === 'running';
-    if (job.handoffRun && !job.supplement && !job.discussion) {
+    if (job.handoffRun && !resume && !job.supplement && !job.discussion) {
       requireThat(!current.archived && current.run.id === job.handoffRun, '原执行归属已变化，未送出换模要求。', 409);
       const prior = store.receipt(job, current.run.id);
       if (!prior) {
@@ -235,7 +253,7 @@ async function send(host: Host, job: Job) {
         return;
       }
       requireThat(prior.status === 'completed', '原轮没有有效回执，未自动换模。', 409);
-    } else if (!job.supplement && job.priorRequest && !job.discussion && !store.receipt(job, current.run.id)) {
+    } else if (!resume && !job.supplement && job.priorRequest && !job.discussion && !store.receipt(job, current.run.id)) {
       // The prior run finished after planning. Reconsider, rather than sending a stale continuation.
       job.phase = 'checking';
       job.detail = '原轮已结束，先核对最新结果和补充要求。';
@@ -291,6 +309,9 @@ async function send(host: Host, job: Job) {
   const refs = job.discussion?.attachments ?? (job.fileSource ? store.events([job.fileSource])[0]?.input?.attachmentIds : undefined);
   const source = job.fileSource && !refs ? store.files(job.fileSource) : [];
   const indexes = job.discussion?.attachments?.map((_,i) => i) ?? (job.fileSource ? (job.fileIndexes ?? source.map((_, i) => i)) : []);
+  // Keep the exact submitted text for reconciliation and direct-input detection.
+  // continueRunId is for empty recovery requests, never a new assignment.
+  if (resume) job.prompt = '本轮是停止后的新要求。先核对当前成果、旧轮及未决操作。停止请求或资源释放不证明旧命令已经退出或成功。不要重发旧要求、重跑未知命令或与未决操作并发改写同一成果。仅按以下新授权推进，冲突时保留现场并说明。\n\n' + job.prompt;
   job.phase = 'sending';
   if (!store.save(job, undefined, independent ? undefined : inbox.stamp)) return;
   job.version++;
@@ -668,7 +689,8 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
       }
       return;
     }
-    if (!job.stopping && !active(view)) {
+    const awaiting = !finished(run.status) || run.tools.some(t => t.status !== 'completed') || retainedWorkPending(view);
+    if (!job.stopping && !awaiting) {
       // A user can complete several runs in the task before the next poll. Only
       // use entry IDs to locate an original final reply; never infer acceptance.
       const skipped = new Set([
@@ -688,7 +710,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
     const previousRun = job.run;
     const direct = observe(job, view);
     if (!job.priorRequest) job.modelEvidence = runModel(view, job.binding);
-    if (job.modelEvidence?.matches === false && !active(view) && !job.stopping) {
+    if (job.modelEvidence?.matches === false && !awaiting && !job.stopping) {
       if (job.phase !== 'blocked' || changed) report(store, job, '实际执行模型或账号与指定绑定不符，未确认交付。');
       return;
     }
@@ -724,7 +746,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
       }
       return;
     }
-    if (view.requests.length || view.pendingSend || active(view)) {
+    if (view.requests.length || view.pendingSend || awaiting) {
       if (stopUnresolved && !view.requests.length && !view.pendingSend && !direct) {
         const notify = job.stopNoticeRun !== run.id;
         if (changed || notify || job.phase !== 'waiting') {
@@ -769,6 +791,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
     if (run.status === 'stopped' && (run.stopRequested || job.stopNoticeRun === run.id)) {
       job.phase = 'blocked';
       job.checkedRun = run.id;
+      job.stoppedRun = run.id;
       job.detail = '本轮执行已停止，已有工作已保留。';
       store.save(job, job.detail, undefined, 'status');
       return;

@@ -6087,7 +6087,7 @@ test('同一目标控制完成后由决策另派只读分工，原实施不恢�
   const req=input('停止实施，独立评估交互方式');
   controls.operation='stopTask';
   controls.decide=(data:any)=>data.controlResult ? {
-    actions:[{...action(),kind:'review',goal:job.goal,brief:'只评估交互方式'}],
+    actions:[{...action(),kind:'review',goal:job.goal,brief:'只评估交互方式'}], lifecycles:[],
     state:[{goal:job.goal,revision:goals.read(job.goal).revision,next:'active'}],
     instructionIds:[req.id],
   }:{control:{message:req.id,goal:job.goal,task:job.id,action:'stop',observe:true},actions:[]};
@@ -6145,3 +6145,60 @@ test('手动停止已确认使用普通状态，不掩盖新轮异常',async t=>
   await steps(2);
   assert.match(app.view().messages.at(-1)!.text,/连接中断/);
 });
+
+for (const outcome of ['released','confirmed','legacy','unreleased','activeTool','unrequested','pending','changedAccount','changedRun']) {
+  test('手动停止后新指令按原会话和执行身份接续 '+outcome,async t=>{
+    const {app,root,input,action,views,calls,controls,steps,open}=fixture(t);
+    app.accept(input('按旧方案改造')); await steps(2);
+    const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+    const old=view.run.id;
+    Object.assign(view.run,{
+      status:outcome==='confirmed'?'stopped':'unknown', stopRequested:outcome!=='unrequested',
+      resourcesReleased:outcome!=='unreleased', executionState:'unknown',
+      tools:outcome==='confirmed'?[]:[{id:'old-tool',label:'command',status:outcome==='activeTool'?'running':'unknown'}],
+    });
+    view.revision=randomUUID();
+    await steps(2);
+    assert.equal(calls.length,1);
+    const db=assistantStore(()=>root);
+    if(outcome==='legacy'){
+      const saved=db.get(job.id);
+      db.save({...saved,phase:'blocked',checkedRun:old,stopNoticeRun:undefined,priorRequest:randomUUID()});
+    }
+    controls.actions=[{...action(),kind:'continue',task:job.id,goal:job.goal,brief:'按新方案改造'}];
+    controls.interrupt=()=>{
+      if(outcome==='pending') view.pendingSend={reason:'待发送'};
+      if(outcome==='changedAccount') view.run.modelAccountIdentity='other';
+      if(outcome==='changedRun') view.run.id=randomUUID();
+    };
+    const previous=structuredClone(view.run);
+    const req=input('确认改用居中弹窗，继续原任务');
+    app.accept(req); await steps(2);
+    if(!['released','confirmed','legacy'].includes(outcome)){
+      assert.equal(calls.length,1);
+      return;
+    }
+    assert.equal(calls.length,2,JSON.stringify(app.view().messages.slice(-1)));
+    assert.equal(calls[1].sameRunOnly,undefined);
+    assert.equal(calls[1].continueRunId,undefined);
+    assert.match(calls[1].text,/不要重发旧要求/);
+    assert.ok(calls[1].text.includes(req.text));
+    assert.equal(db.get(job.id).prompt,calls[1].text);
+    assert.equal(app.view().jobs[0]?.conversation,job.conversation);
+    assert.notEqual(view.run.id,old);
+    if(outcome!=='confirmed'){
+      view.retainedRuns=[previous];
+      view.run.participantId='new';
+      view.participants.push({id:'new',connectionId:'codex'});
+    }
+    Object.assign(view.run,{status:'completed',stopRequested:false,tools:[],resourcesReleased:false});
+    view.revision=randomUUID();
+    const restarted=open();
+    for(let i=0;i<6;i++) await restarted.step();
+    assert.equal(calls.length,2);
+    assert.equal(db.receipt(db.get(job.id),view.run.id)?.status,'completed');
+    assert.equal(restarted.view().jobs[0]?.phase,'delivered');
+    assert.ok(!view.archived);
+    if(outcome!=='confirmed') assert.equal(view.retainedRuns[0].tools[0].status,'unknown');
+  });
+}

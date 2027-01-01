@@ -224,6 +224,8 @@ export function assistantCore(
           stopContext,
           stoppedFor,
           stopNoticeRun,
+          stoppedRun,
+          resumeStopped,
           prompt,
           promptGoalDigest,
           assignment,

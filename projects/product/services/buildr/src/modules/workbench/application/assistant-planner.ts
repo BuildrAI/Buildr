@@ -240,6 +240,14 @@ function createJobs(
   requireThat(dispatchGoalDigest(target) === promptGoalDigest, '目标内容已变化，未派发。', 409);
   const managed = old && existing.some(j => j.goal === old.id && j.progressRevision === old.revision);
   return prepared.map(({ a, prior, review, prompt }): Job => {
+    const request = randomUUID();
+    // Only a fresh user assignment can cross a previously observed stop.
+    // A rejected send on older versions retained the checked revision but no stop marker.
+    const resumeStopped = prior?.run && (prior.stopNoticeRun === prior.run || prior.stoppedRun === prior.run ||
+      (prior.phase === 'blocked' && prior.checkedRun === prior.run && prior.revision)) &&
+      a.kind === 'continue' && !a.sameRunOnly && !options?.finish && !options?.deliveryCheck &&
+      batch.every(e => !e.operation && !e.controlResult && !e.control)
+      ? { run: prior.run, request } : undefined;
     return {
       id: prior?.id ?? randomUUID(),
       version: prior?.version ?? 0,
@@ -261,7 +269,10 @@ function createJobs(
       assistant: input.assistant,
       review,
       sources: [...(prior?.sources ?? []), ...batch.map((e) => e.id)],
-      request: randomUUID(),
+      request,
+      resumeStopped,
+      stopNoticeRun: prior?.stopNoticeRun,
+      stoppedRun: prior?.stoppedRun,
       prompt,
       promptGoalDigest,
       phase: 'queued',
@@ -534,7 +545,8 @@ async function processWork(
         return;
       }
       requireThat(receipt.status === 'confirmed' && Array.isArray(raw?.actions) &&
-        Object.keys(raw).every(k => ['actions','state','instructionIds','instructionGoal','question','answerOnly','reason','holdTasks'].includes(k)),
+        Object.keys(raw).every(k => ['actions','state','instructionIds','instructionGoal','question','answerOnly','reason','holdTasks'].includes(k) ||
+          (k === 'lifecycles' && Array.isArray(raw.lifecycles) && raw.lifecycles.length === 0)),
         '请根据控制回执答复，或在确认后按本条授权分工。未重复控制。', 409);
     }
     if (raw && Object.hasOwn(raw, 'lookup')) {

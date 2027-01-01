@@ -7,7 +7,7 @@ import type { Answer } from '../domain/assistant-answer.ts';
 import { blocksGoal, executionTitle } from '../domain/assistant.ts';
 import { answerStyle, readingRules, readReport, reportReadings } from './assistant-reading.ts';
 import { archiveGoal } from './assistant-archive.ts';
-import { onlyReleased, reviewPageSize } from './assistant-receipts.ts';
+import { onlyReleased, retainedWorkPending, reviewPageSize } from './assistant-receipts.ts';
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, Goals, Job } from './assistant-contract.ts';
 import { directoryBytes, assistantRoute, choice, diagnostic, generate, modelBudget, requireThat } from './assistant-contract.ts';
@@ -827,10 +827,7 @@ ${progressionRules}
           v.run?.id !== j.run ||
           v.requests.length ||
           v.pendingSend ||
-          v.retainedRuns?.some(
-            (r) =>
-              !['completed', 'stopped', 'failed'].includes(r.status) || r.tools.some((t) => t.status !== 'completed'),
-          ) ||
+          retainedWorkPending(v) ||
           v.run?.tools.some((t) => t.status !== 'completed')
         )
           return;

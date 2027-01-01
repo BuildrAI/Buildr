@@ -242,6 +242,8 @@ export type Job = {
   stopping?: string;
   stoppedFor?: string;
   stopNoticeRun?: string;
+  stoppedRun?: string;
+  resumeStopped?: {run: string; request: string};
   stopContext?: { message?: string; run?: string; revision: number };
   paused?: boolean;
   archived?: boolean;
