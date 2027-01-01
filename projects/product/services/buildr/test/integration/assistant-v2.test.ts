@@ -2507,8 +2507,10 @@ for (const complete of [true, false]) test('单次只读回执按证据完整性
   const turns = f.stages.slice(count);
   assert.match(turns[0]!.prompt, /"source":"receipt_route"/);
   assert.ok(turns[0]!.prompt.includes(final));
-  assert.ok(turns[0]!.restricted?.replay?.historyStart);
-  assert.match(turns[0]!.prompt.slice(0,turns[0]!.restricted!.stablePrefix), /我会核对/);
+  const route = JSON.parse(turns[0]!.prompt.split('\n').at(-1)!);
+  assert.match(route.publicAnswer, /我会核对/);
+  assert.equal(turns[0]!.restricted?.replay?.historyStart, undefined);
+  assert.ok(turns.every(r => !r.prompt.includes('"recent":[')));
   assert.equal(turns.some(r=>r.prompt.includes('"source":"goal_review"')), !complete);
   assert.equal(turns.some(r=>r.prompt.includes('"source":"review_result"')), !complete);
   assert.equal(f.store.get(job.id).phase==='delivered',complete);
@@ -2744,4 +2746,76 @@ test('前缀复用只比较同线程连续两次完整观测，压缩、重开�
   assert.equal(s.prefixSamples, 1);
   assert.equal(s.prefixReuse, 0.8);
   assert.equal(s.uncached, 370);
+});
+
+test('历史索引保留每个任务的最新摘要、未反馈和失败回执，不移动覆盖索引',async () => {
+  const {receiptHistory}=await import('../../src/modules/workbench/application/assistant-window.ts');
+  const row={task:'a',run:'1',excerpt:'证据'.repeat(500),status:'completed',feedback:'已说明'.repeat(140)};
+  const rows=[row,{...row,run:'2'},{...row,task:'b'},{...row,run:'3',feedback:undefined},{...row,run:'4',status:'failed'}];
+  const projected=receiptHistory(rows);
+  assert.deepEqual(projected.map(r=>r.run),rows.map(r=>r.run));
+  for (const i of [0,2,3,4]) assert.deepEqual(projected[i],rows[i]);
+  assert.equal(projected[1]?.truncated,true);
+  assert.ok(projected[1]!.excerpt.length < 250);
+  assert.equal(receiptHistory(rows,true)[1]!.feedback,row.feedback);
+});
+
+for (const mode of ['exact','older','ambiguous'] as const) test('复核补读历史后，最终决策共享原文且不能把缺证当完成 '+mode,async t=>{
+  const f = decisionFixture(t), r = receiptFor(f);
+  const run = randomUUID(), task = r.job.id;
+  const final = '前'.repeat(900)+'目标甲的验收项已逐个核实'+'后'.repeat(600);
+  for (let i=0;i<(mode==='exact'?1:14);i++) {
+    assert.ok(f.store.collect(r.job,{task,goal:r.goal.id,scope:f.scope,conversation:r.view.id,run:i?randomUUID():run,
+      assignment:'核实旧证据',status:'completed',sources:[],requests:[],final:i?'其他记录':final,steps:[],files:[]}));
+    r.job.version=f.store.get(task).version;
+  }
+  assert.ok(r.collect());
+  f.port.conversations = {read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async ({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    if(!data.originalReceipt) return JSON.stringify({readReceipt:mode==='exact'?{task,run}:
+      {task,query:mode==='older'?'验收项已逐个核实':'其他记录'}});
+    return JSON.stringify({verdict:'deliver',retention:'ready',summary:'核对图纸，已完成工程收尾',publish:'result',
+      missingRequired:[],coverage:(data.coverageKeys ?? ['expected']).map((key:string)=>({key,status:'met',basis:'已核实'}))});
+  };
+  await f.app.step();
+  const data=f.stages.map(s=>JSON.parse(s.prompt.split('\n').at(-1)!));
+  const checks=data.filter(d=>d.source==='goal_review'), decision=data.find(d=>d.source==='review_result');
+  assert.equal(checks.length,2);
+  assert.equal(checks[0].previousReceipts.length,mode==='exact'?1:12);
+  assert.ok(!JSON.stringify(checks[0]).includes('验收项已逐个核实'));
+  assert.deepEqual(checks[1].originalReceipt,decision.originalReceipt);
+  if(mode==='ambiguous') {
+    assert.equal(decision.originalReceipt.unavailable,true);
+    assert.notEqual(f.store.get(task).delivery,'ready');
+  } else {
+    assert.equal(decision.originalReceipt.final,final);
+    assert.equal(f.store.get(task).delivery,'ready');
+  }
+});
+
+test('工作台按任务和运行精确补读，拒绝越界且不把超预算原文截成完整结果',async t=>{
+  const {lookup}=await import('../../src/modules/workbench/application/bot-lookup.ts');
+  const f=decisionFixture(t), r=receiptFor(f);
+  assert.ok(r.collect());
+  const read=(query:string, scopes:string[], budget=3000)=>lookup({lookup:[{kind:'receipts',query}]},
+    f.store,f.goals,scopes,{},budget).facts[0]!.results as any[];
+  const key=r.job.id+'/'+r.job.run;
+  assert.equal(read(key,f.scopes)[0].final,'已核对');
+  assert.deepEqual(read(key,[]),[]);
+  assert.deepEqual(read(r.job.id+'/'+randomUUID(),f.scopes),[]);
+});
+
+test('上下文统计按上轮输入加权，区分新建成本、增长与分段字节',async t=>{
+  const {usageReport}=await import('../../src/modules/workbench/application/assistant-usage.ts');
+  const f=decisionFixture(t), w=assistantWindows(f.store);
+  for(const [input,cached] of [[100,0],[300,90],[400,150]] as const) w.record('decision',{input,cached,
+    native:{thread:'same',opened:!cached,compacted:false,afterCompaction:false,sections:{current:42},evidenceSaved:50}});
+  const total=usageReport(f.store,'1h').total;
+  assert.equal(total.prefixReuse,0.6);
+  assert.equal(total.prefixSamples,2);
+  assert.equal(total.inputGrowth,300);
+  assert.equal(total.coldUncached,100);
+  assert.equal(total.sections.current,126);
+  assert.equal(total.evidenceSaved,150);
 });

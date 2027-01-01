@@ -513,3 +513,32 @@ test('收到终态的中断保留原线程，失效检查点后重发目录，�
   }
   assert.deepEqual(f.calls.filter(c=>c[0]==='turn/start').map(c=>c[1].threadId),['s1','s1','s1','s2']);
 });
+
+test('最终决策复用回执仍带齐只读权限、分工与用户更正',()=>{
+  const prompt=JSON.stringify({source:'review_result',goalId:'A',evidence:[{task:'T',run:'R',readOnly:true,
+    assignment:'只核查',direct:'撤回修改',interventions:['暂停'],final:'内容'.repeat(500)}]});
+  const replay={current:'a'.repeat(64),evidence:true};
+  const first=turnSnapshot(prompt,0,undefined,replay);
+  const next=turnSnapshot(prompt,0,first.next,replay);
+  const row=JSON.parse(next.prompt).evidence[0];
+  assert.ok(row.evidenceRef);
+  assert.equal(row.final,undefined);
+  assert.equal(row.readOnly,true);
+  assert.equal(row.assignment,'只核查');
+  assert.equal(row.direct,'撤回修改');
+  assert.deepEqual(row.interventions,['暂停']);
+});
+
+test('无稳定前缀的决策补读只追加一次，交错、重复和重建必须恢复原要求',()=>{
+  const current='b'.repeat(64), replay={current,evidence:true};
+  const header='核对要求\n'+JSON.stringify({source:'review_result',goalId:'g',requirements:['保持只读']})+'\n\n';
+  const tail='补读\n'+JSON.stringify({source:'review_result',goalId:'g',originalReceipt:{final:'旧证据'}});
+  const first=turnSnapshot(header.trim(),0,undefined,replay);
+  const read=(anchor?:typeof first.next)=>turnSnapshot(header+tail,0,anchor,{...replay,append:header.length});
+  const one=read(first.next);
+  assert.equal(one.prompt,tail);
+  assert.equal(read(one.next).prompt,header+tail);
+  assert.equal(read().prompt,header+tail);
+  const other=turnSnapshot('另一个目标',0,first.next,{...replay,current:'c'.repeat(64)});
+  assert.equal(read(other.next).prompt,header+tail);
+});

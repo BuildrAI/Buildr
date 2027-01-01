@@ -343,6 +343,7 @@ export function context(
     if (old.replacedBy && !old.archived && revisions.has(old.goal) && directory.includes(old.scope))
       evidenceIds.add(old.id);
   }
+  const represented = new Set<string>();
   for (const receipt of (evidenceIds.size ? store.receipts([...evidenceIds]) : [])) {
     if (input.catalog && input.task && receipt.task !== input.task) continue;
     if ((compact || input.task) && data.receipts.length >= 2) break;
@@ -350,6 +351,12 @@ export function context(
     const owner = roster.find(j => j.id === receipt.task);
     if (compact && source?.task && source.task !== receipt.task && owner?.replacedBy !== source.task) continue;
     if (!owner || owner.scope !== receipt.scope || owner.goal !== receipt.goal || owner.conversation !== receipt.conversation) continue;
+    // Only shorten the older background of a searchable, unquoted chat.
+    // Explicit targets, corrections and lookup continuations keep the full allowance.
+    const indexed = compact && batch.length === 1 && !input.discussion && !input.task &&
+      !input.previousTasks && !batch[0]?.operation && !later.length && !input.replyTo && !hint &&
+      !requested?.size && owner.run !== receipt.run && represented.has(receipt.task);
+    const limit = indexed ? 320 : 1400;
     const row = {
       task: receipt.task,
       receivedAt: receipt.receivedAt,
@@ -361,12 +368,14 @@ export function context(
       status: receipt.status,
       superseded: !jobs.has(receipt.task),
       currentRun: owner.run === receipt.run,
-      final: receipt.final.length > 1400 ? receipt.final.slice(0, 800) + '…' + receipt.final.slice(-600) : receipt.final,
-      truncated: receipt.final.length > 1400,
+      final: receipt.final.length > limit
+        ? receipt.final.slice(0, indexed ? 180 : 800) + '…' + receipt.final.slice(indexed ? -140 : -600) : receipt.final,
+      truncated: receipt.final.length > limit,
     };
     const size = bytes(row) + 1;
     if (used + size > allowance) break;
     data.receipts.push(row);
+    represented.add(receipt.task);
     used += size;
   }
   space -= used;

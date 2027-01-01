@@ -258,7 +258,7 @@ export function assistantWindows(history?: {
 // Rebuild from the current durable checkpoint for every result event. Only
 // background may shrink. Never shift receipt indexes or clip a live requirement.
 type ResultContext = {
-  originalReceipt?: {task:string; run:string; final:string} | {task:string; run:string; unavailable:true};
+  originalReceipt?: {task:string; run:string; final:string} | {task:string; run?:string; unavailable:true; reason?:string};
   source?: string;
   mode?: string;
   publicProgress?: string[];
@@ -266,10 +266,31 @@ type ResultContext = {
   alreadySaid?: string[];
   workspaceNames?: Record<string, string>;
   workspaceDescriptions?: Record<string, string>;
-  previousReceipts?: { feedback?: string; shown?: {text:string}; excerpt: string }[];
+  previousReceipts?: { task?: string; run?: string; status?: string; truncated?: boolean; feedback?: string; shown?: {text:string}; excerpt: string }[];
   tasks?: { assignment?: string; receipt?: { assignment?: string }; shown?: {text:string} }[];
 };
-export function resultWindow(rules: string, data: ResultContext, budget: number) {
+// Never move coverage indexes. A prior answer is not proof of completion.
+// Keep one substantive excerpt per task plus every outstanding or failed report.
+export function receiptHistory(rows: NonNullable<ResultContext['previousReceipts']>, writer = false) {
+  const seen = new Set<string>();
+  return rows.map(row => {
+    if (!row.task || !row.run) return row;
+    const first = !seen.has(row.task);
+    seen.add(row.task);
+    if (first || !row.feedback || row.status !== 'completed') return row;
+    const excerpt = row.excerpt.length > 240
+      ? row.excerpt.slice(0,160) + '…' + row.excerpt.slice(-80) : row.excerpt;
+    // The writer needs the exact disclosed text to avoid repeating it.
+    return { ...row, excerpt, truncated: !!row.truncated || excerpt !== row.excerpt,
+      ...(!writer && row.feedback.length > 120 && { feedback:row.feedback.slice(0,120), feedbackTruncated:true }) };
+  });
+}
+
+export function resultWindow(rules: string, data: ResultContext, budget: number, project = true) {
+  if (project && data.previousReceipts && (data.source === 'goal_review' || data.source === 'review_result' ||
+      (data.source === 'goal_report' && data.mode === 'result'))) {
+    data = { ...data, previousReceipts: receiptHistory(data.previousReceipts, data.source === 'goal_report') };
+  }
   const encode = (value: ResultContext) => rules + '\n' + JSON.stringify(value);
   let prompt = encode(data);
   if (Buffer.byteLength(prompt) <= budget) return { prompt, compact: false };
@@ -293,7 +314,7 @@ export function resultWindow(rules: string, data: ResultContext, budget: number)
       ...reduced,
       alreadySaid: data.alreadySaid?.slice(-2),
       previousReceipts: reduced.previousReceipts?.map(row => !row.feedback ? row : {
-        ...row, feedback: row.feedback.slice(0, 120), excerpt: row.excerpt.length <= size ? row.excerpt : row.excerpt.slice(0, size) + '…',
+        ...row, truncated: !!row.truncated || row.excerpt.length > size, feedback: row.feedback.slice(0, 120), excerpt: row.excerpt.length <= size ? row.excerpt : row.excerpt.slice(0, size) + '…',
       }),
     });
     if (Buffer.byteLength(prompt) <= budget) break;

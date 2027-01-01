@@ -5,7 +5,17 @@ export type ThreadAnchor = { evidence?: Map<string,string>; blocks: string[]; po
 type Snapshot = { evidenceSaved?:number; prompt: string; saved: number; omitImages?: boolean; next?: ThreadAnchor };
 export function turnSnapshot(prompt: string, prefix: number | undefined, anchor?: ThreadAnchor, replay?: import('../contracts.ts').RestrictedTurn['replay']): Snapshot {
   const result = contentSnapshot(prompt, prefix, anchor, replay);
-  if (replay?.evidence && !result.omitImages) appendEvidence(result, anchor);
+  if (replay?.evidence && !result.omitImages) {
+    appendEvidence(result, anchor);
+    // Receipt decisions use a self-contained prompt (prefix zero). They can
+    // still serve as the immediately preceding checkpoint for one lookup.
+    if (!replay.append && /^[a-f0-9]{64}$/.test(replay.current)) {
+      result.next ??= {blocks:[],policy:0,turns:(anchor?.turns ?? 0)+1};
+      result.next.completed = replay.current;
+    } else if (replay.append && result.next) {
+      result.next.completed = undefined;
+    }
+  }
   const directory = replay?.directory;
   // Retain only confirmed fingerprints and only inside this physical thread.
   if (result.next && !result.next.evidence) result.next.evidence = anchor?.evidence;
@@ -130,14 +140,19 @@ function appendEvidence(result: Snapshot, anchor?: ThreadAnchor) {
       // Keep all live permissions, phases and task metadata. Only unchanged
       // evidence is referenceable. Text changes invalidate the whole row.
       const value = field === 'tasks' ? row.receipt : row;
-      if (!value || Buffer.byteLength(JSON.stringify(value)) < 640) return row;
+      if (!value || Buffer.byteLength(JSON.stringify(value)) < (field === 'previousReceipts' ? 400 : 640)) return row;
       const version = hash(JSON.stringify([key,value])).slice(0,24);
       next.delete(key);
       next.set(key, version);
       if (prior?.get(key) !== version) return {...row,evidenceVersion:version};
       references++;
-      return field === 'tasks' ? {...row, receipt:{task,run,status:value.status,evidenceRef:version}}
-        : {task,run,id:row.id,status:row.status,scope:row.scope,truncated:row.truncated,evidenceRef:version};
+      if (field === 'tasks') return {...row, receipt:{task,run,status:value.status,evidenceRef:version}};
+      if (field === 'evidence') {
+        // A decision must still see authority, interventions and pending work.
+        const {final, steps, files, ...live} = row;
+        return {...live, evidenceRef:version};
+      }
+      return {task,run,id:row.id,status:row.status,scope:row.scope,truncated:row.truncated,evidenceRef:version};
     });
   }
   while (next.size > 256) next.delete(next.keys().next().value!);
@@ -160,9 +175,9 @@ export function turnSections(prompt:string, images:number) {
     if (row.workspaceDirectory) {stats.directory += size;continue;}
     for (const [key,value] of Object.entries(row)) {
       const field = key==='recent' ? 'history' : key==='tasks'||key==='receipts'||key==='evidence' ? 'tasks'
-        : key==='previousReceipts'||key==='originalReceipt' ? 'previousReceipts'
-        : key==='proposal' ? 'proposal' : key==='lookupResults'||key==='artifact' ? 'lookup'
-        : ['current','original','requirements','instructions','progression'].includes(key) ? 'current' : 'other';
+        : key==='previousReceipts' ? 'previousReceipts'
+        : key==='proposal' ? 'proposal' : key==='lookupResults'||key==='originalReceipt'||key==='artifact' ? 'lookup'
+        : ['current','original','requirements','instructions','progression','expected','question','direct','interventions','attention'].includes(key) ? 'current' : 'other';
       stats[field] += Buffer.byteLength(JSON.stringify(value));
     }
   }

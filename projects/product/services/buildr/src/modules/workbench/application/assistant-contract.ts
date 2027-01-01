@@ -271,7 +271,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { consumed?: Event[]; historyEnd?: number; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; lookup?:boolean; append?: number; checkpointId?:string; incremental: boolean; receipt?: { goal: string; task: string; run?:string } },
+  thread?: { consumed?: Event[]; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; lookup?:boolean; append?: number; checkpointId?:string; incremental: boolean; receipt?: { goal: string; task: string; run?:string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -285,7 +285,7 @@ export async function generate(
   const stamp = (id: string) => createHash('sha256').update(id).digest('hex');
   const checkpoint = thread?.checkpointId ?? (recovery && JSON.stringify(recovery.current.map(item => item.id)));
   const start = prompt.indexOf('\n\n{"recent":[');
-  const replay = thread?.historyEnd ? {current:stamp(runId), historyStart:start+2} : checkpoint ? {
+  const replay = checkpoint ? {
     current: stamp(checkpoint),
     // Current inputs are already present in the live tail. Only acknowledge
     // their exact public form after this turn succeeds on this native thread.
@@ -339,7 +339,7 @@ export async function generate(
           replay: { ...(replay ?? {current: stamp(runId)}), directory, evidence:!!thread?.receipt },
           // A self-contained receipt routing/confirmation turn carries no
           // reusable policy and must not displace the last planning header.
-          ...(thread?.incremental ? { stablePrefix: thread.historyEnd ?? (thread.append || (metric === 'decision' && thread.receipt)
+          ...(thread?.incremental ? { stablePrefix: (thread.append || (metric !== 'check' && thread.receipt)
             ? 0 : prompt.lastIndexOf('\n\n') + 2) } : {}),
         } } : {}),
     onUsage: (value) => {

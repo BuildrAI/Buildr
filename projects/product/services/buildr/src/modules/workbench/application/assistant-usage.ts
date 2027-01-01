@@ -23,6 +23,15 @@ function group(role: Role | 'all', model?: string, tier?: string) {
     lookups: 0,
     images: 0,
     savedBytes: 0,
+    prefixSamples: 0,
+    previousInput: 0,
+    reusedPrefix: 0,
+    inputGrowth: 0,
+    coldUncached: 0,
+    coldSamples: 0,
+    sectionSamples: 0,
+    sections: {instructions:0,directory:0,history:0,current:0,tasks:0,previousReceipts:0,proposal:0,lookup:0,other:0},
+    evidenceSaved: 0,
     durations: [] as number[],
   };
 }
@@ -33,6 +42,25 @@ function accumulate(g: ReturnType<typeof group>, u: Usage) {
     return;
   }
   const input = countCacheUsage(g, u);
+  const paired = u.input && u.cached != null && u.cached >= 0 && u.cached <= u.input;
+  if (paired && u.previousInput && u.previousInput > 0) {
+    g.prefixSamples++;
+    g.previousInput += u.previousInput;
+    g.reusedPrefix += Math.min(u.previousInput, u.cached!);
+    g.inputGrowth += Math.max(0, u.input! - u.previousInput);
+  }
+  if (paired && u.native?.opened) {
+    g.coldSamples++;
+    g.coldUncached += u.input! - u.cached!;
+  }
+  if (u.native?.sections) {
+    g.sectionSamples++;
+    for (const key of Object.keys(g.sections) as (keyof typeof g.sections)[]) {
+      const bytes = u.native.sections[key];
+      if (bytes != null && Number.isSafeInteger(bytes) && bytes >= 0) g.sections[key] += bytes;
+    }
+    g.evidenceSaved += u.native.evidenceSaved ?? 0;
+  }
   if (input === undefined) g.inputMissing++;
   else g.input += input;
   if (u.output === undefined) g.outputMissing++;
@@ -55,6 +83,7 @@ function summarize({ durations, ...g }: ReturnType<typeof group>) {
   return {
     ...g,
     uncached: g.reportedInput - g.cached,
+    prefixReuse: g.previousInput ? g.reusedPrefix / g.previousInput : null,
     hitRate: g.reportedInput ? g.cached / g.reportedInput : null,
     medianMs: n ? (durations[Math.floor((n - 1) / 2)]! + durations[Math.floor(n / 2)]!) / 2 : null,
     p95Ms: n ? durations[Math.ceil(n * 0.95) - 1] : null,
@@ -80,6 +109,7 @@ function detail(at: number, role: Role, u: Usage) {
     uncached: paired ? input - cached : undefined,
     lookup,
     image,
+    inputGrowth: u.previousInput && input != null ? Math.max(0,input-u.previousInput) : undefined,
     prefixReuse:u.prefixReuse, sentBytes:native?.sentBytes, evidenceSaved:native?.evidenceSaved,
     recovered:native?.recovered, reason:native?.reason,
     sections:native?.sections, thread:native?.thread?.slice(0,8),
