@@ -503,7 +503,7 @@ export function assistantCore(
     const selected = (await port.catalog()).models.find(m => m.modelId === input.model && m.accountId === input.account && m.accountIdentity === input.identity);
     requireThat(selected && typeof input.connection === 'string' && input.connection, '请先选择可用的模型来源。', 409);
     const binding = await turnBinding(port, {model:selected.id, identity:selected.accountIdentity, connection:input.connection,
-      serviceTier:input.tier, effort:input.effort}, input.text, true, scopes());
+      serviceTier:input.tier, effort:input.effort}, input.text, true);
     const current = store.get(job.id);
     requireThat(current.run === job.run && current.request === job.request && current.conversation === job.conversation &&
       current.scope === job.scope && current.lastSequence === job.lastSequence && !current.archived && !current.stopping &&

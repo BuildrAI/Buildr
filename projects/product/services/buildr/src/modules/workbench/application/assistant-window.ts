@@ -77,6 +77,9 @@ export function assistantWindows(history?: {
 }) {
   const windows = new Map<Role, Window>();
   const local = countersByRole();
+  // Compare only successful native observations. Never persist account or directory identifiers.
+  type Identity = { account: string; directory: string; selection: string };
+  const observed = new Map<Role, Identity>();
   function emit(event: Metric) {
     if (!history) return count(local, event);
     try { history.recordMetric(event); }
@@ -100,13 +103,23 @@ export function assistantWindows(history?: {
     result(role: Role, compact: boolean) {
       emit({ kind: 'window', role, reason: compact ? 'budget' : 'refill', compact });
     },
-    record(role: Role, { model, tier, mode, native, lookup, image, failure, sessionCache, sessionWindow, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage) {
+    record(role: Role, { model, tier, mode, native, lookup, image, failure, sessionCache, sessionWindow, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage, identity?: Identity) {
+      let opening: Usage['opening'];
+      if (native && identity && !failure) {
+        const previous = observed.get(role);
+        if (native.opened) {
+          opening = !previous ? 'first' : previous.account !== identity.account ? 'account'
+            : previous.directory !== identity.directory ? 'directory'
+            : previous.selection !== identity.selection ? 'selection' : 'reopened';
+        }
+        observed.set(role, identity);
+      }
       const measured: NonNullable<Usage['timings']> = {};
       for (const key of stages) {
         const ms = timings?.[key];
         if (ms !== undefined && Number.isSafeInteger(ms) && ms >= 0) measured[key] = ms;
       }
-      emit({ kind: 'call', role, usage: { model, tier, mode, native, lookup, image, failure, ...(sessionCache !== undefined ? {sessionCache, sessionWindow} : {}), input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
+      emit({ kind: 'call', role, usage: { model, tier, mode, native, opening, lookup, image, failure, ...(sessionCache !== undefined ? {sessionCache, sessionWindow} : {}), input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
     },
     recent(
       role: Role,

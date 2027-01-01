@@ -296,6 +296,7 @@ export type Usage = {
   model?: string;
   tier?: string;
   mode?: 'resident' | 'isolated' | 'direct';
+  opening?: 'first' | 'directory' | 'account' | 'selection' | 'reopened';
   native?: { opened: boolean; compacted: boolean; afterCompaction: boolean };
   lookup?: boolean;
   image?: boolean;

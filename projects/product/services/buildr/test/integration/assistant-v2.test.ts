@@ -2439,3 +2439,86 @@ test('用量表按助手、模型和档位统计，保留缺报与原生压缩�
   assert.equal(report.recent[2]?.cached,0);
   assert.equal(report.recent[1]?.cached,undefined);
 });
+
+test('引用缺少 scopes 的任务回报并跨空间核对，两条回执只使用三个常驻原生会话', async t => {
+  const f = decisionFixture(t, 2);
+  const source = randomUUID();
+  f.store.recordMetric({ kind: 'clear', role: 'answer' });
+  const db = new DatabaseSync(path.join(f.root, 'assistant.sqlite'));
+  try {
+    db.prepare('INSERT INTO messages(id, body) VALUES (?, ?)').run(source, JSON.stringify({
+      id: source, at: Date.now(), role: 'assistant', goal: randomUUID(), task: randomUUID(), text: '核查建议',
+    }));
+  } finally { db.close(); }
+  const reads = new Map();
+  f.port.conversations = { read: async (_:string,id:string) => reads.get(id) } as unknown as AssistantPort['conversations'];
+  let target = f.scope;
+  f.port.generate = async r => r.prompt.includes('goal_review')
+    ? JSON.stringify({verdict:'deliver',retention:'keep',summary:'已核对',publish:'result'})
+    : JSON.stringify({actions:[{kind:'review',scope:target,goal:'',task:'',title:'菜单核查',expected:'说明菜单',taskTitle:'核查菜单',brief:'只读核查菜单并给出结论'}]});
+  const origins: string[] = [];
+  for (const scope of f.scopes) {
+    target = scope;
+    const id = randomUUID();
+    f.app.accept({...f.input, id, routing: undefined, scopes: [scope], replyTo:source});
+    await f.app.step();
+    origins.push(id);
+    for (const job of f.store.jobs()) if (!job.paused) { job.paused = true; f.store.save(job); }
+  }
+  for (const [i,scope] of f.scopes.entries()) {
+    const receipt = receiptFor({...f,scope}, i);
+    receipt.job.sources = [origins[i]!];
+    reads.set(receipt.view.id, receipt.view);
+    assert.ok(receipt.collect());
+  }
+  await f.app.step();
+  const keys = new Map<string, Set<string>>();
+  for (const r of f.stages) {
+    assert.ok(r.restricted?.keepWarm && r.restricted.visibility);
+    const role = r.prompt.includes('"source":"goal_review"') ? 'check' : r.restricted.role;
+    if (!keys.has(role)) keys.set(role,new Set());
+    keys.get(role)!.add(r.restricted.role + '/' + r.restricted.visibility);
+  }
+  assert.equal(f.stages.filter(r=>r.prompt.includes('"source":"goal_review"')).length,2);
+  assert.equal(f.stages.filter(r=>r.prompt.includes('"source":"review_result"')).length,2);
+  assert.equal(keys.size,3);
+  assert.equal(new Set([...keys.values()].flatMap(s=>[...s])).size,3);
+});
+
+test('目录排序不影响线程，移除可用空间后不能沿用原线程', async t => {
+  const f = decisionFixture(t,2);
+  for (let i=0;i<3;i++) {
+    if (i === 1) f.scopes.reverse();
+    if (i === 2) f.scopes.pop();
+    f.app.accept({...f.input,id:randomUUID(),mode:'chat'});
+    await f.app.step();
+  }
+  const [a,b,c] = f.stages.map(r=>r.restricted!.visibility);
+  assert.equal(a,b);
+  assert.notEqual(a,c);
+});
+
+test('新建线程的身份变化只记录原因，不持久化目录、账号和连接标识', t => {
+  const { root } = setup(t);
+  const store = assistantStore(() => root, 'answer');
+  const win = assistantWindows(store);
+  const identity = { account:'private-account', directory:'private-directory', selection:'private-route' };
+  const record = (opened = true) => win.record('answer', {
+    mode:'resident', native:{opened, compacted:false, afterCompaction:false},
+  }, {...identity});
+  record();
+  record(false);
+  record();
+  identity.directory += '2';
+  record();
+  identity.account += '2';
+  record();
+  identity.selection += '2';
+  record();
+  const reasons: unknown[] = [];
+  store.readMetrics(0,Date.now(),e=>{
+    assert.doesNotMatch(JSON.stringify(e),/private-/);
+    if (e.kind === 'call') reasons.push(e.usage.opening);
+  });
+  assert.deepEqual(reasons,['first',undefined,'reopened','directory','account','selection']);
+});

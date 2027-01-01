@@ -83,6 +83,7 @@ function detail(at: number, role: Role, u: Usage) {
     nativeReusedBytes,
     used: sessionWindow?.usedTokens,
     window: sessionWindow?.windowTokens,
+    opening: u.opening,
     opened: native?.opened,
     compacted: native?.compacted,
     afterCompaction: native?.afterCompaction,

@@ -25,6 +25,7 @@ export type AssistantPort = {
   onSubmit?: (run: string, claim: () => void) => void;
   subscribe?: AgentOperations['conversations']['subscribe'];
   instance?: string;
+  sessionDirectory?: readonly string[];
   onSteerSupport?: (available:boolean, budget:number) => void;
   onBatch?: (batch: Event[] | undefined) => void;
   onAudit?: (active: boolean) => void;
@@ -258,7 +259,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; lookup?:boolean; append?: number; checkpointId?:string; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
+  thread?: { recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; lookup?:boolean; append?: number; checkpointId?:string; incremental: boolean; receipt?: { goal: string; task: string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -268,7 +269,7 @@ export async function generate(
   port.onSteerSupport?.(route.steer && !thread?.lookup && !imageDataUrls?.length, modelBudget(model));
   const prompt = typeof compose === 'string' ? compose : compose(route.mode === 'restricted');
   const runId = crypto.randomUUID();
-  const recovery = thread?.incremental && thread.keepWarm && thread.recovery;
+  const recovery = thread?.incremental && thread.recovery;
   const stamp = (id: string) => createHash('sha256').update(id).digest('hex');
   const checkpoint = thread?.checkpointId ?? (recovery && recovery.current.length === 1 ? recovery.current[0]!.id : undefined);
   const replay = checkpoint ? {current:stamp(checkpoint), ...(thread?.append && {append:thread.append, repeatImages:thread.lookup})} : undefined;
@@ -285,9 +286,7 @@ export async function generate(
         .digest('hex')
         .slice(0, 32)
     : undefined;
-  // Only the native counters for this role. Isolated helpers cannot
-  // replace a long-lived session's reading.
-  const resident = thread?.keepWarm && route.mode === 'restricted';
+  const resident = !!port.instance && route.mode === 'restricted';
   let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = resident ? { sessionCache: null } : {};
   const started = performance.now();
   // A historical whole-goal review is a single bounded, tool-free turn.
@@ -295,24 +294,31 @@ export async function generate(
   const extendedDecision = role === 'decision' && metric === 'check' && !!thread?.receipt && thread.recheck === true;
   const timeoutMs = extendedDecision ? 240_000 : 90_000;
   const deadline = port.turnSignal?.(runId, timeoutMs);
+  const visibility = createHash('sha256').update(JSON.stringify([
+    metric === 'check' ? 'audit' : 'dialog', port.sessionDirectory,
+  ])).digest('hex');
   const measure = (failure?: typeof usage.failure) => {
     if (port.reusedTurn?.()) return;
     port.windows?.record(metric, {
       ...(failure ? {} : usage), failure, model: model.modelId, tier: pick.serviceTier ?? model.defaultServiceTier,
-      mode: resident ? 'resident' : route.mode === 'restricted' ? 'isolated' : 'direct',
+      mode: resident ? 'resident' : 'direct',
       lookup: !!thread?.append, image: !!imageDataUrls?.length,
       timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) },
-    });
+    }, resident ? {
+      account: JSON.stringify([model.accountId, model.accountIdentity]),
+      directory: visibility,
+      selection: JSON.stringify([route.connection, model.modelId, pick.serviceTier ?? model.defaultServiceTier, reasoningEffort]),
+    } : undefined);
   };
   const text = await requestGeneration(port, {
     ...(port.instance && route.mode === 'restricted'
       ? { restricted: {
           instance: port.instance, role: role === 'answer' ? 'answer' as const : 'decision' as const,
-          // A full snapshot still needs an explicit visibility boundary.
-          // Unscoped explanations cannot inherit another goal's history.
-          visibility: createHash('sha256').update(thread?.visibility ?? channel ?? runId).digest('hex'),
+          // The host directory belongs to the assistant. A turn's target, quoted
+          // report, files and lookup results can never select a different thread.
+          visibility,
           ...(extendedDecision && {extendedDecision: true}),
-          ...(thread?.keepWarm ? {keepWarm:true} : {}),
+          keepWarm: true,
           ...(replay ? {replay} : {}),
           // A self-contained receipt routing/confirmation turn carries no
           // reusable policy and must not displace the last planning header.

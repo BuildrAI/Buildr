@@ -90,7 +90,7 @@ export async function discuss(
     const background = reference
       ? `引用主聊（仅作背景）· ${reference.role === 'user' ? '用户' : '助手'}：\n${reference.text || reference.files.join('、')}\n\n本次问题：\n`
       : '';
-    const binding = await turnBinding(port, input.executor, input.text, !!(reference || previous || input.attachmentIds), scopes);
+    const binding = await turnBinding(port, input.executor, input.text, !!(reference || previous || input.attachmentIds));
     const selection = binding?.selection ?? input.executor;
     requireThat(!previous || goals.read(previous.id).revision === previous.revision, '讨论目标已变化。', 409);
     const question = background + input.text.trim();
@@ -118,7 +118,7 @@ export async function discuss(
     requireThat(!job.discussion?.handedOff && ['running','restored'].includes(job.phase) && !view.requests.length &&
       !view.pendingSend && job.run === view.run?.id && !view.retainedRuns?.length &&
       (view.run?.status === 'running' || view.run?.status === 'completed'), '请先核对原讨论的执行和待答事项。', 409);
-    const binding = await turnBinding(port, job.selection, input.text, true, scopes);
+    const binding = await turnBinding(port, job.selection, input.text, true);
     if (binding || view.run.status === 'running') {
       const next: Job = {...job, selection: binding?.selection ?? job.selection, binding: binding ?? job.binding,
         priorRequest: job.request, request: input.id, prompt: input.text, phase: 'queued', handoffRun: job.run,

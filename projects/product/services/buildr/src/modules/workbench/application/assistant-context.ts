@@ -39,22 +39,6 @@ const settings = ({ mode, routing, previousTasks, scopes, goal, goalRevision, ta
   executor,
 });
 // The Harness also partitions by assistant, account, role, model and effort.
-export function sessionScope(scopes: readonly string[], audit = false) {
-  return JSON.stringify([audit ? 'audit' : 'dialog', [...new Set(scopes)].sort()]);
-}
-
-export function residentDirectory(input: Input, directory: string[], names: Record<string,string>) {
-  const members = Object.keys(names);
-  return (input.routing || input.discussion) && members.length ? members : directory;
-}
-
-// A reference cannot expand the resident thread's authorization.
-export function sharedQuote(event: Event, source: Event | undefined, directory: string[]) {
-  const scopes = source?.input?.scopes ?? source?.scopes;
-  return !!event.reference && source?.role === event.reference.role && source.id === event.reference.id &&
-    source.visible !== false && !!scopes && sessionScope(scopes) === sessionScope(directory);
-}
-
 export function batchOf(inbox: Event[]) {
   const first = inbox[0]!.input!;
   const batch: Event[] = [];
@@ -435,19 +419,8 @@ export function context(
     const lastUser = rows.findLastIndex(row => row.role === 'user');
     data.recent = input.replyTo || hint ? [] : rows.slice(lastUser < 0 ? -1 : lastUser).slice(-4);
   }
-  const temporary = batch.some(e => e.input?.replyTo &&
-    !sharedQuote(e, store.events([e.input.replyTo])[0], directory));
-  // A pinned execution target narrows this turn's candidates. The assistant's
-  // authorized catalogue remains the partition for ordinary routed inputs.
-  const resident = residentDirectory(input,directory,names);
-  const keepWarm = !temporary && directory.every(id => resident.includes(id)) &&
-    (!focus || eligible((goal ?? goals.read(focus)).workspaceIds)) &&
-    (!input.previousTasks || input.previousTasks.every(id => roster.some(j => j.id === id && directory.includes(j.scope))));
-  const visibility = keepWarm ? sessionScope(resident) : JSON.stringify([
-    focus, directory, shared, input.task, input.previousTasks, input.mode, temporary ? input.id : null,
-  ]);
   return {
-    data, compact, stateRule, jobs, revisions, imageDataUrls, focus, visibility, keepWarm,
+    data, compact, stateRule, jobs, revisions, imageDataUrls, focus,
     channel: JSON.stringify([focus, input.scopes]),
   };
 }

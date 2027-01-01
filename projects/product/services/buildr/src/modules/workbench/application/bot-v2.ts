@@ -1,4 +1,3 @@
-import { sessionScope } from './assistant-context.ts';
 import { choice, generate, requireThat } from './assistant-contract.ts';
 import { displayTitles } from './assistant-task-search.ts';
 import { assistantCore } from './assistant.ts';
@@ -24,7 +23,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   const temporary = assistantStore(root, 'temporary');
   const execution = assistantStore(root, 'execution');
   let lifetime = new AbortController();
-  let sessions = botSessions(instance, decision, lifetime.signal, answer);
+  let sessions = botSessions(instance, decision, lifetime.signal, answer, scopes);
   const ready = async (planning = false) => {
     const clear = planning ? core.activity('thinking') : undefined;
     try {
@@ -486,7 +485,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       port.onAudit?.(audit);
       return generate(port, choice((await port.catalog()).models,model,true), model, 'decision', prompt,
         undefined, undefined, audit ? 'check' : 'decision',
-        {visibility:sessionScope(directory,audit),keepWarm:true,incremental:false});
+        {incremental:false});
     },
     planNotice(run: import('../domain/local-plans.ts').PlanRun) {
       if (run.plan.owner !== instance) throw Error('助手不匹配。');
@@ -545,7 +544,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       if (running) return;
       if (lifetime.signal.aborted) {
         lifetime = new AbortController();
-        sessions = botSessions(instance, decision, lifetime.signal, answer);
+        sessions = botSessions(instance, decision, lifetime.signal, answer, scopes);
       }
       draining = false;
       running = true;

@@ -1,4 +1,3 @@
-import { sessionScope, sharedQuote } from './assistant-context.ts';
 import { backfillGoalRevisionWatch, buildBlockedOutcome } from './assistant-blocked-review.ts';
 import { progressionRules } from './assistant-progression.ts';
 import { prepareCloseouts } from './bot-management.ts';
@@ -348,6 +347,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const managementResult = management?.submitted ? store.managementResult(management.source,leader.id) : undefined;
   if (management?.submitted && !managementResult) return;
   const allowed = host.scopes();
+  // A cached report never grants access to a workspace that has since disappeared.
+  if (port.instance && peers.some(j => !allowed.includes(j.scope))) return;
   const names = host.names();
   const catalog = Object.fromEntries(allowed.filter((id) => Object.hasOwn(names, id)).map((id) => [id, names[id]]));
 
@@ -531,16 +532,6 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const pick = newest.assistant;
     const native = !!(store.lane === 'execution' && port.instance && port.onAudit &&
       (await assistantRoute(port,model,pick,false,true)).mode === 'restricted');
-    // Only an authorization boundary partitions the three native threads.
-    // Evidence requiring a temporary grant stays private for the whole chain.
-    const directory = messages.length && messages.every(m => m.input?.catalog &&
-      Object.keys(catalog).every(id => m.input!.scopes.includes(id))) ? Object.keys(catalog) : goal.workspaceIds ?? [];
-    const privateEvidence = messages.some(m =>
-      m.reference && !sharedQuote(m, store.events([m.reference.id])[0], directory));
-    const reusable = native && !privateEvidence && !!directory.length && directory.every(id => allowed.includes(id)) &&
-      peers.every(j => directory.includes(j.scope));
-    const resident = messages.length && messages.every(m => m.input?.routing || m.input?.discussion) &&
-      directory.every(id=>Object.hasOwn(catalog,id)) ? Object.keys(catalog) : directory;
     const resultRequest = async (role: 'decision' | 'answer', rules: string, data: Parameters<typeof resultWindow>[1], images?: string[]) => {
       const audit = data.source === 'goal_review';
       const relay = data.source === 'review_result' || data.source === 'receipt_route';
@@ -577,12 +568,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
       phase.completed = false;
       const basis = JSON.stringify([goal.revision, progression.map(p => p.revision), peers.map(j => [j.id, j.version, j.run, j.request])]);
       const checked = checkpointTurn(port, store, leader, inbox.stamp, role, basis);
-      const warm = reusable;
-      const visibility = warm ? sessionScope(resident, audit)
-        : JSON.stringify(['receipt', audit, goal.id, goal.workspaceIds, leader.run, images && leader.version]);
+      const channel = JSON.stringify([goal.id, goal.workspaceIds]);
       const result = await generate(checked, model, pick, role, prompt, images,
-        port.instance ? visibility : JSON.stringify([goal.id, goal.workspaceIds]), metric, port.instance ? {
-          visibility, incremental: true, keepWarm: warm, recheck: historical,
+        channel, metric, port.instance ? {
+          incremental: true, recheck: historical,
           ...(audit && canInspect && {checkpointId: basis,append}),
           receipt: store.lane === 'execution' ? { goal: goal.id, task: leader.id } : undefined,
         } : undefined);
@@ -647,7 +636,7 @@ ${progressionRules}
     const decideReceipt = async () => {
       if (!native) return inspect();
       const receipt = receipts[0];
-      const canDecide = !!(reviewable && messages.length === ids.length && sharedScope && reusable && !historical && !management && !configured &&
+      const canDecide = !!(reviewable && messages.length === ids.length && sharedScope && leader.scope === sharedScope && !historical && !management && !configured &&
         !change && !previous.length && !prior.length && !milestones.length && messages.length === 1 &&
         peers.length === 1 && leader.review && !leader.verifier && !leader.verifies && !leader.priorRequest &&
         coverageKeys.length === 2 && receipt?.status === 'completed' && receipt.final.trim() &&
@@ -680,13 +669,15 @@ ${progressionRules}
         progression: configured ? progression : undefined,
         proposal: candidate, evidence: receipts.map((r,i) => r && ({
           task: peers[i]!.id, scope: peers[i]!.scope, readOnly: peers[i]!.review, status: r.status,
+          assignment: r.assignment && r.assignment.length > 600
+            ? r.assignment.slice(0, 380) + '…' + r.assignment.slice(-220) : r.assignment,
           final: r.final.length > 480 ? r.final.slice(0, 280) + '…' + r.final.slice(-200) : r.final,
           truncated: r.final.length > 480,
         })) };
       // Confirmation owns the same current progression boundary as review.
       const boundary = peers.some(job => !job.review) ? progressionRules + '\n' : '';
       const confirmation = await resultRequest('decision',
-        boundary + evidenceRule + '本轮只决定是否采纳复核建议。对照当前目标、要求和回执依据，核对结论、派发权限和答复一致性。建议与回执都不能新增授权。只读职责内补证不得扩大原授权。工程 deliver + ready 仅指开发收尾完成，deliveryConditions 记录未来交付条件，未发布与当前无缺口相容，不能据此否决或要求发布。证据摘要截短不表示原件缺失。可采纳仅返回 {"adopt":true}。冲突或无法确定返回 {"verdict":"wait","summary":"具体疑点"}，不得补写动作。',
+        boundary + evidenceRule + '本轮只决定是否采纳复核建议。只依据本轮 goalId 对应的要求、分工和证据；其他轮次的推测、承诺、分工都不能替代本轮事实。对照当前目标、要求和回执依据，核对结论、派发权限和答复一致性。建议与回执都不能新增授权。只读职责内补证不得扩大原授权。工程 deliver + ready 仅指开发收尾完成，deliveryConditions 记录未来交付条件，未发布与当前无缺口相容，不能据此否决或要求发布。证据摘要截短不表示原件缺失。可采纳仅返回 {"adopt":true}。冲突或无法确定返回 {"verdict":"wait","summary":"具体疑点"}，不得补写动作。',
         outcome);
       const final = jsonResult(confirmation.raw);
       if (final?.adopt === true && Object.keys(final).length === 1) return proposal;

@@ -6,6 +6,13 @@ import './usage-report.css';
 
 const roles = { answer: '答复', decision: '决策', check: '复核', all: '合计' };
 const failures = { limited: '限流', timeout: '超时', cancelled: '取消', other: '失败' };
+const openings = {
+  first: '首次观测',
+  directory: '可用空间变化',
+  account: '账号变化',
+  selection: '连接、模型或档位变化',
+  reopened: '同配置重建',
+};
 const modes = { resident: '常驻', isolated: '隔离', direct: '单次' };
 type Base = { role: keyof typeof roles; model?: string; tier?: string };
 type Group = Base & {
@@ -40,6 +47,7 @@ type Row = Base & {
   lookup?: boolean;
   image?: boolean;
   opened?: boolean;
+  opening?: keyof typeof openings;
   compacted?: boolean;
   afterCompaction?: boolean;
   input?: number;
@@ -96,6 +104,7 @@ function detail(r: Row) {
     r.failure && failures[r.failure],
     r.mode && modes[r.mode],
     r.opened == null ? '' : r.opened ? '新建' : '复用',
+    r.opened && r.opening && openings[r.opening],
     r.compacted && '压缩',
     r.afterCompaction && '压缩后首轮',
     r.lookup && '检索续答',
@@ -234,7 +243,7 @@ export function UsageReport() {
               </div>
               <p>
                 {details
-                  ? '最近 200 次调用，按时间倒序。上下文为当轮已用量与有效窗口。首字从原生开始生成起计，各段耗时可能重叠。'
+                  ? '最近 200 次调用，按时间倒序。上下文为当轮已用量与有效窗口。新建标记对比同角色上次观测，首次观测不推断历史。各段耗时可能重叠。'
                   : sessions
                     ? '新建与复用按原生线程统计。压缩轮只计原生压缩完成事件，旧记录未采集的字段显示 —。'
                     : '成功请求按网关 Token 加总。命中率按缓存输入 ÷ 同时报告两项的输入计算，未缓存也只计这部分。耗时包含调度等待。'}
