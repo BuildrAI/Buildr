@@ -1,5 +1,15 @@
 import { executionSessionKey } from './execution-session-pull-requests.ts';
 
+const deliveryStates = {
+  ready: { label: '待交付', hint: 'ready' },
+  keep: { label: '保留现场', hint: '目标已保留，不再自动推进或归档。保留不代表已完成。' },
+  idle: { label: '已交付', hint: '目标已交付，尚未标记为已完成。' },
+} as const;
+
+export function deliveryPresentation(task: { status: string; delivery?: keyof typeof deliveryStates; attention?: unknown }) {
+  return task.status === 'active' && !task.attention && task.delivery ? deliveryStates[task.delivery] : undefined;
+}
+
 export const DEFAULT_VISIBLE_MATERIALS = 3;
 export const EXPECTED_INLINE_MAX_CHARS = 160;
 export const EXPECTED_INLINE_MAX_LINES = 3;

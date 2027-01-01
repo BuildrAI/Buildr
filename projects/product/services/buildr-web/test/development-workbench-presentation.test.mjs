@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_VISIBLE_MATERIALS,
+  deliveryPresentation,
   formatLocalMaterialMeta,
   hasActiveSessionPullRequest,
   normalizeTextForDedup,
@@ -138,4 +139,21 @@ test('prepareWorkbenchMarkdown keeps intentional plain line breaks while preserv
   assert.equal(lines[3], '2. 改费提交后进入 `PENDING`。');
   assert.equal(lines[6], 'const first = 1;');
   assert.equal(lines[7], 'const second = 2;');
+});
+
+test('goal delivery labels and hints distinguish retention from pending and past delivery', () => {
+  const active = { status: 'active' };
+  const keep = deliveryPresentation({ ...active, delivery: 'keep' });
+  assert.equal(keep.label, '保留现场');
+  assert.match(keep.hint, /保留/);
+  assert.doesNotMatch(keep.hint, /待交付|已交付/);
+  assert.deepEqual(deliveryPresentation({ ...active, delivery: 'ready' }), { label: '待交付', hint: 'ready' });
+  const idle = deliveryPresentation({ ...active, delivery: 'idle' });
+  assert.equal(idle.label, '已交付');
+  assert.match(idle.hint, /已交付/);
+  assert.equal(deliveryPresentation(active), undefined);
+  assert.equal(deliveryPresentation({ ...active, attention: { kind: 'decision' }, delivery: 'keep' }), undefined);
+  for (const status of ['todo', 'completed', 'abandoned']) {
+    assert.equal(deliveryPresentation({ status, delivery: 'ready' }), undefined);
+  }
 });

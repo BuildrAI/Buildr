@@ -1,3 +1,4 @@
+import { deliveryPresentation } from '../development-workbench-presentation';
 import { DeliveryHelp, DeliveryHint } from './DeliveryHelp';
 import { InlineSearch, useSearchDelay, useVisibleTab } from './InlineSearch';
 import { goalQuery, type GoalSearch, type GoalStatusFilter } from './search-state';
@@ -7,7 +8,7 @@ import { blockedReview, goalJobs, goalReviewStatus } from './assistant-view-stat
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
 import { useEffect, useState } from 'react';
-import { Alert, Button, Empty, Popconfirm, Popover, Skeleton, Tabs, Modal } from 'antd';
+import { Alert, Button, Empty, Popconfirm, Popover, Skeleton, Tabs, Modal, Tooltip } from 'antd';
 import {
   ArrowLeftOutlined,
   RightOutlined,
@@ -43,8 +44,11 @@ function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
       <span className="workbench-attention-label decision" title={review.detail}>{review.label}</span>
     </div>;
   }
-  if (task.delivery) return <DeliveryHint><div tabIndex={0}><WorkStatus task={task} /></div></DeliveryHint>;
-  return <WorkStatus task={task} />;
+  const delivery = deliveryPresentation(task);
+  if (!delivery) return <WorkStatus task={task} />;
+  const badge = <div tabIndex={0}><WorkStatus task={task} /></div>;
+  return delivery.hint === 'ready' ? <DeliveryHint>{badge}</DeliveryHint>
+    : <Tooltip title={delivery.hint} trigger={['hover', 'focus']}>{badge}</Tooltip>;
 }
 
 type Props = {

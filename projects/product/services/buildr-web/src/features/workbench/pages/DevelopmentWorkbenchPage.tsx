@@ -23,6 +23,7 @@ import '../workbench.css';
 import { WorkDetailMenu } from '../components/WorkDetailMenu';
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import {
+  deliveryPresentation,
   orderExecutionSessions,
   shouldCollapseExpectedByDefault,
   shouldShowNextStep,
@@ -104,7 +105,7 @@ export const isWaiting = (task: Pick<WorkSummary, 'status' | 'attention'>) =>
 const taskStatus = (task: Pick<WorkSummary, 'status' | 'attention'>): ManualStatus =>
   task.status === 'active' && task.attention ? task.attention.kind : task.status;
 export const statusLabel = (task: Pick<WorkSummary, 'status' | 'attention' | 'delivery'>) =>
-  task.status === 'active' && task.delivery === 'ready' ? '待交付' :
+  deliveryPresentation(task)?.label ??
   manualStatuses.find(({ value }) => value === taskStatus(task))?.label ?? task.status;
 export const canEdit = (task: Pick<WorkSummary, 'status'>) => task.status === 'todo' || task.status === 'active';
 const errorText = (error: unknown) => error instanceof Error ? error.message : '工作台请求失败。';
