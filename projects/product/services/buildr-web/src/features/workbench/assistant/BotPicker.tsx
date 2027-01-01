@@ -208,6 +208,7 @@ export function BotPicker({
   const [pending,setPending] = useState<string[]>([]);
   const { order, reorder, disclosure, discussions, setDiscussions, ids, setIds, blocked, dots, observe, reading } = useContext(DirectoryContext)!;
   const rowsId = useId();
+  const rowsRef = useRef<HTMLDivElement>(null);
   const group = grouped && !compact ? disclosure('assistants') : undefined;
   const collapsed = group?.expanded === false;
   const { message } = App.useApp();
@@ -297,6 +298,28 @@ export function BotPicker({
     enter(next);
   }
   const [drag, setDrag] = useState<{source: string; target?: string}>();
+  const [overflowEdge, setOverflowEdge] = useState({ top: false, bottom: false });
+  const syncOverflow = useCallback(() => {
+    const el = rowsRef.current;
+    if (!el || collapsed) {
+      setOverflowEdge(prev => (prev.top || prev.bottom ? { top: false, bottom: false } : prev));
+      return;
+    }
+    const top = el.scrollTop > 2;
+    const bottom = el.scrollHeight - el.clientHeight - el.scrollTop > 2;
+    setOverflowEdge(prev => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
+  }, [collapsed]);
+  useEffect(() => {
+    if (compact) return;
+    const el = rowsRef.current;
+    if (!el) return;
+    syncOverflow();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncOverflow);
+    ro.observe(el);
+    for (const child of el.children) ro.observe(child);
+    return () => ro.disconnect();
+  }, [compact, syncOverflow, ids.length, id]);
   const visible = orderedBots([...ids, id].filter(validInstance), order);
   const canDrag = loaded && !busy && !blocked && visible.length > 1;
   const rows = visible.map(key => ({
@@ -348,7 +371,16 @@ export function BotPicker({
           onClick={() => edit('')}
         />
       </div>
-      <div className="bot-directory-rows" id={rowsId} inert={collapsed} aria-hidden={collapsed}>
+      <div
+        ref={rowsRef}
+        className="bot-directory-rows"
+        id={rowsId}
+        inert={collapsed}
+        aria-hidden={collapsed}
+        data-overflow-top={overflowEdge.top || undefined}
+        data-overflow-bottom={overflowEdge.bottom || undefined}
+        onScroll={syncOverflow}
+      >
         {loaded && !rows.length && <Button type="link" disabled={blocked||busy} onClick={()=>edit('')}>创建助手</Button>}
         {pending.map(id=><DeleteAssistant key={id} id={id} resume name={botLabel(id)} retire={item=>{retire(item);refresh(n=>n+1);}}/>)}
         {rows.map(({ key, title, since }) => {

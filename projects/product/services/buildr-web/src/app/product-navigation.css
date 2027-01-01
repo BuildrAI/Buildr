@@ -346,18 +346,23 @@
 }
 .ac-product-navigation .ac-history-body { scrollbar-width: none; }
 .ac-product-navigation .ac-history-body::-webkit-scrollbar { display: none; }
-/* Keep bottom breathing room and subtle scroll-edge hints when sidebar lists overflow. */
+/* Keep bottom breathing room, visible thin scrollbar and subtle fade hints when sidebar lists overflow. */
 .ac-product-navigation .bot-directory-rows,
 .ac-product-navigation .ac-history-body[data-split] .ac-history-items {
   padding-bottom: 10px;
   scroll-padding-bottom: 10px;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--soft-muted) 28%, transparent) transparent;
-  background:
-    linear-gradient(var(--nav-bg, var(--soft-sidebar)) 30%, transparent) center top / 100% 24px no-repeat local,
-    linear-gradient(transparent, var(--nav-bg, var(--soft-sidebar)) 70%) center bottom / 100% 24px no-repeat local,
-    radial-gradient(farthest-side at 50% 0, color-mix(in srgb, var(--soft-ink) 9%, transparent), transparent) center top / 100% 8px no-repeat scroll,
-    radial-gradient(farthest-side at 50% 100%, color-mix(in srgb, var(--soft-ink) 12%, transparent), transparent) center bottom / 100% 10px no-repeat scroll;
+}
+.ac-product-navigation .bot-directory-rows[data-overflow-bottom]:not([data-overflow-top]) {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
+}
+.ac-product-navigation .bot-directory-rows[data-overflow-top]:not([data-overflow-bottom]) {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
+}
+.ac-product-navigation .bot-directory-rows[data-overflow-top][data-overflow-bottom] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 28px), transparent 100%);
 }
 .ac-product-navigation .bot-directory-rows::-webkit-scrollbar,
 .ac-product-navigation .ac-history-body[data-split] .ac-history-items::-webkit-scrollbar {
@@ -365,12 +370,19 @@
 }
 .ac-product-navigation .bot-directory-rows::-webkit-scrollbar-thumb,
 .ac-product-navigation .ac-history-body[data-split] .ac-history-items::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--soft-muted) 28%, transparent);
+  background: color-mix(in srgb, var(--soft-muted) 36%, transparent);
   border-radius: 999px;
 }
 .ac-product-navigation .bot-directory-rows::-webkit-scrollbar-track,
 .ac-product-navigation .ac-history-body[data-split] .ac-history-items::-webkit-scrollbar-track {
   background: transparent;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .ac-product-navigation .bot-directory-rows,
+  .ac-product-navigation .ac-history-body[data-split] .ac-history-items {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--soft-muted) 36%, transparent) transparent;
+  }
 }
 .ac-product-navigation .bot-directory { background: inherit; }
 .ac-product-navigation .bot-directory-rows[aria-hidden=true] { height: 0; visibility: hidden; opacity: 0; }
