@@ -16,6 +16,13 @@ export function turnSnapshot(prompt: string, prefix: number | undefined, anchor?
       result.next.completed = undefined;
     }
   }
+  // Advance only a versioned evidence chain. Legacy one-shot lookups
+  // continue to consume their checkpoint without making it reusable.
+  if (replay?.evidence && replay.append && replay.previous && replay.current!==replay.previous &&
+      /^[a-f0-9]{64}$/.test(replay.current) && /^[a-f0-9]{64}$/.test(replay.previous)) {
+    result.next ??= {blocks:[],policy:0,turns:(anchor?.turns ?? 0)+1};
+    result.next.completed=replay.current;
+  }
   const directory = replay?.directory;
   // Retain only confirmed fingerprints and only inside this physical thread.
   if (result.next && !result.next.evidence) result.next.evidence = anchor?.evidence;
@@ -58,9 +65,9 @@ function contentSnapshot(prompt: string, prefix: number | undefined, anchor?: Th
   // A tool continuation is valid only on the exact preceding completed turn.
   // A restart, compaction or interleaved receipt requires the full snapshot.
   const offset = replay?.append;
-  if (offset !== undefined && anchor?.completed && anchor.completed === replay?.current &&
+  if (offset !== undefined && anchor?.completed && anchor.completed === (replay?.evidence && replay.previous ? replay.previous : replay?.current) &&
       Number.isSafeInteger(offset) && offset > 2 && offset < prompt.length && prompt.slice(offset-2,offset) === '\n\n') {
-    return { prompt: prompt.slice(offset), saved: Buffer.byteLength(prompt.slice(0,offset)), omitImages: replay.repeatImages === true,
+    return { prompt: prompt.slice(offset), saved: Buffer.byteLength(prompt.slice(0,offset)), omitImages: replay?.repeatImages === true,
       next: { ...anchor, turns: anchor.turns + 1 } };
   }
   // A self-contained interleaved turn never skips input. Keep the verified
@@ -148,6 +155,8 @@ function appendEvidence(result: Snapshot, anchor?: ThreadAnchor,full=false) {
   let data;
   try { data = JSON.parse(body); } catch { return; }
   if (!data?.goalId || !['goal_review','review_result','goal_report','reply_recovery','delivery_review'].includes(data.source)) return;
+  // Local aliases can change their meaning between two reviews.
+  const identity = data.source==='delivery_review' && data.idMap ? [data.goalId,data.idMap] : data.goalId;
   const prior = anchor?.evidence;
   const next = new Map(prior);
   const hash = (text:string) => createHash('sha256').update(text).digest('hex');
@@ -155,7 +164,7 @@ function appendEvidence(result: Snapshot, anchor?: ThreadAnchor,full=false) {
   // A quote is evidence, not a current instruction. Never replace the
   // user's own words, ordering, withdrawals, live authority or acceptance.
   const versioned = (slot: string, id: string, value: string) => {
-    const key = hash(JSON.stringify([data.goalId, slot, id]));
+    const key = hash(JSON.stringify([identity, slot, id]));
     const version = hash(JSON.stringify([key,value])).slice(0,24);
     next.delete(key);
     next.set(key,version);
@@ -196,7 +205,7 @@ function appendEvidence(result: Snapshot, anchor?: ThreadAnchor,full=false) {
       const task = row.task ?? row.id;
       const run = row.run ?? row.receipt?.run;
       if (!task || !run) return row;
-      const key = hash(JSON.stringify([data.goalId, field, task, run]));
+      const key = hash(JSON.stringify([identity, field, task, run]));
       // Keep all live permissions, phases and task metadata. Only unchanged
       // evidence is referenceable. Text changes invalidate the whole row.
       const value = field === 'tasks' ? row.receipt : row;
@@ -237,9 +246,9 @@ export function turnSections(prompt:string, images:number) {
     if (row.workspaceDirectory) {stats.directory += size;continue;}
     for (const [key,value] of Object.entries(row)) {
       const field = ['final','summary','answers','materialLinks'].includes(key) ? 'tasks' : key==='recent' ? 'history' : key==='tasks'||key==='receipts'||key==='evidence' ? 'tasks'
-        : key==='previousReceipts' ? 'previousReceipts'
+        : key==='previousReceipts'||(row.source==='delivery_review' && key==='history') ? 'previousReceipts'
         : key==='proposal' ? 'proposal' : key==='lookupResults'||key==='originalReceipt'||key==='artifact' ? 'lookup'
-        : ['current','original','requirements','instructions','progression','expected','question','direct','interventions','attention'].includes(key) ? 'current' : 'other';
+        : ['current','progress','original','requirements','instructions','progression','expected','question','direct','interventions','attention'].includes(key) ? 'current' : 'other';
       stats[field] += Buffer.byteLength(JSON.stringify(value));
     }
   }

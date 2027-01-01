@@ -634,3 +634,29 @@ test('目标线程不混入主聊、限制闲置目标数量，历史窗口单�
   }
   assert.deepEqual(history,[0,0,103,0,0,0]);
 });
+
+test('连续补读只沿紧邻检查点增量发送，交错和重建恢复所有已读资料',()=>{
+  const a='a'.repeat(64),b='b'.repeat(64),c='c'.repeat(64);
+  const base='用户更正不能丢失';
+  const first=turnSnapshot(base,0,undefined,{evidence:true,current:a});
+  const one=base+'\n\n补读一';
+  const two=one+'\n\n补读二';
+  const next=turnSnapshot(one,0,first.next,{evidence:true,current:b,previous:a,append:base.length+2,repeatImages:true});
+  assert.equal(next.prompt,'补读一');
+  const read=(anchor?:typeof first.next)=>turnSnapshot(two,0,anchor,{evidence:true,current:c,previous:b,append:one.length+2,repeatImages:true});
+  const done=read(next.next);
+  assert.equal(done.prompt,'补读二');
+  for(const anchor of [first.next,undefined,done.next])assert.equal(read(anchor).prompt,two);
+  const cold=turnSnapshot(one,0,undefined,{evidence:true,current:b,previous:a,append:base.length+2,repeatImages:true});
+  assert.equal(cold.prompt,one);
+  assert.equal(read(cold.next).prompt,'补读二');
+});
+
+test('目标相同但短编号映射变化时也恢复原证据',()=>{
+  const snapshot=(id:string,anchor?:ReturnType<typeof turnSnapshot>['next'])=>turnSnapshot(
+    JSON.stringify({source:'delivery_review',goalId:'g',idMap:{'@0':id},
+      tasks:[{task:'@0',run:'r',receipt:{final:'不发布'.repeat(128)}}]}),0,anchor,{evidence:true,current:'a'.repeat(64)});
+  const first=snapshot('one');
+  assert.match(snapshot('one',first.next).prompt,/evidenceRef/);
+  assert.ok(snapshot('two',first.next).prompt.includes('不发布'));
+});

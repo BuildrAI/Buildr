@@ -284,7 +284,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { consumed?: Event[]; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; fullEvidence?: boolean; lookup?:boolean; append?: number; checkpointId?:string; incremental: boolean; receipt?: { goal: string; task: string; run?:string } },
+  thread?: { consumed?: Event[]; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; fullEvidence?: boolean; lookup?:boolean; append?: number; checkpointId?:string; previousCheckpoint?:string; incremental: boolean; receipt?: { goal: string; task: string; run?:string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -300,6 +300,7 @@ export async function generate(
   const start = prompt.indexOf('\n\n{"recent":[');
   const replay = checkpoint ? {
     current: stamp(checkpoint),
+    ...(thread?.previousCheckpoint && {previous:stamp(thread.previousCheckpoint)}),
     // Current inputs are already present in the live tail. Only acknowledge
     // their exact public form after this turn succeeds on this native thread.
     consumed: thread?.consumed?.map(event => createHash('sha256')
