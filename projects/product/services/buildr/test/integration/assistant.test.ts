@@ -6471,7 +6471,7 @@ for(const mode of ['relay','changed'] as const) test('答复连接中断后独�
   assert.equal(calls.length,1);
 });
 
-for(const mode of ['match','wrong','changed','write','hold','chain','ready','gap','defer','race','reread','bad-index'] as const)
+for(const mode of ['match','wrong','changed','write','hold','chain','ready','split-commit','gap','defer','race','reread','bad-index'] as const)
 test('历史阻塞答复单独核对 '+mode,async t=>{
   const {app,input,steps,controls,views,calls,root,goals,prompts}=fixture(t);
   const source=input();
@@ -6518,16 +6518,35 @@ test('历史阻塞答复单独核对 '+mode,async t=>{
   await assert.rejects(app.control(op));
   await steps(5);
   const success=!['wrong','hold','changed'].includes(mode);
-  if(['ready','gap','defer','race','reread','bad-index'].includes(mode)){
+  if(['ready','split-commit','gap','defer','race','reread','bad-index'].includes(mode)){
     const candidate=app.view().jobs.find(j=>j.id===id)!;
     assert.equal(candidate.deliveryReviewRevision,revision);
+    if(mode==='split-commit'){
+      const save=goals.reviewedDelivery;
+      goals.reviewedDelivery=(...args)=>{
+        save(...args);
+        throw Error('interrupted after goal commit');
+      };
+    }
     const check={id,version:candidate.version,action:'assessDelivery' as const,goalRevision:revision};
     await app.control(check);
     await assert.rejects(app.control(check));
     await steps(5);
   }
-  const ready=['ready','chain','reread'].includes(mode);
+  const ready=['ready','chain','reread','split-commit'].includes(mode);
+  if(mode==='split-commit'){
+    assert.equal(reviews,1);
+    assert.equal(db.get(id).closedRevision,revision+1);
+    assert.equal(db.get(id).delivery,'ready');
+  }
   if(mode==='reread')assert.equal(reviews,2);
+  if(mode==='defer' || mode==='ready'){
+    const cp=db.get(id).reviewCheckpoint!;
+    assert.equal(cp.verdict,mode==='ready'?'ready':'hold');
+    assert.deepEqual(cp.evidence?.tasks,[[id,original.run]]);
+    assert.equal(cp.revision,revision);
+    assert.ok(mode==='ready'?cp.coverage.length:cp.summary.includes('附件'));
+  }
   assert.equal(goals.read(goal).delivery==='ready',ready,db.get(id).detail);
   const result=db.get(id);
   assert.equal(result.phase,success?'delivered':'blocked',result.detail);
@@ -6537,4 +6556,29 @@ test('历史阻塞答复单独核对 '+mode,async t=>{
   assert.equal(db.reportHistory(goal,[id]).length,Number(success));
   if(mode==='match')assert.equal(result.lastReport?.messageId,'answer:'+request.id);
   assert.equal(goals.read(goal).revision,revision+Number(ready || mode==='changed'||mode==='race'));
+});
+
+test('跨任务 129 条历史回报保留较早唯一记录，普通列表与目标范围隔离',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {root}=fixture(t);
+  const store=assistantStore(()=>root,'execution');
+  store.recordMetric({kind:'clear',role:'check'});
+  const db=new DatabaseSync(path.join(root,'assistant.sqlite'));
+  try {
+    db.exec('BEGIN');
+    for(let i=0;i<130;i++){
+      const task=i?'later':'first', run=String(i), goal=i===129?'other':'goal';
+      db.prepare('INSERT INTO messages(id,body) VALUES (?,?)').run(run,JSON.stringify({id:run,goal,role:'assistant',text:run}));
+      db.prepare('INSERT INTO assistant_receipts VALUES (?,?,?,?)').run(task,'c',run,JSON.stringify({task,goal,run}));
+      db.prepare('INSERT INTO assistant_reports VALUES (?,?,?,?)').run(task,'c',run,run);
+    }
+    db.exec('COMMIT');
+  }finally{db.close();}
+  const ids=['first','later'];
+  assert.equal(store.receipts(ids).length,32);
+  for(const rows of [store.reportHistory('goal',ids),store.receipts(ids,{goal:'goal'})]){
+    assert.equal(rows.length,129);
+    assert.equal(rows.at(-1)?.task,'first');
+    assert.equal(rows[0]?.run,'128');
+  }
 });

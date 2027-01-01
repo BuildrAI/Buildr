@@ -284,7 +284,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { consumed?: Event[]; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; fullEvidence?: boolean; lookup?:boolean; append?: number; checkpointId?:string; previousCheckpoint?:string; incremental: boolean; receipt?: { goal: string; task: string; run?:string } },
+  thread?: { consumed?: Event[]; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; remaining?:number; fullEvidence?: boolean; lookup?:boolean; append?: number; checkpointId?:string; previousCheckpoint?:string; incremental: boolean; receipt?: { goal: string; task: string; run?:string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -329,7 +329,7 @@ export async function generate(
   const timeoutMs = extendedDecision ? 240_000 : 90_000;
   // Let the restricted turn report its terminal interrupt before the
   // transport deadline. A client-side abort alone proves no such thing.
-  const boundedMs = timeoutMs + (resident && thread?.receipt && metric === 'check' ? 5000 : 0);
+  const boundedMs = Math.min(thread?.remaining ?? Infinity,timeoutMs + (resident && thread?.receipt && metric === 'check' ? 5000 : 0));
   const deadline = port.turnSignal?.(runId, boundedMs) ?? AbortSignal.timeout(boundedMs);
   // A directory is mutable input, never a native thread or cache identity.
   const visibility = stamp('assistant-session-v2:' + metric);

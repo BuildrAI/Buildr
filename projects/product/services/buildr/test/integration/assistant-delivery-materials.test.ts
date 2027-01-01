@@ -45,7 +45,15 @@ function fixture() {
   const reports = [{ task: 'review', run: 'y', message: { id: 'q', text: reference.text } }];
   const evidence = { original, tasks, progress: reference.text, history };
   const make = () =>
-    deliveryMaterials(evidence, prior, reports, { s: { name: '本地' }, a: null, b: { name: '无关' } }, ['s', 'a']);
+    deliveryMaterials(
+      evidence,
+      prior,
+      reports,
+      { s: { name: '本地' }, a: null, b: { name: '无关' } },
+      ['s', 'a'],
+      100000,
+      4000,
+    );
   return { make, evidence, prior, reference, reports };
 }
 const data = (prompt: string) =>
@@ -80,14 +88,29 @@ test('补读保留完整分工、回报和附件，重复、越界及混合操�
   const { make, evidence, prior } = fixture();
   const p = make();
   const a = p.next({ read: ['a0', 'r1'] });
-  assert.equal(data(a.prompt).originalReceipt.a0.assignment, prior[0]!.assignment);
+  assert.equal(
+    data(p.first).history[0].assignment.preview + data(a.prompt).originalReceipt.a0.suffix,
+    prior[0]!.assignment,
+  );
   assert.equal(data(a.prompt).originalReceipt.r1.final, evidence.tasks[1]!.receipt.final);
   const b = p.next({ read: [0] });
   assert.ok(b.prompt.startsWith(a.prompt + '\n\n'));
-  assert.deepEqual(data(b.prompt).originalReceipt.h0, { final: prior[0]!.final, files: prior[0]!.files });
+  const { preview, end } = data(p.first).history[0].outcome;
+  assert.deepEqual(data(b.prompt).originalReceipt.h0, {
+    middle: prior[0]!.final.slice(preview.length, -end.length),
+    files: prior[0]!.files,
+  });
+  assert.equal(preview + data(b.prompt).originalReceipt.h0.middle + end, prior[0]!.final);
   const full = data(p.next({ readReview: 'full' }).prompt);
-  assert.deepEqual(full.original, evidence.original);
-  assert.equal(full.originalReceipt.h0.final, prior[0]!.final);
+  assert.deepEqual(
+    full.original.map((m: any) => ({
+      ...m,
+      id: full.idMap[m.id] ?? m.id,
+      reference: m.reference.sameAs ? full.original[0].reference : m.reference,
+    })),
+    evidence.original,
+  );
+  assert.equal(full.history[0].final, prior[0]!.final);
   assert.throws(() => p.next({ read: ['h0'] }));
   for (const bad of [
     { read: ['a0', 'a0'] },
@@ -128,4 +151,56 @@ test('别名冲突退回原始 ID，材料绑定冲突时拒绝补读', () => {
   assert.equal(data(make().first).original[0].id, evidence.original[0]!.id);
   prior[0]!.run = 'other';
   assert.throws(make);
+});
+
+test('跨字符补读无重叠，完整材料复用相同路径且不合并不同版本', () => {
+  const { evidence, prior, reports, make } = fixture();
+  const r = prior[0]!;
+  r.final = '🌍'.repeat(96) + '唯一缺口😀' + '结'.repeat(384);
+  const path = '/目录/'.repeat(30) + '验证.png';
+  r.files = [path, path + '2', path];
+  const p = make();
+  const piece = data(p.next({ read: ['h0'] }).prompt).originalReceipt.h0;
+  assert.equal(piece.middle, '唯一缺口😀');
+  const full = deliveryMaterials(evidence, prior, reports, undefined, [], 100000, 100000);
+  const d = data(full.full ? full.first : full.next({ readReview: 'full' }).prompt);
+  assert.deepEqual(d.history[0].files, [path, path + '2', { sameAs: 'history[0].files[0]' }]);
+  assert.equal(d.history[0].final, r.final);
+  assert.equal(d.tasks[1].receipt.final, evidence.tasks[1]!.receipt.final);
+  assert.equal(r.files[2], path);
+  evidence.history[0]!.sources = ['unbound'];
+  assert.throws(make);
+});
+
+test('超窗历史按页可定位最早缺口，分页前不接受缺失上下文的分段补读', () => {
+  const { evidence, prior, reports } = fixture();
+  for (let i = 1; i <= 299; i++) {
+    prior.push({ ...prior[0]!, run: 'old' + i, final: '摘'.repeat(96) + '原始记录' + i + '尾'.repeat(384) });
+    evidence.history.push({ ...evidence.history[0]!, run: 'old' + i, index: i });
+  }
+  const p = deliveryMaterials(evidence, prior, reports, undefined, [], 32000);
+  assert.ok(Buffer.byteLength(p.first) < 32000);
+  const { count, pages } = data(p.first).history;
+  assert.equal(count, 300);
+  assert.equal(pages[0].first, 0);
+  assert.equal(pages.at(-1).last, 299);
+  assert.throws(() => p.next({ read: ['h299'] }));
+  const key = pages.at(-1).read;
+  const page = data(p.next({ read: [key] }).prompt).originalReceipt[key];
+  assert.equal(page.history.at(-1).run, 'old299');
+  assert.equal(data(p.next({ read: ['h299'] }).prompt).originalReceipt.h299.middle, '原始记录299');
+  assert.equal(p.next({ readReview: 'full' }).full, false);
+});
+
+test('累计输入、缓存与已有窗口分开统计，压缩后不臆测新增量', async () => {
+  const { assistantWindows } = await import('../../src/modules/workbench/application/assistant-window.ts');
+  const w = assistantWindows();
+  const native = { thread: 'thread', opened: false, compacted: false, afterCompaction: false, priorWindow: 800 };
+  w.record('check', { input: 1000, cached: 640, output: 20, native, lookup: true });
+  w.record('check', { input: 900, cached: 100, output: 30, native: { ...native, compacted: true } });
+  const d = w.diagnostics().check!;
+  assert.deepEqual(
+    [d.input, d.output, d.cached, d.historySamples, d.historyInput, d.newInput, d.lookupInput, d.lookupCalls],
+    [1900, 50, 740, 1, 800, 200, 1000, 1],
+  );
 });

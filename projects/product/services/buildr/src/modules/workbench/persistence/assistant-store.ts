@@ -810,7 +810,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           WHERE d.task IN (SELECT value FROM json_each(?)) AND json_extract(r.body,'$.goal')=?
             AND json_extract(m.body,'$.goal')=? AND json_extract(m.body,'$.role')='assistant'
             AND json_extract(m.body,'$.visible') IS NOT 0
-          ORDER BY m.seq DESC LIMIT 128`).all(JSON.stringify(ids), goal, goal).map(row => ({
+          ORDER BY m.seq DESC`).all(JSON.stringify(ids), goal, goal).map(row => ({
             task: String(row.task), conversation: String(row.conversation), run: String(row.run),
             goalRevision: Number(row.goalRevision), jobVersion: Number(row.jobVersion),
             quote: typeof row.quote === 'string' ? row.quote : undefined,
@@ -825,21 +825,22 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           JOIN messages m ON m.id=r.message WHERE r.task IN (SELECT value FROM json_each(?))
           AND json_extract(m.body,'$.goal')=? AND json_extract(m.body,'$.role')='assistant'
           AND json_extract(m.body,'$.visible') IS NOT 0
-          ORDER BY m.seq DESC LIMIT 128`).all(JSON.stringify(ids), goal).map(row => ({
+          ORDER BY m.seq DESC`).all(JSON.stringify(ids), goal).map(row => ({
             task: String(row.task), conversation: String(row.conversation), run: String(row.run), message: { ...decode<Event>(row), seq: Number(row.seq) },
           }));
       });
     },
-    receipts(ids: string[], limit = 32) {
+    receipts(ids: string[], limit: number | {goal:string} = 32) {
       if (!ids.length) return [];
       return use(false, (db) =>
         hasReceipts(db)
           ? db
               .prepare(
                 `SELECT body FROM assistant_receipts
-          WHERE task IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC LIMIT ?`,
+          WHERE task IN (SELECT value FROM json_each(?))
+          AND (? IS NULL OR json_extract(body,'$.goal')=?) ORDER BY rowid DESC LIMIT ?`,
               )
-              .all(JSON.stringify(ids), limit)
+              .all(JSON.stringify(ids), ...(typeof limit === 'number' ? [null,null,limit] : [limit.goal,limit.goal,-1]))
               .map(decode<ExecutionReceipt>)
           : [],
       );

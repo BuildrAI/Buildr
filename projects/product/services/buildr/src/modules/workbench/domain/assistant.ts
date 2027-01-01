@@ -189,6 +189,7 @@ export type Job = {
   reviewCheckpoint?: {
     run:string; revision:number; sources:string[]; verdict:string; summary:string;
     coverage:{key:string;status:string;basis:string}[];
+    evidence?:{messages:string[];instructions:string[];tasks:string[][];progression:(string|number)[][]};
   };
   // This is a review outcome, not a change to the bound execution receipt.
   reviewBlockedRun?: string;

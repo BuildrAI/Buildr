@@ -405,10 +405,15 @@ export async function reviewGoal(host: Host, trigger: Job) {
 
   const historyIds = jobs.filter(j => !partial || j.id === leader.id || j.replacedBy === leader.id).map(j => j.id);
   const history = store.reportHistory(goal.id, historyIds);
-  const candidates = store.receipts(historyIds, 128)
+  const reported=new Map<string,(typeof history)[number]>();
+  for(const h of history){
+    const key=JSON.stringify([h.task,h.conversation,h.run]);
+    if(!reported.has(key)) reported.set(key,h);
+  }
+  const candidates = store.receipts(historyIds, {goal:goal.id})
     .filter(r => r.goal === goal.id && (!port.instance || allowed.includes(r.scope)) && !receipts.some(c => c?.task === r.task && c.conversation === r.conversation && c.run === r.run))
     .map(r => {
-      const linked = history.find(h => h.task === r.task && h.conversation === r.conversation && h.run === r.run);
+      const linked = reported.get(JSON.stringify([r.task,r.conversation,r.run]));
       const legacy = jobs.find(j => j.id === r.task && j.conversation === r.conversation && j.lastReport?.run === r.run);
       const message = linked?.message ?? (legacy?.lastReport && store.events([legacy.lastReport.messageId])[0]);
       const feedback = message?.goal === goal.id && message.role === 'assistant' && message.visible !== false ? message.text.slice(0, 600) : undefined;
@@ -508,6 +513,11 @@ export async function reviewGoal(host: Host, trigger: Job) {
     // Historical findings are not authority or proof of current coverage.
     priorReview: peers.flatMap(j=>j.reviewCheckpoint ? [{task:j.id,...j.reviewCheckpoint,
       historicalOnly:true, sameRun:j.reviewCheckpoint.run===j.run, sameRevision:j.reviewCheckpoint.revision===goal.revision}] : []),
+    historyIndex: candidates.length>selectedHistory.length ? {
+      count:candidates.length-selectedHistory.length,
+      rows:candidates.slice(selectedHistory.length,selectedHistory.length+128).map(({r})=>({task:r.task,run:r.run,receivedAt:r.receivedAt,status:r.status})),
+      more:candidates.length>selectedHistory.length+128,
+    } : undefined,
     previousReceipts: prior,
     remaining: Math.max(0, 2 - leader.attempts),
     tasks: peers.map((j, i) => ({
@@ -713,7 +723,7 @@ ${progressionRules}
     const reviewRulesForTurn = release ? deliveryRule + recheckRule
       : rules + (partial && leader.review ? '' : advancement) + scopeRule + recoveryRule + (native ? '\n\n' : '') + managementRule + recheckRule + verificationRule + deliveryRule;
     const lookupRule = (candidates.length > selectedHistory.length
-      ? '另有未列出的同目标历史。可将 readReceipt 的 run 换成 query，按任务及原文片段精确查找，限最近128条内唯一匹配。' : '') +
+      ? '另有未列出的同目标历史。可将 readReceipt 的 run 换成 query，按任务及原文片段精确查找，需唯一匹配。historyIndex 标明剩余数量和近期定位信息，more 表示还有更早记录，query 可查全部。' : '') +
       '历史摘录和反馈不能证明被省略的细节。若结论依赖未展示的早期证据，单独返回 {"readReceipt":{"task":"所列任务ID","run":"所列运行ID"}} 核对一份原文。证据不足时指出缺口，不猜测。';
     type Original = NonNullable<Parameters<typeof resultWindow>[1]['originalReceipt']>;
     let originalReceipt: Original | undefined;
@@ -721,7 +731,7 @@ ${progressionRules}
     const readOriginal = (query: {readReceipt?: {task?: string; run?: string; query?: string}}): Original => {
       const {task, run, query:term} = query.readReceipt ?? {};
       const matches = typeof run === 'string' && term === undefined
-        ? selectedHistory.filter(({r}) => r.task === task && r.run === run)
+        ? candidates.filter(({r}) => r.task === task && r.run === run)
         : run === undefined && typeof term === 'string' && term.trim() && term.length <= 160
           ? candidates.filter(({r}) => r.task === task && r.final.includes(term)) : [];
       const row = matches[0]?.r;
@@ -827,7 +837,7 @@ ${progressionRules}
           '缺少可核对的复核建议。');
         const outcome = { ...(release ? reviewInput : {}), source:'review_result', ...identity, requirements: reviewInput.original, priorReview:reviewInput.priorReview,
           instructions: reviewInput.instructions, attention:goal.attention,
-          progression, doubt, managementResult, coverageKeys: reviewInput.coverageKeys, previousReceipts: prior,
+          progression, doubt, managementResult, coverageKeys: reviewInput.coverageKeys, previousReceipts: prior, historyIndex: reviewInput.historyIndex,
           proposal: candidate, evidence: release ? undefined : reviewInput.tasks.map(t => ({
             ...t.receipt, receiptAssignment:t.receipt?.assignment, task:t.task, scope:t.scope, readOnly:t.review, assignment:t.assignment,
             direct:t.direct, interventions:t.interventions, pendingAssignment:t.pendingAssignment,

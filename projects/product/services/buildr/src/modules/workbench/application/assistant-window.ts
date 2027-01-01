@@ -59,6 +59,7 @@ const counters = () => ({
   input: 0,
   output: 0,
   outputMissing: 0,
+  historyInput:0, newInput:0, historySamples:0, lookupCalls:0, lookupInput:0,
   reasons: {} as Record<string, number>,
   inputMissing: 0,
   prefixSamples:0, previousInput:0, reusedPrefix:0, sentBytes:0, evidenceSaved:0, nativeCompactions:0,
@@ -100,6 +101,10 @@ function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
   if (u.previousInput && u.cached !== undefined) {
     s.prefixSamples++; s.previousInput += u.previousInput; s.reusedPrefix += Math.min(u.previousInput,u.cached);
   }
+  if(u.historyInput!==undefined && u.newInput!==undefined) {
+    s.historySamples++; s.historyInput+=u.historyInput; s.newInput+=u.newInput;
+  }
+  if(u.lookup){ s.lookupCalls++; s.lookupInput+=u.input ?? 0; }
   s.sentBytes += u.native?.sentBytes ?? 0;
   s.evidenceSaved += u.native?.evidenceSaved ?? 0;
   if (u.native?.compacted) s.nativeCompactions++;

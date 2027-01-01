@@ -19,7 +19,7 @@ export async function recoverReply(host:Host, job:Job, peers:Job[], stamp:number
   const goal=goals.read(job.goal);
   const sources=completionSources(peers,peers.map(p=>store.receipt(p,p.run!)));
   const candidates=()=>store.replyCandidates(job,Date.parse(r!.receivedAt!));
-  const current=async()=>{
+  const current=async(revision=permit.revision)=>{
     for (const p of peers) {
       if (!goal.workspaceIds?.includes(p.scope) || !host.scopes().includes(p.scope) ||
           !p.conversation || !p.run || p.paused || p.stopping || p.cleanup || p.lifecycle ||
@@ -29,10 +29,27 @@ export async function recoverReply(host:Host, job:Job, peers:Job[], stamp:number
           v.run?.id!==p.run || v.run.status!=='completed' || !v.run.accepted || v.requests.length ||
           v.pendingSend || retainedWorkPending(v,true) || stopPending(v) || v.run.tools.some(t=>t.status!=='completed')) return false;
     }
-    return store.inbox().stamp===stamp && goals.read(job.goal).revision===permit.revision &&
+    return store.inbox().stamp===stamp && goals.read(job.goal).revision===revision &&
       peers.every(p=>host.scopes().includes(p.scope) && store.get(p.id).version===p.version);
   };
+  // The goal database can commit before the assistant transaction. Only
+  // finish the exact roster recorded by that commit, never generate again.
+  const restore=async()=>{
+    if(permit.mode!=='delivery') return false;
+    const saved=goals.read(job.goal);
+    if(saved.revision!==permit.revision+1 || saved.delivery!=='ready' || saved.status!=='active' ||
+      saved.attention || !saved.deliveryPlan || job.phase!=='checking' || permit.run!==job.run) return false;
+    const sync=goals.releaseSync(job.goal);
+    if(!sync || sync.revision!==saved.revision || sync.from!==permit.revision ||
+       peers.length!==sync.jobs.length || !peers.every(p=>sync.jobs.some(m=>m.id===p.id && m.version===p.version &&
+         m.run===p.run && m.request===p.request)) || !await current(saved.revision)) return false;
+    if(!saved.deliveryPlan.spaces.every(s=>goals.readProgression(s.scope).revision===s.revision)) return false;
+    return store.settle(stamp,peers,peers.map(p=>({...p,phase:'delivered' as const,replyRecovery:undefined,
+      delivery:'ready' as const,checkedRun:p.run,closeout:'recorded' as const,
+      goalRevision:saved.revision,closedRevision:saved.revision,detail:p.id===job.id?job.goalSummary:p.detail})),note);
+  };
   try {
+    if(await restore()) return;
     requireThat(boundCompletion(job,r) && r.receivedAt && job.phase==='checking' && job.run===permit.run &&
       goal.revision===permit.revision && goal.status==='active' && !goal.attention &&
       permit.roster===JSON.stringify(peers.map(p=>[p.id,p.run,p.revision,p.version]).sort()) &&
@@ -80,6 +97,7 @@ export async function recoverReply(host:Host, job:Job, peers:Job[], stamp:number
   } catch(error) {
     if (error instanceof Handoff || port.draining?.() || port.lifetime?.aborted) return;
     if (permit.mode==='delivery') {
+      if(await restore()) return;
       store.settle(stamp,peers,[{...job,replyRecovery:undefined,phase:'delivered',checkedRun:job.run,
         detail:'交付条件暂未核实，保留原任务结果。'}],note);
       return;
