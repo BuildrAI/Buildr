@@ -16,6 +16,12 @@ const active = (view: ConversationView) =>
   [view.run, ...(view.retainedRuns ?? [])].some(
     (run) => run && (!finished(run.status) || run.tools.some((tool) => tool.status !== 'completed')),
   );
+// Review admission and its final pre-send checks must agree. Physical
+// ownership checks for stopping, cleanup and archiving still use active().
+function reviewBusy(view: ConversationView, repair = false) {
+  return !view.run || !finished(view.run.status) || view.run.tools.some(t => t.status !== 'completed') ||
+    retainedWorkPending(view, repair);
+}
 function bound(job: Job, view: ConversationView) {
   requireThat(
     view.workspaceId === job.scope && (!job.conversation || job.conversation === view.id),
@@ -208,14 +214,14 @@ async function send(host: Host, job: Job) {
     job.reviewIssue = issue;
     report(store, job, `${issue.reason}，旧决定未派发。`);
   }
-  if (job.reviewBasis && current && (current.revision !== job.revision || active(current) || current.run?.id !== job.run ||
+  if (job.reviewBasis && current && (current.revision !== job.revision || reviewBusy(current, !!job.reviewBasis.repair) || current.run?.id !== job.run ||
       (job.reviewBasis.repair && (current.archived || current.stopRequest || !current.run?.accepted ||
-        current.run.status !== 'completed' || current.retainedRuns?.length))))
+        current.run.status !== 'completed'))))
     return stale({reason: '复核后原执行已变化，未发送旧补办决定。'});
   if (current) {
     if (job.cleanup) requireThat(!active(current) && current.revision === job.revision, '清理前原会话已变化。',409);
     if (job.attempts > 0)
-      requireThat(current.revision === job.revision && !active(current), '复核后原执行已变化，未发送旧补办决定。', 409);
+      requireThat(current.revision === job.revision && !reviewBusy(current), '复核后原执行已变化，未发送旧补办决定。', 409);
     requireThat(
       !current.requests.length && !current.pendingSend && current.run && (current.run.status !== 'unknown' || resume),
       '原对话有待答、排队或未知执行；本次未追加，请先核对。',
@@ -240,7 +246,7 @@ async function send(host: Host, job: Job) {
       !current.stopRequest && !current.run.stopRequested && (!current.run.executionState || current.run.executionState === 'ended'),
       '原轮未确认完成，已保留换模要求。', 409);
     requireThat(resume || !active(current) || current.run.status === 'running' ||
-      (current.run.status === 'completed' && current.run.tools.every(t => t.status === 'completed') && !retainedWorkPending(current)), '还有未结束的工具或保留轮，未另开执行。');
+      (current.run.status === 'completed' && !reviewBusy(current)), '还有未结束的工具或保留轮，未另开执行。');
     requireThat(current.run.status !== 'running' || (!current.run.stopRequested && !current.stopRequest),
       '原轮正在停止，未向旧执行追加。', 409);
     job.supplement = current.run.status === 'running';
@@ -354,8 +360,8 @@ async function send(host: Host, job: Job) {
         const view = await c.read(other.scope, other.conversation, {limit: 1, compactTools: true});
         if (view.id !== other.conversation || view.workspaceId !== other.scope || view.revision !== peer.revision ||
             view.run?.id !== peer.run || view.run?.status !== 'completed' || !view.run.accepted ||
-            view.requests.length || view.pendingSend || view.archived || active(view) ||
-            (job.reviewBasis.repair && (view.stopRequest || view.retainedRuns?.length))) {
+            view.requests.length || view.pendingSend || view.archived || reviewBusy(view, !!job.reviewBasis.repair) ||
+            (job.reviewBasis.repair && view.stopRequest)) {
           job.phase = 'queued'; // still before the send boundary
           return stale({reason: `关联分工 ${peer.id} 的执行现场已变化`});
         }
@@ -689,7 +695,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
       }
       return;
     }
-    const awaiting = !finished(run.status) || run.tools.some(t => t.status !== 'completed') || retainedWorkPending(view);
+    const awaiting = reviewBusy(view);
     if (!job.stopping && !awaiting) {
       // A user can complete several runs in the task before the next poll. Only
       // use entry IDs to locate an original final reply; never infer acceptance.

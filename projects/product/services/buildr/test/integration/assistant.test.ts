@@ -6202,3 +6202,36 @@ for (const outcome of ['released','confirmed','legacy','unreleased','activeTool'
     if(outcome!=='confirmed') assert.equal(view.retainedRuns[0].tools[0].status,'unknown');
   });
 }
+
+for (const mode of ['released','running','same-owner','revision']) {
+  test('停止后独立新轮的复核与补办共用同一保留轮判断 '+mode,async t=>{
+    const {app,input,views,steps,controls,calls,open}=fixture(t);
+    app.accept(input()); await steps(2);
+    const job=app.view().jobs[0]!, v=views.get(job.conversation!);
+    const previous={...v.run,id:randomUUID(),participantId:'old-owner',status:'unknown',executionState:'unknown',
+      stopRequested:true,resourcesReleased:true,tools:[{id:'old',label:'command',status:'unknown'}]};
+    v.retainedRuns=[previous];
+    v.run.status='completed'; v.revision=randomUUID();
+    controls.verdict='follow';
+    await steps(2);
+    assert.equal(app.view().jobs[0]?.phase,'queued');
+    if(mode==='running')previous.tools[0]!.status='running';
+    if(mode==='same-owner')previous.participantId=v.run.participantId;
+    if(mode==='revision')v.revision=randomUUID();
+    const restarted=open();
+    await restarted.step();
+    if(mode!=='released'){
+      assert.equal(calls.length,1);
+      return;
+    }
+    assert.equal(calls.length,2);
+    assert.match(calls[1].text,/补查原要求/);
+    controls.verdict='deliver';
+    for(let i=0;i<6;i++)await restarted.step();
+    assert.equal(calls.length,2);
+    assert.equal(restarted.view().jobs[0]?.phase,'delivered');
+    assert.equal(restarted.view().messages.at(-1)?.role,'assistant');
+    assert.equal(v.retainedRuns[0].tools[0].status,'unknown');
+    assert.ok(!v.archived);
+  });
+}

@@ -10,12 +10,12 @@ export const reviewPageSize = 80;
 
 // An isolated, released stop is historical evidence. It cannot certify success
 // or authorize cleanup, but it must not suppress a later turn's own reply.
-export function retainedWorkPending(view: ConversationView) {
+export function retainedWorkPending(view: ConversationView, requireClearHistory = false) {
   return view.retainedRuns?.some(old => {
     if (old.id !== view.run?.id && old.participantId !== view.run?.participantId &&
         old.stopRequested && old.resourcesReleased && old.status === 'unknown' &&
         old.executionState !== 'active' && old.tools.every(t => t.status !== 'running')) return false;
-    return !['completed','stopped','failed'].includes(old.status) || old.tools.some(t => t.status !== 'completed');
+    return requireClearHistory || !['completed','stopped','failed'].includes(old.status) || old.tools.some(t => t.status !== 'completed');
   });
 }
 function reviewEvidence(view: ConversationView) {
