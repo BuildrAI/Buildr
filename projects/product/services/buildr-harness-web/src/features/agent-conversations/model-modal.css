@@ -69,15 +69,34 @@
 }
 
 @media (max-height: 760px) {
-  .model-modal-shell.is-single-page-modal .setup-wizard-body:has(> .setup-wizard-models-card) {
-    overflow-y: auto;
+  .model-modal-shell.is-single-page-modal .ant-modal-content {
+    height: min(820px, calc(100vh - 24px));
+    max-height: calc(100vh - 24px);
   }
-  .model-modal-shell.is-single-page-modal .setup-wizard-models-card {
-    flex: 0 0 auto;
+  .model-modal-shell.is-single-page-modal .model-modal-header {
+    padding: 10px 22px 8px;
   }
-  .model-modal-shell.is-single-page-modal .setup-wizard-models-card .setup-wizard-models {
-    flex: 0 0 auto;
-    max-height: 220px;
+  .model-modal-shell.is-single-page-modal .setup-single-page-top {
+    padding: 8px 22px;
+    gap: 6px;
+  }
+  .model-modal-shell.is-single-page-modal .setup-supplier-chip {
+    height: 26px;
+  }
+  .model-modal-shell.is-single-page-modal .model-modal-scroll.is-flush .setup-wizard-body {
+    padding: 10px 22px;
+    gap: 8px;
+  }
+  .model-modal-shell.is-single-page-modal .setup-wizard-body > .ant-alert {
+    padding: 5px 12px;
+  }
+  .model-modal-shell.is-single-page-modal .setup-wizard-card {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  .model-modal-shell.is-single-page-modal .setup-wizard-footer {
+    min-height: 48px;
+    padding: 8px 22px;
   }
 }
 
