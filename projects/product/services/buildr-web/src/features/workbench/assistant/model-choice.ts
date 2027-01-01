@@ -11,7 +11,7 @@ export function chooseAssistantModel(model: Model, current?: Combo, requested?: 
 
 export function assistantModelIssue(model: Model, execution: boolean) {
   if (model.routeIssue) return model.routeIssue;
-  if (execution) return model.executors.length ? undefined : '没有可用的 Harness。';
+  if (execution) return model.executors.length ? undefined : '没有可用的执行器。';
   return model.issue || (!model.chat ? '此模型暂不可用于主聊。' : undefined);
 }
 

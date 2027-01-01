@@ -185,6 +185,13 @@
 - 避免混用：不是额外部署要求，也不等于已经实现自研的 Buildr 智能体（Agent）；未来自研执行者可以沿同一契约接入。
 - 来源：[公开入口](../../services/buildr-harness/src/index.ts)与[宿主装配](../../services/buildr/src/modules/agent-service/module.ts)。
 
+## 执行器（Executor）
+
+- 定义：具体使用所选模型并执行对话与任务的程序（如 Codex、DSH、Qoder、Qoder CN、Claude、Antigravity）。面向用户的中文界面统一使用「执行器」。
+- 适用范围：模型管理、供应商默认执行器偏好、全局默认模型与执行对话选择。
+- 避免混用：不与「模型供应商」（账号与模型来源）或「聚合网关」（如 Magpie）混用；中文执行语义不再混用 `Harness`、`运行组件`、`本机程序` 或 `智能体程序`。
+- 来源：[执行器选择规则](../../services/buildr-harness-web/src/lib/model-routes.ts)与[独立模型配置规范](../../openspec/specs/independent-agent-model-setup/spec.md)。
+
 ## 任务上下文（Task Context）
 
 - 定义：智能体（Agent）为当前任务（Task）选择、组织和压缩形成的语义工作集。

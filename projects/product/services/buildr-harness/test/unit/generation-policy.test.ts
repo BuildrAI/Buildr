@@ -15,10 +15,11 @@ test('未知品牌按组合能力协商，图片降到无工具，禁用与错�
   assert.equal(generationPolicy({...model, enabled:false}, [route]).resolve('runtime',input).mode,'unavailable');
   assert.equal(generationPolicy({...model, provider:'other'}, [route]).resolve('runtime', input).steer,false);
 });
-test('模型限定由 Harness 提供，UI 无需匹配品牌', () => {
-  const google = {...model, modelId:'gemini-2'};
-  assert.equal(generationPolicy(google, [route]).resolve(undefined,input).mode,'unavailable');
-  const native = {...google, provider:'native-antigravity', sharing:{kind:'executor-exclusive',executors:['antigravity']}};
+test('模型限定由来源独占契约提供，非独占 Gemini 可选兼容执行器', () => {
+  const gatewayGemini = {...model, modelId:'gemini-2.5-pro', provider:'magpie', sharing:{kind:'gateway'}};
+  assert.equal(generationPolicy(gatewayGemini, [route]).resolve('runtime',input).mode,'tool-free');
+  const native = {...model, modelId:'gemini-2', provider:'native-antigravity', sharing:{kind:'executor-exclusive',executors:['antigravity'],reason:'Google AI 个人账号仅支持 Antigravity 执行器。'}};
+  assert.equal(generationPolicy(native, [route]).resolve('runtime',input).mode,'unavailable');
   assert.match(generationPolicy(native).routeIssue!,/Antigravity/);
   assert.equal(generationPolicy(native,[{...route,id:'antigravity'}]).resolve('antigravity',input).mode,'tool-free');
 });

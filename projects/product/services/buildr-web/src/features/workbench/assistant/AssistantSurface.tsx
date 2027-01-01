@@ -794,7 +794,7 @@ function Assistant({
     (selectedModel?.requiresConnection && !options.assistant?.connection
       ? '请重新选择此模型以绑定所需连接。' : '') ||
     (selectedModel && options.assistant?.connection && !selectedModel.executors.some(e => e.id === options.assistant?.connection)
-      ? '原主聊 Harness 不可用，请重新选择。' : '') ||
+      ? '原主聊执行器不可用，请重新选择。' : '') ||
     (options.assistant?.serviceTier && selectedModel &&
       !selectedModel.serviceTiers?.some((tier) => tier.id === options.assistant?.serviceTier)
       ? '主聊服务档位已变化，请重新选择。' : '') ||
@@ -1865,7 +1865,7 @@ function Assistant({
                 onChange={discussionEffort => saveOptions({ ...options, discussionEffort })} />
             )}
             {invalidDiscussion && <Alert type="warning" message="原讨论推理强度不可用，请重新选择。" />}
-            {!executor && <Alert type="warning" message="当前讨论与任务模型没有可用的 Harness，请检查连接或重新选择。仍可使用主聊。" />}
+            {!executor && <Alert type="warning" message="当前讨论与任务模型没有可用的执行器，请检查连接或重新选择。仍可使用主聊。" />}
           </section>
           <DeleteAssistant id={botId} name={name} retire={bot.retire}/>
         </div>

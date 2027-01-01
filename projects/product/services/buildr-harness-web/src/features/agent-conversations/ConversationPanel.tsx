@@ -176,6 +176,27 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const lastParticipant=latestConversationParticipant(chat);
   const defaults=useMemo(()=>modelDefaults(context.connections,context.modelCatalog),[context.connections,context.modelCatalog]);
   const [sharedDefault,setSharedDefault]=useState(readModelDefault);
+  useEffect(()=>{
+    const onDefault=()=>setSharedDefault(readModelDefault());
+    window.addEventListener('buildr:model-default',onDefault);
+    return()=>window.removeEventListener('buildr:model-default',onDefault);
+  },[]);
+  useEffect(()=>{
+    if(!context.connectionsReady||!context.api.modelDefaults)return;
+    const controller=new AbortController();
+    void context.api.modelDefaults(controller.signal).then(result=>{
+      if(controller.signal.aborted)return;
+      const remote=result.defaultModel;
+      if(remote){
+        const normalized={version:1 as const,connectionId:remote.connectionId||defaults.find(d=>d.value.modelAccountId===remote.modelAccountId&&d.value.modelAccountIdentity===remote.modelAccountIdentity&&d.value.model===remote.model)?.value.connectionId||'',modelAccountId:remote.modelAccountId,modelAccountIdentity:remote.modelAccountIdentity,model:remote.model,...(remote.executorOverride!==undefined?{executorOverride:remote.executorOverride}:{})};
+        if(normalized.connectionId){
+          saveModelDefault(normalized);
+          setSharedDefault(normalized);
+        }
+      }
+    }).catch(()=>{});
+    return()=>controller.abort();
+  },[context.connectionsReady,context.api]);
   const reportModels=page?.onModelsReady;
   useEffect(()=>{
     if(!reportModels||!context.connectionsReady||!context.catalogObserved||context.modelCatalogError)return;

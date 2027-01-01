@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { lstat, readFile } from 'node:fs/promises';
-import { ModelAccessError, type CustomProviderConfigureInput, type GatewayQuotaSnapshot, type ModelOffering, type ModelProvider, type ModelProviderObservation } from '../contracts.ts';
+import { ModelAccessError, type CustomProviderConfigureInput, type GatewayQuotaSnapshot, type MagpiePrepareStatus, type MagpieProbeResult, type ModelOffering, type ModelProvider, type ModelProviderObservation } from '../contracts.ts';
 import { createCustomModelProvider } from './custom.ts';
 import { record, string } from './private-account.ts';
 import { ManagedMagpie, type MagpieInstallation } from './magpie-installation.ts';
@@ -128,6 +128,56 @@ export function createMagpieModelProvider(options: {root: string; fetch?: typeof
   return {
     id:'magpie',label:'Magpie',custom:true,singleton:true,inference:'gateway',sharing:{kind:'gateway'},enableDiscoveredModelsByDefault:true,
     presentation:{vendorLabel:'Magpie',sourceLabel:'Magpie',quotaUnavailableNote:'额度由 Magpie 按上游账号管理，请在 Magpie 查看。'},
+    prepareGatewayStatus(): MagpiePrepareStatus {
+      return installation.prepareStatus?.() ?? { phase: 'idle', downloadedBytes: 0, totalBytes: null, percent: null, message: '', updatedAt: new Date(0).toISOString() };
+    },
+    async probeGateway(url, signal): Promise<MagpieProbeResult> {
+      const explicit = url?.trim() ? magpieOrigin(url) : undefined;
+      const managed = await installation.address().catch(() => undefined);
+      const installed = await installation.installed?.().catch(() => false) ?? false;
+      const candidates = explicit ? [explicit] : [...new Set([managed, await (options.configuredOrigin ?? configuredOrigin)(), gateway(3425)])].filter((v): v is string => Boolean(v));
+      let sawService = false;
+      for (const origin of candidates) {
+        const version = await identify(origin, signal);
+        if (version) {
+          let modelCount = 0;
+          let catalogReadable = false;
+          try {
+            const catalog = await json(fetcher, origin + '/v1/models', catalogLimit, signal);
+            if (catalog.has_more !== true && Array.isArray(catalog.data)) {
+              catalogReadable = true;
+              modelCount = offerings(catalog.data).length;
+            }
+          } catch { /* catalog unreadable while gateway reachable */ }
+          return {
+            state: modelCount > 0 ? 'running-models' : 'running-no-upstream',
+            url: origin + '/v1',
+            version,
+            managed: Boolean(managed && origin === managed),
+            installed,
+            modelCount,
+            ...(!catalogReadable ? { diagnostic: 'Magpie 已运行，但暂未能读取模型目录。' } : modelCount === 0 ? { diagnostic: 'Magpie 已启动，但尚未配置上游账号或暂无可用模型。' } : {}),
+          };
+        }
+        if (explicit) {
+          try {
+            const r = await fetcher(origin + '/api/hello', { redirect: 'error', headers: queryHeaders, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(1500)]) : AbortSignal.timeout(1500) });
+            await r.body?.cancel();
+            sawService = true;
+          } catch { /* unreachable */ }
+        }
+      }
+      if (explicit && sawService) {
+        return { state: 'wrong-service', url: explicit + '/v1', managed: Boolean(managed && explicit === managed), installed, modelCount: 0, diagnostic: '该本机地址有服务响应，但不是有效的 Magpie 网关。' };
+      }
+      if (installed && (!explicit || explicit === managed)) {
+        return { state: 'installed-stopped', ...(managed ? { url: managed + '/v1' } : {}), managed: true, installed: true, modelCount: 0, diagnostic: '已检测到受管 Magpie 安装，但当前未启动。' };
+      }
+      if (explicit) {
+        return { state: 'unreachable', url: explicit + '/v1', managed: false, installed, modelCount: 0, diagnostic: '无法连接该本机地址，请确认 Magpie 已启动或检查端口号。' };
+      }
+      return { state: 'not-installed', managed: false, installed: false, modelCount: 0, diagnostic: '未检测到正在运行或已安装的受管 Magpie。' };
+    },
     async resolveCustom(input, prepare, signal) {
       if (input && (input.useApiKey || input.apiKey || input.protocol !== 'responses' || (input.modelsPath && input.modelsPath !== '/models'))) {
         throw new ModelAccessError('model_magpie_config_invalid','Magpie 使用本机 Responses 网关，不填写上游 API Key。',400);

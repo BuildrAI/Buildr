@@ -372,7 +372,7 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
         separatorLabel={activeAssistant ? '调整助手与工作区宽度' : '调整对话与工作区宽度'}/>
     </div>
     {modelsOpen && shared && <section className="plans-page models-page" hidden={covered} aria-label="模型">
-      <h2>模型</h2>
+      <h2 className="models-page-heading"><SlidersOutlined aria-hidden="true"/> 模型</h2>
       {!guide && <p><strong>① 连接模型</strong>　→　② 创建工作空间　→　③ 开始使用</p>}
       {guide==='workspace'&&<p>✓ 已连接模型　<Button type="primary" onClick={()=>{setModelsOpen(false);onManage();}}>创建工作空间 →</Button></p>}
       <div className="models-content" ref={setModelsTarget}/>

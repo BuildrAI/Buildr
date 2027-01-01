@@ -91,10 +91,10 @@ test('按目标模型排序，不补造兼容连接',()=>{
  const gateway=['claude-code','dsh','codex'];
  assert.deepEqual(ids('openai','gpt-6',gateway),['codex','claude-code','dsh']);
  assert.deepEqual(ids('native-antigravity','gemini-helium',['codex','antigravity']),['antigravity']);
- assert.deepEqual(ids('custom','gemini-pro',gateway),[]);
+ assert.deepEqual(ids('custom','gemini-pro',gateway),['codex','claude-code','dsh']);
  assert.deepEqual(ids('native-qoder','main',['qoder']),['qoder']);
  assert.equal(ids('deepseek','chat',gateway)[0],'dsh');
- assert.deepEqual(ids('anthropic','claude',gateway),['codex','claude-code','dsh']);
+ assert.deepEqual(ids('anthropic','claude',gateway),['claude-code','dsh','codex']);
  assert.equal(ids('custom','unknown',gateway)[0],'codex');
  assert.equal(ids('magpie','qoder-cn/kmodel',gateway)[0],'codex');
  assert.equal(ids('magpie','alibaba/Qwen4-Max',gateway)[0],'codex');
@@ -113,6 +113,6 @@ test('同族模型按标识选择已兼容的默认连接，独占策略优先�
  assert.equal(first('deepseek/DeepSeek-V4','custom'),'dsh');
  assert.equal(first('alibaba/Qwen3.5-Plus'),'qoder');
  assert.equal(first('Qwen3','native-qoder-cn'),'qoder-cn');
- assert.equal(first('google/gemini-helium','custom',{kind:'executor-exclusive',executors:['codex']}),undefined);
+ assert.equal(first('google/gemini-helium','custom',{kind:'executor-exclusive',executors:['codex']}),'codex');
  assert.equal(first('Qwen3','custom',{kind:'executor-exclusive',executors:['dsh']}),'dsh');
 });

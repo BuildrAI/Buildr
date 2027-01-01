@@ -154,22 +154,32 @@ export function restoreReasoningChoice(choice:ConversationChoice,connection:Conn
 }
 
 // An explicit default is independent of the last route used in a conversation.
+export type SharedModelDefaultPreference = ConversationModelPreference & { executorOverride?: boolean };
 const defaultKey=()=>conversationPreferenceKeys().model+':default';
-export function readModelDefault(){
- const value=parseModelPreference(parsed(stored(defaultStorage(),defaultKey())));
- return value?.modelAccountIdentity&&value.modelAccountId&&value.model?value:null;
+export function readModelDefault(): SharedModelDefaultPreference | null {
+ const raw = parsed(stored(defaultStorage(),defaultKey()));
+ const value = parseModelPreference(raw);
+ if (!value?.modelAccountIdentity || !value.modelAccountId || !value.model) return null;
+ return { ...value, ...(typeof raw?.executorOverride === 'boolean' ? { executorOverride: raw.executorOverride } : {}) };
 }
-export function saveModelDefault(value:ConversationModelPreference){
- try{localStorage.setItem(defaultKey(),JSON.stringify(value));window.dispatchEvent(new Event('buildr:model-default'));return true;}catch{return false;}
+export function saveModelDefault(value: SharedModelDefaultPreference | null): boolean {
+ try {
+  if (value === null) localStorage.removeItem(defaultKey());
+  else localStorage.setItem(defaultKey(), JSON.stringify(value));
+  window.dispatchEvent(new Event('buildr:model-default'));
+  return true;
+ } catch { return false; }
 }
 export function modelDefaults(connections:ConnectionView[],catalog:CatalogModel[]){
  return catalog.flatMap(item=>{
   const routes=modelHarnesses(connections,item);
-  const route=routes[0];
+  const preferred = (item as CatalogModel & { preferredExecutor?: string }).preferredExecutor;
+  const preferredRoute = preferred ? routes.find(route => route.id === preferred) : undefined;
+  const route = preferredRoute ?? routes[0];
   if(!route||!item.accountIdentity)return [];
-  const value:ConversationModelPreference={version:1,connectionId:route.id,modelAccountId:item.accountId,
+  const value:SharedModelDefaultPreference={version:1,connectionId:route.id,modelAccountId:item.accountId,
    modelAccountIdentity:item.accountIdentity,model:item.modelId,serviceTier:item.defaultServiceTier};
   const recommended=route.models.some(model=>model.id===item.modelId&&model.isDefault);
-  return [{value,recommended,routes,label:item.modelId+' · '+catalogSourceName(item)}];
+  return [{value,recommended,routes,preferredExecutor:preferred,label:item.modelId+' · '+catalogSourceName(item)}];
  }).sort((a,b)=>Number(b.recommended)-Number(a.recommended));
 }

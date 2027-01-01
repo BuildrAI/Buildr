@@ -140,13 +140,20 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
         if (request.method === 'POST') return result('modelAccount', await service.models.accounts.add(validate('addModelAccount', await readJsonBody())), 201);
       }
       if (pathname === `${prefix}/model-custom/discovery` && request.method === 'POST') return result('modelCustomDiscoveryResult', await service.models.accounts.discoverCustom(validate('modelCustomDiscovery', await readJsonBody())));
+      if (pathname === `${prefix}/model-custom/test` && request.method === 'POST') return result('modelCustomTestResult', await service.models.accounts.testCustom(validate('modelCustomDiscovery', await readJsonBody())));
+      if (pathname === `${prefix}/model-magpie/probe` && request.method === 'POST') return result('modelMagpieProbeResult', await service.models.accounts.probeMagpie(validate('modelMagpieProbeInput', await readJsonBody())));
+      if (pathname === `${prefix}/model-magpie/prepare-status` && request.method === 'GET') return result('modelMagpiePrepareStatus', await service.models.accounts.magpiePrepareStatus());
+      if (pathname === `${prefix}/model-defaults`) {
+        if (request.method === 'GET') return result('modelDefaults', await service.models.accounts.defaults());
+        if (request.method === 'PUT') return result('modelDefaults', await service.models.accounts.saveDefaultModel(validate('modelDefaultsInput', await readJsonBody())));
+      }
       if (modelCatalogRead) {
         const expectedRevision = searchParams.get('revision') ?? undefined;
         const catalog = toWireValue(await service.models.catalog.list({ refresh: false })) as Record<string, unknown>;
         const revision = createHash('sha256').update(JSON.stringify(catalog)).digest('hex');
         return result('modelCatalog', expectedRevision === revision ? { revision, unchanged: true as const } : { ...catalog, revision });
       }
-      const accountRoute = pathname.slice(prefix.length).match(/^\/model-accounts\/([a-zA-Z0-9_-]{1,100})(?:\/(check|disconnect|login-attempts|preferences|api-key|custom|open-settings|usage|gateway-quota)(?:\/([a-f0-9-]{36})(?:\/(cancel))?)?)?$/);
+      const accountRoute = pathname.slice(prefix.length).match(/^\/model-accounts\/([a-zA-Z0-9_-]{1,100})(?:\/(check|disconnect|login-attempts|preferences|executor-preference|api-key|custom|open-settings|usage|gateway-quota)(?:\/([a-f0-9-]{36})(?:\/(cancel))?)?)?$/);
       if (accountRoute) {
         const [, accountId, action, attemptId, cancel] = accountRoute;
         if (gatewayQuotaRead) return result('modelGatewayQuota',await service.models.accounts.readGatewayQuota(accountId,validate('revision',{expectedRevision:searchParams.get('revision')})));
@@ -159,6 +166,7 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
         if (request.method === 'DELETE' && !action) return result('modelAccounts', await service.models.accounts.remove(accountId, validate('revision', await readJsonBody())));
         if (request.method !== 'POST') return null;
         if(action==='preferences'&&!attemptId&&!cancel)return result('modelAccount',await service.models.accounts.preferences(accountId,validate('modelPreferences',await readJsonBody())));
+        if(action==='executor-preference'&&!attemptId&&!cancel)return result('modelAccount',await service.models.accounts.setExecutorPreference(accountId,validate('modelExecutorPreference',await readJsonBody())));
         if(action==='api-key'&&!attemptId&&!cancel)return result('modelAccount',await service.models.accounts.configure(accountId,validate('modelApiKey',await readJsonBody())));
         if(action==='custom'&&!attemptId&&!cancel)return result('modelAccount',await service.models.accounts.configureCustom(accountId,validate('modelCustomConfigure',await readJsonBody())));
         const body = validate('revision', await readJsonBody());

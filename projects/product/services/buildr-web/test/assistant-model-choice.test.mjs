@@ -48,6 +48,15 @@ test('switching from Codex uses only Gemini routes, not old options or an incomp
   assert.equal(chooseAssistantModel({id:prior.model,identity:'o',executors:[codex]},choice).connection,'codex');
 });
 
+test('Claude API prefers claude-code executor, non-exclusive Gemini keeps compatible executors, and preferredExecutor overrides auto order', () => {
+  const claude = {id:'claude-code'}, dsh = {id:'dsh'};
+  assert.equal(modelRoutes({provider:'anthropic',modelId:'claude-sonnet-4'},[codex,claude,dsh])[0].id,'claude-code');
+  const magpieGemini = {provider:'magpie',modelId:'gemini-2.5-pro',sharing:{kind:'gateway'}};
+  const routes = modelRoutes(magpieGemini,[codex,dsh,claude]);
+  assert.equal(routes.length,3);
+  assert.equal(modelRoutes(magpieGemini,[codex,dsh,claude],'dsh')[0].id,'dsh');
+});
+
 test('a missing route does not prevent model selection or retain Codex; direct chat still works', () => {
   const row = {...gemini,executors:[],chat:false,issue:'不可发送',routeIssue:'此模型需要 Antigravity，请检查连接后刷新模型。'};
   const choice = chooseAssistantModel(row,prior);

@@ -8,7 +8,7 @@ import { mkdir, chmod, lstat, readFile, rename, rm, writeFile, unlink } from 'no
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { lstatSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import { ModelAccessError, type CatalogModel, type CustomProviderConfig, type CustomProviderConfigureInput, type CustomProviderDiscoveryInput, type CustomProviderDiscoveryResult, type ModelAccessOptions, type ModelAccountAddInput, type ModelAccountView, type ModelGatewayLease, type ModelLeaseInput, type ModelOffering, type ModelProvider, type ModelProviderObservation, type ModelProviderRuntime, type ModelProtocol, type ProtocolJson } from './contracts.ts';
+import { ModelAccessError, type CatalogModel, type CustomProviderConfig, type CustomProviderConfigureInput, type CustomProviderDiscoveryInput, type CustomProviderDiscoveryResult, type CustomProviderTestResult, type MagpiePrepareStatus, type MagpieProbeResult, type ModelAccessOptions, type ModelAccountAddInput, type ModelAccountView, type ModelDefaultPreference, type ModelDefaultsView, type ModelGatewayLease, type ModelLeaseInput, type ModelOffering, type ModelProvider, type ModelProviderObservation, type ModelProviderRuntime, type ModelProtocol, type ProtocolJson } from './contracts.ts';
 import { effectiveModel, modelContextLimit, selectedOffering, compatibleLeaseConfigurations, modelConfiguration, modelLeaseIdentity } from './model-preferences.ts';
 import type {ModelPreference,ModelPreferenceUpdate} from './contracts.ts';
 import { customProtocolLabel, normalizeCustomBaseUrl, normalizeCustomConfiguration, normalizeCustomLabel, normalizeCustomProtocol } from './providers/custom.ts';
@@ -48,7 +48,7 @@ const selectionModels = (models: ModelOffering[]) => models.map(model => ({
   serviceTiers: selectionTiers(model.serviceTiers),
 })).sort(byId);
 function conflict(actual: string, expected: string | undefined) { if (expected !== undefined && expected !== actual) throw new ModelAccessError('model_revision_conflict', '模型供应商已变化，请刷新后重试。'); }
-interface Stored { version: 1; accounts: ModelAccountView[]; preferences?:Record<string,Record<string,ModelPreference>>; removedProviders?:string[] }
+interface Stored { version: 1; accounts: ModelAccountView[]; preferences?:Record<string,Record<string,ModelPreference>>; executorPreferences?:Record<string,string>; defaultModel?:ModelDefaultPreference|null; removedProviders?:string[] }
 export type GenerationUsage = { native?: import('../contracts.ts').NativeTurnStats; sessionWindow?: import('../domain/cache-usage.ts').SessionWindow; sessionCache?: import('../domain/cache-usage.ts').SessionCache | null; nativeReusedBytes?:number; timings?:import('../contracts.ts').TurnTimings; input?:number; output?:number; cached?:number; reusedBytes?:number; reset?:boolean };
 type GenerationInput = ModelLeaseInput & { imageDataUrl?: string; imageDataUrls?: string[]; prompt: string; signal: AbortSignal; reasoningEffort?: string; onUsage?:(usage:GenerationUsage)=>void };
 type TurnTimings = import('../contracts.ts').TurnTimings;
@@ -62,6 +62,8 @@ export class ModelAccessApplication {
   private readonly providers: Map<string, ModelAccessOptions['providers'][number]>;
   private readonly rows = new Map<string, ModelAccountView>();
   private readonly preferences = new Map<string,Record<string,ModelPreference>>();
+  private readonly executorPreferences = new Map<string, string>();
+  private defaultModel: ModelDefaultPreference | null = null;
   private readonly removedProviders = new Set<string>();
   private readonly runtimes = new Map<string, Promise<ModelProviderRuntime>>();
   private readonly runtimeOps = new Map<string, number>();
@@ -108,6 +110,32 @@ export class ModelAccessApplication {
       if (removed !== undefined && (!Array.isArray(removed) || removed.some(id => typeof id !== 'string' || !safeId(id)))) throw new Error('invalid-removed-providers');
       this.removedProviders.clear();
       for (const id of removed ?? []) this.removedProviders.add(id as string);
+      this.executorPreferences.clear();
+      const rawExecPrefs = stored.executorPreferences;
+      if (rawExecPrefs !== undefined) {
+        if (!rawExecPrefs || typeof rawExecPrefs !== 'object' || Array.isArray(rawExecPrefs)) throw new Error('invalid-executor-preferences');
+        for (const [accountId, connectionId] of Object.entries(rawExecPrefs)) {
+          if (safeId(accountId) && typeof connectionId === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(connectionId)) {
+            this.executorPreferences.set(accountId, connectionId);
+          }
+        }
+      }
+      this.defaultModel = null;
+      const rawDefault = stored.defaultModel;
+      if (rawDefault && typeof rawDefault === 'object' && !Array.isArray(rawDefault)) {
+        const d = rawDefault as ProtocolJson;
+        if (typeof d.modelAccountId === 'string' && safeId(d.modelAccountId)
+          && typeof d.modelAccountIdentity === 'string' && d.modelAccountIdentity.trim()
+          && typeof d.model === 'string' && d.model.trim()) {
+          this.defaultModel = {
+            modelAccountId: d.modelAccountId,
+            modelAccountIdentity: d.modelAccountIdentity,
+            model: d.model,
+            ...(typeof d.connectionId === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(d.connectionId) ? { connectionId: d.connectionId } : {}),
+            ...(typeof d.executorOverride === 'boolean' ? { executorOverride: d.executorOverride } : {}),
+          };
+        }
+      }
       let migrated = false;
       for (const raw of stored.accounts) {
         const row = object(raw);
@@ -151,10 +179,20 @@ export class ModelAccessApplication {
       if (migrated) this.persistMigrated();
     } catch (error) { if (object(error).code !== 'ENOENT') throw new ModelAccessError('model_storage_unavailable', '模型供应商存储不可读取，原数据已保留。'); }
   }
+  private storedBody(): Stored {
+    return {
+      version: 1,
+      preferences: structuredClone(Object.fromEntries(this.preferences)),
+      ...(this.executorPreferences.size ? { executorPreferences: Object.fromEntries(this.executorPreferences) } : {}),
+      ...(this.defaultModel ? { defaultModel: structuredClone(this.defaultModel) } : {}),
+      ...(this.removedProviders.size ? { removedProviders: [...this.removedProviders].sort() } : {}),
+      accounts: [...this.rows.values()].map(row => { const copy = structuredClone(row); if (copy.loginAttempt) delete copy.loginAttempt.url; return copy; }),
+    };
+  }
   /** One bounded write for a schema-level ownership correction; failures keep the loaded state. */
   private persistMigrated() {
     try {
-      const body: Stored = { version: 1, preferences:structuredClone(Object.fromEntries(this.preferences)), ...(this.removedProviders.size ? { removedProviders: [...this.removedProviders].sort() } : {}), accounts: [...this.rows.values()].map(row => { const copy = structuredClone(row); if (copy.loginAttempt) delete copy.loginAttempt.url; return copy; }) };
+      const body = this.storedBody();
       const content = JSON.stringify(body) + '\n';
       writeFileSync(join(this.options.root, 'accounts.json'), content, { mode: 0o600 });
       this.storedDigest = digest(content);
@@ -227,7 +265,7 @@ export class ModelAccessApplication {
   private async save() {
     if (this.metadataReadOnly) throw new ModelAccessError('model_owner_transferred', '账号配置已交由新版维护，请使用当前入口。', 409);
     if (this.storageError) throw this.storageError;
-    const body: Stored = { version: 1, preferences:structuredClone(Object.fromEntries(this.preferences)), ...(this.removedProviders.size ? { removedProviders: [...this.removedProviders].sort() } : {}), accounts: [...this.rows.values()].map(row => { const copy = structuredClone(row); if (copy.loginAttempt) delete copy.loginAttempt.url; return copy; }) };
+    const body = this.storedBody();
     this.pendingWrites++;
     const work = this.writeChain.then(async () => {
       await this.privateRoot();
@@ -284,6 +322,8 @@ export class ModelAccessApplication {
         inference: provider?.inference,
       });
     }
+    const preferredExecutor = this.executorPreferences.get(row.id);
+    if (preferredExecutor) result.preferredExecutor = preferredExecutor;
     result.models=result.models.map(model=>effectiveModel(model,this.preferences.get(row.id)?.[model.id]));
     if (result.loginAttempt && result.loginAttempt.state === 'waiting-browser' && url?.attemptId === result.loginAttempt.id) result.loginAttempt.url = url.url;
     return result;
@@ -519,6 +559,111 @@ export class ModelAccessApplication {
     const provider = [...this.providers.values()].find(candidate => candidate.custom && candidate.discover);
     if (!provider?.discover) throw new ModelAccessError('model_custom_unsupported', '当前没有可用的自定义供应商发现入口。', 503);
     return await provider.discover({ baseUrl, protocol, modelsPath:input.modelsPath, useApiKey: input.useApiKey, ...(apiKey ? { apiKey } : {}) });
+  }
+  async testCustom(input: CustomProviderDiscoveryInput): Promise<CustomProviderTestResult> {
+    await this.ready;
+    if (this.closed || this.metadataReadOnly) throw new ModelAccessError('model_access_closed', '模型服务当前不可用。', 503);
+    const baseUrl = normalizeCustomBaseUrl(input.baseUrl), protocol = normalizeCustomProtocol(input.protocol);
+    if (typeof input.useApiKey !== 'boolean') throw new ModelAccessError('model_custom_config_invalid', '请选择是否使用 API Key。', 400);
+    const apiKey = input.useApiKey && typeof input.apiKey === 'string' && input.apiKey.trim() ? input.apiKey.trim() : undefined;
+    if (input.accountId !== undefined) {
+      const row = this.current(input.accountId);
+      const provider = this.providers.get(row.provider);
+      if (!provider?.custom) throw new ModelAccessError('model_custom_unsupported', '此模型来源不支持自定义连接测试。', 400);
+      return await this.withRuntimeOp(row.id, async runtime => {
+        if (!runtime.testCustom) throw new ModelAccessError('model_custom_unsupported', '此模型来源尚未实现连接测试。', 503);
+        return await runtime.testCustom({ accountId: row.id, baseUrl, protocol, modelsPath: input.modelsPath, useApiKey: input.useApiKey, ...(apiKey ? { apiKey } : {}) });
+      });
+    }
+    if (input.useApiKey && !apiKey) throw new ModelAccessError('model_custom_api_key_required', '请填写 API Key 后再测试连接。', 400);
+    const provider = [...this.providers.values()].find(candidate => candidate.custom && candidate.testCustom);
+    if (!provider?.testCustom) throw new ModelAccessError('model_custom_unsupported', '当前没有可用的自定义连接测试入口。', 503);
+    return await provider.testCustom({ baseUrl, protocol, modelsPath: input.modelsPath, useApiKey: input.useApiKey, ...(apiKey ? { apiKey } : {}) });
+  }
+  async probeMagpie(input: { url?: string } = {}): Promise<MagpieProbeResult> {
+    await this.ready;
+    const provider = this.providers.get('magpie');
+    if (!provider?.probeGateway) {
+      return { state: 'not-installed', managed: false, installed: false, modelCount: 0, diagnostic: '当前环境未启用 Magpie 网关支持。' };
+    }
+    return await provider.probeGateway(input.url, this.lifetime.signal);
+  }
+  magpiePrepareStatus(): MagpiePrepareStatus {
+    const provider = this.providers.get('magpie');
+    return provider?.prepareGatewayStatus?.() ?? { phase: 'idle', downloadedBytes: 0, totalBytes: null, percent: null, message: '', updatedAt: new Date(0).toISOString() };
+  }
+  defaults(): ModelDefaultsView {
+    if (this.storageError) throw this.storageError;
+    return {
+      defaultModel: this.defaultModel ? structuredClone(this.defaultModel) : null,
+      executorPreferences: Object.fromEntries(this.executorPreferences),
+    };
+  }
+  async saveDefaultModel(input: { defaultModel: ModelDefaultPreference | null }): Promise<ModelDefaultsView> {
+    await this.ready;
+    if (this.closed || this.metadataReadOnly) throw new ModelAccessError('model_access_closed', '默认模型偏好未能保存。', 503);
+    const previous = this.defaultModel;
+    if (input.defaultModel === null) {
+      this.defaultModel = null;
+    } else {
+      const value = input.defaultModel;
+      if (!safeId(value.modelAccountId) || !value.modelAccountIdentity?.trim() || !value.model?.trim()) {
+        throw new ModelAccessError('model_default_invalid', '默认模型参数无效。', 400);
+      }
+      if (value.connectionId !== undefined && !/^[a-z][a-z0-9-]{0,63}$/.test(value.connectionId)) {
+        throw new ModelAccessError('model_default_invalid', '默认执行器标识无效。', 400);
+      }
+      this.defaultModel = {
+        modelAccountId: value.modelAccountId,
+        modelAccountIdentity: value.modelAccountIdentity,
+        model: value.model,
+        ...(value.connectionId ? { connectionId: value.connectionId } : {}),
+        ...(value.executorOverride !== undefined ? { executorOverride: value.executorOverride } : {}),
+      };
+    }
+    try { await this.save(); }
+    catch (error) { this.defaultModel = previous; throw error; }
+    return this.defaults();
+  }
+  async setExecutorPreference(id: string, input: { expectedRevision: string; connectionId: string | null }): Promise<ModelAccountView> {
+    await this.ready;
+    if (this.closed || this.metadataReadOnly) throw new ModelAccessError('model_access_closed', '供应商执行器偏好未能保存。', 503);
+    const row = this.current(id);
+    conflict(row.revision, input.expectedRevision);
+    const provider = this.providers.get(row.provider);
+    if (input.connectionId !== null) {
+      if (typeof input.connectionId !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(input.connectionId)) {
+        throw new ModelAccessError('model_executor_invalid', '执行器标识无效。', 400);
+      }
+      if (provider?.sharing?.kind === 'executor-exclusive' && !provider.sharing.executors.includes(input.connectionId)) {
+        throw new ModelAccessError('agent_model_source_unsupported', provider.sharing.reason || '该供应商仅支持固定执行器。', 409);
+      }
+      const executors = this.executorDescriptors();
+      const target = executors.find(item => item.id === input.connectionId);
+      if (executors.length && !target) {
+        throw new ModelAccessError('model_executor_invalid', '未找到指定的执行器。', 404);
+      }
+      if (target) {
+        const compat = sourceCompatibility(target, { provider: row.provider, sharing: provider?.sharing, inference: provider?.inference });
+        if (!compat.compatible) {
+          throw new ModelAccessError(compat.reasonCode ?? 'agent_model_source_unsupported', compat.reason ?? '所选执行器与该供应商不兼容。', 409);
+        }
+      }
+    }
+    const previousPref = this.executorPreferences.get(id);
+    const previousRevision = row.revision;
+    if (input.connectionId === null) this.executorPreferences.delete(id);
+    else this.executorPreferences.set(id, input.connectionId);
+    const saving = this.changed(row), writtenRevision = row.revision;
+    try { return await saving; }
+    catch (error) {
+      if (row.revision === writtenRevision) {
+        if (previousPref !== undefined) this.executorPreferences.set(id, previousPref);
+        else this.executorPreferences.delete(id);
+        row.revision = previousRevision;
+      }
+      throw error;
+    }
   }
   private async createCustom(provider: ModelProvider, input: CustomProviderConfigureInput): Promise<ModelAccountView> {
     if (this.closed || this.metadataReadOnly) throw new ModelAccessError('model_access_closed', '模型供应商配置未能保存。', 503);
@@ -759,12 +904,15 @@ export class ModelAccessApplication {
     try { await this.removeAccountRoot(id); }
     catch (error) { Object.assign(row, previous); throw error; }
     this.rows.delete(id); this.preferences.delete(id);
+    const previousExecutorPref = this.executorPreferences.get(id);
+    this.executorPreferences.delete(id);
     const linked = Boolean(this.providers.get(row.provider)?.linked);
     if (linked) this.removedProviders.add(row.provider);
     try { await this.save(); }
     catch (error) {
       Object.assign(row, previous); this.rows.set(id, row);
       if (previousPreferences) this.preferences.set(id, previousPreferences);
+      if (previousExecutorPref !== undefined) this.executorPreferences.set(id, previousExecutorPref);
       if (linked) this.removedProviders.delete(row.provider);
       throw error;
     }
@@ -825,6 +973,7 @@ export class ModelAccessApplication {
           ...(row.inference ? { inference: row.inference } : {}),
           ...(row.presentation ? { presentation: structuredClone(row.presentation) } : {}),
           ...(row.executorCompatibility ? { executorCompatibility: structuredClone(row.executorCompatibility) } : {}),
+          ...(row.preferredExecutor ? { preferredExecutor: row.preferredExecutor } : {}),
         });
       }
     }
@@ -1143,7 +1292,30 @@ export function createModelAccess(options: ModelAccessOptions) {
     resolveModelAlias: (accountId: string, modelId: string) => application.resolveModelAlias(accountId, modelId),
     resolveLegacyModelVariant: (accountId: string, modelId: string) => application.resolveLegacyModelVariant(accountId, modelId),
     ensureLinked: () => application.ensureLinked(), invalidate: (id:string,input?:{abortActive?:boolean}) => application.invalidate(id,input), clearAuthentication: (id: string) => application.clearAuthentication(id),
-    accounts: { list: (input?:{includeDisabled?:boolean}) => application.list(input), read: (id: string) => application.read(id), snapshot: (id:string) => application.read(id), preferences:(id:string,input:ModelPreferenceUpdate)=>application.updatePreferences(id,input), add: (input: ModelAccountAddInput) => application.add(input), openSettings: (id:string,input:{expectedRevision:string})=>application.openSettings(id,input), readGatewayQuota:(id:string,input:{expectedRevision:string})=>application.readGatewayQuota(id,input), configure: (id:string,input:{expectedRevision:string;apiKey:string}) => application.configure(id,input), configureCustom: (id:string,input:CustomProviderConfigureInput) => application.configureCustom(id,input), discoverCustom: (input:CustomProviderDiscoveryInput) => application.discoverCustom(input), login: (id:string,input:{expectedRevision:string}) => application.login(id,input), attempt: (id:string,attemptId:string) => application.attempt(id,attemptId), cancelLogin: (id:string,attemptId:string,input:{expectedRevision:string}) => application.cancelLogin(id,attemptId,input), check: (id:string,input:{expectedRevision?:string}={}) => application.check(id,input), disconnect: (id:string,input:{expectedRevision:string}) => application.disconnect(id,input), remove: (id:string,input:{expectedRevision:string}) => application.remove(id,input) },
+    accounts: {
+      list: (input?:{includeDisabled?:boolean}) => application.list(input),
+      read: (id: string) => application.read(id),
+      snapshot: (id:string) => application.read(id),
+      preferences:(id:string,input:ModelPreferenceUpdate)=>application.updatePreferences(id,input),
+      setExecutorPreference:(id:string,input:{expectedRevision:string;connectionId:string|null})=>application.setExecutorPreference(id,input),
+      defaults:()=>application.defaults(),
+      saveDefaultModel:(input:{defaultModel:ModelDefaultPreference|null})=>application.saveDefaultModel(input),
+      add: (input: ModelAccountAddInput) => application.add(input),
+      openSettings: (id:string,input:{expectedRevision:string})=>application.openSettings(id,input),
+      readGatewayQuota:(id:string,input:{expectedRevision:string})=>application.readGatewayQuota(id,input),
+      configure: (id:string,input:{expectedRevision:string;apiKey:string}) => application.configure(id,input),
+      configureCustom: (id:string,input:CustomProviderConfigureInput) => application.configureCustom(id,input),
+      discoverCustom: (input:CustomProviderDiscoveryInput) => application.discoverCustom(input),
+      testCustom: (input:CustomProviderDiscoveryInput) => application.testCustom(input),
+      probeMagpie: (input?:{url?:string}) => application.probeMagpie(input),
+      magpiePrepareStatus: () => application.magpiePrepareStatus(),
+      login: (id:string,input:{expectedRevision:string}) => application.login(id,input),
+      attempt: (id:string,attemptId:string) => application.attempt(id,attemptId),
+      cancelLogin: (id:string,attemptId:string,input:{expectedRevision:string}) => application.cancelLogin(id,attemptId,input),
+      check: (id:string,input:{expectedRevision?:string}={}) => application.check(id,input),
+      disconnect: (id:string,input:{expectedRevision:string}) => application.disconnect(id,input),
+      remove: (id:string,input:{expectedRevision:string}) => application.remove(id,input),
+    },
     catalog: { list: () => application.catalog() },
     activity: () => application.activity(),
     freezeMetadata: (value = true) => application.freezeMetadata(value),

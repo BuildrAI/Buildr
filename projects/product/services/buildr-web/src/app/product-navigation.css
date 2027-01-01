@@ -316,6 +316,7 @@
 .models-page[hidden] { display:none; }
 .models-page { overflow:auto; }
 .models-page > * { width:100%; max-width:1160px; margin-inline:auto; }
+.models-page-heading { display:flex; align-items:center; gap:8px; }
 .models-content { min-height: 0; flex:1; }
 
 .models-content .ams-setup { margin: 16px 0 0; }

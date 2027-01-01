@@ -5,8 +5,8 @@ import {ProgrammaticAccessSettings} from './ProgrammaticAccessSettings.tsx';
 import {ModelLoginPages} from './model-login-pages.ts';
 import {AgentProgramUpdates} from './AgentProgramUpdates.tsx';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
-import {saveModelDefault,type ConversationModelPreference,type modelDefaults} from './conversation-preferences.ts';
-import {Alert,App,Button} from 'antd';
+import {saveModelDefault,type SharedModelDefaultPreference,type modelDefaults} from './conversation-preferences.ts';
+import {Alert,App,Button,Select,Tag} from 'antd';
 import {DesktopOutlined,ApiOutlined,ArrowLeftOutlined,CloseOutlined,FileTextOutlined,InfoCircleOutlined,SlidersOutlined} from '@ant-design/icons';
 import './focus-settings.css';
 import {DrawerShell} from '../../components/DrawerShell.tsx';
@@ -20,7 +20,9 @@ import {Tabs} from 'antd';
 import './agent-model-setup.css';
 import {modelSourceViews,newModelSourceProvider} from './account-model-view.ts';
 import {DEFAULT_CUSTOM_MODELS_PATH,type CustomProviderModelInput} from './custom-provider-model.ts';
-import {ProviderConnectionDrawer,type ProviderConnectionInitial,type ProviderConnectionInput} from './ProviderConnectionDrawer.tsx';
+import {compatibleExecutorsForSource} from './provider-status.ts';
+import {ProviderConnectionDrawer,type ProviderConnectionInitial,type ProviderConnectionInput,type ProviderWizardCallbacks} from './ProviderConnectionDrawer.tsx';
+import type {OnboardingCategory} from './provider-presets.ts';
 import type {ModelAccount,ConnectionView,ModelProviderView} from './types.ts';
 const waiting=(value:{state:string}|undefined)=>!!value&&['initializing','waiting-browser','checking'].includes(value.state);
 type SettingsMode='computer'|'accounts'|'programmatic'|'system-prompt'|'about';
@@ -36,7 +38,7 @@ function providerAccount(accounts:ModelAccount[],provider:ModelProviderView){
   :provider.linked?account.id===provider.id||account.provider===provider.id
   :account.provider===provider.id&&!account.connectionId);
 }
-export function AgentConnectionSettings({productSettings=false,destination,firstSetup=false,modelsPage=false,defaults=[],currentDefault,onDefault,inMain=false,about,navigationWidth}: {productSettings?:boolean;destination?:{accountId?:string;connectionId?:string;components?:boolean};firstSetup?:boolean;modelsPage?:boolean;defaults?:ReturnType<typeof modelDefaults>;currentDefault?:ConversationModelPreference|null;onDefault?(value:ConversationModelPreference):void;inMain?:boolean;about?:ReactNode;navigationWidth?:number}={}){
+export function AgentConnectionSettings({productSettings=false,destination,firstSetup=false,modelsPage=false,defaults=[],currentDefault,onDefault,inMain=false,about,navigationWidth}: {productSettings?:boolean;destination?:{accountId?:string;connectionId?:string;components?:boolean};firstSetup?:boolean;modelsPage?:boolean;defaults?:ReturnType<typeof modelDefaults>;currentDefault?:SharedModelDefaultPreference|null;onDefault?(value:SharedModelDefaultPreference):void;inMain?:boolean;about?:ReactNode;navigationWidth?:number}={}){
  const sections = (about ? [...SETTINGS_NAV_ITEMS, {key:'about' as const,label:'关于 Buildr',icon:<InfoCircleOutlined aria-hidden="true"/>}] : SETTINGS_NAV_ITEMS).filter(item=>!productSettings||item.key!=='accounts');
  const context=useAgentConversations(),{message}=App.useApp();
  const visible=modelsPage||context.settings;
@@ -63,6 +65,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  const setSettings=context.setSettings;
  const back=useCallback(()=>{setSettings(false);requestAnimationFrame(() => document.getElementById('agent-focus-settings-entry')?.focus());},[setSettings]);
  const [providerEditing,setProviderEditing]=useState<ProviderConnectionInitial|null>(null);
+ const [providerCategory,setProviderCategory]=useState<OnboardingCategory|undefined>(undefined);
  useLayoutEffect(()=>{
   if(!inMain||!visible)return;
   const hasVisibleOverlay=()=>Array.from(document.querySelectorAll<HTMLElement>('.ant-modal-wrap, .ant-drawer-open, .ant-select-dropdown, .ant-dropdown, .ant-popover')).some(node=>{
@@ -132,7 +135,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
   let account=accountsRef.current.find(account=>account.id===id);
   if(!account){const provider=providers.some(item=>item.id===id&&item.linked)?id:newModelSourceProvider(id);if(!provider)throw new Error('供应商已变化，请刷新后重试。');account=await context.api.addModelAccount(provider);update(account);setSelection(current=>({...current,sourceId:account!.id}));}
   if(firstSetup&&!account.models.length&&!currentDefault)firstLogin.current=account.id;
-  if(account.connectionId){const connection=context.connections.find(connection=>connection.id===account!.connectionId);if(!connection)throw new Error('请重新读取本机智能体程序。');if(!(connection.enabled||connection.executable)||!connection.configPath){setSelection({sourceId:account.id,tab:'quota'});setPendingLogin(connection.id);setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(connection.id);return;}const target=connection.enabled?connection:await context.api.connect(connection.id,connection.revision);if(target!==connection)context.updateConnection(target);await nativeLogin(target);}
+  if(account.connectionId){const connection=context.connections.find(connection=>connection.id===account!.connectionId);if(!connection)throw new Error('请重新读取执行器列表。');if(!(connection.enabled||connection.executable)||!connection.configPath){setSelection({sourceId:account.id,tab:'quota'});setPendingLogin(connection.id);setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(connection.id);return;}const target=connection.enabled?connection:await context.api.connect(connection.id,connection.revision);if(target!==connection)context.updateConnection(target);await nativeLogin(target);}
   else {const result=await context.api.modelAccountAction(account,'login-attempts');reserved?.bind(result.loginAttempt?.id);update(result);}
  }).then(success=>{if(!success)reserved?.close();});}
  function configureKey(id:string,key:string){return act(async()=>{let account=accounts.find(item=>item.id===id);if(!account){const provider=newModelSourceProvider(id),declared=provider?providers.find(item=>item.id===provider):undefined;if(!provider||(declared&&declared.authentication?.type!=='api-key'))throw new Error('供应商已变化，请刷新后重试。');account=await context.api.addModelAccount(provider);update(account);setSelection(current=>({...current,sourceId:account!.id}));}const configured=await context.api.configureModelAccount(account,key);update(configured);setSelection(current=>({...current,sourceId:configured.id}));});}
@@ -167,7 +170,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
     }
     const provider=providers.find(item=>item.id===input.kind);
     if(!provider)throw new Error('供应商已变化，请刷新后重试。');
-    if(provider.connectionId)throw new Error('请从运行组件检查连接后重试。');
+    if(provider.connectionId)throw new Error('请从执行器管理检查连接后重试。');
     let existing=providerAccount(accountsRef.current,provider);
     if(!existing){existing=await context.api.addModelAccount(provider.id);update(existing);}
     if(provider.authentication?.type==='api-key'){
@@ -199,7 +202,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  async function runManagedAuthTransition(id:string,switchAccount:boolean):Promise<void>{
   const account=accountsRef.current.find(item=>item.id===id);
   const connection=account?.connectionId?context.connections.find(item=>item.id===account.connectionId):undefined;
-  if(!connection)throw new Error('智能体程序状态已变化，请刷新后重试。');
+  if(!connection)throw new Error('执行器状态已变化，请刷新后重试。');
   let failureMessage='';
   const poll=connection.hostKeyringAuth||switchAccount?setInterval(()=>{void context.refreshConnections().catch(()=>{});},400):undefined;
   const done=await act(async()=>{
@@ -293,7 +296,146 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  function showAccount(id:string){
    setComponents(false);if(accountsRef.current.find(a=>a.id===id)?.sourceEnabled===false)setShowDisabled(true);setSelection({sourceId:id,tab:'quota'});
  }
- function addProvider(){setProviderEditing({kind:'custom',label:'',baseUrl:'',protocol:'chat-completions',modelsPath:DEFAULT_CUSTOM_MODELS_PATH,useApiKey:false});}
+ function addProvider(category?:OnboardingCategory){
+  setProviderCategory(category);
+  setProviderEditing({kind:category==='magpie'?'magpie':'custom',label:'',baseUrl:'',protocol:'chat-completions',modelsPath:DEFAULT_CUSTOM_MODELS_PATH,useApiKey:false});
+ }
+ async function saveDefaultPreference(value:SharedModelDefaultPreference){
+  if(saveModelDefault(value))onDefault?.(value);
+  else message.error('无法保存本地默认模型偏好。');
+  if(context.api.saveModelDefaults){
+   await context.api.saveModelDefaults({
+    modelAccountId:value.modelAccountId!,
+    modelAccountIdentity:value.modelAccountIdentity!,
+    model:value.model!,
+    ...(value.connectionId?{connectionId:value.connectionId}:{}),
+    ...(value.executorOverride!==undefined?{executorOverride:value.executorOverride}:{}),
+   }).catch(()=>{message.warning('本地默认模型已更新，但服务端同步未完成。');});
+  }
+ }
+ function setProviderExecutor(sourceId:string,connectionId:string|null){
+  const account=accountsRef.current.find(item=>item.id===sourceId);
+  if(!account||!context.api.setModelExecutorPreference)return;
+  void act(async()=>{
+   const updated=await context.api.setModelExecutorPreference(account,connectionId);
+   update(updated);
+   message.success(connectionId?'已保存该供应商的默认执行器偏好。':'已恢复为自动推荐执行器。');
+  });
+ }
+ function prepareExecutor(connectionId:string){
+  setProviderEditing(null);
+  setSelection({sourceId:'all',tab:'quota'});
+  setComponents(true);
+  setStartProgram(true);
+  setProgramGeneration(value=>value+1);
+  setProgram(connectionId);
+ }
+ async function enableModelsForWizard(account:ModelAccount,modelIds:string[],options:{preferredExecutor?:string;setAsDefault?:boolean}){
+  let latest=account;
+  if(options.preferredExecutor&&context.api.setModelExecutorPreference&&latest.sharing?.kind!=='executor-exclusive'){
+   latest=await context.api.setModelExecutorPreference(latest,options.preferredExecutor).catch(()=>latest);
+   update(latest);
+  }
+  const prefs=modelIds.map(id=>({id,enabled:true}));
+  if(prefs.length){
+   latest=await context.api.modelPreferences(latest,prefs);
+   update(latest);
+  }
+  await refresh();
+  if(options.setAsDefault&&modelIds[0]){
+   const routeId=options.preferredExecutor||context.connections.find(c=>c.enabled&&c.configPath)?.id||'codex';
+   await saveDefaultPreference({
+    version:1,
+    connectionId:routeId,
+    modelAccountId:latest.id,
+    modelAccountIdentity:latest.identity,
+    model:modelIds[0],
+    executorOverride:false,
+   });
+  }
+ }
+ const wizardCallbacks:ProviderWizardCallbacks={
+  accounts,
+  connections:context.connections,
+  onStartLogin:async(providerId)=>{
+   const provider=providers.find(item=>item.id===providerId);
+   if(!provider)throw new Error('供应商已变化，请刷新后重试。');
+   let account=providerAccount(accountsRef.current,provider);
+   if(!account){
+    account=await context.api.addModelAccount(provider.id);
+    update(account);
+   }
+   login(account.id);
+   return account;
+  },
+  onCancelLogin:account=>cancel(account.id),
+  onPrepareExecutor:prepareExecutor,
+  onEnableModels:enableModelsForWizard,
+  onProbeMagpie:url=>context.api.probeMagpie(url),
+  onMagpiePrepareStatus:()=>context.api.magpiePrepareStatus(),
+  onConnectMagpie:async({baseUrl,prepareLocalGateway})=>{
+   const existing=accountsRef.current.find(item=>item.provider==='magpie');
+   const account=existing
+    ?await context.api.configureCustomModelAccount(existing,{label:'Magpie',baseUrl:baseUrl||existing.custom?.baseUrl||'http://127.0.0.1:3425/v1',protocol:'responses',useApiKey:false,prepareLocalGateway})
+    :await context.api.addMagpie({baseUrl,prepareLocalGateway});
+   update(account);
+   await refresh();
+   return account;
+  },
+  onOpenMagpieSettings:async(account)=>{await context.api.openModelSettings(account);},
+  onRefreshAccount:async(account)=>{
+   const refreshed=await context.api.modelAccountAction(account,'check');
+   update(refreshed);
+   await refresh();
+   return refreshed;
+  },
+  onTestCustom:input=>context.api.testCustomModels(input),
+  onSaveOfficialApiKey:async({providerId,apiKey})=>{
+   const provider=providers.find(item=>item.id===providerId);
+   if(!provider)throw new Error('供应商已变化，请刷新后重试。');
+   let account=providerAccount(accountsRef.current,provider);
+   if(!account){account=await context.api.addModelAccount(provider.id);update(account);}
+   const configured=await context.api.configureModelAccount(account,apiKey);
+   update(configured);
+   await refresh();
+   return configured;
+  },
+  onSaveCustomWizard:async(input)=>{
+   const payload={
+    label:input.label,
+    baseUrl:input.baseUrl,
+    protocol:input.protocol,
+    modelsPath:input.modelsPath,
+    useApiKey:input.useApiKey,
+    ...(input.apiKey?{apiKey:input.apiKey}:{}),
+    models:input.models,
+   };
+   const existing=input.accountId?await context.api.modelAccount(input.accountId):undefined;
+   const saved=existing
+    ?await context.api.configureCustomModelAccount(existing,payload)
+    :await context.api.addCustomModelAccount(payload);
+   update(saved);
+   if(input.enabledModelIds.length){
+    await enableModelsForWizard(saved,input.enabledModelIds,{preferredExecutor:input.preferredExecutor,setAsDefault:input.setAsDefault});
+   }else{
+    await refresh();
+   }
+  },
+ };
+ const detailExecutorBar=selectedSource&&(()=>{
+  const isFixed=Boolean(selectedSource.sharing?.kind==='executor-exclusive'||selectedSource.exclusiveReason||selectedSource.provider==='antigravity');
+  const compat=compatibleExecutorsForSource(selectedSource,context.connections);
+  const ready=compat.filter(item=>item.ready);
+  return <div className="setup-wizard-card" style={{marginBottom:14}}>
+   <div className="setup-wizard-row" style={{alignItems:'center'}}>
+    <div>
+     <strong>默认执行器偏好</strong>
+     <p>{isFixed?(selectedSource.exclusiveReason||'受官方授权限制，此账号仅支持使用固定执行器。'):'全局默认模型和本供应商的新对话将优先使用此执行器。'}</p>
+    </div>
+    {isFixed?<Tag>Antigravity（固定）</Tag>:ready.length===0?<Button size="small" type="primary" onClick={()=>prepareExecutor(compat[0]?.id??'codex')}>安装执行器</Button>:<Select size="small" aria-label={`${selectedSource.providerLabel} 默认执行器偏好`} style={{minWidth:180}} disabled={busy||selectedSource.sourceEnabled===false} value={selectedSource.preferredExecutor??'__auto__'} options={[{value:'__auto__',label:`自动推荐（${ready[0]?.label??'—'}）`},...compat.map(item=>({value:item.id,label:`${item.label}${item.ready?'':'（未准备）'}`,disabled:!item.ready}))]} onChange={value=>setProviderExecutor(selectedSource.id,value==='__auto__'?null:value)}/>}
+   </div>
+  </div>;
+ })();
  const runtimePanel=<AgentProgramUpdates scope="settings" active={visible} onlyConnection={components?undefined:componentId} connections={context.connections} accounts={accounts} preparationId={program} onPrepare={id=>{setStartProgram(true);setProgramGeneration(value=>value+1);setProgram(id);}} onManageAccount={(accountId,startLogin)=>{showAccount(accountId);if(startLogin)login(accountId);}} onDetails={(id,open)=>{if(open&&program!==id){setStartProgram(false);setProgram(id);}else if(!open&&program===id)setProgram(null);}} renderPreparation={id=>{const item=context.connections.find(item=>item.id===id);return item&&<AgentProgramPreparation visible={visible} key={id+programGeneration} connection={item} onPending={onPending} autoStart={program===id&&startProgram}/>;}}/>;
  const renderContent=(hideModeTabs:boolean)=><section className="ams-setup">
  {!hideModeTabs&&<Tabs activeKey={mode} onChange={value=>setMode(value as SettingsMode)} items={sections}/>}
@@ -303,10 +445,10 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  <div className="ams-accounts">
  {error&&<Alert type="warning" showIcon message={error} style={{marginBottom:16}}/>}
  {googleRefreshFailed&&<Alert type="warning" showIcon message="Google AI 刷新未完成，已保留上次观察。"/>}
- <AccountModelManager advanced={mode==='accounts'&&componentId&&<details key={componentId} open={program===componentId||undefined}>
-   <summary>高级设置 · 运行组件</summary>
+ <AccountModelManager advanced={mode==='accounts'&&<>{detailExecutorBar}{componentId&&<details key={componentId} open={program===componentId||undefined}>
+   <summary>高级设置 · 执行器管理</summary>
    {runtimePanel}
- </details>} showDisabled={showDisabled} onShowDisabled={setShowDisabled} onSourceEnabled={setSourceEnabled} refreshingIds={refreshingIds} detailOnly={modelsPage} sources={sources.map(({program:_,...source})=>source)} selection={selection} busy={busy} onSelect={setSelection} onRefresh={check} onLogin={login} onDisconnect={disconnect} onPrepare={login} onCancelLogin={cancel} onConfigureKey={async(id,key)=>{if(!await configureKey(id,key))throw new Error('API Key 配置未完成。');}} onAddProvider={addProvider} onEditProvider={editProvider} renderMagpieQuota={id=>{const account=accounts.find(item=>item.id===id);return account&&<MagpieQuotaPanel key={id} accountId={id} revision={account.revision} enabled={account.enabled&&account.sourceEnabled!==false} refreshToken={magpieQuotaRefresh[id]??0} read={context.api.modelGatewayQuota}/>;}} onOpenProvider={id=>void act(async()=>{const account=await context.api.modelAccount(id);await context.api.openModelSettings(account);})} onDeleteProvider={deleteProvider} onDeleteUsage={async id=>(await context.api.modelAccountUsage(id)).references} onLogoutManaged={logoutManaged} onSwitchManagedAccount={switchManagedAccount} onManagedAccountImpact={managedAccountImpact} onCustomModels={saveCustomModels} onCustomDiscover={input=>context.api.discoverCustomModels({baseUrl:input.baseUrl,protocol:input.protocol,modelsPath:input.modelsPath,useApiKey:input.useApiKey,...(input.accountId?{accountId:input.accountId}:{}),...(input.apiKey?{apiKey:input.apiKey}:{})})} onEnable={values=>changes(values)} onContext={(sourceId,modelId,contextWindow)=>changes([{sourceId,modelId,contextWindow}])}/>
+ </details>}</>} showDisabled={showDisabled} onShowDisabled={setShowDisabled} onSourceEnabled={setSourceEnabled} refreshingIds={refreshingIds} detailOnly={modelsPage} sources={sources.map(({program:_,...source})=>source)} selection={selection} busy={busy} onSelect={setSelection} onRefresh={check} onLogin={login} onDisconnect={disconnect} onPrepare={login} onCancelLogin={cancel} onConfigureKey={async(id,key)=>{if(!await configureKey(id,key))throw new Error('API Key 配置未完成。');}} onAddProvider={()=>addProvider()} onEditProvider={editProvider} renderMagpieQuota={id=>{const account=accounts.find(item=>item.id===id);return account&&<MagpieQuotaPanel key={id} accountId={id} revision={account.revision} enabled={account.enabled&&account.sourceEnabled!==false} refreshToken={magpieQuotaRefresh[id]??0} read={context.api.modelGatewayQuota}/>;}} onOpenProvider={id=>void act(async()=>{const account=await context.api.modelAccount(id);await context.api.openModelSettings(account);})} onDeleteProvider={deleteProvider} onDeleteUsage={async id=>(await context.api.modelAccountUsage(id)).references} onLogoutManaged={logoutManaged} onSwitchManagedAccount={switchManagedAccount} onManagedAccountImpact={managedAccountImpact} onCustomModels={saveCustomModels} onCustomDiscover={input=>context.api.discoverCustomModels({baseUrl:input.baseUrl,protocol:input.protocol,modelsPath:input.modelsPath,useApiKey:input.useApiKey,...(input.accountId?{accountId:input.accountId}:{}),...(input.apiKey?{apiKey:input.apiKey}:{})})} onEnable={values=>changes(values)} onContext={(sourceId,modelId,contextWindow)=>changes([{sourceId,modelId,contextWindow}])}/>
  </div>}
  </section>;
  return <>{modelsPage?<section className="agent-conversation-settings model-account-settings">
@@ -316,11 +458,15 @@ export function AgentConnectionSettings({productSettings=false,destination,first
    </>:<>
      {error&&<Alert type="warning" showIcon message={error}/>}
      {proposed&&<Button type="primary" disabled={busy||!!pendingPreferences.length} onClick={enableRecommended}>启用推荐模型 {proposed.id}</Button>}
-     <ModelsOverview sources={sources} defaults={defaults} current={currentDefault} disabled={busy} showDisabled={showDisabled}
-       refreshing={!!refreshingIds.length} onRefresh={()=>check('all')} onSelect={setSelection} onShowDisabled={setShowDisabled}
-       onAdd={addProvider} onComponents={()=>setComponents(true)} onDefault={value=>{
-         if(saveModelDefault(value))onDefault?.(value);else message.error('无法保存默认模型。');
-       }}/>
+     <ModelsOverview sources={sources} connections={context.connections} defaults={defaults} current={currentDefault} disabled={busy} showDisabled={showDisabled}
+       refreshing={!!refreshingIds.length} onRefresh={target=>check(target??'all')} onSelect={setSelection} onShowDisabled={setShowDisabled}
+       onAdd={addProvider} onComponents={()=>setComponents(true)}
+       onProviderExecutor={setProviderExecutor}
+       onPrepareExecutor={prepareExecutor}
+       onSourceEnabled={setSourceEnabled}
+       onOpenMagpieConfig={id=>void act(async()=>{const account=await context.api.modelAccount(id);await context.api.openModelSettings(account);})}
+       onLogin={login}
+       onDefault={value=>{void saveDefaultPreference(value);}}/>
    </>}
  </section>:inMain ? (visible&&<section className="ac-focus-settings agent-conversation-settings model-account-settings" id="agent-focus-settings" aria-label="设置">
   <aside className="ac-focus-settings-nav" aria-label="设置分类" style={{flexBasis:navigationWidth}}>
@@ -343,11 +489,11 @@ export function AgentConnectionSettings({productSettings=false,destination,first
    </div>
   </div>
  </section>) : <DrawerShell open={visible} title="设置" onClose={()=>context.setSettings(false)} closeAriaLabel="关闭设置" width="min(800px,100vw)" rootClassName="agent-conversation-settings model-account-settings">{renderContent(false)}</DrawerShell>}
- {providerEditing&&<ProviderConnectionDrawer key={providerEditing.accountId??providerEditing.kind} open initial={providerEditing} providers={providers} onExisting={modelsPage?id=>{
+ {providerEditing&&<ProviderConnectionDrawer key={providerEditing.accountId??providerEditing.kind} open initial={providerEditing} initialCategory={providerCategory} providers={providers} wizard={modelsPage?wizardCallbacks:undefined} onExisting={modelsPage?id=>{
    const provider=providers.find(p=>p.id===id);
    const account=provider&&providerAccount(accounts,provider);
    setProviderEditing(null);
    if(account)showAccount(account.id);else setComponents(true);
- }:undefined} connections={context.connections} configuredProviders={configuredProviderIds} busy={busy} onClose={()=>setProviderEditing(null)} onSave={saveProvider}/>}
+ }:undefined} connections={context.connections} configuredProviders={configuredProviderIds} busy={busy} onClose={()=>{setProviderEditing(null);setProviderCategory(undefined);}} onSave={saveProvider}/>}
  </>;
 }

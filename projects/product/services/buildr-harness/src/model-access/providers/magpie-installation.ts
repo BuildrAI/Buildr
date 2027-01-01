@@ -8,7 +8,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { ModelAccessError } from '../contracts.ts';
+import { ModelAccessError, type MagpiePreparePhase, type MagpiePrepareStatus } from '../contracts.ts';
 
 const version = '0.1.4708';
 const hashes: Record<string,string> = {
@@ -24,7 +24,13 @@ const maxBinary = 120 * 1024 * 1024;
 const run = promisify(execFile);
 const error = (code: string, message: string) => new ModelAccessError('model_magpie_'+code,message,409);
 interface Instance { gateway: number; web: number; key: string; }
-export interface MagpieInstallation { address(): Promise<string|undefined>; start(signal: AbortSignal): Promise<string>; open(origin: string): Promise<void>; }
+export interface MagpieInstallation {
+  address(): Promise<string|undefined>;
+  installed?(): Promise<boolean>;
+  prepareStatus?(): MagpiePrepareStatus;
+  start(signal: AbortSignal): Promise<string>;
+  open(origin: string): Promise<void>;
+}
 async function folder(path: string) {
   await mkdir(path,{recursive:true,mode:0o700});
   const s=await lstat(path); if (!s.isDirectory() || s.isSymbolicLink()) throw error('unsafe_path','Magpie 安装目录不安全。');
@@ -38,7 +44,31 @@ async function freePort() {
 export class ManagedMagpie implements MagpieInstallation {
   private readonly root: string;
   private readonly identify: (origin:string,signal?:AbortSignal)=>Promise<string|undefined>;
+  private progress: MagpiePrepareStatus = { phase: 'idle', downloadedBytes: 0, totalBytes: null, percent: null, message: '', updatedAt: new Date(0).toISOString() };
   constructor(root:string,identify:(origin:string,signal?:AbortSignal)=>Promise<string|undefined>){this.root=root;this.identify=identify;}
+  private setProgress(phase: MagpiePreparePhase, message: string, extra?: { downloadedBytes?: number; totalBytes?: number | null; errorCode?: string }) {
+    const downloadedBytes = extra?.downloadedBytes ?? this.progress.downloadedBytes;
+    const totalBytes = extra?.totalBytes !== undefined ? extra.totalBytes : this.progress.totalBytes;
+    const percent = totalBytes && totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : null;
+    this.progress = {
+      phase,
+      downloadedBytes,
+      totalBytes,
+      percent,
+      message,
+      ...(extra?.errorCode ? { errorCode: extra.errorCode } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  prepareStatus(): MagpiePrepareStatus { return { ...this.progress }; }
+  private assetName() { return `${process.platform==='win32'?'windows':process.platform}-${process.arch==='x64'?'amd64':process.arch}${process.platform==='win32'?'.exe':''}`; }
+  private binaryPath() { return join(this.root,'bin',`magpie-${version}${process.platform==='win32'?'.exe':''}`); }
+  async installed(): Promise<boolean> {
+    try {
+      const s = await lstat(this.binaryPath());
+      return s.isFile() && !s.isSymbolicLink() && s.nlink === 1 && s.size > 0 && s.size <= maxBinary;
+    } catch { return false; }
+  }
   private get receipt(){return join(this.root,'instance.json');}
   private async read(): Promise<Instance | undefined> {
     let s;
@@ -58,12 +88,13 @@ export class ManagedMagpie implements MagpieInstallation {
   }
   async address(){const value=await this.read();return value && local(value.gateway);}
   private async binary(signal: AbortSignal): Promise<string> {
-    const asset = `${process.platform==='win32'?'windows':process.platform}-${process.arch==='x64'?'amd64':process.arch}${process.platform==='win32'?'.exe':''}`;
+    const asset = this.assetName();
     const hash=hashes[asset]; if(!hash)throw error('platform','当前平台不支持自动安装，请启动已有 Magpie 并连接。');
     const dir=join(this.root,'bin'); await folder(dir);
-    const file=join(dir,`magpie-${version}${process.platform==='win32'?'.exe':''}`);
+    const file=this.binaryPath();
     try {
       const s=await lstat(file); if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>maxBinary)throw error('unsafe_path','Magpie 程序文件不安全。');
+      this.setProgress('verifying','正在校验已安装的 Magpie 程序…',{downloadedBytes:s.size,totalBytes:s.size});
       const h=createHash('sha256');for await(const chunk of createReadStream(file,{signal}))h.update(chunk);
       if(h.digest('hex')!==hash)throw error('checksum','已安装的 Magpie 程序校验失败。');
       return file;
@@ -72,11 +103,17 @@ export class ManagedMagpie implements MagpieInstallation {
     const stop=AbortSignal.any([signal,AbortSignal.timeout(180_000)]);
     const dl=join(dir,`download-${randomUUID()}`);
     try {
+      this.setProgress('downloading','正在连接官方源下载 Magpie…',{downloadedBytes:0,totalBytes:null});
       let response: Response;
       try {response=await fetch(url,{signal:stop});} catch {throw error('download','未能下载 Magpie 官方发行包，请检查网络后重试。');}
       if(!response.ok||!response.body){await response.body?.cancel();throw error('download','未能下载 Magpie 官方发行包，请检查网络后重试。');}
-      const h=createHash('sha256');let bytes=0;
-      await pipeline(response.body,new Transform({transform(chunk,_encoding,next){bytes+=chunk.length;if(bytes>maxBinary)return next(error('download','Magpie 发行包超过预期大小。'));h.update(chunk);next(null,chunk);}}),createWriteStream(dl,{flags:'wx',mode:0o600}),{signal:stop});
+      const headerLength = Number(response.headers.get('content-length') ?? '');
+      const totalBytes = Number.isSafeInteger(headerLength) && headerLength > 0 && headerLength <= maxBinary ? headerLength : null;
+      const h=createHash('sha256');let bytes=0;let lastUpdate=0;
+      const self=this;
+      this.setProgress('downloading','正在下载 Magpie 官方发行包…',{downloadedBytes:0,totalBytes});
+      await pipeline(response.body,new Transform({transform(chunk,_encoding,next){bytes+=chunk.length;if(bytes>maxBinary)return next(error('download','Magpie 发行包超过预期大小。'));h.update(chunk);const now=Date.now();if(now-lastUpdate>=120){lastUpdate=now;self.setProgress('downloading','正在下载 Magpie 官方发行包…',{downloadedBytes:bytes,totalBytes});}next(null,chunk);}}),createWriteStream(dl,{flags:'wx',mode:0o600}),{signal:stop});
+      this.setProgress('verifying','正在校验下载的 Magpie 安装包…',{downloadedBytes:bytes,totalBytes:totalBytes??bytes});
       if(h.digest('hex')!==hash)throw error('checksum','Magpie 官方发行包校验失败，未启动。');
       await chmod(dl,0o700);await rename(dl,file);return file;
     } finally { await unlink(dl).catch(()=>{}); }
@@ -86,8 +123,9 @@ export class ManagedMagpie implements MagpieInstallation {
     const file=join(this.root,'preparing.lock');const handle=await open(file,'wx',0o600).catch(e=>{if(e.code==='EEXIST')throw error('busy','Magpie 正在准备，或上次准备未正常结束。');throw e;});
     let child: ReturnType<typeof spawn>|undefined;
     try {
+      this.setProgress('checking','正在检测本机 Magpie 状态…',{downloadedBytes:0,totalBytes:null});
       const saved=await this.read(); if(saved&&await this.identify(local(saved.gateway),signal)) {
-        if(await this.webOwns(saved,signal))return local(saved.gateway);
+        if(await this.webOwns(saved,signal)){this.setProgress('ready','Magpie 已在运行。');return local(saved.gateway);}
         throw error('port_in_use','受管 Magpie 端口已由其他实例占用，请连接实际地址。');
       }
       let instance=saved;
@@ -99,6 +137,7 @@ export class ManagedMagpie implements MagpieInstallation {
       catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}
       if(!saved)await writeFile(this.receipt,JSON.stringify(instance),{flag:'wx',mode:0o600});
       signal.throwIfAborted();
+      this.setProgress('starting','正在启动受管 Magpie 服务…');
       // Empty tool PATH and isolated HOME prevent discovering or invoking the user's host agent tools.
       const privateBin=join(home,'bin');await folder(privateBin);
       child=spawn(executable,['serve',`--web=${IP}:${instance.web}`],{cwd:home,stdio:'ignore',detached:true,windowsHide:true,env:{HOME:home,USERPROFILE:home,APPDATA:home,LOCALAPPDATA:home,XDG_CONFIG_HOME:xdg,PATH:privateBin,MAGPIE_ADDR:`${IP}:${instance.gateway}`,MAGPIE_WEB_KEY:instance.key,...(process.env.SystemRoot?{SystemRoot:process.env.SystemRoot}:{})}});
@@ -107,9 +146,14 @@ export class ManagedMagpie implements MagpieInstallation {
       do {
         await delay(150,undefined,{signal});
         if(failed)break;
-        if(await this.identify(local(instance.gateway),signal)===version&&await this.webOwns(instance,signal)&&!failed){child.unref();child=undefined;return local(instance.gateway);}
+        if(await this.identify(local(instance.gateway),signal)===version&&await this.webOwns(instance,signal)&&!failed){child.unref();child=undefined;this.setProgress('ready','Magpie 已启动并就绪。');return local(instance.gateway);}
       }while(Date.now()<deadline);
       throw error('startup','Magpie 未能启动。请检查端口占用或在 Magpie 中查看状态。');
+    } catch (caught) {
+      const code = caught instanceof ModelAccessError ? caught.code : 'model_magpie_startup';
+      const message = caught instanceof Error ? caught.message : 'Magpie 准备失败。';
+      this.setProgress('failed', message, { errorCode: code });
+      throw caught;
     } finally { if(child&&!child.killed&&child.exitCode===null)child.kill(); await handle.close();await unlink(file).catch(()=>{}); }
   }
   async open(origin:string) {
