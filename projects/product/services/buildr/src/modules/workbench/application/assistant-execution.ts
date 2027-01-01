@@ -36,6 +36,7 @@ function observe(job: Job, view: ConversationView) {
   job.conversation = view.id;
   job.revision = view.revision;
   if (job.run !== view.run?.id) {
+    job.reviewRetryRun = job.rejectedReview = job.reviewFailure = undefined;
     job.runRequests = undefined;
     job.acceptedAction = undefined;
     job.recheckRun = job.reviewBlockedRun = job.reviewBlocked = undefined;
@@ -207,7 +208,21 @@ async function send(host: Host, job: Job) {
       '原执行或执行组合已变化，未接续已停止的任务。', 409);
   }
   function stale(issue: NonNullable<Job['reviewIssue']>) {
+    // A rejected pre-send decision restores attempts. Bound identical
+    // rejections independently, including across worker restarts.
+    const basis = job.reviewBasis;
     if (reconsider(job, issue)) {
+      const identity = createHash('sha256').update(JSON.stringify([job.run, job.goalRevision, basis?.peers,
+        basis?.progression, basis?.covered.slice().sort(), basis?.repair?.message, issue.message, issue.reason])).digest('hex');
+      if (identity === job.rejectedReview) {
+        job.reviewBlockedRun = job.run;
+        job.checkedRun = job.run;
+        job.phase = 'blocked';
+        job.detail = '相同复核依据下补办再次被拦截，已停止重复核对。' + issue.reason;
+        store.save(job,job.detail,undefined,'review');
+        return;
+      }
+      job.rejectedReview = identity;
       store.save(job, `${job.detail} ${issue.message ?? ''}`);
       return;
     }
@@ -818,6 +833,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
     }
     await review(host, job);
   } catch (error) {
+    if ((error as {code?:string}).code === 'assistant_reply_write_failed') throw error;
     if (host.deferObservation?.(job)) return;
     if (store.get(job.id).version !== job.version) return;
     const text = diagnostic(error);

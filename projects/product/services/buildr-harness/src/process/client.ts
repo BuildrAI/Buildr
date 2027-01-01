@@ -414,7 +414,7 @@ export async function connectAgentProcess(input: AgentProcessConnectionOptions):
       return result.text;
     } catch(error) {
       if(error instanceof AgentServiceError)throw error;
-      throw new AgentServiceError('agent_operation_result_unknown','生成连接中断，未确认结果，不自动重发。',409);
+      throw new AgentServiceError('agent_operation_result_unknown','生成连接中断，未确认结果，不自动重发。',409,{generationConnectionLost:true});
     }
     finally { signal.removeEventListener('abort', cancel); generating.delete(requestId); }
   };

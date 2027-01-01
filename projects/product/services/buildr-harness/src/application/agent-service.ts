@@ -397,8 +397,9 @@ export function createAgentService(options: AgentServiceOptions) {
         const key = JSON.stringify([harnessId, instance, role, partition, model.accountId, model.accountIdentity, model.modelId,
           configuration ?? tier, configuration ? null : request.reasoningEffort, resident]);
         return connections.useProgram(harnessId, async () => {
+          const started = performance.now();
+          const timings: import('../contracts.ts').TurnTimings = {};
           try {
-            const timings: import('../contracts.ts').TurnTimings = {};
             const tokens = restrictedUsage();
             let sessionWindow: import('../domain/cache-usage.ts').SessionWindow | undefined;
             let sessionCache: import('../domain/cache-usage.ts').SessionCache | null = null;
@@ -418,7 +419,14 @@ export function createAgentService(options: AgentServiceOptions) {
             try { request.onUsage?.({timings,nativeReusedBytes,native,sessionCache,sessionWindow,...tokens.read()}); } catch { /* observer failure is not a failed turn */ }
             return text;
           } catch (error) {
-            diagnostics({event:'restricted-session-failed',provider:model.provider,runId:request.runId,phase:role,code:diagnosticCode(error)});
+            diagnostics({event:'restricted-session-failed',provider:model.provider,runId:request.runId,phase:role,code:diagnosticCode(error),
+              durationMs:Math.round(performance.now()-started), firstTextMs:timings.firstTextMs,
+              compactionStartMs:timings.compactionStartMs, compactionEndMs:timings.compactionEndMs,
+              gatewayArrivalMs:timings.gatewayArrivalMs, providerFirstTextMs:timings.providerFirstTextMs});
+            if (error instanceof Error && error.message === 'agent_session_timeout' && restricted.replay?.evidence)
+              throw new AgentServiceError('agent_session_timeout','受限生成超时，尚未确认结束。',409);
+            if (error instanceof Error && error.message === 'agent_session_timeout_ended' && restricted.replay?.evidence)
+              throw new AgentServiceError('agent_session_timeout_ended','受限生成超时，已确认中断。',409);
             if (error instanceof Error && error.message === 'model_context_window_exceeded')
               throw new AgentServiceError('model_context_window_exceeded', '原生模型会话报告上下文窗口已满，未派发。', 409);
             throw new AgentServiceError('agent_session_unconfirmed','原生会话结果未核实，没有重发或派发。',409);

@@ -175,6 +175,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     return {quoteId: source?.id, quote: source?.text.slice(0,160)};
   }
   let interrupted = false;
+  let reviewFailure: Job['reviewFailure'];
   let conflict: Job['reviewIssue'];
   let pendingBlocked: Job['reviewBlocked'];
   let covered = new Set<string>();
@@ -195,7 +196,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const explained = quotes ? peers.filter(j => quotes.has(j.id)) : [affected];
     // A rejected dispatch is a review result. Do not demote an already
     // delivered sibling or leave the actual reviewer spinning in checking.
-    const reviewer = !deliver && affected.phase === 'delivered' ? leader : affected;
+    const reviewer = !deliver && affected.phase === 'delivered' ? leader! : affected;
     const reviewed = deliver || lifecycle ? peers : peers.filter(j => j === reviewer || j.recheckRun);
     const changes = reviewed.map((j) => ({
       ...j,
@@ -206,6 +207,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
         ? (pendingBlocked ? { ...pendingBlocked, run: j.run } : undefined)
         : undefined,
       reviewInterrupted: interrupted || undefined,
+      reviewFailure,
+      reviewAlert: interrupted && j.id === reviewer.id ? messageId : undefined,
       reviewIssue: conflict,
       reviewBasis: deliver && !partial ? basisFor(j) : undefined,
       recheckRun: undefined,
@@ -239,7 +242,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
             readings: materials,
             ...quoteFor(affected, messages.at(-1)),
           }
-        : { ...note, id: messageId, task: affected.id, visible: !!failure || !deliver, text: failure ?? (deliver ? '' : text) },
+        : { ...note, id: messageId, task: interrupted ? reviewer.id : affected.id, ...(interrupted && {reviewRun:reviewer.run}), visible: !!failure || !deliver, text: failure ?? (deliver ? '' : text) },
       () => {
         if (disposition) {
           requireThat(sameProgression(),'交付要求已变化。',409);
@@ -413,7 +416,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   // A successful follow starts another run, clearing recheckRun. The next
   // whole review still has to reconcile the prior and supplementary reports.
   // Keep this transport budget separate from the authority to follow.
-  const historical = !partial && !lifecycle && (rechecking || peers.some(j => j.attempts > 0));
+  const historical = !partial && !lifecycle && (rechecking || peers.some(j => j.attempts > 0 || (j.run && j.reviewRetryRun === j.run)));
   const aliases = new Map(historical ? messages.map((m, i) => [`original[${i}]`, m.id] as const) : []);
   const messageKeys = new Map([...aliases].map(([key, id]) => [id, key]));
   const batchConfirmed = lifecycle && peers.every((j, i) => {
@@ -502,7 +505,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
   function unavailable(detail: string, delivered = false) {
     return finish(delivered, detail, undefined, [], '暂时无法整理答复。原回报已保留，可在任务详情查看并核对后重新复核。');
   }
-  const phase = { stage: 'decision' as 'decision' | 'answer', completed: false };
+  const interruptedCodes = ['agent_session_aborted','agent_operation_result_unknown','agent_session_unconfirmed',
+    'agent_session_timeout','agent_session_timeout_ended'];
+  const phase = { audit: false, stage: 'decision' as 'decision' | 'answer', completed: false };
   function saveRelease(summary:string, outcome:'gap'|'retry'|'complete'|'acceptance'|'decision', keep=false) {
     if (!release || !sameProgression() || port.draining?.() || port.lifetime?.aborted) return;
     const {plan,publication} = release;
@@ -610,6 +615,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       port.windows?.result(metric, prepared.compact);
       requireThat(Buffer.byteLength(prompt) <= budget, '必要证据超过本次可用窗口，未依据不完整材料继续。', 409);
       phase.stage = role;
+      phase.audit = audit;
       phase.completed = false;
       const basis = JSON.stringify([goal.revision, progression.map(p => p.revision), peers.map(j => [j.id, j.version, j.run, j.request])]);
       const checked = checkpointTurn(port, store, leader, inbox.stamp, role, basis);
@@ -923,7 +929,7 @@ ${progressionRules}
           if (!reply && (await unchanged()))
             reply = parse(await write(port.instance ? '只返回含非空 text 的 JSON，用自己的话解释，不复制复核材料。' : '请重新组织为三个不同的短句，提供完整 text，只返回指定 JSON，不复制复核材料。'));
         } catch (error) {
-          if (error instanceof Handoff || port.lifetime?.aborted || ['agent_session_aborted', 'agent_operation_result_unknown','agent_session_unconfirmed'].includes((error as {code?:string}).code ?? '')) throw error;
+          if (error instanceof Handoff || port.lifetime?.aborted || interruptedCodes.includes((error as {code?:string}).code ?? '')) throw error;
           // The task record keeps the evidence; never substitute it for a failed reply.
         } finally {
           done?.();
@@ -1063,7 +1069,7 @@ ${progressionRules}
             : '\n上次重复了已告知段落。简述整体状态，只展开变化、未报成果、验证和仍有的风险，保留必要更正和操作入口。'), true);
         }
       } catch (error) {
-        if (error instanceof Handoff || port.lifetime?.aborted || ['agent_operation_result_unknown','agent_session_unconfirmed'].includes((error as {code?:string}).code ?? '')) throw error;
+        if (error instanceof Handoff || port.lifetime?.aborted || interruptedCodes.includes((error as {code?:string}).code ?? '')) throw error;
         /* Reporting must not retry a decision or invalidate delivery evidence. */
       } finally {
         done?.();
@@ -1601,23 +1607,43 @@ ${progressionRules}
       background,
     );
   } catch (error) {
+    // Do not save a new job version here: it would discard the completed
+    // turn checkpoint. The next pass must validate the same evidence again.
+    if ((error as {code?:string}).code === 'assistant_reply_write_failed') throw error;
     if (error instanceof Handoff || (phase.completed && (port.draining?.() || port.lifetime?.aborted))) return;
     if (release) {
       // A checkpointed unknown turn is never re-submitted as another action.
-      if (!['agent_operation_result_unknown','agent_session_unconfirmed'].includes((error as {code?:string}).code ?? ''))
+      if (!interruptedCodes.includes((error as {code?:string}).code ?? ''))
         saveRelease('整体交付核查暂未取得完整依据，保留待交付。','retry');
       return;
     }
     if (store.get(leader.id).version !== leader.version || store.inbox().stamp !== inbox.stamp ||
         goals.read(goal.id).revision !== goal.revision) return;
+    const code = (error as {code?:string}).code;
+    // A fresh, tool-free review of the same receipt is safe only after a
+    // confirmed terminal timeout. No execution, answer or unknown is replayed.
+    if (store.lane === 'execution' && code === 'agent_session_timeout_ended' &&
+        !port.lifetime?.aborted && !port.draining?.() && phase.audit && phase.stage === 'decision' && !phase.completed &&
+        !partial && !lifecycle && !rechecking && leader.run && leader.reviewRetryRun !== leader.run &&
+        boundCompletion(leader, getReceipt(leader))) {
+      store.settle(inbox.stamp, roster, [{...leader, reviewRetryRun:leader.run, phase:'checking',
+        detail:'复核生成超时且已确认结束，正在重新核对原回报。'}],
+        {goal:goal.id,task:leader.id,role:'notice',text:'重新核对原回报，未重发执行。'});
+      return;
+    }
     if (store.lane === 'execution' && (
-      port.lifetime?.aborted || ['agent_operation_result_unknown', 'agent_session_unconfirmed'].includes((error as { code?: string }).code ?? '') ||
+      port.lifetime?.aborted || interruptedCodes.includes(code ?? '') ||
       (error instanceof Error && (['AbortError', 'TimeoutError'].includes(error.name) || error.message === 'agent_session_aborted'))
     )) {
       interrupted = true;
       console.warn(JSON.stringify({tag:'assistant-review-interrupted',stage:phase.stage,task:leader.id,
         code:(error as {code?:string}).code ?? (error instanceof Error ? error.name : 'unknown'),handoff:!!port.draining?.()}));
-      const reason = `「${goal.title}」${phase.stage === 'answer' ? '整理答复中断' : '复核中断'}，结果未确认。原执行回报已保留，未自动重发。请在任务详情核对后选择「重新复核」。`;
+      const name = error instanceof Error ? error.name : '';
+      reviewFailure = name === 'TimeoutError' || code === 'agent_session_timeout' || code === 'agent_session_timeout_ended' ? 'timeout'
+        : port.lifetime?.aborted || name === 'AbortError' || code === 'agent_session_aborted' || (error instanceof Error && error.message === 'agent_session_aborted') ? 'cancelled'
+        : (error as {details?:{generationConnectionLost?:boolean}}).details?.generationConnectionLost ? 'connection' : 'unconfirmed';
+      const cause = {timeout:'超时', cancelled:'已中止', connection:'连接中断', unconfirmed:'结果未确认'}[reviewFailure];
+      const reason = `「${goal.title}」${phase.stage === 'answer' ? '整理答复' : '复核'}${cause}。原执行回报已保留，未重发执行。`;
       return finish(false, reason, undefined, [], reason);
     }
     if (store.lane === 'execution' && (error as {code?:string}).code === 'development_workbench_assistant_invalid')

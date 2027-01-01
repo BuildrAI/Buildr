@@ -147,6 +147,11 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       }
       if (p.item?.type === 'contextCompaction') {
         compacted = true;
+        if (input.timings) {
+          const elapsed = Math.round(performance.now() - start);
+          input.timings.compactionStartMs ??= elapsed;
+          if (event.method === 'item/completed') input.timings.compactionEndMs = elapsed;
+        }
         if (event.method === 'item/completed') completedCompaction = true;
       }
       if (event.method === 'item/agentMessage/delta') {
@@ -223,6 +228,10 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
           : message === 'model_context_window_exceeded' ? 'overflow' : message === 'agent_session_no_final' ? 'failed' : 'protocol');
         await release(key, s);
       }
+      // Only a terminal event, never an interrupt ACK, proves that no
+      // answer can subsequently arrive from this restricted turn.
+      if (timeout && interrupted && active.ended && !unsafe && !signal.aborted)
+        throw Error('agent_session_timeout_ended');
       throw error;
     } finally {
       signal.removeEventListener('abort', abort);

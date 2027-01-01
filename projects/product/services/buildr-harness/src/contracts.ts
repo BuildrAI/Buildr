@@ -308,7 +308,7 @@ export interface IsolatedGenerationInput {
 }
 /** Offsets and durations only. Missing samples must not be reported as zero. */
 export type TurnTimings = Partial<Record<
-  | 'harnessMs' | 'runtimeMs' | 'threadMs' | 'firstTextMs' | 'turnMs'
+  | 'harnessMs' | 'runtimeMs' | 'threadMs' | 'compactionStartMs' | 'compactionEndMs' | 'firstTextMs' | 'turnMs'
   // Last gateway completion and final native message to turn/completed (overlap).
   | 'gatewayToTurnMs' | 'finalToTurnMs'
   // First gateway request only. Arrival is relative to lease preparation;

@@ -542,3 +542,23 @@ test('无稳定前缀的决策补读只追加一次，交错、重复和重建�
   const other=turnSnapshot('另一个目标',0,first.next,{...replay,current:'c'.repeat(64)});
   assert.equal(read(other.next).prompt,header+tail);
 });
+
+for (const confirmed of [true,false]) test('复核超时记录压缩阶段，仅终态证明已中断 '+confirmed,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=fixture();
+  t.after(()=>f.sessions.close());
+  const result=f.sessions.generate({key:'k',run:'r',model:'model',identity:'self',prompt:'check',
+    keepWarm:true,timings:f.timings,signal:new AbortController().signal});
+  const rejected=assert.rejects(result,{message:confirmed?'agent_session_timeout_ended':'agent_session_timeout'});
+  await tick();
+  f.emit('item/started',{item:{type:'contextCompaction'}});
+  assert.ok(f.timings.compactionStartMs!==undefined);
+  f.emit('item/completed',{item:{type:'contextCompaction'}});
+  assert.ok(f.timings.compactionEndMs!==undefined);
+  t.mock.timers.tick(90000);await tick();
+  assert.ok(f.calls.some(([name])=>name==='turn/interrupt'));
+  if(confirmed)f.emit('turn/completed',{turn:{id:'t1',status:'interrupted'}});
+  else t.mock.timers.tick(1000);
+  await rejected;
+  assert.equal(f.calls.filter(([name])=>name==='turn/start').length,1);
+});

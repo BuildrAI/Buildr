@@ -75,6 +75,13 @@ export function followFeed(options: {
 }
 
 // Historical events predate explicit visibility and confirmation flags.
+export function currentReviewNotice(message: Page['messages'][number], jobs: State['jobs']) {
+  if (message.role !== 'notice' || !message.reviewRun) return true;
+  const job = jobs.find(j=>j.id===message.task);
+  return !job || (job.reviewAlert === message.id && job.run === message.reviewRun &&
+    job.phase === 'blocked' && !job.archived && !job.cancelled && !job.replacedBy);
+}
+
 export function inChat(message: State['messages'][number]) {
   if (message.role !== 'notice') return true;
   // Older explicit archives used the same count record with a visible confirmation.

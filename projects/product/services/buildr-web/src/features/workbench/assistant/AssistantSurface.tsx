@@ -1,3 +1,4 @@
+import { currentReviewNotice } from './feed-pages';
 import { QuestionPanel, QuestionSummary, promptOf } from './TaskQuestion';
 import { DeleteAssistant } from './DeleteAssistant';
 import { usePlans } from '../plans/Plans';
@@ -1269,7 +1270,7 @@ function Assistant({
             </div>
           )}
           {events
-            .filter((event) => event.id === revealed || inChat(event))
+            .filter((event) => event.id === revealed || (inChat(event) && currentReviewNotice(event, state.jobs)))
             .map((event) => (
               <div key={event.id} data-message-id={event.id} className={'bubble-row ' + event.role}>
                 {event.id === newOutput && <div className="bot-new-output" role="separator" aria-label="新消息">

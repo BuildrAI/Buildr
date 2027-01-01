@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alertsReader, inChat, readingBatch, mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
+import { currentReviewNotice, alertsReader, inChat, readingBatch, mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
 import { latestButtonVisible, atFeedBottom, alignFeed, alignUnread, observeFeedLayout, trackFeedScroll } from '../src/features/workbench/assistant/feed-scroll.ts';
 
 const firstNewOutput = (page, tail) => readingBatch({tail, count:0}, page.messages, false, true).marker;
@@ -287,4 +287,13 @@ test('返回底部按钮在 16–48px 含边界保持显隐，不提前判为已
   }
   assert.equal(atFeedBottom({scrollHeight:1000,clientHeight:400,scrollTop:585}), false);
   assert.equal(atFeedBottom({scrollHeight:1000,clientHeight:400,scrollTop:599}), true);
+});
+
+test('较早分页的复核警告只在同一任务、同一轮、同一次中断时生效',()=>{
+  const notice={role:'notice',id:'a',task:'task',reviewRun:'r'};
+  const job={id:'task',run:'r',reviewAlert:'a',reviewInterrupted:true,phase:'blocked'};
+  assert.equal(currentReviewNotice(notice,[job]),true);
+  for(const patch of [{reviewAlert:'b'},{run:'new'},{phase:'checking'},{cancelled:true},{archived:true}])
+    assert.ok(!currentReviewNotice(notice,[{...job,...patch}]));
+  assert.ok(currentReviewNotice({...notice,reviewRun:undefined},[job]));
 });

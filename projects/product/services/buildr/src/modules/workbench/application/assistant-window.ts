@@ -49,7 +49,7 @@ export function publicBubble(event: Event) {
 type Row = { message: ReturnType<typeof messageFacts>; seq: number; size: number };
 type Window = { identity: string; through: number; rows: Row[]; start: number; limited: boolean };
 const stages = [
-  'generationMs', 'sessionWaitMs', 'capacityMs', 'harnessMs', 'runtimeMs', 'threadMs', 'firstTextMs', 'turnMs',
+  'generationMs', 'sessionWaitMs', 'capacityMs', 'harnessMs', 'runtimeMs', 'threadMs', 'compactionStartMs', 'compactionEndMs', 'firstTextMs', 'turnMs',
   'gatewayToTurnMs', 'finalToTurnMs', 'gatewayArrivalMs', 'gatewayReadyMs', 'providerReturnMs', 'providerFirstTextMs', 'gatewayMs',
 ] as const;
 const counters = () => ({

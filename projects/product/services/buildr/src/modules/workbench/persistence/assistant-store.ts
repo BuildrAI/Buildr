@@ -132,6 +132,18 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
   const touched = new WeakSet<DatabaseSync>();
   function save(db: DatabaseSync, job: Job) {
     touched.add(db);
+    // Retire the exact notice in the same transaction as the task change.
+    // Preserve the original text and sequence for history and diagnostics.
+    if (job.version) {
+      const prior = db.prepare("SELECT json_extract(body,'$.reviewAlert') AS alert FROM jobs WHERE id=? AND version=?")
+        .get(job.id,job.version)?.alert;
+      const active = job.phase === 'blocked' && !job.cancelled && !job.archived && !job.replacedBy &&
+        (job.reviewInterrupted || job.rejectedReview) && job.reviewBlockedRun === job.run;
+      if (!active) job.reviewAlert = undefined;
+      if (prior && prior !== job.reviewAlert)
+        db.prepare(`UPDATE messages SET body=json_set(body,'$.visible',json('false'),'$.confirmation',json('true'))
+          WHERE id=? AND json_extract(body,'$.task')=? AND json_extract(body,'$.role')='notice'`).run(prior, job.id);
+    }
     const plan = job.archivePlan;
     const archivePlan = plan?.members.some(m => m.id === job.id && m.version === job.version + 1) ? plan : undefined;
     // Keep the immutable sequence and original timestamp even when another entry answered.
@@ -155,7 +167,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     requireThat(result.changes, '执行任务已变化，请重新核对。', 409);
     db.prepare('DELETE FROM goal_turns WHERE task=? AND version<=?').run(job.id, job.version);
   }
-  function requirementConflict(job: Job, covered?: ReadonlySet<string>, repairMessage?: string): Job['reviewIssue'] {
+  function requirementConflict(job: Job, covered?: ReadonlySet<string>, repairMessage?: string, recheck?: string): Job['reviewIssue'] {
     if (!job.sources.length) return;
     return use(false, db => {
       const anchor = job.sources.at(-1)!;
@@ -163,7 +175,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       if (!start) return { message: anchor, reason: '原分工的来源消息不可核实' };
       const rows = db.prepare('SELECT body,pending FROM messages WHERE digest IS NOT NULL AND seq>? ORDER BY seq DESC');
       for (const row of rows.iterate(Number(start.seq))) {
-        const { id: message, input, goal, deliveryGoals } = decode<Event>(row);
+        const { id: message, input, goal, deliveryGoals, reviewRequest } = decode<Event>(row);
+        if ((row.pending && message === recheck) || (!row.pending && reviewRequest)) continue;
         if (!input || (input.discussion && input.mode === 'chat')) continue;
         if (!row.pending && deliveryGoals) {
           if (!deliveryGoals.includes(job.goal) || covered?.has(message)) continue;
@@ -885,6 +898,14 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         const grouped = source && db.prepare("SELECT 1 FROM pending_closeouts WHERE source=? AND json_extract(body,'$.manager') IS NOT NULL").get(source);
         if (grouped) note = {...note,visible:false};
         checkAnswer(note);
+        // Reserve the public reply before updating the independent goal store.
+        // On SQLite failure the transaction rolls back, including the pointer.
+        let reserved: number | bigint | undefined;
+        if (note.role === 'assistant' && note.text) {
+          const {disclosure, ...message} = note;
+          try { reserved = append(db, message).changes; }
+          catch (cause) { throw Object.assign(Error('答复写入失败，已保留生成检查点。',{cause}),{code:'assistant_reply_write_failed'}); }
+        }
         beforeSave?.();
         if (management) {
           requireThat(management.manager === note.task && observed.length>0 && observed.every(j=>j.management?.source===management.source && !j.management.submitted),'管理请求已变化。',409);
@@ -898,7 +919,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           const milestone = reviewGoal && note.role === 'assistant' && !reported.length && note.quoteId &&
             note.id === `milestone:${reviewGoal}:${note.quoteId}` && updates.some(j => j.phase === 'queued');
           const { disclosure, ...message } = note;
-          const inserted = append(db, message).changes;
+          const inserted = reserved ?? append(db, message).changes;
           requireThat(inserted || milestone, '答复已变化。', 409);
           if (inserted && note.role === 'assistant' && note.visible !== false && note.id) {
             // The receipt key identifies an immutable result, not just the
@@ -954,12 +975,14 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         return decode<Job>(row);
       });
     },
-    save(job: Job, text?: string, expected?: number, display?: 'alert' | 'status') {
+    save(job: Job, text?: string, expected?: number, display?: 'alert' | 'status' | 'review') {
       return use(true, (db) => {
         if (expected !== undefined && stamp(db) !== expected) return false;
+        if (display === 'review') job.reviewAlert = randomUUID();
         save(db, job);
         // Discussion diagnostics stay in task detail, including uncertain start receipts.
-        if (text && !job.discussion) append(db, { text, role: 'notice', visible: !!display, confirmation: display === 'status' || undefined, task: job.id, goal: job.goal });
+        if (text && !job.discussion) append(db, { text, role: 'notice',
+          ...(display === 'review' && {id:job.reviewAlert,reviewRun:job.run}), visible: !!display, confirmation: display === 'status' || undefined, task: job.id, goal: job.goal });
         return true;
       });
     },

@@ -5953,6 +5953,14 @@ for (const mode of ['follow','recheck','unbound','readonly','wrong','withdraw','
       assert.equal(calls.length,2);
       assert.equal(store.get(discussion.id).phase,'checking');
       assert.equal(store.get(discussion.id).reviewBasis,undefined);
+      if(mode==='mixed-stop' || mode==='unmatched-stop') {
+        const restart=open();
+        for(let i=0;i<10;i++) await restart.step();
+        const held=store.get(discussion.id);
+        assert.equal(held.phase,'blocked',held.detail);
+        assert.match(held.detail!,/停止重复核对/);
+        assert.equal(calls.length,2);
+      }
       return;
     }
     assert.equal(calls.length,3);
@@ -6252,3 +6260,149 @@ for (const mode of ['released','running','same-owner','revision']) {
     assert.ok(!v.archived);
   });
 }
+
+for (const stage of ['onReview','onReport']) test('复核提醒随原轮恢复，连续中断与重启不堆积 '+stage,async t=>{
+  const {app,input,steps,controls,views,calls,open}=fixture(t);
+  app.accept(input()); await steps(2);
+  const [v]=views.values();
+  v.run.status='completed'; v.revision=randomUUID();
+  controls[stage]=()=>{throw Object.assign(new Error('中断'),{code:'agent_operation_result_unknown',status:409,details:{generationConnectionLost:true}})};
+  const alerts=()=>open().view().messages.filter(m=>m.visible && m.reviewRun && !m.confirmation);
+  let last='';
+  for(let i=0;i<2;i++){
+    await steps(3);
+    const j=app.view().jobs[0]!;
+    assert.ok(j.canRecheck,j.detail);
+    assert.equal(alerts().length,1);
+    assert.notEqual(alerts()[0]!.id,last);
+    last=alerts()[0]!.id;
+    assert.equal(j.reviewAlert,last);
+    assert.equal(j.reviewFailure,'connection');
+    await app.control({id:j.id,version:j.version,action:'recheck',goalRevision:j.recheckRevision});
+    assert.equal(alerts().length,0);
+  }
+  controls[stage]=undefined; controls.review={verdict:'archive',archiveReady:true};
+  await steps(6);
+  assert.equal(open().view().jobs[0]!.phase,'delivered');
+  assert.equal(alerts().length,0);
+  assert.equal(calls.length,1);
+});
+
+for(const code of ['agent_session_timeout_ended','agent_session_timeout','agent_session_aborted','agent_session_unconfirmed'])
+  test('只有已确认结束的只读超时允许一次复核 '+code,async t=>{
+    const {app,input,steps,controls,views,calls,open}=fixture(t);
+    app.accept(input()); await steps(2);
+    const [v]=views.values();
+    v.run.status='completed';v.revision=randomUUID();
+    let count=0;
+    controls.onReview=()=>{count++;throw Object.assign(new Error(code),{code,status:409})};
+    await steps(2);
+    const restart=open();
+    for(let i=0;i<5;i++)await restart.step();
+    const j=restart.view().jobs[0]!;
+    assert.equal(j.phase,'blocked');
+    assert.equal(j.reviewFailure,code.startsWith('agent_session_timeout')?'timeout':code==='agent_session_aborted'?'cancelled':'unconfirmed');
+    assert.equal(count,code==='agent_session_timeout_ended'?2:1);
+    assert.equal(calls.length,1);
+  });
+
+test('决策模型单独重审已完成回报，消费控制要求且不重发执行',async t=>{
+  const {app,input,steps,controls,views,calls}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values();
+  v.run.status='completed';v.revision=randomUUID();
+  controls.onReview=()=>{throw Object.assign(new Error('中断'),{name:'TimeoutError'})};
+  await steps(3);
+  const j=app.view().jobs[0]!;
+  assert.ok(j.canRecheck);
+  const req=input('重新核对原任务回报');
+  controls.operation='recheckTask';
+  controls.decide=()=>({control:{message:req.id,goal:j.goal,task:j.id,action:'recheck'},actions:[]});
+  controls.onReview=undefined;
+  controls.review={verdict:'archive',archiveReady:true};
+  app.accept(req);await steps(8);
+  const d=app.view();
+  assert.equal(d.pending,0);
+  assert.equal(d.jobs[0]!.phase,'delivered',JSON.stringify(d.messages.slice(-2)));
+  assert.equal(calls.length,1);
+  assert.ok(!d.messages.some(m=>m.visible && m.reviewRun));
+});
+
+test('已生成的主聊回执写入失败，重启只提交一次且不重新生成',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {app,input,steps,views,controls,root,open,calls}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values();v.run.status='completed';v.revision=randomUUID();
+  let reports=0;
+  controls.onReport=()=>reports++;
+  controls.report='回执写入故障注入';
+  const db=new DatabaseSync(path.join(root,'assistant.sqlite'));
+  t.after(()=>db.close());
+  db.exec("CREATE TRIGGER fail_answer BEFORE INSERT ON messages WHEN json_extract(new.body,'$.role')='assistant' BEGIN SELECT RAISE(ABORT,'write failed'); END");
+  for(let n=0;n<3;n++)await app.step();
+  assert.equal(reports,1);
+  assert.ok(!app.view().messages.some(m=>m.text===controls.report));
+  db.exec('DROP TRIGGER fail_answer');
+  const reopen=open();
+  for(let n=0;n<5;n++)await reopen.step();
+  assert.equal(reports,1);
+  assert.equal(reopen.view().messages.filter(m=>m.text===controls.report).length,1);
+  assert.equal(calls.length,1);
+});
+
+test('并发分工之一复核中断，不阻塞另一项单独回报',async t=>{
+  const {app,steps,controls,complete,calls,jobs}=await parallelWork(t);
+  controls.onReview=()=>{throw Object.assign(new Error('断开'),{code:'agent_session_unconfirmed'})};
+  complete(0);await steps(3);
+  assert.equal(app.view().jobs.find(j=>j.id===jobs[0].id)?.reviewInterrupted,true);
+  controls.onReview=undefined;
+  controls.report='其他分工已经完成';
+  complete(1);await steps(5);
+  assert.ok(app.view().messages.some(m=>m.role==='assistant' && m.text===controls.report));
+  assert.equal(calls.length,2);
+});
+
+for (const action of ['pause','cancel','append','stop'] as const) test('复核在途时控制或新输入使旧补办失效 '+action, async t=>{
+  const {app,views,steps,input,controls,calls}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values(); v.run.status='completed';v.revision=randomUUID();
+  controls.verdict='follow';
+  const started=Promise.withResolvers<void>(), resume=Promise.withResolvers<void>();
+  t.after(()=>resume.resolve());
+  controls.beforeGeneration=async (prompt:string)=>{
+    if(!prompt.includes('"source":"goal_review"'))return;
+    started.resolve();await resume.promise;
+  };
+  await steps(1);
+  const reviewing=app.step();
+  await started.promise;
+  const j=app.view().jobs[0]!;
+  if(action==='append')app.accept(input('补充要求，先不要实施'));
+  else if(action==='stop') {
+    Object.assign(v.run,{status:'stopped',stopRequested:true});v.revision=randomUUID();
+  } else await app.control({id:j.id,version:j.version,action});
+  resume.resolve();await reviewing;
+  const after=app.view().jobs[0]!;
+  assert.notEqual(after.phase,'queued');
+  assert.equal(calls.length,1);
+  if(action==='pause')assert.ok(after.paused);
+  if(action==='cancel')assert.ok(after.cancelled);
+  if(action==='append')assert.ok(app.view().pending);
+});
+
+test('只读复核超时得到原生终态后恢复一次，成功只反馈一份',async t=>{
+  const {app,steps,controls,input,views,calls,open}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values();v.run.status='completed';v.revision=randomUUID();
+  let count=0;
+  controls.onReview=()=>{
+    if(++count===1)throw Object.assign(Error('已确认结束'),{code:'agent_session_timeout_ended',status:409});
+  };
+  controls.report='原回报已重新核实';
+  await steps(2);
+  const restart=open();
+  for(let i=0;i<5;i++)await restart.step();
+  assert.equal(count,2);
+  assert.equal(restart.view().messages.filter(m=>m.text===controls.report).length,1);
+  assert.equal(calls.length,1);
+});

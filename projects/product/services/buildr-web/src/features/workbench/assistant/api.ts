@@ -15,6 +15,7 @@ export type Message = {
   userQuestion?: 'decision' | 'clarification';
   confirmation?: boolean;
   noticeSummary?: string;
+  reviewRun?: string;
   readings?: Reading[];
   goalTitle?: string;
   goalReference?: { id: string; revision?: number; title?: string };
@@ -84,6 +85,8 @@ export type Job = {
   links: { workspaceId: string; taskId: string }[];
   paused?: boolean;
   reviewInterrupted?: boolean;
+  reviewAlert?: string;
+  reviewFailure?: 'timeout' | 'cancelled' | 'connection' | 'unconfirmed';
   canRecheck?: boolean;
   recheckRevision?: number;
   reviewBlockedRun?: string;

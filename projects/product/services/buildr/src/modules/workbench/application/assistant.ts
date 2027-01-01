@@ -11,7 +11,7 @@ import { assistantWindows } from './assistant-window.ts';
 import { generationPolicy, validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
 import { workTaskId } from './development-workbench.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import type { AssistantPort, Incoming, Goals, Job } from './assistant-contract.ts';
+import type { AssistantPort, Incoming, Goals, Job, Event } from './assistant-contract.ts';
 import { activityPriority, chatIssue, diagnostic, incoming, modelBudget, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { bindDirectory } from './assistant-routing.ts';
@@ -200,9 +200,23 @@ export function assistantCore(
       ...messages.flatMap(m => [m.goal, m.input?.goal].filter((id): id is string => !!id)),
       ...jobs.map(j => j.goal),
     ])]);
+    // Old releases did not store a review notice id. Only recognize the
+    // exact host-generated suffix on task notices, never user content.
+    const byTask = new Map(jobs.map(j=>[j.id,j]));
+    for (const m of messages) {
+      if (m.role !== 'notice' || !m.task || !m.visible || m.reviewRun ||
+          !m.text.endsWith('，结果未确认。原执行回报已保留，未自动重发。请在任务详情核对后选择「重新复核」。')) continue;
+      const owner = byTask.get(m.task);
+      if (owner && (!owner.reviewInterrupted || owner.phase !== 'blocked' || owner.reviewAlert || owner.cancelled || owner.archived)) {
+        m.visible = false;
+        m.confirmation = true;
+      }
+    }
     return {
       messages: messages.map(({ input, discussionHandoff, operation: _operation, controlResult: _controlResult, lastError: _lastError, inFlight: _inFlight, ...event }) => ({
         ...event,
+        ...(event.reviewRun && event.task && byTask.get(event.task)?.reviewAlert === event.id && revisions.has(event.task) &&
+          {noticeSummary:event.text + ' 可在任务详情重新复核。'}),
         ...(discussionHandoff && { discussionHandoff: {
           title: discussionHandoff.title, truncated: discussionHandoff.truncated,
           ...(discussionHandoff.summary && { summary: discussionHandoff.summary }), hasPreview: !!discussionHandoff.preview,
@@ -247,7 +261,7 @@ export function assistantCore(
           releaseEvidence,
           readOnlyRun,
           goalSummary,
-          reviewError,
+          reviewError, rejectedReview, reviewRetryRun,
           reviewBasis,
           archivePlan,
           taskDelivery,
@@ -301,7 +315,7 @@ export function assistantCore(
     }
     return goal;
   }
-  async function control(input: AssistantAction, currentInput = () => true) {
+  async function control(input: AssistantAction, currentInput = () => true, relay?: Event) {
     requireThat(input && typeof input.id === 'string', '请选择执行任务。');
     const job = store.get(input.id);
     requireThat(job.version === input.version && !job.archived, '执行任务已变化，请核对。', 409);
@@ -316,10 +330,11 @@ export function assistantCore(
         (input.goalRevision === undefined && review.direct)), '目标或范围已变化，请按最新目标处理。', 409);
       const {goal, receipts, sources} = review;
       requireThat(peers.some(j => j.id === job.id && j.version === job.version) &&
-        !inbox.events.length && !inbox.awaitingRelay, '只能重新复核已确认完成且没有在途操作的阻塞回报。', 409);
+        (relay ? relay.operation === 'recheckTask' && inbox.events.length === 1 && inbox.events[0]?.id === relay.id :
+          !inbox.events.length) && !inbox.awaitingRelay, '只能重新复核已确认完成且没有在途操作的阻塞回报。', 409);
       const conversations = (await connect()).conversations;
       for (const peer of peers) {
-        const issue = store.requirementConflict(peer, sources);
+        const issue = store.requirementConflict(peer, sources, undefined, relay?.id);
         requireThat(!issue, `后续要求尚未核对：${issue?.message} ${issue?.reason}`, 409);
         const v = await conversations.read(peer.scope, peer.conversation!, {
           limit: peer.releaseEvidence ? reviewPageSize : 1, compactTools: true,
@@ -337,12 +352,21 @@ export function assistantCore(
       }
       const updates = peers.map((j, i) => ({
         ...j, goalRevision: goal.revision === j.progressRevision ? goal.revision : j.goalRevision,
-        recheckRun: j.run, phase: 'checking' as const, failures: 0, checkedRun: undefined,
+        reviewFailure: undefined, rejectedReview: undefined, reviewRetryRun: undefined, recheckRun: j.run, phase: 'checking' as const, failures: 0, checkedRun: undefined,
         reviewBlockedRun: undefined, reviewBlocked: undefined, reviewInterrupted: undefined, reviewIssue: undefined, reviewError: undefined, result: receipts[i]!.final,
         detail: '已请求重新复核原回报，未重发执行。',
       })).filter((_, i) => peers[i]!.phase === 'blocked');
-      requireThat(currentInput() && goals.read(job.goal).revision === goal.revision && peers.every(j => scopes().includes(j.scope)) &&
-        store.settle(inbox.stamp, peers, updates, {goal: job.goal, task: job.id, role: 'notice', text: updates[0]!.detail}),
+      requireThat(currentInput() && goals.read(job.goal).revision === goal.revision && peers.every(j => scopes().includes(j.scope)),
+        '输入或任务已变化，未重审。', 409);
+      if (relay) {
+        const observed = recheckPeers(store.jobs(), job.goal);
+        requireThat(observed.length === peers.length && peers.every(p=>observed.some(o=>o.id===p.id && o.version===p.version)) &&
+          store.batch(inbox.stamp, [{...relay, reviewRequest:{goal:job.goal, task:job.id, run:job.run!}}], true, () => [],
+            {goal:job.goal,task:job.id,visible:true,confirmation:true,text:updates[0]!.detail}, updates),
+          '输入或任务已变化，未重审。', 409);
+        return {id:job.id};
+      }
+      requireThat(store.settle(inbox.stamp, peers, updates, {goal: job.goal, task: job.id, role: 'notice', text: updates[0]!.detail}),
         '输入或任务已变化，未重审。', 409);
     } else if (input.action === 'pause' || input.action === 'resume') {
       requireThat(

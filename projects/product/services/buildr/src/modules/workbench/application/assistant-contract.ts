@@ -266,7 +266,7 @@ export async function assistantRoute(port: AssistantPort, model: CatalogModel, p
 export function generationFailure(error: {code?:string; name?:string; status?:number; staleReview?:boolean}) {
   if (error.staleReview) return 'staleReview';
   if (error.code === 'model_rate_limited' || error.status === 429) return 'limited';
-  if (error.name === 'TimeoutError' || error.code === 'agent_session_timeout') return 'timeout';
+  if (error.name === 'TimeoutError' || error.code === 'agent_session_timeout' || error.code === 'agent_session_timeout_ended') return 'timeout';
   if (error.name === 'AbortError' || error.code === 'agent_session_aborted') return 'cancelled';
   if (error.name === 'Handoff' || error.code === 'agent_process_switching') return 'handoff';
   if (error.code === 'agent_operation_result_unknown' || error.code === 'agent_session_unconfirmed') return 'unconfirmed';
@@ -326,7 +326,10 @@ export async function generate(
   // Keep ordinary chat, routing and receipt turns on their original deadline.
   const extendedDecision = role === 'decision' && metric === 'check' && !!thread?.receipt && thread.recheck === true;
   const timeoutMs = extendedDecision ? 240_000 : 90_000;
-  const deadline = port.turnSignal?.(runId, timeoutMs);
+  // Let the restricted turn report its terminal interrupt before the
+  // transport deadline. A client-side abort alone proves no such thing.
+  const boundedMs = timeoutMs + (resident && thread?.receipt && metric === 'check' ? 5000 : 0);
+  const deadline = port.turnSignal?.(runId, boundedMs) ?? AbortSignal.timeout(boundedMs);
   // A directory is mutable input, never a native thread or cache identity.
   const visibility = stamp('assistant-session-v2:' + metric);
   const measure = (failure?: typeof usage.failure) => {
@@ -369,10 +372,14 @@ export async function generate(
     runId,
     serviceTier: pick.serviceTier,
     reasoningEffort,
-    signal: deadline ?? AbortSignal.timeout(timeoutMs),
+    signal: deadline,
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
   }, port.instance && role === 'decision' ? thread?.receipt : undefined, !!port.instance && role==='decision' && thread?.lookup===true).catch(error => {
+    if (deadline.aborted && deadline.reason?.name === 'TimeoutError' && thread?.receipt) {
+      measure('timeout');
+      throw Object.assign(new Error('复核请求已超时，生成结果尚未确认。'), {code:'agent_session_timeout'});
+    }
     measure(generationFailure(error ?? {}));
     throw error;
   });

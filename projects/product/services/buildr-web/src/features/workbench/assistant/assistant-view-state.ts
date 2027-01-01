@@ -325,13 +325,15 @@ export type ReviewStateSummary = {
   detail?: string;
 };
 
-type ReviewJobLike = Pick<Job, 'phase' | 'archived' | 'cancelled' | 'replacedBy' | 'paused' | 'stopping' | 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewIssue'>;
+type ReviewJobLike = Pick<Job, 'phase' | 'archived' | 'cancelled' | 'replacedBy' | 'paused' | 'stopping' | 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewFailure' | 'reviewIssue'>;
 
 export function reviewState(job: ReviewJobLike): ReviewStateSummary {
   if (job.phase === 'checking') return { kind: 'checking', label: '核对中' };
   if (job.phase !== 'blocked') return { kind: 'none', label: '' };
   if (job.reviewInterrupted) {
-    return { kind: 'interrupted', label: '核对中断', detail: '核对中断，原回报已保留。' };
+    const label = job.reviewFailure === 'timeout' ? '核对超时' : job.reviewFailure === 'cancelled' ? '核对已中止' :
+      job.reviewFailure === 'unconfirmed' ? '核对结果未确认' : '核对中断';
+    return { kind: 'interrupted', label, detail: label + '，原回报已保留。' };
   }
   if (job.reviewIssue) {
     return { kind: 'waiting', label: '等待核对', detail: job.reviewIssue.reason };
