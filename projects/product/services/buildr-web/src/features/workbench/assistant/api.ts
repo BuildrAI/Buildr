@@ -100,7 +100,6 @@ export type Job = {
   result?: string;
   idleReview?: boolean;
   delivery?: 'ready' | 'idle' | 'keep';
-  idleSince?: number;
 };
 export type State = {
   activityRevision?: string;

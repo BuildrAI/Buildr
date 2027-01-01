@@ -706,7 +706,7 @@ test('暂停不停止原对话，取消只请求一次，必须观察原轮结�
   assert.ok(job.cancelled && job.archived && job.conversation);
   assert.equal(goals.read(job.goal).status, 'active');
 });
-test('静置复核未明确通过时不归档，不以执行结束代替验收', async (t) => {
+test('静置不复核也不归档，不以执行结束代替验收', async (t) => {
   const { app, input, steps, views, goals, controls } = fixture(t);
   controls.review = { retention: 'idle' };
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
@@ -721,11 +721,11 @@ test('静置复核未明确通过时不归档，不以执行结束代替验收',
   assert.equal(goals.read(job.goal).status, 'active');
   t.mock.timers.tick(86400001);
   await steps(2);
-  assert.ok(app.view().jobs[0].idleReview);
+  assert.ok(!app.view().jobs[0].idleReview);
   assert.equal(views.size, 1);
-  assert.equal(app.view().messages.filter((m) => m.text.includes('静置')).length, 1);
+  assert.equal(app.view().messages.filter((m) => m.text.includes('静置')).length, 0);
 });
-test('直接介入要求回流，正式任务绑定与工具变化也进入静置复核', async (t) => {
+test('直接介入要求回流，正式任务绑定与工具变化不启动静置复核', async (t) => {
   const { app, input, steps, views, prompts, scope, controls } = fixture(t);
   controls.review = {retention:'idle'};
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
@@ -741,7 +741,7 @@ test('直接介入要求回流，正式任务绑定与工具变化也进入静�
   assert.deepEqual(app.view().jobs[0].links, v.taskLinks);
   t.mock.timers.tick(86400001);
   await steps(1);
-  assert.ok(app.view().jobs[0].idleReview);
+  assert.ok(!app.view().jobs[0].idleReview);
 });
 test('自动收尾三次失败后停止，不能重复送达或冲掉目标状态', async (t) => {
   const { app, input, steps, views, goals } = fixture(t);
@@ -2728,6 +2728,7 @@ for(const idle of [false,true])test(`非变更目标${idle?'静置复核':'短�
  controls.actions=[];controls.review={archiveReady:true};
  if(idle)t.mock.timers.tick(86400001);else { controls.lifecycle={goal:goal.id,mode:'finish', archiveRequested:true}; app.accept({...input('收尾归档'),goal:goal.id,goalRevision:goal.revision}); }
  await steps(7);
+ if(idle){assert.equal(goals.read(goal.id).status,'active');assert.ok(!v.hidden);assert.equal(calls.length,1);return;}
  assert.equal(calls.length,1);assert.equal(goals.read(goal.id).status,'completed',app.view().messages.slice(-3).map(x=>x.text).join('/'));assert.equal(v.hidden,true);
 });
 for(const text of ['可以收尾归档吗？','不要归档','仅归档','确认收尾','收尾归档'])test(`工具只读与目标授权：${text}`,async t=>{
@@ -5495,7 +5496,7 @@ register('V2 讨论归档期间另一个写入者更新任务，保留新版本�
   assert.ok(!store.get(original.id).archived);
 });
 
-test('默认交付独立计时：相关追问续期，查看、后台更新和无关聊天不续期，修改后保留两次交付', async t => {
+test('相关追问、查看和后台更新不安排归档，修改后保留两次交付', async t => {
   const {app, input, steps, views, goals, controls, action, root} = fixture(t);
   t.mock.timers.enable({apis:['Date'], now:Date.now()});
   controls.defaultDelivery = true;
@@ -5506,24 +5507,25 @@ test('默认交付独立计时：相关追问续期，查看、后台更新和�
   const id = job().goal;
   assert.equal(goals.read(id).delivery, 'idle');
   t.mock.timers.tick(3600000);
+  const version = job().version;
   controls.chat = JSON.stringify({text:'结果在设置里。', interactionGoal:id});
   app.accept({...input('刚才的改动在哪里？'), goal:id, goalRevision:goals.read(id).revision, mode:'chat'}); await steps(2);
-  assert.equal(job().idleSince, Date.now());
-  const start = Date.now();
+  assert.equal(job().version, version);
   t.mock.timers.tick(3600000);
   controls.chat='你好'; app.accept({...input('你好'), mode:'chat'}); await steps(2);
   const store = assistantStore(()=>root); store.save(store.get(job().id));
   t.mock.timers.tick(23*3600000-1); await steps(2);
-  assert.equal(job().idleSince,start); assert.ok(!job().idleReview);
+  assert.ok(!job().idleReview);
   controls.actions=[{...action(),kind:'continue',goal:id,task:job().id,brief:'修改布局'}];
   app.accept(input('继续修改布局')); await steps(2);
   t.mock.timers.tick(86400001); await steps(2);
   assert.ok(!job().idleReview); assert.equal(goals.read(id).delivery,undefined);
   v.run.status='completed'; v.revision=randomUUID(); await steps(6);
-  assert.equal(job().idleSince,Date.now());
+  assert.equal(job().phase,'delivered');
   assert.equal(goals.readDetail(id).goalChanges?.filter(c=>c.delivery).length,2);
   controls.review={archiveReady:true}; t.mock.timers.tick(86400000); await steps(6);
-  assert.equal(goals.read(id).status,'completed');
+  assert.equal(goals.read(id).status,'active');
+  assert.ok(!v.archived);
 });
 
 for (const explicit of [true,false]) test(`归档复核发现工作树独有成果后等待明确决定：${explicit?'主动':'到期'}`, async t=>{
@@ -5541,6 +5543,12 @@ for (const explicit of [true,false]) test(`归档复核发现工作树独有成�
   }else t.mock.timers.tick(86400000);
   await steps(7);
   const current=goals.read(goal.id);
+  if (!explicit) {
+    assert.equal(current.revision,goal.revision);
+    assert.equal(app.view().jobs[0]!.phase,'delivered');
+    assert.ok(!v.archived);
+    return;
+  }
   assert.equal(current.attention?.kind,'decision'); assert.match(current.attention!.reason,/三个未集成文件/);
   assert.ok(prompts.some(p=>p.includes('"worktreesBranches"') && p.includes('"operationResults"')));
   const count=prompts.length; t.mock.timers.tick(2*86400000); await steps(5);
@@ -5548,8 +5556,8 @@ for (const explicit of [true,false]) test(`归档复核发现工作树独有成�
   assert.equal(goals.read(goal.id).attention?.kind,'decision');
 });
 
-register('V2 多任务静置到期在重启后自动唤醒，不依赖查看或轮询', {timeout:8000}, async t=>{
-  const {app,open,input,steps,action,views,goals,controls,scope,other}=fixture(t);
+register('V2 重启后忽略旧任务静置时间与更新时间，不唤醒复核', {timeout:8000}, async t=>{
+  const {app,open,input,steps,action,views,goals,controls,scope,other,root,prompts}=fixture(t);
   t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
   controls.defaultDelivery=true;
   controls.actions=[action(), action(other)];
@@ -5558,6 +5566,10 @@ register('V2 多任务静置到期在重启后自动唤醒，不依赖查看或�
   await steps(7);
   const goal=app.view().jobs[0]!.goal;
   assert.equal(goals.read(goal).delivery,'idle'); app.stop();
+  const store = assistantStore(()=>root);
+  const old = store.jobs()[0]!;
+  store.save(Object.assign(old, {idleSince:Date.now()-86400001}));
+  const count = prompts.length;
   t.mock.timers.tick(86399000);
   controls.review={archiveReady:true};
   const resumed=open(); t.after(()=>resumed.stop()); resumed.start();
@@ -5566,8 +5578,9 @@ register('V2 多任务静置到期在重启后自动唤醒，不依赖查看或�
   assert.equal(goals.read(goal).status,'active');
   t.mock.timers.tick(1000);
   for(let i=0;i<30 && goals.read(goal).status==='active';i++) await turn();
-  assert.equal(goals.read(goal).status,'completed');
-  assert.equal([...views.values()].filter(v=>v.archived).length,2);
+  assert.equal(goals.read(goal).status,'active');
+  assert.equal(prompts.length,count);
+  assert.equal([...views.values()].filter(v=>v.archived).length,0);
 });
 
 // Later goal-wide messages, including a read-only assignment with no

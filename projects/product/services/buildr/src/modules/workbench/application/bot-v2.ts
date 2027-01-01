@@ -7,7 +7,7 @@ import { decideBatch } from './assistant-planner.ts';
 import { advance } from './assistant-execution.ts';
 import { reviewGoal, type Host } from './assistant-goal-loop.ts';
 import { detectResumeEvidence } from './assistant-blocked-review.ts';
-import { blocksGoal, boundCompletion, idleDeadline } from '../domain/assistant.ts';
+import { blocksGoal, boundCompletion } from '../domain/assistant.ts';
 import { completionSources } from './assistant-lifecycle.ts';
 import type { AssistantPort, Job } from './assistant-contract.ts';
 import { botSessions, planningPort } from './bot-sessions.ts';
@@ -280,11 +280,11 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       id,
       async () => {
         const job = execution.get(id);
-        if (!observable(job)) return retire(id);
+        if (!observable(job) || (job.lifecycle?.mode === 'idle' && !job.archiveAfterDelivery)) return retire(id);
         if (job.goal) {
           const target = goals.read(job.goal);
           if (target.status==='abandoned' || (target.status==='completed' && job.delivery!=='ready' &&
-            (!target.deliveryFact || target.deliveryFact.keep || job.delivery!=='idle'))) return retire(id);
+            (!target.deliveryFact || target.deliveryFact.keep || job.delivery!=='idle' || !job.archiveAfterDelivery))) return retire(id);
         }
         if (job.phase === 'queued' && !job.cleanup && job.goal && blocksGoal(execution.inbox().events, job.goal)) return;
         const port = await ready();
@@ -302,14 +302,12 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           return;
         }
         void watch(latest, port);
-        if (latest.phase === 'delivered' && latest.closeout === 'recorded' && latest.delivery === 'idle' && !latest.idleReview) {
-          const remaining = idleDeadline(latest) - Date.now();
-          if (remaining > 0) later(id, remaining, () => syncJobsForDeadline(latest.goal));
-          else if (before!==latest.version) dirty.add(id);
-        }
         if (before !== latest.version) {
           changed();
-          if (latest.phase === 'queued' || latest.phase === 'checking') dirty.add(id);
+          // Release settlement is already recorded, so syncJobs skips it.
+          const archiveReady = latest.phase === 'delivered' && latest.closeout === 'recorded' &&
+            latest.archiveAfterDelivery && !latest.idleReview;
+          if (latest.phase === 'queued' || latest.phase === 'checking' || archiveReady) dirty.add(id);
           if (decision.inbox().events[0]?.control) wakeLane(decision);
           if (latest.management?.submitted && !job.management?.submitted) syncJobs();
           if (oldPhase !== latest.phase || latest.phase === 'delivered') syncJobs(latest.goal);
@@ -327,11 +325,6 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       },
       wake,
     );
-  }
-  // The last sibling to settle may not be the leader that starts the review.
-  function syncJobsForDeadline(goal: string) {
-    const leader = execution.jobs().find(j => j.goal === goal && !j.archived && !j.replacedBy && !j.cancelled);
-    if (leader) wakeJob(leader.id);
   }
   function reevaluateBlocked(filter?: { goalId?: string; scope?: string; verification?: { workspaceId: string; taskId: string } }) {
     try {

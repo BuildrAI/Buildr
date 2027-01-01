@@ -16,7 +16,7 @@ import {
   type GoalLifecycleMode,
 } from './assistant-lifecycle.ts';
 import { loadGoalRoutingRules } from './assistant-rules.ts';
-import { renewInteraction, assignmentRules, batchOf, context, fitPrompt, payload, rules, plan, restoreRules, goalStateNext, goalStateOf, type GoalState } from './assistant-context.ts';
+import { assignmentRules, batchOf, context, fitPrompt, payload, rules, plan, restoreRules, goalStateNext, goalStateOf, type GoalState } from './assistant-context.ts';
 export { goalStateOf, type GoalState } from './assistant-context.ts';
 import { assistantWindows } from './assistant-window.ts';
 import { isGoalHint } from '../domain/assistant.ts';
@@ -998,8 +998,6 @@ async function processWork(
               event.goal = owner;
             }
           }
-        if (!jobs.length && result.answerOnly === true && !held.length && !clarification && !result.instructionGoal)
-          return renewInteraction(store, goals, decision.revisions, result.interactionGoal, input);
         return jobs;
       },
       clarification,

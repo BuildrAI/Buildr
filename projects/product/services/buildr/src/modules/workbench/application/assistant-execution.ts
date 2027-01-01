@@ -1,6 +1,5 @@
 import { checkBinding, runModel } from './assistant-model.ts';
 import { discussionTitle } from './assistant-discussion.ts';
-import { idleDeadline } from '../domain/assistant.ts';
 import { afterStop, finishCleanup, holdCleanup } from './assistant-cancel-cleanup.ts';
 import { blocksGoal, reconsider, boundCompletion } from '../domain/assistant.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -408,7 +407,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
   if (
     job.phase !== 'delivered' ||
     job.closeout === 'manual' ||
-    (job.closeout === 'recorded' && (job.idleReview || Date.now() < idleDeadline(job)))
+    (job.closeout === 'recorded' && (job.idleReview || !job.archiveAfterDelivery))
   )
     return;
   const siblings = store
@@ -433,12 +432,9 @@ function closeout(host: Host, job: Job, view: ConversationView) {
   const goal = goals.read(job.goal);
   if (job.closeout === 'recorded') {
     const sessionOnly = goal.status==='completed' && goal.deliveryFact && !goal.deliveryFact.keep;
-    if ((!sessionOnly && goal.delivery !== 'idle') || goal.attention) return;
+    if (!sessionOnly || goal.attention) return;
     if (
-      job.idleReview ||
-      Date.now() < idleDeadline(job) ||
       job.closedRevision !== goal.revision ||
-      (!sessionOnly && goal.status !== 'active') ||
       view.run?.status !== 'completed' ||
       view.retainedRuns?.length
     )
@@ -450,7 +446,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
           j.closeout !== 'recorded' ||
           j.closedRevision !== goal.revision ||
           j.idleReview ||
-          Date.now() < idleDeadline(j) ||
+          !j.archiveAfterDelivery || j.delivery !== 'idle' ||
           reviewChange(host, j),
       )
     )
@@ -470,7 +466,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
         checkedRun: undefined,
         closeout: undefined,
       })),
-      { goal: goal.id, task: job.id, role: 'notice', text: job.archiveAfterDelivery ? '已完成，正在核对会话归档条件。' : '已静置满 24 小时，正在复核归档条件。' },
+      { goal: goal.id, task: job.id, role: 'notice', text: '已完成，正在核对会话归档条件。' },
     );
     return;
   }
@@ -510,9 +506,7 @@ function closeout(host: Host, job: Job, view: ConversationView) {
           ...(!job.delivery && !acceptance?{attention:{kind:'acceptance',reason:'相关执行任务已交付，请核对证据后验收。'}}:{}),
           ...(updateProgress?{progress}:{}),
         },acceptance?undefined:job.delivery,job.goalSummary?job.summaryMessage:undefined);
-        const idleSince = !acceptance && job.delivery === 'idle' ? Date.now() : undefined;
         for(const change of changes){
-          change.idleSince = idleSince;
           change.closeout='recorded';change.closedRevision=saved.revision;
           if(acceptance)change.delivery=undefined;
           if(updateProgress || change.progressRevision===goal.revision)change.progressRevision=saved.revision;
@@ -543,7 +537,6 @@ function closeout(host: Host, job: Job, view: ConversationView) {
           ...(!job.delivery ? { attention: { kind: 'acceptance', reason } } : {}),
           ...(manageProgress ? { progress: combined } : {}),
         }, job.delivery, job.goalSummary ? job.summaryMessage : undefined);
-    job.idleSince = job.delivery === 'idle' ? Date.now() : undefined;
     job.closeout = 'recorded';
     job.closedRevision = saved.revision;
     if (manageProgress) job.progressRevision = saved.revision;
@@ -581,6 +574,8 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
   const { store, port } = host;
   try {
     if (job.archived || job.paused || job.cancelled || job.replacedBy) return;
+    // A persisted idle review from older versions has no release authorization.
+    if (job.lifecycle?.mode === 'idle' && !job.archiveAfterDelivery) return;
     if (job.cleanup && job.phase === 'blocked') return;
     if (job.phase === 'sending' || job.phase === 'unknown') return await reconcile(host, job);
     if (job.phase === 'queued') return await send(host, job);

@@ -1406,10 +1406,21 @@ test('V2 增量直答的新增证据必须对应本任务原文和用户气泡�
   }
 });
 
-for (const allowed of [true, false]) test(`V2 静置归档后仅保留当前可见的最终公开气泡：${allowed}`,async t=>{
+test('旧版已排队的静置复核不会重放或变为受阻',async t=>{
+  const f=decisionFixture(t),r=receiptFor(f);
+  r.job.lifecycle={id:randomUUID(),mode:'idle',run:r.job.run};
+  r.job.idleReview=true;
+  assert.ok(r.collect());
+  const before=f.store.get(r.job.id);
+  await f.app.step();
+  assert.deepEqual(f.store.get(r.job.id),before);
+  assert.equal(f.calls.length,0);
+});
+
+for (const allowed of [true, false]) test(`V2 明确归档后仅保留当前可见的最终公开气泡：${allowed}`,async t=>{
   const f=decisionFixture(t,2),r=receiptFor(f);
   f.app.accept({...f.input,mode:'chat'});await f.app.step();
-  r.job.sources=[f.input.id]; r.job.lifecycle={id:randomUUID(),mode:'idle',run:r.job.run}; assert.ok(r.collect());
+  r.job.sources=[f.input.id]; r.job.lifecycle={id:randomUUID(),mode:'archive',userRequested:true,run:r.job.run}; assert.ok(r.collect());
   const view={...r.view,archived:false,hidden:false};
   f.port.conversations={read:async()=>structuredClone(view),update:async()=>{
     Object.assign(view,{revision:randomUUID(),archived:true,hidden:true});return structuredClone(view);
@@ -1911,7 +1922,7 @@ for (const scenario of ['confirmed','noted','fresh','pending','revision','unboun
     for (const row of rows) {
       const job = f.store.get(row.job.id);
       if (scenario!=='revision' && scenario!=='pending') assert.equal(job.phase,scenario==='blocked'?'blocked':'delivered');
-      assert.equal(!!job.idleSince,ok);
+      assert.ok(!('idleSince' in job));
       if (ok) assert.equal(job.closedRevision,saved.revision);
     }
   });
@@ -1982,7 +1993,7 @@ for (const scenario of ['ready','missing','uncovered','changed','follow'] as con
     assert.equal(goal.attention, undefined);
     assert.equal(f.goals.list({status:'ready'}).tasks.length,Number(scenario === 'ready'));
     assert.equal(f.goals.list({status:'delivered'}).tasks.length,0);
-    assert.equal(f.store.get(r.job.id).idleSince,undefined);
+    assert.ok(!('idleSince' in f.store.get(r.job.id)));
     if (scenario !== 'ready') assert.notEqual(job.phase,'delivered');
     else assert.equal(f.goals.update(goal.id,{expectedRevision:goal.revision,expected:'追加检查'}).delivery,undefined);
   });
@@ -2058,14 +2069,19 @@ test('桌面发布证据：草稿、平台或资产缺失、未包含、撤回�
   assert.match(f.repo.gaps(read({})!,[{...tasks[0]!,commits:[...f.task.commits,{...f.task.commits[0]!,hash:reverted}]}]).join(),/未包含/);
 });
 
-for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap','wait','retry','badPeer','archive','upgrade','resume'] as const)
+for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap','wait','retry','badPeer','archive','shared','upgrade','resume'] as const)
   test(`交付整体复核：${scenario}`,async t=>{
     const f=decisionFixture(t), r=receiptFor(f), d=desktopFixture(f.root);
     let complete=scenario!=='retry';
     const evidence=goalDelivery(()=>d.cwd,()=>({...d.task,complete}));
     Object.assign(f.goals.deliveryEvidence,evidence);
     r.job.links=[{workspaceId:f.scope,taskId:'example'}];
-    if (scenario==='archive') f.goals.canArchiveSession=()=>true;
+    const discussion = scenario==='archive' || scenario==='shared' ? receiptFor(f,1,r.goal) : undefined;
+    const thread = discussion && {...discussion.view,archived:false,hidden:false};
+    if (discussion) {
+      f.store.save({...discussion.job,phase:'delivered',discussion:{handedOff:randomUUID()}});
+      f.goals.canArchiveSession=(_,id)=>scenario!=='shared' || id!==discussion.view.id;
+    }
     const collect=(row:typeof r)=>f.store.collect(row.job,{task:row.job.id,goal:row.goal.id,scope:f.scope,
       conversation:row.view.id,run:row.view.run.id,assignment:'核查',status:'completed',sources:[],requests:[row.job.request],
       final:'已核对',steps:[],files:[]});
@@ -2076,8 +2092,11 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
     let reviews=0, writes=0;
     f.port.conversations={read:async (_:string,id:string)=>{
       if (second?.view.id===id) throw Error('独立目标不可读');
-      return structuredClone(view);
-    },update:async()=>{writes++;return structuredClone(Object.assign(view,{revision:randomUUID(),archived:true,hidden:true}));}} as unknown as AssistantPort['conversations'];
+      return structuredClone(thread?.id===id ? thread : view);
+    },update:async(_:string,id:string)=>{
+      writes++;
+      return structuredClone(Object.assign(thread?.id===id ? thread : view,{revision:randomUUID(),archived:true,hidden:true}));
+    }} as unknown as AssistantPort['conversations'];
     const current=()=>f.goals.read(r.goal.id);
     f.port.generate=async ({prompt})=>{
       const data=JSON.parse(prompt.split('\n').at(-1)!);
@@ -2108,8 +2127,18 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
       assert.equal(f.store.get(j.id).closedRevision,current().revision);
       assert.equal(f.store.get(j.id).delivery,'keep');assert.equal(writes,0);assert.equal(reviews,0);return;
     }
-    d.emit(scenario==='gap'?{commit:d.base}:{});
-    await f.app.step();
+    if (scenario==='archive') {
+      t.mock.timers.enable({apis:['setTimeout']});
+      f.app.start();
+      await until(()=>!f.app.deletionBusy());
+      d.emit({});
+      t.mock.timers.tick(60000);
+      await until(()=>!!f.store.get(r.job.id).sealed);
+      f.app.stop();
+    } else {
+      d.emit(scenario==='gap'?{commit:d.base}:{});
+      await f.app.step();
+    }
     if(scenario==='retry') {
       assert.ok(current().deliveryPlan?.retryAt);complete=true;
       t.mock.timers.enable({apis:['Date'],now:Date.now()});t.mock.timers.tick(301000);await f.app.step();
@@ -2129,7 +2158,12 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
     assert.equal(current().revision,saved.revision);
     assert.equal(reviews,scenario==='gap'?0:1);
     // A still-linked unavailable task prevents session archival, not completion.
-    assert.equal(writes,scenario==='archive'?1:0, f.store.get(r.job.id).detail);
+    assert.equal(writes,scenario==='archive'?2:0, f.store.get(r.job.id).detail);
+    if (discussion) {
+      assert.equal(thread?.archived,scenario==='archive');
+      assert.equal(view.archived,scenario==='archive');
+      assert.equal(!!f.store.get(discussion.job.id).sealed,scenario==='archive');
+    }
     if(scenario==='archive') assert.ok(f.store.get(r.job.id).sealed);
   });
 

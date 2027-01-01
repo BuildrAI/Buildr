@@ -1624,7 +1624,7 @@ function Assistant({
           {issue && !discussion && <Alert type="warning" message={issue} />}
           {detailJob && <TaskNotice job={detailJob} busy={busy} control={control} />}
           {detailJob?.idleReview && !detailJob.archived && !taskActions(detailJob).recheck && (
-            <Alert className="bot-task-notice" type="info" message={detailJob.phase === 'checking' ? '已静置满 24 小时，正在复核归档条件。' : '暂未归档，请查看复核结果。'} />
+            <Alert className="bot-task-notice" type="info" message={detailJob.phase === 'checking' ? '正在核对会话归档条件。' : '暂未归档，请查看复核结果。'} />
           )}
           <div className="bot-task-detail-content">
             {detailTaskId && !detailJob && !jobsLoaded && (

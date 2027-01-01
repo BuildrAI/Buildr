@@ -436,7 +436,7 @@ export const assignmentRules = `reviewOnly 为真仅用 review 或接续只读�
 权衡提前反馈价值、用户等待、上下文复用、复杂度、耗时、并行收益和协调成本。短咨询也可先交付；共享主题、页面、截图不足以合办。修改冲突或共同验收宜合办，有依赖可合办或顺序执行。常规实施协作与验证交执行会话；用户指定的独立验证由助手另派。`;
 
 export const plan = `只返回 JSON {"actions":[{"kind":"new|continue|review","scope":"空间ID","goal":"已有目标ID或空串","task":"续办任务ID或空串","title":"目标简题","expected":"预期结果","taskTitle":"分工简题","brief":"此执行单元的分工","fileNumbers":[]}],"lifecycles":[{"goal":"已有目标ID","mode":"finish|archive","finishTasks":["可选，需发收尾核对指令的任务ID"]}],"state":[{"goal":"已有目标ID","revision":版本号,"next":"下一状态"}],"instructionIds":[],"reason":"无需执行或待澄清时说明"}。
-只答不承诺执行填 answerOnly:true。仅实质追问已交付成果时填 interactionGoal 为可见原目标 ID，查看、引用或查状态不填。宿主统一复核与归档，勿派任务管理系统记录。混合要求见下方收尾规则。
+只答不承诺执行填 answerOnly:true。宿主统一复核与归档，勿派任务管理系统记录。混合要求见下方收尾规则。
 fileNumbers 按序列本轮获准且必需的 files 编号或 []；可分给多个相关任务，不群发或用历史附件。
 按 previousFailure 纠错。只更正时填可见关联目标 instructionGoal。holdTasks 仅列被更正或撤回的 queued 任务 ID。instructionIds 列 current 中本目标持续要求、更正、撤回的消息 ID，普通问答填 []。
 最多24项，普通派发限单目标，多目标请分开发送；仅收尾归档 lifecycles 可多目标。scope 只填所选 scopes 候选 ID。闲聊、解释、撤回或不明确时 actions 为空。归属不明或承诺却不能派发必须用 question 澄清。专业讨论、分析或建议仍派只读调查，不授权修改。
@@ -517,16 +517,4 @@ export function fitPrompt(ctx: ReturnType<typeof context>, budget: number, compo
     prompt = compose();
   }
   return prompt;
-}
-
-// Only a semantic answer to the current user can extend an existing window.
-// Never turn a question into an instruction or reopen a blocked review.
-export function renewInteraction(store: AssistantStore, goals: Goals, revisions: ReadonlyMap<string, number>, id: unknown, input: Input): Job[] {
-  if (typeof id !== 'string' || !revisions.has(id) || (input.goal && !isGoalHint(input) && input.goal !== id)) return [];
-  const goal = goals.read(id);
-  if (goal.revision !== revisions.get(id) || goal.status !== 'active' || goal.attention || goal.delivery !== 'idle') return [];
-  const peers = store.jobs().filter(j => j.goal === id && !j.archived && !j.cancelled && !j.replacedBy);
-  if (peers.some(j => j.phase !== 'delivered' || j.closeout !== 'recorded' || j.closedRevision !== goal.revision || j.lifecycle || j.idleReview)) return [];
-  const idleSince = Date.now();
-  return peers.map(j => ({ ...j, idleSince }));
 }

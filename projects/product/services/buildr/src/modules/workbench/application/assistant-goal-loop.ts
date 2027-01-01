@@ -233,7 +233,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
           const saved = goals.reviewedDelivery(goal.id,goal.revision,{plan,accepted,summary:text,source:reply ? messageId : undefined,
             fact:plan ? undefined : {at:new Date().toISOString(),method:'工作台交付',version:`目标修订 ${goal.revision}`,keep:delivery==='keep' || !!goal.deliveryFact?.keep}});
           for (const change of changes) Object.assign(change, {closeout:'recorded',closedRevision:saved.revision,
-            goalRevision:saved.revision, idleSince:delivery==='idle' ? Date.now() : undefined,
+            goalRevision:saved.revision,
             ...(saved.progressMessage===messageId ? {progressRevision:saved.revision} : {})});
         } else if (store.lane === 'execution' && deliver && !partial && (delivery === 'keep' || accepted) && lifecycle?.userRequested &&
             goal.attention?.kind === 'acceptance' && peers.every(j => j.goalRevision === goal.revision)) {
@@ -242,10 +242,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
           const saved = goals.update(goal.id, {
             expectedRevision: goal.revision, attention: null, ...(updateProgress ? { progress: text } : {}),
           }, delivery, messageId);
-          const idleSince = accepted ? Date.now() : undefined;
           for (const change of changes) {
             change.goalRevision = saved.revision;
-            change.idleSince = idleSince;
             Object.assign(change, { closeout: 'recorded', closedRevision: saved.revision });
             if (updateProgress) change.progressRevision = saved.revision;
           }
@@ -323,6 +321,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     .sort((a,b) => a.at - b.at).map(m => m.text) : [];
   const instructions = store.instructions(goal.id);
   const sessionOnly = goal.status === 'completed' && !!goal.deliveryFact && !goal.deliveryFact.keep && lifecycle?.mode === 'idle';
+  if (lifecycle?.mode === 'idle' && (!sessionOnly || peers.some(j => !j.archiveAfterDelivery))) return;
   if (publishing && (goal.status!=='active' || goal.delivery!=='ready' || goal.attention || partial ||
       peers.some(j=>j.closedRevision!==goal.revision || !host.scopes().includes(j.scope) || !goal.workspaceIds?.includes(j.scope) ||
         !boundCompletion(j,getReceipt(j)) || needsVerification(j)))) return;
