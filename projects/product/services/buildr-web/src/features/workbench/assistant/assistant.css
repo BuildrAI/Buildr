@@ -172,6 +172,7 @@
   min-width: 0;
   font-weight: 500;
 }
+.goal-job-title .bot-task-bulb,
 .bot-task-name .bot-task-bulb {
   flex: none;
   color: var(--soft-primary);
@@ -737,14 +738,19 @@
 .bot-row[aria-expanded='true'] {
   background: #edf4f0;
 }
-.bot-row span {
-  color: #5c6b64;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  line-height: 1.55;
+.goal-job-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
 }
+.goal-job-title > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.goal-job .bot-row small { white-space: nowrap; }
 .bot-detail {
   display: flex;
   flex-direction: column;
@@ -1526,8 +1532,15 @@ button.bot-quote {
 .bot-discussion-form small, .bot-discussion-reference { color: #52635e; line-height: 1.6; }
 .bot-discussion-reference { padding: 8px 12px; border-left: 3px solid #6ba48f; background: #f5f9f7; overflow-wrap: anywhere; }
 
-/* A handed-off discussion is a reading surface, not a second execution composer. */
-.bot-task-thread-slot[data-discussion-history] .ac-composer { display: none; }
+.bot-task-discussion-tools, .bot-task-review-note {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  padding: 6px 12px;
+}
+.bot-task-discussion-tools { justify-content: flex-end; }
+.bot-task-detail-content .bot-focus-thread { --discussion-gutter: 16px; }
+.bot-task-detail-content .bot-focus-thread[data-discussion-history] .ac-compose-wrap { display: none; }
 .bot-work .bot-split > .resizable-panels-first[hidden] { display: none; }
 
 /* Only the content below the assistant toolbar belongs to the focus layer. */

@@ -246,12 +246,13 @@ export function blockedReviewLabel(job: Pick<Job, 'executionCompleted' | 'run' |
 export const phase = (job: Job) =>
   job.archived
     ? '已归档'
+    : job.discussion?.handedOff ? '已交办'
     : job.stopping
       ? '停止待确认'
       : job.paused
         ? '已暂停跟进'
         : job.discussion && (job.phase === 'restored' || job.phase === 'running')
-          ? job.discussion.handedOff ? '已交办' : job.phase === 'running' ? '讨论中' : '可继续讨论'
+          ? job.phase === 'running' ? '讨论中' : '可继续讨论'
           : (
             {
               restored: '等待新要求',

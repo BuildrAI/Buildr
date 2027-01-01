@@ -294,10 +294,7 @@ export function useAssistantSurface(
           ),
         );
         const previous = viewStateRef.current;
-        const legacy = next.jobs.find(j => j.id === previous.taskId && j.discussion);
-        const selection = legacy ? { ...previous, thread:undefined, taskId:undefined,
-          discussionId: previous.discussionId ?? (previous.panelOpen && previous.tab === 'tasks' ? legacy.id : undefined) } : previous;
-        const reconciled = reconcileRestoredTaskSelection(selection, next.jobs, true);
+        const reconciled = reconcileRestoredTaskSelection(previous, next.jobs, true);
         if (reconciled.missingTask) {
           setMissingTaskNotice('原任务已不存在或不可访问，已返回任务列表。');
           updateViewState(() => reconciled.next);
@@ -364,8 +361,8 @@ export function useAssistantSurface(
   const openTask = useCallback(
     (job?: Job, origin?: TaskOrigin) => {
       setMissingTaskNotice('');
-      if (job?.discussion) {
-        updateViewState(prev => ({...prev, discussionId:job.id}));
+      if (job?.discussion && (!origin || origin.kind === 'chat')) {
+        updateViewState(prev => sidebarSelection(prev, job.id));
         return;
       }
       reveal?.();
@@ -373,7 +370,7 @@ export function useAssistantSurface(
         updateViewState(prev => leaveTask(prev, !!prev.archive));
         return;
       }
-      const nextThread = job.conversation
+      const nextThread = !job.discussion && job.conversation
         ? { workspaceId: job.scope, conversationId: job.conversation }
         : undefined;
       updateViewState(({ taskId: _oldTask, thread: _oldThread, ...rest }) => ({
@@ -381,6 +378,7 @@ export function useAssistantSurface(
         panelOpen: true,
         tab: 'tasks',
         taskId: job.id,
+        discussionId: rest.discussionId === job.id ? undefined : rest.discussionId,
         entry: origin ? { profile, scope: job.scope, task: job.id, origin } : undefined,
         restore: undefined,
         archive: !!job.archived,
@@ -1556,6 +1554,12 @@ function Assistant({
       </div>
     </div>
   );
+  const discussionThread = (item: Job, visible: boolean, close: () => void, task = false) => item.conversation && (
+    <div className="bot-focus-thread" data-discussion-history={item.discussion?.handedOff || item.archived ? true : undefined}>
+      <EmbeddedConversation formatOpening={text => discussionOpening(text, task)} key={item.id} workspaceId={item.scope} id={item.conversation}
+        revision={item.revision ?? ''} visible={visible} close={close} workspaces={workspaces.map(w=>({rootPath:'',...w}))}/>
+    </div>
+  );
   const discussionLayer = focused && (
     <div className="bot-focus-layer">
       <button type="button" tabIndex={-1} aria-label="关闭讨论遮罩" className="bot-focus-shade" onClick={returnToChat}/>
@@ -1613,10 +1617,7 @@ function Assistant({
                 contextDetails="讨论开始后，收到上下文报告时显示窗口用量。" />
             </ComposerFooter>
           </div>
-        </> : selectedDiscussion?.conversation ? <div className="bot-focus-thread" data-discussion-history={selectedDiscussion.discussion?.handedOff || selectedDiscussion.archived ? true : undefined}>
-          <EmbeddedConversation formatOpening={discussionOpening} key={selectedDiscussion.id} workspaceId={selectedDiscussion.scope} id={selectedDiscussion.conversation}
-            revision={selectedDiscussion.revision ?? ''} visible={active} close={returnToChat} workspaces={workspaces.map(w=>({rootPath:'',...w}))}/>
-        </div> : <div role="status" className="bot-focus-welcome">{selectedDiscussion?.detail || (!selectedDiscussion && jobsLoaded && !busy ? '正在读取讨论，请稍候。' : '正在准备讨论…')}</div>}
+        </> : selectedDiscussion?.conversation ? discussionThread(selectedDiscussion, active, returnToChat) : <div role="status" className="bot-focus-welcome">{selectedDiscussion?.detail || (!selectedDiscussion && jobsLoaded && !busy ? '正在读取讨论，请稍候。' : '正在准备讨论…')}</div>}
         {selectedDiscussion?.discussion?.handedOff && <small className="bot-muted">已交给助手执行，本次讨论仅供回顾</small>}
       </section>
     </div>
@@ -1652,7 +1653,10 @@ function Assistant({
           />
         </div>
         <div className="bot-task-detail-view" hidden={!detailTaskId}>
-          {!detailJob?.conversation && <div className="bot-task-detail-head">{taskHeading}</div>}
+          {(!detailJob?.conversation || detailJob.discussion) && <div className="bot-task-detail-head">{taskHeading}</div>}
+          {detailJob?.discussion && <DiscussionHeader task job={detailJob} starting={false} busy={busy}
+            handoffPending={unknown.includes(discussionKey('handoff', detailJob.id))}
+            start={startDiscussion} inspect={visitGoal} archived={onDiscussionArchived} />}
           {/* The conversation host renders the heading, but the assistant owns the operation lock. */}
           {recheckSlot && detailJob && taskActions(detailJob).recheck && createPortal(
             <Button size="small" disabled={busy} onClick={() => control(detailJob, 'recheck')}>重新复核</Button>,
@@ -1684,13 +1688,15 @@ function Assistant({
                 <EngineeringEvidence links={detailJob.links} names={names} onOpen={() => setPanelOpen(false)} />
               </div>
             )}
+            {detailJob?.discussion && detailJob.conversation && viewState.discussionId !== detailJob.id &&
+              discussionThread(detailJob, panelVisible && tab === 'tasks', () => openTask(undefined), true)}
+            {detailJob?.discussion?.handedOff && <small className="bot-muted bot-task-review-note">已交给助手执行，本次讨论仅供回顾</small>}
             {/* Keep the portal host DOM node stable while inside the assistant workbench. */}
             <div
               ref={onThreadSlotChange}
               className="bot-task-thread-slot"
               data-task-execution={detailJob?.conversation && !detailJob.discussion ? true : undefined}
-              data-discussion-history={detailJob?.discussion?.handedOff ? true : undefined}
-              hidden={!detailJob?.conversation}
+              hidden={!detailJob?.conversation || !!detailJob.discussion}
             />
           </div>
         </div>

@@ -112,9 +112,9 @@ try{
   await landing.goto(url+'/');
   await landing.locator('.models-page').waitFor();
   await landing.getByRole('button',{name:'添加供应商',exact:true}).click();
-  await landing.getByLabel('接入方式',{exact:true}).first().waitFor();
+  await landing.locator('.setup-category-grid').getByRole('button').first().waitFor();
   await landing.getByLabel('关闭供应商配置').first().click();
-  await landing.getByText(/管理全部运行组件/).click();
+  await landing.getByRole('button',{name:'执行器管理',exact:true}).click();
   await landing.locator('.ac-program-updates').waitFor();
   await landing.locator('#product-navigation .product-models').click();
   await landing.locator('.models-page .models-overview').waitFor();
@@ -1161,6 +1161,11 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(ex.sends[1].reasoningEffort, 'high');
     assert.match(ex.sends[1].text, /已核对测试证据，说明符合要求。[\s\S]*有哪些备选阅读方式？/);
     const source = '/api/v1/workspaces/'+primaryId+'/agent-conversations/'+discussionId;
+    // The isolated assistant owns this conversation, not the separate process used by the shell.
+    await page.route(target => target.pathname === source, async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      await route.fulfill({json: await service.conversations.read(primaryId, discussionId!)});
+    });
     // The task row reopens the discussion's own binding, never the execution session.
     await discussion.getByRole('button', {name:'返回主聊', exact:true}).click();
     await page.locator('.bot-workbench-tabs').getByRole('tab').filter({hasText:'任务'}).click();
@@ -1171,6 +1176,14 @@ async function assistantJourney(url: string, scope: string) {
     const reopened = page.waitForRequest(r => r.method() === 'GET' && new URL(r.url()).pathname === source);
     await originalDiscussion.click();
     await reopened;
+    const managed = page.locator('.bot-task-detail-view:visible');
+    await managed.getByRole('button', {name:'给助手执行', exact:true}).waitFor();
+    await managed.getByText('有哪些备选阅读方式？', {exact:false}).first().waitFor();
+    assert.equal(await discussion.count(), 0);
+    await heading.getByRole('button', {name:'返回任务列表'}).click();
+    await originalDiscussion.waitFor();
+    await discussionMenu.click();
+    await page.locator('.bot-discussion-option .bot-discussion-label').click();
     await discussion.waitFor();
     assert.equal(ex.sends.length, 2, '从任务打开讨论不派发新要求');
     await openGoals(page);
@@ -1189,7 +1202,7 @@ async function assistantJourney(url: string, scope: string) {
     assert.ok(await slot.evaluate(node=>node.isConnected && node.getClientRects().length > 0));
     await switchMode(page,'智能体');
     page.off('request', captureRead);
-    assert.equal(reads.filter(path => path === source).length,2,'mode changes must not reopen the managed conversation');
+    assert.equal(reads.filter(path => path === source).length,3,'mode changes must not reopen the managed conversation');
     assert.ok(await slot.evaluate(node=>node.isConnected && node.getClientRects().length > 0));
     await page.getByRole('button', {name:'返回主聊', exact:true}).click();
     await input.waitFor();

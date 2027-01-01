@@ -37,7 +37,7 @@ import { Link } from 'react-router-dom';
 import { workspaceHref } from '../../../lib/labels';
 import { problem, phase, type Goal, type Job, type Message, type Workspace } from './api';
 
-import { DiscussionBulb, TaskState } from './TaskSessions';
+import { DiscussionMarks } from './TaskSessions';
 
 function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
   const review = task.status === 'active' && !task.attention && !task.delivery ? goalReviewStatus(jobs) : undefined;
@@ -97,7 +97,8 @@ export function GoalPanel(props: Props) {
   // Pin the page underneath the pointer, not the jobs. A pending list read or
   // a cursor reset must not move the trigger while the user picks a session.
   const [peek, setPeek] = useState<{ id: string; pinned?: boolean; page: WorkList; count: number; revision: string }>();
-  const popup = useRef<HTMLDivElement>(null);
+  const popup = useRef<HTMLDivElement | null>(null);
+  const restorePeek = useRef<number | undefined>(undefined);
   const page = peek?.page ?? fetchedPage;
   function resetPage() {
     // Keep rows and facets from the same response until their replacement arrives.
@@ -162,7 +163,9 @@ export function GoalPanel(props: Props) {
     } else if (peek) {
       const row = root.querySelector(`[data-goal-id="${CSS.escape(peek.id)}"]`);
       const offset = row ? row.getBoundingClientRect().top - root.getBoundingClientRect().top : 0;
-      props.open(job, { kind: 'goals', anchor: peek.id, pinned: !!peek.pinned, offset, top });
+      // Selecting a discussion from hover makes its return target explicit.
+      props.open(job, { kind: 'goals', anchor: peek.id, pinned: !!peek.pinned || !!job.discussion,
+        peekTop: popup.current?.scrollTop, offset, top });
       setPeek(undefined);
     }
   }
@@ -185,7 +188,10 @@ export function GoalPanel(props: Props) {
       const row = root.querySelector(`[data-goal-id="${CSS.escape(source.anchor)}"]`);
       root.scrollTop = row ? root.scrollTop + row.getBoundingClientRect().top - root.getBoundingClientRect().top - source.offset : source.top;
       const count = goalJobs(jobs, source.anchor).rows.length;
-      if (row && source.pinned && count) setPeek({ id: source.anchor, page, count, revision: revisionKey, pinned: true });
+      if (row && source.pinned && count) {
+        restorePeek.current = source.peekTop;
+        setPeek({ id: source.anchor, page, count, revision: revisionKey, pinned: true });
+      }
     }
     pendingReturn.current = undefined;
   }, [props.restore, props.visible, id, goal, tab, page, jobs, revisionKey]);
@@ -286,9 +292,9 @@ export function GoalPanel(props: Props) {
     items.map((j) => (
       <div key={j.id} className="goal-job">
         <button type="button" className="bot-row" onClick={() => open(j)}>
-          <b>{j.discussion && <DiscussionBulb />}{j.title}</b>
+          <b className="goal-job-title" title={j.title}><span>{j.title}</span><DiscussionMarks job={j} /></b>
           <small>
-            {names[j.scope] || '工作空间不可用'} · {j.discussion ? <TaskState job={j} /> : phase(j)}
+            {names[j.scope] || '工作空间不可用'} · {phase(j)}
           </small>
           <RightOutlined aria-hidden />
         </button>
@@ -386,7 +392,13 @@ export function GoalPanel(props: Props) {
                       classNames={{ body: 'goal-peek-body' }}
                       destroyOnHidden
                       content={
-                        <div ref={peek?.id === item.id ? popup : undefined} className="goal-peek" style={{
+                        <div ref={peek?.id === item.id ? node => {
+                          popup.current = node;
+                          if (node && restorePeek.current !== undefined) {
+                            node.scrollTop = restorePeek.current;
+                            restorePeek.current = undefined;
+                          }
+                        } : undefined} className="goal-peek" style={{
                           maxHeight: `min(45vh, calc(var(--peek-row) * ${peek?.count ?? rows.length}))`,
                         }}>
                           {rows.map((row) => {
@@ -399,10 +411,10 @@ export function GoalPanel(props: Props) {
                                 title={`${action}：${row.title}`}
                                 onClick={() => open(row)}
                               >
-                                <b>{row.discussion && <DiscussionBulb />}{row.title}</b>
+                                <b className="goal-job-title" title={row.title}><span>{row.title}</span><DiscussionMarks job={row} /></b>
                                 <span className="goal-peek-meta">
                                   <small>{names[row.scope] || '工作空间不可用'}</small>
-                                  {row.discussion ? <TaskState job={row} /> : phase(row)}
+                                  {phase(row)}
                                 </span>
                                 <span className="goal-peek-action" aria-hidden="true">
                                   {row.conversation ? <MessageOutlined /> : action}

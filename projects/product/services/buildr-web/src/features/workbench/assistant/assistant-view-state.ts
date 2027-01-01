@@ -17,7 +17,7 @@ export type AssistantThreadRef = {
 export type TaskOrigin =
   | { kind: 'tasks'; archive: boolean; top: number }
   | { kind: 'chat'; message?: string; offset: number; top: number }
-  | { kind: 'goals'; anchor: string; pinned: boolean; offset: number; top: number }
+  | { kind: 'goals'; anchor: string; pinned: boolean; peekTop?: number; offset: number; top: number }
   | { kind: 'detail'; goal: string; tab: string; inner: number; top: number };
 
 export function taskNavigation(origin?: TaskOrigin) {
@@ -57,6 +57,7 @@ export type AssistantJobRef = {
   id: string;
   scope: string;
   conversation?: string;
+  discussion?: Job['discussion'];
   archived?: boolean;
 };
 
@@ -178,7 +179,8 @@ export function reconcileRestoredTaskSelection(
     const { taskId: _taskId, thread: _thread, entry: _entry, ...rest } = state;
     return { next: rest, missingTask: true };
   }
-  const desiredThread = matched.conversation
+  // Discussions render the original embedded conversation, never the execution portal.
+  const desiredThread = !matched.discussion && matched.conversation
     ? { workspaceId: matched.scope, conversationId: matched.conversation }
     : undefined;
   const sameThread =
@@ -395,7 +397,8 @@ export function pendingCards(jobs: Job[]) {
 
 // Resolve the thread only from the destination assistant's own jobs snapshot.
 export function sidebarSelection(state: AssistantViewState, discussionId?: string): AssistantViewState {
-  return { ...state, active: true, discussionId };
+  const next = discussionId && discussionId === state.taskId ? leaveTask(state, !!state.archive) : state;
+  return { ...next, active: true, discussionId };
 }
 
 export function sidebarDisclosure(profile: string, section: string, choices: Map<string, boolean>,
@@ -427,13 +430,13 @@ export function discussionScope(selection: string | undefined, botId: string, wo
 }
 
 // Read the workbench opening envelope only; leave the original message intact.
-export function discussionOpening(text: string) {
+export function discussionOpening(text: string, task = false) {
   const marker = '\n\n讨论问题：\n';
   if (!text.startsWith('【Buildr 深度讨论】')) return;
   const boundary = text.indexOf(marker);
   if (boundary < 0) return;
   const body = text.slice(boundary + marker.length);
-  if (body.trim()) return { body, note: text.slice(0, boundary) };
+  if (body.trim()) return { body, note: task ? '' : text.slice(0, boundary) };
 }
 
 export function headingTone(job: Job, status: string, review?: ReviewStateSummary) {

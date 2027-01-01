@@ -341,6 +341,7 @@ test('discussion opening keeps the entire question before the guidance', () => {
   const body = '第一行\n\n讨论问题：\n引用的问题';
   const marker = '\n\n讨论问题：\n';
   assert.deepEqual(discussionOpening(note + marker + body), { body, note });
+  assert.deepEqual(discussionOpening(note + marker + body, true), { body, note: '' });
   for (const text of [body, note, note + marker, '普通消息' + marker + body]) {
     assert.equal(discussionOpening(text), undefined);
   }
@@ -548,4 +549,17 @@ test('标题栏按来源提示并限制快捷入口，业务状态独立计算',
   assert.equal(headingTone({}, 'blocked', { kind: 'waiting' }), 'quiet');
   for (const kind of ['interrupted', 'blocked']) assert.equal(headingTone({}, 'blocked', { kind }), 'normal');
   for (const status of ['paused', 'unknown', 'failed']) assert.equal(headingTone({}, status), 'normal');
+});
+
+test('刷新保留讨论详情，不挂执行门户；快捷入口只移除同一详情', () => {
+  const view = { active:true, panelOpen:true, tab:'tasks', taskId:'d', thread:{workspaceId:'w',conversationId:'c'} };
+  const saved = parseAssistantViewState(serializeAssistantViewState(view)).state;
+  const {next} = reconcileRestoredTaskSelection(saved,[{id:'d',scope:'w',conversation:'c',discussion:{}}],true);
+  assert.equal(next.taskId,'d');
+  assert.equal(next.tab,'tasks');
+  assert.equal(next.discussionId,undefined);
+  assert.equal(next.thread,undefined);
+  assert.equal(sidebarSelection(next,'other').taskId,'d');
+  assert.equal(sidebarSelection(next,'d').taskId,undefined);
+  assert.equal(sidebarSelection(next,'d').discussionId,'d');
 });

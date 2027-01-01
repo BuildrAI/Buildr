@@ -1,4 +1,4 @@
-import { HandoffStatus } from './DiscussionLabel';
+import { HandoffIcon } from './DiscussionLabel';
 import { DeliveryHint } from './DeliveryHelp';
 import { AimOutlined, ArrowLeftOutlined, BulbOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { Alert, Button, Tooltip } from 'antd';
@@ -21,8 +21,12 @@ function highlighted(text: string, terms: string[]) {
   </span>;
 }
 
-export function DiscussionBulb() {
-  return <BulbOutlined className="bot-task-bulb" aria-label="深度讨论" title="深度讨论" />;
+export function DiscussionMarks({ job }: { job: Job }) {
+  if (!job.discussion) return null;
+  return <>
+    <BulbOutlined className="bot-task-bulb" aria-label="深度讨论" title="深度讨论" />
+    {job.discussion.handedOff && <HandoffIcon />}
+  </>;
 }
 
 function TaskName({ job, terms = [] }: { job: Job; terms?: string[] }) {
@@ -32,8 +36,8 @@ function TaskName({ job, terms = [] }: { job: Job; terms?: string[] }) {
     execution && `最近执行：${execution.actual ?? '未确认'} · ${execution.account ?? '来源未确认'} · ${execution.connection ?? '连接未确认'}`,
     execution?.matches === false && '执行与指定不符'].filter(Boolean).join('\n');
   return <>
-    {job.discussion && <DiscussionBulb />}
     <strong title={title}>{job.review ? '复核 · ' : ''}{highlighted(job.title, terms)}</strong>
+    <DiscussionMarks job={job} />
   </>;
 }
 
@@ -49,11 +53,11 @@ export function TaskGoal({ job, inspect, tooltip, iconOnly }: { job: Job; inspec
 }
 
 export function TaskState({ job, heading }: { job: Job; heading?: boolean }) {
-  if (job.discussion?.handedOff && !job.archived) return <HandoffStatus />;
+  if (job.discussion?.handedOff && !job.archived) return <span className="bot-task-state">已交办</span>;
   const waiting = !job.archived && !job.cancelled && !job.replacedBy && !job.stopping && !job.paused && job.requests.length;
   const status = job.archived ? 'archived' : job.stopping ? 'stopping' : job.paused ? 'paused' : waiting ? 'waiting' : job.phase;
   const review = status === 'blocked' ? reviewState(job) : undefined;
-  const tone = heading && headingTone(job, status, review);
+  const tone = heading && !job.discussion && headingTone(job, status, review);
   if (tone === 'hidden') return null;
   const label = waiting ? `${waiting} 待处理` : review && review.kind !== 'none' ? review.label : phase(job);
   if (status === 'delivered') return <DeliveryHint><span className="bot-task-state" data-phase={status} tabIndex={0}>{label}</span></DeliveryHint>;
