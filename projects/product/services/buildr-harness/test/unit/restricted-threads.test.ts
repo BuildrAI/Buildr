@@ -442,3 +442,32 @@ test('本轮原话下轮只补公开答复，未参与本轮的决策仍收到�
   assert.equal(turnSnapshot(prefix+'继续',prefix.length,answer.next,replay).prompt,reply+'\n\n继续');
   assert.equal(turnSnapshot(prefix+'继续',prefix.length,undefined,replay).prompt,prefix+'继续');
 });
+
+test('目录变化只传变动资料，三角色各自确认，压缩后恢复完整目录', () => {
+  const a = { name:'甲', description:'甲的资料' }, b = {name:'乙', description:'乙的资料'};
+  const header = 'rules\n\n', current = 'a'.repeat(64);
+  const call = (directory: Record<string, typeof a | null>, prior?: Parameters<typeof turnSnapshot>[2]) =>
+    turnSnapshot(header+'now', header.length, prior, {current,directory});
+  const first = call({a});
+  assert.match(first.prompt, /"reset"/);
+  assert.match(first.prompt, /甲的资料/);
+  const added = call({a,b}, first.next);
+  assert.match(added.prompt, /"delta"/);
+  assert.doesNotMatch(added.prompt, /甲的资料|rules/);
+  assert.match(added.prompt, /乙的资料/);
+  assert.equal(call({a,b}, first.next).prompt,added.prompt);
+  const same = call({b,a},added.next);
+  assert.match(same.prompt, /unchanged/);
+  assert.doesNotMatch(same.prompt,/甲|乙/);
+  const offline = call({a:null},same.next);
+  assert.match(offline.prompt, /"unavailable":\["a"\],"removed":\["b"\]/);
+  assert.match(offline.prompt, /"ready":\{\}/);
+  const recovery = call({a},offline.next);
+  assert.match(recovery.prompt, /"restored":\["a"\]/);
+  const renamed = call({a:{...a,name:'新甲'}},recovery.next);
+  assert.match(renamed.prompt, /新甲/);
+  const lookup = turnSnapshot(header+'facts',0,renamed.next,{current,append:header.length,directory:{a,b}});
+  assert.match(lookup.prompt,/乙的资料/);
+  assert.doesNotMatch(lookup.prompt,/rules/);
+  assert.match(call({a,b}).prompt,/甲的资料.*乙的资料/);
+});

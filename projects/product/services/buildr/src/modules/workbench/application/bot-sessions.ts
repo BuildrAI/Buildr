@@ -25,13 +25,19 @@ export function planningPort(port: AssistantPort): AssistantPort {
 }
 
 type Generate = AssistantPort['generate'];
-export function botSessions(instance: string, decisions: AssistantStore, signal: AbortSignal, answers = decisions, scopes: () => string[] = () => []) {
+export function botSessions(instance: string, decisions: AssistantStore, signal: AbortSignal, answers = decisions, scopes: () => string[] = () => [],
+  names: () => Record<string,string> = () => ({}), descriptions: () => Record<string,string> = () => ({})) {
   // Three owners. A review uses the decision wire format with a separate
   // visibility key. Reports share the user's answer thread and queue.
   const decide = sessionQueue(instance, decisions, signal);
   const check = sessionQueue(instance, decisions, signal);
   const answer = sessionQueue(instance, answers, signal, 'answer');
   function bind(port: AssistantPort, background = false): AssistantPort {
+    const directory = port.workspaceDirectory ?? (() => {
+      const labels = names(), details = descriptions();
+      return Object.fromEntries(scopes().map(id => [id, {name: labels[id] ?? id, description: details[id]}]));
+    })();
+    const available = Object.keys(directory).filter(id => directory[id] !== null).sort();
     let audit = false;
     let admission: { run: string; start?: () => void } | undefined;
     let scope: string | undefined;
@@ -82,7 +88,9 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
     return {
       ...port,
       instance,
-      sessionDirectory: [...new Set(scopes())].sort(),
+      sessionDirectory: available,
+      currentScopes: scopes,
+      workspaceDirectory: directory,
       lifetime: signal,
       generate,
       onSubmit: port.onSubmit && ((run, claim) => {

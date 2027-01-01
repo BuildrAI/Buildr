@@ -325,7 +325,10 @@ export type RestrictedTurn = {
   // Completed native thread only. historyStart splits the stable header
   // from ordered public blocks. consumed fingerprints live inputs that
   // will appear as public blocks in the next snapshot.
-  replay?: { current: string; historyStart?: number; consumed?: string[]; previous?: string; start?: number; append?: number; repeatImages?: boolean };
+  replay?: {
+    // Null entries are registered but currently unavailable. Never used for thread identity.
+    directory?: Record<string, { name: string; description?: string } | null>;
+    current: string; historyStart?: number; consumed?: string[]; previous?: string; start?: number; append?: number; repeatImages?: boolean };
   onReuse?: (bytes: number, native: NativeTurnStats) => void;
   key: string; run: string; steerRun?: string; identity: string; model: string;
   prompt: string; effort?: string; tier?: string; signal: AbortSignal;

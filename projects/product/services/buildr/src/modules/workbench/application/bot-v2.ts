@@ -23,7 +23,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   const temporary = assistantStore(root, 'temporary');
   const execution = assistantStore(root, 'execution');
   let lifetime = new AbortController();
-  let sessions = botSessions(instance, decision, lifetime.signal, answer, scopes);
+  let sessions = botSessions(instance, decision, lifetime.signal, answer, scopes, names, descriptions);
   const ready = async (planning = false) => {
     const clear = planning ? core.activity('thinking') : undefined;
     try {
@@ -544,7 +544,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       if (running) return;
       if (lifetime.signal.aborted) {
         lifetime = new AbortController();
-        sessions = botSessions(instance, decision, lifetime.signal, answer, scopes);
+        sessions = botSessions(instance, decision, lifetime.signal, answer, scopes, names, descriptions);
       }
       draining = false;
       running = true;

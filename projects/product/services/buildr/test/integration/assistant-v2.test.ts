@@ -2487,7 +2487,7 @@ test('引用缺少 scopes 的任务回报并跨空间核对，两条回执只使
   assert.equal(new Set([...keys.values()].flatMap(s=>[...s])).size,3);
 });
 
-test('目录排序不影响线程，移除可用空间后不能沿用原线程', async t => {
+test('目录排序和移除空间均复用原线程，快照排除已移除项', async t => {
   const f = decisionFixture(t,2);
   for (let i=0;i<3;i++) {
     if (i === 1) f.scopes.reverse();
@@ -2497,7 +2497,8 @@ test('目录排序不影响线程，移除可用空间后不能沿用原线程',
   }
   const [a,b,c] = f.stages.map(r=>r.restricted!.visibility);
   assert.equal(a,b);
-  assert.notEqual(a,c);
+  assert.equal(a,c);
+  assert.deepEqual(Object.keys(f.stages[2]!.restricted!.replay!.directory!),f.scopes);
 });
 
 test('新建线程的身份变化只记录原因，不持久化目录、账号和连接标识', t => {
@@ -2522,7 +2523,7 @@ test('新建线程的身份变化只记录原因，不持久化目录、账号�
     assert.doesNotMatch(JSON.stringify(e),/private-/);
     if (e.kind === 'call') reasons.push(e.usage.opening);
   });
-  assert.deepEqual(reasons,['first',undefined,'reopened','directory','account','selection']);
+  assert.deepEqual(reasons,['first',undefined,'reopened','reopened','account','selection']);
 });
 
 test('主聊增量跨越完成未归档、连续纯交流和异步气泡，答复与决策独立补齐', async t => {
@@ -2576,4 +2577,35 @@ test('冷启动完整恢复长报告，决策首次参与时补齐超过恢复�
   assert.deepEqual(recover('answer',3),rows.slice(1,3).map(row=>row.text));
   assert.deepEqual(recover('decision',115),rows.slice(1).map(row=>row.text));
   assert.deepEqual(recover('answer',115),recover('decision',115));
+});
+
+test('登记仍在但身份不可读仅作停用；移除后旧路径不能恢复旧身份', async () => {
+  const {assistantDirectory} = await import('../../src/modules/workbench/application/bot-workspaces.ts');
+  const read = assistantDirectory();
+  const a = { rootPath:'/not-for-model',status:'ready',workspace:{id:'a',name:'甲'} };
+  const missing = {rootPath:a.rootPath,status:'unavailable',workspace:null};
+  assert.equal(read([a]).a!.name,'甲');
+  assert.equal(read([missing]).a,null);
+  assert.equal(read([a]).a!.name,'甲');
+  assert.equal(Object.keys(read([])).length,0);
+  assert.equal(Object.keys(read([missing])).length,0);
+  assert.doesNotMatch(JSON.stringify(read([a])),/not-for-model/);
+});
+
+test('决策生成期间移除目标空间，禁止用旧目录创建任务，恢复后新消息可派发', async t => {
+  const f = decisionFixture(t,2);
+  const target = f.scopes[1]!;
+  let active = false;
+  f.port.generate = async () => {
+    if (!active) f.scopes.splice(1);
+    return JSON.stringify({standalone:target, title:'盘点资料',work:'只读盘点指定空间资料'});
+  };
+  f.app.accept(f.input);
+  await f.app.step();
+  assert.equal(f.store.jobs().length,0);
+  f.scopes.push(target);
+  active = true;
+  f.app.accept({...f.input,id:randomUUID()});
+  await f.app.step();
+  assert.deepEqual(f.store.jobs().map(j=>j.scope),[target]);
 });

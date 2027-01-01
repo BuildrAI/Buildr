@@ -552,7 +552,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
       const reminder = audit ? evidenceRule + '仅据本轮 goalId、要求和证据返回独立复核 JSON。其他目标的事实和权限无效。回执未提及的状态不能断言，开发收尾时未要求的发布、预发布、资产回读仅属后续交付条件，不构成本轮缺口。'
         : relay ? rules : '本轮只整理这份回报的用户答复，遵守本次答复格式。';
       const prepared = resultWindow(native ? (relay ? reminder : rules + '\n\n' + reminder)
-        : port.instance && role === 'decision' ? rules + '\n' : rules, data, budget);
+        : port.instance && role === 'decision' ? rules + '\n' : rules,
+        native && port.workspaceDirectory ? {...data, workspaceNames: undefined} : data, budget);
       let prompt = prepared.prompt;
       let historyEnd: number | undefined;
       if (native && !audit && port.windows) {
@@ -717,7 +718,9 @@ ${progressionRules}
       '缺少有效目标判断。',
     );
     async function unchanged() {
+      const live = host.scopes();
       for (const j of dependency?.phase === 'delivered' ? [...peers, dependency] : peers) {
+        if (port.instance && !live.includes(j.scope)) return;
         if (!j.conversation) continue;
         const v = await port.conversations.read(j.scope, j.conversation, { limit: 1, compactTools: true });
         if (v.revision !== j.revision && store.lane === 'execution' && j.releaseEvidence && v.run?.resourcesReleased) {

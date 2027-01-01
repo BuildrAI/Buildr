@@ -162,7 +162,8 @@ export function context(
   const hint = isGoalHint(input) ? goal : undefined;
   const focus = hint ? undefined : goal?.id ?? (previousGoals.size === 1 ? [...previousGoals][0] : undefined);
   const instructions = focus ? store.instructions(focus) : [];
-  const directory = input.scopes.filter((id) => !input.catalog || Object.hasOwn(names, id));
+  const directory = input.scopes.filter(id => (!sessionDirectory || sessionDirectory.includes(id)) &&
+    (!input.catalog || Object.hasOwn(names, id)));
   const shared = input.catalog && !input.task && !input.material && !focus;
   // Only explicit links and the immediately preceding exchange can supply
   // working context. Never guess a goal from the user's wording.
@@ -292,7 +293,7 @@ export function context(
   const all = linked.reverse().sort((a, b) => Number(b.id === input.task) - Number(a.id === input.task));
   for (const task of all) {
     if (input.catalog && input.task && task.id !== input.task) continue;
-    if (task.archived || !input.scopes.includes(task.scope) || !revisions.has(task.goal)) continue;
+    if (task.archived || !directory.includes(task.scope) || !revisions.has(task.goal)) continue;
     const row = {
       id: task.id,
       goal: task.goal,
@@ -392,12 +393,17 @@ export function context(
 }
 // Complete JSON blocks stay identical while the final turn changes. Never split
 // a quoted user message. Literal newlines in user text are escaped by JSON.
-export function payload(data: ReturnType<typeof context>['data'], continuous = false) {
+export function payload(data: ReturnType<typeof context>['data'], continuous = false, available?: readonly string[]) {
   if (continuous) {
     // Only immutable rules, directory and chronological, authorized messages
     // may be elided. Never put a changing revision ahead of the history.
     const { recent, scopes, workspaceNames, workspaceDescriptions, ...turn } = data;
-    const blocks = [JSON.stringify({scopes,workspaceNames,workspaceDescriptions})];
+    // Only a narrower turn needs an explicit list. The native checkpoint
+    // supplies the directory separately even on an interleaved receipt.
+    const all = available && scopes.length === available.length && scopes.every(id => available.includes(id));
+    const blocks = [JSON.stringify(available
+      ? { scopes: all ? 'workspaceDirectory 当前全部可用项' : scopes }
+      : { scopes, workspaceNames, workspaceDescriptions })];
     for (const message of recent) blocks.push(JSON.stringify({recent:[message]}));
     const reminder = data.publicAnswer !== undefined ? '按原交办决策 JSON 返回；按用户原话和主聊上下文独立核对本轮答复，答复不能替代用户授权，若本轮用户仅要求梳理范围，则不得升级为实施，历史答复不是授权。'
       : data.mode === 'auto' ? '按答复规则返回正文及 needsDecision；只承诺调查或梳理须加 reviewOnly:true，无把握必须转述。' : '按原答复规则回复；本轮不派发。';

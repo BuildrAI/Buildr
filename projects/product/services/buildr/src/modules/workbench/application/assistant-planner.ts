@@ -157,7 +157,7 @@ function validate(actions: Action[], input: Input, ctx: ReturnType<typeof contex
     seen.add(key);
   }
 }
-function prepareJobs(
+function createJobs(
   goals: Goals,
   batch: Event[],
   actions: Action[],
@@ -364,6 +364,11 @@ async function processWork(
   names: Record<string, string> = {},
   descriptions: Record<string, string> = {},
 ) {
+  function prepareJobs(...args: Parameters<typeof createJobs>) {
+    const live = port.currentScopes?.();
+    requireThat(!live || args[2].every(action => live.includes(action.scope)), '工作空间已不可用，未派发。', 409);
+    return createJobs(...args);
+  }
   const { stamp, events }: {stamp:number; events:Event[]} = store.inbox();
   if (!events.length) return;
   const head = events[0]!;
@@ -436,7 +441,7 @@ async function processWork(
       !input.replyTo && !input.material && !decision.data.restorable && decision.data.scopes.length > 0;
     const split = !first.reviewOnly && continuous && !input.discussion && !first.operation && !input.goal && !input.task && !input.previousTasks && !input.material && !input.file &&
       !input.files && !input.replyTo && input.mode === 'auto' && !!input.executor;
-    const protocol = split ? '多条 current（含追加）若分别是独立新目标，改用 {"decisions":[{"events":["消息id"],"scope":"空间ID","title":"目标","work":"分工与预期"}]}，逐项覆盖本批所有 id，不能遗漏或重复，也不能据此续办或控制。scope 取自 scopes，按 workspaceNames 对应，不能要求用户提供内部 ID。其他情况用原格式。\n' : '';
+    const protocol = split ? '多条 current（含追加）若分别是独立新目标，改用 {"decisions":[{"events":["消息id"],"scope":"空间ID","title":"目标","work":"分工与预期"}]}，逐项覆盖本批所有 id，不能遗漏或重复，也不能据此续办或控制。scope 取自 scopes，按当前工作空间目录对应，不能要求用户提供内部 ID。其他情况用原格式。\n' : '';
     const quick = !first.reviewOnly && continuous && batch.length === 1 && !later.length && input.mode === 'auto' &&
       input.executor && input.replyTo && !first.lastError && !first.operation && !input.material && !input.discussion &&
       !input.files && !input.file && !input.attachmentIds && !input.previousTasks && !first.reference?.files.length;
@@ -479,7 +484,7 @@ async function processWork(
           const boundary = continuous && session ? '\n\n' : '\n';
           let full = rules + boundary + plan + boundary + decision.stateRule + closeout + boundary +
             (decision.data.restorable ? restoreRules : '');
-          const data = payload(decision.data, store.lane === 'decision' && session && !first.lastError);
+          const data = payload(decision.data, store.lane === 'decision' && session && !first.lastError, port.sessionDirectory);
           const transient = management ? `助手空间 ID 为 ${port.instance}。通用调研和新闻用该空间正式任务；其他现场的查看、调查、分析、总结和修改按归属分别派发，不由助手代查。整批目标盘点只返回 {"management":"inspect"}；明确要求核查并归档已完成目标只返回 {"management":"closeout"}，均创建正式管理任务。单目标仍按原协议。\n` : '';
           full += transient + (searchable ? lookupRule : "");
           full += Buffer.byteLength(full + modelInstructions + protocol + data) <= modelBudget(model) ? modelInstructions :
@@ -503,7 +508,9 @@ async function processWork(
     if (raw && Object.hasOwn(raw, 'lookup')) {
       const current = () => batch.length === 1 && !first.steering && store.currentInput(first) && store.inbox().stamp === stamp;
       requireThat(searchable && current(), '检索上下文已变化。', 409);
-      const { facts, matchedGoals } = lookup(raw, store, goals, decision.data.scopes, names, Math.min(12000, modelBudget(model)/4), first.seq);
+      const live = port.currentScopes?.();
+      const candidates = decision.data.scopes.filter(id => !live || live.includes(id));
+      const { facts, matchedGoals } = lookup(raw, store, goals, candidates, names, Math.min(12000, modelBudget(model)/4), first.seq);
       // Rebuild authority from current visible, open objects only. A search
       // result never supplies executable versions or scope on its own.
       decision = context(store, goals, batch, model, later, names, windows, descriptions, answer, new Set([...(first.locatedGoals ?? []), ...matchedGoals]), port.sessionDirectory);

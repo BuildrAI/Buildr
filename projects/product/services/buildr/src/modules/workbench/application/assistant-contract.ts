@@ -26,6 +26,8 @@ export type AssistantPort = {
   subscribe?: AgentOperations['conversations']['subscribe'];
   instance?: string;
   sessionDirectory?: readonly string[];
+  workspaceDirectory?: Record<string, {name: string; description?: string} | null>;
+  currentScopes?: () => string[];
   onSteerSupport?: (available:boolean, budget:number) => void;
   onBatch?: (batch: Event[] | undefined) => void;
   onAudit?: (active: boolean) => void;
@@ -282,10 +284,15 @@ export async function generate(
     ...(thread?.append && {append:thread.append, repeatImages:thread.lookup}),
     ...(recovery && !thread?.append && start >= 0 && {historyStart: start+2}),
   } : undefined;
-  requirePromptSpace(modelBudget(model), Buffer.byteLength(prompt));
-  const key = channel
+  const directory = route.mode === 'restricted' ? port.workspaceDirectory : undefined;
+  // Bound cold recovery as well as warm turns. Only the native owner knows
+  // whether a checkpoint survived a restart, failed turn or compaction.
+  requirePromptSpace(modelBudget(model), Buffer.byteLength(prompt) +
+    (directory ? Buffer.byteLength(JSON.stringify(directory)) + 512 : 0));
+  const cacheChannel = directory ? metric : channel;
+  const key = cacheChannel
     ? createHash('sha256')
-        .update(JSON.stringify([pick, role, channel]))
+        .update(JSON.stringify([pick, role, cacheChannel]))
         .digest('hex')
         .slice(0, 32)
     : undefined;
@@ -297,9 +304,8 @@ export async function generate(
   const extendedDecision = role === 'decision' && metric === 'check' && !!thread?.receipt && thread.recheck === true;
   const timeoutMs = extendedDecision ? 240_000 : 90_000;
   const deadline = port.turnSignal?.(runId, timeoutMs);
-  const visibility = createHash('sha256').update(JSON.stringify([
-    metric === 'check' ? 'audit' : 'dialog', port.sessionDirectory,
-  ])).digest('hex');
+  // A directory is mutable input, never a native thread or cache identity.
+  const visibility = stamp('assistant-session-v2:' + metric);
   const measure = (failure?: typeof usage.failure) => {
     if (port.reusedTurn?.()) return;
     port.windows?.record(metric, {
@@ -309,7 +315,6 @@ export async function generate(
       timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) },
     }, resident ? {
       account: JSON.stringify([model.accountId, model.accountIdentity]),
-      directory: visibility,
       selection: JSON.stringify([route.connection, model.modelId, pick.serviceTier ?? model.defaultServiceTier, reasoningEffort]),
     } : undefined);
   };
@@ -317,12 +322,10 @@ export async function generate(
     ...(port.instance && route.mode === 'restricted'
       ? { restricted: {
           instance: port.instance, role: role === 'answer' ? 'answer' as const : 'decision' as const,
-          // The host directory belongs to the assistant. A turn's target, quoted
-          // report, files and lookup results can never select a different thread.
           visibility,
           ...(extendedDecision && {extendedDecision: true}),
           keepWarm: true,
-          ...(replay ? {replay} : {}),
+          replay: { ...(replay ?? {current: stamp(runId)}), directory },
           // A self-contained receipt routing/confirmation turn carries no
           // reusable policy and must not displace the last planning header.
           ...(thread?.incremental ? { stablePrefix: thread.historyEnd ?? (thread.append || (metric === 'decision' && thread.receipt)

@@ -116,7 +116,7 @@ export function assistantWindows(history?: {
   let liveFrom: number | undefined;
   const local = countersByRole();
   // Compare only successful native observations. Never persist account or directory identifiers.
-  type Identity = { account: string; directory: string; selection: string };
+  type Identity = { account: string; selection: string };
   const observed = new Map<Role, Identity>();
   function emit(event: Metric) {
     if (!history) return count(local, event);
@@ -148,7 +148,6 @@ export function assistantWindows(history?: {
         const previous = observed.get(role);
         if (native.opened) {
           opening = !previous ? 'first' : previous.account !== identity.account ? 'account'
-            : previous.directory !== identity.directory ? 'directory'
             : previous.selection !== identity.selection ? 'selection' : 'reopened';
         }
         observed.set(role, identity);
@@ -237,6 +236,7 @@ type ResultContext = {
   publicProgress?: string[];
   earlierFeedback?: string[];
   alreadySaid?: string[];
+  workspaceNames?: Record<string, string>;
   workspaceDescriptions?: Record<string, string>;
   previousReceipts?: { feedback?: string; shown?: {text:string}; excerpt: string }[];
   tasks?: { assignment?: string; receipt?: { assignment?: string }; shown?: {text:string} }[];

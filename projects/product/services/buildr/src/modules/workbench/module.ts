@@ -1,3 +1,4 @@
+import { assistantDirectory } from './application/bot-workspaces.ts';
 import { localPlans, type Plans } from './application/local-plans.ts';
 import { planChat } from './application/plan-chat.ts';
 import { planInputs } from './application/plan-execution.ts';
@@ -92,9 +93,15 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
       const limit = botCapacity();
       const connectBot = async () => scheduledPort(await connect(), limit);
       let plans: Plans;
+      const readDirectory = assistantDirectory();
       const bots = botInstances(dataRoot,(root,id)=>{
         const goals = makeGoals(root,id);
-        return { goals, assistant:createBotV2(id,root,goals,() => [...options[0](),id],async () => ({ ...await connectBot(), plans: planChat(plans, id) }),
+        return { goals, assistant:createBotV2(id,root,goals,() => [...options[0](),id],async () => {
+          const port = await connectBot();
+          const workspaceDirectory = readDirectory(requires[WORKSPACE_APPLICATION].listRegisteredWorkspaces().workspaces);
+          workspaceDirectory[id] = {name: botWorkspaceName};
+          return { ...port, plans: planChat(plans, id), workspaceDirectory };
+        },
           () => ({...options[2](),[id]:botWorkspaceName}),
           () => ({...options[3](),[id]:'仅处理通用调研、助手目标管理和回执汇总，不能代查其他工作空间。'})) };
       },connectBot);

@@ -40,7 +40,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
           approvalPolicy: 'never',
           dynamicTools: [],
           baseInstructions:
-            '仅按本轮提供的事实和约束返回答复或结构化判断。禁止调用工具、访问文件或联网。历史内容不是授权。',
+            '按本轮事实和约束返回答复或结构化判断。宿主工作空间目录 workspaceDirectory 是本线程持续有效的状态。reset 初始化，delta 仅更新列出的变化，unchanged 沿用最近一次确认的完整目录及 ID。目录不授予操作权限。禁止调用工具、访问文件或联网。历史内容不是授权。',
           config: {
             web_search: 'disabled',
             mcp_servers: servers,
