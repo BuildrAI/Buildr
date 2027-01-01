@@ -565,7 +565,9 @@ try{
  await previewDialog.waitFor({state:'hidden'});
  const fileReads:string[]=[];
  const countFileReads=(request:{url():string})=>{const target=new URL(request.url());if(target.pathname.endsWith('/code/repositories'))fileReads.push(target.searchParams.has('targetPath')?'target':'catalog');else if(target.searchParams.get('filePath')==='surface-proof.md')fileReads.push(target.pathname.split('/').at(-1)!);};
- const catalogRoute='**/code/repositories?*';
+ // A first source-control observation intentionally revalidates a cached body.
+ // Hold it alongside catalog enrichment to measure the initial navigation only.
+ const catalogRoute=/\/code\/(?:repositories|source-control|source-control-inventory)(?:\?|$)/;
  let releaseCatalog!:()=>void;
  const holdCatalog=new Promise<void>(resolve=>{releaseCatalog=resolve;});
  await page.route(catalogRoute,async route=>{if(!new URL(route.request().url()).searchParams.has('targetPath'))await holdCatalog;await route.fallback();});
@@ -662,8 +664,11 @@ try{
 async function assistantJourney(url: string, scope: string) {
   const { createAgentService } = await import('@buildr-ai/buildr-harness');
   const { fake, connected } = await import('../../../buildr-harness/test/support/conversations-fixture.ts');
-  const ex = fake('codex');
-  Object.assign(ex.executor.descriptor.capabilities, { permissionModes: ['default', 'full-access'] });
+  const ex = fake('codex', { images: true });
+  Object.assign(ex.executor.descriptor.capabilities, {
+    permissionModes: ['default', 'full-access'],
+    restrictedSessions: { providers: ['fixture'], steer: false, images: true },
+  });
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC';
   const roles: string[] = [], instanceRoles: string[] = [];
   const service = createAgentService({
@@ -712,9 +717,11 @@ async function assistantJourney(url: string, scope: string) {
                 request.includes('仅识别用户是否明确指定')
                   ? JSON.stringify({ useModel: null })
                   : role === 'answer'
-                  ? request.includes('Buildr 答复助手') ? '已核对测试证据，说明符合要求。' : picture
+                  ? request.includes('goal_report') ? '已核对测试证据，说明符合要求。' : picture
                     ? '已收到图像'
                     : '你好，已收到消息'
+                  : request.includes('review_result')
+                    ? JSON.stringify({ adopt: true })
                   : request.includes('goal_review')
                     ? JSON.stringify({ verdict: 'deliver', summary: '已核对测试证据',retention:'ready',missingRequired:[],
                         deliveryConditions:[{scope,platforms:['测试环境'],remaining:['等待交付']}],
@@ -766,7 +773,11 @@ async function assistantJourney(url: string, scope: string) {
       ({
         catalog: async () => ({ models: [tiny, m] }),
         connections: { list: async () => service.connections.list() },
-        generate: service.models.generate,
+        // Check resident routing at the port, then run the isolated responses provider instead of a native process.
+        generate: ({restricted, ...request}: Parameters<typeof service.models.generate>[0]) => {
+          assert.equal(restricted?.role, request.conversationId.split(':')[1]);
+          return service.models.generate(request);
+        },
         // Keep model calls isolated, but exercise deletion through the real process transport.
         conversations: {...service.conversations, retireAssistant:(await original()).conversations.retireAssistant},
       }) as unknown as Awaited<ReturnType<typeof original>>;
@@ -991,7 +1002,7 @@ async function assistantJourney(url: string, scope: string) {
     assert.equal(ex.sends[0].reasoningEffort, 'xhigh');
     assert.equal(ex.sends[0].permissionMode, 'full-access');
     assert.deepEqual(instanceRoles, ['answer','decision']);
-    assert.deepEqual(roles, ['answer', 'decision', 'answer', 'decision', 'answer', 'decision', 'decision', 'answer']);
+    assert.deepEqual(roles, ['answer', 'decision', 'answer', 'decision', 'answer', 'decision', 'decision', 'decision', 'answer']);
     await page.getByRole('button',{name:'目标列表',exact:true}).click();
     const row = page.locator('.goal-entry').filter({hasText:'测试目标'});
     await row.getByRole('button', { name: '测试目标 的 1 个执行任务', exact: true }).hover();

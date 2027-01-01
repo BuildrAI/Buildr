@@ -1425,16 +1425,15 @@ button.bot-quote {
   translate: -50% 0;
   box-shadow: 0 2px 8px rgb(0 0 0 / 14%);
 }
+/* Reuse the feed's bottom inset for a stable status line, even when idle. */
+.bot-chat-content > .bot-feed { padding-bottom: 0; }
 .bot-activity-strip {
-  flex: 0 0 30px;
+  flex: 0 0 max(20px, 1.5em);
   min-height: 0;
   margin-bottom: 0;
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.bot-chat-content > .bot-activity-strip:has(> [role='status']:empty) {
-  flex-basis: 0;
 }
 .bot-activity-strip > [role='status'] {
   flex: 1;
