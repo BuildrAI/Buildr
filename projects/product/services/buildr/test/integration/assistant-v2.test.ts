@@ -3104,3 +3104,34 @@ test(`只读评估触发重审，桌面缺口回到单项已结算的实施任�
   assert.match(next.prompt,/仅只读补验新版桌面/);
   assert.equal(f.store.get(advice.job.id).phase,'delivered');
 });
+
+for (const withdrawn of [false,true]) test(`资源就绪只唤醒原任务读验证，派发前资源撤回：${withdrawn}`,async t=>{
+  const f=decisionFixture(t), r=receiptFor(f);
+  let ready=false;
+  f.goals.reviewSignals=()=>[{key:'sample',label:'样本可用',ready}];
+  r.job.attempts=2;
+  assert.ok(r.collect([],true));
+  f.port.conversations={read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate=async({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    const gap={task:r.job.id,summary:'补验',missingRequired:['缺少样本']};
+    if(!ready) return JSON.stringify({...gap,verdict:'wait',blockedKind:'verification',
+      resumeCondition:{kind:'external-condition',signal:'sample',summary:'等待样本'}});
+    assert.equal(data.tasks[0].signalRecheck,'sample');
+    if(withdrawn) ready=false;
+    return JSON.stringify({...gap,verdict:'follow',safe:true,authorizedCheck:true,brief:'只读核实样本',
+      coverage:data.coverageKeys.map((key:string)=>({key,status:'open',basis:'缺少实测'}))});
+  };
+  await f.app.step();
+  const blocked=f.store.get(r.job.id);
+  assert.equal(blocked.phase,'blocked');
+  await f.app.step();
+  assert.equal(f.store.get(r.job.id).version,blocked.version);
+  ready=true;
+  await f.app.step();
+  const next=f.store.get(r.job.id);
+  assert.equal(next.phase,withdrawn?'blocked':'queued',next.detail);
+  assert.equal(next.attempts,2);
+  assert.equal(next.signalWake,undefined);
+  if(!withdrawn) assert.match(next.prompt,/仅只读补验/);
+});

@@ -41,6 +41,7 @@ export type Message = {
 };
 export type Binding = { scope: string; conversation: string; waiting: boolean };
 export type ReviewResumeWatch =
+  | { kind: 'signal'; scope: string; key: string }
   | { kind: 'desktop-ready'; generation: string }
   | { kind: 'goal-revision'; goalId: string; baselineRevision: number }
   | { kind: 'progression-revision'; scope: string; baselineRevision: number }

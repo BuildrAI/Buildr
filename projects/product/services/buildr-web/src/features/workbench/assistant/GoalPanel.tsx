@@ -8,7 +8,7 @@ import { type TaskOrigin, blockedReview, goalJobs, goalReviewStatus } from './as
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Alert, Button, Empty, Popconfirm, Popover, Skeleton, Tabs, Modal, Tooltip } from 'antd';
+import { Alert, Button, Empty, Input, Popconfirm, Popover, Skeleton, Tabs, Modal, Tooltip } from 'antd';
 import {
   ArrowLeftOutlined,
   RightOutlined,
@@ -129,6 +129,9 @@ export function GoalPanel(props: Props) {
   const [error, fail] = useState(''),
     [detail, read] = useState<Goal>();
   const [editing, edit] = useState<Goal>();
+  const [evidence, setEvidence] = useState<{goal: Goal; text: string}>();
+  const [savingEvidence, setSavingEvidence] = useState(false);
+  const [evidenceError, setEvidenceError] = useState('');
   const names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
   const revisionKey = peek?.revision ?? jobs.filter(j => !id || j.goal === id).map((j) => `${j.id}:${j.goal}:${j.version}:${j.goalRevision}`).join();
   // Hover timers can finish after returning from a task. Only explicit
@@ -278,6 +281,25 @@ export function GoalPanel(props: Props) {
   const recentJobs = [...list].sort((a, b) => b.updated - a.updated);
   const latest = recentJobs.find((j) => j.detail && !j.archived);
   const latestReview = recentJobs.find((j) => !j.archived && !j.cancelled && !j.replacedBy && j.phase === 'blocked' && (j.reviewBlocked || j.reviewInterrupted));
+  const canSupply = goal && canEdit(goal) && goal.status === 'active' && !goal.attention && !goal.delivery &&
+    latestReview?.reviewBlocked && latestReview.reviewBlocked.kind !== 'decision' && latestReview.canRecheck &&
+    latestReview.recheckRevision === goal.revision && latestReview.reviewBlocked.run === latestReview.run;
+  const saveEvidence = async () => {
+    if (!evidence?.text.trim() || savingEvidence) return;
+    if (!canSupply || evidence.goal.id !== goal?.id || evidence.goal.revision !== goal.revision) {
+      setEvidenceError('目标或核对状态已变化，请保留填写内容并核对最新进展。');
+      return;
+    }
+    setSavingEvidence(true);
+    try {
+      await patch({expectedRevision: evidence.goal.revision, progress: evidence.text.trim()});
+      setEvidence(undefined);
+    } catch (error) {
+      setEvidenceError(problem(error));
+    } finally {
+      setSavingEvidence(false);
+    }
+  };
   const [restoring, setRestoring] = useState(false);
   const restore = async (job?: Job) => {
     if (!goal || restoring) return;
@@ -529,6 +551,10 @@ export function GoalPanel(props: Props) {
                       !(typeof progress === 'string' && progress.includes(latestReview.reviewBlocked.resumeCondition.summary)) && (
                       <p><small>恢复条件：</small>{latestReview.reviewBlocked.resumeCondition.summary}</p>
                     )}
+                    {canSupply && <Button size="small" disabled={props.busy} onClick={() => {
+                      setEvidenceError('');
+                      setEvidence({goal, text: goal.progressMessage ? '' : goal.progress || ''});
+                    }}>补充验证结果</Button>}
                     {canEdit(goal) && goal.nextStep && <WorkbenchMarkdown blockedLinkDisplay="label" text={'下一步：' + goal.nextStep} />}
                   </section>
                   {goal.deliveryFact && <section className="goal-current">
@@ -600,6 +626,16 @@ export function GoalPanel(props: Props) {
           ]} />
         </>
       )}
+      {evidence && <Modal title="补充验证结果" open okText="更新进展" cancelText="取消"
+        confirmLoading={savingEvidence} onOk={saveEvidence}
+        okButtonProps={{disabled: !evidence.text.trim() || evidence.text.trim() === evidence.goal.progress?.trim()}}
+        maskClosable={false} onCancel={() => { if (!savingEvidence) setEvidence(undefined); }}>
+        <p>将更新「{evidence.goal.title}」的当前进展，助手会结合原回执重新核对。原执行记录保留。</p>
+        <Input.TextArea aria-label="验证结果" rows={6} maxLength={10000} value={evidence.text}
+          placeholder="说明实测环境、操作、结果和仍未验证的部分"
+          disabled={savingEvidence} onChange={event => setEvidence({...evidence, text:event.target.value})} />
+        {evidenceError && <Alert type="warning" message={evidenceError} />}
+      </Modal>}
       {editing && (
         <WorkForm
           goalTasksEndpoint={endpoint + 'tasks'}

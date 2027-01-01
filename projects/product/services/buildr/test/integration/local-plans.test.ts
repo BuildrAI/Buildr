@@ -14,7 +14,7 @@ import type { AssistantPort } from '../../src/modules/workbench/application/assi
 import { nextTime, scheduleOf } from '../../src/modules/workbench/domain/local-plans.ts';
 import { planStore } from '../../src/modules/workbench/persistence/plan-store.ts';
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, notify?:()=>void) {
   const root = mkdtempSync(join(tmpdir(), 'plans-'));
   const scope = randomUUID(),
     a = randomUUID(),
@@ -92,7 +92,7 @@ function fixture(t: TestContext) {
       names,
       async () => port,
       inputs,
-      () => clock.now,
+      () => clock.now, notify,
     );
   plans = reopen();
   t.after(() => {
@@ -285,4 +285,23 @@ test('在途轮次保留原始配置，暂停和重复唤醒不打断、不重�
   assert.equal(result.runs[0].state, 'success');
   assert.equal(result.runs[0].plan.instruction, draft.instruction);
   assert.equal(calls.length, 1);
+});
+
+test('可编辑样本只暴露全局或本助手的可用性，提交后发出变化通知',t=>{
+  let count=0;
+  const {plans,draft,a,b,bots}=fixture(t,()=>count++);
+  bots.create(a);
+  bots.create(b);
+  assert.equal(plans.hasEditable(a),false);
+  const plan=plans.mutate({...draft,id:randomUUID()},a);
+  assert.equal(count,1);
+  assert.equal(plans.hasEditable(b),false);
+  assert.equal(plans.hasEditable(a),true);
+  const paused=plans.mutate({...plan,action:'pause'},a);
+  assert.equal(plans.hasEditable(a),true);
+  plans.mutate({...paused,action:'end',confirm:true},a);
+  assert.equal(plans.hasEditable(a),false);
+  assert.equal(count,3);
+  plans.mutate({...draft,id:randomUUID()});
+  assert.equal(plans.hasEditable(b),true);
 });

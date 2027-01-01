@@ -450,3 +450,53 @@ test('开发桌面换代只读取同一数据目录下已安装且就绪的实�
   assert.equal(goals.desktopStatus('unrelated'),undefined);
   assert.match(check()??'',/重新核对实际场景/);
 });
+
+test('新增分工只唤醒未覆盖的同目标整体核对，不扩大分项依赖', () => {
+  const self = sampleJob(), peer = sampleJob({id:'added',run:'new',phase:'delivered'});
+  const outcome = buildBlockedOutcome({run:self.run!,summary:'等待',at:100,needsUser:false,
+    watchContext:{goal:{id:self.goal,revision:1},progression:[],peers:[self],self}});
+  const check = (other=peer, at=101, blocked=outcome) => detectResumeEvidence({...self,reviewBlocked:blocked},{
+    goal:{id:self.goal,revision:1,status:'active'},peers:[self,other],progressionRevision:()=>0,
+    getReceipt:j=>sampleReceipt(j,{receivedAt:new Date(at).toISOString()}),
+  });
+  assert.match(check() ?? '', /新增分工/);
+  assert.equal(check(peer,99),undefined);
+  assert.equal(check({...peer,goal:'elsewhere'}),undefined);
+  assert.equal(check({...peer,phase:'running'}),undefined);
+  assert.equal(check(peer,101,{...outcome,assignmentOnly:true}),undefined);
+  assert.equal(check(peer,101,{...outcome,run:'stale'}),undefined);
+});
+
+test('不可观察条件降级到明确补证路径；只允许宿主已注册且尚未满足的资源', () => {
+  const self=sampleJob();
+  const build=(key:string,ready=false)=>buildBlockedOutcome({run:self.run!,summary:'等待资源',needsUser:false,
+    resumeCondition:{kind:'external-condition',signal:key,summary:'等待条件后自动恢复'},
+    watchContext:{goal:{id:self.goal,revision:1},progression:[],peers:[self],self,
+      signals:[{key:'sample',label:'样本可用',ready}]}});
+  for(const blocked of [build('unregistered'),build('sample',true)]) {
+    assert.match(blocked.resumeCondition!.summary,/任务详情重新复核/);
+    assert.ok(!blocked.resumeCondition!.watches!.some(w=>w.kind==='signal'));
+  }
+  const job={...self,reviewBlocked:build('sample')};
+  const check=(ready:boolean,scope=self.scope)=>detectResumeEvidence({...job,scope},{
+    goal:{id:self.goal,revision:1,status:'active'},peers:[job],progressionRevision:()=>0,getReceipt:()=>undefined,
+    signals:[{key:'sample',label:'样本可用',ready}]});
+  assert.equal(check(false),undefined);
+  assert.equal(check(true,'other'),undefined);
+  assert.match(check(true)??'',/样本可用/);
+});
+
+test('恢复事件注册表隔离不可用来源，取消订阅后不再通知',async()=>{
+  const {reviewSignals}=await import('../../src/modules/workbench/application/review-signals.ts');
+  const signals=reviewSignals();
+  const emit=signals.register('resource','可补验',(scope, user)=>scope==='ws' && user==='a' ? false : undefined);
+  signals.register('offline','离线',()=>{throw Error('offline')});
+  assert.deepEqual(signals.snapshot('ws','b'),[]);
+  assert.deepEqual(signals.snapshot('ws','a'),[{key:'resource',label:'可补验',ready:false}]);
+  const seen:string[]=[];
+  const stop=signals.subscribe(key=>seen.push(key));
+  emit();
+  stop();
+  emit();
+  assert.deepEqual(seen,['resource']);
+});

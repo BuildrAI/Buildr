@@ -16,6 +16,7 @@ import { developmentWorkbenchCli, developmentWorkbenchHttp } from './interfaces/
 import { TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION } from '../task/module.ts';
 import { subscribeTaskVerificationRecorded } from '../task/application/task-verification-application.ts';
 import { WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT } from '../workspace/module.ts';
+import { reviewSignals } from './application/review-signals.ts';
 import { createPreferencesApplication } from './application/preferences-application.ts';
 import { createWorkbenchApplication } from './application/workbench-application.ts';
 import { createWorkbenchHttpContribution } from './interfaces/http/workbench-http.ts';
@@ -43,6 +44,7 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
         tasks,
         projects: workspace.readProjectRegistryRecord,
       }) });
+      const signals = reviewSignals();
       const makeGoals = (root: () => string, bot?:string) => createDevelopmentWorkbench(root, ({ workspaceId, taskId }) => {
         const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
         const { record } = tasks.inspect(source.rootPath, taskId);
@@ -81,7 +83,7 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
       }, (workspaceId, taskId) => {
         const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
         return inspectVerificationDigest?.(source.rootPath, taskId);
-      });
+      }, signals, bot);
       const development = makeGoals(dataRoot);
       const options = [() => requires[WORKSPACE_APPLICATION]
         .listRegisteredWorkspaces().workspaces.filter((entry:any) => entry.status === 'ready').map((entry:any) => entry.workspace?.id).filter(Boolean),connect,
@@ -105,9 +107,13 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
           () => ({...options[2](),[id]:botWorkspaceName}),
           () => ({...options[3](),[id]:'仅处理通用调研、助手目标管理和回执汇总，不能代查其他工作空间。'})) };
       },connectBot);
+      const plansChanged = signals.register('editable-plan', '本机有可编辑的全局或当前助手计划', (scope, instance) => {
+        if (!development.desktopStatus(scope)) return;
+        return plans.hasEditable(instance);
+      });
       plans = localPlans(dataRoot, bots, options[2], connectBot, planInputs(
         scope => requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(scope),
-        root => tasks.list(root, { status: 'open', pageSize: '100' })));
+        root => tasks.list(root, { status: 'open', pageSize: '100' })), Date.now, plansChanged);
       let unsubscribeVerification: (() => void) | undefined;
       const background = { ...bots,
         start() {

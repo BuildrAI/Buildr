@@ -143,6 +143,7 @@ export function boundCompletion(job: Job, receipt: ExecutionReceipt | undefined)
 }
 
 export type ReviewResumeWatch =
+  | { kind: 'signal'; key: string; scope: string }
   | { kind: 'desktop-ready'; generation: string }
   | { kind: 'goal-revision'; goalId: string; baselineRevision: number }
   | { kind: 'progression-revision'; scope: string; baselineRevision: number }
@@ -290,6 +291,7 @@ export type Job = {
   direct?: string;
   interventions?: { sequence: number; run?: string; recordedAt?: string; text: string }[];
   recheckRun?: string;
+  signalWake?: {run:string; key:string};
   desktopWake?: {run:string; generation:string};
   acceptedAction?: { kind: string; run?: string };
   appendRun?: string;

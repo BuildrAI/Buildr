@@ -14,6 +14,7 @@ export function localPlans(
   connect: () => Promise<AssistantPort>,
   inputs: ReturnType<typeof planInputs>,
   clock = Date.now,
+  onMutation?: () => void,
 ) {
   const store = planStore(root);
   let timer: NodeJS.Timeout | undefined;
@@ -156,13 +157,18 @@ export function localPlans(
     return changed.plan;
   }
   return {
+    hasEditable: (owner?:string) => store.hasEditable(owner && !bots.frozen(owner) ? owner : undefined),
     list: (owner?:string) => store.list(owner).filter(available),
     detail(id:string, owner?:string) {
       const item = store.detail(id,owner);
       requireThat(available(item.plan), '助手正在删除。',409);
       return item;
     },
-    mutate,
+    mutate(raw:any, owner?:string) {
+      const result = mutate(raw,owner);
+      onMutation?.();
+      return result;
+    },
     tick,
     context: () => ({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone, workspaces: names() }),
     preview: (raw: any) => {

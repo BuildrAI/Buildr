@@ -48,7 +48,8 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     if (unsubscribeEvidence || !goals.onEvidenceChange) return;
     unsubscribeEvidence = goals.onEvidenceChange((event) => {
       if (!running) return;
-      if (event.kind === 'desktop-ready') reevaluateBlocked({desktop:true});
+      if (event.kind === 'signal') reevaluateBlocked({signal:event.key});
+      else if (event.kind === 'desktop-ready') reevaluateBlocked({desktop:true});
       else if (event.kind === 'goal') reevaluateBlocked({ goalId: event.goalId });
       else if (event.kind === 'progression') reevaluateBlocked({ scope: event.scope });
       else if (event.kind === 'formal-task-verification') {
@@ -331,7 +332,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       wake,
     );
   }
-  function reevaluateBlocked(filter?: { desktop?:boolean; goalId?: string; scope?: string; verification?: { workspaceId: string; taskId: string } }) {
+  function reevaluateBlocked(filter?: { signal?:string; desktop?:boolean; goalId?: string; scope?: string; verification?: { workspaceId: string; taskId: string } }) {
     try {
       const inbox = execution.inbox();
       if (inbox.events.length || inbox.awaitingRelay) return [] as string[];
@@ -353,6 +354,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         const candidates = peers.filter((j) => {
           const watches = j.reviewBlocked?.resumeCondition?.watches;
           if (j.phase !== 'blocked' || !watches?.length) return false;
+          if (filter?.signal && !watches.some(w => w.kind === 'signal' && w.key === filter.signal)) return false;
           if (filter?.desktop && !watches.some(w => w.kind === 'desktop-ready')) return false;
           if (filter?.scope && !watches.some((w) => w.kind === 'progression-revision' && w.scope === filter.scope)) return false;
           if (filter?.verification && !watches.some((w) =>
@@ -382,6 +384,8 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         for (const job of candidates) {
           const summary = detectResumeEvidence(job, {
             goal,
+            signals: job.reviewBlocked?.resumeCondition?.watches?.some(w=>w.kind==='signal')
+              ? goals.reviewSignals(job.scope) : undefined,
             desktopStatus: () => goals.desktopStatus(job.scope),
             progressionRevision: (scope) => goals.readProgression(scope).revision,
             peers,
@@ -401,6 +405,11 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           ...j,
           goalRevision: goal.revision,
           recheckRun: j.run,
+          signalWake: (() => {
+            const watch = j.reviewBlocked?.resumeCondition?.watches?.find(w => w.kind === 'signal');
+            if (!watch || watch.scope !== j.scope || !j.run || j.reviewBlocked?.run !== j.run) return;
+            if (goals.reviewSignals(j.scope).some(s=>s.key===watch.key && s.ready)) return {run:j.run,key:watch.key};
+          })(),
           desktopWake: (() => {
             const watch = j.reviewBlocked?.resumeCondition?.watches?.find(w => w.kind === 'desktop-ready');
             if (!watch || !j.run || j.reviewBlocked?.run !== j.run) return;

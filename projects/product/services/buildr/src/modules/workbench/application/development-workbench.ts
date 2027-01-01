@@ -1,3 +1,4 @@
+import { reviewSignals } from './review-signals.ts';
 import { desktopEvidence } from './assistant-desktop-evidence.ts';
 import { readVerifiedReadonlyBytes } from '../../../infrastructure/filesystem/verified-readonly-file.ts';
 import { goalDelivery, type ReadCommits } from './goal-delivery.ts';
@@ -355,6 +356,7 @@ function applyAttention(current: WorkTask['attention'], value: unknown, status: 
 }
 
 export type EvidenceChange =
+  | { kind:'signal'; key:string }
   | { kind: 'desktop-ready' }
   | { kind: 'goal'; goalId: string; revision: number }
   | { kind: 'progression'; scope: string; revision: number }
@@ -380,7 +382,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
 }, resolveMaterialWorkspace: ResolveMaterialWorkspace = () => {
   throw materialError('workspace_unavailable', '资料工作空间当前未登记或不可用。', 404);
 }, listWorkspaces?: ListWorkspaces, progressionRoot = dataRoot, readCommits?: ReadCommits,
-  readVerificationDigest?: (workspaceId: string, taskId: string) => string | undefined) {
+  readVerificationDigest?: (workspaceId: string, taskId: string) => string | undefined, signals = reviewSignals(), instance?:string) {
   const evidenceListeners = new Set<(event: EvidenceChange) => void>();
   function emitEvidenceChange(event: EvidenceChange) {
     for (const listener of evidenceListeners) {
@@ -394,6 +396,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   function onEvidenceChange(listener: (event: EvidenceChange) => void) {
     evidenceListeners.add(listener);
     const root = progressionRoot();
+    const unsubscribeSignals = signals.subscribe(key => listener({kind:'signal',key}));
     const unsubscribeDesktop = desktopEvidence(root)?.subscribe(() => listener({kind:'desktop-ready'}));
     const onProgression: ProgressionChangeListener = (event) => listener(event);
     let shared = progressionChangeListeners.get(root);
@@ -403,6 +406,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     }
     shared.add(onProgression);
     return () => {
+      unsubscribeSignals();
       unsubscribeDesktop?.();
       evidenceListeners.delete(listener);
       shared?.delete(onProgression);
@@ -969,5 +973,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       if (resolveMaterialWorkspace(scope) === monitor.workspace) return monitor.read();
     } catch { /* An unavailable workspace cannot supply desktop evidence. */ }
   }
-  return { desktopStatus, linkedTaskTitle, releaseSync, deliveryEvidence, reviewedDelivery, workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, readReceiptArtifact, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related, onEvidenceChange, readVerificationDigest: (workspaceId: string, taskId: string) => readVerificationDigest?.(workspaceId, taskId) };
+  return { reviewSignals:(scope:string)=>signals.snapshot(scope,instance), desktopStatus, linkedTaskTitle, releaseSync, deliveryEvidence, reviewedDelivery, workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, readReceiptArtifact, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related, onEvidenceChange, readVerificationDigest: (workspaceId: string, taskId: string) => readVerificationDigest?.(workspaceId, taskId) };
 }

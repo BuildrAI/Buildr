@@ -1,3 +1,4 @@
+import type { ReviewSignal } from './review-signals.ts';
 import {
   boundCompletion,
   type ExecutionReceipt,
@@ -21,6 +22,7 @@ export type BlockedWatchContext = {
   progression: { scope: string; revision: number }[];
   peers: Job[];
   self: Job;
+  signals?: ReviewSignal[];
   desktop?: {generation:string; current:boolean};
   hasReceipt?: (peer:Job) => boolean;
   readVerificationDigest?: (workspaceId: string, taskId: string) => string | undefined;
@@ -28,6 +30,7 @@ export type BlockedWatchContext = {
 
 export type ResumeEvidenceContext = {
   goal: { id: string; revision: number; status: string; attention?: unknown; delivery?: string };
+  signals?: ReviewSignal[];
   desktopStatus?: () => {generation:string; current:boolean} | undefined;
   progressionRevision: (scope: string) => number;
   peers: Job[];
@@ -134,6 +137,16 @@ export function buildBlockedOutcome(input: {
     if (desktop && !desktop.current) watches.push({ kind:'desktop-ready', generation:desktop.generation });
     else condition = { kind:'external-condition', summary:'请在确认桌面环境就绪后从任务详情重新复核，或补充验证记录。' };
   }
+  if (condition?.kind === 'external-condition' && watches) {
+    const key = (input.resumeCondition as {signal?:unknown} | undefined)?.signal;
+    const signal = input.watchContext.signals?.find(item => item.key === key && item.ready === false);
+    if (signal) {
+      watches.push({kind:'signal',key:signal.key,scope:input.watchContext.self.scope});
+      condition = {kind:condition.kind,summary:`${signal.label}时自动重新核对，也可在目标详情补充验证结果。`};
+    } else {
+      condition = {kind:condition.kind,summary:'外部条件未接入自动监测。请在目标详情补充验证结果，或条件满足后在任务详情重新复核。'};
+    }
+  }
   return {
     kind,
     run: input.run,
@@ -193,12 +206,17 @@ export function detectResumeEvidence(job: Job, context: ResumeEvidenceContext): 
   }
   const outcome = job.reviewBlocked;
   const watches = outcome?.resumeCondition?.watches;
-  if (!outcome || outcome.kind === 'decision' || !watches?.length) return undefined;
+  if (!outcome || outcome.run !== job.run || outcome.kind === 'decision' || !watches?.length) return undefined;
   if (context.goal.status !== 'active' || context.goal.attention || context.goal.delivery === 'keep') {
     return undefined;
   }
   for (const watch of watches) {
     switch (watch.kind) {
+      case 'signal': {
+        const signal = context.signals?.find(s => s.key === watch.key && s.ready);
+        if (watch.scope === job.scope && signal) return `${signal.label}，需核对原验证缺口`;
+        break;
+      }
       case 'desktop-ready': {
         const desktop = context.desktopStatus?.();
         if (desktop?.current && desktop.generation !== watch.generation) return '新版开发桌面已就绪，需重新核对实际场景';
@@ -250,6 +268,18 @@ export function detectResumeEvidence(job: Job, context: ResumeEvidenceContext): 
         }
         break;
       }
+    }
+  }
+  // Whole-goal watches cover future assignments too. Older records only list
+  // peers present at review time. Never widen an assignment-only dependency.
+  if (!outcome.assignmentOnly && watches.some(w => w.kind === 'goal-revision' && w.goalId === job.goal)) {
+    for (const peer of context.peers) {
+      if (peer.goal !== job.goal || peer.id === job.id || peer.paused || peer.archived || peer.cancelled ||
+          peer.replacedBy || peer.stopping || peer.cleanup || peer.phase !== 'delivered' ||
+          watches.some(w => w.kind === 'peer-receipt' && w.taskId === peer.id)) continue;
+      const receipt = context.getReceipt(peer);
+      if (receipt?.receivedAt && Date.parse(receipt.receivedAt) > outcome.at && boundCompletion(peer,receipt))
+        return `新增分工「${peer.title}」已交回结果`;
     }
   }
   return undefined;

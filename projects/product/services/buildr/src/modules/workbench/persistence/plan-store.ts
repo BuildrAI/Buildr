@@ -87,6 +87,10 @@ export function planStore(root: () => string) {
       });
     },
     get: (id: string, owner?: string) => use(false, (db) => read(db, id, owner)),
+    hasEditable(owner?: string) {
+      return use(false, db => !!db.prepare(`SELECT 1 FROM plans WHERE (owner IS NULL OR owner=?)
+        AND json_extract(body,'$.status') IN ('enabled','paused') LIMIT 1`).get(owner ?? null));
+    },
     list(owner?: string) {
       return use(false, (db) =>
         db
