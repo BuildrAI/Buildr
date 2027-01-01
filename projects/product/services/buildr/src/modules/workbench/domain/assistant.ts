@@ -143,18 +143,20 @@ export function boundCompletion(job: Job, receipt: ExecutionReceipt | undefined)
 }
 
 export type ReviewResumeWatch =
+  | { kind: 'desktop-ready'; generation: string }
   | { kind: 'goal-revision'; goalId: string; baselineRevision: number }
   | { kind: 'progression-revision'; scope: string; baselineRevision: number }
   | { kind: 'peer-receipt'; taskId: string; baselineRun?: string }
   | { kind: 'formal-task-verification'; workspaceId: string; taskId: string; baselineDigest?: string };
 
 export type ReviewResumeCondition = {
-  kind: 'new-evidence' | 'goal-change' | 'progression-change' | 'external-condition';
+  kind: 'new-evidence' | 'goal-change' | 'progression-change' | 'external-condition' | 'desktop-ready';
   summary: string;
   watches?: ReviewResumeWatch[];
 };
 
 export type ReviewBlockedOutcome = {
+  assignmentOnly?: boolean;
   kind: 'verification' | 'decision' | 'external' | 'blocked';
   run: string;
   at: number;

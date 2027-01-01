@@ -8,6 +8,7 @@ import {
   assistantInitial, sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
   goalReviewStatus,
+  blockedReview,
   reviewState,
   goalJobs,
   taskGroups,
@@ -196,7 +197,6 @@ test('目标无在途分工时显示需核对，不混入已归档或仍运行�
 });
 
 test('阻塞目标仅展示同版本同任务的本轮复核答复', async () => {
-  const { blockedReview } = await import('../src/features/workbench/assistant/assistant-view-state.ts');
   const goal = {id:'g',revision:2,attention:{kind:'decision'}};
   const job = {id:'j',goal:'g',goalRevision:2,phase:'blocked',summaryMessage:'m',executionCompleted:true};
   const message = {id:'m',goal:'g',task:'j',role:'assistant',text:'更新已成功，需确认型号'};
@@ -562,4 +562,16 @@ test('刷新保留讨论详情，不挂执行门户；快捷入口只移除同�
   assert.equal(sidebarSelection(next,'other').taskId,'d');
   assert.equal(sidebarSelection(next,'d').taskId,undefined);
   assert.equal(sidebarSelection(next,'d').discussionId,'d');
+});
+
+test('分项受阻仅在同一目标版本显示本轮缺口与桌面恢复条件', () => {
+  const goal={id:'g',revision:5};
+  const job={phase:'blocked',goal:'g',goalRevision:5,executionCompleted:true,run:'r',
+    reviewBlocked:{run:'r',assignmentOnly:true,kind:'external',summary:'仍缺桌面实测',
+      resumeCondition:{kind:'desktop-ready',summary:'新版启动后核查'}}};
+  assert.equal(blockedReview(goal,job,[]),'仍缺桌面实测');
+  assert.equal(blockedReview({...goal,revision:6},job,[]),undefined);
+  assert.equal(blockedReview(goal,{...job,run:'another'},[]),undefined);
+  assert.equal(reviewState(job).label,'等待新版桌面端');
+  assert.match(reviewState(job).detail,/新版启动后核查/);
 });

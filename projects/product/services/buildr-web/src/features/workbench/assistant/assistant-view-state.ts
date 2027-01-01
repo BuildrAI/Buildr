@@ -340,7 +340,7 @@ export function reviewState(job: ReviewJobLike): ReviewStateSummary {
   }
   const outcome = job.reviewBlocked ?? (job.executionCompleted && job.run && job.reviewBlockedRun === job.run ? { kind: 'blocked' as const, summary: '' } : undefined);
   if (outcome) {
-    const label = outcome.kind === 'decision'
+    const label = job.reviewBlocked?.resumeCondition?.kind === 'desktop-ready' ? '等待新版桌面端' : outcome.kind === 'decision'
       ? '已核对 · 待决定'
       : outcome.kind === 'verification'
         ? '已核对 · 待补充验证'
@@ -348,7 +348,8 @@ export function reviewState(job: ReviewJobLike): ReviewStateSummary {
           ? '已核对 · 待外部条件'
           : '已核对受阻';
     const parts = [
-      'resumeCondition' in outcome && outcome.resumeCondition?.summary ? `恢复条件：${outcome.resumeCondition.summary}` : '',
+      'resumeCondition' in outcome && outcome.resumeCondition?.summary ? `恢复条件：${outcome.resumeCondition.summary}` :
+        outcome.kind === 'decision' ? '请在主聊答复待决定事项。' : '请查看任务详情，补充依据后重新复核。',
       'missingRequired' in outcome && outcome.missingRequired?.length ? `待补充：${outcome.missingRequired.join('、')}` : '',
     ].filter(Boolean);
     return { kind: 'blocked', label, ...(parts.length ? { detail: parts.join('\n') } : {}) };
@@ -374,6 +375,9 @@ export function goalReviewStatus(jobs: readonly ReviewJobLike[]): ReviewStateSum
 
 // The original decision remains actionable. Never substitute a neighbouring reply.
 export function blockedReview(goal: {id: string; revision: number; attention?: {kind: string} | null}, job: Job | undefined, messages: Message[]) {
+  if (!goal.attention && job?.goal === goal.id && job.phase === 'blocked' && job.executionCompleted &&
+      job.reviewBlocked?.assignmentOnly && job.reviewBlocked.run === job.run && job.goalRevision === goal.revision)
+    return job.reviewBlocked.summary;
   if (goal.attention?.kind !== 'decision' || !job?.executionCompleted || job.phase !== 'blocked' ||
       !job.summaryMessage || job.goal !== goal.id || job.goalRevision !== goal.revision) return;
   return messages.find(m => m.id === job.summaryMessage && m.role === 'assistant' &&

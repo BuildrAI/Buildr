@@ -185,6 +185,16 @@ export async function reviewGoal(host: Host, trigger: Job) {
   let reviewFailure: Job['reviewFailure'];
   let conflict: Job['reviewIssue'];
   let pendingBlocked: Job['reviewBlocked'];
+  const progression = [...new Set(peers.map(j => j.scope))].map(scope => ({ scope, ...goals.readProgression(scope) }));
+  const desktop = peers.some(j=>j.scope!==leader.scope) ? undefined : goals.desktopStatus?.(leader.scope);
+  const satisfied = new Set<string>();
+  const watchContext = (self: Job, dependency?: unknown) => ({
+    goal: { id: goal.id, revision: goal.revision, formalTasks: goal.formalTasks },
+    progression: progression.map(({ scope, revision }) => ({ scope, revision })),
+    peers: partial ? roster.filter(j => j.id === dependency) : roster,
+    self, desktop, hasReceipt: (peer: Job) => boundCompletion(peer, getReceipt(peer)),
+    readVerificationDigest: goals.readVerificationDigest,
+  });
   let covered = new Set<string>();
   let checkedVersion: string | undefined;
   const basisFor = (target: Job): NonNullable<Job['reviewBasis']> => ({
@@ -204,14 +214,19 @@ export async function reviewGoal(host: Host, trigger: Job) {
     // A rejected dispatch is a review result. Do not demote an already
     // delivered sibling or leave the actual reviewer spinning in checking.
     const reviewer = !deliver && affected.phase === 'delivered' ? leader! : affected;
-    const reviewed = deliver || lifecycle ? peers : peers.filter(j => j === reviewer || j.recheckRun);
+    satisfied.delete(reviewer.id);
+    if (!deliver && !pendingBlocked && !interrupted && !conflict && !pendingReply && reviewer.run &&
+        boundCompletion(reviewer,getReceipt(reviewer))) {
+      pendingBlocked = buildBlockedOutcome({run:reviewer.run, summary:text, needsUser, watchContext:watchContext(reviewer)});
+    }
+    const reviewed = deliver || lifecycle ? peers : peers.filter(j => j === reviewer || j.recheckRun || satisfied.has(j.id));
     const changes = reviewed.map((j) => ({
       ...j,
       lifecycle: undefined,
       waitingFor: undefined,
       reviewBlockedRun: !deliver && boundCompletion(j, getReceipt(j)) ? j.run : undefined,
-      reviewBlocked: !deliver && !partial && !interrupted && !conflict && j.run
-        ? (pendingBlocked ? { ...pendingBlocked, run: j.run } : undefined)
+      reviewBlocked: !deliver && !interrupted && !conflict && !pendingReply && j.run
+        ? (pendingBlocked ? { ...pendingBlocked, run: j.run, ...(partial && {assignmentOnly:true}) } : undefined)
         : undefined,
       reviewInterrupted: interrupted || undefined,
       reviewFailure,
@@ -236,6 +251,16 @@ export async function reviewGoal(host: Host, trigger: Job) {
       closeout: undefined,
       closedRevision: undefined,
     }));
+    // A goal gap is not a failed sibling. Only settle independently confirmed
+    // assignments, preserving their exact receipts for the next whole review.
+    if (!deliver && !interrupted && !conflict && !pendingReply && pendingBlocked) {
+      for (const change of changes) {
+        if (!satisfied.has(change.id) || !change.run) continue;
+        Object.assign(change, {phase:'delivered', taskDelivery:{run:change.run},
+          reviewBlocked:undefined, reviewBlockedRun:undefined, goalSummary:undefined, summaryMessage:undefined,
+          detail:'本项已核对，等待关联分工补齐缺口。'});
+      }
+    }
     store.settle(
       inbox.stamp,
       roster,
@@ -399,7 +424,6 @@ export async function reviewGoal(host: Host, trigger: Job) {
   }));
   const archiving = lifecycle?.mode === 'idle' || !!(lifecycle?.userRequested &&
     (lifecycle.mode === 'archive' || lifecycle.archiveRequested));
-  const progression = [...new Set(peers.map(j => j.scope))].map(scope => ({ scope, ...goals.readProgression(scope) }));
   const configured = progression.some(p => !!p.supplement);
   const sameProgression = () => progression.every(p => goals.readProgression(p.scope).revision === p.revision);
   const publicationCheck = () => goals.deliveryEvidence.inspect(goal,peers,[...instructions,...messages.map(m=>m.text)],progression);
@@ -445,6 +469,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
     progression,
     managementResult,
     earlierFeedback: excerpts(previous.filter((text) => !peers.some((job) => current.get(job.id) === text))),
+    reviewScope: partial ? 'assignment' : 'goal',
+    desktop,
     focus: partial ? leader.id : undefined,
     withdrawn: partial
       ? undefined
@@ -680,8 +706,12 @@ ${progressionRules}
         };
       }),
     };
+    const scopeRule = partial
+      ? '\n本轮仅按 focus 的 assignment 结算。目标要求、其他任务及工作空间推进要求只用于理解本项范围。wait 若需关联回执，必须用 dependsOn 指向具体关联任务 ID；没有依赖不填。不得用尚未实施、整体验证或其他分工的缺口否决已完成的独立评估。deliver 只结算本项，不能声明目标待交付。'
+      : '\n整体复核发现缺口时，wait 的 task 指向负责补证的分工，satisfiedTasks 列出已独立达标的其他分工 ID，逐项核实后再填。不要把整体缺口复制给已达标的分工。';
+    const recoveryRule = !desktop ? '' : '\n等待新版 Buildr Dev 桌面外壳加载时，若 desktop.current 为 false，返回 wait、blockedKind:"external"、resumeCondition:{"kind":"desktop-ready","summary":"新版桌面端就绪后自动复核，补验具体场景"}，写清场景。仅需换代无需用户决定时 needsUser:false。不强退、不代替验收。desktop.current 为 true 只证明已加载，此时按原授权 follow 补验未验证场景。其他不可观测条件说明何时在任务详情重新复核。';
     const reviewRulesForTurn = release ? deliveryRule + recheckRule
-      : rules + advancement + (native ? '\n\n' : '') + managementRule + recheckRule + verificationRule + deliveryRule;
+      : rules + (partial && leader.review ? '' : advancement) + scopeRule + recoveryRule + (native ? '\n\n' : '') + managementRule + recheckRule + verificationRule + deliveryRule;
     const lookupRule = (candidates.length > selectedHistory.length
       ? '另有未列出的同目标历史。可将 readReceipt 的 run 换成 query，按任务及原文片段精确查找，限最近128条内唯一匹配。' : '') +
       '历史摘录和反馈不能证明被省略的细节。若结论依赖未展示的早期证据，单独返回 {"readReceipt":{"task":"所列任务ID","run":"所列运行ID"}} 核对一份原文。证据不足时指出缺口，不猜测。';
@@ -755,7 +785,7 @@ ${progressionRules}
         peers.length === 1 && leader.review && !leader.verifier && !leader.verifies && !leader.priorRequest &&
         coverageKeys.length === 2 && receipt?.status === 'completed' && receipt.final.trim() &&
         Buffer.byteLength(receipt.final) <= 8192 && boundCompletion(leader, receipt));
-      const identity = { goalId: goal.id, revision: goal.revision, goal: goal.title, expected: goal.expected,
+      const identity = { reviewScope:reviewInput.reviewScope, focus:reviewInput.focus, siblings:reviewInput.siblings, desktop, goalId: goal.id, revision: goal.revision, goal: goal.title, expected: goal.expected,
         versions: peers.map(j => ({task: j.id, run: j.run, version: j.version})) };
       // If the contract requires independent evidence review, a model call
       // with only one legal response would occupy the foreground queue.
@@ -786,7 +816,7 @@ ${progressionRules}
         requireThat(choice?.review === true && Object.keys(choice).length === 1, '回执分流未确认。');
       }
       const boundary = peers.some(job => !job.review) ? progressionRules + '\n' : '';
-      const confirmRules = (release ? releaseEvidence + '仅决定是否采纳复核建议，按发布条件及最新要求逐项核对。' : boundary + evidenceRule +
+      const confirmRules = (release ? releaseEvidence + '仅决定是否采纳复核建议，按发布条件及最新要求逐项核对。' : boundary + evidenceRule + scopeRule + recoveryRule +
         '只决定是否采纳复核建议。仅按本目标有效要求、分工和证据核对结论、权限和答复一致性。previousReceipts 可证明同目标仍有效的早期成果，反馈、承诺与建议不作证据，不新增授权。逐项判断后续更正和用户接手的体验范围，不要求当前收尾回执重复证明既有成果。工程 deliver + ready 表示待交付，未来交付条件或未发布本身不构成缺口。') +
         '只读补证不得扩权。采纳仅返回 {"adopt":true}。冲突或无法确定返回 {"verdict":"wait","summary":"具体疑点"}，不得补写动作。';
       let doubt: string | undefined;
@@ -820,7 +850,7 @@ ${progressionRules}
           final.summary.length <= 8000 && Object.keys(final).every(k => k === 'verdict' || k === 'summary'),
           '未取得最终决定。');
         // One fresh proposal, independently confirmed. Never execute a vetoed action.
-        if (doubt || partial || management || release || sessionOnly || candidate.verdict === 'wait') return confirmation;
+        if (doubt || management || release || sessionOnly || (!partial && candidate.verdict === 'wait')) return confirmation;
         doubt = final.summary;
       }
     };
@@ -1209,7 +1239,7 @@ ${progressionRules}
       else if (decision.needsUser === false && resolution && !resolution.nextQuestion && !lifecycle) replacement = null;
     }
     const recordBlockedOutcome = (missing?: string[], forceKind?: 'decision' | 'blocked') => {
-      if (partial || !affected.run) {
+      if (!affected.run) {
         pendingBlocked = undefined;
         return;
       }
@@ -1220,15 +1250,22 @@ ${progressionRules}
         blockedKind: forceKind ?? decision.blockedKind,
         missingRequired: missing ?? decision.missingRequired,
         resumeCondition: decision.resumeCondition,
-        watchContext: {
-          goal: { id: goal.id, revision: goal.revision, formalTasks: goal.formalTasks },
-          progression: progression.map(({ scope, revision }) => ({ scope, revision })),
-          peers,
-          self: affected,
-          readVerificationDigest: goals.readVerificationDigest,
-        },
+        watchContext: watchContext(affected, decision.dependsOn),
       });
     };
+    if (verdict === 'wait' && !partial && !lifecycle && !management) {
+      const target = peers.find(j => j.id === decision.task);
+      if (target && target.phase !== 'delivered') {
+        affected = target;
+        if (Array.isArray(decision.satisfiedTasks)) {
+          for (const peer of peers) {
+            if (peer !== target && decision.satisfiedTasks.includes(peer.id) && !peer.requests.length &&
+                !peer.priorRequest && !needsVerification(peer) && boundCompletion(peer,getReceipt(peer)) &&
+                !store.requirementConflict(peer,covered)) satisfied.add(peer.id);
+          }
+        }
+      }
+    }
     if (['deliver', 'finish', 'archive', 'wait'].includes(verdict) && decision.missingRequired !== undefined) {
       const missing = decision.missingRequired;
       requireThat(Array.isArray(missing) && missing.every((item: unknown) => typeof item === 'string' && item.trim()),
@@ -1236,13 +1273,13 @@ ${progressionRules}
       if (missing.length) {
         needsUser = decision.needsUser === true;
         recordBlockedOutcome(missing);
-        const facts = `部分完成，交付受阻。仍缺少：${missing.join('、').slice(0, 900)}。\n${summary}`;
+        const facts = `${partial ? '本项待补充依据' : '部分完成，交付受阻'}。仍缺少：${missing.join('、').slice(0, 900)}。\n${summary}`;
         return await report(false, facts, undefined, false, missing);
       }
     }
     if (verdict === 'wait') {
       needsUser = decision.needsUser === true;
-      affected = peers.find((j) => j.id === decision.task) ?? leader;
+      affected = peers.find((j) => j.id === decision.task && j.phase !== 'delivered') ?? leader;
       recordBlockedOutcome();
       return await report(false, summary);
     }

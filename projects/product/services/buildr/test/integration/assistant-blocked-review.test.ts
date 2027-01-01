@@ -414,3 +414,39 @@ test('reviewGoal syncs multi-task blocked progress, preserves manual edits and i
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('开发桌面换代只读取同一数据目录下已安装且就绪的实况，非运行或旧回执不放行', async t => {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const dir = mkdtempSync(path.join(tmpdir(),'buildr-review-shell-'));
+  t.after(()=>rmSync(dir,{force:true,recursive:true}));
+  const goals=createDevelopmentWorkbench(()=>dir,undefined,scope=>scope==='ws-1'?dir:'other');
+  assert.equal(goals.desktopStatus('ws-1'),undefined);
+  const sourceRoot=path.join(dir,'buildr'), desktop=path.join(dir,'buildr-desktop','.dev');
+  mkdirSync(desktop,{recursive:true});
+  writeFileSync(path.join(dir,'development-source.json'),JSON.stringify({channel:'development',schemaVersion:'buildr.development-source/v1',sourceRoot,workspaceRoot:dir}));
+  writeFileSync(path.join(desktop,'inputs.json'),JSON.stringify({buildId:'v2'}));
+  const report=(fields:object)=>writeFileSync(path.join(desktop,'running.json'),JSON.stringify({
+    data:dir, pid:process.pid, generation:'new', buildId:'v2', ready:true,...fields,
+  }));
+  for(const fields of [{data:sourceRoot},{pid:-1},{generation:''}]) {
+    report(fields);
+    assert.equal(goals.desktopStatus('ws-1'),undefined);
+  }
+  report({generation:'old',buildId:'v1',deferred:'busy-or-unsaved'});
+  const self=sampleJob();
+  const outcome=buildBlockedOutcome({run:self.run!, summary:'刷新未验证',needsUser:false,
+    resumeCondition:{kind:'desktop-ready',summary:'待新版加载'},
+    watchContext:{goal:{id:self.goal,revision:1},progression:[],peers:[self],self,desktop:goals.desktopStatus('ws-1')}});
+  const check=()=>detectResumeEvidence({...self,reviewBlocked:outcome},{
+    goal:{id:self.goal,revision:1,status:'active'},peers:[self],progressionRevision:()=>0,
+    getReceipt:()=>undefined,desktopStatus:()=>goals.desktopStatus('ws-1'),
+  });
+  assert.equal(check(),undefined);
+  report({ready:false});
+  assert.equal(check(),undefined);
+  report({buildId:'v1'});
+  assert.equal(check(),undefined);
+  report({});
+  assert.equal(goals.desktopStatus('unrelated'),undefined);
+  assert.match(check()??'',/重新核对实际场景/);
+});

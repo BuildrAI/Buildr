@@ -313,7 +313,7 @@ export function GoalPanel(props: Props) {
   const statusBar = useVisibleTab(status, props.visible && !id);
   const spaces = useVisibleTab(workspace, props.visible && !id);
   const progress = goal && ((['completed','abandoned'].includes(goal.status) && goal.result?.summary) ||
-    blockedReview(goal, latest, messages) || goal.progress || latest?.detail);
+    blockedReview(goal, latestReview, messages) || blockedReview(goal, latest, messages) || goal.progress || latest?.detail);
 
   return (
     <section ref={board} className="bot-goals goal-board" aria-label="目标" aria-busy={loading && !(id ? goal : page)}>
@@ -367,7 +367,7 @@ export function GoalPanel(props: Props) {
               const review = item.status === 'active' && !item.attention && !item.delivery ? goalReviewStatus(executions) : undefined;
               const priority = (item.delivery || item.attention?.kind === 'acceptance') && item.progress
                 || blockedReview(item, last, messages) || item.attention?.reason
-                || (review?.kind === 'blocked' && item.progress ? item.progress : undefined);
+                || (review?.kind === 'blocked' && (executions.map(j=>blockedReview(item,j,messages)).find(Boolean) || item.progress));
               const detail = !priority && last && taskDetail(last);
               const brief = priority ? markdownSummary(priority)
                 : last && detail ? `${phase(last)} · ${detail}`

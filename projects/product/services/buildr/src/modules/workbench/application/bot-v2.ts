@@ -48,7 +48,8 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     if (unsubscribeEvidence || !goals.onEvidenceChange) return;
     unsubscribeEvidence = goals.onEvidenceChange((event) => {
       if (!running) return;
-      if (event.kind === 'goal') reevaluateBlocked({ goalId: event.goalId });
+      if (event.kind === 'desktop-ready') reevaluateBlocked({desktop:true});
+      else if (event.kind === 'goal') reevaluateBlocked({ goalId: event.goalId });
       else if (event.kind === 'progression') reevaluateBlocked({ scope: event.scope });
       else if (event.kind === 'formal-task-verification') {
         reevaluateBlocked({ verification: { workspaceId: event.workspaceId, taskId: event.taskId } });
@@ -330,7 +331,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       wake,
     );
   }
-  function reevaluateBlocked(filter?: { goalId?: string; scope?: string; verification?: { workspaceId: string; taskId: string } }) {
+  function reevaluateBlocked(filter?: { desktop?:boolean; goalId?: string; scope?: string; verification?: { workspaceId: string; taskId: string } }) {
     try {
       const inbox = execution.inbox();
       if (inbox.events.length || inbox.awaitingRelay) return [] as string[];
@@ -352,6 +353,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         const candidates = peers.filter((j) => {
           const watches = j.reviewBlocked?.resumeCondition?.watches;
           if (j.phase !== 'blocked' || !watches?.length) return false;
+          if (filter?.desktop && !watches.some(w => w.kind === 'desktop-ready')) return false;
           if (filter?.scope && !watches.some((w) => w.kind === 'progression-revision' && w.scope === filter.scope)) return false;
           if (filter?.verification && !watches.some((w) =>
             w.kind === 'formal-task-verification' &&
@@ -359,7 +361,9 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
             w.taskId === filter.verification!.taskId)) return false;
           return true;
         });
-        if (!candidates.length) continue;
+        if (!candidates.length || peers.some(j=>j.phase==='blocked' &&
+            (j.reviewBlocked?.kind==='decision' || j.reviewInterrupted || j.reviewIssue || j.pendingReply ||
+             j.replyRecovery || j.rejectedReview))) continue;
         let goal;
         try {
           goal = goals.read(goalId);
@@ -378,6 +382,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         for (const job of candidates) {
           const summary = detectResumeEvidence(job, {
             goal,
+            desktopStatus: () => goals.desktopStatus(job.scope),
             progressionRevision: (scope) => goals.readProgression(scope).revision,
             peers,
             getReceipt,

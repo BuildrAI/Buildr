@@ -41,18 +41,20 @@ export type Message = {
 };
 export type Binding = { scope: string; conversation: string; waiting: boolean };
 export type ReviewResumeWatch =
+  | { kind: 'desktop-ready'; generation: string }
   | { kind: 'goal-revision'; goalId: string; baselineRevision: number }
   | { kind: 'progression-revision'; scope: string; baselineRevision: number }
   | { kind: 'peer-receipt'; taskId: string; baselineRun?: string }
   | { kind: 'formal-task-verification'; workspaceId: string; taskId: string; baselineDigest?: string };
 
 export type ReviewResumeCondition = {
-  kind: 'new-evidence' | 'goal-change' | 'progression-change' | 'external-condition';
+  kind: 'new-evidence' | 'goal-change' | 'progression-change' | 'external-condition' | 'desktop-ready';
   summary: string;
   watches?: ReviewResumeWatch[];
 };
 
 export type ReviewBlockedOutcome = {
+  assignmentOnly?: boolean;
   kind: 'verification' | 'decision' | 'external' | 'blocked';
   run: string;
   at: number;
@@ -62,6 +64,7 @@ export type ReviewBlockedOutcome = {
 };
 
 export type Job = {
+  assignmentSettled?: boolean;
   openQuestions?: Decision[];
   requestedModel?: {name:string; source?:string};
   verificationModel?: string;
@@ -239,6 +242,7 @@ export function blockedReviewLabel(job: Pick<Job, 'executionCompleted' | 'run' |
   if (job.reviewInterrupted) return '核对中断';
   if (job.reviewIssue) return '等待核对';
   const reviewed = job.reviewBlocked ?? (job.executionCompleted && job.run && job.reviewBlockedRun === job.run ? { kind: 'blocked' as const } : undefined);
+  if (job.reviewBlocked?.resumeCondition?.kind === 'desktop-ready') return '等待新版桌面端';
   if (reviewed) {
     switch (reviewed.kind) {
       case 'decision': return '已核对 · 待决定';
@@ -269,7 +273,7 @@ export const phase = (job: Job) =>
               checking: '核对中',
               blocked: blockedReviewLabel(job),
               unknown: '送达待核对',
-              delivered: job.delivery === 'ready' ? '待交付' : '已交付',
+              delivered: job.assignmentSettled ? '本项已核对' : job.delivery === 'ready' ? '待交付' : '已交付',
               cancelled: '已取消',
             } as Record<string, string>
           )[job.phase];

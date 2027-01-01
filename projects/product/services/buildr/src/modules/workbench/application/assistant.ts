@@ -292,6 +292,7 @@ export function assistantCore(
             ? [titles.get(job.goal), priorRequest ? priorAssignment : assignment].filter((text, i, all) => text && text !== job.title && all.indexOf(text) === i)
                 .map(text => text!.length > 180 ? text!.slice(0, 180) + '…' : text).join(' · ') : undefined,
           deliveryReviewRevision:deliveryRevisions.get(job.id),
+          assignmentSettled: !!taskDelivery && taskDelivery.run === job.run,
           canRecheck: revisions.has(job.id),
           replyRecovery: recovery.get(job.id),
           replyIssue: revisions.has(job.id) ? pendingReply?.reason : undefined,

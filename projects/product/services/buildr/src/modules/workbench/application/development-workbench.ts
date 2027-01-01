@@ -1,3 +1,4 @@
+import { desktopEvidence } from './assistant-desktop-evidence.ts';
 import { readVerifiedReadonlyBytes } from '../../../infrastructure/filesystem/verified-readonly-file.ts';
 import { goalDelivery, type ReadCommits } from './goal-delivery.ts';
 import type { DeliveryPlan, DeliveryFact } from '../domain/goal-delivery.ts';
@@ -354,6 +355,7 @@ function applyAttention(current: WorkTask['attention'], value: unknown, status: 
 }
 
 export type EvidenceChange =
+  | { kind: 'desktop-ready' }
   | { kind: 'goal'; goalId: string; revision: number }
   | { kind: 'progression'; scope: string; revision: number }
   | { kind: 'formal-task-verification'; workspaceId: string; taskId: string };
@@ -392,6 +394,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   function onEvidenceChange(listener: (event: EvidenceChange) => void) {
     evidenceListeners.add(listener);
     const root = progressionRoot();
+    const unsubscribeDesktop = desktopEvidence(root)?.subscribe(() => listener({kind:'desktop-ready'}));
     const onProgression: ProgressionChangeListener = (event) => listener(event);
     let shared = progressionChangeListeners.get(root);
     if (!shared) {
@@ -400,6 +403,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     }
     shared.add(onProgression);
     return () => {
+      unsubscribeDesktop?.();
       evidenceListeners.delete(listener);
       shared?.delete(onProgression);
       if (shared && !shared.size) progressionChangeListeners.delete(root);
@@ -958,5 +962,12 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     try { return resolveFormalTask(formalTaskKey(key)).title; }
     catch { return undefined; }
   }
-  return { linkedTaskTitle, releaseSync, deliveryEvidence, reviewedDelivery, workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, readReceiptArtifact, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related, onEvidenceChange, readVerificationDigest: (workspaceId: string, taskId: string) => readVerificationDigest?.(workspaceId, taskId) };
+  function desktopStatus(scope: string) {
+    const monitor = desktopEvidence(progressionRoot());
+    if (!monitor) return;
+    try {
+      if (resolveMaterialWorkspace(scope) === monitor.workspace) return monitor.read();
+    } catch { /* An unavailable workspace cannot supply desktop evidence. */ }
+  }
+  return { desktopStatus, linkedTaskTitle, releaseSync, deliveryEvidence, reviewedDelivery, workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, readReceiptArtifact, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related, onEvidenceChange, readVerificationDigest: (workspaceId: string, taskId: string) => readVerificationDigest?.(workspaceId, taskId) };
 }

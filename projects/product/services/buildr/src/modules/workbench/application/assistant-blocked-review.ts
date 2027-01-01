@@ -13,6 +13,7 @@ const RESUME_KINDS = new Set<ReviewResumeCondition['kind']>([
   'goal-change',
   'progression-change',
   'external-condition',
+  'desktop-ready',
 ]);
 
 export type BlockedWatchContext = {
@@ -20,11 +21,14 @@ export type BlockedWatchContext = {
   progression: { scope: string; revision: number }[];
   peers: Job[];
   self: Job;
+  desktop?: {generation:string; current:boolean};
+  hasReceipt?: (peer:Job) => boolean;
   readVerificationDigest?: (workspaceId: string, taskId: string) => string | undefined;
 };
 
 export type ResumeEvidenceContext = {
   goal: { id: string; revision: number; status: string; attention?: unknown; delivery?: string };
+  desktopStatus?: () => {generation:string; current:boolean} | undefined;
   progressionRevision: (scope: string) => number;
   peers: Job[];
   getReceipt: (job: Job) => ExecutionReceipt | undefined;
@@ -64,7 +68,7 @@ export function buildBlockedWatches(context: BlockedWatchContext): ReviewResumeW
   }
   for (const peer of context.peers) {
     if (peer.id === context.self.id || peer.archived || peer.cancelled || peer.replacedBy) continue;
-    watches.push({ kind: 'peer-receipt', taskId: peer.id, baselineRun: peer.run });
+    watches.push({ kind: 'peer-receipt', taskId: peer.id, baselineRun: context.hasReceipt && !context.hasReceipt(peer) ? undefined : peer.run });
   }
   const seenTasks = new Set<string>();
   for (const task of context.goal.formalTasks ?? []) {
@@ -116,15 +120,20 @@ export function buildBlockedOutcome(input: {
         : parsedCondition
           ? 'external'
           : 'blocked';
-  const condition = parsedCondition
+  let condition = kind === 'decision' ? undefined : parsedCondition
     ?? (kind === 'verification'
       ? { kind: 'new-evidence' as const, summary: '补充所需验证或新证据后自动重新评估' }
       : kind === 'blocked'
-        ? { kind: 'new-evidence' as const, summary: '目标、推进要求或关联验证证据变化后重新评估' }
+        ? { kind: 'new-evidence' as const, summary: '目标、推进要求或关联验证证据变化后重新评估，也可在任务详情重新复核' }
       : kind === 'external'
-        ? { kind: 'external-condition' as const, summary: '外部条件或关联证据变化后自动重新评估' }
+        ? { kind: 'external-condition' as const, summary: '外部条件满足后从任务详情重新复核，关联证据变化时自动重评' }
         : undefined);
   const watches = kind === 'decision' ? undefined : buildBlockedWatches(input.watchContext);
+  if (watches && condition?.kind === 'desktop-ready') {
+    const desktop = input.watchContext.desktop;
+    if (desktop && !desktop.current) watches.push({ kind:'desktop-ready', generation:desktop.generation });
+    else condition = { kind:'external-condition', summary:'请在确认桌面环境就绪后从任务详情重新复核，或补充验证记录。' };
+  }
   return {
     kind,
     run: input.run,
@@ -190,6 +199,11 @@ export function detectResumeEvidence(job: Job, context: ResumeEvidenceContext): 
   }
   for (const watch of watches) {
     switch (watch.kind) {
+      case 'desktop-ready': {
+        const desktop = context.desktopStatus?.();
+        if (desktop?.current && desktop.generation !== watch.generation) return '新版开发桌面已就绪，需重新核对实际场景';
+        break;
+      }
       case 'goal-revision': {
         if (
           watch.goalId === context.goal.id &&

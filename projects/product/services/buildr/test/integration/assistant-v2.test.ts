@@ -844,8 +844,8 @@ function receiptFor(f:ReturnType<typeof decisionFixture>, index = 0, existing?:R
     selection:f.pick, assistant:f.pick, review:false, sources:[], request:randomUUID(), prompt:'核对图纸', phase:'checking',
     requests:[], links:[], attempts:0, closings:0, failures:0, updated:Date.now(), lastSequence:0, conversation,run,revision };
   const view = { id:conversation, workspaceId:f.scope,revision,requests:[],entries:[],run:{id:run,status:'completed',accepted:true,tools:[]} };
-  const collect=(files:string[]=[])=>f.store.collect(job,{task:job.id, goal:goal.id,scope:f.scope,conversation,run,
-    assignment:job.title,status:'completed',sources:[],requests:[],final:'已核对',steps:[],files});
+  const collect=(files:string[]=[], bound=false)=>f.store.collect(job,{task:job.id, goal:goal.id,scope:f.scope,conversation,run,
+    assignment:job.title,status:'completed',sources:[],requests:bound?[job.request]:[],final:'已核对',steps:[],files});
   return {job,goal,view,collect};
 }
 
@@ -2969,4 +2969,82 @@ test('确认模型可补读完整复核材料，不必另派任务',async t=>{
   assert.equal(turns.length,2);
   assert.match(turns[1].prompt,/本轮已恢复原始要求/);
   assert.equal(f.store.get(r.job.id).delivery,'ready');
+});
+
+test('分项复核与确认共享范围，独立建议达标不提前交付整体', async t => {
+  const f = decisionFixture(t), advice = receiptFor(f), impl = receiptFor(f,1,advice.goal);
+  advice.job.review = true;
+  impl.job.phase = 'running';
+  impl.job.paused = true;
+  f.store.save(impl.job);
+  assert.ok(advice.collect([],true));
+  f.port.conversations = {read:async()=>advice.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async () => JSON.stringify({verdict:'deliver', retention:'idle', summary:'已核对',publish:'result'});
+  await f.app.step();
+  const turns = f.stages.map(s=>JSON.parse(s.prompt.split('\n').at(-1)!)).filter(d=>['review_result','goal_review'].includes(d.source));
+  assert.equal(turns.length,2);
+  for (const turn of turns) {
+    assert.equal(turn.reviewScope,'assignment');
+    assert.equal(turn.focus,advice.job.id);
+    assert.equal(turn.siblings[0].task,impl.job.id);
+  }
+  assert.equal(f.store.get(advice.job.id).taskDelivery?.run,advice.job.run);
+  assert.equal(f.store.get(impl.job.id).phase,'running');
+  assert.ok(!f.goals.read(advice.goal.id).delivery);
+});
+
+test('分项受阻登记同轮尚未到达的关联回执，补齐后只恢复一次整体核对', async t => {
+  const f = decisionFixture(t), a = receiptFor(f), b = receiptFor(f,1,a.goal);
+  b.job.phase = 'running';
+  b.job.paused = true;
+  f.store.save(b.job);
+  assert.ok(a.collect([],true));
+  f.port.conversations = {read:async(_:string,id:string)=>id===a.view.id?a.view:b.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async ({prompt}) => {
+    const data = JSON.parse(prompt.split('\n').at(-1)!);
+    if (data.reviewScope === 'assignment') return JSON.stringify({verdict:'wait',summary:'需要关联证明',dependsOn:b.job.id,missingRequired:['关联证明']});
+    return JSON.stringify({verdict:'deliver',retention:'ready',summary:'已核对',publish:'result',missingRequired:[],
+      coverage:data.coverageKeys.map((key:string)=>({key,status:'met',basis:'联合核对完成'}))});
+  };
+  await f.app.step();
+  const blocked=f.store.get(a.job.id);
+  assert.equal(blocked.reviewBlocked?.kind,'verification');
+  assert.ok(blocked.reviewBlocked?.resumeCondition?.watches?.some(w=>w.kind==='peer-receipt' && w.taskId===b.job.id && !w.baselineRun));
+  b.job.version=f.store.get(b.job.id).version;
+  b.job.paused=false;
+  b.job.phase='delivered';
+  b.job.checkedRun=b.job.run;
+  assert.ok(b.collect([],true));
+  await f.app.step();
+  assert.equal(f.goals.read(a.goal.id).delivery,'ready');
+  const count=f.stages.length;
+  await f.app.step();
+  assert.equal(f.stages.length,count);
+});
+
+test('两份旧受阻回执整体复核，只保留待环境任务，新版就绪才唤醒', async t=>{
+  const f=decisionFixture(t), a=receiptFor(f), b=receiptFor(f,1,a.goal);
+  let current=false;
+  f.goals.desktopStatus=()=>({current,generation:current?'new':'old',deferred:!current});
+  b.job.review=true;
+  for(const r of [a,b]) { r.job.recheckRun=r.job.run; assert.ok(r.collect([],true)); }
+  f.port.conversations={read:async(_:string,id:string)=>id===a.view.id?a.view:b.view} as unknown as AssistantPort['conversations'];
+  f.port.generate=async ({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    return JSON.stringify({verdict:'wait',summary:'仍需实测刷新',missingRequired:['原生刷新'],task:a.job.id,satisfiedTasks:[b.job.id],
+      blockedKind:current?'verification':'external',...(!current && {resumeCondition:{kind:'desktop-ready',summary:'等待新版加载'}})});
+  };
+  await f.app.step();
+  assert.equal(f.store.get(b.job.id).phase,'delivered');
+  assert.equal(f.store.get(b.job.id).taskDelivery?.run,b.job.run);
+  assert.equal(f.store.get(a.job.id).reviewBlocked?.resumeCondition?.kind,'desktop-ready');
+  const before=f.stages.length;
+  await f.app.step();
+  assert.equal(f.stages.length,before);
+  current=true;
+  await f.app.step();
+  assert.ok(f.stages.length>before);
+  assert.equal(f.store.get(a.job.id).reviewBlocked?.kind,'verification');
+  assert.ok(!f.goals.read(a.goal.id).delivery);
+  assert.equal(f.store.get(b.job.id).phase,'delivered');
 });
