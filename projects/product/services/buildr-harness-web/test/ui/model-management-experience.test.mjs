@@ -29,9 +29,10 @@ function source(overrides = {}) {
   };
 }
 
-test('providerSubtitle deduplicates identical API Key labels', () => {
+test('providerSubtitle deduplicates identical API Key labels and overlapping personal account text', () => {
   const s = source();
   assert.equal(providerSubtitle(s), 'API Key');
+  assert.equal(providerSubtitle(source({ accountLabel: 'Google 个人账号（agy 未公开邮箱）', planLabel: 'Google AI Pro', modeLabel: '个人账号' })), 'Google 个人账号（agy 未公开邮箱）');
   assert.equal(providerSubtitle(source({ accountLabel: 'alice@example.com', planLabel: 'Pro', modeLabel: '订阅账号' })), '订阅账号 · alice@example.com');
   assert.equal(providerSubtitle(source({ provider: 'magpie', modeLabel: 'Responses', planLabel: '本机网关' })), '聚合网关');
 });

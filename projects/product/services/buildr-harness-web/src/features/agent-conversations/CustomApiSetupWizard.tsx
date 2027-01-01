@@ -134,9 +134,6 @@ export function CustomApiSetupWizard({
       if (result.models.length > 0 && selectedModelIds.length === 0) {
         setSelectedModelIds(result.models.slice(0, Math.min(3, result.models.length)).map(item => item.id));
       }
-      if (result.status === 'auth-failed' || result.status === 'unreachable') {
-        setError(result.diagnostic || '连接测试未通过，请核对地址、协议或密钥。');
-      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '连接测试失败。');
     } finally {

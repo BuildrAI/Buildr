@@ -228,14 +228,15 @@ export function MagpieSetupWizard({
 
     <Steps
       size="small"
+      labelPlacement="vertical"
       current={currentStep}
       items={[
         { title: '检测' },
-        { title: '安装/启动' },
-        { title: '进度' },
-        { title: '配置上游' },
-        { title: '回检' },
-        { title: '启用模型' },
+        { title: '安装' },
+        { title: '启动' },
+        { title: '上游' },
+        { title: '验证' },
+        { title: '启用' },
       ]}
     />
 

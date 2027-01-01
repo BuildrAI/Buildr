@@ -77,6 +77,12 @@ export function providerSubtitle(source: Pick<ModelSourceView, 'modeLabel' | 'gr
   for (const item of candidates) {
     const key = item.toLowerCase();
     if (!item || seen.has(key)) continue;
+    // Avoid redundant prefix when secondary already contains the primary label (e.g. "个人账号 · Google 个人账号")
+    if (out.length === 1 && key.includes(out[0]!.toLowerCase())) {
+      out[0] = item;
+      seen.add(key);
+      continue;
+    }
     seen.add(key);
     out.push(item);
   }

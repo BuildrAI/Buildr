@@ -176,11 +176,16 @@
 .setup-preset-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .setup-category-grid { display: flex; flex-direction: column; gap: 10px; }
 .setup-wizard-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--soft-surface, #fff);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-top: 8px;
+  padding: 12px 0 4px;
+  margin-top: 4px;
   border-top: 1px solid var(--soft-border, #e2e6ea);
 }
 
