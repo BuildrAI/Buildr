@@ -1,9 +1,26 @@
-.workspace-settings-drawer .ant-tabs-nav { margin-bottom: 0; }
-.workspace-settings-drawer .drawer-shell-sub,
 #workspace-root { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workspace-settings-drawer .drawer-shell-heading { min-width: 0; }
-.workspace-settings-drawer .ant-drawer-header-title { min-width: 0; }
-.workspace-settings-drawer .ant-drawer-title { min-width: 0; }
+.workspace-settings-flat { gap: 14px; }
+.workspace-section-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--soft-line);
+  border-radius: 10px;
+  background: var(--soft-bg, rgba(125, 145, 145, 0.04));
+}
+.workspace-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.workspace-section-title {
+  margin: 0;
+  font-size: var(--font-size-body, 14px);
+  font-weight: 600;
+  color: var(--soft-ink, #1f2328);
+}
 .workspace-settings-actions > [role='status'] {
   flex: 1;
   color: var(--soft-muted);
@@ -16,6 +33,7 @@
 .workspace-settings-conflict dd { margin: 3px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workspace-settings-conflict-actions { justify-content: flex-start; }
 
-.workspace-progression-intro p { margin: 6px 0; }
+.workspace-progression-intro p { margin: 6px 0; font-size: var(--font-size-secondary); }
+.workspace-progression-base { background: var(--soft-surface, #fff); border: 1px solid var(--soft-line); }
 .workspace-progression-base > div { display: flex; align-items: baseline; gap: 9px; margin-top: 9px; }
 .workspace-progression-base .anticon { color: var(--soft-primary); }

@@ -753,8 +753,9 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     await page.locator('#workspace-empty').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#empty-add-workspace').count(), 1);
     await page.locator('#empty-add-workspace').click();
+    await page.locator('#workspace-add-name').waitFor({ state: 'visible' });
     await page.locator('#workspace-choose-directory').waitFor({ state: 'visible' });
-    await page.locator('.workspace-add-dialog:visible').getByRole('button', { name: /^取\s*消$/ }).click();
+    await page.locator('.workspace-add-dialog .ant-modal:visible').getByRole('button', { name: /^取\s*消$/ }).click();
     await page.locator('#workspace-add-form').waitFor({ state: 'hidden' });
     assert.equal(runtime.listRegisteredWorkspaces().workspaces.length, 0);
     assert.equal(await page.getByRole('button', { name: '稍后处理' }).count(), 0);
@@ -938,7 +939,7 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
 
   if (selected('articles')) await runPublicationJourney({ t, page, runtime, workspaceRoot, workspaceUrl, otherWorkspaceUrl: `${url}/workspaces/${otherWorkspaceId}`, expectedBrowserErrors, selectAntdOption, capture });
 
-  if (selected('shell')) await t.test('顶部与卡片共用设置抽屉，明确对象且冲突保留输入', async () => {
+  if (selected('shell')) await t.test('顶部与卡片共用设置弹窗，平铺展示且冲突保留输入', async () => {
     const workspaceApiUrl = `${url}/api/v1/workspaces/${initialWorkspaceId}`;
     const original = await (await page.request.get(workspaceApiUrl)).json();
     await page.setViewportSize({ width: 1680, height: 900 });
@@ -948,16 +949,16 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
       await page.locator('[data-action="workspace-settings"]').click();
       await page.locator('#workspace-name').waitFor({ state: 'visible' });
     };
+    const loaded = page.waitForResponse((response: import('playwright-core').Response) => response.url().endsWith(`/workspace-progression/${initialWorkspaceId}`));
     await openSettings();
+    const settingsResponse = await loaded;
+    assert.equal(settingsResponse.status(), 200, await settingsResponse.text());
     assert.equal(page.url(), `${workspaceUrl}/services`);
     assert.equal(await page.locator('[data-nav="settings"]').count(), 0);
     assert.equal(await page.getByText('技术事实', { exact: true }).count(), 0);
-    const assistantTab = page.locator('#workspace-settings-drawer').getByRole('tab', {name:'助手',exact:true});
-    const loaded = page.waitForResponse((response: import('playwright-core').Response) => response.url().endsWith(`/workspace-progression/${initialWorkspaceId}`));
-    await assistantTab.click();
-    const settingsResponse = await loaded;
-    assert.equal(settingsResponse.status(), 200, await settingsResponse.text());
+    assert.equal(await page.locator('#workspace-settings-drawer').getByRole('tab').count(), 0, '工作空间设置取消双 Tab，平铺展示');
     const supplement = page.locator('#workspace-supplement');
+    await supplement.waitFor({ state: 'visible' });
     await supplement.fill('关键路径须验证真实场景');
     const saveGoal = async () => {
       const response = page.waitForResponse((r: import('playwright-core').Response) => r.url().endsWith(`/workspace-progression/${initialWorkspaceId}`) && r.request().method() === 'PUT');
@@ -968,11 +969,10 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     await saveGoal();
     await page.getByRole('button', { name: '关闭工作空间设置', exact: true }).click();
     await openSettings();
-    await assistantTab.click();
+    await supplement.waitFor({ state: 'visible' });
     assert.equal(await supplement.inputValue(), '关键路径须验证真实场景');
     await supplement.fill('');
     await saveGoal();
-    await page.getByRole('tab', {name:'基本信息',exact:true}).click();
     await page.locator('#workspace-description-input').fill('保持设置草稿');
     await page.getByRole('button', { name: '关闭工作空间设置', exact: true }).click();
     await openSettings();
@@ -1020,11 +1020,11 @@ test(`Buildr Web 浏览器端到端测试（E2E）：${selectorLabel}`, { timeou
     await page.waitForURL(`${workspaceUrl}/projects`);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForFunction(() => {
-      const drawer = document.querySelector('.workspace-settings-drawer .ant-drawer-content');
-      return Boolean(drawer && drawer.getBoundingClientRect().width <= innerWidth);
+      const modal = document.querySelector('.workspace-settings-drawer .ant-modal-content');
+      return Boolean(modal && modal.getBoundingClientRect().width <= innerWidth);
     });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
-    const box = await page.locator('.workspace-settings-drawer .ant-drawer-content').boundingBox();
+    const box = await page.locator('.workspace-settings-drawer .ant-modal-content').boundingBox();
     assert.ok(box && box.width <= 390);
     await page.getByRole('button', { name: '关闭工作空间设置', exact: true }).click();
     await page.setViewportSize({ width: 1280, height: 720 });

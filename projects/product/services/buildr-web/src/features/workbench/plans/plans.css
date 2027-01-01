@@ -43,7 +43,11 @@
   flex-wrap: wrap;
 }
 .plans-footer {
+  width: 100%;
   justify-content: flex-end;
+}
+.plans-footer-leading {
+  margin-inline-end: auto;
 }
 .plans-toolbar h2,
 .plans-form :is(h3, h4) {

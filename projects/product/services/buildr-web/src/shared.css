@@ -120,3 +120,124 @@
 .drawer-shell-sub { color: var(--soft-muted); font-size: var(--font-size-body); font-weight: 400; }
 .drawer-shell .ant-drawer-body { padding: 18px 20px; }
 .drawer-shell .ant-drawer-footer { padding: 12px 20px; border-top: 1px solid var(--soft-line); background: #fff; }
+.modal-shell-dialog { max-width: calc(100vw - 32px) !important; padding-bottom: 0 !important; }
+.modal-shell .ant-modal-mask { background: rgba(15, 23, 42, .42); }
+.modal-shell .ant-modal-content {
+  display: flex;
+  flex-direction: column;
+  max-height: 82vh;
+  padding: 0 !important;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--soft-surface, #fff);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, .16), 0 4px 12px rgba(15, 23, 42, .08);
+}
+.modal-shell .ant-modal-close {
+  top: 13px;
+  inset-inline-end: 16px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--soft-muted, #6b7280);
+}
+.modal-shell .ant-modal-close:hover:not(:disabled) {
+  background: var(--soft-bg, rgba(125, 145, 145, .08));
+  color: var(--soft-ink, #1f2328);
+}
+.modal-shell .ant-modal-header {
+  margin: 0 !important;
+  padding: 16px 52px 14px 22px;
+  border-bottom: 1px solid var(--soft-line);
+  background: var(--soft-surface, #fff);
+  flex-shrink: 0;
+}
+.modal-shell.has-meta-row .ant-modal-header {
+  padding-bottom: 2px;
+  border-bottom: 0;
+}
+.modal-shell .ant-modal-title {
+  min-width: 0;
+  line-height: 1.4;
+}
+.modal-shell-title {
+  display: block;
+  margin: 0;
+  color: var(--soft-ink, #1f2328);
+  font-size: var(--font-size-subheading, 16px);
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.modal-shell-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 22px 13px;
+  border-bottom: 1px solid var(--soft-line);
+  flex-shrink: 0;
+}
+.modal-shell-meta-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.modal-shell-eyebrow { color: var(--soft-muted); font-size: var(--font-size-meta, 12px); font-weight: 600; letter-spacing: .08em; }
+.modal-shell-sub {
+  color: var(--soft-muted, #6b7280);
+  font-size: var(--font-size-meta, 12px);
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.modal-shell-extra { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.modal-shell .ant-modal-body {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 0 !important;
+  overflow: hidden;
+}
+.modal-shell-frame { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: 82vh; }
+.modal-shell-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  gap: 14px;
+  padding: 18px 22px;
+}
+.modal-shell-scroll > .plans-form { flex: 0 0 auto; }
+.modal-shell .ant-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: 0 !important;
+  padding: 12px 22px 14px;
+  border-top: 1px solid var(--soft-line);
+  background: var(--soft-surface, #fff);
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .modal-shell-dialog {
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+    margin: 8px auto !important;
+  }
+  .modal-shell .ant-modal-content,
+  .modal-shell-frame { max-height: 92vh; }
+  .modal-shell .ant-modal-content { border-radius: 12px; }
+  .modal-shell .ant-modal-header { padding: 14px 46px 12px 16px; }
+  .modal-shell.has-meta-row .ant-modal-header { padding-bottom: 2px; }
+  .modal-shell-meta { padding: 0 16px 12px; }
+  .modal-shell-scroll { padding: 14px 16px; }
+  .modal-shell .ant-modal-footer { padding: 10px 16px 12px; }
+}

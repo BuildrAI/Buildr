@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Alert, Button, Popconfirm } from 'antd';
-import { DrawerShell } from '../../../components/DrawerShell';
+import { ModalShell } from '../../../components/ModalShell';
 import type { WorkspaceRegistry } from '../api/workspace-client';
 import { workspaceStatus, type WorkspaceEntry } from './WorkspacesCatalogView';
 
@@ -35,7 +35,8 @@ export function WorkspaceDetails({ entry, removing, readRegistry, remove, edit, 
       fail(reason instanceof Error ? reason.message : '暂时无法核对登记。');
     } finally { setReading(false); }
   }
-  return <DrawerShell open width="min(510px, 100vw)" title="工作空间详情" closeDisabled={busy}
+  return <ModalShell open width="min(620px, calc(100vw - 32px))" title="工作空间详情"
+    sub={ws?.name || entry.rootPath} rootClassName="workspace-details-modal" closeDisabled={busy}
     keyboard={!busy} maskClosable={!busy} onClose={() => pending ? confirm(undefined) : close()}
     footer={<div className="plans-footer">
       <Popconfirm open={!!pending} title="移除工作空间？" overlayClassName="workspace-remove-dialog"
@@ -47,7 +48,7 @@ export function WorkspaceDetails({ entry, removing, readRegistry, remove, edit, 
           await remove(entry, pending);
           close();
         }}>
-        <Button danger type="text" disabled={busy || entry.registryScope === 'shared'} loading={reading} onClick={requestRemoval}>移除登记</Button>
+        <Button className="plans-footer-leading" danger type="text" disabled={busy || entry.registryScope === 'shared'} loading={reading} onClick={requestRemoval}>移除登记</Button>
       </Popconfirm>
       {entry.status === 'ready' && ws?.id ? <Button type="primary" disabled={busy} onClick={() => edit(ws.id)}>编辑工作空间</Button>
         : <Button disabled={busy} onClick={close}>关闭</Button>}
@@ -61,5 +62,5 @@ export function WorkspaceDetails({ entry, removing, readRegistry, remove, edit, 
       {entry.registryScope === 'shared' && <small>共享登记不能在预览中移除。</small>}
       {error && <Alert type="error" message={error} />}
     </div>
-  </DrawerShell>;
+  </ModalShell>;
 }

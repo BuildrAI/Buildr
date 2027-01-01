@@ -9,11 +9,13 @@ type Props = {
   workspaceId: string;
   drafts: Map<string, ProgressionDraft>;
   disabled: boolean;
+  saving?: boolean;
+  changed?: boolean | 'conflict';
   setSaving: (saving: boolean) => void;
   setChanged: (changed: boolean | 'conflict') => void;
 };
 
-export function ProgressionSettings({ workspaceId, drafts, disabled, setSaving, setChanged }: Props) {
+export function ProgressionSettings({ workspaceId, drafts, disabled, saving = false, changed = false, setSaving, setChanged }: Props) {
   const { message } = App.useApp();
   const [current, setCurrent] = useState<WorkspaceProgression>();
   const [text, setText] = useState('');
@@ -71,7 +73,11 @@ export function ProgressionSettings({ workspaceId, drafts, disabled, setSaving, 
     {error && <Alert type="error" showIcon message={error} action={<Button size="small" onClick={() => setRetry(i => i + 1)}>重新读取</Button>} />}
     {!current ? !error && <Skeleton active /> : <>
       <div className="workspace-progression-intro">
-        <h3>默认推进目标</h3>
+        <div className="workspace-section-head">
+          <h3 id="workspace-progression-heading" className="workspace-section-title">默认推进目标</h3>
+          <Button type="primary" size="small" htmlType="submit" form="workspace-progression-form"
+            loading={saving} disabled={changed !== true || disabled}>保存推进目标</Button>
+        </div>
         <p>助手默认把你已授权的开发工作推进到<strong>待交付</strong>。完成并核实本轮任务、下方基础要求和补充要求后，助手就会停止自主推进，等你验收。</p>
         <small>待交付不代表已验收。助手默认不会部署、发布或上线。你对本轮任务的明确要求优先，仍须遵守项目规则和安全限制。</small>
       </div>
@@ -81,7 +87,7 @@ export function ProgressionSettings({ workspaceId, drafts, disabled, setSaving, 
       </div>
       <label>工作空间补充要求
       <Input.TextArea id="workspace-supplement" value={text} disabled={disabled} maxLength={2000}
-        autoSize={{ minRows: 9, maxRows: 16 }} placeholder="例如：关键流程变更需在本地验证真实业务场景。"
+        autoSize={{ minRows: 4, maxRows: 10 }} placeholder="例如：关键流程变更需在本地验证真实业务场景。"
         onChange={e => edit(e.target.value, draft?.revision ?? current.revision)} />
       </label>
       <small>留空时只使用基础要求。补充要求不会扩大助手的权限。</small>

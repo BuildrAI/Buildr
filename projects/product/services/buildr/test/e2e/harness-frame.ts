@@ -1099,8 +1099,9 @@ async function assistantJourney(url: string, scope: string) {
     await draftQuestion.fill('返回后继续的讨论草稿');
     await discussion.locator('.ac-workspace-select').click();
     await page.locator('.ac-panel-popup:visible').getByRole('button', {name:/新\s*增/}).click();
+    await page.locator('#workspace-add-name:visible').waitFor();
     await page.locator('#workspace-choose-directory:visible').waitFor();
-    await page.locator('.workspace-add-dialog:visible').getByRole('button', {name:/取\s*消/}).click();
+    await page.locator('.workspace-add-dialog .ant-modal:visible').getByRole('button', {name:/取\s*消/}).click();
     await discussion.locator('.ac-workspace-select .ant-select-selection-item[title="嵌套网页验收"]').waitFor();
     assert.equal(await draftQuestion.inputValue(), '返回后继续的讨论草稿');
     assert.equal(ex.sends.length, 1, '添加工作空间往返不发送讨论');

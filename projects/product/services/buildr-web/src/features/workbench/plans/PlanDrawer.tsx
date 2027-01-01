@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Input, Popconfirm, Select } from 'antd';
-import { DrawerShell } from '../../../components/DrawerShell';
+import { ModalShell } from '../../../components/ModalShell';
 import { botLabel } from '../assistant/BotPicker';
 import { problem } from '../assistant/api';
 import {
@@ -187,7 +187,7 @@ export function PlanDrawer({
         cancelText="取消"
         onConfirm={() => submit('end')}
       >
-        <Button danger type="text" disabled={busy}>
+        <Button className="plans-footer-leading" danger type="text" disabled={busy}>
           结束
         </Button>
       </Popconfirm>
@@ -212,14 +212,16 @@ export function PlanDrawer({
     <Button onClick={close}>关闭</Button>
   );
   return (
-    <DrawerShell
+    <ModalShell
       open
-      width="min(510px, 100vw)"
+      width="min(640px, calc(100vw - 32px))"
       title={edit ? (original ? '编辑计划' : '新建计划') : '计划详情'}
+      sub={original ? (original.owner ? botLabel(original.owner) : '全局') : undefined}
       onClose={close}
       closeDisabled={busy}
       keyboard={!busy}
       maskClosable={!busy}
+      rootClassName="plan-modal"
       footer={<div className="plans-footer">{footer}</div>}
     >
       <div className="plans-form">
@@ -432,6 +434,6 @@ export function PlanDrawer({
           </>
         )}
       </div>
-    </DrawerShell>
+    </ModalShell>
   );
 }

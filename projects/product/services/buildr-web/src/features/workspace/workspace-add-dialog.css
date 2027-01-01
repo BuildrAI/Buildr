@@ -1,5 +1,44 @@
+.workspace-add-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.workspace-add-label {
+  font-weight: 500;
+}
+.workspace-add-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px dashed var(--soft-line);
+  border-radius: 8px;
+  background: var(--soft-bg, rgba(125, 145, 145, 0.04));
+  color: var(--soft-ink, #1f2328);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+.workspace-add-picker:hover:not(:disabled) {
+  border-color: var(--soft-primary);
+  background: var(--soft-primary-bg, rgba(43, 110, 97, 0.05));
+  color: var(--soft-primary);
+}
+.workspace-add-picker:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+.workspace-add-picker > .anticon {
+  color: var(--soft-primary);
+}
+.workspace-add-picker > .ant-spin {
+  margin-inline-start: auto;
+}
 .workspace-add-directory,
 .workspace-add-progress { display: flex; align-items: center; gap: 12px; }
 .workspace-add-directory > div { min-width: 0; flex: 1; }
+.workspace-add-directory > div > small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-add-directory > .anticon { color: var(--soft-primary); font-size: var(--icon-size-navigation); }
 .workspace-add-details pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }

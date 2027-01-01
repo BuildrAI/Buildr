@@ -21,8 +21,14 @@ export function AddWorkspaceDialog({ open, onClose, onSettled, onProgress, incom
   const settled = useRef('');
   const accept = (next: WorkspacePreparation) => {
     if (!mounted.current || latest.current?.id === next.id && latest.current.revision >= next.revision) return;
+    const prevDefaultName = latest.current?.name;
     latest.current = next;
-    setValue(next); setName(next.name); setError('');
+    setValue(next);
+    setName(current => {
+      if (!current.trim() || (prevDefaultName && current === prevDefaultName)) return next.name;
+      return current;
+    });
+    setError('');
     callbacks.current.onProgress(next);
     try {
       if (next.status === 'preparing') localStorage.setItem(storageKey, next.id);
