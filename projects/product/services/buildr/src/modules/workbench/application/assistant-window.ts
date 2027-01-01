@@ -231,6 +231,7 @@ export function assistantWindows(history?: {
 // Rebuild from the current durable checkpoint for every result event. Only
 // background may shrink. Never shift receipt indexes or clip a live requirement.
 type ResultContext = {
+  originalReceipt?: {task:string; run:string; final:string} | {task:string; run:string; unavailable:true};
   source?: string;
   mode?: string;
   publicProgress?: string[];

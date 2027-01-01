@@ -3038,7 +3038,7 @@ for (const screenshot of [false, true]) test(`多个目标通过 lifecycles 一�
   {
     const reports = app.view().messages.filter(m => m.id === 'closeout:' + request.id);
     assert.equal(reports.length, 1);
-    for (const goal of open) assert.ok(reports[0]!.text.includes(`「${goal.title}」已归档`));
+    for (const goal of open) assert.ok(reports[0]!.text.includes(`「${goal.title}」已完成`));
   }
   const notice = app.view().messages.find((m) => m.role === 'notice' && m.text.includes('已受理 2 个目标收尾'));
   assert.ok(notice, '应输出包含两个目标的多目标收尾受理提示');

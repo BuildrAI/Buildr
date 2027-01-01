@@ -146,7 +146,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
       checkedRun: j.run,
       phase: 'delivered' as const,
       lifecycle: undefined,
-      detail: '已收尾归档',
+      detail: '已完成',
       goalSummary: summary,
     }));
     for (const j of history)
@@ -195,7 +195,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
           uncertain = true;
         }
       }
-    return `未确认目标归档。${diagnostic(error)}${uncertain ? '部分会话状态待核对，未重放。' : ''}`;
+    return `未确认目标已完成。${diagnostic(error)}${uncertain ? '部分会话状态待核对，未重放。' : ''}`;
   } finally {
     release?.();
   }

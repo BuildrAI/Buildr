@@ -119,6 +119,8 @@ export function buildBlockedOutcome(input: {
   const condition = parsedCondition
     ?? (kind === 'verification'
       ? { kind: 'new-evidence' as const, summary: '补充所需验证或新证据后自动重新评估' }
+      : kind === 'blocked'
+        ? { kind: 'new-evidence' as const, summary: '目标、推进要求或关联验证证据变化后重新评估' }
       : kind === 'external'
         ? { kind: 'external-condition' as const, summary: '外部条件或关联证据变化后自动重新评估' }
         : undefined);

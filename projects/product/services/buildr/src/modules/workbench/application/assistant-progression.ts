@@ -10,7 +10,7 @@ export const baseRequirements = [
 export const progressionBoundary = '确认实际成果与本轮要求均已达成后，结束自主推进，进入待交付。默认不部署、发布或上线。具体目标的明确指令优先，仍须遵守项目规则和安全约束。';
 
 export const progressionRules = `仅适用于本轮已授权的工程实施，不扩大分工、授权或只读范围。\n${baseRequirements.map(item => `- ${item}`).join('\n')}
-${progressionBoundary}待交付不等于已交付、验收或归档。
+${progressionBoundary}待交付不等于已完成、已交付或已验收。
 按依赖安排顺序，验证依赖的资源不能提前清理。追加工作复用仍有效的成果和检查，只重评变化影响的部分。
 必要验证缺失或失败不算达成；在授权内继续补证、修复并复验，确需用户介入才提问。回报各项实际证据、豁免依据和缺口。`;
 

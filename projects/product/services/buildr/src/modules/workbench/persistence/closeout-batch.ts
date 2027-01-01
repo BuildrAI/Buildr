@@ -12,7 +12,7 @@ export function collectCloseouts(db:DatabaseSync, append:(db:DatabaseSync,event:
       const label=`「${title}」`;
       if(jobs.some(j=>!j || j.goal!==goal || !j.sources.includes(batch.source) || (j.lifecycle && j.lifecycle.id!==batch.source)))return label+'工作已变化，保留原结果';
       const peers=jobs as Job[];
-      if(peers.every(j=>j.archived))return label+'已归档';
+      if(peers.every(j=>j.archived))return label+'已完成';
       if(peers.some(j=>j.cancelled || j.paused || j.replacedBy))return label+'已停止、暂停或更换任务，未统一收尾';
       if(peers.some(j=>j.phase==='blocked'||j.phase==='unknown'||j.closeout==='manual')){
         // A previous review may still be present on a reused job. Only carry a
@@ -22,9 +22,9 @@ export function collectCloseouts(db:DatabaseSync, append:(db:DatabaseSync,event:
         if(batch.manager && blocked?.summaryMessage) {
           const event=JSON.parse(String(db.prepare('SELECT body FROM messages WHERE id=?').get(blocked.summaryMessage)?.body??'null')) as Event|null;
           if(event?.visible===false && event.quoteId===batch.source && event.task && tasks.includes(event.task))
-            return label+'需核对，未归档：'+blocked.goalSummary!.slice(0,500);
+            return label+'收尾受阻，需核对：'+blocked.goalSummary!.slice(0,500);
         }
-        return label+'需核对，未归档';
+        return label+'收尾受阻，需核对';
       }
       if(peers.some(j=>j.lifecycle || j.phase!=='delivered'||j.closeout!=='recorded'))return;
       if(peers.some(j=>j.delivery==='ready'))return label+'待交付';

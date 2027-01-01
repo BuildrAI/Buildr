@@ -730,7 +730,7 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writ
   const pick = { model: 'a::m', identity: 'identity', connection: 'runtime' };
   const calls: Parameters<AssistantPort['generate']>[0][] = [];
   const stages: typeof calls = [];
-  const routing = { route: '{"review":true}', confirm: '{"adopt":true}' };
+  const routing: {route:string; confirm:string | string[]} = { route: '{"review":true}', confirm: '{"adopt":true}' };
   const port = {
     catalog: async () => ({ models: [{id:pick.model, accountId:'a', modelId:'m', accountIdentity:pick.identity, available:true, provider:'example'}] }),
     connections: { list: async () => ({ connections: [{id:pick.connection, enabled:true, configPath:'fixture',
@@ -742,7 +742,7 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writ
     async generate(request) {
       stages.push(request);
       if (request.prompt.includes('"source":"receipt_route"')) return routing.route;
-      if (request.prompt.includes('"source":"review_result"')) return routing.confirm;
+      if (request.prompt.includes('"source":"review_result"')) return Array.isArray(routing.confirm) ? routing.confirm.shift()! : routing.confirm;
       calls.push(request);
       if (request.restricted?.role === 'answer' && !(writeReport && request.prompt.includes('goal_report'))) return answer;
       return port.generate(request);
@@ -2327,6 +2327,47 @@ test('三个常驻原生会话按权限复用，复核建议必须回到原决�
   assert.notEqual(key(answer!),key(decision!));
 });
 
+test('收尾决策共享历史摘录并按任务与运行补读原文，退回疑点后重新确认',async t=>{
+  const f = decisionFixture(t), r = receiptFor(f);
+  const run = randomUUID();
+  const final = '前'.repeat(900)+'导航切换验证完成'+'后'.repeat(500);
+  assert.ok(f.store.collect(r.job,{task:r.job.id,goal:r.goal.id,scope:f.scope,conversation:r.view.id,run,
+    assignment:'早期实施',status:'completed',sources:[],requests:[],final,steps:[],files:[]}));
+  r.job.version = f.store.get(r.job.id).version;
+  assert.ok(r.collect());
+  f.port.conversations = {read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async ({prompt}) => JSON.stringify({verdict:'deliver',retention:'ready',summary:'工程成果待交付',publish:'result',
+    missingRequired:[], coverage:JSON.parse(prompt.split('\n').at(-1)!).coverageKeys.map((key:string)=>({key,status:'met',basis:'已核对导航切换及工程收尾'}))});
+  f.routing.confirm = [JSON.stringify({readReceipt:{task:r.job.id,run}}),
+    '{"verdict":"wait","summary":"核实切换依据"}','{"adopt":true}'];
+  await f.app.step();
+  const data = f.stages.map(s=>JSON.parse(s.prompt.split('\n').at(-1)!));
+  const checks = data.filter(d=>d.source==='goal_review');
+  const confirmations = data.filter(d=>d.source==='review_result');
+  assert.equal(confirmations.length,3);
+  assert.deepEqual(confirmations[0].previousReceipts,checks[0].previousReceipts);
+  assert.ok(!confirmations[0].previousReceipts[0].excerpt.includes('导航切换验证完成'));
+  assert.equal(confirmations[1].originalReceipt.final,final);
+  assert.equal(checks[1].doubt,'核实切换依据');
+  assert.equal(checks[1].originalReceipt.final,final);
+  assert.equal(f.store.get(r.job.id).delivery,'ready');
+  assert.equal(f.goals.read(r.goal.id).delivery,'ready');
+  assert.equal(f.goals.read(r.goal.id).status,'active');
+});
+
+test('决策退回的验证缺口只在补证建议获确认后接续原任务',async t=>{
+  const f = decisionFixture(t), r = receiptFor(f);
+  assert.ok(r.collect());
+  f.port.conversations = {read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async ({prompt}) => JSON.stringify(JSON.parse(prompt.split('\n').at(-1)!).doubt
+    ? {verdict:'follow',safe:true,task:r.job.id,summary:'需补查',brief:'只核查切换结果',missingRequired:['切换结果']}
+    : {verdict:'deliver',retention:'keep',summary:'未核准的结论',publish:'result'});
+  f.routing.confirm = ['{"verdict":"wait","summary":"缺切换结果"}','{"adopt":true}'];
+  await f.app.step();
+  assert.equal(f.store.get(r.job.id).phase,'queued');
+  assert.ok(!f.app.view().messages.some(m=>m.text.includes('未核准的结论')));
+});
+
 test('最终决策可以拒绝复核建议，禁止复核直接发布或补办',async t=>{
   const f = decisionFixture(t), r = receiptFor(f);
   assert.ok(r.collect());
@@ -2335,7 +2376,10 @@ test('最终决策可以拒绝复核建议，禁止复核直接发布或补办',
   f.routing.confirm = '{"verdict":"wait","summary":"待核对依据"}';
   await f.app.step();
   assert.ok(f.stages.some(s=>s.prompt.includes('"source":"review_result"')));
-  assert.notEqual(f.store.get(r.job.id).phase,'delivered');
+  const blocked = f.store.get(r.job.id);
+  assert.notEqual(blocked.phase,'delivered');
+  assert.equal(f.stages.filter(s=>s.prompt.includes('"source":"review_result"')).length,2);
+  assert.ok(blocked.reviewBlocked?.resumeCondition?.watches?.length);
   assert.ok(!f.app.view().messages.some(m=>m.text.includes('这条不得发布')));
 });
 
