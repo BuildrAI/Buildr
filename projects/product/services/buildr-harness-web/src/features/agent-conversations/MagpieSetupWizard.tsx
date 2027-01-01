@@ -270,8 +270,7 @@ export function MagpieSetupWizard({
     <Alert
       type="info"
       showIcon
-      message="Magpie 是模型聚合网关，不是执行器"
-      description="负责统一接入多个上游订阅账号并汇总模型列表；实际执行任务仍需搭配兼容执行器。"
+      message="Magpie 是模型聚合网关，负责统一接入上游账号；实际执行任务仍需搭配兼容执行器。"
     />
 
     {!singlePage && (
@@ -293,26 +292,34 @@ export function MagpieSetupWizard({
     {error && <Alert type="error" showIcon message={error} />}
 
     <section className="setup-wizard-card">
-      <div className="setup-wizard-row">
-        <div>
+      <div className="setup-wizard-row" style={{ alignItems: 'center' }}>
+        <div style={{ minWidth: 0, flex: '1 1 auto' }}>
           <strong>① 本机网关检测</strong>
-          <p>{probe?.diagnostic || (probing ? '正在探测本机 Magpie 状态…' : '可自动探测受管实例、XDG 配置或默认端口 3425，也可填写已有地址。')}</p>
+          {(!singlePage || !isRunning) && (
+            <p>{probe?.diagnostic || (probing ? '正在探测本机 Magpie 状态…' : '可自动探测受管实例、XDG 配置或默认端口 3425，也可填写已有地址。')}</p>
+          )}
+          {singlePage && isRunning && probe?.url && (
+            <small className="amm-provider-form-hint" style={{ marginLeft: 8 }}>
+              <span className="mono">{probe.url}</span>{probe.version ? ` · v${probe.version}` : ''}
+            </small>
+          )}
         </div>
         {probe && <Tag color={probeStateMeta[probe.state].color}>{probeStateMeta[probe.state].label}</Tag>}
       </div>
       <Space.Compact block>
         <Input
+          size={singlePage ? 'small' : 'middle'}
           aria-label="本机 Magpie 地址"
           placeholder="留空自动发现，例如 http://127.0.0.1:3425"
           value={urlInput}
           disabled={preparing}
           onChange={event => setUrlInput(event.target.value)}
         />
-        <Button icon={<ReloadOutlined />} loading={probing} disabled={preparing} onClick={() => void runProbe()}>
+        <Button size={singlePage ? 'small' : 'middle'} icon={<ReloadOutlined />} loading={probing} disabled={preparing} onClick={() => void runProbe()}>
           重新检测
         </Button>
       </Space.Compact>
-      {probe?.url && <small className="amm-provider-form-hint">当前地址：<span className="mono">{probe.url}</span>{probe.version ? ` · 版本 v${probe.version}` : ''}</small>}
+      {(!singlePage || !isRunning) && probe?.url && <small className="amm-provider-form-hint">当前地址：<span className="mono">{probe.url}</span>{probe.version ? ` · 版本 v${probe.version}` : ''}</small>}
     </section>
 
     {(!isRunning || preparing) && (
@@ -353,52 +360,71 @@ export function MagpieSetupWizard({
 
     {isRunning && (
       <section className="setup-wizard-card">
-        <div className="setup-wizard-row">
-          <div>
+        <div className="setup-wizard-row" style={{ alignItems: 'center' }}>
+          <div style={{ minWidth: 0, flex: '1 1 auto' }}>
             <strong>{hasModels ? '④ 上游账号与模型目录已连接' : '④ 添加上游账号'}</strong>
-            <p>{hasModels
-              ? `已检测到 ${discoveredModels.length || probe?.modelCount} 个模型。如需补充更多账号，可继续打开 Magpie 配置页。`
-              : '请在打开的 Magpie 配置页中添加至少一个上游账号（如 Codex、Claude、Grok、Qoder 等），完成后切回 Buildr 会自动重新检测。'}</p>
+            <Tag color={hasModels ? 'success' : 'warning'} style={{ marginLeft: 8 }}>
+              {hasModels ? `${discoveredModels.length || probe?.modelCount} 个模型` : '待配置上游'}
+            </Tag>
+            {(!singlePage || !hasModels) && (
+              <p>{hasModels
+                ? `已检测到 ${discoveredModels.length || probe?.modelCount} 个模型。如需补充更多账号，可继续打开 Magpie 配置页。`
+                : '请在打开的 Magpie 配置页中添加至少一个上游账号（如 Codex、Claude、Grok、Qoder 等），完成后切回 Buildr 会自动重新检测。'}</p>
+            )}
           </div>
-          <Tag color={hasModels ? 'success' : 'warning'}>{hasModels ? `${discoveredModels.length || probe?.modelCount} 个模型` : '待配置上游'}</Tag>
-        </div>
-        <Space wrap>
-          <Button
-            type={hasModels ? 'default' : 'primary'}
-            icon={<LinkOutlined />}
-            disabled={preparing || Boolean(busy)}
-            onClick={() => void handleOpenConfigPage()}
-          >
-            打开 Magpie 配置页
-          </Button>
-          <Button icon={<ReloadOutlined />} loading={probing} disabled={preparing} onClick={() => void runProbe()}>
-            我已配置，重新验证
-          </Button>
-          {!account && (
-            <Button disabled={preparing || Boolean(busy)} onClick={() => void handlePrepareOrConnect(false)}>
-              连接该网关
+          <Space size={6} wrap>
+            <Button
+              size={singlePage ? 'small' : 'middle'}
+              type={hasModels ? 'default' : 'primary'}
+              icon={<LinkOutlined />}
+              disabled={preparing || Boolean(busy)}
+              onClick={() => void handleOpenConfigPage()}
+            >
+              打开 Magpie 配置页
             </Button>
-          )}
-        </Space>
+            <Button size={singlePage ? 'small' : 'middle'} icon={<ReloadOutlined />} loading={probing} disabled={preparing} onClick={() => void runProbe()}>
+              我已配置，重新验证
+            </Button>
+            {!account && (
+              <Button size={singlePage ? 'small' : 'middle'} disabled={preparing || Boolean(busy)} onClick={() => void handlePrepareOrConnect(false)}>
+                连接该网关
+              </Button>
+            )}
+          </Space>
+        </div>
       </section>
     )}
 
     {isRunning && hasModels && (
       <section className={`setup-wizard-card${discoveredModels.length > 0 ? ' setup-wizard-models-card' : ''}`}>
-        <div className="setup-wizard-row">
-          <div>
+        <div className="setup-wizard-row" style={{ alignItems: 'center' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong>⑥ 兼容执行器与模型启用</strong>
-            <p>{needsExecutor
-              ? '已发现模型，但当前缺少就绪的兼容执行器，请先安装至少一个执行器。'
-              : '选择要启用的模型及默认搭配的执行器。'}</p>
+            {needsExecutor
+              ? <Tag color="warning">缺少兼容执行器</Tag>
+              : <Tag color="success"><CheckCircleOutlined /> 执行器就绪</Tag>}
           </div>
-          {needsExecutor
-            ? <Tag color="warning">缺少兼容执行器</Tag>
-            : <Tag color="success"><CheckCircleOutlined /> 执行器就绪</Tag>}
+          {!needsExecutor && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="setup-meta-hint">默认执行器</span>
+              <Select
+                size="small"
+                style={{ minWidth: 160 }}
+                aria-label="Magpie 默认执行器"
+                value={effectiveExecutor}
+                options={compatibleExecutors.map(item => ({
+                  value: item.id,
+                  label: `${item.label || item.id}${isExecutorReady(item) ? '' : '（未准备）'}`,
+                }))}
+                onChange={setPreferredExecutor}
+              />
+            </div>
+          )}
         </div>
 
-        {needsExecutor ? (
+        {needsExecutor && (
           <>
+            <p>已发现模型，但当前缺少就绪的兼容执行器，请先安装至少一个执行器。</p>
             {!prepExecutorId && (
               <Button
                 type="primary"
@@ -418,19 +444,6 @@ export function MagpieSetupWizard({
               </div>
             )}
           </>
-        ) : (
-          <div className="setup-wizard-field">
-            <label>默认搭配的执行器</label>
-            <Select
-              aria-label="Magpie 默认执行器"
-              value={effectiveExecutor}
-              options={compatibleExecutors.map(item => ({
-                value: item.id,
-                label: `${item.label || item.id}${isExecutorReady(item) ? '' : '（未准备）'}`,
-              }))}
-              onChange={setPreferredExecutor}
-            />
-          </div>
         )}
 
         {discoveredModels.length > 0 && (
