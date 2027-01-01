@@ -109,6 +109,7 @@ function detail(at: number, role: Role, u: Usage) {
     uncached: paired ? input - cached : undefined,
     lookup,
     image,
+    historyInput:u.historyInput,newInput:u.newInput,
     inputGrowth: u.previousInput && input != null ? Math.max(0,input-u.previousInput) : undefined,
     prefixReuse:u.prefixReuse, sentBytes:native?.sentBytes, evidenceSaved:native?.evidenceSaved,
     recovered:native?.recovered, reason:native?.reason,

@@ -315,7 +315,7 @@ export type TurnTimings = Partial<Record<
   // ready and completion are relative to arrival. Provider times start at infer.
   | 'gatewayArrivalMs' | 'gatewayReadyMs' | 'providerReturnMs' | 'providerFirstTextMs' | 'gatewayMs', number>>;
 export type NativeTurnStats = {
-  thread?: string; sections?:Record<string,number>; sentBytes?: number; evidenceSaved?: number;
+  thread?: string; priorWindow?:number; sections?:Record<string,number>; sentBytes?: number; evidenceSaved?: number;
   reason?: 'closed'|'configuration'|'failed'|'overflow'|'transport'|'cancelled'|'timeout'|'protocol'|'budget';
   recovered?: boolean;
  opened: boolean; compacted: boolean; afterCompaction: boolean };
@@ -335,7 +335,7 @@ export type RestrictedTurn = {
   // will appear as public blocks in the next snapshot.
   replay?: {
     // Null entries are registered but currently unavailable. Never used for thread identity.
-    evidence?: boolean; fullEvidence?: boolean; directory?: Record<string, { name: string; description?: string } | null>;
+    evidence?: boolean; goalKey?:string; fullEvidence?: boolean; directory?: Record<string, { name: string; description?: string } | null>;
     current: string; historyStart?: number; consumed?: string[]; previous?: string; start?: number; append?: number; repeatImages?: boolean };
   onReuse?: (bytes: number, native: NativeTurnStats) => void;
   key: string; run: string; steerRun?: string; identity: string; model: string;

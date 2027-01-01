@@ -194,16 +194,22 @@ export function assistantWindows(history?: {
       const known = input !== undefined && cached !== undefined && input>0 && cached>=0 && cached<=input;
       const previousInput = known && native?.thread && last?.thread===native.thread && !failure &&
         !native.opened && !native.afterCompaction && !native.compacted && !native.recovered ? last.input : undefined;
+      // The prior completed window includes assistant output. Cache hits
+      // are an independent measurement, never a proxy for carried history.
+      const carried=native?.priorWindow;
+      const historyInput=!failure && !native?.compacted && !native?.afterCompaction && !native?.recovered &&
+        input!=null && carried!=null && Number.isSafeInteger(carried) && carried>=0 && carried<=input ? carried : undefined;
+      const newInput=historyInput!=null ? input!-historyInput : undefined;
       // Attribute observed growth by byte share. This is not tokenizer output.
       if (native?.sections && input && previousInput && !image && !native.sections.images) {
         const parts = Object.entries(native.sections);
         const bytes = parts.reduce((sum,[,n])=>sum+n,0);
-        const growth = input - previousInput;
+        const growth = newInput ?? (input - previousInput);
         if (bytes>0 && growth>0) native={...native,sectionTokenEstimates:Object.fromEntries(
           parts.map(([key,n])=>[key,Math.round(growth*n/bytes)]))};
       }
       inputs.set(role, inputBaseline({ native, failure, input }));
-      emit({ kind: 'call', role, usage: { goal,task,run, previousInput,
+      emit({ kind: 'call', role, usage: { goal,task,run, previousInput, historyInput,newInput,
         prefixReuse:previousInput ? Math.min(1,cached!/previousInput) : undefined,
         uncachedInput:known ? input-cached : undefined, model, tier, mode, native, opening, lookup, image, failure, ...(sessionCache !== undefined ? {sessionCache, sessionWindow} : {}), input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
     },

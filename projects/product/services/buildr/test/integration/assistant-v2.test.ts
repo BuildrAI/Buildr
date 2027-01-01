@@ -2820,15 +2820,17 @@ test('上下文统计按上轮输入加权，区分新建成本、增长与分�
   const {usageReport}=await import('../../src/modules/workbench/application/assistant-usage.ts');
   const f=decisionFixture(t), w=assistantWindows(f.store);
   for(const [input,cached] of [[100,0],[300,90],[400,150]] as const) w.record('decision',{input,cached,
-    native:{thread:'same',opened:!cached,compacted:false,afterCompaction:false,sections:{current:42},evidenceSaved:50}});
+    native:{thread:'same',priorWindow:input===400?325:undefined,opened:!cached,compacted:false,afterCompaction:false,sections:{current:42},evidenceSaved:50}});
   const total=usageReport(f.store,'1h').total;
   assert.equal(total.prefixReuse,0.6);
   assert.equal(total.prefixSamples,2);
   assert.equal(total.inputGrowth,300);
   assert.equal(total.coldUncached,100);
   assert.equal(total.sections.current,126);
-  assert.equal(f.store.lastCall('decision')?.native?.sectionTokenEstimates?.current,100);
+  assert.equal(f.store.lastCall('decision')?.native?.sectionTokenEstimates?.current,75);
   assert.equal(total.evidenceSaved,150);
+  assert.equal(f.store.lastCall('decision')?.historyInput,325);
+  assert.equal(f.store.lastCall('decision')?.newInput,75);
 });
 
 for (const scenario of ['verified','archive','missing','wait','stale'] as const)

@@ -1074,6 +1074,7 @@ function Assistant({
   const control = (item: Job, action: string, request?: string, answer?: unknown) =>
     perform(async () => {
       await post('control', { id: item.id, version: item.version, action, request, answer,
+        ...(action==='assessDelivery' && {goalRevision:item.deliveryReviewRevision}),
         ...((action === 'recheck' || action === 'retryReply' || action === 'reconcileReply') && {goalRevision: item.recheckRevision}) });
     });
   const cards = pendingCards(state.jobs).filter(c => c.request.kind !== 'question');
@@ -1659,6 +1660,8 @@ function Assistant({
             handoffPending={unknown.includes(discussionKey('handoff', detailJob.id))}
             start={startDiscussion} inspect={visitGoal} archived={onDiscussionArchived} />}
           {/* The conversation host renders the heading, but the assistant owns the operation lock. */}
+          {recheckSlot && detailJob?.deliveryReviewRevision != null && createPortal(
+            <Button size="small" disabled={busy} onClick={() => control(detailJob, 'assessDelivery')}>核对交付</Button>,recheckSlot)}
           {recheckSlot && detailJob && taskActions(detailJob).recheck && createPortal(
             <>
               {detailJob.replyRecovery==='match' ? <Button size="small" disabled={busy} onClick={() => control(detailJob, 'reconcileReply')}>关联已有答复</Button> :

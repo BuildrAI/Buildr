@@ -352,7 +352,7 @@ export async function generate(
           visibility,
           ...(extendedDecision && {extendedDecision: true}),
           keepWarm: true,
-          replay: { ...(replay ?? {current: stamp(runId)}), directory, evidence:!!thread?.receipt, ...(thread?.fullEvidence && {fullEvidence:true}) },
+          replay: { ...(replay ?? {current: stamp(runId)}), directory, evidence:!!thread?.receipt, ...(thread?.receipt && {goalKey:stamp(thread.receipt.goal)}), ...(thread?.fullEvidence && {fullEvidence:true}) },
           // A self-contained receipt routing/confirmation turn carries no
           // reusable policy and must not displace the last planning header.
           ...(thread?.incremental ? { stablePrefix: (thread.append || (metric !== 'check' && thread.receipt)

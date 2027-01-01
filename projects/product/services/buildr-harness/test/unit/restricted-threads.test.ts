@@ -596,3 +596,41 @@ test('累计窗口不足时新建线程并从原始证据重建',async t=>{
   const sent=f.calls.filter(([name])=>name==='turn/start').map(([,p])=>JSON.stringify(p));
   assert.deepEqual(sent.map(s=>s.includes(quote)),[true,false,true]);
 });
+
+test('历史回报只复用同一目标同轮的相同正文，链接表可逐字还原',()=>{
+  const link='file:///work/'+ '截图'.repeat(110)+'.png';
+  const final='实际完成'.repeat(100)+'[图]('+link+')';
+  const summary='尚未验收'.repeat(100)+'[截图]('+link+')';
+  const answer='[对照]('+link+'?new)';
+  const snapshot=(anchor?:ReturnType<typeof turnSnapshot>['next'],run='r',body=final,fullEvidence=false)=>
+    turnSnapshot(JSON.stringify({source:'reply_recovery',goalId:'g',task:'t',run,final:body,summary,
+      request:'暂停实施',answers:[{text:answer}]}),0,anchor,{current:'b'.repeat(64),evidence:true,fullEvidence});
+  const first=snapshot(), data=JSON.parse(first.prompt);
+  assert.deepEqual(data.materialLinks,[link]);
+  for(const [field,value] of Object.entries({summary,final}))
+    assert.equal(data[field].text.replace('⟦link:0⟧',()=>data.materialLinks[0]),value);
+  assert.equal(data.answers[0].text,answer);
+  const warm=JSON.parse(snapshot(first.next).prompt);
+  assert.equal(warm.final.evidenceRef,data.final.evidenceVersion);
+  assert.equal(warm.request,'暂停实施');
+  assert.equal(warm.answers[0].text,answer);
+  assert.ok(snapshot(first.next,'other').prompt.includes('实际完成'));
+  assert.ok(snapshot(first.next,'r',final+'撤回').prompt.includes('撤回'));
+  assert.equal(JSON.parse(snapshot(first.next,'r',final,true).prompt).final.text,final);
+  assert.equal(JSON.parse(snapshot(undefined,'r',final+'⟦link:0⟧').prompt).materialLinks,undefined);
+});
+
+test('目标线程不混入主聊、限制闲置目标数量，历史窗口单独上报',async t=>{
+  const f=fixture();
+  t.after(()=>f.sessions.close());
+  const history:(number|undefined)[]=[];
+  for(const id of ['','a','a','b','c','a']){
+    const result=f.sessions.generate({key:'k',run:String(history.length),model:'model',identity:'self',keepWarm:true,
+      replay:{current:'e'.repeat(64),evidence:!!id,goalKey:id.repeat(64)},signal:new AbortController().signal,
+      onReuse:(_,stats)=>history.push(stats.priorWindow),prompt:'只核对'});
+    await tick();
+    f.emit('thread/tokenUsage/updated',{tokenUsage:{last:{totalTokens:103},modelContextWindow:20000}});
+    f.finish();await result;
+  }
+  assert.deepEqual(history,[0,0,103,0,0,0]);
+});

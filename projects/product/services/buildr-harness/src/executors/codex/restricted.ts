@@ -14,6 +14,9 @@ const policy = { type: 'readOnly', networkAccess: false };
 /** Ephemeral native threads survive turns but cannot be resumed as work threads. */
 export function restrictedThreads(rpc: Transport, directory: string, auxiliary: Set<string>) {
   const sessions = new Map<string, Session>();
+  // Each resident runtime retains its foreground thread and at most two
+  // idle goal threads. The lease key still isolates role, account and model.
+  const goals = new Map<string,string>();
   const failures = new Map<string, Reason>();
   const opening = new Set<string>();
   async function release(key: string, s: Session) {
@@ -85,7 +88,25 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
     }
   }
   async function generate(input: RestrictedTurn) {
-    const { key, model, run, signal, steerRun } = input;
+    const { model, run, signal, steerRun } = input;
+    const scope=input.keepWarm && input.replay?.evidence && input.replay.goalKey;
+    let key=input.key;
+    if (steerRun) {
+      for (const [id,owner] of goals)
+        if (owner===key && sessions.get(id)?.active?.run===steerRun) {key=id;break;}
+    } else if (scope && /^[a-f0-9]{64}$/.test(scope)) {
+      key=JSON.stringify([input.key,scope]);
+      goals.delete(key);
+      goals.set(key,input.key);
+      const family=[...goals].filter(([,owner])=>owner===input.key);
+      for (const [id] of family.slice(0,-2)) {
+        const old=sessions.get(id);
+        if (old?.active || opening.has(id)) continue;
+        goals.delete(id);
+        failures.delete(id);
+        if (old) await release(id,old);
+      }
+    }
     signal.throwIfAborted();
     let prior = sessions.get(key);
     if (steerRun) {
@@ -130,6 +151,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
     if (s.active) throw Error('agent_session_busy');
     const active: NonNullable<Session['active']> = { run, ended: false };
     s.active = active;
+    const priorWindow = !prior ? 0 : !s.pendingBytes && !s.recovered && !s.afterCompaction ? s.window?.usedTokens : undefined;
     const snapshot = turnSnapshot(input.prompt, input.stablePrefix, s.anchor, input.replay);
     s.pendingBytes = (s.pendingBytes ?? 0) + Buffer.byteLength(snapshot.prompt) + 5120;
     let compacted = false, completedCompaction = false;
@@ -224,7 +246,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       s.anchor = compacted ? undefined : snapshot.next;
       if (compacted) { s.window = undefined; s.pendingBytes = 0; }
       input.onReuse?.(snapshot.saved, {
-        ...(input.keepWarm && { thread:s.tag, sections:turnSections(snapshot.prompt,snapshot.omitImages ? 0 : input.images?.length ?? 0), sentBytes:Buffer.byteLength(snapshot.prompt), reason:s.reason,
+        ...(input.keepWarm && { thread:s.tag, priorWindow:compacted ? undefined : priorWindow, sections:turnSections(snapshot.prompt,snapshot.omitImages ? 0 : input.images?.length ?? 0), sentBytes:Buffer.byteLength(snapshot.prompt), reason:s.reason,
           evidenceSaved:snapshot.evidenceSaved, recovered:s.recovered }),
         opened: !prior, compacted: completedCompaction, afterCompaction: !!s.afterCompaction,
       });

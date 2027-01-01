@@ -309,6 +309,7 @@ export function context(
       updatedAt: new Date(task.updated).toISOString(),
       run: task.run,
       summaryMessage: task.summaryMessage,
+      deliveryReviewAvailable: task.phase==='delivered' && task.closeout==='manual' || undefined,
       replyRecoveryAvailable: task.phase==='blocked' && !!task.goalSummary && task.reviewBlockedRun===task.run || undefined,
       workspace: task.workspaceName,
       ...(task.goal === focus || shared

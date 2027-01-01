@@ -6471,7 +6471,7 @@ for(const mode of ['relay','changed'] as const) test('答复连接中断后独�
   assert.equal(calls.length,1);
 });
 
-for(const mode of ['match','wrong','changed','write','hold'] as const)
+for(const mode of ['match','wrong','changed','write','hold','chain','ready','gap','defer','race','reread','bad-index'] as const)
 test('历史阻塞答复单独核对 '+mode,async t=>{
   const {app,input,steps,controls,views,calls,root,goals,prompts}=fixture(t);
   const source=input();
@@ -6497,18 +6497,38 @@ test('历史阻塞答复单独核对 '+mode,async t=>{
   const job=app.view().jobs[0]!;
   assert.equal(job.replyRecovery,mode==='write'?'write':'match');
   const before=app.view().messages.filter(m=>m.role==='assistant').length;
+  let reviews=0;
   controls.decide=(d:any)=>{
+    if(d.source==='delivery_review'){
+      reviews++;
+      if(mode==='reread' && reviews===1)return {readReview:'full'};
+      if(mode==='bad-index')return {read:[99]};
+      if(mode==='race')goals.update(goal,{expectedRevision:revision,expected:'新要求'});
+      if(mode==='defer')return {hold:'仍缺用户所需附件'};
+      return {ready:true,coverage:mode==='gap'?[]:d.coverageKeys.map((key:string)=>({key,status:'met',basis:'已核实交付'}))};
+    }
     assert.equal(d.source,'reply_recovery');
     assert.equal(d.run,original.run);
     if(mode==='hold')return {hold:true};
     if(mode==='changed')goals.update(goal,{expectedRevision:revision,expected:'新要求'});
-    return {task:id,run:mode==='wrong'?'old':d.run,...(mode==='write'?{write:true}:{reuse:d.answers[0].id})};
+    return {...(mode==='chain'?{assessDelivery:true}:{}),task:id,run:mode==='wrong'?'old':d.run,...(mode==='write'?{write:true}:{reuse:d.answers[0].id})};
   };
   const op={id,version:job.version,goalRevision:revision,action:mode==='write'?'retryReply' as const:'reconcileReply' as const};
   await app.control(op);
   await assert.rejects(app.control(op));
   await steps(5);
-  const success=mode==='write'||mode==='match';
+  const success=!['wrong','hold','changed'].includes(mode);
+  if(['ready','gap','defer','race','reread','bad-index'].includes(mode)){
+    const candidate=app.view().jobs.find(j=>j.id===id)!;
+    assert.equal(candidate.deliveryReviewRevision,revision);
+    const check={id,version:candidate.version,action:'assessDelivery' as const,goalRevision:revision};
+    await app.control(check);
+    await assert.rejects(app.control(check));
+    await steps(5);
+  }
+  const ready=['ready','chain','reread'].includes(mode);
+  if(mode==='reread')assert.equal(reviews,2);
+  assert.equal(goals.read(goal).delivery==='ready',ready,db.get(id).detail);
   const result=db.get(id);
   assert.equal(result.phase,success?'delivered':'blocked',result.detail);
   assert.equal(result.run,original.run);
@@ -6516,5 +6536,5 @@ test('历史阻塞答复单独核对 '+mode,async t=>{
   assert.equal(app.view().messages.filter(m=>m.role==='assistant').length,before+Number(mode==='write'));
   assert.equal(db.reportHistory(goal,[id]).length,Number(success));
   if(mode==='match')assert.equal(result.lastReport?.messageId,'answer:'+request.id);
-  assert.equal(goals.read(goal).revision,revision+Number(mode==='changed'));
+  assert.equal(goals.read(goal).revision,revision+Number(ready || mode==='changed'||mode==='race'));
 });

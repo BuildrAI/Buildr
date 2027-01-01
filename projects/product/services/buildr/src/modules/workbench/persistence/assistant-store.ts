@@ -212,6 +212,17 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       return row?.confirmed === 1 ? { confirmed: true } : { confirmed: false, registered: !!row };
     });
   }
+  function instructionEvents(goal: string) {
+    return use(false, (db) =>
+      db
+        .prepare(
+          `SELECT body FROM messages WHERE pending=0 AND digest IS NOT NULL
+      AND json_extract(body,'$.input.instructionGoal')=? ORDER BY seq`,
+        )
+        .all(goal)
+        .map((row) => decode<Event>(row)),
+    );
+  }
   return {
     lane,
     // New notices explicitly opt in to chat; confirmations aren't alerts.
@@ -530,7 +541,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           messages: messages.filter(m=>m.role!=='assistant' || m.visible!==false),
           earlier: rows.length > 100,
           jobs: jobs(db).map(job => {
-            const row = job.phase === 'blocked' && job.run && job.checkedRun === job.run && hasReceipts(db) &&
+            const row = (job.phase === 'blocked' || (job.phase === 'delivered' && job.closeout==='manual')) && job.run && job.checkedRun === job.run && hasReceipts(db) &&
               db.prepare('SELECT body FROM assistant_receipts WHERE task=? AND conversation=? AND run=?')
                 .get(job.id, job.conversation ?? '', job.run);
             return { ...job, executionCompleted: !!row && boundCompletion(job, decode<ExecutionReceipt>(row)) };
@@ -555,16 +566,9 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       );
     },
     instructions(goal: string) {
-      return use(false, (db) =>
-        db
-          .prepare(
-            `SELECT body FROM messages WHERE pending=0 AND digest IS NOT NULL
-        AND json_extract(body,'$.input.instructionGoal')=? ORDER BY seq`,
-          )
-          .all(goal)
-          .map((row) => decode<Event>(row).text),
-      );
+      return instructionEvents(goal).map(m=>m.text);
     },
+    instructionEvents,
     messageReference(id: string) {
       return use(false, db => messageReference(db, id));
     },

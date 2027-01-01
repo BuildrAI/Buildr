@@ -66,7 +66,7 @@ export type WorkControl = {
 };
 // Only recorded by the answer consumer. Not a client field or an operation permit.
 export const workOperations = ['cancelTask', 'cancelGoal', 'cancelTaskAndContinue', 'cancelGoalAndContinue',
-  'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'reconcileReplyTask', 'retryReplyTask', 'recheckTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
+  'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'assessDeliveryTask', 'reconcileReplyTask', 'retryReplyTask', 'recheckTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
 export type Event = {
   decision?: import('./task-question.ts').Decision;
   deliveryGoals?: string[];
@@ -179,7 +179,7 @@ export type Job = {
   reviewInterrupted?: boolean;
   reviewFailure?: 'timeout' | 'cancelled' | 'connection' | 'unconfirmed';
   reviewAlert?: string;
-  replyRecovery?: {mode:'match'|'write';revision:number;run:string;roster:string};
+  replyRecovery?: {mode:'match'|'write'|'delivery';model?:string;revision:number;run:string;roster:string};
   pendingReply?: { digest:string; reason:string; requested?:boolean; decision:string };
   reviewRetryRun?: string;
   rejectedReview?: string;
@@ -325,8 +325,8 @@ export type Usage = {
   mode?: 'resident' | 'isolated' | 'direct';
   opening?: 'first' | 'directory' | 'account' | 'selection' | 'reopened';
   goal?: string; task?: string; run?: string;
-  uncachedInput?:number; previousInput?:number; prefixReuse?:number;
-  native?: { opened:boolean; compacted:boolean; afterCompaction:boolean; thread?:string; sentBytes?:number;
+  uncachedInput?:number; historyInput?:number; newInput?:number; previousInput?:number; prefixReuse?:number;
+  native?: { opened:boolean; compacted:boolean; afterCompaction:boolean; thread?:string; priorWindow?:number; sentBytes?:number;
     reason?:string; recovered?:boolean; evidenceSaved?:number; sections?:Record<string,number>; sectionTokenEstimates?:Record<string,number> };
   lookup?: boolean;
   image?: boolean;

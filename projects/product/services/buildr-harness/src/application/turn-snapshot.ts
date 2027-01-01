@@ -6,7 +6,7 @@ type Snapshot = { evidenceSaved?:number; prompt: string; saved: number; omitImag
 export function turnSnapshot(prompt: string, prefix: number | undefined, anchor?: ThreadAnchor, replay?: import('../contracts.ts').RestrictedTurn['replay']): Snapshot {
   const result = contentSnapshot(prompt, prefix, anchor, replay);
   if (replay?.evidence && !result.omitImages) {
-    appendEvidence(result, replay.fullEvidence ? undefined : anchor);
+    appendEvidence(result, replay.fullEvidence ? undefined : anchor,replay.fullEvidence);
     // Receipt decisions use a self-contained prompt (prefix zero). They can
     // still serve as the immediately preceding checkpoint for one lookup.
     if (!replay.append && /^[a-f0-9]{64}$/.test(replay.current)) {
@@ -119,12 +119,35 @@ function contentSnapshot(prompt: string, prefix: number | undefined, anchor?: Th
 
 // The host always supplies a self-contained recovery snapshot. Transform only
 // the final host-encoded JSON block, never quotes, tool text or free-form input.
-function appendEvidence(result: Snapshot, anchor?: ThreadAnchor) {
+// Only Markdown link destinations are eligible. A table is local to this
+// message and must reproduce every original string byte for byte.
+function poolExactLinks(data:Record<string,unknown>) {
+  const raw=JSON.stringify(data);
+  if (raw.includes('⟦link:') || Object.hasOwn(data,'materialLinks') || Object.hasOwn(data,'linkRule')) return;
+  const counts=new Map<string,number>();
+  const dest=/\]\(((?:file|https?):\/\/[^()\s]+)\)/gu;
+  JSON.stringify(data,(_key,value)=>{
+    if (typeof value==='string') for (const m of value.matchAll(dest)) counts.set(m[1]!,1+(counts.get(m[1]!)??0));
+    return value;
+  });
+  const links=Array.from(counts).filter(([,n])=>n>1).map(([v])=>v);
+  if (!links.length) return;
+  const packed=JSON.stringify(data,(_key,v)=>typeof v!=='string'?v:v.replace(dest,(all,url)=>{
+    const i=links.indexOf(url);
+    return i<0 ? all : '](⟦link:'+i+'⟧)';
+  }));
+  const restored=JSON.stringify(JSON.parse(packed),(_key,v)=>typeof v!=='string'?v:
+    v.replace(/⟦link:(\d+)⟧/gu,(_,i)=>links[Number(i)]!));
+  const projected={...JSON.parse(packed),materialLinks:links,linkRule:'⟦link:n⟧ 是本条 materialLinks 从零开始的原始地址。引用时还原地址，不输出占位符。'};
+  if (restored===raw && Buffer.byteLength(JSON.stringify(projected))<Buffer.byteLength(raw)) Object.assign(data,projected);
+}
+
+function appendEvidence(result: Snapshot, anchor?: ThreadAnchor,full=false) {
   const start = result.prompt.lastIndexOf('\n') + 1;
   const body = result.prompt.slice(start);
   let data;
   try { data = JSON.parse(body); } catch { return; }
-  if (!data?.goalId || !['goal_review','review_result','goal_report'].includes(data.source)) return;
+  if (!data?.goalId || !['goal_review','review_result','goal_report','reply_recovery','delivery_review'].includes(data.source)) return;
   const prior = anchor?.evidence;
   const next = new Map(prior);
   const hash = (text:string) => createHash('sha256').update(text).digest('hex');
@@ -140,6 +163,15 @@ function appendEvidence(result: Snapshot, anchor?: ThreadAnchor) {
     references++;
     return {evidenceRef:version};
   };
+  if (data.source==='reply_recovery' || data.source==='delivery_review') {
+    // Immutable receipt bodies only. Keep instructions, qualifications, live
+    // interventions and candidate answers present even on a warm thread.
+    for (const field of ['final','summary']) {
+      const value=data[field];
+      if (data.task && data.run && typeof value==='string' && Buffer.byteLength(value)>=512)
+        data[field]=versioned(field,JSON.stringify([data.task,data.run]),value);
+    }
+  }
   if (data.source !== 'goal_report') {
     for (const field of ['original','requirements']) {
       if (!Array.isArray(data[field])) continue;
@@ -186,6 +218,7 @@ function appendEvidence(result: Snapshot, anchor?: ThreadAnchor) {
   while (next.size > 256) next.delete(next.keys().next().value!);
   if (references && data.source==='goal_report') data.referenceRule='evidenceRef 指向本线程同目标对应的 evidenceVersion，历史不授权。';
   else if (references) data.referenceRule = 'evidenceRef 仅引用本线程同目标中对应 evidenceVersion 的原始数据。以本轮要求与状态为准，历史不授权。无法定位时可单独返回 {"readReview":"full"} 补读本轮完整资料，不推断。';
+  if (!full && (data.source==='reply_recovery' || data.source==='delivery_review')) poolExactLinks(data);
   const encoded = JSON.stringify(data);
   result.evidenceSaved = Math.max(0,Buffer.byteLength(body)-Buffer.byteLength(encoded));
   result.prompt = result.prompt.slice(0,start)+encoded;
@@ -203,7 +236,7 @@ export function turnSections(prompt:string, images:number) {
     try { row = JSON.parse(line); } catch { stats.other += size; continue; }
     if (row.workspaceDirectory) {stats.directory += size;continue;}
     for (const [key,value] of Object.entries(row)) {
-      const field = key==='recent' ? 'history' : key==='tasks'||key==='receipts'||key==='evidence' ? 'tasks'
+      const field = ['final','summary','answers','materialLinks'].includes(key) ? 'tasks' : key==='recent' ? 'history' : key==='tasks'||key==='receipts'||key==='evidence' ? 'tasks'
         : key==='previousReceipts' ? 'previousReceipts'
         : key==='proposal' ? 'proposal' : key==='lookupResults'||key==='originalReceipt'||key==='artifact' ? 'lookup'
         : ['current','original','requirements','instructions','progression','expected','question','direct','interventions','attention'].includes(key) ? 'current' : 'other';

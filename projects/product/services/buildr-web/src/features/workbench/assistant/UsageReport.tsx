@@ -73,6 +73,8 @@ type Row = Base & {
   firstTextMs?: number;
   gatewayMs?: number;
   nativeReusedBytes?: number;
+  historyInput?:number;
+  newInput?:number;
   inputGrowth?:number;
   prefixReuse?:number;
   sentBytes?:number;
@@ -144,6 +146,8 @@ function detail(r: Row) {
     label(r),
     state || '—',
     number(r.input),
+    number(r.historyInput),
+    number(r.newInput),
     number(r.cached),
     number(r.uncached),
     r.input && r.cached != null ? formatRate((100 * r.cached) / r.input) : '—',
@@ -197,6 +201,8 @@ export function UsageReport() {
         '角色 · 模型 · 档位',
         '状态',
         '输入',
+        '历史上下文',
+        '本轮净新增',
         '缓存',
         '未缓存',
         '命中率',
@@ -290,7 +296,7 @@ export function UsageReport() {
                 {append
                   ? '同线程可比轮次按上轮输入加权估算前缀复用率。输入增长仅累计正差，含上轮输出。新建未缓存仅计新线程首轮。以上单位为 Token。规则至其他为追加文本的估算字节，不能按比例折算缓存或费用。'
                   : details
-                  ? '最近 200 次调用，按时间倒序。上下文为当轮已用量与有效窗口。新建标记对比同角色上次观测，首次观测不推断历史。前缀复用率按缓存输入与同线程上轮输入估算，压缩或重建时不估算。分段 Token 按文本字节占比分摊同线程输入增长，含上轮输出，仅供定位。新建、压缩、含图或无增长时不估算。各段耗时可能重叠。'
+                  ? '最近 200 次调用，按时间倒序。上下文为当轮已用量与有效窗口。新建标记对比同角色上次观测，首次观测不推断历史。前缀复用率按缓存输入与同线程上轮输入估算，压缩或重建时不估算。历史取同一线程上一轮结束时的窗口用量，净新增为本轮输入减历史，含协议开销。缓存单独计量。分段估算优先按净新增分摊，否则按输入增长分摊，仅供定位。新建、压缩、含图或无增长时不估算。各段耗时可能重叠。'
                   : sessions
                     ? '新建与复用按原生线程统计。压缩轮只计原生压缩完成事件，旧记录未采集的字段显示 —。'
                     : '成功请求按网关 Token 加总。命中率按缓存输入 ÷ 同时报告两项的输入计算，未缓存也只计这部分。耗时包含调度等待。'}
