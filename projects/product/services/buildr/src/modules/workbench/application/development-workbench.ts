@@ -794,7 +794,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const result = useDatabase(true, db => db.prepare('UPDATE workbench_tasks SET revision = ?, updated_at = ?, body = ? WHERE id = ? AND revision = ?')
       .run(task.revision, task.updatedAt, JSON.stringify(task), current.id, current.revision));
     if (!result?.changes) throw workTaskError('任务已变化，请重新读取。', 409);
-    if (!progressOnly) emitEvidenceChange({ kind: 'goal', goalId: task.id, revision: task.revision });
+    if (!progressOnly || (!task.progressMessage && task.progress !== current.progress)) emitEvidenceChange({ kind: 'goal', goalId: task.id, revision: task.revision });
     return publicTask(task);
   }
 

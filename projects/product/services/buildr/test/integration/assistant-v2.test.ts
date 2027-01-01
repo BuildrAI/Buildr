@@ -2405,6 +2405,12 @@ test('三个常驻原生会话按权限复用，复核建议必须回到原决�
 
 test('收尾决策共享历史摘录并按任务与运行补读原文，退回疑点后重新确认',async t=>{
   const f = decisionFixture(t), r = receiptFor(f);
+  const events: number[] = [];
+  const unsubscribe=f.goals.onEvidenceChange(event=>{ if (event.kind==='goal') events.push(event.revision); });
+  const saved=f.goals.update(r.goal.id,{expectedRevision:1,progress:'等待复验'},undefined,randomUUID());
+  const updated=f.goals.update(r.goal.id,{expectedRevision:saved.revision,progress:'实测切换保留当前页'});
+  unsubscribe();
+  assert.deepEqual(events,[updated.revision]);
   const run = randomUUID();
   const final = '前'.repeat(900)+'导航切换验证完成'+'后'.repeat(500);
   assert.ok(f.store.collect(r.job,{task:r.job.id,goal:r.goal.id,scope:f.scope,conversation:r.view.id,run,
@@ -2421,6 +2427,12 @@ test('收尾决策共享历史摘录并按任务与运行补读原文，退回�
   const checks = data.filter(d=>d.source==='goal_review');
   const confirmations = data.filter(d=>d.source==='review_result');
   assert.equal(confirmations.length,3);
+  for (const turn of [...checks,confirmations[0],confirmations[2]]) {
+    assert.equal(turn.progress,updated.progress);
+    assert.equal(turn.progressSource,'workbench');
+    assert.equal(turn.revision,updated.revision);
+    assert.equal(turn.progressOnly,true);
+  }
   assert.deepEqual(confirmations[0].previousReceipts,checks[0].previousReceipts);
   assert.ok(!confirmations[0].previousReceipts[0].excerpt.includes('导航切换验证完成'));
   assert.equal(confirmations[1].originalReceipt.final,final);

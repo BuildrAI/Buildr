@@ -507,6 +507,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     updatedAt: goal.updatedAt,
     expected: goal.expected,
     progress: goal.progress,
+    progressSource: goal.progress ? (goal.progressMessage ? 'assistant' : 'workbench') : undefined,
     attention: goal.attention,
     instructions,
     original: messages.map(m => ({...messageFacts(m), reviewOnly: m.reviewOnly, coverageKey: messageKeys.get(m.id)})),
@@ -832,7 +833,7 @@ ${progressionRules}
       }
       const boundary = peers.some(job => !job.review) ? progressionRules + '\n' : '';
       const confirmRules = (release ? releaseEvidence + '仅决定是否采纳复核建议，按发布条件及最新要求逐项核对。' : boundary + evidenceRule + scopeRule + recoveryRule +
-        '只决定是否采纳复核建议。仅按本目标有效要求、分工和证据核对结论、权限和答复一致性。previousReceipts 可证明同目标仍有效的早期成果，反馈、承诺与建议不作证据，不新增授权。逐项判断后续更正和用户接手的体验范围，不要求当前收尾回执重复证明既有成果。工程 deliver + ready 表示待交付，未来交付条件或未发布本身不构成缺口。') +
+        '只决定是否采纳复核建议。progress 与复核共享，workbench 表示工作台记录，须对照其具体实测范围、版本和原回执核实，assistant 自述不能独立作证。进展不新增授权。仅按本目标有效要求、分工和证据核对结论、权限和答复一致性。previousReceipts 可证明同目标仍有效的早期成果，反馈、承诺与建议不作证据，不新增授权。逐项判断后续更正和用户接手的体验范围，不要求当前收尾回执重复证明既有成果。工程 deliver + ready 表示待交付，未来交付条件或未发布本身不构成缺口。') +
         '只读补证不得扩权。采纳仅返回 {"adopt":true}。冲突或无法确定返回 {"verdict":"wait","summary":"具体疑点"}，不得补写动作。';
       let doubt: string | undefined;
       for (;;) {
@@ -847,6 +848,8 @@ ${progressionRules}
           continue;
         }
         const outcome = { ...(release ? reviewInput : {}), source:'review_result', ...identity, requirements: reviewInput.original, priorReview:reviewInput.priorReview,
+          progress: reviewInput.progress, progressSource: reviewInput.progressSource,
+          progressOnly: reviewInput.progressOnly, updatedAt: reviewInput.updatedAt,
           instructions: reviewInput.instructions, attention:goal.attention,
           progression, doubt, managementResult, coverageKeys: reviewInput.coverageKeys, previousReceipts: prior, historyIndex: reviewInput.historyIndex,
           proposal: candidate, evidence: release ? undefined : reviewInput.tasks.map(t => ({
