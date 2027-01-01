@@ -116,7 +116,7 @@
   min-height: 0;
   box-sizing: border-box;
   gap: 3px;
-  padding: 6px 8px 8px;
+  padding: 6px 10px 8px;
   color: var(--soft-ink);
   font-size: var(--font-size-body);
 }
@@ -157,8 +157,8 @@
   background: transparent;
 }
 .ac-product-navigation[data-expanded=true] > button:is(.ac-new-conversation, [aria-pressed]) {
-  height: 36px;
-  min-height: 36px;
+  height: 38px;
+  min-height: 38px;
   padding: 0 9px;
   gap: 9px;
   font-size: var(--font-size-reading);
@@ -166,41 +166,41 @@
   line-height: 22px;
 }
 /* Unified 4-tier sidebar hierarchy:
-   Tier 1: Core nav (15px / 500 / 36px)
-   Section: 助手 & 对话 headings (14px / 600 / --soft-ink / 34px) with 10px symmetric dividers
-   Tier 2: Assistant instances & conversation projects (14px / 500 / --soft-ink / 34px, 4px gap)
-   Tier 3: Discussions & ordinary conversations (14px / 400, selected 500 / 32px, indented 16px) */
+   Tier 1: Core nav (15px / 500 / 38px)
+   Section: 助手 & 对话 headings (15px / 600 / --soft-ink / 36px) with 12px symmetric dividers
+   Tier 2: Assistant instances & conversation projects (14px / 500 / --soft-ink / 34px, 16px icons, 3px gap)
+   Tier 3: Discussions & ordinary conversations (14px / 400, selected 500 / 34px, 2px gap, indented 16px) */
 .ac-product-navigation .ac-history-body { padding: 0; gap: 0; }
 .ac-product-navigation .ac-history-body[data-split] .bot-directory {
-  /* .ac-product-navigation already has gap: 3px; 7px + 3px = 10px above the divider. */
-  margin-top: 7px;
-  padding: 10px 0 0;
+  /* .ac-product-navigation already has gap: 3px; 9px + 3px = 12px above the divider. */
+  margin-top: 9px;
+  padding: 12px 0 0;
   border-top: 1px solid var(--soft-line);
 }
 .ac-product-navigation .ac-history-body[data-split] .ac-history-groups-heading {
   position: relative;
   flex: none;
-  min-height: 34px;
-  margin: 0 0 4px;
+  min-height: 36px;
+  margin: 0 0 6px;
   padding: 0 30px 0 9px;
   color: var(--soft-ink);
-  font-size: var(--font-size-body);
+  font-size: var(--font-size-reading);
   font-weight: 600;
   transition: none;
 }
 .ac-product-navigation .ac-history-body[data-split] .ac-history-heading {
-  margin-top: 21px;
+  margin-top: 25px;
   border-top: 0;
   padding-block: 0;
 }
 .ac-product-navigation .ac-history-body[data-split='closed'] .ac-history-heading {
   margin-top: auto;
 }
-/* The section divider sits symmetrically (10px above / 10px below) outside the hover border. */
+/* The section divider sits symmetrically (12px above / 12px below) outside the hover border. */
 .ac-product-navigation .ac-history-heading::after {
   content: "";
   position: absolute;
-  inset: -11px 0 auto;
+  inset: -13px 0 auto;
   border-top: 1px solid var(--soft-line);
   pointer-events: none;
 }
@@ -246,7 +246,7 @@
 .ac-product-navigation .ac-history-body[data-split] .ac-history-archive { font-size: var(--font-size-meta); color: var(--soft-muted); }
 /* Tier 2: unified assistant instances & conversation project groups */
 .ac-product-navigation .bot-directory-rows,
-.ac-product-navigation .ac-history-body[data-split] .ac-history-items { display: flex; flex-direction: column; gap: 4px; }
+.ac-product-navigation .ac-history-body[data-split] .ac-history-items { display: flex; flex-direction: column; gap: 3px; }
 .ac-product-navigation .bot-directory-entry { --toggle-width: 30px; }
 .ac-product-navigation .bot-directory-entry > .ac-pinned-surface,
 .ac-product-navigation .ac-history-body[data-split] .ac-workspace-group-actions > .ac-history-group-toggle {
@@ -263,7 +263,7 @@
 .ac-product-navigation .bot-directory-entry > .ac-pinned-surface > .anticon,
 .ac-product-navigation .ac-history-body[data-split] .ac-history-group-toggle > .ac-history-group-icon {
   flex: none;
-  font-size: var(--icon-size-label, 14px);
+  font-size: var(--icon-size-regular);
   color: var(--soft-muted);
 }
 .ac-product-navigation .bot-directory-entry > .ac-pinned-surface:is(:hover, [aria-pressed='true']) > .anticon {
@@ -290,19 +290,19 @@
 .ac-product-navigation .bot-directory-group > .bot-directory-discussion-row:first-of-type,
 .ac-product-navigation .bot-directory-group > .bot-directory-new:first-of-type,
 .ac-product-navigation .ac-history-body[data-split] .ac-history-list:not(:empty) {
-  margin-top: 2px;
+  margin-top: 4px;
 }
 .ac-product-navigation .bot-directory-rows .ac-pinned-surface.bot-directory-child,
 .ac-product-navigation .ac-history-body[data-split] .ac-history-row {
   width: calc(100% - 16px);
   margin-inline-start: 16px;
-  margin-bottom: 1px;
-  min-height: 32px;
+  margin-bottom: 2px;
+  min-height: 34px;
   border-radius: 7px;
   box-sizing: border-box;
 }
 .ac-product-navigation .bot-directory-rows .ac-pinned-surface.bot-directory-child {
-  padding: 5px 8px;
+  padding: 6px 8px;
   font-size: var(--font-size-body);
   font-weight: 400;
   line-height: 22px;
@@ -322,10 +322,10 @@
 .ac-product-navigation .bot-discussion-label[data-new] {
   font-size: var(--font-size-secondary);
   line-height: 22px;
-  color: var(--soft-primary, #307e72);
+  color: color-mix(in srgb, var(--soft-primary, #397d74) 80%, #10322b);
 }
 .ac-product-navigation .ac-history-body[data-split] .ac-history-row-main {
-  padding: 5px 28px 5px 8px;
+  padding: 6px 28px 6px 8px;
   color: var(--soft-ink);
 }
 .ac-product-navigation .ac-history-body[data-split] .ac-history-row-open > strong {
@@ -360,7 +360,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding-top: 6px;
+  padding-top: 8px;
   margin-top: auto;
   border-top: 1px solid var(--soft-line);
 }
