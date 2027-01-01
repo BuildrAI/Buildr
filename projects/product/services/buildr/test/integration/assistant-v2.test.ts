@@ -3049,8 +3049,11 @@ test('两份旧受阻回执整体复核，只保留待环境任务，新版就�
   assert.equal(f.store.get(b.job.id).phase,'delivered');
 });
 
-test('只读评估触发重审，桌面缺口回到单项已结算的实施任务，换代后只补验一次', async t=>{
+for (const mark of ['none', 'owner', 'other'] as const)
+test(`只读评估触发重审，桌面缺口回到单项已结算的实施任务，换代后只补验一次：${mark}`, async t=>{
   const f=decisionFixture(t), impl=receiptFor(f), advice=receiptFor(f,1,impl.goal);
+  if (mark !== 'none') createDevelopmentWorkbench(() => f.root, undefined, () => f.root,
+    () => f.scopes.map(id => ({id, name:'项目'}))).workspaceProgression(f.scope, {revision:0,supplement:'验证原生刷新'});
   let current=false;
   f.goals.desktopStatus=()=>({generation:current?'new':'old',current,deferred:!current});
   Object.assign(impl.job,{attempts:2,phase:'delivered',checkedRun:impl.job.run,taskDelivery:{run:impl.job.run}});
@@ -3063,7 +3066,8 @@ test('只读评估触发重审，桌面缺口回到单项已结算的实施任�
     if (!current) return JSON.stringify({...gap,verdict:'wait',satisfiedTasks:[advice.job.id],
       blockedKind:'external',resumeCondition:{kind:'desktop-ready',summary:'新版就绪后复验'}});
     return JSON.stringify({...gap,verdict:'follow',safe:true,authorizedCheck:true,brief:'核实三个页面实际刷新',
-      coverage:data.coverageKeys.map((key:string)=>({key,status:key==='expected'?'open':'met',basis:'缺原生刷新'}))});
+      coverage:data.coverageKeys.map((key:string)=>({key,status:key===(mark==='none'?'expected':'progression[0]')?'open':'met',
+        ...(key==='progression[0]' && {repairTask:mark==='owner'?impl.job.id:advice.job.id}),basis:'缺原生刷新'}))});
   };
   await f.app.step();
   const waiting=f.store.get(impl.job.id);
@@ -3077,6 +3081,11 @@ test('只读评估触发重审，桌面缺口回到单项已结算的实施任�
   current=true;
   await f.app.step();
   const next=f.store.get(impl.job.id);
+  if (mark === 'other') {
+    assert.equal(next.phase,'blocked');
+    assert.equal(next.run,waiting.run);
+    return;
+  }
   assert.equal(next.phase,'queued',next.detail);
   assert.equal(next.attempts,2);
   assert.equal(next.desktopWake,undefined);

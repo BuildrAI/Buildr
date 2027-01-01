@@ -724,7 +724,7 @@ ${progressionRules}
     const scopeRule = partial
       ? '\n本轮仅按 focus 的 assignment 结算。目标要求、其他任务及工作空间推进要求只用于理解本项范围。wait 若需关联回执，必须用 dependsOn 指向具体关联任务 ID；没有依赖不填。不得用尚未实施、整体验证或其他分工的缺口否决已完成的独立评估。deliver 只结算本项，不能声明目标待交付。'
       : '\n整体复核发现缺口时，wait 的 task 指向负责补证的分工，satisfiedTasks 列出已独立达标的其他分工 ID，逐项核实后再填。不要把整体缺口复制给已达标的分工。assignmentSettled 只代表此前单项已反馈，仍可担负其范围内的整体验证。重审触发者不是默认责任人。桌面验证明确由原实施分工负责，不能指给只读设计评估。';
-    const recoveryRule = !desktop ? '' : '\n等待新版 Buildr Dev 桌面外壳加载时，若 desktop.current 为 false，返回 wait、blockedKind:"external"、resumeCondition:{"kind":"desktop-ready","summary":"新版桌面端就绪后自动复核，补验具体场景"}，写清场景。仅需换代无需用户决定时 needsUser:false。不强退、不代替验收。desktop.current 为 true 只证明已加载，此时按原授权 follow 补验未验证场景。desktopRecheck 为 true 时仅限原实施任务只读实测，必须加 authorizedCheck:true，仍提供 safe、missingRequired 和完整 coverage。其他不可观测条件说明何时在任务详情重新复核。';
+    const recoveryRule = !desktop ? '' : '\n等待新版 Buildr Dev 桌面外壳加载时，若 desktop.current 为 false，返回 wait、blockedKind:"external"、resumeCondition:{"kind":"desktop-ready","summary":"新版桌面端就绪后自动复核，补验具体场景"}，写清场景。仅需换代无需用户决定时 needsUser:false。不强退、不代替验收。desktop.current 为 true 只证明已加载，此时按原授权 follow 补验未验证场景。desktopRecheck 为 true 时仅限原实施任务只读实测，必须加 authorizedCheck:true，仍提供 safe、missingRequired 和完整 coverage。工作空间验证缺口直接标记对应 progression 项 open，task 指向实施任务，无需为推进项提供追加消息的 repairTask。其他不可观测条件说明何时在任务详情重新复核。';
     const reviewRulesForTurn = release ? deliveryRule + recheckRule
       : rules + (partial && leader.review ? '' : advancement) + scopeRule + recoveryRule + (native ? '\n\n' : '') + managementRule + recheckRule + verificationRule + deliveryRule;
     const lookupRule = (candidates.length > selectedHistory.length
@@ -1583,8 +1583,14 @@ ${progressionRules}
       input.scopes.includes(target.scope) ? repair : undefined;
     const reason = pendingReason([target], repairing?.message);
     if (reason) return await blockedNext(reason);
-    if (verdict === 'follow' && (decision.needsUser || (Array.isArray(decision.coverage) &&
-        decision.coverage.some((item: any) => item?.repairTask !== undefined) && !repairing)))
+    // A workspace check can name its owner without claiming an additional user message.
+    // Only a verified desktop wake may take this path. Full coverage is checked below.
+    const workspaceKey = `progression[${progression.findIndex(p => p.scope === target.scope)}]`;
+    const marked = Array.isArray(decision.coverage)
+      ? decision.coverage.filter((item: any) => item?.repairTask !== undefined) : [];
+    const desktopOwner = desktopCheck && rechecking && marked.length === 1 &&
+      marked[0].key === workspaceKey && marked[0].status === 'open' && marked[0].repairTask === target.id;
+    if (verdict === 'follow' && (decision.needsUser || (marked.length && !repairing && !desktopOwner)))
       return await rejected('补办缺口与原任务不匹配或仍需用户决定。');
     if (receipts.some((r) => r?.status !== 'completed' || !r.final.trim()))
       return await rejected('存在未确认完成的执行回报。');
@@ -1592,7 +1598,7 @@ ${progressionRules}
       const gaps = decision.missingRequired;
       const open = coversGoal(coverageKeys, decision.coverage, true) && decision.coverage.some((item: any) =>
         item.status === 'open' && (item.key === repairing?.message || target.sources.includes(item.key) || item.key === 'expected' ||
-          item.key === `progression[${progression.findIndex(p => p.scope === target.scope)}]` ||
+          item.key === workspaceKey ||
           item.key.startsWith(`tasks[${peers.indexOf(target)}].`)));
       if (partial || verdict !== 'follow' || peers.some(j => j.recheckRun && j.recheckRun !== j.run) ||
           !boundCompletion(target, getReceipt(target)) || !open || !Array.isArray(gaps) || !gaps.length ||
