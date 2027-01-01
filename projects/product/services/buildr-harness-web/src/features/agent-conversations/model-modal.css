@@ -27,14 +27,14 @@
 
 .model-modal-shell.is-single-page-modal .ant-modal-body,
 .model-modal-shell.is-single-page-modal .model-modal-scroll.is-flush,
-.model-modal-shell.is-single-page-modal .setup-single-page,
-.model-modal-shell.is-single-page-modal .setup-single-page-content,
-.model-modal-shell.is-single-page-modal .setup-wizard {
+.model-modal-shell.is-single-page-modal .model-modal-scroll.is-flush .setup-single-page,
+.model-modal-shell.is-single-page-modal .model-modal-scroll.is-flush .setup-single-page-content,
+.model-modal-shell.is-single-page-modal .model-modal-scroll.is-flush .setup-wizard {
   flex: 1 1 auto;
   min-height: 0;
 }
 
-.model-modal-shell.is-single-page-modal .setup-wizard-body {
+.model-modal-shell.is-single-page-modal .model-modal-scroll.is-flush .setup-wizard-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -731,7 +731,8 @@
 }
 
 .sdm-model-columns .align-right {
-  text-align: right;
+  text-align: left;
+  padding-inline-start: 2px;
 }
 
 .sdm-default-pill {
