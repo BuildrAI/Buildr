@@ -240,7 +240,7 @@ for (const behavior of ['queue', 'steer', 'ended', 'unknown', 'multiple', 'no-st
                   configPath: 'fixture',
                   capabilities: {
                     text: true,
-                    restrictedSessions: { providers: ['native-codex'], steer: behavior !== 'no-steer' },
+                    restrictedSessions: { providers: ['native-codex','test'], steer: !['queue','no-steer'].includes(behavior) },
                   },
                 },
               ],
@@ -248,7 +248,7 @@ for (const behavior of ['queue', 'steer', 'ended', 'unknown', 'multiple', 'no-st
           },
           conversations: {},
           async generate(input: any) {
-            if (behavior !== 'queue') assert.equal(input.restricted?.instance, id);
+            assert.equal(input.restricted?.instance, id);
             if (input.conversationId.includes(':answer:')) {
               order.push('answer');
               return '完整答复';
@@ -425,7 +425,7 @@ function routed(t: TestContext, answer: (text: string) => string, block?: Promis
   const pick = { model:'a::m', identity:'identity', connection:'generic' };
   const app = createBotV2(randomUUID(), () => root, createDevelopmentWorkbench(() => root), () => [scope], async () => ({
     catalog: async () => ({models:[{id:pick.model,accountId:'a',modelId:'m',accountIdentity:'identity',available:true,provider:'other'}]}),
-    connections:{ list:async () => ({connections:[{id:pick.connection,enabled:true,configPath:'fixture',capabilities:{text:true}}]}) },
+    connections:{ list:async () => ({connections:[{id:pick.connection,enabled:true,configPath:'fixture',capabilities:{text:true,restrictedSessions:{providers:['other'],steer:false}}}]}) },
     conversations:{},
     async generate(input: any) {
       const role = input.conversationId.split(':')[1];
@@ -544,13 +544,13 @@ test('没有上下文的继续：已问过归属时不再补系统通知',async 
   const {root}=setup(t),scope=randomUUID(),calls:string[]=[];
   const pick={model:'a::m',identity:'identity',connection:'generic'};
   const app=createBotV2(randomUUID(),()=>root,createDevelopmentWorkbench(()=>root),()=>[scope],async()=>({
-    catalog:async()=>({models:[{id:pick.model,accountId:'a',modelId:'m',accountIdentity:'identity',available:true}]}),
-    connections:{list:async()=>({connections:[{id:pick.connection,enabled:true,configPath:'fixture',capabilities:{text:true}}]})},
+    catalog:async()=>({models:[{id:pick.model,accountId:'a',modelId:'m',accountIdentity:'identity',available:true,provider:'other'}]}),
+    connections:{list:async()=>({connections:[{id:pick.connection,enabled:true,configPath:'fixture',capabilities:{text:true,restrictedSessions:{providers:['other'],steer:false}}}]})},
     conversations:{},generate:async(req:any)=>{
       calls.push(req.conversationId.split(':')[1]);
       if(calls.length===1) return '{"text":"请问继续哪一项工作？","needsDecision":true}';
       if(calls.length===2){
-        assert.deepEqual(JSON.parse(req.prompt.split('\n').at(-1)).scopes,[scope]);
+        assert.deepEqual(Object.keys(req.restricted.replay.directory),[scope]);
         return '{"actions":[],"question":"请指明工作","state":[]}';
       }
       return '-';
@@ -652,7 +652,7 @@ test('无关在办事项不影响精简答复，稳定部分不包含当前原�
   const app = createBotV2(randomUUID(), () => root, goals, () => [scope], async () => ({
     catalog:async () => ({models:[{id:pick.model, accountId:'a', modelId:'m', accountIdentity:pick.identity, available:true, provider:'example'}]}),
     connections:{list:async () => ({connections:[{id:pick.connection, enabled:true, configPath:'fixture',
-      capabilities:{text:true, restrictedSessions:{providers:['example'],steer:true}}}]})},
+      capabilities:{text:true, images:true, restrictedSessions:{providers:['example'],steer:true,images:true}}}]})},
     conversations:{},
     generate:async ({prompt,restricted}:any) => {
       assert.equal(restricted.role,'answer');
@@ -734,7 +734,7 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writ
   const port = {
     catalog: async () => ({ models: [{id:pick.model, accountId:'a', modelId:'m', accountIdentity:pick.identity, available:true, provider:'example'}] }),
     connections: { list: async () => ({ connections: [{id:pick.connection, enabled:true, configPath:'fixture',
-      capabilities:{text:true, restrictedSessions:{providers:['example'],steer:true}}}] }) },
+      capabilities:{text:true, images:true, restrictedSessions:{providers:['example'],steer:true,images:true}}}] }) },
     conversations: {},
     generate: async () => JSON.stringify({standalone:1, title:'菜单核查', work:'只读核查菜单并给出结论'}),
   } as unknown as AssistantPort;
@@ -744,7 +744,7 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writ
       if (request.prompt.includes('"source":"receipt_route"')) return routing.route;
       if (request.prompt.includes('"source":"review_result"')) return Array.isArray(routing.confirm) ? routing.confirm.shift()! : routing.confirm;
       calls.push(request);
-      if (request.restricted?.role === 'answer' && !(writeReport && request.prompt.includes('goal_report'))) return answer;
+      if (request.restricted?.role === 'answer' && !request.imageDataUrls?.length && !(writeReport && request.prompt.includes('goal_report'))) return answer;
       return port.generate(request);
     },
   }, limit), () => Object.fromEntries(scopes.map((s,i) => [s,'空间'+i])));
@@ -2686,4 +2686,30 @@ test('决策生成期间移除目标空间，禁止用旧目录创建任务，�
   f.app.accept({...f.input,id:randomUUID()});
   await f.app.step();
   assert.deepEqual(f.store.jobs().map(j=>j.scope),[target]);
+});
+
+test('工作助手缺少原生能力时明确提示且不尝试单次生成', async t => {
+  const f = decisionFixture(t);
+  f.port.connections = { list: async () => ({connections:[{id:f.pick.connection, enabled:true,
+    configPath:'fixture', capabilities:{text:true}}]}) } as AssistantPort['connections'];
+  f.app.accept(f.input);
+  await f.app.step();
+  assert.equal(f.stages.length, 0);
+  assert.match(f.app.view().messages.at(-1)!.text, /常驻/);
+});
+
+test('前缀复用只比较同线程连续两次完整观测，压缩、重开和缺报不算零', () => {
+  const w = assistantWindows();
+  function sample(thread:string, opened:boolean, cached?:number, compacted=false) {
+    w.record('answer', {input:opened ? 100 : 200, cached, native:{thread, opened, compacted, afterCompaction:false}});
+  }
+  sample('a', true, 0);
+  sample('a', false, 80);
+  sample('a', false, 150, true);
+  sample('b', true, 0);
+  sample('b', false);
+  const s = w.diagnostics().answer!;
+  assert.equal(s.prefixSamples, 1);
+  assert.equal(s.prefixReuse, 0.8);
+  assert.equal(s.uncached, 370);
 });

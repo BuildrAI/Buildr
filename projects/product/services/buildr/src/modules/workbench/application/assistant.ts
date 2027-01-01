@@ -132,7 +132,9 @@ export function assistantCore(
         .map((m) => {
           const policy = generationPolicy(m, connections);
           const executors = policy.routes.map(({id,label})=>({id,label}));
-          const issue = policy.routeIssue ?? chatIssue(m, policy.required);
+          const resident = policy.routes.filter(c => policy.resolve(c.id, {images:false,session:true}).mode==='restricted');
+          const issue = policy.routeIssue ?? chatIssue(m, policy.required) ??
+            (port.workspaceDirectory && !resident.length ? '当前模型缺少支持常驻原生会话的 Harness。' : undefined);
           return {
             id: m.id,
             modelId: m.modelId,
@@ -149,7 +151,9 @@ export function assistantCore(
             inputBudget: modelBudget(m),
             requiresConnection: !!policy.required,
             routeIssue: policy.routeIssue,
-            images: !issue && policy.resolve(policy.required, { images: false, session: false }).images,
+            images: !issue && (port.workspaceDirectory
+              ? resident.some(c => policy.resolve(c.id,{images:true,session:true}).mode==='restricted')
+              : policy.resolve(policy.required, { images: false, session: false }).images),
             defaultEffort: m.defaultReasoningEffort,
             defaultServiceTier: m.defaultServiceTier,
             serviceTiers: m.serviceTiers,

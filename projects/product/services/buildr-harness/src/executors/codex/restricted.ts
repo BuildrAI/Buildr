@@ -1,17 +1,20 @@
+import { randomUUID } from 'node:crypto';
 import { observeTurnEnd } from '../../domain/turn-timing.ts';
 import { codexSessionCache, codexSessionWindow } from '../../domain/cache-usage.ts';
 import { bounded, type NativeRpc, type RpcMessage } from '../native-process.ts';
 import type { RestrictedTurn } from '../../contracts.ts';
 
-import { turnSnapshot, type ThreadAnchor } from '../../application/turn-snapshot.ts';
+import { turnSnapshot, turnSections, type ThreadAnchor } from '../../application/turn-snapshot.ts';
 
 type Transport = Pick<NativeRpc, 'call' | 'onMessage' | 'write'>;
-type Session = { id: string; anchor?: ThreadAnchor; afterCompaction?: boolean; active?: { run: string; turn?: string; ended: boolean } };
+type Reason = import('../../contracts.ts').NativeTurnStats['reason'];
+type Session = { id: string; tag:string; recovered?:boolean; reason?:Reason; anchor?: ThreadAnchor; afterCompaction?: boolean; active?: { run: string; turn?: string; ended: boolean } };
 const policy = { type: 'readOnly', networkAccess: false };
 
 /** Ephemeral native threads survive turns but cannot be resumed as work threads. */
 export function restrictedThreads(rpc: Transport, directory: string, auxiliary: Set<string>) {
   const sessions = new Map<string, Session>();
+  const failures = new Map<string, Reason>();
   const opening = new Set<string>();
   async function release(key: string, s: Session) {
     if (sessions.get(key) !== s) return;
@@ -73,7 +76,8 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
         throw Error('agent_session_isolation_unverified');
       }
       auxiliary.add(id);
-      const s: Session = { id };
+      const s: Session = { id, tag:randomUUID(), reason:failures.get(key) };
+      failures.delete(key);
       sessions.set(key, s);
       return s;
     } finally {
@@ -117,13 +121,16 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
     const pending: RpcMessage[] = [];
     const done = Promise.withResolvers<string>();
     void done.promise.catch(() => {});
+    let unsafe = false, interrupted = false, recoverable = false;
+    const terminal = Promise.withResolvers<void>();
     const abort = () => done.reject(Error('agent_session_aborted'));
     const observe = (event: RpcMessage) => {
-      if (event.method === 'buildr/transportClosed') return abort();
+      if (event.method === 'buildr/transportClosed') { unsafe = true; return abort(); }
       const p = event.params;
       if (p?.threadId !== s.id) return;
       if (event.id !== undefined && event.method) {
         rpc.write({ id: event.id, error: { code: -32601, message: 'Tools disabled' } });
+        unsafe = true;
         done.reject(Error('agent_session_tool_forbidden'));
         return;
       }
@@ -148,6 +155,10 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       }
       if (event.method === 'turn/completed') {
         active.ended = true;
+        interrupted = p.turn?.status === 'interrupted';
+        recoverable = interrupted || (p.turn?.status === 'completed' && !final.trim()) ||
+          (p.turn?.status === 'failed' && ['usageLimitExceeded','httpConnectionFailed','responseStreamDisconnected','serverOverloaded'].includes(p.turn.error?.codexErrorInfo));
+        terminal.resolve();
         if (p.turn?.status === 'failed' && p.turn.error?.codexErrorInfo === 'contextWindowExceeded')
           done.reject(Error('model_context_window_exceeded'));
         else if (p.turn?.status !== 'completed' || !final.trim()) done.reject(Error('agent_session_no_final'));
@@ -156,6 +167,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
           done.resolve(final);
         }
       } else if (!['userMessage', 'agentMessage', 'reasoning', 'contextCompaction'].includes(p.item?.type)) {
+        unsafe = true;
         done.reject(Error('agent_session_tool_forbidden'));
       } else if (event.method === 'item/completed' && p.item.type === 'agentMessage' && p.item.phase !== 'commentary') {
         if (typeof p.item.text !== 'string' || Buffer.byteLength(p.item.text) > 256 * 1024) abort();
@@ -187,15 +199,30 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       signal.throwIfAborted();
       s.anchor = compacted ? undefined : snapshot.next;
       input.onReuse?.(snapshot.saved, {
+        ...(input.keepWarm && { thread:s.tag, sections:turnSections(snapshot.prompt,snapshot.omitImages ? 0 : input.images?.length ?? 0), sentBytes:Buffer.byteLength(snapshot.prompt), reason:s.reason,
+          evidenceSaved:snapshot.evidenceSaved, recovered:s.recovered }),
         opened: !prior, compacted: completedCompaction, afterCompaction: !!s.afterCompaction,
       });
+      s.reason = undefined; s.recovered = false;
       s.afterCompaction = completedCompaction;
       if (input.timings) input.timings.turnMs = Math.round(performance.now() - start);
       return text;
     } catch (error) {
       if (!active.ended && active.turn)
         await rpc.call('turn/interrupt', { threadId: s.id, turnId: active.turn }, 1000).catch(() => {});
-      await release(key, s);
+      const message = error instanceof Error ? error.message : '';
+      const timeout = message === 'agent_session_timeout' || signal.reason?.name === 'TimeoutError';
+      // Interrupt acknowledgement alone does not establish the terminal state.
+      if (input.keepWarm && !unsafe && active.turn && !active.ended && (timeout || signal.aborted))
+        await bounded(terminal.promise, 1000, 'interrupt_unconfirmed').catch(() => {});
+      if (input.keepWarm && recoverable && !unsafe && active.ended && (interrupted || message === 'agent_session_no_final')) {
+        s.anchor = undefined;
+        s.recovered = true;
+      } else {
+        if (input.keepWarm) failures.set(key, unsafe ? 'transport' : timeout ? 'timeout' : signal.aborted ? 'cancelled'
+          : message === 'model_context_window_exceeded' ? 'overflow' : message === 'agent_session_no_final' ? 'failed' : 'protocol');
+        await release(key, s);
+      }
       throw error;
     } finally {
       signal.removeEventListener('abort', abort);

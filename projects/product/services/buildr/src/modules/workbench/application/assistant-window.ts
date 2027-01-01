@@ -61,6 +61,7 @@ const counters = () => ({
   outputMissing: 0,
   reasons: {} as Record<string, number>,
   inputMissing: 0,
+  prefixSamples:0, previousInput:0, reusedPrefix:0, sentBytes:0, evidenceSaved:0, nativeCompactions:0,
   nativeReusedBytes: 0, nativeSamples: 0,
   reusedBytes: 0,
   resets: 0,
@@ -95,7 +96,15 @@ function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
     return;
   }
   const u = event.usage;
-  if (u.failure) return;
+  if (u.failure) {reason(u.failure);return;}
+  if (u.previousInput && u.cached !== undefined) {
+    s.prefixSamples++; s.previousInput += u.previousInput; s.reusedPrefix += Math.min(u.previousInput,u.cached);
+  }
+  s.sentBytes += u.native?.sentBytes ?? 0;
+  s.evidenceSaved += u.native?.evidenceSaved ?? 0;
+  if (u.native?.compacted) s.nativeCompactions++;
+  if (u.native?.reason) reason(u.native.reason);
+  if (u.native?.recovered) reason('recovered');
   for (const name of stages) sample(name, u.timings?.[name]);
   const input = countCacheUsage(s, u);
   if (u.nativeReusedBytes !== undefined) { s.nativeSamples++; s.nativeReusedBytes += u.nativeReusedBytes; }
@@ -114,10 +123,12 @@ export function assistantWindows(history?: {
   // Both lanes share the start of live chat, not a consumption cursor.
   // A decision may first run many answer-only turns later.
   let liveFrom: number | undefined;
+  const recoveryFrom = new Map<Role, number>();
   const local = countersByRole();
   // Compare only successful native observations. Never persist account or directory identifiers.
   type Identity = { account: string; selection: string };
   const observed = new Map<Role, Identity>();
+  const inputs = new Map<Role,{thread:string;input:number}>();
   function emit(event: Metric) {
     if (!history) return count(local, event);
     try { history.recordMetric(event); }
@@ -127,6 +138,8 @@ export function assistantWindows(history?: {
     clear() {
       for (const role of windows.keys()) emit({ role, kind: 'clear' });
       windows.clear();
+      inputs.clear();
+      recoveryFrom.clear();
       liveFrom = undefined;
     },
     diagnostics(range: '1h' | 'today' | '7d' = '7d') {
@@ -136,13 +149,14 @@ export function assistantWindows(history?: {
       history?.readMetrics(from, now, event => count(stats, event));
       return Object.fromEntries(Object.entries(stats).map(([role, s]) => [role, {
         ...s, from, through: now, uncached: s.reportedInput - s.cached,
+        prefixReuse:s.previousInput ? s.reusedPrefix/s.previousInput : null,
         hitRate: s.reportedInput ? s.cached / s.reportedInput : null,
       }]));
     },
     result(role: Role, compact: boolean) {
       emit({ kind: 'window', role, reason: compact ? 'budget' : 'refill', compact });
     },
-    record(role: Role, { model, tier, mode, native, lookup, image, failure, sessionCache, sessionWindow, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage, identity?: Identity) {
+    record(role: Role, { goal,task,run,model, tier, mode, native, lookup, image, failure, sessionCache, sessionWindow, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage, identity?: Identity) {
       let opening: Usage['opening'];
       if (native && identity && !failure) {
         const previous = observed.get(role);
@@ -157,7 +171,20 @@ export function assistantWindows(history?: {
         const ms = timings?.[key];
         if (ms !== undefined && Number.isSafeInteger(ms) && ms >= 0) measured[key] = ms;
       }
-      emit({ kind: 'call', role, usage: { model, tier, mode, native, opening, lookup, image, failure, ...(sessionCache !== undefined ? {sessionCache, sessionWindow} : {}), input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
+      const through = windows.get(role)?.through;
+      if (through && (native?.compacted || failure)) {
+        recoveryFrom.set(role, through);
+        windows.delete(role);
+      }
+      const last = inputs.get(role);
+      const known = input !== undefined && cached !== undefined && input>0 && cached>=0 && cached<=input;
+      const previousInput = known && native?.thread && last?.thread===native.thread && !failure &&
+        !native.opened && !native.afterCompaction && !native.compacted && !native.recovered ? last.input : undefined;
+      if (!failure && native?.thread && !native.compacted && input && input>0) inputs.set(role,{thread:native.thread,input});
+      else inputs.delete(role);
+      emit({ kind: 'call', role, usage: { goal,task,run, previousInput,
+        prefixReuse:previousInput ? Math.min(1,cached!/previousInput) : undefined,
+        uncachedInput:known ? input-cached : undefined, model, tier, mode, native, opening, lookup, image, failure, ...(sessionCache !== undefined ? {sessionCache, sessionWindow} : {}), input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
     },
     recent(
       role: Role,
@@ -170,7 +197,7 @@ export function assistantWindows(history?: {
       published = false,
     ): ReturnType<typeof messageFacts>[] {
       if (published) liveFrom = Math.min(liveFrom ?? before, before);
-      let recoveryBytes = 32 * 1024;
+      let recoveryBytes = 12 * 1024;
       let recoveredExchange = false;
       const previous = windows.get(role);
       const prior = previous?.identity === identity && previous.through <= before ? previous : undefined;
@@ -183,7 +210,7 @@ export function assistantWindows(history?: {
       const add = (row: Row) => {
         // Bound pre-session material only. Always include the preceding
         // exchange, even if a single published report exceeds the allowance.
-        if (published && row.seq < liveFrom!) {
+        if (published && row.seq < (recoveryFrom.get(role) ?? liveFrom!)) {
           if (recoveredExchange && row.size > recoveryBytes) return false;
           recoveryBytes -= row.size;
           if (row.message.role === 'user') recoveredExchange = true;

@@ -296,7 +296,10 @@ export type Usage = {
   tier?: string;
   mode?: 'resident' | 'isolated' | 'direct';
   opening?: 'first' | 'directory' | 'account' | 'selection' | 'reopened';
-  native?: { opened: boolean; compacted: boolean; afterCompaction: boolean };
+  goal?: string; task?: string; run?: string;
+  uncachedInput?:number; previousInput?:number; prefixReuse?:number;
+  native?: { opened:boolean; compacted:boolean; afterCompaction:boolean; thread?:string; sentBytes?:number;
+    reason?:string; recovered?:boolean; evidenceSaved?:number; sections?:Record<string,number> };
   lookup?: boolean;
   image?: boolean;
   failure?: 'limited' | 'timeout' | 'cancelled' | 'other';

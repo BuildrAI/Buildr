@@ -193,6 +193,13 @@ export function incoming(raw: Incoming, v2 = false): Input {
   };
 }
 export { modelBudget };
+export function directoryBytes(port: AssistantPort) {
+  const directory = port.workspaceDirectory;
+  if (!directory) return 0;
+  const ready = Object.fromEntries(Object.entries(directory).flatMap(([id,item])=>item ? [[id,item.name]] : []));
+  return Buffer.byteLength(JSON.stringify([directory,ready])) + 512;
+}
+
 export function requirePromptSpace(available: number, required: number) {
   if (required > available) throw Object.assign(
     new Error(`当前消息、必要资料和提示词超出 Buildr 本地输入预算（需要 ${required} 字节，可用 ${available} 字节），未发送给模型。请减少资料或选择更大窗口。`),
@@ -249,7 +256,10 @@ export async function assistantRoute(port: AssistantPort, model: CatalogModel, p
     const native = policy.routes.filter(c => policy.resolve(c.id,options).mode === 'restricted');
     if (native.length === 1) connection = native[0]!.id;
   }
-  return {connection, ...policy.resolve(connection, options)};
+  const route = policy.resolve(connection, options);
+  if (port.instance && route.mode === 'tool-free') return {connection, ...route, mode:'unavailable' as const,
+    reason: images ? '当前组合不支持常驻会话图片，请更换模型或 Harness。' : '工作助手需要支持常驻原生会话的模型和 Harness，请重新选择。'};
+  return {connection, ...route};
 }
 
 export async function generate(
@@ -261,7 +271,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { consumed?: Event[]; historyEnd?: number; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; lookup?:boolean; append?: number; checkpointId?:string; incremental: boolean; receipt?: { goal: string; task: string } },
+  thread?: { consumed?: Event[]; historyEnd?: number; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; lookup?:boolean; append?: number; checkpointId?:string; incremental: boolean; receipt?: { goal: string; task: string; run?:string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -288,7 +298,7 @@ export async function generate(
   // Bound cold recovery as well as warm turns. Only the native owner knows
   // whether a checkpoint survived a restart, failed turn or compaction.
   requirePromptSpace(modelBudget(model), Buffer.byteLength(prompt) +
-    (directory ? Buffer.byteLength(JSON.stringify(directory)) + 512 : 0));
+    directoryBytes(port));
   const cacheChannel = directory ? metric : channel;
   const key = cacheChannel
     ? createHash('sha256')
@@ -311,6 +321,7 @@ export async function generate(
     port.windows?.record(metric, {
       ...(failure ? {} : usage), failure, model: model.modelId, tier: pick.serviceTier ?? model.defaultServiceTier,
       mode: resident ? 'resident' : 'direct',
+      ...(thread?.receipt && { goal:thread.receipt.goal, task:thread.receipt.task, run:thread.receipt.run }),
       lookup: !!thread?.append, image: !!imageDataUrls?.length,
       timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) },
     }, resident ? {
@@ -325,7 +336,7 @@ export async function generate(
           visibility,
           ...(extendedDecision && {extendedDecision: true}),
           keepWarm: true,
-          replay: { ...(replay ?? {current: stamp(runId)}), directory },
+          replay: { ...(replay ?? {current: stamp(runId)}), directory, evidence:!!thread?.receipt },
           // A self-contained receipt routing/confirmation turn carries no
           // reusable policy and must not displace the last planning header.
           ...(thread?.incremental ? { stablePrefix: thread.historyEnd ?? (thread.append || (metric === 'decision' && thread.receipt)

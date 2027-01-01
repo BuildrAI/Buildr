@@ -471,3 +471,45 @@ test('目录变化只传变动资料，三角色各自确认，压缩后恢复�
   assert.doesNotMatch(lookup.prompt,/rules/);
   assert.match(call({a,b}).prompt,/甲的资料.*乙的资料/);
 });
+
+test('同目标、任务、轮次和内容才引用原生证据，更正与默认推进要求始终发送',()=>{
+  const render=(goalId:string,run:string,final:string,prior?:ReturnType<typeof turnSnapshot>['next'])=>{
+    const body={source:'goal_review',goalId,original:[{id:'m',text:'不发布'}],progression:[{supplement:'验证真实场景'}],
+      tasks:[{task:'t',run,receipt:{run,status:'completed',final}}],previousReceipts:[{task:'t',run:'prior',excerpt:final}]};
+    return turnSnapshot('规则\n'+JSON.stringify(body),0,prior,{current:'a'.repeat(64),directory:{},evidence:true});
+  };
+  const text='历史回执'.repeat(500);
+  const first=render('a','1',text);
+  const repeat=render('a','1',text,first.next);
+  assert.ok(repeat.evidenceSaved!>5000);
+  assert.match(repeat.prompt,/evidenceRef/);
+  assert.match(repeat.prompt,/不发布/);
+  assert.match(repeat.prompt,/验证真实场景/);
+  assert.ok(!repeat.prompt.includes(text));
+  for(const next of [render('b','1',text,repeat.next),render('a','2',text,repeat.next),
+    render('a','1',text+'修改',repeat.next),render('a','1',text)])assert.ok(next.prompt.includes(text));
+});
+
+test('收到终态的中断保留原线程，失效检查点后重发目录，工具越权丢弃线程',async t=>{
+  const f=fixture();
+  t.after(()=>f.sessions.close());
+  const input={key:'a',keepWarm:true,model:'model',identity:'self',signal:new AbortController().signal,
+    prompt:'规则\n\n本轮',stablePrefix:4,replay:{current:'a'.repeat(64),directory:{a:{name:'甲'}}}};
+  for (let n=0;n<4;n++) {
+    const p=f.sessions.generate({...input,run:String(n)});
+    await tick();
+    const request=f.calls.filter(c=>c[0]==='turn/start').at(-1)![1];
+    if(n!==1) assert.match(request.input[0].text,/reset/);
+    if(n===1){
+      f.emit('turn/completed',{turn:{id:'t2',status:'interrupted'}});
+      await assert.rejects(p,/no_final/);
+    }else if(n===2){
+      f.emit('item/started',{item:{type:'commandExecution'}});
+      await assert.rejects(p,/forbidden/);
+    }else{
+      f.finish();
+      await p;
+    }
+  }
+  assert.deepEqual(f.calls.filter(c=>c[0]==='turn/start').map(c=>c[1].threadId),['s1','s1','s1','s2']);
+});

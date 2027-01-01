@@ -134,6 +134,7 @@ export function createCodexExecutor(): AgentExecutor {
         gateway: { protocol: 'responses' },
       },
       runtimeTraits: {
+        restrictedTurnSettings: true,
         nativeArchive: true,
         sharedNativeHome: true,
         transientAccountProbe: true,

@@ -1,3 +1,4 @@
+import { compatibleLeaseConfigurations } from '../model-access/model-preferences.ts';
 import { generationInputBytes } from '../model-access/generation-policy.ts';
 import { restrictedUsage } from '../model-access/restricted-responses.ts';
 import { restrictedSessions } from './restricted-sessions.ts';
@@ -389,7 +390,12 @@ export function createAgentService(options: AgentServiceOptions) {
           throw new AgentServiceError('agent_prompt_budget', '请求超过本地模型输入预算，未发送。', 409);
         // Legacy clients use the old partition, never share a new logical session.
         const partition = visibility === undefined ? ['legacy', request.promptCacheKey] : ['scope', visibility];
-        const key = JSON.stringify([harnessId, instance, role, partition, model.accountId, model.accountIdentity, model.modelId, tier, request.reasoningEffort]);
+        const resident = !!visibility && restricted.keepWarm === true;
+        // Only capability-equivalent speeds can share the gateway model alias.
+        const configuration = resident && connections.descriptor(harnessId)?.runtimeTraits?.restrictedTurnSettings
+          ? compatibleLeaseConfigurations(model, tier).sort()[0] : undefined;
+        const key = JSON.stringify([harnessId, instance, role, partition, model.accountId, model.accountIdentity, model.modelId,
+          configuration ?? tier, configuration ? null : request.reasoningEffort, resident]);
         return connections.useProgram(harnessId, async () => {
           try {
             const timings: import('../contracts.ts').TurnTimings = {};
@@ -402,7 +408,8 @@ export function createAgentService(options: AgentServiceOptions) {
               ...(images.length && {images: images.map(i => `data:${i.mimeType};base64,${i.data}`)}),
               effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun, timings,
               extendedDecision: role === 'decision' && !steerRun && !!visibility && restricted.extendedDecision === true,
-              keepWarm: !!visibility && restricted.keepWarm === true,
+              keepWarm: resident, leaseConfiguration: configuration,
+              residentSlot: resident ? JSON.stringify([instance, role, visibility]) : undefined,
               promptCacheKey: request.promptCacheKey,
               replay: visibility && !steerRun ? restricted.replay : undefined,
               stablePrefix: visibility && !steerRun ? restricted.stablePrefix : undefined,

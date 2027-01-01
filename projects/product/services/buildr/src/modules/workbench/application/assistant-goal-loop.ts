@@ -10,7 +10,7 @@ import { archiveGoal } from './assistant-archive.ts';
 import { onlyReleased, reviewPageSize } from './assistant-receipts.ts';
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, Goals, Job } from './assistant-contract.ts';
-import { assistantRoute, choice, diagnostic, generate, modelBudget, requireThat } from './assistant-contract.ts';
+import { directoryBytes, assistantRoute, choice, diagnostic, generate, modelBudget, requireThat } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 import { jsonResult } from './assistant-planner.ts';
 import { messageFacts, publicHistory, resultWindow } from './assistant-window.ts';
@@ -537,7 +537,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       const relay = data.source === 'review_result' || data.source === 'receipt_route';
       const metric = audit ? 'check' : role;
       port.onAudit?.(audit);
-      const budget = modelBudget(model);
+      const budget = modelBudget(model)-directoryBytes(port);
       // Separate stable review instructions from optional history/repair
       // clauses so adding evidence cannot invalidate the entire prefix.
       const separator = native && audit ? '\n\n' : '\n';
@@ -586,7 +586,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         channel, metric, port.instance ? {
           incremental: true, recheck: historical, historyEnd,
           ...(audit && canInspect && {checkpointId: basis,append}),
-          receipt: store.lane === 'execution' ? { goal: goal.id, task: leader.id } : undefined,
+          receipt: store.lane === 'execution' ? { goal: goal.id, task: leader.id, run:leader.run } : undefined,
         } : undefined);
       phase.completed = true;
       return result;
@@ -689,7 +689,7 @@ ${progressionRules}
         requireThat(candidate?.verdict && typeof candidate.summary === 'string' && !Object.hasOwn(candidate,'readArtifact'),
           '缺少可核对的复核建议。');
         const outcome = { source:'review_result', ...identity, requirements: reviewInput.original,
-          progression, doubt, coverageKeys: reviewInput.coverageKeys, previousReceipts: prior,
+          progression, doubt, managementResult, coverageKeys: reviewInput.coverageKeys, previousReceipts: prior,
           proposal: candidate, evidence: reviewInput.tasks.map(t => ({
             task: t.task, scope: t.scope, readOnly: t.review, assignment: t.assignment, ...t.receipt,
           })) };
@@ -707,7 +707,7 @@ ${progressionRules}
             host.scopes().includes(row.scope) && jobs.some(j => j.id === row.task && j.scope === row.scope && j.goal === goal.id),
             '仅可核对本目标列明的历史回执。');
           const full = { task: row.task, run: row.run, final: row.final };
-          const budget = modelBudget(model);
+          const budget = modelBudget(model)-directoryBytes(port);
           if (Buffer.byteLength(resultWindow(confirmRules, {...outcome, originalReceipt:full}, budget).prompt) <= budget)
             originalReceipt = full;
           confirmation = await resultRequest('decision', confirmRules,
@@ -886,7 +886,17 @@ ${progressionRules}
         }
       }
       // Keep the full goal summary on the workbench, not in the incremental writer's input.
-      const data = {
+      // A confirmed summary is sufficient for ordinary delivery. Keep the full
+      // writer for material references, unreported evidence, corrections and gaps.
+      const concise = native && deliver && !!facts.trim() && !!delivery && !management && !archive && !reason &&
+        !archiveBlocked && !trackHistory && !incremental && !recap && !correction &&
+        !decision.readings?.length && !paths.length && !partial;
+      const data = concise ? {
+        source:'goal_report', mode:'result', workbench, goalId:goal.id, goal:goal.title, facts,
+        delivery, update, alreadySaid: previous.length ? excerpts(previous.slice(-2)) : undefined,
+        tasks: selected.map(({task,title,shown})=>({task,title,shown})),
+        instructions: ['只转述已确认的结论、限制和用户下一步，未提及的验收与发布不得推断。'],
+      } : {
         source: 'goal_report', workbench, managementResult,
         goalId: goal.id,
         status: goal.status,

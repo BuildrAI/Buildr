@@ -283,12 +283,13 @@ test('reviewGoal syncs multi-task blocked progress, preserves manual edits and i
             id: 'conn-1', provider: 'test', label: 'Fixture', revision: '1', status: 'ready', models: [],
             enabled: true,
             configPath: 'fixture',
-            capabilities: { text: true, images: false, approval: false, questions: false, stop: false, resume: false, maxInputBytes: 128000 },
+            capabilities: { text: true, restrictedSessions:{providers:['test'],steer:false}, images: false, approval: false, questions: false, stop: false, resume: false, maxInputBytes: 128000 },
           }],
         }),
       },
       generate: async (input: any) => {
         modelCalls.push(input.prompt);
+        if (input.prompt.includes('"source":"review_result"')) return '{"adopt":true}';
         if (input.prompt.includes('goal_report')) {
           return JSON.stringify({ text: String(nextDecision.summary) });
         }

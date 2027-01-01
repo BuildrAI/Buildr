@@ -62,6 +62,16 @@ type Row = Base & {
   firstTextMs?: number;
   gatewayMs?: number;
   nativeReusedBytes?: number;
+  prefixReuse?:number;
+  sentBytes?:number;
+  evidenceSaved?:number;
+  reason?:string;
+  recovered?:boolean;
+  thread?:string;
+  goal?:string;
+  task?:string;
+  run?:string;
+  sections?: Record<string,number>;
 };
 type Report = { total: Group; groups: Group[]; recent: Row[]; through: number };
 const number = (n?: number | null) => (n == null ? '—' : n.toLocaleString('zh-CN'));
@@ -99,12 +109,16 @@ function summary(r: Group, sessions: boolean) {
         seconds(r.p95Ms),
       ];
 }
+const rebuild: Record<string,string> = {closed:'运行时关闭',configuration:'切换配置',failed:'原轮失败',
+  overflow:'窗口超限',transport:'连接异常',cancelled:'取消未确认',timeout:'超时未确认',protocol:'协议异常'};
 function detail(r: Row) {
   const state = [
     r.failure && failures[r.failure],
     r.mode && modes[r.mode],
     r.opened == null ? '' : r.opened ? '新建' : '复用',
     r.opened && r.opening && openings[r.opening],
+    r.reason && rebuild[r.reason],
+    r.recovered && '异常后原线程恢复',
     r.compacted && '压缩',
     r.afterCompaction && '压缩后首轮',
     r.lookup && '检索续答',
@@ -128,6 +142,12 @@ function detail(r: Row) {
     number(r.firstTextMs),
     number(r.gatewayMs),
     number(r.nativeReusedBytes),
+    r.prefixReuse == null ? '—' : formatRate(100*r.prefixReuse),
+    number(r.sentBytes),
+    number(r.evidenceSaved),
+    r.thread ?? '—',
+    [r.goal,r.task,r.run].map(id=>id??'—').join(' / '),
+    ...['instructions','directory','history','current','tasks','previousReceipts','proposal','lookup','other','images'].map(k=>number(r.sections?.[k])),
   ];
 }
 
@@ -170,6 +190,8 @@ export function UsageReport() {
         '首字 ms',
         '网关 ms',
         '省略字节',
+        '前缀复用率（估算）','发送字节','证据省略字节','线程','目标 / 任务 / 轮次',
+        '规则','目录','历史消息','本轮要求','任务及回执','历史回执','复核建议','检索','其他','图片数',
       ]
     : sessions
       ? [
@@ -243,7 +265,7 @@ export function UsageReport() {
               </div>
               <p>
                 {details
-                  ? '最近 200 次调用，按时间倒序。上下文为当轮已用量与有效窗口。新建标记对比同角色上次观测，首次观测不推断历史。各段耗时可能重叠。'
+                  ? '最近 200 次调用，按时间倒序。上下文为当轮已用量与有效窗口。新建标记对比同角色上次观测，首次观测不推断历史。前缀复用率按缓存输入与同线程上轮输入估算，压缩或重建时不估算。规则至其他列为文本字节估算。各段耗时可能重叠。'
                   : sessions
                     ? '新建与复用按原生线程统计。压缩轮只计原生压缩完成事件，旧记录未采集的字段显示 —。'
                     : '成功请求按网关 Token 加总。命中率按缓存输入 ÷ 同时报告两项的输入计算，未缓存也只计这部分。耗时包含调度等待。'}

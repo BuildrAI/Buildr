@@ -30,3 +30,19 @@ test('稳定会话跨空闲窗口复用，临时会话释放，每次租约都�
   assert.equal(keys[0],keys.at(-2));
   assert.notEqual(keys[0],keys.at(-1));
 });
+
+test('同一角色替换模型释放旧线程，其他角色不受影响',async t=>{
+  const released:string[]=[];
+  const pool=restrictedSessions({leases:{
+    create:async(i:any)=>({identity:i.modelId,model:i.modelId,offering:{}}),
+    release:(id:string)=>released.push(id),
+  }} as any,{runtime:async()=>({restrictedTurn:async()=>'ok'}),releaseGatewayRuntime:async()=>{}} as any);
+  t.after(()=>pool.close());
+  const call=(slot:string,key:string)=>pool.generate('codex','account',{residentSlot:slot,key,keepWarm:true,
+    identity:'self',model:key,run:crypto.randomUUID(),prompt:'test',signal:new AbortController().signal});
+  await call('answer','a');
+  await call('decision','b');
+  await call('answer','c');
+  await call('answer','c');
+  assert.deepEqual(released,['a']);
+});

@@ -131,7 +131,8 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
   const port: any = {
     get subscribe() { return controls.subscribe; },
     conversations: c,
-    connections: { list: async () => ({ connections: controls.connections ?? [{id:'codex',enabled:true,configPath:'fixture',capabilities:{text:true}}] }) },
+    connections: { list: async () => ({ connections: (controls.connections ?? [{id:'codex',enabled:true,configPath:'fixture',capabilities:{text:true}}]).map((c:any)=>({...c,
+      capabilities:{images:true,...c.capabilities, restrictedSessions:{providers:c.id==='other'?[]:[controls.provider ?? 'fixture'],images:true,steer:false}}})) }) },
     catalog: async () => ({
       models: [
         {
@@ -141,7 +142,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
           accountIdentity: 'identity',
           available: true,
           serviceTiers: controls.tiers,
-          provider: controls.provider, sharing: controls.sharing,
+          provider: controls.provider ?? 'fixture', sharing: controls.sharing,
           inference: controls.inference,
           contextWindow: controls.window,
           images: controls.images,
@@ -149,11 +150,13 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
         ...(controls.models ?? []),
       ],
     }),
-    async generate({ agentId, harnessId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier, reasoningEffort, onUsage }: any) {
+    async generate({ restricted, agentId, harnessId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier, reasoningEffort, onUsage }: any) {
       if (conversationId.startsWith('assistant:decision:') && prompt.startsWith('仅识别用户是否明确指定')) {
         controls.turnPrompts?.push(prompt);
         return JSON.stringify({useModel:controls.turnModel ?? null});
       }
+      if (prompt.includes('"source":"review_result"')) return '{"adopt":true}';
+      if (prompt.includes('"source":"receipt_route"')) return '{"review":true}';
       if (controls.usage) onUsage(controls.usage.shift());
       controls.efforts?.push([conversationId.split(':')[1], reasoningEffort]);
       controls.observeActivity?.();
@@ -162,6 +165,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       controls.generatedTiers?.push(serviceTier);
       controls.imagesSeen?.push(imageDataUrls);
       controls.keys?.push([conversationId, promptCacheKey]);
+      if (restricted?.replay?.directory) controls.lastDirectory = restricted.replay.directory;
       prompts.push(prompt);
       if (controls.findGoal && conversationId.includes(':answer:') && !prompt.includes('"lookupResults"')) {
         assert.match(prompt, /"lookup"/);
@@ -173,7 +177,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
           const data = JSON.parse(prompt.split('\n').at(-1)!);
           return controls.explanation ?? `三次未派发：${data.reason}`;
         }
-        if (prompt.startsWith('你是 Buildr 答复助手')) {
+        if (prompt.includes('"source":"goal_report"')) {
           const data = JSON.parse(prompt.split('\n').at(-1)!);
           controls.onReport?.(data);
           if (controls.write) return controls.write(data);
@@ -737,7 +741,7 @@ test('直接介入要求回流，正式任务绑定与工具变化不启动静�
   v.revision = randomUUID();
   v.run.status = 'completed';
   await steps(4);
-  assert.match(prompts.at(-1)!, /保留历史/);
+  assert.match(prompts.findLast(p=>p.includes('"source":"goal_review"'))!, /保留历史/);
   assert.deepEqual(app.view().jobs[0].links, v.taskLinks);
   t.mock.timers.tick(86400001);
   await steps(1);
@@ -770,7 +774,25 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
     scope = randomUUID(),
     roles = new Set<string>();
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC';
-  Object.assign(ex.executor.descriptor.capabilities, { permissionModes: ['default', 'full-access'] });
+  Object.assign(ex.executor.descriptor.capabilities, { permissionModes: ['default', 'full-access'],restrictedSessions:{providers:['fixture'],images:true,steer:false} });
+  const open = ex.executor.open.bind(ex.executor);
+  ex.executor.open = async options => {
+    const runtime = await open(options);
+    const gateway = options.gateway;
+    if (gateway?.restrictedGeneration) runtime.restrictedTurn = async turn => {
+      const role = JSON.parse(turn.key)[2];
+      const response = await fetch(gateway.baseUrl+'/responses',{method:'POST',
+        headers:{authorization:'Bearer '+gateway.apiKey,'content-type':'application/json'},
+        body:JSON.stringify({model:turn.model,stream:true,input:[{role:'user',content:[
+          {type:'input_text',text:role+' '+turn.prompt},
+          ...(turn.images??[]).map(image_url=>({type:'input_image',image_url})),
+        ]}]})});
+      const stream = await response.text();
+      assert.equal(response.status,200,stream);
+      return JSON.parse(stream.split('data: ')[1]!).response.output[0].content[0].text;
+    };
+    return runtime;
+  };
   let receivedImages = 0;
   const multiRoles: string[] = [];
   const service = createAgentService({
@@ -789,7 +811,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
         label: 'Local model fixture',
         async open() {
           return {
-            protocol: 'chat-completions',
+            protocol: 'responses',
             async inspect() {
               return { status: 'ready', models: [{ id: 'local', label: 'Local', images: true, tools: true }] };
             },
@@ -800,7 +822,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
               assert.equal(context.agentId, 'codex');
               assert.equal((body.tools as unknown[] | undefined)?.length ?? 0, 0);
               assert.ok(!JSON.stringify(body).includes('ATTACHMENT_CONTENT'));
-              const role = context.conversationId.split(':')[1];
+              const role = (body.input as any)[0].content[0].text.split(' ')[0];
               const review = JSON.stringify(body).includes('goal_review');
               if (review) assert.equal(role, 'decision');
               roles.add(role);
@@ -812,7 +834,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
                 receivedImages++;
               }
               const content =
-                role === 'answer'
+                JSON.stringify(body).includes('review_result') ? '{"adopt":true}' : role === 'answer'
                   ? '已收到'
                   : role === 'decision' && !review
                     ? JSON.stringify({
@@ -828,17 +850,10 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
                         ],
                       })
                     : JSON.stringify({ verdict: 'deliver', summary: '已核对测试证据' });
-              return Response.json({
-                id: 'result',
-                usage: {
-                  prompt_tokens: 200,
-                  ...(review ? {} : { completion_tokens: 23 }),
-                  ...(review ? {} : { prompt_tokens_details: { cached_tokens: role === 'answer' ? 150 : 0 } }),
-                },
-                model: 'local',
-                object: 'chat.completion',
-                choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
-              });
+              const event = {type:'response.completed',response:{id:'result',model:'local',status:'completed',
+                output:[{type:'message',role:'assistant',content:[{type:'output_text',text:content}]}],
+                usage:{input_tokens:200,...(review?{}:{output_tokens:23,input_tokens_details:{cached_tokens:role==='answer'?150:0}})}}};
+              return new Response('data: '+JSON.stringify(event)+'\n\n',{headers:{'content-type':'text/event-stream'}});
             },
           };
         },
@@ -1807,7 +1822,7 @@ test('同一空间的目标指令独立于滚动背景，恢复最新事实，�
   for (const n of [-2, -1]) {
     const d = data(n);
     assert.deepEqual(d.instructions, ['XK14：可以开发，不得发布', 'WV97：撤回开发，只读核对']);
-    assert.doesNotMatch(JSON.stringify(d.recent), /XK14|背景0：/);
+    assert.doesNotMatch(JSON.stringify(prompts.at(n)!.split('\n').filter(l=>l.startsWith('{"recent":'))), /XK14|背景0：/);
     assert.equal(d.goals[0].progress, '已初始化');
     assert.equal(d.goals[0].nextStep, '查证资料');
     assert.equal(d.goals[0].state, 'decision');
@@ -1824,7 +1839,7 @@ test('同一空间的目标指令独立于滚动背景，恢复最新事实，�
   controls.actions = [action()];
   app.accept(ask(b.id, '检查乙'));
   await steps(2);
-  assert.notEqual(keys[0][1], keys.at(-2)[1]);
+  assert.equal(keys[0][1], keys.at(-2)[1]);
   for (const value of [...prompts.slice(-2), calls.at(-1).text])
     assert.doesNotMatch(value, /XK14|WV97|已初始化|甲目标/);
   controls.state = [{ goal: a.id, revision: goals.read(a.id).revision, next: 'decision' }];
@@ -2149,7 +2164,7 @@ test('参考与执行空间不同：双角色共享候选，只有实际任务�
   for (const prompt of prompts.slice(1)) {
     const ctx = JSON.parse(prompt.split('\n').at(-1)!);
     const snapshot = ctx.lookupResults ? JSON.parse(prompt.split('\n\n').at(-2)!.split('\n').at(-1)!) : ctx;
-    assert.deepEqual(snapshot.workspaceNames, controls.names);
+    assert.deepEqual(Object.fromEntries(Object.entries(controls.lastDirectory).map(([k,v]:any)=>[k,v.name])), controls.names);
     assert.ok(prompt.includes(goal.id));
     assert.match(prompt, /参考、对比/);
   }
@@ -3801,7 +3816,7 @@ test('提示下显式新建不继承旧目标；有效撤回阻止后续但不�
   assert.equal(calls.length, 2);
 });
 
-test('主聊生成优先于尚未结束的回报，生成结束恢复整理提示', async t => {
+test('主聊与在途汇报共用答复线程，排队后取消过期发布', async t => {
   const { app, input, steps, controls, views } = fixture(t);
   app.accept(input());
   await steps(2);
@@ -3824,10 +3839,10 @@ test('主聊生成优先于尚未结束的回报，生成结束恢复整理提�
   const foreground = app.step();
   assert.equal(app.view().activity, 'thinking');
   await new Promise<void>(resolve => setImmediate(resolve));
-  assert.deepEqual(stages, ['answer']);
-  assert.equal(app.view().activity, 'report');
+  assert.deepEqual(stages, []); // Both use the sole answer thread.
   report.resolve('旧汇报不应发布');
   await Promise.all([foreground, background]);
+  assert.deepEqual(stages, ['answer']);
   assert.equal(app.view().activity, undefined);
   assert.ok(!app.view().messages.some(m => m.text === '旧汇报不应发布'));
 });
@@ -3844,7 +3859,7 @@ test('缓存累计只统计答复、交办、复核、汇报的实际生成，�
   view.run.status = 'completed';
   view.revision = randomUUID();
   await steps(5);
-  assert.deepEqual(open().cacheTotals(), {answer:null,decision:null});
+  assert.deepEqual(open().cacheTotals(), {answer:null,decision:null,check:null});
 });
 
 test('助手用量在独立实例和重启之间共享，按本地今天和滚动范围加权，缺报不算零', async t => {
@@ -4932,9 +4947,10 @@ for (const stage of ['复核', '汇报']) {
       };
       const relay = { ...input('按方案实施'), replyTo: ref };
       app.accept(relay);
+      if (stage === '汇报') gate.resolve(); // The same answer thread is still occupied.
       await wait(() => app.view().messages.some(m=>m.id==='answer:'+relay.id));
       // The relay can now commit before either background stage returns.
-      await wait(() => app.view().jobs[0].phase === 'queued');
+      if (stage==='复核') await wait(() => app.view().jobs[0].phase === 'queued');
       gate.resolve();
       await wait(() => app.view().jobs[1].phase === 'delivered' && app.view().jobs[0].phase === 'running');
       assert.equal(goal().status, 'active');

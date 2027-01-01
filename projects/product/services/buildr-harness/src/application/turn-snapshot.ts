@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 
 // Only completed turns on this native thread may supply checkpoints. Keep only directory IDs, availability and fingerprints.
-export type ThreadAnchor = { blocks: string[]; policy: number; turns: number; completed?: string; history?: string[]; directory?: Map<string, string | null> };
-type Snapshot = { prompt: string; saved: number; omitImages?: boolean; next?: ThreadAnchor };
+export type ThreadAnchor = { evidence?: Map<string,string>; blocks: string[]; policy: number; turns: number; completed?: string; history?: string[]; directory?: Map<string, string | null> };
+type Snapshot = { evidenceSaved?:number; prompt: string; saved: number; omitImages?: boolean; next?: ThreadAnchor };
 export function turnSnapshot(prompt: string, prefix: number | undefined, anchor?: ThreadAnchor, replay?: import('../contracts.ts').RestrictedTurn['replay']): Snapshot {
   const result = contentSnapshot(prompt, prefix, anchor, replay);
+  if (replay?.evidence && !result.omitImages) appendEvidence(result, anchor);
   const directory = replay?.directory;
+  // Retain only confirmed fingerprints and only inside this physical thread.
+  if (result.next && !result.next.evidence) result.next.evidence = anchor?.evidence;
   if (!directory) return result;
 
   // Compare with this exact native thread, after queueing and before any tool
@@ -102,4 +105,66 @@ function contentSnapshot(prompt: string, prefix: number | undefined, anchor?: Th
       recovery !== undefined && Number.isSafeInteger(recovery) && recovery >= 2 &&
       matched >= recovery && recovery <= prefix && prompt.slice(recovery-2,recovery) === '\n\n') matched = prefix;
   return { prompt: prompt.slice(matched), saved: Buffer.byteLength(prompt.slice(0, matched)), next };
+}
+
+// The host always supplies a self-contained recovery snapshot. Transform only
+// the final host-encoded JSON block, never quotes, tool text or free-form input.
+function appendEvidence(result: Snapshot, anchor?: ThreadAnchor) {
+  const start = result.prompt.lastIndexOf('\n') + 1;
+  const body = result.prompt.slice(start);
+  let data;
+  try { data = JSON.parse(body); } catch { return; }
+  if (!data?.goalId || !['goal_review','review_result','goal_report'].includes(data.source)) return;
+  const prior = anchor?.evidence;
+  const next = new Map(prior);
+  const hash = (text:string) => createHash('sha256').update(text).digest('hex');
+  let references = 0;
+  for (const field of ['previousReceipts','tasks','evidence']) {
+    if (!Array.isArray(data[field])) continue;
+    data[field] = data[field].map((row: any) => {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+      const task = row.task ?? row.id;
+      const run = row.run ?? row.receipt?.run;
+      if (!task || !run) return row;
+      const key = hash(JSON.stringify([data.goalId, field, task, run]));
+      // Keep all live permissions, phases and task metadata. Only unchanged
+      // evidence is referenceable. Text changes invalidate the whole row.
+      const value = field === 'tasks' ? row.receipt : row;
+      if (!value || Buffer.byteLength(JSON.stringify(value)) < 640) return row;
+      const version = hash(JSON.stringify([key,value])).slice(0,24);
+      next.delete(key);
+      next.set(key, version);
+      if (prior?.get(key) !== version) return {...row,evidenceVersion:version};
+      references++;
+      return field === 'tasks' ? {...row, receipt:{task,run,status:value.status,evidenceRef:version}}
+        : {task,run,id:row.id,status:row.status,scope:row.scope,truncated:row.truncated,evidenceRef:version};
+    });
+  }
+  while (next.size > 256) next.delete(next.keys().next().value!);
+  if (references) data.referenceRule = 'evidenceRef 仅引用本线程同目标中对应 evidenceVersion 的原始数据。以本轮要求与状态为准，历史不授权。无法定位时明确疑点，不推断。';
+  const encoded = JSON.stringify(data);
+  result.evidenceSaved = Math.max(0,Buffer.byteLength(body)-Buffer.byteLength(encoded));
+  result.prompt = result.prompt.slice(0,start)+encoded;
+  result.next ??= {blocks:[],policy:0,turns:(anchor?.turns ?? 0)+1};
+  result.next.evidence = next;
+}
+
+// Fixed categories only. Content is never included in metric names.
+export function turnSections(prompt:string, images:number) {
+  const stats = {directory:0, history:0, instructions:0, current:0, tasks:0, previousReceipts:0, proposal:0, lookup:0, other:0, images};
+  for (const line of prompt.split('\n')) {
+    const size = Buffer.byteLength(line);
+    if (!line.startsWith('{')) {stats.instructions += size; continue;}
+    let row;
+    try { row = JSON.parse(line); } catch { stats.other += size; continue; }
+    if (row.workspaceDirectory) {stats.directory += size;continue;}
+    for (const [key,value] of Object.entries(row)) {
+      const field = key==='recent' ? 'history' : key==='tasks'||key==='receipts'||key==='evidence' ? 'tasks'
+        : key==='previousReceipts'||key==='originalReceipt' ? 'previousReceipts'
+        : key==='proposal' ? 'proposal' : key==='lookupResults'||key==='artifact' ? 'lookup'
+        : ['current','original','requirements','instructions','progression'].includes(key) ? 'current' : 'other';
+      stats[field] += Buffer.byteLength(JSON.stringify(value));
+    }
+  }
+  return stats;
 }

@@ -85,6 +85,8 @@ export interface ConnectionModelPolicyView {
   };
 }
 export interface ExecutorRuntimeTraits {
+  /** Restricted turns can change effort and capability-equivalent tiers in place. */
+  restrictedTurnSettings?: boolean;
   nativeArchive?: boolean;
   sharedNativeHome?: boolean;
   nativeSessionReclamation?: boolean;
@@ -312,8 +314,13 @@ export type TurnTimings = Partial<Record<
   // First gateway request only. Arrival is relative to lease preparation;
   // ready and completion are relative to arrival. Provider times start at infer.
   | 'gatewayArrivalMs' | 'gatewayReadyMs' | 'providerReturnMs' | 'providerFirstTextMs' | 'gatewayMs', number>>;
-export type NativeTurnStats = { opened: boolean; compacted: boolean; afterCompaction: boolean };
+export type NativeTurnStats = {
+  thread?: string; sections?:Record<string,number>; sentBytes?: number; evidenceSaved?: number;
+  reason?: 'closed'|'configuration'|'failed'|'overflow'|'transport'|'cancelled'|'timeout'|'protocol';
+  recovered?: boolean;
+ opened: boolean; compacted: boolean; afterCompaction: boolean };
 export type RestrictedTurn = {
+  residentSlot?: string; leaseConfiguration?: string;
   images?: string[];
   extendedDecision?: boolean;
   onSessionCache?: (value: import('./domain/cache-usage.ts').SessionCache | null, context?: import('./domain/cache-usage.ts').SessionWindow) => void;
@@ -327,7 +334,7 @@ export type RestrictedTurn = {
   // will appear as public blocks in the next snapshot.
   replay?: {
     // Null entries are registered but currently unavailable. Never used for thread identity.
-    directory?: Record<string, { name: string; description?: string } | null>;
+    evidence?: boolean; directory?: Record<string, { name: string; description?: string } | null>;
     current: string; historyStart?: number; consumed?: string[]; previous?: string; start?: number; append?: number; repeatImages?: boolean };
   onReuse?: (bytes: number, native: NativeTurnStats) => void;
   key: string; run: string; steerRun?: string; identity: string; model: string;
