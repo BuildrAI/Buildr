@@ -30,10 +30,10 @@ export interface BackgroundTaskBanner {
 type StatusFilter = 'all' | 'ready' | 'pending' | 'disabled';
 
 const STATUS_FILTERS: ReadonlyArray<{ key: StatusFilter; label: string }> = [
-  { key: 'all', label: '全部' },
   { key: 'ready', label: '可用' },
   { key: 'pending', label: '待处理' },
   { key: 'disabled', label: '已停用' },
+  { key: 'all', label: '全部' },
 ];
 
 type Props = {
@@ -97,7 +97,7 @@ export function ModelsOverview({
   onComponents,
 }: Props) {
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ready');
 
   const usable = hasUsableModel(sources, connections, defaults.length);
 

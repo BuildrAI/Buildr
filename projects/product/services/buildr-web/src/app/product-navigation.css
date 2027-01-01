@@ -193,7 +193,7 @@
 .ac-product-navigation .ac-history-body[data-split] .ac-history-heading {
   margin-top: 19px;
   margin-bottom: 6px;
-  border-top: 0;
+  border-top: 1px solid transparent;
   padding-block: 0;
   padding-inline: 9px 30px;
 }

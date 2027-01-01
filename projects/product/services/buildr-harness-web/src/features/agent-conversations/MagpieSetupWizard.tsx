@@ -77,7 +77,6 @@ export function MagpieSetupWizard({
   onAsyncTaskChange,
   onBack,
   onClose,
-  onRequestClose,
 }: Props) {
   const initialUrlNorm = normalizeUrlInput(initialUrl ?? existingAccount?.custom?.baseUrl);
   const [urlInput, setUrlInput] = useState(initialUrl ?? existingAccount?.custom?.baseUrl ?? '');
@@ -385,7 +384,7 @@ export function MagpieSetupWizard({
     )}
 
     {isRunning && hasModels && (
-      <section className="setup-wizard-card">
+      <section className={`setup-wizard-card${discoveredModels.length > 0 ? ' setup-wizard-models-card' : ''}`}>
         <div className="setup-wizard-row">
           <div>
             <strong>⑥ 兼容执行器与模型启用</strong>
@@ -467,7 +466,6 @@ export function MagpieSetupWizard({
     <div className="setup-wizard-footer">
       {!singlePage ? <Button disabled={preparing} onClick={onBack}>上一步</Button> : <span />}
       <Space>
-        <Button disabled={preparing} onClick={onRequestClose ?? onClose}>稍后处理</Button>
         {isRunning && account && discoveredModels.length > 0 && !needsExecutor && (
           <Button
             type="primary"

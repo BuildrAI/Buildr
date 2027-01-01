@@ -52,7 +52,6 @@ export function NativeAccountSetupWizard({
   onAsyncTaskChange,
   onBack,
   onClose,
-  onRequestClose,
 }: Props) {
   const candidates = useMemo(() => providers.filter(provider => {
     if (provider.custom || provider.authentication?.type === 'api-key') return false;
@@ -379,7 +378,7 @@ export function NativeAccountSetupWizard({
       </section>
 
       {authenticated && (
-        <section className="setup-wizard-card">
+        <section className={`setup-wizard-card${discoveredModels.length > 0 ? ' setup-wizard-models-card' : ''}`}>
           <strong><CheckCircleOutlined style={{ color: 'var(--primary, #1f8a65)' }} /> 选择要启用的模型（{effectiveSelectedModels.length} / {discoveredModels.length}）</strong>
           {discoveredModels.length === 0 ? (
             <p className="amm-provider-form-hint">账号已登录，但暂未返回可用模型。请稍后点击刷新或前往账号详情查看诊断。</p>
@@ -415,7 +414,6 @@ export function NativeAccountSetupWizard({
     <div className="setup-wizard-footer">
       {!singlePage ? <Button disabled={working} onClick={onBack}>上一步</Button> : <span />}
       <Space>
-        <Button disabled={working} onClick={onRequestClose ?? onClose}>稍后处理</Button>
         {authenticated && discoveredModels.length > 0 && (
           <Button
             type="primary"

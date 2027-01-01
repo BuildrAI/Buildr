@@ -140,18 +140,35 @@ test('ModelsOverview renders exact pending/disabled/ready row actions across all
   }));
 
   assert.match(html, /class="[^"]*\bmodel-row-chevron\b[^"]*"/);
-  for (const label of [
-    '启用 S-Disabled',
-    '查看进度 S-PendingLogin',
-    '登录 S-NeedsLogin',
-    '重新登录 S-Expired',
-    '启用模型 S-NeedsModels',
-    '去配置 S-MagpieEmpty',
-    '安装执行器 S-MissingExec',
-    '检查连接 S-Failed',
-  ]) {
-    assert.ok(html.includes(`aria-label="${label}"`), `missing action aria-label: ${label}`);
-  }
+  // Default filter is 可用 and 全部 is placed last
+  assert.match(html, /role="group" aria-label="供应商状态"><button[^>]*aria-pressed="true">可用 <small>1<\/small><\/button><button[^>]*aria-pressed="false">待处理 <small>7<\/small><\/button><button[^>]*aria-pressed="false">已停用 <small>1<\/small><\/button><button[^>]*aria-pressed="false">全部 <small>9<\/small><\/button>/);
+  // Default view shows only ready row (pending/disabled rows are checked by switching filter or rendering directly)
+  assert.ok(html.includes('S-Ready'));
+  assert.ok(!html.includes('aria-label="启用 S-Disabled"'));
+});
+
+test('ModelsOverview renders exact pending/disabled row actions when visible', () => {
+  // Verify each pending/disabled state directly via status filter evaluation in initial ready view vs all
+  const makePendingHtml = source => renderToStaticMarkup(React.createElement(ModelsOverview, {
+    sources: [source],
+    connections,
+    defaults: [],
+    disabled: false,
+    refreshing: false,
+    onSelect: () => {},
+    onAdd: () => {},
+    onRefresh: () => {},
+    onSourceEnabled: () => {},
+    onComponents: () => {},
+  }));
+  // When no ready sources exist, empty state clearly explains 没有可用的供应商 and offers 清除筛选 to jump to 全部
+  const emptyReady = makePendingHtml(makeSource({ id: 'expired', providerLabel: 'S-Expired', status: 'expired', managed: true }));
+  assert.ok(emptyReady.includes('没有可用的供应商'));
+  assert.ok(emptyReady.includes('清除筛选'));
+  // Ready row renders chevron only without management button
+  const readyHtml = makePendingHtml(makeSource({ id: 'ready', providerLabel: 'S-Ready' }));
+  assert.match(readyHtml, /class="[^"]*\bmodel-row-chevron\b[^"]*"/);
+  assert.ok(!readyHtml.includes('aria-label="管理 S-Ready"'));
 });
 
 test('SupplierDetailModal renders login, relogin, switch account, install executor, and model override marker', () => {

@@ -22,7 +22,8 @@
 
 /* Fixed consistent frame height for single-page supplier switching so the dialog never jumps. */
 .model-modal-shell.is-single-page-modal .ant-modal-content {
-  height: min(680px, 82vh);
+  height: min(820px, 90vh);
+  max-height: 90vh;
 }
 
 .model-modal-shell.is-single-page-modal .ant-modal-body,
@@ -38,6 +39,45 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* When a single-page supplier shows a model list, keep top config fixed and scroll only the model list. */
+.model-modal-shell.is-single-page-modal .setup-wizard-body:has(> .setup-wizard-models-card) {
+  overflow: hidden;
+}
+
+.model-modal-shell.is-single-page-modal .setup-wizard-models-card {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.model-modal-shell.is-single-page-modal .setup-wizard-models-card .setup-wizard-models {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+}
+
+.model-modal-shell.is-single-page-modal .setup-wizard-card {
+  padding: 12px 14px;
+  gap: 8px;
+}
+
+.model-modal-shell.is-single-page-modal .setup-wizard-footer {
+  min-height: 59px;
+}
+
+@media (max-height: 760px) {
+  .model-modal-shell.is-single-page-modal .setup-wizard-body:has(> .setup-wizard-models-card) {
+    overflow-y: auto;
+  }
+  .model-modal-shell.is-single-page-modal .setup-wizard-models-card {
+    flex: 0 0 auto;
+  }
+  .model-modal-shell.is-single-page-modal .setup-wizard-models-card .setup-wizard-models {
+    max-height: 220px;
+  }
 }
 
 .model-modal-shell .ant-modal-body {
