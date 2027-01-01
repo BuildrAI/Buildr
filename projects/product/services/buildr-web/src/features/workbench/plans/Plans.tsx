@@ -15,9 +15,14 @@ import { PlanDrawer, type OpenPlan } from './PlanDrawer';
 import { label, post, read, rule, statuses, url, when, type Index, type Plan } from './plan-api';
 import './plans.css';
 
+const lastIndexByPath = new Map<string, Index>();
+function fallbackIndex(): Index {
+  return { zone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', owners: [], workspaces: {}, plans: [] };
+}
+
 export function usePlans(owner?: string, active = true) {
   const path = url(owner);
-  const [index, show] = useState<Index>();
+  const [index, show] = useState<Index | undefined>(() => lastIndexByPath.get(path));
   const [drawer, open] = useState<OpenPlan>();
   const [error, fail] = useState('');
   const [revision, bump] = useState(0);
@@ -34,6 +39,7 @@ export function usePlans(owner?: string, active = true) {
       try {
         const data = await read<Index>(path, controller.signal);
         if (!controller.signal.aborted) {
+          lastIndexByPath.set(path, data);
           show(data);
           fail('');
         }
@@ -138,7 +144,6 @@ export function usePlans(owner?: string, active = true) {
             type="primary"
             aria-label="新建计划"
             title="新建计划"
-            disabled={!index}
             icon={<PlusOutlined />}
             onClick={() => open({ edit: true })}
           >
@@ -214,11 +219,11 @@ export function usePlans(owner?: string, active = true) {
   return {
     list,
     cards,
-    drawer: drawer && index && (
+    drawer: drawer && (
       <PlanDrawer
         owner={owner}
         initial={drawer}
-        index={index}
+        index={index ?? fallbackIndex()}
         close={() => open(undefined)}
         changed={(plan) => {
           if (drawer.edit) {

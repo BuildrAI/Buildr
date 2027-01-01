@@ -52,6 +52,7 @@ type Props = {
   onPickSupplier?(option: DirectSupplierOption): void;
   onRefresh(target?: string): void;
   onShowDisabled?(value: boolean): void;
+  onSourceEnabled?(sourceId: string, enabled: boolean): void;
   onComponents(): void;
 };
 
@@ -92,6 +93,7 @@ export function ModelsOverview({
   onAdd,
   onPickSupplier,
   onRefresh,
+  onSourceEnabled,
   onComponents,
 }: Props) {
   const [search, setSearch] = useState('');
@@ -144,17 +146,9 @@ export function ModelsOverview({
   const headerActions = (
     <>
       <Button
-        aria-label="执行器管理"
-        title="执行器管理"
-        icon={<SettingOutlined />}
-        onClick={onComponents}
-      >
-        <span className="models-action-label">执行器管理</span>
-      </Button>
-      <Button
         type="text"
         aria-label="刷新供应商"
-        title="刷新供应商"
+        title="刷新全部供应商状态与额度"
         icon={<ReloadOutlined />}
         loading={refreshing}
         onClick={() => onRefresh('all')}
@@ -339,23 +333,46 @@ export function ModelsOverview({
               </div>
 
               <div className="model-source-action">
-                <Button
-                  type={info.state === 'ready' || info.state === 'disabled' ? 'text' : 'default'}
-                  size="small"
-                  aria-label={`${info.actionLabel} ${source.providerLabel}`}
-                  disabled={disabled}
-                  onClick={event => {
-                    event.stopPropagation();
-                    openSupplierModal(source.id);
-                  }}
-                >
-                  {info.actionLabel} <RightOutlined />
-                </Button>
+                {info.state === 'ready' ? (
+                  <RightOutlined className="model-row-chevron" aria-hidden="true" />
+                ) : info.state === 'disabled' && onSourceEnabled ? (
+                  <Button
+                    type="default"
+                    size="small"
+                    aria-label={`启用 ${source.providerLabel}`}
+                    disabled={disabled}
+                    onClick={event => {
+                      event.stopPropagation();
+                      onSourceEnabled(source.id, true);
+                    }}
+                  >
+                    启用
+                  </Button>
+                ) : (
+                  <Button
+                    type="default"
+                    size="small"
+                    aria-label={`${info.actionLabel} ${source.providerLabel}`}
+                    disabled={disabled}
+                    onClick={event => {
+                      event.stopPropagation();
+                      openSupplierModal(source.id);
+                    }}
+                  >
+                    {info.actionLabel}
+                  </Button>
+                )}
               </div>
             </div>;
           })}
         </div>
       )}
+      <div className="models-secondary-footer">
+        <span>本地执行器（Codex、DSH、Claude Code、Antigravity）</span>
+        <Button type="link" size="small" icon={<SettingOutlined />} onClick={onComponents}>
+          执行器管理
+        </Button>
+      </div>
     </section>
   </div>;
 }

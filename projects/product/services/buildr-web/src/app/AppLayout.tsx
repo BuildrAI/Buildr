@@ -36,7 +36,7 @@ import { ArticleEditorProvider } from '../features/publication/components/Articl
 import { WorkspaceFileEditingProvider, useFileEditingDraftProtection } from './WorkspaceFileEditingProvider';
 import { WorkspaceSourceControlProvider } from './WorkspaceSourceControlProvider';
 import { readOptionalPreference, writeOptionalPreference } from '../lib/optional-preferences';
-import { useReloadField } from '../lib/reload-view';
+import { clearShellPageIf, readShellPage, writeShellPage } from '../lib/shell-page-state';
 import { waitForRestart, withRestartRequest, type RestartFailure } from './restart-watch';
 import { WorkspacePanelIcon } from '../../../buildr-harness-web/src/shell';
 import {
@@ -410,9 +410,16 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     void watchRestart();
   };
 
-  const [managementMode, setManagementMode] = useReloadField<string>('management:page', '');
-  const managementPage = managementMode === 'list' || managementMode === 'add' ? managementMode : undefined;
-  const setManagementPage = useCallback((next?: 'list' | 'add') => setManagementMode(next ?? ''), [setManagementMode]);
+  const [managementPage, setManagementPageState] = useState<'list' | 'add' | undefined>(() => {
+    const saved = readShellPage();
+    return saved === 'workspaces' ? 'list' : saved === 'workspaces-add' ? 'add' : undefined;
+  });
+  const setManagementPage = useCallback((next?: 'list' | 'add') => {
+    setManagementPageState(next);
+    if (next === 'list') writeShellPage('workspaces');
+    else if (next === 'add') writeShellPage('workspaces-add');
+    else clearShellPageIf(['workspaces', 'workspaces-add']);
+  }, []);
   const managementOpen = !!managementPage;
   const shellValue = {
     requestWorkspacePage,

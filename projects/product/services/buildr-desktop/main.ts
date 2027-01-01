@@ -219,11 +219,23 @@ function rebuild() {
   });
 }
 
+async function reloadView() {
+  if (connecting || quitting) return;
+  if (activePid && origin && permitted(main.webContents.getURL())) {
+    const observed = await verify(daily).catch(() => null);
+    if (observed && observed.pid === activePid && observed.origin === origin) {
+      main.webContents.reload();
+      return;
+    }
+  }
+  await connect();
+}
+
 function installMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {role: 'appMenu'}, {role: 'editMenu'},
     {label: '显示', submenu: [
-      {label: '刷新页面', accelerator: 'CmdOrCtrl+R', click: () => void connect()},
+      {label: '刷新页面', accelerator: 'CmdOrCtrl+R', click: () => void reloadView()},
       {role: 'resetZoom'}, {role: 'zoomIn'}, {role: 'zoomOut'}, {role: 'togglefullscreen'},
     ]},
     {label: '开发', submenu: [

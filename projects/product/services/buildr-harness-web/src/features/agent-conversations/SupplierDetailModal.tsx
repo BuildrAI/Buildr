@@ -17,27 +17,26 @@ import {
 } from 'antd';
 import {
   ArrowLeftOutlined,
-  DownOutlined,
   DownloadOutlined,
   EllipsisOutlined,
+  EyeOutlined,
   LockOutlined,
   LoginOutlined,
   PlusOutlined,
   ReloadOutlined,
+  RightOutlined,
   SearchOutlined,
-  SettingOutlined,
   ThunderboltOutlined,
-  UpOutlined,
+  ToolOutlined,
 } from '@ant-design/icons';
-import type { ManagedModel, ModelSourceView } from './AccountModelManager.tsx';
+import type { ModelSourceView } from './AccountModelManager.tsx';
+import { ModelContextInput } from './ModelContextInput.tsx';
 import { ModelModalShell, type ModelModalShellHandle } from './ModelModalShell.tsx';
 import {
   isCustomEndpointDirty,
-  isModelSettingsDirty,
   type ModalAsyncTask,
 } from './model-modal-guard.ts';
 import { formatQuotaPercent, groupQuotaWindows, quotaResetCountdown } from './account-quota-view.ts';
-import { contextWindowText, parseContextWindow } from './context-window.ts';
 import type { SharedModelDefaultPreference, modelDefaults } from './conversation-preferences.ts';
 import {
   CUSTOM_PROVIDER_PROTOCOLS,
@@ -59,7 +58,7 @@ import { reasoningEffortLabel, sortReasoningEfforts } from './conversation-optio
 import type { ConnectionView } from './types.ts';
 import type { CustomTestResultView } from './CustomApiSetupWizard.tsx';
 
-type DetailView = 'overview' | 'model-settings' | 'edit-custom';
+type DetailView = 'overview' | 'edit-custom';
 
 export interface SupplierDetailModalProps {
   open: boolean;
@@ -194,7 +193,7 @@ export function SupplierDetailModal({
   const [view, setView] = useState<DetailView>('overview');
   const [modelSearch, setModelSearch] = useState('');
   const [upstreamFilter, setUpstreamFilter] = useState('all');
-  const [quotaExpanded, setQuotaExpanded] = useState(false);
+  const [expandedModelId, setExpandedModelId] = useState<string | null>(null);
 
   // Inline API key draft (dirty iff trimmed input > 0)
   const [keyEditing, setKeyEditing] = useState(false);
@@ -214,12 +213,6 @@ export function SupplierDetailModal({
   const [manualWindow, setManualWindow] = useState<number | null>(null);
   const [manualSaving, setManualSaving] = useState(false);
 
-  // Per-model settings in-place view draft
-  const [editingModelId, setEditingModelId] = useState<string | null>(null);
-  const [modelExecDraft, setModelExecDraft] = useState<string | null>(null);
-  const [modelContextDraft, setModelContextDraft] = useState('');
-  const [modelContextInvalid, setModelContextInvalid] = useState(false);
-
   // Custom endpoint edit in-place view draft
   const [customLabel, setCustomLabel] = useState('');
   const [customProtocol, setCustomProtocol] = useState<CustomProviderProtocol>('chat-completions');
@@ -237,7 +230,6 @@ export function SupplierDetailModal({
   const [deleteBusy, setDeleteBusy] = useState(false);
 
   const info = evaluateProviderStatus(source, connections);
-  const editingModel = editingModelId ? source.models.find(item => item.id === editingModelId) : undefined;
 
   // Reset inline executor installer automatically when a compatible executor becomes ready
   useEffect(() => {
@@ -246,21 +238,6 @@ export function SupplierDetailModal({
       setPrepAsyncTask(null);
     }
   }, [info.readyExecutors, prepExecutorId]);
-
-  const initialModelDraft = useMemo(() => {
-    if (!editingModel) return { preferredExecutor: null, contextDraft: '' };
-    return {
-      preferredExecutor: editingModel.preferredExecutor ?? null,
-      contextDraft: contextWindowText(editingModel.contextOverride ?? editingModel.contextWindow),
-    };
-  }, [editingModel]);
-
-  const modelSettingsDirty = view === 'model-settings' && editingModel
-    ? isModelSettingsDirty(
-        { preferredExecutor: modelExecDraft, contextDraft: modelContextDraft },
-        initialModelDraft,
-      )
-    : false;
 
   const initialCustomSnapshot = useMemo(() => ({
     label: source.providerLabel,
@@ -286,7 +263,7 @@ export function SupplierDetailModal({
 
   const apiKeyDirty = keyDraft.trim().length > 0;
   const manualDirty = manualOpen && (manualId.trim().length > 0 || manualLabel.trim().length > 0 || manualWindow !== null);
-  const isDirty = modelSettingsDirty || customEditDirty || apiKeyDirty || manualDirty;
+  const isDirty = customEditDirty || apiKeyDirty || manualDirty;
 
   // Honest active async task reporting
   const asyncTask = useMemo<ModalAsyncTask | null>(() => {
@@ -343,14 +320,6 @@ export function SupplierDetailModal({
     });
   }, [modelSearch, source.models, source.provider, upstreamFilter]);
 
-  function openModelSettings(model: ManagedModel) {
-    setEditingModelId(model.id);
-    setModelExecDraft(model.preferredExecutor ?? null);
-    setModelContextDraft(contextWindowText(model.contextOverride ?? model.contextWindow));
-    setModelContextInvalid(false);
-    setView('model-settings');
-  }
-
   function openEditCustom() {
     setCustomLabel(initialCustomSnapshot.label);
     setCustomProtocol(initialCustomSnapshot.protocol);
@@ -364,47 +333,16 @@ export function SupplierDetailModal({
   }
 
   function backToOverview() {
-    const targetDirty = view === 'model-settings' ? modelSettingsDirty : view === 'edit-custom' ? customEditDirty : false;
+    const targetDirty = view === 'edit-custom' ? customEditDirty : false;
     modalRef.current?.requestGuard(
       targetDirty,
       () => {
         setView('overview');
-        setEditingModelId(null);
         setCustomApiKey('');
         setCustomError('');
       },
       '当前子页面有尚未保存的修改，返回列表将丢失这些修改。',
     );
-  }
-
-  function handleSaveModelSettings() {
-    if (!editingModel) return;
-    const trimmed = modelContextDraft.trim();
-    const initialTrimmed = initialModelDraft.contextDraft.trim();
-    const contextChanged = trimmed !== initialTrimmed;
-    const execChanged = modelExecDraft !== initialModelDraft.preferredExecutor;
-    let parsedContext: number | null | undefined;
-    if (contextChanged) {
-      if (trimmed === '') {
-        parsedContext = null;
-      } else {
-        const tokens = parseContextWindow(trimmed);
-        if (tokens === undefined || (tokens !== null && tokens > (editingModel.reportedContextWindow ?? 10000000))) {
-          setModelContextInvalid(true);
-          return;
-        }
-        parsedContext = tokens !== null && editingModel.defaultContextWindow !== undefined && tokens === editingModel.defaultContextWindow
-          ? null
-          : tokens;
-      }
-    }
-    setModelContextInvalid(false);
-    onSaveModelSettings(source.id, editingModel.id, {
-      ...(execChanged ? { preferredExecutor: modelExecDraft } : {}),
-      ...(contextChanged ? { contextWindow: parsedContext } : {}),
-    });
-    setView('overview');
-    setEditingModelId(null);
   }
 
   async function handleSaveApiKey() {
@@ -524,17 +462,15 @@ export function SupplierDetailModal({
     const apiKey = source.authType === 'api-key';
     const custom = source.provider === 'custom';
     const magpie = source.provider === 'magpie';
-    items.push({ key: 'refresh', label: '刷新状态与模型' });
     if (magpie && onOpenProvider) items.push({ key: 'open-magpie', label: '打开 Magpie 配置页' });
     if (magpie && onOpenMagpieWizard) items.push({ key: 'magpie-wizard', label: '运行 Magpie 配置向导' });
     if (custom && onSaveCustomEndpoint) items.push({ key: 'edit', label: '编辑连接参数' });
     if (apiKey && source.credentialConfigured) items.push({ key: 'api-key', label: '更换 API Key' });
-    if (source.status === 'ready' && !apiKey && !custom && !magpie && !source.hostKeyringAuth) {
+    if (source.status === 'ready' && !apiKey && !custom && !magpie && !source.hostKeyringAuth && !(source.managed && onSwitchManagedAccount)) {
       items.push({ key: 'relogin', label: '重新登录' });
     }
-    if (source.managed && onSwitchManagedAccount) items.push({ key: 'switch', label: '切换账号' });
     if (onSourceEnabled) {
-      items.push({ type: 'divider' });
+      if (items.length) items.push({ type: 'divider' });
       items.push({ key: 'toggle-enabled', label: source.sourceEnabled === false ? '启用供应商' : '停用供应商' });
     }
     if (source.status !== 'not-authenticated' && (source.managed ? onLogoutManaged : true)) {
@@ -547,17 +483,13 @@ export function SupplierDetailModal({
     return items;
   })();
 
-  const modalTitle = view === 'model-settings' && editingModel
-    ? editingModel.label
-    : view === 'edit-custom'
-      ? `编辑 ${source.providerLabel}`
-      : source.providerLabel;
+  const modalTitle = view === 'edit-custom'
+    ? `编辑 ${source.providerLabel}`
+    : source.providerLabel;
 
-  const modalSubtitle = view === 'model-settings'
-    ? `${source.providerLabel} · 模型高级设置`
-    : view === 'edit-custom'
-      ? '连接参数与探测'
-      : providerSubtitle(source) || undefined;
+  const modalSubtitle = view === 'edit-custom'
+    ? '连接参数与探测'
+    : providerSubtitle(source) || undefined;
 
   const headerExtra = view === 'overview' ? (
     <>
@@ -565,6 +497,7 @@ export function SupplierDetailModal({
         size="small"
         type="text"
         aria-label={`刷新${source.providerLabel}`}
+        title={`刷新当前供应商（${source.providerLabel}）状态与额度`}
         icon={<ReloadOutlined />}
         loading={refreshing}
         disabled={busy}
@@ -596,21 +529,6 @@ export function SupplierDetailModal({
   ) : undefined;
 
   const footerContent = (() => {
-    if (view === 'model-settings' && editingModel) {
-      return (
-        <>
-          <span className="model-modal-dirty-hint">
-            {modelSettingsDirty && <><span className="model-modal-dirty-dot" />有未保存的修改</>}
-          </span>
-          <Space>
-            <Button onClick={backToOverview}>返回</Button>
-            <Button type="primary" disabled={!modelSettingsDirty || busy} onClick={handleSaveModelSettings}>
-              保存设置
-            </Button>
-          </Space>
-        </>
-      );
-    }
     if (view === 'edit-custom') {
       return (
         <>
@@ -653,19 +571,15 @@ export function SupplierDetailModal({
     );
   })();
 
-  const dirtyDescription = view === 'model-settings'
-    ? '该模型的执行器或上下文设置尚未保存。退出将放弃这些修改。'
-    : view === 'edit-custom'
-      ? '自定义端点参数尚未保存。退出将放弃这些修改。'
-      : apiKeyDirty
-        ? '你输入的 API Key 尚未保存验证。退出将丢失已输入内容。'
-        : '正在编辑的手动模型草稿尚未添加。退出将丢失已输入内容。';
+  const dirtyDescription = view === 'edit-custom'
+    ? '自定义端点参数尚未保存。退出将放弃这些修改。'
+    : apiKeyDirty
+      ? '你输入的 API Key 尚未保存验证。退出将丢失已输入内容。'
+      : '正在编辑的手动模型草稿尚未添加。退出将丢失已输入内容。';
 
-  const modalWidth = view === 'model-settings'
-    ? 'min(540px, calc(100vw - 32px))'
-    : view === 'edit-custom'
-      ? 'min(620px, calc(100vw - 32px))'
-      : 'min(820px, calc(100vw - 32px))';
+  const modalWidth = view === 'edit-custom'
+    ? 'min(620px, calc(100vw - 32px))'
+    : 'min(840px, calc(100vw - 32px))';
 
   return (
     <>
@@ -731,16 +645,6 @@ export function SupplierDetailModal({
                   </span>
                 </div>
                 <Space size={6}>
-                  {source.status === 'ready' && (
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={quotaExpanded ? <UpOutlined /> : <DownOutlined />}
-                      onClick={() => setQuotaExpanded(prev => !prev)}
-                    >
-                      查看额度详情
-                    </Button>
-                  )}
                   {source.loginPending ? (
                     <>
                       {source.loginUrl && (
@@ -777,6 +681,10 @@ export function SupplierDetailModal({
                         <Button size="small" onClick={() => onOpenMagpieWizard(source.id)}>打开向导</Button>
                       )}
                     </Space>
+                  ) : source.status === 'ready' && source.managed && onSwitchManagedAccount ? (
+                    <Button size="small" disabled={busy} onClick={() => onSwitchManagedAccount(source.id)}>
+                      切换账号
+                    </Button>
                   ) : source.provider === 'custom' && source.status !== 'ready' && onSaveCustomEndpoint ? (
                     <Button size="small" type="primary" onClick={openEditCustom}>编辑连接</Button>
                   ) : null}
@@ -809,7 +717,7 @@ export function SupplierDetailModal({
                 </Space.Compact>
               )}
 
-              {source.status === 'ready' && quotaExpanded && (
+              {source.status === 'ready' && (
                 <CompactQuota
                   source={source}
                   magpieQuota={source.provider === 'magpie' && renderMagpieQuota ? renderMagpieQuota(source.id) : undefined}
@@ -936,149 +844,137 @@ export function SupplierDetailModal({
                   description={source.models.length ? '没有匹配的模型' : source.status === 'ready' ? '尚未发现模型，请刷新或手动添加' : '完成账号连接后会自动获取可用模型'}
                 />
               ) : (
-                <div className="sdm-model-list" role="list">
-                  {filteredModels.map(model => {
-                    const resolved = resolveModelExecutor(model, source, connections);
-                    const execText = resolved.isFixed
-                      ? `${resolved.effective?.label ?? 'Antigravity'}（固定）`
-                      : resolved.source === 'model'
-                        ? `${resolved.effective?.label ?? model.preferredExecutor}`
-                        : '跟随供应商默认';
-                    return (
-                      <div key={model.id} className="sdm-model-row" role="listitem" data-model-id={model.id}>
-                        <div className="sdm-model-name">
-                          <strong>{model.label}</strong>
-                          {model.upstreamProviderLabel && <Tag>{model.upstreamProviderLabel}</Tag>}
+                <>
+                  <div className="sdm-model-columns" aria-hidden="true">
+                    <span>模型与能力</span>
+                    <span className="align-right">上下文窗口</span>
+                    <span>执行器</span>
+                    <span className="align-right">启用</span>
+                  </div>
+                  <div className="sdm-model-list" role="list">
+                    {filteredModels.map(model => {
+                      const resolved = resolveModelExecutor(model, source, connections);
+                      const providerDefaultLabel = resolved.providerDefault
+                        ? (resolved.compatible.find(e => e.id === resolved.providerDefault)?.label ?? resolved.providerDefault)
+                        : (resolved.ready[0]?.label ?? '自动推荐');
+                      const defaultEntry = defaults.find(d => d.value.modelAccountId === source.id && d.value.model === model.id);
+                      const isGlobalDefault = Boolean(currentDefault && currentDefault.modelAccountId === source.id && currentDefault.model === model.id);
+                      const expanded = expandedModelId === model.id;
+                      const effortsText = model.efforts?.length
+                        ? sortReasoningEfforts(model.efforts).map(reasoningEffortLabel).join(' / ')
+                        : undefined;
+                      return (
+                        <div key={model.id} className="sdm-model-item" role="listitem" data-model-id={model.id}>
+                          <div className="sdm-model-row">
+                            <div className="sdm-model-main">
+                              <div className="sdm-model-name">
+                                <button
+                                  type="button"
+                                  className="sdm-model-expand-btn"
+                                  aria-expanded={expanded}
+                                  aria-label={`${expanded ? '收起' : '展开'} ${model.label} 详情`}
+                                  onClick={() => setExpandedModelId(expanded ? null : model.id)}
+                                >
+                                  <RightOutlined className={`sdm-model-expand-icon${expanded ? ' is-open' : ''}`} aria-hidden="true" />
+                                  <strong>{model.label}</strong>
+                                </button>
+                                {model.upstreamProviderLabel && <Tag>{model.upstreamProviderLabel}</Tag>}
+                                {isGlobalDefault && <Tag color="success" className="sdm-default-pill">默认</Tag>}
+                              </div>
+                              <div className="sdm-model-caps">
+                                {model.images && <Tooltip title="支持图片"><EyeOutlined aria-label="支持图片" /></Tooltip>}
+                                {model.tools && <Tooltip title="支持工具调用"><ToolOutlined aria-label="支持工具调用" /></Tooltip>}
+                                {effortsText ? (
+                                  <Tooltip title={`推理强度：${effortsText}`}>
+                                    <span>{model.efforts!.length} 档推理</span>
+                                  </Tooltip>
+                                ) : null}
+                                {model.creditFactor !== undefined && (
+                                  <Tooltip title="每请求 credit 系数">
+                                    <span>{model.creditFactor.toFixed(2)}x</span>
+                                  </Tooltip>
+                                )}
+                                {!model.images && !model.tools && !effortsText && model.creditFactor === undefined && (
+                                  <span title={model.id}>{model.id}</span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="sdm-model-context">
+                              <ModelContextInput
+                                label={model.label}
+                                value={model.contextWindow}
+                                override={model.contextOverride}
+                                reported={model.reportedContextWindow}
+                                defaultWindow={model.defaultContextWindow}
+                                disabled={busy}
+                                onSave={contextWindow => onSaveModelSettings(source.id, model.id, { contextWindow })}
+                              />
+                            </div>
+
+                            {resolved.isFixed ? (
+                              <Tooltip title={resolved.fixedReason}>
+                                <span className="sdm-model-exec">
+                                  <LockOutlined aria-hidden="true" />
+                                  {resolved.effective?.label ?? 'Antigravity'}
+                                </span>
+                              </Tooltip>
+                            ) : (
+                              <Select
+                                size="small"
+                                className={`sdm-model-exec-select${resolved.source === 'model' ? ' is-override' : ''}`}
+                                aria-label={`${model.label} 执行器`}
+                                disabled={busy || !resolved.ready.length}
+                                value={model.preferredExecutor ?? '__follow__'}
+                                options={[
+                                  { value: '__follow__', label: `默认（${providerDefaultLabel}）` },
+                                  ...resolved.compatible.map(opt => ({
+                                    value: opt.id,
+                                    label: `${opt.label}${opt.ready ? '' : '（未准备）'}`,
+                                    disabled: !opt.ready,
+                                  })),
+                                ]}
+                                onChange={value => onSaveModelSettings(source.id, model.id, { preferredExecutor: value === '__follow__' ? null : value })}
+                              />
+                            )}
+
+                            <Switch
+                              size="small"
+                              aria-label={`启用 ${model.label}`}
+                              checked={model.enabled}
+                              disabled={busy || source.sourceEnabled === false}
+                              onChange={checked => onEnableModels([{ sourceId: source.id, modelId: model.id, enabled: checked }])}
+                            />
+                          </div>
+
+                          {expanded && (
+                            <div className="sdm-model-inline-detail">
+                              <span>模型 ID：<code>{model.id}</code></span>
+                              {effortsText && <span>推理强度：{effortsText}</span>}
+                              {resolved.source === 'model' && (
+                                <span><span className="sdm-model-override-dot" aria-hidden="true" />已单独指定执行器</span>
+                              )}
+                              {model.enabled && defaultEntry && (
+                                <Button
+                                  size="small"
+                                  type={isGlobalDefault ? 'default' : 'link'}
+                                  disabled={isGlobalDefault || busy}
+                                  onClick={() => onDefault({ ...defaultEntry.value, executorOverride: false })}
+                                >
+                                  {isGlobalDefault ? '当前已是全局默认模型' : '设为全局默认模型'}
+                                </Button>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <span className={`sdm-model-exec${resolved.source === 'model' ? ' is-override' : ''}`}>
-                          {execText}
-                        </span>
-                        <Button
-                          size="small"
-                          type="text"
-                          aria-label={`${model.label} 设置`}
-                          icon={<SettingOutlined />}
-                          onClick={() => openModelSettings(model)}
-                        />
-                        <Switch
-                          size="small"
-                          aria-label={`启用 ${model.label}`}
-                          checked={model.enabled}
-                          disabled={busy || source.sourceEnabled === false}
-                          onChange={checked => onEnableModels([{ sourceId: source.id, modelId: model.id, enabled: checked }])}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                </>
               )}
             </div>
           </>
         )}
-
-        {view === 'model-settings' && editingModel && (() => {
-          const resolved = resolveModelExecutor(editingModel, source, connections);
-          const efforts = editingModel.efforts?.length
-            ? sortReasoningEfforts(editingModel.efforts).map(e => reasoningEffortLabel(e)).join(' / ')
-            : undefined;
-          const defaultEntry = defaults.find(d => d.value.modelAccountId === source.id && d.value.model === editingModel.id);
-          const isGlobalDefault = Boolean(currentDefault && currentDefault.modelAccountId === source.id && currentDefault.model === editingModel.id);
-          const providerDefaultLabel = resolved.providerDefault
-            ? (resolved.compatible.find(e => e.id === resolved.providerDefault)?.label ?? resolved.providerDefault)
-            : (resolved.ready[0]?.label ? `自动推荐（${resolved.ready[0].label}）` : '自动推荐');
-          const limitHint = editingModel.reportedContextWindow
-            ? `可配置上限 ${contextWindowText(editingModel.reportedContextWindow)}`
-            : '支持输入正整数或 K（如 200K）；留空恢复默认';
-
-          return (
-            <div className="sdm-subview">
-              <div className="sdm-field-card">
-                <div className="sdm-field">
-                  <label>模型 ID</label>
-                  <code style={{ fontSize: 'var(--font-size-secondary)' }}>{editingModel.id}</code>
-                </div>
-
-                <div className="sdm-field">
-                  <label>执行器</label>
-                  {resolved.isFixed ? (
-                    <div style={{ fontSize: 'var(--font-size-secondary)', color: 'var(--soft-muted, #6b7280)' }}>
-                      <LockOutlined style={{ marginRight: 6 }} />
-                      {resolved.effective?.label ?? 'Antigravity'}（固定）
-                      {resolved.fixedReason && <div style={{ marginTop: 4 }}>{resolved.fixedReason}</div>}
-                    </div>
-                  ) : (
-                    <Select
-                      aria-label={`${editingModel.label} 执行器`}
-                      disabled={busy || !resolved.ready.length}
-                      value={modelExecDraft ?? '__follow__'}
-                      options={[
-                        { value: '__follow__', label: `跟随供应商默认（${providerDefaultLabel}）` },
-                        ...resolved.compatible.map(opt => ({
-                          value: opt.id,
-                          label: `${opt.label}${opt.ready ? '' : '（未准备）'}`,
-                          disabled: !opt.ready,
-                        })),
-                      ]}
-                      onChange={value => setModelExecDraft(value === '__follow__' ? null : value)}
-                    />
-                  )}
-                  <small>默认跟随供应商设置；单独指定后不受供应商默认执行器变更影响。</small>
-                </div>
-
-                <div className="sdm-field">
-                  <label>上下文窗口上限</label>
-                  <Space.Compact block>
-                    <Input
-                      aria-label={`${editingModel.label}上下文窗口`}
-                      placeholder="如 200K"
-                      status={modelContextInvalid ? 'error' : undefined}
-                      value={modelContextDraft}
-                      disabled={busy}
-                      onChange={event => {
-                        setModelContextDraft(event.target.value);
-                        setModelContextInvalid(false);
-                      }}
-                    />
-                    <Button
-                      disabled={busy || (editingModel.defaultContextWindow === undefined && !modelContextDraft)}
-                      onClick={() => {
-                        setModelContextDraft(contextWindowText(editingModel.defaultContextWindow ?? editingModel.reportedContextWindow ?? undefined));
-                        setModelContextInvalid(false);
-                      }}
-                    >
-                      恢复默认
-                    </Button>
-                  </Space.Compact>
-                  <small style={modelContextInvalid ? { color: '#c94a4a' } : undefined}>
-                    {modelContextInvalid ? `格式无效或超出限制，${limitHint}` : limitHint}
-                  </small>
-                </div>
-
-                {efforts && (
-                  <div className="sdm-field">
-                    <label>支持推理强度</label>
-                    <span style={{ fontSize: 'var(--font-size-secondary)' }}>{efforts}</span>
-                  </div>
-                )}
-
-                {editingModel.enabled && defaultEntry && (
-                  <div className="sdm-field">
-                    <label>全局默认模型</label>
-                    <div>
-                      <Button
-                        type={isGlobalDefault ? 'default' : 'primary'}
-                        disabled={isGlobalDefault || busy}
-                        onClick={() => onDefault({ ...defaultEntry.value, executorOverride: false })}
-                      >
-                        {isGlobalDefault ? '当前已是全局默认模型' : '设为全局默认模型'}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })()}
 
         {view === 'edit-custom' && (
           <div className="sdm-subview">

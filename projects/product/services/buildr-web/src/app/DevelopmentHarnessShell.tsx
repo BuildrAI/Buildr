@@ -1,5 +1,6 @@
 import {PlansPage} from '../features/workbench/plans/Plans';
 import {useReloadField, useReloadView} from '../lib/reload-view';
+import {readShellPage, writeShellPage} from '../lib/shell-page-state';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {useLocation, useNavigate, type Location} from 'react-router-dom';
 import {Button, Dropdown, type MenuProps} from 'antd';
@@ -51,8 +52,8 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
   const [settingsTarget, setSettingsTarget] = useState<HTMLDivElement | null>(null);
   const [modelsTarget,setModelsTarget]=useState<HTMLElement|null>(null);
   const [modelsHeaderActions,setModelsHeaderActions]=useState<HTMLElement|null>(null);
-  const [modelsOpen,setModelsOpen]=useReloadField<boolean>('models:open',false);
-  const [plansOpen, setPlansOpen] = useReloadField<boolean>('plans:open', false);
+  const [modelsOpen, setModelsOpen] = useState<boolean>(() => readShellPage() === 'models');
+  const [plansOpen, setPlansOpen] = useState<boolean>(() => readShellPage() === 'plans');
   const guideKey='buildr.models.guide:'+(document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content')||'local');
   const [guide,setGuide]=useState(()=>{try{return localStorage.getItem(guideKey);}catch{return null;}});
   const [leftSetup,setLeftSetup]=useReloadField<boolean>('models:left-setup',false);
@@ -66,23 +67,23 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
     if(usable||(!checked.current&&configured)){
       const onboarding=checked.current;
       progress(usable&&!hasWorkspace?'workspace':'done');
-      if(onboarding&&hasWorkspace)setModelsOpen(false);
-    }else if(!checked.current&&!leftSetup&&!management&&!plansOpen&&location.pathname==='/'&&!location.search){setModelsOpen(true);}
+      if(onboarding&&hasWorkspace){setModelsOpen(false);writeShellPage(null);}
+    }else if(!checked.current&&!leftSetup&&!management&&!plansOpen&&location.pathname==='/'&&!location.search){setModelsOpen(true);writeShellPage('models');}
     checked.current=true;
-  },[shared,guide,hasWorkspace,progress,management,plansOpen,leftSetup,location.pathname,location.search,setModelsOpen]);
+  },[shared,guide,hasWorkspace,progress,management,plansOpen,leftSetup,location.pathname,location.search]);
   useEffect(()=>{
-    if(guide==='workspace'&&hasWorkspace){progress('done');setModelsOpen(false);leaveManagement();}
-  },[guide,hasWorkspace,progress,leaveManagement,setModelsOpen]);
+    if(guide==='workspace'&&hasWorkspace){progress('done');setModelsOpen(false);leaveManagement();writeShellPage(null);}
+  },[guide,hasWorkspace,progress,leaveManagement]);
   const [modelDestination,setModelDestination]=useState<{accountId?:string;connectionId?:string;components?:boolean}>();
   const openModels=(target?:typeof modelDestination)=>{
-    leaveManagement();setPlansOpen(false);setModelsOpen(true);setModelDestination(target??{});
+    leaveManagement();setPlansOpen(false);setModelsOpen(true);writeShellPage('models');setModelDestination(target??{});
   };
   const modelEntry=(expanded:boolean,close:()=>void)=><button type="button" className="product-models" aria-label="模型" title="模型" aria-pressed={modelsOpen}
     onClick={()=>{openModels();close();}}><SlidersOutlined/>{expanded&&<span>模型</span>}</button>;
   useLayoutEffect(() => {
     if (management || !shared) setPlansOpen(false);
     if (management && shared) setModelsOpen(false);
-  }, [management, shared, setPlansOpen, setModelsOpen]);
+  }, [management, shared]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settings = shared && settingsOpen;
   const covered = settings;
@@ -91,6 +92,7 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
     setLeftSetup(true);
     setModelsOpen(false);
     setPlansOpen(false);
+    writeShellPage(null);
     if (management) leaveManagement();
   };
   const agent = !workspaceOnly && context.open && context.full;
@@ -279,12 +281,12 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
           leave: leavePage,
           renderEntry: (expanded, closeOverlay) => (<>
             <button type="button" className="product-plans" aria-label="计划" title="计划" aria-pressed={plansOpen}
-              onClick={() => { setModelsOpen(false); leaveManagement(); setPlansOpen(true); closeOverlay(); }}>
+              onClick={() => { setModelsOpen(false); leaveManagement(); setPlansOpen(true); writeShellPage('plans'); closeOverlay(); }}>
               <CalendarOutlined/>{expanded && <span>计划</span>}
             </button>
             {modelEntry(expanded, closeOverlay)}
             <button type="button" className="product-workspaces" aria-label="工作空间" title="工作空间" aria-pressed={!!management}
-              onClick={() => { setModelsOpen(false); setPlansOpen(false); onManage(); closeOverlay(); }}>
+              onClick={() => { setModelsOpen(false); setPlansOpen(false); onManage(); writeShellPage('workspaces'); closeOverlay(); }}>
               <AppstoreOutlined/>{expanded && <span>工作空间</span>}
             </button>
           </>),

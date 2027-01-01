@@ -259,6 +259,7 @@ export function ProviderConnectionDrawer({
       ref={modalRef}
       open={open}
       flushBody
+      rootClassName={!editing ? 'is-single-page-modal' : undefined}
       width={modalWidth}
       title={title}
       subtitle={subtitle}

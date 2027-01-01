@@ -589,6 +589,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
     onPickSupplier={pickSupplier}
     onRefresh={target=>check(target??'all')}
     onShowDisabled={setShowDisabled}
+    onSourceEnabled={setSourceEnabled}
     onComponents={()=>setComponents(true)}
    />
    {activeDetailSource&&<SupplierDetailModal

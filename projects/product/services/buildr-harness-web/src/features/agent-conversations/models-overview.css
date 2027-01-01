@@ -108,8 +108,23 @@
 .model-source-row {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(220px, 2fr) 104px minmax(140px, 1fr) 96px;
+  grid-template-columns: minmax(260px, 1fr) 100px 168px 88px;
   gap: 12px;
+}
+.model-row-chevron {
+  font-size: var(--icon-size-small, 12px);
+  color: var(--soft-muted, #737b85);
+  padding-inline: 4px;
+}
+.models-secondary-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: var(--font-size-meta);
+  color: var(--soft-muted, #737b85);
 }
 .model-source-columns {
   padding: 6px 8px 8px;

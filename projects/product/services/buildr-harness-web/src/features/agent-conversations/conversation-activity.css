@@ -140,14 +140,12 @@
 .ac-history-search-icon.anticon{width:var(--icon-size-regular);height:var(--icon-size-regular);justify-content:center;font-size:var(--icon-size-label)}
 .ac-history-archive{margin-inline-start:auto}
 .ac-history-body[data-split]{overflow:hidden}
-.ac-history-body[data-split] .ac-history-heading{flex:none;margin-top:auto;border-top:1px solid var(--soft-border,#ddd);padding-block:3px;padding-inline-end:24px;gap:1px}
+.ac-history-body[data-split] .ac-history-heading{flex:none;margin-top:0;border-top:0;padding-block:0;padding-inline-end:24px;gap:1px}
 .ac-history-body[data-split] .ac-history-search-icon{transform:translateY(1.5px)}
 .ac-history-body[data-split] .ac-history-archive{font-size:var(--font-size-secondary)}
 .ac-history-toggle{display:flex;align-items:center;padding:6px 4px;border:0;background:none;color:var(--soft-ink);font:inherit;font-size:var(--font-size-reading,16px);font-weight:600;cursor:pointer}
 /* Keep the blank part of the heading clickable behind its independent actions. */
 .ac-history-toggle::before{content:"";position:absolute;inset:0}
-/* Preserve the disclosure hit height after tightening the heading padding. */
-.ac-history-body[data-split] .ac-history-toggle::before{inset-block:-2px}
 .ac-history-toggle .anticon{position:absolute;inset-inline-end:4px;font-size:var(--font-size-meta);color:var(--soft-muted)}
 .ac-history-body[data-split] .ac-history-items{display:flex;flex-direction:column;gap:2px;min-height:0;flex:1 1 0px;overflow:auto}
 .ac-history-items>.ac-history-group{flex:none}

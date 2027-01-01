@@ -79,7 +79,7 @@ export function WorkspacesPage({ management }: { management?: Management }) {
     <Button type="text" aria-label="刷新工作空间" title="刷新工作空间" icon={<ReloadOutlined />} loading={refreshing}
       disabled={!!removing} onClick={() => void refresh()} />
     <Button id={management ? undefined : registry?.workspaces.length ? 'add-workspace' : 'empty-add-workspace'} type="primary" icon={<PlusOutlined />}
-      aria-label="添加工作空间" title="添加工作空间" disabled={disabled || !registry} onClick={() => {
+      aria-label="添加工作空间" title="添加工作空间" disabled={disabled} onClick={() => {
         setOpening(null);
         setIncoming(null);
         setAddOpen(true);
