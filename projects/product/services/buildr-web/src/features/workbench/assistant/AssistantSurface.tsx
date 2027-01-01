@@ -632,14 +632,23 @@ function Assistant({
   };
   useLayoutEffect(() => {
     if (!restore) return;
-    updateViewState(prev => ({ ...prev, restore: undefined }));
-    const feed = scroll.current;
-    if (restore.kind !== 'chat' || !feed) return;
+    const consume = () => updateViewState(prev => ({ ...prev, restore: undefined }));
+    if (restore.kind !== 'chat') return consume();
     pauseFollowing();
-    const node = restore.message && feed.querySelector(`[data-message-id="${CSS.escape(restore.message)}"]`);
-    if (node) feed.scrollTop += node.getBoundingClientRect().top - feed.getBoundingClientRect().top - restore.offset;
-    else if (restore.message) void jump({ id: restore.message }, () => {});
-    else feed.scrollTop = restore.top;
+    // The host closes the side pane in its own layout pass. Measure the
+    // reflowed message, not the previous split width.
+    const frame = requestAnimationFrame(() => {
+      consume();
+      const feed = scroll.current;
+      if (!feed) return;
+      const node = restore.message && feed.querySelector(`[data-message-id="${CSS.escape(restore.message)}"]`);
+      if (node) {
+        feed.scrollTop += node.getBoundingClientRect().top - feed.getBoundingClientRect().top - restore.offset;
+        onScroll();
+      } else if (restore.message) void jump({ id: restore.message }, () => {});
+      else feed.scrollTop = restore.top;
+    });
+    return () => cancelAnimationFrame(frame);
   }, [restore]);
   const { observe: observeBot, setReading } = useBotObserver();
   useLayoutEffect(() => {
