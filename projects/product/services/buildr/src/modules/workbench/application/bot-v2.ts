@@ -1,3 +1,5 @@
+import { sessionScope } from './assistant-context.ts';
+import { choice, generate, requireThat } from './assistant-contract.ts';
 import { displayTitles } from './assistant-task-search.ts';
 import { assistantCore } from './assistant.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
@@ -13,7 +15,7 @@ import { botSessions, planningPort } from './bot-sessions.ts';
  * execution lane observes exact conversation events and reconciles by id. */
 export function createBotV2(instance: string, ...args: Parameters<typeof assistantCore>) {
   const [root, goals, scopes, , names = () => ({}), descriptions = () => ({})] = args;
-  const core = assistantCore(...args);
+  const core = assistantCore(root, goals, scopes, args[3], names, descriptions, port => sessions.bind(port));
   const { app, changed, problem } = core;
   const answer = assistantStore(root, 'answer');
   const decision = assistantStore(root, 'decision');
@@ -364,6 +366,16 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   return {
     ...app,
     deletionBusy: () => active.size,
+    async checkPlan(run: import('../domain/local-plans.ts').PlanRun, prompt: string, audit: boolean) {
+      const {owner,scope,model} = run.plan;
+      const directory = scopes();
+      requireThat(owner === instance && scope && directory.includes(scope) && model, '助手计划范围已变化。',409);
+      const port = await ready();
+      port.onAudit?.(audit);
+      return generate(port, choice((await port.catalog()).models,model,true), model, 'decision', prompt,
+        undefined, undefined, audit ? 'check' : 'decision',
+        {visibility:sessionScope(directory,audit),keepWarm:true,incremental:false});
+    },
     planNotice(run: import('../domain/local-plans.ts').PlanRun) {
       if (run.plan.owner !== instance) throw Error('助手不匹配。');
       execution.planNotice(run);

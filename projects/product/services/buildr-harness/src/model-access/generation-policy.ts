@@ -46,7 +46,7 @@ export function generationPolicy(model: CatalogModel, connections: Connections =
     const reason = issue(connection) || (connection && !selected ? '主聊 Harness 不可用或与模型不兼容，请重新选择。' :
       input.images && !images ? '当前组合不支持图片。' : undefined);
     const native = selected?.capabilities.restrictedSessions;
-    const restricted = !reason && input.session && !input.images && !!native?.providers.includes(model.provider);
+    const restricted = !reason && input.session && (!input.images || (native?.images === true && selected?.capabilities.images === true)) && !!native?.providers.includes(model.provider);
     const mode = reason ? 'unavailable' : restricted ? 'restricted' : 'tool-free';
     return { mode, images, steer: restricted && native?.steer === true, reason } as const;
   }

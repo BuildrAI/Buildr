@@ -82,8 +82,8 @@ export async function inspectPlan(run: PlanRun, port: AssistantPort, inputs: Ret
   const model = choice((await port.catalog()).models, pick, true);
   const snapshot = inputs.read(plan.scope!, plan.site!, plan.source!);
   const request = JSON.stringify({ instruction: plan.instruction, snapshot });
-  const check = async (prompt: string) => {
-    const result = await generate(
+  const check = async (prompt: string, audit = false) => {
+    const result = bot ? await bot.assistant.checkPlan(run,prompt,audit) : await generate(
       { ...port, instance: undefined, generate: port.generateBackground ?? port.generate },
       model,
       pick,
@@ -123,7 +123,7 @@ export async function inspectPlan(run: PlanRun, port: AssistantPort, inputs: Ret
       rules +
       request +
       '\n初报：' +
-      JSON.stringify(report),
+      JSON.stringify(report), true,
   );
   return reviewed;
 }

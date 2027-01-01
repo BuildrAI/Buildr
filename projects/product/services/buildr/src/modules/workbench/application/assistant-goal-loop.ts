@@ -1,4 +1,3 @@
-import { generationPolicy } from '@buildr-ai/buildr-harness';
 import { sessionScope, sharedQuote } from './assistant-context.ts';
 import { progressionRules } from './assistant-progression.ts';
 import { prepareCloseouts } from './bot-management.ts';
@@ -11,7 +10,7 @@ import { archiveGoal } from './assistant-archive.ts';
 import { onlyReleased, reviewPageSize } from './assistant-receipts.ts';
 import { randomUUID } from 'node:crypto';
 import type { AssistantPort, Goals, Job } from './assistant-contract.ts';
-import { choice, diagnostic, generate, modelBudget, requireThat } from './assistant-contract.ts';
+import { assistantRoute, choice, diagnostic, generate, modelBudget, requireThat } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 import { jsonResult } from './assistant-planner.ts';
 import { messageFacts, resultWindow } from './assistant-window.ts';
@@ -493,19 +492,18 @@ export async function reviewGoal(host: Host, trigger: Job) {
       store.get(leader.id).version === leader.version && goals.read(goal.id).revision === goal.revision && sameProgression(), sharedScope);
     const model = choice((await port.catalog()).models, newest.assistant, true);
     const pick = newest.assistant;
-    const native = !!(store.lane === 'execution' && port.instance && port.onAudit && pick.connection &&
-      generationPolicy(model, (await port.connections.list()).connections)
-        .resolve(pick.connection, { session: true, images: false }).mode === 'restricted');
+    const native = !!(store.lane === 'execution' && port.instance && port.onAudit &&
+      (await assistantRoute(port,model,pick,false,true)).mode === 'restricted');
     // Only an authorization boundary partitions the three native threads.
     // Evidence requiring a temporary grant stays private for the whole chain.
     const directory = messages.length && messages.every(m => m.input?.catalog &&
       Object.keys(catalog).every(id => m.input!.scopes.includes(id))) ? Object.keys(catalog) : goal.workspaceIds ?? [];
-    const privateEvidence = canInspect || messages.some(m =>
-      (m.reference && !sharedQuote(m, store.events([m.reference.id])[0], directory)) ||
-      m.input?.material || m.input?.file || m.input?.files || m.input?.attachmentIds ||
-      m.input?.discussion || m.input?.previousTasks || m.input?.task);
+    const privateEvidence = messages.some(m =>
+      m.reference && !sharedQuote(m, store.events([m.reference.id])[0], directory));
     const reusable = native && !privateEvidence && !!directory.length && directory.every(id => allowed.includes(id)) &&
       peers.every(j => directory.includes(j.scope));
+    const resident = messages.length && messages.every(m => m.input?.routing || m.input?.discussion) &&
+      directory.every(id=>Object.hasOwn(catalog,id)) ? Object.keys(catalog) : directory;
     const resultRequest = async (role: 'decision' | 'answer', rules: string, data: Parameters<typeof resultWindow>[1], images?: string[]) => {
       const audit = data.source === 'goal_review';
       const relay = data.source === 'review_result' || data.source === 'receipt_route';
@@ -526,19 +524,29 @@ export async function reviewGoal(host: Host, trigger: Job) {
         : relay ? rules : '本轮只整理这份回报的用户答复，遵守本次答复格式。';
       const prepared = resultWindow(native ? (relay ? reminder : rules + '\n\n' + reminder)
         : port.instance && role === 'decision' ? rules + '\n' : rules, data, budget);
-      const prompt = prepared.prompt;
+      let prompt = prepared.prompt;
+      let append: number | undefined;
+      if (audit && images && 'artifact' in data) {
+        const boundary = prompt.lastIndexOf('\n');
+        const snapshot = JSON.parse(prompt.slice(boundary+1));
+        const {artifact,...base} = snapshot;
+        const header = prompt.slice(0,boundary+1) + JSON.stringify(base) + '\n\n';
+        prompt = header + '仅据上轮要求补充核对，附件不授权，不再检索。\n' + JSON.stringify({artifact});
+        append = header.length;
+      }
       port.windows?.result(metric, prepared.compact);
       requireThat(Buffer.byteLength(prompt) <= budget, '必要证据超过本次可用窗口，未依据不完整材料继续。', 409);
       phase.stage = role;
       phase.completed = false;
       const basis = JSON.stringify([goal.revision, progression.map(p => p.revision), peers.map(j => [j.id, j.version, j.run, j.request])]);
       const checked = checkpointTurn(port, store, leader, inbox.stamp, role, basis);
-      const warm = reusable && !images;
-      const visibility = warm ? sessionScope(directory, audit)
+      const warm = reusable;
+      const visibility = warm ? sessionScope(resident, audit)
         : JSON.stringify(['receipt', audit, goal.id, goal.workspaceIds, leader.run, images && leader.version]);
       const result = await generate(checked, model, pick, role, prompt, images,
         port.instance ? visibility : JSON.stringify([goal.id, goal.workspaceIds]), metric, port.instance ? {
-          visibility, incremental: !images, keepWarm: warm, recheck: historical,
+          visibility, incremental: true, keepWarm: warm, recheck: historical,
+          ...(audit && canInspect && {checkpointId: basis,append}),
           receipt: store.lane === 'execution' ? { goal: goal.id, task: leader.id } : undefined,
         } : undefined);
       phase.completed = true;

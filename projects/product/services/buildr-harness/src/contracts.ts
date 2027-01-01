@@ -13,7 +13,7 @@ export type ExecutionRef = { id: string; data?: Record<string, unknown> };
 
 export interface AgentCapabilities {
   /** Explicit opt-in for persistent, tool-free text turns via a restricted gateway. */
-  restrictedSessions?: { providers: string[]; steer: boolean };
+  restrictedSessions?: { providers: string[]; steer: boolean; images?: boolean };
   systemPrompt?: { append: boolean };
   /** Adapter can safely end a question-only wait and reuse its native context. */
   endQuestionWait?: boolean;
@@ -313,6 +313,7 @@ export type TurnTimings = Partial<Record<
   // ready and completion are relative to arrival. Provider times start at infer.
   | 'gatewayArrivalMs' | 'gatewayReadyMs' | 'providerReturnMs' | 'providerFirstTextMs' | 'gatewayMs', number>>;
 export type RestrictedTurn = {
+  images?: string[];
   extendedDecision?: boolean;
   onSessionCache?: (value: import('./domain/cache-usage.ts').SessionCache | null, context?: import('./domain/cache-usage.ts').SessionWindow) => void;
   keepWarm?: boolean;
@@ -322,7 +323,7 @@ export type RestrictedTurn = {
   stablePrefix?: number;
   // Opaque host checkpoint. Recovery text can be omitted only on the
   // very next turn of this same, non-compacted native thread.
-  replay?: { current: string; previous?: string; start?: number };
+  replay?: { current: string; previous?: string; start?: number; append?: number; repeatImages?: boolean };
   onReuse?: (bytes: number) => void;
   key: string; run: string; steerRun?: string; identity: string; model: string;
   prompt: string; effort?: string; tier?: string; signal: AbortSignal;

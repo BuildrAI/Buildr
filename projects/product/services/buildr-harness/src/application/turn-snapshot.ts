@@ -3,6 +3,14 @@ import { createHash } from 'node:crypto';
 // Only completed turns on this native thread may supply checkpoints. Keep no text.
 export type ThreadAnchor = { blocks: string[]; policy: number; turns: number; completed?: string };
 export function turnSnapshot(prompt: string, prefix: number | undefined, anchor?: ThreadAnchor, replay?: import('../contracts.ts').RestrictedTurn['replay']) {
+  // A tool continuation is valid only on the exact preceding completed turn.
+  // A restart, compaction or interleaved receipt requires the full snapshot.
+  const offset = replay?.append;
+  if (offset !== undefined && anchor?.completed && anchor.completed === replay?.current &&
+      Number.isSafeInteger(offset) && offset > 2 && offset < prompt.length && prompt.slice(offset-2,offset) === '\n\n') {
+    return { prompt: prompt.slice(offset), saved: Buffer.byteLength(prompt.slice(0,offset)), omitImages: replay.repeatImages === true,
+      next: { ...anchor, turns: anchor.turns + 1 } };
+  }
   // A self-contained interleaved turn never skips input. Only the static
   // policy survives. A prior user exchange is no longer the previous turn.
   if (prefix === 0 && anchor) {

@@ -22,6 +22,7 @@ function fixture(t: TestContext) {
   const model = { model: 'test::m', identity: 'account' };
   const clock = { now: Date.now(), identity: model.identity, findings: false };
   const calls: string[] = [];
+  const partitions = new Set<string>();
   let decision: unknown;
   const port = {
     catalog: async () => ({
@@ -36,19 +37,26 @@ function fixture(t: TestContext) {
         },
       ],
     }),
-    connections: { list: async () => ({ connections: [] }) },
+    connections: { list: async () => ({ connections: [{id:'native',enabled:true,configPath:'fixture',
+      capabilities:{text:true,restrictedSessions:{providers:['other'],steer:false}}}] }) },
     conversations: {},
     async generate(r: Parameters<AssistantPort['generate']>[0]) {
       const role = r.conversationId.split(':')[1];
       calls.push(role);
       if (role === 'answer') return JSON.stringify({ text: '我会核对计划。', planRequest: true, needsDecision: true });
-      if (role === 'decision') {
+      if (role === 'decision' && !r.prompt.includes('按给定快照')) {
         assert.match(r.prompt, /本轮只管理/);
         return JSON.stringify(decision);
       }
-      assert.equal(role, 'check');
-      assert.equal(r.harnessId, undefined);
-      assert.equal(r.restricted, undefined);
+      assert.ok(role === 'check' || role === 'decision');
+      if (role === 'decision') {
+        assert.equal(r.harnessId,'native');
+        assert.ok(r.restricted?.keepWarm && r.restricted.visibility);
+        partitions.add(r.restricted.visibility);
+      } else {
+        assert.equal(r.harnessId, undefined);
+        assert.equal(r.restricted, undefined);
+      }
       assert.equal(r.expectedIdentity, model.identity);
       assert.match(r.prompt, /开放测试/);
       return JSON.stringify({ complete: true, findings: clock.findings, summary: '快照仅有一项' });
@@ -109,7 +117,7 @@ function fixture(t: TestContext) {
     await bot.step();
     return bot.view().messages.at(-1)!;
   }
-  return { a, b, root, clock, bots, plans, reopen, draft, calls, chat, inputs };
+  return { a, b, root, clock, bots, plans, reopen, draft, calls, chat, inputs, partitions };
 }
 
 test('每日和每周按保存时区运行，跳过缺失墙钟，回拨不重复', () => {
@@ -173,13 +181,14 @@ test('两处共用版本与排序，暂停不补，结束确认，隔离其他�
 });
 
 test('助手无工具检查与复核，条件汇报；账号失效不改派；通知失败不重做', async (t) => {
-  const { a, plans, bots, draft, clock, calls } = fixture(t);
+  const { a, plans, bots, draft, clock, calls, partitions } = fixture(t);
   bots.create(a);
   const p = plans.mutate({ ...draft, id: randomUUID(), notify: 'findings' }, a);
   const bot = bots.open(a);
   clock.now += 60000;
   await plans.tick();
-  assert.deepEqual(calls, ['check', 'check']);
+  assert.deepEqual(calls, ['decision', 'decision']);
+  assert.equal(partitions.size,2);
   assert.equal(bot.assistant.view().messages.length, 0);
   assert.equal(bot.goals.read(plans.detail(p.id).runs[0].goal!).status, 'completed');
   assert.equal(bot.assistant.view().jobs[0].archived, true);
@@ -204,6 +213,7 @@ test('助手无工具检查与复核，条件汇报；账号失效不改派；�
   await plans.tick();
   assert.equal(plans.detail(p.id).runs[0].delivery, 'failed');
   assert.equal(calls.length, 6);
+  assert.equal(partitions.size,2);
 });
 
 test('中断轮未知不重派，通知回执按轮次去重；不跟随报告链接', async (t) => {

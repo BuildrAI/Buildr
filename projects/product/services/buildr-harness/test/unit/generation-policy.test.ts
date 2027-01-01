@@ -29,3 +29,11 @@ test('原生生成按模型窗口保留协议和输出空间，大窗口不截�
   assert.equal(generationInputBytes({contextWindow:16000,maxOutputTokens:1000}),13976);
   assert.equal(generationInputBytes({}),58880);
 });
+
+test('只有模型和受限连接都确认图片能力才使用原生图片轮次', () => {
+  const capable = {...route, capabilities:{...route.capabilities,images:true,
+    restrictedSessions:{...route.capabilities.restrictedSessions,images:true}}};
+  const image = {session:true,images:true};
+  assert.equal(generationPolicy(model,[capable]).resolve('runtime',image).mode,'restricted');
+  assert.equal(generationPolicy({...model,images:false},[capable]).resolve('runtime',image).mode,'unavailable');
+});

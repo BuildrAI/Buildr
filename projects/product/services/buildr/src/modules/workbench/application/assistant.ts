@@ -29,6 +29,7 @@ export function assistantCore(
   connect: () => Promise<AssistantPort>,
   names: () => Record<string, string> = () => ({}),
   descriptions: () => Record<string, string> = () => ({}),
+  bind: (port: AssistantPort) => AssistantPort = port => port,
 ) {
   const store = assistantStore(root);
   const windows = assistantWindows(store);
@@ -482,7 +483,7 @@ export function assistantCore(
     return { ...port, windows, activity };
   };
   const discussion = async (raw: DiscussionAction, v2: boolean) => {
-    const port = await connect();
+    const port = bind(await ready());
     const result = await discuss(raw, store, goals, port, scopes(), names(), v2,
       (message, evidence, preview) => accept(message, v2, evidence, preview));
     changed();
@@ -497,11 +498,11 @@ export function assistantCore(
       job.run && job.run === input.run && scopes().includes(job.scope) && !job.archived && !job.cancelled &&
       !job.stopping && !job.cleanup && !job.replacedBy && !job.discussion?.handedOff && !['queued','sending','unknown'].includes(job.phase),
       '原任务或轮次已变化，未发送。', 409);
-    const port = await connect();
+    const port = bind(await ready());
     const selected = (await port.catalog()).models.find(m => m.modelId === input.model && m.accountId === input.account && m.accountIdentity === input.identity);
     requireThat(selected && typeof input.connection === 'string' && input.connection, '请先选择可用的模型来源。', 409);
     const binding = await turnBinding(port, {model:selected.id, identity:selected.accountIdentity, connection:input.connection,
-      serviceTier:input.tier, effort:input.effort}, input.text, true);
+      serviceTier:input.tier, effort:input.effort}, input.text, true, scopes());
     const current = store.get(job.id);
     requireThat(current.run === job.run && current.request === job.request && current.conversation === job.conversation &&
       current.scope === job.scope && current.lastSequence === job.lastSequence && !current.archived && !current.stopping &&

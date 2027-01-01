@@ -366,3 +366,29 @@ test('冷启动超过五秒仍只建一次原生线程，尚未开轮的追加�
   assert.equal(f.calls.filter(([name]) => name === 'thread/start').length, 1);
   assert.equal(f.calls.filter(([name]) => name === 'turn/start').length, 2);
 });
+
+test('同线程图片与检索增量，缺少对应完成记录时恢复完整输入', async t => {
+  const f = fixture();
+  t.after(() => f.sessions.close());
+  const current = 'f'.repeat(64);
+  const header = 'rules\n\n';
+  const images = ['data:image/png;base64,AAAA'];
+  const turn = {key:'answer',model:'model',identity:'self',images,signal:new AbortController().signal};
+  const first = f.sessions.generate({...turn,run:'one',prompt:header+'question',stablePrefix:header.length,replay:{current}});
+  await tick();
+  f.finish();
+  await first;
+  const full = 'rules and question\n\n';
+  const replay = {current,append:full.length,repeatImages:true};
+  const prompt = full+'facts';
+  const second = f.sessions.generate({...turn,run:'two',prompt,stablePrefix:0,replay});
+  await tick();
+  f.finish();
+  await second;
+  const [a,b] = f.calls.filter(([method])=>method==='turn/start').map(([,args])=>args);
+  assert.equal(a.threadId,b.threadId);
+  assert.deepEqual(a.input[1],{type:'image',url:images[0]});
+  assert.deepEqual(b.input,[{type:'text',text:'facts'}]);
+  assert.equal(turnSnapshot(prompt,0,undefined,replay).prompt,prompt);
+  assert.equal(turnSnapshot(prompt,0,{blocks:[],policy:0,turns:1,completed:'x'},replay).prompt,prompt);
+});

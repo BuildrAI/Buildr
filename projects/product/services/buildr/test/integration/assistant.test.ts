@@ -131,7 +131,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
   const port: any = {
     get subscribe() { return controls.subscribe; },
     conversations: c,
-    connections: { list: async () => ({ connections: controls.connections ?? [] }) },
+    connections: { list: async () => ({ connections: controls.connections ?? [{id:'codex',enabled:true,configPath:'fixture',capabilities:{text:true}}] }) },
     catalog: async () => ({
       models: [
         {
@@ -150,7 +150,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       ],
     }),
     async generate({ agentId, harnessId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier, reasoningEffort, onUsage }: any) {
-      if (conversationId.startsWith('turn-model:')) {
+      if (conversationId.startsWith('assistant:decision:') && prompt.startsWith('仅识别用户是否明确指定')) {
         controls.turnPrompts?.push(prompt);
         return JSON.stringify({useModel:controls.turnModel ?? null});
       }
@@ -2147,7 +2147,8 @@ test('参考与执行空间不同：双角色共享候选，只有实际任务�
   assert.equal(prompts.length,3);
   for (const prompt of prompts.slice(1)) {
     const ctx = JSON.parse(prompt.split('\n').at(-1)!);
-    assert.deepEqual(ctx.workspaceNames, controls.names);
+    const snapshot = ctx.lookupResults ? JSON.parse(prompt.split('\n\n').at(-2)!.split('\n').at(-1)!) : ctx;
+    assert.deepEqual(snapshot.workspaceNames, controls.names);
     assert.ok(prompt.includes(goal.id));
     assert.match(prompt, /参考、对比/);
   }

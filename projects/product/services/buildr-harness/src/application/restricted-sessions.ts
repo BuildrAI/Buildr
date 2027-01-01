@@ -54,7 +54,7 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
             restrictedGeneration: true,
             baseUrl: lease.baseUrl,
             apiKey: lease.apiKey,
-            models: [{ ...lease.offering, id: lease.model, tools: false, vision: false, isDefault: true }],
+            models: [{ ...lease.offering, id: lease.model, tools: false, vision: !!lease.offering.images, isDefault: true }],
           });
           session = { runtime, identity: lease.identity, model: lease.model };
           sessions.set(key, session);

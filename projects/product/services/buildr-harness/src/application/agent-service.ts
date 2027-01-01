@@ -332,6 +332,23 @@ export function createAgentService(options: AgentServiceOptions) {
         if (c.id !== request.agentId || !c.enabled || c.sendGate?.state === 'paused' || !c.capabilities.text)
           throw new AgentServiceError('agent_model_harness_unavailable','所选 Harness 不可用，请重新选择。',409);
       }
+      function checkedImages(enabled: boolean, caps: { images: boolean; maxImageBytes?: number }) {
+        const urls = request.imageDataUrls ?? (request.imageDataUrl === undefined ? [] : [request.imageDataUrl]);
+        if (!Array.isArray(urls) || urls.length > 9 || (request.imageDataUrls && request.imageDataUrl !== undefined) ||
+            (urls.length && (!enabled || !caps.images)))
+          throw new AgentServiceError('model_image_invalid','当前模型或连接不支持所选图片，未发送。',409);
+        let total = 0;
+        return urls.map(url => {
+          const match = typeof url === 'string' && (total += url.length) <= 32 * 1024 * 1024 &&
+            /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(url);
+          if (!match) throw new AgentServiceError('model_image_invalid','图片格式或大小不符合要求。',400);
+          const mimeType = match[1]!, data = match[2]!;
+          const bytes = imageBytes({mimeType,bytes:Buffer.from(data,'base64')});
+          if (bytes.length > (caps.maxImageBytes ?? 8*1024*1024) || bytes.toString('base64') !== data)
+            throw new AgentServiceError('model_image_invalid','图片过大或编码无效。',400);
+          return {type:'image' as const,mimeType,data};
+        });
+      }
       if (restricted) {
         const { instance, role, steerRun, visibility } = restricted;
         if (repository.retired(instance)) throw new AgentServiceError('agent_instance_deleted','助手已删除。',409);
@@ -345,8 +362,9 @@ export function createAgentService(options: AgentServiceOptions) {
             !uuid.test(instance) || !uuid.test(request.runId) || !['answer','decision'].includes(role) ||
             request.conversationId !== `assistant:${role}:${request.runId}` ||
             steerRun !== undefined && !uuid.test(steerRun) ||
-            request.imageDataUrl || request.imageDataUrls || typeof request.prompt !== 'string')
+            typeof request.prompt !== 'string')
           throw new AgentServiceError('agent_session_invalid','受限会话身份或内容无法核实。',409);
+        const images = checkedImages(!!model.images && !!support.images && !steerRun, connections.get(harnessId).capabilities);
         const tier = request.serviceTier ?? model.defaultServiceTier;
         const selected = model.serviceTiers?.find(t => t.id === tier);
         if (tier && !selected || request.reasoningEffort && !(selected?.reasoningEfforts ?? model.reasoningEfforts)?.some(e=>e.id===request.reasoningEffort))
@@ -366,6 +384,7 @@ export function createAgentService(options: AgentServiceOptions) {
             let sessionCache: import('../domain/cache-usage.ts').SessionCache | null = null;
             let nativeReusedBytes: number | undefined;
             const text = await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
+              ...(images.length && {images: images.map(i => `data:${i.mimeType};base64,${i.data}`)}),
               effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun, timings,
               extendedDecision: role === 'decision' && !steerRun && !!visibility && restricted.extendedDecision === true,
               keepWarm: !!visibility && restricted.keepWarm === true,
@@ -396,22 +415,7 @@ export function createAgentService(options: AgentServiceOptions) {
           throw new AgentServiceError('agent_model_harness_unavailable','请核对原生账号、模型和推理档位。',409);
         if (typeof request.prompt !== 'string' || Buffer.byteLength(request.prompt) > generationInputBytes(model))
           throw new AgentServiceError('agent_prompt_budget', '请求超过本地模型输入预算，未发送。', 409);
-        const urls = request.imageDataUrls ?? (request.imageDataUrl === undefined ? [] : [request.imageDataUrl]);
-        const caps = connections.get(harnessId).capabilities;
-        if (!Array.isArray(urls) || urls.length > 9 || (request.imageDataUrls && request.imageDataUrl !== undefined) ||
-            (urls.length && (!model.images || !caps.images)))
-          throw new AgentServiceError('model_image_invalid','当前模型或连接不支持所选图片，未发送。',409);
-        let total = 0;
-        const images = urls.map(url => {
-          const match = typeof url === 'string' && (total += url.length) <= 32 * 1024 * 1024 &&
-            /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(url);
-          if (!match) throw new AgentServiceError('model_image_invalid','图片格式或大小不符合要求。',400);
-          const mimeType = match[1]!, data = match[2]!;
-          const bytes = imageBytes({mimeType,bytes:Buffer.from(data,'base64')});
-          if (bytes.length > (caps.maxImageBytes ?? 8*1024*1024) || bytes.toString('base64') !== data)
-            throw new AgentServiceError('model_image_invalid','图片过大或编码无效。',400);
-          return {type:'image' as const,mimeType,data};
-        });
+        const images = checkedImages(!!model.images, connections.get(harnessId).capabilities);
         return connections.useProgram(harnessId, async () => {
           const runtime = await connections.runtime(harnessId,undefined,true);
           if (!runtime.generateIsolatedText) throw new AgentServiceError('agent_model_harness_unavailable','此连接无法生成独立答复。',409);

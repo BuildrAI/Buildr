@@ -562,7 +562,7 @@ test('没有上下文的继续：已问过归属时不再补系统通知',async 
 });
 
 for (const mode of ['chat', 'auto'] as const) {
-  test(`V2 附件独立隔离，旧预览字段不改变普通输入的线程：${mode}`, async (t) => {
+  test(`V2 同范围附件复用原生会话，旧预览字段不改变普通输入的线程：${mode}`, async (t) => {
     const { root } = setup(t);
     const scope = randomUUID();
     const pick = { model: 'a::m', identity: 'identity', connection: 'runtime' };
@@ -618,7 +618,7 @@ for (const mode of ['chat', 'auto'] as const) {
       assert.equal(turns[4]!.visibility, turns[0]!.visibility);
       assert.doesNotMatch(turns[5]!.prompt, /仅本条附件原文|一次性阅读正文/);
       assert.equal(turns[0]!.visibility, turns[5]!.visibility);
-      assert.equal(new Set(turns.map(r => r.visibility)).size, 4);
+      assert.equal(new Set(turns.map(r => r.visibility)).size, 1);
     }
     for (const text of ['仅网关统计','缺少全部用量']) {
       await send({text});
@@ -752,6 +752,20 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writ
   const input = {...message('核对菜单，不修改。'), mode:'auto' as const, routing:'task' as const, assistant:pick, executor:pick};
   return {app, store, goals, pick, input, scope, scopes, calls, stages, routing, port, root};
 }
+
+test('同一助手由聊天切换到任务并引用用户消息，复用答复线程且不传递旧授权', async t => {
+  const f = decisionFixture(t);
+  const first = {...f.input,mode:'chat' as const};
+  f.app.accept(first);
+  await f.app.step();
+  f.app.accept({...first,id:randomUUID(),replyTo:first.id});
+  await f.app.step();
+  f.app.accept({...f.input,id:randomUUID()});
+  await f.app.step();
+  const answers = f.stages.filter(r=>r.restricted?.role==='answer');
+  assert.equal(answers.length,3);
+  assert.ok(answers.every(r=>r.restricted?.keepWarm && r.restricted.visibility===answers[0]!.restricted?.visibility));
+});
 
 test('引用设计答复说那就取消吧：决策前主聊已答复，按设计修改排队而非停止', async t => {
   const {app, store, input, scope, calls, port} = decisionFixture(t);
@@ -1674,6 +1688,11 @@ for (const mode of ['ok','repeat','external','mixed']) test(`决策有界只读�
   if(mode==='ok') assert.equal(f.app.view().messages.at(-1)?.text,'当前结果未显示该交付。');
   if (count === 2) {
     const data = JSON.parse(f.calls.at(-1)!.prompt.split('\n').at(-1)!);
+    const [first, second] = f.calls.filter(c=>c.restricted?.role==='decision');
+    assert.ok(second?.restricted?.keepWarm);
+    assert.equal(second.restricted.visibility,first?.restricted?.visibility);
+    assert.equal(second.restricted.replay?.current,first?.restricted?.replay?.current);
+    assert.ok(second.restricted.replay?.append);
     assert.equal(data.lookupResults[0].results[0].id,f.scope);
     assert.deepEqual(data.lookupResults[1].results,[]);
   }
@@ -2169,11 +2188,14 @@ test('复核只读本轮回执点选的资料，拒绝越界与链接，不重�
   f.port.generate = async request => {
     const data = JSON.parse(request.prompt.split('\n').at(-1)!);
     assert.doesNotMatch(request.prompt,/无关资料/);
-    assert.equal(data.tasks[0].receipt.assignment,undefined);
+    assert.ok(request.restricted?.keepWarm);
     if (++calls === 1) {
+      assert.equal(data.tasks[0].receipt.assignment,undefined);
       assert.doesNotMatch(request.prompt,/本项原始证据/);
       return JSON.stringify({readArtifact:{task:r.job.id,index:0}});
     }
+    assert.equal(data.tasks,undefined);
+    assert.ok(request.restricted?.replay?.append);
     assert.equal(data.artifact.text,'本项原始证据');
     return JSON.stringify({verdict:'deliver',summary:'已核对',retention:'keep',publish:'result'});
   };

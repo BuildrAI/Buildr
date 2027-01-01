@@ -235,6 +235,20 @@ export function choice(models: CatalogModel[], pick: Selection, chat = false) {
     );
   return selected;
 }
+// Older selections and scheduled checks store a model and account only.
+// Resolve a native route only if that exact provider has one eligible owner.
+export async function assistantRoute(port: AssistantPort, model: CatalogModel, pick: Selection, images: boolean, session: boolean) {
+  const connections = pick.connection || session ? (await port.connections.list()).connections : [];
+  const policy = generationPolicy(model, connections);
+  const options = {images, session};
+  let connection = pick.connection;
+  if (session && !connection) {
+    const native = policy.routes.filter(c => policy.resolve(c.id,options).mode === 'restricted');
+    if (native.length === 1) connection = native[0]!.id;
+  }
+  return {connection, ...policy.resolve(connection, options)};
+}
+
 export async function generate(
   port: AssistantPort,
   model: CatalogModel,
@@ -244,22 +258,20 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; lookup?:boolean; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
+  thread?: { recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; lookup?:boolean; append?: number; checkpointId?:string; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
     '推理强度已不可用，请重新选择。', 409);
-  const connections = pick.connection ? (await port.connections.list()).connections : [];
-  const route = generationPolicy(model, connections).resolve(pick.connection, {
-    images: !!imageDataUrls?.length, session: !!port.instance && role !== 'check',
-  });
+  const route = await assistantRoute(port, model, pick, !!imageDataUrls?.length, !!port.instance && role !== 'check');
   requireThat(!route.reason, route.reason ?? '', 409);
-  port.onSteerSupport?.(route.steer, modelBudget(model));
+  port.onSteerSupport?.(route.steer && !thread?.lookup && !imageDataUrls?.length, modelBudget(model));
   const prompt = typeof compose === 'string' ? compose : compose(route.mode === 'restricted');
   const runId = crypto.randomUUID();
   const recovery = thread?.incremental && thread.keepWarm && thread.recovery;
   const stamp = (id: string) => createHash('sha256').update(id).digest('hex');
-  const replay = recovery && recovery.current.length === 1 ? {current:stamp(recovery.current[0]!.id)} : undefined;
+  const checkpoint = thread?.checkpointId ?? (recovery && recovery.current.length === 1 ? recovery.current[0]!.id : undefined);
+  const replay = checkpoint ? {current:stamp(checkpoint), ...(thread?.append && {append:thread.append, repeatImages:thread.lookup})} : undefined;
   const rows = recovery && recovery.recent as {id:string;role:string}[];
   const start = prompt.indexOf('\n\n{"recent":');
   if (replay && rows && start >= 0 && rows.length === 2 && rows[0]?.role === 'user' &&
@@ -295,7 +307,7 @@ export async function generate(
           ...(replay ? {replay} : {}),
           // A self-contained receipt routing/confirmation turn carries no
           // reusable policy and must not displace the last planning header.
-          ...(thread?.incremental ? { stablePrefix: metric === 'decision' && thread.receipt
+          ...(thread?.incremental ? { stablePrefix: thread.append || (metric === 'decision' && thread.receipt)
             ? 0 : prompt.lastIndexOf('\n\n') + 2 } : {}),
         } } : {}),
     onUsage: (value) => {
@@ -305,8 +317,8 @@ export async function generate(
     accountId: model.accountId,
     expectedIdentity: pick.identity,
     modelId: model.modelId,
-    agentId: pick.connection ?? 'buildr-assistant',
-    ...(pick.connection ? {harnessId: pick.connection} : {}),
+    agentId: route.connection ?? 'buildr-assistant',
+    ...(route.connection ? {harnessId: route.connection} : {}),
     conversationId: `assistant:${role}:${runId}`,
     ...(key ? { promptCacheKey: key } : {}),
     runId,

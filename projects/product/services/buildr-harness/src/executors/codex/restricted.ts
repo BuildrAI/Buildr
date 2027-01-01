@@ -169,7 +169,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
           threadId: s.id,
           clientUserMessageId: run,
           model,
-          input: [{ type: 'text', text: snapshot.prompt }],
+          input: [{ type: 'text', text: snapshot.prompt }, ...(snapshot.omitImages ? [] : input.images ?? []).map(url => ({ type: 'image', url }))],
           approvalPolicy: 'never',
           sandboxPolicy: policy,
           effort: input.effort ?? null,
