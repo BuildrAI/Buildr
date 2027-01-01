@@ -279,7 +279,7 @@ export function assistantCore(
           readOnlyRun,
           goalSummary,
           reviewError, rejectedReview, rejectedCount, reviewCheckpoint, replyRecovery, pendingReply, reviewRetryRun,
-          reviewBasis,
+          reviewBasis, actions,
           archivePlan,
           taskDelivery, desktopWake, signalWake,
           lastReport,
@@ -329,7 +329,7 @@ export function assistantCore(
       const detail = (job.discussion ? '已恢复深度讨论。' : '用户已恢复原会话，等待新要求。') + (restored.nativeArchiveNotice ?? '');
       store.save({...job, revision:restored.revision, goalRevision:goal.revision, archived:false, sealed:false,
         cleanup:undefined, cancelled:false, paused:false, phase:'restored', checkedRun:job.run, closeout:undefined, closedRevision:undefined,
-        priorRequest:undefined, lifecycle:undefined, idleReview:false, attempts:0, failures:0, closings:0, detail}, detail);
+        priorRequest:undefined, lifecycle:undefined, idleReview:false, attempts:0, actions:undefined, failures:0, closings:0, detail}, detail);
     } catch (error) {
       await c.update(job.scope, v.id, {expectedRevision:restored.revision, archived:true, hidden:true});
       throw error;

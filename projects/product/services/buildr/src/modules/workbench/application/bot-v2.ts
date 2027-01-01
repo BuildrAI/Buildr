@@ -405,6 +405,9 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           ...j,
           goalRevision: goal.revision,
           recheckRun: j.run,
+          // Only a host-observed change begins a new budget for its owner.
+          // Ordinary receipt review, manual rechecks and restarts do not.
+          actions: j.id === evidence.job.id ? undefined : j.actions,
           signalWake: (() => {
             const watch = j.reviewBlocked?.resumeCondition?.watches?.find(w => w.kind === 'signal');
             if (!watch || watch.scope !== j.scope || !j.run || j.reviewBlocked?.run !== j.run) return;

@@ -1,3 +1,4 @@
+import { resourceCurrent } from './assistant-autonomy.ts';
 import { observeQuestions } from '../domain/task-question.ts';
 import { checkBinding, runModel } from './assistant-model.ts';
 import { discussionTitle } from './assistant-discussion.ts';
@@ -155,6 +156,7 @@ async function reconcile(host: Host, job: Job) {
 }
 function reviewChange(host: Host, job: Job, roster?: Map<string, Job>): Job['reviewIssue'] {
   const basis = job.reviewBasis;
+  if (!resourceCurrent(host.goals, job.scope, basis?.resource)) return {reason: '依赖的资源已变化，重新核对当前条件。'};
   const repair = basis?.repair;
   if (repair) {
     const owner = repair.owner === job.id ? job : host.store.get(repair.owner);

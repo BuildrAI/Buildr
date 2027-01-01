@@ -196,8 +196,15 @@ export type Job = {
   reviewBlockedRun?: string;
   reviewBlocked?: ReviewBlockedOutcome;
   reviewIssue?: { message?: string; reason: string };
+  // Private, bounded trace of one automatic work chain. Legacy jobs start empty.
+  actions?: {
+    key: string; basis: string; task: string; run?: string; scope: string;
+    action: string; brief: string; reason: string;
+  }[];
   // Only valid for the queued action or the unrecorded delivery it accompanies.
   reviewBasis?: {
+    resource?: {kind:'desktop';generation:string} | {kind:'signal';key:string};
+    priorActions?: Job['actions'];
     covered: string[];
     // One pending follow only. Never used by delivery, archive or another task.
     repair?: { message: string; owner: string; task: string; request: string };
@@ -305,6 +312,11 @@ export function reconsider(job: Job, issue: NonNullable<Job['reviewIssue']>) {
   job.assignment = job.priorAssignment;
   job.sources = job.priorSources ?? job.sources;
   job.attempts = job.reviewBasis.attempts;
+  job.actions = job.reviewBasis.priorActions;
+  // A rejected send cannot turn an event-bound check into an unrestricted retry.
+  const resource = job.reviewBasis.resource;
+  if (resource?.kind === 'signal') job.signalWake = { run: job.run, key: resource.key };
+  if (resource?.kind === 'desktop') job.desktopWake = { run: job.run, generation: resource.generation };
   job.priorRequest = job.priorAssignment = job.priorSources = undefined;
   job.lifecycle = job.reviewBasis = undefined;
   job.phase = 'checking';

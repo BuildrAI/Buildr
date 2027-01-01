@@ -368,9 +368,9 @@ test('助手界面：一个目标并行修改和只读评估，建议先报，�
   // The model is external. Check the actual decision instructions independently of the replayed actions.
   const checkPlan = (prompt: string) => {
     assert.match(prompt, /内部分析随实施.*调查结论.*专业判断.*设计建议.*独立成果/);
-    assert.match(prompt, /无真实前置依赖.*优先.*actions.*实施.*只读.*review.*并行/);
-    assert.match(prompt, /提前反馈.*用户等待/);
-    assert.match(prompt, /共享主题、页面、截图不足以合办.*修改冲突.*有依赖.*顺序执行/);
+    assert.match(prompt, /依赖.*自主选择合办、并行或接续/);
+    assert.match(prompt, /用户指定的独立验证必须另派/);
+    assert.doesNotMatch(prompt, /优先分两项/);
     assert.doesNotMatch(prompt, /独立耗时宜并行|紧密相关的工作合办/);
   };
   controls.actions = [edit, assess];
@@ -592,7 +592,7 @@ test('审批仅允许原卡片，等待不扣次数，过期不答复', async (t
   await assert.rejects(app.control(reply), /已变化/);
   assert.equal(calls.length, 2);
 });
-test('目标跟进最多自动补办两次，用户验收状态不由交付推断', async (t) => {
+test('目标跟进阻止相同依据下重复补办，用户验收状态不由交付推断', async (t) => {
   const { app, input, steps, calls, controls, views, goals } = fixture(t);
   controls.verdict = 'follow';
   app.accept(input());
@@ -602,8 +602,8 @@ test('目标跟进最多自动补办两次，用户验收状态不由交付推�
   view.revision = randomUUID();
   await steps(14);
   const job = app.view().jobs[0];
-  assert.equal(calls.length, 3);
-  assert.deepEqual(calls.map(call => call.permissionMode), ['full-access', 'full-access', 'full-access']);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map(call => call.permissionMode), ['full-access', 'full-access']);
   assert.match(calls[0]!.text, /加载该工作空间的规则、技能等上下文，起始目录不是文件操作边界/);
   assert.match(calls[0]!.text, /其他工作空间的查看、调查、分析、总结或修改必须分别交给对应现场任务/);
   assert.doesNotMatch(calls[0]!.text, /仅在当前工作空间|仅做本空间|仅限当前空间/);
@@ -611,9 +611,9 @@ test('目标跟进最多自动补办两次，用户验收状态不由交付推�
     assert.doesNotMatch(call.text, /加载该工作空间的规则、技能等上下文/);
     assert.doesNotMatch(call.text, /仅在当前工作空间|仅做本空间|仅限当前空间/);
   }
-  assert.equal(job.attempts, 2);
+  assert.equal(job.attempts, 1);
   assert.equal(goals.read(job.goal).status, 'active');
-  assert.match(job.detail!, /两次自动补办/);
+  assert.match(job.detail!, /相同证据/);
 });
 for (const mode of ['default', undefined]) {
   test(`已有任务续办保留明确权限，缺失使用完全访问：${mode ?? '旧记录'}`, async (t) => {
@@ -622,6 +622,12 @@ for (const mode of ['default', undefined]) {
     app.accept(input());
     await steps(2);
     const view = [...views.values()][0];
+    // Distinct follow-ups exercise permission inheritance through both sends.
+    let turn = 0;
+    controls.onReview = () => {
+      turn++;
+      controls.review = turn <= 2 ? {brief:'补查第'+turn+'项'} : {verdict:'wait'};
+    };
     view.run.permissionMode = mode;
     view.run.status = 'completed';
     view.revision = randomUUID();
@@ -1584,7 +1590,7 @@ test('等待审批不挡补办；原轮只反馈一次，最后按全体证据�
   assert.equal(last.tasks[0].feedback, '完成补查');
   assert.equal(last.tasks[0].receipt.run, view(0).run.id);
   assert.equal(last.tasks[1].receipt.run, jobs[1].run);
-  assert.equal(last.tasks[1].remaining, 2);
+  assert.equal(last.tasks[1].remaining, last.tasks[0].remaining + 1);
   assert.equal(goal().progress, '联合核对通过');
   assert.equal(goal().attention?.kind, 'acceptance');
   for (const text of ['完成补查', '联合核对通过']) assert.equal(app.view().messages.filter((m) => m.text === text).length, 1);
@@ -6581,4 +6587,29 @@ test('跨任务 129 条历史回报保留较早唯一记录，普通列表与目
     assert.equal(rows.at(-1)?.task,'first');
     assert.equal(rows[0]?.run,'128');
   }
+});
+
+test('不同补办路径能超过两次，重启后同一依据不重放，改写措辞也受成本保护', async t => {
+  const {app,open,input,steps,controls,calls,views,root}=fixture(t);
+  controls.verdict='follow';
+  let n=0;
+  controls.onReview=()=>{controls.review={brief:'补查第'+(++n)+'项'};};
+  app.accept(input());
+  await steps(2);
+  const v=[...views.values()][0];
+  v.run.status='completed';
+  v.revision=randomUUID();
+  await steps(9);
+  assert.equal(calls.length,4);
+  app.stop();
+  const reopened=open();
+  t.after(()=>reopened.stop());
+  for(let i=0;i<40;i++)await reopened.step();
+  const job=assistantStore(()=>root,'execution').jobs()[0]!;
+  assert.equal(calls.length,9);
+  assert.equal(job.phase,'blocked');
+  assert.equal(job.actions?.length,8);
+  assert.equal(job.actions?.[2]?.brief,'补查第3项');
+  assert.ok(job.reviewBlocked?.resumeCondition);
+  assert.match(job.detail!,/预算已用完/);
 });

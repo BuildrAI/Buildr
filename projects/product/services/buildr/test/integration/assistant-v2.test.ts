@@ -3101,7 +3101,7 @@ test(`只读评估触发重审，桌面缺口回到单项已结算的实施任�
   assert.equal(next.phase,'queued',next.detail);
   assert.equal(next.attempts,2);
   assert.equal(next.desktopWake,undefined);
-  assert.match(next.prompt,/仅只读补验新版桌面/);
+  assert.match(next.prompt,/仅只读补验已就绪资源/);
   assert.equal(f.store.get(advice.job.id).phase,'delivered');
 });
 
@@ -3110,6 +3110,8 @@ for (const withdrawn of [false,true]) test(`资源就绪只唤醒原任务读验
   let ready=false;
   f.goals.reviewSignals=()=>[{key:'sample',label:'样本可用',ready}];
   r.job.attempts=2;
+  r.job.actions=Array.from({length:8},(_,i)=>({key:String(i),basis:'old',task:r.job.id,run:r.job.run,
+    scope:f.scope,action:'follow',brief:'原路径',reason:'缺少样本'}));
   assert.ok(r.collect([],true));
   f.port.conversations={read:async()=>r.view} as unknown as AssistantPort['conversations'];
   f.port.generate=async({prompt})=>{
@@ -3133,5 +3135,73 @@ for (const withdrawn of [false,true]) test(`资源就绪只唤醒原任务读验
   assert.equal(next.phase,withdrawn?'blocked':'queued',next.detail);
   assert.equal(next.attempts,2);
   assert.equal(next.signalWake,undefined);
+  assert.equal(next.actions?.length,withdrawn?undefined:1);
   if(!withdrawn) assert.match(next.prompt,/仅只读补验/);
+});
+
+for (const behavior of ['advance','readonly','unsafe','unknown','no-gap','approval','override'] as const)
+  test(`复核建议等待，决策按原授权重新安排：${behavior}`, async t => {
+    const f = decisionFixture(t), r = receiptFor(f);
+    r.job.review = behavior === 'readonly';
+    r.job.attempts = 2; // persisted before the action history was introduced
+    assert.ok(r.collect([],true));
+    f.port.conversations = { read:async()=>r.view } as unknown as AssistantPort['conversations'];
+    f.port.generate = async () => JSON.stringify({verdict:'wait', summary:'当前条件不足', task:r.job.id,
+      missingRequired:['核实实际尺寸'], needsUser:behavior === 'approval', blockedKind:'verification'});
+    f.routing.confirm = JSON.stringify({
+      verdict:behavior === 'override' ? 'deliver' : 'follow', task:behavior === 'unknown' ? randomUUID() : r.job.id,
+      summary:'仍有未核实的尺寸要求', safe:behavior !== 'unsafe', brief:'核实尺寸，保留原成果',
+      missingRequired:['核实实际尺寸'],coverage:[{key:'expected',status:behavior === 'no-gap' ? 'met':'open',basis:'缺少尺寸'}],
+    });
+    await f.app.step();
+    const job = f.store.get(r.job.id);
+    assert.equal(f.goals.read(r.goal.id).delivery,undefined);
+    assert.equal(job.run,r.job.run);
+    if (behavior === 'advance' || behavior === 'readonly') {
+      assert.equal(job.phase,'queued',job.detail);
+      assert.equal(job.attempts,3);
+      assert.equal(job.actions?.[0]?.run,r.job.run);
+      assert.equal(job.actions?.[0]?.reason,'仍有未核实的尺寸要求');
+      assert.equal(job.review,r.job.review);
+      assert.equal(Object.hasOwn(f.app.view().jobs[0]!,'actions'),false);
+      if (job.review) assert.match(job.prompt,/只读，不修改/);
+      assert.doesNotMatch(job.prompt,/隔离样本|可编辑计划/);
+      assert.equal(f.stages.filter(x=>x.prompt.includes('"source":"goal_review"')).length,1);
+    } else {
+      assert.notEqual(job.phase,'queued');
+      assert.equal(job.request,r.job.request);
+      assert.equal(job.actions,undefined);
+    }
+  });
+
+test('资源重评排队后条件撤回，重启也不能越过派发前检查',async t=>{
+  const f=decisionFixture(t),r=receiptFor(f);
+  r.job.recheckRun=r.job.run;
+  r.job.signalWake={run:r.job.run!,key:'local'};
+  let ready=true, sends=0;
+  f.goals.reviewSignals=()=>[{key:'local',label:'本地依赖',ready}];
+  assert.ok(r.collect([],true));
+  f.port.conversations={read:async()=>r.view,send:async()=>{sends++;throw Error('stale')}} as unknown as AssistantPort['conversations'];
+  f.port.generate=async()=>JSON.stringify({verdict:'follow',summary:'缺实测',brief:'补齐实测',safe:true,task:r.job.id,
+    authorizedCheck:true, missingRequired:['实测'],coverage:[{key:'expected',status:'open',basis:'缺实测'}]});
+  await f.app.step();
+  const queued=f.store.get(r.job.id);
+  assert.equal(queued.phase,'queued',queued.detail);
+  assert.equal(queued.reviewBasis?.resource?.kind,'signal');
+  ready=false;
+  f.app.stop();
+  const reboot=createBotV2(randomUUID(),()=>f.root,f.goals,()=>[f.scope],async()=>f.port,()=>({[f.scope]:'空间0'}));
+  t.after(()=>reboot.stop());
+  await reboot.step();
+  const after=f.store.get(r.job.id);
+  assert.equal(sends,0);
+  assert.equal(after.request,r.job.request);
+  assert.equal(after.actions,undefined);
+  assert.equal(after.phase,'checking');
+  assert.match(after.detail!,/资源已变化/);
+  assert.deepEqual(after.signalWake,{run:r.job.run,key:'local'});
+  await reboot.step();
+  assert.equal(sends,0);
+  assert.equal(f.store.get(r.job.id).phase,'blocked');
+  assert.equal(f.store.get(r.job.id).actions,undefined);
 });
