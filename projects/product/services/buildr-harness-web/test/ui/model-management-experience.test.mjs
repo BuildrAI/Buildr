@@ -3,6 +3,7 @@ import test from 'node:test';
 import { modelRoutes } from '../../src/lib/model-routes.ts';
 import { evaluateProviderStatus, hasUsableModel, providerSubtitle } from '../../src/features/agent-conversations/provider-status.ts';
 import { LOCAL_MODEL_PRESETS, ONBOARDING_CATEGORIES } from '../../src/features/agent-conversations/provider-presets.ts';
+import { modelSourceViews } from '../../src/features/agent-conversations/account-model-view.ts';
 
 const codex = { id: 'codex', label: 'Codex', enabled: true, configPath: '/x', status: 'ready', capabilities: { text: true }, modelPolicy: { gateway: { protocol: 'responses' } } };
 const claude = { id: 'claude-code', label: 'Claude Code', enabled: true, configPath: '/x', status: 'ready', capabilities: { text: true }, modelPolicy: { gateway: { protocol: 'anthropic-messages' } } };
@@ -92,4 +93,19 @@ test('onboarding categories and local model presets cover required options', () 
     assert.equal(preset.useApiKey, false);
     assert.match(preset.baseUrl, /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
   }
+});
+
+test('modelSourceViews never labels unauthenticated or expired accounts as 已登录', () => {
+  const rows = modelSourceViews([
+    { id: 'native-qoder', identity: 'qoder', provider: 'native-qoder', connectionId: 'qoder', label: 'Qoder', revision: 'r1', enabled: true, status: 'not-authenticated', models: [] },
+    { id: 'native-qoder-cn', identity: 'qoder-cn', provider: 'native-qoder-cn', connectionId: 'qoder-cn', label: 'Qoder CN', revision: 'r1', enabled: true, status: 'expired', models: [] },
+    { id: 'native-codex', identity: 'codex', provider: 'native-codex', connectionId: 'codex', label: 'ChatGPT', revision: 'r1', enabled: true, status: 'ready', models: [] },
+  ], []);
+  const qoder = rows.find(r => r.id === 'native-qoder');
+  const qoderCn = rows.find(r => r.id === 'native-qoder-cn');
+  const codexRow = rows.find(r => r.id === 'native-codex');
+  assert.equal(qoder.planLabel, '—');
+  assert.notEqual(providerSubtitle(qoder), '已登录');
+  assert.equal(qoderCn.planLabel, '—');
+  assert.equal(codexRow.planLabel, '已登录');
 });

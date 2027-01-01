@@ -370,15 +370,21 @@ export function ModelsOverview({
                   </span>
                 </Tooltip>
               ) : info.readyExecutors.length === 0 ? (
-                <Button
-                  type="link"
-                  size="small"
-                  icon={<DownloadOutlined />}
-                  disabled={disabled}
-                  onClick={() => onPrepareExecutor?.(info.compatibleExecutors[0]?.id ?? 'codex')}
-                >
-                  安装执行器
-                </Button>
+                info.actionKind === 'install-executor' ? (
+                  <Tooltip title={info.detail || '请先安装兼容执行器后使用。'}>
+                    <span className="model-executor-fixed">缺少兼容执行器</span>
+                  </Tooltip>
+                ) : (
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<DownloadOutlined />}
+                    disabled={disabled}
+                    onClick={() => onPrepareExecutor?.(info.compatibleExecutors[0]?.id ?? 'codex')}
+                  >
+                    安装执行器
+                  </Button>
+                )
               ) : onProviderExecutor ? (
                 <Select
                   size="small"
