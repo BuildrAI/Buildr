@@ -244,9 +244,12 @@
   gap: 8px;
 }
 .bot-task-heading > .ant-btn { flex: none; }
-.bot-task-heading .bot-task-name { flex: 1 1 0; overflow: hidden; }
+.bot-task-heading .bot-task-name { flex: 0 1 auto; overflow: hidden; }
+.bot-heading-space { flex: 1; }
+.bot-task-heading .bot-task-state[data-tone="quiet"] { background: transparent; color: var(--soft-muted); }
+.bot-task-heading .bot-task-state[data-tone="attention"] { background: #ffedcb; color: #803900; font-weight: 600; }
 .bot-task-heading .bot-task-goal {
-  margin-left: auto;
+  margin-left: -5px;
   flex: none;
   justify-content: center;
   width: 28px;
@@ -264,7 +267,8 @@
 .bot-task-recheck { display: inline-flex; flex: none; white-space: nowrap; }
 .bot-task-recheck:empty { display: none; }
 @container task-heading (max-width: 280px) {
-  .bot-task-heading .bot-task-state { max-width: 20%; }
+  .bot-task-heading .bot-task-state { max-width: 20%; padding-inline: 2px; }
+  .bot-task-heading > * { margin-inline: -3px; }
 }
 /* Conversation headers size their other buttons for icons only. */
 .bot-task-heading .bot-task-recheck .ant-btn {

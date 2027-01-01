@@ -82,7 +82,7 @@ import {
   readAssistantViewState,
   reconcileRestoredTaskSelection,
   writeAssistantViewState,
-  type AssistantViewState,
+  type AssistantViewState, type TaskOrigin, currentOrigin, leaveTask,
   type AssistantWorkbenchTab,
 } from './assistant-view-state';
 import {
@@ -358,8 +358,11 @@ export function useAssistantSurface(
 
   const outbox = useOutbox(profile, refresh, state.messages);
   const waiting = bindings.filter((b) => b.waiting).length;
+  useLayoutEffect(() => {
+    if (viewStateRef.current.entry) updateViewState(({ entry, ...rest }) => rest);
+  }, [area?.workspaceId, profile, updateViewState]);
   const openTask = useCallback(
-    (job?: Job) => {
+    (job?: Job, origin?: TaskOrigin) => {
       setMissingTaskNotice('');
       if (job?.discussion) {
         updateViewState(prev => ({...prev, discussionId:job.id}));
@@ -367,7 +370,7 @@ export function useAssistantSurface(
       }
       reveal?.();
       if (!job) {
-        updateViewState(({ taskId: _taskId, thread: _thread, ...rest }) => rest);
+        updateViewState(prev => leaveTask(prev, !!prev.archive));
         return;
       }
       const nextThread = job.conversation
@@ -378,6 +381,8 @@ export function useAssistantSurface(
         panelOpen: true,
         tab: 'tasks',
         taskId: job.id,
+        entry: origin ? { profile, scope: job.scope, task: job.id, origin } : undefined,
+        restore: undefined,
         archive: !!job.archived,
         ...(nextThread ? { thread: nextThread } : {}),
       }));
@@ -387,7 +392,7 @@ export function useAssistantSurface(
         });
       }
     },
-    [host.openConversation, updateViewState, reveal],
+    [host.openConversation, updateViewState, reveal, profile],
   );
 
   const activeThread =
@@ -398,7 +403,11 @@ export function useAssistantSurface(
     reveal?.();
     updateViewState(prev => ({ ...prev, panelOpen: true, tab: 'goals', goalId }));
   };
-  const heading = <TaskHeading job={selectedJob} back={() => openTask()} inspect={visitGoal} recheckRef={setRecheckSlot} />;
+  const origin = currentOrigin(viewState, profile, selectedJob);
+  const leave = (source?: TaskOrigin) => updateViewState(prev =>
+    leaveTask(prev, selectedJob ? !!selectedJob.archived : !!prev.archive, source));
+  const heading = <TaskHeading job={selectedJob} origin={origin} back={() => leave(origin)}
+    list={() => leave()} inspect={visitGoal} recheckRef={setRecheckSlot} />;
   const discussion = !!viewState.discussionId;
   const {operations} = useBot();
   const unresolved = useSyncExternalStore(operations.subscribe, operations.snapshot);
@@ -459,7 +468,7 @@ export function useAssistantSurface(
       visit(true);
     },
     dismiss() {
-      updateViewState(({ thread: _thread, ...prev }) => ({ ...prev, active: false }));
+      updateViewState(({ thread: _thread, entry: _entry, ...prev }) => ({ ...prev, active: false }));
     },
     async resolveTurn(thread, input) {
       const job = state.jobs.find(j => j.scope === thread.workspaceId && j.conversation === thread.id);
@@ -517,7 +526,7 @@ type Props = {
   missingTaskNotice: string;
   clearMissingTaskNotice(): void;
   onThreadSlotChange(node: HTMLElement | null): void;
-  openTask(job?: Job): void;
+  openTask(job?: Job, origin?: TaskOrigin): void;
   visitGoal(id: string): void;
   taskHeading: React.ReactNode;
   recheckSlot: HTMLSpanElement | null;
@@ -614,6 +623,24 @@ function Assistant({
   const readingChat = active && !focused && foreground;
   const { showLatest, awayFromBottom, placeUnread, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
     useAssistantFeed(state, readingChat);
+  const restore = viewState.restore;
+  const openFromChat = (job?: Job, message?: string) => {
+    const feed = scroll.current;
+    const node = message && feed?.querySelector(`[data-message-id="${CSS.escape(message)}"]`);
+    if (job) openTask(job, { kind: 'chat', message, top: feed?.scrollTop ?? 0,
+      offset: node && feed ? node.getBoundingClientRect().top - feed.getBoundingClientRect().top : 0 });
+  };
+  useLayoutEffect(() => {
+    if (!restore) return;
+    updateViewState(prev => ({ ...prev, restore: undefined }));
+    const feed = scroll.current;
+    if (restore.kind !== 'chat' || !feed) return;
+    pauseFollowing();
+    const node = restore.message && feed.querySelector(`[data-message-id="${CSS.escape(restore.message)}"]`);
+    if (node) feed.scrollTop += node.getBoundingClientRect().top - feed.getBoundingClientRect().top - restore.offset;
+    else if (restore.message) void jump({ id: restore.message }, () => {});
+    else feed.scrollTop = restore.top;
+  }, [restore]);
   const { observe: observeBot, setReading } = useBotObserver();
   useLayoutEffect(() => {
     if (!botId || !jobsLoaded || !readingChat || preview || awayFromBottom) return;
@@ -1247,7 +1274,7 @@ function Assistant({
                 </div>}
                 {event.decision ? <QuestionSummary record={unknown.includes(event.decision.id) && event.decision.status === 'pending'
                   ? {...event.decision, status:'unknown'} : event.decision}
-                  source={state.jobs.some(j => j.id === event.task) ? () => openTask(state.jobs.find(j => j.id === event.task)) : undefined}
+                  source={state.jobs.some(j => j.id === event.task) ? () => openFromChat(state.jobs.find(j => j.id === event.task), event.id) : undefined}
                   open={() => selectQuestion(event.decision!.id)}/> : <article className={'bot-message ' + event.role}>
                   {event.goalReference && (
                     <button type="button" className="bot-quote" title="查看引用目标" onClick={() => {
@@ -1264,7 +1291,7 @@ function Assistant({
                     </button>
                   )}
                   {event.executionQuote && <button type="button" className="bot-quote" disabled={!state.jobs.some(j=>j.id===event.task)}
-                    onClick={()=>openTask(state.jobs.find(j=>j.id===event.task))}>你 · 执行对话：{event.executionQuote}</button>}
+                    onClick={()=>openFromChat(state.jobs.find(j=>j.id===event.task), event.id)}>你 · 执行对话：{event.executionQuote}</button>}
                   {(event.quote || event.quoteId) && (
                     <button type="button" className="bot-quote" title="定位原消息" onClick={() => locate({ id: event.quoteId ?? '' })}>
                       你：{quoteSummary(events, event)}
@@ -1284,7 +1311,7 @@ function Assistant({
                     {event.role === 'assistant' ? <AssistantReply event={event} open={showReading} /> : event.role === 'notice' ? <span role="status">
                       {!event.confirmation && !event.planIds && <strong className="bot-warning">请注意：</strong>}{event.noticeSummary ?? event.text}
                       {!event.confirmation && event.task && state.jobs.some(j => j.id === event.task) ? (
-                        <Button type="link" size="small" onClick={() => openTask(state.jobs.find(j => j.id === event.task))}>查看任务</Button>
+                        <Button type="link" size="small" onClick={() => openFromChat(state.jobs.find(j => j.id === event.task), event.id)}>查看任务</Button>
                       ) : !event.confirmation && event.goal && (
                         <Button type="link" size="small" onClick={() => { inspectGoal(event.goal); switchTab('goals'); }}>查看目标</Button>
                       )}
@@ -1339,7 +1366,7 @@ function Assistant({
         <div className="bot-requests">
           {cards.map(({item, request, key}) => (
             <div key={key}>
-              <button className="bot-source" onClick={() => openTask(item)}>{names[item.scope]} · {item.title} ↗</button>
+              <button className="bot-source" onClick={() => openFromChat(item)}>{names[item.scope]} · {item.title} ↗</button>
               <HarnessRequestCard
                 request={request}
                 provider={item.connection}
@@ -1612,7 +1639,7 @@ function Assistant({
           <TaskSessions visible={panelVisible && tab === 'tasks' && !detailTaskId}
             discussionActions={rowDiscussionActions}
             jobs={state.jobs} names={names}
-            archive={archive} setArchive={setArchive} open={openTask} inspect={visitGoal}
+            archive={archive} setArchive={setArchive} restore={restore} open={openTask} inspect={visitGoal}
             busy={busy} control={control} locate={id => locate({ id })}
             notice={(issue || missingTaskNotice) && <Alert className="bot-task-notice" type="info" showIcon closable
               message={issue || missingTaskNotice} onClose={() => issue ? fail('') : clearMissingTaskNotice()} />}
@@ -1709,7 +1736,7 @@ function Assistant({
           inspect={inspectGoal}
           jobs={state.jobs.filter(j => !j.discussion)}
           messages={events}
-          focus={openTask}
+          restore={restore}
           open={openTask}
           workspaces={workspaces}
           target={(next, materialId, linkText) => {

@@ -291,7 +291,7 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
         reservedWidth: agent ? (open ? workMinimum : 0) : (context.open ? context.width : 0) + 52,
         workbenchExpanded, setWorkbenchExpanded,
       },
-      target, open, assistantTabSelected: !!assistantTab, register, reveal, headerAction} : null}>
+      workspaceId, target, open, assistantTabSelected: !!assistantTab, register, reveal, headerAction} : null}>
       {conversation(headerAction)}
     </AssistantWorkArea.Provider>
   </div>;

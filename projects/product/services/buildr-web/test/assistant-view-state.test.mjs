@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  currentOrigin, leaveTask, taskNavigation, headingTone,
   byHandoff, visibleDiscussions, discussionOpening, discussionScope, discussionWorkspace, discussionActions, discussionHeaderState, taskWorkspaceNames,
   blankDiscussionWorkspace, discussionWorkspaceKey,
   pendingCards,
@@ -503,4 +504,43 @@ test('reviewState 与 goalReviewStatus 区分等待核对、核对中断、已�
   assert.equal(goalReviewStatus([verifyBlocked])?.label, '已核对 · 待补充验证');
   assert.equal(goalReviewStatus([verifyBlocked, { phase: 'blocked', reviewInterrupted: true }])?.label, '核对中断');
   assert.equal(goalReviewStatus([verifyBlocked, { phase: 'running' }]), undefined);
+});
+
+test('任务返回消费单次路径、区分原分类与最新分类且不跨身份持久化', () => {
+  const origin = { kind: 'detail', goal: 'g', tab: 'history', inner: 100, top: 3 };
+  const view = { active: true, tab: 'tasks', panelOpen: true, taskId: 'a',
+    entry: { profile: 'p', task: 'a', scope: 's', origin }, thread: { workspaceId: 's', conversationId: 'c' } };
+  const job = { id: 'a', scope: 's' };
+  assert.equal(currentOrigin(view, 'p', job), origin);
+  assert.equal(currentOrigin(view, 'other', job), undefined);
+  assert.equal(currentOrigin(view, 'p', { ...job, scope: 'other' }), undefined);
+  assert.equal(currentOrigin(view, 'p', { ...job, id: 'b' }), undefined);
+  assert.doesNotMatch(serializeAssistantViewState(view), /entry|origin/);
+  const back = leaveTask(view, false, origin);
+  assert.equal(back.goalId, 'g');
+  assert.equal(back.restore, origin);
+  assert.equal(back.tab, 'goals');
+  assert.equal(back.thread ?? back.taskId ?? back.entry, undefined);
+  assert.equal(leaveTask(view, true, { kind: 'tasks', archive: false, top: 99 }).archive, false);
+  assert.equal(leaveTask(view, true).archive, true);
+  assert.equal(leaveTask(view, false, { kind: 'chat', message: 'm' }).panelOpen, false);
+  for (const pinned of [true, false]) {
+    const list = leaveTask(back, false, { kind: 'goals', anchor: 'g', pinned });
+    assert.equal(list.goalId, undefined);
+    assert.equal(list.restore.pinned, pinned);
+  }
+});
+
+test('标题栏按来源提示并限制快捷入口，业务状态独立计算', () => {
+  for (const [kind, label] of Object.entries({ goals: '返回目标列表', detail: '返回目标详情', chat: '返回主聊' })) {
+    assert.deepEqual(taskNavigation({ kind }), { label, shortcut: true });
+  }
+  for (const origin of [undefined, { kind: 'tasks' }]) assert.deepEqual(taskNavigation(origin), { label: '返回任务列表', shortcut: false });
+  for (const status of ['archived', 'delivered', 'running']) assert.equal(headingTone({ conversation: 'c' }, status), 'hidden');
+  assert.equal(headingTone({}, 'running'), 'normal');
+  assert.equal(headingTone({}, 'waiting'), 'attention');
+  assert.equal(headingTone({}, 'checking'), 'quiet');
+  assert.equal(headingTone({}, 'blocked', { kind: 'waiting' }), 'quiet');
+  for (const kind of ['interrupted', 'blocked']) assert.equal(headingTone({}, 'blocked', { kind }), 'normal');
+  for (const status of ['paused', 'unknown', 'failed']) assert.equal(headingTone({}, status), 'normal');
 });

@@ -4,10 +4,10 @@ import { InlineSearch, useSearchDelay, useVisibleTab } from './InlineSearch';
 import { goalQuery, type GoalSearch, type GoalStatusFilter } from './search-state';
 import { GoalHistory } from './GoalHistory';
 import {useBot} from './BotPicker';
-import { blockedReview, goalJobs, goalReviewStatus } from './assistant-view-state';
+import { type TaskOrigin, blockedReview, goalJobs, goalReviewStatus } from './assistant-view-state';
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Button, Empty, Popconfirm, Popover, Skeleton, Tabs, Modal, Tooltip } from 'antd';
 import {
   ArrowLeftOutlined,
@@ -61,8 +61,8 @@ type Props = {
   jobs: Job[];
   messages: Message[];
   workspaces: Workspace[];
-  focus(job: Job): void;
-  open(job: Job): void;
+  restore?: TaskOrigin;
+  open(job: Job, source: TaskOrigin): void;
   target(goal: Goal, material?: string, linkText?: string): void;
   onUpdated(goal: Goal): void;
 };
@@ -80,7 +80,8 @@ const time = (at: string | number) =>
   });
 export function GoalPanel(props: Props) {
   const { endpoint, get, post, goalWorkspace, selectGoalWorkspace } = useBot();
-  const { id, inspect, jobs, messages, workspaces, focus, open, target, onUpdated } = props;
+  const { id, inspect, jobs, messages, workspaces, target, onUpdated } = props;
+  const board = useRef<HTMLElement>(null);
   const [browseStatus, browse] = useState<GoalStatusFilter>('live');
   const [search, setSearch] = useState<GoalSearch>({ query: null });
   const q = search.query?.trim() ?? '';
@@ -93,7 +94,8 @@ export function GoalPanel(props: Props) {
     [loading, load] = useState(false);
   // Pin the page underneath the pointer, not the jobs. A pending list read or
   // a cursor reset must not move the trigger while the user picks a session.
-  const [peek, setPeek] = useState<{ id: string; page: WorkList; count: number; revision: string }>();
+  const [peek, setPeek] = useState<{ id: string; pinned?: boolean; page: WorkList; count: number; revision: string }>();
+  const popup = useRef<HTMLDivElement>(null);
   const page = peek?.page ?? fetchedPage;
   function resetPage() {
     // Keep rows and facets from the same response until their replacement arrives.
@@ -126,13 +128,65 @@ export function GoalPanel(props: Props) {
   const [editing, edit] = useState<Goal>();
   const names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
   const revisionKey = peek?.revision ?? jobs.filter(j => !id || j.goal === id).map((j) => `${j.id}:${j.goal}:${j.version}:${j.goalRevision}`).join();
-  useEffect(() => setPeek(undefined), [props.visible, id, q, workspace, status, tick]);
+  // Hover timers can finish after returning from a task. Only explicit
+  // dismissal should close the restored selection.
+  useEffect(() => {
+    if (!peek?.pinned) return;
+    const outside = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Element && !popup.current?.contains(target) && !target.closest('.goal-count')) setPeek(undefined);
+    };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setPeek(undefined); };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [peek]);
+  useEffect(() => { if (!props.visible) setPeek(undefined); }, [props.visible]);
+  useEffect(() => setPeek(undefined), [id, q, workspace, status, tick]);
   useEffect(() => {
     if (peek && !jobs.some(job => job.goal === peek.id)) setPeek(undefined);
   }, [jobs, peek]);
   const [tab, setTab] = useState('overview');
+  function open(job: Job) {
+    const root = board.current;
+    if (!root) return;
+    const top = root.scrollTop;
+    if (id) {
+      const inner = root.querySelector(tab === 'history' ? '.goal-stream' : '.goal-body')?.scrollTop ?? 0;
+      props.open(job, { kind: 'detail', goal: id, tab, inner, top });
+    } else if (peek) {
+      const row = root.querySelector(`[data-goal-id="${CSS.escape(peek.id)}"]`);
+      const offset = row ? row.getBoundingClientRect().top - root.getBoundingClientRect().top : 0;
+      props.open(job, { kind: 'goals', anchor: peek.id, pinned: !!peek.pinned, offset, top });
+      setPeek(undefined);
+    }
+  }
   const [actionRevision, setActionRevision] = useState<number>();
   const goal = detail?.id === id ? detail : undefined;
+  const pendingReturn = useRef<TaskOrigin | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (props.restore) pendingReturn.current = props.restore;
+    const source = pendingReturn.current;
+    const root = board.current;
+    if (!root || !props.visible || !source) return;
+    if (source.kind === 'detail' && id === source.goal) {
+      if (!goal) return;
+      if (tab !== source.tab) { setTab(source.tab); return; }
+      root.scrollTop = source.top;
+      const inner = root.querySelector(tab === 'history' ? '.goal-stream' : '.goal-body');
+      if (inner) inner.scrollTop = source.inner;
+    } else if (source.kind === 'goals' && !id) {
+      if (!page) return;
+      const row = root.querySelector(`[data-goal-id="${CSS.escape(source.anchor)}"]`);
+      root.scrollTop = row ? root.scrollTop + row.getBoundingClientRect().top - root.getBoundingClientRect().top - source.offset : source.top;
+      const count = goalJobs(jobs, source.anchor).rows.length;
+      if (row && source.pinned && count) setPeek({ id: source.anchor, page, count, revision: revisionKey, pinned: true });
+    }
+    pendingReturn.current = undefined;
+  }, [props.restore, props.visible, id, goal, tab, page, jobs, revisionKey]);
   const refresh = () => {
     more('');
     reload((n) => n + 1);
@@ -162,6 +216,11 @@ export function GoalPanel(props: Props) {
       load(true);
       try {
         return id ? {goal: await get<Goal>('tasks/' + id + '?history=1', signal)} : {list: await get<WorkList>('tasks?' + params, signal)};
+      } catch (error) {
+        if (id && !signal.aborted && [403, 404, 410].includes(Number((error as {status?: number})?.status))) {
+          inspect();
+        }
+        throw error;
       } finally { if (!signal.aborted || signal.reason?.name==='TimeoutError') load(false); }
     }, (result) => {
       if (result.goal) return read(prev => prev?.id === result.goal!.id && prev.revision > result.goal!.revision ? prev : result.goal);
@@ -224,7 +283,7 @@ export function GoalPanel(props: Props) {
   const taskList = (items: Job[]) =>
     items.map((j) => (
       <div key={j.id} className="goal-job">
-        <button type="button" className="bot-row" onClick={() => j.conversation ? open(j) : focus(j)}>
+        <button type="button" className="bot-row" onClick={() => open(j)}>
           <b>{j.title}</b>
           <small>
             {names[j.scope] || '工作空间不可用'} · {phase(j)}
@@ -249,7 +308,7 @@ export function GoalPanel(props: Props) {
     blockedReview(goal, latest, messages) || goal.progress || latest?.detail);
 
   return (
-    <section className="bot-goals goal-board" aria-label="目标" aria-busy={loading && !(id ? goal : page)}>
+    <section ref={board} className="bot-goals goal-board" aria-label="目标" aria-busy={loading && !(id ? goal : page)}>
       {id && <div className="goal-tools">
         <Button type="text" size="small" aria-label="目标列表" icon={<ArrowLeftOutlined />} onClick={() => inspect()}>
           目标列表
@@ -306,24 +365,26 @@ export function GoalPanel(props: Props) {
                 : last && detail ? `${phase(last)} · ${detail}`
                 : markdownSummary(item.progress || item.nextStep || item.expected);
               return (
-                <div key={item.id} className="goal-entry">
+                <div key={item.id} data-goal-id={item.id} className="goal-entry">
                   <button type="button" className="goal-open" onClick={() => inspect(item.id)}>
                     <b>{item.title}</b>
                     <span>{brief}</span>
                   </button>
                   {rows.length ? (
                     <Popover
-                      trigger={['hover', 'click']}
+                      trigger={peek?.pinned ? [] : ['hover']}
                       open={peek?.id === item.id}
-                      onOpenChange={(visible) => setPeek(current => visible
-                        ? { id: item.id, page, count: rows.length, revision: revisionKey }
-                        : current?.id === item.id ? undefined : current)}
+                      onOpenChange={(visible) => setPeek(current => {
+                        if (current?.pinned) return current;
+                        return visible ? { id: item.id, page, count: rows.length, revision: revisionKey }
+                          : current?.id === item.id ? undefined : current;
+                      })}
                       placement="bottom"
                       arrow={false}
                       classNames={{ body: 'goal-peek-body' }}
                       destroyOnHidden
                       content={
-                        <div className="goal-peek" style={{
+                        <div ref={peek?.id === item.id ? popup : undefined} className="goal-peek" style={{
                           maxHeight: `min(45vh, calc(var(--peek-row) * ${peek?.count ?? rows.length}))`,
                         }}>
                           {rows.map((row) => {
@@ -334,11 +395,7 @@ export function GoalPanel(props: Props) {
                                 key={row.id}
                                 aria-label={`${action}：${row.title}`}
                                 title={`${action}：${row.title}`}
-                                onClick={() => {
-                                  setPeek(undefined);
-                                  if (row.conversation) open(row);
-                                  else focus(row);
-                                }}
+                                onClick={() => open(row)}
                               >
                                 <b>{row.title}</b>
                                 <span className="goal-peek-meta">
@@ -356,6 +413,10 @@ export function GoalPanel(props: Props) {
                     >
                       <Button
                         className="goal-count"
+                        onClick={() => {
+                          if (peek?.id === item.id && peek.pinned) return setPeek(undefined);
+                          setPeek({ id: item.id, page, count: rows.length, revision: revisionKey, pinned: true });
+                        }}
                         type="text"
                         size="small"
                         aria-label={`${item.title} 的 ${rows.length} 个${rows.some(j => j.discussion) ? '任务' : '执行任务'}`}

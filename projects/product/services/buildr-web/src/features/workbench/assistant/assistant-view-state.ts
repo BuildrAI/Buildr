@@ -14,7 +14,22 @@ export type AssistantThreadRef = {
   conversationId: string;
 };
 
+export type TaskOrigin =
+  | { kind: 'tasks'; archive: boolean; top: number }
+  | { kind: 'chat'; message?: string; offset: number; top: number }
+  | { kind: 'goals'; anchor: string; pinned: boolean; offset: number; top: number }
+  | { kind: 'detail'; goal: string; tab: string; inner: number; top: number };
+
+export function taskNavigation(origin?: TaskOrigin) {
+  const labels = { tasks: '返回任务列表', chat: '返回主聊', goals: '返回目标列表', detail: '返回目标详情' };
+  const kind = origin?.kind ?? 'tasks';
+  return { label: labels[kind], shortcut: kind !== 'tasks' };
+}
+
 export type AssistantViewState = {
+  // Ephemeral: session storage deliberately omits both fields.
+  entry?: { profile: string; task: string; scope: string; origin: TaskOrigin };
+  restore?: TaskOrigin;
   active: boolean;
   panelOpen: boolean;
   tab: AssistantWorkbenchTab;
@@ -24,6 +39,19 @@ export type AssistantViewState = {
   archive?: boolean;
   thread?: AssistantThreadRef;
 };
+
+export function currentOrigin(view: AssistantViewState, profile: string, job?: AssistantJobRef) {
+  const entry = view.entry;
+  if (entry && job && entry.profile === profile && entry.task === job.id && entry.scope === job.scope) return entry.origin;
+}
+
+export function leaveTask(view: AssistantViewState, archived: boolean, restore?: TaskOrigin): AssistantViewState {
+  const { taskId, thread, entry, ...rest } = view;
+  const goals = restore?.kind === 'goals' || restore?.kind === 'detail';
+  return { ...rest, restore, tab: goals ? 'goals' : 'tasks', panelOpen: restore?.kind !== 'chat',
+    goalId: goals ? restore.kind === 'detail' ? restore.goal : undefined : view.goalId,
+    archive: restore?.kind === 'tasks' ? restore.archive : archived };
+}
 
 export type AssistantJobRef = {
   id: string;
@@ -147,7 +175,7 @@ export function reconcileRestoredTaskSelection(
   if (!jobsLoaded || !state.taskId) return { next: state, missingTask: false };
   const matched = jobs.find((job) => job.id === state.taskId);
   if (!matched) {
-    const { taskId: _taskId, thread: _thread, ...rest } = state;
+    const { taskId: _taskId, thread: _thread, entry: _entry, ...rest } = state;
     return { next: rest, missingTask: true };
   }
   const desiredThread = matched.conversation
@@ -405,4 +433,12 @@ export function discussionOpening(text: string) {
   if (boundary < 0) return;
   const body = text.slice(boundary + marker.length);
   if (body.trim()) return { body, note: text.slice(0, boundary) };
+}
+
+export function headingTone(job: Job, status: string, review?: ReviewStateSummary) {
+  if (status === 'archived' || (status === 'delivered' && job.delivery !== 'ready') ||
+      (status === 'running' && job.conversation)) return 'hidden';
+  if (status === 'waiting') return 'attention';
+  if (status === 'checking' || review?.kind === 'waiting') return 'quiet';
+  return 'normal';
 }

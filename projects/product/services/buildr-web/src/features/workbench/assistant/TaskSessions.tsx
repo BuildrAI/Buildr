@@ -1,9 +1,9 @@
 import { DeliveryHint } from './DeliveryHelp';
-import { AimOutlined, ArrowLeftOutlined, BulbOutlined } from '@ant-design/icons';
+import { AimOutlined, ArrowLeftOutlined, BulbOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { Alert, Button, Tooltip } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { phase, problem, type Job } from './api';
-import { reviewState } from './assistant-view-state';
+import { headingTone, taskNavigation, type TaskOrigin, reviewState } from './assistant-view-state';
 import { useBot } from './BotPicker';
 import { TaskMenu, type TaskControls } from './TaskActions';
 import { useVisibleTab } from './InlineSearch';
@@ -33,7 +33,7 @@ function TaskName({ job, terms = [] }: { job: Job; terms?: string[] }) {
 }
 
 export function TaskGoal({ job, inspect, tooltip, iconOnly }: { job: Job; inspect(id: string): void; tooltip?: boolean; iconOnly?: boolean }) {
-  if (!job.goal) return <span className="bot-task-no-goal" aria-label="暂无所属目标">—</span>;
+  if (!job.goal) return iconOnly ? null : <span className="bot-task-no-goal" aria-label="暂无所属目标">—</span>;
   const label = job.goalTitle || '查看所属目标';
   const link = <button type="button" className="bot-task-goal" title={tooltip || iconOnly ? undefined : label}
     aria-label={`所属目标：${label}`} onClick={() => inspect(job.goal)}>
@@ -43,33 +43,40 @@ export function TaskGoal({ job, inspect, tooltip, iconOnly }: { job: Job; inspec
   return tooltip || iconOnly ? <Tooltip title={label} trigger={['hover', 'focus']} placement="bottom">{link}</Tooltip> : link;
 }
 
-function TaskState({ job }: { job: Job }) {
+function TaskState({ job, heading }: { job: Job; heading?: boolean }) {
   const waiting = !job.archived && !job.cancelled && !job.replacedBy && !job.stopping && !job.paused && job.requests.length;
   const status = job.archived ? 'archived' : job.stopping ? 'stopping' : job.paused ? 'paused' : waiting ? 'waiting' : job.phase;
   const review = status === 'blocked' ? reviewState(job) : undefined;
+  const tone = heading && headingTone(job, status, review);
+  if (tone === 'hidden') return null;
   const label = waiting ? `${waiting} 待处理` : review && review.kind !== 'none' ? review.label : phase(job);
   if (status === 'delivered') return <DeliveryHint><span className="bot-task-state" data-phase={status} tabIndex={0}>{label}</span></DeliveryHint>;
   const reason = review?.detail || job.reviewIssue?.reason || (job.reviewInterrupted ? '核对中断，原回报已保留。' : undefined);
   const title = status === 'blocked' && job.executionCompleted
     ? [phase(job), reason, !job.canRecheck && '请核对最新目标及其他分工。'].filter(Boolean).join('\n')
     : [phase(job), reason].filter(Boolean).join('\n');
-  return <span className="bot-task-state" title={title} aria-label={title} data-phase={status}>
+  return <span className="bot-task-state" title={title} data-tone={tone || undefined} aria-label={title} data-phase={status}>
     {label}
   </span>;
 }
 
-export function TaskSessions({ jobs, discussionActions, names, visible, archive, setArchive, open, inspect, busy, notice, control, locate }: TaskControls & {
+export function TaskSessions({ jobs, discussionActions, names, visible, archive, setArchive, restore, open, inspect, busy, notice, control, locate }: TaskControls & {
   jobs: Job[];
   discussionActions(job: Job): React.ReactNode;
   names: Record<string, string>;
   visible: boolean;
   archive: boolean;
   setArchive(archive: boolean): void;
-  open(job: Job): void;
+  restore?: TaskOrigin;
+  open(job: Job, origin: TaskOrigin): void;
   inspect(id: string): void;
   locate(id: string): void;
   notice: React.ReactNode;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (restore?.kind === 'tasks' && list.current) list.current.scrollTop = restore.top;
+  }, [restore]);
   const search = useTaskSearch(jobs, names, archive, visible);
   const tabs = useVisibleTab(archive ? 'archived' : 'active', visible);
   const terms = taskTerms(search.text);
@@ -86,7 +93,7 @@ export function TaskSessions({ jobs, discussionActions, names, visible, archive,
     </div>
     {search.error && <Alert type="warning" showIcon message={search.error} action={<Button size="small" onClick={search.retry}>重试</Button>} />}
     {notice}
-    {!pending && <div className="bot-tasks-list" aria-busy={search.loading}>
+    {!pending && <div ref={list} className="bot-tasks-list" aria-busy={search.loading}>
       {!rows.length ? <p className="bot-muted" role="status">{empty}</p> :
         <div className="bot-task-columns" aria-hidden>
           <span>任务名称</span><span>所属目标</span><span>工作空间</span><span>状态</span>
@@ -95,7 +102,7 @@ export function TaskSessions({ jobs, discussionActions, names, visible, archive,
         const hit = search.hit(job);
         const excerpt = hit && taskExcerpt(job, hit, terms);
         return <div key={job.id} className="bot-task">
-          <button type="button" className="bot-task-name" onClick={() => open(job)}>
+          <button type="button" className="bot-task-name" onClick={() => open(job, { kind: 'tasks', archive, top: list.current?.scrollTop ?? 0 })}>
             <TaskName job={job} terms={terms} />
           </button>
           <TaskGoal job={job} inspect={inspect} />
@@ -113,19 +120,25 @@ export function TaskSessions({ jobs, discussionActions, names, visible, archive,
   </>;
 }
 
-export function TaskHeading({ job, back, inspect, recheckRef }: {
+export function TaskHeading({ job, origin, list, back, inspect, recheckRef }: {
+  origin?: TaskOrigin;
+  list(): void;
   job?: Job;
   back(): void;
   inspect(id: string): void;
   recheckRef(node: HTMLSpanElement | null): void;
 }) {
+  const nav = taskNavigation(origin);
   return <div className="bot-task-heading">
-    <Button type="text" size="small" icon={<ArrowLeftOutlined />} aria-label="返回列表" title="返回列表" onClick={back} />
+    <Button type="text" size="small" icon={<ArrowLeftOutlined />} aria-label={nav.label} title={nav.label} onClick={back} />
     {job && <>
       <span className="bot-task-name" title={job.title}><TaskName job={job} /></span>
-      <TaskState job={job} />
-      <span className="bot-task-recheck" ref={recheckRef} />
       <TaskGoal job={job} inspect={inspect} iconOnly />
+      <span className="bot-heading-space" />
+      <TaskState job={job} heading />
+      <span className="bot-task-recheck" ref={recheckRef} />
+      {nav.shortcut && <Button type="text" size="small" icon={<UnorderedListOutlined />}
+        aria-label="查看任务列表" title="查看任务列表" onClick={list} />}
     </>}
   </div>;
 }

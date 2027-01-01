@@ -1026,7 +1026,12 @@ async function assistantJourney(url: string, scope: string) {
     await entry.click();
     const heading = page.locator('.bot-task-heading:visible');
     await heading.getByText(jobTitle, { exact: true }).waitFor();
-    await heading.getByRole('button', { name: '返回列表' }).click();
+    await heading.getByRole('button', { name: '返回目标列表' }).click();
+    await row.getByRole('button', { name: '测试目标 的 1 个执行任务', exact: true }).click();
+    await entry.click();
+    await heading.getByRole('button', { name: '返回目标列表' }).click();
+    await entry.click();
+    await heading.getByRole('button', { name: '查看任务列表' }).click();
     const sessions = page.locator('.bot-tasks-list-view:visible');
     const searchButton = sessions.getByRole('button', { name: '搜索任务', exact: true });
     const taskSearch = sessions.getByRole('textbox', { name: '搜索任务' });
@@ -1069,7 +1074,7 @@ async function assistantJourney(url: string, scope: string) {
     await messageMatch.waitFor();
     await sessions.getByRole('button', { name: jobTitle, exact: true }).click();
     await heading.getByText(jobTitle, { exact: true }).waitFor();
-    await heading.getByRole('button', { name: '返回列表' }).click();
+    await heading.getByRole('button', { name: '返回任务列表' }).click();
     await taskSearch.press('Escape');
     await taskSearch.waitFor({ state: 'hidden' });
     await sessions.getByRole('button', { name: /已归档/ }).click();
@@ -1159,7 +1164,7 @@ async function assistantJourney(url: string, scope: string) {
     // The task row reopens the discussion's own binding, never the execution session.
     await discussion.getByRole('button', {name:'返回主聊', exact:true}).click();
     await page.locator('.bot-workbench-tabs').getByRole('tab').filter({hasText:'任务'}).click();
-    await heading.getByRole('button', { name: '返回列表' }).click();
+    await heading.getByRole('button', { name: '返回任务列表' }).click();
     const originalDiscussion = sessions.locator('.bot-task-name').filter({has: page.getByRole('img', {name:'深度讨论', exact:true})});
     await originalDiscussion.waitFor();
     assert.equal(reads.filter(path => path === source).length, 1);

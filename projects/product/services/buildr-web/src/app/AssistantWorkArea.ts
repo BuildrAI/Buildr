@@ -18,6 +18,7 @@ export type AssistantDock = {
 
 export const AssistantWorkArea = createContext<{
   navigation?: HarnessConversationHost['navigation'];
+  workspaceId?: string | null;
   target: HTMLElement | null;
   open: boolean;
   assistantTabSelected: boolean;
