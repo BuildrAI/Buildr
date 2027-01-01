@@ -218,7 +218,7 @@ export function NativeAccountSetupWizard({
           <p style={{ margin: 0 }}><strong>本机登录状态共享提示：</strong>Antigravity 将复用当前系统用户的密钥环登录；在 Buildr 中退出或切换账号会同时影响终端或其他客户端中的 <code>agy</code> 登录。</p>
         </div>}
       />
-    ) : (
+    ) : !initialProviderId ? (
       <div className="setup-wizard-field">
         <label>选择供应商</label>
         <Select
@@ -236,7 +236,9 @@ export function NativeAccountSetupWizard({
         />
         {selectedProvider?.authentication?.description && <small className="amm-provider-form-hint">{selectedProvider.authentication.description}</small>}
       </div>
-    )}
+    ) : selectedProvider?.authentication?.description ? (
+      <small className="amm-provider-form-hint">{selectedProvider.authentication.description}</small>
+    ) : null}
 
     <section className="setup-wizard-card">
       <div className="setup-wizard-row">

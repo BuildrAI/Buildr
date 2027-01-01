@@ -93,7 +93,9 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  const [googleRefreshFailed,setGoogleRefreshFailed]=useState(false);
  const [refreshingIds,setRefreshingIds]=useState<string[]>([]);
  const [magpieQuotaRefresh,setMagpieQuotaRefresh]=useState<Record<string,number>>({});
- const [backgroundMeta,setBackgroundMeta]=useState<Record<string,{kind:'login'|'executor'|'magpie';label:string;targetId?:string}>>({});
+ const [backgroundMeta,setBackgroundMeta]=useState<Record<string,{kind:'login'|'executor'|'magpie';label:string;targetId?:string;connectionId?:string}>>({});
+ const backgroundMetaRef=useRef(backgroundMeta);backgroundMetaRef.current=backgroundMeta;
+ const lastInlinePrepIdRef=useRef<string|undefined>(undefined);
  const prepReporterRef=useRef<((task:ModalAsyncTask|null)=>void)|null>(null);
  const checking=useRef(new Set<string>());
  const gate=useRef(false),readGeneration=useRef(0);
@@ -381,16 +383,49 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  }
  const handleModalBackground=useCallback((task:ModalAsyncTask,targetId?:string)=>{
   const kind=task.kind==='login'?'login':task.kind==='magpie-prepare'?'magpie':'executor';
-  const key=`${kind}:${targetId??'global'}`;
-  setBackgroundMeta(prev=>({...prev,[key]:{kind,label:task.label,targetId}}));
+  const connectionId=kind==='executor'?lastInlinePrepIdRef.current:undefined;
+  const key=`${kind}:${connectionId??targetId??'global'}`;
+  setBackgroundMeta(prev=>({...prev,[key]:{kind,label:task.label,targetId,connectionId}}));
  },[]);
+ const bgKeys=Object.entries(backgroundMeta).filter(([,meta])=>meta.kind==='executor'||meta.kind==='magpie').map(([k])=>k).join(',');
+ useEffect(()=>{
+  if(!visible||!bgKeys)return;
+  const controller=new AbortController();
+  const poll=async()=>{
+   const entries=Object.entries(backgroundMetaRef.current).filter(([,meta])=>meta.kind==='executor'||meta.kind==='magpie');
+   const settledKeys:string[]=[];
+   await Promise.all(entries.map(async([key,meta])=>{
+    if(meta.kind==='magpie'){
+     const status=await context.api.magpiePrepareStatus().catch(()=>null);
+     if(status&&['idle','ready','failed'].includes(status.phase))settledKeys.push(key);
+    }else if(meta.kind==='executor'&&meta.connectionId){
+     const current=await context.api.currentPreparation(meta.connectionId,controller.signal).catch(()=>null);
+     const st=current?.attempt?.state;
+     if(!st||!['discovering','installing','connecting','waiting-login'].includes(st)){
+      settledKeys.push(key);
+      void context.refreshConnections().catch(()=>{});
+     }
+    }
+   }));
+   if(controller.signal.aborted||!settledKeys.length)return;
+   setBackgroundMeta(prev=>{
+    const next={...prev};
+    for(const key of settledKeys)delete next[key];
+    return next;
+   });
+  };
+  const timer=setInterval(()=>{void poll();},1500);
+  return()=>{controller.abort();clearInterval(timer);};
+ },[visible,bgKeys,context.api,context.refreshConnections]);
  const renderInlinePreparation=useCallback((connectionId:string,onStatus:(task:ModalAsyncTask|null)=>void)=>{
   const item=context.connections.find(c=>c.id===connectionId);
   if(!item)return <Alert type="warning" showIcon message="未找到对应执行器信息，请刷新后重试。"/>;
+  lastInlinePrepIdRef.current=item.id;
   prepReporterRef.current=onStatus;
   const handleStatus=(status:ProgramPreparationStatus)=>{
-   onPending(item.id,status.pending);
+   onPending(status.connectionId,status.pending);
    if(status.pending){
+    lastInlinePrepIdRef.current=status.connectionId;
     onStatus({
      kind:'executor-install',
      label:`准备 ${item.label || item.id} 执行器`,
@@ -408,15 +443,20 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  },[context.connections,onPending,visible]);
  const activeBackgroundTasks=Object.entries(backgroundMeta).reduce<BackgroundTaskBanner[]>((acc,[key,meta])=>{
   if(meta.kind==='login'){
-   const accItem=accounts.find(a=>a.id===meta.targetId);
-   const conn=accItem?.connectionId?context.connections.find(c=>c.id===accItem.connectionId):undefined;
-   const stillPending=Boolean(waiting(conn?.loginAttempt)||waiting(accItem?.loginAttempt));
-   if(!stillPending)return acc;
-   acc.push({id:key,label:`${accItem?.label||'账号'}登录`,onResume:()=>{if(accItem)showAccount(accItem.id);}});
+   const byId=accounts.find(a=>a.id===meta.targetId);
+   const matched=byId??accounts.find(a=>{
+    const conn=a.connectionId?context.connections.find(c=>c.id===a.connectionId):undefined;
+    return Boolean(waiting(conn?.loginAttempt)||waiting(a.loginAttempt));
+   });
+   const conn=matched?.connectionId?context.connections.find(c=>c.id===matched.connectionId):undefined;
+   const stillPending=Boolean(waiting(conn?.loginAttempt)||waiting(matched?.loginAttempt));
+   if(!stillPending||!matched)return acc;
+   acc.push({id:key,label:`${matched.label||'账号'}登录`,onResume:()=>showAccount(matched.id)});
   }else if(meta.kind==='executor'){
-   const stillPending=Object.values(preparing).some(Boolean);
-   if(!stillPending)return acc;
-   acc.push({id:key,label:meta.label,onResume:()=>setComponents(true)});
+   acc.push({id:key,label:meta.label,onResume:()=>{
+    if(meta.connectionId){setProgram(meta.connectionId);setStartProgram(false);}
+    setComponents(true);
+   }});
   }else{
    acc.push({id:key,label:meta.label,onResume:()=>{const magpie=accountsRef.current.find(a=>a.provider==='magpie');if(magpie)editProvider(magpie.id);else pickSupplier({id:'magpie',label:'Magpie',subtitle:'',keywords:'',flow:'magpie',providerId:'magpie'});}});
   }

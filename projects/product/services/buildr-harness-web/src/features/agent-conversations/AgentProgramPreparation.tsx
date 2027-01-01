@@ -6,6 +6,7 @@ import type { ConnectionView, PreparationView } from './types.ts';
 
 const active = (attempt?: PreparationView) => Boolean(attempt && ['discovering','installing','connecting','waiting-login'].includes(attempt.state));
 export interface ProgramPreparationStatus {
+  connectionId: string;
   pending: boolean;
   canCancel: boolean;
   message: string;
@@ -59,10 +60,11 @@ export function AgentProgramPreparation({connection,onPending,onStatusChange,aut
     finally{if(mounted.current)setBusy(false);}
   };
   const cancelRef=useRef(cancel);cancelRef.current=cancel;
+  const onStatusChangeRef=useRef(onStatusChange);onStatusChangeRef.current=onStatusChange;
   useEffect(()=>{
-    if(!onStatusChange)return;
-    onStatusChange({pending,canCancel:pending&&Boolean(attempt),message:attempt?.message||'正在准备执行器…',cancel:()=>cancelRef.current()});
-  },[pending,attempt?.id,attempt?.message,onStatusChange]);
+    if(!onStatusChangeRef.current)return;
+    onStatusChangeRef.current({connectionId:connection.id,pending,canCancel:pending&&Boolean(attempt),message:attempt?.message||'正在准备执行器…',cancel:()=>cancelRef.current()});
+  },[connection.id,pending,attempt?.id,attempt?.message]);
   const desktopNpm=connection.id!=='antigravity'&&typeof document!=='undefined'&&document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content')==='desktop';
   const localChoice=attempt?.state==='selection-required'&&catalog?.candidates.some(item=>item.source==='path'&&!item.version&&!item.compatible);
   const needsAction=attempt&&['selection-required','installation-required','failed','cancelled'].includes(attempt.state);

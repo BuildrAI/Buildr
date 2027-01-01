@@ -502,7 +502,7 @@
 
 .models-overview .model-first-guide-quick {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
   gap: 10px;
 }
 
@@ -511,6 +511,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+.models-overview .model-guide-card-top strong {
+  white-space: nowrap;
 }
 
 /* Narrow viewports */
