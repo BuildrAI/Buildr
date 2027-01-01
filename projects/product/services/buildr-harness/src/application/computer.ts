@@ -1,3 +1,4 @@
+import {setTimeout as delay} from 'node:timers/promises';
 import {execFile} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -19,28 +20,51 @@ export function preference(root:string):Preference {
   return saved;
 }
 
-export async function inspectDriver(){
+export async function inspectDriver(start=false){
   const unknown = {version:'',accessibility:false,screenRecording:false,diagnostic:''};
   if (process.platform !== 'darwin') return {...unknown,diagnostic:'目前仅支持 macOS。'};
   const options = {timeout:6000,maxBuffer:65536};
   try {
     const {stdout} = await exec(driver,['--version'],options);
     unknown.version = stdout.trim();
-    const result = await exec(driver,['permissions','status','--json'],options);
-    const status = JSON.parse(result.stdout);
-    if (status.source?.responsible_bundle_id !== 'com.trycua.driver') throw new Error();
+    const permissions=async()=>{
+      const result = await exec(driver,['permissions','status','--json'],options);
+      const status = JSON.parse(result.stdout);
+      if(status.source?.responsible_bundle_id!=='com.trycua.driver'||status.source?.responsible_executable!==driver)
+        throw new Error();
+      return status;
+    };
+    let status=await permissions().catch(async error=>{
+      // A just-stopped driver may still be tearing down its socket. Only repeat the read.
+      if(!start)throw error;
+      await delay(450);
+      return permissions();
+    });
+    // A permissions-only probe can return true for both grants and exit immediately.
+    if(start&&status.accessibility===true&&status.screen_recording===true&&!status.daemon_running){
+      await exec('/usr/bin/open',['-n','-g','-a','/Applications/CuaDriver.app','--args','serve'],options);
+      for(let i=0;i<15;i++){
+        await delay(300);
+        try{
+          await exec(driver,['sessions','--json'],options);
+          status=await permissions();
+          if(status.daemon_running)break;
+        }catch{ /* Launch Services has not finished starting the driver. */ }
+      }
+      if(!status.daemon_running)return {...unknown,diagnostic:'CuaDriver 后台未就绪，请打开 CuaDriver 后重新检查。'};
+    }
     return {...unknown,accessibility:status.accessibility===true,screenRecording:status.screen_recording===true};
   } catch(error) {
     return {...unknown,diagnostic:(error as NodeJS.ErrnoException).code==='ENOENT'
-      ? '请先将 CuaDriver.app 安装到“应用程序”目录。' : '无法确认 CuaDriver 身份或权限，请检查驱动后重试。'};
+      ? '未找到 CuaDriver，请先下载并安装。' : '无法确认 CuaDriver 身份或权限，请检查驱动后重试。'};
   }
 }
 
 export function computerSettings(root:string,probe=inspectDriver){
   return {
-    async read(){return {...await probe(),...preference(root)};},
+    async read(start=false){return {...await probe(start),...preference(root)};},
     async save(input:{enabled:boolean;expectedRevision:string}){
-      const status = await probe();
+      const status = await probe(input.enabled);
       if (input.enabled && (status.diagnostic || !status.accessibility || !status.screenRecording))
         fail('computer_unavailable','请先确认驱动及两项系统授权。',409);
       const lock = claimStorage(root);

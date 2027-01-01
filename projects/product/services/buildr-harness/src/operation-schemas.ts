@@ -117,6 +117,8 @@ const stopObservedScope = closed({
   pendingSendId: { anyOf: [text, { type: 'null' }] },
 });
 export const AGENT_OPERATION_SCHEMAS = {
+  computerRelease: named('Cua',closed({current:string,latest:text,digest:text,available:boolean,checkedAt:text},['current','latest','digest','available','checkedAt'])),
+  computerInstall: named('CuaInstall',closed({current:string,latest:text,digest:text},['current','latest','digest'])),
   computer: named('Computer',closed({revision:text,enabled:boolean,version:string,accessibility:boolean,screenRecording:boolean,diagnostic:string},['revision','enabled','version','accessibility','screenRecording','diagnostic'])),
   computerInput: named('ComputerInput',closed({expectedRevision:text,enabled:boolean},['expectedRevision','enabled'])),
   systemPrompt: named('HarnessSystemPrompt',closed({name:text,revision:text,enabled:boolean,text:string,defaultText:string},['name','revision','enabled','text','defaultText'])),

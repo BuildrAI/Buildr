@@ -39,7 +39,7 @@ async function main(){
   const describe = tool==='describe' && [...actions,...tools].includes(name);
   if(!describe && !tools.includes(tool)) throw Error('不支持的电脑操作。');
   const input = describe ? '' : JSON.stringify(windowRequest(tool,JSON.parse(fs.readFileSync(0,'utf8')),revision));
-  const status = await inspectDriver();
+  const status = await inspectDriver(true);
   if(!status.accessibility||!status.screenRecording) throw Error(status.diagnostic||'请在电脑操作设置中检查授权。');
   check();
   const result = spawnSync(driver,describe?['describe',name]:['call',tool],{input,encoding:'utf8',timeout:75000,maxBuffer:24000000});

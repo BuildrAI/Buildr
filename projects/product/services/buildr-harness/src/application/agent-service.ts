@@ -2,6 +2,7 @@ import { generationInputBytes } from '../model-access/generation-policy.ts';
 import { restrictedUsage } from '../model-access/restricted-responses.ts';
 import { restrictedSessions } from './restricted-sessions.ts';
 import { imageBytes } from '../domain/attachment-intake.ts';
+import {checkComputerRelease,installComputer,type InstallRequest} from './computer-release.ts';
 import { computerSettings,computerPrompt } from './computer.ts';
 import { HarnessSystemPromptSettings } from './system-prompt.ts';
 import {createProgrammaticAccess} from './programmatic-access.ts';
@@ -259,7 +260,14 @@ export function createAgentService(options: AgentServiceOptions) {
   const withUpgrades=(snapshot:ReturnType<typeof programUpdates.list>)=>({programs:snapshot.programs.map(program=>({...program,upgrade:(()=>{const job=upgrades.read(program.connectionId);return job&&(job.executable===program.executable||job.installedExecutable===program.executable)?job:undefined;})()}))});
   return {
     generation,
-    computer: { read: computer.read, save: (input:Parameters<typeof computer.save>[0]) => {
+    computer: {
+      check: checkComputerRelease,
+      install: async (input:InstallRequest) => {
+        if(metadataFrozen) throw new AgentServiceError('agent_service_closing','后台正在切换，请稍后重试。',503);
+        await installComputer(input);
+        return computer.read(true);
+      },
+      read: () => computer.read(), save: (input:Parameters<typeof computer.save>[0]) => {
       if(metadataFrozen) throw new AgentServiceError('agent_service_closing','后台正在切换，请稍后重试。',503);
       return computer.save(input);
     } },

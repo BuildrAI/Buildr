@@ -1,7 +1,7 @@
 import {confirmDelivery,uploadOnce} from './delivery.ts';
 import {safeRead,transient} from '../../../network.ts';
 import type { AgentModelGatewayQuotaModelGatewayQuota } from '../../../../build/generated/agent-service-http-dto';
-import type { ComputerComputer, ComputerInputComputerInput, HarnessSystemPromptSystemPrompt, HarnessSystemPromptInputSystemPromptInput } from '../../../../build/generated/agent-service-http-dto';
+import type { CuaComputerRelease, CuaInstallComputerInstall, ComputerComputer, ComputerInputComputerInput, HarnessSystemPromptSystemPrompt, HarnessSystemPromptInputSystemPromptInput } from '../../../../build/generated/agent-service-http-dto';
 import { timeAttachmentStage } from './attachment-timing.ts';
 import { conversationStopAllObservedScope, stopConversationWithRecovery, stopAllWithRecovery } from '../conversation-stop.ts';
 import type { AgentConversationHistoryPageHistoryPage, AgentParticipationParticipation, AgentParticipationSummaryParticipationSummary, AgentParticipationSummaryQueryParticipationSummaryQuery } from '../../../../build/generated/agent-service-http-dto';
@@ -111,6 +111,8 @@ export function createAgentConversationsClient(client: ApiClient, session: Sessi
     addCustomModelAccount(input:CustomProviderConfigInput) {return changeModels<ModelAccount>(appPath+'/model-accounts',post({provider:'custom',custom:input}));},
     configureCustomModelAccount(account:ModelAccount,input:CustomProviderConfigInput&{prepareLocalGateway?:boolean}) {return changeModels<ModelAccount>(appPath+'/model-accounts/'+encodeURIComponent(account.id)+'/custom',post({expectedRevision:account.revision,...input}));},
     discoverCustomModels(input:CustomDiscoveryInput,signal?:AbortSignal) {return request<CustomDiscoveryResult>(appPath+'/model-custom/discovery',{...post(input),signal});},
+    checkComputer() { return request<CuaComputerRelease>(appPath+'/computer/check',post({})); },
+    installComputer(input:CuaInstallComputerInstall) { return request<ComputerComputer>(appPath+'/computer/install',post(input)); },
     readComputer() { return request<ComputerComputer>(appPath+'/computer'); },
     saveComputer(input:ComputerInputComputerInput) { return request<ComputerComputer>(appPath+'/computer',post(input)); },
     readSystemPrompt() { return request<HarnessSystemPromptSystemPrompt>(appPath+'/system-prompt'); },

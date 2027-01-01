@@ -20,7 +20,7 @@ export interface AgentOperations {
 }
 
 const names = {
-  computer: ['read','save'],
+  computer: ['read','save','check','install'],
   systemPrompt: ['read','save'],
   programmatic:['list','create','update','regenerate','revoke','updateFullAccess','authenticate'],
   pushback: ['read','save','reveal','test','markTakeover','setCredentialAccess','recordStop','listEvents','migrateGlobal'],
@@ -44,6 +44,7 @@ function validator(name: keyof typeof AGENT_OPERATION_SCHEMAS): (value: unknown)
   return fn;
 }
 const inputs: Record<string, [number, keyof typeof AGENT_OPERATION_SCHEMAS]> = {
+  'computer.install':[0,'computerInstall'],
   'computer.save':[0,'computerInput'],
   'systemPrompt.save':[0,'systemPromptInput'],
   'pushback.save':[1,'pushbackSettingsInput'], 'pushback.reveal':[1,'revision'], 'pushback.test':[1,'revision'], 'pushback.setCredentialAccess':[1,'pushbackCredentialAccess'], 'pushback.listEvents':[2,'pushbackEventsQuery'], 'pushback.migrateGlobal':[1,'pushbackMigrate'],
