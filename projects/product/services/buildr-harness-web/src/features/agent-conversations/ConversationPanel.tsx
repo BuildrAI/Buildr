@@ -208,10 +208,13 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   },[reportModels,defaults,page?.models,context.connectionsReady,context.catalogObserved,context.modelCatalogError]);
   const newConversationChoice=useMemo(()=>{
     if(context.scope&&!chat?.childOf)return;
-    if(sharedDefault&&page&&!defaults.some(d=>d.value.model===sharedDefault.model&&d.value.modelAccountId===sharedDefault.modelAccountId&&d.value.modelAccountIdentity===sharedDefault.modelAccountIdentity&&d.routes.some(r=>r.id===sharedDefault.connectionId)))return {connectionId:sharedDefault.connectionId};
-    if(sharedDefault&&page)return preferredConversationChoice({version:1,agent:{connectionId:sharedDefault.connectionId}},sharedDefault,context.connections,context.modelCatalog);
+    if(sharedDefault&&page){
+      if(!context.connectionsReady||!context.modelCatalogReady)return;
+      if(!defaults.some(d=>d.value.model===sharedDefault.model&&d.value.modelAccountId===sharedDefault.modelAccountId&&d.value.modelAccountIdentity===sharedDefault.modelAccountIdentity&&d.routes.some(r=>r.id===sharedDefault.connectionId)))return {connectionId:sharedDefault.connectionId};
+      return preferredConversationChoice({version:1,agent:{connectionId:sharedDefault.connectionId}},sharedDefault,context.connections,context.modelCatalog);
+    }
     return preferredConversationChoice(modulePreference,modelPreference,context.connections,context.modelCatalog);
-  },[context.scope,chat?.childOf,modulePreference,modelPreference,context.connections,context.modelCatalog,sharedDefault,defaults,!!page]);
+  },[context.scope,chat?.childOf,modulePreference,modelPreference,context.connections,context.modelCatalog,context.connectionsReady,context.modelCatalogReady,sharedDefault,defaults,!!page]);
   const seededChoice=choices[choiceKey];
   const defaultConnection=context.scope
     ?context.connections.find(item=>item.id===lastParticipant?.connectionId)||context.connections.find(item=>item.status==='ready')||context.connections[0]
@@ -353,7 +356,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     draft.clearSubmitted(chat.workspaceId,chat.id,pending.text);
     setAttachments(previous=>({...previous,[chat.id]:removeSubmittedAttachments(previous[chat.id]||[],ids)}));
   },[chat?.id,chat?.workspaceId,chat?.entries,inputAttempts,setAttachments]);
-  useEffect(()=>{if(context.scope||seededChoice||!newConversationChoice)return;setChoices(previous=>previous[choiceKey]?previous:{...previous,[choiceKey]:newConversationChoice});},[choiceKey,context.scope,seededChoice,newConversationChoice]);
+  useEffect(()=>{if(context.scope||seededChoice||!newConversationChoice?.model)return;setChoices(previous=>previous[choiceKey]?previous:{...previous,[choiceKey]:newConversationChoice});},[choiceKey,context.scope,seededChoice,newConversationChoice]);
   const select=(value:ConversationChoice,remember=true)=>{
     const resolved=remember&&!value.model&&context.scope&&lastParticipant?.connectionId===value.connectionId&&(chat?.run?.model??lastParticipant?.model)
       ?validConversationChoice({connectionId:value.connectionId,model:chat?.run?.model??lastParticipant?.model,modelAccountId:chat?.run?.modelAccountId??lastParticipant?.modelAccountId,modelAccountIdentity:chat?.run?.modelAccountIdentity,serviceTier:chat?.run?.serviceTier,reasoningEffort:chat?.run?.reasoningEffort},context.connections.find(item=>item.id===value.connectionId),context.modelCatalog)

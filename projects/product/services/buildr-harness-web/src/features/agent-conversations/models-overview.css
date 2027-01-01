@@ -148,11 +148,52 @@
 
 /* Setup wizard shared styles */
 .setup-wizard { display: flex; flex-direction: column; gap: 14px; }
+.setup-wizard .ant-steps { flex-shrink: 0; }
 .setup-wizard .ant-steps-label-vertical .ant-steps-item { flex: 1 1 0; min-width: 0; }
-.setup-wizard .ant-steps-label-vertical .ant-steps-item-content { width: 100%; max-width: 100%; margin-top: 4px; }
-.setup-wizard .ant-steps-label-vertical .ant-steps-item-title { font-size: var(--font-size-meta); white-space: nowrap; padding-inline: 2px; }
-.setup-wizard .ant-steps-label-vertical .ant-steps-item-icon { margin-inline: auto; }
-.setup-wizard .ant-steps-label-vertical .ant-steps-item-tail { margin-inline-start: 50%; width: 100%; padding-inline: 18px; }
+.setup-wizard .ant-steps-label-vertical .ant-steps-item-container {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.setup-wizard .ant-steps-label-vertical .ant-steps-item-icon {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin: 0 !important;
+  line-height: 20px;
+  border-radius: 50%;
+  background: var(--soft-surface, #fff);
+}
+.setup-wizard .ant-steps-label-vertical .ant-steps-item-finish .ant-steps-item-icon {
+  border: 1px solid var(--soft-accent, #2b6e61);
+}
+.setup-wizard .ant-steps-label-vertical .ant-steps-item-tail {
+  position: absolute;
+  top: 11px !important;
+  left: 50% !important;
+  width: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.setup-wizard .ant-steps-label-vertical .ant-steps-item-tail::after { width: 100% !important; }
+.setup-wizard .ant-steps-label-vertical .ant-steps-item-content {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-top: 6px !important;
+  text-align: center !important;
+}
+.setup-wizard .ant-steps-label-vertical .ant-steps-item-title {
+  font-size: var(--font-size-meta);
+  white-space: nowrap;
+  padding: 0 !important;
+  line-height: 1.4 !important;
+}
 .setup-wizard-card {
   border: 1px solid var(--soft-border, #e2e6ea);
   border-radius: 10px;
