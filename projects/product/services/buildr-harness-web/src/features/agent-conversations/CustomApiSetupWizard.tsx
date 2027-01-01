@@ -70,6 +70,7 @@ export function CustomApiSetupWizard({
   onRequestClose,
 }: Props) {
   const editing = Boolean(initial?.accountId);
+  const directPicked = Boolean(!editing && (initialOfficialId || initialLocalPresetId || initialMode === 'remote'));
   const initialLocal = initialLocalPresetId ? LOCAL_MODEL_PRESETS.find(item => item.id === initialLocalPresetId) : undefined;
   const officialProviders = useMemo(() => providers.filter(item => !item.custom && item.authentication?.type === 'api-key'), [providers]);
   const [entryMode, setEntryMode] = useState<CustomApiEntryMode>(() => editing ? 'remote' : initialMode ?? (initialLocal ? 'local' : 'official'));
@@ -298,7 +299,7 @@ export function CustomApiSetupWizard({
     : 0;
 
   return <div className="setup-wizard">
-    {!editing && (
+    {!editing && !directPicked && (
       <Radio.Group
         aria-label="自定义 API 类型"
         value={entryMode}
@@ -403,7 +404,7 @@ export function CustomApiSetupWizard({
       </section>
     ) : (
       <>
-        {entryMode === 'local' && (
+        {entryMode === 'local' && !initialLocalPresetId && (
           <div className="setup-preset-row">
             {LOCAL_MODEL_PRESETS.map(preset => (
               <Button key={preset.id} onClick={() => applyLocalPreset(preset.id)}>

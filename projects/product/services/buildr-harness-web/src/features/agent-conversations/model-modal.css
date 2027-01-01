@@ -214,6 +214,20 @@
   line-height: 1.45;
 }
 
+.model-modal-scroll .direct-supplier-card[data-supplier-id='custom-endpoint']:last-child {
+  grid-column: 1 / -1;
+}
+
+/* Remove duplicate heading inside Executor Management modal while keeping Check Updates action */
+.model-modal-scroll .ac-program-updates-heading {
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+
+.model-modal-scroll .ac-program-updates-heading > div {
+  display: none;
+}
+
 /* Detail overview inside SupplierDetailModal */
 .sdm-summary-card {
   border: 1px solid var(--soft-border, #e2e6ea);

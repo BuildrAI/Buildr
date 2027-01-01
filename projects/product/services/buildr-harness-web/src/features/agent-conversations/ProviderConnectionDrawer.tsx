@@ -134,6 +134,7 @@ export function DirectSupplierPicker({
           return <button
             key={item.id}
             type="button"
+            data-supplier-id={item.id}
             className="direct-supplier-card"
             onClick={() => onSelect(item)}
           >
