@@ -5,7 +5,8 @@ import { formatRate } from './cache-caption';
 import './usage-report.css';
 
 const roles = { answer: '答复', decision: '决策', check: '复核', all: '合计' };
-const failures = { limited: '限流', timeout: '超时', cancelled: '取消', other: '失败' };
+const failures = { limited: '限流', timeout: '超时', cancelled: '取消', other: '失败',
+  staleReview:'复核依据变化', handoff:'后台切换', unconfirmed:'结果未确认', busy:'会话忙', conflict:'状态冲突', invalid:'校验失败' };
 const openings = {
   first: '首次观测',
   directory: '可用空间变化',

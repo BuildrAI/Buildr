@@ -1,3 +1,4 @@
+import { requireCurrentReview } from '../domain/assistant.ts';
 import { steerWindow, receiptBatches, type ReceiptTurn } from './bot-receipt-batch.ts';
 import { openRestrictedSession } from '@buildr-ai/buildr-harness';
 import { randomUUID } from 'node:crypto';
@@ -20,7 +21,7 @@ export function sessionQueue(instance: string, store: AssistantStore, signal: Ab
   async function run(event: Entry) {
     const { request, start, batch, canSteer, review } = event;
     signal.throwIfAborted();
-    requireThat(!review || review(), '待复核工作已变化。', 409);
+    requireCurrentReview(review);
     // Never discard an abort propagated by the calling host.
     const input = { ...request, signal: AbortSignal.any([signal, request.signal]) };
     if (!input.restricted) return start(input);

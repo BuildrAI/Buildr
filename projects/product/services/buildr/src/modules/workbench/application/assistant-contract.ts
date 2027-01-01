@@ -262,6 +262,19 @@ export async function assistantRoute(port: AssistantPort, model: CatalogModel, p
   return {connection, ...route};
 }
 
+// Persist only bounded categories. Provider messages may contain private data.
+export function generationFailure(error: {code?:string; name?:string; status?:number; staleReview?:boolean}) {
+  if (error.staleReview) return 'staleReview';
+  if (error.code === 'model_rate_limited' || error.status === 429) return 'limited';
+  if (error.name === 'TimeoutError' || error.code === 'agent_session_timeout') return 'timeout';
+  if (error.name === 'AbortError' || error.code === 'agent_session_aborted') return 'cancelled';
+  if (error.name === 'Handoff' || error.code === 'agent_process_switching') return 'handoff';
+  if (error.code === 'agent_operation_result_unknown' || error.code === 'agent_session_unconfirmed') return 'unconfirmed';
+  if (error.code === 'agent_session_busy') return 'busy';
+  if (error.status === 409) return 'conflict';
+  return error.code === 'development_workbench_assistant_invalid' ? 'invalid' : 'other';
+}
+
 export async function generate(
   port: AssistantPort,
   model: CatalogModel,
@@ -360,9 +373,7 @@ export async function generate(
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
   }, port.instance && role === 'decision' ? thread?.receipt : undefined, !!port.instance && role==='decision' && thread?.lookup===true).catch(error => {
-    measure(error?.code === 'model_rate_limited' || error?.status === 429 ? 'limited'
-      : error?.name === 'TimeoutError' || error?.code === 'agent_session_timeout' ? 'timeout'
-      : error?.name === 'AbortError' ? 'cancelled' : 'other');
+    measure(generationFailure(error ?? {}));
     throw error;
   });
   measure();

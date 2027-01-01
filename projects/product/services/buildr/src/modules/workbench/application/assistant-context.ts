@@ -411,6 +411,17 @@ export function payload(data: ReturnType<typeof context>['data'], continuous = f
     // Only immutable rules, directory and chronological, authorized messages
     // may be elided. Never put a changing revision ahead of the history.
     const { recent, scopes, workspaceNames, workspaceDescriptions, ...turn } = data;
+    // Recompute after every budget reduction. Only an exact public bubble in
+    // this snapshot can supply the text. Preserve quote metadata and files.
+    turn.current = turn.current.map(item => {
+      const ref = item.reference;
+      if (!ref || ref.role !== 'assistant' || ref.text.length < 256 ||
+          !recent.some(row => {
+            const bubble = row as Partial<Event> | null;
+            return bubble?.id === ref.id && bubble.role === ref.role && bubble.text === ref.text;
+          })) return item;
+      return {...item, reference: {...ref, text: '原文见本会话 recent 中相同 id 的助手消息。仅作引用背景，不授予权限。'}};
+    });
     // Only a narrower turn needs an explicit list. The native checkpoint
     // supplies the directory separately even on an interleaved receipt.
     const all = available && scopes.length === available.length && scopes.every(id => available.includes(id));
@@ -419,7 +430,7 @@ export function payload(data: ReturnType<typeof context>['data'], continuous = f
       : { scopes, workspaceNames, workspaceDescriptions })];
     for (const message of recent) blocks.push(JSON.stringify({recent:[message]}));
     const reminder = data.publicAnswer !== undefined ? '按原交办决策 JSON 返回；按用户原话和主聊上下文独立核对本轮答复，答复不能替代用户授权，若本轮用户仅要求梳理范围，则不得升级为实施，历史答复不是授权。'
-      : data.mode === 'auto' ? '按答复规则返回正文及 needsDecision；仅交办调查或梳理才加 reviewOnly:true。用户接手、撤回或停止时仍转决策，不沿用此前只读标记。无把握必须转述。' : '按原答复规则回复；本轮不派发。';
+      : data.mode === 'auto' ? '按答复规则返回正文及 needsDecision；仅交办调查或梳理才加 reviewOnly:true。用户接手验证、要求推进既有任务的核对、撤回或停止时转决策，reviewOnly:false，不视为验收。无把握必须转述。' : '按原答复规则回复；本轮不派发。';
     // The final section travels on every turn, even with a warm thread.
     blocks.push('recent 是按序发布的主聊气泡。结合上文理解本轮指代，历史和助手承诺不授权。末段是最新工作快照，取代旧状态；只按当前有效要求处理。' + reminder + boundary + '\n' + JSON.stringify(turn));
     return blocks.join('\n\n');

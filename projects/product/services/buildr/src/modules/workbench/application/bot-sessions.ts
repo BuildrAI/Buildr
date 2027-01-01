@@ -1,6 +1,7 @@
+import { requireCurrentReview } from '../domain/assistant.ts';
 import { createHash } from 'node:crypto';
 import { sessionQueue } from './bot-decision-loop.ts';
-import { requireThat, type AssistantPort, type Event } from './assistant-contract.ts';
+import { type AssistantPort, type Event } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 
 
@@ -44,7 +45,7 @@ export function botSessions(instance: string, decisions: AssistantStore, signal:
     let join: Parameters<NonNullable<AssistantPort['onJoin']>>[0] | undefined;
     let currentReview: (() => boolean) | undefined;
     const submit: Generate = background ? request => {
-      requireThat(!currentReview || currentReview(), '待复核工作已变化。', 409);
+      requireCurrentReview(currentReview);
       return (port.generateBackground ?? port.generate)(request);
     } : port.generate;
     let batch: Event[] | undefined;

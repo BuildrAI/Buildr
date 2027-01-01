@@ -46,6 +46,22 @@ export class HarnessWebEndpoint {
   private closed=false;
   private readonly identity:WebListenerIdentity;
   constructor(options:Options){this.options=options;this.sessions=new HarnessWebSessions(options.dataRoot);this.assets=new HarnessWebAssets(options.dataRoot);this.identity={instanceId:options.instanceId,generation:options.generation,pid:process.pid,released:false};}
+  // The caller owns the storage lock. Keep old content-addressed URLs
+  // available to already open pages and do not replace the listener.
+  switchStaticRoot(root:string, digest:string) {
+    const status = this.status();
+    if (this.closed || this.starting || (status.enabled && (!status.ready || !this.bundle))) return;
+    const previous = {root:this.options.staticRoot, digest:this.options.runtimeDigest, bundle:this.bundle};
+    const apply = (value:typeof previous) => {
+      if (status.ready) this.sessions.replaceBundleUnderLock(this.identity,value.bundle!);
+      this.options.staticRoot=value.root;
+      this.options.runtimeDigest=value.digest;
+      this.bundle=value.bundle;
+    };
+    const bundle = this.assets.install(root);
+    apply({root,digest,bundle});
+    return () => apply(previous);
+  }
   status():HarnessWebStatus {const state=this.sessions.read();return {enabled:state?.enabled??false,ready:!!this.server?.listening&&state?.listener?.instanceId===this.options.instanceId&&state.listener.generation===this.options.generation&&!state.listener.released&&this.origin===`http://127.0.0.1:${state.port}`,endpointId:state?.endpointId,...(state?.port?{origin:`http://127.0.0.1:${state.port}`} :{}),generation:this.options.generation,...(this.diagnostic?{diagnostic:this.diagnostic}:{}),...(state?.developmentRoot?{mode:this.development?'live' as const:'static' as const}:{})};}
   developmentEnabled():boolean{return Boolean(this.sessions.read()?.developmentRoot);}
   async enable(input:{port?:number;developmentRoot?:string|null}={}):Promise<HarnessWebStatus>{

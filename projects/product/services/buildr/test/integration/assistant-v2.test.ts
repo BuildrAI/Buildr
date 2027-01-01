@@ -1477,7 +1477,7 @@ test('V2 已有目标交办保存时无关目标回执不吞掉分工',async t=>
   assert.equal(f.app.view().pending,0);
 });
 
-import { fitHistory, fitPrompt } from '../../src/modules/workbench/application/assistant-context.ts';
+import { payload, fitHistory, fitPrompt } from '../../src/modules/workbench/application/assistant-context.ts';
 import { answerBatch } from '../../src/modules/workbench/application/assistant-reply.ts';
 import { decideBatch } from '../../src/modules/workbench/application/assistant-planner.ts';
 
@@ -1951,7 +1951,7 @@ test('推进要求跨助手实例共享但按工作空间隔离，清空不恢�
   assert.equal(bot.readProgression(a).supplement, '');
 });
 
-for (const scenario of ['ready','missing','uncovered','changed','follow'] as const)
+for (const scenario of ['ready','retained','manual','missing','uncovered','changed','follow'] as const)
   test(`默认推进目标参与实际派发、复核和待交付登记：${scenario}`, async t => {
     const f = decisionFixture(t, 2);
     const shared = createDevelopmentWorkbench(() => f.root, undefined, () => f.root,
@@ -1959,7 +1959,11 @@ for (const scenario of ['ready','missing','uncovered','changed','follow'] as con
     const supplement = '确认开发版实际生效，验证真实场景';
     shared.workspaceProgression(f.scope, {revision:0,supplement});
     shared.workspaceProgression(f.scopes[1]!, {revision:0,supplement:'不同空间的要求'});
-    const r = receiptFor(f);
+    const retained = scenario === 'retained' || scenario === 'manual';
+    const passed = scenario === 'ready' || retained;
+    const prior = retained ? f.goals.create({title:'图纸',expected:'核对图纸',status:'active',workspaceIds:[f.scope]}) : undefined;
+    const r = receiptFor(f,0,prior && f.goals.update(prior.id,{expectedRevision:prior.revision,progress:'旧缺口'},
+      'keep',scenario === 'manual' ? undefined : randomUUID()));
     f.app.accept({...f.input, mode:'chat'});
     await f.app.step();
     f.calls.length = 0;
@@ -1986,15 +1990,20 @@ for (const scenario of ['ready','missing','uncovered','changed','follow'] as con
       assert.ok(job.prompt.includes(supplement));
       assert.ok(!job.prompt.includes('不同空间的要求'));
     }
-    if (scenario === 'ready') await f.app.step();
+    if (passed) await f.app.step();
     const goal = f.goals.read(r.goal.id);
-    assert.equal(goal.delivery,scenario === 'ready' ? 'ready' : undefined);
+    assert.equal(goal.delivery,passed ? 'ready' : undefined);
+    if (retained) {
+      assert.equal(goal.deliveryPlan?.spaces[0]?.keep,true);
+      assert.equal(goal.progress === '旧缺口',scenario === 'manual');
+      assert.equal(goal.deliveryFact,undefined);
+    }
     assert.equal(goal.status, 'active');
     assert.equal(goal.attention, undefined);
-    assert.equal(f.goals.list({status:'ready'}).tasks.length,Number(scenario === 'ready'));
+    assert.equal(f.goals.list({status:'ready'}).tasks.length,Number(passed));
     assert.equal(f.goals.list({status:'delivered'}).tasks.length,0);
     assert.ok(!('idleSince' in f.store.get(r.job.id)));
-    if (scenario !== 'ready') assert.notEqual(job.phase,'delivered');
+    if (!passed) assert.notEqual(job.phase,'delivered');
     else assert.equal(f.goals.update(goal.id,{expectedRevision:goal.revision,expected:'追加检查'}).delivery,undefined);
   });
 
@@ -2924,4 +2933,23 @@ test('宿主刷新按同角色最新调用恢复统计，不跨失败、压缩�
   assert.equal(sample('b',500,true), undefined);
   assert.equal(sample('b',600), undefined);
   assert.equal(sample('b',700), 600);
+});
+
+test('连续上下文只复用本轮可见的同身份同原文引用', () => {
+  const reference = {role:'assistant',id:randomUUID(),text:'背景'.repeat(200)};
+  const current = [{text:'按上面方案做',reference}];
+  const build = (recent:unknown[]) => payload({recent,current,scopes:[]} as any,true,[]);
+  assert.equal(build([reference]).split(reference.text).length,2);
+  for (const recent of [[],[{...reference,id:randomUUID()}],[{...reference,text:'后来已更正'}],[{...reference,role:'user'}]])
+    assert.ok(build(recent).includes(reference.text));
+  assert.equal(reference.text.length,400);
+});
+
+test('后台失败保留可区分的有限分类', async () => {
+  const {generationFailure} = await import('../../src/modules/workbench/application/assistant-contract.ts');
+  assert.equal(generationFailure({status:409,staleReview:true}),'staleReview');
+  assert.equal(generationFailure({status:409}),'conflict');
+  assert.equal(generationFailure({name:'Handoff'}),'handoff');
+  assert.equal(generationFailure({status:429}),'limited');
+  assert.equal(generationFailure({code:'sensitive'}),'other');
 });

@@ -237,7 +237,8 @@ export async function connectAgentProcess(input: AgentProcessConnectionOptions):
     if (connecting) return connecting;
     connecting = (async () => {
       const observed = readProcessRecord(options.dataRoot);
-      if (reconnect || !record || !observed || observed.identity.instanceId !== record.identity.instanceId) { record = await ensure(options, resolveRuntime); reconnect = false; }
+      if (reconnect || !record || !observed || observed.identity.instanceId !== record.identity.instanceId ||
+          observed.identity.runtime.digest !== record.identity.runtime.digest) { record = await ensure(options, resolveRuntime); reconnect = false; }
       matches(record.identity, options);
       if(requestedDigest===record.identity.runtime.digest||readProcessInstances(options.dataRoot).some(candidate=>candidate.identity.runtime.digest===requestedDigest&&(candidate.retiring||candidate.stopped))){requestedDigest=undefined;requestedRuntime=undefined;}
       if (host) for (const candidate of readProcessInstances(options.dataRoot).filter(candidate=>!candidate.stopped&&live(candidate.identity.pid))) {

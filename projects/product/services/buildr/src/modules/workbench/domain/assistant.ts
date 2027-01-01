@@ -289,6 +289,11 @@ export function reconsider(job: Job, issue: NonNullable<Job['reviewIssue']>) {
   job.detail = `原执行已完成，旧决定未发送，重新核对：${issue.reason}`;
   return true;
 }
+export function requireCurrentReview(check?: () => boolean) {
+  if (check && !check()) throw Object.assign(new Error('待复核工作已变化。'),
+    { code:'development_workbench_assistant_invalid', status:409, staleReview:true });
+}
+
 export function requireThat(condition: unknown, reason: string, status = 400): asserts condition {
   if (!condition) throw Object.assign(new Error(reason), { code: 'development_workbench_assistant_invalid', status });
 }
@@ -306,7 +311,7 @@ export type Usage = {
     reason?:string; recovered?:boolean; evidenceSaved?:number; sections?:Record<string,number> };
   lookup?: boolean;
   image?: boolean;
-  failure?: 'limited' | 'timeout' | 'cancelled' | 'other';
+  failure?: 'limited' | 'timeout' | 'cancelled' | 'other' | 'staleReview' | 'handoff' | 'unconfirmed' | 'busy' | 'conflict' | 'invalid';
   sessionWindow?: { usedTokens:number; windowTokens:number }; sessionCache?: { input:number; cached:number } | null; nativeReusedBytes?: number; timings?:import('@buildr-ai/buildr-harness').TurnTimings & { generationMs?:number; sessionWaitMs?:number; capacityMs?:number }; input?: number; output?: number; cached?: number; reusedBytes?: number; reset?: boolean };
 export const cacheCounters = () => ({ calls: 0, reportedInput: 0, cached: 0, cacheMissing: 0 });
 

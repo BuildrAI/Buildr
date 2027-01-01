@@ -42,6 +42,16 @@ export class HarnessWebSessions {
       state.port=port;state.listener={...identity,released:false};
     });
   }
+  // Called synchronously inside the runtime registration storage lock.
+  replaceBundleUnderLock(identity:WebListenerIdentity,bundle:string):void {
+    const state=this.read();
+    if(!state?.enabled || !state.listener || state.listener.released ||
+       state.listener.instanceId!==identity.instanceId || state.listener.generation!==identity.generation)
+      throw new AgentServiceError('agent_web_endpoint_changed','网页端点已变化，未更新资源。',409);
+    state.listener.bundle=bundle;
+    state.revision=randomUUID();
+    writePrivate(this.filename,state);
+  }
   rebind(identity:WebListenerIdentity,input:{expectedEndpointId:string;expectedPort:number;port:number}):void {
     if(!Number.isInteger(input.port)||input.port<1||input.port>65535)fail('agent_web_port_invalid','网页端口无效。',400);
     this.mutate(state=>{

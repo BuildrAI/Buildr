@@ -51,7 +51,8 @@ export function goalDelivery(root: (scope: string) => string, readCommits?: Read
           : [supplement || '按工作空间要求核对交付条件'],
         upgradeRequired: c?.upgradeRequired === true,
         needsAcceptance: c?.needsAcceptance === true,
-        keep: c?.keep === true,
+        // Retention protects the records after delivery, not the engineering phase.
+        keep: goal.delivery === 'keep' || goal.deliveryPlan?.spaces.some(s => s.scope === scope && s.keep) === true || c?.keep === true,
       };
     });
     return {
