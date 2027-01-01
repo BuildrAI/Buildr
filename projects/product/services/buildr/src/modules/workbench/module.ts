@@ -12,7 +12,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { materialError } from './application/development-workbench-material.ts';
 import { createDevelopmentWorkbench } from './application/development-workbench.ts';
 import { developmentWorkbenchCli, developmentWorkbenchHttp } from './interfaces/development-workbench.ts';
-import { TASK_QUERY_APPLICATION, TASK_VERIFICATION_APPLICATION, TASK_WORK_CONTEXT_APPLICATION } from '../task/module.ts';
+import { TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION } from '../task/module.ts';
 import { subscribeTaskVerificationRecorded } from '../task/application/task-verification-application.ts';
 import { WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT } from '../workspace/module.ts';
 import { createPreferencesApplication } from './application/preferences-application.ts';
@@ -21,13 +21,13 @@ import { createWorkbenchHttpContribution } from './interfaces/http/workbench-htt
 import { createWorkbenchCliContributions } from './interfaces/cli/workbench-cli.ts';
 export const WORKBENCH_APPLICATION = 'workbench.application';
 export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: () => Promise<string | null>, connect: () => Promise<AssistantPort>,
-  inspectCommits: (root: string, taskId: string) => { status: string; commits: {repositoryId:string;hash:string}[] }) {
+  inspectCommits: (root: string, taskId: string) => { status: string; commits: {repositoryId:string;hash:string}[] },
+  inspectVerificationDigest?: (root: string, taskId: string) => string | undefined) {
   return Object.freeze({
     id: 'workbench',
-    requires: [TASK_QUERY_APPLICATION, TASK_VERIFICATION_APPLICATION, TASK_WORK_CONTEXT_APPLICATION, WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
+    requires: [TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION, WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
     create(requires: Record<string, any>) {
       const taskQuery = requires[TASK_QUERY_APPLICATION];
-      const taskVerification = requires[TASK_VERIFICATION_APPLICATION];
       const workspace = requires[WORKSPACE_QUERY];
       const store = requires[WORKSPACE_TASK_SUPPORT];
       const tasks = Object.freeze({ inspect: taskQuery.inspectTaskSummaryView, list: taskQuery.queryTasks });
@@ -79,8 +79,7 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
         return {complete:read.status==='complete',commits:read.commits.map(({repositoryId,hash})=>({repositoryId,hash}))};
       }, (workspaceId, taskId) => {
         const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
-        const inspected = taskVerification.inspectTaskVerification(source.rootPath, taskId);
-        return inspected?.slot?.reportDigest ?? undefined;
+        return inspectVerificationDigest?.(source.rootPath, taskId);
       });
       const development = makeGoals(dataRoot);
       const options = [() => requires[WORKSPACE_APPLICATION]

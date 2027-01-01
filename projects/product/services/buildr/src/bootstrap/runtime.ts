@@ -27,6 +27,7 @@ import {
   TASK_MODULE,
   TASK_REVIEW_RUNTIME_PORT,
   TASK_REVIEW_MODULE,
+  TASK_VERIFICATION_APPLICATION,
   TASK_VERIFICATION_RUNTIME_PORT,
   PARENT_COORDINATION_RUNTIME_PORT,
   createWorktreeProviderModule,
@@ -75,7 +76,8 @@ export function createRuntime(options: { agentRuntime?: import('@buildr-ai/build
   const workbenchProfile = () => webProfileContract.resolveWebProfile(readProfileProductIdentity());
   registry.install(createWorkbenchModule(() => workbenchProfile().dataRoot, () => verifiedBuildrWebOrigin(workbenchProfile()),
     () => registry.provide(AGENT_SERVICE_APPLICATION).assistantPort(),
-    (root, taskId) => registry.provide(TASK_COMMITS_APPLICATION).inspectTaskCommits(root, taskId)));
+    (root, taskId) => registry.provide(TASK_COMMITS_APPLICATION).inspectTaskCommits(root, taskId),
+    (root, taskId) => registry.provide(TASK_VERIFICATION_APPLICATION).inspectTaskVerification(root, taskId)?.slot?.reportDigest ?? undefined));
   registry.install(createWorktreeProviderModule(runtime));
   registry.install(TASK_COMMITS_MODULE);
   registry.install(TASK_CHANGED_FILES_MODULE);
