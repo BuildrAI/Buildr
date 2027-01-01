@@ -5,37 +5,39 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {read, write, requestMatches, type Shell, type Request} from './handoff.ts';
 
+import {inspectPage, reasons} from './restart-guard.ts';
+
 declare const BUILDR_SHELL_ID: string;
 
-// Respect the renderer's existing draft guards, including drafts in other workspaces.
-export async function canLeave(win: BrowserWindow) {
-  if (win.isDestroyed() || win.webContents.isLoadingMainFrame() || BrowserWindow.getAllWindows().length !== 1)
-    return false;
-  return win.webContents
-    .executeJavaScript(
-      `(() => {
-    if (document.readyState !== 'complete' || !window.dispatchEvent(new Event('beforeunload', {cancelable:true}))) return false;
-    return ![...document.querySelectorAll('textarea,input,[contenteditable=true]')].some(el => {
-      if (el.isContentEditable) return el.matches(':focus-within') || !!el.textContent.trim();
-      if (el.matches('input[type=hidden],input[type=checkbox],input[type=radio],input[type=button],input[type=submit],input[type=range]')) return false;
-      if (el.type === 'search' && !el.matches(':focus')) return false;
-      return !el.readOnly && !!el.value;
-    });
-  })()`,
-    )
-    .then(
-      (value) => value === true,
-      () => false,
-    );
+export async function leaveRisk(win: BrowserWindow, restart = true): Promise<keyof typeof reasons | null> {
+  const windows = restart ? BrowserWindow.getAllWindows() : [win];
+  if (!windows.includes(win)) return 'changed';
+  const urls = windows.map(w => w.webContents.getURL());
+  try {
+    const risks = await Promise.all(windows.map(async w => {
+      if (w.webContents.isLoadingMainFrame()) return 'loading';
+      const risk = await w.webContents.executeJavaScript(`(${inspectPage})(${restart})`);
+      if (risk === null) return null;
+      return typeof risk === 'string' && Object.hasOwn(reasons, risk) ? risk as keyof typeof reasons : 'unavailable';
+    }));
+    if (windows.some((w, i) => w.isDestroyed() || w.webContents.isLoadingMainFrame() || w.webContents.getURL() !== urls[i]) ||
+        (restart && BrowserWindow.getAllWindows().some(w => !windows.includes(w)))) return 'changed';
+    return risks.find(Boolean) ?? null;
+  } catch {
+    return 'unavailable';
+  }
 }
 
 // Electron may cancel app.quit() during beforeunload. Never leave a relaunch armed after a veto.
-export function quitAndReopen(win: BrowserWindow, args: string[], cancelled: () => void) {
+export function quitAndReopen(args: string[], cancelled: () => void) {
   const relaunch = () => app.relaunch({execPath: process.execPath, args});
-  win.webContents.once('will-prevent-unload', () => {
+  const pages = BrowserWindow.getAllWindows().map(w => w.webContents);
+  const veto = () => {
+    for (const page of pages) page.off('will-prevent-unload', veto);
     app.off('will-quit', relaunch);
     cancelled();
-  });
+  };
+  for (const page of pages) page.once('will-prevent-unload', veto);
   app.once('will-quit', relaunch);
   app.quit();
 }
@@ -80,21 +82,21 @@ export function shellSession(root: string, data: string, win: BrowserWindow, bus
     while (!win.isDestroyed() && (!shell.ready || busy()) && Date.now() < request.expires - 1000) await delay(200);
     if (win.isDestroyed()) return;
     const url = win.webContents.getURL();
+    const risk = !shell.ready || busy() ? 'not-ready' : await leaveRisk(win);
     if (
-      !shell.ready ||
-      busy() ||
-      !(await canLeave(win)) ||
+      risk ||
+      win.isDestroyed() ||
       busy() ||
       win.webContents.getURL() !== url ||
       !requestMatches(request, shell, installed()) ||
       read<Request>(file)?.id !== request.id
     ) {
-      shell.deferred = 'busy-or-unsaved';
+      shell.deferred = risk ?? 'handoff-changed';
       report();
       return;
     }
     write(restore, {id: request.id, url, visible: win.isVisible(), expires: Date.now() + 60000});
-    quitAndReopen(win, [`--buildr-resume=${request.id}`], () => {
+    quitAndReopen([`--buildr-resume=${request.id}`], () => {
       shell.deferred = 'unload-veto';
       report();
     });
