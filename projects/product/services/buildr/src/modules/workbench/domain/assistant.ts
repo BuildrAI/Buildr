@@ -269,7 +269,15 @@ export function requireThat(condition: unknown, reason: string, status = 400): a
 
 export const retention = 7 * 86400000;
 export type Role = 'answer' | 'decision' | 'check';
-export type Usage = { sessionWindow?: { usedTokens:number; windowTokens:number }; sessionCache?: { input:number; cached:number } | null; nativeReusedBytes?: number; timings?:import('@buildr-ai/buildr-harness').TurnTimings & { generationMs?:number; sessionWaitMs?:number; capacityMs?:number }; input?: number; output?: number; cached?: number; reusedBytes?: number; reset?: boolean };
+export type Usage = {
+  model?: string;
+  tier?: string;
+  mode?: 'resident' | 'isolated' | 'direct';
+  native?: { opened: boolean; compacted: boolean; afterCompaction: boolean };
+  lookup?: boolean;
+  image?: boolean;
+  failure?: 'limited' | 'timeout' | 'cancelled' | 'other';
+  sessionWindow?: { usedTokens:number; windowTokens:number }; sessionCache?: { input:number; cached:number } | null; nativeReusedBytes?: number; timings?:import('@buildr-ai/buildr-harness').TurnTimings & { generationMs?:number; sessionWaitMs?:number; capacityMs?:number }; input?: number; output?: number; cached?: number; reusedBytes?: number; reset?: boolean };
 export const cacheCounters = () => ({ calls: 0, reportedInput: 0, cached: 0, cacheMissing: 0 });
 
 // Only paired counters contribute to a rate. Diagnostics can still report

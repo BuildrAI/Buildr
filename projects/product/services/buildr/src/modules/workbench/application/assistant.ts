@@ -5,6 +5,7 @@ import { searchTasks } from './assistant-task-search.ts';
 import { afterStop } from './assistant-cancel-cleanup.ts';
 import { discuss, type DiscussionAction } from './assistant-discussion.ts';
 import type { DiscussionEvidence } from '../domain/assistant.ts';
+import { usageReport } from './assistant-usage.ts';
 import { assistantWindows } from './assistant-window.ts';
 import { generationPolicy, validateAttachmentBytes, attachmentLimits } from '@buildr-ai/buildr-harness';
 import { workTaskId } from './development-workbench.ts';
@@ -553,6 +554,7 @@ export function assistantCore(
     control,
     restore,
     diagnostics: windows.diagnostics,
+    usageReport: (range: '1h' | 'today' | '7d') => usageReport(store, range),
     cacheTotals: store.cacheTotals,
     bindings: store.bindings,
     sources: (id: string) => store.events(store.get(id).sources).map(({ id, text, at }) => ({ id, text, at })),

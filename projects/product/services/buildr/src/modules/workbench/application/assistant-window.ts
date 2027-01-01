@@ -60,6 +60,7 @@ function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
     return;
   }
   const u = event.usage;
+  if (u.failure) return;
   for (const name of stages) sample(name, u.timings?.[name]);
   const input = countCacheUsage(s, u);
   if (u.nativeReusedBytes !== undefined) { s.nativeSamples++; s.nativeReusedBytes += u.nativeReusedBytes; }
@@ -99,13 +100,13 @@ export function assistantWindows(history?: {
     result(role: Role, compact: boolean) {
       emit({ kind: 'window', role, reason: compact ? 'budget' : 'refill', compact });
     },
-    record(role: Role, { sessionCache, sessionWindow, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage) {
+    record(role: Role, { model, tier, mode, native, lookup, image, failure, sessionCache, sessionWindow, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage) {
       const measured: NonNullable<Usage['timings']> = {};
       for (const key of stages) {
         const ms = timings?.[key];
         if (ms !== undefined && Number.isSafeInteger(ms) && ms >= 0) measured[key] = ms;
       }
-      emit({ kind: 'call', role, usage: { ...(sessionCache !== undefined ? {sessionCache, sessionWindow} : {}), input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
+      emit({ kind: 'call', role, usage: { model, tier, mode, native, lookup, image, failure, ...(sessionCache !== undefined ? {sessionCache, sessionWindow} : {}), input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
     },
     recent(
       role: Role,

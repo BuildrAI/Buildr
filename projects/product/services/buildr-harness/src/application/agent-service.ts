@@ -383,6 +383,7 @@ export function createAgentService(options: AgentServiceOptions) {
             let sessionWindow: import('../domain/cache-usage.ts').SessionWindow | undefined;
             let sessionCache: import('../domain/cache-usage.ts').SessionCache | null = null;
             let nativeReusedBytes: number | undefined;
+            let native: import('../contracts.ts').NativeTurnStats | undefined;
             const text = await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
               ...(images.length && {images: images.map(i => `data:${i.mimeType};base64,${i.data}`)}),
               effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun, timings,
@@ -392,8 +393,8 @@ export function createAgentService(options: AgentServiceOptions) {
               replay: visibility && !steerRun ? restricted.replay : undefined,
               stablePrefix: visibility && !steerRun ? restricted.stablePrefix : undefined,
               onSessionCache: (value, context) => { sessionCache = value; sessionWindow = context; },
-              onReuse: bytes => { nativeReusedBytes = bytes; } }, tokens.record);
-            try { request.onUsage?.({timings,nativeReusedBytes,sessionCache,sessionWindow,...tokens.read()}); } catch { /* observer failure is not a failed turn */ }
+              onReuse: (bytes, state) => { nativeReusedBytes = bytes; native = state; } }, tokens.record);
+            try { request.onUsage?.({timings,nativeReusedBytes,native,sessionCache,sessionWindow,...tokens.read()}); } catch { /* observer failure is not a failed turn */ }
             return text;
           } catch (error) {
             diagnostics({event:'restricted-session-failed',provider:model.provider,runId:request.runId,phase:role,code:diagnosticCode(error)});

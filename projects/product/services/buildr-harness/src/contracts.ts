@@ -312,6 +312,7 @@ export type TurnTimings = Partial<Record<
   // First gateway request only. Arrival is relative to lease preparation;
   // ready and completion are relative to arrival. Provider times start at infer.
   | 'gatewayArrivalMs' | 'gatewayReadyMs' | 'providerReturnMs' | 'providerFirstTextMs' | 'gatewayMs', number>>;
+export type NativeTurnStats = { opened: boolean; compacted: boolean; afterCompaction: boolean };
 export type RestrictedTurn = {
   images?: string[];
   extendedDecision?: boolean;
@@ -324,7 +325,7 @@ export type RestrictedTurn = {
   // Opaque host checkpoint. Recovery text can be omitted only on the
   // very next turn of this same, non-compacted native thread.
   replay?: { current: string; previous?: string; start?: number; append?: number; repeatImages?: boolean };
-  onReuse?: (bytes: number) => void;
+  onReuse?: (bytes: number, native: NativeTurnStats) => void;
   key: string; run: string; steerRun?: string; identity: string; model: string;
   prompt: string; effort?: string; tier?: string; signal: AbortSignal;
 };

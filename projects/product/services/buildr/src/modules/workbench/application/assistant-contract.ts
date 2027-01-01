@@ -295,6 +295,15 @@ export async function generate(
   const extendedDecision = role === 'decision' && metric === 'check' && !!thread?.receipt && thread.recheck === true;
   const timeoutMs = extendedDecision ? 240_000 : 90_000;
   const deadline = port.turnSignal?.(runId, timeoutMs);
+  const measure = (failure?: typeof usage.failure) => {
+    if (port.reusedTurn?.()) return;
+    port.windows?.record(metric, {
+      ...(failure ? {} : usage), failure, model: model.modelId, tier: pick.serviceTier ?? model.defaultServiceTier,
+      mode: resident ? 'resident' : route.mode === 'restricted' ? 'isolated' : 'direct',
+      lookup: !!thread?.append, image: !!imageDataUrls?.length,
+      timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) },
+    });
+  };
   const text = await requestGeneration(port, {
     ...(port.instance && route.mode === 'restricted'
       ? { restricted: {
@@ -327,7 +336,12 @@ export async function generate(
     signal: deadline ?? AbortSignal.timeout(timeoutMs),
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
-  }, port.instance && role === 'decision' ? thread?.receipt : undefined, !!port.instance && role==='decision' && thread?.lookup===true);
-  if (!port.reusedTurn?.()) port.windows?.record(metric, { ...usage, timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) } });
+  }, port.instance && role === 'decision' ? thread?.receipt : undefined, !!port.instance && role==='decision' && thread?.lookup===true).catch(error => {
+    measure(error?.code === 'model_rate_limited' || error?.status === 429 ? 'limited'
+      : error?.name === 'TimeoutError' || error?.code === 'agent_session_timeout' ? 'timeout'
+      : error?.name === 'AbortError' ? 'cancelled' : 'other');
+    throw error;
+  });
+  measure();
   return text;
 }

@@ -392,3 +392,22 @@ test('同线程图片与检索增量，缺少对应完成记录时恢复完整�
   assert.equal(turnSnapshot(prompt,0,undefined,replay).prompt,prompt);
   assert.equal(turnSnapshot(prompt,0,{blocks:[],policy:0,turns:1,completed:'x'},replay).prompt,prompt);
 });
+
+test('原生压缩后清空追加检查点，下一轮明确上报恢复并重送前缀',async t=>{
+  const f=fixture();
+  t.after(()=>f.sessions.close());
+  const observed:unknown[]=[];
+  for (let i=0;i<3;i++) {
+    const result=f.sessions.generate({key:'decision',identity:'self',model:'m',run:String(i),
+      prompt:'rules\n\ncurrent',stablePrefix:7,signal:new AbortController().signal,
+      onReuse:(bytes,state)=>observed.push([bytes,state.opened,state.compacted,state.afterCompaction])});
+    await tick();
+    if (i===1) {
+      f.emit('item/started',{item:{type:'contextCompaction'}});
+      f.emit('item/completed',{item:{type:'contextCompaction'}});
+    }
+    f.finish();
+    await result;
+  }
+  assert.deepEqual(observed,[[0,true,false,false],[7,false,true,false],[0,false,false,true]]);
+});

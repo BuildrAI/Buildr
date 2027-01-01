@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { UsageFooter } from '../../../../../buildr-harness-web/src/conversation';
 import { exited } from '../../../../../buildr-harness-web/src/http.ts';
+import { UsageReport } from './UsageReport';
 import { useBot } from './BotPicker';
 import { cacheRows, type CacheTotals } from './cache-caption';
 
@@ -50,7 +51,7 @@ export function CacheCaption({ visible, revision }: { visible: boolean; revision
   }, [revision]);
 
   const rows = cacheRows(totals);
-  return <UsageFooter
+  return <div className="bot-usage-footer"><UsageFooter
     cacheLabel={rows[0].percent === null ? '—' : rows[0].label}
     onInspect={() => refresh.current()}
     cacheDetails={<div className="bot-cache-summary">
@@ -61,5 +62,5 @@ export function CacheCaption({ visible, revision }: { visible: boolean; revision
         {row.tokens && <div className="bot-cache-secondary">{row.tokens}</div>}
       </div>)}
     </div>}
-  />;
+  /><UsageReport/></div>;
 }

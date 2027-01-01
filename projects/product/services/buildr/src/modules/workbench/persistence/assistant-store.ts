@@ -256,11 +256,11 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         return totals;
       });
     },
-    readMetrics(from: number, through: number, visit: (event: Metric) => void) {
+    readMetrics(from: number, through: number, visit: (event: Metric, at: number) => void) {
       use(false, db => {
         if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_metrics'").get()) return;
-        for (const row of db.prepare('SELECT body FROM assistant_metrics WHERE at BETWEEN ? AND ?').iterate(from, through))
-          visit(decode<Metric>(row));
+        for (const row of db.prepare('SELECT at,body FROM assistant_metrics WHERE at BETWEEN ? AND ? ORDER BY at,rowid').iterate(from, through))
+          visit(decode<Metric>(row), Number(row.at));
       });
     },
     operationReceipt: (id: string) => operationStatus(id).confirmed,

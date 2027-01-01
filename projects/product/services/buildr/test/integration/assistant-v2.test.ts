@@ -2401,3 +2401,41 @@ for (const complete of [true, false]) test('单次只读回执按证据完整性
   assert.equal(turns.some(r=>r.prompt.includes('"source":"review_result"')), !complete);
   assert.equal(f.store.get(job.id).phase==='delivered',complete);
 });
+
+test('用量表按助手、模型和档位统计，保留缺报与原生压缩，明细只投影诊断字段', async t => {
+  const {bots,root,reopen} = setup(t);
+  const id=randomUUID(), other=randomUUID();
+  bots.create(id);
+  bots.create(other);
+  const writer = assistantStore(()=>path.join(root,'agent-bot-v2',id),'decision');
+  const win = assistantWindows(writer);
+  win.record('decision',{input:100,cached:80,output:10,mode:'resident',model:'m',tier:'priority',
+    native:{opened:true,compacted:true,afterCompaction:false},timings:{generationMs:100}});
+  win.record('decision',{input:300,cached:0,output:20,mode:'resident',model:'m',tier:'priority',
+    native:{opened:false,compacted:false,afterCompaction:true},timings:{generationMs:300}});
+  win.record('check',{input:25,model:'m',tier:'default'});
+  win.record('answer',{failure:'limited'});
+  writer.recordMetric({kind:'window',role:'check',reason:'budget',compact:true});
+  const query = (key:string,range='today',authorizeRead=()=>{}) => botInstancesHttp(bots).handleTopLevel({
+    request:{method:'GET'},pathname:`/api/v1/agent-bot-v2/instances/${key}/assistant/usage`,
+    searchParams:new URLSearchParams({range}),authorizeRead,
+  });
+  await assert.rejects(query(id,'today',()=>{throw Error('denied');}),/denied/);
+  await assert.rejects(query(id,'all'),/最近七天/);
+  assert.equal(reopen().open(other).assistant.usageReport('7d').total.calls,0);
+  const report=reopen().open(id).assistant.usageReport('1h');
+  assert.deepEqual(JSON.parse(JSON.stringify((await query(id,'1h'))?.body)).total,JSON.parse(JSON.stringify(report.total)));
+  assert.equal(report.total.calls,3);
+  assert.equal(report.total.input,425);
+  assert.equal(report.total.uncached,320);
+  assert.equal(report.total.hitRate,0.2);
+  assert.equal(report.total.cacheMissing,1);
+  assert.equal(report.total.limited,1);
+  assert.equal(report.total.medianMs,200);
+  assert.equal(report.total.p95Ms,300);
+  assert.equal(report.total.compacted,1);
+  assert.equal(report.total.opened,1);
+  assert.equal(report.total.afterCompaction,1);
+  assert.equal(report.recent[2]?.cached,0);
+  assert.equal(report.recent[1]?.cached,undefined);
+});

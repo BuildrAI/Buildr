@@ -1,0 +1,62 @@
+.bot-usage-trigger {
+  background: none;
+  border: 0;
+  color: var(--soft-primary, #287368);
+  font: inherit;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.bot-usage-trigger:hover {
+  text-decoration: underline;
+}
+.bot-usage-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-size-meta);
+}
+.bot-usage {
+  font-size: var(--font-size-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.bot-usage-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0;
+}
+.bot-usage-tools > :first-child {
+  margin-right: auto;
+}
+.bot-usage-table {
+  max-height: 52vh;
+  overflow: auto;
+}
+.bot-usage table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  white-space: nowrap;
+}
+.bot-usage :is(td, th) {
+  text-align: right;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--ant-color-border-secondary, #dfe6e3);
+}
+.bot-usage :is(td, th):first-child {
+  text-align: left;
+}
+.bot-usage th {
+  position: sticky;
+  top: 0;
+  background: var(--ant-color-fill-quaternary-solid, var(--ant-color-bg-container, #f3f6f5));
+}
+.bot-usage .bot-usage-summary tbody tr:last-child {
+  font-weight: 600;
+  color: var(--soft-primary, #287368);
+}
+.bot-usage p {
+  color: var(--soft-muted, #64746c);
+  margin: 10px 0 0;
+}

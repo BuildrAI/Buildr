@@ -87,10 +87,10 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
             return { status: 200, body: { location: assistant.location(goal ? { goal } : { id: id! }) } };
           }
           if (action === 'cache-totals') return { status: 200, body: assistant.cacheTotals() };
-          if (action === 'diagnostics') {
+          if (action === 'diagnostics' || action === 'usage') {
             const range = searchParams.get('range') ?? '7d';
             if (range !== '1h' && range !== 'today' && range !== '7d') throw workTaskError('请选择最近一小时、今天或最近七天。');
-            return {status:200,body:assistant.diagnostics(range)};
+            return {status:200,body:action === 'usage' ? assistant.usageReport(range) : assistant.diagnostics(range)};
           }
           if (action === 'task-search') {
             const query = searchParams.get('query')?.trim();

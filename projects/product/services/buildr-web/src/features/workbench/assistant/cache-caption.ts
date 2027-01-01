@@ -1,7 +1,7 @@
 type Totals = { input: number; cached: number } | null;
 export type CacheTotals = { answer: Totals; decision: Totals; check?: Totals };
 
-function formatRate(percent: number) {
+export function formatRate(percent: number) {
   if (percent > 0 && percent < 0.1) return '<0.1%';
   if (percent > 99.9 && percent < 100) return '>99.9%';
   return `${Math.round(percent * 10) / 10}%`;
