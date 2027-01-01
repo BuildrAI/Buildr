@@ -5896,7 +5896,7 @@ for (const stale of [false,true]) test(`按分工选模：同名来源优先原�
   assert.deepEqual(calls.map(c=>c.modelAccountId),stale?[]:['a']);
 });
 
-for (const mode of ['follow','recheck','unbound','readonly','wrong','withdraw','changed','decision','empty','unsafe'] as const)
+for (const mode of ['follow','recheck','unbound','readonly','wrong','withdraw','changed','decision','empty','unsafe','old-stop','mixed-stop','unmatched-stop'] as const)
   test(`混合追加消息仅补对应原分工的缺口：${mode}`, async t => {
     const {app, steps, controls, calls, goals, store, discussion, search, later, input, views, open} = await reviewSiblings(t,true,false,mode==='readonly');
     if (mode === 'recheck') {
@@ -5928,11 +5928,22 @@ for (const mode of ['follow','recheck','unbound','readonly','wrong','withdraw','
     assert.equal(queued.reviewBasis?.covered.includes(later.id),false);
     assert.equal(store.requirementConflict(queued,new Set(queued.reviewBasis?.covered))?.message,later.id);
     const resumed = open();
+    if (mode === 'old-stop' || mode === 'mixed-stop' || mode === 'unmatched-stop') {
+      for (const job of [discussion,search]) {
+        const v=views.get(job.conversation!);
+        const old={...v.run,id:randomUUID(),participantId:randomUUID(),status:'unknown',stopRequested:true,
+          resourcesReleased:true,executionState:'unknown',tools:[{id:'old',label:'command',status:'unknown'}]};
+        v.retainedRuns=[old];
+        v.stopRequest={id:randomUUID(),runIds:[old.id],createdAt:new Date().toISOString()};
+        if(mode==='mixed-stop') v.stopRequest.runIds.push(v.run.id);
+        if(mode==='unmatched-stop') v.stopRequest.runIds.push(randomUUID());
+      }
+    }
     if (mode === 'changed') views.get(search.conversation!).revision = randomUUID();
     if (mode === 'withdraw') resumed.accept({...input('不再改界面'), task:discussion.id,goal:discussion.goal,
       goalRevision:goals.read(discussion.goal).revision});
     if (mode !== 'withdraw') await resumed.step();
-    if (mode === 'withdraw' || mode === 'changed') {
+    if (mode === 'withdraw' || mode === 'changed' || mode === 'mixed-stop' || mode === 'unmatched-stop') {
       assert.equal(calls.length,2);
       assert.equal(store.get(discussion.id).phase,'checking');
       assert.equal(store.get(discussion.id).reviewBasis,undefined);

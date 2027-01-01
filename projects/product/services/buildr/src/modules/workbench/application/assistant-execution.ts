@@ -8,7 +8,7 @@ import type { ConversationView } from '@buildr-ai/buildr-harness';
 import type { Job } from './assistant-contract.ts';
 import { choice, diagnostic, requireThat } from './assistant-contract.ts';
 import { reviewGoal, type Host } from './assistant-goal-loop.ts';
-import { collect, onlyReleased, rememberRelease, retainedWorkPending, reviewPageSize } from './assistant-receipts.ts';
+import { collect, onlyReleased, rememberRelease, retainedWorkPending, stopPending, reviewPageSize } from './assistant-receipts.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 
 const finished = (status: string) => ['completed', 'failed', 'stopped'].includes(status);
@@ -191,7 +191,7 @@ async function send(host: Host, job: Job) {
   if (job.binding) await checkBinding(port, model, job.binding);
   const current = job.conversation ? bound(job, await c.read(job.scope, job.conversation)) : undefined;
   requireThat(!job.appendRun || (current?.run?.id === job.appendRun && current.run.status === 'running' &&
-    !current.stopRequest && !current.run.stopRequested), '原轮已变化或正在停止，未追加或另开执行。', 409);
+    !stopPending(current) && !current.run.stopRequested), '原轮已变化或正在停止，未追加或另开执行。', 409);
   const run = current?.run;
   const resume = !!(current && run && job.resumeStopped?.request === job.request && job.resumeStopped.run === run.id &&
     !job.reviewBasis && !job.cleanup && !job.lifecycle && !job.appendRun && !job.attempts &&
@@ -215,7 +215,7 @@ async function send(host: Host, job: Job) {
     report(store, job, `${issue.reason}，旧决定未派发。`);
   }
   if (job.reviewBasis && current && (current.revision !== job.revision || reviewBusy(current, !!job.reviewBasis.repair) || current.run?.id !== job.run ||
-      (job.reviewBasis.repair && (current.archived || current.stopRequest || !current.run?.accepted ||
+      (job.reviewBasis.repair && (current.archived || stopPending(current) || !current.run?.accepted ||
         current.run.status !== 'completed'))))
     return stale({reason: '复核后原执行已变化，未发送旧补办决定。'});
   if (current) {
@@ -233,7 +233,7 @@ async function send(host: Host, job: Job) {
     // A supplement has no model parameters. Never send a switch to the old owner.
     const switching = job.binding && !runModel(current, job.binding)?.matches;
     if (switching && active(current)) {
-      requireThat(job.handoffRun === current.run.id && !current.stopRequest && !current.run.stopRequested &&
+      requireThat(job.handoffRun === current.run.id && !stopPending(current) && !current.run.stopRequested &&
         ['running','starting','completed','tools-active'].includes(current.run.status), '原执行尚未安全结束，未向旧模型追加。', 409);
       const detail = `等待原执行和工具结束，再由 ${model.modelId} 接续。`;
       if (job.detail !== detail) {
@@ -243,11 +243,11 @@ async function send(host: Host, job: Job) {
       return;
     }
     if (switching && job.handoffRun && !resume) requireThat(current.run.status === 'completed' && current.run.accepted &&
-      !current.stopRequest && !current.run.stopRequested && (!current.run.executionState || current.run.executionState === 'ended'),
+      !stopPending(current) && !current.run.stopRequested && (!current.run.executionState || current.run.executionState === 'ended'),
       '原轮未确认完成，已保留换模要求。', 409);
     requireThat(resume || !active(current) || current.run.status === 'running' ||
       (current.run.status === 'completed' && !reviewBusy(current)), '还有未结束的工具或保留轮，未另开执行。');
-    requireThat(current.run.status !== 'running' || (!current.run.stopRequested && !current.stopRequest),
+    requireThat(current.run.status !== 'running' || (!current.run.stopRequested && !stopPending(current)),
       '原轮正在停止，未向旧执行追加。', 409);
     job.supplement = current.run.status === 'running';
     if (job.handoffRun && !resume && !job.supplement && !job.discussion) {
@@ -361,7 +361,7 @@ async function send(host: Host, job: Job) {
         if (view.id !== other.conversation || view.workspaceId !== other.scope || view.revision !== peer.revision ||
             view.run?.id !== peer.run || view.run?.status !== 'completed' || !view.run.accepted ||
             view.requests.length || view.pendingSend || view.archived || reviewBusy(view, !!job.reviewBasis.repair) ||
-            (job.reviewBasis.repair && view.stopRequest)) {
+            (job.reviewBasis.repair && stopPending(view))) {
           job.phase = 'queued'; // still before the send boundary
           return stale({reason: `关联分工 ${peer.id} 的执行现场已变化`});
         }

@@ -10,18 +10,30 @@ export const reviewPageSize = 80;
 
 // An isolated, released stop is historical evidence. It cannot certify success
 // or authorize cleanup, but it must not suppress a later turn's own reply.
+function isolatedStop(view: ConversationView, old: NonNullable<ConversationView['run']>) {
+  return view.run && old.id !== view.run.id && old.participantId !== view.run.participantId &&
+    old.stopRequested && old.resourcesReleased && old.status === 'unknown' &&
+    old.executionState !== 'active' && old.tools.every(t => t.status !== 'running');
+}
+
+export function stopPending(view: ConversationView) {
+  const stop = view.stopRequest;
+  if (!stop) return false;
+  // Only a fully accounted-for historical stop can be ignored by a later turn.
+  return !!stop.cancelledSend || !stop.runIds?.length ||
+    stop.runIds.some(id => !view.retainedRuns?.some(old => old.id === id && isolatedStop(view, old)));
+}
+
 export function retainedWorkPending(view: ConversationView, requireClearHistory = false) {
   return view.retainedRuns?.some(old => {
-    if (old.id !== view.run?.id && old.participantId !== view.run?.participantId &&
-        old.stopRequested && old.resourcesReleased && old.status === 'unknown' &&
-        old.executionState !== 'active' && old.tools.every(t => t.status !== 'running')) return false;
+    if (isolatedStop(view, old)) return false;
     return requireClearHistory || !['completed','stopped','failed'].includes(old.status) || old.tools.some(t => t.status !== 'completed');
   });
 }
 function reviewEvidence(view: ConversationView) {
   const { revision, updatedAt, activity, run, ...snapshot } = view;
   if (!run?.accepted || run.status !== "completed" || view.pendingSend ||
-      view.requests.length || retainedWorkPending(view) || view.stopRequest ||
+      view.requests.length || retainedWorkPending(view) || stopPending(view) ||
       run.tools.some(t => t.status !== "completed")) return;
   return createHash("sha256").update(JSON.stringify({
     ...snapshot, run: { ...run, resourcesReleased: undefined },
