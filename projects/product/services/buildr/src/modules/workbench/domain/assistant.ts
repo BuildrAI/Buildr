@@ -290,6 +290,7 @@ export type Job = {
   direct?: string;
   interventions?: { sequence: number; run?: string; recordedAt?: string; text: string }[];
   recheckRun?: string;
+  desktopWake?: {run:string; generation:string};
   acceptedAction?: { kind: string; run?: string };
   appendRun?: string;
   supplement?: boolean;

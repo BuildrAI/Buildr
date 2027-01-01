@@ -281,7 +281,7 @@ export function assistantCore(
           reviewError, rejectedReview, rejectedCount, reviewCheckpoint, replyRecovery, pendingReply, reviewRetryRun,
           reviewBasis,
           archivePlan,
-          taskDelivery,
+          taskDelivery, desktopWake,
           lastReport,
           waitingFor,
           ...job
@@ -397,7 +397,7 @@ export function assistantCore(
         detail:delivery?'正在核对目标交付条件。':match?'正在核对已有答复，不重复发送。':'正在核对历史回报，仅整理答复。',
       }) : ({
         ...j, goalRevision: goal.revision === j.progressRevision ? goal.revision : j.goalRevision,
-        reviewFailure: undefined, rejectedReview: undefined, rejectedCount: undefined, reviewRetryRun: undefined, recheckRun: j.run, phase: 'checking' as const, failures: 0, checkedRun: undefined,
+        reviewFailure: undefined, rejectedReview: undefined, rejectedCount: undefined, reviewRetryRun: undefined, desktopWake: undefined, recheckRun: j.run, phase: 'checking' as const, failures: 0, checkedRun: undefined,
         reviewBlockedRun: undefined, reviewBlocked: undefined, reviewInterrupted: undefined, reviewIssue: undefined, reviewError: undefined, result: receipts[i]!.final,
         pendingReply: retry && job.id===j.id ? {...job.pendingReply!,requested:true} : undefined,
         detail: retry ? '仅重新整理已复核的答复。' : '已请求重新复核原回报，未重发执行。',

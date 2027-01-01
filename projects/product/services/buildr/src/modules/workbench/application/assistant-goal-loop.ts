@@ -188,6 +188,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
   const progression = [...new Set(peers.map(j => j.scope))].map(scope => ({ scope, ...goals.readProgression(scope) }));
   const desktop = peers.some(j=>j.scope!==leader.scope) ? undefined : goals.desktopStatus?.(leader.scope);
   const satisfied = new Set<string>();
+  let gapOwner: Job | undefined;
   const watchContext = (self: Job, dependency?: unknown) => ({
     goal: { id: goal.id, revision: goal.revision, formalTasks: goal.formalTasks },
     progression: progression.map(({ scope, revision }) => ({ scope, revision })),
@@ -213,7 +214,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const explained = quotes ? peers.filter(j => quotes.has(j.id)) : [affected];
     // A rejected dispatch is a review result. Do not demote an already
     // delivered sibling or leave the actual reviewer spinning in checking.
-    const reviewer = !deliver && affected.phase === 'delivered' ? leader! : affected;
+    const reviewer = gapOwner ?? (!deliver && affected.phase === 'delivered' ? leader! : affected);
     satisfied.delete(reviewer.id);
     if (!deliver && !pendingBlocked && !interrupted && !conflict && !pendingReply && reviewer.run &&
         boundCompletion(reviewer,getReceipt(reviewer))) {
@@ -236,6 +237,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       reviewIssue: conflict,
       reviewBasis: deliver && !partial ? basisFor(j) : undefined,
       recheckRun: undefined,
+      desktopWake: undefined,
       taskDelivery: partial && deliver ? { run: j.run!, feedback: j.taskDelivery?.feedback } : undefined,
       lastReport: reply && reported.includes(j) ? { run: j.run!, messageId } : j.lastReport,
       idleReview: deliver && !partial ? false : j.idleReview,
@@ -243,7 +245,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       readOnlyRun: deliver && readOnly ? j.run : undefined,
       checkedRun: j.run,
       phase: deliver ? ('delivered' as const) : ('blocked' as const),
-      detail: conflict || peers.length === 1 ? text : j.result?.slice(-1200) || j.detail || text,
+      detail: conflict || peers.length === 1 || (!deliver && j === gapOwner) ? text : j.result?.slice(-1200) || j.detail || text,
       goalSummary: partial ? undefined : text,
       summaryMessage: !partial && reply ? messageId : undefined,
       goalRevision: deliver && !partial ? (reviewable ? goal.revision : newest.goalRevision) : j.goalRevision,
@@ -543,6 +545,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
       run: j.run,
       updatedAt: new Date(j.updated).toISOString(),
       review: j.review,
+      assignmentSettled: !!j.taskDelivery && j.taskDelivery.run === j.run,
+      desktopRecheck: !!j.desktopWake && j.desktopWake.run === j.run && j.recheckRun === j.run &&
+        desktop?.current && desktop.generation === j.desktopWake.generation,
       receipt: receipts[i],
       goalRevision: j.goalRevision,
       closeout: j.lifecycle && { mode: j.lifecycle.mode, request: j.lifecycle.request, run: j.lifecycle.run },
@@ -718,8 +723,8 @@ ${progressionRules}
     };
     const scopeRule = partial
       ? '\n本轮仅按 focus 的 assignment 结算。目标要求、其他任务及工作空间推进要求只用于理解本项范围。wait 若需关联回执，必须用 dependsOn 指向具体关联任务 ID；没有依赖不填。不得用尚未实施、整体验证或其他分工的缺口否决已完成的独立评估。deliver 只结算本项，不能声明目标待交付。'
-      : '\n整体复核发现缺口时，wait 的 task 指向负责补证的分工，satisfiedTasks 列出已独立达标的其他分工 ID，逐项核实后再填。不要把整体缺口复制给已达标的分工。';
-    const recoveryRule = !desktop ? '' : '\n等待新版 Buildr Dev 桌面外壳加载时，若 desktop.current 为 false，返回 wait、blockedKind:"external"、resumeCondition:{"kind":"desktop-ready","summary":"新版桌面端就绪后自动复核，补验具体场景"}，写清场景。仅需换代无需用户决定时 needsUser:false。不强退、不代替验收。desktop.current 为 true 只证明已加载，此时按原授权 follow 补验未验证场景。其他不可观测条件说明何时在任务详情重新复核。';
+      : '\n整体复核发现缺口时，wait 的 task 指向负责补证的分工，satisfiedTasks 列出已独立达标的其他分工 ID，逐项核实后再填。不要把整体缺口复制给已达标的分工。assignmentSettled 只代表此前单项已反馈，仍可担负其范围内的整体验证。重审触发者不是默认责任人。桌面验证明确由原实施分工负责，不能指给只读设计评估。';
+    const recoveryRule = !desktop ? '' : '\n等待新版 Buildr Dev 桌面外壳加载时，若 desktop.current 为 false，返回 wait、blockedKind:"external"、resumeCondition:{"kind":"desktop-ready","summary":"新版桌面端就绪后自动复核，补验具体场景"}，写清场景。仅需换代无需用户决定时 needsUser:false。不强退、不代替验收。desktop.current 为 true 只证明已加载，此时按原授权 follow 补验未验证场景。desktopRecheck 为 true 时仅限原实施任务只读实测，必须加 authorizedCheck:true，仍提供 safe、missingRequired 和完整 coverage。其他不可观测条件说明何时在任务详情重新复核。';
     const reviewRulesForTurn = release ? deliveryRule + recheckRule
       : rules + (partial && leader.review ? '' : advancement) + scopeRule + recoveryRule + (native ? '\n\n' : '') + managementRule + recheckRule + verificationRule + deliveryRule;
     const lookupRule = (candidates.length > selectedHistory.length
@@ -835,13 +840,19 @@ ${progressionRules}
         const candidate = jsonResult(proposal.raw);
         requireThat(candidate?.verdict && typeof candidate.summary === 'string' && !Object.hasOwn(candidate,'readArtifact') && !Object.hasOwn(candidate,'readReceipt'),
           '缺少可核对的复核建议。');
+        if (!doubt && !release && !management && !lifecycle && peers.length > 1 &&
+            candidate.verdict === 'wait' && candidate.resumeCondition?.kind === 'desktop-ready' &&
+            (!peers.some(j=>j.id===candidate.task && !j.review) || !Array.isArray(candidate.satisfiedTasks))) {
+          doubt = '请按实际分工补齐责任归属。task 填承担原生验证的原实施任务 ID。satisfiedTasks 用数组列出独立达标的分工 ID，无则填空数组。';
+          continue;
+        }
         const outcome = { ...(release ? reviewInput : {}), source:'review_result', ...identity, requirements: reviewInput.original, priorReview:reviewInput.priorReview,
           instructions: reviewInput.instructions, attention:goal.attention,
           progression, doubt, managementResult, coverageKeys: reviewInput.coverageKeys, previousReceipts: prior, historyIndex: reviewInput.historyIndex,
           proposal: candidate, evidence: release ? undefined : reviewInput.tasks.map(t => ({
             ...t.receipt, receiptAssignment:t.receipt?.assignment, task:t.task, scope:t.scope, readOnly:t.review, assignment:t.assignment,
             direct:t.direct, interventions:t.interventions, pendingAssignment:t.pendingAssignment,
-            phase:t.phase, needsVerification:t.needsVerification, verifies:t.verifies, closeout:t.closeout,
+            phase:t.phase, assignmentSettled:t.assignmentSettled, desktopRecheck:t.desktopRecheck, needsVerification:t.needsVerification, verifies:t.verifies, closeout:t.closeout,
           })) };
         let confirmation = await withEvidence(confirmRules + (canRead() ? lookupRule : ''),
           { ...outcome, originalReceipt });
@@ -1042,7 +1053,7 @@ ${progressionRules}
       const paths = (deliver ? selected.map(t => t.receipt) : [reason ? getReceipt(affected) : undefined]).flatMap(r => r?.files ?? []);
       // Never publish an internal summary on rejection, incomplete historical
       // coverage or an outstanding side effect. The old writer remains a fallback.
-      if (reviewed && port.instance && reviewable && !recap && !trackHistory && !reason && !archiveBlocked && !correction &&
+      if (reviewed && !(partial && decision.retention === 'ready') && port.instance && reviewable && !recap && !trackHistory && !reason && !archiveBlocked && !correction &&
           (!archive || peers[0] === leader) && decision.notify !== false &&
           affected === leader && (deliver || (verdict === 'wait' && needsUser && !decision.readings))) {
         const direct = publicResult(reviewed.receiptReply('result'), decision.readings, paths, sources,
@@ -1113,7 +1124,7 @@ ${progressionRules}
       };
       const guidance = [
         reportRules, readingRules, reportReadings,
-        delivery === 'ready' ? '本轮工程成果待交付，用户接手体验不等于验收，不宣称已完成交付、已验收或已发布。'
+        partial ? '只汇报当前分工，不宣称目标待交付、已交付或已完成。' : delivery === 'ready' ? '本轮工程成果待交付，用户接手体验不等于验收，不宣称已完成交付、已验收或已发布。'
           : delivery === 'keep' ? '本轮保留目标，不宣称已转待交付或已归档。' : '', '只表达决策已确认的结论和证据，不重新调查，不判断目标是否达成。',
         deliver && (whole || trackHistory) && !partial && !recap ? (milestones.length
           ? '结合 publicProgress 和执行证据，先答清之前的疑点，用一句话概括最终成果及可用范围，不重列已报参数、保留项和实施步骤。保留新限制、必要入口和未汇报成果；待验收时指出需要体验的内容。'
@@ -1265,8 +1276,12 @@ ${progressionRules}
     };
     if (verdict === 'wait' && !partial && !lifecycle && !management) {
       const target = peers.find(j => j.id === decision.task);
-      if (target && target.phase !== 'delivered') {
-        affected = target;
+      // A provisional assignment result has no goal disposition. A later
+      // whole review can still assign a concrete gap to that exact run.
+      if (target && (target.phase !== 'delivered' ||
+          (target.run && target.taskDelivery?.run === target.run && !target.closeout && !target.delivery &&
+           boundCompletion(target,getReceipt(target)) && !store.requirementConflict(target,covered)))) {
+        gapOwner = affected = target;
         if (Array.isArray(decision.satisfiedTasks)) {
           for (const peer of peers) {
             if (peer !== target && decision.satisfiedTasks.includes(peer.id) && !peer.requests.length &&
@@ -1289,7 +1304,7 @@ ${progressionRules}
     }
     if (verdict === 'wait') {
       needsUser = decision.needsUser === true;
-      affected = peers.find((j) => j.id === decision.task && j.phase !== 'delivered') ?? leader;
+      affected = gapOwner ?? peers.find((j) => j.id === decision.task && j.phase !== 'delivered') ?? leader;
       recordBlockedOutcome();
       return await report(false, summary);
     }
@@ -1535,7 +1550,14 @@ ${progressionRules}
     const verifier = verdict === 'review' && target.verifier;
     if (verifier && (!needsVerification(target) || !boundCompletion(target, getReceipt(target))))
       return await rejected('执行轮次没有可独立复核的新成果。');
-    if (target.attempts >= 2 && !verifier) return await rejected('已用完两次自动补办。');
+    const desktopCheck = !partial && !lifecycle && !management && verdict === 'follow' &&
+      !target.review && target.run && target.recheckRun === target.run && target.desktopWake?.run === target.run &&
+      desktop?.current && desktop.generation === target.desktopWake.generation && decision.authorizedCheck === true;
+    if (desktopCheck) {
+      const live = goals.desktopStatus(target.scope);
+      if (!live?.current || live.generation !== desktop.generation) return await rejected('桌面运行版本已变化，请重新核对。');
+    }
+    if (target.attempts >= 2 && !verifier && !desktopCheck) return await rejected('已用完两次自动补办。');
     if (port.instance) requireThat(decision.safe !== undefined, '接续判断缺少 safe。不能确认原授权及安全条件时请返回 wait。');
     if (decision.safe !== true) return await rejected('未确认可以在原授权内安全接续。');
     if (typeof brief !== 'string' || !brief.trim() || brief.length > 3000)
@@ -1591,9 +1613,9 @@ ${progressionRules}
     if (repairing && sourceEvent) original.push(sourceEvent.text);
     const promptText = buildFollowDispatchPrompt({
       supplement: goals.readProgression(scope).supplement,
-      instruction: archiving ? `归档复核不授予工程权限。${acceptanceCheck || internalCheck || lifecycle?.evidenceGap ? '仅只读核实事实，不代替用户验收或批准，不变更成果、不删除资源。若仅有可回收诊断，说明归属、风险及是否有真实待决，不要求用户选择。' : '仅核实当前现场和原授权内可确认安全的常规事项，不丢弃成果。'}需取舍时报告具体位置、独有内容与风险，等待决定。\n${brief}` : brief,
+      instruction: desktopCheck ? `仅只读补验新版桌面实际场景，不修改代码、配置或用户数据，不重启应用，不重复实施。\n${brief}` : archiving ? `归档复核不授予工程权限。${acceptanceCheck || internalCheck || lifecycle?.evidenceGap ? '仅只读核实事实，不代替用户验收或批准，不变更成果、不删除资源。若仅有可回收诊断，说明归属、风险及是否有真实待决，不要求用户选择。' : '仅核实当前现场和原授权内可确认安全的常规事项，不丢弃成果。'}需取舍时报告具体位置、独有内容与风险，等待决定。\n${brief}` : brief,
       verdict,
-      review,
+      review: !!desktopCheck || review,
       finish: lifecycle?.mode === 'finish',
       workspaceName: catalog[scope] ?? target.workspaceName,
       goalTitle: goal.title,
@@ -1638,7 +1660,8 @@ ${progressionRules}
       phase: 'queued',
       request: randomUUID(),
       prompt: promptText,
-      attempts: verifier ? target.attempts : target.attempts + 1,
+      desktopWake: undefined,
+      attempts: verifier || desktopCheck ? target.attempts : target.attempts + 1,
       waitingFor: undefined,
       taskDelivery: undefined,
       failures: 0,

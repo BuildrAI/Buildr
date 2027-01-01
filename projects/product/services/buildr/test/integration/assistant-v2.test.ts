@@ -3048,3 +3048,38 @@ test('两份旧受阻回执整体复核，只保留待环境任务，新版就�
   assert.ok(!f.goals.read(a.goal.id).delivery);
   assert.equal(f.store.get(b.job.id).phase,'delivered');
 });
+
+test('只读评估触发重审，桌面缺口回到单项已结算的实施任务，换代后只补验一次', async t=>{
+  const f=decisionFixture(t), impl=receiptFor(f), advice=receiptFor(f,1,impl.goal);
+  let current=false;
+  f.goals.desktopStatus=()=>({generation:current?'new':'old',current,deferred:!current});
+  Object.assign(impl.job,{attempts:2,phase:'delivered',checkedRun:impl.job.run,taskDelivery:{run:impl.job.run}});
+  Object.assign(advice.job,{review:true,recheckRun:advice.job.run});
+  for(const r of [impl,advice]) assert.ok(r.collect([],true));
+  f.port.conversations={read:async(_:string,id:string)=>id===impl.view.id?impl.view:advice.view} as unknown as AssistantPort['conversations'];
+  f.port.generate=async ({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    const gap={task:impl.job.id,summary:'待补验刷新',missingRequired:['原生刷新']};
+    if (!current) return JSON.stringify({...gap,verdict:'wait',satisfiedTasks:[advice.job.id],
+      blockedKind:'external',resumeCondition:{kind:'desktop-ready',summary:'新版就绪后复验'}});
+    return JSON.stringify({...gap,verdict:'follow',safe:true,authorizedCheck:true,brief:'核实三个页面实际刷新',
+      coverage:data.coverageKeys.map((key:string)=>({key,status:key==='expected'?'open':'met',basis:'缺原生刷新'}))});
+  };
+  await f.app.step();
+  const waiting=f.store.get(impl.job.id);
+  assert.equal(waiting.phase,'blocked');
+  assert.equal(waiting.reviewBlocked?.resumeCondition?.kind,'desktop-ready');
+  assert.equal(f.store.get(advice.job.id).phase,'delivered');
+  assert.equal(f.store.get(advice.job.id).reviewBlocked,undefined);
+  assert.equal(f.app.view().jobs.find(j=>j.id===impl.job.id)?.canRecheck,true);
+  await f.app.step();
+  assert.equal(f.store.get(impl.job.id).version,waiting.version);
+  current=true;
+  await f.app.step();
+  const next=f.store.get(impl.job.id);
+  assert.equal(next.phase,'queued',next.detail);
+  assert.equal(next.attempts,2);
+  assert.equal(next.desktopWake,undefined);
+  assert.match(next.prompt,/仅只读补验新版桌面/);
+  assert.equal(f.store.get(advice.job.id).phase,'delivered');
+});

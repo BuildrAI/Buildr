@@ -401,6 +401,12 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           ...j,
           goalRevision: goal.revision,
           recheckRun: j.run,
+          desktopWake: (() => {
+            const watch = j.reviewBlocked?.resumeCondition?.watches?.find(w => w.kind === 'desktop-ready');
+            if (!watch || !j.run || j.reviewBlocked?.run !== j.run) return;
+            const status = goals.desktopStatus(j.scope);
+            if (status?.current && status.generation !== watch.generation) return {run:j.run,generation:status.generation};
+          })(),
           phase: 'checking' as const,
           failures: 0,
           checkedRun: undefined,
