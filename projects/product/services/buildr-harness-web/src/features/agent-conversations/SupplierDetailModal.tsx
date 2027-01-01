@@ -880,6 +880,11 @@ export function SupplierDetailModal({
                                 </button>
                                 {model.upstreamProviderLabel && <Tag>{model.upstreamProviderLabel}</Tag>}
                                 {isGlobalDefault && <Tag color="success" className="sdm-default-pill">默认</Tag>}
+                                {resolved.source === 'model' && (
+                                  <Tooltip title="已单独指定执行器">
+                                    <span className="sdm-model-override-dot" role="img" aria-label="已单独指定执行器" />
+                                  </Tooltip>
+                                )}
                               </div>
                               <div className="sdm-model-caps">
                                 {model.images && <Tooltip title="支持图片"><EyeOutlined aria-label="支持图片" /></Tooltip>}

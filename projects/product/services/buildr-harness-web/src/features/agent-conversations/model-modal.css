@@ -279,7 +279,12 @@
   background: var(--soft-surface, #fff);
 }
 
+.setup-wizard-body > * {
+  flex-shrink: 0;
+}
+
 .setup-meta-card {
+  flex-shrink: 0;
   border: 1px solid var(--soft-line);
   border-radius: 10px;
   background: var(--soft-bg, rgba(125, 145, 145, 0.04));

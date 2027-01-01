@@ -284,6 +284,7 @@
   line-height: 1.4 !important;
 }
 .setup-wizard-card {
+  flex-shrink: 0;
   border: 1px solid var(--soft-line, #e2e6ea);
   border-radius: 10px;
   padding: 14px;
