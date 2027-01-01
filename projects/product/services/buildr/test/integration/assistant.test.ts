@@ -167,7 +167,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       controls.keys?.push([conversationId, promptCacheKey]);
       if (restricted?.replay?.directory) controls.lastDirectory = restricted.replay.directory;
       prompts.push(prompt);
-      if (controls.findGoal && conversationId.includes(':answer:') && !prompt.includes('"lookupResults"')) {
+      if (controls.findGoal && !prompt.includes('"source":"goal_report"') && conversationId.includes(':answer:') && !prompt.includes('"lookupResults"')) {
         assert.match(prompt, /"lookup"/);
         return JSON.stringify({lookup:[{kind:'goals',query:controls.findGoal}]});
       }
@@ -1257,7 +1257,7 @@ test('受阻时已展示不等于核实交付：重启后同一任务的新版�
   controls.closeoutResult = change;
   controls.write = (data: any) => {
     reports.push(data);
-    return JSON.stringify({ text: reports.length === 1 ? detail + '\n\n' + change : change, coverage: [] });
+    return JSON.stringify({ text: change, coverage: [] });
   };
   reboot.accept({ ...input('按建议分箱，复核更新后的容量和试运行记录'), task: job.id, goal: job.goal,
     goalRevision: goals.read(job.goal).revision });
@@ -1267,7 +1267,7 @@ test('受阻时已展示不等于核实交付：重启后同一任务的新版�
   assert.equal(review.previousReceipts[0].feedback, undefined);
   assert.match(review.previousReceipts[0].excerpt, /装载上限仍待核实/);
   assert.equal(review.tasks[0].receipt.final, change);
-  assert.equal(reports.length, 2);
+  assert.equal(reports.length, 1);
   assert.deepEqual(reports[0].alreadySaid, [blocked]);
   assert.equal(reboot.view().messages.at(-1)?.text, change);
   assert.deepEqual(store.reportHistory(job.goal, [job.id]).map(r => r.run), [view.run.id]);
@@ -2705,13 +2705,27 @@ test('整理答复失败不泄露决策摘要或重发任务', async (t) => {
   v.revision = randomUUID();
   controls.onReport = () => { throw new Error('offline'); };
   await steps(5);
-  assert.equal(app.view().jobs[0].phase, 'delivered');
+  assert.equal(app.view().jobs[0].phase, 'blocked');
   assert.match(app.view().messages.at(-1)!.text, /暂时无法整理答复/);
   assert.equal(app.view().messages.at(-1)!.role, 'notice');
   assert.equal(app.view().messages.at(-1)!.visible, true);
   assert.equal(app.view().messages.at(-1)!.readings, undefined);
   assert.equal(calls.length, 1);
   assert.equal(app.view().activity, undefined);
+  const job=app.view().jobs[0];
+  assert.equal(job.replyIssue,'transport');
+  let reviews=0;
+  controls.onReview=()=>reviews++;
+  controls.onReport=undefined;
+  controls.report='已落实字号调整，可在本机查看。';
+  const retry={id:job.id,version:job.version,goalRevision:job.recheckRevision,action:'retryReply' as const};
+  await app.control(retry);
+  await assert.rejects(app.control(retry));
+  await steps(4);
+  assert.equal(app.view().messages.at(-1)!.text,controls.report);
+  assert.equal(app.view().jobs[0].phase,'delivered');
+  assert.equal(reviews,0);
+  assert.equal(calls.length,1);
 });
 
 test('整理期间收到新要求，旧答复不发布', async (t) => {
@@ -5954,6 +5968,8 @@ for (const mode of ['follow','recheck','unbound','readonly','wrong','withdraw','
       assert.equal(store.get(discussion.id).phase,'checking');
       assert.equal(store.get(discussion.id).reviewBasis,undefined);
       if(mode==='mixed-stop' || mode==='unmatched-stop') {
+        // Same unconfirmed execution, different observer metadata on the next attempt.
+        if(mode==='mixed-stop') for(const v of views.values()) v.stopRequest.runIds=[randomUUID()];
         const restart=open();
         for(let i=0;i<10;i++) await restart.step();
         const held=store.get(discussion.id);
@@ -6404,5 +6420,53 @@ test('只读复核超时得到原生终态后恢复一次，成功只反馈一�
   for(let i=0;i<5;i++)await restart.step();
   assert.equal(count,2);
   assert.equal(restart.view().messages.filter(m=>m.text===controls.report).length,1);
+  assert.equal(calls.length,1);
+});
+
+test('建议变成落实可重复同一数值，跨轮绑定只修正答复，不重发',async t=>{
+  const {app,steps,controls,complete,calls,reviews,prompts}=await parallelWork(t,3);
+  controls.report='建议左栏设为 15px。';
+  complete(0); await steps(3);
+  const count=reviews().length;
+  let writes=0;
+  controls.write=(data:any)=>JSON.stringify({text:'左栏已设为 15px，尚未发布。',items:data.tasks.map((j:any)=>({
+    task:j.task,run:++writes===1?'stale':j.receipt.run}))});
+  complete(1); await steps(4);
+  assert.equal(writes,2);
+  assert.match(prompts.at(-1)!,/结构校验（run）/);
+  assert.equal(app.view().messages.at(-1)?.text,'左栏已设为 15px，尚未发布。');
+  assert.equal(reviews().length,count+1);
+  assert.equal(calls.length,3);
+});
+
+for(const mode of ['relay','changed'] as const) test('答复连接中断后独立重整 '+mode,async t=>{
+  const {app,input,steps,controls,views,calls,goals}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values();
+  v.run.status='completed';v.revision=randomUUID();
+  controls.onReport=()=>{throw Object.assign(new Error('中断'),{code:'agent_operation_result_unknown',status:409,details:{generationConnectionLost:true}})};
+  await steps(3);
+  const j=app.view().jobs[0]!;
+  assert.equal(j.replyIssue,'connection');
+  let reviews=0,writes=0;
+  controls.onReview=()=>reviews++;
+  controls.onReport=()=>writes++;
+  controls.report='已完成本机调整，未发布。';
+  if(mode==='relay'){
+    const req=input('只重新整理刚才的答复');
+    controls.operation='retryReplyTask';
+    controls.decide=()=>({control:{message:req.id,goal:j.goal,task:j.id,action:'retryReply'},actions:[]});
+    app.accept(req);
+    await steps(8);
+    assert.equal(app.view().messages.at(-1)?.text,controls.report);
+    assert.equal(writes,1);
+  }else{
+    await app.control({id:j.id,version:j.version,goalRevision:j.recheckRevision,action:'retryReply'});
+    goals.update(j.goal,{expectedRevision:goals.read(j.goal).revision,expected:'现在要求不同'});
+    await steps(4);
+    assert.equal(writes,0);
+    assert.notEqual(app.view().jobs[0]?.phase,'delivered');
+  }
+  assert.equal(reviews,0);
   assert.equal(calls.length,1);
 });

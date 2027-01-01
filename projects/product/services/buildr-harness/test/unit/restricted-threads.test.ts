@@ -562,3 +562,37 @@ for (const confirmed of [true,false]) test('复核超时记录压缩阶段，仅
   await rejected;
   assert.equal(f.calls.filter(([name])=>name==='turn/start').length,1);
 });
+
+test('只复用同目标未变引用，保留更正，补读恢复原文和新版本',()=>{
+  const quote='引用'.repeat(700);
+  for(const [source,field] of [['goal_review','original'],['review_result','requirements']]){
+    const snapshot=(anchor?:Parameters<typeof turnSnapshot>[2],goalId='g',text=quote,fullEvidence=false)=>
+      turnSnapshot(JSON.stringify({source,goalId,[field]:[{id:'i',text:'撤回实施',reference:{id:'q',text}}]}),
+        0,anchor,{current:'e'.repeat(64),evidence:true,fullEvidence});
+    const base=snapshot(), warm=snapshot(base.next);
+    assert.match(warm.prompt,/撤回实施/);
+    assert.match(warm.prompt,/evidenceRef/);
+    assert.ok(!warm.prompt.includes(quote));
+    for(const full of [snapshot(base.next,'other'),snapshot(base.next,'g',quote+'新'),snapshot(warm.next,'g',quote,true)]) {
+      assert.ok(full.prompt.includes(quote));
+      assert.match(full.prompt,/evidenceVersion/);
+    }
+  }
+});
+
+test('累计窗口不足时新建线程并从原始证据重建',async t=>{
+  const f=fixture();
+  t.after(()=>f.sessions.close());
+  const quote='引用'.repeat(300);
+  const turn=(run:string)=>f.sessions.generate({key:'k',run,model:'model',identity:'self',keepWarm:true,
+    replay:{current:'c'.repeat(64),evidence:true},signal:new AbortController().signal,
+    prompt:JSON.stringify({source:'goal_review',goalId:'g',original:[{id:'i',reference:{id:'q',text:quote}}]})});
+  for(const used of [100,19500,500]){
+    const result=turn(String(used)); await tick();
+    f.emit('thread/tokenUsage/updated',{tokenUsage:{last:{totalTokens:used},modelContextWindow:20000}});
+    f.finish();await result;
+  }
+  assert.equal(f.calls.filter(([name])=>name==='thread/start').length,2);
+  const sent=f.calls.filter(([name])=>name==='turn/start').map(([,p])=>JSON.stringify(p));
+  assert.deepEqual(sent.map(s=>s.includes(quote)),[true,false,true]);
+});

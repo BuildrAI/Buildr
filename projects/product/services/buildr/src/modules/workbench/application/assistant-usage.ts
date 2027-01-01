@@ -112,7 +112,7 @@ function detail(at: number, role: Role, u: Usage) {
     inputGrowth: u.previousInput && input != null ? Math.max(0,input-u.previousInput) : undefined,
     prefixReuse:u.prefixReuse, sentBytes:native?.sentBytes, evidenceSaved:native?.evidenceSaved,
     recovered:native?.recovered, reason:native?.reason,
-    sections:native?.sections, thread:native?.thread?.slice(0,8),
+    sections:native?.sections, sectionTokenEstimates:native?.sectionTokenEstimates, thread:native?.thread?.slice(0,8),
     goal:u.goal?.slice(0,8), task:u.task?.slice(0,8), run:u.run?.slice(0,8),
     nativeReusedBytes,
     used: sessionWindow?.usedTokens,

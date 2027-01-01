@@ -6,7 +6,7 @@ type Snapshot = { evidenceSaved?:number; prompt: string; saved: number; omitImag
 export function turnSnapshot(prompt: string, prefix: number | undefined, anchor?: ThreadAnchor, replay?: import('../contracts.ts').RestrictedTurn['replay']): Snapshot {
   const result = contentSnapshot(prompt, prefix, anchor, replay);
   if (replay?.evidence && !result.omitImages) {
-    appendEvidence(result, anchor);
+    appendEvidence(result, replay.fullEvidence ? undefined : anchor);
     // Receipt decisions use a self-contained prompt (prefix zero). They can
     // still serve as the immediately preceding checkpoint for one lookup.
     if (!replay.append && /^[a-f0-9]{64}$/.test(replay.current)) {
@@ -129,7 +129,35 @@ function appendEvidence(result: Snapshot, anchor?: ThreadAnchor) {
   const next = new Map(prior);
   const hash = (text:string) => createHash('sha256').update(text).digest('hex');
   let references = 0;
-  for (const field of ['previousReceipts','tasks','evidence']) {
+  // A quote is evidence, not a current instruction. Never replace the
+  // user's own words, ordering, withdrawals, live authority or acceptance.
+  const versioned = (slot: string, id: string, value: string) => {
+    const key = hash(JSON.stringify([data.goalId, slot, id]));
+    const version = hash(JSON.stringify([key,value])).slice(0,24);
+    next.delete(key);
+    next.set(key,version);
+    if (prior?.get(key) !== version) return {text:value,evidenceVersion:version};
+    references++;
+    return {evidenceRef:version};
+  };
+  if (data.source !== 'goal_report') {
+    for (const field of ['original','requirements']) {
+      if (!Array.isArray(data[field])) continue;
+      for (const message of data[field]) {
+        const ref = message?.reference;
+        if (!message?.id || !ref?.id || typeof ref.text !== 'string' || Buffer.byteLength(ref.text)<512) continue;
+        const {text,...identity}=ref;
+        message.reference={...identity,...versioned('quote',JSON.stringify([message.id,ref.id]),text)};
+      }
+    }
+    // Only background disclosures are eligible. Preserve their order.
+    for (const field of ['earlierFeedback','publicProgress']) {
+      if (!Array.isArray(data[field])) continue;
+      data[field]=data[field].map((value:unknown,i:number)=>typeof value==='string' && Buffer.byteLength(value)>=512
+        ? versioned(field,String(i),value) : value);
+    }
+  }
+  for (const field of ['previousReceipts','tasks','evidence','priorReview']) {
     if (!Array.isArray(data[field])) continue;
     data[field] = data[field].map((row: any) => {
       if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
@@ -156,7 +184,8 @@ function appendEvidence(result: Snapshot, anchor?: ThreadAnchor) {
     });
   }
   while (next.size > 256) next.delete(next.keys().next().value!);
-  if (references) data.referenceRule = 'evidenceRef 仅引用本线程同目标中对应 evidenceVersion 的原始数据。以本轮要求与状态为准，历史不授权。无法定位时明确疑点，不推断。';
+  if (references && data.source==='goal_report') data.referenceRule='evidenceRef 指向本线程同目标对应的 evidenceVersion，历史不授权。';
+  else if (references) data.referenceRule = 'evidenceRef 仅引用本线程同目标中对应 evidenceVersion 的原始数据。以本轮要求与状态为准，历史不授权。无法定位时可单独返回 {"readReview":"full"} 补读本轮完整资料，不推断。';
   const encoded = JSON.stringify(data);
   result.evidenceSaved = Math.max(0,Buffer.byteLength(body)-Buffer.byteLength(encoded));
   result.prompt = result.prompt.slice(0,start)+encoded;

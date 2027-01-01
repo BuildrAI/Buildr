@@ -66,7 +66,7 @@ export type WorkControl = {
 };
 // Only recorded by the answer consumer. Not a client field or an operation permit.
 export const workOperations = ['cancelTask', 'cancelGoal', 'cancelTaskAndContinue', 'cancelGoalAndContinue',
-  'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'recheckTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
+  'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'retryReplyTask', 'recheckTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
 export type Event = {
   decision?: import('./task-question.ts').Decision;
   deliveryGoals?: string[];
@@ -179,8 +179,14 @@ export type Job = {
   reviewInterrupted?: boolean;
   reviewFailure?: 'timeout' | 'cancelled' | 'connection' | 'unconfirmed';
   reviewAlert?: string;
+  pendingReply?: { digest:string; reason:string; requested?:boolean; decision:string };
   reviewRetryRun?: string;
   rejectedReview?: string;
+  rejectedCount?: number;
+  reviewCheckpoint?: {
+    run:string; revision:number; sources:string[]; verdict:string; summary:string;
+    coverage:{key:string;status:string;basis:string}[];
+  };
   // This is a review outcome, not a change to the bound execution receipt.
   reviewBlockedRun?: string;
   reviewBlocked?: ReviewBlockedOutcome;
@@ -320,7 +326,7 @@ export type Usage = {
   goal?: string; task?: string; run?: string;
   uncachedInput?:number; previousInput?:number; prefixReuse?:number;
   native?: { opened:boolean; compacted:boolean; afterCompaction:boolean; thread?:string; sentBytes?:number;
-    reason?:string; recovered?:boolean; evidenceSaved?:number; sections?:Record<string,number> };
+    reason?:string; recovered?:boolean; evidenceSaved?:number; sections?:Record<string,number>; sectionTokenEstimates?:Record<string,number> };
   lookup?: boolean;
   image?: boolean;
   failure?: 'limited' | 'timeout' | 'cancelled' | 'other' | 'staleReview' | 'handoff' | 'unconfirmed' | 'busy' | 'conflict' | 'invalid';

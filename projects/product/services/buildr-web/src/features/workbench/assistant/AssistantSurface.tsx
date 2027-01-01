@@ -1074,7 +1074,7 @@ function Assistant({
   const control = (item: Job, action: string, request?: string, answer?: unknown) =>
     perform(async () => {
       await post('control', { id: item.id, version: item.version, action, request, answer,
-        ...(action === 'recheck' && {goalRevision: item.recheckRevision}) });
+        ...((action === 'recheck' || action === 'retryReply') && {goalRevision: item.recheckRevision}) });
     });
   const cards = pendingCards(state.jobs).filter(c => c.request.kind !== 'question');
   const [questionId, selectQuestion] = useState<string>();
@@ -1660,7 +1660,10 @@ function Assistant({
             start={startDiscussion} inspect={visitGoal} archived={onDiscussionArchived} />}
           {/* The conversation host renders the heading, but the assistant owns the operation lock. */}
           {recheckSlot && detailJob && taskActions(detailJob).recheck && createPortal(
-            <Button size="small" disabled={busy} onClick={() => control(detailJob, 'recheck')}>重新复核</Button>,
+            <>
+              {detailJob.replyIssue && <Button size="small" disabled={busy} onClick={() => control(detailJob, 'retryReply')}>重新整理答复</Button>}
+              <Button size="small" disabled={busy} onClick={() => control(detailJob, 'recheck')}>重新复核</Button>
+            </>,
             recheckSlot,
           )}
           {issue && !discussion && <Alert type="warning" message={issue} />}

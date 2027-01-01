@@ -84,6 +84,7 @@ type Row = Base & {
   task?:string;
   run?:string;
   sections?: Record<string,number>;
+  sectionTokenEstimates?: Record<string,number>;
 };
 type Report = { total: Group; groups: Group[]; recent: Row[]; through: number };
 const number = (n?: number | null) => (n == null ? '—' : n.toLocaleString('zh-CN'));
@@ -121,7 +122,7 @@ function summary(r: Group, sessions: boolean) {
         seconds(r.p95Ms),
       ];
 }
-const rebuild: Record<string,string> = {closed:'运行时关闭',configuration:'切换配置',failed:'原轮失败',
+const rebuild: Record<string,string> = {budget:'累计窗口预算不足',closed:'运行时关闭',configuration:'切换配置',failed:'原轮失败',
   overflow:'窗口超限',transport:'连接异常',cancelled:'取消未确认',timeout:'超时未确认',protocol:'协议异常'};
 function detail(r: Row) {
   const state = [
@@ -160,7 +161,8 @@ function detail(r: Row) {
     number(r.evidenceSaved),
     r.thread ?? '—',
     [r.goal,r.task,r.run].map(id=>id??'—').join(' / '),
-    ...[...parts,'images'].map(k=>number(r.sections?.[k])),
+    ...parts.map(k=>[number(r.sections?.[k]),number(r.sectionTokenEstimates?.[k])].join(' / ')),
+    number(r.sections?.images),
   ];
 }
 
@@ -207,7 +209,7 @@ export function UsageReport() {
         '网关 ms',
         '省略字节',
         '前缀复用率（估算）','输入增长','发送字节','证据省略字节','线程','目标 / 任务 / 轮次',
-        ...partNames,'图片数',
+        ...partNames.map(name=>name+'（字节 / 估算 Token）'),'图片数',
       ]
     : sessions
       ? [
@@ -288,7 +290,7 @@ export function UsageReport() {
                 {append
                   ? '同线程可比轮次按上轮输入加权估算前缀复用率。输入增长仅累计正差，含上轮输出。新建未缓存仅计新线程首轮。以上单位为 Token。规则至其他为追加文本的估算字节，不能按比例折算缓存或费用。'
                   : details
-                  ? '最近 200 次调用，按时间倒序。上下文为当轮已用量与有效窗口。新建标记对比同角色上次观测，首次观测不推断历史。前缀复用率按缓存输入与同线程上轮输入估算，压缩或重建时不估算。规则至其他列为文本字节估算。各段耗时可能重叠。'
+                  ? '最近 200 次调用，按时间倒序。上下文为当轮已用量与有效窗口。新建标记对比同角色上次观测，首次观测不推断历史。前缀复用率按缓存输入与同线程上轮输入估算，压缩或重建时不估算。分段 Token 按文本字节占比分摊同线程输入增长，含上轮输出，仅供定位。新建、压缩、含图或无增长时不估算。各段耗时可能重叠。'
                   : sessions
                     ? '新建与复用按原生线程统计。压缩轮只计原生压缩完成事件，旧记录未采集的字段显示 —。'
                     : '成功请求按网关 Token 加总。命中率按缓存输入 ÷ 同时报告两项的输入计算，未缓存也只计这部分。耗时包含调度等待。'}

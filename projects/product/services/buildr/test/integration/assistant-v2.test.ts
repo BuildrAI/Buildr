@@ -2827,6 +2827,7 @@ test('上下文统计按上轮输入加权，区分新建成本、增长与分�
   assert.equal(total.inputGrowth,300);
   assert.equal(total.coldUncached,100);
   assert.equal(total.sections.current,126);
+  assert.equal(f.store.lastCall('decision')?.native?.sectionTokenEstimates?.current,100);
   assert.equal(total.evidenceSaved,150);
 });
 
@@ -2952,4 +2953,18 @@ test('后台失败保留可区分的有限分类', async () => {
   assert.equal(generationFailure({name:'Handoff'}),'handoff');
   assert.equal(generationFailure({status:429}),'limited');
   assert.equal(generationFailure({code:'sensitive'}),'other');
+});
+
+test('确认模型可补读完整复核材料，不必另派任务',async t=>{
+  const f=decisionFixture(t), r=receiptFor(f);
+  assert.ok(r.collect());
+  f.port.conversations={read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate=async ({prompt})=> JSON.stringify({verdict:'deliver',retention:'ready',summary:'已完成',publish:'result',
+    missingRequired:[],coverage:JSON.parse(prompt.split('\n').at(-1)!).coverageKeys.map((key:string)=>({key,status:'met',basis:'已核对'}))});
+  f.routing.confirm=['{"readReview":"full"}','{"adopt":true}'];
+  await f.app.step();
+  const turns=f.stages.filter(s=>s.prompt.includes('"source":"review_result"'));
+  assert.equal(turns.length,2);
+  assert.match(turns[1].prompt,/本轮已恢复原始要求/);
+  assert.equal(f.store.get(r.job.id).delivery,'ready');
 });

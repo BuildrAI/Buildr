@@ -36,6 +36,8 @@ function observe(job: Job, view: ConversationView) {
   job.conversation = view.id;
   job.revision = view.revision;
   if (job.run !== view.run?.id) {
+    job.pendingReply = undefined;
+    job.rejectedCount = undefined;
     job.reviewRetryRun = job.rejectedReview = job.reviewFailure = undefined;
     job.runRequests = undefined;
     job.acceptedAction = undefined;
@@ -208,13 +210,16 @@ async function send(host: Host, job: Job) {
       '原执行或执行组合已变化，未接续已停止的任务。', 409);
   }
   function stale(issue: NonNullable<Job['reviewIssue']>) {
-    // A rejected pre-send decision restores attempts. Bound identical
-    // rejections independently, including across worker restarts.
+    // Rejected sends restore attempts. Bound retries separately across restarts.
     const basis = job.reviewBasis;
     if (reconsider(job, issue)) {
-      const identity = createHash('sha256').update(JSON.stringify([job.run, job.goalRevision, basis?.peers,
-        basis?.progression, basis?.covered.slice().sort(), basis?.repair?.message, issue.message, issue.reason])).digest('hex');
-      if (identity === job.rejectedReview) {
+      // Ignore volatile snapshots, queue IDs and alternating error text.
+      // A new accepted run, effective input or goal/progression revision
+      // creates a new basis. A refusal alone is not execution progress.
+      const identity = createHash('sha256').update(JSON.stringify([job.run, job.goalRevision,
+        basis?.peers.map(p=>[p.id,p.run]).sort(),basis?.progression, job.sources])).digest('hex');
+      job.rejectedCount = identity === job.rejectedReview ? (job.rejectedCount ?? 1)+1 : 1;
+      if (job.rejectedCount >= 2) {
         job.reviewBlockedRun = job.run;
         job.checkedRun = job.run;
         job.phase = 'blocked';

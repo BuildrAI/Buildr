@@ -194,6 +194,14 @@ export function assistantWindows(history?: {
       const known = input !== undefined && cached !== undefined && input>0 && cached>=0 && cached<=input;
       const previousInput = known && native?.thread && last?.thread===native.thread && !failure &&
         !native.opened && !native.afterCompaction && !native.compacted && !native.recovered ? last.input : undefined;
+      // Attribute observed growth by byte share. This is not tokenizer output.
+      if (native?.sections && input && previousInput && !image && !native.sections.images) {
+        const parts = Object.entries(native.sections);
+        const bytes = parts.reduce((sum,[,n])=>sum+n,0);
+        const growth = input - previousInput;
+        if (bytes>0 && growth>0) native={...native,sectionTokenEstimates:Object.fromEntries(
+          parts.map(([key,n])=>[key,Math.round(growth*n/bytes)]))};
+      }
       inputs.set(role, inputBaseline({ native, failure, input }));
       emit({ kind: 'call', role, usage: { goal,task,run, previousInput,
         prefixReuse:previousInput ? Math.min(1,cached!/previousInput) : undefined,

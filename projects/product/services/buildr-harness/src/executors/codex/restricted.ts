@@ -8,7 +8,7 @@ import { turnSnapshot, turnSections, type ThreadAnchor } from '../../application
 
 type Transport = Pick<NativeRpc, 'call' | 'onMessage' | 'write'>;
 type Reason = import('../../contracts.ts').NativeTurnStats['reason'];
-type Session = { id: string; tag:string; recovered?:boolean; reason?:Reason; anchor?: ThreadAnchor; afterCompaction?: boolean; active?: { run: string; turn?: string; ended: boolean } };
+type Session = { window?: import('../../domain/cache-usage.ts').SessionWindow; pendingBytes?: number; id: string; tag:string; recovered?:boolean; reason?:Reason; anchor?: ThreadAnchor; afterCompaction?: boolean; active?: { run: string; turn?: string; ended: boolean } };
 const policy = { type: 'readOnly', networkAccess: false };
 
 /** Ephemeral native threads survive turns but cannot be resumed as work threads. */
@@ -87,7 +87,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
   async function generate(input: RestrictedTurn) {
     const { key, model, run, signal, steerRun } = input;
     signal.throwIfAborted();
-    const prior = sessions.get(key);
+    let prior = sessions.get(key);
     if (steerRun) {
       const active = prior?.active;
       if (!prior || !active || active.run !== steerRun || !active.turn || active.ended) return 'not-active';
@@ -104,6 +104,22 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       if (reply.turnId !== active.turn) throw Error('agent_session_steer_unknown');
       return `accepted:${run}`;
     }
+    // Prefer a cold, self-contained replay over losing the base during
+    // automatic compaction. Only rotate idle evidence turns. An append
+    // always carries its full fallback, including any referenced images.
+    if (prior && !prior.active && input.replay?.evidence && input.keepWarm) {
+      const preview = turnSnapshot(input.prompt,input.stablePrefix,prior.anchor,input.replay);
+      const reserve = 5120 + (preview.omitImages ? 0 : (input.images?.length ?? 0)*4096);
+      const window = prior.window;
+      const estimate = (prior.pendingBytes ?? 0) + Buffer.byteLength(preview.prompt) + reserve;
+      const limit = Math.min(window?.windowTokens ?? Infinity,input.reviewWindowTokens ?? window?.windowTokens ?? 64000);
+      if ((window?.usedTokens ?? 0) + estimate >= limit) {
+        await release(key,prior);
+        prior = undefined;
+        failures.set(key,'budget');
+        signal.throwIfAborted();
+      }
+    }
     const openingAt = performance.now();
     const s = prior ?? (await open(key, model));
     const start = performance.now();
@@ -115,6 +131,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
     const active: NonNullable<Session['active']> = { run, ended: false };
     s.active = active;
     const snapshot = turnSnapshot(input.prompt, input.stablePrefix, s.anchor, input.replay);
+    s.pendingBytes = (s.pendingBytes ?? 0) + Buffer.byteLength(snapshot.prompt) + 5120;
     let compacted = false, completedCompaction = false;
     let final = '';
     let finalAt: number | undefined;
@@ -142,7 +159,9 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       }
       if ((p.turnId ?? p.turn?.id) !== active.turn || active.ended) return;
       if (event.method === 'thread/tokenUsage/updated') {
-        input.onSessionCache?.(codexSessionCache(p.tokenUsage), codexSessionWindow(p.tokenUsage));
+        const window = codexSessionWindow(p.tokenUsage);
+        if (window) { s.window = window; s.pendingBytes = 0; }
+        input.onSessionCache?.(codexSessionCache(p.tokenUsage), window);
         return;
       }
       if (p.item?.type === 'contextCompaction') {
@@ -203,6 +222,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
       const text = await bounded(done.promise, input.extendedDecision ? 240_000 : 90_000, 'agent_session_timeout');
       signal.throwIfAborted();
       s.anchor = compacted ? undefined : snapshot.next;
+      if (compacted) { s.window = undefined; s.pendingBytes = 0; }
       input.onReuse?.(snapshot.saved, {
         ...(input.keepWarm && { thread:s.tag, sections:turnSections(snapshot.prompt,snapshot.omitImages ? 0 : input.images?.length ?? 0), sentBytes:Buffer.byteLength(snapshot.prompt), reason:s.reason,
           evidenceSaved:snapshot.evidenceSaved, recovered:s.recovered }),

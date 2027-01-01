@@ -88,6 +88,7 @@ export type Job = {
   reviewAlert?: string;
   reviewFailure?: 'timeout' | 'cancelled' | 'connection' | 'unconfirmed';
   canRecheck?: boolean;
+  replyIssue?: string;
   recheckRevision?: number;
   reviewBlockedRun?: string;
   reviewBlocked?: ReviewBlockedOutcome;

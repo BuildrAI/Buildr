@@ -8,7 +8,7 @@ import { blocksGoal, executionTitle } from '../domain/assistant.ts';
 import { answerStyle, readingRules, readReport, reportReadings } from './assistant-reading.ts';
 import { archiveGoal } from './assistant-archive.ts';
 import { onlyReleased, retainedWorkPending, reviewPageSize } from './assistant-receipts.ts';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { AssistantPort, Goals, Job } from './assistant-contract.ts';
 import { directoryBytes, assistantRoute, choice, diagnostic, generate, modelBudget, requireThat } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
@@ -43,8 +43,8 @@ import {
   incrementalRules,
   mentionedResults,
   mentionRules,
-  renderUpdate,
-  repeatsBlock,
+  updateIssue,
+
   reportRules,
 } from './assistant-report.ts';
 
@@ -174,6 +174,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
       return { executionQuote: direct.text.slice(0,160) };
     return {quoteId: source?.id, quote: source?.text.slice(0,160)};
   }
+  let checkpoint: Job['reviewCheckpoint'];
+  let reportIssue:string|undefined;
+  let pendingReply:Job['pendingReply'];
+  let writing:Job['pendingReply'];
   let interrupted = false;
   let reviewFailure: Job['reviewFailure'];
   let conflict: Job['reviewIssue'];
@@ -208,7 +212,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
         : undefined,
       reviewInterrupted: interrupted || undefined,
       reviewFailure,
-      reviewAlert: interrupted && j.id === reviewer.id ? messageId : undefined,
+      reviewCheckpoint: j.id === leader!.id && checkpoint ? checkpoint : j.reviewCheckpoint,
+      pendingReply: j.id === reviewer.id ? pendingReply : undefined,
+      reviewAlert: (interrupted || pendingReply) && j.id === reviewer.id ? messageId : undefined,
       reviewIssue: conflict,
       reviewBasis: deliver && !partial ? basisFor(j) : undefined,
       recheckRun: undefined,
@@ -242,8 +248,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
             readings: materials,
             ...quoteFor(affected, messages.at(-1)),
           }
-        : { ...note, id: messageId, task: interrupted ? reviewer.id : affected.id, ...(interrupted && {reviewRun:reviewer.run}), visible: !!failure || !deliver, text: failure ?? (deliver ? '' : text) },
+        : { ...note, id: messageId, task: interrupted || pendingReply ? reviewer.id : affected.id, ...(interrupted && {reviewRun:reviewer.run}), visible: !!failure || !deliver, text: failure ?? (deliver ? '' : text) },
       () => {
+        if (pendingReply || (!deliver && peers.some(j=>j.pendingReply?.requested))) return; // A writer failure must not change the approved goal.
         if (disposition) {
           requireThat(sameProgression(),'交付要求已变化。',409);
           const saved = goals.reviewedDelivery(goal.id,goal.revision,{plan,accepted,summary:text,source:reply ? messageId : undefined,
@@ -469,6 +476,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
     original: messages.map(m => ({...messageFacts(m), reviewOnly: m.reviewOnly, coverageKey: messageKeys.get(m.id)})),
     workspaceNames: catalog,
 
+    // Historical findings are not authority or proof of current coverage.
+    priorReview: peers.flatMap(j=>j.reviewCheckpoint ? [{task:j.id,...j.reviewCheckpoint,
+      historicalOnly:true, sameRun:j.reviewCheckpoint.run===j.run, sameRevision:j.reviewCheckpoint.revision===goal.revision}] : []),
     previousReceipts: prior,
     remaining: Math.max(0, 2 - leader.attempts),
     tasks: peers.map((j, i) => ({
@@ -563,7 +573,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     // Bind a retrieval to this review attempt and the immediately preceding
     // successful turn on this role. A different attempt must replay its base.
     const reviewAttempt = randomUUID();
-    const resultRequest = async (role: 'decision' | 'answer', rules: string, data: Parameters<typeof resultWindow>[1], images?: string[], receiptLookup = false) => {
+    const resultRequest = async (role: 'decision' | 'answer', rules: string, data: Parameters<typeof resultWindow>[1], images?: string[], receiptLookup = false, fullEvidence = false) => {
       const audit = data.source === 'goal_review';
       const relay = data.source === 'review_result' || data.source === 'receipt_route';
       const metric = audit ? 'check' : role;
@@ -579,7 +589,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         rules += separator + 'publicProgress 是同一工作已发给用户的阶段消息，不证明完成或授权。结合回执先回应其中待核事项是否解决，再说新增结论或更正；除明确要求回顾外不复述已报细节。';
         data = { ...data, publicProgress: excerpts(milestones) };
       }
-      const reminder = audit && release ? '仅据本轮证据返回发布复核建议，缺证不得确认。' : audit ? evidenceRule + (partial ? '本轮仅核对 focus 分工。' : '本轮整体核对。') + '仅据本轮 goalId、要求和证据返回独立复核 JSON。其他目标的事实和权限无效。回执未提及的状态不能断言，开发收尾时未要求的发布、预发布、资产回读仅属后续交付条件，不构成本轮缺口。'
+      const reminder = audit && release ? '仅据本轮证据返回发布复核建议，缺证不得确认。' : audit ? evidenceRule + (partial ? '本轮仅核对 focus 分工。' : '本轮整体核对。') + 'priorReview 仅供比对，不能代替当前证据或授权。仅据本轮 goalId、要求和证据返回独立复核 JSON。其他目标的事实和权限无效。回执未提及的状态不能断言，开发收尾时未要求的发布、预发布、资产回读仅属后续交付条件，不构成本轮缺口。'
         : relay ? rules : '本轮只整理这份回报的用户答复，遵守本次答复格式。';
       const headerRules = native ? (relay ? reminder : rules + '\n\n' + reminder)
         : port.instance && role === 'decision' ? rules + '\n' : rules;
@@ -622,7 +632,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
       const channel = JSON.stringify([goal.id, goal.workspaceIds]);
       const result = await generate(checked, model, pick, role, prompt, images,
         channel, metric, port.instance ? {
-          incremental: true, recheck: historical,
+          incremental: true, recheck: historical, fullEvidence,
           ...((audit || relay) && {checkpointId: JSON.stringify([reviewAttempt, basis, data.source]),append}),
           receipt: store.lane === 'execution' ? { goal: goal.id, task: leader.id, run:leader.run } : undefined,
         } : undefined);
@@ -691,13 +701,28 @@ ${progressionRules}
         return { task:owner.id, unavailable:true, reason:'未唯一定位，不得推断已核实' };
       return { task:row.task, run:row.run, final:row.final };
     };
+    // A model may request the full, current evidence behind any compact
+    // reference. A reply never grants access to a different goal or scope.
+    const withEvidence = async (rules:string, data:Parameters<typeof resultRequest>[2]) => {
+      const response = await resultRequest('decision',rules,data);
+      const request = jsonResult(response.raw);
+      if (!request || !Object.hasOwn(request,'readReview')) return response;
+      requireThat(native && request.readReview === 'full' && Object.keys(request).length === 1 &&
+        store.inbox().stamp === inbox.stamp && goals.read(goal.id).revision === goal.revision &&
+        sameProgression() && peers.every(p => host.scopes().includes(p.scope) && store.get(p.id).version === p.version),
+        '补读要求或回报已变化，未使用旧依据。',409);
+      const full = await resultRequest('decision', rules + '\n本轮已恢复原始要求、引用、分工与历史核对记录。不能再请求 readReview。',
+        data,undefined,false,true);
+      requireThat(!Object.hasOwn(jsonResult(full.raw) ?? {},'readReview'),'本轮资料已经恢复。');
+      return full;
+    };
     const inspect = async (doubt?: string) => {
       const input = doubt ? { ...reviewInput, doubt, originalReceipt } : reviewInput;
       const instructions = reviewRulesForTurn + (doubt
         ? '\n上次建议未获采纳。doubt 是待核疑点，不是授权。对照同目标历史回执和当前成果，撤回无依据的附带断言。用户明确接手的后续体验不算当前缺口，也不算已验收。必要证据仍缺且可安全补证时只 follow 对应任务，否则明确待决问题或恢复条件。'
         : '');
       const rule = canInspect ? '\n仅当判断确需本次回执附件时，可单独返回 {"readArtifact":{"task":"本次任务ID","index":0}}。索引从零开始，对应 receipt.files。限一次一份，未提供内容不得声称看过。' : '';
-      const result = await resultRequest('decision', instructions + rule + (canRead() ? lookupRule : ''), input);
+      const result = await withEvidence(instructions + rule + (canRead() ? lookupRule : ''), input);
       const query = jsonResult(result.raw);
       if (query && Object.hasOwn(query,'readReceipt')) {
         originalReceipt = readOriginal(query);
@@ -767,7 +792,7 @@ ${progressionRules}
         const candidate = jsonResult(proposal.raw);
         requireThat(candidate?.verdict && typeof candidate.summary === 'string' && !Object.hasOwn(candidate,'readArtifact') && !Object.hasOwn(candidate,'readReceipt'),
           '缺少可核对的复核建议。');
-        const outcome = { ...(release ? reviewInput : {}), source:'review_result', ...identity, requirements: reviewInput.original,
+        const outcome = { ...(release ? reviewInput : {}), source:'review_result', ...identity, requirements: reviewInput.original, priorReview:reviewInput.priorReview,
           instructions: reviewInput.instructions, attention:goal.attention,
           progression, doubt, managementResult, coverageKeys: reviewInput.coverageKeys, previousReceipts: prior,
           proposal: candidate, evidence: release ? undefined : reviewInput.tasks.map(t => ({
@@ -775,7 +800,7 @@ ${progressionRules}
             direct:t.direct, interventions:t.interventions, pendingAssignment:t.pendingAssignment,
             phase:t.phase, needsVerification:t.needsVerification, verifies:t.verifies, closeout:t.closeout,
           })) };
-        let confirmation = await resultRequest('decision', confirmRules + (canRead() ? lookupRule : ''),
+        let confirmation = await withEvidence(confirmRules + (canRead() ? lookupRule : ''),
           { ...outcome, originalReceipt });
         let final = jsonResult(confirmation.raw);
         if (final && Object.hasOwn(final, 'readReceipt')) {
@@ -796,8 +821,22 @@ ${progressionRules}
         doubt = final.summary;
       }
     };
-    const reviewed = await decideReceipt().finally(doneChecking);
-    const decision = jsonResult(reviewed.raw);
+    // A retry is an answer-only permit. It never falls through to scheduling.
+    const retry = peers.find(j=>j.pendingReply?.requested)?.pendingReply;
+    const replyDigest = () => createHash('sha256').update(JSON.stringify([
+      goal.id,goal.revision,goal.workspaceIds,progression,messages.map(messageFacts),instructions,
+      peers.map(j=>[j.id,j.scope,j.conversation,j.run,j.revision,j.sources,j.assignment,j.direct,j.interventions]),
+      receipts,prior,previous,coverageKeys,
+    ])).digest('hex');
+    if (retry && (partial || lifecycle || management || release || sessionOnly || !rechecking ||
+        retry.digest!==replyDigest() || !reviewable)) {
+      doneChecking?.();
+      return finish(false,'答复依据已变化，请重新复核。',undefined,[],'答复依据已变化，请重新复核。');
+    }
+    const reviewed = retry ? undefined : await decideReceipt().finally(doneChecking);
+    if (retry) doneChecking?.();
+    const decision = jsonResult(retry?.decision ?? reviewed!.raw);
+    requireThat(!retry || decision?.verdict==='deliver','答复依据无效。');
     requireThat(!decision || !Object.hasOwn(decision,'readArtifact'), '不能重复请求回执资料。');
     if (historical && Array.isArray(decision?.coverage)) {
       for (const item of decision.coverage) {
@@ -893,6 +932,13 @@ ${progressionRules}
       requireThat(verdict==='wait','尚未核实归档结果，未交付。');
     }
     covered = reviewedSources(peers, receipts, coverageKeys, decision.coverage);
+    if (leader.run && !partial && !lifecycle && Array.isArray(decision.coverage)) {
+      const rows = decision.coverage.filter((row:any)=>coverageKeys.includes(row?.key) &&
+        ['met','open','superseded'].includes(row.status) && typeof row.basis==='string');
+      if (rows.length===coverageKeys.length && new Set(rows.map((r:any)=>r.key)).size===coverageKeys.length)
+        checkpoint = {run:leader.run,revision:goal.revision,sources:ids,verdict,summary:summary.slice(0,800),
+          coverage:rows.map(({key,status,basis}:any)=>({key,status,basis:basis.slice(0,240)}))};
+    }
     const resolution = !partial && reviewable && goal.attention?.kind === 'decision' &&
       goals.reviewableDecision(goal.id, goal.revision) &&
       !peers.some(j => j.priorRequest || j.requests.length || store.superseded(j, covered))
@@ -945,19 +991,20 @@ ${progressionRules}
       // A blocked explanation may already contain every verbatim anchor in
       // this run. Resolving that blocker is a change of state, not a new run.
       const incremental = deliver && previous.length > 0 && !whole && !trackHistory && !evidence.tasks.some(t => t.shown);
-      const summarize = deliver && !partial && !recap && previous.length > 0;
+
       const covered = incremental ? freshJobs : peers;
       const selected = evidence.tasks.filter((task) => covered.some((job) => job.id === task.task));
+      const runs = new Map(selected.map(task=>[task.task,task.run]));
       const sources = new Map(selected.map((task) => [task.task, task.receipt?.final ?? '']));
       const paths = (deliver ? selected.map(t => t.receipt) : [reason ? getReceipt(affected) : undefined]).flatMap(r => r?.files ?? []);
       // Never publish an internal summary on rejection, incomplete historical
       // coverage or an outstanding side effect. The old writer remains a fallback.
-      if (port.instance && reviewable && !recap && !trackHistory && !reason && !archiveBlocked && !correction &&
+      if (reviewed && port.instance && reviewable && !recap && !trackHistory && !reason && !archiveBlocked && !correction &&
           (!archive || peers[0] === leader) && decision.notify !== false &&
           affected === leader && (deliver || (verdict === 'wait' && needsUser && !decision.readings))) {
         const direct = publicResult(reviewed.receiptReply('result'), decision.readings, paths, sources,
-          previous, incremental, decision.anchors);
-        if (direct && !(summarize && repeatsBlock(direct.reply.text, previous))) {
+          previous, incremental, decision.anchors, runs);
+        if (direct) {
           if (!(await unchanged())) return;
           materials = direct.readings;
           if (archive) return direct.reply;
@@ -1038,6 +1085,9 @@ ${progressionRules}
           ? incrementalRules
           : trackHistory ? '' : '默认直接回答，决定附文后才返回含 text 和 readings 的 JSON。',
       ].join('\n');
+      if (deliver && !archive && !partial && !management && !lifecycle && !sessionOnly &&
+          reviewable && !goal.attention && goal.status==='active' && goal.delivery!=='keep' && verdict==='deliver')
+        writing={digest:replyDigest(),reason:'transport',decision:JSON.stringify(decision)};
       const done = port.activity?.('report');
       let reply: Answer | undefined;
       try {
@@ -1048,33 +1098,41 @@ ${progressionRules}
           materials = result.readings;
           return result.text;
         };
-        const accept = (response: Awaited<ReturnType<typeof write>>, retry = false) => {
+        const accept = (response: Awaited<ReturnType<typeof write>>) => {
           authored = response.raw;
-          const raw = parse(response.raw);
-          if (incremental) return renderUpdate(raw, sources, previous, !!correction) ? response.reply() : undefined;
-          if (!raw.trim()) return;
-          // Ask once for a concise synthesis. Repeated safety limitations
-          // are preferable to dropping a necessary final answer altogether.
-          if (!retry && summarize && repeatsBlock(raw, previous)) return;
-          if (trackHistory) {
-            const result = deliveryText(response.raw, prior.length);
-            cited = result.indexes.map(i => selectedHistory[i].r).filter(r => r.status === 'completed');
-          }
-          return response.reply();
+          try {
+            const raw = parse(response.raw);
+            if (incremental) {
+              reportIssue = updateIssue(raw,sources,runs,!!correction);
+              if (reportIssue) return;
+            }
+            if (!raw.trim()) { reportIssue='empty'; return; }
+            if (trackHistory) {
+              const result = deliveryText(response.raw, prior.length);
+              cited = result.indexes.map(i => selectedHistory[i].r).filter(r => r.status === 'completed');
+            }
+            const answer=response.reply();
+            reportIssue=undefined;
+            return answer;
+          } catch { reportIssue='format'; return; }
         };
         reply = accept(await write());
-        if ((incremental || summarize) && !reply && (await unchanged())) {
-          reply = accept(await write(incremental
-            ? '\n上次格式、覆盖或去重不合要求。请为每项选择旧答复未提及、原回报和新正文中均出现的 anchor。不要遗漏分工；没有任务时只写新增结论。'
-            : '\n上次重复了已告知段落。简述整体状态，只展开变化、未报成果、验证和仍有的风险，保留必要更正和操作入口。'), true);
+        if (!reply && (await unchanged())) {
+          reply = accept(await write(`\n上次答复未通过结构校验（${reportIssue}）。只修正格式、任务与轮次对应关系或更正标记。以当前证据为准，自行组织公开答复。`));
         }
       } catch (error) {
         if (error instanceof Handoff || port.lifetime?.aborted || interruptedCodes.includes((error as {code?:string}).code ?? '')) throw error;
-        /* Reporting must not retry a decision or invalidate delivery evidence. */
+        reportIssue='transport';
       } finally {
         done?.();
       }
       if (!(await unchanged())) return;
+      if (!reply) console.warn(JSON.stringify({tag:'assistant-report-unavailable',task:affected.id,
+        run:affected.run,mode:data.mode,reason:reportIssue ?? 'unknown'}));
+      if (!reply && writing) {
+        pendingReply={...writing,reason:reportIssue ?? writing.reason};
+        return finish(false,facts,undefined,[],'暂时无法整理答复。复核结论已保留，可在任务详情重新整理答复，无需重发执行。');
+      }
       if (!reply) return unavailable(facts, deliver && !delivery && !archive);
       if (archive) return reply;
       finish(deliver, facts, reply, deliver ? (covered.length ? covered : [affected]) : [], undefined, authored);
@@ -1223,7 +1281,7 @@ ${progressionRules}
     const starting = verdict === 'finish' || verdict === 'archive';
     const closing = lifecycle && verdict === 'deliver' && decision.retention !== 'acceptance' && decision.retention !== 'keep';
     const readyForDelivery = decision.retention === 'ready';
-    if (!partial && verdict === 'deliver' && (readyForDelivery || configured || (rechecking && !lifecycle)) && !decision.needsUser) {
+    if (!partial && verdict === 'deliver' && (readyForDelivery || configured || (rechecking && !retry && !lifecycle)) && !decision.needsUser) {
       if (!reviewable || messages.length !== ids.length || !Array.isArray(decision.missingRequired) ||
           !coversGoal(coverageKeys, decision.coverage))
         return await rejected('尚未核实全部推进要求，请按当前版本补齐验证依据或明确豁免依据。');
@@ -1349,6 +1407,7 @@ ${progressionRules}
         sent.push({
           ...target,
           reviewBasis: basisFor(target),
+          reviewCheckpoint: undefined,
           assignment: DEFAULT_FINISH_BRIEF,
           goalRevision: goal.revision,
           phase: 'queued',
@@ -1514,6 +1573,7 @@ ${progressionRules}
             updated: Date.now(),
           }
         : target),
+      reviewCheckpoint: !fresh && target.id===leader.id ? checkpoint : undefined,
       reviewBasis: basisFor(target),
       reviewIssue: undefined,
       reviewBlockedRun: undefined,
@@ -1578,7 +1638,7 @@ ${progressionRules}
     // with safe follow-up scheduling. This is not final receipt coverage.
     const source = messages.findLast(m => target.sources.includes(m.id));
     const milestone = !lifecycle && target === leader && verdict === 'follow' && decision.notify !== false && source
-      ? reviewed.receiptReply('milestone') : undefined;
+      ? reviewed?.receiptReply('milestone') : undefined;
     const id = `milestone:${goal.id}:${source?.id}`;
     const publish = milestone && !previous.includes(milestone.text);
     store.settle(
@@ -1642,6 +1702,7 @@ ${progressionRules}
       reviewFailure = name === 'TimeoutError' || code === 'agent_session_timeout' || code === 'agent_session_timeout_ended' ? 'timeout'
         : port.lifetime?.aborted || name === 'AbortError' || code === 'agent_session_aborted' || (error instanceof Error && error.message === 'agent_session_aborted') ? 'cancelled'
         : (error as {details?:{generationConnectionLost?:boolean}}).details?.generationConnectionLost ? 'connection' : 'unconfirmed';
+      if (writing && phase.stage==='answer') pendingReply={...writing,reason:reviewFailure};
       const cause = {timeout:'超时', cancelled:'已中止', connection:'连接中断', unconfirmed:'结果未确认'}[reviewFailure];
       const reason = `「${goal.title}」${phase.stage === 'answer' ? '整理答复' : '复核'}${cause}。原执行回报已保留，未重发执行。`;
       return finish(false, reason, undefined, [], reason);

@@ -138,7 +138,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       const prior = db.prepare("SELECT json_extract(body,'$.reviewAlert') AS alert FROM jobs WHERE id=? AND version=?")
         .get(job.id,job.version)?.alert;
       const active = job.phase === 'blocked' && !job.cancelled && !job.archived && !job.replacedBy &&
-        (job.reviewInterrupted || job.rejectedReview) && job.reviewBlockedRun === job.run;
+        (job.reviewInterrupted || job.rejectedReview || job.pendingReply) && job.reviewBlockedRun === job.run;
       if (!active) job.reviewAlert = undefined;
       if (prior && prior !== job.reviewAlert)
         db.prepare(`UPDATE messages SET body=json_set(body,'$.visible',json('false'),'$.confirmation',json('true'))

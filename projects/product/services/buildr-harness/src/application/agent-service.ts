@@ -408,6 +408,7 @@ export function createAgentService(options: AgentServiceOptions) {
             const text = await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
               ...(images.length && {images: images.map(i => `data:${i.mimeType};base64,${i.data}`)}),
               effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun, timings,
+              reviewWindowTokens:contextWindow,
               extendedDecision: role === 'decision' && !steerRun && !!visibility && restricted.extendedDecision === true,
               keepWarm: resident, leaseConfiguration: configuration,
               residentSlot: resident ? JSON.stringify([instance, role, visibility]) : undefined,

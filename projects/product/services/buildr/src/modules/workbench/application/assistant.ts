@@ -17,7 +17,7 @@ import { assistantStore } from '../persistence/assistant-store.ts';
 import { bindDirectory } from './assistant-routing.ts';
 
 export type AssistantAction = {
-  action: 'recheck' | 'pause' | 'resume' | 'cancel' | 'archive' | 'reply';
+  action: 'retryReply' | 'recheck' | 'pause' | 'resume' | 'cancel' | 'archive' | 'reply';
   id: string;
   version: number;
   goalRevision?: number;
@@ -216,7 +216,7 @@ export function assistantCore(
       messages: messages.map(({ input, discussionHandoff, operation: _operation, controlResult: _controlResult, lastError: _lastError, inFlight: _inFlight, ...event }) => ({
         ...event,
         ...(event.reviewRun && event.task && byTask.get(event.task)?.reviewAlert === event.id && revisions.has(event.task) &&
-          {noticeSummary:event.text + ' 可在任务详情重新复核。'}),
+          {noticeSummary:event.text + (byTask.get(event.task)?.pendingReply ? ' 可在任务详情重新整理答复。' : ' 可在任务详情重新复核。')}),
         ...(discussionHandoff && { discussionHandoff: {
           title: discussionHandoff.title, truncated: discussionHandoff.truncated,
           ...(discussionHandoff.summary && { summary: discussionHandoff.summary }), hasPreview: !!discussionHandoff.preview,
@@ -261,7 +261,7 @@ export function assistantCore(
           releaseEvidence,
           readOnlyRun,
           goalSummary,
-          reviewError, rejectedReview, reviewRetryRun,
+          reviewError, rejectedReview, rejectedCount, reviewCheckpoint, pendingReply, reviewRetryRun,
           reviewBasis,
           archivePlan,
           taskDelivery,
@@ -275,6 +275,7 @@ export function assistantCore(
             ? [titles.get(job.goal), priorRequest ? priorAssignment : assignment].filter((text, i, all) => text && text !== job.title && all.indexOf(text) === i)
                 .map(text => text!.length > 180 ? text!.slice(0, 180) + '…' : text).join(' · ') : undefined,
           canRecheck: revisions.has(job.id),
+          replyIssue: revisions.has(job.id) ? pendingReply?.reason : undefined,
           recheckRevision: revisions.get(job.id),
           model: selection.model,
           requestedModel: binding?.requested,
@@ -322,7 +323,9 @@ export function assistantCore(
     requireThat(!job.cleanup || job.cancelled || input.action === 'reply' || (input.action === 'cancel' && job.phase === 'blocked'), '正在核对取消收尾，请先处理原会话。', 409);
     requireThat(!job.discussion || input.action === 'archive', '请在原讨论中处理问题或停止讨论。', 409);
     requireThat(!job.discussion?.handedOff, '已交办讨论仅随所属目标归档。', 409);
-    if (input.action === 'recheck') {
+    if (input.action === 'recheck' || input.action === 'retryReply') {
+      const retry = input.action === 'retryReply';
+      requireThat(!retry || job.pendingReply,'未找到已核实的答复依据。',409);
       const inbox = store.inbox();
       const peers = recheckPeers(store.jobs(), job.goal);
       const review = reviewableGoal(job, peers);
@@ -330,7 +333,7 @@ export function assistantCore(
         (input.goalRevision === undefined && review.direct)), '目标或范围已变化，请按最新目标处理。', 409);
       const {goal, receipts, sources} = review;
       requireThat(peers.some(j => j.id === job.id && j.version === job.version) &&
-        (relay ? relay.operation === 'recheckTask' && inbox.events.length === 1 && inbox.events[0]?.id === relay.id :
+        (relay ? relay.operation === (retry ? 'retryReplyTask' : 'recheckTask') && inbox.events.length === 1 && inbox.events[0]?.id === relay.id :
           !inbox.events.length) && !inbox.awaitingRelay, '只能重新复核已确认完成且没有在途操作的阻塞回报。', 409);
       const conversations = (await connect()).conversations;
       for (const peer of peers) {
@@ -352,9 +355,10 @@ export function assistantCore(
       }
       const updates = peers.map((j, i) => ({
         ...j, goalRevision: goal.revision === j.progressRevision ? goal.revision : j.goalRevision,
-        reviewFailure: undefined, rejectedReview: undefined, reviewRetryRun: undefined, recheckRun: j.run, phase: 'checking' as const, failures: 0, checkedRun: undefined,
+        reviewFailure: undefined, rejectedReview: undefined, rejectedCount: undefined, reviewRetryRun: undefined, recheckRun: j.run, phase: 'checking' as const, failures: 0, checkedRun: undefined,
         reviewBlockedRun: undefined, reviewBlocked: undefined, reviewInterrupted: undefined, reviewIssue: undefined, reviewError: undefined, result: receipts[i]!.final,
-        detail: '已请求重新复核原回报，未重发执行。',
+        pendingReply: retry && job.id===j.id ? {...job.pendingReply!,requested:true} : undefined,
+        detail: retry ? '仅重新整理已复核的答复。' : '已请求重新复核原回报，未重发执行。',
       })).filter((_, i) => peers[i]!.phase === 'blocked');
       requireThat(currentInput() && goals.read(job.goal).revision === goal.revision && peers.every(j => scopes().includes(j.scope)),
         '输入或任务已变化，未重审。', 409);

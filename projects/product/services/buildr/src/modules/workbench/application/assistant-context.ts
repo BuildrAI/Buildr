@@ -320,7 +320,7 @@ export function context(
         : {}),
       paused: task.paused,
       ...(task.phase === 'blocked' && task.reviewBlockedRun && task.run === task.reviewBlockedRun &&
-        {reviewStatus: task.reviewFailure ?? 'blocked', reviewIssue: task.reviewIssue?.reason}),
+        {replyIssue:task.pendingReply?.reason, reviewStatus: task.reviewFailure ?? 'blocked', reviewIssue: task.reviewIssue?.reason}),
       ...(task.run && task.run === task.stopNoticeRun && task.run !== task.stoppedRun && { stopRequested: true, outcomeUnknown: true }),
       ...(task.run && task.run === task.stoppedRun && { stopped: true }),
     };
