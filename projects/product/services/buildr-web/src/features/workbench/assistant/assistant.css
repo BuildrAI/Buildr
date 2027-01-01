@@ -111,9 +111,9 @@
 .bot-task-columns,
 .bot-task {
   display: grid;
-  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) clamp(88px, 11cqi, 136px) 108px;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) clamp(80px, 10cqi, 124px) minmax(156px, max-content);
   align-items: center;
-  gap: 6px 18px;
+  gap: 6px 14px;
   padding: 10px 8px;
   border-bottom: 1px solid color-mix(in srgb, var(--soft-line) 65%, transparent);
 }
@@ -985,9 +985,9 @@
 .goal-column-head {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(0, 4.6fr) minmax(52px, .68fr) minmax(80px, 1.65fr)
-    minmax(64px, .84fr) minmax(92px, 1.12fr) minmax(44px, .5fr);
-  gap: clamp(10px, 1.6%, 24px);
+  grid-template-columns: minmax(0, 3.8fr) minmax(46px, .55fr) minmax(72px, 1.2fr)
+    minmax(96px, max-content) minmax(82px, .95fr) minmax(40px, .45fr);
+  gap: clamp(10px, 1.6%, 20px);
   padding: 10px 6px;
   border-bottom: 1px solid var(--bot-line);
 }

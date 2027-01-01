@@ -293,8 +293,10 @@ export function GoalPanel(props: Props) {
             {!page && loading && !panelIssue && !error && <Skeleton active />}
             {page?.tasks.map((item) => {
               const { rows, latest: last } = goalJobs(jobs, item.id);
+              const review = item.status === 'active' && !item.attention && !item.delivery ? goalReviewStatus(rows) : undefined;
               const priority = (item.delivery || item.attention?.kind === 'acceptance') && item.progress
-                || blockedReview(item, last, messages) || item.attention?.reason;
+                || blockedReview(item, last, messages) || item.attention?.reason
+                || (review?.kind === 'blocked' && item.progress ? item.progress : undefined);
               const detail = !priority && last && taskDetail(last);
               const brief = priority ? markdownSummary(priority)
                 : last && detail ? `${phase(last)} · ${detail}`
@@ -444,7 +446,8 @@ export function GoalPanel(props: Props) {
                         </ul>
                       </div>
                     )}
-                    {latestReview?.reviewBlocked?.resumeCondition?.summary && (
+                    {latestReview?.reviewBlocked?.resumeCondition?.summary &&
+                      !(typeof progress === 'string' && progress.includes(latestReview.reviewBlocked.resumeCondition.summary)) && (
                       <p><small>恢复条件：</small>{latestReview.reviewBlocked.resumeCondition.summary}</p>
                     )}
                     {canEdit(goal) && goal.nextStep && <WorkbenchMarkdown blockedLinkDisplay="label" text={'下一步：' + goal.nextStep} />}
