@@ -1,7 +1,9 @@
+import {ConversationNavigation} from './ConversationNavigation';
 import { copyMessageWithAttachments, readPastedMessageAttachments, readCopiedMessageAttachments } from './conversation-message-clipboard.ts';
 import {HARNESS_MOBILE_BREAKPOINT} from '../../shell/harness-layout';
 import {ConversationContextSlot, useConversationHost} from '../../integration/ConversationHost';
 import {useHarnessDirectoryFiles} from '../../directory-files.tsx';
+import { ConversationWorkspacePicker } from './ConversationWorkspacePicker';
 import { ConversationCompactionNotice } from './ConversationCompactionNotice.tsx';
 import { stoppedConversationEntries,conversationStopRunIds,conversationStopControlState, type StoppedConversationOutput } from './conversation-stop.ts';
 import { conversationSendRoute, latestConversationSend } from './conversation-send-route.ts';
@@ -43,7 +45,8 @@ import { ConversationExecutionNotice } from './ConversationExecutionNotice.tsx';
 import { ConversationActiveToolsNotice } from './ConversationActiveToolsNotice.tsx';
 import { ConversationFailureNotice } from './ConversationFailureNotice.tsx';
 import { pendingSubmission, clearPendingSubmission } from './conversation-pending.ts';
-import { ConversationOptions } from './ConversationOptions.tsx';
+import { ComposerFooter } from './ComposerFooter';
+import { ConversationOptions, ConversationUsage } from './ConversationOptions.tsx';
 import { ConversationDock } from './ConversationDock.tsx';
 import { ConversationMessageImages } from './ConversationMessageImages.tsx';
 import { ConversationComposer } from './ConversationComposer.tsx';
@@ -66,7 +69,7 @@ import { ConversationSubagentOverview, ConversationTurnSubagents } from './Conve
 import { ConversationSubagentPane, SubagentDispatchCard } from './ConversationSubagents.tsx';
 import { conversationSubagents, subagentWaitingLabel } from './conversation-subagents.ts';
 import { ConversationProcessBlock } from './ConversationProcessBlock.tsx';
-import {modelPreferenceFromChoice,preferredConversationChoice,readConversationModelPreference,readConversationModulePreference,rememberConversationAgent,rememberConversationPermission,rememberedConversationPermission,writeConversationModelPreference,writeConversationModulePreference} from './conversation-preferences.ts';
+import {modelDefaults,readModelDefault,saveModelDefault,resolveSharedDefaultChoice,modelPreferenceFromChoice,preferredConversationChoice,readConversationModelPreference,readConversationModulePreference,rememberConversationAgent,rememberConversationPermission,rememberedConversationPermission,writeConversationModelPreference,writeConversationModulePreference} from './conversation-preferences.ts';
 import {isQuietAutomaticContinuation,conversationSystemNoticeText,visibleConversationEntries,conversationModelWarning,conversationActionError,conversationHandoffReceipt,conversationNativeSessionDiagnostic,conversationNativeSessionIssue,conversationNativeSessionSummary,latestVisibleConversationMessage} from './conversation-notices.ts';
 import { findSeenFallbackTarget, isConversationViewVisible, seenAttemptKey } from './seen-activity-refresh.ts';
 import { revealConversationAnswer } from './conversation-reading.ts';
@@ -96,13 +99,17 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const [historyResizing,setHistoryResizing]=useState(false);
   const threePane=!embedded?composition.threePane:undefined;
   const threePaneWorkspaceOpen=Boolean(threePane?.workspaceOpen);
+  const ownsSettings=!embedded&&(standalone||development);
+  const page = ownsSettings ? composition.navigation : undefined;
+  const hostedNavigation=!!page;
   useLayoutEffect(()=>{
     if(embedded)return;
-    const element=document.getElementById(panelId);
+    // The product sidebar is sized against the viewport, not the resizing chat.
+    const element=hostedNavigation ? null : document.getElementById(panelId);
     const measure=()=>{
       const rectWidth=element?.getBoundingClientRect().width??0;
       const nextPanelWidth=rectWidth>0?rectWidth:(typeof window!=='undefined'?Math.max(0,window.innerWidth-52):0);
-      if(nextPanelWidth>0)setPanelWidth(nextPanelWidth);
+      if(!hostedNavigation&&nextPanelWidth>0)setPanelWidth(nextPanelWidth);
       if(typeof window!=='undefined')setViewportWidth(window.innerWidth);
     };
     measure();
@@ -110,16 +117,22 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     observer?.observe(element!);
     window.addEventListener('resize',measure);
     return()=>{observer?.disconnect();window.removeEventListener('resize',measure);};
-  },[embedded,panelId,context.full,context.open,context.view,threePaneWorkspaceOpen]);
-  const ownsSettings=!embedded&&(standalone||development);
-  const focusSettings=ownsSettings&&context.full;
+  },[embedded,panelId,context.full,context.open,context.view,threePaneWorkspaceOpen,hostedNavigation]);
+  const focusSettings=ownsSettings&&(context.full || !!page);
+  const reportSettings = page?.onSettingsChange;
+  useLayoutEffect(() => {
+    reportSettings?.(context.settings);
+    return () => reportSettings?.(false);
+  }, [reportSettings, context.settings]);
   const showFocusSettings=focusSettings&&context.settings;
-  const effectivePanelWidth=!threePaneWorkspaceOpen&&threePane?.panelWidth&&threePane.panelWidth>0?threePane.panelWidth:panelWidth;
+  // Product settings cover the shell. Only standalone settings replace the thread layout.
+  const replaceThread=showFocusSettings&&!page;
+  const effectivePanelWidth=page ? viewportWidth - page.reservedWidth : !threePaneWorkspaceOpen&&threePane?.panelWidth&&threePane.panelWidth>0?threePane.panelWidth:panelWidth;
   const canSplitHistory=threePaneWorkspaceOpen?Boolean(threePane?.canSplitHistory):canSplitFocusHistory(effectivePanelWidth,viewportWidth);
   const focusSplit=Boolean(context.full&&!embedded&&canSplitHistory);
   // Narrow agent history floats above the thread instead of replacing it.
   const floatingHistory=composition.modeSwitchInHost===true && context.full && !embedded && !focusSplit && context.view==='history';
-  const keepThread=focusSplit || floatingHistory;
+  const keepThread=!!page || focusSplit || floatingHistory;
   const effectiveHistoryMinWidth=threePaneWorkspaceOpen?threePane!.historyMinWidth:FOCUS_HISTORY_MIN_WIDTH;
   const effectiveHistoryDefaultWidth=threePaneWorkspaceOpen?threePane!.defaultHistoryWidth:FOCUS_HISTORY_DEFAULT_WIDTH;
   const historyMaxWidth=threePaneWorkspaceOpen?threePane!.historyMaxWidth:focusHistoryMaxWidth(effectivePanelWidth);
@@ -132,11 +145,11 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     window.addEventListener('resize',report);return()=>{observer.disconnect();window.removeEventListener('resize',report);};
   },[chat?.id,chat?.workspaceId,context.draftScope,context.view,context.full,context.open,workspaces,focusSplit,effectiveHistoryWidth]);
   const commitHistoryWidth=useCallback((nextWidth:number)=>{
-    const liveWidth=document.getElementById(panelId)?.getBoundingClientRect().width||panelWidth;
+    const liveWidth=page ? effectivePanelWidth : document.getElementById(panelId)?.getBoundingClientRect().width||panelWidth;
     const clamped=clampFocusHistoryWidth(nextWidth,liveWidth);
     setHistoryWidth(clamped);
     writeOptionalPreference(focusHistoryWidthKey,String(clamped));
-  },[panelId,panelWidth]);
+  },[panelId,panelWidth,page,effectivePanelWidth]);
   const [modulePreference,setModulePreference]=useState(readConversationModulePreference);
   const [modelPreference,setModelPreference]=useState(readConversationModelPreference);
   const draft=useConversationDraft(context.scope?.workspaceId||defaultWorkspaceId||'@default',context.scope?.conversationId||null);
@@ -161,7 +174,46 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const [handoffSelections,setHandoffSelections]=useState<Record<string,string>>({});
   const choiceKey=draftSlot;
   const lastParticipant=latestConversationParticipant(chat);
-  const newConversationChoice=useMemo(()=>context.scope&&!chat?.childOf?undefined:preferredConversationChoice(modulePreference,modelPreference,context.connections,context.modelCatalog),[context.scope,chat?.childOf,modulePreference,modelPreference,context.connections,context.modelCatalog]);
+  const defaults=useMemo(()=>modelDefaults(context.connections,context.modelCatalog),[context.connections,context.modelCatalog]);
+  const [sharedDefault,setSharedDefault]=useState(readModelDefault);
+  useEffect(()=>{
+    const onDefault=()=>setSharedDefault(readModelDefault());
+    window.addEventListener('buildr:model-default',onDefault);
+    return()=>window.removeEventListener('buildr:model-default',onDefault);
+  },[]);
+  useEffect(()=>{
+    if(!context.connectionsReady||!context.api.modelDefaults)return;
+    const controller=new AbortController();
+    void context.api.modelDefaults(controller.signal).then(result=>{
+      if(controller.signal.aborted)return;
+      const remote=result.defaultModel;
+      if(remote){
+        const normalized={version:1 as const,connectionId:remote.connectionId||defaults.find(d=>d.value.modelAccountId===remote.modelAccountId&&d.value.modelAccountIdentity===remote.modelAccountIdentity&&d.value.model===remote.model)?.value.connectionId||'',modelAccountId:remote.modelAccountId,modelAccountIdentity:remote.modelAccountIdentity,model:remote.model,...(remote.executorOverride!==undefined?{executorOverride:remote.executorOverride}:{})};
+        if(normalized.connectionId){
+          saveModelDefault(normalized);
+          setSharedDefault(normalized);
+        }
+      }
+    }).catch(()=>{});
+    return()=>controller.abort();
+  },[context.connectionsReady,context.api]);
+  const reportModels=page?.onModelsReady;
+  useEffect(()=>{
+    if(!reportModels||!context.connectionsReady||!context.catalogObserved||context.modelCatalogError)return;
+    const first=defaults[0]?.value;
+    if(first&&!readModelDefault()&&!readConversationModelPreference()&&page?.models){
+      if(saveModelDefault(first))setSharedDefault(first);
+    }
+    reportModels(!!first,!!readModelDefault()||!!readConversationModelPreference());
+  },[reportModels,defaults,page?.models,context.connectionsReady,context.catalogObserved,context.modelCatalogError]);
+  const newConversationChoice=useMemo(()=>{
+    if(context.scope&&!chat?.childOf)return;
+    if(sharedDefault&&page){
+      if(!context.connectionsReady||!context.modelCatalogReady)return;
+      return resolveSharedDefaultChoice(sharedDefault,context.connections,context.modelCatalog);
+    }
+    return preferredConversationChoice(modulePreference,modelPreference,context.connections,context.modelCatalog);
+  },[context.scope,chat?.childOf,modulePreference,modelPreference,context.connections,context.modelCatalog,context.connectionsReady,context.modelCatalogReady,sharedDefault,!!page]);
   const seededChoice=choices[choiceKey];
   const defaultConnection=context.scope
     ?context.connections.find(item=>item.id===lastParticipant?.connectionId)||context.connections.find(item=>item.status==='ready')||context.connections[0]
@@ -169,6 +221,10 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const rawChoice=seededChoice||(context.scope&&(!chat?.childOf||lastParticipant)?{connectionId:lastParticipant?.connectionId||defaultConnection?.id||'',model:chat?.run?.model??lastParticipant?.model,modelAccountId:chat?.run?.modelAccountId??lastParticipant?.modelAccountId,modelAccountIdentity:chat?.run?.modelAccountIdentity,serviceTier:chat?.run?.serviceTier,reasoningEffort:chat?.run?.reasoningEffort}:newConversationChoice)||{connectionId:defaultConnection?.id||''};
   const connection=context.connections.find(item=>item.id===rawChoice.connectionId);
   const choice=validConversationChoice(rawChoice,connection,context.modelCatalog);
+  const openModelManagement=()=>{
+    if(composition.navigation?.openModels)composition.navigation.openModels({accountId:rawChoice.modelAccountId,connectionId:connection?.id});
+    else context.setSettings(true);
+  };
   const [permissionChoices,setPermissionChoices]=useState<Record<string,PermissionMode>>({});
   const permissionKey=conversationPermissionKey(context.scope,draftWorkspaceId);
   const permissionProfile=document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content')||'local';
@@ -242,9 +298,9 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const selectedSourceModel=context.modelCatalog.find(model=>model.accountId===effectiveAccountId&&model.modelId===choice.model&&(!choice.modelAccountIdentity||model.accountIdentity===choice.modelAccountIdentity));
   const effectiveModel=choice.model;
   const effectiveModelLabel=selectedSourceModel?.label||selectedConversationModel(connection,effectiveModel)?.label||effectiveModel||'默认模型';
-  const targetChangesFor=(value:ConversationView|null|undefined)=>{
+  const targetChangesFor=(value:ConversationView|null|undefined, target={...choice,model:effectiveModel})=>{
     const participant=value?latestConversationParticipant(value):undefined;
-    return executionTargetChanges(value?.run,participant?.connectionId,{...choice,model:effectiveModel},{
+    return executionTargetChanges(value?.run,participant?.connectionId,target,{
       connections:context.connections,
       catalog:context.modelCatalog,
       participantModel:participant?.model,
@@ -299,7 +355,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     draft.clearSubmitted(chat.workspaceId,chat.id,pending.text);
     setAttachments(previous=>({...previous,[chat.id]:removeSubmittedAttachments(previous[chat.id]||[],ids)}));
   },[chat?.id,chat?.workspaceId,chat?.entries,inputAttempts,setAttachments]);
-  useEffect(()=>{if(context.scope||seededChoice||!newConversationChoice)return;setChoices(previous=>previous[choiceKey]?previous:{...previous,[choiceKey]:newConversationChoice});},[choiceKey,context.scope,seededChoice,newConversationChoice]);
+  useEffect(()=>{if(context.scope||seededChoice||!newConversationChoice?.model)return;setChoices(previous=>previous[choiceKey]?previous:{...previous,[choiceKey]:newConversationChoice});},[choiceKey,context.scope,seededChoice,newConversationChoice]);
   const select=(value:ConversationChoice,remember=true)=>{
     const resolved=remember&&!value.model&&context.scope&&lastParticipant?.connectionId===value.connectionId&&(chat?.run?.model??lastParticipant?.model)
       ?validConversationChoice({connectionId:value.connectionId,model:chat?.run?.model??lastParticipant?.model,modelAccountId:chat?.run?.modelAccountId??lastParticipant?.modelAccountId,modelAccountIdentity:chat?.run?.modelAccountIdentity,serviceTier:chat?.run?.serviceTier,reasoningEffort:chat?.run?.reasoningEffort},context.connections.find(item=>item.id===value.connectionId),context.modelCatalog)
@@ -335,7 +391,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       context.setView('conversation');
     hadSurfaceSplit.current = !!(focusSplit && workSurface?.active && context.view==='history');
   },[composition.modeSwitchInHost,embedded,canSplitHistory,context.setHistoryFits,focusSplit,workSurface?.active,context.full,context.view,context.setView]);
-  const showSurface = workSurface?.active && (context.full || workSurface.displayInSidebar) && !showFocusSettings && (context.view !== 'history' || keepThread);
+  const showSurface = workSurface?.active && (context.full || workSurface.displayInSidebar) && !replaceThread && (context.view !== 'history' || keepThread);
   const showThread = showSurface && workSurface?.thread && chat?.workspaceId === workSurface.thread.workspaceId && chat?.id === workSurface.thread.conversationId;
   const threadSlot = showSurface ? workSurface?.threadSlot ?? null : null;
   const conversationVisible=(!showSurface || !!showThread)&&!showFocusSettings&&isConversationViewVisible(context.open,context.view,keepThread);
@@ -639,7 +695,16 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
         }
         if(!await refreshLatest())return;
       }
-      const route=conversationSendRoute(current,executionChangedFor(current),show);
+      const surface=composition.workSurface;
+      const resolved=!show&&!continueRunId&&!waitingHandoff&&sendText.trim()&&surface?.active&&surface.resolveTurn&&current.run&&
+        current.assistantManaged&&selectedSourceModel ? await surface.resolveTurn(current,{
+          text:sendText, model:selectedSourceModel.modelId, account:selectedSourceModel.accountId, identity:selectedSourceModel.accountIdentity,
+          connection:choice.connectionId, tier:choice.serviceTier, effort:choice.reasoningEffort,
+        }) : undefined;
+      if(activeSend.current!==operation||!context.isSelectionCurrent(operation.selection)||editVersion!==draftEditVersion.current)return;
+      const changed=resolved?targetChangesFor(current,{...choice,...resolved}).changed:executionChangedFor(current);
+      if(resolved&&changed&&(current.pendingSend||current.requests.length||current.run?.status==='unknown'))throw new Error('原执行有待处理或未知结果，请先核对。');
+      const route=conversationSendRoute(current,changed,show);
       if(route==='pending'&&!continueRunId)throw new Error('原轮仍在等待回答或授权，请在原卡片处理；输入已保留，不会另开会话。');
       if(!show&&!continueRunId){
         if(route==='unavailable')throw new Error('原轮暂不能接收追加消息，请稍后核对；输入已保留，不会另开会话。');
@@ -684,7 +749,13 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       operation.selection={...operation.selection,scope:{workspaceId:current.workspaceId,conversationId:current.id}};
       if(activeSend.current!==operation||!context.isSelectionCurrent(operation.selection))return;
       let input:SendDraft={expectedRevision:current.revision,connectionId:choice.connectionId,modelAccountId:choice.modelAccountId,modelAccountRevision:choice.modelAccountRevision??selectedSourceModel?.accountRevision,modelAccountIdentity:choice.modelAccountIdentity,model:choice.model,serviceTier:choice.serviceTier,reasoningEffort:choice.reasoningEffort,skipHandoffSummary:skipSummary,permissionMode,...(waitingHandoff?{waitingHandoff}:{}),...(continueRunId?{continueRunId}:{}),text:continueRunId?'':skipSummary&&!sendText.trim()&&!requestImages.length?'继续当前工作。':sendText,attachmentIds:requestImages.map(item=>item.id) as NonNullable<SendDraft['attachmentIds']>};
-      const recovery:ConversationSendRecovery={enabled:!show&&!continueRunId&&!waitingHandoff&&!executionLocked(current.run),used:false};
+      if(resolved)input={...input,connectionId:resolved.connectionId,model:resolved.model,modelAccountId:resolved.modelAccountId,
+        modelAccountIdentity:resolved.modelAccountIdentity,modelAccountRevision:undefined,serviceTier:resolved.serviceTier,reasoningEffort:resolved.reasoningEffort};
+      if(resolved&&changed&&executionLocked(current.run)){
+        await queue(current,input);
+        return;
+      }
+      const recovery:ConversationSendRecovery={enabled:!resolved&&!show&&!continueRunId&&!waitingHandoff&&!executionLocked(current.run),used:false};
       if(!show&&!continueRunId&&!waitingHandoff){
         // Ordinary sends are validated and admitted atomically by the server.
         // The preview endpoint is reserved for an explicit inspection.
@@ -713,7 +784,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
         });
         if(!submitted?.value)return;
         context.apply(submitted.value.conversation,submitted.conversation.revision);
-        setChoices(previous=>previous[current.id]?{...previous,[current.id]:{connectionId:input.connectionId,model:input.model,modelAccountId:input.modelAccountId,modelAccountRevision:input.modelAccountRevision,modelAccountIdentity:input.modelAccountIdentity,serviceTier:input.serviceTier,reasoningEffort:choice.reasoningEffort}}:previous);
+        setChoices(previous=>previous[current.id]?{...previous,[current.id]:{connectionId:input.connectionId,model:input.model,modelAccountId:input.modelAccountId,modelAccountRevision:input.modelAccountRevision,modelAccountIdentity:input.modelAccountIdentity,serviceTier:input.serviceTier,reasoningEffort:input.reasoningEffort}}:previous);
         clearPendingSubmission(permissionProfile+':direct:'+current.workspaceId,current.id,storage);
         if(pendingAttempt.current?.value.clientRequestId===submission.clientRequestId)pendingAttempt.current=undefined;
         draft.clearSubmitted(current.workspaceId,current.id,input.text);
@@ -879,7 +950,21 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const workspace=workspaces.find(item=>item.id===chat?.workspaceId);
   const titleStatus=chat?.titleState;
   const titleLabels={pending:'输入受理后会先显示首条消息标题，并同时生成智能标题',generating:'正在并行生成智能标题',generated:'标题已自动生成',fallback:'标题来自首条用户消息，智能标题生成后会自动替换',manual:'标题已手动设置',failed:'智能标题未生成，当前名称已保留',unavailable:'当前执行方无法自动生成标题，可手动命名',unknown:'旧对话未记录标题生成状态'};
-  const settings=<div className="ac-location-settings">{requestedTier&&<div className="ac-location-section"><strong className="ac-location-label">本轮请求档位</strong><span>{requestedTier}</span></div>}{chat&&<div className="ac-location-section"><strong className="ac-location-label">标题</strong><span>{titleLabels[titleStatus?.status??'unknown']}</span>{titleStatus?.reason&&<small>{titleStatus.reason}</small>}{canGenerateConversationTitle(chat)&&<div><Button size="small" loading={generatingTitle} onClick={()=>void generateTitle()}>生成简短标题</Button></div>}</div>}<div className="ac-location-section"><strong className="ac-location-label">工作空间</strong>{chat?<><span>{workspace?.name||(chat.workspaceId==='@default'?'默认工作空间':chat.workspaceId)}</span><code>{chat.cwd}</code></>:<div className="ac-location-controls"><Select className="ac-workspace-select" classNames={{popup:{root:'ac-panel-popup'}}} aria-label="新对话工作空间" allowClear={!scopeMissing&&draftWorkspaceId!=='@default'} value={scopeMissing||draftWorkspaceId==='@default'?undefined:draftWorkspaceId} placeholder={scopeMissing?'选择工作空间':'默认工作空间'} options={workspaces.filter(item=>item.id!=='@default').map(item=>({value:item.id,label:item.name}))} onChange={(value:string|undefined)=>{const workspaceId=value||'@default';draft.setWorkspace(workspaceId);context.newConversation({preserveVisibility:true,preserveHistoryView:focusSplit&&context.view==='history',scope:{workspaceId}});setPrepared(null);}}/>{host.chooseWorkspace&&<Button className="ac-workspace-add-btn" icon={<PlusOutlined aria-hidden/>} onClick={()=>{setLocationOpen(false);host.chooseWorkspace?.();}}>添加工作空间</Button>}</div>}</div></div>;
+  const settings=<div className="ac-location-settings">{requestedTier&&<div className="ac-location-section"><strong className="ac-location-label">本轮请求档位</strong><span>{requestedTier}</span></div>}{chat&&<div className="ac-location-section"><strong className="ac-location-label">标题</strong><span>{titleLabels[titleStatus?.status??'unknown']}</span>{titleStatus?.reason&&<small>{titleStatus.reason}</small>}{canGenerateConversationTitle(chat)&&<div><Button size="small" loading={generatingTitle} onClick={()=>void generateTitle()}>生成简短标题</Button></div>}</div>}
+    {chat ? <div className="ac-location-section">
+      <strong className="ac-location-label">工作空间</strong>
+      <span>{workspace?.name || (chat.workspaceId === '@default' ? '默认工作空间' : chat.workspaceId)}</span>
+      <code>{chat.cwd}</code>
+    </div> : <ConversationWorkspacePicker label="新对话工作空间" workspaces={workspaces} required={scopeMissing}
+      value={scopeMissing || draftWorkspaceId === '@default' ? undefined : draftWorkspaceId}
+      onChange={value => {
+        const workspaceId = value || '@default';
+        draft.setWorkspace(workspaceId);
+        context.newConversation({preserveVisibility: true, preserveHistoryView: focusSplit && context.view === 'history', scope: {workspaceId}});
+        setPrepared(null);
+      }}
+      onAdd={host.chooseWorkspace && (() => { setLocationOpen(false); host.chooseWorkspace?.(); })} />}
+  </div>;
   const transcript=useMemo(()=>groupConversationStream(visibleEntries,chat?.run,chat?.retainedRuns),[visibleEntries,chat?.run,chat?.retainedRuns]);
   const liveToolId=!outputPaused&&chat?.run?.status==='running'?[...visibleEntries].reverse().find(entry=>entry.kind==='tool'&&entry.runId===chat.run!.id)?.id??null:null;
   const modelWarning=conversationModelWarning(context.modelCatalogReady,choice.modelAccountId,selectedSourceModel,!seededChoice&&rawChoice.modelAccountId&&!choice.modelAccountId?{accountId:rawChoice.modelAccountId,accountIdentity:rawChoice.modelAccountIdentity,cleared:true}:undefined,context.modelCatalog);
@@ -992,7 +1077,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
   const fileError=fileLinkFailure&&context.isSelectionCurrent(fileLinkFailure.selection)&&<Alert type="warning" message={fileLinkFailure.message} description={<code>{fileLinkFailure.reference}</code>} closable onClose={()=>setFileLinkFailure(null)} action={<CopyButton type="text" text={fileLinkFailure.reference} ariaLabel="复制来源路径" failureMessage="复制失败，请手动复制来源路径。"/>}/>;
   const hostHeading = showThread && workSurface.thread?.heading;
   const threadHeader=<header className={"ac-thread-header"+(standalone?" ac-thread-header-in-stream":"")} data-run-status={run&&['running','completed'].includes(run.status)?run.status:undefined}>
-        {!hostHeading&&!embedded&&(!context.open||workSurface&&viewportWidth<=HARNESS_MOBILE_BREAKPOINT)&&<Button type="text" icon={<UnorderedListOutlined/>} aria-label="查看对话列表" title="对话列表" onClick={()=>context.openHistory(null,{preserveVisibility:true})}/>}
+        {!page&&!hostHeading&&!embedded&&(!context.open||workSurface&&viewportWidth<=HARNESS_MOBILE_BREAKPOINT)&&<Button type="text" icon={<UnorderedListOutlined/>} aria-label="查看对话列表" title="对话列表" onClick={()=>context.openHistory(null,{preserveVisibility:true})}/>}
         {hostHeading || <div className="ac-thread-heading">
         {chat?<button type="button" className="ac-thread-title" aria-label="重命名对话" title={chat.title} onClick={()=>{setTitle(chat.title);setRename(true);}}>{chat.title}</button>:<strong className="ac-thread-title ac-thread-title-static">{context.loading?'正在读取对话…':context.scope?'对话':'新对话'}</strong>}
         </div>}
@@ -1051,21 +1136,27 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     if(drag.moved&&threePaneWorkspaceOpen)threePane?.onResizeHistory(drag.latest,true);
     threePane?.onHistoryDragChange?.(false);
   };
-  const panel=<section id={panelId} className={'ac-panel'+(context.full?' is-full':'')+(historyResizing?' is-resizing':'')+(embedded?' ac-child-panel':'')} aria-label={embedded?'子对话':'内部对话'} data-dock={context.side} data-conversation-id={chat?.id} data-floating-history={floatingHistory || undefined} data-can-split-history={canSplitHistory?'true':'false'} data-three-pane={focusSplit&&threePaneWorkspaceOpen?'true':undefined}>
-    {context.view==='history'&&!focusSplit&&<ConversationHistory workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} hiddenBySettings={showFocusSettings}
-      headerAction={onReturnToHost&&<><Dropdown trigger={['click']} menu={{items:[{key:'return-to-host',label:'返回 DSH'}],onClick:onReturnToHost}}><Button type="text" icon={<EllipsisOutlined/>} aria-label="更多对话操作" title="更多"/></Dropdown>{headerAction}</>}/>}
-    {focusSplit&&context.view==='history'&&<>
-      <aside id={focusHistoryPaneId} className="ac-focus-history-pane" style={{width:effectiveHistoryWidth}} hidden={showFocusSettings}><ConversationHistory workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} keepHistoryOpen hiddenBySettings={showFocusSettings}/></aside>
-      {!showFocusSettings&&<SplitDivider className={'ac-focus-history-divider'+(historyResizing?' is-dragging':'')} aria-label="调整专注模式对话列表宽度" aria-controls={focusHistoryPaneId} aria-orientation="vertical" aria-valuemin={effectiveHistoryMinWidth} aria-valuemax={historyMaxWidth} aria-valuenow={Math.round(effectiveHistoryWidth)} aria-valuetext={`${Math.round(effectiveHistoryWidth)} 像素`} title={`拖拽调整对话列表宽度（${effectiveHistoryMinWidth}–${historyMaxWidth}px）；方向键微调，双击恢复`}
+  const historyDivider = !showFocusSettings&&<SplitDivider className={'ac-focus-history-divider'+(historyResizing?' is-dragging':'')} aria-label="调整专注模式对话列表宽度" aria-controls={page ? 'product-navigation' : focusHistoryPaneId} aria-orientation="vertical" aria-valuemin={effectiveHistoryMinWidth} aria-valuemax={historyMaxWidth} aria-valuenow={Math.round(effectiveHistoryWidth)} aria-valuetext={`${Math.round(effectiveHistoryWidth)} 像素`} title={`拖拽调整对话列表宽度（${effectiveHistoryMinWidth}–${historyMaxWidth}px）；方向键微调，双击恢复`}
         onPointerDown={event=>{if(event.button!==0||historyDrag.current)return;event.preventDefault();event.currentTarget.setPointerCapture(event.pointerId);historyDrag.current={pointerId:event.pointerId,x:event.clientX,width:effectiveHistoryWidth,latest:effectiveHistoryWidth,moved:false};setHistoryResizing(true);if(threePaneWorkspaceOpen)threePane?.onHistoryDragChange?.(true);}}
         onPointerMove={event=>{const start=historyDrag.current;if(start?.pointerId!==event.pointerId)return;const next=start.width+event.clientX-start.x;start.latest=next;start.moved=true;if(threePaneWorkspaceOpen)threePane!.onResizeHistory(next,false);else commitHistoryWidth(next);}}
         onPointerUp={event=>finishHistoryResize(event.currentTarget,event.pointerId)}
         onPointerCancel={event=>finishHistoryResize(event.currentTarget,event.pointerId)}
         onLostPointerCapture={event=>finishHistoryResize(event.currentTarget,event.pointerId)}
         onKeyDown={event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const next=event.key==='Home'?effectiveHistoryMinWidth:event.key==='End'?historyMaxWidth:effectiveHistoryWidth+(event.key==='ArrowRight'?1:-1)*(event.shiftKey?32:16);if(threePaneWorkspaceOpen)threePane!.onResizeHistory(next,true);else commitHistoryWidth(next);}}
-        onDoubleClick={()=>{if(threePaneWorkspaceOpen)threePane!.onResizeHistory(effectiveHistoryDefaultWidth,true);else commitHistoryWidth(effectiveHistoryDefaultWidth);}}/>}
+        onDoubleClick={()=>{if(threePaneWorkspaceOpen)threePane!.onResizeHistory(effectiveHistoryDefaultWidth,true);else commitHistoryWidth(effectiveHistoryDefaultWidth);}}/>;
+  const panel=<section id={panelId} className={'ac-panel'+(context.full?' is-full':'')+(historyResizing?' is-resizing':'')+(embedded?' ac-child-panel':'')} aria-label={embedded?'子对话':'内部对话'} data-dock={context.side} data-conversation-id={chat?.id} data-floating-history={floatingHistory || undefined} data-can-split-history={canSplitHistory?'true':'false'} data-three-pane={focusSplit&&threePaneWorkspaceOpen?'true':undefined}>
+    {!page&&context.view==='history'&&!focusSplit&&<ConversationHistory workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} hiddenBySettings={showFocusSettings}
+      headerAction={onReturnToHost&&<><Dropdown trigger={['click']} menu={{items:[{key:'return-to-host',label:'返回 DSH'}],onClick:onReturnToHost}}><Button type="text" icon={<EllipsisOutlined/>} aria-label="更多对话操作" title="更多"/></Dropdown>{headerAction}</>}/>}
+    {!page&&focusSplit&&context.view==='history'&&<>
+      <aside id={focusHistoryPaneId} className="ac-focus-history-pane" style={{width:effectiveHistoryWidth}} hidden={showFocusSettings}><ConversationHistory workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} keepHistoryOpen hiddenBySettings={showFocusSettings}/></aside>
+      {historyDivider}
     </>}
-    {ownsSettings&&<AgentConnectionSettings inMain={focusSettings}/>}
+    {page && <ConversationNavigation navigation={page} surface={workSurface} workspaces={workspaces}
+      fits={canSplitHistory} width={effectiveHistoryWidth} divider={historyDivider}/>}
+    {page?.models && createPortal(<AgentConnectionSettings headerActionsTarget={page.modelsHeaderActions} destination={page.modelDestination} modelsPage firstSetup={page.firstSetup} defaults={defaults} currentDefault={sharedDefault??modelPreference} onDefault={setSharedDefault}/>,page.models)}
+    {ownsSettings && (page
+      ? page.settings && createPortal(<AgentConnectionSettings productSettings inMain about={page.about} navigationWidth={viewportWidth>760 ? effectiveHistoryWidth : undefined}/>, page.settings)
+      : <AgentConnectionSettings inMain={focusSettings}/>)}
     {workSurface && <div className="ac-host-work-surface" hidden={!showSurface}
       style={showThread && !threadSlot && workSurface.thread?.primaryWidth ? {flex:`0 0 ${workSurface.thread.primaryWidth}%`} : undefined}>
       {workSurface.content}
@@ -1090,7 +1181,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
       threadSlot,
     )}
     {(() => {
-      const conversationSplit = <div className="ac-conversation-split" hidden={!!showSurface&&!showThread||showFocusSettings||context.view==='history'&&!keepThread}>
+      const conversationSplit = <div className="ac-conversation-split" hidden={!!showSurface&&!showThread||replaceThread||context.view==='history'&&!keepThread}>
     <div className="ac-conversation-view">
       {!standalone&&threadHeader}
       {chat?.childOf&&<div className="ac-child-origin"><span title={chat.childOf.title}>背景来自「{chat.childOf.title}」 · {new Date(chat.childOf.createdAt).toLocaleString()}</span><span>仅继承创建时背景；后续按你的新要求独立处理。</span></div>}
@@ -1157,8 +1248,8 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
         {showExecutionNotice&&run?.status==='tools-active'&&<ConversationActiveToolsNotice key={run.id} tools={run.tools.filter(tool=>!backgroundSubagentKeys.has(tool.id))} subagents={backgroundSubagents.length} onOpenSubagents={backgroundSubagents.length?()=>openSubagent(backgroundSubagents[0].entry.id):undefined} resourcesReleased={run.resourcesReleased} stopRequested={run.stopRequested===true} feedback={feedback} diagnostic={run.diagnostic} canContinue={Boolean(chat&&conversationSendRoute(chat,executionChanged)==='send')} observing={observing} stopping={stopping} onObserve={()=>void observe()} onStop={toolId=>void stop(toolId)}/>}
         {showExecutionNotice&&run?.status==='unknown'&&<ConversationExecutionNotice run={run} feedback={feedback} streamError={context.streamError} continuing={sending} continueDisabled={!canSend} onContinue={canContinueConversation(chat)&&!executionChanged?()=>void prepare(false,false,run.id):undefined} observing={observing} stopping={stopping} onObserve={()=>void observe()} onStop={()=>void stop()}/>}{!outputPaused&&<ConversationCompactionNotice run={run}/>}{(!outputPaused||Boolean(actionError))&&run&&locked&&run.status!=='unknown'&&run.status!=='tools-active'&&<div className="ac-execution-statusbar" role="status" data-execution-state={run.status}>{run.stopRequested?<span>停止已请求，等待结束确认</span>:!waitingQuestions.length&&run.status!=='running'&&<span>{statusLabels[run.status]}</span>}</div>}{!chat&&newImages.error&&<Alert type="warning" message={newImages.error} action={<Button size="small" onClick={()=>void newImages.refresh().catch(fail)}>重新读取图片</Button>}/>} {!chat&&unconfirmedFirst&&<ConversationFirstSubmissionNotice submission={unconfirmedFirst} busy={sending} onRetry={()=>void prepare(false,false,undefined,true)}/>}{!outputPaused&&run&&run.status!=='stopped'&&run.status!=='running'&&run.status!=='completed'&&run.status!=='unknown'&&run.status!=='tools-active'&&(!locked||Boolean(run.diagnostic))&&<div className="ac-run-status" role="status" data-run-status={run.status}>{!locked&&<>{run.interrupted?'执行未完成':statusLabels[run.status]}{runIdentity&&` · ${runIdentity}`} · {permissionModeLabels[run.permissionMode||'default']}</>}{run.status==='failed'?<ConversationFailureNotice run={run} inputStatus={failedRunInputStatus}/>:run.diagnostic&&<p>{run.diagnostic}</p>}</div>} {connectionWarning}{modelWarning&&<Alert type="warning" showIcon message={modelWarning}/>}{earlier.error&&<Alert type="warning" showIcon message={earlier.error}/>} {actionError&&<Alert type="warning" showIcon message={actionError} closable onClose={()=>{setError('');setReplyFailure(null);setDefaultRootError('');}}/>} {feedback&&run?.status!=='unknown'&&run?.status!=='tools-active'&&<small role="status">{feedback}</small>}{(!draft.available||!attachmentsAvailable)&&<Alert type="warning" message="浏览器存储不可用，刷新后无法恢复未发送草稿。"/>}
         {recovery&&!chat?.pendingSend&&run?.status!=='unknown'&&run?.status!=='tools-active'&&<div className="ac-recovery-action" data-recovery-kind={recovery.kind}>{!run?.diagnostic&&<span>{recovery.kind==='observe'?'原执行状态仍待核对。':'上次执行未正常答复。'}</span>}<Button type="text" size="small" icon={<ReloadOutlined/>} autoInsertSpace={false} aria-label={recovery.kind==='recover'&&executionChanged?'继续':recovery.label} disabled={Boolean(review)||!canSend||observing} loading={recovery.kind==='observe'?observing:sending} onClick={()=>recovery.kind==='observe'?void observe():void prepare(false,false,chat!.run!.id)}>{recovery.kind==='recover'&&executionChanged?'继续':recovery.label}</Button>{recovery.kind==='recover'&&executionChanged&&!review&&<><span className="ac-recovery-target">{transferNoticeText}</span><Button type="link" size="small" disabled={!canSend} onClick={()=>void prepare(true,false,chat!.run!.id)}>交接内容</Button></>}</div>}
-        <ConversationConnectionNotice ready={context.connectionsReady} loading={context.connectionsLoading} error={context.connectionsError} connection={connection} onSettings={()=>context.setSettings(true)}/>
-        {sendGatePaused&&<Alert type={connection?.sendGate?.reason==='account-unconfirmed'?'warning':'info'} showIcon message={connection?.sendGate?.reason==='account-unconfirmed'?'账号状态待核对，新发送已暂停':'账号切换或退出进行中，新发送已暂停'} description={connection?.sendGate?.diagnostic||'请先完成账号操作或核对状态；当前草稿已保留。'} action={<Button size="small" onClick={()=>context.setSettings(true)}>查看账号状态</Button>}/>}
+        <ConversationConnectionNotice ready={context.connectionsReady} loading={context.connectionsLoading} error={context.connectionsError} connection={connection} models={!!composition.navigation?.openModels} onSettings={openModelManagement}/>
+        {sendGatePaused&&<Alert type={connection?.sendGate?.reason==='account-unconfirmed'?'warning':'info'} showIcon message={connection?.sendGate?.reason==='account-unconfirmed'?'账号状态待核对，新发送已暂停':'账号切换或退出进行中，新发送已暂停'} description={connection?.sendGate?.diagnostic||'请先完成账号操作或核对状态；当前草稿已保留。'} action={<Button size="small" onClick={openModelManagement}>查看账号状态</Button>}/>}
         {connection?.enabled&&!sendGatePaused&&chat?.run&&recovery?.kind!=='recover'&&executionChanged&&!review?<div className="ac-transfer-notice"><span>{transferNoticeText}</span><Button type="link" size="small" disabled={!canSend} loading={sending} onClick={()=>void prepare(true)}>交接内容</Button></div>:null}
         {preparing&&<div className="ac-notice" role="status">正在准备发送… <Button type="text" size="small" onClick={()=>{activeSend.current=null;setSending(false);setPreparing(false);}}>取消发送</Button></div>}
         {choice.connectionId&&!permissionAvailable&&<Alert type="warning" showIcon message={"当前执行者不支持"+permissionModeLabels[permissionMode]} description="已保留所选权限。请选择可用权限或切换执行者后再发送，草稿保留。"/>}{images.some(image=>!conversationDocumentTypes.includes(image.mimeType))&&!connection?.capabilities.images&&<Alert type="warning" message="当前执行者不支持图片或视频画面。请移除附件或选择支持图片的执行者。"/>}
@@ -1172,10 +1263,14 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
           onDismiss={()=>{setPrepared(null);setReviewOpen(false);requestAnimationFrame(()=>document.getElementById(panelId)?.querySelector<HTMLTextAreaElement>('.ac-composer textarea')?.focus());}}
           onChooseModel={()=>{setPrepared(null);setReviewOpen(false);requestAnimationFrame(()=>{const trigger=document.getElementById(panelId)?.querySelector<HTMLButtonElement>('.ac-model-trigger');trigger?.focus();trigger?.click();});}}/>}
         <ConversationComposer images={images} materialDisabled={sending||uploading||context.loading||Boolean(context.scope&&!chat)} addDisabled={sending||context.loading||Boolean(context.scope&&!chat)} uploading={uploading} onAdd={upload} onBlocked={()=>setError('当前正在发送或上传，请稍后再添加附件。')} onRemove={id=>{if(!chat){void newImages.remove(id).catch(fail);}else setAttachments(previous=>({...previous,[attachmentKey]:(previous[attachmentKey]||[]).filter(item=>item.id!==id)}));setPrepared(null);setReviewOpen(false);}}
-          input={{id:embedded?'agent-child-conversation-input-'+chat?.id:'agent-conversation-input','aria-label':embedded?'子对话输入':'对话输入',disabled:context.loading||Boolean(context.scope&&!chat),placeholder:currentConversationRequests(chat).length?'原轮等待回答或授权，请使用上方卡片；输入会保留…':locked&&!chat?.run?.resourcesReleased&&!chat?.run?.stopRequested?'追加要求到当前执行，不另开会话…':'提出问题，或描述想完成的工作',value:draft.text,onPaste:pasteMessageAttachments,onChange:event=>{draftEditVersion.current++;draft.setText(event.target.value);setPrepared(null);setReviewOpen(false);},autoSize:{minRows:2,maxRows:8},onCompositionStart:()=>{composing.current=true;},onCompositionEnd:()=>{composing.current=false;},onKeyDown:event=>{if(shouldSendOnKey({key:event.key,shiftKey:event.shiftKey,isComposing:composing.current||event.nativeEvent.isComposing,keyCode:event.nativeEvent.keyCode})){event.preventDefault();if(canSend&&!review)void prepare(false);}}}}
+          input={{className:'ac-message-input',id:embedded?'agent-child-conversation-input-'+chat?.id:'agent-conversation-input','aria-label':embedded?'子对话输入':'对话输入',disabled:context.loading||Boolean(context.scope&&!chat),placeholder:currentConversationRequests(chat).length?'原轮等待回答或授权，请使用上方卡片；输入会保留…':locked&&!chat?.run?.resourcesReleased&&!chat?.run?.stopRequested?'追加要求到当前执行，不另开会话…':chat?.assistantManaged?'继续追问，或说明哪里要改':'想问什么，或想让我做什么？',value:draft.text,onPaste:pasteMessageAttachments,onChange:event=>{draftEditVersion.current++;draft.setText(event.target.value);setPrepared(null);setReviewOpen(false);},autoSize:{minRows:2,maxRows:8},onCompositionStart:()=>{composing.current=true;},onCompositionEnd:()=>{composing.current=false;},onKeyDown:event=>{if(shouldSendOnKey({key:event.key,shiftKey:event.shiftKey,isComposing:composing.current||event.nativeEvent.isComposing,keyCode:event.nativeEvent.keyCode})){event.preventDefault();if(canSend&&!review)void prepare(false);}}}}
           access={<><Select<PermissionMode> className="ac-choice ac-permission-select" aria-label="执行权限" placement="topLeft" variant="borderless" size="small" suffixIcon={null} labelRender={({label})=><span className="ac-permission-label"><SafetyCertificateOutlined/>{label}</span>} value={permissionMode} disabled={sending||uploading||context.loading||Boolean(context.scope&&!chat)} popupMatchSelectWidth={false} classNames={{popup:{root:'ac-panel-popup ac-choice-popup'}}} title="权限更改仅用于新执行，不会批准已有请求。完全访问仍受系统和执行方限制。" options={[{value:'default',label:'默认权限',disabled:!supportsConversationPermission(connection,'default')},{value:'full-access',label:'完全访问',disabled:!supportsConversationPermission(connection,'full-access')}]} onChange={selectPermission}/></>}
           execution={<><ConversationOptions key={choiceKey+':'+context.side+':'+context.open} connections={context.connections} value={choice} disabled={sending} onChange={select}/><Button type="primary" shape="circle" icon={<ArrowUpOutlined/>} aria-label="发送对话" title={waitingHandoffAvailable?waitingHandoffLabel:'发送'} disabled={Boolean(review)||!canSend||(!waitingHandoffAvailable&&!sendText.trim()&&!images.length)} loading={sending} onClick={()=>void prepare(false)}/></>}/>
-        <div className="ac-location-meta"><span>所属工作空间：<Popover rootClassName="ac-panel-popup" title="对话信息" trigger="click" open={locationOpen} onOpenChange={setLocationOpen} content={settings}><button type="button" className="ac-location-name" aria-label="对话信息与工作空间" title={(chat?.cwd||newCwd)||undefined}>{chat?(workspace?.name||(chat.workspaceId==='@default'?'默认工作空间':chat.workspaceId)):(scopeMissing?'请选择工作空间':workspaces.find(item=>item.id===draftWorkspaceId)?.name||'默认工作空间')}</button></Popover></span>{chat&&composition.renderContext?<span className="ac-engineering-context"><ConversationContextSlot conversation={chat} apply={context.apply}/></span>:window.parent!==window&&<span ref={engineeringAnchor} className="ac-engineering-context-anchor"/>}<small className="ac-location-keys">{review&&!review.preview.fits?'草稿已保留，请调整输入或选择模型':review?'确认后发送 · Shift+Enter 换行':'Enter 发送 · Shift+Enter 换行'}</small></div>
+        <ComposerFooter
+          location={<><span><span className="ac-workspace-prefix">所属工作空间：</span><Popover rootClassName="ac-panel-popup" title="对话信息" trigger="click" open={locationOpen} onOpenChange={setLocationOpen} content={settings}><button type="button" className="ac-location-name" aria-label="对话信息与工作空间" title={(chat?.cwd||newCwd)||undefined}>{chat?(workspace?.name||(chat.workspaceId==='@default'?'默认工作空间':chat.workspaceId)):(scopeMissing?'请选择工作空间':workspaces.find(item=>item.id===draftWorkspaceId)?.name||'默认工作空间')}</button></Popover></span>{chat&&composition.renderContext?<span className="ac-engineering-context"><ConversationContextSlot conversation={chat} apply={context.apply}/></span>:window.parent!==window&&<span ref={engineeringAnchor} className="ac-engineering-context-anchor"/>}</>}
+          reviewHint={review ? (review.preview.fits ? '确认后发送 · Shift+Enter 换行' : '草稿已保留，请调整输入或选择模型') : undefined}>
+          <ConversationUsage value={choice} />
+        </ComposerFooter>
       </div>}
     <ConversationHandoffDrawer loadHistory={chat?(input,signal)=>context.api.historySource(chat.workspaceId,chat.id,input,signal):undefined} loadEntry={chat?(entry,signal)=>context.api.entry(chat.workspaceId,chat.id,entry,signal,viewedHandoff?.handoff?.sourceId):undefined} onOpenFile={path=>void openProcessFile(path)} open={Boolean(viewedHandoff)} side={context.side} material={viewedHandoff?.handoff??null} delivery={viewedHandoff&&viewedHandoff.status!=='accepted'?viewedHandoff.status==='failed'?'failed':'unknown':undefined} received={viewedHandoff?.status==='accepted'} issue={viewedHandoff&&viewedHandoff.status!=='accepted'?'尚未确认接收，请先核对原执行。':undefined} onClose={()=>setSelectedHandoff(null)}/>
     <Modal open={rename} title="重命名对话" centered getContainer={false} styles={{mask:{position:'absolute'},wrapper:{position:'absolute'}}} onCancel={()=>setRename(false)} onOk={()=>void updateMetadata({title:title.trim()})} okButtonProps={{disabled:!title.trim()}} okText="保存" cancelText="取消"><Input aria-label="对话名称" value={title} onChange={event=>setTitle(event.target.value)}/></Modal>

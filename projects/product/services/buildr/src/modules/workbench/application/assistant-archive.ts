@@ -27,10 +27,10 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     const goal = goals.read(first.goal);
     const all = store.managedJobs().filter((j) => j.goal === goal.id);
     requireThat(!all.some(j => j.discussion && !j.archived && !j.discussion.handedOff),
-      '目标下仍有未交办的深度讨论，请先核对并归档讨论。', 409);
-    requireThat(first.lifecycle?.mode === 'idle' || (first.lifecycle?.userRequested &&
-      (first.lifecycle.mode === 'archive' || first.lifecycle.archiveRequested)), '缺少归档请求或静置复核。', 409);
-    requireThat(goal.status === 'active', '目标已不是进行中状态，未归档。', 409);
+      '目标下仍有未交办的深度讨论，请先核对并结束讨论。', 409);
+    requireThat((first.lifecycle?.mode === 'idle' && goal.status === 'completed' && peers.every(j => j.archiveAfterDelivery)) || (first.lifecycle?.userRequested &&
+      (first.lifecycle.mode === 'archive' || first.lifecycle.archiveRequested)), '缺少归档请求或发布交付依据。', 409);
+    requireThat(goal.status === 'active' || (goal.status==='completed' && goal.deliveryFact && !goal.deliveryFact.keep && first.lifecycle?.mode==='idle'), '目标已不是进行中状态，未归档。', 409);
     requireThat(goal.attention?.kind !== 'decision' || (resolvedBlocker && first.lifecycle?.userRequested &&
       (first.lifecycle.mode === 'finish' || (first.lifecycle.mode==='archive' && first.lifecycle.internalReview===reviewedRevision &&
         goals.reviewableDecision(goal.id,reviewedRevision)))), '目标仍有待决定事项，未归档。', 409);
@@ -146,7 +146,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
       checkedRun: j.run,
       phase: 'delivered' as const,
       lifecycle: undefined,
-      detail: '已收尾归档',
+      detail: '已完成',
       goalSummary: summary,
     }));
     for (const j of history)
@@ -165,13 +165,13 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
       ...j, revision: changed.get(j) ?? j.revision, archived: true, sealed: true, detail: '深度讨论已归档',
     });
     const messageId = plan?.message ?? randomUUID();
-    const requestedArchive = first.lifecycle?.userRequested && first.lifecycle.mode === 'archive' ? goal.title : undefined;
-    const note = plan ? {role:'notice' as const,goal:goal.id,task:first.id,visible:!!requestedArchive,confirmation:!!requestedArchive,
-      noticeSummary:requestedArchive ? `已归档目标「${requestedArchive}」。` : undefined,
-      text:`已完成并归档 ${executionCount} 个执行会话，历史保留。`}
-      : {id:messageId,goal:goal.id,task:first.id,...answer!,archiveCount:executionCount,requestedArchive,readings};
+    const note = plan
+      ? { role: 'notice' as const, goal: goal.id, task: first.id, visible: false,
+          text: `已完成并归档 ${executionCount} 个执行会话，历史保留。` }
+      : { id: messageId, goal: goal.id, task: first.id, ...answer!, archiveCount: executionCount, readings };
     requireThat(
       store.settle(stamp, peers, updates, note, () => {
+        if (goal.status==='completed') return;
         goals.completeArchived(goal.id, {
           expectedRevision: goal.revision,
           status: 'completed',
@@ -185,7 +185,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     );
   } catch (error) {
     let uncertain = writing;
-    if (goals.read(first.goal).status === 'active')
+    if (goals.read(first.goal).status === 'active' || (first.lifecycle?.mode==='idle' && !store.get(first.id).archived))
       for (const [j, revision] of changed) {
         try {
           const restored = await c.update(j.scope, j.conversation!, { expectedRevision: revision, hidden: wasHidden.has(j), archived: false });
@@ -195,7 +195,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
           uncertain = true;
         }
       }
-    return `未确认目标归档。${diagnostic(error)}${uncertain ? '部分会话状态待核对，未重放。' : ''}`;
+    return `未确认目标已完成。${diagnostic(error)}${uncertain ? '部分会话状态待核对，未重放。' : ''}`;
   } finally {
     release?.();
   }

@@ -82,3 +82,20 @@ test('a host cache change during retirement restores the source instead of accep
   });
   assert.equal(result.removed,false);assert.equal((await cache.get(f.source,'package')).data.toString(),'download');
 });
+
+test('legacy untagged npm caches can still migrate',async t=>{
+  const f=fixture(t);await cache.put(f.source,'package','legacy');
+  fs.unlinkSync(path.join(f.source,'CACHEDIR.TAG'));
+  assert.equal((await migrateVerifiedNpmCache(f.root,f.item(),Date.now()+10000,()=>unused)).removed,true);
+  assert.equal((await cache.get(f.target,'package')).data.toString(),'legacy');
+});
+
+test('a custom cache tag prevents publication and retirement',async t=>{
+  const f=fixture(t);await cache.put(f.source,'package','private');
+  const tag=path.join(f.source,'CACHEDIR.TAG');
+  const custom=fs.readFileSync(tag,'utf8').replace('cacache','custom!');
+  fs.writeFileSync(tag,custom);
+  assert.equal((await migrateVerifiedNpmCache(f.root,f.item(),Date.now()+10000,()=>unused)).reason,'npm_cache_format_unknown');
+  assert.equal(fs.readFileSync(tag,'utf8'),custom);
+  assert.equal(fs.existsSync(f.target),false);
+});

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import { createCipheriv, createHash, randomUUID } from 'node:crypto';
 import { createQoderCnExecutor } from '../../../build/executors/qoder-cn/index.js';
+import { coreInteractionPolicy } from '../../../src/domain/interaction-policy.ts';
 import { readNativeTool } from '../../../src/executors/index.ts';
 import type { AgentRuntime, ExecutorEvent, ExecutorItem } from '../../../src/contracts.ts';
 
@@ -79,7 +80,7 @@ test('Qoder CN appends unified Buildr instructions without executor-specific pro
       const defaultArgs = (defaultAcp?.args ?? []) as string[];
       const defaultAppendedAt = defaultArgs.indexOf('--append-system-prompt');
       assert.notEqual(defaultAppendedAt, -1);
-      assert.match(defaultArgs[defaultAppendedAt + 1]!, /# Buildr Harness 系统提示词\n[\s\S]*简体中文/);
+      assert.equal(defaultArgs[defaultAppendedAt + 1], coreInteractionPolicy.instructions);
       await defaultRuntime.close();
     } finally { await rm(defaultRoot, { recursive: true, force: true }); }
   } finally { await runtime?.close(); await rm(root, { recursive: true, force: true }); }

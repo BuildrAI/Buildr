@@ -23,16 +23,22 @@ registerHooks({
   },
   load(url,context,next){
     if(url.endsWith('.css'))return {format:'module',source:'',shortCircuit:true};
-    if(url.endsWith('.tsx'))return {format:'module',source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext}}).outputText,shortCircuit:true};
+    if(url.endsWith('.tsx'))return {format:'module',source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText,shortCircuit:true};
     return next(url,context);
   }
 });
-const {ConversationActivityEntry}=await import('../../src/features/agent-conversations/ConversationActivityEntry.tsx');
+const {ConversationActivityEntry,ActivityBadge}=await import('../../src/features/agent-conversations/ConversationActivityEntry.tsx');
 const {ConversationActivityStatus}=await import('../../src/features/agent-conversations/ConversationActivityStatus.tsx');
 const {ConversationExecutionSummary}=await import('../../src/features/agent-conversations/ConversationExecutionSummary.tsx');
 const counts={active:8,running:3,waiting:2,unseen:2,unknown:1,attention:5};
 const render=(props={})=>renderToStaticMarkup(React.createElement(ConversationActivityEntry,{items:[],workspaces:[],total:8,counts,onOpen(){},onHistory(){},...props}));
 
+test('组合侧栏折叠角标只承载提醒，保留待处理优先级及零值隐藏',()=>{
+  const badge=values=>renderToStaticMarkup(React.createElement(ActivityBadge,{counts:values}));
+  assert.match(badge(counts),/4 个待处理对话/);
+  assert.match(badge({...counts,waiting:0,unseen:0,attention:0}),/3 个执行中对话/);
+  assert.equal(badge(undefined),'');
+});
 test('单角标优先待决策加待查看，不从一页条目推算，也不计未知执行',()=>{
   const html=render();
   assert.match(html,/4 个待处理对话/);assert.match(html,/待处理 4（待决策 2、待查看 2），执行中 3/);

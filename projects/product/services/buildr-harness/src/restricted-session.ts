@@ -54,12 +54,12 @@ export function openRestrictedSession(instance: string, role: Role, lifetime: Ab
       }
     },
     async steerTurn(expectedRun: string, runId: string, prompt: string) {
-      if (role !== 'decision' || !active || active.request.runId !== expectedRun || active.request.signal.aborted)
+      if (!active || active.request.runId !== expectedRun || active.request.signal.aborted)
         return 'not-active';
       const { request, generate } = active;
       const result = await generate({
         // Only the main turn reports usage. The steer is an acknowledgement.
-        ...request, runId, prompt, onUsage: undefined, conversationId: `assistant:${role}:${runId}`,
+        ...request, imageDataUrl: undefined, imageDataUrls: undefined, runId, prompt, onUsage: undefined, conversationId: `assistant:${role}:${runId}`,
         restricted: { ...request.restricted!, steerRun: expectedRun },
       });
       if (result === 'not-active') return result;

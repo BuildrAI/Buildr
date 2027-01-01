@@ -36,10 +36,11 @@ export function afterStop(store: AssistantStore, goals: Goals, job: Job, view?: 
   job.stopContext = undefined;
   if (source?.operation === 'stopTask') {
     job.stoppedFor = source.id;
+    job.stoppedRun = job.run;
     if (view?.run?.status === 'stopped') job.checkedRun = job.run;
     job.phase = 'blocked';
     job.detail = '原执行已结束，任务和现场已保留。';
-    store.save(job, job.detail);
+    store.save(job);
     return;
   }
   if (source && !['cancelGoal','cancelTask','cancelGoalAndContinue','cancelTaskAndContinue'].includes(source.operation ?? '')) {

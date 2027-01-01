@@ -23,6 +23,7 @@ import '../workbench.css';
 import { WorkDetailMenu } from '../components/WorkDetailMenu';
 import { WorkbenchMarkdown } from '../components/WorkbenchMarkdown';
 import {
+  deliveryPresentation,
   orderExecutionSessions,
   shouldCollapseExpectedByDefault,
   shouldShowNextStep,
@@ -45,7 +46,7 @@ export type WorkSummary = {
   workspaceIds?: string[];
   workspaces?: WorkTaskWorkspace[];
   status: 'todo' | 'active' | 'completed' | 'abandoned';
-  delivery?: 'idle' | 'keep';
+  delivery?: 'ready' | 'idle' | 'keep';
   attention?: WorkAttention | null;
   revision: number;
   updatedAt: string;
@@ -58,7 +59,7 @@ export type WorkTask = WorkSummary & {
   materials?: WorkMaterial[];
   formalTasks?: FormalTask[];
 };
-export type StatusFilter = 'delivered' | 'open' | 'review' | 'active' | 'todo' | 'completed' | 'abandoned' | 'all';
+export type StatusFilter = 'ready' | 'live' | 'open' | 'review' | 'active' | 'todo' | 'completed' | 'abandoned' | 'all';
 type WorkFacets = {
   all: number;
   unassigned: number;
@@ -85,8 +86,8 @@ const manualStatuses: { value: ManualStatus; label: string; reasonLabel?: string
 
 const endpoint = '/api/v1/development-workbench/tasks';
 export const statuses = [
-  ['open', '未结束'], ['review', '需我处理'], ['active', '进行中'], ['todo', '待办'],
-  ['delivered', '已交付'], ['completed', '已完成'], ['abandoned', '已取消'], ['all', '全部'],
+  ['live', '活跃'], ['review', '需我处理'], ['todo', '待办'],
+  ['ready', '待交付'], ['completed', '已完成'], ['all', '全部状态'],
 ] as const;
 const statusSet = new Set<StatusFilter>(statuses.map(([value]) => value));
 
@@ -94,7 +95,7 @@ function readFilters(params: URLSearchParams): { workspace: string; status: Stat
   const rawStatus = params.get('status');
   return {
     workspace: normalizeWorkbenchWorkspaceFilter(params.get('workspace')),
-    status: rawStatus && statusSet.has(rawStatus as StatusFilter) ? rawStatus as StatusFilter : 'open',
+    status: rawStatus && statusSet.has(rawStatus as StatusFilter) ? rawStatus as StatusFilter : 'live',
     search: (params.get('q') || '').slice(0, 300),
   };
 }
@@ -104,7 +105,7 @@ export const isWaiting = (task: Pick<WorkSummary, 'status' | 'attention'>) =>
 const taskStatus = (task: Pick<WorkSummary, 'status' | 'attention'>): ManualStatus =>
   task.status === 'active' && task.attention ? task.attention.kind : task.status;
 export const statusLabel = (task: Pick<WorkSummary, 'status' | 'attention' | 'delivery'>) =>
-  task.delivery ? '已交付' :
+  deliveryPresentation(task)?.label ??
   manualStatuses.find(({ value }) => value === taskStatus(task))?.label ?? task.status;
 export const canEdit = (task: Pick<WorkSummary, 'status'>) => task.status === 'todo' || task.status === 'active';
 const errorText = (error: unknown) => error instanceof Error ? error.message : '工作台请求失败。';
@@ -119,7 +120,8 @@ function listUrl(workspace: string, status: StatusFilter, q: string, cursor?: st
   return endpoint + '?' + query;
 }
 
-export function WorkspaceFilterBar({ workspace, registered, facets, onChange }: {
+export function WorkspaceFilterBar({ workspace, registered, facets, onChange, scrollRef }: {
+  scrollRef?: React.Ref<HTMLDivElement>;
   workspace: string;
   registered: AssociationWorkspace[];
   facets?: WorkFacets;
@@ -130,12 +132,13 @@ export function WorkspaceFilterBar({ workspace, registered, facets, onChange }: 
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
+    if (scrollRef) return;
     const el = barRef.current;
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < 640));
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [scrollRef]);
 
   const options: { id: string; label: string; count?: number }[] = [
     { id: 'all', label: '全部', count: facets?.all },
@@ -149,9 +152,9 @@ export function WorkspaceFilterBar({ workspace, registered, facets, onChange }: 
   }
   options.push({ id: 'unassigned', label: '未关联', count: facets?.unassigned });
 
-  const collapsible = narrow && options.length > 5;
+  const collapsible = !scrollRef && narrow && options.length > 5;
   return <div ref={barRef} className="development-workspace-filter-wrap">
-    <div className={'development-workspace-chips' + (expanded || !narrow ? ' is-wrapped' : ' is-scrollable')}
+    <div ref={scrollRef} className={'development-workspace-chips' + (!scrollRef && (expanded || !narrow) ? ' is-wrapped' : ' is-scrollable')}
       role="group" aria-label="按工作空间筛选">
       {options.map(item => {
         const selected = workspace === item.id;
@@ -159,7 +162,7 @@ export function WorkspaceFilterBar({ workspace, registered, facets, onChange }: 
           className={'development-workspace-chip' + (selected ? ' is-selected' : '')}
           onClick={() => onChange(item.id)}>
           <span>{item.label}</span>
-          {item.count !== undefined && <span className="development-workspace-chip-count" aria-hidden="true">{item.count}</span>}
+          {(scrollRef || item.count !== undefined) && <span className="development-workspace-chip-count" aria-hidden="true">{item.count ?? '–'}</span>}
         </button>;
       })}
     </div>
@@ -381,7 +384,7 @@ function WorkRows({ workspace, status, q, selected, located, taskHref, onFacets,
   if (!list) return error ? <Alert type="error" showIcon message={error}
     action={<Button size="small" onClick={() => setRetry(value => value + 1)}>重试</Button>} />
     : <Skeleton active title={false} paragraph={{ rows: 3 }} />;
-  const filtered = Boolean(q || status !== 'open' || workspace !== 'all');
+  const filtered = Boolean(q || status !== 'live' || workspace !== 'all');
   if (!hasRows) {
     const detailHint = emptyDetailHint(workspace, status, q);
     return <div className="empty-state">
@@ -1022,7 +1025,7 @@ export function DevelopmentWorkbenchPage() {
       const nextWorkspace = normalizeWorkbenchWorkspaceFilter(result.workspace);
       if (nextWorkspace === 'all') next.delete('workspace');
       else next.set('workspace', nextWorkspace);
-      if (result.status === 'open') next.delete('status');
+      if (result.status === 'live') next.delete('status');
       else next.set('status', result.status);
       const nextSearch = result.matchesSearch ? requested.search : '';
       if (nextSearch) next.set('q', nextSearch);
@@ -1063,11 +1066,11 @@ export function DevelopmentWorkbenchPage() {
     const current = readFilters(next);
     next.delete('focus'); next.delete('locate');
     const resolvedWorkspace = nextValues.workspace ?? current.workspace;
-    const resolvedStatus = nextValues.status ?? current.status;
+    const resolvedStatus = nextValues.status ?? (nextValues.q?.trim() && !current.search.trim() ? 'all' : current.status);
     const resolvedQ = nextValues.q ?? current.search;
     if (!resolvedWorkspace || resolvedWorkspace === 'all') next.delete('workspace');
     else next.set('workspace', resolvedWorkspace);
-    if (!resolvedStatus || resolvedStatus === 'open') next.delete('status');
+    if (!resolvedStatus || resolvedStatus === 'live') next.delete('status');
     else next.set('status', resolvedStatus);
     if (!resolvedQ) next.delete('q');
     else next.set('q', resolvedQ);

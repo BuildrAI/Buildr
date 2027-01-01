@@ -174,56 +174,16 @@ export function registerWorkspaceQueryApplication(runtime: WorkspaceQueryApplica
     };
   }
 
-  function generateWorkspaceCreatePrompt(input: any) {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) {
-      throw workspaceError('workspace_prompt_invalid', 'Workspace prompt 请求必须是对象。');
-    }
-    const allowed = new Set(['name', 'description', 'targetPath']);
-    for (const field of Object.keys(input)) {
-      if (!allowed.has(field)) {
-        throw workspaceError('workspace_prompt_field_forbidden', `Workspace prompt 不支持字段：${field}。`);
-      }
-    }
-    const name = typeof input.name === 'string' ? input.name.trim() : '';
-    const description = typeof input.description === 'string' ? input.description.trim() : '';
-    const targetPath = typeof input.targetPath === 'string' ? input.targetPath.trim() : '';
-    if (!name) throw workspaceError('workspace_prompt_name_required', '请填写 Workspace 名称。');
-    if (!description) throw workspaceError('workspace_prompt_description_required', '请填写 Workspace 说明。');
-    const targetInstruction = targetPath
-      ? `目标位置：${targetPath}\n请先核对该目录、Git 边界和写入授权。`
-      : '目标位置尚未指定。请先向我确认目标目录，不要自行猜测路径。';
-    return {
-      prompt: [
-        '请为我创建一个新的 Buildr Workspace。',
-        '',
-        `名称：${name}`,
-        `说明：${description}`,
-        targetInstruction,
-        '',
-        '执行要求：',
-        '1. 先读取并遵循当前可用的 Buildr Skill。',
-        '2. 检查目标目录是否已有内容、是否由 Git 管理，以及我是否已授权必要写入。',
-        '3. 如 profile、Agent runtime 或其他必要信息不明确，先向我确认，不要猜测。',
-        '4. 使用 canonical Buildr CLI 完成 init；需要 runtime 时再执行对应 sync。',
-        '5. 完成后运行适用的 doctor，并说明真实创建结果、变更文件和仍需处理的问题。',
-      ].join('\n'),
-      copiedMeansCreated: false,
-    };
-  }
-
-  function recoveryPrompt(rootPath: any, kind: any) {
-    const action = kind === 'migration_required'
-      ? '检查 Workspace metadata、确认正确 identity 后执行 canonical buildr sync <agent>'
-      : '检查该目录是否应作为 Buildr Workspace 初始化，并在获得授权后执行 canonical buildr init --agent <agent>';
+  function recoveryPrompt(rootPath: string) {
     return [
       '请帮我处理一个通过 Buildr Web 选择的本机目录。',
       '',
       `候选位置：${rootPath}`,
-      `当前情况：${kind === 'migration_required' ? '目录需要迁移或修复，尚未登记。' : '目录尚不是可登记的 Buildr Workspace。'}`,
+      '当前情况：目录需要迁移或修复，尚未登记。',
       '',
       '执行要求：',
       '1. 先核对目录、Git 边界、权限和其中已有内容；不要猜测或覆盖 identity。',
-      `2. ${action}。`,
+      '2. 检查 Workspace metadata、确认正确 identity 后执行 canonical buildr sync <agent>。',
       '3. 运行适用 doctor，确认真实结果后再建议我回到 Buildr Web 登记。',
     ].join('\n');
   }
@@ -244,7 +204,7 @@ export function registerWorkspaceQueryApplication(runtime: WorkspaceQueryApplica
         completeness: 'partial',
         projects: [],
         services: [],
-        primaryAction: { type: 'repair', prompt: recoveryPrompt(workspace.rootPath, 'migration_required') },
+        primaryAction: { type: 'repair', prompt: recoveryPrompt(workspace.rootPath) },
         diagnostics: [{ code: error.code || 'project_registry_unavailable', message: error.message }],
       };
     }
@@ -256,7 +216,7 @@ export function registerWorkspaceQueryApplication(runtime: WorkspaceQueryApplica
         completeness: 'partial',
         projects: projectOptions,
         services: [],
-        primaryAction: { type: 'repair', prompt: recoveryPrompt(workspace.rootPath, 'migration_required') },
+        primaryAction: { type: 'repair', prompt: recoveryPrompt(workspace.rootPath) },
         diagnostics: [...(workspace.nextActions || []), ...(projects.nextActions || [])],
       };
     }
@@ -301,7 +261,7 @@ export function registerWorkspaceQueryApplication(runtime: WorkspaceQueryApplica
       completeness: incomplete ? 'partial' : 'complete',
       projects: projectOptions,
       services,
-      primaryAction: incomplete ? { type: 'repair', prompt: recoveryPrompt(workspace.rootPath, 'migration_required') } : { type: 'start-work', serviceOptional: !services.length },
+      primaryAction: incomplete ? { type: 'repair', prompt: recoveryPrompt(workspace.rootPath) } : { type: 'start-work', serviceOptional: !services.length },
       diagnostics,
     };
   }
@@ -376,7 +336,6 @@ export function registerWorkspaceQueryApplication(runtime: WorkspaceQueryApplica
     resolveSourceWorkspaceRoot,
     listRegisteredWorkspaces,
     workspaceMigrationPlan,
-    generateWorkspaceCreatePrompt,
     getWorkspaceGettingStarted,
     generateStartWorkPrompt,
     diagnoseWorkspaceMetadata,

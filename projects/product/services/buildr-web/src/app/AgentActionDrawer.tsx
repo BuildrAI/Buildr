@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import { Button, Input } from 'antd';
 import { CopyButton } from '../components/CopyButton';
 import { useAgentActionFeedback } from '../components/AgentActionFeedback';
-import { WorkspaceAgentAction } from '../features/workspace/components/WorkspaceAgentAction';
 import { ProjectAgentAction } from '../features/project/components/ProjectAgentAction';
 import { ServiceAgentAction } from '../features/service/components/ServiceAgentAction';
 import { TaskAgentAction } from '../features/task/components/TaskAgentAction';
@@ -26,7 +25,6 @@ export function AgentActionDrawer({ initialAction, initialContext = EMPTY_CONTEX
   const backToChooser = () => { setAction(undefined); setContext({}); invalidatePrompt(); };
   const props = { context, onBack: backToChooser };
   if (action === 'knowledge') return <KnowledgeAgentAction key={generation} {...props} />;
-  if (action === 'workspace') return <WorkspaceAgentAction key={generation} {...props} />;
   if (action === 'project') return <ProjectAgentAction key={generation} {...props} />;
   if (action === 'service') return <ServiceAgentAction key={generation} {...props} />;
   if (action && ['start', 'task-review', 'task-verification', 'task-continue'].includes(action)) return <TaskAgentAction key={`${generation}:${action}`} action={action} {...props} />;
@@ -44,7 +42,7 @@ export function AgentActionDrawer({ initialAction, initialContext = EMPTY_CONTEX
           </label>
           <div className="copy-row">
             <CopyButton id="copy-action-prompt" size="middle" text={context.prompt as string} failureMessage="自动复制失败，请选择指令手动复制。">复制指令</CopyButton>
-            <span id="action-copy-state">目录尚未被初始化、迁移或登记。</span>
+            <span id="action-copy-state">目录尚未被迁移或登记。</span>
           </div>
         </div>
       </>
@@ -87,11 +85,6 @@ export function AgentActionDrawer({ initialAction, initialContext = EMPTY_CONTEX
           <Button className="action-choice" type="default" block onClick={() => setAction('start')}>
             <span className="action-symbol">→</span>
             <span><strong>用 Agent 开始</strong><small>选择项目、可选服务，并描述第一项工作</small></span>
-            <span>→</span>
-          </Button>
-          <Button className="action-choice" type="default" block onClick={() => setAction('workspace')}>
-            <span className="action-symbol">⌂</span>
-            <span><strong>创建工作空间</strong><small>建立一个共同工作的顶层目录</small></span>
             <span>→</span>
           </Button>
           <Button className="action-choice" type="default" block onClick={() => setAction('project')}>

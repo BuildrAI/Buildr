@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Alert, App, Button, Form, Input, Skeleton } from 'antd';
-import { ArrowLeftOutlined, FolderOutlined } from '@ant-design/icons';
-import { DrawerShell } from '../../../components/DrawerShell';
+import { Alert, App, Button, Input, Skeleton } from 'antd';
+import '../../workbench/plans/plans.css';
+import { ModalShell } from '../../../components/ModalShell';
 import { textFieldTrim } from '../../../lib/input-trim';
 import { workspaceApi, type WorkspaceResponse } from '../api/workspace-api';
+import { ProgressionSettings, type ProgressionDraft } from './ProgressionSettings';
 import '../workspace-settings.css';
 
 type Props = {
-  inline?: boolean;
+  editing?: boolean;
   open: boolean;
   workspaceId: string | null;
   onClose: () => void;
@@ -15,8 +16,10 @@ type Props = {
 };
 type Draft = { base: WorkspaceResponse; name: string; description: string };
 
-export function WorkspaceSettingsDrawer({ inline, open, workspaceId, onClose, onSaved }: Props) {
+export function WorkspaceSettingsDrawer({ editing, open, workspaceId, onClose, onSaved }: Props) {
   const { message } = App.useApp();
+  const supplements = useRef(new Map<string, ProgressionDraft>());
+  const [editingSupplement, setEditingSupplement] = useState<boolean | 'conflict'>(false);
   const drafts = useRef(new Map<string, Draft>());
   const requestScope = useRef({ workspaceId, open });
   if (requestScope.current.workspaceId !== workspaceId || requestScope.current.open !== open) {
@@ -32,6 +35,7 @@ export function WorkspaceSettingsDrawer({ inline, open, workspaceId, onClose, on
   const [conflict, setConflict] = useState(false);
   const [latest, setLatest] = useState<WorkspaceResponse | null>(null);
   const [retry, setRetry] = useState(0);
+  const [discarding, setDiscarding] = useState(false);
 
   useEffect(() => () => { requestScope.current = { ...requestScope.current }; }, []);
 
@@ -39,6 +43,8 @@ export function WorkspaceSettingsDrawer({ inline, open, workspaceId, onClose, on
     if (!open || !workspaceId) return;
     const controller = new AbortController();
     const scope = requestScope.current;
+    setEditingSupplement(false);
+    setDiscarding(false);
     setLoading(true);
     setCurrent(null);
     setLoadError('');
@@ -64,13 +70,20 @@ export function WorkspaceSettingsDrawer({ inline, open, workspaceId, onClose, on
     return () => controller.abort();
   }, [open, workspaceId, retry]);
 
-  const changed = Boolean(current && (name !== current.workspace.name || description !== (current.workspace.description || '')));
+  const generalChanged = Boolean(current && (name !== current.workspace.name || description !== (current.workspace.description || '')));
+  const changed = generalChanged || !!editingSupplement;
   const readOnly = Boolean(current?.migrationRequired || latest?.migrationRequired);
   const close = (discard: boolean) => {
     if (saving) return;
     if (workspaceId) {
-      if (!discard && current && changed) drafts.current.set(workspaceId, { base: current, name, description });
-      else drafts.current.delete(workspaceId);
+      if (discard) {
+        supplements.current.delete(workspaceId);
+        drafts.current.delete(workspaceId);
+      } else if (current && generalChanged) {
+        drafts.current.set(workspaceId, { base: current, name, description });
+      } else {
+        drafts.current.delete(workspaceId);
+      }
     }
     onClose();
   };
@@ -103,7 +116,7 @@ export function WorkspaceSettingsDrawer({ inline, open, workspaceId, onClose, on
       setConflict(false);
       setLatest(null);
       void message.success('工作空间信息已更新');
-      onClose();
+      if (!editingSupplement) onClose();
     } catch (error) {
       if (requestScope.current !== scope || !scope.open) return;
       if ((error as { code?: string }).code === 'workspace_revision_conflict') {
@@ -119,7 +132,7 @@ export function WorkspaceSettingsDrawer({ inline, open, workspaceId, onClose, on
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!conflict) void save(current);
+    if (editable && generalChanged && !conflict && !discarding) void save(current);
   };
   const useLatest = () => {
     if (!latest) return;
@@ -141,39 +154,43 @@ export function WorkspaceSettingsDrawer({ inline, open, workspaceId, onClose, on
     else drafts.current.set(workspaceId, { base: current, name: nextName, description: nextDescription });
   };
 
-  const [discarding, setDiscarding] = useState(false);
-  const cancel = () => inline && changed ? setDiscarding(true) : close(true);
-  useEffect(() => {
-    if (!inline || !open || saving) return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return;
-      if (changed) setDiscarding(value => !value);
-      else onClose();
-    };
-    document.addEventListener('keydown', escape);
-    return () => document.removeEventListener('keydown', escape);
-  }, [inline, open, saving, changed, onClose]);
-  const actions = discarding ? <div className="workspace-settings-actions">
+  const cancel = () => editing && changed ? setDiscarding(true) : close(true);
+  const dismiss = () => {
+    if (discarding) setDiscarding(false);
+    else if (editing) cancel();
+    else close(false);
+  };
+  const statusText = saving
+    ? '正在保存…'
+    : generalChanged && editingSupplement
+      ? '基本信息与推进目标有未保存的修改'
+      : generalChanged
+        ? '基本信息有未保存的修改'
+        : editingSupplement
+          ? '推进目标有未保存的修改'
+          : '';
+  const actions = discarding ? <div className="plans-footer workspace-settings-actions">
     <span role="status">放弃未保存的修改？</span>
     <Button onClick={() => setDiscarding(false)}>继续编辑</Button>
     <Button danger onClick={() => close(true)}>放弃修改</Button>
   </div> : (
-        <div className="workspace-settings-actions">
-          <span id="workspace-save-state" role="status">{saving ? '正在保存…' : changed ? '有未保存的修改' : ''}</span>
-          <Button onClick={cancel} disabled={saving}>取消</Button>
-          <Button id="workspace-save-button" type="primary" htmlType="submit" form="workspace-form"
-            loading={saving} disabled={!editable || !changed || conflict || saving || !name.trim() || !description.trim()}>保存修改</Button>
-        </div>
+    <div className="plans-footer workspace-settings-actions">
+      <span id="workspace-save-state" role="status">{statusText}</span>
+      <Button onClick={cancel} disabled={saving}>取消</Button>
+      <Button id="workspace-save-button" type="primary" htmlType="submit" form="workspace-form"
+        loading={saving} disabled={!editable || !generalChanged || conflict || saving || !name.trim() || !description.trim()}>保存修改</Button>
+    </div>
   );
-  const content = <>
-      {loading ? <Skeleton active paragraph={{ rows: 5 }} /> : loadError ? (
-        <Alert type="error" showIcon message="工作空间暂时无法读取" description={loadError}
-          action={<Button size="small" onClick={() => setRetry(value => value + 1)}>重试</Button>} />
-      ) : current ? (
-        <>
-          <div className="workspace-settings-marker"><FolderOutlined /><strong>{current.workspace.name}</strong></div>
-          {readOnly ? <Alert id="settings-migration" type="warning" showIcon message="工作空间需要先完成迁移，当前只读"
-            description={(migration?.nextActions || []).join(' ')} /> : null}
+  const content = <div className="plans-form workspace-settings-flat">
+    {loading ? <Skeleton active paragraph={{ rows: 5 }} /> : loadError ? (
+      <Alert type="error" showIcon message="工作空间暂时无法读取" description={loadError}
+        action={<Button size="small" onClick={() => setRetry(value => value + 1)}>重试</Button>} />
+    ) : current ? (
+      <>
+        {readOnly ? <Alert id="settings-migration" type="warning" showIcon message="工作空间需要先完成迁移，当前只读"
+          description={(migration?.nextActions || []).join(' ')} /> : null}
+        <section className="workspace-section-card" aria-labelledby="workspace-general-heading">
+          <h3 id="workspace-general-heading" className="workspace-section-title">基本信息</h3>
           {!current.revision && !readOnly ? <Alert type="warning" showIcon message="暂时无法取得最新内容，请重新读取后再修改。"
             action={<Button size="small" onClick={() => setRetry(value => value + 1)}>重新读取</Button>} /> : null}
           {conflict ? (
@@ -183,7 +200,7 @@ export function WorkspaceSettingsDrawer({ inline, open, workspaceId, onClose, on
                   {latest ? <>
                     <p>请核对当前文件内容，再决定保留哪些修改。</p>
                     <dl><dt>名称</dt><dd>{latest.workspace.name}</dd><dt>说明</dt><dd>{latest.workspace.description || '尚未填写'}</dd></dl>
-                    <div className="workspace-settings-conflict-actions">
+                    <div className="plans-footer workspace-settings-conflict-actions">
                       <Button size="small" onClick={useLatest} disabled={saving}>使用当前文件内容</Button>
                       <Button id="workspace-save-latest" size="small" onClick={() => void save(latest)}
                         disabled={saving || readOnly || !latest.revision || !name.trim() || !description.trim()}>保留输入并按最新版本保存</Button>
@@ -193,37 +210,38 @@ export function WorkspaceSettingsDrawer({ inline, open, workspaceId, onClose, on
               )} />
           ) : null}
           {saveError ? <Alert type="error" showIcon message={saveError} /> : null}
-          <form id="workspace-form" onSubmit={submit}>
-            <Form layout="vertical" component={false}>
-              <Form.Item label="名称" htmlFor="workspace-name" required>
-                <Input id="workspace-name" name="name" autoComplete="off" required
-                  disabled={!editable || saving} value={name} {...textFieldTrim(text => updateDraft(text, description))} />
-              </Form.Item>
-              <Form.Item label="说明" htmlFor="workspace-description-input" required>
-                <Input.TextArea id="workspace-description-input" name="description" required rows={5}
-                  placeholder="这个工作空间用于什么工作？" disabled={!editable || saving}
-                  value={description} onChange={event => updateDraft(name, event.target.value)} />
-              </Form.Item>
-            </Form>
+          <form id="workspace-form" className="plans-form" onSubmit={submit}>
+            <label>工作空间名称
+              <Input id="workspace-name" name="name" autoComplete="off" required disabled={!editable || saving}
+                value={name} {...textFieldTrim(text => updateDraft(text, description))} />
+            </label>
+            <label>说明
+              <Input.TextArea id="workspace-description-input" name="description" required rows={3}
+                placeholder="这个工作空间用于什么工作？" disabled={!editable || saving}
+                value={description} onChange={event => updateDraft(name, event.target.value)} />
+            </label>
+            <div className="plan-summary">本地目录<small id="workspace-root" title={current.rootPath}>{current.rootPath}</small></div>
           </form>
-          <div className="workspace-settings-location"><FolderOutlined /><div><span>本地目录</span><code id="workspace-root">{current.rootPath}</code></div></div>
-        </>
-      ) : null}
-  </>;
-  if (inline) return <>
-    <Button type="text" className="wm-back" icon={<ArrowLeftOutlined />} disabled={saving} onClick={cancel}>返回列表</Button>
-    <div className="wm-heading"><h1>编辑工作空间</h1></div>
-    <section className="wm-form workspace-settings-drawer">{content}{actions}</section>
-  </>;
+        </section>
+        {workspaceId && open && workspaceId === current.workspace.id ? (
+          <section className="workspace-section-card" aria-labelledby="workspace-progression-heading">
+            <ProgressionSettings key={workspaceId} workspaceId={workspaceId} drafts={supplements.current}
+              disabled={readOnly || saving} saving={saving} changed={editingSupplement}
+              setSaving={setSaving} setChanged={setEditingSupplement} />
+          </section>
+        ) : null}
+      </>
+    ) : null}
+  </div>;
   return (
-    <DrawerShell
+    <ModalShell
       id="workspace-settings-drawer" rootClassName="workspace-settings-drawer"
-      open={open} width="min(520px, 100vw)" title="工作空间设置"
+      open={open} width="min(680px, calc(100vw - 32px))" title={editing ? '编辑工作空间' : '工作空间设置'}
       titleId="workspace-settings-title" sub={current?.workspace.name}
-      onClose={() => close(false)} closeAriaLabel="关闭工作空间设置"
+      onClose={dismiss} closeAriaLabel={editing ? '关闭编辑工作空间' : '关闭工作空间设置'}
       closeDisabled={saving} maskClosable={!saving} keyboard={!saving}
       footer={actions}
     >{content}
-    </DrawerShell>
+    </ModalShell>
   );
 }

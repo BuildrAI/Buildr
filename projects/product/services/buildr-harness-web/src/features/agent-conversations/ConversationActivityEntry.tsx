@@ -33,15 +33,7 @@ export function ConversationActivityEntry(props:Props) {
   const history=()=>{dismiss();props.onHistory();};
   const stale=props.countsStale??Boolean(props.error);
   const reminder=activityReminder(props.counts,stale);
-  const badge=activityBadge(props.counts);
-  return <Popover open={open} placement={props.side==='left'?'rightTop':'leftTop'} trigger={['hover']} mouseEnterDelay={0.15} mouseLeaveDelay={0.5} rootClassName="ac-activity-popover"
-    onOpenChange={next=>{if(next&&dismissed.current)return;if(!next&&(document.activeElement===entry.current||document.activeElement?.closest('.ac-activity-menu')))return;setOpen(next);}}
-    content={<section className={'ac-activity-menu '+(props.menuClassName??'')} aria-label="对话提醒"
-      onBlur={event=>{const next=event.relatedTarget;if(next instanceof Element&&(next.closest('.ac-activity-menu')||next===entry.current))return;setOpen(false);}}
-      onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();entry.current?.focus();dismiss();}}}>
-      <header><div className="ac-activity-heading"><strong>对话提醒</strong></div>
-        {props.historyPlacement!=='footer'&&<Button type="text" className="ac-activity-history" aria-label="全部对话" onClick={history}>全部对话<ArrowRightOutlined aria-hidden="true"/></Button>}</header>
-      {props.summary}
+  const content=<>
       {props.error&&<Alert type="warning" showIcon message={props.error}/>}
       {!props.counts&&<p className="ac-activity-counts-note">提醒数量尚未读取</p>}
       <div className="ac-activity-items"><section className="ac-reminder-section" aria-label="活动中对话">
@@ -50,8 +42,19 @@ export function ConversationActivityEntry(props:Props) {
         {!items.length&&<p className="ac-reminder-empty">{props.counts?.active===0?'暂无活动对话':props.emptyDescription||'正在读取对话…'}</p>}
       </section>
       {props.hasMore&&<Button type="text" className="ac-activity-more" onClick={props.onMore}>显示更多对话</Button>}</div>
+  </>;
+  const menu=<section className={'ac-activity-menu '+(props.menuClassName??'')} aria-label="对话提醒"
+      onBlur={event=>{const next=event.relatedTarget;if(next instanceof Element&&(next.closest('.ac-activity-menu')||next===entry.current))return;setOpen(false);}}
+      onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();entry.current?.focus();dismiss();}}}>
+      <header><div className="ac-activity-heading"><strong>对话提醒</strong></div>
+        {props.historyPlacement!=='footer'&&<Button type="text" className="ac-activity-history" aria-label="全部对话" onClick={history}>全部对话<ArrowRightOutlined aria-hidden="true"/></Button>}</header>
+      {props.summary}
+      {content}
       {props.historyPlacement==='footer'&&<footer className="ac-activity-history-footer"><Button type="text" aria-label="全部对话" onClick={history}>全部对话<ArrowRightOutlined aria-hidden="true"/></Button></footer>}
-    </section>}>
+    </section>;
+  return <Popover open={open} placement={props.side==='left'?'rightTop':'leftTop'} trigger={['hover']} mouseEnterDelay={0.15} mouseLeaveDelay={0.5} rootClassName="ac-activity-popover"
+    onOpenChange={next=>{if(next&&dismissed.current)return;if(!next&&(document.activeElement===entry.current||document.activeElement?.closest('.ac-activity-menu')))return;setOpen(next);}}
+    content={menu}>
     <Button ref={entry} type="text" className={'ac-conversation-icon ac-all-conversations'+(props.active?' is-active':'')+(stale?' is-stale':'')} aria-label={`所有对话，${reminder}`} aria-expanded={Boolean(props.active||open)} aria-pressed={Boolean(props.active)} aria-controls="agent-conversation-panel" title="对话列表" aria-haspopup="dialog"
       onFocus={()=>{if(pointerFocus.current)return;dismissed.current=false;setOpen(true);}} onBlur={event=>{pointerFocus.current=false;if(event.relatedTarget instanceof Element&&event.relatedTarget.closest('.ac-activity-menu'))return;setOpen(false);}}
       onPointerEnter={()=>{if(!pointerFocus.current)dismissed.current=false;}}
@@ -60,7 +63,12 @@ export function ConversationActivityEntry(props:Props) {
       onPointerDown={()=>{pointerFocus.current=true;dismiss();}} onPointerCancel={()=>{pointerFocus.current=false;}}
       onKeyDown={event=>{if(event.key==='Escape'){dismiss();event.currentTarget.blur();}}}
       onClick={()=>{pointerFocus.current=false;dismiss();(props.onToggleHistory??props.onHistory)();}}>
-      <UnorderedListOutlined aria-hidden="true"/>{badge&&<span className={'ac-activity-count'+(badge.kind==='attention'?' ac-attention-count':'')} data-count-kind={badge.kind} aria-label={`${badge.count} 个${badge.label}对话`}>{badge.count>99?'99+':badge.count}</span>}
+      <UnorderedListOutlined aria-hidden="true"/><ActivityBadge counts={props.counts}/>
     </Button>
   </Popover>;
+}
+
+export function ActivityBadge({counts}: {counts?: ActivityCounts}) {
+  const badge = activityBadge(counts);
+  return badge&&<span className={'ac-activity-count'+(badge.kind==='attention'?' ac-attention-count':'')} data-count-kind={badge.kind} aria-label={`${badge.count} 个${badge.label}对话`}>{badge.count>99?'99+':badge.count}</span>;
 }

@@ -1,9 +1,11 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, Button, Empty, Space, Tag, Typography } from 'antd';
-import { SettingOutlined } from '@ant-design/icons';
+import { Alert, Button, Input } from 'antd';
+import { AppstoreOutlined, EditOutlined, FolderOutlined, InfoCircleOutlined, SearchOutlined } from '@ant-design/icons';
 import type { WorkspaceRegistry } from '../api/workspace-client';
 import { workspaceHomePath } from '../../../lib/labels';
+import '../../workbench/plans/plans.css';
+import '../pages/workspace-manager.css';
 
 export type WorkspaceEntry = WorkspaceRegistry['workspaces'][number];
 
@@ -13,10 +15,10 @@ export type WorkspacesCatalogViewProps = {
   description?: ReactNode;
   message?: ReactNode;
   error?: ReactNode;
-  adding?: boolean;
   removing?: string | null;
   refreshing?: boolean;
-  onRemove(entry: WorkspaceEntry): void;
+  onDetails?(entry: WorkspaceEntry): void;
+  onRemove?(entry: WorkspaceEntry): void;
   onSettings(workspaceId: string): void;
   onOpen?(entry: WorkspaceEntry): void;
   onRetry?(): void;
@@ -27,83 +29,98 @@ export type WorkspacesCatalogViewProps = {
   renderExtra?(entry: WorkspaceEntry): ReactNode;
 };
 
-function healthLabel(status: string): string {
-  if (status === 'ready') return '可用';
-  if (status === 'unavailable') return '路径不可用';
-  if (status === 'identity_conflict') return '身份冲突';
-  return '需要处理';
+const filters = ['全部', '可用', '准备中', '待处理'] as const;
+export function workspaceStatus(entry: WorkspaceEntry) {
+  if (entry.readiness === 'preparing') return '准备中';
+  if (entry.readiness === 'failed') return '待完成';
+  if (entry.status !== 'ready') return '暂不可用';
+  if (entry.readiness && entry.readiness !== 'ready') return '待准备';
+  return '可用';
 }
 
-/** Catalog presentation shared by the live page and isolated demonstrations. */
-export function WorkspacesCatalogView({
-  entries,
-  toolbar,
-  description = '从这里建立工作范围。工作空间是你和 Agent 共同工作的顶层目录；项目表示长期工作单元，服务按需登记代码仓、应用或模块。',
-  message,
-  error,
-  adding = false,
-  removing = null,
-  refreshing = false,
-  onRemove,
-  onSettings,
-  onOpen,
-  onRetry,
-  emptyActions,
-  emptyDescription = '添加已有工作空间只保存本机入口：不会移动目录、修改源资产或自动扫描磁盘。进入后，Buildr 会再引导你建立项目，并按需接入服务。',
-  emptyEyebrow = '工作空间 → 项目 → 服务',
-  renderStatus,
-  renderExtra,
-}: WorkspacesCatalogViewProps) {
-  const empty = entries !== null && entries.length === 0;
+function matches(entry: WorkspaceEntry, filter: typeof filters[number]) {
+  const status = workspaceStatus(entry);
+  return filter === '全部' || filter === (status === '可用' || status === '准备中' ? status : '待处理');
+}
 
+function WorkspaceLabel({ entry }: { entry: WorkspaceEntry }) {
+  const description = entry.error?.message || entry.workspace?.description;
+  const path = entry.rootPath;
+  const split = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'), 0);
   return <>
-    <section className="resource-toolbar">
-      <div>
-        <Typography.Title level={2} style={{ margin: 0 }}>工作空间</Typography.Title>
-        <p className="page-copy">{description}</p>
-      </div>
-      <div className="toolbar-actions">{toolbar}</div>
-    </section>
-    <div id="workspace-global-message" className={message ? '' : 'hidden'} role="status">
-      {message ? <Alert type="info" showIcon message={message} style={{ marginBottom: 16 }} /> : null}
-    </div>
-    {error && <Alert id="workspace-operation-error" type="error" showIcon message={error}
-      action={onRetry ? <Button size="small" loading={refreshing} disabled={adding || Boolean(removing)} onClick={onRetry}>重新读取登记</Button> : undefined} />}
-    {removing && <p role="status">正在移除工作空间登记…</p>}
-    <section id="workspace-grid" className="workspace-grid" aria-label="已登记工作空间">
-      {(entries || []).map((entry) => {
-        const ready = entry.status === 'ready';
-        const main = <>
-          <div className="workspace-card-heading">
-            {renderStatus ? renderStatus(entry) : <Tag color={ready ? 'success' : 'warning'}>{healthLabel(entry.status)}</Tag>}
-            <span className="workspace-health">
-              {entry.updatedAt ? `最近登记 ${new Date(entry.updatedAt).toLocaleDateString('zh-CN')}` : '本机登记'}
-            </span>
-          </div>
-          <h2>{entry.workspace?.name || '不可用的工作空间'}</h2>
-          <p className="workspace-description">{entry.workspace?.description || entry.error?.message || '无法读取工作空间信息。'}</p>
-          {entry.workspace?.description && entry.error?.message ? <p className="workspace-description"><Typography.Text type="warning">{entry.error.message}</Typography.Text></p> : null}
-          <p className="mono workspace-root">{entry.rootPath}</p>
-          <span className="workspace-open-label">进入工作空间{' '}<span aria-hidden="true">→</span></span>
-        </>;
-        return <article className={`workspace-card${ready && entry.workspace?.id ? ' has-settings' : ''}`} key={entry.rootPath} data-workspace-id={entry.workspace?.id}>
-          {ready && entry.workspace?.id ? <Link className="workspace-card-main" to={workspaceHomePath(entry.workspace.id)} onClick={onOpen ? event => { event.preventDefault(); onOpen(entry); } : undefined}>
-            {main}
-          </Link> : <div className="workspace-card-main" aria-disabled>{main}</div>}
-          {ready && entry.workspace?.id ? <Button className="workspace-card-settings" type="text" icon={<SettingOutlined />}
-            aria-label={`设置工作空间：${entry.workspace.name}`} title="工作空间设置" onClick={() => onSettings(entry.workspace!.id)} /> : null}
-          {renderExtra?.(entry)}
-          <Button className="workspace-remove" size="small" type="text" danger loading={removing === entry.rootPath}
-            disabled={adding || refreshing || Boolean(removing && removing !== entry.rootPath)} onClick={() => onRemove(entry)}>移除</Button>
-        </article>;
-      })}
-    </section>
-    <section id="workspace-empty" className={`empty-state${empty ? '' : ' hidden'}`}>
-      {empty ? <Empty description={<Space direction="vertical" size={8}>
-        {emptyEyebrow && <p className="eyebrow">{emptyEyebrow}</p>}
-        <Typography.Title level={4} style={{ margin: 0 }}>先选择一个共同工作的目录</Typography.Title>
-        <Typography.Paragraph type="secondary" style={{ margin: 0 }}>{emptyDescription}</Typography.Paragraph>
-      </Space>}>{emptyActions}</Empty> : null}
-    </section>
+    <span className="plan-icon"><FolderOutlined /></span>
+    <span className="wm-info">
+      <span className="wm-heading">
+        <strong title={entry.workspace?.name}>{entry.workspace?.name || '不可用的工作空间'}</strong>
+        {description && <small title={description}>{description}</small>}
+      </span>
+      <small className="wm-path" title={path}><span>{path.slice(0, split)}</span><span>{path.slice(split)}</span></small>
+    </span>
   </>;
+}
+
+/** The catalog enters a workspace; the management page inspects it without switching scope. */
+export function WorkspacesCatalogView({
+  entries, toolbar, description, message, error, removing, refreshing, onRemove, onDetails, onSettings, onOpen,
+  onRetry, emptyActions, emptyDescription, emptyEyebrow, renderStatus, renderExtra,
+}: WorkspacesCatalogViewProps) {
+  const [filter, select] = useState<typeof filters[number]>('全部');
+  const [query, search] = useState('');
+  const term = query.trim().toLowerCase();
+  const results = entries?.filter(entry => [entry.workspace?.name, entry.workspace?.description, entry.rootPath]
+    .some(field => field?.toLowerCase().includes(term)));
+  const rows = results?.filter(entry => matches(entry, filter));
+  const empty = entries?.length === 0;
+  return <div className="plans-list wm-list">
+    <div className="plans-toolbar">
+      <h2><AppstoreOutlined /> 工作空间</h2>
+      <div className="plans-controls">{empty && emptyActions ? emptyActions : toolbar}</div>
+    </div>
+    {description && <small className="wm-hint">{description}</small>}
+    {!empty && <div className="plans-filter">
+      <div className="plans-status" role="group" aria-label="工作空间状态">
+        {filters.map(key => <button key={key} type="button" aria-pressed={key === filter} onClick={() => select(key)}>
+          {key} <small>{results?.filter(entry => matches(entry, key)).length}</small>
+        </button>)}
+      </div>
+      <Input allowClear prefix={<SearchOutlined />} aria-label="搜索工作空间" placeholder="搜索名称、说明或路径"
+        value={query} onChange={event => search(event.target.value)} />
+    </div>}
+    {message && <div id={onOpen ? 'workspace-global-message' : undefined} role="status">{message}</div>}
+    {error && <Alert id={onOpen ? 'workspace-operation-error' : undefined} type="error" message={error} action={onRetry &&
+      <Button size="small" loading={refreshing} disabled={!!removing} onClick={onRetry}>重新读取登记</Button>} />}
+    <section className="plans-scroll" id={onOpen ? 'workspace-grid' : undefined} aria-label="已登记工作空间" key={`${filter}:${term}`}>
+      {rows?.length ? rows.map(entry => {
+        const ws = entry.workspace;
+        const id = entry.status === 'ready' ? ws?.id : undefined;
+        const name = ws?.name || entry.rootPath;
+        const main = <WorkspaceLabel entry={entry} />;
+        return <article key={entry.rootPath} className="plan-row wm-row workspace-card" data-workspace-id={ws?.id}>
+          {onOpen && id ? <Link className="plan-main workspace-card-main" aria-label={`进入工作空间：${name}`}
+            to={workspaceHomePath(id)} onClick={event => { event.preventDefault(); onOpen(entry); }}>{main}</Link>
+            : <button type="button" className="plan-main" aria-label={`工作空间详情：${name}`}
+                onClick={() => onDetails?.(entry)}>{main}</button>}
+          {renderStatus ? renderStatus(entry) : <span className="plan-owner">{workspaceStatus(entry)}</span>}
+          {renderExtra?.(entry)}
+          <div className="plan-actions">
+            <Button type="text" size="small" disabled={!id || !!removing} onClick={() => id && onSettings(id)}
+              title="编辑工作空间" aria-label={onOpen ? `设置工作空间：${name}` : '编辑'}>
+              <EditOutlined /><span className="wm-edit-label">编辑</span>
+            </Button>
+            {onOpen && onDetails && id && <Button type="text" size="small" title="工作空间详情" aria-label={`工作空间详情：${name}`}
+              icon={<InfoCircleOutlined />} onClick={() => onDetails(entry)} />}
+            {onRemove && <Button size="small" danger type="text" onClick={() => onRemove(entry)}>移除</Button>}
+          </div>
+        </article>;
+      }) : (!error || entries) && <div className="plans-empty" id={empty && onOpen ? 'workspace-empty' : undefined}>
+        <FolderOutlined />
+        {empty && emptyEyebrow}
+        <strong>{!entries ? '正在读取工作空间…' : empty ? '还没有工作空间' : '没有匹配的工作空间'}</strong>
+        {empty && <span>{emptyDescription || '添加一个本机文件夹，作为你的工作空间。'}</span>}
+        {!!entries?.length && <Button type="link" onClick={() => { search(''); select('全部'); }}>
+          {term && filter === '全部' ? '清除搜索' : '清除筛选'}
+        </Button>}
+      </div>}
+    </section>
+  </div>;
 }

@@ -1,0 +1,26 @@
+.ac-usage-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--soft-muted, #68766f);
+  font-size: var(--font-size-meta, 12px);
+  font-variant-numeric: tabular-nums;
+}
+.ac-usage-footer > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ac-usage-footer .ant-progress { color: inherit; line-height: 1; }
+.ac-usage-footer > button[data-warning] { color: var(--ant-color-warning-text, #ad5700); }
+.ac-usage-footer > button:hover { background: var(--ant-color-fill-tertiary, #80808016); }

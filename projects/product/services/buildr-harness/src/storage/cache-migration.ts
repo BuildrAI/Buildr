@@ -80,6 +80,19 @@ const fileStamp=(file:string)=>{
   return JSON.stringify([stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs]);
 };
 
+// cacache 21 adds a cache tag. A same-named user file must still prevent retirement.
+const cacacheTag = `Signature: 8a477f597d28d172789f06886806bc55
+# This file is a cache directory tag created by cacache.
+# For information about cache directory tags, see https://bford.info/cachedir/
+`;
+function knownNpmCacheLayout(directory:string):boolean {
+  return fs.readdirSync(directory).every(name=>{
+    if(name!=='CACHEDIR.TAG')return ['content-v2','index-v5','tmp','_lastverified'].includes(name);
+    const file=path.join(directory,name),stat=fs.lstatSync(file);
+    return stat.isFile()&&stat.nlink===1&&stat.size===Buffer.byteLength(cacacheTag)&&fs.readFileSync(file,'utf8')===cacacheTag;
+  });
+}
+
 /** The existing exclusive file publisher preserves destination index buckets.
  * npm's own reader verifies source bytes before publication, then checks every
  * destination digest and usable source key before retirement.
@@ -93,7 +106,7 @@ export async function migrateVerifiedNpmCache(root:string,item:StorageCandidate,
   const result={removed:false,checkedContents:0,checkedEntries:0,destination:target,reason:'npm_cache_recheck_retained'};
   if(!target||target===item.path||!canRemove())return result;
   if(!item.identity||!safeStorageResource(root,item.path)||storageInUse(storageUseRoot(item),observe())||storageVersion(item.path).identity!==item.identity)return result;
-  if(fs.readdirSync(item.path).some(name=>!['content-v2','index-v5','tmp','_lastverified'].includes(name)))return {...result,reason:'npm_cache_format_unknown'};
+  if(!knownNpmCacheLayout(item.path))return {...result,reason:'npm_cache_format_unknown'};
   const stamps=new Map<string,string>();
   const files=(directory:string):string[]=>fs.readdirSync(directory,{withFileTypes:true}).flatMap(entry=>{
     const file=path.join(directory,entry.name);return entry.isDirectory()?files(file):[file];

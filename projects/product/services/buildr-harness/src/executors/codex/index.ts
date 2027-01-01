@@ -1,3 +1,4 @@
+import { CodexAccessFailure } from '../../domain/codex-access.ts';
 import { codexSessionCache } from '../../domain/cache-usage.ts';
 import { attachmentLimits } from '../../domain/attachment-intake.ts';
 import { regenerableToolCaches, toolCacheReclaimable } from '../../storage/tool-cache.ts';
@@ -93,7 +94,7 @@ import { checkedGateway, consumerBinding, gatewayModel, gatewayEffort, type Exec
 import { generateGatewayTitle } from '../model-title.ts';
 import type { ExecutorForkInput } from '../../contracts.ts';
 
-const capabilities = { restrictedSessions: { providers: ['native-codex'], steer: true }, systemPrompt: { append: true }, endQuestionWait: true, interaction: { policy: interactionPolicy.version, nonBlockingQuestions: true }, supplement: true, permissionModes: ['default', 'full-access'] as PermissionMode[], text: true, images: true, maxImageBytes: attachmentLimits.image, approval: true, questions: true, stop: true, resume: true, maxInputBytes: 96 * 1024 };
+const capabilities = { restrictedSessions: { providers: ['native-codex'], steer: true, images: true }, systemPrompt: { append: true }, endQuestionWait: true, interaction: { policy: interactionPolicy.version, nonBlockingQuestions: true }, supplement: true, permissionModes: ['default', 'full-access'] as PermissionMode[], text: true, images: true, maxImageBytes: attachmentLimits.image, approval: true, questions: true, stop: true, resume: true, maxInputBytes: 96 * 1024 };
 // Work-thread overrides also apply on resume; auxiliary title/summary threads stay tool-free.
 const conversationInteraction = {
   config: { features: { default_mode_request_user_input: true } },
@@ -133,6 +134,7 @@ export function createCodexExecutor(): AgentExecutor {
         gateway: { protocol: 'responses' },
       },
       runtimeTraits: {
+        restrictedTurnSettings: true,
         nativeArchive: true,
         sharedNativeHome: true,
         transientAccountProbe: true,
@@ -241,7 +243,7 @@ class CodexRuntime implements AgentRuntime {
         }
         const refreshed = await this.rpc.call('getAuthStatus', { includeToken: true, refreshToken: true });
         return typeof refreshed.authToken === 'string' && refreshed.authToken ? refreshed.authToken : undefined;
-      }).finally(() => {
+      }).catch(error => { throw CodexAccessFailure.from('refresh', error); }).finally(() => {
         if (this.authRefresh === work) this.authRefresh = undefined;
       });
       this.authRefresh = work;
@@ -282,10 +284,10 @@ class CodexRuntime implements AgentRuntime {
     }else{
       throw new Error('codex_model_target_invalid');
     }
-    const token = await this.resolveAccessToken();
+    const token = await this.resolveAccessToken().catch(error => { throw CodexAccessFailure.from('credential', error); });
     if (!token) return new Response(null, { status: 401 });
     const buildInit = async (bearer: string): Promise<RequestInit> => {
-      const identity = await this.modelIdentity();
+      const identity = await this.modelIdentity().catch(error => { throw CodexAccessFailure.from('identity', error); });
       if (expectedIdentity && createHash('sha256').update(identity).digest('hex') !== expectedIdentity) {
         throw new Error('model_identity_conflict');
       }
@@ -305,7 +307,10 @@ class CodexRuntime implements AgentRuntime {
     const response = await fetch(url, await buildInit(token));
     const canReplayBody = init.body === undefined || init.body === null || typeof init.body === 'string' || init.body instanceof Uint8Array;
     if (response.status !== 401 || !canReplayBody) return response;
-    const refreshedToken = await this.refreshAuthToken(token);
+    const refreshedToken = await this.refreshAuthToken(token).catch(async error => {
+      await response.body?.cancel().catch(() => {});
+      throw error;
+    });
     if (!refreshedToken || refreshedToken === token) return response;
     await response.body?.cancel().catch(() => {});
     return fetch(url, await buildInit(refreshedToken));

@@ -69,7 +69,7 @@ test('AppShellHeader keeps development-topbar chrome with Cindy workbench and st
     area: 'workbench',
     workbenchHref: '/workspaces/ws-1/tasks',
     workspaceDestination: { to: '/workspaces/ws-1/workspace-overview' },
-    actions: React.createElement('button', { type: 'button' }, '提出新目标'),
+    actions: React.createElement('button', { type: 'button' }, '更多操作'),
   };
 
   const embeddedHtml = renderToStaticMarkup(React.createElement(AppShellHeader, {
@@ -100,6 +100,14 @@ test('AppShellHeader keeps development-topbar chrome with Cindy workbench and st
   assert.match(standaloneHtml, />智能体</);
   assert.match(standaloneHtml, /工作台/);
   assert.match(standaloneHtml, /工作空间/);
+  assert.match(standaloneHtml, /class="brand-link"/);
+  assert.match(standaloneHtml, /id="development-environment-badge"/);
+
+  const agentHtml = renderToStaticMarkup(React.createElement(AppShellHeader, {
+    ...baseProps, showIdentity: false,
+  }));
+  assert.doesNotMatch(agentHtml, /topbar-identity|brand-link|development-environment-badge|workspace-switcher/);
+  assert.match(agentHtml, /更多操作/);
 });
 
 test('explicit Cindy navigation retains query and fragment without changing ordinary browser links', () => {

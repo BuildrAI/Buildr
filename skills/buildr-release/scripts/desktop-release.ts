@@ -1,3 +1,5 @@
+import { admissionBody, requireAdoption, key } from './desktop-admission.ts';
+import { releaseBody } from '../../../projects/product/services/buildr-desktop/release-notes.ts';
 import { authenticate } from '../../../projects/product/services/buildr-desktop/feed.ts';
 import {
   distribution,
@@ -7,13 +9,17 @@ import { macArch } from '../../../projects/product/services/buildr-desktop/macos
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const repo = 'BuildrAI/Buildr';
 const root = path.resolve(import.meta.dirname, '../../..');
 const desktop = path.join(root, 'projects/product/services/buildr-desktop');
 const run = (command: string, args: string[]) =>
-  execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+  execFileSync(command, args, {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  }).trim();
 const json = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 function digestOf(file: string) {
@@ -62,7 +68,57 @@ function candidate(base: string, version: string, arch: DesktopArch, paired: boo
   return { arch, dir, tag, sums, receipt, assets, verify, sha };
 }
 
-export function release(args: string[], base = desktop, invoke = run) {
+// A frozen checkout can be removed after publication. Only the shared Git
+// administrative directory survives. Never call into a workbench from here.
+export function deliveryEvent(record: DesktopReadback, admin: string) {
+  const { version, tag, commit, publishedAt, platforms, assets, inputs, payload } = record;
+  const names = ['arm64.dmg','arm64.zip','x64.dmg','x64.zip','windows-x64-Setup.exe'].map(s => `Buildr-${version}-${s}`);
+  for (const suffix of ['', '-x64', '-windows-x64']) names.push('SHA256SUMS'+suffix,`desktop-update${suffix}.json`);
+  const digest = /^[0-9a-f]{64}$/;
+  if (record.schema !== 'buildr.desktop-readback/v1' || record.repo !== repo ||
+      !/^\d+\.\d+\.\d+$/.test(version) || tag !== 'desktop-v'+version || !/^[0-9a-f]{40}$/.test(commit) ||
+      !Number.isFinite(Date.parse(publishedAt)) || record.prerelease !== true || record.draft !== false || record.verified !== true ||
+      JSON.stringify(platforms)!==JSON.stringify(['darwin-arm64','darwin-x64','win32-x64']) ||
+      !/^sha256-[0-9a-f]{64}$/.test(payload) || !assets || Object.keys(assets).length !== names.length ||
+      !names.every(name=>digest.test(assets[name]!)) || !inputs || !Object.keys(inputs).length ||
+      Object.entries(inputs).some(([key,value])=>!key.startsWith('projects/product/services/') || !digest.test(value)))
+    throw Error('三端发布凭据不完整，未登记交付。');
+  return {schema:'buildr.delivery-event/v1', repositoryId:'sha256-'+createHash('sha256').update(admin).digest('hex'),
+    method:'GitHub Pre-release', tag, version, commit, publishedAt, platforms, verified:true,
+    evidence:`Buildr 桌面三端预发布已公开，11 个资产全部回读并校验，载荷 ${payload}。实际升级验收须另行证明。`};
+}
+
+function preserveReadback(record: DesktopReadback) {
+  if (!/^(https:\/\/github\.com\/|git@github\.com:)BuildrAI\/Buildr(?:\.git)?$/.test(run('git',['remote','get-url','origin'])))
+    throw Error('发布仓库身份不匹配。');
+  const admin = fs.realpathSync(run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']));
+  const event = deliveryEvent(record, admin);
+  // Preserve the complete private receipt before making its summary discoverable.
+  for (const [key, data] of [['desktop-readbacks',record],['delivery-events',event]] as const)
+    persist(path.join(admin,'buildr',key),record.tag,JSON.stringify(data));
+}
+
+function persist(dir: string, tag: string, bytes: string) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (fs.realpathSync(dir)!==dir) throw Error('交付记录目录身份不匹配。');
+  const file = path.join(dir, tag + '.json');
+  const temp = path.join(dir, randomUUID());
+  fs.writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx', flush: true });
+  try {
+    try { fs.linkSync(temp, file); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || fs.readFileSync(file, 'utf8') !== bytes) throw error;
+    }
+  } finally { fs.unlinkSync(temp); }
+}
+
+type DesktopReadback = {
+  schema: 'buildr.desktop-readback/v1'; repo: string; tag: string; commit: string; publishedAt: string;
+  version: string; payload: string; assets: Record<string,string>; platforms: string[];
+  inputs: Record<string,string>; prerelease: true; draft: false; verified: true;
+};
+export function release(args: string[], base = desktop, invoke = run, trustedKey = key,
+  preserve: ((record: DesktopReadback) => void) | undefined = invoke === run ? preserveReadback : undefined) {
   // The skill opts into both explicitly. Never reinterpret a legacy single-package approval.
   const explicit = args[0]?.startsWith('--arch=');
   const selected = explicit ? args[0].slice(7) : 'arm64';
@@ -77,11 +133,12 @@ export function release(args: string[], base = desktop, invoke = run) {
   const [action = 'check', commit, ...rest] = args;
   if (!(
     (action === 'check' && args.length <= 1) ||
-    (action === 'publish' && rest.length === arches.length + 1) ||
+    (all && action === 'attest' && rest.length === 4) ||
+    (action === 'publish' && rest.length === arches.length + (all ? 2 : 1)) ||
     (action === 'readback' && rest.length === arches.length)
   ))
     throw Error(
-      '[--arch=arm64|x64|both|all] check | publish <commit> <sha256> [<x64-sha256> [<windows-sha256>]] <notes> | readback <commit> <sha256> [<x64-sha256> [<windows-sha256>]]',
+      '[--arch=arm64|x64|both|all] check | publish <commit> <sha256> [<x64-sha256> [<windows-sha256>]] <notes> [<merged-pr-number for all>] | --arch=all attest <commit> <arm64> <x64> <windows> <main> | readback <commit> <sha256> [<x64-sha256> [<windows-sha256>]]',
     );
   const { version } = json(path.join(base, 'package.json'));
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('桌面版本无效');
@@ -160,7 +217,7 @@ export function release(args: string[], base = desktop, invoke = run) {
     );
   }
   function readback({ tag, dir, assets, verify }: Package) {
-    const info = JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease,assets'));
+    const info = JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease,assets,publishedAt'));
     if (
       info.tagName !== tag ||
       info.isDraft !== false ||
@@ -175,6 +232,8 @@ export function release(args: string[], base = desktop, invoke = run) {
     try {
       gh('download', tag, ...assets.flatMap((file) => ['--pattern', file]), '--dir', temp);
       verify(temp);
+      if (all) return { publishedAt: info.publishedAt as string,
+        assets: Object.fromEntries(assets.map(name => [name, digestOf(path.join(temp, name))])) };
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }
@@ -182,13 +241,28 @@ export function release(args: string[], base = desktop, invoke = run) {
 
   if (all) {
     const first = packages[0];
+    const evidence = {
+      version,
+      commit,
+      hashes: results.map((r) => r.sha),
+      payload: first.receipt.applicationPayloadDigest,
+    };
+    if (action !== 'readback' && first.receipt.publicKey.trim() !== trustedKey.trim())
+      throw Error('更新公钥与主线准入公钥不符');
+    if (action === 'attest') {
+      preflight(packages.slice(0, 2));
+      if (invoke('git', ['ls-remote', 'origin', 'refs/heads/main']) !== `${rest[3]}\trefs/heads/main`)
+        throw Error('main 基点已变化');
+      invoke('git', ['merge-base', '--is-ancestor', commit, 'refs/remotes/origin/dev']);
+      return admissionBody(evidence, rest[3], fs.readFileSync(0), trustedKey);
+    }
     const assets = packages.flatMap((p) => p.assets);
     if (new Set(assets).size !== assets.length) throw Error('安装包名称冲突');
     if (action === 'publish') {
-      const changes = fs.readFileSync(rest[3], 'utf8').trim();
-      if (!changes) throw Error('请提供版本说明');
+      const changes = releaseBody(fs.readFileSync(rest[3], 'utf8'));
       preflight(packages.slice(0, 2));
       for (const p of packages) p.verify(p.dir);
+      requireAdoption(invoke, evidence, rest[4], trustedKey);
       try {
         gh(
           'create',
@@ -208,8 +282,9 @@ export function release(args: string[], base = desktop, invoke = run) {
         throw Error('创建结果未知，请核对远端，勿重发：' + error);
       }
     }
+    let verified;
     try {
-      readback({
+      verified = readback({
         ...first,
         assets,
         verify(directory: string) {
@@ -220,6 +295,22 @@ export function release(args: string[], base = desktop, invoke = run) {
     } catch (error) {
       throw Error((action === 'publish' ? '已创建，' : '') + '三端回读失败：' + error);
     }
+    if (preserve) {
+      const inputs = first.receipt.inputs;
+      if (!verified || !Number.isFinite(Date.parse(verified.publishedAt)) ||
+          first.receipt.publicKey.trim() !== trustedKey.trim() || !inputs ||
+          packages.some(p => JSON.stringify(p.receipt.inputs) !== JSON.stringify(inputs))) {
+        console.warn('已回读；缺少一致的受信制包输入或公开时间，不触发目标完成。');
+      } else {
+        try {
+          preserve({schema: 'buildr.desktop-readback/v1', repo, version, tag:first.tag, commit, ...verified,
+            payload:evidence.payload, platforms:packages.map(p=>p.receipt.platform), inputs,
+            prerelease:true, draft:false, verified:true});
+        } catch (error) {
+          throw Error('已公开并回读；本地证据未确认，仅可补查 readback，勿重发：' + error);
+        }
+      }
+    }
     return result;
   }
 
@@ -228,8 +319,7 @@ export function release(args: string[], base = desktop, invoke = run) {
   const status = packages.map(() => '未发起');
   let count = packages.length;
   if (action === 'publish') {
-    const changes = fs.readFileSync(rest[arches.length], 'utf8').trim();
-    if (!changes) throw Error('请提供版本说明');
+    const changes = releaseBody(fs.readFileSync(rest[arches.length], 'utf8'));
     preflight(packages);
     count = 0;
     for (const pkg of packages) {

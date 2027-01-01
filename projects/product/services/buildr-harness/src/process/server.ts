@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import {GenerationWindow} from './generation-window.ts';
 import {agentRuntimeStatus} from '../interfaces/http/runtime-status.ts';
 import {HarnessWebEndpoint} from './web-endpoint.ts';
@@ -31,7 +32,7 @@ import { dispatchOperation, validateOperation } from './operations.ts';
 import { authorize, body, json, listen, request, privateToken, keepEventStreamAlive } from './transport.ts';
 import { claim, claimStorage, clearProcessRecord, controlRoot, readPrivate, writePrivate, readProcessRecord, readProcessInstances, writeProcessInstance, generationAlive, live, readLock } from './ownership.ts';
 import type { ProcessBootstrap, ProcessRecord } from './ownership.ts';
-import { ensureStableRuntimeNode, validateAgentRuntime, canRunParallel, runtimeSupportsHarnessWeb } from './runtime-unit.ts';
+import { ensureStableRuntimeNode, executionDigest, validateAgentRuntime, canRunParallel, runtimeSupportsHarnessWeb } from './runtime-unit.ts';
 import { launchAgentProcess } from './handoff.ts';
 import { launchDetachedProcess } from './detached-launch.ts';
 import { ConversationRepository } from '../persistence/conversation-repository.ts';
@@ -99,6 +100,9 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
       return;
     }
   }
+  // A web-only adoption keeps executing modules from the startup directory.
+  const loaded = options.runtime;
+  const loadedExecution = options.profileId === 'development' ? executionDigest(loaded) : undefined;
   const identity: AgentProcessIdentity = { contracts: AGENT_EXECUTION_CONTRACTS, capabilities: {directoryHost: 1,harnessWeb:1}, supportedContracts: {operations: [AGENT_EXECUTION_CONTRACTS.operations, HARNESS_EXECUTION_CONTRACTS.operations], host: [AGENT_EXECUTION_CONTRACTS.host, HARNESS_EXECUTION_CONTRACTS.host], lifecycle: [AGENT_EXECUTION_CONTRACTS.lifecycle]}, instanceId, generation: service.generation, profileId: options.profileId, dataRoot: path.resolve(options.dataRoot), pid: process.pid, runtime: options.runtime, parallelCompatibility: options.runtime.parallelCompatibility };
   const diagnostics=executionLog(path.join(options.dataRoot,'agent-service'),service.generation);
   const previous=readProcessRecord(options.dataRoot);
@@ -411,6 +415,13 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
       if(web.status().enabled&&!runtimeSupportsHarnessWeb(input.runtime,web.developmentEnabled()))throw new AgentServiceError('agent_web_runtime_incompatible','候选不兼容现有页面会话或开发网页，原网页和工作已保留。',409);
       const nextPending = input.runtime.digest === options.runtime.digest ? undefined : { runtime: input.runtime, state: 'waiting' as const };
       const observedPending = pending;
+      const observedRuntime = options.runtime;
+      const webOnly = nextPending && !pending && options.profileId === 'development' &&
+        !retiring && !parallelChild && canRunParallel(loaded,input.runtime) &&
+        runtimeSupportsHarnessWeb(input.runtime) &&
+        fs.existsSync(path.join(input.runtime.directory,'build/harness-web-dist/index.html')) &&
+        !path.relative(loaded.directory,loaded.entry).split(path.sep).includes('harness-web-dist') &&
+        loadedExecution === executionDigest(input.runtime);
       const started = performance.now();
       let waited = false, lockHolderPid: unknown, lockHolderThreadId: unknown, phase = 'storage-lock';
       const logRegistration = (event:string, code?:string) => diagnostics({
@@ -427,7 +438,7 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
             phase = 'revalidate-owner';
             throw new AgentServiceError('agent_process_switching','执行后台正在切换，尚未受理新更新。',503);
           }
-          if (pending !== observedPending) {
+          if (pending !== observedPending || options.runtime !== observedRuntime) {
             phase = 'revalidate-target';
             if (pending?.runtime.digest === input.runtime.digest) {
               if (waited) logRegistration('service-runtime-registration-resumed');
@@ -454,7 +465,33 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
             continue;
           }
           phase = 'persist-pending';
-          try { writePrivate(pendingFile,nextPending ?? {runtime:options.runtime,state:'adopted'}); }
+          try {
+            if (webOnly && !retiring && !pending && !parallelChild) {
+              // Revalidate after lock contention. Updates are synchronous until
+              // instance.json (the authoritative pointer) is committed.
+              if (waited) validateAgentRuntime(options.dataRoot,input.runtime);
+              const undo = web.switchStaticRoot(path.join(input.runtime.directory,'build/harness-web-dist'),input.runtime.digest);
+              if (undo) {
+                const previous = processRecord();
+                const oldPending = readPrivate<unknown>(pendingFile);
+                const next = {...previous,loadedDigest:loaded.digest,identity:{...identity,runtime:input.runtime}};
+                try {
+                  writePrivate(pendingFile,{runtime:input.runtime,state:'adopted'});
+                  writeProcessInstance(options.dataRoot,next);
+                  writePrivate(path.join(controlRoot(options.dataRoot),'instance.json'),next);
+                } catch (error) {
+                  undo();
+                  writeProcessInstance(options.dataRoot,previous);
+                  writePrivate(pendingFile,oldPending ?? {runtime:options.runtime,state:'adopted'});
+                  throw error;
+                }
+                identity.runtime = options.runtime = input.runtime;
+                json(res,200,status());
+                return;
+              }
+            }
+            writePrivate(pendingFile,nextPending ?? {runtime:options.runtime,state:'adopted'});
+          }
           finally { storage.release(); }
           pending = nextPending;
           if (waited) logRegistration('service-runtime-registration-resumed');
@@ -532,6 +569,9 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
         return;
       }
       if (route !== '/operations' || input.contract !== AGENT_EXECUTION_CONTRACTS.operations || typeof input.sourceId !== 'string' || typeof input.operation !== 'string' || !Array.isArray(input.args)) throw new AgentServiceError('agent_process_operation_invalid', '执行操作契约不匹配。');
+      if (input.operation === 'conversations.retireAssistant' &&
+          (caller?.caller.kind !== 'first-party-user' || caller.caller.product !== 'buildr-development' || input.sourceId !== 'buildr' || !accepting || retiring))
+        throw new AgentServiceError('agent_caller_operation_denied','仅当前开发工作台可以清理助手。',403);
       if (!caller) operationScopes(input.sourceId, input.operation, input.args);
       validateOperation(input.operation, input.args);
       const name: string = input.operation;
@@ -591,6 +631,7 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
       if (name === 'conversations.send' && await conversationBusy(input.args[0],input.args[1]) && !service.allowsReleasedContinuation(input.args[0],input.args[1],input.args[2])) throw new AgentServiceError('agent_conversation_busy','上一轮仍未释放，可以提交待发送内容。',409);
       if (name === 'conversations.send' && new PendingSendRepository(path.join(options.dataRoot,'agent-service')).read(input.args[0],input.args[1])) throw new AgentServiceError('agent_pending_conflict','已有待发送内容，请等待、修改或取消。',409);
       let result: any = await dispatchOperation(service, input.operation, input.args);
+      if (name==='conversations.retireAssistant' && result.committed) windows.retire(input.args[0]);
       if (name === 'connections.disconnect' || name === 'models.accounts.disconnect') {
         const revoke = name === 'connections.disconnect' ? {connectionId:input.args[0]} : {accountId:input.args[0]};
         const released=await Promise.allSettled(readProcessInstances(options.dataRoot).filter(record=>record.identity.instanceId!==instanceId&&!record.stopped&&live(record.identity.pid)).map(record=>request(record.origin,record.token,'/revoke',revoke)));
@@ -601,7 +642,7 @@ export async function startAgentExecutionServer(options: ProcessBootstrap & { se
     } finally { inflight--; }
   });
   abortStart = async () => { directoryGeneration.close(); await web.close(); await webConnection?.then(value=>value.disconnect()); await channel.close(); await service.close(); };
-  const processRecord = (): ProcessRecord => ({identity,origin:channel.origin,token:options.token,retiring,...(backendChange ? {backendChange} : {})});
+  const processRecord = (): ProcessRecord => ({identity,...(identity.runtime.digest!==loaded.digest && {loadedDigest:loaded.digest}),origin:channel.origin,token:options.token,retiring,...(backendChange ? {backendChange} : {})});
   writeProcessInstance(options.dataRoot, processRecord());
   writePrivate(path.join(controlRoot(options.dataRoot), 'instance.json'), processRecord());
   void web.resume().catch(()=>{});

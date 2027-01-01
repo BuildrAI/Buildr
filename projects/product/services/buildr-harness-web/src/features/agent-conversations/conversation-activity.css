@@ -116,36 +116,51 @@
 .ac-history-group-toggle:hover{background:#f0f5f2;border-radius:6px}
 .ac-history-group-toggle:focus-visible{outline:1px solid var(--soft-primary);outline-offset:-1px;border-radius:4px}
 .ac-history-group-toggle>.ac-history-group-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ac-history-group-toggle>small{font-size:var(--font-size-meta);font-weight:400;color:#98a69d}
+.ac-history-group-toggle>small{display:inline-flex;align-items:center;justify-content:center;min-width:12px;font-size:var(--font-size-meta);font-weight:400;font-variant-numeric:tabular-nums;color:#98a69d}
+.ac-history-group-toggle>small.is-loading{color:var(--soft-muted)}
+.ac-history-group-toggle>small>.anticon{font-size:var(--icon-size-small)}
+.ac-history-group-toggle>.ac-history-group-icon{flex:none;font-size:var(--icon-size-label,14px);color:var(--soft-muted)}
 .ac-history-group-toggle>:last-child{margin-left:auto}
 .ac-activity-status.is-send-failed{color:#9e3127}
 .ac-activity-status.is-send-failed>i{background:#c94034}
 .ac-send-reason{display:block;margin-top:4px;font-size:var(--font-size-meta);font-weight:400;color:var(--ant-color-text-secondary,#819087);white-space:normal;overflow-wrap:anywhere}
 
 .ac-history[hidden]{display:none!important}
-.ac-history-group h3.ac-workspace-group-actions{display:flex;align-items:center;gap:3px;margin-right:4px}
-.ac-workspace-group-actions>.ac-history-group-toggle{flex:1;min-width:0;padding-block:8px;padding-inline:6px}
+.ac-history-group h3.ac-workspace-group-actions{position:relative;display:flex;align-items:center;margin:0}
+.ac-workspace-group-actions>.ac-history-group-toggle{flex:1;min-width:0;min-height:32px;padding:0 58px 0 9px;gap:8px;border-radius:7px}
 .ac-workspace-group-actions>.ac-history-group-toggle>small{margin-left:0}
-.ac-workspace-group-actions>.ac-history-group-toggle>.anticon{font-size:var(--icon-size-tiny);color:var(--soft-muted)}
-.ac-workspace-group-actions>.ant-btn{flex:none;width:32px;height:30px;color:var(--soft-muted)}
+.ac-workspace-group-actions>.ac-history-group-toggle>.ac-history-group-chevron{position:absolute;inset-inline-end:9px;margin-left:0;font-size:var(--icon-size-small);color:var(--soft-muted)}
+.ac-workspace-group-actions>.ant-btn{position:absolute;inset-inline-end:30px;z-index:1;flex:none;width:26px;height:26px;padding:0;color:var(--soft-muted)}
 .ac-workspace-group-actions>.ant-btn:hover{background:#edf4f0;color:var(--soft-primary)}
 
 .ac-conversation-child-row::before{content:"";position:absolute;inset-block:0;inset-inline-start:0;border-inline-start:2px solid color-mix(in srgb,var(--soft-primary,#397d74) 25%,transparent);pointer-events:none}
-.ac-history-items:not([hidden]){display:contents}
+.ac-history-items{display:contents}
 .ac-history-groups-heading.ac-history-heading{position:relative;justify-content:flex-start;gap:4px;margin-top:0}
 .ac-history-heading>.ant-btn{position:relative}
 .ac-history-search-icon.anticon{width:var(--icon-size-regular);height:var(--icon-size-regular);justify-content:center;font-size:var(--icon-size-label)}
 .ac-history-archive{margin-inline-start:auto}
 .ac-history-body[data-split]{overflow:hidden}
-.ac-history-body[data-split=closed]{padding-bottom:12px}
-.ac-history-body[data-split] .ac-history-heading{flex:none;margin-top:auto;border-top:1px solid var(--soft-border,#ddd);padding-block:3px;padding-inline-end:24px;gap:1px}
+.ac-history-body[data-split] .ac-history-heading{flex:none;margin-top:0;border-top:0;padding-block:0;padding-inline-end:24px;gap:1px}
 .ac-history-body[data-split] .ac-history-search-icon{transform:translateY(1.5px)}
 .ac-history-body[data-split] .ac-history-archive{font-size:var(--font-size-secondary)}
 .ac-history-toggle{display:flex;align-items:center;padding:6px 4px;border:0;background:none;color:var(--soft-ink);font:inherit;font-size:var(--font-size-reading,16px);font-weight:600;cursor:pointer}
 /* Keep the blank part of the heading clickable behind its independent actions. */
 .ac-history-toggle::before{content:"";position:absolute;inset:0}
-/* Preserve the disclosure hit height after tightening the heading padding. */
-.ac-history-body[data-split] .ac-history-toggle::before{inset-block:-2px}
 .ac-history-toggle .anticon{position:absolute;inset-inline-end:4px;font-size:var(--font-size-meta);color:var(--soft-muted)}
-.ac-history-body[data-split=open] .ac-history-items{display:flex;flex-direction:column;gap:10px;min-height:0;flex:1;overflow:auto}
+.ac-history-body[data-split] .ac-history-items{display:flex;flex-direction:column;gap:2px;min-height:0;flex:1 1 0px;overflow:auto}
 .ac-history-items>.ac-history-group{flex:none}
+.ac-history-body[data-split] .ac-history-group{margin-bottom:0;padding-block:0;border-top:0}
+.ac-history-body[data-split] .ac-history-group+.ac-history-group{border-top:0;padding-top:0}
+.ac-history-body[data-split] .ac-history-group>h3.ac-workspace-group-actions{margin-bottom:0}
+.ac-history-body[data-split] .ac-workspace-group-actions>.ac-history-group-toggle{padding-block:0}
+.ac-history-body[data-split] .ac-workspace-group-actions>.ant-btn{width:26px;height:26px}
+.ac-history-body[data-split=closed] .ac-history-items { flex-grow: 0; visibility: hidden; opacity: 0; }
+.ac-history-toggle[aria-expanded=true] .anticon { transform: rotate(90deg); }
+.ac-history-heading:has(.ac-history-toggle:is(:hover, :focus-visible)) { background: color-mix(in srgb, var(--soft-ink) 5%, transparent); }
+.ac-history-heading:has(.ac-history-toggle:active) { background: color-mix(in srgb, var(--soft-ink) 9%, transparent); }
+.ac-history-heading .ac-history-archive[aria-pressed=true] { color: var(--soft-primary); background: var(--soft-primary-bg, #eaf5ef); }
+@media (prefers-reduced-motion: no-preference) {
+  .ac-history-body[data-split] .ac-history-heading { transition: background-color 120ms ease; }
+  .ac-history-toggle .anticon { transition: transform 180ms ease; }
+  .ac-history-body[data-split] .ac-history-items { transition: flex-grow 180ms ease, opacity 150ms ease, visibility 180ms; }
+}

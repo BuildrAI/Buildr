@@ -1,7 +1,7 @@
 import {confirmDelivery,uploadOnce} from './delivery.ts';
 import {safeRead,transient} from '../../../network.ts';
 import type { AgentModelGatewayQuotaModelGatewayQuota } from '../../../../build/generated/agent-service-http-dto';
-import type { HarnessSystemPromptSystemPrompt, HarnessSystemPromptInputSystemPromptInput } from '../../../../build/generated/agent-service-http-dto';
+import type { CuaComputerRelease, CuaInstallComputerInstall, ComputerComputer, ComputerInputComputerInput, HarnessSystemPromptSystemPrompt, HarnessSystemPromptInputSystemPromptInput } from '../../../../build/generated/agent-service-http-dto';
 import { timeAttachmentStage } from './attachment-timing.ts';
 import { conversationStopAllObservedScope, stopConversationWithRecovery, stopAllWithRecovery } from '../conversation-stop.ts';
 import type { AgentConversationHistoryPageHistoryPage, AgentParticipationParticipation, AgentParticipationSummaryParticipationSummary, AgentParticipationSummaryQueryParticipationSummaryQuery } from '../../../../build/generated/agent-service-http-dto';
@@ -111,10 +111,20 @@ export function createAgentConversationsClient(client: ApiClient, session: Sessi
     addCustomModelAccount(input:CustomProviderConfigInput) {return changeModels<ModelAccount>(appPath+'/model-accounts',post({provider:'custom',custom:input}));},
     configureCustomModelAccount(account:ModelAccount,input:CustomProviderConfigInput&{prepareLocalGateway?:boolean}) {return changeModels<ModelAccount>(appPath+'/model-accounts/'+encodeURIComponent(account.id)+'/custom',post({expectedRevision:account.revision,...input}));},
     discoverCustomModels(input:CustomDiscoveryInput,signal?:AbortSignal) {return request<CustomDiscoveryResult>(appPath+'/model-custom/discovery',{...post(input),signal});},
+    testCustomModels(input:CustomDiscoveryInput,signal?:AbortSignal) {return request<{status:'ok'|'no-catalog'|'auth-failed'|'unreachable';models:Array<{id:string;label?:string}>;observedAt?:string;incomplete?:boolean;diagnostic?:string}>(appPath+'/model-custom/test',{...post(input),signal});},
+    probeMagpie(url?:string,signal?:AbortSignal) {return request<{state:'not-installed'|'installed-stopped'|'running-no-upstream'|'running-models'|'wrong-service'|'unreachable';url?:string;version?:string;managed:boolean;installed:boolean;modelCount:number;diagnostic?:string}>(appPath+'/model-magpie/probe',{...post(url?{url}:{}),signal});},
+    magpiePrepareStatus(signal?:AbortSignal) {return request<{phase:'idle'|'checking'|'downloading'|'verifying'|'starting'|'ready'|'failed';downloadedBytes:number;totalBytes:number|null;percent:number|null;message:string;errorCode?:string;updatedAt:string}>(appPath+'/model-magpie/prepare-status',{signal});},
+    modelDefaults(signal?:AbortSignal) {return request<{defaultModel:{modelAccountId:string;modelAccountIdentity:string;model:string;connectionId?:string;executorOverride?:boolean}|null;executorPreferences:Record<string,string>}>(appPath+'/model-defaults',{signal});},
+    saveModelDefaults(defaultModel:{modelAccountId:string;modelAccountIdentity:string;model:string;connectionId?:string;executorOverride?:boolean}|null) {return request<{defaultModel:{modelAccountId:string;modelAccountIdentity:string;model:string;connectionId?:string;executorOverride?:boolean}|null;executorPreferences:Record<string,string>}>(appPath+'/model-defaults',{method:'PUT',body:JSON.stringify({defaultModel})});},
+    setModelExecutorPreference(account:ModelAccount,connectionId:string|null) {return changeModels<ModelAccount>(appPath+'/model-accounts/'+encodeURIComponent(account.id)+'/executor-preference',post({expectedRevision:account.revision,connectionId}));},
+    checkComputer() { return request<CuaComputerRelease>(appPath+'/computer/check',post({})); },
+    installComputer(input:CuaInstallComputerInstall) { return request<ComputerComputer>(appPath+'/computer/install',post(input)); },
+    readComputer() { return request<ComputerComputer>(appPath+'/computer'); },
+    saveComputer(input:ComputerInputComputerInput) { return request<ComputerComputer>(appPath+'/computer',post(input)); },
     readSystemPrompt() { return request<HarnessSystemPromptSystemPrompt>(appPath+'/system-prompt'); },
     saveSystemPrompt(input:HarnessSystemPromptInputSystemPromptInput) { return request<HarnessSystemPromptSystemPrompt>(appPath+'/system-prompt',post(input)); },
     modelSourceEnabled(account:ModelAccount,sourceEnabled:boolean) {return changeModels<ModelAccount>(appPath+'/model-accounts/'+account.id+'/preferences',post({expectedRevision:account.revision,sourceEnabled}));},
-    modelPreferences(account:ModelAccount,models:Array<{id:string;enabled?:boolean;contextWindow?:number|null}>) {return changeModels<ModelAccount>(appPath+'/model-accounts/'+account.id+'/preferences',post({expectedRevision:account.revision,models}));},
+    modelPreferences(account:ModelAccount,models:Array<{id:string;enabled?:boolean;contextWindow?:number|null;preferredExecutor?:string|null}>) {return changeModels<ModelAccount>(appPath+'/model-accounts/'+account.id+'/preferences',post({expectedRevision:account.revision,models}));},
     configureModelAccount(account:ModelAccount,apiKey:string) {return changeModels<ModelAccount>(appPath+'/model-accounts/'+account.id+'/api-key',post({expectedRevision:account.revision,apiKey}));},
     modelAccountAction(account:ModelAccount,action:'check'|'disconnect'|'login-attempts') {return changeModels<ModelAccount>(appPath+'/model-accounts/'+account.id+'/'+action,post({expectedRevision:account.revision}));},
     deleteModelAccount(account:ModelAccount) {return changeModels<{accounts:ModelAccount[];providers:ModelProviderView[]}>(appPath+'/model-accounts/'+encodeURIComponent(account.id),{method:'DELETE',body:JSON.stringify({expectedRevision:account.revision})});},

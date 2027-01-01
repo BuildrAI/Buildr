@@ -248,3 +248,41 @@ test('generation distinguishes exhausted quota, throttling, access and unavailab
   assert.equal(generationFailure(503, null).code, 'model_service_unavailable');
   assert.doesNotMatch(generationFailure(400, 'private').message, /额度|private/);
 });
+
+import { codexLimit } from '../../src/model-access/providers/codex.ts';
+import { restrictedRecovery } from '../../src/model-access/restricted-recovery.ts';
+
+test('429 仅接受明确维度，长退避不抢跑，未知结果与取消不重发', async () => {
+  for (const [headers, cause] of [
+    [{'x-ratelimit-remaining-tokens':'0'}, 'tokens'],
+    [{'x-ratelimit-remaining-requests':'0'}, 'requests'],
+    [{}, 'unknown'],
+  ] as const) {
+    const recover = restrictedRecovery();
+    let calls = 0;
+    const result = await recover('a',new AbortController().signal, async () => {
+      calls++;
+      return codexLimit(new Response(null,{status:429,headers:{...headers,'retry-after':'90'}}));
+    }, (...args)=>assert.deepEqual(args,[cause,1,90000,false,1,90000]));
+    assert.equal(result.status,429);
+    assert.equal(calls,1);
+    await assert.rejects(recover('b',new AbortController().signal,async()=>{throw Error('unknown');},()=>assert.fail()), /unknown/);
+  }
+  const controller = new AbortController();
+  let calls = 0;
+  await assert.rejects(restrictedRecovery()('a', controller.signal, async()=>{
+    calls++;
+    return codexLimit(Response.json({error:{type:'concurrency_limit_exceeded'}},{status:429}));
+  },(cause)=>{assert.equal(cause,'concurrency');controller.abort();}),{name:'AbortError'});
+  assert.equal(calls,1);
+});
+
+test('取消 429 诊断读取立即释放未结束的响应体，不触发重试', {timeout: 2000}, async () => {
+  const controller = new AbortController();
+  let cancelled = false;
+  const pending = codexLimit(new Response(new ReadableStream({cancel(){cancelled=true;}}),
+    {status:429}),controller.signal);
+  controller.abort();
+  await assert.rejects(pending,{name:'AbortError'});
+  assert.equal(cancelled,true);
+});

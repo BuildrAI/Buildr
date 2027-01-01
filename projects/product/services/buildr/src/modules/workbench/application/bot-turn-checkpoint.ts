@@ -75,4 +75,4 @@ export function checkpointTurn(
     },
   };
 }
-export class Handoff extends Error {}
+export class Handoff extends Error { override name = 'Handoff'; }

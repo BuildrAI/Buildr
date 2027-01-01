@@ -1,7 +1,7 @@
 import type { AgentConversationsClient } from './api/agent-conversations-api.ts';
 import { firstConversationSubmissions, type FirstSubmission } from './conversation-first-submission.ts';
 import { supportsConversationPermission, type ConversationChoice, type PermissionMode } from './conversation-options.ts';
-import { preferredConversationChoice, rememberedConversationPermission, type ConversationModelPreference, type ConversationModulePreference } from './conversation-preferences.ts';
+import { preferredConversationChoice, readModelDefault, resolveSharedDefaultChoice, rememberedConversationPermission, type ConversationModelPreference, type ConversationModulePreference } from './conversation-preferences.ts';
 import type { CatalogModel, ConnectionView, ConversationView } from './types.ts';
 
 export type ConversationProductActionSelection = {
@@ -38,7 +38,9 @@ export function conversationProductActionSelection(
   catalog: CatalogModel[],
 ): ConversationProductActionSelection | null {
   const available = connections.filter(connection => connection.enabled && connection.status === 'ready');
-  const choice = preferredConversationChoice(modulePreference, modelPreference, available, catalog);
+  const sharedDefault = readModelDefault();
+  const preferred = sharedDefault ? resolveSharedDefaultChoice(sharedDefault, available, catalog) : undefined;
+  const choice = preferred?.model ? preferred : preferredConversationChoice(modulePreference, modelPreference, available, catalog);
   const connection = available.find(item => item.id === choice?.connectionId);
   if (!choice?.model || !connection) return null;
   const permissionMode = rememberedConversationPermission(modulePreference, workspaceId);

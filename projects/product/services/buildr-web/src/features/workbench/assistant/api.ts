@@ -1,4 +1,4 @@
-import { operationLedger } from './operations';
+import { operationLedger, type Receipt } from './operations';
 import { snapshotFile } from './draft';
 import { interrupted, trace } from './recovery';
 import { api } from '../../../api';
@@ -6,11 +6,16 @@ import type { HarnessRequest } from '../../../../../buildr-harness-web/src/conve
 import type { WorkTask } from '../pages/DevelopmentWorkbenchPage';
 
 export type Reading = {title:string;path?:string;after?:string;dense?:boolean;markdown?:string};
+export type Decision = {id:string; title:string; request:Job['requests'][number];
+  status:'pending'|'unknown'|'expired'|'answered'; answer?:unknown; answeredAt?:string};
 export type Message = {
+  decision?: Decision;
+  planIds?: string[];
   visible?: boolean;
   userQuestion?: 'decision' | 'clarification';
   confirmation?: boolean;
   noticeSummary?: string;
+  reviewRun?: string;
   readings?: Reading[];
   goalTitle?: string;
   goalReference?: { id: string; revision?: number; title?: string };
@@ -18,6 +23,7 @@ export type Message = {
   attachments?: { name: string; mimeType: string; size?: number }[];
   executionQuote?: string;
   processing?: boolean;
+  answered?: boolean;
   quote?: string;
   quoteId?: string;
   discussionHandoff?: {
@@ -34,7 +40,36 @@ export type Message = {
   fileName?: string;
 };
 export type Binding = { scope: string; conversation: string; waiting: boolean };
+export type ReviewResumeWatch =
+  | { kind: 'signal'; scope: string; key: string }
+  | { kind: 'desktop-ready'; generation: string }
+  | { kind: 'goal-revision'; goalId: string; baselineRevision: number }
+  | { kind: 'progression-revision'; scope: string; baselineRevision: number }
+  | { kind: 'peer-receipt'; taskId: string; baselineRun?: string }
+  | { kind: 'formal-task-verification'; workspaceId: string; taskId: string; baselineDigest?: string };
+
+export type ReviewResumeCondition = {
+  kind: 'new-evidence' | 'goal-change' | 'progression-change' | 'external-condition' | 'desktop-ready';
+  summary: string;
+  watches?: ReviewResumeWatch[];
+};
+
+export type ReviewBlockedOutcome = {
+  assignmentOnly?: boolean;
+  kind: 'verification' | 'decision' | 'external' | 'blocked';
+  run: string;
+  at: number;
+  summary: string;
+  missingRequired?: string[];
+  resumeCondition?: ReviewResumeCondition;
+};
+
 export type Job = {
+  assignmentSettled?: boolean;
+  openQuestions?: Decision[];
+  requestedModel?: {name:string; source?:string};
+  verificationModel?: string;
+  modelEvidence?: {run:string; actual?:string; account?:string; connection?:string; matches?:boolean};
   sources?: string[];
   revision?: string;
   discussion?: { source?: string; handedOff?: string };
@@ -54,7 +89,17 @@ export type Job = {
   links: { workspaceId: string; taskId: string }[];
   paused?: boolean;
   reviewInterrupted?: boolean;
+  reviewAlert?: string;
+  reviewFailure?: 'timeout' | 'cancelled' | 'connection' | 'unconfirmed';
   canRecheck?: boolean;
+  deliveryReviewRevision?: number;
+  replyRecovery?: 'match' | 'write';
+  replyIssue?: string;
+  recheckRevision?: number;
+  reviewBlockedRun?: string;
+  reviewBlocked?: ReviewBlockedOutcome;
+  run?: string;
+  reviewIssue?: {message?: string; reason: string};
   executionCompleted?: boolean;
   summaryMessage?: string;
   cancelled?: boolean;
@@ -68,8 +113,7 @@ export type Job = {
   stopping?: string;
   result?: string;
   idleReview?: boolean;
-  delivery?: 'idle' | 'keep';
-  idleSince?: number;
+  delivery?: 'ready' | 'idle' | 'keep';
 };
 export type State = {
   activityRevision?: string;
@@ -80,9 +124,13 @@ export type State = {
   pending: number;
   issue?: string;
 };
+type DeliveryFact = { at: string; version: string; method: string; keep?: boolean };
 export type Goal = WorkTask & {
+  deliveryFact?: DeliveryFact;
+  deliveryPlan?: { gap?: string; spaces: {scope: string; platforms: string[]; remaining: string[]}[];
+    tasks: {workspaceId: string; taskId: string; commits: {hash: string}[]}[] };
   goalChanges?: Array<{ revision: number; at: string; description?: {before: string; after: string};
-    delivery?: 'idle' | 'keep'; stage?: WorkTask['status']; outcome?: string; attention?: WorkTask['attention']; response?: string }>;
+    deliveryFact?: DeliveryFact; delivery?: 'ready' | 'idle' | 'keep'; stage?: WorkTask['status']; outcome?: string; attention?: WorkTask['attention']; response?: string }>;
 };
 export type Workspace = { id: string; name: string };
 export type Combo = { model: string; identity: string; serviceTier?: string; connection?: string; effort?: string; decisionEffort?: string };
@@ -138,8 +186,10 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
       throw error;
     }
   }
-  const reconcileOperations = (signal: AbortSignal) => operations.reconcile(signal, (id, bounded) =>
-    get('assistant/operation-receipt?id=' + id, bounded));
+  const reconcileOperations = (signal: AbortSignal) => operations.reconcile(signal, (id, bounded, handoff) =>
+    handoff ? api(instanceRoute('assistant/reconcile-handoff'), {
+      method: 'POST', body: JSON.stringify({id}), signal: bounded,
+    }) as Promise<Receipt> : get<Receipt>('assistant/operation-receipt?id=' + id, bounded));
   async function received(id: string) {
     const result = await get<{ id: string; accepted: boolean }>(
       'assistant/receipt?id=' + encodeURIComponent(id),
@@ -180,18 +230,40 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
     if (result?.id !== id) throw Error('附件回执不匹配，请核对后再发送。');
   }
 
-  return { ...scope, get, post, reconcileOperations, operations, received, sendMessage, uploadAttachment };
+  async function turnModel(body: unknown) {
+    const result = await api(instanceRoute('assistant/turn-model'), { method: 'POST', body:JSON.stringify(body) }) as {
+      model?:string; modelAccountId:string; modelAccountIdentity:string; connectionId:string; serviceTier?:string; reasoningEffort?:string;
+    };
+    return result.model ? {...result, model:result.model} : undefined;
+  }
+  return { ...scope, get, post, turnModel, reconcileOperations, operations, received, sendMessage, uploadAttachment };
 }
 export const problem = (e: unknown) => (e instanceof Error ? e.message : '请求未成功，请刷新后核对。');
+export function blockedReviewLabel(job: Pick<Job, 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewIssue'>) {
+  if (job.reviewInterrupted) return '核对中断';
+  if (job.reviewIssue) return '等待核对';
+  const reviewed = job.reviewBlocked ?? (job.executionCompleted && job.run && job.reviewBlockedRun === job.run ? { kind: 'blocked' as const } : undefined);
+  if (job.reviewBlocked?.resumeCondition?.kind === 'desktop-ready') return '等待新版桌面端';
+  if (reviewed) {
+    switch (reviewed.kind) {
+      case 'decision': return '已核对 · 待决定';
+      case 'verification': return '已核对 · 待补充验证';
+      case 'external': return '已核对 · 待外部条件';
+      default: return '已核对受阻';
+    }
+  }
+  return job.executionCompleted ? '原执行已完成 · 等待核对' : '需核对';
+}
 export const phase = (job: Job) =>
   job.archived
     ? '已归档'
+    : job.discussion?.handedOff ? '已交办'
     : job.stopping
       ? '停止待确认'
       : job.paused
         ? '已暂停跟进'
         : job.discussion && (job.phase === 'restored' || job.phase === 'running')
-          ? job.discussion.handedOff ? '已交办' : job.phase === 'running' ? '讨论中' : '可继续讨论'
+          ? job.phase === 'running' ? '讨论中' : '可继续讨论'
           : (
             {
               restored: '等待新要求',
@@ -200,9 +272,9 @@ export const phase = (job: Job) =>
               running: '执行中',
               waiting: '等待处理',
               checking: '核对中',
-              blocked: job.reviewInterrupted ? '待重新复核' : job.executionCompleted ? '原执行已完成 · 后续需核对' : '需核对',
+              blocked: blockedReviewLabel(job),
               unknown: '送达待核对',
-              delivered: '已交付',
+              delivered: job.assignmentSettled ? '本项已核对' : job.delivery === 'ready' ? '待交付' : '已交付',
               cancelled: '已取消',
             } as Record<string, string>
           )[job.phase];

@@ -77,10 +77,6 @@ export function createWorkspaceHttpContribution(application: any) {
         authorizeWrite();
         return respond('workspace.registry.remove', application.removeRegisteredWorkspace({ ...validateRequest('workspace.registry.remove', await readJsonBody()), workspaceId: removeMatch[1] }));
       }
-      if (request.method === 'POST' && pathname === '/api/v1/prompts/workspace-create') {
-        authorizeWrite();
-        return ok(application.generateWorkspaceCreatePrompt(await readJsonBody()));
-      }
       return null;
     },
     async handle({ request, suffix, searchParams, root, authorizeWrite, readJsonBody, respond: response }: any) {

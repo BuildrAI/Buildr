@@ -5,6 +5,7 @@ export type FileRef = Omit<Attachment, 'file'>;
 export type Attempt = { key: string; id: string; snapshot: string; keepMissing?: boolean };
 export type Draft = {
   workspace?: string;
+  pendingDiscussionGoal?: string;
   text: string;
   files: FileRef[];
   unavailable?: FileRef[];
@@ -34,7 +35,8 @@ export function readDraft(profile: string, kind: keyof typeof keys = 'chat'): Dr
 }
 export function saveDraft(profile: string, value: Draft, kind: keyof typeof keys = 'chat') {
   try {
-    if (value.text || value.files.length || value.unavailable?.length || value.attempt) sessionStorage.setItem(keys[kind] + profile, JSON.stringify(value));
+    if ([...retired].some(suffix=>profile.endsWith(suffix))) return false;
+    if (value.text || value.files.length || value.unavailable?.length || value.attempt || (kind === 'discussion' && value.reply)) sessionStorage.setItem(keys[kind] + profile, JSON.stringify(value));
     else sessionStorage.removeItem(keys[kind] + profile);
     return true;
   } catch {
@@ -52,6 +54,7 @@ export async function changeFiles(add: Attachment[], remove: string[], suffix = 
     id, bytes: await file.arrayBuffer(), name: file.name, type: file.type, lastModified: file.lastModified,
   })));
   const tx = await start('readwrite');
+  if (retired.has(suffix)) throw Error('助手已删除。');
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error);
@@ -130,4 +133,16 @@ export async function restoreFiles(refs: FileRef[], load = readFiles, suffix = '
     }
   }
   return {available: refs.flatMap(ref => recovered.get(ref.id) ?? []), missing, transient};
+}
+
+const retired = new Set<string>();
+export async function clearDraftFiles(suffix:string) {
+  if (!suffix) throw Error('缺少助手身份。');
+  retired.add(suffix);
+  const tx = await start('readwrite');
+  return new Promise<void>((resolve,reject)=>{
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    tx.objectStore('files').delete(IDBKeyRange.bound(suffix,suffix+'\uffff'));
+  });
 }

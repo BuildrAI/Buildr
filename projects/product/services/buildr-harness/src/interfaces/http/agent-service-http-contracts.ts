@@ -8,7 +8,11 @@ const base = '/api/v1/app/agent-service';
 const workspace = '/api/v1/workspaces/:workspaceId/agent-conversations';
 const operation = (id: string, method: string, path: string, input: keyof typeof AGENT_SERVICE_HTTP_SCHEMAS, output: keyof typeof AGENT_SERVICE_HTTP_SCHEMAS, responseKind = 'json') => ({ id: `agent-service.${id}`, owner: 'agent-service', method, path, disposition: responseKind === 'json' ? 'migrated-json' : responseKind === 'binary' ? 'migrated-binary' : 'migrated-stream', responseKind, requestSchemaId: AGENT_SERVICE_HTTP_SCHEMAS[input].$id, successSchemaId: responseKind === 'binary' ? null : AGENT_SERVICE_HTTP_SCHEMAS[output].$id, errorSchemaId: 'https://schemas.buildr.ai/http/local-app/error/response/v1' });
 export const AGENT_SERVICE_HTTP_OPERATIONS = [
+  operation('computer-check','POST',`${base}/computer/check`,'empty','computerRelease'),
+  operation('computer-install','POST',`${base}/computer/install`,'computerInstall','computer'),
+  operation('computer','GET',`${base}/computer`,'empty','computer'),
   operation('system-prompt','GET',`${base}/system-prompt`,'empty','systemPrompt'),
+  operation('save-computer','POST',`${base}/computer`,'computerInput','computer'),
   operation('save-system-prompt','POST',`${base}/system-prompt`,'systemPromptInput','systemPrompt'),
   operation('participation','GET',`${workspace}/:conversationId/participation`,'participationQuery','participation'),
   operation('participation-summary','GET',`${workspace}/participation-summary`,'participationSummaryQuery','participationSummary'),
@@ -22,9 +26,15 @@ export const AGENT_SERVICE_HTTP_OPERATIONS = [
   operation('model-account', 'GET', `${base}/model-accounts/:accountId`, 'empty', 'modelAccount'),
   operation('model-catalog', 'GET', `${base}/model-catalog`, 'empty', 'modelCatalog'),
   operation('model-preferences','POST',`${base}/model-accounts/:accountId/preferences`,'modelPreferences','modelAccount'),
+  operation('model-executor-preference','POST',`${base}/model-accounts/:accountId/executor-preference`,'modelExecutorPreference','modelAccount'),
+  operation('model-defaults','GET',`${base}/model-defaults`,'empty','modelDefaults'),
+  operation('save-model-defaults','PUT',`${base}/model-defaults`,'modelDefaultsInput','modelDefaults'),
   operation('configure-model-account','POST',`${base}/model-accounts/:accountId/api-key`,'modelApiKey','modelAccount'),
   operation('configure-model-custom','POST',`${base}/model-accounts/:accountId/custom`,'modelCustomConfigure','modelAccount'),
   operation('discover-model-custom','POST',`${base}/model-custom/discovery`,'modelCustomDiscovery','modelCustomDiscoveryResult'),
+  operation('test-model-custom','POST',`${base}/model-custom/test`,'modelCustomDiscovery','modelCustomTestResult'),
+  operation('probe-model-magpie','POST',`${base}/model-magpie/probe`,'modelMagpieProbeInput','modelMagpieProbeResult'),
+  operation('model-magpie-prepare-status','GET',`${base}/model-magpie/prepare-status`,'empty','modelMagpiePrepareStatus'),
   operation('check-model-account', 'POST', `${base}/model-accounts/:accountId/check`, 'revision', 'modelAccount'),
   operation('disconnect-model-account', 'POST', `${base}/model-accounts/:accountId/disconnect`, 'revision', 'modelAccount'),
   operation('delete-model-account', 'DELETE', `${base}/model-accounts/:accountId`, 'revision', 'modelAccounts'),

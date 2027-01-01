@@ -15,7 +15,7 @@ import '../workbench.css';
 import '../../service-runtime/service-runtime.css';
 
 export function WorkbenchPage() {
-  const { workspaceId, setBreadcrumbParts, workspace, openAgentAction } = useAppShell();
+  const { workspaceId, setBreadcrumbParts, workspace } = useAppShell();
   const [params, setParams] = useSearchParams(), location = useLocation(), navigate = useNavigate();
   const project = params.get('project') || '';
   const { data, loading, error, refresh } = useWorkbench(workspaceId, project);
@@ -76,7 +76,7 @@ export function WorkbenchPage() {
           <section id="workbench-active">
             <div className="workbench-section-heading"><h2>继续推进 <span className="workbench-count">{data.active.total}</span></h2><Link className="workbench-link" to={href('/tasks' + (project ? '?project=' + encodeURIComponent(project) : ''))}>全部任务 <ArrowRightOutlined /></Link></div>
             {data.active.diagnostic ? <Alert type="warning" message={data.active.diagnostic.message} /> : null}
-            {data.active.items.length ? <div className="workbench-task-list">{data.active.items.map(item => <WorkbenchTaskRow key={item.task.record.taskId} item={item} projectNames={projectNames} compact onError={setActionError} />)}</div> : !data.active.diagnostic ? <div className="workbench-empty-inline"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有进行中的工作" /><Button onClick={() => openAgentAction('start', project ? { projectCode: project } : {})}>提出新目标</Button></div> : null}
+            {data.active.items.length ? <div className="workbench-task-list">{data.active.items.map(item => <WorkbenchTaskRow key={item.task.record.taskId} item={item} projectNames={projectNames} compact onError={setActionError} />)}</div> : !data.active.diagnostic ? <div className="workbench-empty-inline"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有进行中的工作" /></div> : null}
             {data.active.hasMore ? <Link className="workbench-link workbench-more" to={href('/tasks?status=active' + (project ? '&project=' + encodeURIComponent(project) : ''))}>查看全部进行中的工作 <ArrowRightOutlined /></Link> : null}
             <div className="workbench-upnext" id="workbench-planned">
               <div className="workbench-section-heading"><h3>接下来准备做</h3><Link className="workbench-link" to={href('/tasks?status=todo' + (project ? '&project=' + encodeURIComponent(project) : ''))}>查看待办 <ArrowRightOutlined /></Link></div>

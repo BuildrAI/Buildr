@@ -299,3 +299,40 @@ test('projected related reads never parse canonical history for empty children o
  const parse=JSON.parse;JSON.parse=((value:string,...args:any[])=>{if(value.includes('x'.repeat(1024)))throw new Error('full history parsed');return parse(value,...args);}) as typeof JSON.parse;
  try{assert.deepEqual(repo.listConversations('ws',{parentConversationId:'none',limit:10}),[]);assert.equal(repo.listConversations('ws',{parentConversationId:'parent',limit:10})[0].view.id,'child');assert.equal(repo.listConversations('ws',{taskId:'task',limit:10})[0].view.id,'child');}finally{JSON.parse=parse;}
 });
+
+test('助手删除按跨空间首发草稿反查，阻止在途和迟到写入，保留普通与共享会话',t=>{
+  const repo=fixture(t), owner=crypto.randomUUID(), root=path.dirname(repo.filename);
+  const records=Array.from({length:4},(_,i)=>{
+    const r=record(crypto.randomUUID());
+    r.view.workspaceId=crypto.randomUUID();r.view.assistantManaged=i!==2;r.view.hidden=true;r.view.archived=true;
+    r.initialDraft={id:crypto.randomUUID(),requestId:crypto.randomUUID(),digest:'test'};
+    r.view.entries=[{id:'e',sequence:1,kind:'message',role:'user',text:'private',createdAt:'now'}];
+    if(!i) r.view.retainedRuns=[run('running')];
+    repo.saveConversation(r);repo.rebuildReadModel(r.view.id);return r;
+  });
+  const [first,second,normal,shared]=records;
+  const input={jobs:records.map(r=>({id:r.initialDraft!.id,scope:r.view.workspaceId})),shared:[shared.view.id]};
+  const preview=()=>repo.retireAssistant(owner,input,false);
+  const remove=(expected:string)=>repo.retireAssistant(owner,{...input,expected},false);
+  const busy=preview();assert.equal(busy.active,1);assert.throws(()=>remove(busy.revision));
+  first.view.retainedRuns=[];first.view.revision='r2';repo.saveConversation(first,'r1');
+  assert.throws(()=>remove(busy.revision));
+  const dir=path.join(root,'attachments',first.view.id);fs.mkdirSync(dir,{recursive:true});
+  fs.writeFileSync(path.join(dir,crypto.randomUUID()),'only copy');
+  const pending=new DatabaseSync(path.join(root,'pending-sends.sqlite'));
+  t.after(()=>pending.close());
+  pending.exec('CREATE TABLE submissions(conversation_id TEXT,state TEXT)');
+  pending.prepare('INSERT INTO submissions VALUES(?,?)').run(first.view.id,'failed');
+  const confirmed=preview();assert.equal(confirmed.active,0);assert.equal(confirmed.retained,2);
+  assert.deepEqual(remove(confirmed.revision).ids.sort(),[first.view.id,second.view.id].sort());
+  assert.equal(fs.existsSync(dir),false);
+  for(const r of [first,second]) {
+    assert.equal(repo.readConversation(r.view.id),undefined);assert.equal(repo.readPage(r.view.id),undefined);
+    assert.throws(()=>repo.saveConversation(r));
+  }
+  for(const r of [normal,shared])assert.equal(repo.readConversation(r.view.id)?.view.entries[0]?.text,'private');
+  assert.equal(pending.prepare('SELECT count(*) n FROM submissions').get()!.n,0);
+  assert.throws(()=>pending.prepare('INSERT INTO submissions VALUES(?,?)').run(first.view.id,'waiting'));
+  shared.view.revision='r2';repo.saveConversation(shared,'r1');
+  assert.equal(preview().committed,true);
+});

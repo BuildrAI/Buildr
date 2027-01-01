@@ -17,5 +17,6 @@ export * from './workbench/source-control/repository-labels.ts';
 export * from './lib/markdownImages.ts';
 export { conversationImageSource } from './features/agent-conversations/conversation-markdown-images.ts';
 export * from './lib/execution-model.ts';
+export { reasoningEffortLabel, reasoningEffortRank, sortReasoningEfforts } from './lib/model-picker.ts';
 export { bareUrl } from './lib/markdownBareUrl.ts';
 export { mathExtensions, renderFormula } from './lib/markdownMath.ts';

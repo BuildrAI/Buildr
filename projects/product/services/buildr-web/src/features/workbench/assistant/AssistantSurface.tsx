@@ -1,13 +1,21 @@
+import { currentReviewNotice } from './feed-pages';
+import { QuestionPanel, QuestionSummary, promptOf } from './TaskQuestion';
+import { DeleteAssistant } from './DeleteAssistant';
+import { usePlans } from '../plans/Plans';
 import { discussionKey, openKey, receiptView } from './operations';
+import { DiscussionActions } from './DiscussionActions';
+import { DiscussionHeader } from './DiscussionHeader';
 import { DiscussionLabel } from './DiscussionLabel';
 import { createPortal } from 'react-dom';
 import { AssistantWorkArea } from '../../../app/AssistantWorkArea';
+import { AppShellContext } from '../../../app/AppShellContext';
 import { DiscussionDialog, type DiscussionEntry } from './DiscussionDialog';
 import { atFeedBottom } from './feed-scroll';
-import { discussionOpening, sidebarSelection } from './assistant-view-state';
 import { useHistoryDisclosure, useBotObserver, BotPicker, useBot, botLabel, useBotSwitchGuard } from './BotPicker';
-import { pendingCards } from './assistant-view-state';
-import { parseOptions, type Options, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue } from './model-choice';
+import {
+  parseOptions, type Options, initialOptions, mainChoice, availableEfforts, chooseAssistantModel,
+  assistantModelIssue, withAssistant, withExecutor, discussionChoice,
+} from './model-choice';
 import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
 import { CacheCaption } from './CacheCaption';
 import { PendingOperation, readyGeneration } from './api';
@@ -18,6 +26,7 @@ import { checkReceipt, queued } from './outbox';
 import { useOutbox } from './useOutbox';
 import { observeRead, outage } from './recovery';
 import { AssistantReply, ReadingPreview, type Preview } from './AssistantReply';
+import { DiscussionSummary } from './AssistantDocuments';
 import { copyDraftFile, pastedDraftFile } from './draft-clipboard';
 import { useNewOutput, useWindowFocus, windowFocused, readTail } from './useNewOutput';
 import { BubbleActions, copiedBubble } from './BubbleActions';
@@ -27,15 +36,15 @@ import { Alert, Button, Dropdown, Input } from 'antd';
 import {
   AimOutlined,
   ArrowDownOutlined,
-  EllipsisOutlined,
   ArrowUpOutlined,
   CloseOutlined,
+  BulbOutlined,
   CommentOutlined,
   RobotOutlined,
   SettingOutlined,
 } from '@ant-design/icons';
 import { Drawer, Select } from 'antd';
-import { reasoningEffortLabel } from '../../../lib/model-picker';
+import { effortSettingOptions } from '../../../lib/model-picker';
 import { TaskNotice } from './TaskActions';
 import { EngineeringEvidence } from './EngineeringEvidence';
 import {
@@ -47,10 +56,13 @@ import {
   nextServiceTier,
   tierReasoningEffort,
   ConversationComposer,
+  ConversationWorkspacePicker,
+  ComposerFooter,
+  UsageFooter,
   attachmentMimeType,
   imageSelectionError,
   assistantAttachmentAccept,
-  readConversationModelPreference,
+  readConversationModelPreference, readModelDefault,
   modelPickerReasoning,
   HarnessRequestCard,
   type HarnessConversationHost,
@@ -64,12 +76,14 @@ import { GoalPanel } from './GoalPanel';
 import { TaskHeading, TaskSessions, TaskSource } from './TaskSessions';
 import {
   ASSISTANT_DEFAULT_RATIO,
-  taskNote,
+  discussionOpening, discussionScope, visibleDiscussions,
+  pendingCards, sidebarSelection, taskWorkspaceNames,
+  taskActions, taskNote,
   assistantRatioStorageKey,
   readAssistantViewState,
   reconcileRestoredTaskSelection,
   writeAssistantViewState,
-  type AssistantViewState,
+  type AssistantViewState, type TaskOrigin, currentOrigin, leaveTask,
   type AssistantWorkbenchTab,
 } from './assistant-view-state';
 import {
@@ -78,6 +92,7 @@ import {
   type Combo,
   type Goal,
   type Job,
+  type Message,
   type Model,
   type State,
   type Workspace,
@@ -95,18 +110,18 @@ function readSessionStorage(): Storage | undefined {
   }
 }
 
-function initialOptions(saved: Options, models: Model[], v2: boolean): Options {
-  if (saved.assistant) return saved;
-  const recent = readConversationModelPreference();
-  if (!recent?.modelAccountId || !recent.modelAccountIdentity) return saved;
-  const match = models.find(
-    (m) =>
-      m.chat &&
-      m.accountId === recent.modelAccountId &&
-      m.identity === recent.modelAccountIdentity &&
-      m.modelId === recent.model,
+function EffortSetting({ label, follow, efforts, value, disabled, onChange }: {
+  label: string; follow: string; efforts: Model['efforts']; value?: string; disabled: boolean;
+  onChange(value?: string): void;
+}) {
+  return (
+    <div className="bot-effort-setting">
+      {label}
+      <Select aria-label={label} disabled={disabled} value={value ?? ''}
+        onChange={(next: string) => onChange(next || undefined)}
+        options={effortSettingOptions(efforts, follow)} />
+    </div>
   );
-  return match ? { ...saved, assistant: mainChoice(match, { model: match.id, identity: match.identity, connection: (match.executors.find(e => e.id === recent.connectionId) ?? match.executors[0])?.id }, v2) } : saved;
 }
 function sourceName(m: Model) {
   return m.provider ? catalogSourceName({ ...m, accountLabel: m.account }) : m.account;
@@ -125,7 +140,7 @@ function ModelChoice({
 }: {
   models: Model[];
   value?: Combo;
-  select(v: Combo): void;
+  select(v: Combo, model: Model): void;
   onOpen?(): void;
   composer?: boolean;
   execution?: boolean;
@@ -152,7 +167,7 @@ function ModelChoice({
   function choose(key: string, requested?: string) {
     const m = models.find(item => item.id === key);
     const next = m && chooseAssistantModel(m, value, requested);
-    if (m && next) select(mainChoice(m, next, !!id && !execution && !value, value));
+    if (m && next) select(mainChoice(m, next, !!id && !execution && !value, value), m);
   }
   const tiers = model?.serviceTiers;
   const tierId = value?.serviceTier ?? model?.defaultServiceTier;
@@ -173,6 +188,7 @@ function ModelChoice({
           select: (key, connection) => choose(key, connection),
         }}
         selectedKey={model?.id || ''}
+        summaryLabel={composer ? model?.name : undefined}
         modelLabel={model ? modelName(model) : (execution ? '选择执行模型' : '选择主聊模型')}
         popupPlacement={composer ? 'topRight' : 'bottomLeft'}
         id={execution ? (composer?'discussion-model':'assistant-executor') : composer ? 'assistant-chat-model' : 'assistant-model'}
@@ -188,12 +204,12 @@ function ModelChoice({
           if (!model || !value) return;
           const serviceTier = nextServiceTier(tiers, value.serviceTier, model.defaultServiceTier);
           const next = tiers?.find((item) => item.id === serviceTier);
-          select(mainChoice(model, { ...value, serviceTier, effort: tierReasoningEffort(next, model.efforts, value.effort) }, false, value));
+          select(mainChoice(model, { ...value, serviceTier, effort: tierReasoningEffort(next, model.efforts, value.effort) }, false, value), model);
         }}
         reasoning={reasoning}
         onSelectModel={id => choose(id)}
         onSelectEffort={(effort) => {
-          if (value && model) select({ ...value, effort });
+          if (value && model) select({ ...value, effort }, model);
         }}
       />
     </>
@@ -202,16 +218,12 @@ function ModelChoice({
 
 const empty: State = { jobs: [], messages: [], earlier: false, pending: 0 };
 type HostContext = ReturnType<typeof useAgentConversations>;
-function visibleDiscussions(jobs: State['jobs']) {
-  return jobs.filter(j => j.discussion && !j.archived && !j.cancelled).sort((a,b) => b.updated - a.updated);
-}
 
 export function useAssistantSurface(
   workspaces: Workspace[],
-  _current: string | null,
   host: HostContext,
 ): HarnessConversationHost['workSurface'] {
-  const {id, prefs, profile, get, switching, target}=useBot();
+  const {id, prefs, profile, get, switching, target, turnModel}=useBot();
   const historyDisclosure = useHistoryDisclosure();
   const [label, rename] = useState(() => readOptionalPreference(prefs + ':name') || '');
   const name = label.trim() || botLabel(id);
@@ -246,11 +258,12 @@ export function useAssistantSurface(
   const [error, fail] = useState('');
   const [missingTaskNotice, setMissingTaskNotice] = useState('');
   const [threadSlot, setThreadSlot] = useState<HTMLElement | null>(null);
+  const [recheckSlot, setRecheckSlot] = useState<HTMLSpanElement | null>(null);
 
   const area = useContext(AssistantWorkArea);
   const register = area?.register, reveal = area?.reveal;
   const active = !!id && viewState.active && (!!area || (host.open && host.full));
-  const visible = active && (host.open || !!area?.assistantTabSelected);
+  const visible = active && !area?.navigation?.page?.active && (host.open || !!area?.assistantTabSelected);
   const generation = useRef(0);
   const [initialTail] = useState(() => id ? readTail(profile) : undefined);
   const lastSeen = useRef(initialTail);
@@ -282,10 +295,7 @@ export function useAssistantSurface(
           ),
         );
         const previous = viewStateRef.current;
-        const legacy = next.jobs.find(j => j.id === previous.taskId && j.discussion);
-        const selection = legacy ? { ...previous, thread:undefined, taskId:undefined,
-          discussionId: previous.discussionId ?? (previous.panelOpen && previous.tab === 'tasks' ? legacy.id : undefined) } : previous;
-        const reconciled = reconcileRestoredTaskSelection(selection, next.jobs, true);
+        const reconciled = reconcileRestoredTaskSelection(previous, next.jobs, true);
         if (reconciled.missingTask) {
           setMissingTaskNotice('原任务已不存在或不可访问，已返回任务列表。');
           updateViewState(() => reconciled.next);
@@ -346,19 +356,22 @@ export function useAssistantSurface(
 
   const outbox = useOutbox(profile, refresh, state.messages);
   const waiting = bindings.filter((b) => b.waiting).length;
+  useLayoutEffect(() => {
+    if (viewStateRef.current.entry) updateViewState(({ entry, ...rest }) => rest);
+  }, [area?.workspaceId, profile, updateViewState]);
   const openTask = useCallback(
-    (job?: Job) => {
+    (job?: Job, origin?: TaskOrigin) => {
       setMissingTaskNotice('');
-      if (job?.discussion) {
-        updateViewState(prev => ({...prev, discussionId:job.id}));
+      if (job?.discussion && (!origin || origin.kind === 'chat')) {
+        updateViewState(prev => sidebarSelection(prev, job.id));
         return;
       }
       reveal?.();
       if (!job) {
-        updateViewState(({ taskId: _taskId, thread: _thread, ...rest }) => rest);
+        updateViewState(prev => leaveTask(prev, !!prev.archive));
         return;
       }
-      const nextThread = job.conversation
+      const nextThread = !job.discussion && job.conversation
         ? { workspaceId: job.scope, conversationId: job.conversation }
         : undefined;
       updateViewState(({ taskId: _oldTask, thread: _oldThread, ...rest }) => ({
@@ -366,6 +379,9 @@ export function useAssistantSurface(
         panelOpen: true,
         tab: 'tasks',
         taskId: job.id,
+        discussionId: rest.discussionId === job.id ? undefined : rest.discussionId,
+        entry: origin ? { profile, scope: job.scope, task: job.id, origin } : undefined,
+        restore: undefined,
         archive: !!job.archived,
         ...(nextThread ? { thread: nextThread } : {}),
       }));
@@ -375,7 +391,7 @@ export function useAssistantSurface(
         });
       }
     },
-    [host.openConversation, updateViewState, reveal],
+    [host.openConversation, updateViewState, reveal, profile],
   );
 
   const activeThread =
@@ -386,13 +402,20 @@ export function useAssistantSurface(
     reveal?.();
     updateViewState(prev => ({ ...prev, panelOpen: true, tab: 'goals', goalId }));
   };
-  const heading = <TaskHeading job={selectedJob} back={() => openTask()} inspect={visitGoal} />;
+  const origin = currentOrigin(viewState, profile, selectedJob);
+  const leave = (source?: TaskOrigin) => updateViewState(prev =>
+    leaveTask(prev, selectedJob ? !!selectedJob.archived : !!prev.archive, source));
+  const heading = <TaskHeading job={selectedJob} origin={origin} back={() => leave(origin)}
+    list={() => leave()} inspect={visitGoal} recheckRef={setRecheckSlot} />;
   const discussion = !!viewState.discussionId;
-  const pendingCount = new Set(pendingCards(state.jobs).map(card => card.item.id)).size;
+  const {operations} = useBot();
+  const unresolved = useSyncExternalStore(operations.subscribe, operations.snapshot);
+  const questionCount = state.jobs.flatMap(item => item.openQuestions ?? []).filter(d => d.status === 'pending' && !unresolved.includes(d.id)).length;
+  const pendingCount = new Set(pendingCards(state.jobs).filter(c => c.request.kind !== 'question').map(card => card.item.id)).size;
   useLayoutEffect(() => {
     if (!register || !id) return;
     register({
-      active, name, discussion, threadScope: activeThread?.workspaceId, waiting: pendingCount, ratioKey: assistantRatioStorageKey(profile),
+      active, name, discussion, threadScope: activeThread?.workspaceId, waiting: pendingCount, questions:questionCount, ratioKey: assistantRatioStorageKey(profile),
       tab: viewState.panelOpen ? viewState.tab : undefined,
       select(tab) {
         // Only entering the assistant should change the conversation pane, not switching its tabs.
@@ -401,13 +424,14 @@ export function useAssistantSurface(
           host.setView('conversation');
           visit(true);
         }
-        updateViewState(prev => ({...prev, active: true, panelOpen: true, tab}));
+        updateViewState(prev => ({...prev, active: true, panelOpen: true, tab,
+          ...(tab === 'tasks' && questionCount ? {taskId:undefined, thread:undefined} : {})}));
         reveal?.();
       },
       hide() { updateViewState(prev => ({...prev, panelOpen: false})); },
     });
     return () => register(null);
-  }, [register, reveal, active, name, discussion, pendingCount, profile, viewState.panelOpen,
+  }, [register, reveal, active, name, discussion, pendingCount, questionCount, profile, viewState.panelOpen,
       viewState.tab, activeThread?.workspaceId, host.open, host.setOpen, host.setView, updateViewState]);
 
   return {
@@ -419,14 +443,15 @@ export function useAssistantSurface(
       </>
     ),
     historyDisclosure,
-    renderEntries: open => <BotPicker selected={viewState.discussionId}
+    renderEntries: (open, compact) => <BotPicker compact={compact} grouped={!!area?.navigation} selected={viewState.discussionId}
       currentDiscussions={visible && jobsLoaded ? visibleDiscussions(state.jobs) : undefined}
       navigate={task => {
         if (!task && !discussion) return;
         setMissingTaskNotice('');
         updateViewState(prev => sidebarSelection(prev, task));
         if (task) void refresh();
-      }} active={visible} name={name} waiting={waiting} open={open} />,
+      }} active={visible} name={name} waiting={waiting} open={open}
+    />,
     active,
     displayInSidebar: !!area,
     open() {
@@ -438,7 +463,12 @@ export function useAssistantSurface(
       visit(true);
     },
     dismiss() {
-      updateViewState(({ thread: _thread, ...prev }) => ({ ...prev, active: false }));
+      updateViewState(({ thread: _thread, entry: _entry, ...prev }) => ({ ...prev, active: false }));
+    },
+    async resolveTurn(thread, input) {
+      const job = state.jobs.find(j => j.scope === thread.workspaceId && j.conversation === thread.id);
+      if (!job) return;
+      return turnModel({...input, task:job.id, conversation:thread.id, scope:thread.workspaceId, run:thread.run?.id});
     },
     separate: (workspace, id) => bindings.some((b) => b.scope === workspace && b.conversation === id),
     thread: activeThread && { ...activeThread, heading },
@@ -448,7 +478,6 @@ export function useAssistantSurface(
         outbox={outbox}
         active={visible && host.open}
         focused={discussion}
-        currentWorkspace={_current}
         workspaces={workspaces.filter((w) => w.id !== '@default')}
         state={state}
         jobsLoaded={jobsLoaded}
@@ -468,6 +497,7 @@ export function useAssistantSurface(
         openTask={openTask}
         visitGoal={visitGoal}
         taskHeading={heading}
+        recheckSlot={recheckSlot}
         refresh={refresh}
       />
     ),
@@ -481,7 +511,6 @@ type Props = {
   rename(value: string): void;
   active: boolean;
   focused: boolean;
-  currentWorkspace: string | null;
   workspaces: Workspace[];
   state: State;
   jobsLoaded: boolean;
@@ -492,9 +521,10 @@ type Props = {
   missingTaskNotice: string;
   clearMissingTaskNotice(): void;
   onThreadSlotChange(node: HTMLElement | null): void;
-  openTask(job?: Job): void;
+  openTask(job?: Job, origin?: TaskOrigin): void;
   visitGoal(id: string): void;
   taskHeading: React.ReactNode;
+  recheckSlot: HTMLSpanElement | null;
   refresh(): Promise<void>;
 };
 
@@ -505,7 +535,6 @@ function Assistant({
   rename,
   active,
   focused,
-  currentWorkspace,
   workspaces,
   state,
   jobsLoaded,
@@ -519,13 +548,15 @@ function Assistant({
   openTask,
   visitGoal,
   taskHeading,
+  recheckSlot,
   refresh,
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
-  const {id: botId, profile, prefs, get, post, uploadAttachment, received, operations, reconcileOperations, suffix}=useBot();
+  const bot = useBot();
+  const {id: botId, profile, prefs, get, post, uploadAttachment, received, operations, reconcileOperations, suffix,
+    dialog: discussion, setDialog: setDiscussion} = bot;
   const setBlocked = useBotSwitchGuard();
   const ratioStorageKey=assistantRatioStorageKey(profile);
-  const [discussion, setDiscussion] = useState<DiscussionEntry>();
   const [saved] = useState(() => readDraft(profile));
   const [reply, setReply] = useState(saved.reply);
   const [goal, choose] = useState(saved.goal);
@@ -587,12 +618,40 @@ function Assistant({
   const readingChat = active && !focused && foreground;
   const { showLatest, awayFromBottom, placeUnread, pauseFollowing, scroll, content, events, onScroll, resumeFollowing, failed, retry, jump, revealed, hint } =
     useAssistantFeed(state, readingChat);
+  const restore = viewState.restore;
+  const openFromChat = (job?: Job, message?: string) => {
+    const feed = scroll.current;
+    const node = message && feed?.querySelector(`[data-message-id="${CSS.escape(message)}"]`);
+    if (job) openTask(job, { kind: 'chat', message, top: feed?.scrollTop ?? 0,
+      offset: node && feed ? node.getBoundingClientRect().top - feed.getBoundingClientRect().top : 0 });
+  };
+  useLayoutEffect(() => {
+    if (!restore) return;
+    const consume = () => updateViewState(prev => ({ ...prev, restore: undefined }));
+    if (restore.kind !== 'chat') return consume();
+    pauseFollowing();
+    // The host closes the side pane in its own layout pass. Measure the
+    // reflowed message, not the previous split width.
+    const frame = requestAnimationFrame(() => {
+      consume();
+      const feed = scroll.current;
+      if (!feed) return;
+      const node = restore.message && feed.querySelector(`[data-message-id="${CSS.escape(restore.message)}"]`);
+      if (node) {
+        feed.scrollTop += node.getBoundingClientRect().top - feed.getBoundingClientRect().top - restore.offset;
+        onScroll();
+      } else if (restore.message) void jump({ id: restore.message }, () => {});
+      else feed.scrollTop = restore.top;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [restore]);
   const { observe: observeBot, setReading } = useBotObserver();
   useLayoutEffect(() => {
     if (!botId || !jobsLoaded || !readingChat || preview || awayFromBottom) return;
     setReading(botId);
     return () => setReading('');
   }, [readingChat, botId, jobsLoaded, preview, setReading, awayFromBottom]);
+  const plans = usePlans(botId, !!botId && active && (tab === 'plans' || events.some(event=>event.planIds?.length)));
   const displayedTail = events.at(-1)?.seq ?? 0;
   useLayoutEffect(() => {
     if (!botId || !jobsLoaded || !readingChat || preview) return;
@@ -613,8 +672,8 @@ function Assistant({
   );
   const unread = readingTail !== undefined && events.some(e => e.seq > readingTail && alertsReader(e));
   const [continuing, resume] = useState(saved.continuing);
-  async function showDiscussion(message: string) {
-    const item = { title: '讨论末轮原文' };
+  async function showDiscussion(message: string, title: string) {
+    const item = { title };
     showReading({ message, item });
     const { signal } = previewRequest.current = new AbortController();
     try {
@@ -708,17 +767,12 @@ function Assistant({
   const job = state.jobs.find((j) => j.id === continuing),
     detailJob = detailTaskId ? state.jobs.find((j) => j.id === detailTaskId) : undefined,
     note = detailJob && !detailJob.conversation && taskNote(detailJob),
-    names = Object.fromEntries(workspaces.map((w) => [w.id, w.name]));
+    names = taskWorkspaceNames(workspaces, botId);
 
   const assistant = models.find(
     (m) => m.chat && m.id === options.assistant?.model && m.identity === options.assistant.identity,
   );
-  const defaultExecution = assistant?.executors[0];
-  const executionChoice =
-    options.executor ??
-    (assistant && defaultExecution
-      ? { model: assistant.id, identity: assistant.identity, serviceTier: assistant.defaultServiceTier, connection: defaultExecution.id }
-      : undefined);
+  const executionChoice = options.executor;
   const executor = models.find(
     (m) =>
       m.id === executionChoice?.model &&
@@ -729,6 +783,9 @@ function Assistant({
     (m) => m.id === options.assistant?.model && m.identity === options.assistant.identity,
   );
   const decisionOptions = botId && assistant && options.assistant ? availableEfforts(assistant, options.assistant) : [];
+  const discussionOptions = executor && executionChoice ? availableEfforts(executor, executionChoice) : [];
+  const invalidDiscussion = !!executor && !!options.discussionEffort &&
+    !discussionOptions.some(item => item.id === options.discussionEffort);
   const decision = options.assistant?.decisionEffort;
   const invalidDecision = !!botId && !!decision && !decisionOptions.some(item => item.id === decision);
   const chatError =
@@ -736,7 +793,7 @@ function Assistant({
     (selectedModel?.requiresConnection && !options.assistant?.connection
       ? '请重新选择此模型以绑定所需连接。' : '') ||
     (selectedModel && options.assistant?.connection && !selectedModel.executors.some(e => e.id === options.assistant?.connection)
-      ? '原主聊 Harness 不可用，请重新选择。' : '') ||
+      ? '原主聊执行器不可用，请重新选择。' : '') ||
     (options.assistant?.serviceTier && selectedModel &&
       !selectedModel.serviceTiers?.some((tier) => tier.id === options.assistant?.serviceTier)
       ? '主聊服务档位已变化，请重新选择。' : '') ||
@@ -830,10 +887,9 @@ function Assistant({
     configure(next);
     writeOptionalPreference(prefs, JSON.stringify(next));
   };
-  const selectAssistant = (assistant: Combo) => {
+  const selectAssistant = (assistant: Combo, model: Model) => {
     fail('');
-    // Preserve the effective task choice of older profiles that had no explicit executor.
-    saveOptions({ assistant, executor: executionChoice });
+    saveOptions(withAssistant(options, model, assistant));
   };
   const select = (item?: Goal) => {
     setReply(undefined);
@@ -856,11 +912,21 @@ function Assistant({
     },goalFail,reconnecting,0,readyGeneration);
   }, [goal, projected, active, material]);
   useEffect(() => {
+    const refreshDefault=()=>reloadCatalog(value=>value+1);
+    window.addEventListener('buildr:model-default',refreshDefault);
+    return ()=>window.removeEventListener('buildr:model-default',refreshDefault);
+  },[]);
+  useEffect(() => {
     if (!active) return;
     return observeRead('choices',signal=>get<{models:Model[]}>('assistant/choices',signal),v=>{
       const ranked = v.models.map(m => ({ ...m, executors: modelRoutes(m, m.executors) }));
       update(ranked);
-      configure(previous=>initialOptions(previous,ranked,!!botId));
+      const sharedDefault = readModelDefault();
+      const recent = sharedDefault ?? readConversationModelPreference();
+      configure(previous => {
+        const saved=parseOptions(readOptionalPreference(prefs));
+        return initialOptions(saved.assistant?previous:saved, ranked, !!botId, recent, !!sharedDefault);
+      });
       setLoaded(true);
     },modelFail,reconnecting,0,readyGeneration);
   }, [active, settings, catalogVersion]);
@@ -906,7 +972,7 @@ function Assistant({
     void check();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [active, operations, reconcileOperations, unknown]);
-  const perform = async (fn: () => Promise<void>) => {
+  const perform = useCallback(async (fn: () => Promise<void>) => {
     if (busy || inFlight.current) return;
     inFlight.current = true;
     lock(true);
@@ -920,7 +986,7 @@ function Assistant({
       lock(false);
       await refresh();
     }
-  };
+  }, [busy, refresh]);
   const clearSent = (keepMissing = false) => {
     attempt.current = undefined;
     staged.current = {};
@@ -999,38 +1065,67 @@ function Assistant({
       attempt.current = { id, key, snapshot, keepMissing };
       storageFail(!persistDraft({ ...current, attempt: attempt.current }));
       await outbox.enqueue(queued(id, body, files), () => {});
-      writeOptionalPreference(prefs, JSON.stringify(options));
+      if(!readModelDefault()||parseOptions(readOptionalPreference(prefs)).assistant)writeOptionalPreference(prefs, JSON.stringify(options));
       markTail(undefined);
-      resumeFollowing();
       clearSent(keepMissing);
-      requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
+      requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus({ preventScroll: true }));
     });
   };
   const control = (item: Job, action: string, request?: string, answer?: unknown) =>
     perform(async () => {
-      await post('control', { id: item.id, version: item.version, action, request, answer });
+      await post('control', { id: item.id, version: item.version, action, request, answer,
+        ...(action==='assessDelivery' && {goalRevision:item.deliveryReviewRevision}),
+        ...((action === 'recheck' || action === 'retryReply' || action === 'reconcileReply') && {goalRevision: item.recheckRevision}) });
     });
-  const cards = pendingCards(state.jobs);
+  const cards = pendingCards(state.jobs).filter(c => c.request.kind !== 'question');
+  const [questionId, selectQuestion] = useState<string>();
+  const questions = state.jobs.flatMap(item => (item.openQuestions ?? []).map(record => ({item, record})));
+  const waitingQuestions = questions.filter(({record}) => record.status === 'pending' && !unknown.includes(record.id));
   const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
   const discussions = visibleDiscussions(state.jobs);
-  const defaultSpace = workspaces.find(w=>w.id===currentWorkspace)?.id ?? (workspaces.length===1 ? workspaces[0]?.id : undefined);
-  const { question, editQuestion, discussionFiles, addFiles, removeFile: removeDiscussionFile, chooseScope, scope,
-    restoring, missingFiles, discardMissing, storageWarning, clearDiscussion } = useDiscussionDraft(profile, suffix, defaultSpace);
-  const attachmentsBlocked = restoring || missingFiles.length > 0;
-  const [choice, chooseModel] = useState<Combo>();
-  const discussionModel = choice ?? executionChoice;
-  const selectedSpace = workspaces.find(w=>w.id===scope)?.id;
-  const selectedDiscussion = state.jobs.find(j=>j.discussion && j.id===viewState.discussionId);
+  const openWorkspaceAddition = useContext(AppShellContext)?.openWorkspaceAddition;
   const starting = viewState.discussionId === 'new';
+  const { question, editQuestion, discussionFiles, addFiles, removeFile: removeDiscussionFile, chooseScope, scope,
+    quote, quoteMessage, resolvingScope, scopeWarning, restoring, missingFiles, discardMissing, storageWarning,
+    clearDiscussion } = useDiscussionDraft(profile, suffix, get, workspaces, starting);
+  // Pass one set of handlers to all rows. A sidebar toggle must not rebuild
+  // the tooltip trees for the whole loaded message history.
+  const discussMessage = useCallback((event: Message) => {
+    fail('');
+    quoteMessage(event);
+    updateViewState(prev => ({...prev, discussionId: 'new'}));
+  }, [quoteMessage, updateViewState]);
+  const inspectMessageGoal = useCallback((id?: string) => {
+    inspectGoal(id);
+    switchTab('goals');
+  }, [inspectGoal, switchTab]);
+  const replyToMessage = useCallback((id: string, summary: string) => {
+    void perform(async () => {
+      // Quoting only supplies message context; never bind the source message's goal.
+      choose(undefined);
+      resume(undefined);
+      refer(undefined);
+      setReview(false);
+      setReply({ id, summary });
+      requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
+    });
+  }, [perform]);
+  const draftBlocked = resolvingScope || restoring || missingFiles.length > 0;
+  const [temporaryChoice, chooseModel] = useState<Combo>();
+  const discussionModel = discussionChoice(options, temporaryChoice);
+  const selectedSpace = discussionScope(scope, botId, workspaces);
+  const discussionSpaceName = resolvingScope ? '正在读取…' : !selectedSpace ? '工作空间不可用'
+    : selectedSpace === botId ? '助手工作空间' : names[selectedSpace];
+  const selectedDiscussion = state.jobs.find(j=>j.discussion && j.id===viewState.discussionId);
   const [draftKey, setDraftKey] = useState('');
   useEffect(() => {
     let current = true;
     setDraftKey('');
-    if (starting && selectedSpace && question.trim() && unknown.some(key => key.startsWith('open:'))) {
-      void openKey(selectedSpace, question, discussionFiles).then(key => { if (current) setDraftKey(key); });
+    if (starting && !resolvingScope && selectedSpace && question.trim() && unknown.some(key => key.startsWith('open:'))) {
+      void openKey(selectedSpace, question, discussionFiles, quote?.id).then(key => { if (current) setDraftKey(key); });
     }
     return () => { current = false; };
-  }, [starting, selectedSpace, question, discussionFiles, unknown]);
+  }, [starting, resolvingScope, selectedSpace, question, discussionFiles, quote?.id, unknown]);
   const openingPending = !!draftKey && unknown.includes(draftKey);
   const handoffPending = selectedDiscussion && unknown.includes(discussionKey('handoff', selectedDiscussion.id));
   const dialogPending = !!discussion && unknown.includes(discussionKey(discussion.action, discussion.job.id));
@@ -1040,25 +1135,27 @@ function Assistant({
     updateViewState(prev=>({...prev,discussionId:undefined}));
   },[updateViewState]);
   useEffect(()=>{
-    if (!focused || discussion || !active) return;
+    if (!focused || discussion || settings || !active) return;
     const close = (event: KeyboardEvent) => {
       if (event.key==='Escape' && !event.defaultPrevented && !document.querySelector('.ant-modal-wrap:not([style*="display: none"]), .ant-select-open, .ant-dropdown:not(.ant-dropdown-hidden)')) returnToChat();
     };
     window.addEventListener('keydown',close);
     return ()=>window.removeEventListener('keydown',close);
-  },[focused,discussion,active,returnToChat]);
+  },[focused,discussion,settings,active,returnToChat]);
   const begin = () => void perform(async()=>{
-    if (!starting || attachmentsBlocked || !question.trim() || openingPending) return;
-    if (!selectedSpace || !discussionModel?.connection || !options.assistant) throw Error('请选择讨论空间和模型。');
-    const target = await openKey(selectedSpace, question, discussionFiles);
+    if (!starting || draftBlocked || !question.trim() || openingPending) return;
+    if (!temporaryChoice && invalidDiscussion) throw Error('原讨论推理强度不可用，请重新选择。');
+    if (!selectedSpace || !discussionModel?.connection || !options.assistant) throw Error('请核对讨论空间和模型。');
+    const target = await openKey(selectedSpace, question, discussionFiles, quote?.id);
     if (operations.snapshot().includes(target)) return;
     for (const item of discussionFiles) await uploadAttachment(item);
     const id = crypto.randomUUID();
-    const result = await post('discussion',{action:'open',id,text:question,scope:selectedSpace,
+    const result = await post('discussion',{action:'open',id,text:question,scope:selectedSpace,replyTo:quote?.id,
       attachmentIds:discussionFiles.length ? discussionFiles.map(f=>f.id) : undefined,
       assistant:options.assistant,executor:discussionModel}, target) as {id:string};
     if (result.id !== id) throw Error('请从侧栏核对原讨论。');
     clearDiscussion();
+    chooseModel(undefined);
     updateViewState(prev=>prev.discussionId==='new'?{...prev,discussionId:id}:prev);
   });
   const submitDiscussion = (value:string) => void perform(async()=>{
@@ -1070,67 +1167,58 @@ function Assistant({
     if (discussion.initial===text && value===text && !files.length && !material && !reply && !goal) draft('');
     returnToChat();
   });
-  const history = state.jobs.filter(j=>j.discussion && j.archived);
   const [menuOpen, setMenuOpen] = useState(false);
+  const onDiscussionArchived = (id: string) => {
+    updateViewState(prev => prev.discussionId === id ? {...prev, discussionId:undefined} : prev);
+    void refresh();
+  };
+  const rowDiscussionActions = (job: Job, dismiss?: () => void) => (
+    <DiscussionActions client={bot} job={job} busy={busy} dismiss={dismiss}
+      start={entry => startDiscussion({...entry, initial:text})} archived={() => onDiscussionArchived(job.id)} />
+  );
   const discussionMenu = [
     { key: 'new', label: <DiscussionLabel />, onClick: () => updateViewState(prev=>({...prev,discussionId:'new'})) },
-    ...(discussions.length || history.length ? [{ type: 'divider' as const }] : []),
+    ...(discussions.length ? [{ type: 'divider' as const }] : []),
     ...discussions.map(item => ({
       key: item.id,
-      onClick: () => openTask(item),
+      onClick: () => openTask(item.job),
       label: <div className="bot-discussion-option">
-        <DiscussionLabel title={item.title} />
-        <Dropdown trigger={['click']} placement="bottomRight" menu={{className: 'bot-discussion-actions', onClick: ({domEvent}) => {
-          domEvent.stopPropagation();
-          setMenuOpen(false);
-        }, items: [
-          { key: 'ask-' + item.id, label: '在主聊提问', onClick: () => startDiscussion({action:'ask', job:item, initial:text}) },
-          ...(!item.discussion?.handedOff && item.phase === 'restored' ? [
-            { key: 'execute-' + item.id, label: '交给助手执行', onClick: () => startDiscussion({action:'handoff', job:item, initial:text}) },
-          ] : []),
-          ...(['restored','blocked'].includes(item.phase) ? [
-            { key:'archive-'+item.id, label:'归档讨论', onClick:()=>void control(item,'archive') },
-          ] : []),
-        ]}}>
-          <Button type="text" size="small" aria-label="更多讨论操作" icon={<EllipsisOutlined />}
-            onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()} />
-        </Dropdown>
+        <DiscussionLabel title={item.title} handedOff={item.handedOff} />
+        {rowDiscussionActions(item.job, () => setMenuOpen(false))}
       </div>,
     })),
-    ...(history.length ? [{key:'history',label:'已归档讨论',children:history.map(item=>({
-      key:'history-'+item.id,label:item.title.slice(0,26),onClick:()=>openTask(item),
-    }))}] : []),
   ];
   const pending = outbox.items.filter(item => !events.some(event => event.id === item.id));
-  const mainPane = (
-    <div className="bot-focus-host">
-    <section className="bot-main" inert={focused}>
-      <header className="bot-bar">
-        <b title={name}>{name}</b>
-        <div className="bot-line">
-          {receipts.length > 0 && <Button size="small" type="text" aria-expanded={showReceipts}
-            onClick={() => setShowReceipts(value => !value)}>待核对 {receipts.length}</Button>}
-          {failed && (
-            <Button type="link" size="small" onClick={retry}>
-              历史加载失败，重试
-            </Button>
-          )}
-          <Dropdown trigger={['click']} placement="bottomRight" open={menuOpen} onOpenChange={setMenuOpen} menu={{items: discussionMenu, className: 'bot-discussion-menu', onClick: () => setMenuOpen(false)}}>
-            <Button type="text" disabled={busy} aria-label="深度讨论" title="深度讨论" icon={<CommentOutlined aria-hidden />} />
-          </Dropdown>
-          <Button
-            type="text"
-            id="assistant-settings"
-            aria-label="助手设置"
-            aria-haspopup="dialog"
-            title="助手设置"
-            disabled={busy}
-            icon={<SettingOutlined />}
-            onClick={() => setSettings(true)}
-          />
-          {area?.headerAction}
-        </div>
-      </header>
+  const mainHeader = (
+    <header className="bot-bar">
+      <b title={name}>{name}</b>
+      <div className="bot-line">
+        {receipts.length > 0 && <Button size="small" type="text" aria-expanded={showReceipts}
+          onClick={() => setShowReceipts(value => !value)}>待核对 {receipts.length}</Button>}
+        {failed && (
+          <Button type="link" size="small" onClick={retry}>
+            历史加载失败，重试
+          </Button>
+        )}
+        <Dropdown trigger={['click']} placement="bottomRight" open={menuOpen} onOpenChange={setMenuOpen} menu={{items: discussionMenu, className: 'bot-discussion-menu', onClick: () => setMenuOpen(false)}}>
+          <Button type="text" disabled={busy} aria-label="深度讨论" title="深度讨论" icon={<BulbOutlined aria-hidden />} />
+        </Dropdown>
+        <Button
+          type="text"
+          id="assistant-settings"
+          aria-label="助手设置"
+          aria-haspopup="dialog"
+          title="助手设置"
+          disabled={busy}
+          icon={<SettingOutlined />}
+          onClick={() => setSettings(true)}
+        />
+        {area?.headerAction}
+      </div>
+    </header>
+  );
+  const chatContent = (
+    <div className="bot-chat-content" inert={focused}>
       <div className="bot-notices" aria-label="主聊提醒" role="region">
         {[error,state.issue,modelIssue,goalIssue].map((message,index)=>message && <Alert key={index} type="warning" message={message} />)}
         {outbox.error && <Alert type="warning" message={outbox.error} />}
@@ -1183,13 +1271,16 @@ function Assistant({
             </div>
           )}
           {events
-            .filter((event) => event.id === revealed || inChat(event))
+            .filter((event) => event.id === revealed || (inChat(event) && currentReviewNotice(event, state.jobs)))
             .map((event) => (
               <div key={event.id} data-message-id={event.id} className={'bubble-row ' + event.role}>
                 {event.id === newOutput && <div className="bot-new-output" role="separator" aria-label="新消息">
                   <span>NEW</span>
                 </div>}
-                <article className={'bot-message ' + event.role}>
+                {event.decision ? <QuestionSummary record={unknown.includes(event.decision.id) && event.decision.status === 'pending'
+                  ? {...event.decision, status:'unknown'} : event.decision}
+                  source={state.jobs.some(j => j.id === event.task) ? () => openFromChat(state.jobs.find(j => j.id === event.task), event.id) : undefined}
+                  open={() => selectQuestion(event.decision!.id)}/> : <article className={'bot-message ' + event.role}>
                   {event.goalReference && (
                     <button type="button" className="bot-quote" title="查看引用目标" onClick={() => {
                       inspectGoal(event.goalReference!.id);
@@ -1205,7 +1296,7 @@ function Assistant({
                     </button>
                   )}
                   {event.executionQuote && <button type="button" className="bot-quote" disabled={!state.jobs.some(j=>j.id===event.task)}
-                    onClick={()=>openTask(state.jobs.find(j=>j.id===event.task))}>你 · 执行对话：{event.executionQuote}</button>}
+                    onClick={()=>openFromChat(state.jobs.find(j=>j.id===event.task), event.id)}>你 · 执行对话：{event.executionQuote}</button>}
                   {(event.quote || event.quoteId) && (
                     <button type="button" className="bot-quote" title="定位原消息" onClick={() => locate({ id: event.quoteId ?? '' })}>
                       你：{quoteSummary(events, event)}
@@ -1223,53 +1314,29 @@ function Assistant({
                   )}
                   <div className="bubble-content">
                     {event.role === 'assistant' ? <AssistantReply event={event} open={showReading} /> : event.role === 'notice' ? <span role="status">
-                      {!event.confirmation && <strong className="bot-warning">请注意：</strong>}{event.noticeSummary ?? event.text}
+                      {!event.confirmation && !event.planIds && <strong className="bot-warning">请注意：</strong>}{event.noticeSummary ?? event.text}
                       {!event.confirmation && event.task && state.jobs.some(j => j.id === event.task) ? (
-                        <Button type="link" size="small" onClick={() => openTask(state.jobs.find(j => j.id === event.task))}>查看任务</Button>
+                        <Button type="link" size="small" onClick={() => openFromChat(state.jobs.find(j => j.id === event.task), event.id)}>查看任务</Button>
                       ) : !event.confirmation && event.goal && (
                         <Button type="link" size="small" onClick={() => { inspectGoal(event.goal); switchTab('goals'); }}>查看目标</Button>
                       )}
                     </span> : event.text}
                   </div>
-                  {event.role === 'user' && event.discussionHandoff && (
-                    <section className="bot-discussion-summary" aria-label="深度讨论摘要">
-                      <small>深度讨论摘要{event.discussionHandoff.truncated && ' · 仅依据部分讨论内容'}</small>
-                      {event.discussionHandoff.summary ? <>
-                        <p><strong>背景</strong>{event.discussionHandoff.summary.background}</p>
-                        <p><strong>方案</strong>{event.discussionHandoff.summary.plan}</p>
-                      </> : <p><strong>讨论主题</strong>{event.discussionHandoff.title}</p>}
-                      {event.discussionHandoff.hasPreview && (
-                        <button type="button" onClick={() => void showDiscussion(event.id)}>
-                          预览讨论方案 <span>末轮原文 ›</span>
-                        </button>
-                      )}
-                    </section>
-                  )}
+                  {event.planIds && plans.cards(event.planIds)}
+                  {event.discussionHandoff && <DiscussionSummary event={event} open={showDiscussion} />}
                   {event.attachments?.length ? (
                     <MessageAttachments messageId={event.id} attachments={event.attachments} />
                   ) : (
                     event.fileName && <small>附件：{event.fileName}</small>
                   )}
-                </article>
+                </article>}
                 {event.role !== 'notice' && (
                   <BubbleActions
                     item={event}
                     disabled={busy || referencing}
-                    inspect={() => {
-                      inspectGoal(event.goal);
-                      switchTab('goals');
-                    }}
-                    reply={(summary) =>
-                      void perform(async () => {
-                        // Quoting only supplies message context; never bind the source message's goal.
-                        select(undefined);
-                        resume(undefined);
-                        refer(undefined);
-                        setReview(false);
-                        setReply({ id: event.id, summary });
-                        requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
-                      })
-                    }
+                    discuss={discussMessage}
+                    inspect={inspectMessageGoal}
+                    reply={replyToMessage}
                   />
                 )}
               </div>
@@ -1303,19 +1370,9 @@ function Assistant({
       {cards.length > 0 && (
         <div className="bot-requests">
           {cards.map(({item, request, key}) => (
-            <div key={key} className={request.kind === 'question' ? 'bot-decision' : undefined}>
-              <button className="bot-source" onClick={() => openTask(item)}>
-                {names[item.scope]} · {item.title} ↗
-              </button>
+            <div key={key}>
+              <button className="bot-source" onClick={() => openFromChat(item)}>{names[item.scope]} · {item.title} ↗</button>
               <HarnessRequestCard
-                decisionContext={request.kind === 'question' && <div className="bot-question-context">
-                  {request.progress && <div>{request.progress.replace(/^决策背景：/, '').trim()}</div>}
-                  {!request.progress && !request.description && <div>本次提问未附进展说明。</div>}
-                  {item.questionTask && <details>
-                    <summary>任务说明</summary>
-                    <div>{item.questionTask}</div>
-                  </details>}
-                </div>}
                 request={request}
                 provider={item.connection}
                 busy={busy || !!item.stopping}
@@ -1381,7 +1438,7 @@ function Assistant({
             type="link"
             size="small"
             disabled={busy}
-            onClick={() => selectAssistant({ model: suggestion.id, identity: suggestion.identity, connection: suggestion.executors[0]?.id })}
+            onClick={() => selectAssistant({ model: suggestion.id, identity: suggestion.identity, connection: suggestion.executors[0]?.id }, suggestion)}
           >
             使用 {suggestion.label}
             {suggestion.images ? ' · 可看图' : ''}
@@ -1454,16 +1511,17 @@ function Assistant({
           })}
           input={{
             'aria-label': '给助手发消息',
+            className: 'ac-message-input',
             variant: 'borderless',
             autoSize: { minRows: 2, maxRows: 9 },
             value: text,
             disabled: working || !!unrestored.length,
             onChange: (e) => draft(e.target.value),
             placeholder: job
-              ? '补充要求或说明需要调整的地方'
+              ? '补充要求，或说明哪里要改'
               : goal
-                ? '围绕这个目标提问，或说明下一步要做什么'
-                : '提出问题，或说明要在哪个工作空间完成什么任务',
+                ? '这个目标下一步做什么？'
+                : '想问什么，或想让我做什么？',
             onKeyDown: (e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -1473,7 +1531,6 @@ function Assistant({
           }}
           access={null}
           execution={<>
-            <CacheCaption visible={active} revision={state.activityRevision} />
             <ModelChoice
               composer
               onOpen={() => reloadCatalog(v => v + 1)}
@@ -1493,30 +1550,49 @@ function Assistant({
             />
           </>}
         />
+        <ComposerFooter>
+          <CacheCaption key={botId} visible={active} revision={state.activityRevision} />
+        </ComposerFooter>
       </div>
-    </section>
-    {focused && <div className="bot-focus-layer">
+    </div>
+  );
+  const discussionThread = (item: Job, visible: boolean, close: () => void, task = false) => item.conversation && (
+    <div className="bot-focus-thread" data-discussion-history={item.discussion?.handedOff || item.archived ? true : undefined}>
+      <EmbeddedConversation formatOpening={text => discussionOpening(text, task)} key={item.id} workspaceId={item.scope} id={item.conversation}
+        revision={item.revision ?? ''} visible={visible} close={close} workspaces={workspaces.map(w=>({rootPath:'',...w}))}/>
+    </div>
+  );
+  const discussionLayer = focused && (
+    <div className="bot-focus-layer">
       <button type="button" tabIndex={-1} aria-label="关闭讨论遮罩" className="bot-focus-shade" onClick={returnToChat}/>
       <section className="bot-focus-sheet" role="dialog" aria-label="深度讨论">
-        <div className="bot-discussion-bar">
-          <span className="bot-discussion-badge"><CommentOutlined /> 深度讨论</span>
-          <strong title={selectedDiscussion?.title}>{starting ? '新建讨论' : selectedDiscussion?.title}</strong>
-          {selectedDiscussion?.discussion?.handedOff ? <small>已交办</small> : selectedDiscussion && !selectedDiscussion.archived &&
-            <Button type="primary" size="small" disabled={busy || selectedDiscussion.phase!=='restored' || handoffPending}
-              onClick={()=>startDiscussion({action:'handoff',job:selectedDiscussion})}>交给助手执行</Button>}
-          <Button type="text" size="small" title="返回主聊 (Esc)" aria-label="返回主聊" icon={<CloseOutlined/>} onClick={returnToChat}/>
-        </div>
+        <DiscussionHeader job={selectedDiscussion} starting={starting} busy={busy} handoffPending={handoffPending}
+          start={startDiscussion} inspect={visitGoal} close={returnToChat} archived={onDiscussionArchived} />
         {!discussion && (starting ? openingPending : handoffPending) && <Alert type="warning" message={discussionWarning}/>}
         {!discussion && (issue || error) && <Alert type="warning" message={issue || error}/>}
         {starting ? <>
-          <div className="bot-focus-welcome"><CommentOutlined/><b>想专注聊点什么？</b>
-            <Select aria-label="讨论工作空间" showSearch optionFilterProp="label" placeholder="选择工作空间" value={selectedSpace}
-              disabled={busy} onChange={chooseScope} options={workspaces.map(w=>({value:w.id,label:w.name}))}/>
-            {events.some(e=>e.role!=='notice' && !!e.text) && <Dropdown trigger={['click']} menu={{items:events.filter(e=>e.role!=='notice' && !!e.text).slice(-10).reverse().map(e=>({
-              key:e.id,label:(e.role==='user'?'我：':'助手：')+e.text.slice(0,25),onClick:()=>editQuestion(v=>v+'引用主聊（仅作背景）：\n'+e.text+'\n\n')
-            }))}}><Button type="text" disabled={busy}>引用主聊消息</Button></Dropdown>}
+          <div className="bot-focus-welcome"><BulbOutlined/><b>想专注聊点什么？</b>
+            <div className="ac-welcome">
+              <div className="ac-location-settings">
+                <ConversationWorkspacePicker label="讨论工作空间" disabled={busy || resolvingScope}
+                  workspaces={scope === botId ? [...workspaces, {id: botId, name: '助手工作空间'}] : workspaces}
+                  value={scope} onChange={chooseScope} onMenuAdd={openWorkspaceAddition} />
+                {resolvingScope && <small role="status">正在读取目标工作空间…</small>}
+                {scopeWarning && <Alert type="warning" message={scopeWarning} />}
+                {!selectedSpace && <Alert type="warning" message="原工作空间不可用，请重新选择或清空以使用助手默认工作空间。" />}
+              </div>
+            </div>
           </div>
           <div className="bot-composer">
+            {quote && <div className="bot-line goal-reference message-preview">
+              <CommentOutlined aria-hidden="true" />
+              <button type="button" className="preview-text" title="定位原消息" onClick={() => {
+                returnToChat();
+                locate({id: quote.id});
+              }}>{quote.summary}</button>
+              <Button size="small" type="text" aria-label="取消讨论引用" disabled={busy}
+                icon={<CloseOutlined />} onClick={() => quoteMessage()} />
+            </div>}
             {storageWarning && <Alert type="warning" message={storageWarning}/>}
             {restoring && <div role="status">正在恢复讨论附件…</div>}
             {!!missingFiles.length && <Alert type="warning" message={`附件未恢复：${missingFiles.map(f=>f.name).join('、')}。请移除后重新添加。`}
@@ -1527,45 +1603,77 @@ function Assistant({
                 if(issue) return fail(issue);
                 await addFiles(added.map(file=>({file,id:crypto.randomUUID(),name:file.name,size:file.size,mimeType:attachmentMimeType(file)})));
               }} onRemove={removeDiscussionFile} onBlocked={()=>fail('发送中，请稍候。')}
-              input={{autoFocus:true,'aria-label':'讨论问题',variant:'borderless',autoSize:{minRows:2,maxRows:9},disabled:busy,
-                placeholder:'输入讨论问题…',value:question,onChange:e=>editQuestion(e.target.value),onKeyDown:e=>{
+              input={{autoFocus:true,className:'ac-message-input','aria-label':'讨论问题',variant:'borderless',autoSize:{minRows:2,maxRows:9},disabled:busy,
+                placeholder:'想深入聊什么？',value:question,onChange:e=>editQuestion(e.target.value),onKeyDown:e=>{
                   if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();begin();}
                 }}} access={null} execution={<>
                   <ModelChoice execution composer models={models} value={discussionModel} busy={busy || !loaded} select={chooseModel}/>
                   <Button type="primary" shape="circle" icon={<ArrowUpOutlined/>} aria-label="开始讨论" loading={busy}
-                    disabled={attachmentsBlocked || !selectedSpace || !question.trim() || !loaded || openingPending} onClick={begin}/>
+                    disabled={draftBlocked || !selectedSpace || !question.trim() || !loaded || openingPending} onClick={begin}/>
                 </>}/>
+            <ComposerFooter location={<span>
+              <span className="ac-workspace-prefix">所属工作空间：</span>
+              <span className="bot-discussion-space" title={discussionSpaceName}>{discussionSpaceName}</span>
+            </span>}>
+              <UsageFooter cacheLabel="—" cacheDetails="讨论开始后，收到原生缓存报告时显示命中率。"
+                contextDetails="讨论开始后，收到上下文报告时显示窗口用量。" />
+            </ComposerFooter>
           </div>
-        </> : selectedDiscussion?.conversation ? <div className="bot-focus-thread" data-discussion-history={selectedDiscussion.discussion?.handedOff || selectedDiscussion.archived ? true : undefined}>
-          <EmbeddedConversation formatOpening={discussionOpening} key={selectedDiscussion.id} workspaceId={selectedDiscussion.scope} id={selectedDiscussion.conversation}
-            revision={selectedDiscussion.revision ?? ''} visible={active} close={returnToChat} workspaces={workspaces.map(w=>({rootPath:'',...w}))}/>
-        </div> : <div role="status" className="bot-focus-welcome">{selectedDiscussion?.detail || (!selectedDiscussion && jobsLoaded && !busy ? '正在读取讨论，请稍候。' : '正在准备讨论…')}</div>}
+        </> : selectedDiscussion?.conversation ? discussionThread(selectedDiscussion, active, returnToChat) : <div role="status" className="bot-focus-welcome">{selectedDiscussion?.detail || (!selectedDiscussion && jobsLoaded && !busy ? '正在读取讨论，请稍候。' : '正在准备讨论…')}</div>}
+        {selectedDiscussion?.discussion?.handedOff && <small className="bot-muted">已交给助手执行，本次讨论仅供回顾</small>}
       </section>
-    </div>}
     </div>
+  );
+  const mainPane = (
+    <section className="bot-main">
+      {mainHeader}
+      {plans.drawer}
+      <div className="bot-focus-host">
+        {chatContent}
+        {discussionLayer}
+      </div>
+    </section>
   );
 
   const workbenchTitle = name;
+  const panelVisible = area ? area.assistantTabSelected && area.open : active && panelOpen;
   const taskPane = (
       <div className="bot-workbench-body" hidden={tab !== 'tasks'} role="tabpanel" aria-label="任务">
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
-          <TaskSessions jobs={state.jobs.filter(j => !j.discussion)} workspace={area ? currentWorkspace : null} names={names}
-            archive={archive} setArchive={setArchive} open={openTask} inspect={visitGoal}
+          {waitingQuestions.length > 0 && <section className="decision-list" aria-label="待回答问题">
+            {waitingQuestions.map(({item,record}) => <button key={record.id} onClick={() => selectQuestion(record.id)}>
+              <span>{item.title} · {promptOf(record)}</span>查看并回答</button>)}
+          </section>}
+          <TaskSessions visible={panelVisible && tab === 'tasks' && !detailTaskId}
+            discussionActions={rowDiscussionActions}
+            jobs={state.jobs} names={names}
+            archive={archive} setArchive={setArchive} restore={restore} open={openTask} inspect={visitGoal}
             busy={busy} control={control} locate={id => locate({ id })}
             notice={(issue || missingTaskNotice) && <Alert className="bot-task-notice" type="info" showIcon closable
               message={issue || missingTaskNotice} onClose={() => issue ? fail('') : clearMissingTaskNotice()} />}
           />
         </div>
         <div className="bot-task-detail-view" hidden={!detailTaskId}>
-          {!detailJob?.conversation && <div className="bot-task-detail-head">{taskHeading}</div>}
+          {(!detailJob?.conversation || detailJob.discussion) && <div className="bot-task-detail-head">{taskHeading}</div>}
+          {detailJob?.discussion && <DiscussionHeader task job={detailJob} starting={false} busy={busy}
+            handoffPending={unknown.includes(discussionKey('handoff', detailJob.id))}
+            start={startDiscussion} inspect={visitGoal} archived={onDiscussionArchived} />}
+          {/* The conversation host renders the heading, but the assistant owns the operation lock. */}
+          {recheckSlot && detailJob?.deliveryReviewRevision != null && createPortal(
+            <Button size="small" disabled={busy} onClick={() => control(detailJob, 'assessDelivery')}>核对交付</Button>,recheckSlot)}
+          {recheckSlot && detailJob && taskActions(detailJob).recheck && createPortal(
+            <>
+              {detailJob.replyRecovery==='match' ? <Button size="small" disabled={busy} onClick={() => control(detailJob, 'reconcileReply')}>关联已有答复</Button> :
+               (detailJob.replyIssue || detailJob.replyRecovery==='write') && <Button size="small" disabled={busy} onClick={() => control(detailJob, 'retryReply')}>重新整理答复</Button>}
+              <Button size="small" disabled={busy} onClick={() => control(detailJob, 'recheck')}>重新复核</Button>
+            </>,
+            recheckSlot,
+          )}
           {issue && !discussion && <Alert type="warning" message={issue} />}
           {detailJob && <TaskNotice job={detailJob} busy={busy} control={control} />}
-          {detailJob?.phase === 'delivered' && !detailJob.archived && detailJob.delivery === 'idle' && detailJob.idleSince && (
-            <Alert className="bot-task-notice" type="info" message="已交付，可继续追问或修改。最后一次相关互动满 24 小时后复核，确认安全才归档。" />
-          )}
-          {detailJob?.idleReview && !detailJob.archived && (
-            <Alert className="bot-task-notice" type="info" message={detailJob.phase === 'checking' ? '已静置满 24 小时，正在复核归档条件。' : '暂未归档，请查看复核结果。'} />
+          {detailJob?.idleReview && !detailJob.archived && !taskActions(detailJob).recheck && (
+            <Alert className="bot-task-notice" type="info" message={detailJob.phase === 'checking' ? '正在核对会话归档条件。' : '暂未归档，请查看复核结果。'} />
           )}
           <div className="bot-task-detail-content">
             {detailTaskId && !detailJob && !jobsLoaded && (
@@ -1588,12 +1696,15 @@ function Assistant({
                 <EngineeringEvidence links={detailJob.links} names={names} onOpen={() => setPanelOpen(false)} />
               </div>
             )}
+            {detailJob?.discussion && detailJob.conversation && viewState.discussionId !== detailJob.id &&
+              discussionThread(detailJob, panelVisible && tab === 'tasks', () => openTask(undefined), true)}
+            {detailJob?.discussion?.handedOff && <small className="bot-muted bot-task-review-note">已交给助手执行，本次讨论仅供回顾</small>}
             {/* Keep the portal host DOM node stable while inside the assistant workbench. */}
             <div
               ref={onThreadSlotChange}
               className="bot-task-thread-slot"
-              data-discussion-history={detailJob?.discussion?.handedOff ? true : undefined}
-              hidden={!detailJob?.conversation}
+              data-task-execution={detailJob?.conversation && !detailJob.discussion ? true : undefined}
+              hidden={!detailJob?.conversation || !!detailJob.discussion}
             />
           </div>
         </div>
@@ -1626,24 +1737,26 @@ function Assistant({
           type="button"
           role="tab"
           aria-selected={tab === 'tasks'}
-          onClick={() => switchTab('tasks')}
+          onClick={() => { if (waitingQuestions.length) openTask(undefined); switchTab('tasks'); }}
         >
           任务
+          {waitingQuestions.length > 0 && <small>待回答 {waitingQuestions.length}</small>}
           {waitingTaskCount > 0 && <small>{waitingTaskCount}</small>}
         </button>
+        <button type="button" role="tab" aria-selected={tab === 'plans'} onClick={() => switchTab('plans')}>计划</button>
       </div></>}
+      {tab === 'plans' && <div className="bot-workbench-body" role="tabpanel" aria-label="计划">{plans.list}</div>}
       <div className="bot-workbench-body" hidden={tab !== 'goals'} role="tabpanel" aria-label="目标">
         <GoalPanel
-          visible={active && panelOpen && tab === 'goals'}
-          scope={area ? currentWorkspace : null}
+          visible={panelVisible && tab === 'goals'}
           jump={id => locate({ id })}
           busy={busy}
           setReferencing={setReferencing}
           id={viewGoal}
           inspect={inspectGoal}
-          jobs={state.jobs.filter(j => !j.discussion)}
+          jobs={state.jobs}
           messages={events}
-          focus={openTask}
+          restore={restore}
           open={openTask}
           workspaces={workspaces}
           target={(next, materialId, linkText) => {
@@ -1671,6 +1784,16 @@ function Assistant({
       ref={root}
       aria-label="助手模式"
     >
+      {questions.map(({item,record}) => <QuestionPanel key={record.id} item={item} record={record}
+        visible={active && questionId === record.id} close={() => selectQuestion(undefined)}
+        busy={busy || unknown.includes(record.id)} submit={async answer => {
+          if (busy || inFlight.current || operations.snapshot().includes(record.id)) return;
+          inFlight.current = true; lock(true);
+          try {
+            await post('control', {id:item.id,version:item.version,action:'reply',request:record.request.id,answer},record.id);
+            selectQuestion(undefined);
+          } finally { try { await refresh(); } finally { inFlight.current = false; lock(false); } }
+        }}/>)}
       {hint && <small className="bot-locate-status" role="status">{hint}</small>}
       {area ? <>
         <div className="bot-primary">{mainPane}</div>
@@ -1727,36 +1850,38 @@ function Assistant({
               value={options.assistant}
               select={selectAssistant}
             />
-            {options.assistant && (decisionOptions.length > 0 || invalidDecision) && (
-              <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 10}}>
-                决策推理强度
-                <Select aria-label="决策推理强度" style={{minWidth: 132}} disabled={busy || !settingsReady}
-                  value={decision ?? ''} onChange={(value: string) => {
-                    if (options.assistant) selectAssistant({...options.assistant, decisionEffort: value || undefined});
-                  }} options={[{value: '', label: '跟随答复'}, ...decisionOptions.map(item => ({
-                    value: item.id, label: reasoningEffortLabel(item),
-                  }))]} />
-              </div>
+            {assistant && options.assistant && (decisionOptions.length > 0 || invalidDecision) && (
+              <EffortSetting label="决策推理强度" follow="跟随答复" efforts={decisionOptions}
+                disabled={busy || !settingsReady} value={decision} onChange={decisionEffort => {
+                  if (options.assistant) selectAssistant({ ...options.assistant, decisionEffort }, assistant);
+                }} />
             )}
             {chatError && <Alert type="warning" message={chatError} />}
           </section>
           <section>
-            <strong>任务模型</strong>
-            <p>仅用于新任务。已开始的任务沿用原模型和档位。</p>
+            <strong>讨论与任务模型</strong>
+            <p>新讨论和新任务共用模型。模型栏中的推理强度用于新任务，包括从讨论交办的新任务。已有会话不变。</p>
             <div className="bot-execution">
               <ModelChoice
                 execution
                 busy={busy || !settingsReady}
                 models={models}
                 value={executionChoice}
-                select={(next) => {
+                select={(next, model) => {
                   fail('');
-                  saveOptions({ ...options, executor: next });
+                  saveOptions(withExecutor(options, model, next));
                 }}
               />
             </div>
-            {!executor && <Alert type="warning" message="当前任务模型没有可用的 Harness，请检查连接或重新选择。仍可使用主聊。" />}
+            {(discussionOptions.length > 0 || invalidDiscussion) && (
+              <EffortSetting label="深度讨论推理强度" follow="跟随任务" efforts={discussionOptions}
+                disabled={busy || !settingsReady} value={options.discussionEffort}
+                onChange={discussionEffort => saveOptions({ ...options, discussionEffort })} />
+            )}
+            {invalidDiscussion && <Alert type="warning" message="原讨论推理强度不可用，请重新选择。" />}
+            {!executor && <Alert type="warning" message="当前讨论与任务模型没有可用的执行器，请检查连接或重新选择。仍可使用主聊。" />}
           </section>
+          <DeleteAssistant id={botId} name={name} retire={bot.retire}/>
         </div>
       </Drawer>
     </div>

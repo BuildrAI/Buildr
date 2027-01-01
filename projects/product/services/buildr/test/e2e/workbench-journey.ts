@@ -49,27 +49,27 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     await workbenchPage.getByRole('button', { name: '查看更多任务' }).click();
     await workbenchPage.getByRole('button', { name: '查看更多任务' }).waitFor({ state: 'detached' });
     assert.equal(await row(done.id).count(), 1);
-    await workbenchPage.getByRole('tab', { name: '未结束', exact: true }).click();
+    await workbenchPage.getByRole('tab', { name: '活跃', exact: true }).click();
     await row(active.id).waitFor();
     assert.equal(await row(done.id).count(), 0);
-    await workbenchPage.getByRole('tab', { name: '全部', exact: true }).click();
+    await workbenchPage.getByRole('tab', { name: '全部状态', exact: true }).click();
     await search.fill('共用线索');
     await row(canceled.id).waitFor();
     await locate(canceled.id, {}, 'all', '已取消');
     assert.equal(await search.inputValue(), '共用线索');
     await workbenchPage.goto(workbench);
     await row(active.id).waitFor();
-    assert.equal(await workbenchPage.getByRole('tab', { selected: true }).getAttribute('data-task-status'), 'open');
+    assert.equal(await workbenchPage.getByRole('tab', { selected: true }).getAttribute('data-task-status'), 'live');
     assert.equal(await search.inputValue(), '');
-    await locate(canceled.id, { status: 'completed' }, 'abandoned', '已取消');
+    await locate(canceled.id, { status: 'completed' }, 'all', '已取消');
     await search.fill('其他搜索');
     await workbenchPage.getByText('没有匹配的任务', { exact: true }).waitFor();
     assert.equal(await row(canceled.id).count(), 0);
-    await locate(active.id, { status: 'open' }, 'open', '进行中');
+    await locate(active.id, { status: 'live' }, 'live', '进行中');
     await end(active, 'completed');
     await workbenchPage.getByRole('button', { name: '刷新工作台' }).click();
     await workbenchPage.getByText('没有未结束的任务', { exact: true }).waitFor();
-    assert.equal(await workbenchPage.getByRole('tab', { selected: true }).getAttribute('data-task-status'), 'open');
+    assert.equal(await workbenchPage.getByRole('tab', { selected: true }).getAttribute('data-task-status'), 'live');
     assert.equal(await row(active.id).count(), 0);
   });
 
@@ -197,7 +197,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
     await workbenchPage.locator('[data-workspace-filter="unassigned"]').click();
     await workbenchPage.locator('[data-workspace-filter="unassigned"][aria-pressed="true"]').waitFor();
     assert.equal((await shellWorkspaceName.innerText()).trim(), '全部工作空间');
-    await workbenchPage.getByRole('tab', { name: '全部', exact: true }).click();
+    await workbenchPage.getByRole('tab', { name: '全部状态', exact: true }).click();
     await workbenchPage.getByRole('searchbox', { name: '搜索标题或预期结果' }).fill('部署清单');
 
     const switcherTrigger = workbenchPage.getByRole('button', { name: '切换工作空间' });
@@ -227,7 +227,7 @@ export async function runWorkbenchJourney({ t, page, runtime, workspaceRoot, oth
 
     await workbenchPage.getByRole('searchbox', { name: '搜索标题或预期结果' }).fill('');
     await workbenchPage.locator('[data-workspace-filter="unassigned"]').click();
-    await workbenchPage.getByRole('tab', { name: '未结束', exact: true }).click();
+    await workbenchPage.getByRole('tab', { name: '活跃', exact: true }).click();
     await workbenchPage.getByRole('link', { name: '无空间普通任务', exact: true }).click();
     await workbenchPage.getByRole('dialog').getByRole('heading', { name: '无空间普通任务', exact: true }).waitFor();
     assert.equal(await workbenchPage.getByRole('button', { name: '确认通过并完成' }).count(), 0);

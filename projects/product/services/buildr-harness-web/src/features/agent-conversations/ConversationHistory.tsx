@@ -5,7 +5,7 @@ import { useConversationDraftPresenceDetail, useConversationDraftSubmittedIds } 
 import { conversationModelSourceLabel, conversationModelLabel } from './conversation-model-label.ts';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Alert, Button, Empty, Tooltip } from 'antd';
-import { ArrowLeftOutlined, CloseOutlined, DownOutlined, UpOutlined, PlusOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CloseOutlined, InboxOutlined, PlusOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import { useAgentConversations } from './AgentConversationsContext.tsx';
 import { ConversationActivityStatus } from './ConversationActivityStatus.tsx';
 import { activityState, sendActivity, conversationMetadata, copyConversationIdTitle } from './conversation-activity.ts';
@@ -131,9 +131,9 @@ function ConversationHistoryRowTooltip({
   );
 }
 
-export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWorkspaceId,keepHistoryOpen=false,hiddenBySettings=false,headerAction}:{workspaces:ConversationWorkspace[];defaultWorkspaceId:string|null;keepHistoryOpen?:boolean;hiddenBySettings?:boolean;headerAction?:import('react').ReactNode}) {
+export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWorkspaceId,keepHistoryOpen=false,hiddenBySettings=false,headerAction,onNavigate}:{onNavigate?():void;workspaces:ConversationWorkspace[];defaultWorkspaceId:string|null;keepHistoryOpen?:boolean;hiddenBySettings?:boolean;headerAction?:import('react').ReactNode}) {
   const context=useAgentConversations();
-  const surface=useConversationHost().workSurface;
+  const {workSurface:surface,navigation}=useConversationHost();
   const disclosure=surface?.historyDisclosure;
   const keyboardNavRef = useRef(false);
   const [tooltipDismissNonce, setTooltipDismissNonce] = useState(0);
@@ -208,6 +208,7 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   const searchButton=useRef<HTMLButtonElement>(null);
   const [query,setQuery]=useState<string|null>(null);
   const searching=query!==null;
+  const archiveLabel=hidden?'返回最近':'隐藏与归档';
   const searchQuery=useDebouncedValue(query??'',query?250:0);
   // Searching can reveal a folded list without changing the user's saved preference.
   const expanded=searching||disclosure?.expanded!==false;
@@ -218,7 +219,7 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
     searchButton.current?.focus();
   };
   const toggleHistory=()=>{
-    if(searching)closeSearch();
+    if(query!==null)closeSearch();
     if(disclosure?.expanded===expanded)disclosure.toggle();
   };
   const groupOrder=useHistoryGroupPreference();
@@ -254,8 +255,8 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   const renderRow=(row:ConversationSummary,depth:number,branch?:ConversationHistoryBranch,toggle?:()=>void)=>{
     if (excludeAssistantManaged && surface?.separate(row.workspaceId,row.id)) return null;
     const meta=conversationMetadata(row,undefined,row.run?.model?conversationModelLabel(row.run.model,context.connections,context.modelCatalog,{modelAccountId:row.run.modelAccountId}):undefined);
-    const openRow=()=>{dismissRowTooltips();context.setSettings(false);void context.openConversation(row.workspaceId,row.id,{preserveVisibility:true,preserveHistoryView:keepHistoryOpen});};
-    return <div key={row.workspaceId+':'+row.id} style={conversationChildIndent(depth)} className={'ac-history-row'+(depth?' ac-conversation-child-row':'')+(!surface?.active&&context.scope?.workspaceId===row.workspaceId&&context.scope.conversationId===row.id?' is-selected':'')}>
+    const openRow=()=>{onNavigate?.();dismissRowTooltips();context.setSettings(false);void context.openConversation(row.workspaceId,row.id,{preserveVisibility:!onNavigate,preserveHistoryView:keepHistoryOpen});};
+    return <div key={row.workspaceId+':'+row.id} style={conversationChildIndent(depth)} className={'ac-history-row'+(depth?' ac-conversation-child-row':'')+(!navigation?.page?.active&&!surface?.active&&context.scope?.workspaceId===row.workspaceId&&context.scope.conversationId===row.id?' is-selected':'')}>
       <ConversationHistoryRowTooltip rowId={row.id} meta={meta} hidden={hiddenBySettings} dismissNonce={tooltipDismissNonce} keyboardNavRef={keyboardNavRef} onOpenRow={openRow}>
         <span className="ac-history-row-title">
           <span className="ac-history-row-heading">
@@ -285,7 +286,8 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   const sortGroup=(id:string)=><ConversationHistoryGroup key={id+scopeKey} workspaceId={id} name={workspaceName(id)} query={searchQuery} hidden={hidden} excludeAssistantManaged={excludeAssistantManaged} agent={agent} model={model} draftConversationIds={workspaceConversationDraftIds(id,settledDraftIds,presence,activeEditingScope)} activeViewingId={activeEditingScope?.workspaceId===id?activeEditingScope.conversationId:null} selectedId={context.scope?.workspaceId===id?context.scope.conversationId:undefined} renderRow={renderRow} onResult={reportGroup}
     onNew={!hidden?()=>{
       context.setSettings(false);
-      context.newConversation({scope:{workspaceId:id},preserveVisibility:true,preserveHistoryView:keepHistoryOpen});
+      onNavigate?.();
+      context.newConversation({scope:{workspaceId:id},preserveVisibility:!onNavigate,preserveHistoryView:keepHistoryOpen});
       requestAnimationFrame(()=>document.getElementById('agent-conversation-input')?.focus());
     }:undefined}
     className={'ac-history-group ac-history-workspace'+(draggingGroup===id?' is-dragging':'')+(dropGroup===id&&draggingGroup&&draggingGroup!==id?' is-drop-target'+(dropAfter?' is-drop-after':''):'')}
@@ -303,28 +305,31 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
   });
   const empty=groupsSettled&&visibleGroups.every(id=>groupResults.values[id]?.total===0);
   const openSurface = () => {
+    onNavigate?.();
     context.setSettings(false);
     if (!keepHistoryOpen) context.setView('conversation');
     surface?.open();
   };
   return <section className="ac-history" aria-label="对话列表" hidden={hiddenBySettings}>
     <div className="ac-history-body" data-split={disclosure ? (expanded ? "open" : "closed") : undefined}>
-      {(showBackToConversation||!context.open||headerAction)&&<div className="ac-history-navigation">
+      {(showBackToConversation||(!context.open&&!onNavigate)||headerAction)&&<div className="ac-history-navigation">
         {showBackToConversation&&<Button type="text" icon={<ArrowLeftOutlined/>} aria-label="返回当前对话" title="返回当前对话" onClick={()=>context.setView('conversation')}/>}
-        {!context.open&&<Button type="text" icon={<PlusOutlined/>} aria-label="新建对话" title="新建对话" onClick={()=>context.newConversation({preserveVisibility:true,preserveHistoryView:keepHistoryOpen})}/>}
+        {!context.open&&!onNavigate&&<Button type="text" icon={<PlusOutlined/>} aria-label="新建对话" title="新建对话" onClick={()=>context.newConversation({preserveVisibility:!onNavigate,preserveHistoryView:keepHistoryOpen})}/>}
         {headerAction}
       </div>}
       {surface && (surface.renderEntries ? surface.renderEntries(openSurface) :
         <button type="button" className="ac-pinned-surface" aria-pressed={surface.active} onClick={openSurface}>{surface.entry}</button>)}
       <div className="ac-history-groups-heading ac-history-heading">
         {disclosure ? <button type="button" className="ac-history-toggle" aria-expanded={expanded} onClick={toggleHistory}>
-          对话 {expanded ? <DownOutlined/> : <UpOutlined/>}
+          对话 <RightOutlined aria-hidden="true"/>
         </button> : <strong>对话</strong>}
         <Button type="text" size="small" ref={searchButton} icon={searching?<CloseOutlined/>:
           <SearchOutlined className="ac-history-search-icon" />}
           aria-label={searching?'关闭对话搜索':'搜索对话'} title={searching?'关闭对话搜索':'搜索对话'}
           aria-expanded={searching} aria-controls={searching?searchId:undefined} onClick={searching?closeSearch:()=>setQuery('')}/>
-        {expanded&&<Button type="text" size="small" className="ac-history-archive" onClick={()=>setHidden(value=>!value)}>{hidden?'返回最近':'隐藏与归档'}</Button>}
+        {expanded && <Button type="text" size="small" className="ac-history-archive" title={archiveLabel}
+          aria-label={archiveLabel} aria-pressed={hidden} onClick={()=>setHidden(value=>!value)}
+          icon={onNavigate && (hidden ? <ArrowLeftOutlined/> : <InboxOutlined/>)}>{!onNavigate && archiveLabel}</Button>}
       </div>
       {searching&&<div id={searchId} className="ac-history-toolbar">
         <ScopedSearch autoFocus onEscape={closeSearch} label="搜索对话" placeholder="搜索对话" query={query} onQueryChange={setQuery} scopeLabel="对话列表工作空间"
@@ -342,10 +347,10 @@ export function ConversationHistory({workspaces,defaultWorkspaceId: _defaultWork
       </div>}
       {filter&&<div className="ac-execution-filter"><span>执行中 · {filter.kind==='model'?modelName(filter.value):filter.value}</span><Button type="link" size="small" onClick={()=>setFilter(null)}>清除筛选</Button></div>}
       {error&&<Alert type="warning" showIcon message={error} action={<Button size="small" onClick={retry}>重试</Button>}/>}
-      <div className="ac-history-items" hidden={!expanded}>
-      {preferenceError&&<Alert type="warning" showIcon message={preferenceError}/>}
-      {visibleGroups.map(sortGroup)}
-      {empty&&<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的对话"/>}
+      <div className="ac-history-items" inert={!expanded} aria-hidden={!expanded}>
+        {preferenceError&&<Alert type="warning" showIcon message={preferenceError}/>}
+        {visibleGroups.map(sortGroup)}
+        {empty&&<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的对话"/>}
       </div>
     </div>
   </section>;

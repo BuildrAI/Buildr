@@ -16,14 +16,45 @@ export type HarnessThreePaneHost = {
 /** Trusted first-party composition, not a plugin permission boundary. */
 export type HarnessConversationHost = {
   diagramRendererPath?: string;
+  /** The product supplies page regions, never a second conversation or settings store. */
+  navigation?: {
+    openModels?(target:{accountId?:string;connectionId?:string;components?:boolean}):void;
+    modelDestination?:{accountId?:string;connectionId?:string;components?:boolean};
+    firstSetup?: boolean;
+    models?: HTMLElement | null;
+    modelsHeaderActions?: HTMLElement | null;
+    onModelsReady?(usable:boolean,configured:boolean):void;
+    settings: HTMLElement | null;
+    about?: ReactNode;
+    sidebar: HTMLElement | null;
+    toggle: HTMLElement | null;
+    covered?: boolean;
+    modeMenu: ReactNode;
+    workspaceEntry: ReactNode;
+    /** A host page can take the place of the thread without discarding it. */
+    page?: {
+      active: boolean;
+      leave(): void;
+      renderEntry(expanded: boolean, closeOverlay: () => void): ReactNode;
+    };
+    /** Minimum space for the work region or the current dock, outside the navigation. */
+    reservedWidth: number;
+    workbenchExpanded: boolean;
+    setWorkbenchExpanded(value: boolean): void;
+    onSettingsChange(open: boolean): void;
+  };
   /** A host-owned pinned workspace may display the existing live thread alongside it. */
   workSurface?: {
     /** Explicit opt-in: the host keeps its live surface when the conversation is docked. */
     displayInSidebar?: boolean;
     entry: ReactNode;
     historyDisclosure?: {expanded: boolean; toggle(): void};
-    renderEntries?(open: () => void): ReactNode;
+    renderEntries?(open: () => void, compact?: boolean): ReactNode;
     content: ReactNode; active: boolean; open(): void; dismiss(): void;
+    /** Resolve an explicit target for this managed turn, without sending or replacing its content. */
+    resolveTurn?(conversation: ConversationView, input: {text:string; model:string; account:string; identity:string;
+      connection:string; tier?:string; effort?:string}): Promise<undefined | {model:string; modelAccountId:string;
+        modelAccountIdentity:string; connectionId:string; serviceTier?:string; reasoningEffort?:string}>;
     separate(workspaceId: string, conversationId: string): boolean;
     /** A managed thread may supply its own navigation instead of the ordinary title. */
     thread?: { workspaceId: string; conversationId: string; primaryWidth?: number; heading?: ReactNode };

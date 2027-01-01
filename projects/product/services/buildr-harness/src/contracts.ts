@@ -13,7 +13,7 @@ export type ExecutionRef = { id: string; data?: Record<string, unknown> };
 
 export interface AgentCapabilities {
   /** Explicit opt-in for persistent, tool-free text turns via a restricted gateway. */
-  restrictedSessions?: { providers: string[]; steer: boolean };
+  restrictedSessions?: { providers: string[]; steer: boolean; images?: boolean };
   systemPrompt?: { append: boolean };
   /** Adapter can safely end a question-only wait and reuse its native context. */
   endQuestionWait?: boolean;
@@ -85,6 +85,8 @@ export interface ConnectionModelPolicyView {
   };
 }
 export interface ExecutorRuntimeTraits {
+  /** Restricted turns can change effort and capability-equivalent tiers in place. */
+  restrictedTurnSettings?: boolean;
   nativeArchive?: boolean;
   sharedNativeHome?: boolean;
   nativeSessionReclamation?: boolean;
@@ -306,17 +308,36 @@ export interface IsolatedGenerationInput {
 }
 /** Offsets and durations only. Missing samples must not be reported as zero. */
 export type TurnTimings = Partial<Record<
-  | 'harnessMs' | 'runtimeMs' | 'threadMs' | 'firstTextMs' | 'turnMs'
+  | 'harnessMs' | 'runtimeMs' | 'threadMs' | 'compactionStartMs' | 'compactionEndMs' | 'firstTextMs' | 'turnMs'
+  // Last gateway completion and final native message to turn/completed (overlap).
+  | 'gatewayToTurnMs' | 'finalToTurnMs'
   // First gateway request only. Arrival is relative to lease preparation;
   // ready and completion are relative to arrival. Provider times start at infer.
   | 'gatewayArrivalMs' | 'gatewayReadyMs' | 'providerReturnMs' | 'providerFirstTextMs' | 'gatewayMs', number>>;
+export type NativeTurnStats = {
+  thread?: string; priorWindow?:number; sections?:Record<string,number>; sentBytes?: number; evidenceSaved?: number;
+  reason?: 'closed'|'configuration'|'failed'|'overflow'|'transport'|'cancelled'|'timeout'|'protocol'|'budget';
+  recovered?: boolean;
+ opened: boolean; compacted: boolean; afterCompaction: boolean };
 export type RestrictedTurn = {
-  onSessionCache?: (value: import('./domain/cache-usage.ts').SessionCache | null) => void;
+  residentSlot?: string; leaseConfiguration?: string;
+  images?: string[];
+  reviewWindowTokens?: number;
+  extendedDecision?: boolean;
+  onSessionCache?: (value: import('./domain/cache-usage.ts').SessionCache | null, context?: import('./domain/cache-usage.ts').SessionWindow) => void;
   keepWarm?: boolean;
   promptCacheKey?: string;
   timings?: TurnTimings;
+  // Zero appends a self-contained turn without replacing the verified policy.
   stablePrefix?: number;
-  onReuse?: (bytes: number) => void;
+  // Completed native thread only. historyStart splits the stable header
+  // from ordered public blocks. consumed fingerprints live inputs that
+  // will appear as public blocks in the next snapshot.
+  replay?: {
+    // Null entries are registered but currently unavailable. Never used for thread identity.
+    evidence?: boolean; goalKey?:string; fullEvidence?: boolean; directory?: Record<string, { name: string; description?: string } | null>;
+    current: string; historyStart?: number; consumed?: string[]; previous?: string; start?: number; append?: number; repeatImages?: boolean };
+  onReuse?: (bytes: number, native: NativeTurnStats) => void;
   key: string; run: string; steerRun?: string; identity: string; model: string;
   prompt: string; effort?: string; tier?: string; signal: AbortSignal;
 };

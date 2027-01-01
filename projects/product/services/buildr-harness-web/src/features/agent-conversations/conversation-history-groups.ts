@@ -10,10 +10,15 @@ export function excludeAssistantFromHistory(hasSurface: boolean, query: string, 
 type Reader = Pick<Storage, 'getItem'>;
 type Writer = Pick<Storage, 'setItem'>;
 const preferenceListeners = new Set<(order: string[]) => void>();
+const collapsedListeners = new Set<(collapsed: string[]) => void>();
 
 const profileName = () => typeof document === 'undefined' ? 'local' : document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content') || 'local';
 const storageKey = (profile: string) => `buildr.agent-conversation.history-groups:${encodeURIComponent(profile || 'local')}`;
+const collapsedStorageKey = (profile: string) => `buildr.agent-conversation.history-groups-collapsed:${encodeURIComponent(profile || 'local')}`;
 const browserStorage = () => { try { return typeof localStorage === 'undefined' ? undefined : localStorage; } catch { return undefined; } };
+const sanitizeCollapsedIds = (ids: Iterable<unknown>): string[] => [...new Set(
+  [...ids].filter((id): id is string => typeof id === 'string' && Boolean(id.trim())).map(id => id.trim()),
+)];
 
 /** 默认空间固定最后；其余组按已保存偏好在前，未保存过的组按稳定身份次序。 */
 export function historyGroupOrder(workspaceIds: string[], preferred: string[] = []): string[] {
@@ -58,6 +63,54 @@ export function subscribeHistoryGroupPreference(listener: (order: string[]) => v
   if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
   return () => {
     preferenceListeners.delete(listener);
+    if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
+  };
+}
+
+/** 各项目分组（含默认组）独立的折叠偏好，按网页配置隔离存储。 */
+export function readCollapsedHistoryGroups(storage: Reader | undefined = browserStorage(), profile = profileName()): string[] {
+  try {
+    const raw = storage?.getItem(collapsedStorageKey(profile)); if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw); if (!Array.isArray(parsed)) return [];
+    return sanitizeCollapsedIds(parsed);
+  } catch { return []; }
+}
+
+export function writeCollapsedHistoryGroups(collapsed: Iterable<string>, storage: Writer | undefined = browserStorage(), profile = profileName()): boolean {
+  const next = sanitizeCollapsedIds(collapsed);
+  let saved = false;
+  try { storage?.setItem(collapsedStorageKey(profile), JSON.stringify(next)); saved = Boolean(storage); } catch { /* Keep this page in sync even when persistence fails. */ }
+  if (profile === profileName()) for (const listener of collapsedListeners) listener([...next]);
+  return saved;
+}
+
+/** 切换单个项目分组的折叠状态，仅影响目标分组并保留其余已保存状态。 */
+export function setHistoryGroupCollapsed(
+  workspaceId: string,
+  collapsed: boolean,
+  storage: (Reader & Writer) | undefined = browserStorage(),
+  profile = profileName(),
+): string[] {
+  const id = workspaceId.trim();
+  const next = new Set(readCollapsedHistoryGroups(storage, profile));
+  if (id) {
+    if (collapsed) next.add(id);
+    else next.delete(id);
+  }
+  const list = [...next];
+  writeCollapsedHistoryGroups(list, storage, profile);
+  return list;
+}
+
+/** 同页切换与同配置跨页签变更共享订阅，卸载时释放监听。 */
+export function subscribeCollapsedHistoryGroups(listener: (collapsed: string[]) => void): () => void {
+  collapsedListeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if ((event.key === null || event.key === collapsedStorageKey(profileName())) && event.storageArea === browserStorage()) listener(readCollapsedHistoryGroups());
+  };
+  if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+  return () => {
+    collapsedListeners.delete(listener);
     if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
   };
 }

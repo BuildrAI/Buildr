@@ -31,4 +31,6 @@ export function loadAssistantRule(name: string): string {
 }
 
 export const loadGoalCloseoutRules = () => loadAssistantRule('goal-closeout.md');
+// Routing does not choose a verdict. Keep the evidence protocol out of the chat window.
+export const loadGoalRoutingRules = () => loadGoalCloseoutRules().split('### 整体复核')[0]!;
 export const loadTaskCloseoutRules = () => loadAssistantRule('task-closeout.md');

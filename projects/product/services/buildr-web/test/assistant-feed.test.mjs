@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alertsReader, inChat, readingBatch, mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
+import { currentReviewNotice, alertsReader, inChat, readingBatch, mergeFeed, bridgeFeed, locateFeed, followFeed } from '../src/features/workbench/assistant/feed-pages.ts';
 import { latestButtonVisible, atFeedBottom, alignFeed, alignUnread, observeFeedLayout, trackFeedScroll } from '../src/features/workbench/assistant/feed-scroll.ts';
 
 const firstNewOutput = (page, tail) => readingBatch({tail, count:0}, page.messages, false, true).marker;
@@ -179,29 +179,35 @@ test('NEW starts at the first new assistant output, not user input or internal n
   assert.equal(firstNewOutput(feed, 5), undefined);
 });
 
-test('V2 history stays paused even when scrolling down close to the bottom', t => {
-  const { view, position, resize } = feedLayout(t);
+test('主聊距底部 15px 时连续新增指令和回复不跳底，滚到底后恢复跟随', t => {
+  const { view, resize, scroll } = feedLayout(t);
   view.scrollHeight = 3000;
   resize();
   view.scrollTop -= 120;
-  trackFeedScroll(view, position, true);
-  view.scrollTop += 100;
-  trackFeedScroll(view, position, true);
-  view.scrollHeight += 200;
-  resize();
-  assert.equal(view.scrollTop, 2155);
+  scroll();
+  view.scrollTop += 105;
+  scroll();
+  const readingTop = view.scrollTop;
+  for (const height of [60, 200]) {
+    view.scrollHeight += height;
+    resize();
+    assert.equal(view.scrollTop, readingTop);
+  }
   view.scrollTop = view.scrollHeight;
-  trackFeedScroll(view, position, true);
+  scroll();
   view.scrollHeight += 100;
   resize();
-  assert.equal(view.scrollTop, 2475);
+  assert.equal(atFeedBottom(view), true);
 });
 
 test('日常记录不打扰，确认只显示，异常与答复共用 NEW 和阅读提醒', () => {
   const notice = { role: 'notice', text: '已完成并归档 1 个执行会话，历史保留。', visible: true };
   const confirmation = { ...notice, confirmation: true, text: '已暂停跟进' };
   const failure = { ...notice, task: 't', text: '未确认目标归档。', id: 'failure', seq: 4 };
-  for (const event of [notice, { role:'notice', text:'已受理 2 个目标收尾：甲、乙。' },
+  const archived = { ...notice, task:'t', goal:'g', confirmation:true, noticeSummary:'已归档目标「甲」。' };
+  assert.equal(inChat({ ...archived, role:'assistant' }), true);
+  assert.equal(inChat({ ...archived, confirmation:false, noticeSummary:'部分失败' }), true);
+  for (const event of [notice, archived, { role:'notice', text:'已受理 2 个目标收尾：甲、乙。' },
       { role:'notice', visible:false, text:'排队' }]) {
     assert.equal(inChat(event), false);
     assert.equal(alertsReader(event), false);
@@ -281,4 +287,13 @@ test('返回底部按钮在 16–48px 含边界保持显隐，不提前判为已
   }
   assert.equal(atFeedBottom({scrollHeight:1000,clientHeight:400,scrollTop:585}), false);
   assert.equal(atFeedBottom({scrollHeight:1000,clientHeight:400,scrollTop:599}), true);
+});
+
+test('较早分页的复核警告只在同一任务、同一轮、同一次中断时生效',()=>{
+  const notice={role:'notice',id:'a',task:'task',reviewRun:'r'};
+  const job={id:'task',run:'r',reviewAlert:'a',reviewInterrupted:true,phase:'blocked'};
+  assert.equal(currentReviewNotice(notice,[job]),true);
+  for(const patch of [{reviewAlert:'b'},{run:'new'},{phase:'checking'},{cancelled:true},{archived:true}])
+    assert.ok(!currentReviewNotice(notice,[{...job,...patch}]));
+  assert.ok(currentReviewNotice({...notice,reviewRun:undefined},[job]));
 });

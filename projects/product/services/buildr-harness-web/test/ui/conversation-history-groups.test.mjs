@@ -93,3 +93,47 @@ test('浮窗沿用列表组序、过滤空组并保留组内待处理及用户�
   assert.deepEqual(groups.get('w2').map(row=>row.id),['waiting','new','old']);
   assert.deepEqual(historyGroupOrder([...groups.keys()],['w2','w1']),['w2','w1','@default']);
 });
+
+test('各项目折叠偏好独立保存（含默认组），损坏内容回退为空并支持同页与跨页签同步', async () => {
+  const { readCollapsedHistoryGroups, writeCollapsedHistoryGroups, setHistoryGroupCollapsed, subscribeCollapsedHistoryGroups } = await import('../../src/features/agent-conversations/conversation-history-groups.ts');
+  const store = storage();
+  assert.equal(writeCollapsedHistoryGroups(['w2', '@default', ' w2 ', '', 3], store, 'local'), true);
+  assert.deepEqual(JSON.parse(store.data.get('buildr.agent-conversation.history-groups-collapsed:local')), ['w2', '@default']);
+  assert.deepEqual(readCollapsedHistoryGroups(store, 'local'), ['w2', '@default']);
+  assert.deepEqual(setHistoryGroupCollapsed('w1', true, store, 'local'), ['w2', '@default', 'w1']);
+  assert.deepEqual(setHistoryGroupCollapsed('w2', false, store, 'local'), ['@default', 'w1']);
+  assert.deepEqual(setHistoryGroupCollapsed('@default', false, store, 'local'), ['w1']);
+  assert.deepEqual(readCollapsedHistoryGroups(store, 'local'), ['w1']);
+  assert.deepEqual(readCollapsedHistoryGroups(store, 'other-profile'), []);
+  store.setItem('buildr.agent-conversation.history-groups-collapsed:local', '{not json');
+  assert.deepEqual(readCollapsedHistoryGroups(store, 'local'), []);
+  store.setItem('buildr.agent-conversation.history-groups-collapsed:local', JSON.stringify(['@default', 3, ' w2 ', 'w2', '  ']));
+  assert.deepEqual(readCollapsedHistoryGroups(store, 'local'), ['@default', 'w2']);
+  assert.deepEqual(readCollapsedHistoryGroups(undefined, 'local'), []);
+
+  const oldWindow = globalThis.window, oldStorage = globalThis.localStorage, target = new EventTarget(), syncStore = storage(), received = [];
+  globalThis.window = target; globalThis.localStorage = syncStore;
+  const stop = subscribeCollapsedHistoryGroups(list => received.push(list));
+  const send = (key, storageArea = syncStore) => target.dispatchEvent(Object.assign(new Event('storage'), { key, storageArea }));
+  try {
+    assert.equal(writeCollapsedHistoryGroups(['w1', '@default'], syncStore), true);
+    assert.deepEqual(received, [['w1', '@default']]);
+    assert.equal(writeCollapsedHistoryGroups(['w2'], { setItem() { throw Error('denied'); } }), false);
+    assert.deepEqual(received.at(-1), ['w2']);
+    writeCollapsedHistoryGroups(['other'], syncStore, 'other-profile');
+    assert.equal(received.length, 2);
+    syncStore.setItem('buildr.agent-conversation.history-groups-collapsed:local', JSON.stringify(['@default', 'w3']));
+    send('unrelated'); send('buildr.agent-conversation.history-groups-collapsed:other'); send('buildr.agent-conversation.history-groups-collapsed:local', storage());
+    assert.equal(received.length, 2);
+    send('buildr.agent-conversation.history-groups-collapsed:local');
+    assert.deepEqual(received.at(-1), ['@default', 'w3']);
+    syncStore.data.clear(); send(null);
+    assert.deepEqual(received.at(-1), []);
+    stop(); send(null);
+    assert.equal(received.length, 4);
+  } finally {
+    stop();
+    if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
+    if (oldStorage === undefined) delete globalThis.localStorage; else globalThis.localStorage = oldStorage;
+  }
+});

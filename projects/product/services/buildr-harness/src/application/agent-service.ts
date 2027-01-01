@@ -1,6 +1,10 @@
+import { compatibleLeaseConfigurations } from '../model-access/model-preferences.ts';
+import { generationInputBytes } from '../model-access/generation-policy.ts';
 import { restrictedUsage } from '../model-access/restricted-responses.ts';
 import { restrictedSessions } from './restricted-sessions.ts';
 import { imageBytes } from '../domain/attachment-intake.ts';
+import {checkComputerRelease,installComputer,type InstallRequest} from './computer-release.ts';
+import { computerSettings,computerPrompt } from './computer.ts';
 import { HarnessSystemPromptSettings } from './system-prompt.ts';
 import {createProgrammaticAccess} from './programmatic-access.ts';
 import { ProgrammaticPushback } from './programmatic-pushback.ts';
@@ -18,6 +22,7 @@ import process from 'node:process';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AgentServiceOptions, ConnectionAccountImpact, ConnectionView, ExecutorModelSourceObservation, PreparationInput, ProgramUpgradeInput, RunView, SendDraft } from '../contracts.ts';
 import { ConversationRepository } from '../persistence/conversation-repository.ts';
+import { nativeSelection, clearNativeSelection } from './assistant-native-cleanup.ts';
 import { NativeContentResolver } from './native-content-resolver.ts';
 import { ConnectionApplication } from '../application/connection-application.ts';
 import { ConversationApplication } from '../application/conversation-application.ts';
@@ -56,6 +61,7 @@ export function readTestPushbackTiming(environment: Record<string, string | unde
 export function createAgentService(options: AgentServiceOptions) {
   const generation = randomUUID();
   const root = path.join(options.dataRoot, 'agent-service');
+  const computer = computerSettings(options.dataRoot);
   const systemPrompt = new HarnessSystemPromptSettings(options.dataRoot);
   const executorList = options.executors ?? createNativeExecutors();
   const resolver=new NativeContentResolver(root,id=>repository.readConversation(id),executorList);
@@ -92,7 +98,7 @@ export function createAgentService(options: AgentServiceOptions) {
         : [];
     }),
   );
-  const connections = new ConnectionApplication({ systemPrompt: () => systemPrompt.read(), repository, root, profileId: options.profileId, executors: executorList, environment: executorEnvironment(options.environment ?? process.env), nativeAccountConfigRoots, present: view => presentConnectionView?.(view) ?? view, generation, now, hasObservedAccount: id => connectionAccountObservers.has(id), observeAccount: (id: string) => { const accountId = connectionAccountObservers.get(id); return accountId ? observeConnectionViaModelAccount(id, accountId) : undefined; }, onLoginChecked: (id, connection) => checkLoginModels?.(id, connection), changed: (connection: ConnectionView) => {events.publish({ type: 'connection', revision: connection.revision, payload: { connection } });linkedChanged?.(connection);} });
+  const connections = new ConnectionApplication({ systemPrompt: () => computerPrompt(options.dataRoot,systemPrompt.read()), repository, root, profileId: options.profileId, executors: executorList, environment: executorEnvironment(options.environment ?? process.env), nativeAccountConfigRoots, present: view => presentConnectionView?.(view) ?? view, generation, now, hasObservedAccount: id => connectionAccountObservers.has(id), observeAccount: (id: string) => { const accountId = connectionAccountObservers.get(id); return accountId ? observeConnectionViaModelAccount(id, accountId) : undefined; }, onLoginChecked: (id, connection) => checkLoginModels?.(id, connection), changed: (connection: ConnectionView) => {events.publish({ type: 'connection', revision: connection.revision, payload: { connection } });linkedChanged?.(connection);} });
   const programManager = options.programManager ?? new NativeProgramManager(root, executorEnvironment(options.environment ?? process.env));
   const programUpdates = new ProgramUpdates(() => connections.list(), programManager, now, options.programRelease, id => {
     const digest = connections.bindingData(id)?.executableDigest;
@@ -255,6 +261,17 @@ export function createAgentService(options: AgentServiceOptions) {
   const withUpgrades=(snapshot:ReturnType<typeof programUpdates.list>)=>({programs:snapshot.programs.map(program=>({...program,upgrade:(()=>{const job=upgrades.read(program.connectionId);return job&&(job.executable===program.executable||job.installedExecutable===program.executable)?job:undefined;})()}))});
   return {
     generation,
+    computer: {
+      check: checkComputerRelease,
+      install: async (input:InstallRequest) => {
+        if(metadataFrozen) throw new AgentServiceError('agent_service_closing','后台正在切换，请稍后重试。',503);
+        await installComputer(input);
+        return computer.read(true);
+      },
+      read: () => computer.read(), save: (input:Parameters<typeof computer.save>[0]) => {
+      if(metadataFrozen) throw new AgentServiceError('agent_service_closing','后台正在切换，请稍后重试。',503);
+      return computer.save(input);
+    } },
     systemPrompt: { read: () => systemPrompt.read(), save: (input: import('../contracts.ts').HarnessSystemPromptInput) => { if(metadataFrozen) throw new AgentServiceError('agent_service_closing','后台正在切换，请稍后重试。',503); return systemPrompt.save(input); } },
     programmatic:createProgrammaticAccess(options),
     pushback: {
@@ -317,7 +334,7 @@ export function createAgentService(options: AgentServiceOptions) {
     dispatchWaitingHandoff: (scope:string,id:string,requestId:string) => conversations.dispatchWaitingHandoff(scope,id,requestId),
     revokeModel: (id: string) => models.invalidate(id),
     models: { startRefreshing, generate: async (input: Parameters<typeof models.generate>[0] & {
-      harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; visibility?: string; keepWarm?: boolean; stablePrefix?: number; steerRun?: string };
+      harnessId?:string; restricted?: { instance: string; role: 'answer' | 'decision'; extendedDecision?: boolean; visibility?: string; keepWarm?: boolean; stablePrefix?: number; replay?: import('../contracts.ts').RestrictedTurn['replay']; steerRun?: string };
     }) => {
       const started = performance.now();
       const {harnessId, restricted, ...request} = input;
@@ -330,8 +347,26 @@ export function createAgentService(options: AgentServiceOptions) {
         if (c.id !== request.agentId || !c.enabled || c.sendGate?.state === 'paused' || !c.capabilities.text)
           throw new AgentServiceError('agent_model_harness_unavailable','所选 Harness 不可用，请重新选择。',409);
       }
+      function checkedImages(enabled: boolean, caps: { images: boolean; maxImageBytes?: number }) {
+        const urls = request.imageDataUrls ?? (request.imageDataUrl === undefined ? [] : [request.imageDataUrl]);
+        if (!Array.isArray(urls) || urls.length > 9 || (request.imageDataUrls && request.imageDataUrl !== undefined) ||
+            (urls.length && (!enabled || !caps.images)))
+          throw new AgentServiceError('model_image_invalid','当前模型或连接不支持所选图片，未发送。',409);
+        let total = 0;
+        return urls.map(url => {
+          const match = typeof url === 'string' && (total += url.length) <= 32 * 1024 * 1024 &&
+            /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(url);
+          if (!match) throw new AgentServiceError('model_image_invalid','图片格式或大小不符合要求。',400);
+          const mimeType = match[1]!, data = match[2]!;
+          const bytes = imageBytes({mimeType,bytes:Buffer.from(data,'base64')});
+          if (bytes.length > (caps.maxImageBytes ?? 8*1024*1024) || bytes.toString('base64') !== data)
+            throw new AgentServiceError('model_image_invalid','图片过大或编码无效。',400);
+          return {type:'image' as const,mimeType,data};
+        });
+      }
       if (restricted) {
         const { instance, role, steerRun, visibility } = restricted;
+        if (repository.retired(instance)) throw new AgentServiceError('agent_instance_deleted','助手已删除。',409);
         const model = models.catalog.list().models.find(m => m.accountId === request.accountId && m.modelId === request.modelId);
         const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
         const support = harnessId && connections.descriptor(harnessId)?.capabilities.restrictedSessions;
@@ -341,33 +376,60 @@ export function createAgentService(options: AgentServiceOptions) {
             (visibility !== undefined && (typeof visibility !== 'string' || !/^[a-f0-9]{64}$/.test(visibility))) ||
             !uuid.test(instance) || !uuid.test(request.runId) || !['answer','decision'].includes(role) ||
             request.conversationId !== `assistant:${role}:${request.runId}` ||
-            steerRun !== undefined && (role !== 'decision' || !uuid.test(steerRun)) ||
-            request.imageDataUrl || request.imageDataUrls || typeof request.prompt !== 'string' || Buffer.byteLength(request.prompt) > 96000)
+            steerRun !== undefined && !uuid.test(steerRun) ||
+            typeof request.prompt !== 'string')
           throw new AgentServiceError('agent_session_invalid','受限会话身份或内容无法核实。',409);
+        const images = checkedImages(!!model.images && !!support.images && !steerRun, connections.get(harnessId).capabilities);
         const tier = request.serviceTier ?? model.defaultServiceTier;
         const selected = model.serviceTiers?.find(t => t.id === tier);
         if (tier && !selected || request.reasoningEffort && !(selected?.reasoningEfforts ?? model.reasoningEfforts)?.some(e=>e.id===request.reasoningEffort))
           throw new AgentServiceError('agent_session_invalid','受限会话档位不可用。',409);
+        const contextWindow = selected?.contextWindow === undefined ? model.contextWindow
+          : Math.min(selected.contextWindow, model.contextWindowOverride ?? selected.contextWindow);
+        if (Buffer.byteLength(request.prompt) > generationInputBytes({ ...model, contextWindow }))
+          throw new AgentServiceError('agent_prompt_budget', '请求超过本地模型输入预算，未发送。', 409);
         // Legacy clients use the old partition, never share a new logical session.
         const partition = visibility === undefined ? ['legacy', request.promptCacheKey] : ['scope', visibility];
-        const key = JSON.stringify([harnessId, instance, role, partition, model.accountId, model.accountIdentity, model.modelId, tier, request.reasoningEffort]);
+        const resident = !!visibility && restricted.keepWarm === true;
+        // Only capability-equivalent speeds can share the gateway model alias.
+        const configuration = resident && connections.descriptor(harnessId)?.runtimeTraits?.restrictedTurnSettings
+          ? compatibleLeaseConfigurations(model, tier).sort()[0] : undefined;
+        const key = JSON.stringify([harnessId, instance, role, partition, model.accountId, model.accountIdentity, model.modelId,
+          configuration ?? tier, configuration ? null : request.reasoningEffort, resident]);
         return connections.useProgram(harnessId, async () => {
+          const started = performance.now();
+          const timings: import('../contracts.ts').TurnTimings = {};
           try {
-            const timings: import('../contracts.ts').TurnTimings = {};
             const tokens = restrictedUsage();
+            let sessionWindow: import('../domain/cache-usage.ts').SessionWindow | undefined;
             let sessionCache: import('../domain/cache-usage.ts').SessionCache | null = null;
             let nativeReusedBytes: number | undefined;
+            let native: import('../contracts.ts').NativeTurnStats | undefined;
             const text = await restrictedPool.generate(harnessId, model.accountId, { key, identity:model.accountIdentity, model:model.modelId, prompt:request.prompt,
+              ...(images.length && {images: images.map(i => `data:${i.mimeType};base64,${i.data}`)}),
               effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun, timings,
-              keepWarm: !!visibility && restricted.keepWarm === true,
+              reviewWindowTokens:contextWindow,
+              extendedDecision: role === 'decision' && !steerRun && !!visibility && restricted.extendedDecision === true,
+              keepWarm: resident, leaseConfiguration: configuration,
+              residentSlot: resident ? JSON.stringify([instance, role, visibility]) : undefined,
               promptCacheKey: request.promptCacheKey,
+              replay: visibility && !steerRun ? restricted.replay : undefined,
               stablePrefix: visibility && !steerRun ? restricted.stablePrefix : undefined,
-              onSessionCache: value => { sessionCache = value; },
-              onReuse: bytes => { nativeReusedBytes = bytes; } }, tokens.record);
-            try { request.onUsage?.({timings,nativeReusedBytes,sessionCache,...tokens.read()}); } catch { /* observer failure is not a failed turn */ }
+              onSessionCache: (value, context) => { sessionCache = value; sessionWindow = context; },
+              onReuse: (bytes, state) => { nativeReusedBytes = bytes; native = state; } }, tokens.record);
+            try { request.onUsage?.({timings,nativeReusedBytes,native,sessionCache,sessionWindow,...tokens.read()}); } catch { /* observer failure is not a failed turn */ }
             return text;
           } catch (error) {
-            diagnostics({event:'restricted-session-failed',provider:model.provider,runId:request.runId,phase:role,code:diagnosticCode(error)});
+            diagnostics({event:'restricted-session-failed',provider:model.provider,runId:request.runId,phase:role,code:diagnosticCode(error),
+              durationMs:Math.round(performance.now()-started), firstTextMs:timings.firstTextMs,
+              compactionStartMs:timings.compactionStartMs, compactionEndMs:timings.compactionEndMs,
+              gatewayArrivalMs:timings.gatewayArrivalMs, providerFirstTextMs:timings.providerFirstTextMs});
+            if (error instanceof Error && error.message === 'agent_session_timeout' && restricted.replay?.evidence)
+              throw new AgentServiceError('agent_session_timeout','受限生成超时，尚未确认结束。',409);
+            if (error instanceof Error && error.message === 'agent_session_timeout_ended' && restricted.replay?.evidence)
+              throw new AgentServiceError('agent_session_timeout_ended','受限生成超时，已确认中断。',409);
+            if (error instanceof Error && error.message === 'model_context_window_exceeded')
+              throw new AgentServiceError('model_context_window_exceeded', '原生模型会话报告上下文窗口已满，未派发。', 409);
             throw new AgentServiceError('agent_session_unconfirmed','原生会话结果未核实，没有重发或派发。',409);
           }
         });
@@ -382,22 +444,9 @@ export function createAgentService(options: AgentServiceOptions) {
             request.serviceTier ||
             (request.reasoningEffort && !model.reasoningEfforts?.some(e=>e.id===request.reasoningEffort)))
           throw new AgentServiceError('agent_model_harness_unavailable','请核对原生账号、模型和推理档位。',409);
-        const urls = request.imageDataUrls ?? (request.imageDataUrl === undefined ? [] : [request.imageDataUrl]);
-        const caps = connections.get(harnessId).capabilities;
-        if (!Array.isArray(urls) || urls.length > 9 || (request.imageDataUrls && request.imageDataUrl !== undefined) ||
-            (urls.length && (!model.images || !caps.images)))
-          throw new AgentServiceError('model_image_invalid','当前模型或连接不支持所选图片，未发送。',409);
-        let total = 0;
-        const images = urls.map(url => {
-          const match = typeof url === 'string' && (total += url.length) <= 32 * 1024 * 1024 &&
-            /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(url);
-          if (!match) throw new AgentServiceError('model_image_invalid','图片格式或大小不符合要求。',400);
-          const mimeType = match[1]!, data = match[2]!;
-          const bytes = imageBytes({mimeType,bytes:Buffer.from(data,'base64')});
-          if (bytes.length > (caps.maxImageBytes ?? 8*1024*1024) || bytes.toString('base64') !== data)
-            throw new AgentServiceError('model_image_invalid','图片过大或编码无效。',400);
-          return {type:'image' as const,mimeType,data};
-        });
+        if (typeof request.prompt !== 'string' || Buffer.byteLength(request.prompt) > generationInputBytes(model))
+          throw new AgentServiceError('agent_prompt_budget', '请求超过本地模型输入预算，未发送。', 409);
+        const images = checkedImages(!!model.images, connections.get(harnessId).capabilities);
         return connections.useProgram(harnessId, async () => {
           const runtime = await connections.runtime(harnessId,undefined,true);
           if (!runtime.generateIsolatedText) throw new AgentServiceError('agent_model_harness_unavailable','此连接无法生成独立答复。',409);
@@ -585,6 +634,21 @@ export function createAgentService(options: AgentServiceOptions) {
       lookupDraft: (scope: string, id: string, requestId: string) => conversations.drafts.lookup(scope, id, requestId),
       lookupRequest: (workspaceId:string,id:string,clientRequestId:string) => conversations.lookupRequest(workspaceId,id,clientRequestId),
       recoverInterrupted: () => conversations.recoverInterrupted(),
+      async retireAssistant(instance: string, input: Parameters<ConversationRepository['retireAssistant']>[1]) {
+        const preview = repository.retireAssistant(instance, {...input,expected:undefined}, restrictedPool.busy(instance));
+        const native = preview.committed ? preview.pendingNative : preview.active ? [] : nativeSelection(root,repository,preview.ids);
+        if (input.expected === undefined) return {...preview,native};
+        if (input.native && (!native.length || JSON.stringify(input.native)!==JSON.stringify(native)))
+          throw new AgentServiceError('agent_native_changed','原生会话清单已变化，请重新预览。',409);
+        const result = repository.retireAssistant(instance,input,restrictedPool.busy(instance));
+        events.retire(result.ids);
+        await restrictedPool.retire(instance);
+        if (input.native) clearNativeSelection(root,repository,native);
+        if (result.pendingNative.length) repository.completeNativeRetirement(instance);
+        return {...result,native};
+      },
+      titlesWithin: (workspaceId: string, ids: string[]) => repository.titlesWithin(workspaceId, ids),
+      searchWithin: (workspaceId: string, input: Parameters<ConversationRepository['searchWithin']>[1]) => repository.searchWithin(workspaceId, input),
       listAll: (workspaceIds: string[], input: Parameters<ConversationApplication['listAll']>[1] = {}) => conversations.listAll(workspaceIds, input),
       activityEpoch: (workspaceIds: string[]) => conversations.activityEpoch(workspaceIds),
       modelAccountReferences: (accountIds: string[]) => conversations.modelAccountReferences(accountIds),

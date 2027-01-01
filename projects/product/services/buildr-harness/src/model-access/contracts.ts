@@ -56,10 +56,12 @@ export interface ModelOffering {
   defaultServiceTier?: string;
   /** Platform-reported per-request credit multiplier (for example Qoder `price_factor`). */
   creditFactor?: number;
+  /** Per-model executor override (connection id). Overrides provider-level default when set. */
+  preferredExecutor?: string;
   serviceTiers?: Array<{id:string;label:string;contextWindow?:number;reasoningEfforts?:Array<{id:string;label:string}>;defaultReasoningEffort?:string}>;
 }
-export interface ModelPreference { enabled:boolean;contextWindow?:number; }
-export interface ModelPreferenceUpdate { expectedRevision:string;sourceEnabled?:boolean;models?:Array<{id:string;enabled?:boolean;contextWindow?:number|null}>; }
+export interface ModelPreference { enabled:boolean;contextWindow?:number;preferredExecutor?:string; }
+export interface ModelPreferenceUpdate { expectedRevision:string;sourceEnabled?:boolean;models?:Array<{id:string;enabled?:boolean;contextWindow?:number|null;preferredExecutor?:string|null}>; }
 export interface ModelQuotaObservation {
   observedAt: string;
   available: boolean;
@@ -125,6 +127,44 @@ export interface CustomProviderDiscoveryResult {
   incomplete?: boolean;
   diagnostic?: string;
 }
+export interface CustomProviderTestResult {
+  status: 'ok' | 'no-catalog' | 'auth-failed' | 'unreachable';
+  models: Array<{ id: string; label?: string }>;
+  observedAt?: string;
+  incomplete?: boolean;
+  diagnostic?: string;
+}
+export type MagpiePreparePhase = 'idle' | 'checking' | 'downloading' | 'verifying' | 'starting' | 'ready' | 'failed';
+export interface MagpiePrepareStatus {
+  phase: MagpiePreparePhase;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  message: string;
+  errorCode?: string;
+  updatedAt: string;
+}
+export type MagpieProbeState = 'not-installed' | 'installed-stopped' | 'running-no-upstream' | 'running-models' | 'wrong-service' | 'unreachable';
+export interface MagpieProbeResult {
+  state: MagpieProbeState;
+  url?: string;
+  version?: string;
+  managed: boolean;
+  installed: boolean;
+  modelCount: number;
+  diagnostic?: string;
+}
+export interface ModelDefaultPreference {
+  modelAccountId: string;
+  modelAccountIdentity: string;
+  model: string;
+  connectionId?: string;
+  executorOverride?: boolean;
+}
+export interface ModelDefaultsView {
+  defaultModel: ModelDefaultPreference | null;
+  executorPreferences: Record<string, string>;
+}
 export interface ModelProviderObservation {
   /** The inspection did not establish current availability; not a confirmed account failure. */
   incomplete?: boolean;
@@ -162,6 +202,8 @@ export interface ModelProviderRuntime {
   configureCustom?(input: CustomProviderConfigureInput): Promise<ModelProviderObservation>;
   /** Read the configured endpoint's model list as discovery candidates only. */
   discoverCustom?(input: CustomProviderDiscoveryInput): Promise<CustomProviderDiscoveryResult>;
+  /** Read-only connectivity and catalog probe without mutating stored credentials or models. */
+  testCustom?(input: CustomProviderDiscoveryInput): Promise<CustomProviderTestResult>;
   beginLogin(update: (value: LoginObservation) => void): Promise<void>;
   cancelLogin(): Promise<void>;
   /** Response uses protocol, including its native streaming and errors. */
@@ -207,6 +249,12 @@ export interface ModelProvider {
   open(input: { accountId: string; configRoot: string; environment: Readonly<Record<string, string>>; custom?: CustomProviderConfig }): Promise<ModelProviderRuntime>;
   /** Stateless discovery for an unsaved custom configuration. */
   discover?(input: CustomProviderDiscoveryInput): Promise<CustomProviderDiscoveryResult>;
+  /** Stateless read-only connectivity check for an unsaved custom configuration. */
+  testCustom?(input: CustomProviderDiscoveryInput): Promise<CustomProviderTestResult>;
+  /** Read-only local gateway probe for Magpie onboarding. */
+  probeGateway?(url: string | undefined, signal?: AbortSignal): Promise<MagpieProbeResult>;
+  /** Latest real download/verify/start progress snapshot for managed Magpie. */
+  prepareGatewayStatus?(): MagpiePrepareStatus;
 }
 export interface ModelAccountView {
   id: string;
@@ -229,12 +277,16 @@ export interface ModelAccountView {
   inference?: ModelProviderInference;
   presentation?: ModelProviderPresentation;
   executorCompatibility?: ModelExecutorCompatibility[];
+  /** User-selected default executor (connection id) for this provider account. */
+  preferredExecutor?: string;
   credentialConfigured?: boolean;
   accountLabel?: string;
   /** Public custom endpoint configuration; never contains the API key. */
   custom?: CustomProviderConfig;
   models: ModelOffering[];
   observedAt?: string;
+  /** Latest applied inspection, including failures. observedAt remains the last successful catalog. */
+  checkedAt?: string;
   quota?: ModelQuotaObservation;
   diagnostic?: string;
   loginAttempt?: LoginObservation & { id: string; updatedAt: string };
@@ -252,6 +304,12 @@ export interface CatalogModel extends ModelOffering {
   inference?: ModelProviderInference;
   presentation?: ModelProviderPresentation;
   executorCompatibility?: ModelExecutorCompatibility[];
+  /** Effective executor override (per-model override if set, otherwise provider-level default). */
+  preferredExecutor?: string;
+  /** Explicit per-model executor override (connection id), if configured. */
+  modelPreferredExecutor?: string;
+  /** Explicit provider-level default executor (connection id), if configured. */
+  providerPreferredExecutor?: string;
 }
 export interface ModelLeaseInput {
   textOnly?: boolean;

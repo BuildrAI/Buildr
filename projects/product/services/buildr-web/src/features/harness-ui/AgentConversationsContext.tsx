@@ -1,4 +1,5 @@
 import {useLocation} from 'react-router-dom';
+import {useReloadView} from '../../lib/reload-view';
 import type {HarnessConversationCommand} from '../../../../buildr-harness-web/src/conversation';
 import {useLayoutEffect,createContext,useContext,useState,useRef,useCallback,type ReactNode} from 'react';
 import {readOptionalPreference,writeOptionalPreference} from '../../lib/optional-preferences';
@@ -72,15 +73,18 @@ function useIntegration(){
  if(!initialPanel.current)initialPanel.current=readInitialPanelState();
  const [open,setOpenState]=useState(initialPanel.current.open);
  const [full,setFullState]=useState(initialPanel.current.full);
- const [view,setViewState]=useState<PanelView>(initialPanel.current.view);
+ // Harness renders the live history state. Its echo is a snapshot for remounts
+ // and mode switches, not a reason to render the entire host again.
+ const viewRef=useRef(initialPanel.current.view);
+ const savedHistory=useReloadView('agent:history',():boolean=>agentHistory.current);
+ const agentHistory=useRef(full ? initialPanel.current.view==='history' : savedHistory===true);
  const location=useLocation();
  useLayoutEffect(()=>{
   if (window.location.pathname === location.pathname && window.location.search === location.search)
-   writeSessionPanelState({open,full,view});
- },[location,open,full,view]);
+   writeSessionPanelState({open,full,view:viewRef.current});
+ },[location,open,full]);
  const openRef=useRef(open);
  const fullRef=useRef(full);
- const viewRef=useRef<PanelView>(view);
  const persistPanel=useCallback((next:PanelState)=>{
   writeOptionalPreference(PANEL_OPEN_KEY,String(next.open));
   writeOptionalPreference(PANEL_FULL_KEY,String(next.full));
@@ -91,7 +95,7 @@ function useIntegration(){
   const resolved=typeof value==='function'?value(viewRef.current):value;
   const next:PanelView=openRef.current&&fullRef.current&&resolved==='history'?'history':'conversation';
   viewRef.current=next;
-  setViewState(next);
+  if(fullRef.current)agentHistory.current=next==='history';
   persistPanel({open:openRef.current,full:fullRef.current,view:next});
  },[persistPanel]);
  const setFull=useCallback((value:boolean|((current:boolean)=>boolean))=>{
@@ -103,9 +107,12 @@ function useIntegration(){
   viewRef.current=nextView;
   setOpenState(nextOpen);
   setFullState(nextFull);
-  setViewState(nextView);
   persistPanel({open:nextOpen,full:nextFull,view:nextView});
  },[persistPanel]);
+ const restoreAgentMode=useCallback(()=>{
+  setFull(true);
+  setView(agentHistory.current?'history':'conversation');
+ },[setFull,setView]);
  const setOpen=useCallback((value:boolean|((current:boolean)=>boolean))=>{
   const nextOpen=typeof value==='function'?value(openRef.current):value;
   const nextFull=nextOpen?fullRef.current:false;
@@ -115,7 +122,6 @@ function useIntegration(){
   viewRef.current=nextView;
   setOpenState(nextOpen);
   setFullState(nextFull);
-  setViewState(nextView);
   persistPanel({open:nextOpen,full:nextFull,view:nextView});
  },[persistPanel]);
  const [settings,setSettingsState]=useState(false);
@@ -137,7 +143,7 @@ function useIntegration(){
  const reply=useCallback((id:string,result:TextConversationActionResult)=>{const request=pending.current.get(id);if(!request)return;clearTimeout(request.timer);pending.current.delete(id);if(result.status==='started'||result.status==='recovering')setOpen(true);request.resolve(result);},[setOpen]);
  const apply=useCallback((value:ConversationView,observedRevision:string)=>setConversation(current=>applyAssociationResult(current,value,observedRevision)),[]);
  const openHistory=useCallback((_workspaceId?:string|null)=>{setView('history');issue({action:'history'});},[issue,setView]);
- return {side,setSide,width,setWidth,connections,locateParticipation:async(workspaceId:string,conversationId:string,_runId:string)=>openConversation(workspaceId,conversationId),api:agentConversationsApi,open,setOpen,full,setFull,view,setView,settings,setSettings:(value:boolean)=>{setSettingsState(value);if(value)issue({action:'settings'});},openQuotaSettings:()=>{setSettingsState(true);issue({action:'quota'});},conversation,setConversation,scope:conversation?{workspaceId:conversation.workspaceId,conversationId:conversation.id}:null,command,sequence,issue,reply,newConversation,openConversation,openHistory,openGlobal:()=>{setOpen(true);},toggle:()=>setOpen(value=>!value),toggleView:(next:'conversation'|'history')=>{if(next==='history')openHistory();else{setView(next);setOpen(value=>!value);}},apply,modelCatalog,modelCatalogReady,modelCatalogError,refreshModelCatalog,startTextConversation};
+ return {side,setSide,width,setWidth,connections,locateParticipation:async(workspaceId:string,conversationId:string,_runId:string)=>openConversation(workspaceId,conversationId),api:agentConversationsApi,open,setOpen,full,setFull,viewRef,restoreAgentMode,setView,settings,setSettings:(value:boolean)=>{setSettingsState(value);if(value)dispatchCommand({action:'settings'});},conversation,setConversation,scope:conversation?{workspaceId:conversation.workspaceId,conversationId:conversation.id}:null,command,sequence,issue,reply,newConversation,openConversation,openHistory,openGlobal:()=>{setOpen(true);},toggle:()=>setOpen(value=>!value),toggleView:(next:'conversation'|'history')=>{if(next==='history')openHistory();else{setView(next);setOpen(value=>!value);}},apply,modelCatalog,modelCatalogReady,modelCatalogError,refreshModelCatalog,startTextConversation};
 }
 export type AgentConversationsContextValue=ReturnType<typeof useIntegration>;
 const Context=createContext<AgentConversationsContextValue|null>(null);

@@ -68,7 +68,7 @@ const WORKSPACE_METHODS = Object.freeze([
   'refreshPreparedWorkspaces', 'prepareWorkspaceForOpen', 'selectWorkspaceDirectory', 'workspacePreparation', 'prepareSelectedWorkspace', 'prepareRegisteredWorkspace',
   'getWorkspace', 'listRegisteredWorkspaces', 'registerLocalWorkspace', 'removeRegisteredWorkspace',
   'resolveRegisteredWorkspace', 'workspaceMigrationPlan', 'migrateWorkspaceMetadata', 'updateWorkspaceMetadata',
-  'generateWorkspaceCreatePrompt', 'inspectLocalWorkspaceCandidate', 'getWorkspaceGettingStarted',
+  'inspectLocalWorkspaceCandidate', 'getWorkspaceGettingStarted',
   'generateStartWorkPrompt', 'diagnoseWorkspaceMetadata', 'initializeWorkspace', 'recoverWorkspaceMutation',
 ]);
 const PROJECT_METHODS = Object.freeze([

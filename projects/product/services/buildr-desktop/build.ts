@@ -16,12 +16,13 @@ const result = buildSync({
   format: 'cjs', external: ['electron'], write: false, target: 'node24',
 });
 const electron = requirePackage('electron/package.json').version;
-const preload = fs.readFileSync(path.join(root, 'file-preload.cjs'));
+const scripts = ['file-preload.cjs', 'dev-edits.cjs'];
+const preload = scripts.map(file => fs.readFileSync(path.join(root, file), 'utf8')).join('\n');
 const bundle = result.outputFiles[0].contents;
 // Embed the identity: an old process must never report the newly replaced file as loaded.
 const buildId = createHash('sha256').update(bundle).update(preload).update(fs.readFileSync(import.meta.filename))
   .update(JSON.stringify([root, process.execPath, electron, name])).digest('hex');
-const inputs = [...Object.keys(result.metafile.inputs), 'file-preload.cjs'];
+const inputs = [...Object.keys(result.metafile.inputs), ...scripts];
 const temp = entry + '.' + process.pid;
 fs.writeFileSync(temp + '.preload', preload);
 fs.renameSync(temp + '.preload', path.join(output, 'file-preload.cjs'));

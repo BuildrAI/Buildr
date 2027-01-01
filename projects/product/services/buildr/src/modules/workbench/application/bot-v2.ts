@@ -1,10 +1,14 @@
+import { choice, generate, requireThat } from './assistant-contract.ts';
+import { displayTitles } from './assistant-task-search.ts';
 import { assistantCore } from './assistant.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { answerBatch } from './assistant-reply.ts';
 import { decideBatch } from './assistant-planner.ts';
 import { advance } from './assistant-execution.ts';
 import { reviewGoal, type Host } from './assistant-goal-loop.ts';
-import { startSlots, blocksGoal, idleDeadline } from '../domain/assistant.ts';
+import { detectResumeEvidence } from './assistant-blocked-review.ts';
+import { blocksGoal, boundCompletion } from '../domain/assistant.ts';
+import { completionSources } from './assistant-lifecycle.ts';
 import type { AssistantPort, Job } from './assistant-contract.ts';
 import { botSessions, planningPort } from './bot-sessions.ts';
 
@@ -12,19 +16,19 @@ import { botSessions, planningPort } from './bot-sessions.ts';
  * execution lane observes exact conversation events and reconciles by id. */
 export function createBotV2(instance: string, ...args: Parameters<typeof assistantCore>) {
   const [root, goals, scopes, , names = () => ({}), descriptions = () => ({})] = args;
-  const core = assistantCore(...args);
+  const core = assistantCore(root, goals, scopes, args[3], names, descriptions, port => sessions.bind(port));
   const { app, changed, problem } = core;
   const answer = assistantStore(root, 'answer');
   const decision = assistantStore(root, 'decision');
   const temporary = assistantStore(root, 'temporary');
   const execution = assistantStore(root, 'execution');
   let lifetime = new AbortController();
-  let sessions = botSessions(instance, decision, lifetime.signal);
-  const ready = async (planning = false, secondary = false) => {
+  let sessions = botSessions(instance, decision, lifetime.signal, answer, scopes, names, descriptions);
+  const ready = async (planning = false) => {
     const clear = planning ? core.activity('thinking') : undefined;
     try {
       const port = await core.ready();
-      return planning ? sessions.bind(planningPort(port), false, secondary) : sessions.bind({ ...port, draining: () => draining }, true);
+      return planning ? sessions.bind(planningPort(port)) : sessions.bind({ ...port, draining: () => draining }, true);
     } finally {
       clear?.();
     }
@@ -39,7 +43,22 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       role:'notice',visible:true,quoteId:event.id,text:'旧版盘点未确认结果，未自动重放。请核对历史后再决定是否接续。',
     });
   }
+  let unsubscribeEvidence: (() => void) | undefined;
+  function ensureEvidenceSubscription() {
+    if (unsubscribeEvidence || !goals.onEvidenceChange) return;
+    unsubscribeEvidence = goals.onEvidenceChange((event) => {
+      if (!running) return;
+      if (event.kind === 'signal') reevaluateBlocked({signal:event.key});
+      else if (event.kind === 'desktop-ready') reevaluateBlocked({desktop:true});
+      else if (event.kind === 'goal') reevaluateBlocked({ goalId: event.goalId });
+      else if (event.kind === 'progression') reevaluateBlocked({ scope: event.scope });
+      else if (event.kind === 'formal-task-verification') {
+        reevaluateBlocked({ verification: { workspaceId: event.workspaceId, taskId: event.taskId } });
+      }
+    });
+  }
   async function step() {
+    reevaluateBlocked();
     if (running) {
       wake();
       await Promise.all([...active.values()]);
@@ -54,14 +73,14 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         await decideBatch(decision, goals, await ready(true), app.restore, control, names(), descriptions());
       retireLegacy();
     };
-    const canStart = startSlots(roster);
     const work = [cycle()];
     for (const job of roster) {
       if (active.has(job.id)) continue;
       if (
         job.phase === 'queued' &&
         !job.cleanup &&
-        ((job.goal && (answer.inbox().events.length || blocksGoal(events, job.goal))) || !canStart(job))
+        job.goal &&
+        (answer.inbox().events.length || blocksGoal(events, job.goal))
       )
         continue;
       work.push(
@@ -115,34 +134,8 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     active.set(key, task);
     return task;
   }
-  // One extra isolated answer slot. Only explicit, distinct assistant sources
-  // may overlap. The second output waits for publication of its predecessor.
-  function overlapReply() {
-    const prior = active.get('answer');
-    if (!prior || active.has('overlap') || !running) return;
-    const [head, next] = answer.inbox().events;
-    if (!head?.inFlight || !next || next.inFlight || [head,next].some(e =>
-      e.reference?.role !== 'assistant' || e.failures || e.retryAt || e.input?.mode !== 'auto' ||
-      e.input.goal || e.input.task || e.input.previousTasks || e.input.discussion || e.input.material ||
-      e.input.files || e.input.file || e.input.attachmentIds || e.reference.files.length)) return;
-    const [left,right] = answer.events([head.reference!.id,next.reference!.id]);
-    if (!left?.goal || !right?.goal || left.goal === right.goal) return;
-    const start = Date.now();
-    const work = launch('overlap',async()=>{
-      const port = await ready(true,true);
-      if (!running) return;
-      await answerBatch(answer,goals,port,names(),descriptions(),{id:next.id,prior});
-      if (!running) return;
-      answer.recordMetric({kind:'duration',role:'answer',queued:start-next.at,elapsed:Date.now()-start,
-        failed:!!answer.events([next.id])[0]?.failures});
-      changed();
-    },wake);
-    void work?.then(()=>{ if (running) wake(); });
-  }
   function wakeLane(store: typeof answer) {
     if (!running) return;
-    if (store === answer && active.has('overlap')) return;
-    if (store === answer && active.has('answer')) overlapReply();
     const key = store.lane!;
     const wake = () => wakeLane(store);
     launch(
@@ -163,9 +156,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         const generate = port.generate;
         port.generate = request => {
           preparedMs ??= Date.now() - start;
-          const result = generate(request);
-          if (store === answer && running) later('overlap-check', 0, overlapReply);
-          return result;
+          return generate(request);
         };
         if (store === answer) await answerBatch(store, goals, port, names(), descriptions());
         else await decideBatch(store, goals, port, app.restore, control, names(), descriptions());
@@ -291,7 +282,12 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       id,
       async () => {
         const job = execution.get(id);
-        if (!observable(job) || (job.goal && ['completed', 'abandoned'].includes(goals.read(job.goal).status))) return retire(id);
+        if (!observable(job) || (job.lifecycle?.mode === 'idle' && !job.archiveAfterDelivery)) return retire(id);
+        if (job.goal) {
+          const target = goals.read(job.goal);
+          if (target.status==='abandoned' || (target.status==='completed' && job.delivery!=='ready' &&
+            (!target.deliveryFact || target.deliveryFact.keep || job.delivery!=='idle' || !job.archiveAfterDelivery))) return retire(id);
+        }
         if (job.phase === 'queued' && !job.cleanup && job.goal && blocksGoal(execution.inbox().events, job.goal)) return;
         const port = await ready();
         if (!running) return;
@@ -308,18 +304,22 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           return;
         }
         void watch(latest, port);
-        if (latest.phase === 'delivered' && latest.closeout === 'recorded' && latest.delivery === 'idle' && !latest.idleReview) {
-          const remaining = idleDeadline(latest) - Date.now();
-          if (remaining > 0) later(id, remaining, () => syncJobsForDeadline(latest.goal));
-        }
         if (before !== latest.version) {
           changed();
-          if (latest.phase === 'queued' || latest.phase === 'checking') dirty.add(id);
+          // Release settlement is already recorded, so syncJobs skips it.
+          const archiveReady = latest.phase === 'delivered' && latest.closeout === 'recorded' &&
+            latest.archiveAfterDelivery && !latest.idleReview;
+          if (archiveReady && job.deliveryCheck) {
+            const leader = execution.jobs().find(j=>j.goal===job.goal && !j.archived && !j.cancelled && !j.replacedBy);
+            if (leader && leader.id!==id) wakeJob(leader.id);
+          }
+          if (latest.phase === 'queued' || latest.phase === 'checking' || archiveReady) dirty.add(id);
           if (decision.inbox().events[0]?.control) wakeLane(decision);
           if (latest.management?.submitted && !job.management?.submitted) syncJobs();
           if (oldPhase !== latest.phase || latest.phase === 'delivered') syncJobs(latest.goal);
         }
         if (
+          (latest.phase === 'queued' && !!latest.handoffRun) ||
           latest.phase === 'unknown' ||
           latest.phase === 'sending' ||
           latest.missingSince ||
@@ -332,26 +332,149 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       wake,
     );
   }
-  // The last sibling to settle may not be the leader that starts the review.
-  function syncJobsForDeadline(goal: string) {
-    const leader = execution.jobs().find(j => j.goal === goal && !j.archived && !j.replacedBy && !j.cancelled);
-    if (leader) wakeJob(leader.id);
+  function reevaluateBlocked(filter?: { signal?:string; desktop?:boolean; goalId?: string; scope?: string; verification?: { workspaceId: string; taskId: string } }) {
+    try {
+      const inbox = execution.inbox();
+      if (inbox.events.length || inbox.awaitingRelay) return [] as string[];
+      const all = execution.jobs();
+      const byGoal = new Map<string, Job[]>();
+      for (const job of all) {
+        if (!job.goal || job.archived || job.cancelled || job.replacedBy || job.discussion) continue;
+        if (filter?.goalId && job.goal !== filter.goalId) continue;
+        let list = byGoal.get(job.goal);
+        if (!list) {
+          list = [];
+          byGoal.set(job.goal, list);
+        }
+        list.push(job);
+      }
+      const allowedScopes = new Set(scopes());
+      const woken: string[] = [];
+      for (const [goalId, peers] of byGoal) {
+        const candidates = peers.filter((j) => {
+          const watches = j.reviewBlocked?.resumeCondition?.watches;
+          if (j.phase !== 'blocked' || !watches?.length) return false;
+          if (filter?.signal && !watches.some(w => w.kind === 'signal' && w.key === filter.signal)) return false;
+          if (filter?.desktop && !watches.some(w => w.kind === 'desktop-ready')) return false;
+          if (filter?.scope && !watches.some((w) => w.kind === 'progression-revision' && w.scope === filter.scope)) return false;
+          if (filter?.verification && !watches.some((w) =>
+            w.kind === 'formal-task-verification' &&
+            w.workspaceId === filter.verification!.workspaceId &&
+            w.taskId === filter.verification!.taskId)) return false;
+          return true;
+        });
+        if (!candidates.length || peers.some(j=>j.phase==='blocked' &&
+            (j.reviewBlocked?.kind==='decision' || j.reviewInterrupted || j.reviewIssue || j.pendingReply ||
+             j.replyRecovery || j.rejectedReview))) continue;
+        let goal;
+        try {
+          goal = goals.read(goalId);
+        } catch {
+          continue;
+        }
+        if (goal.status !== 'active' || goal.attention || goal.delivery === 'keep') continue;
+        if (!peers.every((j) =>
+          ['blocked', 'delivered'].includes(j.phase) &&
+          !j.stopping && !j.cleanup && !j.paused && !j.lifecycle && !j.requests.length &&
+          j.conversation && j.run && goal.workspaceIds?.includes(j.scope) && allowedScopes.has(j.scope))) continue;
+        const receipts = peers.map((j) => execution.receipt(j, j.run!));
+        if (!peers.every((j, i) => boundCompletion(j, receipts[i]))) continue;
+        const getReceipt = (job: Job) => receipts[peers.indexOf(job)];
+        let evidence: { job: Job; summary: string } | undefined;
+        for (const job of candidates) {
+          const summary = detectResumeEvidence(job, {
+            goal,
+            signals: job.reviewBlocked?.resumeCondition?.watches?.some(w=>w.kind==='signal')
+              ? goals.reviewSignals(job.scope) : undefined,
+            desktopStatus: () => goals.desktopStatus(job.scope),
+            progressionRevision: (scope) => goals.readProgression(scope).revision,
+            peers,
+            getReceipt,
+            readVerificationDigest: goals.readVerificationDigest,
+          });
+          if (summary) {
+            evidence = { job, summary };
+            break;
+          }
+        }
+        if (!evidence) continue;
+        const sources = completionSources(peers, receipts);
+        if (peers.some((peer) => execution.requirementConflict(peer, sources))) continue;
+        const detail = `检测到新证据，自动重新评估：${evidence.summary}`;
+        const updates = peers.map((j, i) => ({
+          ...j,
+          goalRevision: goal.revision,
+          recheckRun: j.run,
+          // Only a host-observed change begins a new budget for its owner.
+          // Ordinary receipt review, manual rechecks and restarts do not.
+          actions: j.id === evidence.job.id ? undefined : j.actions,
+          signalWake: (() => {
+            const watch = j.reviewBlocked?.resumeCondition?.watches?.find(w => w.kind === 'signal');
+            if (!watch || watch.scope !== j.scope || !j.run || j.reviewBlocked?.run !== j.run) return;
+            if (goals.reviewSignals(j.scope).some(s=>s.key===watch.key && s.ready)) return {run:j.run,key:watch.key};
+          })(),
+          desktopWake: (() => {
+            const watch = j.reviewBlocked?.resumeCondition?.watches?.find(w => w.kind === 'desktop-ready');
+            if (!watch || !j.run || j.reviewBlocked?.run !== j.run) return;
+            const status = goals.desktopStatus(j.scope);
+            if (status?.current && status.generation !== watch.generation) return {run:j.run,generation:status.generation};
+          })(),
+          phase: 'checking' as const,
+          failures: 0,
+          checkedRun: undefined,
+          reviewBlockedRun: undefined,
+          reviewBlocked: undefined,
+          reviewInterrupted: undefined,
+          reviewIssue: undefined,
+          reviewError: undefined,
+          result: receipts[i]!.final,
+          detail,
+        })).filter((_, i) => peers[i]!.phase === 'blocked');
+        if (!updates.length) continue;
+        const settled = execution.settle(inbox.stamp, peers, updates, {
+          goal: goalId,
+          task: evidence.job.id,
+          role: 'notice',
+          text: detail,
+        });
+        if (settled) {
+          woken.push(updates[0]!.id);
+          changed();
+          if (running) wakeJob(updates[0]!.id);
+        }
+      }
+      return woken;
+    } catch {
+      /* Event-driven re-evaluation must never interrupt normal scheduling or writes. */
+      return [] as string[];
+    }
   }
   function syncJobs(affectedGoal?: string) {
     if (!running) return;
+    reevaluateBlocked(affectedGoal ? { goalId: affectedGoal } : undefined);
     const jobs = execution.managedJobs();
-    const canStart = startSlots(jobs.filter(observable));
     for (const j of jobs) {
       if (!observable(j)) {
         retire(j.id);
         continue;
       }
-      if (j.phase === 'queued' && !canStart(j)) continue;
       if (!affectedGoal || j.phase === 'queued' || ((j.phase === 'checking' || (j.phase === 'delivered' && !j.closeout)) && j.goal === affectedGoal)) wakeJob(j.id);
     }
   }
   // Receipt recovery is bounded to this instance. A second delivery while a
   // consumer is running is handled by its dirty flag, never a parallel turn.
+  // Re-discover durable waiting goals after startup and late readbacks. Only
+  // their leader enters the bounded review lane; errors stay local to that job.
+  function checkDeliveries() {
+    if (!running) return;
+    later('delivery-events', 60000, checkDeliveries);
+    const seen = new Set<string>();
+    for (const job of execution.jobs()) {
+      if (!observable(job) || !job.goal || seen.has(job.goal)) continue;
+      seen.add(job.goal);
+      if (job.phase==='delivered' && job.closeout==='recorded' && job.delivery==='ready') wakeJob(job.id);
+    }
+  }
   function reconcileDelivery() {
     if (!running) return;
     for (const store of [answer, decision]) {
@@ -366,11 +489,45 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     retireLegacy();
     syncJobs();
   }
+  function view(before?: number) {
+    const state = app.view(before);
+    if (state.pending && running) reconcileDelivery();
+    return state;
+  }
   return {
     ...app,
-    view(before?: number) {
-      const state = app.view(before);
-      if (state.pending && running) reconcileDelivery();
+    deletionBusy: () => active.size,
+    async checkPlan(run: import('../domain/local-plans.ts').PlanRun, prompt: string, audit: boolean) {
+      const {owner,scope,model} = run.plan;
+      const directory = scopes();
+      requireThat(owner === instance && scope && directory.includes(scope) && model, '助手计划范围已变化。',409);
+      const port = await ready();
+      port.onAudit?.(audit);
+      return generate(port, choice((await port.catalog()).models,model,true), model, 'decision', prompt,
+        undefined, undefined, audit ? 'check' : 'decision',
+        {incremental:false});
+    },
+    planNotice(run: import('../domain/local-plans.ts').PlanRun) {
+      if (run.plan.owner !== instance) throw Error('助手不匹配。');
+      execution.planNotice(run);
+      changed();
+    },
+    planResult(run: import('../domain/local-plans.ts').PlanRun) {
+      if (run.plan.owner !== instance || !run.goal || !run.plan.model || !run.plan.scope) throw Error('助手计划不匹配。');
+      const ok = run.state === 'success';
+      // A sealed, conversation-free receipt. A plan never enters the full-access worker queue.
+      execution.planJob({ id: run.id, version: 0, goal: run.goal, goalRevision: 1, title: run.plan.name,
+        scope: run.plan.scope, selection: run.plan.model, assistant: run.plan.model, review: true,
+        prompt: run.plan.instruction, request: run.id, phase: ok ? 'delivered' : 'blocked', result: run.summary,
+        detail: run.summary, archived: true, sealed: true, readOnlyRun: run.id, sources: [], requests: [], links: [],
+        updated: Date.now(), lastSequence: 0, closings: 0, attempts: 1, failures: ok ? 0 : 1 });
+      goals.update(run.goal, { expectedRevision: 1, status: ok ? 'completed' : 'abandoned', result: { summary: run.summary } });
+      changed();
+    },
+    view,
+    async displayView(before?: number) {
+      const state = view(before);
+      await displayTitles(state.jobs, scopes(), args[3], goals.linkedTaskTitle);
       return state;
     },
     accept(input: Parameters<typeof app.accept>[0]) {
@@ -399,15 +556,21 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         syncJobs();
       }
     },
+    notifyVerificationRecorded(workspaceId: string, taskId: string) {
+      if (!running) return;
+      reevaluateBlocked({ verification: { workspaceId, taskId } });
+    },
     start() {
       if (running) return;
       if (lifetime.signal.aborted) {
         lifetime = new AbortController();
-        sessions = botSessions(instance, decision, lifetime.signal);
+        sessions = botSessions(instance, decision, lifetime.signal, answer, scopes, names, descriptions);
       }
       draining = false;
       running = true;
+      ensureEvidenceSubscription();
       core.resume();
+      later('delivery-events', 60000, checkDeliveries);
       wake();
     },
     // Normal host handoff only. Stop launching work but let an active reply
@@ -415,7 +578,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     async drain(timeoutMs = 30000) {
       running = false;
       draining = true;
-      const front = [active.get('answer'), active.get('overlap'), active.get('decision')].filter(Boolean);
+      const front = [active.get('answer'), active.get('decision')].filter(Boolean);
       // With no foreground call, use the same bounded grace to retain a
       // returned result. Never start a fresh background turn during handoff.
       if (!front.length) front.push(...active.values());
@@ -432,6 +595,8 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     },
     stop() {
       running = false;
+      unsubscribeEvidence?.();
+      unsubscribeEvidence = undefined;
       lifetime.abort();
       app.stop();
       for (const id of watches.keys()) retire(id);

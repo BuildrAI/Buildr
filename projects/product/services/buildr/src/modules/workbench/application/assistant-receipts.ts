@@ -7,10 +7,33 @@ import type { Host } from "./assistant-goal-loop.ts";
 // terminal result. Keep the run clock, tools, entries, links and controls.
 // This is a one-way equivalence check, never a substitute for a write CAS.
 export const reviewPageSize = 80;
+
+// An isolated, released stop is historical evidence. It cannot certify success
+// or authorize cleanup, but it must not suppress a later turn's own reply.
+function isolatedStop(view: ConversationView, old: NonNullable<ConversationView['run']>) {
+  return view.run && old.id !== view.run.id && old.participantId !== view.run.participantId &&
+    old.stopRequested && old.resourcesReleased && old.status === 'unknown' &&
+    old.executionState !== 'active' && old.tools.every(t => t.status !== 'running');
+}
+
+export function stopPending(view: ConversationView) {
+  const stop = view.stopRequest;
+  if (!stop) return false;
+  // Only a fully accounted-for historical stop can be ignored by a later turn.
+  return !!stop.cancelledSend || !stop.runIds?.length ||
+    stop.runIds.some(id => !view.retainedRuns?.some(old => old.id === id && isolatedStop(view, old)));
+}
+
+export function retainedWorkPending(view: ConversationView, requireClearHistory = false) {
+  return view.retainedRuns?.some(old => {
+    if (isolatedStop(view, old)) return false;
+    return requireClearHistory || !['completed','stopped','failed'].includes(old.status) || old.tools.some(t => t.status !== 'completed');
+  });
+}
 function reviewEvidence(view: ConversationView) {
   const { revision, updatedAt, activity, run, ...snapshot } = view;
   if (!run?.accepted || run.status !== "completed" || view.pendingSend ||
-      view.requests.length || view.retainedRuns?.length || view.stopRequest ||
+      view.requests.length || retainedWorkPending(view) || stopPending(view) ||
       run.tools.some(t => t.status !== "completed")) return;
   return createHash("sha256").update(JSON.stringify({
     ...snapshot, run: { ...run, resourcesReleased: undefined },
@@ -97,7 +120,7 @@ export async function collect(
     reply.finalReply.trim();
   if (current) {
     if (store.lane === "execution") rememberRelease(job, view);
-    job.phase = "checking";
+    job.phase = valid && prior && job.handoffRun === runId ? "queued" : "checking";
     job.checkedRun = undefined;
     job.result = reply.finalReply;
     job.detail = valid
@@ -107,6 +130,7 @@ export async function collect(
   const request = prior ? (job.priorRequest ?? job.request) : job.request;
   return store.collect(job, {
     receivedAt: new Date().toISOString(),
+    modelEvidence: job.modelEvidence?.run === runId ? job.modelEvidence : undefined,
     workspaceName: job.workspaceName,
     task: job.id,
     goal: job.goal,

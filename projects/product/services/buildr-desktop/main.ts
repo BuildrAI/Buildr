@@ -5,7 +5,8 @@ import {execFile, spawn} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {canLeave, quitAndReopen, shellSession} from './shell-session.ts';
+import {reasons} from './restart-guard.ts';
+import {leaveRisk, quitAndReopen, shellSession} from './shell-session.ts';
 import {loadPage, retryDelay} from './reconnect.ts';
 import {verify, type Target} from './runtime.ts';
 
@@ -127,7 +128,7 @@ async function connect(background = false, replacePid?: number) {
       if (observed && observed.pid !== replacePid) {
         if (quitting) return;
         origin = observed.origin;
-        if (background && !await canLeave(main)) return;
+        if (background && await leaveRisk(main, false)) return;
         const url = (!activePid && session.resume?.url) || main.webContents.getURL();
         try {
           await loadPage(main.webContents, permitted(url) ? url : origin, () => quitting);
@@ -205,25 +206,43 @@ function activate() {
   main.focus();
 }
 
+function restartBlocked(reason: keyof typeof reasons) {
+  if (!quitting && !main.isDestroyed()) void dialog.showMessageBox(main, {
+    type: 'warning', message: 'Buildr Dev 暂未重启', detail: reasons[reason] + ' 处理后再按 ⌘⇧R。',
+  });
+}
+
 function rebuild() {
-  if (compiling || connecting) return;
+  if (quitting) return;
+  if (compiling || connecting) return restartBlocked(compiling ? 'compiling' : 'connecting');
   compiling = true;
   execFile(config.node, [path.join(config.root, 'build.ts'), '--compile'], {cwd: config.root, env}, async error => {
+    const risk = error || quitting ? null : connecting ? 'connecting' : await leaveRisk(main);
     compiling = false;
+    if (quitting || main.isDestroyed()) return;
     if (error) return dialog.showErrorBox('编译失败，保留当前窗口', error.message);
-    if (quitting || connecting || !await canLeave(main)) {
-      if (!quitting) await dialog.showMessageBox(main, {message:'已编译，请保存输入并关闭其他窗口后再重启。'});
+    if (connecting || risk) return restartBlocked(risk ?? 'connecting');
+    quitAndReopen([], () => { quitting = false; restartBlocked('editor'); });
+  });
+}
+
+async function reloadView() {
+  if (connecting || quitting) return;
+  if (activePid && origin && permitted(main.webContents.getURL())) {
+    const observed = await verify(daily).catch(() => null);
+    if (observed && observed.pid === activePid && observed.origin === origin) {
+      main.webContents.reload();
       return;
     }
-    quitAndReopen(main, [], () => { quitting = false; });
-  });
+  }
+  await connect();
 }
 
 function installMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {role: 'appMenu'}, {role: 'editMenu'},
     {label: '显示', submenu: [
-      {label: '刷新页面', accelerator: 'CmdOrCtrl+R', click: () => void connect()},
+      {label: '刷新页面', accelerator: 'CmdOrCtrl+R', click: () => void reloadView()},
       {role: 'resetZoom'}, {role: 'zoomIn'}, {role: 'zoomOut'}, {role: 'togglefullscreen'},
     ]},
     {label: '开发', submenu: [

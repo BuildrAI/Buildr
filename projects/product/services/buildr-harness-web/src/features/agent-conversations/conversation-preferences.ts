@@ -1,5 +1,5 @@
 import type {CatalogModel,ConnectionView} from './types.ts';
-import {restoreModelSeriesChoice,catalogModelCompatibility,choiceReasoningOptions,selectedConversationModel,type ConversationChoice,type PermissionMode} from './conversation-options.ts';
+import {modelHarnesses,catalogSourceName,restoreModelSeriesChoice,catalogModelCompatibility,choiceReasoningOptions,selectedConversationModel,type ConversationChoice,type PermissionMode} from './conversation-options.ts';
 
 type PreferenceStorage=Pick<Storage,'getItem'|'setItem'|'removeItem'>;
 export type ConversationModulePreference={version:1;agent?:{connectionId:string};permission?:{mode?:PermissionMode;workspaceId?:string;workspaces?:Record<string,PermissionMode>}};
@@ -151,4 +151,67 @@ export function restoreReasoningChoice(choice:ConversationChoice,connection:Conn
  if(!effort)return choice;
  const options=choiceReasoningOptions(choice,connection,catalog);
  return {...choice,reasoningEffort:options?.some(item=>item.id===effort)?effort:undefined};
+}
+
+// An explicit default is independent of the last route used in a conversation.
+export type SharedModelDefaultPreference = ConversationModelPreference & { executorOverride?: boolean };
+const defaultKey=()=>conversationPreferenceKeys().model+':default';
+export function readModelDefault(): SharedModelDefaultPreference | null {
+ const raw = parsed(stored(defaultStorage(),defaultKey()));
+ const value = parseModelPreference(raw);
+ if (!value?.modelAccountIdentity || !value.modelAccountId || !value.model) return null;
+ return { ...value, ...(typeof raw?.executorOverride === 'boolean' ? { executorOverride: raw.executorOverride } : {}) };
+}
+export function saveModelDefault(value: SharedModelDefaultPreference | null): boolean {
+ try {
+  if (value === null) localStorage.removeItem(defaultKey());
+  else localStorage.setItem(defaultKey(), JSON.stringify(value));
+  window.dispatchEvent(new Event('buildr:model-default'));
+  return true;
+ } catch { return false; }
+}
+export type ExecutorSourceKind = 'fixed' | 'model' | 'provider' | 'auto';
+export function modelDefaults(connections:ConnectionView[],catalog:CatalogModel[]){
+ return catalog.flatMap(item=>{
+  const ext=item as CatalogModel & {preferredExecutor?:string;modelPreferredExecutor?:string;providerPreferredExecutor?:string};
+  const modelPref=ext.modelPreferredExecutor;
+  const providerPref=ext.providerPreferredExecutor??(!modelPref?ext.preferredExecutor:undefined);
+  const routes=modelHarnesses(connections,{...item,preferredExecutor:modelPref??providerPref});
+  if(!routes.length||!item.accountIdentity)return [];
+  const isFixed=item.sharing?.kind==='executor-exclusive'||item.provider==='native-antigravity'||item.provider==='antigravity';
+  const modelRoute=modelPref?routes.find(route=>route.id===modelPref):undefined;
+  const providerRoute=providerPref?routes.find(route=>route.id===providerPref):undefined;
+  const route=isFixed?routes[0]:(modelRoute??providerRoute??routes[0]);
+  const executorSource:ExecutorSourceKind=isFixed?'fixed':modelRoute?'model':providerRoute?'provider':'auto';
+  const value:SharedModelDefaultPreference={version:1,connectionId:route.id,modelAccountId:item.accountId,
+   modelAccountIdentity:item.accountIdentity,model:item.modelId,serviceTier:item.defaultServiceTier};
+  const recommended=route.models.some(model=>model.id===item.modelId&&model.isDefault);
+  return [{value,recommended,routes,preferredExecutor:modelPref??providerPref,modelPreferredExecutor:modelPref,providerPreferredExecutor:providerPref,executorSource,label:item.modelId+' · '+catalogSourceName(item)}];
+ }).sort((a,b)=>Number(b.recommended)-Number(a.recommended));
+}
+/**
+ * Resolve the live global default model and its effective executor following:
+ * explicit global override (legacy) -> per-model override -> supplier default -> auto recommended.
+ * Ensures changing a supplier or model executor immediately updates non-overridden global defaults.
+ */
+export function resolveSharedDefaultChoice(
+ sharedDefault:SharedModelDefaultPreference|null,
+ connections:ConnectionView[],
+ catalog:CatalogModel[],
+):ConversationChoice|undefined{
+ if(!sharedDefault)return;
+ const entry=modelDefaults(connections,catalog).find(d=>
+  d.value.model===sharedDefault.model&&
+  d.value.modelAccountId===sharedDefault.modelAccountId&&
+  d.value.modelAccountIdentity===sharedDefault.modelAccountIdentity);
+ if(!entry)return {connectionId:sharedDefault.connectionId};
+ const targetConnectionId=sharedDefault.executorOverride&&sharedDefault.connectionId&&entry.routes.some(r=>r.id===sharedDefault.connectionId)
+  ?sharedDefault.connectionId
+  :entry.value.connectionId;
+ return preferredConversationChoice(
+  {version:1,agent:{connectionId:targetConnectionId}},
+  {...sharedDefault,connectionId:targetConnectionId},
+  connections,
+  catalog,
+ );
 }

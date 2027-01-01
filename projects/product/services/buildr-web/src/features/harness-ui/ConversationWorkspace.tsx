@@ -110,11 +110,13 @@ function BoundWorkspace({defaultWorkspaceId, workspaces, headerAction}: {default
       }
     },
   }), []);
-  const workSurface = useAssistantSurface(workspaces,defaultWorkspaceId,context);
+  const workSurface = useAssistantSurface(workspaces,context);
+  const area = useContext(AssistantWorkArea);
   const host: HarnessConversationHost = {
+    navigation: area?.navigation,
     workSurface,
     modeSwitchInHost: true,
-    canReserveHistory: useContext(AssistantWorkArea)?.canReserveHistory,
+    canReserveHistory: !area?.navigation,
     diagramRendererPath: '/mermaid-renderer.html',
     requestLayout(action, full) {
       if (action === 'collapse') context.setOpen(false);
@@ -134,7 +136,7 @@ function BoundWorkspace({defaultWorkspaceId, workspaces, headerAction}: {default
   };
   return <section data-selected-workspace={context.conversation?.workspaceId} data-selected-conversation={context.conversation?.id}
     className={'development-harness-frame in-shell' + (context.full ? ' is-full' : '') + (!context.open ? ' is-collapsed' : '')}>
-    <HarnessConversationSurface headerAction={workSurface?.active && workSurface.displayInSidebar ? null : headerAction} onReturnToHost={desktopReturnToHost()} workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} open={context.open} full={context.full} view={context.view}
+    <HarnessConversationSurface headerAction={workSurface?.active && workSurface.displayInSidebar ? null : headerAction} onReturnToHost={desktopReturnToHost()} workspaces={workspaces} defaultWorkspaceId={defaultWorkspaceId} open={context.open} full={context.full} view={context.viewRef.current}
       command={context.command} sequence={context.sequence} files={files} host={host}
       onOpenChange={context.setOpen} onSideChange={context.setSide} onWidthChange={context.setWidth}
       onConversationChange={onConversationChange} onViewChange={context.setView} onResult={context.reply}/>

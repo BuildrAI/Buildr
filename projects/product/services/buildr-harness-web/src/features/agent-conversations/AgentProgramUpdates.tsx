@@ -9,11 +9,11 @@ import './agent-program-updates.css';
 
 type Program = ProgramUpdatesView['programs'][number];
 type Props = {
-  active: boolean; checkRequest?: number; scope?: 'global' | 'settings'; connections?: ConnectionView[]; accounts?: ModelAccount[];
+  onlyConnection?:string; active: boolean; checkRequest?: number; scope?: 'global' | 'settings'; connections?: ConnectionView[]; accounts?: ModelAccount[];
   preparationId?: string | null; onPrepare?(id: string): void; onManageAccount?(accountId: string, startLogin?: boolean): void; onDetails?(id: string, open: boolean): void; renderPreparation?(id: string): ReactNode;
 };
 /** Shared current facts and explicit upgrade actions; preparation stays with its owner. */
-export function AgentProgramUpdates({ active, checkRequest = 0, scope = 'settings', connections, accounts, preparationId, onPrepare, onManageAccount, onDetails, renderPreparation }: Props) {
+export function AgentProgramUpdates({ onlyConnection, active, checkRequest = 0, scope = 'settings', connections, accounts, preparationId, onPrepare, onManageAccount, onDetails, renderPreparation }: Props) {
   const {modal} = App.useApp();
   const [snapshot, setSnapshot] = useState<ProgramUpdatesView>();
   const [busy, setBusy] = useState<string | null>(null), [error, setError] = useState('');
@@ -56,11 +56,11 @@ export function AgentProgramUpdates({ active, checkRequest = 0, scope = 'setting
     else if (!program.managed) modal.confirm({title:`更新 ${program.label}`,content:'将安装 Buildr 独立程序，并在当前工作结束后切换和重启。原桌面应用不变，已有配置和对话记录保留。',okText:'更新并切换',cancelText:'取消',onOk:()=>install(program)});
     else void install(program);
   };
-  return <section className="ac-program-updates" id={`agent-program-updates-${scope}`} aria-label="智能体程序更新">
-    <div className="ac-program-updates-heading"><div><h2>{scope==='settings'?'本机程序':'智能体'}</h2>{scope==='settings'&&<p className="ac-program-updates-note">管理程序与更新，供应商接入和可选模型在“模型”中维护。</p>}</div><Button icon={<SyncOutlined />} loading={busy === '*'} disabled={busy !== null} onClick={() => void check()}>检查更新</Button></div>
+  return <section className="ac-program-updates" id={`agent-program-updates-${scope}`} aria-label="执行器管理与更新">
+    <div className="ac-program-updates-heading"><div><h2>{scope==='settings'?'执行器管理':'执行器'}</h2>{scope==='settings'&&<p className="ac-program-updates-note">管理执行器安装、版本与更新；供应商接入和默认模型在“模型”总览中维护。</p>}</div><Button icon={<SyncOutlined />} loading={busy === '*'} disabled={busy !== null} onClick={() => void check(onlyConnection)}>检查更新</Button></div>
     {error && <Alert type="warning" showIcon message={error} />}
     {!snapshot && !error && <p role="status">正在读取程序信息…</p>}
-    {snapshot?.programs.map(program => {
+    {snapshot?.programs.filter(item=>!onlyConnection||item.connectionId===onlyConnection).map(program => {
       const connection=connections?.find(item=>item.id===program.connectionId);
       const linkedAccount=scope==='settings'?accounts?.find(item=>item.connectionId===program.connectionId):undefined;
       const job=program.upgrade,{pending,completed,version,canUpdate,failure,prepared,identityChanged,repairRequired,updateLabel}=agentProgramView(program,connection);
@@ -73,12 +73,18 @@ export function AgentProgramUpdates({ active, checkRequest = 0, scope = 'setting
           <div className="ac-program-update-detail-body">
           {job&&(pending||failure)&&<div role="status"><DownloadStatus message={job.message}/></div>}{program.diagnostic&&<Alert type="warning" showIcon message={program.diagnostic}/>}
           <dl className="ac-program-update-facts">
-            {program.executable&&<><dt>程序来源</dt><dd>{program.managed?'Buildr 独立安装 · 由 Buildr 管理':'本机程序 · 由用户维护'}</dd><dt>程序位置</dt><dd><code className="ac-program-update-path">{program.executable}</code></dd></>}
+            {program.executable&&<><dt>程序来源</dt><dd>{program.managed?'Buildr 独立安装 · 由 Buildr 管理':'系统已有执行器 · 由用户维护'}</dd><dt>程序位置</dt><dd><code className="ac-program-update-path">{program.executable}</code></dd></>}
             {program.versionKind==='package'&&<><dt>配套包</dt><dd>{program.packageName}{program.currentReleaseVersion&&<> · {program.currentReleaseVersion}</>}{program.latestVersion&&program.latestVersion!==program.currentReleaseVersion&&<> → {program.latestVersion}</>}</dd></>}
             {program.checkedAt&&<><dt>检查时间</dt><dd>{new Date(program.checkedAt).toLocaleString()}</dd></>}
           </dl>
           {program.compatible===false&&!repairRequired&&<Alert type="warning" showIcon message="当前程序不在已声明的兼容范围内。"/>}
           {program.releaseSource&&<div className="ac-program-update-links"><a href={program.releaseSource} data-harness-web-link target="_blank" rel="noopener noreferrer">查看版本来源</a></div>}
+          <details><summary>查看检查与更新日志</summary>
+            {program.checkedAt&&<p>{new Date(program.checkedAt).toLocaleString()} · {updateLabel}</p>}
+            {program.diagnostic&&<p>{program.diagnostic}</p>}
+            {job&&<p>{job.state} · {job.message}</p>}
+            {!program.checkedAt&&!program.diagnostic&&!job&&<p>暂无检查或更新记录。</p>}
+          </details>
           {renderPreparation?.(program.connectionId)}
           </div>
         </details>

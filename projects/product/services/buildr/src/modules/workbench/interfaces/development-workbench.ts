@@ -24,6 +24,18 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
   return {
     id: 'development-workbench.http',
     async handleTopLevel({ request, pathname, searchParams, trustedOrigin, webProfile, authorizeRead, authorizeWrite, authorizeMutation, readBinaryBody, readJsonBody }: any) {
+      const settings = /^\/api\/v1\/development-workbench\/workspace-progression\/([a-f0-9-]{36})$/.exec(pathname);
+      if (settings && !assistant) {
+        if (request.method === 'GET') {
+          authorizeRead();
+          return { status: 200, body: application.workspaceProgression(settings[1]!) };
+        }
+        if (request.method === 'PUT') {
+          authorizeWrite();
+          const input = await readJsonBody(16384);
+          return { status: 200, body: application.workspaceProgression(settings[1]!, input ?? null) };
+        }
+      }
       if (assistant && pathname.startsWith('/api/v1/development-workbench/assistant/')) {
         const action = pathname.slice('/api/v1/development-workbench/assistant/'.length);
         if (request.method === 'POST' && action === 'attachments') {
@@ -75,10 +87,17 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
             return { status: 200, body: { location: assistant.location(goal ? { goal } : { id: id! }) } };
           }
           if (action === 'cache-totals') return { status: 200, body: assistant.cacheTotals() };
-          if (action === 'diagnostics') {
+          if (action === 'diagnostics' || action === 'usage') {
             const range = searchParams.get('range') ?? '7d';
             if (range !== '1h' && range !== 'today' && range !== '7d') throw workTaskError('请选择最近一小时、今天或最近七天。');
-            return {status:200,body:assistant.diagnostics(range)};
+            return {status:200,body:action === 'usage' ? assistant.usageReport(range) : assistant.diagnostics(range)};
+          }
+          if (action === 'task-search') {
+            const query = searchParams.get('query')?.trim();
+            const workspace = searchParams.get('workspace') ?? undefined;
+            if (!query || query.length > 200 || (workspace !== undefined && (!workspace || workspace.length > 128)) ||
+                searchParams.size !== (workspace ? 2 : 1)) throw workTaskError('任务搜索条件无效。');
+            return { status: 200, body: await assistant.searchTasks(query, workspace) };
           }
           if (action === 'bindings') return { status:200, body:assistant.bindings() };
           if (action === 'sources') return { status:200, body:assistant.sources(searchParams.get('id') ?? '') };
@@ -96,7 +115,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
                 await new Promise<void>(resolve => setImmediate(resolve));
                 if (!abort.signal.aborted) {
                   authorizeRead();
-                  return { status: 200, body: { ...activity, state: assistant.view() } };
+                  return { status: 200, body: { ...activity, state: await assistant.displayView() } };
                 }
               }
               return { status: 200, body: activity };
@@ -107,10 +126,15 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
           if (action === 'state') {
             const before = searchParams.has('before') ? Number(searchParams.get('before')) : undefined;
             if (before !== undefined && (!Number.isSafeInteger(before) || before <= 0)) throw workTaskError('请提供有效的历史位置。');
-            return { status:200, body:assistant.view(before) };
+            return { status:200, body:await assistant.displayView(before) };
           }
         } else if (request.method === 'POST') {
           authorizeWrite();
+          if (action === 'reconcile-handoff') {
+            const input = await readJsonBody(512);
+            return {status: 200, body: assistant.reconcileHandoff(input?.id)};
+          }
+          if (action === 'turn-model') return { status:200, body:await assistant.modelForTurn(await readJsonBody(131072)) };
           if (action === 'messages') return { status:202, body:assistant.accept(await readJsonBody(17*1024*1024)) };
           if (['restore', 'control', 'discard', 'discussion'].includes(action)) {
             const input = await readJsonBody(action === 'discard' ? 512 : action === 'restore' ? 4096 : 131072);
@@ -270,7 +294,7 @@ export function developmentWorkbenchCli(application: Application, verifyWebOrigi
       '       buildr development-workbench create --input <JSON> [--json]',
       '       buildr development-workbench update <id> --input <JSON> [--json]',
       '       buildr development-workbench change-status <id> --input <JSON> [--json]',
-      'list: {workspace?: "all"|"unassigned"|<workspaceId>, q?, status?: "todo"|"active"|"review"|"completed"|"abandoned"|"open"|"live"|"delivered"|"all", limit?: 1–100, cursor?}',
+      'list: {workspace?: "all"|"unassigned"|<workspaceId>, q?, status?: "todo"|"active"|"review"|"completed"|"abandoned"|"open"|"live"|"ready"|"all", limit?: 1–100, cursor?}',
       'reference: 只读返回已有任务的 {id, reference}。--link 核对当前配置的运行实例，并返回可供 Cindy 使用的 href。',
       'create: {title, expected, status?: "todo"|"active", workspaceIds?: [<workspaceId>, ...], registeredFrom?: {sessionId, deviceId?}, requestId?}; registeredFrom 仅登记创建者已核实的 Cindy 伙伴会话。默认待办，原创建请求重试沿用 requestId。expected 写用户目标与验收通过口径，不写内部技能或流程套话。',
       'update: {expectedRevision, title?, expected?, progress?, nextStep?, attention?: {kind:"acceptance"|"decision", reason}|null, status?: "active"|"completed"|"abandoned", result?: {summary}, workspaceIds?: [<workspaceId>, ...], addLink?: {label, href}, addExecutionSession?: {label, sessionId, deviceId?, customLabel?}, removeExecutionSession?: {sessionId, deviceId?}, addFormalTask?: {workspaceId, taskId}, removeFormalTask?: {workspaceId, taskId}}',
@@ -280,7 +304,7 @@ export function developmentWorkbenchCli(application: Application, verifyWebOrigi
       '资料来源须为已登记工作空间 .buildr/local/artifacts/ 下的相对路径，支持 Markdown、SQL、.txt。read 返回 materials 的关联 ID，解除关联保留原文件。',
       'related: {workspaceId, taskId}；按已核实的正式任务查询关联工作台。详情的 formalTasks 包含当前来源名称和状态或不可访问原因。',
       '同一设备与会话标识重加可更新离线备用名称，customLabel: true 设为显式显示名，false 恢复默认。removeExecutionSession 仅解除任务关联，会话历史保留。证据及历史链接使用 addLink。',
-      'live 为未结束中排除已交付，delivered 为已交付可续办。review 是进行中任务的待处理视图（含待验收 acceptance 与需决策 decision）。结束须显式写入结论或取消原因。按标题或描述先定位准确任务，再读取版本。',
+      'live 为仍需推进的活跃目标，ready 为待交付，completed 不含取消，all 包含取消。交付时间、方式和版本见 deliveryFact。review 是进行中任务的待处理视图（含待验收 acceptance 与需决策 decision）。结束须显式写入结论或取消原因。按标题或描述先定位准确任务，再读取版本。',
       '使用同一 Buildr 应用配置。预览的 CLI 可通过 BUILDR_APP_DATA_DIR 指向预览数据目录。',
     ],
     match: ({ domain }: { domain: string }) => domain === 'development-workbench',

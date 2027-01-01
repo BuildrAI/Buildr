@@ -81,7 +81,10 @@ function preparation(root:string,workspace:string,onRender:()=>void,scope='local
     assertWorkspaceManagementAccess:()=>{assert.notEqual(scope,'shared','shared opening must not claim or refresh workspace assets');return {claimed:true};},
     canonicalWorkspaceManagementIdentity:(target:string)=>{assert.equal(target,fs.realpathSync(workspace));},
     ensureRegisteredTarget:(target:string)=>{assert.equal(target,fs.realpathSync(workspace));},
-    renderRuntime:onRender,
+    renderRuntime: () => {
+      onRender();
+      return { targetRoot: entry.rootPath, files: [], rulesActions: [], warnings: [] };
+    },
     readWorkspaceRecord:()=>({workspace:entry.workspace}),
     readComponentsManifestForWrite:()=>({components:[{id:"buildr-self-bootstrap",enabled:true,state:"installed"}]}),
   });

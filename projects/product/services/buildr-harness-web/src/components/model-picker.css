@@ -52,6 +52,9 @@
 .ac-depth-labels{margin-top:2px;font-size:min(var(--font-size-body,14px),4vw);height:30px}
 
 .ac-harness-label{max-width:38%;overflow:hidden;text-overflow:ellipsis;font-size:var(--font-size-secondary,12px);color:var(--soft-muted,#66736f)}
+.ac-selected-model{display:inline-flex;max-width:100%;align-items:baseline;gap:6px;vertical-align:bottom;white-space:nowrap}
+.ac-selected-model>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ac-selected-model>.ac-harness-label{flex:none;font-weight:400}
 .ac-route-row,.ac-route-option button{display:flex;align-items:center;gap:6px}
 .ac-route-row>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ac-route-option button{border:0;background:transparent;color:var(--soft-primary,#397d74);font:inherit;cursor:pointer;min-height:32px;min-width:34px;border-radius:6px;justify-content:center}

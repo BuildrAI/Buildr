@@ -52,3 +52,33 @@ export function titleBarOptions(platform = process.platform) {
     ? {titleBarStyle: 'hidden' as const, trafficLightPosition: {x: 14, y: 15}}
     : {};
 }
+
+/** Only the backend (not the browser helper) needs provider networking. */
+export function backendNetworkEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const result: NodeJS.ProcessEnv = {};
+  for (const key of ['SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS']) {
+    const file = env[key];
+    // The child has a different working directory. Never resolve a relative trust file there.
+    if (file && path.isAbsolute(file)) result[key] = file;
+  }
+  function proxy(value?: string) {
+    if (!value) return;
+    const url = URL.parse(value);
+    if (!url || !['http:', 'https:'].includes(url.protocol) || url.search || url.hash || url.pathname !== '/') return;
+    // Invalid userinfo would throw before Node can start the backend.
+    try { decodeURIComponent(url.username); decodeURIComponent(url.password); } catch { return; }
+    return value;
+  }
+  const all = env.all_proxy || env.ALL_PROXY;
+  const http = proxy(env.http_proxy || env.HTTP_PROXY || all);
+  const https = proxy(env.https_proxy || env.HTTPS_PROXY || all);
+  if (http) result.HTTP_PROXY = result.http_proxy = http;
+  if (https) result.HTTPS_PROXY = result.https_proxy = https;
+  if (all) result.ALL_PROXY = result.all_proxy = all;
+  if (http || https || all || env.no_proxy || env.NO_PROXY) {
+    result.NO_PROXY = result.no_proxy = [env.no_proxy || env.NO_PROXY, 'localhost', '127.0.0.1', '::1', '[::1]'].filter(Boolean).join(',');
+  }
+  // Node fetch does not use HTTP(S)_PROXY by default. Keep an explicit opt-out.
+  if ((http || https) && env.NODE_USE_ENV_PROXY !== '0') result.NODE_USE_ENV_PROXY = '1';
+  return result;
+}

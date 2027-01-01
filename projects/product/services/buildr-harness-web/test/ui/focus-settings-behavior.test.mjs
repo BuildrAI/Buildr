@@ -45,7 +45,7 @@ const { ConversationHostProvider } = await import('../../src/integration/Convers
 const { AgentConversationsViewProvider } = await import('../../src/features/agent-conversations/AgentConversationsContext.tsx');
 const { AgentConnectionSettings } = await import('../../src/features/agent-conversations/AgentConnectionSettings.tsx');
 const { ConversationDockSurface } = await import('../../src/features/agent-conversations/ConversationDockSurface.tsx');
-const { AccountQuotaButton } = await import('../../src/features/agent-conversations/AccountQuotaButton.tsx');
+const { AccountQuotaHeader, AccountQuotaPreview } = await import('../../src/features/agent-conversations/AccountQuotaPreview.tsx');
 const { ConversationActivity } = await import('../../src/features/agent-conversations/ConversationActivity.tsx');
 const { ConversationPanel } = await import('../../src/features/agent-conversations/ConversationPanel.tsx');
 
@@ -148,18 +148,19 @@ function renderWithHost(contextValue, element, host = { standalone: true }) {
       React.createElement(AgentConversationsViewProvider, { value: contextValue }, element)))));
 }
 
-test('专注主区打开设置时渲染完整设置视图与 Esc 关闭提示，关闭时不渲染主区设置容器', () => {
+test('专注主区打开设置时渲染完整设置视图与返回应用按钮，不显示 Esc 提示，关闭时不渲染主区设置容器', () => {
   const openHtml = renderWithHost(
     createContextValue({ settings: true, full: true }),
     React.createElement(AgentConnectionSettings, { inMain: true }),
   );
   assert.match(openHtml, /<section[^>]*id="agent-focus-settings"/);
-  assert.match(openHtml, /<h1[^>]*id="agent-focus-settings-heading"[^>]*>设置<\/h1>/);
+  assert.match(openHtml, /<section[^>]*id="agent-focus-settings"[^>]*aria-label="设置"/);
+  assert.match(openHtml, /<button[^>]*ac-focus-settings-back[^>]*>.*返回应用<\/button>/);
   for (const label of ['模型', '智能体', '程序接入', '系统提示词']) {
     assert.ok(openHtml.includes(label), `focus settings should render nav item "${label}"`);
   }
   assert.match(openHtml, /aria-label="关闭设置"/);
-  assert.ok(openHtml.includes('按 Esc 关闭'));
+  assert.doesNotMatch(openHtml, /按 Esc 关闭|关闭设置 \(Esc\)/);
 
   const closedHtml = renderWithHost(
     createContextValue({ settings: false, full: true }),
@@ -175,7 +176,7 @@ test('ConversationDockSurface 正确透传设置激活状态、侧栏切换与�
       panel: React.createElement('div', { 'data-slot': 'panel' }),
       activity: React.createElement('div', { 'data-slot': 'activity' }),
       focusSettings: true,
-      quotaEntry: React.createElement('button', { type: 'button', 'aria-label': '额度入口' }),
+      quotaEntry: React.createElement('span', { 'aria-label': '额度入口' }),
       settingsActive: true,
       open: true,
       full: true,
@@ -184,7 +185,6 @@ test('ConversationDockSurface 正确透传设置激活状态、侧栏切换与�
       onToggle: no,
       onNew: no,
       onSettings: no,
-      onQuota: no,
     }))));
   assert.ok(html.includes('data-slot="panel"'));
   assert.ok(html.includes('data-slot="activity"'));
@@ -195,18 +195,35 @@ test('ConversationDockSurface 正确透传设置激活状态、侧栏切换与�
   assert.match(html, /ac-account-settings is-active/);
 });
 
-test('AccountQuotaButton 根据 dedicated 参数区分供应商额度与设置标签', () => {
-  const dedicatedHtml = renderWithHost(
-    createContextValue(),
-    React.createElement(AccountQuotaButton, { dedicated: true, onClick: () => {} }),
-  );
-  assert.match(dedicatedHtml, /aria-label="供应商额度"/);
+test('展开和收起时都提供独立的额度按钮，初始关闭', () => {
+  for (const showLabel of [true, false]) {
+    const html = renderWithHost(createContextValue(), React.createElement(AccountQuotaPreview, { showLabel }));
+    assert.match(html, /<button[^>]*type="button"[^>]*aria-label="供应商额度"/);
+    assert.match(html, /aria-expanded="false"/);
+    assert.doesNotMatch(html, /aria-label="设置"/);
+    assert.equal(html.includes('额度</button>'), showLabel);
+  }
+});
 
-  const settingsHtml = renderWithHost(
-    createContextValue(),
-    React.createElement(AccountQuotaButton, { dedicated: false, onClick: () => {} }),
+test('仅内置 ChatGPT API 提供账单外链，保留真实额度和其他来源的未知状态', () => {
+  const header = (account, summary = '额度暂不可读取') => renderToStaticMarkup(
+    React.createElement(AccountQuotaHeader, { account, summary }),
   );
-  assert.match(settingsHtml, /aria-label="设置"/);
+  const api = { provider: 'openai', authType: 'api-key', label: 'ChatGPT API' };
+  const html = header(api);
+  assert.ok(html.includes('href="https://platform.openai.com/settings/organization/billing/overview"'));
+  assert.match(html, /data-harness-web-link/);
+  assert.match(html, /target="_blank" rel="noopener noreferrer"/);
+  assert.match(html, /打开 OpenAI 账单/);
+  assert.doesNotMatch(html, /额度暂不可读取/);
+  assert.match(header({ ...api, quota: { available: true } }, '剩余 100 Credits'), /剩余 100 Credits/);
+  const billing = { label: '查看官方账单', url: 'https://example.com/billing' };
+  assert.ok(header({ ...api, presentation: { billing } }).includes(`href="${billing.url}"`));
+  for (const provider of ['custom', 'chatgpt', 'anthropic']) {
+    const other = header({ ...api, provider, presentation: { billing } });
+    assert.doesNotMatch(other, /href=/);
+    assert.match(other, /额度暂不可读取/);
+  }
 });
 
 test('ConversationActivity 在专注设置打开时取消历史入口激活态', () => {

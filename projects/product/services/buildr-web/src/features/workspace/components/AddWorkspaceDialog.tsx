@@ -4,7 +4,6 @@ import { AddWorkspaceDialogView } from './AddWorkspaceDialogView';
 
 const storageKey = 'buildr.workspace-preparation';
 type Props = {
-  inline?: boolean;
   open: boolean;
   onClose(): void;
   onSettled(value: WorkspacePreparation): void;
@@ -12,7 +11,7 @@ type Props = {
   incoming?: WorkspacePreparation | null;
 };
 
-export function AddWorkspaceDialog({ inline, open, onClose, onSettled, onProgress, incoming }: Props) {
+export function AddWorkspaceDialog({ open, onClose, onSettled, onProgress, incoming }: Props) {
   const [value, setValue] = useState<WorkspacePreparation | null>(null);
   const [name, setName] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const mounted = useRef(true), latest = useRef<WorkspacePreparation | null>(null), choosing = useRef(false);
@@ -22,8 +21,14 @@ export function AddWorkspaceDialog({ inline, open, onClose, onSettled, onProgres
   const settled = useRef('');
   const accept = (next: WorkspacePreparation) => {
     if (!mounted.current || latest.current?.id === next.id && latest.current.revision >= next.revision) return;
+    const prevDefaultName = latest.current?.name;
     latest.current = next;
-    setValue(next); setName(next.name); setError('');
+    setValue(next);
+    setName(current => {
+      if (!current.trim() || (prevDefaultName && current === prevDefaultName)) return next.name;
+      return current;
+    });
+    setError('');
     callbacks.current.onProgress(next);
     try {
       if (next.status === 'preparing') localStorage.setItem(storageKey, next.id);
@@ -94,6 +99,6 @@ export function AddWorkspaceDialog({ inline, open, onClose, onSettled, onProgres
     catch (reason) { if (mounted.current) setError(reason instanceof Error ? reason.message : '准备尚未开始，请重试。'); }
     finally { starting.current = false; if (mounted.current) setBusy(false); }
   };
-  return <AddWorkspaceDialogView inline={inline} open={open} value={value} name={name} busy={busy} error={error} mode={incoming ? 'prepare' : 'add'}
+  return <AddWorkspaceDialogView open={open} value={value} name={name} busy={busy} error={error} mode={incoming ? 'prepare' : 'add'}
     onName={setName} onChoose={() => void choose()} onConfirm={() => void prepare()} onClose={onClose} />;
 }

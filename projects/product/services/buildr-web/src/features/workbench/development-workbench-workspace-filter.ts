@@ -13,8 +13,9 @@ export function readWorkbenchTabFilters(): string {
   try {
     const stored = new URLSearchParams(sessionStorage.getItem(TAB_FILTERS_KEY) ?? '');
     const params = new URLSearchParams();
-    for (const [key, defaultValue] of [['workspace', 'all'], ['status', 'open'], ['q', '']]) {
+    for (const [key, defaultValue] of [['workspace', 'all'], ['status', 'live'], ['q', '']]) {
       const value = stored.get(key);
+      if (key === 'status' && value === 'open') continue; // legacy default
       if (value && value !== defaultValue) params.set(key, value);
     }
     return params.size ? '?' + params.toString() : '';

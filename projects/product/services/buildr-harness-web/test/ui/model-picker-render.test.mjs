@@ -36,6 +36,8 @@ registerHooks({
 });
 
 const { ModelPicker } = await import('../../src/components/ModelPicker.tsx');
+const { modelPickerReasoning } = await import('../../src/lib/model-picker.ts');
+const efforts = [{ id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }, { id: 'persistent', label: 'Keep working' }];
 
 function renderPicker(overrides = {}) {
   const no = () => {};
@@ -46,13 +48,7 @@ function renderPicker(overrides = {}) {
       { id: 'native-codex', label: 'ChatGPT', options: [{ value: 'codex:gpt-5', label: 'GPT-5' }] },
       { id: 'native-qoder', label: 'Qoder', options: [{ value: 'qoder:qwen', label: 'Qwen' }] },
     ],
-    reasoning: {
-      options: [{ id: 'medium', label: '标准' }, { id: 'high', label: '高' }],
-      index: 0,
-      ordered: [{ id: 'medium', label: '标准' }, { id: 'high', label: '高' }],
-      inherited: false,
-      label: '标准',
-    },
+    reasoning: modelPickerReasoning(efforts, 'medium'),
     disabled: false,
     unavailable: false,
     tierSwitchable: true,
@@ -72,7 +68,7 @@ test('ModelPicker 默认触发器渲染完整选择器标签、推理档位与�
   assert.match(html, /class="[^"]*ac-model-trigger/);
   assert.match(html, /aria-label="模型与推理强度"/);
   assert.ok(html.includes('GPT-5'));
-  assert.ok(html.includes('标准'));
+  assert.match(html, /class="ac-model-effort">中</);
   assert.match(html, /class="[^"]*ac-tier-mark/);
 });
 
@@ -80,7 +76,7 @@ test('ModelPicker 紧凑模式与不可用状态渲染正确的触发器语义�
   const compactHtml = renderPicker({ compact: true, accelerated: true });
   assert.match(compactHtml, /class="[^"]*execution-model-trigger/);
   assert.match(compactHtml, /aria-label="选择执行模型"/);
-  assert.equal(compactHtml.includes('ac-tier-mark'), false);
+  assert.doesNotMatch(compactHtml, /ac-tier-mark|ac-model-effort/);
 
   const unavailableHtml = renderPicker({ unavailable: true });
   assert.match(unavailableHtml, /<button[^>]*disabled/);
@@ -91,8 +87,62 @@ test('默认快速时仍可切回标准，闪电与档位提示跟随实际选�
   const tiers = [{id:'default'}, {id:'priority'}];
   const standard = nextServiceTier(tiers, undefined, 'priority');
   assert.equal(standard, 'default');
-  const html = renderPicker({accelerated:isAcceleratedTier(tiers,standard,'priority'),tierLabel:'标准服务'});
+  const html = renderPicker({summaryLabel:'GPT-5',accelerated:isAcceleratedTier(tiers,standard,'priority'),tierLabel:'标准服务'});
   assert.doesNotMatch(html, /ac-tier-mark/);
-  assert.match(html, /title="GPT-5 · 标准服务 · 标准"/);
-  assert.equal(isAcceleratedTier(tiers,nextServiceTier(tiers,standard,'priority'),'priority'),true);
+  assert.match(html, /title="GPT-5 · 标准服务 · 中"/);
+  assert.match(html, /class="ac-model-effort">中</);
+  const fast = nextServiceTier(tiers,standard,'priority');
+  assert.match(renderPicker({summaryLabel:'GPT-5',accelerated:isAcceleratedTier(tiers,fast,'priority')}), /ac-tier-mark/);
+});
+
+test('输入框在模型简称左侧显示加速标记、右侧显示当前强度，保留完整悬停信息', () => {
+  const html = renderPicker({
+    modelLabel: 'ChatGPT / team/GPT-5', summaryLabel: 'team/GPT-5',
+    harness: { selected: 'codex', options: () => [{ id: 'codex', label: 'Codex' }] },
+  });
+  assert.match(html, /title="ChatGPT \/ team\/GPT-5 · Codex · Fast · 中"/);
+  assert.match(html, /ac-tier-mark.*class="ac-model-label">team\/GPT-5<.*class="ac-model-effort">中</);
+  assert.doesNotMatch(html, />Codex<|ac-harness-label|>ChatGPT/);
+});
+
+test('输入框摘要显示继承或显式选择的统一强度名称，无可用强度时省略', () => {
+  const summary = reasoning => renderPicker({ summaryLabel: 'GPT-5', reasoning });
+  assert.match(summary(modelPickerReasoning(efforts, undefined, 'high')), /class="ac-model-effort">高</);
+  assert.match(summary(modelPickerReasoning(efforts, 'persistent', 'high')), /class="ac-model-effort">持续</);
+  assert.doesNotMatch(summary(modelPickerReasoning([])), /ac-model-effort/);
+});
+
+test('输入框没有可切换的服务档位时不显示加速标记', async () => {
+  const { isAcceleratedTier } = await import('../../src/lib/model-picker.ts');
+  const html = renderPicker({
+    summaryLabel: 'GPT-5', tierSwitchable: false,
+    accelerated: isAcceleratedTier([{id:'default'}], 'default', 'default'),
+    tierLabel: '标准服务',
+  });
+  assert.doesNotMatch(html, /ac-tier-mark/);
+});
+
+test('普通与任务底栏在缺报时仍显示上下文，仅高水位窗口警示', async () => {
+  const { UsageFooter } = await import('../../src/features/agent-conversations/UsageFooter.tsx');
+  const render = contextPercent => renderToStaticMarkup(React.createElement(UsageFooter, {cacheLabel:'99%',contextPercent,contextDetails:'窗口详情'}));
+  assert.match(render(89), /aria-label="缓存命中率 99%".*anticon-database.*aria-label="上下文用量 89%".*ant-progress-circle/);
+  assert.doesNotMatch(render(89), /data-warning/);
+  assert.match(render(90), /aria-label="上下文用量 90%" data-warning="true"/);
+  assert.match(render(), /上下文用量 —/);
+});
+
+test('主聊隐藏上下文而非显示缺报占位', async () => {
+  const { UsageFooter } = await import('../../src/features/agent-conversations/UsageFooter.tsx');
+  const html = renderToStaticMarkup(React.createElement(UsageFooter, {cacheLabel:'74.6%',cacheDetails:'缓存详情'}));
+  assert.match(html, /缓存命中率 74.6%/);
+  assert.doesNotMatch(html, /上下文|ant-progress/);
+});
+
+test('共享输入底栏保留统计，按场景展示位置与发送或复核提示', async () => {
+  const { ComposerFooter } = await import('../../src/features/agent-conversations/ComposerFooter.tsx');
+  const render = props => renderToStaticMarkup(React.createElement(ComposerFooter, props, '缓存命中 74%'));
+  assert.match(render({}), /class="ac-location-meta"><\/div>缓存命中 74%.*Enter 发送 · Shift\+Enter 换行/);
+  const review = render({location:'Buildr', reviewHint:'请调整输入'});
+  assert.match(review, /Buildr.*缓存命中 74%.*请调整输入/);
+  assert.doesNotMatch(review, /Enter 发送/);
 });

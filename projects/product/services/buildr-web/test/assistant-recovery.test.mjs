@@ -341,10 +341,14 @@ test('在途不误报，旧记录不锁讨论，未知只保护相同交办，�
   assert.deepEqual(createLedger('tab').snapshot(),[]);
   unsubscribe();
 });
-test('新建讨论仅保护相同空间、问题和附件，不持久化正文', async () => {
+test('新建讨论仅保护相同空间、引用、问题和附件，防重键不持久化正文', async () => {
   const original = await openKey('space','draft text',[]);
   assert.equal(original, await openKey('space',' draft text ',[]));
   assert.ok(!original.includes('draft text'));
+  const quoted = await openKey('space','draft text',[],'source');
+  assert.notEqual(quoted, original);
+  assert.notEqual(quoted, await openKey('space','draft text',[],'another'));
+  assert.equal(quoted, await openKey('space',' draft text ',[],'source'));
   assert.notEqual(original, await openKey('space','another',[]));
   assert.notEqual(original, await openKey('other','draft text',[]));
   assert.notEqual(original, await openKey('space','draft text',[{id:'image'}]));
@@ -360,6 +364,9 @@ test('新建讨论独立恢复空间、引用和附件，清空不影响主聊�
   const opening = {...empty, workspace: 'space-a', text: '引用主聊（仅作背景）：\n内容\n\n问题 ',
     files: [{id: 'one', name: 'one.txt', size: 1, mimeType: 'text/plain'}]};
   assert.ok(saveDraft('a', {...empty, text: '主聊'}));
+  const quoteOnly = {...empty, reply: {id: 'one', summary: '原文'}, pendingDiscussionGoal: 'goal'};
+  assert.ok(saveDraft('a', quoteOnly, 'discussion'));
+  assert.deepEqual(readDraft('a', 'discussion'), quoteOnly);
   assert.ok(saveDraft('a', opening, 'discussion'));
   assert.deepEqual(readDraft('a', 'discussion'), opening);
   assert.deepEqual(readDraft('b', 'discussion'), empty);
@@ -409,4 +416,38 @@ test('无回执只收起横幅：刷新保留独立期限、历史项、慢速�
   await ledger.reconcile(signal,async id=>({id,confirmed:id===a}));
   assert.deepEqual(ledger.items().map(item=>item.id),[legacy,b]);
   assert.equal(ledger.begin(crypto.randomUUID(),target),true);
+});
+
+test('交办只在同标识明确封存后解除刷新锁，其他操作不受影响', async t => {
+  const data = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable:true, value:{getItem:k=>data.get(k), setItem:(k,v)=>data.set(k,v)} });
+  t.after(()=>{ if (previous) Object.defineProperty(globalThis,'sessionStorage',previous); else delete globalThis.sessionStorage; });
+  const id = crypto.randomUUID(), key = discussionKey('handoff','a'), ask = discussionKey('ask','a');
+  const ledger = createLedger('tab'), signal = new AbortController().signal;
+  ledger.begin(id,key,'discussion');
+  let reads = 0;
+  await ledger.reconcile(signal,async () => ++reads);
+  assert.equal(reads,0);
+  ledger.settle(id,false);
+  const restored = createLedger('tab');
+  const fenced = {id,confirmed:false,registered:false,fenced:true};
+  for (const receipt of [undefined, {...fenced,id:crypto.randomUUID()}, {...fenced,registered:true}, {...fenced,fenced:undefined}]) {
+    await restored.reconcile(signal,async () => receipt);
+    assert.equal(restored.begin(crypto.randomUUID(),key),false);
+  }
+  const other = crypto.randomUUID();
+  restored.begin(other,ask,'discussion');
+  restored.settle(other,false);
+  const calls = [];
+  await restored.reconcile(signal,async (current,_,handoff) => {
+    calls.push([current,handoff]);
+    return {...fenced,id:current};
+  });
+  assert.deepEqual(calls,[[id,true],[other,false]]);
+  assert.deepEqual(restored.snapshot(),[ask]);
+  const reload = createLedger('tab');
+  assert.deepEqual(reload.snapshot(),[ask]);
+  assert.ok(reload.begin(crypto.randomUUID(),key,'discussion'));
+  assert.ok(!reload.begin(crypto.randomUUID(),key,'discussion'));
 });

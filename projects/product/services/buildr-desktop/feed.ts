@@ -1,3 +1,5 @@
+import { updateNotes } from './release-notes.ts';
+import type { updatePolicy } from './update-policy.ts';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
@@ -79,10 +81,21 @@ async function text(url: string, limit: number, request: typeof fetch) {
 }
 const base = (version: string, arch: DesktopArch, joint = false) =>
   `https://github.com/${repo}/releases/download/${joint ? 'desktop-v' + version : distribution(version, arch).tag}/`;
-export async function check(current: string, key: string, request = fetch, arch: DesktopArch = macArch()) {
-  const releases = JSON.parse(
-    await text(`https://api.github.com/repos/${repo}/releases?per_page=100`, 8 * 1024 ** 2, request),
-  );
+export async function check(
+  current: string,
+  key: string,
+  request = fetch,
+  arch: DesktopArch = macArch(),
+  cache?: ReturnType<typeof updatePolicy>,
+) {
+  const cached = cache?.read();
+  const releases =
+    cached ??
+    JSON.parse(
+      await text(`https://api.github.com/repos/${repo}/releases?per_page=100`, 8 * 1024 ** 2, request),
+    );
+  if (!Array.isArray(releases)) throw Error('无效更新列表');
+  const discovery = [];
   let joint = false;
   let version = current,
     notes = '',
@@ -91,7 +104,14 @@ export async function check(current: string, key: string, request = fetch, arch:
     const prefix = arch === 'x64' && r.tag_name?.startsWith('desktop-x64-v') ? 'desktop-x64-v' : 'desktop-v';
     if (r.draft || !r.tag_name?.startsWith(prefix)) continue;
     const v = r.tag_name.slice(prefix.length);
-    if (!versionPattern.test(v) || !newer(v, version)) continue;
+    if (!versionPattern.test(v)) continue;
+    if (!cached)
+      discovery.push({
+        tag_name: r.tag_name,
+        body: String(r.body ?? '').slice(0, 4096),
+        assets: Array.isArray(r.assets) ? r.assets.map(({ name }: { name: string }) => ({ name })) : null,
+      });
+    if (!newer(v, version)) continue;
     const files = distribution(v, arch);
     if (!Array.isArray(r.assets)) throw Error('无法核对桌面更新文件');
     const names = new Set(r.assets.map((asset: { name: string }) => asset.name));
@@ -99,12 +119,16 @@ export async function check(current: string, key: string, request = fetch, arch:
     complete = names.has(files.manifest) && names.has(files.zip);
     joint = prefix === 'desktop-v';
     version = v;
-    notes = String(r.body ?? '').slice(0, 500);
+    notes = updateNotes(String(r.body ?? ''));
   }
-  if (version === current) return null;
+  if (version === current) {
+    if (!cached) cache?.write(discovery);
+    return null;
+  }
   if (!complete) throw Error('桌面更新文件不完整');
   const url = base(version, arch, joint) + distribution(version, arch).manifest;
   const item = authenticate(await text(url, 8192, request), version, key, arch);
+  if (!cached) cache?.write(discovery);
   return { ...item, notes, joint };
 }
 export async function download(

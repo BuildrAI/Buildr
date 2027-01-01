@@ -4,7 +4,7 @@ import type { ProgrammaticPushback } from './programmatic-pushback.ts';
 /** Bounded live observation; durable conversation records remain the recovery authority. */
 export class ConversationEvents {
   private cursor = 0;
-  private readonly observers = new Set<{ accept(event: ServiceEvent, sizeOf: () => number): void; close(): void }>();
+  private readonly observers = new Set<{ id?: string; discard():void; accept(event: ServiceEvent, sizeOf: () => number): void; close(): void }>();
   readonly generation: string;
   private readonly pushback?: Pick<ProgrammaticPushback, 'publish' | 'close'>;
   constructor(generation: string, pushback?: Pick<ProgrammaticPushback, 'publish' | 'close'>) { this.generation = generation; this.pushback = pushback; }
@@ -21,6 +21,8 @@ export class ConversationEvents {
     let notify: (() => void) | undefined;
     const close = () => { closed = true; this.observers.delete(observer); notify?.(); };
     const observer = {
+      id: snapshot.conversationId,
+      discard() { queue.length = 0; close(); },
       accept: (event: ServiceEvent, sizeOf: () => number) => {
         if (closed || !predicate(event)) return;
         // Each conversation event carries the complete current view, so a newer
@@ -56,6 +58,9 @@ export class ConversationEvents {
       },
     };
     return { events, close };
+  }
+  retire(ids: string[]) {
+    for (const observer of this.observers) if (observer.id && ids.includes(observer.id)) observer.discard();
   }
   close(): void { this.pushback?.close(); for (const observer of this.observers) observer.close(); }
 }

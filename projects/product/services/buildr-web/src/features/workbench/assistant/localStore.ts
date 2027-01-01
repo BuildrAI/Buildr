@@ -10,6 +10,7 @@ export function localStore(name: string, store: string, upgrade: (db: IDBDatabas
     });
   }
   return async function start(mode: IDBTransactionMode, retry = true): Promise<IDBTransaction> {
+    if (retired.has(name)) throw Error('助手已删除。');
     const pending = connection ??= open();
     function reset() {
       if (connection === pending) connection = undefined;
@@ -27,4 +28,14 @@ export function localStore(name: string, store: string, upgrade: (db: IDBDatabas
       throw error;
     }
   };
+}
+
+const retired = new Set<string>();
+export function retireLocalStore(name:string) {
+  retired.add(name);
+  return new Promise<void>((resolve,reject)=>{
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve();
+    request.onblocked = request.onerror = () => reject(Error('本地队列尚未清除。'));
+  });
 }

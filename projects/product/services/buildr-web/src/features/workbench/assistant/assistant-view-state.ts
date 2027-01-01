@@ -1,13 +1,35 @@
 import { readOptionalPreference, writeOptionalPreference } from '../../../lib/optional-preferences.ts';
 import type { Job, Message } from './api';
-export type AssistantWorkbenchTab = 'goals' | 'tasks';
+const initials = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+export function assistantInitial(name: string) {
+  const characters = initials.segment(name.trim())[Symbol.iterator]();
+  const first = characters.next().value?.segment;
+  return first ? first + (characters.next().value?.segment ?? '') : '助手';
+}
+
+export type AssistantWorkbenchTab = 'goals' | 'tasks' | 'plans';
 
 export type AssistantThreadRef = {
   workspaceId: string;
   conversationId: string;
 };
 
+export type TaskOrigin =
+  | { kind: 'tasks'; archive: boolean; top: number }
+  | { kind: 'chat'; message?: string; offset: number; top: number }
+  | { kind: 'goals'; anchor: string; pinned: boolean; peekTop?: number; offset: number; top: number }
+  | { kind: 'detail'; goal: string; tab: string; inner: number; top: number };
+
+export function taskNavigation(origin?: TaskOrigin) {
+  const labels = { tasks: '返回任务列表', chat: '返回主聊', goals: '返回目标列表', detail: '返回目标详情' };
+  const kind = origin?.kind ?? 'tasks';
+  return { label: labels[kind], shortcut: kind !== 'tasks' };
+}
+
 export type AssistantViewState = {
+  // Ephemeral: session storage deliberately omits both fields.
+  entry?: { profile: string; task: string; scope: string; origin: TaskOrigin };
+  restore?: TaskOrigin;
   active: boolean;
   panelOpen: boolean;
   tab: AssistantWorkbenchTab;
@@ -18,10 +40,24 @@ export type AssistantViewState = {
   thread?: AssistantThreadRef;
 };
 
+export function currentOrigin(view: AssistantViewState, profile: string, job?: AssistantJobRef) {
+  const entry = view.entry;
+  if (entry && job && entry.profile === profile && entry.task === job.id && entry.scope === job.scope) return entry.origin;
+}
+
+export function leaveTask(view: AssistantViewState, archived: boolean, restore?: TaskOrigin): AssistantViewState {
+  const { taskId, thread, entry, ...rest } = view;
+  const goals = restore?.kind === 'goals' || restore?.kind === 'detail';
+  return { ...rest, restore, tab: goals ? 'goals' : 'tasks', panelOpen: restore?.kind !== 'chat',
+    goalId: goals ? restore.kind === 'detail' ? restore.goal : undefined : view.goalId,
+    archive: restore?.kind === 'tasks' ? restore.archive : archived };
+}
+
 export type AssistantJobRef = {
   id: string;
   scope: string;
   conversation?: string;
+  discussion?: Job['discussion'];
   archived?: boolean;
 };
 
@@ -65,7 +101,7 @@ export function parseAssistantViewState(
     if (!parsed || typeof parsed !== 'object') {
       return { state: defaultAssistantViewState(fallbackPanelOpen), persisted: false };
     }
-    const tab: AssistantWorkbenchTab = parsed.tab === 'tasks' ? 'tasks' : 'goals';
+    const tab: AssistantWorkbenchTab = parsed.tab === 'plans' ? 'plans' : parsed.tab === 'tasks' ? 'tasks' : 'goals';
     const taskId = nonEmptyString(parsed.taskId);
     const goalId = nonEmptyString(parsed.goalId);
     const thread = taskId ? parseThread(parsed.thread) : undefined;
@@ -140,10 +176,11 @@ export function reconcileRestoredTaskSelection(
   if (!jobsLoaded || !state.taskId) return { next: state, missingTask: false };
   const matched = jobs.find((job) => job.id === state.taskId);
   if (!matched) {
-    const { taskId: _taskId, thread: _thread, ...rest } = state;
+    const { taskId: _taskId, thread: _thread, entry: _entry, ...rest } = state;
     return { next: rest, missingTask: true };
   }
-  const desiredThread = matched.conversation
+  // Discussions render the original embedded conversation, never the execution portal.
+  const desiredThread = !matched.discussion && matched.conversation
     ? { workspaceId: matched.scope, conversationId: matched.conversation }
     : undefined;
   const sameThread =
@@ -157,37 +194,76 @@ export function reconcileRestoredTaskSelection(
   };
 }
 
-// The assistant snapshot is already in creation order. Activity updates change
-// the contents of a row, not its position in either list.
+export type DiscussionRow = { id: string; title: string; handedOff?: boolean };
+
+// Directory snapshots already arrive newest first. Keep that order within each group.
+export function byHandoff(a: DiscussionRow, b: DiscussionRow) {
+  return Number(!!a.handedOff) - Number(!!b.handedOff);
+}
+
+export function visibleDiscussions(jobs: Job[]) {
+  return jobs.filter(job => job.discussion && !job.archived && !job.cancelled)
+    .map(job => ({ id:job.id, title:job.title, handedOff:!!job.discussion?.handedOff, job }))
+    .sort((a, b) => byHandoff(a, b) || b.job.updated - a.job.updated);
+}
+
+export function taskWorkspaceNames(workspaces: {id: string; name: string}[], botId: string): Record<string, string> {
+  const names = Object.fromEntries(workspaces.filter(w => w.name.trim() && w.name !== w.id).map(w => [w.id, w.name]));
+  if (botId) names[botId] = '助手工作空间';
+  return names;
+}
+
+function taskPriority(job: Job) {
+  if (job.cancelled || job.replacedBy || job.phase === 'cancelled') return 7;
+  if (job.discussion?.handedOff) return 5;
+  if (job.stopping) return 2;
+  if (job.paused) return 4;
+  if (job.requests?.length || job.phase === 'waiting') return 0;
+  switch (job.phase) {
+    case 'running': case 'sending': case 'checking': return 1;
+    case 'queued': return 2;
+    case 'restored': return 4;
+    case 'delivered': return 6;
+    default: return 3; // blocked, unknown or an unrecognized state needing review
+  }
+}
+
+// Stable sort retains creation order when only progress or timestamps change.
 export function taskGroups(jobs: Job[], workspace?: string | null) {
   const active: Job[] = [], archived: Job[] = [];
   for (const job of jobs) {
     if (workspace && job.scope !== workspace) continue;
     (job.archived ? archived : active).push(job);
   }
+  active.sort((a, b) => taskPriority(a) - taskPriority(b));
   return { active, archived };
 }
 
 export function goalJobs(jobs: Job[], goal: string) {
   const rows = jobs.filter(job => job.goal === goal);
   let latest: Job | undefined;
-  for (const job of rows) {
+  const executions = rows.filter(job => !job.discussion);
+  for (const job of executions) {
     if (!job.archived && (!latest || job.updated > latest.updated)) latest = job;
   }
-  return { rows, latest };
+  return { rows, executions, latest };
 }
 
 function hasReviewReply(job: Job) {
   return job.phase === 'blocked' && !!job.executionCompleted && !!job.summaryMessage &&
-    !!job.conversation && !job.reviewInterrupted && !job.paused && !job.stopping && !job.archived;
+    !!job.conversation && !job.reviewInterrupted && !job.reviewIssue && !job.paused && !job.stopping && !job.archived;
 }
 
 export function taskNotice(job: Job) {
   const actions = taskActions(job);
+  // The heading already owns the action and the review explanation. Do
+  // not filter unrelated alerts by text (including unknown send results).
+  if (actions.recheck && job.phase === 'blocked' && job.executionCompleted && !job.requests.length &&
+      (job.reviewInterrupted || job.reviewIssue || (job.run && job.reviewBlockedRun === job.run))) return;
   const note = job.conversation && taskNote(job);
   const paused = job.paused && !job.archived && !job.cancelled && !job.stopping;
-  const completed = job.executionCompleted && !job.archived && !hasReviewReply(job);
-  if (note || paused || completed || actions.recheck) return { actions, note, paused, completed };
+  const completed = job.executionCompleted && !job.archived && !hasReviewReply(job) && !actions.recheck;
+  if (note || paused || completed) return { actions, note, paused, completed };
 }
 
 // A dispatch note can be the reply itself or its trailing excerpt, not a second diagnostic.
@@ -215,14 +291,93 @@ export function taskActions(job: Job) {
   };
 }
 
+export function discussionActions(job: Job) {
+  const actions: { key: 'ask' | 'handoff' | 'archive'; label: string }[] = [];
+  if (!job.discussion || job.archived || job.cancelled || job.stopping || !job.conversation) return actions;
+  if (!job.paused) {
+    actions.push({key: 'ask', label: '在主聊提问'});
+    if (!job.discussion.handedOff && job.phase === 'restored' && !job.requests.length)
+      actions.push({key: 'handoff', label: '交给助手执行'});
+  }
+  if (!job.discussion.handedOff && taskActions(job).archive) actions.push({key: 'archive', label: '结束讨论'});
+  return actions;
+}
+
+export function discussionHeaderState(job?: Job) {
+  const handedOff = !!job?.discussion?.handedOff;
+  const status = job?.archived ? '已归档' : handedOff ? '已交办' :
+    job?.requests.length ? '待处理' : job?.phase === 'running' ? '讨论中' : undefined;
+  const actions = job ? discussionActions(job) : [];
+  // Keep the toolbar stable during a turn without granting any extra actions.
+  const waiting = !!job?.discussion && !!job.conversation && !job.archived && !job.cancelled && !job.stopping &&
+    (job.phase === 'running' || !!job.requests.length);
+  return {
+    status,
+    showGoal: handedOff && !!job?.goal,
+    archive: actions.some(a => a.key === 'archive') ? 'ready' : waiting && !handedOff ? 'disabled' : 'hidden',
+    handoff: actions.some(a => a.key === 'handoff') ? 'ready' : waiting && !handedOff && !job?.paused ? 'disabled' : 'hidden',
+  };
+}
+
+export type ReviewStateSummary = {
+  kind: 'checking' | 'interrupted' | 'waiting' | 'blocked' | 'none';
+  label: string;
+  detail?: string;
+};
+
+type ReviewJobLike = Pick<Job, 'phase' | 'archived' | 'cancelled' | 'replacedBy' | 'paused' | 'stopping' | 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewFailure' | 'reviewIssue'>;
+
+export function reviewState(job: ReviewJobLike): ReviewStateSummary {
+  if (job.phase === 'checking') return { kind: 'checking', label: '核对中' };
+  if (job.phase !== 'blocked') return { kind: 'none', label: '' };
+  if (job.reviewInterrupted) {
+    const label = job.reviewFailure === 'timeout' ? '核对超时' : job.reviewFailure === 'cancelled' ? '核对已中止' :
+      job.reviewFailure === 'unconfirmed' ? '核对结果未确认' : '核对中断';
+    return { kind: 'interrupted', label, detail: label + '，原回报已保留。' };
+  }
+  if (job.reviewIssue) {
+    return { kind: 'waiting', label: '等待核对', detail: job.reviewIssue.reason };
+  }
+  const outcome = job.reviewBlocked ?? (job.executionCompleted && job.run && job.reviewBlockedRun === job.run ? { kind: 'blocked' as const, summary: '' } : undefined);
+  if (outcome) {
+    const label = job.reviewBlocked?.resumeCondition?.kind === 'desktop-ready' ? '等待新版桌面端' : outcome.kind === 'decision'
+      ? '已核对 · 待决定'
+      : outcome.kind === 'verification'
+        ? '已核对 · 待补充验证'
+        : outcome.kind === 'external'
+          ? '已核对 · 待外部条件'
+          : '已核对受阻';
+    const parts = [
+      'resumeCondition' in outcome && outcome.resumeCondition?.summary ? `恢复条件：${outcome.resumeCondition.summary}` :
+        outcome.kind === 'decision' ? '请在主聊答复待决定事项。' : '请查看任务详情，补充依据后重新复核。',
+      'missingRequired' in outcome && outcome.missingRequired?.length ? `待补充：${outcome.missingRequired.join('、')}` : '',
+    ].filter(Boolean);
+    return { kind: 'blocked', label, ...(parts.length ? { detail: parts.join('\n') } : {}) };
+  }
+  return { kind: 'waiting', label: '等待核对' };
+}
+
 export function goalNeedsCheck(jobs: readonly { phase: string; archived?: boolean; cancelled?: boolean; replacedBy?: string; paused?: boolean; stopping?: unknown }[]) {
   const current = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy);
   return current.some(j => j.phase === 'blocked' && !j.paused) &&
     current.every(j => !j.stopping && ['blocked', 'delivered', 'restored'].includes(j.phase));
 }
 
+export function goalReviewStatus(jobs: readonly ReviewJobLike[]): ReviewStateSummary | undefined {
+  if (!goalNeedsCheck(jobs)) return undefined;
+  const blocked = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy && j.phase === 'blocked' && !j.paused);
+  const states = blocked.map(reviewState);
+  return states.find(s => s.kind === 'interrupted')
+    ?? states.find(s => s.kind === 'waiting')
+    ?? states.find(s => s.kind === 'blocked')
+    ?? { kind: 'waiting', label: '等待核对' };
+}
+
 // The original decision remains actionable. Never substitute a neighbouring reply.
 export function blockedReview(goal: {id: string; revision: number; attention?: {kind: string} | null}, job: Job | undefined, messages: Message[]) {
+  if (!goal.attention && job?.goal === goal.id && job.phase === 'blocked' && job.executionCompleted &&
+      job.reviewBlocked?.assignmentOnly && job.reviewBlocked.run === job.run && job.goalRevision === goal.revision)
+    return job.reviewBlocked.summary;
   if (goal.attention?.kind !== 'decision' || !job?.executionCompleted || job.phase !== 'blocked' ||
       !job.summaryMessage || job.goal !== goal.id || job.goalRevision !== goal.revision) return;
   return messages.find(m => m.id === job.summaryMessage && m.role === 'assistant' &&
@@ -248,7 +403,8 @@ export function pendingCards(jobs: Job[]) {
 
 // Resolve the thread only from the destination assistant's own jobs snapshot.
 export function sidebarSelection(state: AssistantViewState, discussionId?: string): AssistantViewState {
-  return { ...state, active: true, discussionId };
+  const next = discussionId && discussionId === state.taskId ? leaveTask(state, !!state.archive) : state;
+  return { ...next, active: true, discussionId };
 }
 
 export function sidebarDisclosure(profile: string, section: string, choices: Map<string, boolean>,
@@ -261,12 +417,38 @@ export function sidebarDisclosure(profile: string, section: string, choices: Map
   }};
 }
 
+export function discussionWorkspaceKey(profile: string) {
+  return 'buildr.assistant.discussion-workspace:' + profile;
+}
+
+export function blankDiscussionWorkspace(remembered: string | null, workspaces: readonly {id: string}[]) {
+  return workspaces.find(w => w.id === remembered && w.id !== '@default')?.id;
+}
+
+export function discussionWorkspace(ids?: readonly string[]) {
+  // Count the goal's full membership before considering local availability.
+  return ids?.length === 1 ? ids[0] : undefined;
+}
+
+export function discussionScope(selection: string | undefined, botId: string, workspaces: readonly {id: string}[]) {
+  if (selection === undefined || selection === botId) return botId;
+  return workspaces.find(w => w.id === selection)?.id;
+}
+
 // Read the workbench opening envelope only; leave the original message intact.
-export function discussionOpening(text: string) {
+export function discussionOpening(text: string, task = false) {
   const marker = '\n\n讨论问题：\n';
   if (!text.startsWith('【Buildr 深度讨论】')) return;
   const boundary = text.indexOf(marker);
   if (boundary < 0) return;
   const body = text.slice(boundary + marker.length);
-  if (body.trim()) return { body, note: text.slice(0, boundary) };
+  if (body.trim()) return { body, note: task ? '' : text.slice(0, boundary) };
+}
+
+export function headingTone(job: Job, status: string, review?: ReviewStateSummary) {
+  if (status === 'archived' || (status === 'delivered' && job.delivery !== 'ready') ||
+      (status === 'running' && job.conversation)) return 'hidden';
+  if (status === 'waiting') return 'attention';
+  if (status === 'checking' || review?.kind === 'waiting') return 'quiet';
+  return 'normal';
 }

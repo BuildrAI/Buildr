@@ -1,3 +1,5 @@
+import { markRateLimit } from '../restricted-recovery.ts';
+import { CodexAccessFailure } from '../../domain/codex-access.ts';
 import type { LoginObservation } from '../../contracts.ts';
 import type { ModelProvider, ModelProviderRuntime, ModelProviderObservation, ModelOffering, ProviderInferenceInput, ProtocolJson } from '../contracts.ts';
 import { PrivateAccount, beginPkce, record, string, positive, type CredentialRecord } from './private-account.ts';
@@ -21,8 +23,9 @@ function serviceTiers(row:ProtocolJson,efforts:ModelOffering['reasoningEfforts']
       ...[...tiers].map(([id,label])=>({id,label:id==='priority'?'快速（用量更高）':label,reasoningEfforts:efforts,defaultReasoningEffort:defaultEffort}))]};
 }
 export interface CodexProviderOptions { owner?: {request(path:string,init?:RequestInit):Promise<Response>;inspect():Promise<import("../../contracts.ts").AccountObservation>;identity():Promise<string>}; clientVersion?: () => Promise<string | undefined> | string | undefined; fetch?: typeof fetch; callbackPort?: number; loginTimeoutMs?: number; }
+// Codex emits keepalive during long generations. Drop the entire transport frame.
+export const codexTransportMetadata = ['codex.response.metadata', 'response.metadata', 'codex.rate_limits', 'keepalive'] as const;
 /** Explicit model-account login. Never reads ~/.codex or the desktop credential store. */
-export const codexTransportMetadata = ['codex.response.metadata', 'response.metadata', 'codex.rate_limits'] as const;
 export function createCodexModelProvider(options: CodexProviderOptions = {}): ModelProvider { return { transportMetadata: codexTransportMetadata, id: options.owner?'native-codex':'codex', ...(options.owner?{connectionId:'codex'}:{singleton:true}), label: 'Codex / ChatGPT', authentication: { type: 'oauth', label: 'ChatGPT 账号' }, group: { id: 'chatgpt', label: 'ChatGPT' }, modeLabel: '订阅', sharing: { kind: 'gateway' }, inference: 'gateway', presentation: { vendorLabel: 'OpenAI', sourceLabel: 'ChatGPT', quotaLabel: 'ChatGPT' }, async open(input) { return new CodexRuntime(new PrivateAccount(input.configRoot), options); } }; }
 class CodexRuntime implements ModelProviderRuntime {
   readonly protocol = 'responses' as const;
@@ -42,11 +45,11 @@ class CodexRuntime implements ModelProviderRuntime {
     const work = (async () => {
       if (!current.refreshToken) throw new Error('model_codex_login_expired');
       const response = await this.fetch(AUTH + '/oauth/token', { method: 'POST', headers: { 'content-type': 'application/json', originator: 'codex_cli_rs' }, body: JSON.stringify({ grant_type: 'refresh_token', client_id: CLIENT, refresh_token: current.refreshToken }), redirect: 'error', signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(15000)]) });
-      if (!response.ok) { await response.body?.cancel(); throw new Error('model_codex_login_expired'); }
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw CodexAccessFailure.http('refresh', response.status); }
       const next = tokenRecord(record(await response.json()), current);
       try { return await this.account.save(next, current.revision); }
       catch (error) { const replacement = await this.account.read(); if (replacement && replacement.revision !== current.revision) return replacement; throw error; }
-    })();
+    })().catch(error => { throw CodexAccessFailure.from('refresh', error); });
     this.refreshing = work; try { return await work; } finally { if (this.refreshing === work) this.refreshing = undefined; }
   }
   private async request(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<Response> {
@@ -96,26 +99,49 @@ class CodexRuntime implements ModelProviderRuntime {
     return quota;
   }
   async inspect(): Promise<ModelProviderObservation> {
+    const owner = this.options.owner;
+    let stage: 'account' | 'identity' | 'credential' | 'catalog' = owner ? 'account' : 'credential';
+    let nativeIdentity: string | undefined;
     try {
-      let nativeLabel:string|undefined,nativeIdentity:string|undefined;
-      if(this.options.owner){const account=await this.options.owner.inspect();nativeLabel=account.label;if(account.status!=='ready')return{status:account.status,incomplete:account.status==='failed',models:[],label:account.label,diagnostic:account.diagnostic};}
-      else {const credential=await this.credential();if(!credential)return{status:'not-authenticated',models:[]};}
-      if(this.options.owner)nativeIdentity=await this.options.owner.identity();
+      let nativeLabel: string | undefined;
+      if (owner) {
+        const account = await owner.inspect();
+        if (account.status !== 'ready') {
+          if (account.status === 'not-authenticated') return { status: account.status, models: [] };
+          const diagnostic = account.status === 'expired' ? 'model_codex_login_expired'
+            : CodexAccessFailure.from('account', new Error(account.diagnostic)).message;
+          return { status: account.status, incomplete: account.status === 'failed', models: [], diagnostic };
+        }
+        nativeLabel = account.label;
+        stage = 'identity';
+        nativeIdentity = await owner.identity();
+        if (!nativeIdentity) throw new Error('codex_account_identity_missing');
+      } else if (!await this.credential()) return { status: 'not-authenticated', models: [] };
+      stage = 'catalog';
       const version = await this.clientVersion();
-      const [response,quota] = await Promise.all([this.request(`/codex/models?client_version=${version}`),this.observeQuota()]);
-      if (response.status === 401) { await response.body?.cancel(); return { status: 'expired', models: [], diagnostic: 'model_codex_login_expired' }; }
-      if (!response.ok) { await response.body?.cancel(); throw new Error('model_codex_catalog_failed'); }
+      const [response, quota] = await Promise.all([this.request(`/codex/models?client_version=${version}`), this.observeQuota()]);
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw CodexAccessFailure.http('catalog', response.status);
+      }
       const data = record(await response.json());
-      const models = (Array.isArray(data.models) ? data.models : []).flatMap(value => {
+      if (!Array.isArray(data.models)) throw new SyntaxError();
+      const models = data.models.flatMap(value => {
         const row = record(value), id = string(row.slug) ?? string(row.id); if (!id || row.visibility === 'hide' || row.hidden === true) return [];
         const efforts = (Array.isArray(row.supported_reasoning_levels) ? row.supported_reasoning_levels : []).flatMap(value => { const level = record(value), effort = string(level.effort) ?? string(value); return effort ? [{ id: effort, label: string(level.description) ?? effort }] : []; });
         return [{ id, label: string(row.display_name) ?? id, images: Array.isArray(row.input_modalities) ? row.input_modalities.includes('image') : row.supports_image === true, tools: true, ...(positive(row.context_window) ? { contextWindow: positive(row.context_window) } : {}), ...(positive(row.max_context_window)?{reportedContextWindow:positive(row.max_context_window)}:{}), ...(efforts.length ? { reasoningEfforts: efforts } : {}), ...(string(row.default_reasoning_level) ? { defaultReasoningEffort: string(row.default_reasoning_level) } : {}),...serviceTiers(row,efforts.length?efforts:undefined,string(row.default_reasoning_level)) } satisfies ModelOffering];
       });
+      if (!models.length && data.models.some(value => !string(record(value).slug) && !string(record(value).id))) throw new SyntaxError();
+      stage = 'identity';
+      const identity = await owner?.identity();
+      if(identity!==nativeIdentity){this.catalog.clear();return{status:'failed',incomplete:true,identity,models:[],diagnostic:'model_codex_identity_changed'};}
       this.catalog = new Map(models.map(model => [model.id, model]));
-      const identity=this.options.owner?await this.options.owner.identity():undefined;
-      if(identity!==nativeIdentity){this.catalog.clear();return{status:'failed',incomplete:true,identity,models:[],diagnostic:'Codex 账号已变化，请重新刷新；未使用前一个账号的模型或额度。'};}
       return { status: models.length ? 'ready' : 'failed', label: nativeLabel??'Codex / ChatGPT', ...(identity?{identity}:{}), models, quota, ...(!models.length ? { diagnostic: 'model_codex_catalog_empty' } : {}) };
-    } catch (error) { return { incomplete: (error as Error).message !== 'model_codex_login_expired', status: (error as Error).message === 'model_codex_login_expired' ? 'expired' : 'failed', models: [], diagnostic: (error as Error).message === 'model_codex_login_expired' ? 'model_codex_login_expired' : 'model_codex_observation_failed' }; }
+    } catch (error) {
+      const failure = CodexAccessFailure.from(stage, error);
+      return { incomplete: !failure.expired, status: failure.expired ? 'expired' : 'failed', models: [],
+        ...(nativeIdentity ? { identity: nativeIdentity } : {}), diagnostic: failure.message };
+    }
   }
   async beginLogin(update: (value: LoginObservation) => void): Promise<void> {
     if(this.options.owner)throw new Error('model_managed_account');
@@ -126,11 +152,11 @@ class CodexRuntime implements ModelProviderRuntime {
       active.close = attempt.close; if (this.login !== active) { await attempt.close(); return; }
       update({ state: 'waiting-browser', url: attempt.url }); const code = await attempt.result; active.controller.signal.throwIfAborted(); update({ state: 'checking' });
       const response = await this.fetch(AUTH + '/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', originator: 'codex_cli_rs' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: CLIENT, redirect_uri: attempt.redirectUri, code_verifier: attempt.verifier }).toString(), redirect: 'error', signal: AbortSignal.any([active.controller.signal, AbortSignal.timeout(15000)]) });
-      if (!response.ok) { await response.body?.cancel(); throw new Error('model_codex_login_failed'); }
+      if (!response.ok) { await response.body?.cancel(); throw CodexAccessFailure.http('login', response.status); }
       const credential = tokenRecord(record(await response.json())); active.controller.signal.throwIfAborted(); await this.account.save(credential, previous?.revision);
       if (this.login !== active) return; const observation = await this.inspect(); if (this.login !== active) return;
       update(observation.status === 'ready' ? { state: 'completed' } : { state: 'failed', diagnostic: observation.diagnostic ?? 'model_codex_login_failed' });
-    } catch (error) { if (this.login === active) update(active.controller.signal.aborted ? { state: 'cancelled' } : { state: (error as Error).message === 'model_login_expired' ? 'expired' : 'failed', diagnostic: 'model_codex_login_failed' }); }
+    } catch (error) { if (this.login === active) update(active.controller.signal.aborted ? { state: 'cancelled' } : { state: error instanceof Error && error.message === 'model_login_expired' ? 'expired' : 'failed', diagnostic: CodexAccessFailure.from('login', error).message }); }
     finally { await active.close?.(); if (this.login === active) this.login = undefined; }
   }
   async cancelLogin(): Promise<void> { const active = this.login; if (!active) return; active.controller.abort(); await active.close?.(); }
@@ -162,6 +188,7 @@ class CodexRuntime implements ModelProviderRuntime {
     if(tier&&tier!=='default'&&!this.catalog.get(input.modelId)?.serviceTiers?.some(value=>value.id===tier))return Response.json({error:{code:'model_tier_unavailable'}},{status:400});
     if(tier==='default')delete body.service_tier;
     const response = await this.request('/codex/responses', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', 'x-codex-routing-hint': `model=${input.modelId}`, 'session_id': cacheKey ?? input.context.conversationId }, body: JSON.stringify(body) }, input.signal);
+    if (response.status === 429) return codexLimit(response, input.signal);
     if (!response.ok) { await response.body?.cancel(); return Response.json({ error: { code: response.status === 401 ? 'model_codex_login_expired' : 'model_codex_upstream_failed' } }, { status: response.status }); }
     if (input.body.stream === true) {
       if (response.headers.has('content-type')) return response;
@@ -216,4 +243,63 @@ async function completedResponse(response: Response, signal: AbortSignal): Promi
     }
     if (!completed || completed.status !== 'completed') throw new Error('model_codex_stream_incomplete'); return completed;
   } finally { signal.removeEventListener('abort', abort); await reader.cancel().catch(() => {}); reader.releaseLock(); }
+}
+
+// Only derived, closed-vocabulary metadata crosses the provider boundary.
+export async function codexLimit(response: Response, signal?: AbortSignal): Promise<Response> {
+  const reader = response.body?.getReader();
+  // The rejection is definitive. A stalled diagnostic body must not consume
+  // the turn deadline or prevent the gateway from honoring Retry-After.
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    void reader?.cancel().catch(() => {});
+  };
+  const timer = setTimeout(stop, 1000);
+  signal?.addEventListener('abort', stop, { once:true });
+  if (signal?.aborted) stop();
+  let detail: Record<string, unknown> = {};
+  try {
+    let size = 0, text = '';
+    const decoder = new TextDecoder();
+    if (reader) for (let chunks = 0; chunks < 8192 && !stopped; chunks++) {
+      const part = await reader.read();
+      if (stopped) break;
+      if (part.done) {
+        const data = JSON.parse(text + decoder.decode());
+        detail = data?.error ?? data?.detail ?? data ?? {};
+        break;
+      }
+      size += part.value.length;
+      if (size > 8192) break;
+      text += decoder.decode(part.value, { stream: true });
+    }
+  } catch { /* Missing detail cannot prove which limit was reached. */ }
+  finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+    if (!stopped) void reader?.cancel().catch(() => {});
+    reader?.releaseLock();
+  }
+  signal?.throwIfAborted();
+
+  const h = response.headers;
+  const fields = [detail.type, detail.code, detail.param, detail.message, typeof detail === 'string' ? detail : '']
+    .filter(x => typeof x === 'string').join(' ').toLowerCase();
+  const tokens = /tokens_per_minute|tokens per min|\btpm\b|token_rate_limit/.test(fields) ||
+    h.get('x-ratelimit-remaining-tokens') === '0';
+  const requests = /requests_per_minute|requests per min|\brpm\b|request_rate_limit/.test(fields) ||
+    h.get('x-ratelimit-remaining-requests') === '0';
+  const cause = /usage_limit_reached|insufficient_quota|billing_hard_limit|quota_exceeded/.test(fields) ? 'quota'
+    : /concurren(cy|t)|simultaneous requests/.test(fields) ? 'concurrency'
+    : tokens === requests ? 'unknown' : tokens ? 'tokens' : 'requests';
+  const value = h.get('retry-after')?.trim();
+  const retry = !value ? 0 : /^\d+(\.\d+)?$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  const delay = Math.ceil(Math.max(0, retry || 0, Number(h.get('retry-after-ms')) || 0,
+    typeof detail.retry_after === 'number' ? detail.retry_after * 1000 : 0,
+    typeof detail.resets_in_seconds === 'number' ? detail.resets_in_seconds * 1000 : 0,
+    typeof detail.resets_at === 'number' ? detail.resets_at * 1000 - Date.now() : 0));
+  const masked = Response.json({ error: { code: 'model_codex_upstream_failed' } }, { status: 429 });
+  markRateLimit(masked, { cause, delay });
+  return masked;
 }

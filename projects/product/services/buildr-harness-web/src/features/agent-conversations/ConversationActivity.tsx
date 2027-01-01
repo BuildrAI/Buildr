@@ -14,7 +14,7 @@ export function ConversationActivity({workspaces,...popup}:{workspaces:Conversat
   const surface=useConversationHost().workSurface;
   const isOrdinary=(row:ConversationSummary)=>!row.assistantManaged&&!surface?.separate(row.workspaceId,row.id);
   const shared=completeActivitySnapshot(context.activityRows,context.activityTotal,context.activityCursor,context.activityCounts,context.activityError);
-  const reminder=useConversationReminderPages(context.api,!shared&&Boolean(popup.open)&&!(context.open&&context.view==='history'));
+  const reminder=useConversationReminderPages(context.api,!shared && Boolean(popup.open) && !(context.open && context.view==='history'));
   const fallback=reminderFallbackRows(context.activityRows);
   const pending=shared?fallback.pending:reminder.pages.attention?.conversations??fallback.pending;
   const running=shared?fallback.running:reminder.pages.running?.conversations??fallback.running;

@@ -4,6 +4,9 @@ import { randomUUID } from 'node:crypto';
 // which can contain an attachment, a current decision or a user correction.
 export class GenerationWindow {
   private readonly entries = new Map<string, { prefix: string; ticket: string; until: number }>();
+  retire(instance:string) {
+    for (const key of this.entries.keys()) if (JSON.parse(key).at(-1) === instance) this.entries.delete(key);
+  }
   key(owner: string, input: Record<string, unknown>) {
     const { agentId, accountId, expectedIdentity, modelId, reasoningEffort, serviceTier, promptCacheKey } = input;
     if (agentId !== 'buildr-assistant' || typeof promptCacheKey !== 'string' || !/^[a-f0-9]{32}$/.test(promptCacheKey))
@@ -17,6 +20,7 @@ export class GenerationWindow {
       reasoningEffort,
       serviceTier,
       promptCacheKey,
+      (input.restricted as {instance?:string}|undefined)?.instance,
     ]);
   }
   private get(key: string) {

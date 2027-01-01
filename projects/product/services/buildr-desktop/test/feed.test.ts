@@ -133,3 +133,30 @@ test('联合标签分别验证 Windows Setup 和 Intel ZIP，拒绝其他架构'
     assert.equal(await check(item.version, key, request, arch), null);
   }
 });
+
+test('缓存只复用发布列表，命中后仍拒绝篡改的签名清单', async (t) => {
+  const { updatePolicy } = await import('../update-policy.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-cache-'));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  let lists = 0,
+    manifests = 0;
+  const run = () => {
+    const policy = updatePolicy(path.join(root, 'cache'), async (url) => {
+      if (String(url).startsWith('https://api.github.com/')) {
+        lists++;
+        return Response.json([
+          {
+            tag_name: 'desktop-v0.1.10',
+            body: '- 恢复草稿',
+            assets: assets('desktop-update.json', item.asset),
+          },
+        ]);
+      }
+      return Response.json(++manifests === 1 ? signed : { ...signed, size: 10 });
+    });
+    return check('0.1.9', key, policy.request, 'arm64', policy);
+  };
+  assert.equal((await run())?.notes, '•  恢复草稿');
+  await assert.rejects(run(), /签名/);
+  assert.deepEqual([lists, manifests], [1, 2]);
+});

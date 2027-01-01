@@ -44,9 +44,8 @@ export type AgentConversationsContextValue = {
   scope: Scope | null; draftScope: DraftScope | null; conversation: ConversationView | null; connections: ConnectionView[]; pending: PendingConversation[];
   /** Latest real context-usage report retained for the open conversation; optional for isolated view providers. */
   contextReport?: ConversationContextReport | null;
-  modelCatalog:CatalogModel[]; modelCatalogReady:boolean; modelCatalogError:string; refreshModelCatalog():Promise<void>;
+  catalogObserved?:boolean; modelCatalog:CatalogModel[]; modelCatalogReady:boolean; modelCatalogError:string; refreshModelCatalog():Promise<void>;
   loading: boolean; error: string; streamError: string; settings: boolean;
-  quotaSettingsRequest?: number; openQuotaSettings?(): void;
   setSettings(value: boolean): void; setOpen(value: boolean): void; setFull(value: boolean): void; setView(value: 'conversation' | 'history'): void; move(): void;
   openGlobal(): void; toggle(): void; toggleView(view:'conversation'|'history'):void; openConversation(workspaceId: string, conversationId: string,options?:VisibilityOptions): Promise<void>; newConversation(options?:VisibilityOptions&{scope?:DraftScope|null}): void;
   refresh(): Promise<void>; refreshConnections(): Promise<void>; refreshPending(): Promise<void>; apply(value: ConversationView, observedRevision?:string): void; prependEntries(value: ConversationView): void; updateConnection(value: ConnectionView): void;
@@ -200,8 +199,6 @@ export function AgentConversationsProvider({children, client = agentConversation
   }, [standalone]);
   const setVisibility=useCallback((value:boolean,explicit=true)=>{visibility.current={open:value,version:visibility.current.version+(explicit?1:0)};setOpenState(value);},[]);
   const [side, setSide] = useState<'left' | 'right'>(() => standalone ? 'left' : (readOptionalPreference('buildr.agent-conversation-side') === 'left' ? 'left' : 'right'));
-  const [quotaSettingsRequest,setQuotaSettingsRequest]=useState(0);
-  const openQuotaSettings=useCallback(()=>{setQuotaSettingsRequest(value=>value+1);setSettings(true);},[]);
   const [settings, setSettings] = useState(false), [draftScope, setDraftScope] = useState<DraftScope | null>(null), [conversation, setConversation] = useState<ConversationView | null>(null);
   const [connections, setConnections] = useState<ConnectionView[]>([]), [pending, setPending] = useState<PendingConversation[]>([]), [loading, setLoading] = useState(false), [error, setError] = useState(''), [streamError, setStreamError] = useState('');
   const [reconnecting,setReconnecting]=useState(false),[recovering,setRecovering]=useState(false);
@@ -259,12 +256,13 @@ export function AgentConversationsProvider({children, client = agentConversation
   const loadMoreActivity=useCallback(async()=>{if(!activityCursor)return;const generation=activityGeneration.current;try{const result=await client.listAll({activeOnly:true,limit:100,cursor:activityCursor});if(generation!==activityGeneration.current)return;setActivityRows(previous=>[...previous,...result.conversations.filter(row=>!previous.some(item=>item.id===row.id&&item.workspaceId===row.workspaceId))]);setActivityCursor(result.nextCursor);}catch{await refreshActivity();}},[client,activityCursor,refreshActivity]);
   const pageVisible=usePageVisibility();
   const [modelCatalog,setModelCatalog]=useState<CatalogModel[]>([]);
+  const [catalogObserved,setCatalogObserved]=useState(false);
   const [modelCatalogReady,setModelCatalogReady]=useState(false),[modelCatalogError,setModelCatalogError]=useState('');
   modelCatalogReadyRef.current=modelCatalogReady;modelCatalogErrorRef.current=modelCatalogError;
   const modelReadGeneration=useRef(0);
   const refreshModelCatalog=useCallback(async()=>{
     const generation=++modelReadGeneration.current;
-    try{const result=await client.modelCatalog();if(generation===modelReadGeneration.current){setModelCatalog(current=>retainObservation(current,result.models));setModelCatalogReady(result.hasSnapshot??true);setModelCatalogError(result.diagnostic||'');}}
+    try{const result=await client.modelCatalog();if(generation===modelReadGeneration.current){setModelCatalog(current=>retainObservation(current,result.models));setCatalogObserved(true);setModelCatalogReady(result.hasSnapshot??true);setModelCatalogError(result.diagnostic||'');}}
     catch(error){if(generation===modelReadGeneration.current)setModelCatalogError('模型列表读取失败，已保留已有结果。');throw error;}
   },[client]);
   refreshModelCatalogRef.current=refreshModelCatalog;
@@ -538,7 +536,7 @@ export function AgentConversationsProvider({children, client = agentConversation
         const connectionGeneration=++connectionReadGeneration.current,modelGeneration=++modelReadGeneration.current;
         const [connectionResult,catalogResult]=await Promise.all([client.connections(),client.modelCatalog()]);
         if(connectionGeneration===connectionReadGeneration.current)setConnections(connectionResult.connections);
-        if(modelGeneration===modelReadGeneration.current){setModelCatalog(catalogResult.models);setModelCatalogReady(catalogResult.hasSnapshot??true);setModelCatalogError(catalogResult.diagnostic||'');}
+        if(modelGeneration===modelReadGeneration.current){setModelCatalog(catalogResult.models);setCatalogObserved(true);setModelCatalogReady(catalogResult.hasSnapshot??true);setModelCatalogError(catalogResult.diagnostic||'');}
         const selection=conversationProductActionSelection(input.workspaceId,readConversationModulePreference(),readConversationModelPreference(),connectionResult.connections,catalogResult.models);
         if(!selection){
           const message='当前没有已启用并就绪的智能体，或所选执行权限不受支持。';
@@ -637,7 +635,7 @@ export function AgentConversationsProvider({children, client = agentConversation
   const toggleView=useCallback((target:'conversation'|'history')=>{const next=nextConversationPanel(open,view,target);if(target==='history'&&next.open)setHistoryWorkspaceId(null);setView(next.view);setOpen(next.open);},[open,view,setOpen,setView]);
   const toggle=useCallback(()=>setOpen(!open),[open,setOpen]);
   const shell=useMemo(()=>({open,view,full,pending,openGlobal,toggle,toggleView,setSettings,newConversation}),[open,view,full,pending,openGlobal,toggle,toggleView,newConversation]);
-  return <ShellContext.Provider value={shell}><Context.Provider value={{focusView: hosted && full ? layoutView : undefined, restoreFocusView, setHistoryFits, historyCache,seenActivities,activityCounts,activityStats,activityRows,activityTotal,activityCursor,activityError,activityTick,activityWorkspaceTicks,historyWorkspaceId,openHistory,refreshActivity,loadMoreActivity,markSeen,api:client,reconnecting,recovering, modelCatalog,modelCatalogReady,modelCatalogError,refreshModelCatalog,open,side,full,view,scope,draftScope,conversation,contextReport,connections,connectionsReady:connectionState.ready,connectionsLoading:connectionState.loading,connectionsError:connectionState.error,pending,loading,error,streamError,settings,setSettings,quotaSettingsRequest,openQuotaSettings,setOpen,setFull,setView,move:() => { if (standalone) return; setSide(current => { const next = current === 'right' ? 'left' : 'right'; writeOptionalPreference('buildr.agent-conversation-side',next); return next; }); },openGlobal,toggle,toggleView,openConversation,locateParticipation,newConversation,refresh,refreshConnections,refreshPending,apply,prependEntries,updateConnection,create,selectionGeneration,getSelection,isSelectionCurrent,productActionPending,productActionError,firstSubmissionStore,startTextConversation}}>{children}</Context.Provider></ShellContext.Provider>;
+  return <ShellContext.Provider value={shell}><Context.Provider value={{focusView: hosted && full ? layoutView : undefined, restoreFocusView, setHistoryFits, historyCache,seenActivities,activityCounts,activityStats,activityRows,activityTotal,activityCursor,activityError,activityTick,activityWorkspaceTicks,historyWorkspaceId,openHistory,refreshActivity,loadMoreActivity,markSeen,api:client,reconnecting,recovering, modelCatalog,catalogObserved,modelCatalogReady,modelCatalogError,refreshModelCatalog,open,side,full,view,scope,draftScope,conversation,contextReport,connections,connectionsReady:connectionState.ready,connectionsLoading:connectionState.loading,connectionsError:connectionState.error,pending,loading,error,streamError,settings,setSettings,setOpen,setFull,setView,move:() => { if (standalone) return; setSide(current => { const next = current === 'right' ? 'left' : 'right'; writeOptionalPreference('buildr.agent-conversation-side',next); return next; }); },openGlobal,toggle,toggleView,openConversation,locateParticipation,newConversation,refresh,refreshConnections,refreshPending,apply,prependEntries,updateConnection,create,selectionGeneration,getSelection,isSelectionCurrent,productActionPending,productActionError,firstSubmissionStore,startTextConversation}}>{children}</Context.Provider></ShellContext.Provider>;
 }
 export function useAgentConversations() { const value = useContext(Context); if (!value) throw new Error('AgentConversationsProvider 未提供。'); return value; }
 export function useOptionalAgentConversations() { return useContext(Context); }

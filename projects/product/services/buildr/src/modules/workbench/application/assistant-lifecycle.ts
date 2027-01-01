@@ -1,4 +1,5 @@
-import type { ExecutionReceipt } from '../domain/assistant.ts';
+import { boundCompletion, type ExecutionReceipt } from '../domain/assistant.ts';
+export { boundCompletion } from '../domain/assistant.ts';
 import type { Goals, Job } from './assistant-contract.ts';
 import { requireThat } from './assistant-contract.ts';
 
@@ -8,14 +9,55 @@ export type GoalLifecycleMode = 'finish' | 'archive';
 
 // Each key identifies a source in this review, not a durable requirement or permission.
 export const archiveChecks = ['deliveryIntegration', 'worktreesBranches', 'instancesResources', 'conflictsAcceptance', 'operationResults'];
-export function coversGoal(keys: string[], coverage: unknown) {
+export function coversGoal(keys: string[], coverage: unknown, allowOpen = false) {
   if (!Array.isArray(coverage) || coverage.length !== keys.length) return false;
   const remaining = new Set(keys);
   return coverage.every((item) =>
     remaining.delete(item?.key) &&
-    (item.status === 'met' || (!archiveChecks.includes(item.key) && item.status === 'superseded')) &&
+    (item.status === 'met' || (allowOpen && item.status === 'open') || (!archiveChecks.includes(item.key) && item.status === 'superseded')) &&
     typeof item.basis === 'string' && !!item.basis.trim(),
   );
+}
+
+export function completionSources(peers: Job[], receipts: (ExecutionReceipt | undefined)[]) {
+  const sources = new Set<string>();
+  peers.forEach((job, i) => {
+    const receipt = receipts[i];
+    if (job.paused || job.stopping || job.cleanup || job.requests.length || job.cancelled || job.archived ||
+        job.replacedBy || !boundCompletion(job, receipt)) return;
+    for (const id of receipt.sources) if (job.sources.includes(id)) sources.add(id);
+  });
+  return sources;
+}
+
+// Cross-assignment discharge requires both a current receipt and an explicit
+// finding on that very message. An open item may justify follow, never closure.
+export function reviewedSources(peers: Job[], receipts: (ExecutionReceipt | undefined)[], keys: string[], coverage: unknown) {
+  if (!keys.length || !coversGoal(keys, coverage, true) || !Array.isArray(coverage)) return new Set<string>();
+  const sources = completionSources(peers, receipts);
+  return new Set<string>(coverage.filter(item => item.status !== 'open' && sources.has(item.key)).map(item => item.key));
+}
+
+// A follow can repair a *specific* open message handled by another worker.
+// The decision must map the gap to this assignment; an open flag alone is not
+// permission. Keep the key outside reviewedSources, including after a restart.
+export function repairSource(
+  target: Job, peers: Job[], receipts: (ExecutionReceipt | undefined)[], keys: string[],
+  decision: {coverage?: unknown; missingRequired?: unknown; task?: unknown; needsUser?: unknown},
+) {
+  const { coverage, missingRequired } = decision;
+  if (decision.task !== target.id || decision.needsUser || !Array.isArray(missingRequired) || !missingRequired.length ||
+      !missingRequired.every(v => typeof v === 'string' && v.trim()) || !Array.isArray(coverage) ||
+      !coversGoal(keys, coverage, true) || !peers.every((j, i) => boundCompletion(j, receipts[i]))) return;
+  const items = coverage.filter(item => item.repairTask !== undefined);
+  if (items.length !== 1 || items[0].status !== 'open' || items[0].repairTask !== target.id) return;
+  const message: string = items[0].key;
+  const targetReceipt = receipts[peers.indexOf(target)];
+  const owner = peers.find((j, i) => j.goal === target.goal && j.scope === target.scope &&
+    j.sources.includes(message) && receipts[i]!.sources.includes(message));
+  if (owner && target.sources.some(id => targetReceipt?.sources.includes(id) &&
+      coverage.some(item => item.key === id && item.status !== 'superseded')))
+    return { message, owner: owner.id, task: target.id };
 }
 
 // A receipt may settle a factual obstacle, never a choice, approval or acceptance.
@@ -115,6 +157,7 @@ export function validateGoalLifecycle(input: {
 
 export function buildLifecycleUpdates(input: {
   lifecycleId: string;
+  acceptanceRevision?: number;
   archiveRequested?: boolean;
   mode: GoalLifecycleMode;
   goal: ReturnType<Goals['read']>;
@@ -131,6 +174,7 @@ export function buildLifecycleUpdates(input: {
     const next = sentById.get(j.id);
     const lifecycle = {
       id: lifecycleId, mode,
+      ...(input.acceptanceRevision !== undefined && { acceptanceRevision: input.acceptanceRevision }),
       ...(input.archiveRequested && { archiveRequested: true }),
       ...(input.coveredSources?.length && { coveredSources: input.coveredSources }),
       ...(input.userRequested ? { userRequested: true } : {}),

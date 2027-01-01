@@ -208,11 +208,16 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     await a.keyboard.press('Escape');
     await settings.waitFor({state:'hidden'});
     assert.equal(await a.locator('.ac-focus-history-pane').isVisible(),true,'Esc 关闭设置后恢复对话列表');
-    await quota.hover();
+    await quota.hover();await a.waitForTimeout(350);
+    assert.equal(await quotaOverview.isVisible(),false,'悬停不会打开额度浮窗');
+    await quota.click();
     await quotaOverview.getByText(/小时.*分钟后重置/).waitFor({state:'visible'});
     assert.match(await quotaOverview.innerText(),/每周窗口.*剩余 5%/s);
     await quotaOverview.screenshot({path:path.join(os.tmpdir(),'conversation-single-quota.png')});
-    await quota.click();
+    assert.equal(await quota.getAttribute('aria-expanded'),'true');
+    assert.equal(await settings.isVisible(),false);
+    await gear.click();
+    await quotaOverview.waitFor({state:'hidden'});
     await settings.waitFor();
     assert.equal(await settings.locator('.ac-focus-settings-nav').getByRole('button',{name:'模型',exact:true}).getAttribute('aria-current'),'page');
     await settings.getByText('账号与额度',{exact:true}).waitFor();
@@ -483,8 +488,8 @@ test('standalone production UI sends through real source HTTP, isolates two draf
     assert.equal(fs.readFileSync(path.join(dataRoot, 'native-sends.jsonl'), 'utf8').trim().split('\n').length, 3, 'model and harness switching before send never dispatches native work');
     await a.locator('.ac-collapsed-rail .ac-account-settings').click();
     const settingsNav = a.locator('#agent-focus-settings .ac-focus-settings-nav');
-    await settingsNav.getByRole('button', {name: '智能体', exact: true}).click();
-    await a.locator('.ams-executors').waitFor({state: 'visible', timeout: 10000});
+    await settingsNav.waitFor();
+    assert.equal(await settingsNav.getByRole('button', {name:'智能体',exact:true}).count(),0);
     await settingsNav.getByRole('button', {name: '模型', exact: true}).click();
     await a.getByRole('button', {name: '全部供应商', exact: true}).waitFor({state: 'visible', timeout: 10000});
     await a.getByRole('button', {name: '添加供应商', exact: true}).waitFor({state: 'visible', timeout: 10000});
@@ -510,19 +515,20 @@ test('standalone production UI sends through real source HTTP, isolates two draf
       }
     };
     const promptSaves:Array<unknown>=[];a.on('response',response=>{if(response.url().endsWith('/system-prompt')&&response.request().method()!=='GET')promptSaves.push({status:response.status(),input:response.request().postDataJSON()});});
-    await until(()=>promptText.inputValue(),value=>value.includes('简洁'),'system prompt default loaded');
+    await until(()=>promptText.isEditable(),value=>value,'system prompt default loaded');
+    assert.equal(await promptText.inputValue(),'');
     await promptText.fill('浏览器验收：简洁表达，不省略风险。');
     await savePrompt();
     await a.getByText('已保存，下一轮应用',{exact:true}).waitFor();
     assert.equal((await client.operations.systemPrompt.read()).text,'浏览器验收：简洁表达，不省略风险。');
     await a.getByRole('switch',{name:'启用 Buildr Harness 系统提示词',exact:true}).click();
     await savePrompt();
-    await until(()=>client.operations.systemPrompt.read(),value=>!value.enabled,'system prompt disabled');
+    const disabledPrompt=await until(()=>client.operations.systemPrompt.read(),value=>!value.enabled,'system prompt disabled');
     await a.getByRole('button',{name:'恢复默认内容',exact:true}).click();
-    const defaultPrompt=(await client.operations.systemPrompt.read()).defaultText;
-    await until(()=>promptText.inputValue(),value=>value===defaultPrompt,'default prompt editor restored');
+    await until(()=>promptText.inputValue(),value=>value==='','default prompt editor restored');
+    assert.deepEqual(await client.operations.systemPrompt.read(),disabledPrompt,'restoring the editor does not save');
     await savePrompt();
-    try {await until(()=>client.operations.systemPrompt.read(),value=>value.enabled&&value.text===value.defaultText,'system prompt restored');} catch(error) {t.diagnostic(JSON.stringify({saved:await client.operations.systemPrompt.read(),requests:promptSaves,ui:await a.locator('section[aria-label="Buildr Harness 系统提示词"]').innerText()}));throw error;}
+    try {await until(()=>client.operations.systemPrompt.read(),value=>value.enabled&&value.text===''&&value.defaultText==='','system prompt restored');} catch(error) {t.diagnostic(JSON.stringify({saved:await client.operations.systemPrompt.read(),requests:promptSaves,ui:await a.locator('section[aria-label="Buildr Harness 系统提示词"]').innerText()}));throw error;}
     await a.locator('#agent-focus-settings .ac-focus-settings-nav').getByRole('button', {name: '程序接入', exact: true}).click();
     const newAccess = a.getByRole('button', {name: '新建接入', exact: true});
     await until(() => newAccess.isEnabled(), value => value, 'programmatic settings discovery');

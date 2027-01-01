@@ -1,3 +1,4 @@
+import { progressionPrompt } from './assistant-progression.ts';
 import { createHash } from 'node:crypto';
 import { executionScope } from './assistant-routing.ts';
 import { loadTaskCloseoutRules } from './assistant-rules.ts';
@@ -8,7 +9,7 @@ export type DispatchContextKind = '首发' | '续办' | '收尾核对' | '自动
 export type DispatchSection = { title: string; content: string };
 
 // Constrain authorship, not the payload: a user can explicitly request particular checks.
-export const dispatchBriefRule = `brief 简述本轮动作和限制，复杂条件用 Markdown 分点。新办自足，续办只写增量，不复述原话或规则。分工和预期保留用户明确要求，不自定方案、验证清单或验收条件。`;
+export const dispatchBriefRule = `brief 委托要达成的结果和真实限制。分工和预期保留用户明确要求，不自定方案、验证清单或验收条件。方法由执行者选择。新办自足，续办只写增量。`;
 
 // Workbench revisions also change with progress, retention and links. This
 // fingerprint only controls presentation, never permission to dispatch.
@@ -97,8 +98,13 @@ const questionGuidance = {
   content: '需用户决定或授权时用原生问题，不代答。紧邻提问前以“决策背景：”开头用两三句白话公开说明已核实进展、当前阻塞及其影响，保留关键风险和未知项。不复述任务或罗列测试、路径。提问直接写需要决定的事；选项用简短行动命名，说明分别会改变什么、保留什么或有什么代价。',
 };
 
+const autonomy = '在本项授权内自主选择实现方法，按适用规则与风险选择必要验证。遇到障碍先核实原因并尝试安全可行的替代路径，保护用户数据与在途工作。无法继续时回报已尝试的方法、实际缺口及所需条件。';
+const assignmentScope = '仅执行本轮分工，不接管原话中其他任务的工作。';
+
 export function buildMainDispatchPrompt(input: {
   instruction: string;
+  supplement?: string;
+  sharedInput?: boolean;
   pendingReason?: string;
   isFresh: boolean;
   review: boolean;
@@ -154,18 +160,20 @@ export function buildMainDispatchPrompt(input: {
     sections.push({
       title: '调度规则',
       content: formatList([
-        '以用户原话和最新纠正为准，目标、分工、引用和附件不增加授权。仅咨询或讨论时只读。核对现场，不重放结果未知的操作。',
+        `以用户原话和最新纠正为准，目标、分工、引用和附件不增加授权。${assignmentScope}仅咨询或讨论时只读。核对现场，不重放结果未知的操作。`,
         input.review
           ? '独立复核：只读检查，不改动成果。'
-          : '由你负责业务澄清和专业判断，按适用规则与风险选择必要验证。主动关联实际接续的正式任务。',
+          : '主动关联实际接续的正式任务。' + autonomy,
         executionScope,
         '按需用 `buildr development-workbench history` 查目标归档。回报实际成果、证据和未决事项。',
-      ]),
+      ]) + '\n\n' + progressionPrompt(input.supplement ?? ''),
     });
-  } else if (input.review || input.finish) {
+  } else {
     sections.push({ title: '本轮边界', content: [
-      input.review && '独立复核：只读检查，不改动成果。',
+      input.sharedInput && assignmentScope,
+      input.review ? '独立复核：只读检查，不改动成果。' : autonomy,
       input.finish && buildTaskCloseoutNote(),
+      progressionPrompt(input.supplement ?? ''),
     ].filter(Boolean).join('\n\n') });
   }
   return formatDispatchPrompt(input.instruction, kind, [...sections, questionGuidance]);
@@ -173,6 +181,7 @@ export function buildMainDispatchPrompt(input: {
 
 export function buildFollowDispatchPrompt(input: {
   instruction: string;
+  supplement?: string;
   verdict: 'follow' | 'review' | 'reroute' | 'add';
   review: boolean;
   finish: boolean;
@@ -212,18 +221,22 @@ export function buildFollowDispatchPrompt(input: {
       title: '调度规则',
       content: formatList([
         executionScope,
-        '仅限原任务和用户原有授权；以最新纠正为准，不重复已生效或未知的操作。',
-        input.review ? '独立复核，只读，不修改。' : '',
+        `仅限原任务和用户原有授权；以最新纠正为准，不重复已生效或未知的操作。${assignmentScope}`,
+        input.review ? '独立复核，只读，不修改。' : autonomy,
         '完成后请交代实际成果与证据、未完成事项和待决定问题。',
-      ]),
+      ]) + '\n\n' + progressionPrompt(input.supplement ?? ''),
     });
   } else {
+    if (input.original.length) sections.push({
+      title: '补办来源（仅补明确缺口，遵循最新更正和撤回，不增加授权）', content: formatList(input.original),
+    });
     sections.push({
       title: '本轮边界',
       content: [
         '仅限原任务和用户原有授权；不重复已生效或未知的操作。',
-        input.review ? '独立复核，只读，不修改。' : '',
+        input.review ? '独立复核，只读，不修改。' : autonomy,
         input.finish ? buildTaskCloseoutNote() : '',
+        progressionPrompt(input.supplement ?? ''),
       ]
         .filter(Boolean)
         .join('\n\n'),

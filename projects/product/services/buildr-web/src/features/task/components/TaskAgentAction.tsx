@@ -16,10 +16,10 @@ export function TaskAgentAction({ action, context, onBack }: Props) {
   const [projects, setProjects] = useState<Array<{ code: string; name: string }>>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [services, setServices] = useState<Array<{ code: string; name: string }>>([]);
-  const [projectCode, setProjectCode] = useState(String(context.projectCode || ''));
+  const [projectCode, setProjectCode] = useState('');
   const [serviceCode, setServiceCode] = useState('');
   const [continuationGoal, setContinuationGoal] = useState('');
-  const [goal, setGoal] = useState(String(context.goal || ''));
+  const [goal, setGoal] = useState('');
   useEffect(() => {
     if (action !== 'start') return;
     let cancelled = false;
@@ -32,11 +32,7 @@ export function TaskAgentAction({ action, context, onBack }: Props) {
         setProjects(availableProjects);
         invalidatePrompt();
         setProjectsLoaded(true);
-        setProjectCode((current) => (
-          current && availableProjects.some((item) => item.code === current)
-            ? current
-            : (availableProjects[0]?.code || '')
-        ));
+        setProjectCode(availableProjects[0]?.code || '');
       } catch (err) {
         if (!cancelled) {
           setProjects([]);

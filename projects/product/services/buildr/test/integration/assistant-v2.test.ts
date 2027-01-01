@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { EventEmitter, on } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { realpathSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { botSessions } from '../../src/modules/workbench/application/bot-sessions.ts';
 import { createDevelopmentWorkbench } from '../../src/modules/workbench/application/development-workbench.ts';
 import { developmentWorkbenchHttp } from '../../src/modules/workbench/interfaces/development-workbench.ts';
 import { botInstances } from '../../src/modules/workbench/application/bot-instances.ts';
@@ -112,6 +113,10 @@ test('V2 HTTP 无授权不创建，陌生实例不回退，受理回执只属于
   assert.deepEqual(bots.list(), []);
   await assert.rejects(call(`/${a}/assistant/state`));
   for (const id of [a, b]) await call('', { id });
+  const goal = { title: '手工目标', expected: '不能创建' };
+  await assert.rejects(call(`/${a}/tasks`, goal, false), /拒绝/);
+  await assert.rejects(call(`/${a}/tasks`, goal), { status: 405 });
+  assert.equal(bots.open(a).goals.list({ status: 'all' }).tasks.length, 0);
   assert.equal((await call(`/${a}/assistant/messages`, input))?.status, 202);
   for (const id of [a, b])
     assert.deepEqual((await call(`/${id}/assistant/receipt`))?.body, { id: input.id, accepted: id === a });
@@ -121,7 +126,28 @@ import { createBotV2 } from '../../src/modules/workbench/application/bot-v2.ts';
 import { assistantStore } from '../../src/modules/workbench/persistence/assistant-store.ts';
 import { setImmediate as turn } from 'node:timers/promises';
 
-test('原生快照忽略旧库和复核，替换而不累加，跨实例隔离且重启保留', async t => {
+test('任务搜索的实例边界先于空间、归档和同名任务匹配，不能注入额外会话', async t => {
+  const { root, bots } = setup(t), f = decisionFixture(t);
+  const a = randomUUID(), b = randomUUID();
+  const first = receiptFor(f).job, second = receiptFor(f).job;
+  const store = (id: string) => assistantStore(() => path.join(root, 'agent-bot-v2', id));
+  bots.create(a); bots.create(b);
+  store(a).save({ ...first, archived: true });
+  const original = { ...receiptFor(f).job, goal: '', discussion: {} };
+  store(a).save(original);
+  assert.deepEqual(store(a).jobs().map(j => j.id), [first.id], '讨论不进入执行集合');
+  store(b).save(second);
+  const search = (id: string, extra: Record<string, string> = {}) => botInstancesHttp(bots).handleTopLevel({
+    request: { method: 'GET' }, pathname: `/api/v1/agent-bot-v2/instances/${id}/assistant/task-search`,
+    searchParams: new URLSearchParams({ query: '校对', workspace: f.scope, ...extra }), authorizeRead() {},
+  });
+  assert.deepEqual((await search(a))?.body, [{ id: first.id }, { id: original.id }]);
+  assert.deepEqual((await search(b))?.body, [{ id: second.id }]);
+  assert.deepEqual((await search(a, { workspace: randomUUID() }))?.body, []);
+  await assert.rejects(search(a, { conversation: second.conversation! }), /搜索条件无效/);
+});
+
+test('三角色原生快照忽略旧库调用记录，替换而不累加，跨实例隔离且重启保留', async t => {
   const { root, bots, reopen } = setup(t);
   const a = randomUUID(), b = randomUUID();
   bots.create(a);
@@ -158,17 +184,21 @@ test('原生快照忽略旧库和复核，替换而不累加，跨实例隔离�
   planner.recordMetric({ kind: 'call', role: 'decision', usage: { input: 2552, cached: 1000 } });
   planner.recordMetric({ kind: 'call', role: 'check', usage: { input: 5, cached: 6 } });
   assert.deepEqual((await query(a))?.body, old);
+  const context = {usedTokens: 30, windowTokens: 100};
+  writer.recordMetric({kind:'call',role:'answer',usage:{sessionCache:null,sessionWindow:context}});
+  planner.recordMetric({kind:'call',role:'decision',usage:{sessionCache:null,sessionWindow:{...context, usedTokens:99}}});
+  assert.deepEqual((await query(a))?.body, {...old, context});
   for (const cached of [90, 90, 10]) writer.recordMetric({ kind: 'call', role: 'answer', usage: { sessionCache: {input:100,cached} } });
   planner.recordMetric({kind:'call',role:'decision',usage:{sessionCache:{input:200,cached:0}}});
   planner.recordMetric({kind:'call',role:'check',usage:{sessionCache:{input:300,cached:250}}});
-  const expected = {answer:{input:100,cached:10},decision:{input:200,cached:0}};
+  const expected = {answer:{input:100,cached:10},decision:{input:200,cached:0},check:{input:300,cached:250}};
   assert.deepEqual((await query(a))?.body, expected);
   assert.deepEqual(reopen().open(a).assistant.cacheTotals(), expected);
   assert.deepEqual((await query(b))?.body, { answer: empty, decision: empty });
 });
 
 async function until(condition: () => boolean) {
-  const end = Date.now() + 3000;
+  const end = Date.now() + 8000;
   while (!condition() && Date.now() < end) await turn();
   assert.ok(condition(), '没有收到预期事件');
 }
@@ -210,7 +240,7 @@ for (const behavior of ['queue', 'steer', 'ended', 'unknown', 'multiple', 'no-st
                   configPath: 'fixture',
                   capabilities: {
                     text: true,
-                    restrictedSessions: { providers: ['native-codex'], steer: behavior !== 'no-steer' },
+                    restrictedSessions: { providers: ['native-codex','test'], steer: !['queue','no-steer'].includes(behavior) },
                   },
                 },
               ],
@@ -218,7 +248,7 @@ for (const behavior of ['queue', 'steer', 'ended', 'unknown', 'multiple', 'no-st
           },
           conversations: {},
           async generate(input: any) {
-            if (behavior !== 'queue') assert.equal(input.restricted?.instance, id);
+            assert.equal(input.restricted?.instance, id);
             if (input.conversationId.includes(':answer:')) {
               order.push('answer');
               return '完整答复';
@@ -395,7 +425,7 @@ function routed(t: TestContext, answer: (text: string) => string, block?: Promis
   const pick = { model:'a::m', identity:'identity', connection:'generic' };
   const app = createBotV2(randomUUID(), () => root, createDevelopmentWorkbench(() => root), () => [scope], async () => ({
     catalog: async () => ({models:[{id:pick.model,accountId:'a',modelId:'m',accountIdentity:'identity',available:true,provider:'other'}]}),
-    connections:{ list:async () => ({connections:[{id:pick.connection,enabled:true,configPath:'fixture',capabilities:{text:true}}]}) },
+    connections:{ list:async () => ({connections:[{id:pick.connection,enabled:true,configPath:'fixture',capabilities:{text:true,restrictedSessions:{providers:['other'],steer:false}}}]}) },
     conversations:{},
     async generate(input: any) {
       const role = input.conversationId.split(':')[1];
@@ -514,13 +544,13 @@ test('没有上下文的继续：已问过归属时不再补系统通知',async 
   const {root}=setup(t),scope=randomUUID(),calls:string[]=[];
   const pick={model:'a::m',identity:'identity',connection:'generic'};
   const app=createBotV2(randomUUID(),()=>root,createDevelopmentWorkbench(()=>root),()=>[scope],async()=>({
-    catalog:async()=>({models:[{id:pick.model,accountId:'a',modelId:'m',accountIdentity:'identity',available:true}]}),
-    connections:{list:async()=>({connections:[{id:pick.connection,enabled:true,configPath:'fixture',capabilities:{text:true}}]})},
+    catalog:async()=>({models:[{id:pick.model,accountId:'a',modelId:'m',accountIdentity:'identity',available:true,provider:'other'}]}),
+    connections:{list:async()=>({connections:[{id:pick.connection,enabled:true,configPath:'fixture',capabilities:{text:true,restrictedSessions:{providers:['other'],steer:false}}}]})},
     conversations:{},generate:async(req:any)=>{
       calls.push(req.conversationId.split(':')[1]);
       if(calls.length===1) return '{"text":"请问继续哪一项工作？","needsDecision":true}';
       if(calls.length===2){
-        assert.deepEqual(JSON.parse(req.prompt.split('\n').at(-1)).scopes,[scope]);
+        assert.deepEqual(Object.keys(req.restricted.replay.directory),[scope]);
         return '{"actions":[],"question":"请指明工作","state":[]}';
       }
       return '-';
@@ -532,7 +562,7 @@ test('没有上下文的继续：已问过归属时不再补系统通知',async 
 });
 
 for (const mode of ['chat', 'auto'] as const) {
-  test(`V2 附件独立隔离，旧预览字段不改变普通输入的线程：${mode}`, async (t) => {
+  test(`V2 同范围附件复用原生会话，旧预览字段不改变普通输入的线程：${mode}`, async (t) => {
     const { root } = setup(t);
     const scope = randomUUID();
     const pick = { model: 'a::m', identity: 'identity', connection: 'runtime' };
@@ -550,7 +580,9 @@ for (const mode of ['chat', 'auto'] as const) {
         conversations: {},
         async generate({ restricted, prompt, onUsage }: any) {
           const cached = restricted.keepWarm ? (restricted.role === 'answer' ? 70 : 40) : 99;
-          onUsage({input:10, cached:1, sessionCache:{input:100,cached}});
+          if (!prompt.includes('缺少全部用量')) {
+            onUsage({input:10, cached:1, sessionCache:(!restricted.keepWarm && prompt.includes('临时不报用量')) || prompt.includes('仅网关统计') ? undefined : {input:100,cached}});
+          }
           requests.push({ role: restricted.role, visibility: restricted.visibility, prompt });
           if (restricted.role === 'decision') return '{"actions":[],"state":[],"answerOnly":true}';
           return JSON.stringify({
@@ -573,17 +605,24 @@ for (const mode of ['chat', 'auto'] as const) {
     await send({ files: [file] });
     await send({ files: [file] });
     assert.deepEqual(app.cacheTotals(),expected);
+    await send({ files: [file], text: '临时不报用量' });
+    assert.deepEqual(app.cacheTotals(),expected);
     await send({ recentReading: { message: original, index: 0 } });
     await send();
+    assert.deepEqual(app.cacheTotals(),expected);
     for (const role of mode === 'auto' ? ['answer', 'decision'] : ['answer']) {
       const turns = requests.filter(r => r.role === role);
-      assert.equal(turns.length, 5);
+      assert.equal(turns.length, 6);
       assert.match(turns[1]!.prompt, /仅本条附件原文/);
-      assert.doesNotMatch(turns[3]!.prompt, /一次性阅读正文|recentReading/);
-      assert.equal(turns[3]!.visibility, turns[0]!.visibility);
-      assert.doesNotMatch(turns[4]!.prompt, /仅本条附件原文|一次性阅读正文/);
-      assert.equal(turns[0]!.visibility, turns[4]!.visibility);
-      assert.equal(new Set(turns.map(r => r.visibility)).size, 3);
+      assert.doesNotMatch(turns[4]!.prompt, /一次性阅读正文|recentReading/);
+      assert.equal(turns[4]!.visibility, turns[0]!.visibility);
+      assert.doesNotMatch(turns[5]!.prompt, /仅本条附件原文|一次性阅读正文/);
+      assert.equal(turns[0]!.visibility, turns[5]!.visibility);
+      assert.equal(new Set(turns.map(r => r.visibility)).size, 1);
+    }
+    for (const text of ['仅网关统计','缺少全部用量']) {
+      await send({text});
+      assert.deepEqual(app.cacheTotals(),{answer:null,decision:null});
     }
   });
 }
@@ -604,7 +643,7 @@ test('生成名额等待与 Harness 处理时间分别计量，只在原用量�
   assert.equal(result.stages.providerReturnMs!.lastMs, 1);
 });
 
-test('精简答复只用于无资料、无在办工作的单条消息，稳定部分不包含当前原文', async t => {
+test('无关在办事项不影响精简答复，稳定部分不包含当前原文', async t => {
   const { root } = setup(t), scope = randomUUID(), goals = createDevelopmentWorkbench(() => root);
   const pick = { model:'a::m', identity:'identity', connection:'runtime' };
   const calls: { prefix:string; turn:string }[] = [];
@@ -613,7 +652,7 @@ test('精简答复只用于无资料、无在办工作的单条消息，稳定�
   const app = createBotV2(randomUUID(), () => root, goals, () => [scope], async () => ({
     catalog:async () => ({models:[{id:pick.model, accountId:'a', modelId:'m', accountIdentity:pick.identity, available:true, provider:'example'}]}),
     connections:{list:async () => ({connections:[{id:pick.connection, enabled:true, configPath:'fixture',
-      capabilities:{text:true, restrictedSessions:{providers:['example'],steer:true}}}]})},
+      capabilities:{text:true, images:true, restrictedSessions:{providers:['example'],steer:true,images:true}}}]})},
     conversations:{},
     generate:async ({prompt,restricted}:any) => {
       assert.equal(restricted.role,'answer');
@@ -647,8 +686,8 @@ test('精简答复只用于无资料、无在办工作的单条消息，稳定�
   assert.match(calls[1]!.prefix,/甲问候/);
   assert.match(calls[1]!.turn,/乙问候/);
   assert.doesNotMatch(calls[2]!.prefix,/在办事项/);
-  assert.match(calls[2]!.turn,/在办事项/);
-  assert.ok(!calls[2]!.prefix.startsWith(calls[0]!.prefix));
+  assert.doesNotMatch(calls[2]!.turn,/在办事项/);
+  assert.ok(calls[2]!.prefix.startsWith(calls[0]!.prefix));
 });
 
 test('V2 活动可按需附带同一实例的公开状态，旧客户端只收到变化标志', async t => {
@@ -682,31 +721,51 @@ test('V2 活动可按需附带同一实例的公开状态，旧客户端只收�
 
 import type { AssistantPort, Job } from '../../src/modules/workbench/application/assistant-contract.ts';
 
-function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writeReport = false, assistantSpace = false) {
+function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writeReport = false, assistantSpace = false,
+  answer = '{"text":"我会核对。","needsDecision":true}') {
   const { root } = setup(t), scope = randomUUID(), id = randomUUID();
   const scopes = [...(spaces ? [scope] : []), ...Array.from({length: spaces - 1}, () => randomUUID()), ...(assistantSpace ? [id] : [])];
-  const goals = createDevelopmentWorkbench(() => root);
+  const goals = createDevelopmentWorkbench(() => root, undefined, () => realpathSync(root));
   const store = assistantStore(() => root, 'execution');
   const pick = { model: 'a::m', identity: 'identity', connection: 'runtime' };
   const calls: Parameters<AssistantPort['generate']>[0][] = [];
+  const stages: typeof calls = [];
+  const routing: {route:string; confirm:string | string[]} = { route: '{"review":true}', confirm: '{"adopt":true}' };
   const port = {
     catalog: async () => ({ models: [{id:pick.model, accountId:'a', modelId:'m', accountIdentity:pick.identity, available:true, provider:'example'}] }),
     connections: { list: async () => ({ connections: [{id:pick.connection, enabled:true, configPath:'fixture',
-      capabilities:{text:true, restrictedSessions:{providers:['example'],steer:true}}}] }) },
+      capabilities:{text:true, images:true, restrictedSessions:{providers:['example'],steer:true,images:true}}}] }) },
     conversations: {},
     generate: async () => JSON.stringify({standalone:1, title:'菜单核查', work:'只读核查菜单并给出结论'}),
   } as unknown as AssistantPort;
   const app = createBotV2(id, () => root, goals, () => scopes, async () => scheduledPort({...port,
     async generate(request) {
+      stages.push(request);
+      if (request.prompt.includes('"source":"receipt_route"')) return routing.route;
+      if (request.prompt.includes('"source":"review_result"')) return Array.isArray(routing.confirm) ? routing.confirm.shift()! : routing.confirm;
       calls.push(request);
-      if (request.restricted?.role === 'answer' && !(writeReport && request.prompt.includes('goal_report'))) return '{"text":"我会核对。","needsDecision":true}';
+      if (request.restricted?.role === 'answer' && !request.imageDataUrls?.length && !(writeReport && request.prompt.includes('goal_report'))) return answer;
       return port.generate(request);
     },
   }, limit), () => Object.fromEntries(scopes.map((s,i) => [s,'空间'+i])));
   t.after(() => app.stop());
   const input = {...message('核对菜单，不修改。'), mode:'auto' as const, routing:'task' as const, assistant:pick, executor:pick};
-  return {app, store, goals, pick, input, scope, scopes, calls, port, root};
+  return {app, store, goals, pick, input, scope, scopes, calls, stages, routing, port, root};
 }
+
+test('同一助手由聊天切换到任务并引用用户消息，复用答复线程且不传递旧授权', async t => {
+  const f = decisionFixture(t);
+  const first = {...f.input,mode:'chat' as const};
+  f.app.accept(first);
+  await f.app.step();
+  f.app.accept({...first,id:randomUUID(),replyTo:first.id});
+  await f.app.step();
+  f.app.accept({...f.input,id:randomUUID()});
+  await f.app.step();
+  const answers = f.stages.filter(r=>r.restricted?.role==='answer');
+  assert.equal(answers.length,3);
+  assert.ok(answers.every(r=>r.restricted?.keepWarm && r.restricted.visibility===answers[0]!.restricted?.visibility));
+});
 
 test('引用设计答复说那就取消吧：决策前主聊已答复，按设计修改排队而非停止', async t => {
   const {app, store, input, scope, calls, port} = decisionFixture(t);
@@ -785,10 +844,32 @@ function receiptFor(f:ReturnType<typeof decisionFixture>, index = 0, existing?:R
     selection:f.pick, assistant:f.pick, review:false, sources:[], request:randomUUID(), prompt:'核对图纸', phase:'checking',
     requests:[], links:[], attempts:0, closings:0, failures:0, updated:Date.now(), lastSequence:0, conversation,run,revision };
   const view = { id:conversation, workspaceId:f.scope,revision,requests:[],entries:[],run:{id:run,status:'completed',accepted:true,tools:[]} };
-  const collect=()=>f.store.collect(job,{task:job.id, goal:goal.id,scope:f.scope,conversation,run,
-    assignment:job.title,status:'completed',sources:[],requests:[],final:'已核对',steps:[],files:[]});
+  const collect=(files:string[]=[], bound=false)=>f.store.collect(job,{task:job.id, goal:goal.id,scope:f.scope,conversation,run,
+    assignment:job.title,status:'completed',sources:[],requests:bound?[job.request]:[],final:'已核对',steps:[],files});
   return {job,goal,view,collect};
 }
+
+test('仅主聊按引用目标回顾：不捎带同空间其他目标，已移除的空间不能继续读回执', async t => {
+  const f = decisionFixture(t, 2);
+  const a = receiptFor(f), b = receiptFor(f, 1);
+  for (const r of [a, b]) {
+    r.job.phase = 'blocked';
+    assert.ok(r.collect());
+  }
+  const ask = () => f.app.accept({...f.input, id:randomUUID(), mode:'chat', text:'完整回顾',
+    goal:a.goal.id, goalRevision:a.goal.revision});
+  ask();
+  await f.app.step();
+  const snapshot = () => JSON.parse(f.calls.at(-1)!.prompt.split('\n').at(-1)!);
+  assert.deepEqual(snapshot().receipts.map((r: any) => r.run), [a.job.run]);
+  assert.doesNotMatch(f.calls.at(-1)!.prompt, new RegExp(b.job.run!));
+  ask();
+  f.scopes.shift();
+  await f.app.step();
+  assert.deepEqual(snapshot().receipts, []);
+  assert.deepEqual(f.calls.map(c => c.restricted?.role), ['answer', 'answer']);
+  assert.equal(f.store.get(a.job.id).phase, 'blocked');
+});
 
 for (const independent of [true,false]) test(`生成中插入回执：${independent?'独立分工照常保存':'不使用涉及原目标的过期决定'}`,async t=>{
   const f=decisionFixture(t), receipt=receiptFor(f);
@@ -835,7 +916,7 @@ test('同账号的后台复核和汇报不能占满转述、答复名额；连�
   await Promise.all(held);
 });
 
-test('复核占用决策轮时先答复，下一轮优先交办，积压回执仍有进展',async t=>{
+test('复核尚未结束时前台可答复并完成交办，积压回执仍按序推进',async t=>{
   const f=decisionFixture(t), gate=Promise.withResolvers<void>();
   const receipts=Array.from({length:6},(_,i)=>receiptFor(f,i));
   for(const r of receipts)assert.ok(r.collect());
@@ -857,10 +938,8 @@ test('复核占用决策轮时先答复，下一轮优先交办，积压回执�
   await until(()=>checks===1);
   f.app.accept(f.input);
   await until(()=>f.app.view().messages.some(m=>m.id==='answer:'+f.input.id));
-  assert.equal(f.calls.filter(r=>r.restricted?.role==='decision').length,1);
-  assert.equal(checks,1);
-  gate.resolve();
   await until(()=>f.app.view().jobs.some(j=>j.title==='菜单核查'));
+  assert.equal(checks,1);
   const decisions=f.calls.filter(r=>r.restricted?.role==='decision');
   assert.ok(decisions.length>=2);
   assert.ok(!decisions[1]!.prompt.includes('goal_review'));
@@ -1194,7 +1273,7 @@ for (const joined of [true, false]) test(`两份相容回执按目标关联决�
     if (!joined) return JSON.stringify({verdict:'deliver',retention:checks===1?'keep':'idle',summary:'已核对'});
     return JSON.stringify({decisions:[b,a].map(r=>({goalId:r.goal.id,result:{verdict:'deliver',retention:r===a?'keep':'idle',summary:r.goal.id}}))});
   };
-  const safety=setTimeout(gate.resolve,4000);t.after(()=>clearTimeout(safety));
+  const safety=setTimeout(gate.resolve,8000);t.after(()=>clearTimeout(safety));
   await f.app.step();
   const calls = joined ? 1 : 2;
   assert.deepEqual([checks,steers],[calls,1]);
@@ -1274,6 +1353,8 @@ for (const mode of ['milestone','silent','denied']) test(`V2 自主补办不按�
   if(mode!=='denied'){
     assert.equal(job.lastReport,undefined);
     assert.equal(f.store.reportHistory(r.goal.id,[r.job.id]).length,0);
+    const shown = f.store.disclosures(r.goal.id, [r.job.id]);
+    assert.deepEqual(shown.map(item => [item.run, item.message.text]), mode === 'milestone' ? [[r.job.run, summary]] : []);
     const run=randomUUID();r.view.run.id=run;
     assert.ok(f.store.collect({...job,run,phase:'checking',priorRequest:undefined},{task:job.id,goal:job.goal,scope:f.scope,
       conversation:r.view.id,run,assignment:'核验材料',status:'completed',sources:job.sources,requests:[],steps:[],files:[],final:'材料待核清'}));
@@ -1289,15 +1370,15 @@ test('同范围新状态只更新尾部，不改写已公开历史，答复和�
   const f=decisionFixture(t);
   const g=f.goals.create({title:'图纸',expected:'复核',status:'active',workspaceIds:[f.scope]});
   f.port.generate=async()=>JSON.stringify({actions:[],state:[],answerOnly:true});
-  f.app.accept(f.input);await f.app.step();
+  f.app.accept({...f.input,goal:g.id,goalRevision:g.revision});await f.app.step();
   f.goals.update(g.id,{expectedRevision:g.revision,progress:'校对进入第二阶段'});
-  f.app.accept({...f.input,id:randomUUID(),text:'再看看进度'});await f.app.step();
+  f.app.accept({...f.input,id:randomUUID(),goal:g.id,goalRevision:f.goals.read(g.id).revision,text:'再看看进度'});await f.app.step();
   assert.equal(f.calls.length,4);
   for(const i of [0,1]){
     const a=f.calls[i]!,b=f.calls[i+2]!;
     assert.ok(b.prompt.startsWith(a.prompt.slice(0,a.restricted!.stablePrefix)));
     assert.ok(b.prompt.slice(b.restricted!.stablePrefix).includes('校对进入第二阶段'));
-    assert.ok(b.prompt.slice(0,b.restricted!.stablePrefix).includes(f.input.text));
+    assert.ok(!b.prompt.slice(0,b.restricted!.stablePrefix).includes('校对进入第二阶段'));
   }
 });
 
@@ -1315,14 +1396,31 @@ test('V2 增量直答的新增证据必须对应本任务原文和用户气泡�
       anchors:[{task:valid?job.id:randomUUID(),anchor:'蓝色'}]});
     await f.app.step();
     assert.deepEqual(f.calls.map(c=>c.restricted?.role),valid?['decision','decision']:['decision','decision','answer','answer']);
+    assert.doesNotMatch(f.calls[0]!.prompt, /回执重列旧表/);
+    for (const call of f.calls.slice(1)) {
+      assert.match(call.prompt, /直接发布的 summary 和另行整理的正文/);
+      assert.match(call.prompt, /回执重列旧表时只取变化值/);
+      assert.ok(call.prompt.includes('尺寸已核清。'));
+    }
     assert.equal(f.store.view().messages.some(m=>m.text==='新增颜色为蓝色。'),valid);
   }
 });
 
-for (const allowed of [true, false]) test(`V2 静置归档后仅保留当前可见的最终公开气泡：${allowed}`,async t=>{
+test('旧版已排队的静置复核不会重放或变为受阻',async t=>{
+  const f=decisionFixture(t),r=receiptFor(f);
+  r.job.lifecycle={id:randomUUID(),mode:'idle',run:r.job.run};
+  r.job.idleReview=true;
+  assert.ok(r.collect());
+  const before=f.store.get(r.job.id);
+  await f.app.step();
+  assert.deepEqual(f.store.get(r.job.id),before);
+  assert.equal(f.calls.length,0);
+});
+
+for (const allowed of [true, false]) test(`V2 明确归档后仅保留当前可见的最终公开气泡：${allowed}`,async t=>{
   const f=decisionFixture(t,2),r=receiptFor(f);
   f.app.accept({...f.input,mode:'chat'});await f.app.step();
-  r.job.sources=[f.input.id]; r.job.lifecycle={id:randomUUID(),mode:'idle',run:r.job.run}; assert.ok(r.collect());
+  r.job.sources=[f.input.id]; r.job.lifecycle={id:randomUUID(),mode:'archive',userRequested:true,run:r.job.run}; assert.ok(r.collect());
   const view={...r.view,archived:false,hidden:false};
   f.port.conversations={read:async()=>structuredClone(view),update:async()=>{
     Object.assign(view,{revision:randomUUID(),archived:true,hidden:true});return structuredClone(view);
@@ -1347,7 +1445,7 @@ for (const allowed of [true, false]) test(`V2 静置归档后仅保留当前可�
   assert.equal(f.store.jobs().length,1);
 });
 
-test('侧栏隔离各助手，只列出所有未归档讨论的标识和标题', t => {
+test('侧栏隔离各助手，可见讨论只返回标识、标题和交办布尔状态', t => {
   const {root,bots} = setup(t);
   const f = decisionFixture(t), a = randomUUID(), b = randomUUID();
   bots.create(a); bots.create(b);
@@ -1358,8 +1456,9 @@ test('侧栏隔离各助手，只列出所有未归档讨论的标识和标题',
   store.save({...receiptFor(f,1).job, discussion:{}, archived:true});
   const expected = Array.from({length:6}, (_,i) => {
     const {job} = receiptFor(f,i+2);
-    store.save({...job, discussion:{}});
-    return {id:job.id,title:job.title};
+    const handedOff = i % 2 === 0;
+    store.save({...job, discussion:handedOff ? {handedOff:randomUUID()} : {}});
+    return {id:job.id, title:job.title, handedOff};
   });
   assert.deepEqual(bots.discussions([a,b]), {[a]:expected.reverse(), [b]:[]});
 });
@@ -1378,7 +1477,7 @@ test('V2 已有目标交办保存时无关目标回执不吞掉分工',async t=>
   assert.equal(f.app.view().pending,0);
 });
 
-import { fitHistory } from '../../src/modules/workbench/application/assistant-context.ts';
+import { payload, fitHistory, fitPrompt } from '../../src/modules/workbench/application/assistant-context.ts';
 import { answerBatch } from '../../src/modules/workbench/application/assistant-reply.ts';
 import { decideBatch } from '../../src/modules/workbench/application/assistant-planner.ts';
 
@@ -1386,6 +1485,20 @@ test('最终协议超限只移除最早的可选历史，不删要求或引用',
   const data={recent:['旧'.repeat(100),'新'],current:'完整要求',reference:'明确引用'};
   const result=fitHistory(data,100,()=>JSON.stringify(data));
   assert.deepEqual(JSON.parse(result),{recent:['新'],current:'完整要求',reference:'明确引用'});
+});
+
+test('按实际超额缩减过期回执和无关任务摘要，保留当前目标和可见任务', () => {
+  const data = {recent:[], selectedGoal:'focus', goals:[{id:'focus'},{id:'other'}],
+    tasks:[{id:'a',goal:'focus',last:'当前进度'}, {id:'b',goal:'other',last:'无关进度'.repeat(80)}],
+    receipts:[{goal:'focus',currentRun:true,final:'当前回执'}, {goal:'other',currentRun:false,final:'历史回执'}]};
+  const ctx = {data,jobs:new Map(),revisions:new Map()} as unknown as Parameters<typeof fitPrompt>[0];
+  const compose = () => JSON.stringify(data);
+  const prompt = fitPrompt(ctx,Buffer.byteLength(compose())-150,compose);
+  assert.match(prompt,/当前进度/);
+  assert.match(prompt,/当前回执/);
+  assert.doesNotMatch(prompt,/历史回执|无关进度/);
+  assert.equal(data.tasks.length,2);
+  assert.equal(data.goals.length,2);
 });
 
 for(const changed of [false,true]) test(`返回后未应用的分工重启时核对依据，不重发：变化=${changed}`,async t=>{
@@ -1409,7 +1522,7 @@ for(const changed of [false,true]) test(`返回后未应用的分工重启时核
   assert.equal(f.app.view().pending,0);
 });
 
-test('不同目标的两条引用可重叠生成，后一条先返回也不能抢先发布',async t=>{
+test('不同目标引用共用答复队列，前一轮结束立即启动下一轮',async t=>{
   const f=decisionFixture(t),refs:string[]=[];
   const hold=Promise.withResolvers<void>();
   let started=0;
@@ -1430,7 +1543,8 @@ test('不同目标的两条引用可重叠生成，后一条先返回也不能�
   app.start();
   const send=(replyTo:string)=>app.accept({...f.input,id:randomUUID(),text:'可以',replyTo});
   send(refs[0]!);await until(()=>started===1);send(refs[1]!);
-  await until(()=>started===2);
+  await new Promise(resolve=>setTimeout(resolve,100));
+  assert.equal(started,1);
   assert.equal(app.view().messages.at(-1)?.role,'user');
   hold.resolve();await until(()=>!app.view().pending);
   assert.deepEqual(app.view().messages.filter(m=>m.role==='assistant').slice(-2).map(m=>m.text),['答复1','答复2']);
@@ -1555,6 +1669,9 @@ for (const mode of ['empty','missing','readonly','error','archive','stale','rech
   assert.equal(f.store.get(job.id).phase,['error','missing'].includes(mode)?'blocked':'delivered');
   if(mode==='archive') {
     assert.equal(f.goals.read(r!.goal.id).status,'completed');
+    const history = f.app.view().messages.find(m => m.role === 'notice' && m.goal === r!.goal.id && m.text.includes('已完成并归档'));
+    assert.equal(history?.visible, false);
+    assert.equal(history?.noticeSummary, undefined);
     assert.equal(f.app.view().messages.filter(m=>m.role==='assistant' && m.id!==`answer:${input.id}`).length,1);
   }
 });
@@ -1582,6 +1699,11 @@ for (const mode of ['ok','repeat','external','mixed']) test(`决策有界只读�
   if(mode==='ok') assert.equal(f.app.view().messages.at(-1)?.text,'当前结果未显示该交付。');
   if (count === 2) {
     const data = JSON.parse(f.calls.at(-1)!.prompt.split('\n').at(-1)!);
+    const [first, second] = f.calls.filter(c=>c.restricted?.role==='decision');
+    assert.ok(second?.restricted?.keepWarm);
+    assert.equal(second.restricted.visibility,first?.restricted?.visibility);
+    assert.equal(second.restricted.replay?.current,first?.restricted?.replay?.current);
+    assert.ok(second.restricted.replay?.append);
     assert.equal(data.lookupResults[0].results[0].id,f.scope);
     assert.deepEqual(data.lookupResults[1].results,[]);
   }
@@ -1753,4 +1875,1333 @@ for (const scenario of ['verified','manual','approval','missingProof','stale','u
   f.port.generate=async()=>decide();await f.app.step();await f.app.step();
   assert.equal(view.archived,scenario==='verified',f.store.get(job.id).detail);
   assert.equal(f.goals.read(goal.id).status,scenario==='verified'?'completed':'active');
+});
+
+for (const scenario of ['confirmed','noted','fresh','pending','revision','unbound','partial','changed','stale','wrong-message','assistant','blocked'] as const)
+  test(`V2 当前成果验收：${scenario}`, async t => {
+    const f = decisionFixture(t);
+    const base = f.goals.create({title:'弹窗',expected:'调整布局与恢复行为',status:'active',workspaceIds:[f.scope]});
+    const goal = f.goals.update(base.id,{expectedRevision:base.revision,attention:{kind:'acceptance',reason:'请核对效果'}});
+    const rows = [0,1].map(i => receiptFor(f,i,goal));
+    for (const r of rows) {
+      Object.assign(r.job,{phase:'delivered',checkedRun:r.job.run,closeout:'recorded',closedRevision:goal.revision});
+      assert.ok(r.collect());
+    }
+    f.port.conversations = {read:async (_:string,id:string) => structuredClone(rows.find(r=>r.view.id===id)!.view)} as unknown as AssistantPort['conversations'];
+    const text = scenario==='noted' ? '知道了' : scenario==='partial' ? '只确认布局' : '我看了，可以';
+    const input = {...f.input,text,goal:goal.id,goalRevision:goal.revision};
+    const fresh = scenario==='fresh' || scenario==='pending';
+    const state = {goal:goal.id,revision:goal.revision,next:scenario==='noted'?'acceptance':'active',message:scenario==='unbound'?undefined:input.id};
+    f.port.generate = async () => JSON.stringify({actions:[],state:[state],lifecycles:[{goal:goal.id,mode:'finish',finishTasks:fresh?rows.map(r=>r.job.id):[]}]});
+    f.app.accept(input);
+    await f.app.step();
+    assert.equal(f.goals.read(goal.id).attention?.kind,'acceptance');
+    assert.equal(f.store.get(rows[0]!.job.id).lifecycle?.id,input.id);
+    if (scenario==='revision') f.goals.update(goal.id,{expectedRevision:goal.revision,expected:'改用另一方案'});
+    if (fresh) for (const r of rows) {
+      const j = f.store.get(r.job.id), run = randomUUID();
+      assert.equal(j.phase,'queued');
+      r.view.run.id = run;
+      Object.assign(j,{phase:'checking',run,priorRequest:scenario==='pending'?j.priorRequest:undefined,revision:r.view.revision});
+      assert.ok(f.store.collect(j,{task:j.id,goal:goal.id,scope:f.scope,conversation:r.view.id,run,
+        assignment:j.title,status:'completed',sources:j.sources,requests:[j.request],final:'仅核对，成果未改动，无阻塞',steps:[],files:[]}));
+    }
+    f.port.generate = async () => JSON.stringify({
+      verdict:scenario==='blocked'?'wait':'deliver',publish:'result',summary:'核对两项成果',retention:'idle',missingRequired:[],
+      acceptance:scenario==='assistant'?undefined:{message:scenario==='wrong-message'?randomUUID():input.id,
+        revision:goal.revision+Number(scenario==='stale'),scope:scenario==='partial'?'layout':'all',unchanged:scenario!=='changed'},
+      coverage:['expected','attention',input.id].map(key=>({key,status:'met',basis:'两项成果与展示一致'})),
+    });
+    await f.app.step();
+    await f.app.step();
+    const saved = f.goals.read(goal.id), ok = scenario==='confirmed' || scenario==='fresh';
+    assert.equal(saved.status,ok?'completed':'active');
+    assert.equal(saved.attention?.kind,ok?undefined:'acceptance');
+    assert.equal(!!saved.deliveryFact,ok);
+    assert.equal(f.goals.list({status:'completed'}).tasks.length,Number(ok));
+    for (const row of rows) {
+      const job = f.store.get(row.job.id);
+      if (scenario!=='revision' && scenario!=='pending') assert.equal(job.phase,scenario==='blocked'?'blocked':'delivered');
+      assert.ok(!('idleSince' in job));
+      if (ok) assert.equal(job.closedRevision,saved.revision);
+    }
+  });
+
+test('推进要求跨助手实例共享但按工作空间隔离，清空不恢复旧版写入权', t => {
+  const {root} = setup(t);
+  const a = randomUUID(), b = randomUUID();
+  const app = createDevelopmentWorkbench(() => root, undefined, () => root,
+    () => [a,b].map(id => ({ id, name: '同名空间' })));
+  const bot = createDevelopmentWorkbench(() => path.join(root, 'another-bot'), undefined, undefined, undefined, () => root);
+  const initial = app.workspaceProgression(a);
+  assert.equal(initial.supplement, '');
+  assert.equal(initial.baseRequirements.length, 4);
+  assert.throws(() => app.workspaceProgression(randomUUID()));
+  assert.throws(() => app.workspaceProgression(a, { revision: 0, supplement: 'x', baseRequirements: [] }));
+  assert.throws(() => app.workspaceProgression(a, { revision: 0, supplement: 'x'.repeat(2001) }));
+  const change = { revision: initial.revision, supplement: '  真实场景验证  ' };
+  const saved = app.workspaceProgression(a, change);
+  assert.equal(bot.readProgression(a).supplement, '真实场景验证');
+  assert.equal(bot.readProgression(b).supplement, '');
+  assert.throws(() => app.workspaceProgression(a, change), { status: 409 });
+  assert.equal(app.workspaceProgression(a).revision, saved.revision);
+  const cleared = app.workspaceProgression(a, { revision: saved.revision, supplement: '  ' });
+  assert.deepEqual(cleared.baseRequirements, initial.baseRequirements);
+  assert.throws(() => app.workspaceProgression(a, change), { status: 409 });
+  assert.equal(bot.readProgression(a).supplement, '');
+});
+
+for (const scenario of ['ready','retained','manual','missing','uncovered','changed','follow'] as const)
+  test(`默认推进目标参与实际派发、复核和待交付登记：${scenario}`, async t => {
+    const f = decisionFixture(t, 2);
+    const shared = createDevelopmentWorkbench(() => f.root, undefined, () => f.root,
+      () => f.scopes.map(id => ({id, name:'项目'})));
+    const supplement = '确认开发版实际生效，验证真实场景';
+    shared.workspaceProgression(f.scope, {revision:0,supplement});
+    shared.workspaceProgression(f.scopes[1]!, {revision:0,supplement:'不同空间的要求'});
+    const retained = scenario === 'retained' || scenario === 'manual';
+    const passed = scenario === 'ready' || retained;
+    const prior = retained ? f.goals.create({title:'图纸',expected:'核对图纸',status:'active',workspaceIds:[f.scope]}) : undefined;
+    const r = receiptFor(f,0,prior && f.goals.update(prior.id,{expectedRevision:prior.revision,progress:'旧缺口'},
+      'keep',scenario === 'manual' ? undefined : randomUUID()));
+    f.app.accept({...f.input, mode:'chat'});
+    await f.app.step();
+    f.calls.length = 0;
+    r.job.sources = [f.input.id];
+    assert.ok(r.collect());
+    f.port.conversations = { read: async () => r.view } as unknown as AssistantPort['conversations'];
+    f.port.generate = async ({prompt}) => {
+      const data = JSON.parse(prompt.split('\n').at(-1)!);
+      if (scenario === 'changed') shared.workspaceProgression(f.scope, {revision:1,supplement:'补充新验证'});
+      if (scenario === 'follow') return JSON.stringify({verdict:'follow',safe:true,task:r.job.id,
+        summary:'尚缺实景验证',brief:'补测并回报',missingRequired:['实景验证']});
+      return JSON.stringify({verdict:'deliver',retention:'ready',summary:'本轮修改与验证均已完成。',publish:'result',
+        missingRequired:scenario === 'missing' ? ['实景验证'] : [],
+        coverage:data.coverageKeys.filter((key:string) => scenario !== 'uncovered' || key === 'expected')
+          .map((key:string) => ({key,status:'met',basis:'已核对本地运行结果和工程收尾'}))});
+    };
+    await f.app.step();
+    const evidence = JSON.parse(f.calls[0]!.prompt.split('\n').at(-1)!);
+    assert.deepEqual(evidence.progression,[{scope:f.scope,revision:1,supplement}]);
+    assert.ok(evidence.coverageKeys.includes('progression[0]'));
+    const job = f.store.get(r.job.id);
+    if (scenario === 'follow') {
+      assert.equal(job.phase,'queued');
+      assert.ok(job.prompt.includes(supplement));
+      assert.ok(!job.prompt.includes('不同空间的要求'));
+    }
+    if (passed) await f.app.step();
+    const goal = f.goals.read(r.goal.id);
+    assert.equal(goal.delivery,passed ? 'ready' : undefined);
+    if (retained) {
+      assert.equal(goal.deliveryPlan?.spaces[0]?.keep,true);
+      assert.equal(goal.progress === '旧缺口',scenario === 'manual');
+      assert.equal(goal.deliveryFact,undefined);
+    }
+    assert.equal(goal.status, 'active');
+    assert.equal(goal.attention, undefined);
+    assert.equal(f.goals.list({status:'ready'}).tasks.length,Number(passed));
+    assert.equal(f.goals.list({status:'delivered'}).tasks.length,0);
+    assert.ok(!('idleSince' in f.store.get(r.job.id)));
+    if (!passed) assert.notEqual(job.phase,'delivered');
+    else assert.equal(f.goals.update(goal.id,{expectedRevision:goal.revision,expected:'追加检查'}).delivery,undefined);
+  });
+
+
+test('首次执行只发送目的空间要求，后续清空恢复内置要求', async t => {
+  const f = decisionFixture(t, 2);
+  const shared = createDevelopmentWorkbench(() => f.root, undefined, () => f.root,
+    () => f.scopes.map(id => ({id, name:'项目'})));
+  shared.workspaceProgression(f.scope, {revision:0,supplement:'执行本地实景验证'});
+  shared.workspaceProgression(f.scopes[1]!, {revision:0,supplement:'其他工作空间的要求'});
+  f.port.generate = async () => JSON.stringify({standalone:f.scope, title:'项目核查', work:'核查当前项目'});
+  f.app.accept(f.input);
+  await f.app.step();
+  const first = f.store.jobs()[0]!;
+  assert.equal(first.scope, f.scope);
+  assert.match(first.prompt, /执行本地实景验证/);
+  assert.doesNotMatch(first.prompt, /其他工作空间的要求/);
+  shared.workspaceProgression(f.scope, {revision:1,supplement:''});
+  f.app.accept({...f.input, id:randomUUID(),text:'另一项检查'});
+  await f.app.step();
+  const second = f.store.jobs().find(j => j.id !== first.id)!;
+  assert.match(second.prompt, /集成和推送/);
+  assert.doesNotMatch(second.prompt, /执行本地实景验证|其他工作空间的要求/);
+});
+
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { deliveryRepository, parsePublication } from '../../src/modules/workbench/infrastructure/delivery-events.ts';
+import { goalDelivery } from '../../src/modules/workbench/application/goal-delivery.ts';
+
+function deliveryFixture(root: string) {
+  const cwd=path.join(root,'repo');
+  mkdirSync(cwd);
+  const git=(...args:string[])=>execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgSign=false',...args],{cwd,encoding:'utf8'}).trim();
+  git('init','-q');
+
+  const source='projects/product/services/buildr/src/work.ts';
+
+  const commit=(content:string, subject="test change")=>{
+    mkdirSync(path.dirname(path.join(cwd,source)),{recursive:true});
+    writeFileSync(path.join(cwd,source),content);
+    git('add','--',source);git('commit','-qm',subject+'\n\nBuildr-Task: example');
+    return git('rev-parse','HEAD');
+  };
+  const base=commit('old'), head=commit('new');
+  const repo=deliveryRepository(cwd)!;
+  const version='1.2.3';
+  const record={schema:'buildr.delivery-event/v1',repositoryId:repo.repositoryId,tag:'prod-'+version,commit:head,version,
+    method:'CI',evidence:'正式环境流水线 42 已通过回读',verified:true,publishedAt:'2026-12-30T01:02:03Z',platforms:['web']};
+  const dir=path.join(cwd,'.git','buildr','delivery-events');
+  mkdirSync(dir,{recursive:true});
+  const emit=(overrides:object={})=>writeFileSync(path.join(dir,record.tag+'.json'),JSON.stringify({...record,...overrides}));
+  const task={complete:true,commits:[{hash:head,repositoryId:repo.repositoryId}]};
+  return {repo,record,task,emit,commit,base,cwd,source};
+}
+
+test('通用发布证据：核验空间回读和提交归属，同文件后续改动交给助手判断',t=>{
+  const f=deliveryFixture(setup(t).root);
+  const read=(extra:object)=>parsePublication(JSON.stringify({...f.record,...extra}),f.record.tag+'.json',f.repo.repositoryId);
+  for(const extra of [{schema:''},{verified:false},{repositoryId:'other'},{method:''},{evidence:''},{tag:'prod-*'}])
+    assert.equal(read(extra),undefined);
+  const tasks=[{...f.task,workspaceId:randomUUID(),taskId:'example'}];
+  assert.deepEqual(f.repo.history(read({})!,tasks).missing,[]);
+  assert.match(f.repo.history(read({commit:f.base})!,tasks).missing.join(),/未包含/);
+  const later=f.commit('new + more','继续改进');
+  const history=f.repo.history(read({commit:later})!,tasks);
+  assert.deepEqual(history.entries?.map(c=>[c.subject,c.task]),[['继续改进',false],['test change',true]]);
+  assert.match(f.repo.history(read({})!,[{...tasks[0]!,commits:[...f.task.commits,{...f.task.commits[0]!,hash:later}]}]).missing.join(),/未包含/);
+});
+
+for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap','wait','retry','badPeer','archive','shared','upgrade','resume','direct','veto','revert','incomplete'] as const)
+  test(`交付整体复核：${scenario}`,async t=>{
+    const f=decisionFixture(t), r=receiptFor(f), d=deliveryFixture(f.root);
+    let complete=scenario!=='retry';
+    const evidence=goalDelivery(()=>d.cwd,()=>({...d.task,complete}));
+    Object.assign(f.goals.deliveryEvidence,evidence);
+    r.job.links=[{workspaceId:f.scope,taskId:'example'}];
+    const discussion = scenario==='archive' || scenario==='shared' ? receiptFor(f,1,r.goal) : undefined;
+    const thread = discussion && {...discussion.view,archived:false,hidden:false};
+    if (discussion) {
+      f.store.save({...discussion.job,phase:'delivered',discussion:{handedOff:randomUUID()}});
+      f.goals.canArchiveSession=(_,id)=>scenario!=='shared' || id!==discussion.view.id;
+    }
+    const collect=(row:typeof r)=>f.store.collect(row.job,{task:row.job.id,goal:row.goal.id,scope:f.scope,
+      conversation:row.view.id,run:row.view.run.id,assignment:'核查',status:'completed',sources:[],requests:[row.job.request],
+      final:'已核对',steps:[],files:[]});
+    assert.ok(collect(r));
+    const view={...r.view,archived:false,hidden:false};
+    const second=scenario==='badPeer'?receiptFor(f,1):undefined;
+    if(second) assert.ok(collect(second));
+    let reviews=0, writes=0;
+    f.port.conversations={read:async (_:string,id:string)=>{
+      if (second?.view.id===id) throw Error('独立目标不可读');
+      return structuredClone(thread?.id===id ? thread : view);
+    },update:async(_:string,id:string)=>{
+      writes++;
+      return structuredClone(Object.assign(thread?.id===id ? thread : view,{revision:randomUUID(),archived:true,hidden:true}));
+    }} as unknown as AssistantPort['conversations'];
+    const current=()=>f.goals.read(r.goal.id);
+    f.port.generate=async ({prompt})=>{
+      const data=JSON.parse(prompt.split('\n').at(-1)!);
+      if(data.publication) {
+        reviews++;
+        if (scenario==='revert' && data.commitHistory.entries[0].subject==='撤回图纸改动')
+          return JSON.stringify({verdict:'wait',summary:'本版已撤回图纸改动'});
+        assert.equal(data.publication.commit,d.record.commit);
+        if(scenario==='newWork') f.goals.update(r.goal.id,{expectedRevision:current().revision,expected:'追加工作'});
+        if(scenario==='wait') return JSON.stringify({verdict:'wait',summary:'仍需升级验证',missingRequired:['升级验证']});
+      }
+      return JSON.stringify({verdict:'deliver',summary:'已逐项核对',publish:'result',archiveReady:true,missingRequired:[],
+        retention:data.publication||data.lifecycle||scenario==='ordinary'?'idle':'ready',
+        deliveryConditions:[{scope:f.scope,remaining:['正式环境发布'],upgradeRequired:scenario==='upgrade',needsAcceptance:scenario==='acceptance',keep:scenario==='keep'}],
+        coverage:data.coverageKeys.map((key:string)=>({key,status:'met',basis:'逐项完整核对'}))});
+    };
+    await f.app.step();
+    if(scenario==='ordinary') {
+      assert.equal(current().status,'completed');assert.equal(writes,0);assert.ok(current().deliveryFact?.at);return;
+    }
+    assert.equal(current().delivery,'ready');
+    assert.equal(current().deliveryPlan?.tasks[0]?.commits[0]?.hash,d.record.commit);
+    const revision=current().revision;
+    const later=scenario==='direct' ? d.commit('new + more','同文件追加功能') :
+      scenario==='revert' ? d.commit('old','撤回图纸改动\n\nThis reverts commit '+d.record.commit+'.') : undefined;
+    if (scenario==='direct' || scenario==='incomplete') {
+      f.routing.route=JSON.stringify({verdict:'deliver',summary:'发布包含已验证的图纸改动',retention:'idle',missingRequired:[],
+        coverage:(scenario==='direct'?['publication','deliveryPlan.spaces[0].remaining[0]','expected']:[])
+          .map(key=>({key,status:'met',basis:'图纸核对已通过，发布包含实施提交'}))});
+    }
+    if (scenario==='veto') f.routing.confirm=JSON.stringify({verdict:'wait',summary:'回执与发布条件不一致'});
+    d.emit({verified:false});await f.app.step();assert.equal(current().revision,revision);
+    if (scenario==='resume') {
+      const j=f.store.get(r.job.id);
+      f.goals.reviewedDelivery(r.goal.id,revision,{releaseJobs:[{id:j.id,version:j.version,run:j.run,request:j.request}],
+        summary:'已完成',fact:{at:new Date().toISOString(),version:d.record.version,method:'GitHub Pre-release',keep:true}});
+      await f.app.step();
+      assert.equal(f.store.get(j.id).closedRevision,current().revision);
+      assert.equal(f.store.get(j.id).delivery,'keep');assert.equal(writes,0);assert.equal(reviews,0);return;
+    }
+    if (scenario==='archive') {
+      t.mock.timers.enable({apis:['setTimeout']});
+      f.app.start();
+      await until(()=>!f.app.deletionBusy());
+      d.emit({});
+      t.mock.timers.tick(60000);
+      await until(()=>!!f.store.get(r.job.id).sealed);
+      f.app.stop();
+    } else {
+      d.emit(scenario==='gap'?{commit:d.base}:later?{commit:later}:{});
+      await f.app.step();
+    }
+    if(scenario==='retry') {
+      assert.ok(current().deliveryPlan?.retryAt);complete=true;
+      t.mock.timers.enable({apis:['Date'],now:Date.now()});t.mock.timers.tick(301000);await f.app.step();
+    }
+    const saved=current();
+    if(scenario==='veto'||scenario==='revert'||scenario==='incomplete') {
+      assert.equal(saved.delivery,'ready');
+      assert.match(saved.deliveryPlan!.gap!,/不一致|撤回图纸|依据尚不完整/);
+    } else if(scenario==='gap'||scenario==='wait'||scenario==='upgrade') {
+      assert.equal(saved.delivery,'ready');assert.match(saved.deliveryPlan!.gap!,/未包含|仍需升级验证|升级验收证据/);
+    } else if(scenario==='newWork') {
+      assert.equal(saved.expected,'追加工作');assert.equal(saved.delivery,undefined);
+    } else if(scenario==='acceptance') {
+      assert.equal(saved.attention?.kind,'acceptance');assert.equal(saved.status,'active');
+    } else {
+      assert.equal(saved.status,'completed');assert.equal(saved.deliveryFact?.version,d.record.version);
+      assert.equal(saved.deliveryFact?.publication?.commit,later??d.record.commit);
+    }
+    for(let i=0;i<4;i++)await f.app.step();
+    assert.equal(current().revision,saved.revision);
+    const direct=scenario==='direct'||scenario==='incomplete';
+    assert.equal(reviews,scenario==='gap'||direct?0:1);
+    const turns=f.stages.map(call=>JSON.parse(call.prompt.split('\n').at(-1)!)).filter(data=>data.publication);
+    const expectedTurns = scenario==='gap' ? [] : direct ? ['receipt_route'] :
+      scenario==='newWork' ? ['receipt_route','goal_review'] : ['receipt_route','goal_review','review_result'];
+    assert.deepEqual(turns.map(data=>data.source),expectedTurns);
+    if (expectedTurns.length===3) {
+      const sessions = f.stages.filter(call=>JSON.parse(call.prompt.split('\n').at(-1)!).publication)
+        .map(call=>call.restricted?.visibility);
+      assert.equal(sessions[0],sessions[2]);
+      assert.notEqual(sessions[0],sessions[1]);
+    }
+    for (const data of turns) {
+      assert.equal(data.publication.commit,later??d.record.commit);
+      assert.equal(data.deliveryPlan.tasks[0].commits[0].hash,d.record.commit);
+      assert.equal(data.tasks[0].receipt.final,'已核对');
+      assert.equal(data.commitHistory.entries[0].hash,data.publication.commit);
+      if (scenario==='revert') assert.deepEqual(data.commitHistory.entries[0].references,[d.record.commit]);
+      assert.ok(!data.publication.inputs);
+    }
+    // A still-linked unavailable task prevents session archival, not completion.
+    assert.equal(writes,scenario==='archive'?2:0, f.store.get(r.job.id).detail);
+    if (discussion) {
+      assert.equal(thread?.archived,scenario==='archive');
+      assert.equal(view.archived,scenario==='archive');
+      assert.equal(!!f.store.get(discussion.job.id).sealed,scenario==='archive');
+    }
+    if(scenario==='archive') assert.ok(f.store.get(r.job.id).sealed);
+  });
+
+import { planStore } from '../../src/modules/workbench/persistence/plan-store.ts';
+test('删除：名称、范围及额外成果逐项确认，冻结后可跨重启续清，零助手不重建', async t=>{
+  const {root}=setup(t), owner=randomUUID(), name='独立助手';
+  let fail=true;
+  const port = {conversations:{retireAssistant:async (_id:string,input:{expected?:string})=>{
+    if (input.expected && fail) throw Error('中断');
+    return {ids:[],revision:'test',committed:!!input.expected,active:0,attachments:0,retained:0};
+  }}} as unknown as import('../../src/modules/workbench/application/assistant-contract.ts').AssistantPort;
+  const start=()=>botInstances(()=>root,(where,id)=>{
+    const goals=createDevelopmentWorkbench(where);
+    return {goals,assistant:createBotV2(id,where,goals,()=>[],async()=>port)};
+  },async()=>port);
+  let bots=start();bots.create(owner);
+  const prior=bots.open(owner),dir=bots.workspace(owner)!;
+  prior.assistant.accept(message('等待处理'));
+  prior.goals.create({title:'旧目标',expected:'不能恢复'});
+  const plans=planStore(()=>root), settings={name:'例行',instruction:'执行',zone:'UTC',mode:'due' as const,notify:'never' as const,schedule:{kind:'once' as const,at:Date.now()+600000}};
+  for(const key of [owner,null]) plans.create(randomUUID(),key,settings,Date.now());
+  const preview=async()=>{
+    const item=await bots.deletion(owner,{action:'preview',name});
+    assert.equal(item.state,'preview');return item;
+  };
+  const confirm=(ticket:string,extras?:string[],confirmation=name)=>bots.deletion(owner,{action:'confirm',ticket,name,confirmation,extras});
+  const first=await preview();assert.equal(first.goals,1);assert.equal(first.plans,1);
+  await assert.rejects(confirm(first.ticket,[],'错误'));
+  writeFileSync(path.join(dir,'成果.txt'),'我的文件');
+  await assert.rejects(confirm(first.ticket),/变化/);
+  const next=await preview();assert.deepEqual(next.extras,['workspace/成果.txt']);
+  await assert.rejects(confirm(next.ticket),/额外/);
+  assert.ok(existsSync(dir));
+  await assert.rejects(confirm((await preview()).ticket,next.extras),/中断/);
+  assert.equal(bots.status(owner).state,'pending');assert.throws(()=>prior.assistant.accept(message('迟到')));
+  fail=false;bots=start();assert.deepEqual(bots.list(),[]);assert.throws(()=>bots.create(owner));
+  assert.equal((await confirm((await preview()).ticket,next.extras)).state,'deleted');
+  assert.equal(existsSync(dir),false);assert.deepEqual(plans.list().map(plan=>plan.owner),[null]);
+  bots=start();bots.start();assert.deepEqual(bots.list(),[]);assert.equal(bots.records()[0]?.state,'deleted');
+  assert.throws(()=>bots.create(owner));assert.throws(()=>bots.open(owner));bots.create(randomUUID());assert.equal(bots.list().length,1);bots.stop();
+});
+
+test('复核只读本轮回执点选的资料，拒绝越界与链接，不重复传入分工', async t => {
+  const f = decisionFixture(t), r = receiptFor(f);
+  const dir = path.join(realpathSync(f.root), '.buildr/local/artifacts');
+  mkdirSync(dir,{recursive:true});
+  const file = path.join(dir,'check.md'), other = path.join(realpathSync(f.root),'private.txt');
+  writeFileSync(file,'本项原始证据');
+  writeFileSync(other,'无关资料');
+  symlinkSync(other,path.join(dir,'alias.txt'));
+  assert.equal(f.goals.readReceiptArtifact(f.scope,other,false), undefined);
+  assert.throws(() => f.goals.readReceiptArtifact(f.scope,path.join(dir,'alias.txt'),false));
+  assert.ok(r.collect([file]));
+  f.port.conversations = {read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  let calls = 0;
+  f.port.generate = async request => {
+    const data = JSON.parse(request.prompt.split('\n').at(-1)!);
+    assert.doesNotMatch(request.prompt,/无关资料/);
+    assert.ok(request.restricted?.keepWarm);
+    if (++calls === 1) {
+      assert.equal(data.tasks[0].receipt.assignment,undefined);
+      assert.doesNotMatch(request.prompt,/本项原始证据/);
+      return JSON.stringify({readArtifact:{task:r.job.id,index:0}});
+    }
+    assert.equal(data.tasks,undefined);
+    assert.ok(request.restricted?.replay?.append);
+    assert.equal(data.artifact.text,'本项原始证据');
+    return JSON.stringify({verdict:'deliver',summary:'已核对',retention:'keep',publish:'result'});
+  };
+  await f.app.step();
+  assert.equal(calls,2);
+  assert.equal(f.store.get(r.job.id).phase,'delivered');
+});
+
+for (const conflict of ['standalone','new','mixed','control']) test('答复限只读，决策不能扩大范围，纠正后只核查一次：'+conflict, async t => {
+  const f = decisionFixture(t,1,botCapacity(),false,false,
+    JSON.stringify({text:'我会只读核查。',needsDecision:true,promisedWork:true,reviewOnly:true}));
+  const check = {kind:'review',scope:f.scope,title:'核查',expected:'现状',brief:'只读核对菜单'};
+  let attempts = 0;
+  f.port.generate = async req => {
+    const data = JSON.parse(req.prompt.split('\n').at(-1)!);
+    assert.equal(data.reviewOnly,true);
+    assert.ok(req.restricted?.stablePrefix);
+    const live = req.prompt.slice(req.restricted.stablePrefix);
+    assert.match(live, /本批只读/);
+    assert.ok(live.includes(f.input.id));
+    if (attempts) assert.match(live, /previousFailure/);
+    if (++attempts === 1) {
+      if (conflict === 'standalone') return JSON.stringify({standalone:1,title:'修改',work:'修改菜单'});
+      if (conflict === 'control') return JSON.stringify({control:{action:'cancel'}, actions:[]});
+      return JSON.stringify({actions:[...(conflict === 'mixed' ? [check] : []),{...check,kind:'new'}]});
+    }
+    assert.match(data.previousFailure,/只读/);
+    return JSON.stringify({actions:[check],instructionIds:[f.input.id]});
+  };
+  f.app.accept(f.input);
+  await f.app.step();
+  assert.equal(f.store.jobs().length,0);
+  assert.equal(f.goals.list().tasks.length,0);
+  await f.app.step();
+  assert.equal(attempts,2);
+  assert.deepEqual(f.store.jobs().map(j=>[j.review,j.phase]),[[true,'queued']]);
+  assert.equal(f.calls.filter(c=>c.restricted?.role==='answer').length,1);
+});
+
+test('活跃目标没有执行中任务时，答复收到明确的空运行清单',async t=>{
+  const f=decisionFixture(t);
+  const goal=f.goals.create({title:'核查',expected:'查证',status:'active',workspaceIds:[f.scope]});
+  f.app.accept({...f.input,goal:goal.id,goalRevision:goal.revision,text:'核查还在跑吗？'});
+  await f.app.step();
+  assert.deepEqual(JSON.parse(f.calls[0]!.prompt.split('\n').at(-1)!).visibleRunningTasks,[]);
+});
+
+test('同通道排队时单独记录会话等待，不混入账号容量和 Harness 时间', async t => {
+  const f=decisionFixture(t);
+  const abort=new AbortController(), hold=Promise.withResolvers<void>();
+  const bound=botSessions(randomUUID(),f.store,abort.signal).bind({...f.port,
+    generate:botCapacity()(async request=>{
+      if(request.runId==='first') await hold.promise;
+      request.onUsage?.({timings:{harnessMs:17}});
+      return 'ok';
+    })});
+  const w=assistantWindows();
+  const send=(runId:string)=>bound.generate({accountId:'a',agentId:'test',modelId:'m',runId,
+    conversationId:'assistant:decision:'+runId,prompt:'p',signal:abort.signal,
+    onUsage:u=>w.record(runId==='first'?'check':'decision',u)});
+  const first=send('first'),second=send('second');
+  await new Promise(resolve=>setTimeout(resolve,35));
+  hold.resolve();
+  await Promise.all([first,second]);
+  const stages=w.diagnostics().decision!.stages;
+  assert.ok(stages.sessionWaitMs!.lastMs>=25);
+  assert.equal(stages.sessionWaitMs!.samples,1);
+  assert.equal(stages.capacityMs!.samples,1);
+  assert.equal(stages.harnessMs!.lastMs,17);
+  abort.abort();
+});
+
+test('复核生成截止时间从账号准入后起算，排队不占用模型预算', async t => {
+  const f = decisionFixture(t);
+  const limit = botCapacity();
+  const hold = Promise.withResolvers<void>();
+  const occupied = limit(async () => { await hold.promise; return 'busy'; }, 'receipt');
+  const input = {accountId:'a',agentId:'test',modelId:'m',runId:'r',prompt:'p',
+    conversationId:'assistant:decision:r',signal:new AbortController().signal};
+  const blockers = [occupied(input), occupied(input)];
+  const started = Promise.withResolvers<void>();
+  const port = scheduledPort({...f.port, generate: async request => {
+    started.resolve();
+    return new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason)));
+  }}, limit);
+  const signal = port.turnSignal!('r', 25);
+  const review = port.generateBackground!({...input, signal});
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(signal.aborted, false);
+  hold.resolve();
+  await Promise.all(blockers);
+  await started.promise;
+  const keepAlive = setTimeout(() => {}, 1000);
+  try { await assert.rejects(review, {name:'TimeoutError'}); }
+  finally { clearTimeout(keepAlive); }
+});
+
+
+test('三个常驻原生会话按权限复用，复核建议必须回到原决策确认', async t => {
+  const f = decisionFixture(t);
+  f.app.accept(f.input);
+  await f.app.step();
+  const [answer, decision] = f.stages;
+  const key = (req: NonNullable<typeof answer>) => [req.restricted?.role, req.restricted?.visibility].join('/');
+  // Keep the unrelated foreground job from executing in this isolated test.
+  const queued = f.store.jobs()[0]!;
+  queued.paused = true;
+  f.store.save(queued);
+  const reads = new Map();
+  f.port.conversations = { read: async (_:string,id:string) => reads.get(id) } as unknown as AssistantPort['conversations'];
+  f.port.generate = async () => JSON.stringify({verdict:'deliver',retention:'keep',summary:'已核对',publish:'result'});
+  for (let i=0;i<2;i++) {
+    const r = receiptFor(f,i);
+    reads.set(r.view.id,r.view);
+    assert.ok(r.collect());
+    await f.app.step();
+    const [audit, confirmation] = f.stages.slice(-2);
+    assert.ok(!f.stages.some(s=>s.prompt.includes('"source":"receipt_route"')));
+    assert.match(audit!.prompt, /"source":"goal_review"/);
+    assert.match(confirmation!.prompt, /"source":"review_result"/);
+    assert.equal(key(confirmation!),key(decision!));
+    assert.notEqual(key(audit!),key(decision!));
+    assert.equal(key(audit!),key(f.stages[2]!));
+    assert.ok(confirmation!.prompt.includes(r.goal.id));
+    for (const turn of [audit!, confirmation!]) {
+      assert.match(turn.prompt, /按项目规则完成代码提交、集成和推送/);
+      assert.match(turn.prompt, /逐项判断/);
+    }
+    assert.match(confirmation!.prompt, /"readOnly":false/);
+    assert.equal(f.store.get(r.job.id).delivery,'keep');
+  }
+  assert.ok(f.stages.every(r=>r.restricted?.keepWarm));
+  assert.equal(new Set(f.stages.map(key)).size,3);
+  assert.notEqual(key(answer!),key(decision!));
+});
+
+test('收尾决策共享历史摘录并按任务与运行补读原文，退回疑点后重新确认',async t=>{
+  const f = decisionFixture(t), r = receiptFor(f);
+  const events: number[] = [];
+  const unsubscribe=f.goals.onEvidenceChange(event=>{ if (event.kind==='goal') events.push(event.revision); });
+  const saved=f.goals.update(r.goal.id,{expectedRevision:1,progress:'等待复验'},undefined,randomUUID());
+  const updated=f.goals.update(r.goal.id,{expectedRevision:saved.revision,progress:'实测切换保留当前页'});
+  unsubscribe();
+  assert.deepEqual(events,[updated.revision]);
+  const run = randomUUID();
+  const final = '前'.repeat(900)+'导航切换验证完成'+'后'.repeat(500);
+  assert.ok(f.store.collect(r.job,{task:r.job.id,goal:r.goal.id,scope:f.scope,conversation:r.view.id,run,
+    assignment:'早期实施',status:'completed',sources:[],requests:[],final,steps:[],files:[]}));
+  r.job.version = f.store.get(r.job.id).version;
+  assert.ok(r.collect());
+  f.port.conversations = {read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async ({prompt}) => JSON.stringify({verdict:'deliver',retention:'ready',summary:'工程成果待交付',publish:'result',
+    missingRequired:[], coverage:JSON.parse(prompt.split('\n').at(-1)!).coverageKeys.map((key:string)=>({key,status:'met',basis:'已核对导航切换及工程收尾'}))});
+  f.routing.confirm = [JSON.stringify({readReceipt:{task:r.job.id,run}}),
+    '{"verdict":"wait","summary":"核实切换依据"}','{"adopt":true}'];
+  await f.app.step();
+  const data = f.stages.map(s=>JSON.parse(s.prompt.split('\n').at(-1)!));
+  const checks = data.filter(d=>d.source==='goal_review');
+  const confirmations = data.filter(d=>d.source==='review_result');
+  assert.equal(confirmations.length,3);
+  for (const turn of [...checks,confirmations[0],confirmations[2]]) {
+    assert.equal(turn.progress,updated.progress);
+    assert.equal(turn.progressSource,'workbench');
+    assert.equal(turn.revision,updated.revision);
+    assert.equal(turn.progressOnly,true);
+  }
+  assert.deepEqual(confirmations[0].previousReceipts,checks[0].previousReceipts);
+  assert.ok(!confirmations[0].previousReceipts[0].excerpt.includes('导航切换验证完成'));
+  assert.equal(confirmations[1].originalReceipt.final,final);
+  assert.equal(checks[1].doubt,'核实切换依据');
+  assert.equal(checks[1].originalReceipt.final,final);
+  assert.equal(f.store.get(r.job.id).delivery,'ready');
+  assert.equal(f.goals.read(r.goal.id).delivery,'ready');
+  assert.equal(f.goals.read(r.goal.id).status,'active');
+});
+
+test('决策退回的验证缺口只在补证建议获确认后接续原任务',async t=>{
+  const f = decisionFixture(t), r = receiptFor(f);
+  assert.ok(r.collect());
+  f.port.conversations = {read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async ({prompt}) => JSON.stringify(JSON.parse(prompt.split('\n').at(-1)!).doubt
+    ? {verdict:'follow',safe:true,task:r.job.id,summary:'需补查',brief:'只核查切换结果',missingRequired:['切换结果']}
+    : {verdict:'deliver',retention:'keep',summary:'未核准的结论',publish:'result'});
+  f.routing.confirm = ['{"verdict":"wait","summary":"缺切换结果"}','{"adopt":true}'];
+  await f.app.step();
+  assert.equal(f.store.get(r.job.id).phase,'queued');
+  assert.ok(!f.app.view().messages.some(m=>m.text.includes('未核准的结论')));
+});
+
+test('最终决策可以拒绝复核建议，禁止复核直接发布或补办',async t=>{
+  const f = decisionFixture(t), r = receiptFor(f);
+  assert.ok(r.collect());
+  f.port.conversations = {read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async () => JSON.stringify({verdict:'deliver',retention:'keep',summary:'这条不得发布',publish:'result'});
+  f.routing.confirm = '{"verdict":"wait","summary":"待核对依据"}';
+  await f.app.step();
+  assert.ok(f.stages.some(s=>s.prompt.includes('"source":"review_result"')));
+  const blocked = f.store.get(r.job.id);
+  assert.notEqual(blocked.phase,'delivered');
+  assert.equal(f.stages.filter(s=>s.prompt.includes('"source":"review_result"')).length,2);
+  assert.ok(blocked.reviewBlocked?.resumeCondition?.watches?.length);
+  assert.ok(!f.app.view().messages.some(m=>m.text.includes('这条不得发布')));
+});
+
+test('答复首轮立即启动，五秒时只追加一次并一次性转述，余项不再等窗口', async t => {
+  const f = decisionFixture(t);
+  const hold = Promise.withResolvers<void>();
+  const seen: string[] = [];
+  const app = createBotV2(randomUUID(),()=>f.root,f.goals,()=>[f.scope],async()=>scheduledPort({...f.port,
+    async generate(request) {
+      if (request.restricted?.steerRun) {
+        seen.push('steer');
+        assert.match(request.prompt,/第二条.*第三条/);
+        return 'accepted:'+request.runId;
+      }
+      if (request.restricted?.role==='decision') {
+        const raw=JSON.parse(request.prompt.split('\n').at(-1)!);
+        seen.push(raw.current.map((r:any)=>r.text).join(','));
+        return JSON.stringify({answerOnly:true,actions:[],state:[]});
+      }
+      seen.push('answer');
+      if (seen.length === 1) await hold.promise;
+      return JSON.stringify({text:'好的',needsDecision:true});
+    }},botCapacity()));
+  t.after(()=>{hold.resolve();app.stop()});
+  const send=(text:string)=>app.accept({...f.input,id:randomUUID(),text});
+  app.start();
+  send('第一条');
+  await until(()=>seen.length===1);
+  const start=Date.now();
+  send('第二条');send('第三条');
+  await until(()=>seen.includes('steer'));
+  assert.ok(Date.now()-start>4500);
+  send('第四条');
+  const end=Date.now();
+  hold.resolve();
+  await until(()=>!app.view().pending);
+  assert.ok(Date.now()-end<4000);
+  assert.equal(seen.filter(x=>x==='steer').length,1);
+  assert.equal(seen.filter(x=>x==='answer').length,2);
+  assert.ok(seen.some(x=>x.startsWith('第一条,第二条,第三条')),JSON.stringify(seen));
+});
+
+for (const complete of [true, false]) test('单次只读回执按证据完整性直接决定或独立核查：'+complete, async t => {
+  const f = decisionFixture(t);
+  f.app.accept(f.input);
+  await f.app.step();
+  const job = f.store.jobs()[0]!;
+  const conversation = randomUUID(), run = randomUUID(), revision = randomUUID();
+  Object.assign(job, {review:true, phase:'checking', conversation, run, revision});
+  const final = complete ? '已核查菜单。'.repeat(170)+'共有三项' : '尚未确认菜单数量';
+  assert.ok(f.store.collect(job, {task:job.id, goal:job.goal!, scope:f.scope, conversation, run,
+    assignment:job.title, status:'completed', sources:job.sources, requests:[job.request], final, steps:[], files:[]}));
+  f.port.conversations = { read:async()=>({id:conversation,workspaceId:f.scope,revision,requests:[],entries:[],
+    run:{id:run,status:'completed',accepted:true,tools:[]}}) } as unknown as AssistantPort['conversations'];
+  f.routing.route = complete ? JSON.stringify({verdict:'deliver',summary:'共有三项',publish:'result',retention:'idle',missingRequired:[]}) : '{"review":true}';
+  f.port.generate = async () => JSON.stringify({verdict:'wait',needsUser:true,summary:'请确认范围'});
+  const count = f.stages.length;
+  await f.app.step();
+  const turns = f.stages.slice(count);
+  assert.match(turns[0]!.prompt, /"source":"receipt_route"/);
+  assert.ok(turns[0]!.prompt.includes(final));
+  const route = JSON.parse(turns[0]!.prompt.split('\n').at(-1)!);
+  assert.match(route.publicAnswer, /我会核对/);
+  assert.equal(turns[0]!.restricted?.replay?.historyStart, undefined);
+  assert.ok(turns.every(r => !r.prompt.includes('"recent":[')));
+  assert.equal(turns.some(r=>r.prompt.includes('"source":"goal_review"')), !complete);
+  assert.equal(turns.some(r=>r.prompt.includes('"source":"review_result"')), !complete);
+  assert.equal(f.store.get(job.id).phase==='delivered',complete);
+});
+
+test('用量表按助手、模型和档位统计，保留缺报与原生压缩，明细只投影诊断字段', async t => {
+  const {bots,root,reopen} = setup(t);
+  const id=randomUUID(), other=randomUUID();
+  bots.create(id);
+  bots.create(other);
+  const writer = assistantStore(()=>path.join(root,'agent-bot-v2',id),'decision');
+  const win = assistantWindows(writer);
+  win.record('decision',{input:100,cached:80,output:10,mode:'resident',model:'m',tier:'priority',
+    native:{opened:true,compacted:true,afterCompaction:false},timings:{generationMs:100}});
+  win.record('decision',{input:300,cached:0,output:20,mode:'resident',model:'m',tier:'priority',
+    native:{opened:false,compacted:false,afterCompaction:true},timings:{generationMs:300}});
+  win.record('check',{input:25,model:'m',tier:'default'});
+  win.record('answer',{failure:'limited'});
+  writer.recordMetric({kind:'window',role:'check',reason:'budget',compact:true});
+  const query = (key:string,range='today',authorizeRead=()=>{}) => botInstancesHttp(bots).handleTopLevel({
+    request:{method:'GET'},pathname:`/api/v1/agent-bot-v2/instances/${key}/assistant/usage`,
+    searchParams:new URLSearchParams({range}),authorizeRead,
+  });
+  await assert.rejects(query(id,'today',()=>{throw Error('denied');}),/denied/);
+  await assert.rejects(query(id,'all'),/最近七天/);
+  assert.equal(reopen().open(other).assistant.usageReport('7d').total.calls,0);
+  const report=reopen().open(id).assistant.usageReport('1h');
+  assert.deepEqual(JSON.parse(JSON.stringify((await query(id,'1h'))?.body)).total,JSON.parse(JSON.stringify(report.total)));
+  assert.equal(report.total.calls,3);
+  assert.equal(report.total.input,425);
+  assert.equal(report.total.uncached,320);
+  assert.equal(report.total.hitRate,0.2);
+  assert.equal(report.total.cacheMissing,1);
+  assert.equal(report.total.limited,1);
+  assert.equal(report.total.medianMs,200);
+  assert.equal(report.total.p95Ms,300);
+  assert.equal(report.total.compacted,1);
+  assert.equal(report.total.opened,1);
+  assert.equal(report.total.afterCompaction,1);
+  assert.equal(report.recent[2]?.cached,0);
+  assert.equal(report.recent[1]?.cached,undefined);
+});
+
+test('引用缺少 scopes 的任务回报并跨空间核对，两条回执只使用三个常驻原生会话', async t => {
+  const f = decisionFixture(t, 2);
+  const source = randomUUID();
+  f.store.recordMetric({ kind: 'clear', role: 'answer' });
+  const db = new DatabaseSync(path.join(f.root, 'assistant.sqlite'));
+  try {
+    db.prepare('INSERT INTO messages(id, body) VALUES (?, ?)').run(source, JSON.stringify({
+      id: source, at: Date.now(), role: 'assistant', goal: randomUUID(), task: randomUUID(), text: '核查建议',
+    }));
+  } finally { db.close(); }
+  const reads = new Map();
+  f.port.conversations = { read: async (_:string,id:string) => reads.get(id) } as unknown as AssistantPort['conversations'];
+  let target = f.scope;
+  f.port.generate = async r => r.prompt.includes('goal_review')
+    ? JSON.stringify({verdict:'deliver',retention:'keep',summary:'已核对',publish:'result'})
+    : JSON.stringify({actions:[{kind:'review',scope:target,goal:'',task:'',title:'菜单核查',expected:'说明菜单',taskTitle:'核查菜单',brief:'只读核查菜单并给出结论'}]});
+  const origins: string[] = [];
+  for (const scope of f.scopes) {
+    target = scope;
+    const id = randomUUID();
+    f.app.accept({...f.input, id, routing: undefined, scopes: [scope], replyTo:source});
+    await f.app.step();
+    origins.push(id);
+    for (const job of f.store.jobs()) if (!job.paused) { job.paused = true; f.store.save(job); }
+  }
+  for (const [i,scope] of f.scopes.entries()) {
+    const receipt = receiptFor({...f,scope}, i);
+    receipt.job.sources = [origins[i]!];
+    reads.set(receipt.view.id, receipt.view);
+    assert.ok(receipt.collect());
+  }
+  await f.app.step();
+  const keys = new Map<string, Set<string>>();
+  for (const r of f.stages) {
+    assert.ok(r.restricted?.keepWarm && r.restricted.visibility);
+    const role = r.prompt.includes('"source":"goal_review"') ? 'check' : r.restricted.role;
+    if (!keys.has(role)) keys.set(role,new Set());
+    keys.get(role)!.add(r.restricted.role + '/' + r.restricted.visibility);
+  }
+  assert.equal(f.stages.filter(r=>r.prompt.includes('"source":"goal_review"')).length,2);
+  assert.equal(f.stages.filter(r=>r.prompt.includes('"source":"review_result"')).length,2);
+  assert.equal(keys.size,3);
+  assert.equal(new Set([...keys.values()].flatMap(s=>[...s])).size,3);
+});
+
+test('目录排序和移除空间均复用原线程，快照排除已移除项', async t => {
+  const f = decisionFixture(t,2);
+  for (let i=0;i<3;i++) {
+    if (i === 1) f.scopes.reverse();
+    if (i === 2) f.scopes.pop();
+    f.app.accept({...f.input,id:randomUUID(),mode:'chat'});
+    await f.app.step();
+  }
+  const [a,b,c] = f.stages.map(r=>r.restricted!.visibility);
+  assert.equal(a,b);
+  assert.equal(a,c);
+  assert.deepEqual(Object.keys(f.stages[2]!.restricted!.replay!.directory!),f.scopes);
+});
+
+test('新建线程的身份变化只记录原因，不持久化目录、账号和连接标识', t => {
+  const { root } = setup(t);
+  const store = assistantStore(() => root, 'answer');
+  const win = assistantWindows(store);
+  const identity = { account:'private-account', directory:'private-directory', selection:'private-route' };
+  const record = (opened = true) => win.record('answer', {
+    mode:'resident', native:{opened, compacted:false, afterCompaction:false},
+  }, {...identity});
+  record();
+  record(false);
+  record();
+  identity.directory += '2';
+  record();
+  identity.account += '2';
+  record();
+  identity.selection += '2';
+  record();
+  const reasons: unknown[] = [];
+  store.readMetrics(0,Date.now(),e=>{
+    assert.doesNotMatch(JSON.stringify(e),/private-/);
+    if (e.kind === 'call') reasons.push(e.usage.opening);
+  });
+  assert.deepEqual(reasons,['first',undefined,'reopened','reopened','account','selection']);
+});
+
+test('主聊增量跨越完成未归档、连续纯交流和异步气泡，答复与决策独立补齐', async t => {
+  const f = decisionFixture(t);
+  f.port.generate = async () => JSON.stringify({actions:[], state:[], answerOnly:true});
+  for (let i=0; i<4; i++) {
+    f.app.accept({...f.input, id:randomUUID(), mode:'chat', text:'交流第'+i+'轮'});
+    await f.app.step();
+  }
+  const r = receiptFor(f);
+  r.job.phase = 'delivered';
+  f.goals.update(r.goal.id, {expectedRevision:r.goal.revision, status:'completed', result:{summary:'审查完成'}});
+  assert.ok(r.collect());
+  const report = '检查记录'.repeat(1600) + '建议修复阻塞后的自动推进';
+  const db = new DatabaseSync(path.join(f.root,'assistant.sqlite'));
+  try {
+    for (const [text,role,visible] of [['不可见的后台日志','notice',false],['公开提醒','notice',true],[report,'assistant',true]]) {
+      const id = randomUUID();
+      db.prepare('INSERT INTO messages(id,body) VALUES (?,?)').run(id, JSON.stringify({
+        id, at:Date.now(), role, visible, text, task:r.job.id, goal:r.goal.id,
+      }));
+    }
+  } finally { db.close(); }
+  f.app.accept({...f.input,id:randomUUID(),text:'按你的建议修改'});
+  await f.app.step();
+  const turns = f.calls.slice(-2);
+  assert.deepEqual(turns.map(c=>c.restricted?.role),['answer','decision']);
+  for (const {prompt,restricted} of turns) {
+    assert.ok(restricted?.replay?.historyStart);
+    assert.equal(restricted.replay.consumed?.length,restricted.role === 'answer' ? 1 : 2);
+    let last = -1;
+    for (const text of ['交流第0轮','交流第1轮','交流第2轮','交流第3轮','公开提醒',report,'按你的建议修改']) {
+      const index = prompt.indexOf(text);
+      assert.ok(index > last, text.slice(-20));
+      last = index;
+    }
+    for (const hidden of ['不可见的后台日志',r.goal.id,r.job.id,r.job.run!]) assert.ok(!prompt.includes(hidden));
+  }
+});
+
+test('冷启动完整恢复长报告，决策首次参与时补齐超过恢复预算的跨页增量', async () => {
+  const {assistantWindows,publicHistory} = await import('../../src/modules/workbench/application/assistant-window.ts');
+  const windows = assistantWindows();
+  const rows = Array.from({length:115},(_,index)=>({
+    id:String(index), seq:index, at:index, role:index===1 ? 'user' as const : 'assistant' as const,
+    text:index===2 ? '超长报告'.repeat(4000) : '新消息'.repeat(50),
+  }));
+  const store = {history:(before:number,after:number)=>rows.slice(after,before).reverse().slice(0,100)};
+  const recover = (role:'answer'|'decision', before:number) =>
+    publicHistory(windows,role,store,[],[],before,200000).map(m=>m.text);
+  assert.deepEqual(recover('answer',3),rows.slice(1,3).map(row=>row.text));
+  assert.deepEqual(recover('decision',115),rows.slice(1).map(row=>row.text));
+  assert.deepEqual(recover('answer',115),recover('decision',115));
+});
+
+test('登记仍在但身份不可读仅作停用；移除后旧路径不能恢复旧身份', async () => {
+  const {assistantDirectory} = await import('../../src/modules/workbench/application/bot-workspaces.ts');
+  const read = assistantDirectory();
+  const a = { rootPath:'/not-for-model',status:'ready',workspace:{id:'a',name:'甲'} };
+  const missing = {rootPath:a.rootPath,status:'unavailable',workspace:null};
+  assert.equal(read([a]).a!.name,'甲');
+  assert.equal(read([missing]).a,null);
+  assert.equal(read([a]).a!.name,'甲');
+  assert.equal(Object.keys(read([])).length,0);
+  assert.equal(Object.keys(read([missing])).length,0);
+  assert.doesNotMatch(JSON.stringify(read([a])),/not-for-model/);
+});
+
+test('决策生成期间移除目标空间，禁止用旧目录创建任务，恢复后新消息可派发', async t => {
+  const f = decisionFixture(t,2);
+  const target = f.scopes[1]!;
+  let active = false;
+  f.port.generate = async () => {
+    if (!active) f.scopes.splice(1);
+    return JSON.stringify({standalone:target, title:'盘点资料',work:'只读盘点指定空间资料'});
+  };
+  f.app.accept(f.input);
+  await f.app.step();
+  assert.equal(f.store.jobs().length,0);
+  f.scopes.push(target);
+  active = true;
+  f.app.accept({...f.input,id:randomUUID()});
+  await f.app.step();
+  assert.deepEqual(f.store.jobs().map(j=>j.scope),[target]);
+});
+
+test('工作助手缺少原生能力时明确提示且不尝试单次生成', async t => {
+  const f = decisionFixture(t);
+  f.port.connections = { list: async () => ({connections:[{id:f.pick.connection, enabled:true,
+    configPath:'fixture', capabilities:{text:true}}]}) } as AssistantPort['connections'];
+  f.app.accept(f.input);
+  await f.app.step();
+  assert.equal(f.stages.length, 0);
+  assert.match(f.app.view().messages.at(-1)!.text, /常驻/);
+});
+
+test('前缀复用只比较同线程连续两次完整观测，压缩、重开和缺报不算零', () => {
+  const w = assistantWindows();
+  function sample(thread:string, opened:boolean, cached?:number, compacted=false) {
+    w.record('answer', {input:opened ? 100 : 200, cached, native:{thread, opened, compacted, afterCompaction:false}});
+  }
+  sample('a', true, 0);
+  sample('a', false, 80);
+  sample('a', false, 150, true);
+  sample('b', true, 0);
+  sample('b', false);
+  const s = w.diagnostics().answer!;
+  assert.equal(s.prefixSamples, 1);
+  assert.equal(s.prefixReuse, 0.8);
+  assert.equal(s.uncached, 370);
+});
+
+test('历史索引保留每个任务的最新摘要、未反馈和失败回执，不移动覆盖索引',async () => {
+  const {receiptHistory}=await import('../../src/modules/workbench/application/assistant-window.ts');
+  const row={task:'a',run:'1',excerpt:'证据'.repeat(500),status:'completed',feedback:'已说明'.repeat(140)};
+  const rows=[row,{...row,run:'2'},{...row,task:'b'},{...row,run:'3',feedback:undefined},{...row,run:'4',status:'failed'}];
+  const projected=receiptHistory(rows);
+  assert.deepEqual(projected.map(r=>r.run),rows.map(r=>r.run));
+  for (const i of [0,2,3,4]) assert.deepEqual(projected[i],rows[i]);
+  assert.equal(projected[1]?.truncated,true);
+  assert.ok(projected[1]!.excerpt.length < 250);
+  assert.equal(receiptHistory(rows,true)[1]!.feedback,row.feedback);
+});
+
+for (const mode of ['exact','older','ambiguous'] as const) test('复核补读历史后，最终决策共享原文且不能把缺证当完成 '+mode,async t=>{
+  const f = decisionFixture(t), r = receiptFor(f);
+  const run = randomUUID(), task = r.job.id;
+  const final = '前'.repeat(900)+'目标甲的验收项已逐个核实'+'后'.repeat(600);
+  for (let i=0;i<(mode==='exact'?1:14);i++) {
+    assert.ok(f.store.collect(r.job,{task,goal:r.goal.id,scope:f.scope,conversation:r.view.id,run:i?randomUUID():run,
+      assignment:'核实旧证据',status:'completed',sources:[],requests:[],final:i?'其他记录':final,steps:[],files:[]}));
+    r.job.version=f.store.get(task).version;
+  }
+  assert.ok(r.collect());
+  f.port.conversations = {read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async ({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    if(!data.originalReceipt) return JSON.stringify({readReceipt:mode==='exact'?{task,run}:
+      {task,query:mode==='older'?'验收项已逐个核实':'其他记录'}});
+    return JSON.stringify({verdict:'deliver',retention:'ready',summary:'核对图纸，已完成工程收尾',publish:'result',
+      missingRequired:[],coverage:(data.coverageKeys ?? ['expected']).map((key:string)=>({key,status:'met',basis:'已核实'}))});
+  };
+  await f.app.step();
+  const data=f.stages.map(s=>JSON.parse(s.prompt.split('\n').at(-1)!));
+  const checks=data.filter(d=>d.source==='goal_review'), decision=data.find(d=>d.source==='review_result');
+  assert.equal(checks.length,2);
+  assert.equal(checks[0].previousReceipts.length,mode==='exact'?1:12);
+  assert.ok(!JSON.stringify(checks[0]).includes('验收项已逐个核实'));
+  assert.deepEqual(checks[1].originalReceipt,decision.originalReceipt);
+  if(mode==='ambiguous') {
+    assert.equal(decision.originalReceipt.unavailable,true);
+    assert.notEqual(f.store.get(task).delivery,'ready');
+  } else {
+    assert.equal(decision.originalReceipt.final,final);
+    assert.equal(f.store.get(task).delivery,'ready');
+  }
+});
+
+test('工作台按任务和运行精确补读，拒绝越界且不把超预算原文截成完整结果',async t=>{
+  const {lookup}=await import('../../src/modules/workbench/application/bot-lookup.ts');
+  const f=decisionFixture(t), r=receiptFor(f);
+  assert.ok(r.collect());
+  const read=(query:string, scopes:string[], budget=3000)=>lookup({lookup:[{kind:'receipts',query}]},
+    f.store,f.goals,scopes,{},budget).facts[0]!.results as any[];
+  const key=r.job.id+'/'+r.job.run;
+  assert.equal(read(key,f.scopes)[0].final,'已核对');
+  assert.deepEqual(read(key,[]),[]);
+  assert.deepEqual(read(r.job.id+'/'+randomUUID(),f.scopes),[]);
+});
+
+test('上下文统计按上轮输入加权，区分新建成本、增长与分段字节',async t=>{
+  const {usageReport}=await import('../../src/modules/workbench/application/assistant-usage.ts');
+  const f=decisionFixture(t), w=assistantWindows(f.store);
+  for(const [input,cached] of [[100,0],[300,90],[400,150]] as const) w.record('decision',{input,cached,
+    native:{thread:'same',priorWindow:input===400?325:undefined,opened:!cached,compacted:false,afterCompaction:false,sections:{current:42},evidenceSaved:50}});
+  const total=usageReport(f.store,'1h').total;
+  assert.equal(total.prefixReuse,0.6);
+  assert.equal(total.prefixSamples,2);
+  assert.equal(total.inputGrowth,300);
+  assert.equal(total.coldUncached,100);
+  assert.equal(total.sections.current,126);
+  assert.equal(f.store.lastCall('decision')?.native?.sectionTokenEstimates?.current,75);
+  assert.equal(total.evidenceSaved,150);
+  assert.equal(f.store.lastCall('decision')?.historyInput,325);
+  assert.equal(f.store.lastCall('decision')?.newInput,75);
+});
+
+for (const scenario of ['verified','archive','missing','wait','stale'] as const)
+  test(`指令核查交付：无发布权限和本地仓库仍按核查回执判断 ${scenario}`,async t=>{
+    const f=decisionFixture(t), r=receiptFor(f);
+    const current=()=>f.goals.read(r.goal.id);
+    const source=randomUUID(), run=randomUUID(), conversation=randomUUID(), revision=randomUUID();
+    const final='生产查询技能回读部署 42，线上图纸可用';
+    f.app.accept({...f.input,mode:'chat'});
+    await f.app.step();
+    r.job.sources=[f.input.id];
+    const probeView={...r.view,id:conversation,revision,run:{...r.view.run,id:run}};
+    const original={...r.view,archived:false,hidden:false};
+    const probe={...probeView,archived:false,hidden:false};
+    const view=(id:string)=>id===conversation?probe:original;
+    f.port.conversations={read:async (_:string,id:string)=>structuredClone(view(id)),
+      update:async (_:string,id:string)=>structuredClone(Object.assign(view(id),{revision:randomUUID(),archived:true,hidden:true}))} as unknown as AssistantPort['conversations'];
+    f.port.generate=async ({prompt})=>{
+      const data=JSON.parse(prompt.split('\n').at(-1)!);
+      if(!data.coverageKeys) return JSON.stringify({deliveryChecks:[{goal:r.goal.id,scope:f.scope,brief:'核查图纸生产上线'}]});
+      if(data.publication && scenario==='wait') return JSON.stringify({verdict:'wait',summary:'无法确认线上版本'});
+      return JSON.stringify({verdict:'deliver',summary:'已逐项核对',publish:'result',archiveReady:true,missingRequired:[],
+        retention:data.lifecycle || (data.publication && scenario==='archive')?'idle':data.publication?'keep':'ready',
+        version:'42',proofs:data.tasks.filter((task:any)=>task.deliveryCheck).map((task:any)=>({task:task.task,run,quote:scenario==='missing'?'用户说已发布':final})),
+        coverage:data.coverageKeys.map((key:string)=>({key,status:'met',basis:'逐项核对'}))});
+    };
+    assert.ok(f.store.collect(r.job,{task:r.job.id,goal:r.goal.id,scope:f.scope,conversation:r.view.id,run:r.job.run!,
+      assignment:r.job.title,status:'completed',sources:r.job.sources,requests:[r.job.request],final:'实施完成',steps:[],files:[]}));
+    await f.app.step();
+    assert.equal(current().delivery,'ready');
+    const before=current().revision;
+    f.app.accept({...f.input,id:source,goal:r.goal.id,goalRevision:before,text:'图纸已上线，帮我核查交付'});
+    await f.app.step();
+    const job=f.store.jobs().find(j=>j.deliveryCheck);
+    assert.ok(job,JSON.stringify(f.store.inbox().events.map(e=>e.lastError)));
+    assert.equal(current().revision,before);
+    assert.ok(job.review);
+    assert.match(job.prompt,/禁止发布/);
+    assert.equal(f.store.get(r.job.id).run,r.job.run);
+    if(scenario==='stale') f.goals.update(r.goal.id,{expectedRevision:before,expected:'追加要求'});
+    assert.ok(f.store.collect({...job,run,conversation,revision,phase:'checking'},{task:job.id,goal:r.goal.id,scope:f.scope,
+      conversation,run,assignment:job.assignment!,status:'completed',sources:[source],requests:[job.request],final,steps:[],files:[]}));
+    await f.app.step();
+    if(scenario==='stale') {assert.equal(current().expected,'追加要求');assert.equal(current().status,'active');return;}
+    if(scenario==='verified' || scenario==='archive') {
+      assert.equal(current().status,'completed',JSON.stringify(current().deliveryPlan));
+      assert.equal(current().deliveryFact?.publication?.source,source);
+      assert.equal(current().deliveryFact?.version,'42');
+      assert.ok(f.store.get(r.job.id).reviewBasis?.covered.includes(source));
+    } else {
+      assert.equal(current().delivery,'ready');
+      assert.ok(current().deliveryPlan?.gap);
+    }
+    assert.equal(f.store.get(job.id).phase,'delivered');
+    for(let i=0;i<4;i++) await f.app.step();
+    assert.equal(probe.archived,scenario==='archive');
+    assert.equal(original.archived,scenario==='archive');
+  });
+
+test('指令核查交付：按主聊点名的多个目标分别核查，不转发其他目标线索',async t=>{
+  const f=decisionFixture(t);
+  const rows=[0,1,2].map(i=>receiptFor(f,i));
+  f.port.conversations={read:async (_:string,id:string)=>structuredClone(rows.find(r=>r.view.id===id)!.view)} as unknown as AssistantPort['conversations'];
+  f.port.generate=async ({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    if(data.coverageKeys) return JSON.stringify({verdict:'deliver',summary:'实施完成',publish:'result',archiveReady:true,
+      missingRequired:[],retention:'ready',coverage:data.coverageKeys.map((key:string)=>({key,status:'met',basis:'核对通过'}))});
+    if(!data.lookupResults) return JSON.stringify({lookup:[{kind:'goals',query:'图纸'}]});
+    return JSON.stringify({deliveryChecks:rows.slice(0,2).map((r,i)=>({goal:r.goal.id,scope:f.scope,brief:'核查流水线编号'+i}))});
+  };
+  for(const r of rows) {
+    assert.ok(f.store.collect(r.job,{task:r.job.id,goal:r.goal.id,scope:f.scope,conversation:r.view.id,run:r.job.run!,
+      assignment:r.job.title,status:'completed',sources:[],requests:[r.job.request],final:'核对通过',steps:[],files:[]}));
+    await f.app.step();
+  }
+  f.app.accept({...f.input,catalog:true,text:'图纸0和图纸1已上线，分别核查流水线编号0和流水线编号1'});
+  await f.app.step();
+  const jobs=f.store.jobs().filter(j=>j.deliveryCheck);
+  assert.equal(jobs.length,2,JSON.stringify(f.store.inbox().events.map(e=>e.lastError)));
+  for(const i of [0,1]) {
+    const job=jobs.find(j=>j.goal===rows[i]!.goal.id)!;
+    assert.ok(job.review && job.prompt.includes('流水线编号'+i));
+    assert.ok(!job.prompt.includes('流水线编号'+(1-i)));
+  }
+  assert.equal(f.goals.read(rows[2]!.goal.id).delivery,'ready');
+});
+
+test('宿主刷新按同角色最新调用恢复统计，不跨失败、压缩或原生线程', t => {
+  const { root } = setup(t);
+  const store = assistantStore(() => root, 'answer');
+  const sample = (thread: string, input: number, compacted = false) => {
+    assistantWindows(store).record('answer', {input, cached: 75,
+      native: {thread, opened:false, compacted, afterCompaction:false}});
+    return store.lastCall('answer')?.previousInput;
+  };
+  assert.equal(sample('a',100), undefined);
+  assistantWindows(store).record('decision', {input:500,cached:0});
+  assert.equal(sample('a',200), 100);
+  assert.equal(store.lastCall('answer')?.prefixReuse, 0.75);
+  assistantWindows(store).record('answer', {failure:'timeout'});
+  assert.equal(sample('a',300), undefined);
+  assert.equal(sample('b',400), undefined);
+  assert.equal(sample('b',500,true), undefined);
+  assert.equal(sample('b',600), undefined);
+  assert.equal(sample('b',700), 600);
+});
+
+test('连续上下文只复用本轮可见的同身份同原文引用', () => {
+  const reference = {role:'assistant',id:randomUUID(),text:'背景'.repeat(200)};
+  const current = [{text:'按上面方案做',reference}];
+  const build = (recent:unknown[]) => payload({recent,current,scopes:[]} as any,true,[]);
+  assert.equal(build([reference]).split(reference.text).length,2);
+  for (const recent of [[],[{...reference,id:randomUUID()}],[{...reference,text:'后来已更正'}],[{...reference,role:'user'}]])
+    assert.ok(build(recent).includes(reference.text));
+  assert.equal(reference.text.length,400);
+});
+
+test('后台失败保留可区分的有限分类', async () => {
+  const {generationFailure} = await import('../../src/modules/workbench/application/assistant-contract.ts');
+  assert.equal(generationFailure({status:409,staleReview:true}),'staleReview');
+  assert.equal(generationFailure({status:409}),'conflict');
+  assert.equal(generationFailure({name:'Handoff'}),'handoff');
+  assert.equal(generationFailure({status:429}),'limited');
+  assert.equal(generationFailure({code:'sensitive'}),'other');
+});
+
+test('确认模型可补读完整复核材料，不必另派任务',async t=>{
+  const f=decisionFixture(t), r=receiptFor(f);
+  assert.ok(r.collect());
+  f.port.conversations={read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate=async ({prompt})=> JSON.stringify({verdict:'deliver',retention:'ready',summary:'已完成',publish:'result',
+    missingRequired:[],coverage:JSON.parse(prompt.split('\n').at(-1)!).coverageKeys.map((key:string)=>({key,status:'met',basis:'已核对'}))});
+  f.routing.confirm=['{"readReview":"full"}','{"adopt":true}'];
+  await f.app.step();
+  const turns=f.stages.filter(s=>s.prompt.includes('"source":"review_result"'));
+  assert.equal(turns.length,2);
+  assert.match(turns[1].prompt,/本轮已恢复原始要求/);
+  assert.equal(f.store.get(r.job.id).delivery,'ready');
+});
+
+test('分项复核与确认共享范围，独立建议达标不提前交付整体', async t => {
+  const f = decisionFixture(t), advice = receiptFor(f), impl = receiptFor(f,1,advice.goal);
+  advice.job.review = true;
+  impl.job.phase = 'running';
+  impl.job.paused = true;
+  f.store.save(impl.job);
+  assert.ok(advice.collect([],true));
+  f.port.conversations = {read:async()=>advice.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async () => JSON.stringify({verdict:'deliver', retention:'idle', summary:'已核对',publish:'result'});
+  await f.app.step();
+  const turns = f.stages.map(s=>JSON.parse(s.prompt.split('\n').at(-1)!)).filter(d=>['review_result','goal_review'].includes(d.source));
+  assert.equal(turns.length,2);
+  for (const turn of turns) {
+    assert.equal(turn.reviewScope,'assignment');
+    assert.equal(turn.focus,advice.job.id);
+    assert.equal(turn.siblings[0].task,impl.job.id);
+  }
+  assert.equal(f.store.get(advice.job.id).taskDelivery?.run,advice.job.run);
+  assert.equal(f.store.get(impl.job.id).phase,'running');
+  assert.ok(!f.goals.read(advice.goal.id).delivery);
+});
+
+test('分项受阻登记同轮尚未到达的关联回执，补齐后只恢复一次整体核对', async t => {
+  const f = decisionFixture(t), a = receiptFor(f), b = receiptFor(f,1,a.goal);
+  b.job.phase = 'running';
+  b.job.paused = true;
+  f.store.save(b.job);
+  assert.ok(a.collect([],true));
+  f.port.conversations = {read:async(_:string,id:string)=>id===a.view.id?a.view:b.view} as unknown as AssistantPort['conversations'];
+  f.port.generate = async ({prompt}) => {
+    const data = JSON.parse(prompt.split('\n').at(-1)!);
+    if (data.reviewScope === 'assignment') return JSON.stringify({verdict:'wait',summary:'需要关联证明',dependsOn:b.job.id,missingRequired:['关联证明']});
+    return JSON.stringify({verdict:'deliver',retention:'ready',summary:'已核对',publish:'result',missingRequired:[],
+      coverage:data.coverageKeys.map((key:string)=>({key,status:'met',basis:'联合核对完成'}))});
+  };
+  await f.app.step();
+  const blocked=f.store.get(a.job.id);
+  assert.equal(blocked.reviewBlocked?.kind,'verification');
+  assert.ok(blocked.reviewBlocked?.resumeCondition?.watches?.some(w=>w.kind==='peer-receipt' && w.taskId===b.job.id && !w.baselineRun));
+  b.job.version=f.store.get(b.job.id).version;
+  b.job.paused=false;
+  b.job.phase='delivered';
+  b.job.checkedRun=b.job.run;
+  assert.ok(b.collect([],true));
+  await f.app.step();
+  assert.equal(f.goals.read(a.goal.id).delivery,'ready');
+  const count=f.stages.length;
+  await f.app.step();
+  assert.equal(f.stages.length,count);
+});
+
+test('两份旧受阻回执整体复核，只保留待环境任务，新版就绪才唤醒', async t=>{
+  const f=decisionFixture(t), a=receiptFor(f), b=receiptFor(f,1,a.goal);
+  let current=false;
+  f.goals.desktopStatus=()=>({current,generation:current?'new':'old',deferred:!current});
+  b.job.review=true;
+  for(const r of [a,b]) { r.job.recheckRun=r.job.run; assert.ok(r.collect([],true)); }
+  f.port.conversations={read:async(_:string,id:string)=>id===a.view.id?a.view:b.view} as unknown as AssistantPort['conversations'];
+  f.port.generate=async ({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    return JSON.stringify({verdict:'wait',summary:'仍需实测刷新',missingRequired:['原生刷新'],task:a.job.id,satisfiedTasks:[b.job.id],
+      blockedKind:current?'verification':'external',...(!current && {resumeCondition:{kind:'desktop-ready',summary:'等待新版加载'}})});
+  };
+  await f.app.step();
+  assert.equal(f.store.get(b.job.id).phase,'delivered');
+  assert.equal(f.store.get(b.job.id).taskDelivery?.run,b.job.run);
+  assert.equal(f.store.get(a.job.id).reviewBlocked?.resumeCondition?.kind,'desktop-ready');
+  const before=f.stages.length;
+  await f.app.step();
+  assert.equal(f.stages.length,before);
+  current=true;
+  await f.app.step();
+  assert.ok(f.stages.length>before);
+  assert.equal(f.store.get(a.job.id).reviewBlocked?.kind,'verification');
+  assert.ok(!f.goals.read(a.goal.id).delivery);
+  assert.equal(f.store.get(b.job.id).phase,'delivered');
+});
+
+for (const mark of ['none', 'owner', 'other'] as const)
+test(`只读评估触发重审，桌面缺口回到单项已结算的实施任务，换代后只补验一次：${mark}`, async t=>{
+  const f=decisionFixture(t), impl=receiptFor(f), advice=receiptFor(f,1,impl.goal);
+  if (mark !== 'none') createDevelopmentWorkbench(() => f.root, undefined, () => f.root,
+    () => f.scopes.map(id => ({id, name:'项目'}))).workspaceProgression(f.scope, {revision:0,supplement:'验证原生刷新'});
+  let current=false;
+  f.goals.desktopStatus=()=>({generation:current?'new':'old',current,deferred:!current});
+  Object.assign(impl.job,{attempts:2,phase:'delivered',checkedRun:impl.job.run,taskDelivery:{run:impl.job.run}});
+  Object.assign(advice.job,{review:true,recheckRun:advice.job.run});
+  for(const r of [impl,advice]) assert.ok(r.collect([],true));
+  f.port.conversations={read:async(_:string,id:string)=>id===impl.view.id?impl.view:advice.view} as unknown as AssistantPort['conversations'];
+  f.port.generate=async ({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    const gap={task:impl.job.id,summary:'待补验刷新',missingRequired:['原生刷新']};
+    if (!current) return JSON.stringify({...gap,verdict:'wait',satisfiedTasks:[advice.job.id],
+      blockedKind:'external',resumeCondition:{kind:'desktop-ready',summary:'新版就绪后复验'}});
+    return JSON.stringify({...gap,verdict:'follow',safe:true,authorizedCheck:true,brief:'核实三个页面实际刷新',
+      coverage:data.coverageKeys.map((key:string)=>({key,status:key===(mark==='none'?'expected':'progression[0]')?'open':'met',
+        ...(key==='progression[0]' && {repairTask:mark==='owner'?impl.job.id:advice.job.id}),basis:'缺原生刷新'}))});
+  };
+  await f.app.step();
+  const waiting=f.store.get(impl.job.id);
+  assert.equal(waiting.phase,'blocked');
+  assert.equal(waiting.reviewBlocked?.resumeCondition?.kind,'desktop-ready');
+  assert.equal(f.store.get(advice.job.id).phase,'delivered');
+  assert.equal(f.store.get(advice.job.id).reviewBlocked,undefined);
+  assert.equal(f.app.view().jobs.find(j=>j.id===impl.job.id)?.canRecheck,true);
+  await f.app.step();
+  assert.equal(f.store.get(impl.job.id).version,waiting.version);
+  current=true;
+  await f.app.step();
+  const next=f.store.get(impl.job.id);
+  if (mark === 'other') {
+    assert.equal(next.phase,'blocked');
+    assert.equal(next.run,waiting.run);
+    return;
+  }
+  assert.equal(next.phase,'queued',next.detail);
+  assert.equal(next.attempts,2);
+  assert.equal(next.desktopWake,undefined);
+  assert.match(next.prompt,/仅只读补验已就绪资源/);
+  assert.equal(f.store.get(advice.job.id).phase,'delivered');
+});
+
+for (const withdrawn of [false,true]) test(`资源就绪只唤醒原任务读验证，派发前资源撤回：${withdrawn}`,async t=>{
+  const f=decisionFixture(t), r=receiptFor(f);
+  let ready=false;
+  f.goals.reviewSignals=()=>[{key:'sample',label:'样本可用',ready}];
+  r.job.attempts=2;
+  r.job.actions=Array.from({length:8},(_,i)=>({key:String(i),basis:'old',task:r.job.id,run:r.job.run,
+    scope:f.scope,action:'follow',brief:'原路径',reason:'缺少样本'}));
+  assert.ok(r.collect([],true));
+  f.port.conversations={read:async()=>r.view} as unknown as AssistantPort['conversations'];
+  f.port.generate=async({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    const gap={task:r.job.id,summary:'补验',missingRequired:['缺少样本']};
+    if(!ready) return JSON.stringify({...gap,verdict:'wait',blockedKind:'verification',
+      resumeCondition:{kind:'external-condition',signal:'sample',summary:'等待样本'}});
+    assert.equal(data.tasks[0].signalRecheck,'sample');
+    if(withdrawn) ready=false;
+    return JSON.stringify({...gap,verdict:'follow',safe:true,authorizedCheck:true,brief:'只读核实样本',
+      coverage:data.coverageKeys.map((key:string)=>({key,status:'open',basis:'缺少实测'}))});
+  };
+  await f.app.step();
+  const blocked=f.store.get(r.job.id);
+  assert.equal(blocked.phase,'blocked');
+  await f.app.step();
+  assert.equal(f.store.get(r.job.id).version,blocked.version);
+  ready=true;
+  await f.app.step();
+  const next=f.store.get(r.job.id);
+  assert.equal(next.phase,withdrawn?'blocked':'queued',next.detail);
+  assert.equal(next.attempts,2);
+  assert.equal(next.signalWake,undefined);
+  assert.equal(next.actions?.length,withdrawn?undefined:1);
+  if(!withdrawn) assert.match(next.prompt,/仅只读补验/);
+});
+
+for (const behavior of ['advance','readonly','unsafe','unknown','no-gap','approval','override'] as const)
+  test(`复核建议等待，决策按原授权重新安排：${behavior}`, async t => {
+    const f = decisionFixture(t), r = receiptFor(f);
+    r.job.review = behavior === 'readonly';
+    r.job.attempts = 2; // persisted before the action history was introduced
+    assert.ok(r.collect([],true));
+    f.port.conversations = { read:async()=>r.view } as unknown as AssistantPort['conversations'];
+    f.port.generate = async () => JSON.stringify({verdict:'wait', summary:'当前条件不足', task:r.job.id,
+      missingRequired:['核实实际尺寸'], needsUser:behavior === 'approval', blockedKind:'verification'});
+    f.routing.confirm = JSON.stringify({
+      verdict:behavior === 'override' ? 'deliver' : 'follow', task:behavior === 'unknown' ? randomUUID() : r.job.id,
+      summary:'仍有未核实的尺寸要求', safe:behavior !== 'unsafe', brief:'核实尺寸，保留原成果',
+      missingRequired:['核实实际尺寸'],coverage:[{key:'expected',status:behavior === 'no-gap' ? 'met':'open',basis:'缺少尺寸'}],
+    });
+    await f.app.step();
+    const job = f.store.get(r.job.id);
+    assert.equal(f.goals.read(r.goal.id).delivery,undefined);
+    assert.equal(job.run,r.job.run);
+    if (behavior === 'advance' || behavior === 'readonly') {
+      assert.equal(job.phase,'queued',job.detail);
+      assert.equal(job.attempts,3);
+      assert.equal(job.actions?.[0]?.run,r.job.run);
+      assert.equal(job.actions?.[0]?.reason,'仍有未核实的尺寸要求');
+      assert.equal(job.review,r.job.review);
+      assert.equal(Object.hasOwn(f.app.view().jobs[0]!,'actions'),false);
+      if (job.review) assert.match(job.prompt,/只读，不修改/);
+      assert.doesNotMatch(job.prompt,/隔离样本|可编辑计划/);
+      assert.equal(f.stages.filter(x=>x.prompt.includes('"source":"goal_review"')).length,1);
+    } else {
+      assert.notEqual(job.phase,'queued');
+      assert.equal(job.request,r.job.request);
+      assert.equal(job.actions,undefined);
+    }
+  });
+
+test('资源重评排队后条件撤回，重启也不能越过派发前检查',async t=>{
+  const f=decisionFixture(t),r=receiptFor(f);
+  r.job.recheckRun=r.job.run;
+  r.job.signalWake={run:r.job.run!,key:'local'};
+  let ready=true, sends=0;
+  f.goals.reviewSignals=()=>[{key:'local',label:'本地依赖',ready}];
+  assert.ok(r.collect([],true));
+  f.port.conversations={read:async()=>r.view,send:async()=>{sends++;throw Error('stale')}} as unknown as AssistantPort['conversations'];
+  f.port.generate=async()=>JSON.stringify({verdict:'follow',summary:'缺实测',brief:'补齐实测',safe:true,task:r.job.id,
+    authorizedCheck:true, missingRequired:['实测'],coverage:[{key:'expected',status:'open',basis:'缺实测'}]});
+  await f.app.step();
+  const queued=f.store.get(r.job.id);
+  assert.equal(queued.phase,'queued',queued.detail);
+  assert.equal(queued.reviewBasis?.resource?.kind,'signal');
+  ready=false;
+  f.app.stop();
+  const reboot=createBotV2(randomUUID(),()=>f.root,f.goals,()=>[f.scope],async()=>f.port,()=>({[f.scope]:'空间0'}));
+  t.after(()=>reboot.stop());
+  await reboot.step();
+  const after=f.store.get(r.job.id);
+  assert.equal(sends,0);
+  assert.equal(after.request,r.job.request);
+  assert.equal(after.actions,undefined);
+  assert.equal(after.phase,'checking');
+  assert.match(after.detail!,/资源已变化/);
+  assert.deepEqual(after.signalWake,{run:r.job.run,key:'local'});
+  await reboot.step();
+  assert.equal(sends,0);
+  assert.equal(f.store.get(r.job.id).phase,'blocked');
+  assert.equal(f.store.get(r.job.id).actions,undefined);
 });

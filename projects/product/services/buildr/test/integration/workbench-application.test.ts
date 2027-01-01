@@ -521,7 +521,7 @@ test('定位复用列表的状态与完整搜索条件，分页外的目标仍�
   }
   const current = app.update(review.id, { expectedRevision: review.revision, status: 'abandoned', result: { summary: '终止' } });
   const canceled = app.locateInList({ id: current.id }, { status: 'open', q: '其他' });
-  assert.equal(canceled.status, 'abandoned');
+  assert.equal(canceled.status, 'all');
   assert.equal(canceled.matchesSearch, false);
   assert.equal(app.read(old.id).revision, current.revision);
 });
@@ -751,7 +751,8 @@ test('工作台多空间归属、老任务严格可证明推导与决策分级�
   const withWorkspace = app.locateInList({ id: multi.id }, { workspace: wsJixian, status: 'completed', q: '联动' });
   assert.equal(withWorkspace.workspace, wsBuildr);
   assert.equal(withWorkspace.matchesWorkspace, false);
-  assert.equal(withWorkspace.status, 'active');
+  assert.equal(withWorkspace.status, 'live');
+  assert.equal(withWorkspace.task.status, 'active');
 });
 
 test('目标变化与版本共同提交，仅详情读取历史，旧版本写入不留记录', t => {

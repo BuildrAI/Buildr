@@ -7,6 +7,7 @@ function scopedResource(resource: string, options: { getWorkspaceId: () => strin
   const workspaceId = options.getWorkspaceId();
   if (!workspaceId || !resource.startsWith('/api/v1/')) return resource;
   if (
+    resource.split('?', 1)[0] === '/api/v1/plans' ||
     resource === '/api/v1/workspaces' ||
     resource.startsWith('/api/v1/workspaces/') ||
     resource === '/api/v1/release-awareness' ||
@@ -18,7 +19,6 @@ function scopedResource(resource: string, options: { getWorkspaceId: () => strin
     resource.startsWith('/api/v1/app/') ||
     resource.startsWith('/api/v1/update/') ||
     resource.startsWith('/api/v1/installation/') ||
-    resource === '/api/v1/prompts/workspace-create' ||
     resource === '/api/v1/conversation-file'
   ) {
     return resource;

@@ -1,5 +1,6 @@
-import { CopyOutlined, CommentOutlined, AimOutlined } from '@ant-design/icons';
-import { App } from 'antd';
+import { memo } from 'react';
+import { CopyOutlined, CommentOutlined, BulbOutlined, AimOutlined } from '@ant-design/icons';
+import { App, Tooltip } from 'antd';
 import {useBot} from './BotPicker';
 type Get=ReturnType<typeof useBot>['get'];
 import { problem, type Message } from './api';
@@ -73,41 +74,49 @@ async function copy(get:Get, source: Message, message: ReturnType<typeof App.use
     message.warning('仅复制了文字和文件名，未复制附件');
   }
 }
-export function BubbleActions({
+export const BubbleActions = memo(function BubbleActions({
   item,
   disabled,
   reply,
+  discuss,
   inspect,
 }: {
   item: Message;
   disabled: boolean;
-  reply: (summary: string) => void;
-  inspect: () => void;
+  reply: (id: string, summary: string) => void;
+  discuss: (item: Message) => void;
+  inspect: (goal?: string) => void;
 }) {
   const {get}=useBot();
   const { message } = App.useApp();
   return (
     <footer className="bubble-actions">
-      <button
-        className="bubble-tool"
-        aria-label="复制消息"
-        title="复制"
-        onClick={() => void copy(get, item, message).catch((e) => message.error(problem(e)))}
-      >
-        <CopyOutlined />
-      </button>
-      <button className="bubble-tool" aria-label="引用消息" title="引用" disabled={disabled} onClick={(e) => {
-        const body = e.currentTarget.closest('.bubble-row')?.querySelector<HTMLElement>('.bubble-content');
-        reply((body?.innerText || item.text || item.fileName || '').replace(/\s+/g, ' ').trim());
-      }}>
-        <CommentOutlined />
-      </button>
-      {item.goal && item.goalTitle && (
-        <button className="bubble-goal" title={item.goalTitle} onClick={inspect}>
-          <AimOutlined />
-          <span>{item.goalTitle}</span>
+      <Tooltip title="复制" trigger={['hover', 'focus']}>
+        <button type="button" className="bubble-tool" aria-label="复制消息"
+          onClick={() => void copy(get, item, message).catch((e) => message.error(problem(e)))}>
+          <CopyOutlined />
         </button>
+      </Tooltip>
+      <Tooltip title="引用" trigger={['hover', 'focus']}>
+        <button type="button" className="bubble-tool" aria-label="引用消息" disabled={disabled} onClick={(e) => {
+          const body = e.currentTarget.closest('.bubble-row')?.querySelector<HTMLElement>('.bubble-content');
+          reply(item.id, (body?.innerText || item.text || item.fileName || '').replace(/\s+/g, ' ').trim());
+        }}>
+          <CommentOutlined />
+        </button>
+      </Tooltip>
+      <Tooltip title="讨论" trigger={['hover', 'focus']}>
+        <button type="button" className="bubble-tool" aria-label="讨论" disabled={disabled} onClick={() => discuss(item)}>
+          <BulbOutlined />
+        </button>
+      </Tooltip>
+      {item.goal && item.goalTitle && (
+        <Tooltip title={item.goalTitle} trigger={['hover', 'focus']}>
+          <button type="button" className="bubble-tool bubble-goal" aria-label={`所属目标：${item.goalTitle}`} onClick={() => inspect(item.goal)}>
+            <AimOutlined />
+          </button>
+        </Tooltip>
       )}
     </footer>
   );
-}
+});

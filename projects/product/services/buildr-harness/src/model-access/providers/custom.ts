@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { LoginObservation } from '../../contracts.ts';
-import { ModelAccessError, type CustomProviderConfig, type CustomProviderConfigureInput, type CustomProviderDiscoveryInput, type CustomProviderDiscoveryResult, type CustomProviderModel, type ModelOffering, type ModelProtocol, type ModelProvider, type ModelProviderObservation, type ModelProviderRuntime, type ProviderInferenceInput, type ProtocolJson } from '../contracts.ts';
+import { ModelAccessError, type CustomProviderConfig, type CustomProviderConfigureInput, type CustomProviderDiscoveryInput, type CustomProviderDiscoveryResult, type CustomProviderModel, type CustomProviderTestResult, type ModelOffering, type ModelProtocol, type ModelProvider, type ModelProviderObservation, type ModelProviderRuntime, type ProviderInferenceInput, type ProtocolJson } from '../contracts.ts';
 import { PrivateApiKey } from './private-api-key.ts';
 import { record, string } from './private-account.ts';
 
@@ -98,6 +98,13 @@ export function createCustomModelProvider(options: CustomProviderOptions = {}): 
       if (result.kind === 'models') return { models: result.models, observedAt: new Date().toISOString(), ...(result.incomplete ? { incomplete: true } : {}), ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}) };
       return { models: [], incomplete: true, diagnostic: result.kind === 'no-catalog' ? NO_CATALOG_DISCOVERY : result.diagnostic };
     },
+    async testCustom(input): Promise<CustomProviderTestResult> {
+      const baseUrl = normalizeCustomBaseUrl(input.baseUrl), protocol = normalizeCustomProtocol(input.protocol);
+      const apiKey = input.useApiKey && input.apiKey !== undefined ? apiKeyValue(input.apiKey) : undefined;
+      if (input.useApiKey && !apiKey) throw new ModelAccessError('model_custom_api_key_required', '请填写 API Key 后再测试连接。', 400);
+      const result = await probe(baseUrl, protocol, normalizeCustomModelsPath(input.modelsPath), apiKey, input.useApiKey, createFetch(options), 15_000);
+      return toTestResult(result);
+    },
   };
 }
 
@@ -171,6 +178,19 @@ class CustomRuntime implements ModelProviderRuntime {
     return { models: [], incomplete: true, diagnostic: result.diagnostic };
   }
 
+  async testCustom(input: CustomProviderDiscoveryInput): Promise<CustomProviderTestResult> {
+    const baseUrl = normalizeCustomBaseUrl(input.baseUrl), protocol = normalizeCustomProtocol(input.protocol);
+    const modelsPath = normalizeCustomModelsPath(input.modelsPath ?? this.config.modelsPath);
+    const useApiKey = input.useApiKey === true;
+    let apiKey: string | undefined;
+    if (useApiKey) {
+      apiKey = input.apiKey === undefined ? this.cachedKey ?? await this.store.read() : apiKeyValue(input.apiKey);
+      if (!apiKey) throw new ModelAccessError('model_custom_api_key_required', '请填写 API Key 后再测试连接。', 400);
+    }
+    const result = await probe(baseUrl, protocol, modelsPath, apiKey, useApiKey, this.fetch, 15_000, AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(15_000)]));
+    return toTestResult(result);
+  }
+
   async beginLogin(_update: (value: LoginObservation) => void): Promise<void> {
     throw new ModelAccessError('model_custom_login_unsupported', '自定义供应商不支持浏览器登录，请编辑端点配置。', 400);
   }
@@ -230,6 +250,12 @@ class CustomRuntime implements ModelProviderRuntime {
 }
 
 type ProbeResult = { kind: 'models'; models: Array<{ id: string; label?: string }>; incomplete?: boolean; diagnostic?: string } | { kind: 'no-catalog' } | { kind: 'auth'; status: number; diagnostic: string } | { kind: 'unreachable'; diagnostic: string };
+function toTestResult(result: ProbeResult): CustomProviderTestResult {
+  if (result.kind === 'models') return { status: 'ok', models: result.models, observedAt: new Date().toISOString(), ...(result.incomplete ? { incomplete: true } : {}), ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}) };
+  if (result.kind === 'no-catalog') return { status: 'no-catalog', models: [], incomplete: true, diagnostic: NO_CATALOG_NOTICE };
+  if (result.kind === 'auth') return { status: 'auth-failed', models: [], incomplete: true, diagnostic: result.diagnostic };
+  return { status: 'unreachable', models: [], incomplete: true, diagnostic: result.diagnostic };
+}
 
 async function probe(baseUrl: string, protocol: ModelProtocol, modelsPath: string, apiKey: string | undefined, useApiKey: boolean, doFetch: typeof fetch, timeoutMs: number, lifetime?: AbortSignal): Promise<ProbeResult> {
   const headers = { accept: 'application/json', ...catalogHeaders(protocol, useApiKey ? apiKey : undefined) };

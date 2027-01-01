@@ -466,6 +466,15 @@ export function validateRuntimeContents(dataRoot: string, runtime: AgentRuntimeU
   if (JSON.stringify(files(expected).sort()) !== JSON.stringify(expectedFiles)) throw new AgentServiceError('agent_runtime_changed', '执行运行单元含未登记文件，已保留。', 409);
   if (digestTree(expected, manifest.files, runtime.node, runtimeEntryPath(path.relative(expected, runtime.entry))) !== runtime.digest) throw new AgentServiceError('agent_runtime_changed', '执行运行单元内容已变化。', 409);
 }
+// An additional comparison after full validation. Never exclude the web
+// payload from the runtime identity or from the normal integrity checks.
+export function executionDigest(unit: AgentRuntimeUnit): string {
+  const entry = runtimeEntryPath(path.relative(unit.directory,unit.entry));
+  const names = runtimeFileNames(unit.directory).filter(name =>
+    !runtimeEntryPath(name).startsWith('build/harness-web-dist/'));
+  return digestTree(unit.directory,names,unit.node,entry);
+}
+
 export function validateAgentRuntime(dataRoot: string, runtime: AgentRuntimeUnit): void {
   validateRuntimeContents(dataRoot, runtime);
   const expected = runtime.directory;

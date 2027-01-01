@@ -74,7 +74,9 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
         revision: randomUUID(),
         requests: [],
         entries: [{ sequence: 1, role: 'user', kind: 'message', text: body.text }],
-        run: { id: randomUUID(), permissionMode: body.permissionMode, participantId: 'p', generation: 'g', tools: [], status: 'running', accepted: true },
+        participants:[{id:'p',connectionId:body.connectionId}],
+        run: { model:body.model, modelAccountId:body.modelAccountId, modelAccountIdentity:body.modelAccountIdentity,
+          id: randomUUID(), permissionMode: body.permissionMode, participantId: 'p', generation: 'g', tools: [], status: 'running', accepted: true },
       };
       views.set(id, conversation);
       if (controls.lost) throw new Error('connection lost');
@@ -103,7 +105,9 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       calls.push(body);
       const conversation = views.get(id);
       conversation.revision = randomUUID();
-      conversation.run = { ...conversation.run, id: randomUUID(), status: controls.continuing ? 'running' : 'completed' };
+      conversation.participants = [{id:'p',connectionId:body.connectionId}];
+      conversation.run = { ...conversation.run, model:body.model, modelAccountId:body.modelAccountId,
+        modelAccountIdentity:body.modelAccountIdentity, id: randomUUID(), status: controls.continuing ? 'running' : 'completed' };
       if (controls.closeoutResult) controls.finals = { [conversation.run.id]: controls.closeoutResult };
       if (controls.lostSend) throw new Error('connection lost');
       return { conversation };
@@ -127,7 +131,8 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
   const port: any = {
     get subscribe() { return controls.subscribe; },
     conversations: c,
-    connections: { list: async () => ({ connections: controls.connections ?? [] }) },
+    connections: { list: async () => ({ connections: (controls.connections ?? [{id:'codex',enabled:true,configPath:'fixture',capabilities:{text:true}}]).map((c:any)=>({...c,
+      capabilities:{images:true,...c.capabilities, restrictedSessions:{providers:c.id==='other'?[]:[controls.provider ?? 'fixture'],images:true,steer:false}}})) }) },
     catalog: async () => ({
       models: [
         {
@@ -137,14 +142,21 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
           accountIdentity: 'identity',
           available: true,
           serviceTiers: controls.tiers,
-          provider: controls.provider, sharing: controls.sharing,
+          provider: controls.provider ?? 'fixture', sharing: controls.sharing,
           inference: controls.inference,
           contextWindow: controls.window,
           images: controls.images,
         },
+        ...(controls.models ?? []),
       ],
     }),
-    async generate({ agentId, harnessId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier, reasoningEffort, onUsage }: any) {
+    async generate({ restricted, agentId, harnessId, conversationId, prompt, promptCacheKey, imageDataUrls, serviceTier, reasoningEffort, onUsage }: any) {
+      if (conversationId.startsWith('assistant:decision:') && prompt.startsWith('仅识别用户是否明确指定')) {
+        controls.turnPrompts?.push(prompt);
+        return JSON.stringify({useModel:controls.turnModel ?? null});
+      }
+      if (prompt.includes('"source":"review_result"')) return '{"adopt":true}';
+      if (prompt.includes('"source":"receipt_route"')) return '{"review":true}';
       if (controls.usage) onUsage(controls.usage.shift());
       controls.efforts?.push([conversationId.split(':')[1], reasoningEffort]);
       controls.observeActivity?.();
@@ -153,14 +165,19 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       controls.generatedTiers?.push(serviceTier);
       controls.imagesSeen?.push(imageDataUrls);
       controls.keys?.push([conversationId, promptCacheKey]);
+      if (restricted?.replay?.directory) controls.lastDirectory = restricted.replay.directory;
       prompts.push(prompt);
+      if (controls.findGoal && !prompt.includes('"source":"goal_report"') && conversationId.includes(':answer:') && !prompt.includes('"lookupResults"')) {
+        assert.match(prompt, /"lookup"/);
+        return JSON.stringify({lookup:[{kind:'goals',query:controls.findGoal}]});
+      }
       if (controls.beforeGeneration) await controls.beforeGeneration(prompt);
       if (conversationId.includes(':answer:')) {
         if (prompt.includes('刚才对这条用户消息的调度未能继续')) {
           const data = JSON.parse(prompt.split('\n').at(-1)!);
           return controls.explanation ?? `三次未派发：${data.reason}`;
         }
-        if (prompt.startsWith('你是 Buildr 答复助手')) {
+        if (prompt.includes('"source":"goal_report"')) {
           const data = JSON.parse(prompt.split('\n').at(-1)!);
           controls.onReport?.(data);
           if (controls.write) return controls.write(data);
@@ -176,6 +193,7 @@ function fixture(t: TestContext, resolve?: Parameters<typeof createDevelopmentWo
       }
       if (conversationId.includes(':decision:') && !prompt.includes('\"source\":\"goal_review\"')) {
         controls.interrupt?.();
+        if (controls.decide) return JSON.stringify(controls.decide(JSON.parse(prompt.split('\n').at(-1)!)));
         if (controls.closeDiscussion) {
           const data = JSON.parse(prompt.split('\n').at(-1)!);
           assert.match(prompt, /本轮只核对结束深度讨论/);
@@ -340,6 +358,96 @@ test('同一目标跨空间：稳定收件、独立对话、直接续办和原�
     [a.id, a.goal, renamed.title], [b.id, a.goal, renamed.title],
   ]);
 });
+test('助手界面：一个目标并行修改和只读评估，建议先报，占位提示与设计追问各续原任务', async t => {
+  const { app, input, action, controls, steps, prompts, calls, views, goals } = fixture(t);
+  const ask = (text: string) => ({ ...input(text, []), routing: 'task' as const });
+  const request = ask('移除助手右栏放大工作区，更换深度讨论图标，精简模型和 Harness 信息。另请评估归档说明放哪、缓存命中率和上下文用量如何区分，只给建议和理由。');
+  const goal = { ...action(), title: '优化助手界面', expected: request.text };
+  const edit = { ...goal, taskTitle: '修改助手界面', brief: '移除放大，换讨论图标，精简模型和 Harness 信息' };
+  const assess = { ...goal, kind: 'review', taskTitle: '评估信息展示', brief: '只读评估归档说明位置与两项用量的展示，给出建议及理由' };
+  // The model is external. Check the actual decision instructions independently of the replayed actions.
+  const checkPlan = (prompt: string) => {
+    assert.match(prompt, /内部分析随实施.*调查结论.*专业判断.*设计建议.*独立成果/);
+    assert.match(prompt, /依赖.*自主选择合办、并行或接续/);
+    assert.match(prompt, /用户指定的独立验证必须另派/);
+    assert.doesNotMatch(prompt, /优先分两项/);
+    assert.doesNotMatch(prompt, /独立耗时宜并行|紧密相关的工作合办/);
+  };
+  controls.actions = [edit, assess];
+  controls.ids = [request.id];
+  app.accept(request);
+  await steps(2);
+  const initial = prompts.find(p => p.includes('standalone'))!;
+  checkPlan(initial);
+  assert.match(initial, /taskTitle/);
+  const jobs = app.view().jobs;
+  assert.equal(jobs.length, 2);
+  const implementation = jobs.find(j => !j.review)!;
+  const advice = jobs.find(j => j.review)!;
+  assert.equal(implementation.goal, advice.goal);
+  assert.notEqual(implementation.conversation, advice.conversation);
+  assert.ok(jobs.every(j => j.phase === 'running'));
+  const current = () => goals.read(implementation.goal);
+  const editing = views.get(implementation.conversation!);
+  const advising = views.get(advice.conversation!);
+  assert.match(editing.entries[0].text, /仅执行本轮分工/);
+  assert.match(advising.entries[0].text, /只读检查，不改动成果/);
+
+  const recommendation = '归档说明放在归档入口旁，命中率用百分比、上下文用进度条，避免混淆。';
+  controls.finals = { [advice.run!]: recommendation };
+  controls.report = recommendation;
+  advising.run.status = 'completed';
+  await steps(4);
+  const partial = prompts.find(p => p.includes('"source":"goal_review"'))!;
+  assert.match(partial, /独立.*结论.*理由.*不等/);
+  assert.equal(JSON.parse(partial.split('\n').at(-1)!).focus, advice.id);
+  assert.equal(app.view().messages.at(-1)?.text, recommendation);
+  assert.equal(current().status, 'active');
+  assert.ok(!current().attention);
+  assert.equal(editing.run.status, 'running');
+
+  const supplement = async (task: string, brief: string) => {
+    const next = { ...ask(brief), goal: current().id, goalRevision: current().revision };
+    controls.ids = [next.id];
+    controls.actions = [{ ...goal, kind: 'continue', goal: next.goal, task, brief }];
+    app.accept(next);
+    await steps(2);
+  };
+  await supplement(implementation.id, '调淡占位提示并优化文案');
+  const full = prompts.findLast(p => p.includes('onlyContinue'))!;
+  checkPlan(full);
+  assert.match(full, /补充修改优先续办对应实施任务.*追问评估优先续办对应只读任务/);
+  assert.match(full, /明确授权实施.*当前修改.*并发写入/);
+  const { tasks } = JSON.parse(full.split('\n').at(-1)!);
+  assert.equal(tasks.find((j: any) => j.id === advice.id).review, true);
+  assert.equal(tasks.find((j: any) => j.id === implementation.id).assignment, edit.brief);
+  assert.equal(calls[2].runId, implementation.run);
+  assert.equal(calls[2].sameRunOnly, true);
+  assert.match(calls[2].text, /调淡占位提示/);
+  assert.equal(advising.run.id, advice.run);
+  controls.continuing = true;
+  await supplement(advice.id, '再评估窄屏下为什么适合进度条，不修改');
+  assert.notEqual(advising.run.id, advice.run);
+  assert.match(calls[3].text, /只读检查，不改动成果/);
+  assert.equal(editing.run.id, implementation.run);
+  assert.equal(calls.length, 4);
+  assert.equal(app.view().jobs.length, 2);
+
+  const followUp = advising.run.id;
+  await supplement(implementation.id, '采纳用量建议，按百分比和进度条修改输入框');
+  assert.equal(calls[4].runId, implementation.run);
+  assert.equal(advising.run.id, followUp);
+  assert.equal(app.view().jobs.length, 2);
+  controls.finals[advising.run.id] = '窄屏进度条可以直观表达剩余空间。';
+  controls.finals[editing.run.id] = '界面、占位提示和两项用量已修改并验证。';
+  editing.run.status = advising.run.status = 'completed';
+  await steps(6);
+  const whole = JSON.parse(prompts.findLast(p => p.includes('"source":"goal_review"'))!.split('\n').at(-1)!);
+  assert.equal(whole.focus, undefined);
+  assert.deepEqual(new Set(whole.tasks.map((j: any) => j.task)), new Set([implementation.id, advice.id]));
+  assert.equal(whole.previousReceipts.find((r: any) => r.run === advice.run)?.feedback, recommendation);
+  assert.equal(current().attention?.kind, 'acceptance');
+});
 test('同一目标补充要求：续办调查与同步，另派一个任务合办两处小修复', async (t) => {
   const { app, input, controls, steps, calls, action, goals, prompts } = fixture(t);
   controls.actions = [{ ...action(), title: '竞拍异常', brief: '排查接口' }];
@@ -369,6 +477,7 @@ test('同一目标补充要求：续办调查与同步，另派一个任务合�
   assert.notEqual(jobs.find(job => job.id !== prior.id)?.conversation, prior.conversation);
   assert.equal(calls.length, 3);
   assert.ok(calls.slice(1).find(call => call.sameRunOnly)?.text.includes(investigation));
+  assert.match(calls.slice(1).find(call => call.sameRunOnly)!.text, /仅执行本轮分工/);
   assert.match(calls.slice(1).find(call => call.sameRunOnly)!.text, /### 用户原话\n继续排查接口，修复同步并按依赖验证/);
   assert.ok(calls.slice(1).find(call => !call.sameRunOnly)?.text.includes(fixes));
 });
@@ -400,8 +509,8 @@ test('首次提交回执丢失后重启按原请求对账，结果只交付一�
   assert.equal(calls.length, 1);
   assert.equal(recovered.view().messages.filter((e) => e.text === '第 3 节有依据。').length, 1);
 });
-test('主聊按任务展示当轮决策背景，重复观察不播报，换题与回答撤下旧说明', async t => {
-  const {app, scope, other, controls, action, input, steps, calls, views} = fixture(t);
+test('主聊按任务原位记录决策，换题失效，跨入口仅以接受的回执为准', async t => {
+  const {app, scope, other, controls, action, input, steps, calls, views, open} = fixture(t);
   controls.actions = [action(), action(other)];
   app.accept(input('分别检查', [scope,other]));
   await steps(2);
@@ -422,7 +531,9 @@ test('主聊按任务展示当轮决策背景，重复观察不播报，换题�
     assert.equal(job.requests.length,1);
     assert.equal(job.requests[0].progress,'决策背景：已检查'+job.scope);
   }
-  assert.equal(app.view().messages.length,before);
+  assert.equal(app.view().messages.length,before+2);
+  const initial = app.view().messages.find(m => m.task === b.id && m.decision)!;
+  assert.equal(initial.decision?.status,'pending');
   const v = views.get(a.conversation!);
   v.requests[0] = {...v.requests[0],id:'new',title:'改为内部发布？',description:''};
   v.revision = randomUUID();
@@ -434,6 +545,23 @@ test('主聊按任务展示当轮决策背景，重复观察不播报，换题�
   assert.equal(calls.at(-1).id,a.conversation);
   assert.equal(app.view().jobs.find(j => j.id === a.id)!.requests.length,0);
   assert.deepEqual(app.view().jobs.find(j => j.id === b.id)!.requests,b.requests);
+  assert.equal(app.view().messages.find(m => m.task === a.id && m.decision?.request.id === 'same')?.decision?.status,'expired');
+  const peer = views.get(b.conversation!);
+  const reply = {id:'reply-same',role:'user',kind:'notice',sequence:5,runId:peer.run.id,participantId:'p',
+    status:'unknown',createdAt:'2026-01-01T12:00:00Z',text:JSON.stringify({请求标识:'same',授权性质:'用户答复',回答:'仅内部'})};
+  peer.entries.push(reply);
+  peer.requests = [];
+  peer.revision = randomUUID();
+  await steps(2);
+  assert.equal(app.view().messages.find(m => m.id === initial.id)?.decision?.status,'unknown');
+  reply.status = 'accepted'; peer.revision = randomUUID();
+  await steps(2);
+  const saved = open().view().messages.find(m => m.id === initial.id)!;
+  assert.equal(saved.seq,initial.seq);
+  assert.equal(saved.decision?.answer,'仅内部');
+  assert.equal(saved.decision?.answeredAt,reply.createdAt);
+  assert.equal(saved.decision?.status,'answered');
+  assert.equal(app.view().messages.length,before+3);
 });
 test('审批仅允许原卡片，等待不扣次数，过期不答复', async (t) => {
   const { app, steps, calls, input, views } = fixture(t);
@@ -464,7 +592,7 @@ test('审批仅允许原卡片，等待不扣次数，过期不答复', async (t
   await assert.rejects(app.control(reply), /已变化/);
   assert.equal(calls.length, 2);
 });
-test('目标跟进最多自动补办两次，用户验收状态不由交付推断', async (t) => {
+test('目标跟进阻止相同依据下重复补办，用户验收状态不由交付推断', async (t) => {
   const { app, input, steps, calls, controls, views, goals } = fixture(t);
   controls.verdict = 'follow';
   app.accept(input());
@@ -474,8 +602,8 @@ test('目标跟进最多自动补办两次，用户验收状态不由交付推�
   view.revision = randomUUID();
   await steps(14);
   const job = app.view().jobs[0];
-  assert.equal(calls.length, 3);
-  assert.deepEqual(calls.map(call => call.permissionMode), ['full-access', 'full-access', 'full-access']);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map(call => call.permissionMode), ['full-access', 'full-access']);
   assert.match(calls[0]!.text, /加载该工作空间的规则、技能等上下文，起始目录不是文件操作边界/);
   assert.match(calls[0]!.text, /其他工作空间的查看、调查、分析、总结或修改必须分别交给对应现场任务/);
   assert.doesNotMatch(calls[0]!.text, /仅在当前工作空间|仅做本空间|仅限当前空间/);
@@ -483,9 +611,9 @@ test('目标跟进最多自动补办两次，用户验收状态不由交付推�
     assert.doesNotMatch(call.text, /加载该工作空间的规则、技能等上下文/);
     assert.doesNotMatch(call.text, /仅在当前工作空间|仅做本空间|仅限当前空间/);
   }
-  assert.equal(job.attempts, 2);
+  assert.equal(job.attempts, 1);
   assert.equal(goals.read(job.goal).status, 'active');
-  assert.match(job.detail!, /两次自动补办/);
+  assert.match(job.detail!, /相同证据/);
 });
 for (const mode of ['default', undefined]) {
   test(`已有任务续办保留明确权限，缺失使用完全访问：${mode ?? '旧记录'}`, async (t) => {
@@ -494,6 +622,12 @@ for (const mode of ['default', undefined]) {
     app.accept(input());
     await steps(2);
     const view = [...views.values()][0];
+    // Distinct follow-ups exercise permission inheritance through both sends.
+    let turn = 0;
+    controls.onReview = () => {
+      turn++;
+      controls.review = turn <= 2 ? {brief:'补查第'+turn+'项'} : {verdict:'wait'};
+    };
     view.run.permissionMode = mode;
     view.run.status = 'completed';
     view.revision = randomUUID();
@@ -602,7 +736,7 @@ test('暂停不停止原对话，取消只请求一次，必须观察原轮结�
   assert.ok(job.cancelled && job.archived && job.conversation);
   assert.equal(goals.read(job.goal).status, 'active');
 });
-test('静置复核未明确通过时不归档，不以执行结束代替验收', async (t) => {
+test('静置不复核也不归档，不以执行结束代替验收', async (t) => {
   const { app, input, steps, views, goals, controls } = fixture(t);
   controls.review = { retention: 'idle' };
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
@@ -617,11 +751,11 @@ test('静置复核未明确通过时不归档，不以执行结束代替验收',
   assert.equal(goals.read(job.goal).status, 'active');
   t.mock.timers.tick(86400001);
   await steps(2);
-  assert.ok(app.view().jobs[0].idleReview);
+  assert.ok(!app.view().jobs[0].idleReview);
   assert.equal(views.size, 1);
-  assert.equal(app.view().messages.filter((m) => m.text.includes('静置')).length, 1);
+  assert.equal(app.view().messages.filter((m) => m.text.includes('静置')).length, 0);
 });
-test('直接介入要求回流，正式任务绑定与工具变化也进入静置复核', async (t) => {
+test('直接介入要求回流，正式任务绑定与工具变化不启动静置复核', async (t) => {
   const { app, input, steps, views, prompts, scope, controls } = fixture(t);
   controls.review = {retention:'idle'};
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
@@ -633,11 +767,11 @@ test('直接介入要求回流，正式任务绑定与工具变化也进入静�
   v.revision = randomUUID();
   v.run.status = 'completed';
   await steps(4);
-  assert.match(prompts.at(-1)!, /保留历史/);
+  assert.match(prompts.findLast(p=>p.includes('"source":"goal_review"'))!, /保留历史/);
   assert.deepEqual(app.view().jobs[0].links, v.taskLinks);
   t.mock.timers.tick(86400001);
   await steps(1);
-  assert.ok(app.view().jobs[0].idleReview);
+  assert.ok(!app.view().jobs[0].idleReview);
 });
 test('自动收尾三次失败后停止，不能重复送达或冲掉目标状态', async (t) => {
   const { app, input, steps, views, goals } = fixture(t);
@@ -666,7 +800,25 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
     scope = randomUUID(),
     roles = new Set<string>();
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaGAAAAEEAIFw9selAAAAAElFTkSuQmCC';
-  Object.assign(ex.executor.descriptor.capabilities, { permissionModes: ['default', 'full-access'] });
+  Object.assign(ex.executor.descriptor.capabilities, { permissionModes: ['default', 'full-access'],restrictedSessions:{providers:['fixture'],images:true,steer:false} });
+  const open = ex.executor.open.bind(ex.executor);
+  ex.executor.open = async options => {
+    const runtime = await open(options);
+    const gateway = options.gateway;
+    if (gateway?.restrictedGeneration) runtime.restrictedTurn = async turn => {
+      const role = JSON.parse(turn.key)[2];
+      const response = await fetch(gateway.baseUrl+'/responses',{method:'POST',
+        headers:{authorization:'Bearer '+gateway.apiKey,'content-type':'application/json'},
+        body:JSON.stringify({model:turn.model,stream:true,input:[{role:'user',content:[
+          {type:'input_text',text:role+' '+turn.prompt},
+          ...(turn.images??[]).map(image_url=>({type:'input_image',image_url})),
+        ]}]})});
+      const stream = await response.text();
+      assert.equal(response.status,200,stream);
+      return JSON.parse(stream.split('data: ')[1]!).response.output[0].content[0].text;
+    };
+    return runtime;
+  };
   let receivedImages = 0;
   const multiRoles: string[] = [];
   const service = createAgentService({
@@ -685,7 +837,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
         label: 'Local model fixture',
         async open() {
           return {
-            protocol: 'chat-completions',
+            protocol: 'responses',
             async inspect() {
               return { status: 'ready', models: [{ id: 'local', label: 'Local', images: true, tools: true }] };
             },
@@ -696,7 +848,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
               assert.equal(context.agentId, 'codex');
               assert.equal((body.tools as unknown[] | undefined)?.length ?? 0, 0);
               assert.ok(!JSON.stringify(body).includes('ATTACHMENT_CONTENT'));
-              const role = context.conversationId.split(':')[1];
+              const role = (body.input as any)[0].content[0].text.split(' ')[0];
               const review = JSON.stringify(body).includes('goal_review');
               if (review) assert.equal(role, 'decision');
               roles.add(role);
@@ -708,7 +860,7 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
                 receivedImages++;
               }
               const content =
-                role === 'answer'
+                JSON.stringify(body).includes('review_result') ? '{"adopt":true}' : role === 'answer'
                   ? '已收到'
                   : role === 'decision' && !review
                     ? JSON.stringify({
@@ -724,17 +876,10 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
                         ],
                       })
                     : JSON.stringify({ verdict: 'deliver', summary: '已核对测试证据' });
-              return Response.json({
-                id: 'result',
-                usage: {
-                  prompt_tokens: 200,
-                  ...(review ? {} : { completion_tokens: 23 }),
-                  ...(review ? {} : { prompt_tokens_details: { cached_tokens: role === 'answer' ? 150 : 0 } }),
-                },
-                model: 'local',
-                object: 'chat.completion',
-                choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
-              });
+              const event = {type:'response.completed',response:{id:'result',model:'local',status:'completed',
+                output:[{type:'message',role:'assistant',content:[{type:'output_text',text:content}]}],
+                usage:{input_tokens:200,...(review?{}:{output_tokens:23,input_tokens_details:{cached_tokens:role==='answer'?150:0}})}}};
+              return new Response('data: '+JSON.stringify(event)+'\n\n',{headers:{'content-type':'text/event-stream'}});
             },
           };
         },
@@ -833,19 +978,23 @@ test('真实 Harness 无工具网关、首发草稿与附件回执贯通，不�
   assert.ok(!JSON.stringify(app.view()).includes(png));
 });
 
-test('调度泵限制四个在途执行，完成后放行第五个，不丢任务', async (t) => {
-  const { app, input, controls, steps, views, calls, action } = fixture(t);
-  controls.actions = Array.from({ length: 5 }, (_, i) => ({ ...action(), brief: `检查 ${i}` }));
-  app.accept(input());
-  await steps(5);
-  assert.equal(calls.length, 4);
-  assert.equal(app.view().jobs.length, 5);
-  const first = [...views.values()][0];
-  first.run.status = 'completed';
-  first.revision = randomUUID();
-  await steps(5);
-  assert.equal(calls.length, 5);
-});
+for (const background of [false, true]) {
+  test(`${background ? '后台调度' : '单步推进'}：六个独立任务无需等待前四个结束，重复唤醒不重发`, async (t) => {
+    const { app, input, controls, steps, calls, action } = fixture(t);
+    controls.actions = Array.from({ length: 6 }, (_, i) => ({ ...action(), brief: `检查 ${i}` }));
+    app.accept(input());
+    if (background) {
+      t.after(() => app.stop());
+      app.start();
+    }
+    await steps(5);
+    assert.equal(calls.length, 6);
+    assert.equal(new Set(calls.map(call => call.clientRequestId)).size, 6);
+    assert.equal(app.view().jobs.filter(job => job.phase === 'running').length, 6);
+    await steps(2);
+    assert.equal(calls.length, 6);
+  });
+}
 test('跨批次撤回不能放行旧决定；附件只能在指定的一个空间内转交', async (t) => {
   const { app, input, scope, other, calls, steps } = fixture(t);
   assert.throws(
@@ -859,6 +1008,52 @@ test('跨批次撤回不能放行旧决定；附件只能在指定的一个空�
   assert.equal(calls.length, 0);
   assert.equal(app.view().pending, 0);
   assert.equal(app.view().messages.filter((m) => m.role === 'user').length, 9);
+});
+
+test('主聊大窗口也不预载无关目标，小窗口优先保留本条和指定目标', async t => {
+  const {app, goals, scope, input, steps, prompts, controls} = fixture(t);
+  controls.window = 475000;
+  controls.actions = [];
+  const selected = goals.create({title:'指定目标', expected:'保留关键要求', status:'active', workspaceIds:[scope],requestId:randomUUID()});
+  for (let i=0; i<90; i++) {
+    const g = goals.create({title:'背景'+i, expected:'背景'.repeat(115),status:'active',workspaceIds:[scope],requestId:randomUUID()});
+    goals.update(g.id,{expectedRevision:g.revision,progress:'进展'.repeat(115)});
+  }
+  const ask = async (text:string, goal?:string) => {
+    app.accept(goal ? {...input(text),goal,goalRevision:goals.read(goal).revision} : {...input(text,[]),routing:'task'});
+    await steps(1);
+  };
+  await ask('完整现场');
+  assert.ok(prompts.length);
+  for (const prompt of prompts) assert.doesNotMatch(prompt,/背景[0-9]|保留关键要求/);
+  controls.window = 22000;
+  prompts.length = 0;
+  await ask('短消息核查');
+  assert.ok(prompts.length);
+  for (const prompt of prompts) {
+    assert.ok(Buffer.byteLength(prompt) <= 22000 - 5120);
+    assert.match(prompt,/短消息核查/);
+  }
+  prompts.length = 0;
+  await ask('核实关联资料',selected.id);
+  assert.match(prompts[0]!,/保留关键要求/);
+  assert.match(prompts[0]!,/核实关联资料/);
+});
+
+test('主聊必要输入超限在本地停止，原生会话报告超限时保留来源且不重试', async t => {
+  const {app,input,steps,prompts,controls} = fixture(t);
+  controls.window = 16000;
+  app.accept(input('超长输入'.repeat(1000)));
+  await steps(3);
+  assert.equal(prompts.length,0);
+  assert.match(app.view().messages.at(-1)!.text,/Buildr 本地输入预算/);
+  controls.window = 475000;
+  controls.beforeGeneration = () => { throw Object.assign(new Error('原生模型会话报告上下文窗口已满，未派发。'),
+    {status:409,code:'model_context_window_exceeded'}); };
+  app.accept(input('重新核查'));
+  await steps(3);
+  assert.equal(prompts.length,1);
+  assert.match(app.view().messages.at(-1)!.text,/原生模型会话报告/);
 });
 
 test('500 与 500K：本地容量错误不重试，下一条直接回复且不执行', async (t) => {
@@ -1033,6 +1228,108 @@ test('选择器先交付、设置后交付：复核保留全部事实，重启�
   assert.ok(!('lastReport' in reboot.view().jobs[0]));
 });
 
+test('受阻时已展示不等于核实交付：重启后同一任务的新版本仅展开变化、落地和风险', async t => {
+  const { app, input, action, controls, steps, views, open, root, goals, prompts, calls } = fixture(t);
+  app.accept(input('评估容量并核对试运行结果'));
+  await steps(2);
+  const job = app.view().jobs[0]!;
+  const view = views.get(job.conversation!);
+  const first = job.run!;
+  const detail = '首批容量为 30 件，建议分两箱。';
+  const blocked = detail + '\n\n试运行记录尚未取得。';
+  controls.finals = { [first]: detail + '装载上限仍待核实。' };
+  controls.review = { verdict: 'wait', missingRequired: ['试运行记录'], needsUser: false };
+  controls.write = () => JSON.stringify({ text: blocked });
+  view.run.status = 'completed';
+  await steps(4);
+  const store = assistantStore(() => root);
+  const [shown] = store.disclosures(job.goal, [job.id]);
+  assert.equal(shown!.message.text, blocked);
+  assert.equal(shown!.message.id, app.view().messages.at(-1)!.id);
+  assert.equal(shown!.conversation, job.conversation);
+  assert.equal(shown!.run, first);
+  assert.ok(shown!.jobVersion > 0 && shown!.goalRevision > 0);
+  assert.equal(store.disclosures(randomUUID(), [job.id]).length, 0);
+  assert.equal(store.reportHistory(job.goal, [job.id]).length, 0);
+  assert.equal(store.get(job.id).lastReport, undefined);
+  app.stop();
+
+  const reboot = open();
+  t.after(() => reboot.stop());
+  const change = '已按建议分箱。更正容量为 28 件，联合试运行通过，仍需防潮。';
+  const reports: any[] = [];
+  controls.actions = [{ ...action(), kind: 'continue', task: job.id, goal: job.goal, brief: '落实分箱并核实新批次' }];
+  controls.review = { verdict: 'deliver', retention: 'acceptance', correction: '更正容量为 28 件' };
+  controls.closeoutResult = change;
+  controls.write = (data: any) => {
+    reports.push(data);
+    return JSON.stringify({ text: change, coverage: [] });
+  };
+  reboot.accept({ ...input('按建议分箱，复核更新后的容量和试运行记录'), task: job.id, goal: job.goal,
+    goalRevision: goals.read(job.goal).revision });
+  for (let i = 0; i < 7; i++) await reboot.step();
+  const review = JSON.parse(prompts.findLast(p => p.includes('"source":"goal_review"'))!.split('\n').at(-1)!);
+  assert.equal(review.previousReceipts[0].shown.text, blocked);
+  assert.equal(review.previousReceipts[0].feedback, undefined);
+  assert.match(review.previousReceipts[0].excerpt, /装载上限仍待核实/);
+  assert.equal(review.tasks[0].receipt.final, change);
+  assert.equal(reports.length, 1);
+  assert.deepEqual(reports[0].alreadySaid, [blocked]);
+  assert.equal(reboot.view().messages.at(-1)?.text, change);
+  assert.deepEqual(store.reportHistory(job.goal, [job.id]).map(r => r.run), [view.run.id]);
+  assert.deepEqual(store.disclosures(job.goal, [job.id]).map(r => r.run), [view.run.id, first]);
+  assert.equal(calls.length, 2);
+});
+
+test('多项受阻说明只关联本轮正文实际引用的成果，不代替交付', async t => {
+  const { jobs, complete, steps, controls, root } = await parallelWork(t, 3);
+  const [a, b, c] = jobs;
+  const text = '数量已核对，包装待确认。';
+  controls.review = { verdict: 'wait', missingRequired: ['规格'] };
+  controls.write = () => JSON.stringify({text, mentions:[
+    {task:a.id, quote:'数量已核对'}, {task:b.id, quote:'包装待确认'},
+    {task:c.id, quote:'颜色已验证'}, {task:randomUUID(), quote:text},
+  ]});
+  jobs.forEach((_, i) => complete(i));
+  await steps(6);
+  const store = assistantStore(() => root);
+  const ids = jobs.map(j => j.id);
+  assert.deepEqual(new Map(store.disclosures(a.goal, ids).map(d => [d.run, d.quote])),
+    new Map([[a.run, '数量已核对'], [b.run, '包装待确认']]));
+  assert.deepEqual(store.reportHistory(a.goal, ids), []);
+});
+
+test('同轮从受阻转为核实交付，不强求已展示成果提供新短语', async t => {
+  const { app, root, input, controls, steps, views, calls } = fixture(t);
+  const store = assistantStore(() => root);
+  app.accept(input('只核对尺寸'));
+  await steps(2);
+  const first = app.view().jobs[0]!;
+  const result = '直径 12 毫米。';
+  controls.finals = { [first.run!]: result };
+  controls.review = { verdict: 'wait', missingRequired: ['核对口径'] };
+  controls.write = () => JSON.stringify({ text: result + '口径待核对。' });
+  views.get(first.conversation!).run.status = 'completed';
+  await steps(4);
+  const blocked = app.view().jobs[0]!;
+  assert.equal(blocked.phase, 'blocked');
+  assert.equal(store.reportHistory(first.goal, [first.id]).length, 0);
+  const final = '口径核对一致，原尺寸结论有效。';
+  controls.review = { verdict: 'deliver', retention: 'keep', missingRequired: [] };
+  controls.write = (data: any) => {
+    controls.last = data;
+    return final;
+  };
+  await app.control({id:first.id, version:blocked.version, action:'recheck'});
+  await steps(5);
+  assert.equal(controls.last.mode, 'result');
+  assert.equal(controls.last.tasks[0].shown.text, result + '口径待核对。');
+  assert.equal(app.view().messages.at(-1)?.text, final);
+  assert.equal(store.disclosures(first.goal, [first.id]).length, 2);
+  assert.equal(store.reportHistory(first.goal, [first.id]).length, 1);
+  assert.equal(calls.length, 1);
+});
+
 test('已有分项反馈后进入待验收：不能静默，完整交付一次', async (t) => {
   const { jobs, app, complete, steps, controls, open, goal, reviews } = await parallelWork(t);
   complete(0);
@@ -1124,10 +1421,14 @@ test('整体交付后续办：已发答复只作背景，新轮明确更正且�
   assert.equal(controls.last.correction, controls.review.correction);
   assert.equal(controls.last.previousReceipts[0].feedback, before);
   assert.match(app.view().messages.at(-1)!.text, /只接通普通对话[\s\S]*更正：助手入口尚未接通/);
-  app.accept({ ...input('请完整总结已有成果'), mode: 'chat', goal: job.goal, goalRevision: goal().revision });
+  // The web client sends an empty directory with routing:task, including
+  // when it asks for a goal recap in the read-only chat lane.
+  app.accept({ ...input('请完整总结已有成果', []), routing: 'task', mode: 'chat', goal: job.goal, goalRevision: goal().revision });
   await steps(2);
   assert.match(prompts.at(-1)!, /完整回顾/);
   assert.match(prompts.at(-1)!, /复查发现只接通普通对话/);
+  const recap = JSON.parse(prompts.at(-1)!.split('\n').at(-1)!);
+  assert.deepEqual(recap.receipts.map((r: any) => [r.run, r.currentRun]), [[next, true], [job.run, false]]);
   assert.equal(calls.length, 2);
 });
 
@@ -1167,6 +1468,7 @@ test('增量重写前有新输入：不再生成、不发布也不登记旧反�
   assert.equal(writes, 1);
   assert.equal(app.view().messages.at(-1)?.text, '先等等');
   assert.equal(assistantStore(() => root).get(jobs[1].id).lastReport, undefined);
+  assert.deepEqual(assistantStore(() => root).disclosures(jobs[1].goal, [jobs[1].id]), []);
 });
 
 test('旧版单项内联答复重启后只作为去重背景，不再次展开旧回报', async (t) => {
@@ -1189,7 +1491,7 @@ test('旧版单项内联答复重启后只作为去重背景，不再次展开�
 });
 
 test('要求交付时完整总结：保留早到的已发结果和后续联合证据', async (t) => {
-  const { app, controls, input, action, views, steps, goals } = fixture(t);
+  const { app, controls, input, action, views, steps, goals, prompts } = fixture(t);
   controls.actions = [action(), { ...action(), brief: '核对设置' }];
   app.accept(input('分项核查，最后把两项结果完整总结给我'));
   await steps(2);
@@ -1204,6 +1506,8 @@ test('要求交付时完整总结：保留早到的已发结果和后续联合�
   views.get(b.conversation!).run.status = 'completed';
   await steps(5);
   assert.equal(controls.last.mode, 'recap');
+  assert.doesNotMatch(prompts.at(-1)!, /回执重列旧表/);
+  assert.match(prompts.at(-1)!, /不因已告知省略/);
   assert.deepEqual(controls.last.tasks.map((j: any) => j.receipt.final), Object.values(controls.finals));
   assert.equal(app.view().messages.at(-1)?.text, controls.report);
   assert.equal(goals.read(a.goal).attention?.kind, 'acceptance');
@@ -1286,7 +1590,7 @@ test('等待审批不挡补办；原轮只反馈一次，最后按全体证据�
   assert.equal(last.tasks[0].feedback, '完成补查');
   assert.equal(last.tasks[0].receipt.run, view(0).run.id);
   assert.equal(last.tasks[1].receipt.run, jobs[1].run);
-  assert.equal(last.tasks[1].remaining, 2);
+  assert.equal(last.tasks[1].remaining, last.tasks[0].remaining + 1);
   assert.equal(goal().progress, '联合核对通过');
   assert.equal(goal().attention?.kind, 'acceptance');
   for (const text of ['完成补查', '联合核对通过']) assert.equal(app.view().messages.filter((m) => m.text === text).length, 1);
@@ -1544,7 +1848,7 @@ test('同一空间的目标指令独立于滚动背景，恢复最新事实，�
   for (const n of [-2, -1]) {
     const d = data(n);
     assert.deepEqual(d.instructions, ['XK14：可以开发，不得发布', 'WV97：撤回开发，只读核对']);
-    assert.doesNotMatch(JSON.stringify(d.recent), /XK14|背景0：/);
+    assert.doesNotMatch(JSON.stringify(prompts.at(n)!.split('\n').filter(l=>l.startsWith('{"recent":'))), /XK14|背景0：/);
     assert.equal(d.goals[0].progress, '已初始化');
     assert.equal(d.goals[0].nextStep, '查证资料');
     assert.equal(d.goals[0].state, 'decision');
@@ -1561,7 +1865,7 @@ test('同一空间的目标指令独立于滚动背景，恢复最新事实，�
   controls.actions = [action()];
   app.accept(ask(b.id, '检查乙'));
   await steps(2);
-  assert.notEqual(keys[0][1], keys.at(-2)[1]);
+  assert.equal(keys[0][1], keys.at(-2)[1]);
   for (const value of [...prompts.slice(-2), calls.at(-1).text])
     assert.doesNotMatch(value, /XK14|WV97|已初始化|甲目标/);
   controls.state = [{ goal: a.id, revision: goals.read(a.id).revision, next: 'decision' }];
@@ -1591,7 +1895,8 @@ test('自然派发的唯一目标绑定原话，重启重用公开答复，不�
   const d = JSON.parse(prompts.at(-1)!.split('\n').at(-1)!);
   assert.equal(d.publicAnswer, '我来核对范围。');
   assert.deepEqual(d.instructions, [msg.text]);
-  assert.doesNotMatch(prompts.at(-1)!, /K77/);
+  assert.match(prompts.at(-1)!, /闲聊标志K77/);
+  assert.doesNotMatch(JSON.stringify({...d, recent:undefined}), /K77/);
 });
 test('明确点名目标且没有派发也可更正；混合目标不群发原文', async (t) => {
   const { goals, app, input, scope, steps, controls, action, calls, prompts } = fixture(t);
@@ -1599,9 +1904,13 @@ test('明确点名目标且没有派发也可更正；混合目标不群发原�
   const msg = { ...input('「文档整理」改为仅核对，不发布', []), routing: 'task' as const };
   controls.actions = [];
   controls.ids = [msg.id];
+  controls.findGoal = '文档整理';
   controls.owner = g.id;
   app.accept(msg);
   await steps(1);
+  delete controls.findGoal;
+  const facts = JSON.parse(prompts[1]!.split('\n').at(-1)!).lookupResults;
+  assert.deepEqual(facts[0].results.map((row:any) => [row.id,row.expected,row.expectedTruncated]), [[g.id,'核对',false]]);
   app.accept({ ...input('回忆要求'), goal: g.id, goalRevision: g.revision });
   await steps(1);
   assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n').at(-1)!).instructions, [msg.text]);
@@ -1867,6 +2176,7 @@ test('参考与执行空间不同：双角色共享候选，只有实际任务�
     status: 'active',
     requestId: 'live',
   });
+  controls.findGoal = '助手页面';
   controls.actions = [{ ...action(other), goal: goal.id, fileNumbers: [1] }];
   controls.uploads = [];
   app.accept({
@@ -1875,10 +2185,13 @@ test('参考与执行空间不同：双角色共享候选，只有实际任务�
     files: [{ name: 'example.txt', mimeType: 'text/plain', data: Buffer.from('示例').toString('base64') }],
   });
   await steps(2);
-  for (const prompt of prompts.slice(0, 2)) {
+  assert.ok(!prompts[0].includes(goal.id));
+  assert.equal(prompts.length,3);
+  for (const prompt of prompts.slice(1)) {
     const ctx = JSON.parse(prompt.split('\n').at(-1)!);
-    assert.deepEqual(ctx.workspaceNames, controls.names);
-    assert.ok(ctx.goals.some((g: any) => g.id === goal.id));
+    const snapshot = ctx.lookupResults ? JSON.parse(prompt.split('\n\n').at(-2)!.split('\n').at(-1)!) : ctx;
+    assert.deepEqual(Object.fromEntries(Object.entries(controls.lastDirectory).map(([k,v]:any)=>[k,v.name])), controls.names);
+    assert.ok(prompt.includes(goal.id));
     assert.match(prompt, /参考、对比/);
   }
   assert.equal(calls.length, 1);
@@ -2193,9 +2506,11 @@ test('历史截图不决定当前归属：答复、决策和目标复核保留�
     assert.equal(data.goals[0].state, 'acceptance');
     assert.equal(data.goals[0].updatedAt, goal.updatedAt);
     assert.ok(
-      recent.some((m: any) => m.id === first.id && m.goal === j.goal && m.recordedAt === review.original[0].recordedAt),
+      recent.some((m: any) => m.id === first.id && m.recordedAt === review.original[0].recordedAt),
     );
-    assert.ok(recent.some((m: any) => m.task === j.id && m.goal === j.goal));
+    assert.equal(data.tasks[0].goal, j.goal);
+    assert.equal(data.tasks[0].id, j.id);
+    assert.ok(recent.some((m: any) => m.id === data.tasks[0].summaryMessage));
     assert.equal(data.current[0].id, follow.id);
     assert.ok(Date.parse(data.current[0].recordedAt));
     assert.equal(data.current[0].files[0].name, 'old.png');
@@ -2208,10 +2523,12 @@ test('历史截图不决定当前归属：答复、决策和目标复核保留�
   delete old.workspaceName;
   assert.ok(store.collect(store.jobs()[0], old));
   const resumed = open();
+  controls.findGoal = j.goal;
   resumed.accept({ ...input('核对两轮回报', []), routing: 'task' as const });
   await resumed.step();
   for (const p of prompts.slice(-2)) {
     const data = parse(p);
+    if (data.lookupResults) { assert.ok(p.includes(j.goal)); continue; }
     const legacy = data.receipts.find((item: any) => item.run === old.run);
     assert.equal(legacy.scope, scope);
     assert.equal(legacy.receivedAt, undefined);
@@ -2257,7 +2574,7 @@ test('停止后直接继续：按新轮回报复核，排队不承诺，受理�
   assert.equal(app.view().messages.filter((m) => m.text === controls.summary).length, 1);
 });
 
-test('拒绝原因回传而非承诺；重启显式重审原回报不重放，旧版本不可再次受理', async (t) => {
+for (const historical of [false,true]) test(`拒绝原因回传而非承诺；重启显式重审原回报不重放，旧版本不可再次受理：历史停止=${historical}`, async (t) => {
   const { app, input, steps, views, controls, prompts, calls, open, goals } = fixture(t);
   app.accept(input());
   await steps(2);
@@ -2265,6 +2582,12 @@ test('拒绝原因回传而非承诺；重启显式重审原回报不重放，�
     v = views.get(j.conversation!);
   v.run.status = 'completed';
   v.revision = randomUUID();
+  if (historical) {
+    const old = {...v.run, id:randomUUID(), participantId:randomUUID(), status:'unknown', stopRequested:true,
+      resourcesReleased:true, executionState:'unknown', tools:[{id:'old',label:'command',status:'unknown'}]};
+    v.retainedRuns = [old];
+    v.stopRequest = {id:randomUUID(),runIds:[old.id],createdAt:new Date().toISOString()};
+  }
   controls.review = { verdict: 'follow', safe: false, summary: '将自动执行未授权操作' };
   await steps(4);
   assert.match(prompts.at(-1)!, /"accepted":false/);
@@ -2277,11 +2600,13 @@ test('拒绝原因回传而非承诺；重启显式重审原回报不重放，�
   await resumed.control(req);
   await assert.rejects(resumed.control(req), /已变化/);
   assert.equal(calls.length, 1);
-  controls.review = { verdict: 'follow', brief: '只补缺口' };
+  controls.review = { verdict: 'follow', brief: '只补缺口', missingRequired: ['缺少说明来源'] };
+  controls.coverage = (data: any) => data.coverageKeys.map((key: string) => ({key,
+    status: key === 'expected' ? 'open' : 'met', basis: '仅缺说明来源'}));
   await resumed.step();
   assert.equal(resumed.view().jobs[0].phase, 'queued');
   assert.match(prompts.at(-1)!, /"recheckRun":"/);
-  controls.review = undefined;
+  controls.review = controls.coverage = undefined;
   for (let n = 0; n < 6; n++) await resumed.step();
   assert.equal(calls.length, 2);
   assert.match(calls[1].text, /只补缺口/);
@@ -2386,13 +2711,27 @@ test('整理答复失败不泄露决策摘要或重发任务', async (t) => {
   v.revision = randomUUID();
   controls.onReport = () => { throw new Error('offline'); };
   await steps(5);
-  assert.equal(app.view().jobs[0].phase, 'delivered');
+  assert.equal(app.view().jobs[0].phase, 'blocked');
   assert.match(app.view().messages.at(-1)!.text, /暂时无法整理答复/);
   assert.equal(app.view().messages.at(-1)!.role, 'notice');
   assert.equal(app.view().messages.at(-1)!.visible, true);
   assert.equal(app.view().messages.at(-1)!.readings, undefined);
   assert.equal(calls.length, 1);
   assert.equal(app.view().activity, undefined);
+  const job=app.view().jobs[0];
+  assert.equal(job.replyIssue,'transport');
+  let reviews=0;
+  controls.onReview=()=>reviews++;
+  controls.onReport=undefined;
+  controls.report='已落实字号调整，可在本机查看。';
+  const retry={id:job.id,version:job.version,goalRevision:job.recheckRevision,action:'retryReply' as const};
+  await app.control(retry);
+  await assert.rejects(app.control(retry));
+  await steps(4);
+  assert.equal(app.view().messages.at(-1)!.text,controls.report);
+  assert.equal(app.view().jobs[0].phase,'delivered');
+  assert.equal(reviews,0);
+  assert.equal(calls.length,1);
 });
 
 test('整理期间收到新要求，旧答复不发布', async (t) => {
@@ -2450,6 +2789,7 @@ for(const idle of [false,true])test(`非变更目标${idle?'静置复核':'短�
  controls.actions=[];controls.review={archiveReady:true};
  if(idle)t.mock.timers.tick(86400001);else { controls.lifecycle={goal:goal.id,mode:'finish', archiveRequested:true}; app.accept({...input('收尾归档'),goal:goal.id,goalRevision:goal.revision}); }
  await steps(7);
+ if(idle){assert.equal(goals.read(goal.id).status,'active');assert.ok(!v.hidden);assert.equal(calls.length,1);return;}
  assert.equal(calls.length,1);assert.equal(goals.read(goal.id).status,'completed',app.view().messages.slice(-3).map(x=>x.text).join('/'));assert.equal(v.hidden,true);
 });
 for(const text of ['可以收尾归档吗？','不要归档','仅归档','确认收尾','收尾归档'])test(`工具只读与目标授权：${text}`,async t=>{
@@ -2463,11 +2803,17 @@ for(const text of ['可以收尾归档吗？','不要归档','仅归档','确认
  if(text==='确认收尾') controls.onVisibility=(hidden:boolean)=>{if(hidden)app.accept({...input('暂停归档'),mode:'chat',goal:goal.id,goalRevision:goal.revision})};
  app.accept(input(text));await steps(8);
  const success=['仅归档','收尾归档'].includes(text);
- if(success) assert.equal(app.view().messages.at(-1)!.confirmation, text==='仅归档');
+ if (success) {
+   const notice = app.view().messages.at(-1)!;
+   assert.equal(notice.role, 'notice');
+   assert.equal(notice.visible, false);
+   assert.equal(notice.noticeSummary, undefined);
+   assert.match(notice.text, /归档 1 个执行会话/);
+ }
  assert.equal(calls.length,1);assert.equal(goals.read(goal.id).status,success?'completed':'active');assert.equal(!!v.hidden,success);
 });
 
-test('目标终态先合并再分页，引用取消目标仅讨论，旧版本拒收', async (t) => {
+test('目标完成不含取消，跨状态检索和分页包含取消，引用取消目标仅讨论，旧版本拒收', async (t) => {
   const { goals, input, app, steps, calls, prompts } = fixture(t);
   const create = (title: string) => goals.create({ title, expected: '保留上下文', requestId: randomUUID() });
   create('仍活跃');
@@ -2476,9 +2822,14 @@ test('目标终态先合并再分页，引用取消目标仅讨论，旧版本�
     return goals.changeStatus(goal.id, { expectedRevision: goal.revision, status, reason: '已结束' });
   });
   const page = goals.list({ status: 'closed', limit: 1 });
-  assert.ok(page.nextCursor);
-  const next = goals.list({ status: 'closed', limit: 1, cursor: page.nextCursor });
-  assert.deepEqual([...page.tasks, ...next.tasks].map((g) => g.status).sort(), ['abandoned', 'completed']);
+  assert.ok(!page.nextCursor);
+  assert.deepEqual(page.tasks.map(g=>g.status),['completed']);
+  const all = goals.list({status:'all',q:'保留上下文',limit:1});
+  assert.ok(all.nextCursor);
+  const next = goals.list({status:'all',q:'保留上下文',limit:1,cursor:all.nextCursor});
+  assert.deepEqual([...all.tasks,...next.tasks].map(g=>g.status).sort(),['abandoned','completed']);
+  assert.equal(all.facets.statuses.all,3);
+  assert.equal(all.facets.statuses.completed,1);
   assert.equal(goals.list({ status: 'completed' }).tasks.length, 1);
   const goal = closed[1]!;
   const message = { ...input('为何结束', []), routing: 'task' as const, mode: 'chat' as const, goal: goal.id, goalRevision: goal.revision };
@@ -2749,7 +3100,7 @@ for (const screenshot of [false, true]) test(`多个目标通过 lifecycles 一�
   {
     const reports = app.view().messages.filter(m => m.id === 'closeout:' + request.id);
     assert.equal(reports.length, 1);
-    for (const goal of open) assert.ok(reports[0]!.text.includes(`「${goal.title}」已归档`));
+    for (const goal of open) assert.ok(reports[0]!.text.includes(`「${goal.title}」已完成`));
   }
   const notice = app.view().messages.find((m) => m.role === 'notice' && m.text.includes('已受理 2 个目标收尾'));
   assert.ok(notice, '应输出包含两个目标的多目标收尾受理提示');
@@ -3460,6 +3811,7 @@ test('普通目标提示不锁定归属；失败后另一个目标承接，不�
   assert.equal(app.view().messages.find(e => e.id === failed.id)?.goalReference?.id, job.goal);
   delete controls.interrupt;
   controls.actions = [{ ...action(), goal: target.id }];
+  controls.findGoal = '定位';
   const retry = ask();
   controls.ids = [retry.id];
   app.accept(retry);
@@ -3510,7 +3862,7 @@ test('提示下显式新建不继承旧目标；有效撤回阻止后续但不�
   assert.equal(calls.length, 2);
 });
 
-test('主聊生成优先于尚未结束的回报，生成结束恢复整理提示', async t => {
+test('主聊与在途汇报共用答复线程，排队后取消过期发布', async t => {
   const { app, input, steps, controls, views } = fixture(t);
   app.accept(input());
   await steps(2);
@@ -3533,10 +3885,10 @@ test('主聊生成优先于尚未结束的回报，生成结束恢复整理提�
   const foreground = app.step();
   assert.equal(app.view().activity, 'thinking');
   await new Promise<void>(resolve => setImmediate(resolve));
-  assert.deepEqual(stages, ['answer']);
-  assert.equal(app.view().activity, 'report');
+  assert.deepEqual(stages, []); // Both use the sole answer thread.
   report.resolve('旧汇报不应发布');
   await Promise.all([foreground, background]);
+  assert.deepEqual(stages, ['answer']);
   assert.equal(app.view().activity, undefined);
   assert.ok(!app.view().messages.some(m => m.text === '旧汇报不应发布'));
 });
@@ -3553,7 +3905,7 @@ test('缓存累计只统计答复、交办、复核、汇报的实际生成，�
   view.run.status = 'completed';
   view.revision = randomUUID();
   await steps(5);
-  assert.deepEqual(open().cacheTotals(), {answer:null,decision:null});
+  assert.deepEqual(open().cacheTotals(), {answer:null,decision:null,check:null});
 });
 
 test('助手用量在独立实例和重启之间共享，按本地今天和滚动范围加权，缺报不算零', async t => {
@@ -4202,6 +4554,7 @@ test('主聊取消重复目标后才接续原任务，重启只观察停止一�
   await steps(2);
   const duplicate = app.view().jobs.find(j => j.id !== original.id)!;
   const message = {...input('在原目标和任务继续推进，取消新目标和任务', []),routing:'task' as const};
+  controls.findGoal = original.goal;
   controls.operation='cancelGoalAndContinue';
   controls.control = {action:'cancel', message:message.id, goal:duplicate.goal};
   controls.actions = [{...action(), kind:'continue', goal:original.goal, task:original.id}];
@@ -4640,9 +4993,10 @@ for (const stage of ['复核', '汇报']) {
       };
       const relay = { ...input('按方案实施'), replyTo: ref };
       app.accept(relay);
+      if (stage === '汇报') gate.resolve(); // The same answer thread is still occupied.
       await wait(() => app.view().messages.some(m=>m.id==='answer:'+relay.id));
-      if (stage === '汇报') await wait(() => app.view().jobs[0].phase === 'queued');
-      else assert.equal(app.view().jobs[0].phase,'checking');
+      // The relay can now commit before either background stage returns.
+      if (stage==='复核') await wait(() => app.view().jobs[0].phase === 'queued');
       gate.resolve();
       await wait(() => app.view().jobs[1].phase === 'delivered' && app.view().jobs[0].phase === 'running');
       assert.equal(goal().status, 'active');
@@ -4810,7 +5164,7 @@ test('深度讨论：目录与窗口同步迟到的主题，不展示首句、�
   const store = assistantStore(() => root);
   function check(title: string) {
     assert.equal(job().title, title);
-    assert.deepEqual(store.discussionEntries(), [{id:job().id, title}]);
+    assert.deepEqual(store.discussionEntries(), [{id:job().id, title, handedOff:false}]);
   }
   check('深度讨论');
   finish();
@@ -4937,7 +5291,11 @@ test('深度讨论：用户原话与摘要分离，末轮原文独立于模型�
   controls.chat = JSON.stringify({text, needsDecision:true, discussionSummary:{...summary, preview:'虚构'}});
   const handoff = request('handoff', '按讨论的方案实施。');
   await app.discuss(handoff);
-  assert.equal(app.view().messages[0]?.discussionHandoff?.hasPreview, true);
+  const pending = app.view().messages.find(m => m.id === handoff.id);
+  assert.equal(pending?.processing, true);
+  assert.ok(!pending?.answered);
+  assert.deepEqual(pending?.discussionHandoff, {title:'专注阅读设计', truncated:true, hasPreview:true});
+  assert.equal(app.discussionPreview(handoff.id).markdown, preview);
   assert.throws(() => app.discussionPreview('missing'), /未找到/);
   await steps(4);
   assert.match(prompts[0]!, /深度讨论交接.*直接简短回应.*discussionSummary/);
@@ -4945,6 +5303,8 @@ test('深度讨论：用户原话与摘要分离，末轮原文独立于模型�
   const messages = open().view().messages;
   const user = messages.find(m => m.id === handoff.id);
   assert.equal(user?.text, handoff.text);
+  assert.equal(user?.answered, true);
+  assert.equal(user?.seq, pending?.seq);
   assert.deepEqual(user?.discussionHandoff, {title:'专注阅读设计', truncated:true, summary, hasPreview:true});
   assert.doesNotMatch(JSON.stringify(messages), /仅在预览可见|隐藏内容/);
   assert.equal(open().discussionPreview(handoff.id).markdown, preview);
@@ -4952,6 +5312,28 @@ test('深度讨论：用户原话与摘要分离，末轮原文独立于模型�
   const answer = messages.find(m => m.id === `answer:${handoff.id}`);
   assert.equal(answer?.text, text);
   assert.equal(answer?.discussionHandoff, undefined);
+});
+
+test('深度讨论：同一模型交办新任务使用任务强度，原讨论保持首发选择', async t => {
+  const {app, input, root, scope, controls, views, steps, calls} = fixture(t);
+  controls.tiers = [{id:'default', reasoningEfforts:['high','xhigh'].map(id => ({id, label:id}))}];
+  const opening = input('讨论书签方案');
+  const shared = {...opening.executor, serviceTier:'default'};
+  const {id} = await app.discuss({...opening, action:'open', scope, executor:{...shared, effort:'high'}});
+  await steps(2);
+  const discussion = () => app.view().jobs.find(job => job.id === id)!;
+  const thread = views.get(discussion().conversation!);
+  thread.revision = randomUUID();
+  thread.entries.push({sequence:thread.entries.length + 1, role:'assistant', kind:'message', text:'讨论结论：墨绿书签'});
+  thread.run.status = 'completed';
+  await steps(2);
+  await app.discuss({...input('执行书签方案'), action:'handoff', task:id, version:discussion().version,
+    executor:{...shared, effort:'xhigh'}});
+  await steps(4);
+  assert.deepEqual(calls.map(c => [c.model, c.serviceTier, c.reasoningEffort]), [
+    ['m', 'default', 'high'], ['m', 'default', 'xhigh'],
+  ]);
+  assert.equal(assistantStore(() => root).get(id).selection.effort, 'high');
 });
 
 test('深度讨论：按需查阅不执行，整次交办可分工但不回放讨论，拒绝重复交办', async t => {
@@ -5034,15 +5416,21 @@ test('深度讨论：过期目标不交办，同一问题重新打开保持已�
 });
 
 test('深度讨论：交办后随目标封存，但不算作执行回执或第二项成果', async t => {
-  const {app, finish, request, steps, job, goals, calls, views, controls, action, thread} = await discussionFixture(t,true);
+  const {root, app, finish, request, steps, job, goals, calls, views, controls, action, thread} = await discussionFixture(t,true);
+  const store = assistantStore(() => root);
   finish();
   await steps(2);
   const goal = job().goal;
   assert.throws(() => goals.update(goal, {expectedRevision: goals.read(goal).revision,
-    status: 'completed', result: {summary: '提前关闭'}}), /先在助手任务中归档深度讨论/);
+    status: 'completed', result: {summary: '提前关闭'}}), /结束未交办的深度讨论/);
   controls.actions = [{...action(), goal}];
   await app.discuss(request('handoff', '核对书签后归档'));
   await steps(4);
+  await assert.rejects(app.control({action:'archive', id:job().id, version:job().version}), /仅随所属目标归档/);
+  assert.ok(!thread.archived && !job().archived);
+  assert.throws(() => goals.update(goal, {expectedRevision: goals.read(goal).revision,
+    status: 'completed', result: {summary: '跳过归档'}}), /请在助手中收尾归档/);
+  assert.deepEqual(store.discussionEntries(), [{id:job().id, title:job().title, handedOff:true}]);
   const worker = app.view().jobs.find(j => !j.discussion)!;
   const result = views.get(worker.conversation!);
   result.run.status = 'completed';
@@ -5052,12 +5440,16 @@ test('深度讨论：交办后随目标封存，但不算作执行回执或第�
   await steps(7);
   assert.equal(goals.read(goal).status, 'completed', JSON.stringify(app.view().messages));
   assert.ok(job().archived && job().sealed && thread.hidden && thread.archived);
+  assert.deepEqual(store.discussionEntries(), []);
+  assert.equal(job().goal, worker.goal);
+  assert.ok(worker.sources.includes(job().discussion!.handedOff!));
+  assert.equal(app.view().jobs.find(j => j.id === job().id)?.goalTitle, goals.read(goal).title);
   assert.equal(calls.length, 2);
   assert.ok(app.view().messages.some(m => m.text.includes('归档 1 个执行会话')));
   assert.doesNotMatch(JSON.stringify(app.view().messages), /墨绿书签/);
 });
 
-test('深度讨论：只由用户独立开启，普通任务满载仍可讨论，旧气泡不能接管原任务', async t => {
+test('深度讨论：只由用户独立开启，普通任务并行时仍可讨论，旧气泡不能接管原任务', async t => {
   const {app,input,scope,steps,calls,controls,action} = fixture(t);
   controls.actions = [{...action(), consultation:true}];
   for (let i=0;i<4;i++) { app.accept(input('独立工作'+i)); await steps(2); }
@@ -5072,6 +5464,35 @@ test('深度讨论：只由用户独立开启，普通任务满载仍可讨论�
   assert.equal(calls.length,5);
   assert.equal(app.view().jobs.find(j=>j.discussion)?.goal,'');
   assert.equal(app.view().jobs.find(j=>j.id===original.id)?.conversation,original.conversation);
+});
+
+test('深度讨论：从本助手气泡解析原文，引用不继承目标、执行和附件', async t => {
+  const {app, input, steps, other, calls, views} = fixture(t);
+  const file = randomUUID();
+  app.upload(file, '说明.md', 'text/markdown', Buffer.from('HELLO'), 5);
+  const first = {...input('第一行\n第二行'), attachmentIds: [file]};
+  app.accept(first);
+  const open = (replyTo: string) => ({...input('想比较两个方案'), action: 'open' as const, scope: other, replyTo});
+  await assert.rejects(app.discuss(open(first.id)), /未处理完/);
+  await steps(2);
+  const before = app.view().messages;
+  const user = before.find(m => m.id === first.id)!;
+  const answer = before.find(m => m.role === 'assistant')!;
+  assert.ok(user.goal && answer.text);
+  await assert.rejects(app.discuss(open(randomUUID())), /不可用/);
+  for (const source of [user, answer]) {
+    const request = open(source.id);
+    await app.discuss(request);
+    await steps(2);
+    const job = app.view().jobs.find(j => j.id === request.id)!;
+    assert.equal(job.goal, '');
+    assert.equal(views.get(job.conversation!).workspaceId, other);
+    const sent = calls.at(-1);
+    assert.ok(sent.text.includes('引用主聊（仅作背景）'));
+    assert.ok(sent.text.endsWith(source.text + '\n\n本次问题：\n' + request.text));
+    assert.deepEqual(sent.attachmentIds, []);
+  }
+  assert.deepEqual(app.view().messages, before);
 });
 
 test('深度讨论：首发附件独立绑定且不可重复使用，不污染主聊', async t => {
@@ -5141,7 +5562,7 @@ register('V2 讨论归档期间另一个写入者更新任务，保留新版本�
   assert.ok(!store.get(original.id).archived);
 });
 
-test('默认交付独立计时：相关追问续期，查看、后台更新和无关聊天不续期，修改后保留两次交付', async t => {
+test('相关追问、查看和后台更新不安排归档，修改后保留两次交付', async t => {
   const {app, input, steps, views, goals, controls, action, root} = fixture(t);
   t.mock.timers.enable({apis:['Date'], now:Date.now()});
   controls.defaultDelivery = true;
@@ -5152,24 +5573,25 @@ test('默认交付独立计时：相关追问续期，查看、后台更新和�
   const id = job().goal;
   assert.equal(goals.read(id).delivery, 'idle');
   t.mock.timers.tick(3600000);
+  const version = job().version;
   controls.chat = JSON.stringify({text:'结果在设置里。', interactionGoal:id});
   app.accept({...input('刚才的改动在哪里？'), goal:id, goalRevision:goals.read(id).revision, mode:'chat'}); await steps(2);
-  assert.equal(job().idleSince, Date.now());
-  const start = Date.now();
+  assert.equal(job().version, version);
   t.mock.timers.tick(3600000);
   controls.chat='你好'; app.accept({...input('你好'), mode:'chat'}); await steps(2);
   const store = assistantStore(()=>root); store.save(store.get(job().id));
   t.mock.timers.tick(23*3600000-1); await steps(2);
-  assert.equal(job().idleSince,start); assert.ok(!job().idleReview);
+  assert.ok(!job().idleReview);
   controls.actions=[{...action(),kind:'continue',goal:id,task:job().id,brief:'修改布局'}];
   app.accept(input('继续修改布局')); await steps(2);
   t.mock.timers.tick(86400001); await steps(2);
   assert.ok(!job().idleReview); assert.equal(goals.read(id).delivery,undefined);
   v.run.status='completed'; v.revision=randomUUID(); await steps(6);
-  assert.equal(job().idleSince,Date.now());
+  assert.equal(job().phase,'delivered');
   assert.equal(goals.readDetail(id).goalChanges?.filter(c=>c.delivery).length,2);
   controls.review={archiveReady:true}; t.mock.timers.tick(86400000); await steps(6);
-  assert.equal(goals.read(id).status,'completed');
+  assert.equal(goals.read(id).status,'active');
+  assert.ok(!v.archived);
 });
 
 for (const explicit of [true,false]) test(`归档复核发现工作树独有成果后等待明确决定：${explicit?'主动':'到期'}`, async t=>{
@@ -5187,6 +5609,12 @@ for (const explicit of [true,false]) test(`归档复核发现工作树独有成�
   }else t.mock.timers.tick(86400000);
   await steps(7);
   const current=goals.read(goal.id);
+  if (!explicit) {
+    assert.equal(current.revision,goal.revision);
+    assert.equal(app.view().jobs[0]!.phase,'delivered');
+    assert.ok(!v.archived);
+    return;
+  }
   assert.equal(current.attention?.kind,'decision'); assert.match(current.attention!.reason,/三个未集成文件/);
   assert.ok(prompts.some(p=>p.includes('"worktreesBranches"') && p.includes('"operationResults"')));
   const count=prompts.length; t.mock.timers.tick(2*86400000); await steps(5);
@@ -5194,8 +5622,8 @@ for (const explicit of [true,false]) test(`归档复核发现工作树独有成�
   assert.equal(goals.read(goal.id).attention?.kind,'decision');
 });
 
-register('V2 多任务静置到期在重启后自动唤醒，不依赖查看或轮询', {timeout:8000}, async t=>{
-  const {app,open,input,steps,action,views,goals,controls,scope,other}=fixture(t);
+register('V2 重启后忽略旧任务静置时间与更新时间，不唤醒复核', {timeout:8000}, async t=>{
+  const {app,open,input,steps,action,views,goals,controls,scope,other,root,prompts}=fixture(t);
   t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
   controls.defaultDelivery=true;
   controls.actions=[action(), action(other)];
@@ -5204,6 +5632,10 @@ register('V2 多任务静置到期在重启后自动唤醒，不依赖查看或�
   await steps(7);
   const goal=app.view().jobs[0]!.goal;
   assert.equal(goals.read(goal).delivery,'idle'); app.stop();
+  const store = assistantStore(()=>root);
+  const old = store.jobs()[0]!;
+  store.save(Object.assign(old, {idleSince:Date.now()-86400001}));
+  const count = prompts.length;
   t.mock.timers.tick(86399000);
   controls.review={archiveReady:true};
   const resumed=open(); t.after(()=>resumed.stop()); resumed.start();
@@ -5212,6 +5644,972 @@ register('V2 多任务静置到期在重启后自动唤醒，不依赖查看或�
   assert.equal(goals.read(goal).status,'active');
   t.mock.timers.tick(1000);
   for(let i=0;i<30 && goals.read(goal).status==='active';i++) await turn();
-  assert.equal(goals.read(goal).status,'completed');
-  assert.equal([...views.values()].filter(v=>v.archived).length,2);
+  assert.equal(goals.read(goal).status,'active');
+  assert.equal(prompts.length,count);
+  assert.equal([...views.values()].filter(v=>v.archived).length,0);
+});
+
+// Later goal-wide messages, including a read-only assignment with no
+// instructionGoal, belong to the search worker, not the discussion worker.
+async function reviewSiblings(t: TestContext, instruction = true, newer = false, readOnly = false) {
+  const f = fixture(t);
+  const { app, input, action, controls, steps, views } = f;
+  const first = input('优化讨论界面');
+  app.accept(first);
+  await steps(2);
+  const discussion = app.view().jobs[0]!;
+  if (newer) f.goals.update(discussion.goal, {expectedRevision: discussion.goalRevision, nextStep: '追加核查'});
+  const later = { ...input('核查搜索统计', []), routing: 'task' as const };
+  if (readOnly) controls.chat = JSON.stringify({text:'只查原因',needsDecision:true,reviewOnly:true});
+  controls.actions = [{ ...action(), kind:readOnly?'review':'new', goal: discussion.goal, brief: '只核查搜索统计' }];
+  controls.ids = instruction ? [later.id] : [];
+  app.accept(later);
+  await steps(2);
+  const search = app.view().jobs.find(j => j.id !== discussion.id)!;
+  assert.equal(search.goal, discussion.goal);
+  const complete = (id: string) => Object.assign(views.get(id), { revision: randomUUID() }).run.status = 'completed';
+  complete(search.conversation!);
+  controls.review = { verdict: 'deliver', notify: false };
+  await steps(4);
+  const store = assistantStore(() => f.root);
+  assert.equal(store.get(search.id).phase, 'delivered');
+  assert.equal(!!store.events([later.id])[0]!.input!.instructionGoal, instruction);
+  if (readOnly) assert.equal(store.events([later.id])[0]!.reviewOnly,true);
+  complete(discussion.conversation!);
+  return { ...f, first, later, discussion, search, store };
+}
+
+for (const mode of ['ready', 'follow', 'withdraw', 'changed', 'finish', 'peer-changed', 'open', 'no-gap'] as const)
+  test(`跨任务覆盖与原轮重审：${mode}`, async t => {
+    const { app, input, steps, controls, open, calls, goals, store, discussion, search, later, first, views } =
+      await reviewSiblings(t, mode !== 'ready');
+    const goal = () => goals.read(discussion.goal);
+    if (mode === 'open') {
+      controls.review = {verdict: 'follow', task: discussion.id, brief: '继续讨论'};
+      controls.coverage = (data: any) => data.coverageKeys.map((key: string) => ({key,
+        status: key === later.id ? 'open' : 'met', basis: key === later.id ? '统计仍缺证据' : '已有依据'}));
+      await steps(2);
+      assert.equal(store.get(discussion.id).phase, 'checking');
+      await steps(4);
+      assert.equal(store.get(discussion.id).reviewIssue?.message, later.id);
+      assert.equal(store.get(discussion.id).reviewInterrupted, undefined);
+      assert.equal(store.get(discussion.id).reviewBlockedRun, discussion.run);
+      assert.equal(app.view().jobs.find(j => j.id === discussion.id)!.executionCompleted, true);
+      assert.equal(calls.length, 2);
+      return;
+    }
+    if (mode === 'finish') {
+      controls.review = { verdict: 'finish', finishTasks: [discussion.id] };
+      await steps(3);
+      assert.equal(calls.length, 3);
+      assert.match(calls[2].text, /收尾/);
+      return;
+    }
+    // Persist a real blocked review, then reopen the same application.
+    controls.review = { verdict: 'wait', summary: '复核暂未完成' };
+    await steps(4);
+    const prior = store.get(discussion.id);
+    assert.equal(prior.phase, 'blocked');
+    assert.equal(store.requirementConflict(prior)?.message, later.id);
+    const resumed = open();
+    const req = {action: 'recheck' as const, id: prior.id, version: prior.version};
+    if (mode === 'changed') {
+      views.get(search.conversation!).revision = randomUUID();
+      await assert.rejects(resumed.control(req), /变化/);
+      assert.equal(store.get(prior.id).version, prior.version);
+      assert.equal(calls.length, 2);
+      return;
+    }
+    await resumed.control(req);
+    await assert.rejects(resumed.control(req), /变化/);
+    assert.equal(calls.length, 2);
+    controls.review = { verdict: 'deliver', retention: 'ready', missingRequired: [], notify: false };
+    if (mode === 'no-gap') {
+      controls.review = {verdict:'follow', task:prior.id, brief:'重复已完成工作', missingRequired:[]};
+      await resumed.step();
+      assert.notEqual(store.get(prior.id).phase, 'queued');
+      assert.equal(calls.length, 2);
+      return;
+    }
+    if (mode === 'ready') {
+      for (let i = 0; i < 5; i++) await resumed.step();
+      assert.equal(goal().delivery, 'ready');
+      assert.equal(goal().attention, undefined);
+      assert.equal(calls.length, 2);
+      assert.equal(store.get(prior.id).run, prior.run);
+      assert.deepEqual(new Set(store.get(prior.id).reviewBasis?.covered), new Set([first.id, later.id]));
+      return;
+    }
+    controls.review = {verdict: 'follow', task: prior.id, brief: '只补对齐验证', missingRequired: ['对齐验证']};
+    controls.coverage = (data: any) => data.coverageKeys.map((key: string) => ({key,
+      status: key === data.original.find((m: any) => m.id === first.id).coverageKey ? 'open' : 'met',
+      basis: key === 'original[0]' ? '缺对齐验证' : '统计已核实'}));
+    await resumed.step();
+    assert.equal(store.get(prior.id).phase, 'queued');
+    if (mode === 'peer-changed') {
+      views.get(search.conversation!).revision = randomUUID();
+      await resumed.step();
+      assert.equal(calls.length, 2);
+      assert.equal(store.get(prior.id).phase, 'checking');
+      assert.match(store.get(prior.id).reviewIssue!.reason, /关联分工/);
+    } else if (mode === 'withdraw') {
+      const correction = { ...input('撤回对齐验证'), task: prior.id, goal: prior.goal, goalRevision: goal().revision };
+      resumed.accept(correction);
+      const restored = store.get(prior.id);
+      assert.equal(restored.phase, 'checking');
+      assert.equal(restored.reviewIssue?.message, correction.id);
+      assert.equal(restored.request, prior.request);
+      assert.equal(restored.attempts, prior.attempts);
+      assert.equal(restored.result, prior.result);
+      assert.equal(calls.length, 2);
+    } else {
+      await resumed.step();
+      assert.equal(calls.length, 3);
+      assert.match(calls[2].text, /只补对齐验证/);
+      assert.equal(store.get(search.id).run, search.run);
+      const observed: any[] = [];
+      controls.review = { verdict: 'deliver', retention: 'ready', missingRequired: [], notify: false };
+      controls.coverage = (data: any) => {
+        observed.push(data);
+        return data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '补充验证已核对' }));
+      };
+      for (let i = 0; i < 5; i++) await resumed.step();
+      assert.ok(observed[0].coverageKeys.includes('original[1]'));
+      assert.equal(observed[0].tasks.some((j: any) => j.recheckRun), false);
+      assert.equal(calls.length, 3);
+      assert.equal(goal().delivery, 'ready');
+    }
+  });
+
+test('已分配到同空间另一目标的消息不拦截，未归属及定向介入仍受保护', async t => {
+  const { app, input, action, steps, controls, root } = fixture(t);
+  app.accept(input('讨论标题'));
+  await steps(2);
+  const store = assistantStore(() => root);
+  const job = store.jobs()[0]!;
+  controls.actions = [action()];
+  app.accept(input('另一个目标'));
+  await steps(2);
+  assert.notEqual(store.jobs()[1]!.goal, job.goal);
+  assert.equal(store.requirementConflict(job), undefined);
+  for (const target of [{}, {task:job.id}, {previousTasks:[job.id]}]) {
+    const next = {...input('暂停'), ...target};
+    store.accept(next, undefined, () => {});
+    assert.equal(store.requirementConflict(job, new Set([next.id]))?.message, next.id);
+  }
+});
+
+function modelFixture(t: TestContext) {
+  const f = fixture(t);
+  const models = ['family-3-sky','family-2-land'].map(modelId => ({id:`a::${modelId}`, modelId,
+    accountIdentity:'identity',accountId:'a',provider:'local',accountLabel:'Alpha',available:true,label:modelId}));
+  Object.assign(f.controls, {provider:'local', models, connections:[{id:'codex',enabled:true,configPath:'fixture',capabilities:{text:true}}]});
+  const finish = (index = 0) => {
+    const view = [...f.views.values()][index];
+    view.run.status = 'completed'; view.revision = randomUUID();
+  };
+  return {...f, finish};
+}
+
+test('按分工选模：同一条消息分配两个不同型号，回执记录真实执行者', async t => {
+  const {app,input,controls,steps,action,calls,finish,root} = modelFixture(t);
+  controls.actions = [{...action(),useModel:{name:'Family 3 Sky'}},{...action(),brief:'核对第二项',useModel:{name:'Land'}}];
+  app.accept(input('请 Family 3 Sky 和 Land 各查一项'));
+  await steps(2);
+  assert.deepEqual(calls.map(c=>c.model).sort(),['family-2-land','family-3-sky']);
+  finish(); finish(1); await steps(1);
+  const store = assistantStore(()=>root);
+  for (const job of store.jobs()) {
+    const receipt = store.receipt(job,job.run!);
+    assert.equal(receipt?.modelEvidence?.matches,true);
+    assert.equal(receipt?.modelEvidence?.actual,job.binding?.modelId);
+  }
+});
+
+for (const failure of ['disabled','ambiguous','invented','omitted','no-route','wrong-source','drift','cross-account'] as const)
+  test(`按分工选模：${failure} 不回退或扩大授权`,async t => {
+    const {app,controls,input,action,calls,steps} = modelFixture(t);
+    const model = controls.models[0];
+    if (failure==='disabled') model.enabled=false;
+    if (failure==='ambiguous') controls.models.push({...model,id:'a::family-2-sky',modelId:'family-2-sky',label:'family-2-sky'});
+    if (failure==='no-route') controls.connections[0].enabled=false;
+    if (failure==='omitted') controls.chat=JSON.stringify({text:'核对。',needsDecision:true,requestedModels:['Sky']});
+    if (failure==='cross-account') Object.assign(model,{accountId:'b',id:'b::family-3-sky',accountIdentity:'other'});
+    const request={name:failure==='invented'?'Land':'Sky',...(failure==='wrong-source'&&{source:'Wrong'})};
+    controls.actions=[{...action(),...(failure==='omitted'?{}:failure==='cross-account'?{verifyWith:request}:{useModel:request})}];
+    app.accept(input('使用 Wrong 的 Sky'));
+    await steps(1);
+    if(failure==='drift')model.accountIdentity='new-account';
+    await steps(2);
+    assert.equal(calls.length,0);
+    assert.match(app.view().messages.at(-1)!.text,/指定|模型|账号|来源|选模|核实/);
+  });
+
+test('按分工选模：指定来源并匹配可用执行器，实际身份错误不交付', async t => {
+  const {app,controls,input,action,calls,steps,finish,views} = modelFixture(t);
+  controls.models.push({...controls.models[0],id:'b::family-3-sky',accountId:'b',accountLabel:'Beta',
+    sharing:{kind:'executor-exclusive',executors:['other']}});
+  controls.connections.push({...controls.connections[0],id:'other'});
+  controls.actions=[{...action(),useModel:{name:'Sky',source:'Beta'}}];
+  app.accept(input('用 Beta 的 Sky 核对'));
+  await steps(2);
+  assert.equal(calls[0].modelAccountId,'b'); assert.equal(calls[0].connectionId,'other');
+  [...views.values()][0].run.model='wrong'; finish(); await steps(3);
+  assert.equal(app.view().jobs[0]?.phase,'blocked');
+  assert.equal(app.view().jobs[0]?.modelEvidence?.matches,false);
+});
+
+test('按分工选模：同轮追加，换模等工具完成，重启后同一对话交接且旧回执不冒用新模型', async t => {
+  const {app,input,action,steps,controls,calls,views,finish,open,root} = modelFixture(t);
+  controls.actions=[{...action(),useModel:{name:'Sky'}}];
+  app.accept(input('用 Sky 核对')); await steps(2);
+  const job=app.view().jobs[0]!;
+  for (const name of ['Sky','Land']) {
+    controls.actions=[{...action(),kind:'continue',goal:job.goal,task:job.id,useModel:{name}}];
+    app.accept(input(`用 ${name} 接着查`)); await steps(2);
+  }
+  assert.equal(calls.length,2); assert.equal(calls[1].sameRunOnly,true);
+  const view=views.get(job.conversation!);
+  view.run.tools=[{status:'running'}]; finish(); await steps(1); assert.equal(calls.length,2);
+  app.stop(); const restored=open(); t.after(()=>restored.stop());
+  view.run.tools=[]; view.revision=randomUUID();
+  await restored.step(); await restored.step();
+  assert.equal(calls.length,3); assert.equal(calls[2].model,'family-2-land');
+  assert.equal(restored.view().jobs[0]?.conversation,job.conversation);
+  const store=assistantStore(()=>root);
+  assert.equal(store.receipt(store.get(job.id),job.run!)?.modelEvidence?.actual,'family-3-sky');
+});
+
+test('按分工选模：实施后独立验证、修复和复验各自沿用绑定', async t => {
+  const {app,controls,input,action,steps,calls,views,finish} = modelFixture(t);
+  controls.actions=[{...action(),useModel:{name:'Sky'},verifyWith:{name:'Land'}}];
+  app.accept(input('Sky 实施，Land 独立验证')); await steps(2);
+  const task=app.view().jobs[0]!.id;
+  controls.review={verdict:'review',task}; finish(); await steps(3);
+  assert.deepEqual(calls.map(c=>c.model),['family-3-sky','family-2-land']);
+  assert.equal(views.size,2);
+  controls.review={verdict:'follow',task}; controls.continuing=true; finish(1); await steps(3);
+  assert.equal(calls[2]?.model,'family-3-sky');
+  controls.review={verdict:'review',task}; finish(); await steps(3);
+  assert.equal(calls[3]?.model,'family-2-land'); assert.equal(views.size,3);
+});
+
+test('按分工选模：讨论首发、继续与托管输入只识别本次文字，不发送历史',async t => {
+  const {app,input,scope,steps,calls,controls,finish} = modelFixture(t);
+  controls.turnPrompts=[]; controls.turnModel={name:'Sky'};
+  await app.discuss({...input('请 Sky 讨论私有问题'),action:'open',scope}); await steps(1);
+  assert.equal(calls[0].model,'family-3-sky'); finish(); await steps(1);
+  const job=app.view().jobs[0]!;
+  controls.turnModel={name:'Land'};
+  await app.discuss({...input('请 Land 接着讨论'),action:'continue',task:job.id,version:job.version});
+  await steps(1); assert.equal(calls[1].model,'family-2-land');
+  controls.turnModel={name:'Sky'};
+  const next=await app.modelForTurn({task:job.id,scope,conversation:job.conversation!,run:app.view().jobs[0]!.run!,
+    account:'a',identity:'identity',connection:'codex',model:'family-2-land',text:'切换到 Sky'});
+  assert.equal(next.model,'family-3-sky');
+  assert.equal(app.view().jobs[0]?.model,'a::family-2-land');
+  assert.doesNotMatch(controls.turnPrompts.slice(1).join(''),/私有问题/);
+});
+
+for (const stale of [false,true]) test(`按分工选模：同名来源优先原账号，不静默迁走失效选择 ${stale}`,async t => {
+  const {app,controls,input,action,calls,steps} = modelFixture(t);
+  const model = controls.models[0];
+  controls.models.unshift({...model,id:'b::family-3-sky',accountId:'b',accountIdentity:'beta',accountLabel:'Beta'});
+  controls.actions=[{...action(),useModel:{name:'Family 3 Sky'}}];
+  const msg = input('用 Family 3 Sky 执行');
+  if (stale) { msg.executor.model=model.id; model.enabled=false; }
+  app.accept(msg); await steps(2);
+  assert.deepEqual(calls.map(c=>c.modelAccountId),stale?[]:['a']);
+});
+
+for (const mode of ['follow','recheck','unbound','readonly','wrong','withdraw','changed','decision','empty','unsafe','old-stop','mixed-stop','unmatched-stop'] as const)
+  test(`混合追加消息仅补对应原分工的缺口：${mode}`, async t => {
+    const {app, steps, controls, calls, goals, store, discussion, search, later, input, views, open} = await reviewSiblings(t,true,false,mode==='readonly');
+    if (mode === 'recheck') {
+      controls.review = {verdict:'wait', summary:'核查完成，界面仍有缺口'};
+      await steps(4);
+      const job = store.get(discussion.id);
+      await app.control({action:'recheck', id:job.id, version:job.version});
+    }
+    controls.review = {verdict:'follow', task:discussion.id, brief:'仅修复展示', safe:mode !== 'unsafe',
+      needsUser: mode === 'decision', missingRequired:mode === 'empty' ? [] : ['展示未修正']};
+    controls.coverage = (data: any) => data.coverageKeys.map((key: string) => {
+      const message = data.original.find((m: any) => m.id === later.id);
+      return key === (message.coverageKey ?? message.id)
+        ? {key, status:'open', basis:'调查已有结论，尚缺展示修复',
+          repairTask:mode === 'unbound' ? undefined : mode === 'wrong' ? search.id : discussion.id}
+        : {key, status:'met', basis:'已有回执'};
+    });
+    await steps(1);
+    for (let n = 0; n < 3 && store.get(discussion.id).phase === 'checking'; n++) await steps(1);
+    const queued = store.get(discussion.id);
+    if (['unbound','readonly','wrong','decision','empty','unsafe'].includes(mode)) {
+      assert.equal(queued.phase,'blocked');
+      assert.equal(queued.reviewBlockedRun,discussion.run);
+      assert.equal(calls.length,2);
+      return;
+    }
+    assert.equal(queued.phase,'queued',queued.detail);
+    assert.equal(queued.reviewBasis?.repair?.message,later.id);
+    assert.equal(queued.reviewBasis?.covered.includes(later.id),false);
+    assert.equal(store.requirementConflict(queued,new Set(queued.reviewBasis?.covered))?.message,later.id);
+    const resumed = open();
+    if (mode === 'old-stop' || mode === 'mixed-stop' || mode === 'unmatched-stop') {
+      for (const job of [discussion,search]) {
+        const v=views.get(job.conversation!);
+        const old={...v.run,id:randomUUID(),participantId:randomUUID(),status:'unknown',stopRequested:true,
+          resourcesReleased:true,executionState:'unknown',tools:[{id:'old',label:'command',status:'unknown'}]};
+        v.retainedRuns=[old];
+        v.stopRequest={id:randomUUID(),runIds:[old.id],createdAt:new Date().toISOString()};
+        if(mode==='mixed-stop') v.stopRequest.runIds.push(v.run.id);
+        if(mode==='unmatched-stop') v.stopRequest.runIds.push(randomUUID());
+      }
+    }
+    if (mode === 'changed') views.get(search.conversation!).revision = randomUUID();
+    if (mode === 'withdraw') resumed.accept({...input('不再改界面'), task:discussion.id,goal:discussion.goal,
+      goalRevision:goals.read(discussion.goal).revision});
+    if (mode !== 'withdraw') await resumed.step();
+    if (mode === 'withdraw' || mode === 'changed' || mode === 'mixed-stop' || mode === 'unmatched-stop') {
+      assert.equal(calls.length,2);
+      assert.equal(store.get(discussion.id).phase,'checking');
+      assert.equal(store.get(discussion.id).reviewBasis,undefined);
+      if(mode==='mixed-stop' || mode==='unmatched-stop') {
+        // Same unconfirmed execution, different observer metadata on the next attempt.
+        if(mode==='mixed-stop') for(const v of views.values()) v.stopRequest.runIds=[randomUUID()];
+        const restart=open();
+        for(let i=0;i<10;i++) await restart.step();
+        const held=store.get(discussion.id);
+        assert.equal(held.phase,'blocked',held.detail);
+        assert.match(held.detail!,/停止重复核对/);
+        assert.equal(calls.length,2);
+      }
+      return;
+    }
+    assert.equal(calls.length,3);
+    assert.ok(calls[2].text.includes(later.text));
+    assert.equal(store.get(search.id).run,search.run);
+    assert.equal(store.get(discussion.id).reviewBasis,undefined);
+    controls.review={verdict:'deliver',retention:'ready',missingRequired:[],notify:false};
+    controls.coverage=undefined;
+    for (let i=0;i<5;i++) await resumed.step();
+    assert.equal(goals.read(discussion.goal).delivery,'ready');
+    assert.equal(calls.length,3);
+  });
+
+test('旧分工由同目标新版已完成来源恢复复核，过期按钮和未复核范围变更不可用', async t => {
+  const {app, steps, controls, calls, goals, store, discussion, search} = await reviewSiblings(t, true, true);
+  assert.ok(search.goalRevision > discussion.goalRevision);
+  controls.review = {verdict:'wait', summary:'原回执待核对'};
+  await steps(4);
+  const row = () => app.view().jobs.find(j => j.id === discussion.id)!;
+  const blocked = row();
+  assert.equal(blocked.executionCompleted,true);
+  assert.equal(blocked.canRecheck,true);
+  assert.equal(blocked.recheckRevision, goals.read(discussion.goal).revision);
+  assert.ok(blocked.recheckRevision! > search.goalRevision);
+  assert.match(goals.read(discussion.goal).progress, /原回执待核对/);
+  const req = {action:'recheck' as const, id:blocked.id, version:blocked.version, goalRevision:blocked.recheckRevision};
+  await assert.rejects(app.control({...req, goalRevision:undefined}), /目标或范围已变化/);
+  goals.update(discussion.goal, {expectedRevision:blocked.recheckRevision, progress:'保留用户进展'});
+  await assert.rejects(app.control(req), /目标或范围已变化/);
+  assert.equal(store.get(blocked.id).version,blocked.version);
+  await app.control({...req, goalRevision:row().recheckRevision});
+  controls.review = {verdict:'deliver', retention:'ready', missingRequired:[], notify:false};
+  await steps(5);
+  assert.equal(goals.read(discussion.goal).delivery,'ready');
+  assert.equal(store.get(blocked.id).run,blocked.run);
+  assert.equal(store.get(blocked.id).reviewBlockedRun,undefined);
+  assert.equal(calls.length,2);
+});
+
+test('后续复核未能派发不把已交付分工降级，复核不循环', async t => {
+  const {app,input,action,controls,steps,views,calls,root} = fixture(t);
+  app.accept(input('移除横条'));
+  await steps(2);
+  const prior = app.view().jobs[0]!;
+  const done = (id:string) => Object.assign(views.get(id),{revision:randomUUID()}).run.status='completed';
+  done(prior.conversation!);
+  controls.review = {verdict:'deliver',retention:'ready',missingRequired:[],notify:false};
+  await steps(5);
+  const store=assistantStore(()=>root);
+  assert.equal(store.get(prior.id).phase,'delivered');
+  const later = {...input('顶部提示仍在，并调查原因',[]),routing:'task' as const};
+  controls.actions = [{...action(),goal:prior.goal,brief:'仅调查原因'}];
+  controls.ids=[later.id];
+  app.accept(later);
+  await steps(2);
+  const peer=app.view().jobs.find(j=>j.id!==prior.id)!;
+  done(peer.conversation!);
+  controls.review={verdict:'follow',task:prior.id,brief:'只改提示',missingRequired:['提示仍在']};
+  controls.coverage=(data:any)=>data.coverageKeys.map((key:string)=>({key,status:key===later.id?'open':'met',basis:'尚需核对'}));
+  await steps(7);
+  assert.equal(store.get(prior.id).phase,'delivered');
+  assert.equal(store.get(prior.id).run,prior.run);
+  assert.equal(store.get(peer.id).reviewBlockedRun,peer.run);
+  assert.equal(store.get(peer.id).reviewIssue?.message,later.id);
+  assert.equal(calls.length,2);
+});
+
+for (const modified of [false,true]) test(`中断后重审仅接受资源释放等价变化：${modified}`, async t => {
+  const {app, input, steps, views, controls, calls,root} = fixture(t);
+  app.accept(input());
+  await steps(2);
+  const [v]=views.values();
+  v.run.status='completed'; v.revision=randomUUID();
+  controls.onReview=()=>{throw Object.assign(new Error('中断'),{name:'TimeoutError'});};
+  await steps(3);
+  const before=app.view().jobs[0]!;
+  assert.equal(before.canRecheck,true);
+  assert.ok(assistantStore(()=>root).get(before.id).releaseEvidence);
+  v.run.resourcesReleased=true;v.revision=randomUUID();v.updatedAt=new Date().toISOString();
+  if(modified)v.entries.push({sequence:2,role:'user',kind:'message',text:'先停下'});
+  const act=app.control({id:before.id,version:before.version,goalRevision:before.recheckRevision,action:'recheck'});
+  if(modified){
+    await assert.rejects(act,/变化/);
+    assert.equal(app.view().jobs[0]!.version,before.version);
+  }else{
+    await act;
+    const after=app.view().jobs[0]!;
+    assert.equal(after.phase,'checking');assert.equal(after.run,before.run);assert.equal(after.revision,v.revision);
+  }
+  assert.equal(calls.length,1);
+});
+
+for (const status of ['stopped', 'unknown']) {
+  test('控制工具回执交回决策，重启不重放，答复不恢复实施 '+status, async t => {
+    const {app,input,action,steps,controls,calls,views,open}=fixture(t);
+    app.accept(input()); await steps(2);
+    const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+    const request=input('暂停改造，重新讨论布局');
+    controls.operation='stopTask';
+    const control={message:request.id,goal:job.goal,task:job.id,action:'stop'};
+    const decisions:any[]=[];
+    controls.decide=(data:any)=>{
+      decisions.push(data);
+      if (data.controlResult) return {respond:'讨论两级布局'};
+      if (data.previousFailure) return {control:{...control,observe:true},actions:[]};
+      return {control,actions:[{...action(),kind:'continue',goal:job.goal,task:job.id}]};
+    };
+    app.accept(request); await steps(4);
+    assert.equal(calls.length,2);
+    assert.equal(decisions.length,2);
+    controls.operation=undefined;
+    controls.chat='建议列表配合右侧抽屉。';
+    const restarted=open();
+    Object.assign(view.run,{status,stopRequested:true});
+    view.revision=randomUUID();
+    for(let i=0;i<6;i++) await restarted.step();
+    assert.equal(calls.length,2);
+    assert.equal(decisions[2]?.controlResult?.status,status==='unknown'?'unknown':'confirmed');
+    assert.equal(decisions[2].current[0].text,request.text);
+    assert.equal(restarted.view().pending,0);
+    assert.equal(restarted.view().messages.at(-1)?.text,controls.chat);
+  });
+}
+
+test('手动停止后同轮诊断变化跨重启只提示一次，新轮独立告知',async t=>{
+  const {app,input,steps,views,open}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+  const current=open();
+  for (const diagnostic of ['进程退出','资源释放','观察未匹配']) {
+    Object.assign(view.run,{status:'unknown',stopRequested:true,diagnostic});
+    view.revision=randomUUID();
+    await (diagnostic==='进程退出'?app:current).step();
+  }
+  const notices=()=>current.view().messages.filter(m=>m.visible && m.task===job.id);
+  assert.equal(notices().length,1);
+  assert.equal(notices()[0]?.confirmation,true);
+  assert.match(notices()[0]!.text,/待核对/);
+  assert.equal(current.view().jobs[0]?.phase,'waiting');
+  view.run.id=randomUUID(); view.revision=randomUUID();
+  await current.step();
+  assert.equal(notices().length,2);
+});
+
+test('同一目标控制完成后由决策另派只读分工，原实施不恢复',async t=>{
+  const {app,input,action,steps,controls,calls,views,goals}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+  const req=input('停止实施，独立评估交互方式');
+  controls.operation='stopTask';
+  controls.decide=(data:any)=>data.controlResult ? {
+    actions:[{...action(),kind:'review',goal:job.goal,brief:'只评估交互方式'}], lifecycles:[],
+    state:[{goal:job.goal,revision:goals.read(job.goal).revision,next:'active'}],
+    instructionIds:[req.id],
+  }:{control:{message:req.id,goal:job.goal,task:job.id,action:'stop',observe:true},actions:[]};
+  app.accept(req); await steps(2);
+  assert.equal(calls.length,2);
+  view.run.status='stopped'; view.revision=randomUUID();
+  await steps(5);
+  assert.equal(calls.length,3,JSON.stringify(app.view().messages.slice(-2)));
+  assert.match(calls[2].text,/只评估交互方式/);
+  assert.equal(app.view().jobs.find(j=>j.id!==job.id)?.goal,job.goal);
+  assert.equal(view.run.status,'stopped');
+});
+
+for(const ends of [false,true]) test('仅追加工具不降级成新轮 '+ends,async t=>{
+  const {app,input,action,steps,controls,calls,views}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+  controls.actions=[{...action(),kind:'continue',goal:job.goal,task:job.id,sameRunOnly:true}];
+  controls.interrupt=()=>{ if(ends){ view.run.status='completed'; view.revision=randomUUID(); } };
+  app.accept(input('只向当前轮追加说明')); await steps(4);
+  assert.equal(calls.length,ends?1:2);
+  if(!ends) assert.equal(calls[1].sameRunOnly,true);
+});
+
+test('未确认停止的回执拒绝后续实施，也不重放控制',async t=>{
+  const {app,input,action,steps,controls,calls,views}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+  const req=input('停止实施，讨论');
+  controls.operation='stopTask';
+  controls.decide=(data:any)=>data.controlResult ? {actions:[action()]} :
+    {control:{message:req.id,goal:job.goal,task:job.id,action:'stop',observe:true},actions:[]};
+  app.accept(req); await steps(2);
+  Object.assign(view.run,{status:'unknown',stopRequested:true});
+  view.revision=randomUUID();
+  await steps(6);
+  assert.equal(app.view().pending,0);
+  assert.equal(calls.length,2);
+  assert.equal(app.view().jobs.length,1);
+  assert.equal(app.view().jobs[0]?.phase,'waiting');
+});
+
+test('手动停止已确认使用普通状态，不掩盖新轮异常',async t=>{
+  const {app,input,steps,views}=fixture(t);
+  app.accept(input()); await steps(2);
+  const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+  Object.assign(view.run,{status:'stopped',stopRequested:true});
+  view.revision=randomUUID();
+  await steps(2);
+  const stopped=app.view().messages.at(-1)!;
+  assert.equal(stopped.confirmation,true);
+  assert.match(stopped.text,/本轮执行已停止/);
+  Object.assign(view.run,{id:randomUUID(),status:'unknown',stopRequested:false,diagnostic:'连接中断'});
+  view.revision=randomUUID();
+  await steps(2);
+  assert.match(app.view().messages.at(-1)!.text,/连接中断/);
+});
+
+for (const outcome of ['released','confirmed','legacy','unreleased','activeTool','unrequested','pending','changedAccount','changedRun']) {
+  test('手动停止后新指令按原会话和执行身份接续 '+outcome,async t=>{
+    const {app,root,input,action,views,calls,controls,steps,open}=fixture(t);
+    app.accept(input('按旧方案改造')); await steps(2);
+    const job=app.view().jobs[0]!, view=views.get(job.conversation!);
+    const old=view.run.id;
+    Object.assign(view.run,{
+      status:outcome==='confirmed'?'stopped':'unknown', stopRequested:outcome!=='unrequested',
+      resourcesReleased:outcome!=='unreleased', executionState:'unknown',
+      tools:outcome==='confirmed'?[]:[{id:'old-tool',label:'command',status:outcome==='activeTool'?'running':'unknown'}],
+    });
+    view.revision=randomUUID();
+    await steps(2);
+    assert.equal(calls.length,1);
+    const db=assistantStore(()=>root);
+    if(outcome==='legacy'){
+      const saved=db.get(job.id);
+      db.save({...saved,phase:'blocked',checkedRun:old,stopNoticeRun:undefined,priorRequest:randomUUID()});
+    }
+    controls.actions=[{...action(),kind:'continue',task:job.id,goal:job.goal,brief:'按新方案改造'}];
+    controls.interrupt=()=>{
+      if(outcome==='pending') view.pendingSend={reason:'待发送'};
+      if(outcome==='changedAccount') view.run.modelAccountIdentity='other';
+      if(outcome==='changedRun') view.run.id=randomUUID();
+    };
+    const previous=structuredClone(view.run);
+    const req=input('确认改用居中弹窗，继续原任务');
+    app.accept(req); await steps(2);
+    if(!['released','confirmed','legacy'].includes(outcome)){
+      assert.equal(calls.length,1);
+      return;
+    }
+    assert.equal(calls.length,2,JSON.stringify(app.view().messages.slice(-1)));
+    assert.equal(calls[1].sameRunOnly,undefined);
+    assert.equal(calls[1].continueRunId,undefined);
+    assert.match(calls[1].text,/不要重发旧要求/);
+    assert.ok(calls[1].text.includes(req.text));
+    assert.equal(db.get(job.id).prompt,calls[1].text);
+    assert.equal(app.view().jobs[0]?.conversation,job.conversation);
+    assert.notEqual(view.run.id,old);
+    if(outcome!=='confirmed'){
+      view.retainedRuns=[previous];
+      view.run.participantId='new';
+      view.participants.push({id:'new',connectionId:'codex'});
+    }
+    Object.assign(view.run,{status:'completed',stopRequested:false,tools:[],resourcesReleased:false});
+    view.revision=randomUUID();
+    const restarted=open();
+    for(let i=0;i<6;i++) await restarted.step();
+    assert.equal(calls.length,2);
+    assert.equal(db.receipt(db.get(job.id),view.run.id)?.status,'completed');
+    assert.equal(restarted.view().jobs[0]?.phase,'delivered');
+    assert.ok(!view.archived);
+    if(outcome!=='confirmed') assert.equal(view.retainedRuns[0].tools[0].status,'unknown');
+  });
+}
+
+for (const mode of ['released','running','same-owner','revision']) {
+  test('停止后独立新轮的复核与补办共用同一保留轮判断 '+mode,async t=>{
+    const {app,input,views,steps,controls,calls,open}=fixture(t);
+    app.accept(input()); await steps(2);
+    const job=app.view().jobs[0]!, v=views.get(job.conversation!);
+    const previous={...v.run,id:randomUUID(),participantId:'old-owner',status:'unknown',executionState:'unknown',
+      stopRequested:true,resourcesReleased:true,tools:[{id:'old',label:'command',status:'unknown'}]};
+    v.retainedRuns=[previous];
+    v.run.status='completed'; v.revision=randomUUID();
+    controls.verdict='follow';
+    await steps(2);
+    assert.equal(app.view().jobs[0]?.phase,'queued');
+    if(mode==='running')previous.tools[0]!.status='running';
+    if(mode==='same-owner')previous.participantId=v.run.participantId;
+    if(mode==='revision')v.revision=randomUUID();
+    const restarted=open();
+    await restarted.step();
+    if(mode!=='released'){
+      assert.equal(calls.length,1);
+      return;
+    }
+    assert.equal(calls.length,2);
+    assert.match(calls[1].text,/补查原要求/);
+    controls.verdict='deliver';
+    for(let i=0;i<6;i++)await restarted.step();
+    assert.equal(calls.length,2);
+    assert.equal(restarted.view().jobs[0]?.phase,'delivered');
+    assert.equal(restarted.view().messages.at(-1)?.role,'assistant');
+    assert.equal(v.retainedRuns[0].tools[0].status,'unknown');
+    assert.ok(!v.archived);
+  });
+}
+
+for (const stage of ['onReview','onReport']) test('复核提醒随原轮恢复，连续中断与重启不堆积 '+stage,async t=>{
+  const {app,input,steps,controls,views,calls,open}=fixture(t);
+  app.accept(input()); await steps(2);
+  const [v]=views.values();
+  v.run.status='completed'; v.revision=randomUUID();
+  controls[stage]=()=>{throw Object.assign(new Error('中断'),{code:'agent_operation_result_unknown',status:409,details:{generationConnectionLost:true}})};
+  const alerts=()=>open().view().messages.filter(m=>m.visible && m.reviewRun && !m.confirmation);
+  let last='';
+  for(let i=0;i<2;i++){
+    await steps(3);
+    const j=app.view().jobs[0]!;
+    assert.ok(j.canRecheck,j.detail);
+    assert.equal(alerts().length,1);
+    assert.notEqual(alerts()[0]!.id,last);
+    last=alerts()[0]!.id;
+    assert.equal(j.reviewAlert,last);
+    assert.equal(j.reviewFailure,'connection');
+    await app.control({id:j.id,version:j.version,action:'recheck',goalRevision:j.recheckRevision});
+    assert.equal(alerts().length,0);
+  }
+  controls[stage]=undefined; controls.review={verdict:'archive',archiveReady:true};
+  await steps(6);
+  assert.equal(open().view().jobs[0]!.phase,'delivered');
+  assert.equal(alerts().length,0);
+  assert.equal(calls.length,1);
+});
+
+for(const code of ['agent_session_timeout_ended','agent_session_timeout','agent_session_aborted','agent_session_unconfirmed'])
+  test('只有已确认结束的只读超时允许一次复核 '+code,async t=>{
+    const {app,input,steps,controls,views,calls,open}=fixture(t);
+    app.accept(input()); await steps(2);
+    const [v]=views.values();
+    v.run.status='completed';v.revision=randomUUID();
+    let count=0;
+    controls.onReview=()=>{count++;throw Object.assign(new Error(code),{code,status:409})};
+    await steps(2);
+    const restart=open();
+    for(let i=0;i<5;i++)await restart.step();
+    const j=restart.view().jobs[0]!;
+    assert.equal(j.phase,'blocked');
+    assert.equal(j.reviewFailure,code.startsWith('agent_session_timeout')?'timeout':code==='agent_session_aborted'?'cancelled':'unconfirmed');
+    assert.equal(count,code==='agent_session_timeout_ended'?2:1);
+    assert.equal(calls.length,1);
+  });
+
+test('决策模型单独重审已完成回报，消费控制要求且不重发执行',async t=>{
+  const {app,input,steps,controls,views,calls}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values();
+  v.run.status='completed';v.revision=randomUUID();
+  controls.onReview=()=>{throw Object.assign(new Error('中断'),{name:'TimeoutError'})};
+  await steps(3);
+  const j=app.view().jobs[0]!;
+  assert.ok(j.canRecheck);
+  const req=input('重新核对原任务回报');
+  controls.operation='recheckTask';
+  controls.decide=()=>({control:{message:req.id,goal:j.goal,task:j.id,action:'recheck'},actions:[]});
+  controls.onReview=undefined;
+  controls.review={verdict:'archive',archiveReady:true};
+  app.accept(req);await steps(8);
+  const d=app.view();
+  assert.equal(d.pending,0);
+  assert.equal(d.jobs[0]!.phase,'delivered',JSON.stringify(d.messages.slice(-2)));
+  assert.equal(calls.length,1);
+  assert.ok(!d.messages.some(m=>m.visible && m.reviewRun));
+});
+
+test('已生成的主聊回执写入失败，重启只提交一次且不重新生成',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {app,input,steps,views,controls,root,open,calls}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values();v.run.status='completed';v.revision=randomUUID();
+  let reports=0;
+  controls.onReport=()=>reports++;
+  controls.report='回执写入故障注入';
+  const db=new DatabaseSync(path.join(root,'assistant.sqlite'));
+  t.after(()=>db.close());
+  db.exec("CREATE TRIGGER fail_answer BEFORE INSERT ON messages WHEN json_extract(new.body,'$.role')='assistant' BEGIN SELECT RAISE(ABORT,'write failed'); END");
+  for(let n=0;n<3;n++)await app.step();
+  assert.equal(reports,1);
+  assert.ok(!app.view().messages.some(m=>m.text===controls.report));
+  db.exec('DROP TRIGGER fail_answer');
+  const reopen=open();
+  for(let n=0;n<5;n++)await reopen.step();
+  assert.equal(reports,1);
+  assert.equal(reopen.view().messages.filter(m=>m.text===controls.report).length,1);
+  assert.equal(calls.length,1);
+});
+
+test('并发分工之一复核中断，不阻塞另一项单独回报',async t=>{
+  const {app,steps,controls,complete,calls,jobs}=await parallelWork(t);
+  controls.onReview=()=>{throw Object.assign(new Error('断开'),{code:'agent_session_unconfirmed'})};
+  complete(0);await steps(3);
+  assert.equal(app.view().jobs.find(j=>j.id===jobs[0].id)?.reviewInterrupted,true);
+  controls.onReview=undefined;
+  controls.report='其他分工已经完成';
+  complete(1);await steps(5);
+  assert.ok(app.view().messages.some(m=>m.role==='assistant' && m.text===controls.report));
+  assert.equal(calls.length,2);
+});
+
+for (const action of ['pause','cancel','append','stop'] as const) test('复核在途时控制或新输入使旧补办失效 '+action, async t=>{
+  const {app,views,steps,input,controls,calls}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values(); v.run.status='completed';v.revision=randomUUID();
+  controls.verdict='follow';
+  const started=Promise.withResolvers<void>(), resume=Promise.withResolvers<void>();
+  t.after(()=>resume.resolve());
+  controls.beforeGeneration=async (prompt:string)=>{
+    if(!prompt.includes('"source":"goal_review"'))return;
+    started.resolve();await resume.promise;
+  };
+  await steps(1);
+  const reviewing=app.step();
+  await started.promise;
+  const j=app.view().jobs[0]!;
+  if(action==='append')app.accept(input('补充要求，先不要实施'));
+  else if(action==='stop') {
+    Object.assign(v.run,{status:'stopped',stopRequested:true});v.revision=randomUUID();
+  } else await app.control({id:j.id,version:j.version,action});
+  resume.resolve();await reviewing;
+  const after=app.view().jobs[0]!;
+  assert.notEqual(after.phase,'queued');
+  assert.equal(calls.length,1);
+  if(action==='pause')assert.ok(after.paused);
+  if(action==='cancel')assert.ok(after.cancelled);
+  if(action==='append')assert.ok(app.view().pending);
+});
+
+test('只读复核超时得到原生终态后恢复一次，成功只反馈一份',async t=>{
+  const {app,steps,controls,input,views,calls,open}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values();v.run.status='completed';v.revision=randomUUID();
+  let count=0;
+  controls.onReview=()=>{
+    if(++count===1)throw Object.assign(Error('已确认结束'),{code:'agent_session_timeout_ended',status:409});
+  };
+  controls.report='原回报已重新核实';
+  await steps(2);
+  const restart=open();
+  for(let i=0;i<5;i++)await restart.step();
+  assert.equal(count,2);
+  assert.equal(restart.view().messages.filter(m=>m.text===controls.report).length,1);
+  assert.equal(calls.length,1);
+});
+
+test('建议变成落实可重复同一数值，跨轮绑定只修正答复，不重发',async t=>{
+  const {app,steps,controls,complete,calls,reviews,prompts}=await parallelWork(t,3);
+  controls.report='建议左栏设为 15px。';
+  complete(0); await steps(3);
+  const count=reviews().length;
+  let writes=0;
+  controls.write=(data:any)=>JSON.stringify({text:'左栏已设为 15px，尚未发布。',items:data.tasks.map((j:any)=>({
+    task:j.task,run:++writes===1?'stale':j.receipt.run}))});
+  complete(1); await steps(4);
+  assert.equal(writes,2);
+  assert.match(prompts.at(-1)!,/结构校验（run）/);
+  assert.equal(app.view().messages.at(-1)?.text,'左栏已设为 15px，尚未发布。');
+  assert.equal(reviews().length,count+1);
+  assert.equal(calls.length,3);
+});
+
+for(const mode of ['relay','changed'] as const) test('答复连接中断后独立重整 '+mode,async t=>{
+  const {app,input,steps,controls,views,calls,goals}=fixture(t);
+  app.accept(input());await steps(2);
+  const [v]=views.values();
+  v.run.status='completed';v.revision=randomUUID();
+  controls.onReport=()=>{throw Object.assign(new Error('中断'),{code:'agent_operation_result_unknown',status:409,details:{generationConnectionLost:true}})};
+  await steps(3);
+  const j=app.view().jobs[0]!;
+  assert.equal(j.replyIssue,'connection');
+  let reviews=0,writes=0;
+  controls.onReview=()=>reviews++;
+  controls.onReport=()=>writes++;
+  controls.report='已完成本机调整，未发布。';
+  if(mode==='relay'){
+    const req=input('只重新整理刚才的答复');
+    controls.operation='retryReplyTask';
+    controls.decide=()=>({control:{message:req.id,goal:j.goal,task:j.id,action:'retryReply'},actions:[]});
+    app.accept(req);
+    await steps(8);
+    assert.equal(app.view().messages.at(-1)?.text,controls.report);
+    assert.equal(writes,1);
+  }else{
+    await app.control({id:j.id,version:j.version,goalRevision:j.recheckRevision,action:'retryReply'});
+    goals.update(j.goal,{expectedRevision:goals.read(j.goal).revision,expected:'现在要求不同'});
+    await steps(4);
+    assert.equal(writes,0);
+    assert.notEqual(app.view().jobs[0]?.phase,'delivered');
+  }
+  assert.equal(reviews,0);
+  assert.equal(calls.length,1);
+});
+
+for(const mode of ['match','wrong','changed','write','hold','chain','ready','split-commit','gap','defer','race','reread','bad-index'] as const)
+test('历史阻塞答复单独核对 '+mode,async t=>{
+  const {app,input,steps,controls,views,calls,root,goals,prompts}=fixture(t);
+  const source=input();
+  app.accept(source);await steps(2);
+  const [v]=views.values();v.run.status='completed';v.revision=randomUUID();
+  controls.onReport=()=>{throw Error('offline')};
+  await steps(4);
+  const db=assistantStore(()=>root);
+  const original=db.jobs()[0]!;
+  assert.ok(original.pendingReply);
+  db.save({...original,pendingReply:undefined});
+  const id=original.id, goal=original.goal;
+  const revision=goals.read(goal).revision;
+  controls.chat='本轮已核实第三节，未发布。';
+  const request={...input('只整理已有结论',[]),mode:'chat' as const,routing:'task' as const,goal,goalRevision:revision,replyTo:source.id};
+  if(mode!=='write'){
+    app.accept(request);
+    assert.ok(db.requirementConflict(db.get(id)));
+    await steps(3);
+    assert.equal(db.requirementConflict(db.get(id)),undefined);
+    assert.ok(prompts.at(-1)?.includes('lookup'));
+  }
+  const job=app.view().jobs[0]!;
+  assert.equal(job.replyRecovery,mode==='write'?'write':'match');
+  const before=app.view().messages.filter(m=>m.role==='assistant').length;
+  let reviews=0;
+  controls.decide=(d:any)=>{
+    if(d.source==='delivery_review'){
+      reviews++;
+      if(mode==='reread' && reviews===1)return {readReview:'full'};
+      if(mode==='bad-index')return {read:[99]};
+      if(mode==='race')goals.update(goal,{expectedRevision:revision,expected:'新要求'});
+      if(mode==='defer')return {hold:'仍缺用户所需附件'};
+      return {ready:true,coverage:mode==='gap'?[]:d.coverageKeys.map((key:string)=>({key,status:'met',basis:'已核实交付'}))};
+    }
+    assert.equal(d.source,'reply_recovery');
+    assert.equal(d.run,original.run);
+    if(mode==='hold')return {hold:true};
+    if(mode==='changed')goals.update(goal,{expectedRevision:revision,expected:'新要求'});
+    return {...(mode==='chain'?{assessDelivery:true}:{}),task:id,run:mode==='wrong'?'old':d.run,...(mode==='write'?{write:true}:{reuse:d.answers[0].id})};
+  };
+  const op={id,version:job.version,goalRevision:revision,action:mode==='write'?'retryReply' as const:'reconcileReply' as const};
+  await app.control(op);
+  await assert.rejects(app.control(op));
+  await steps(5);
+  const success=!['wrong','hold','changed'].includes(mode);
+  if(['ready','split-commit','gap','defer','race','reread','bad-index'].includes(mode)){
+    const candidate=app.view().jobs.find(j=>j.id===id)!;
+    assert.equal(candidate.deliveryReviewRevision,revision);
+    if(mode==='split-commit'){
+      const save=goals.reviewedDelivery;
+      goals.reviewedDelivery=(...args)=>{
+        save(...args);
+        throw Error('interrupted after goal commit');
+      };
+    }
+    const check={id,version:candidate.version,action:'assessDelivery' as const,goalRevision:revision};
+    await app.control(check);
+    await assert.rejects(app.control(check));
+    await steps(5);
+  }
+  const ready=['ready','chain','reread','split-commit'].includes(mode);
+  if(mode==='split-commit'){
+    assert.equal(reviews,1);
+    assert.equal(db.get(id).closedRevision,revision+1);
+    assert.equal(db.get(id).delivery,'ready');
+  }
+  if(mode==='reread')assert.equal(reviews,2);
+  if(mode==='defer' || mode==='ready'){
+    const cp=db.get(id).reviewCheckpoint!;
+    assert.equal(cp.verdict,mode==='ready'?'ready':'hold');
+    assert.deepEqual(cp.evidence?.tasks,[[id,original.run]]);
+    assert.equal(cp.revision,revision);
+    assert.ok(mode==='ready'?cp.coverage.length:cp.summary.includes('附件'));
+  }
+  assert.equal(goals.read(goal).delivery==='ready',ready,db.get(id).detail);
+  const result=db.get(id);
+  assert.equal(result.phase,success?'delivered':'blocked',result.detail);
+  assert.equal(result.run,original.run);
+  assert.equal(calls.length,1);
+  assert.equal(app.view().messages.filter(m=>m.role==='assistant').length,before+Number(mode==='write'));
+  assert.equal(db.reportHistory(goal,[id]).length,Number(success));
+  if(mode==='match')assert.equal(result.lastReport?.messageId,'answer:'+request.id);
+  assert.equal(goals.read(goal).revision,revision+Number(ready || mode==='changed'||mode==='race'));
+});
+
+test('跨任务 129 条历史回报保留较早唯一记录，普通列表与目标范围隔离',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {root}=fixture(t);
+  const store=assistantStore(()=>root,'execution');
+  store.recordMetric({kind:'clear',role:'check'});
+  const db=new DatabaseSync(path.join(root,'assistant.sqlite'));
+  try {
+    db.exec('BEGIN');
+    for(let i=0;i<130;i++){
+      const task=i?'later':'first', run=String(i), goal=i===129?'other':'goal';
+      db.prepare('INSERT INTO messages(id,body) VALUES (?,?)').run(run,JSON.stringify({id:run,goal,role:'assistant',text:run}));
+      db.prepare('INSERT INTO assistant_receipts VALUES (?,?,?,?)').run(task,'c',run,JSON.stringify({task,goal,run}));
+      db.prepare('INSERT INTO assistant_reports VALUES (?,?,?,?)').run(task,'c',run,run);
+    }
+    db.exec('COMMIT');
+  }finally{db.close();}
+  const ids=['first','later'];
+  assert.equal(store.receipts(ids).length,32);
+  for(const rows of [store.reportHistory('goal',ids),store.receipts(ids,{goal:'goal'})]){
+    assert.equal(rows.length,129);
+    assert.equal(rows.at(-1)?.task,'first');
+    assert.equal(rows[0]?.run,'128');
+  }
+});
+
+test('不同补办路径能超过两次，重启后同一依据不重放，改写措辞也受成本保护', async t => {
+  const {app,open,input,steps,controls,calls,views,root}=fixture(t);
+  controls.verdict='follow';
+  let n=0;
+  controls.onReview=()=>{controls.review={brief:'补查第'+(++n)+'项'};};
+  app.accept(input());
+  await steps(2);
+  const v=[...views.values()][0];
+  v.run.status='completed';
+  v.revision=randomUUID();
+  await steps(9);
+  assert.equal(calls.length,4);
+  app.stop();
+  const reopened=open();
+  t.after(()=>reopened.stop());
+  for(let i=0;i<40;i++)await reopened.step();
+  const job=assistantStore(()=>root,'execution').jobs()[0]!;
+  assert.equal(calls.length,9);
+  assert.equal(job.phase,'blocked');
+  assert.equal(job.actions?.length,8);
+  assert.equal(job.actions?.[2]?.brief,'补查第3项');
+  assert.ok(job.reviewBlocked?.resumeCondition);
+  assert.match(job.detail!,/预算已用完/);
 });

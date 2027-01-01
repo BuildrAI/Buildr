@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { executionScopeKey } from '../../../../src/index.ts';
+import { connectHarnessProcess, executionScopeKey } from '../../../../src/index.ts';
 import type { ConversationView, AgentProcessConnection } from '../../../../src/index.ts';
 import { isLive, until, actor, prepareAgentRuntime, connectAgentProcess, copyPackage, prepared, cleanupProcessFixture } from '../../../support/process-fixture.ts';
 
@@ -142,4 +142,45 @@ test('a registered Harness candidate waits for a program update while the old ow
     ['while program updates','old'],
     ['after automatic adoption','new'],
   ]);
+});
+
+test('development web-only adoption retains the execution owner and previously connected clients', {timeout:90_000}, async t => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'agent-static-')),dataRoot=path.join(root,'profile');
+  const workspace=path.join(root,'work'),packageRoot=path.join(root,'package'),profileId='development';
+  fs.mkdirSync(workspace);
+  copyPackage(prepared,packageRoot);
+  const entry='build/process-fixture.mjs';
+  fs.copyFileSync(path.join(import.meta.dirname,'../../fixtures/agent-process-entry.mjs'),path.join(packageRoot,entry));
+  fs.writeFileSync(path.join(packageRoot,'build/fixture-version.json'),JSON.stringify({version:'old'}));
+  const dist=path.join(packageRoot,'build/harness-web-dist');
+  fs.mkdirSync(dist,{recursive:true});
+  const page=path.join(dist,'index.html');
+  fs.writeFileSync(page,'first');
+  const runtime=prepareAgentRuntime({dataRoot,packageRoot,entry});
+  let main:Awaited<ReturnType<typeof actor>>|undefined,observer:AgentProcessConnection|undefined;
+  t.after(()=>cleanupProcessFixture({root,dataRoot,profileId,host:main,observer}));
+  main=await actor({dataRoot,profileId,runtime,workspace});
+  observer=await connectAgentProcess({dataRoot,profileId,runtime,sourceId:'minimal'});
+  const old=await observer.lifecycle.identity();
+  const harness=await connectHarnessProcess({dataRoot,profileId,runtime,sourceId:'harness-local',caller:{kind:'first-party-user',product:'buildr-harness'}});
+  const {origin}=await harness.web.enable();
+  assert.ok(origin);
+  const ticket=new URLSearchParams(new URL((await harness.web.login()).url).hash.slice(1)).get('ticket');
+  const auth=await fetch(origin+'/session/ticket',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({ticket})});
+  const cookie=auth.headers.get('set-cookie')!.split(';')[0]!;
+  await harness.disconnect();
+  for(const html of ['second','third']){
+    fs.writeFileSync(page,html);
+    const next=prepareAgentRuntime({dataRoot,packageRoot,entry});
+    const client=await connectAgentProcess({dataRoot,profileId,runtime:next,sourceId:'minimal',requireRuntime:true});
+    try {
+      const state=await observer.lifecycle.status();
+      assert.equal(state.identity.runtime.digest,next.digest);
+      assert.equal(state.identity.generation,old.generation);
+      assert.equal(state.identity.pid,old.pid);
+      assert.equal(await (await fetch(origin+'/',{headers:{cookie}})).text(),html);
+      assert.ok(fs.existsSync(runtime.entry));
+      assert.equal(state.pendingRuntime,undefined);
+    } finally { await client.disconnect(); }
+  }
 });

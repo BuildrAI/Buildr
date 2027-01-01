@@ -33,7 +33,7 @@ async function confirmRestart(page: Page, retry = false): Promise<void> {
   }
   const modal = page.locator('.ant-modal-confirm');
   await modal.waitFor();
-  assert.match(await modal.innerText(), /独立智能体（Agent）执行服务不会被强制停止/);
+  assert.match(await modal.innerText(), /重启 Web 服务？[\s\S]*不会主动停止已由 Harness 接管的执行任务/);
   await modal.locator('.ant-btn-primary').click();
   await modal.waitFor({ state: 'hidden' });
 }
@@ -94,13 +94,9 @@ test('真实生产页面重启恢复、已知失败真正重试及未知状态�
   });
   const tokenOf = (target: Page) => target.locator('meta[name="buildr-session"]').getAttribute('content');
   const openDevelopmentActions = async (target: Page) => {
-    await target.goto(first.url);
-    const openDevelopment = target.getByRole('button', { name: '打开Development', exact: true });
-    await Promise.race([
-      target.locator('#more-actions').waitFor({ state: 'visible' }),
-      openDevelopment.waitFor({ state: 'visible' }).then(() => openDevelopment.click()),
-    ]).catch(() => {});
-    await target.locator('#more-actions').waitFor({ state: 'visible' });
+    // The default agent page intentionally has no maintenance menu.
+    await target.goto(`${first.url}/?catalog=1`);
+    await target.getByRole('button', { name: '工作台维护', exact: true }).waitFor();
   };
   const waitForPageRecovery = async (previousToken: string | null) => {
     await page.waitForFunction(token => {
@@ -109,6 +105,25 @@ test('真实生产页面重启恢复、已知失败真正重试及未知状态�
     }, previousToken, { timeout: 60_000 });
     await page.locator('#more-actions').waitFor();
   };
+
+  await runScenario('取消停止 Web 服务保留原实例且不发送停止请求', async () => {
+    await openDevelopmentActions(page);
+    const stops: string[] = [];
+    const observe = (request: import('playwright-core').Request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/app/quit') stops.push(request.url());
+    };
+    page.on('request', observe);
+    try {
+      await page.locator('#more-actions').hover();
+      await page.locator('#quit-buildr').click();
+      const modal = page.locator('.ant-modal-confirm');
+      assert.match(await modal.innerText(), /工作台和助手调度将停止[\s\S]*可能中断[\s\S]*不会主动停止已由 Harness 接管的执行任务/);
+      await modal.locator('.ant-btn-default').click();
+      await modal.waitFor({ state: 'hidden' });
+      assert.deepEqual(stops, []);
+      assert.equal((await receiptAt(instanceFile)).pid, first.pid);
+    } finally { page.off('request', observe); }
+  });
 
   await runScenario('独立执行服务真实重启保留Web实例与页面会话', async () => {
     await openDevelopmentActions(page);
@@ -121,8 +136,9 @@ test('真实生产页面重启恢复、已知失败真正重试及未知状态�
     await page.locator('#more-actions').hover();
     await page.locator('#restart-buildr-harness').click();
     const modal=page.locator('.ant-modal-confirm');
-    await Promise.race([modal.waitFor(),page.locator('#restart-buildr-error').waitFor().then(async()=>{throw new Error(await page.locator('#restart-buildr-error').innerText());})]);
-    assert.match(await modal.innerText(),/只重启独立执行服务/);
+    const error = page.locator('#restart-harness-error');
+    await Promise.race([modal.waitFor(), error.waitFor().then(async () => { throw new Error(await error.innerText()); })]);
+    assert.match(await modal.innerText(), /只重启 Harness 执行服务，不重启 Web 服务/);
     const response=page.waitForResponse(response=>response.url().endsWith('/api/v1/app/agent-service/runtime/restart')&&response.request().method()==='POST');
     const reloaded=page.waitForEvent('load');
     await modal.locator('.ant-btn-primary').click();
@@ -216,13 +232,7 @@ test('真实生产页面重启恢复、已知失败真正重试及未知状态�
     const held: Route[] = [];
     let observePost: (() => void) | undefined;
     const postObserved = new Promise<void>(resolve => { observePost = resolve; });
-    await waitingPage.goto(first.url);
-    const openDevWaiting = waitingPage.getByRole('button', { name: '打开Development', exact: true });
-    await Promise.race([
-      waitingPage.locator('#more-actions').waitFor({ state: 'visible' }),
-      openDevWaiting.waitFor({ state: 'visible' }).then(() => openDevWaiting.click()),
-    ]).catch(() => {});
-    await waitingPage.locator('#more-actions').waitFor({ state: 'visible' });
+    await openDevelopmentActions(waitingPage);
     await waitingPage.clock.install();
     await waitingPage.route('**/api/v1/app/restart', async route => { posts += 1; held.push(route); observePost?.(); });
     await waitingPage.route('**/api/v1/app/restart-status', route => route.abort());
@@ -233,7 +243,7 @@ test('真实生产页面重启恢复、已知失败真正重试及未知状态�
       assert.equal(posts, 1);
       await waitingPage.clock.fastForward(5100);
       // A lost POST response starts bounded observation, never a second mutation.
-      await waitingPage.getByRole('heading', { name: '正在重启 Buildr…', exact: true }).waitFor();
+      await waitingPage.getByRole('heading', { name: '正在重启 Web 服务…', exact: true }).waitFor();
       assert.equal(posts, 1);
       await waitingPage.clock.fastForward(31_000);
       await waitingPage.getByRole('heading', { name: '尚未确认重启完成', exact: true }).waitFor();

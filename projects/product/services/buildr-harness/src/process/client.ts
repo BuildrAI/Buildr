@@ -23,7 +23,7 @@ import { validateOperation } from './operations.ts';
 
 /** These projections can be served without registering a host callback. */
 const LOCAL_READS = new Set([
-  'conversations.listAll', 'conversations.listChildren', 'conversations.activityEpoch',
+  'conversations.listAll', 'conversations.titlesWithin', 'conversations.searchWithin', 'conversations.listChildren', 'conversations.activityEpoch',
   'conversations.pending', 'conversations.pendingSummary', 'connections.list',
   'models.accounts.list', 'models.catalog.list',
 ]);
@@ -237,7 +237,8 @@ export async function connectAgentProcess(input: AgentProcessConnectionOptions):
     if (connecting) return connecting;
     connecting = (async () => {
       const observed = readProcessRecord(options.dataRoot);
-      if (reconnect || !record || !observed || observed.identity.instanceId !== record.identity.instanceId) { record = await ensure(options, resolveRuntime); reconnect = false; }
+      if (reconnect || !record || !observed || observed.identity.instanceId !== record.identity.instanceId ||
+          observed.identity.runtime.digest !== record.identity.runtime.digest) { record = await ensure(options, resolveRuntime); reconnect = false; }
       matches(record.identity, options);
       if(requestedDigest===record.identity.runtime.digest||readProcessInstances(options.dataRoot).some(candidate=>candidate.identity.runtime.digest===requestedDigest&&(candidate.retiring||candidate.stopped))){requestedDigest=undefined;requestedRuntime=undefined;}
       if (host) for (const candidate of readProcessInstances(options.dataRoot).filter(candidate=>!candidate.stopped&&live(candidate.identity.pid))) {
@@ -337,7 +338,7 @@ export async function connectAgentProcess(input: AgentProcessConnectionOptions):
       throw new AgentServiceError('agent_operation_result_unknown', '执行后台连接中断，操作结果尚待核对；不会自动重发。', 503);
     }
   }
-  const operations: any = { systemPrompt: {}, programmatic: {}, pushback: {}, connections: {}, conversations: {}, models: { accounts: {}, catalog: {} } };
+  const operations: any = { computer: {}, systemPrompt: {}, programmatic: {}, pushback: {}, connections: {}, conversations: {}, models: { accounts: {}, catalog: {} } };
   Object.defineProperty(operations, 'generation', { get: () => record.identity.generation });
   for (const name of OPERATION_NAMES) {
     const parts = name.split('.'), method = parts.pop()!; let owner = operations;
@@ -383,6 +384,7 @@ export async function connectAgentProcess(input: AgentProcessConnectionOptions):
         const legacy = await call('/operations', { contract: AGENT_EXECUTION_CONTRACTS.operations, sourceId: options.sourceId, operation: 'conversations.pending', args: [] });
         result = { conversations: legacy.conversations.map(pendingConversationSummary) };
       }
+      if (name==='conversations.retireAssistant' && result.committed) windows.retire(args[0]);
       return ['conversations.readAttachment','conversations.readDraftImage'].includes(name) ? { bytes: Buffer.from(result.base64, 'base64'), mimeType: result.mimeType, name: result.name } : withPending(result);
     };
   }
@@ -412,7 +414,7 @@ export async function connectAgentProcess(input: AgentProcessConnectionOptions):
       return result.text;
     } catch(error) {
       if(error instanceof AgentServiceError)throw error;
-      throw new AgentServiceError('agent_operation_result_unknown','生成连接中断，未确认结果，不自动重发。',409);
+      throw new AgentServiceError('agent_operation_result_unknown','生成连接中断，未确认结果，不自动重发。',409,{generationConnectionLost:true});
     }
     finally { signal.removeEventListener('abort', cancel); generating.delete(requestId); }
   };

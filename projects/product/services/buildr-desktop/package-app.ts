@@ -1,3 +1,4 @@
+import { packagedInputs, stageMacVolume } from './packaged-inputs.ts';
 import { prepareWindows, setupWindows } from './windows-package.ts';
 import { distribution } from './distribution.ts';
 import { verifyMacBundle } from './macos.ts';
@@ -85,14 +86,21 @@ try {
       return true;
     },
   });
-  buildSync({
+  const shell = new Set([import.meta.filename, path.join(root, 'packaged-inputs.ts'), path.join(root, 'file-preload.cjs')]);
+  function bundleShell(options: Parameters<typeof buildSync>[0]) {
+    const result = buildSync({ ...options, metafile: true });
+    for (const output of Object.values(result.metafile!.outputs)) {
+      for (const [file, input] of Object.entries(output.inputs)) if (input.bytesInOutput > 0) shell.add(file);
+    }
+  }
+  bundleShell({
     entryPoints: [path.join(root, 'npm-progress.ts')],
     outfile: path.join(assets, 'npm-progress.cjs'),
     platform: 'node',
     bundle: true,
     footer: { js: 'module.exports.observeDownloads();' },
   });
-  buildSync({
+  bundleShell({
     entryPoints: [path.join(root, 'npm-mirror.ts')],
     outfile: path.join(assets, 'npm-mirror.cjs'),
     platform: 'node',
@@ -141,7 +149,7 @@ try {
     }),
   );
   fs.copyFileSync(path.join(root, 'file-preload.cjs'), path.join(app, 'file-preload.cjs'));
-  buildSync({
+  bundleShell({
     entryPoints: [path.join(root, 'standalone.ts')],
     outfile: path.join(app, 'index.cjs'),
     platform: 'node',
@@ -149,7 +157,7 @@ try {
     external: ['electron'],
     define: { DESKTOP_ID: JSON.stringify(receipt.ownershipIdentity) },
   });
-  buildSync({
+  bundleShell({
     entryPoints: [path.join(root, 'browser-child.ts')],
     outfile: path.join(app, 'browser.cjs'),
     platform: 'node',
@@ -188,6 +196,7 @@ try {
       path.join(release, 'source.json'),
       JSON.stringify({
         commit: clean ? commit : null,
+        inputs: clean ? packagedInputs(product, service, shell) : undefined,
         platform: files.platform,
         applicationPayloadDigest: receipt.applicationPayloadDigest,
         publicKey,
@@ -222,9 +231,9 @@ try {
       const release = path.join(stage, 'release');
       fs.mkdirSync(volume);
       fs.mkdirSync(release);
-      fs.renameSync(bundle, path.join(volume, 'Buildr.app'));
+      const staged = stageMacVolume(bundle, volume, service, shell);
       const zip = path.join(release, files.zip);
-      run('/usr/bin/ditto', ['-c', '-k', '--keepParent', path.join(volume, 'Buildr.app'), zip]);
+      run('/usr/bin/ditto', ['-c', '-k', '--keepParent', staged.app, zip]);
       const zipSha256 = run('shasum', ['-a', '256', zip], { encoding: 'utf8' }).split(' ')[0];
       fs.symlinkSync('/Applications', path.join(volume, 'Applications'));
       const name = files.dmg;
@@ -252,6 +261,7 @@ try {
         path.join(release, 'source.json'),
         JSON.stringify({
           commit: clean ? commit : null,
+          inputs: clean ? staged.inputs : undefined,
           platform: files.platform,
           applicationPayloadDigest: receipt.applicationPayloadDigest,
           publicKey,

@@ -15,7 +15,8 @@ export function effectiveModel(model:ModelOffering,preference:ModelPreference|un
   const reported=modelContextLimit(model);
   const requested=preference?.contextWindow;
   return {...model,enabled:preference?.enabled??false,reportedContextWindow:reported,defaultContextWindow:model.contextWindow,
-    contextWindowOverride:requested,contextWindow:requested===undefined?model.contextWindow:Math.min(requested,reported??requested)};
+    contextWindowOverride:requested,contextWindow:requested===undefined?model.contextWindow:Math.min(requested,reported??requested),
+    ...(preference?.preferredExecutor?{preferredExecutor:preference.preferredExecutor}:{})};
 }
 export function selectedOffering(model:ModelOffering,tierId?:string):ModelOffering {
   const id=tierId??model.defaultServiceTier;

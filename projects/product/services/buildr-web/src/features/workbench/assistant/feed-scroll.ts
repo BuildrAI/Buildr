@@ -29,14 +29,14 @@ export function atFeedBottom(view: HTMLElement) {
   return view.scrollHeight - view.clientHeight - view.scrollTop <= 1;
 }
 
-export function trackFeedScroll(view: HTMLElement, position: FeedPosition, exactBottom = false) {
+export function trackFeedScroll(view: HTMLElement, position: FeedPosition) {
   const top = view.scrollTop;
   const up = top < position.top;
   const gap = view.scrollHeight - view.clientHeight - top;
   // A queued scroll (including native scroll anchoring) can arrive after the
   // content grew but before ResizeObserver. A larger gap alone isn't a scroll up.
   if (up && gap > 1) position.following = false;
-  if (top > position.top && (exactBottom ? atFeedBottom(view) : gap < 80)) position.following = true;
+  if (top > position.top && atFeedBottom(view)) position.following = true;
   position.top = top;
   return up;
 }

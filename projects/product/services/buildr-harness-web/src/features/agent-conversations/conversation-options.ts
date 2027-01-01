@@ -35,11 +35,11 @@ export function catalogModelCompatibility(connection:CompatibilityTarget,item:Co
   return {compatible:true};
 }
 
-export function modelHarnesses(connections:ConnectionView[], model:CompatibilityModel & Pick<CatalogModel,'available'|'enabled'> & {modelId?:string}) {
+export function modelHarnesses(connections:ConnectionView[], model:CompatibilityModel & Pick<CatalogModel,'available'|'enabled'> & {modelId?:string;preferredExecutor?:string}) {
   if(!model.available||model.enabled===false)return [];
   return modelRoutes(model,connections.filter(c=>c.enabled&&c.configPath&&c.capabilities?.text!==false&&c.sendGate?.state!=='paused'&&
     (model.sharing?.kind!=='executor-exclusive'||model.sharing.executors.includes(c.id))&&
-    catalogModelCompatibility(c,model).compatible));
+    catalogModelCompatibility(c,model).compatible),model.preferredExecutor);
 }
 
 export function magpieModelLabel(label:string):string { return label.endsWith(' · Magpie')?label:label+' · Magpie'; }

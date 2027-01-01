@@ -6,18 +6,18 @@ export function operationLedger(suffix: string) {
   return ledgers.get(key)!;
 }
 
-export function discussionKey(action: 'ask' | 'handoff', task: string) {
+export function discussionKey(action: 'ask' | 'handoff' | 'archive', task: string) {
   return `${action}:${task}`;
 }
 
 // Distinguish independent new discussions without retaining the question or file names.
-export async function openKey(scope: string, text: string, files: {id:string}[]) {
-  const input = JSON.stringify([scope, text.trim(), files.map(f => f.id)]);
+export async function openKey(scope: string, text: string, files: {id:string}[], replyTo?: string) {
+  const input = JSON.stringify([scope, text.trim(), files.map(f => f.id), ...(replyTo ? [replyTo] : [])]);
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
   return 'open:' + btoa(String.fromCharCode(...new Uint8Array(bytes)));
 }
 
-type Receipt = {id: string; confirmed: boolean; registered?: boolean};
+export type Receipt = {id: string; confirmed: boolean; registered?: boolean; fenced?: boolean};
 const labels = { control: '任务控制', restore: '恢复', discard: '丢弃', discussion: '讨论' };
 type Route = keyof typeof labels;
 export const bannerMs = 30_000;
@@ -57,6 +57,7 @@ export function createLedger(key: string) {
   }
   function publish() {
     try {
+      if (retiredLedgers.has(key)) return;
       sessionStorage.setItem(key, JSON.stringify([...pending.keys()]));
       sessionStorage.setItem(key + ':targets', JSON.stringify(Object.fromEntries(pending)));
       sessionStorage.setItem(key + ':notices', JSON.stringify(Object.fromEntries(details)));
@@ -90,12 +91,15 @@ export function createLedger(key: string) {
       return true;
     },
     settle,
-    async reconcile(signal: AbortSignal, read: (id: string, signal: AbortSignal) => Promise<Receipt>) {
+    async reconcile(signal: AbortSignal, read: (id: string, signal: AbortSignal, handoff: boolean) => Promise<Receipt>) {
       await Promise.all([...pending.keys()].map(async id => {
         if (sending.has(id) || signal.aborted) return;
         const bounded = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
-        const receipt = await read(id, bounded).catch(() => undefined);
-        if (signal.aborted || !pending.has(id)) return;
+        const handoff = pending.get(id)?.startsWith('handoff:') === true;
+        const receipt = await read(id, bounded, handoff).catch(() => undefined);
+        if (bounded.aborted || !pending.has(id)) return;
+        if (handoff && receipt?.id === id && receipt.confirmed === false &&
+            receipt.registered === false && receipt.fenced === true) return settle(id, true);
         if (receipt?.id === id && receipt.confirmed === true) return settle(id, true);
         const item = details.get(id)!;
         const registered = receipt?.id === id && receipt.confirmed === false ? receipt.registered : undefined;
@@ -106,4 +110,11 @@ export function createLedger(key: string) {
       }));
     },
   };
+}
+
+const retiredLedgers = new Set<string>();
+export function forgetOperations(suffix:string) {
+  const key = 'buildr.assistant.operations.v1'+suffix;
+  retiredLedgers.add(key);
+  ledgers.delete(key);
 }

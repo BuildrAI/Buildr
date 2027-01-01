@@ -49,7 +49,11 @@ export function reanchorProtectedRuntimeInodes(dataRoot: string, keep?: AgentRun
   const pending = pendingRuntime(dataRoot);
   if (pending?.directory) directories.add(pending.directory);
   for (const record of readProcessInstances(dataRoot)) {
-    if (live(record.identity.pid) && record.identity.runtime.directory) directories.add(record.identity.runtime.directory);
+    if (live(record.identity.pid) && record.identity.runtime.directory) {
+      directories.add(record.identity.runtime.directory);
+      if (record.loadedDigest && /^[a-f0-9]{64}$/.test(record.loadedDigest))
+        directories.add(path.join(controlRoot(dataRoot),'runtimes',record.loadedDigest));
+    }
   }
   for (const directory of directories) {
     if (!safeStoragePath(agentRoot, directory)) continue;
@@ -62,7 +66,7 @@ export function runtimeUnreferenced(dataRoot: string, directory: string, keep?: 
   const digest = path.basename(directory);
   if (keep?.digest === digest || currentRuntime(dataRoot)?.digest === digest) return false;
   if (pendingRuntime(dataRoot)?.digest === digest) return false;
-  return !readProcessInstances(dataRoot).some(record => record.identity.runtime.digest === digest && live(record.identity.pid));
+  return !readProcessInstances(dataRoot).some(record => (record.identity.runtime.digest === digest || record.loadedDigest === digest) && live(record.identity.pid));
 }
 
 /** Disk inventory complements receipts: a dead PID is never the sole deletion proof. */
@@ -75,7 +79,10 @@ export function retainedRuntimeCandidates(dataRoot: string, use: StorageUse, kee
   const current = currentRuntime(dataRoot); if (current) protectedDigests.add(current.digest);
   const pending = pendingRuntime(dataRoot);
   if (pending) protectedDigests.add(pending.digest);
-  for (const record of records) if (live(record.identity.pid)) protectedDigests.add(record.identity.runtime.digest);
+  for (const record of records) if (live(record.identity.pid)) {
+    protectedDigests.add(record.identity.runtime.digest);
+    if (record.loadedDigest) protectedDigests.add(record.loadedDigest);
+  }
   const confirmed = new Set(records.filter(record => confirmedStop(dataRoot,record)).map(record => record.identity.runtime.digest));
   const directories = fs.readdirSync(units).filter(name => /^[a-f0-9]{64}$/.test(name) && (!confirmedOnly || confirmed.has(name)));
   const items = directories.map(digest => {

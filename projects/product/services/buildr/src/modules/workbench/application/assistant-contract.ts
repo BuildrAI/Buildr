@@ -1,6 +1,6 @@
-import { generationPolicy } from '@buildr-ai/buildr-harness';
+import { generationPolicy, generationInputBytes as modelBudget } from '@buildr-ai/buildr-harness';
 import { requestGeneration } from '../domain/assistant-answer.ts';
-import type { assistantWindows } from './assistant-window.ts';
+import { type assistantWindows, publicBubble } from './assistant-window.ts';
 import { createHash } from 'node:crypto';
 import type { AgentOperations, CatalogModel } from '@buildr-ai/buildr-harness';
 import type { createDevelopmentWorkbench } from './development-workbench.ts';
@@ -11,6 +11,7 @@ import { workTaskId } from './development-workbench.ts';
 export type Goals = ReturnType<typeof createDevelopmentWorkbench>;
 export const activityPriority = ['answer', 'thinking', 'decision', 'report', 'check'] as const;
 export type AssistantPort = {
+  plans?: import('./plan-chat.ts').PlanChat;
   activity?: (phase: typeof activityPriority[number]) => () => void;
   windows?: ReturnType<typeof assistantWindows>;
   catalog(): Promise<{ models: CatalogModel[] }>;
@@ -20,16 +21,24 @@ export type AssistantPort = {
   lifetime?: AbortSignal;
   reusedTurn?: () => boolean;
   draining?: () => boolean;
+  turnSignal?: (run: string, timeoutMs: number) => AbortSignal;
   onSubmit?: (run: string, claim: () => void) => void;
   subscribe?: AgentOperations['conversations']['subscribe'];
   instance?: string;
+  sessionDirectory?: readonly string[];
+  workspaceDirectory?: Record<string, {name: string; description?: string} | null>;
+  currentScopes?: () => string[];
   onSteerSupport?: (available:boolean, budget:number) => void;
-  onDecision?: (batch: Event[]) => void;
+  onBatch?: (batch: Event[] | undefined) => void;
+  onAudit?: (active: boolean) => void;
   onReview?: (current: () => boolean, scope?: string) => void;
   onJoin?: (lease: {claim():void; release():void}) => void;
   conversations: Pick<
     AgentOperations['conversations'],
     | 'update'
+    | 'titlesWithin'
+    | 'searchWithin'
+    | 'retireAssistant'
     | 'readDraft'
     | 'startDraft'
     | 'lookupDraft'
@@ -183,19 +192,24 @@ export function incoming(raw: Incoming, v2 = false): Input {
     ...(mode !== 'chat' && (!automatic || raw.executor) ? { executor: selection(raw.executor!, true) } : {}),
   };
 }
-export function modelBudget(model: CatalogModel) {
-  // Conservative byte allowance, reserving output and protocol space.
-  return Math.min(
-    96000,
-    Math.max(0, (model.contextWindow ?? 64000) - Math.min(4096, model.maxOutputTokens ?? 4096) - 1024),
+export { modelBudget };
+export function directoryBytes(port: AssistantPort) {
+  const directory = port.workspaceDirectory;
+  if (!directory) return 0;
+  const ready = Object.fromEntries(Object.entries(directory).flatMap(([id,item])=>item ? [[id,item.name]] : []));
+  return Buffer.byteLength(JSON.stringify([directory,ready])) + 512;
+}
+
+export function requirePromptSpace(available: number, required: number) {
+  if (required > available) throw Object.assign(
+    new Error(`当前消息、必要资料和提示词超出 Buildr 本地输入预算（需要 ${required} 字节，可用 ${available} 字节），未发送给模型。请减少资料或选择更大窗口。`),
+    { code: 'development_workbench_prompt_budget', status: 409 },
   );
 }
-// Reserves space for semantic rules, plan schema, and resource-loaded closeout rules.
-export const promptReserve = 7680;
 export function chatIssue(model: CatalogModel, connection?: string) {
   const reason = generationPolicy(model).issue(connection);
   if (reason) return reason;
-  if (modelBudget(model) < promptReserve + 256)
+  if (modelBudget(model) < 256)
     return `当前窗口只有 ${model.contextWindow} tokens，连短消息也发不出。请另选模型，或在账号设置核对窗口大小（500K 是 50 万）。`;
 }
 export function choice(models: CatalogModel[], pick: Selection, chat = false) {
@@ -231,6 +245,36 @@ export function choice(models: CatalogModel[], pick: Selection, chat = false) {
     );
   return selected;
 }
+// Older selections and scheduled checks store a model and account only.
+// Resolve a native route only if that exact provider has one eligible owner.
+export async function assistantRoute(port: AssistantPort, model: CatalogModel, pick: Selection, images: boolean, session: boolean) {
+  const connections = pick.connection || session ? (await port.connections.list()).connections : [];
+  const policy = generationPolicy(model, connections);
+  const options = {images, session};
+  let connection = pick.connection;
+  if (session && !connection) {
+    const native = policy.routes.filter(c => policy.resolve(c.id,options).mode === 'restricted');
+    if (native.length === 1) connection = native[0]!.id;
+  }
+  const route = policy.resolve(connection, options);
+  if (port.instance && route.mode === 'tool-free') return {connection, ...route, mode:'unavailable' as const,
+    reason: images ? '当前组合不支持常驻会话图片，请更换模型或 Harness。' : '工作助手需要支持常驻原生会话的模型和 Harness，请重新选择。'};
+  return {connection, ...route};
+}
+
+// Persist only bounded categories. Provider messages may contain private data.
+export function generationFailure(error: {code?:string; name?:string; status?:number; staleReview?:boolean}) {
+  if (error.staleReview) return 'staleReview';
+  if (error.code === 'model_rate_limited' || error.status === 429) return 'limited';
+  if (error.name === 'TimeoutError' || error.code === 'agent_session_timeout' || error.code === 'agent_session_timeout_ended') return 'timeout';
+  if (error.name === 'AbortError' || error.code === 'agent_session_aborted') return 'cancelled';
+  if (error.name === 'Handoff' || error.code === 'agent_process_switching') return 'handoff';
+  if (error.code === 'agent_operation_result_unknown' || error.code === 'agent_session_unconfirmed') return 'unconfirmed';
+  if (error.code === 'agent_session_busy') return 'busy';
+  if (error.status === 409) return 'conflict';
+  return error.code === 'development_workbench_assistant_invalid' ? 'invalid' : 'other';
+}
+
 export async function generate(
   port: AssistantPort,
   model: CatalogModel,
@@ -240,57 +284,106 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { lookup?:boolean; keepWarm?:boolean; visibility: string; incremental: boolean; receipt?: { goal: string; task: string } },
+  thread?: { consumed?: Event[]; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; remaining?:number; fullEvidence?: boolean; lookup?:boolean; append?: number; checkpointId?:string; previousCheckpoint?:string; incremental: boolean; receipt?: { goal: string; task: string; run?:string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
     '推理强度已不可用，请重新选择。', 409);
-  const connections = pick.connection ? (await port.connections.list()).connections : [];
-  const route = generationPolicy(model, connections).resolve(pick.connection, {
-    images: !!imageDataUrls?.length, session: !!port.instance && role !== 'check',
-  });
+  const route = await assistantRoute(port, model, pick, !!imageDataUrls?.length, !!port.instance && role !== 'check');
   requireThat(!route.reason, route.reason ?? '', 409);
-  port.onSteerSupport?.(route.steer, modelBudget(model));
+  port.onSteerSupport?.(route.steer && !thread?.lookup && !imageDataUrls?.length, modelBudget(model));
   const prompt = typeof compose === 'string' ? compose : compose(route.mode === 'restricted');
   const runId = crypto.randomUUID();
-  requireThat(Buffer.byteLength(prompt) <= modelBudget(model), '主聊上下文超出模型容量，未派发。', 409);
-  const key = channel
+  const recovery = thread?.incremental && thread.recovery;
+  const stamp = (id: string) => createHash('sha256').update(id).digest('hex');
+  const checkpoint = thread?.checkpointId ?? (recovery && JSON.stringify(recovery.current.map(item => item.id)));
+  const start = prompt.indexOf('\n\n{"recent":[');
+  const replay = checkpoint ? {
+    current: stamp(checkpoint),
+    ...(thread?.previousCheckpoint && {previous:stamp(thread.previousCheckpoint)}),
+    // Current inputs are already present in the live tail. Only acknowledge
+    // their exact public form after this turn succeeds on this native thread.
+    consumed: thread?.consumed?.map(event => createHash('sha256')
+      .update(JSON.stringify({recent:[publicBubble(event)]}), 'utf16le').digest('hex')),
+    ...(thread?.append && {append:thread.append, repeatImages:thread.lookup}),
+    ...(recovery && !thread?.append && start >= 0 && {historyStart: start+2}),
+  } : undefined;
+  const directory = route.mode === 'restricted' ? port.workspaceDirectory : undefined;
+  // Bound cold recovery as well as warm turns. Only the native owner knows
+  // whether a checkpoint survived a restart, failed turn or compaction.
+  requirePromptSpace(modelBudget(model), Buffer.byteLength(prompt) +
+    directoryBytes(port));
+  const cacheChannel = directory ? metric : channel;
+  const key = cacheChannel
     ? createHash('sha256')
-        .update(JSON.stringify([pick, role, channel]))
+        .update(JSON.stringify([pick, role, cacheChannel]))
         .digest('hex')
         .slice(0, 32)
     : undefined;
-  let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = {};
+  const resident = !!port.instance && route.mode === 'restricted';
+  let usage: Parameters<ReturnType<typeof assistantWindows>['record']>[1] = resident ? { sessionCache: null } : {};
   const started = performance.now();
+  // A historical whole-goal review is a single bounded, tool-free turn.
+  // Keep ordinary chat, routing and receipt turns on their original deadline.
+  const extendedDecision = role === 'decision' && metric === 'check' && !!thread?.receipt && thread.recheck === true;
+  const timeoutMs = extendedDecision ? 240_000 : 90_000;
+  // Let the restricted turn report its terminal interrupt before the
+  // transport deadline. A client-side abort alone proves no such thing.
+  const boundedMs = Math.min(thread?.remaining ?? Infinity,timeoutMs + (resident && thread?.receipt && metric === 'check' ? 5000 : 0));
+  const deadline = port.turnSignal?.(runId, boundedMs) ?? AbortSignal.timeout(boundedMs);
+  // A directory is mutable input, never a native thread or cache identity.
+  const visibility = stamp('assistant-session-v2:' + metric);
+  const measure = (failure?: typeof usage.failure) => {
+    if (port.reusedTurn?.()) return;
+    port.windows?.record(metric, {
+      ...(failure ? {} : usage), failure, model: model.modelId, tier: pick.serviceTier ?? model.defaultServiceTier,
+      mode: resident ? 'resident' : 'direct',
+      ...(thread?.receipt && { goal:thread.receipt.goal, task:thread.receipt.task, run:thread.receipt.run }),
+      lookup: !!thread?.append, image: !!imageDataUrls?.length,
+      timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) },
+    }, resident ? {
+      account: JSON.stringify([model.accountId, model.accountIdentity]),
+      selection: JSON.stringify([route.connection, model.modelId, pick.serviceTier ?? model.defaultServiceTier, reasoningEffort]),
+    } : undefined);
+  };
   const text = await requestGeneration(port, {
     ...(port.instance && route.mode === 'restricted'
       ? { restricted: {
           instance: port.instance, role: role === 'answer' ? 'answer' as const : 'decision' as const,
-          // A full snapshot still needs an explicit visibility boundary.
-          // Unscoped explanations cannot inherit another goal's history.
-          visibility: createHash('sha256').update(thread?.visibility ?? channel ?? runId).digest('hex'),
-          ...(thread?.keepWarm ? {keepWarm:true} : {}),
-          ...(thread?.incremental ? { stablePrefix: prompt.lastIndexOf('\n\n') + 2 } : {}),
+          visibility,
+          ...(extendedDecision && {extendedDecision: true}),
+          keepWarm: true,
+          replay: { ...(replay ?? {current: stamp(runId)}), directory, evidence:!!thread?.receipt, ...(thread?.receipt && {goalKey:stamp(thread.receipt.goal)}), ...(thread?.fullEvidence && {fullEvidence:true}) },
+          // A self-contained receipt routing/confirmation turn carries no
+          // reusable policy and must not displace the last planning header.
+          ...(thread?.incremental ? { stablePrefix: (thread.append || (metric !== 'check' && thread.receipt)
+            ? 0 : prompt.lastIndexOf('\n\n') + 2) } : {}),
         } } : {}),
     onUsage: (value) => {
-      // Temporary visibility scopes and review threads never replace the main session.
       const { sessionCache, ...diagnostics } = value;
-      usage = thread?.keepWarm ? { ...diagnostics, sessionCache: sessionCache ?? null } : diagnostics;
+      usage = resident ? { ...diagnostics, sessionCache: sessionCache ?? null } : diagnostics;
     },
     accountId: model.accountId,
     expectedIdentity: pick.identity,
     modelId: model.modelId,
-    agentId: pick.connection ?? 'buildr-assistant',
-    ...(pick.connection ? {harnessId: pick.connection} : {}),
+    agentId: route.connection ?? 'buildr-assistant',
+    ...(route.connection ? {harnessId: route.connection} : {}),
     conversationId: `assistant:${role}:${runId}`,
     ...(key ? { promptCacheKey: key } : {}),
     runId,
     serviceTier: pick.serviceTier,
     reasoningEffort,
-    signal: AbortSignal.timeout(90000),
+    signal: deadline,
     ...(imageDataUrls?.length ? { imageDataUrls } : {}),
     prompt,
-  }, port.instance && role === 'decision' && metric === 'check' ? thread?.receipt : undefined, !!port.instance && role==='decision' && thread?.lookup===true);
-  if (!port.reusedTurn?.()) port.windows?.record(metric, { ...usage, timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) } });
+  }, port.instance && role === 'decision' ? thread?.receipt : undefined, !!port.instance && role==='decision' && thread?.lookup===true).catch(error => {
+    if (deadline.aborted && deadline.reason?.name === 'TimeoutError' && thread?.receipt) {
+      measure('timeout');
+      throw Object.assign(new Error('复核请求已超时，生成结果尚未确认。'), {code:'agent_session_timeout'});
+    }
+    measure(generationFailure(error ?? {}));
+    throw error;
+  });
+  measure();
   return text;
 }

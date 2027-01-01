@@ -1,4 +1,3 @@
-import { createHash, randomUUID } from 'node:crypto';
 import { requireThat, type AssistantPort } from './assistant-contract.ts';
 import type { openRestrictedSession } from '@buildr-ai/buildr-harness';
 
@@ -9,6 +8,7 @@ export type ReceiptTurn = {
   budget: number;
   scope?: string;
   canSteer: boolean;
+  onStart: (notify: () => void) => void;
   join?: Parameters<NonNullable<AssistantPort['onJoin']>>[0];
 } & ReturnType<typeof Promise.withResolvers<string>>;
 
@@ -26,21 +26,25 @@ function route(item: ReceiptTurn) {
   ]);
 }
 
-// A second whole-goal receipt can share a turn only within the same authorized
-// workspace. Keep its materials out of future single-goal contexts.
+// Start counting on actual admission. An account queue does not use up
+// the opportunity to steer, and a completed turn never waits for the timer.
+export function steerWindow(item: ReceiptTurn, append: () => Promise<void>, failed: () => void) {
+  let timer: NodeJS.Timeout | undefined;
+  let pending = Promise.resolve();
+  item.onStart(() => {
+    timer = setTimeout(() => { pending = append().catch(failed); }, 5000);
+  });
+  return () => {
+    clearTimeout(timer);
+    return pending;
+  };
+}
+
+// Only a single compatible addition. Mixed turns stay in the same authorized
+// review session. Each result must still be bound to its own goal.
 export function receiptBatches(session: ReturnType<typeof openRestrictedSession>) {
-  // A mixed turn cannot be resumed by a future single-goal request, even
-  // after the Web host restarts while the native process remains alive.
-  const rotations = new Map<string, string>();
-  const epoch = randomUUID();
   return async (first: ReceiptTurn, queue: ReceiptTurn[]) => {
     const input = first.request;
-    const original = input.restricted!.visibility!;
-    const visibility = createHash('sha256')
-      .update(epoch + original + (rotations.get(original) ?? ''))
-      .digest('hex');
-    const request = { ...input, restricted: { ...input.restricted!, visibility } };
-    let pending = Promise.resolve();
     let joined: ReceiptTurn | undefined;
     let failed = false;
     const append = async () => {
@@ -48,6 +52,8 @@ export function receiptBatches(session: ReturnType<typeof openRestrictedSession>
       if (
         !other?.join ||
         !other.request.restricted ||
+        other.request.restricted.visibility !== input.restricted?.visibility ||
+        other.request.signal.aborted ||
         !other.canSteer ||
         route(first) !== route(other) ||
         !first.review?.() ||
@@ -61,7 +67,6 @@ export function receiptBatches(session: ReturnType<typeof openRestrictedSession>
       if (Buffer.byteLength(input.prompt) + Buffer.byteLength(prompt) > Math.min(first.budget, other.budget)) return;
       other.join.claim();
       joined = queue.shift();
-      rotations.set(original, createHash('sha256').update(randomUUID()).digest('hex'));
       const status = await session.steerTurn(input.runId, other.request.runId, prompt);
       if (status === 'not-active') {
         other.join.release();
@@ -69,18 +74,13 @@ export function receiptBatches(session: ReturnType<typeof openRestrictedSession>
         joined = undefined;
       }
     };
-    const timer = setTimeout(() => {
-      pending = append().catch(() => {
-        failed = !!joined;
-      });
-    }, 2000);
+    const close = steerWindow(first, append, () => { failed = !!joined; });
     let raw: string;
     try {
       try {
-        raw = await session.startTurn(first.start, request);
+        raw = await session.startTurn(first.start, input);
       } finally {
-        clearTimeout(timer);
-        await pending;
+        await close();
       }
       requireThat(!failed, '追加结果未确认，未派发。', 409);
       if (!joined) return raw;
