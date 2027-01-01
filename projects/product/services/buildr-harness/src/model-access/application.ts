@@ -44,6 +44,7 @@ const selectionModels = (models: ModelOffering[]) => models.map(model => ({
   enabled: model.enabled, kind: model.kind, family: model.family,
   upstreamProvider: model.upstreamProvider, upstreamProviderLabel: model.upstreamProviderLabel,
   defaultReasoningEffort: model.defaultReasoningEffort,
+  preferredExecutor: model.preferredExecutor,
   reasoningEfforts: selectionEfforts(model.reasoningEfforts), defaultServiceTier: model.defaultServiceTier,
   serviceTiers: selectionTiers(model.serviceTiers),
 })).sort(byId);
@@ -594,8 +595,19 @@ export class ModelAccessApplication {
   }
   defaults(): ModelDefaultsView {
     if (this.storageError) throw this.storageError;
+    let defaultModel: ModelDefaultPreference | null = null;
+    if (this.defaultModel) {
+      defaultModel = structuredClone(this.defaultModel);
+      if (!defaultModel.executorOverride) {
+        const modelPref = this.preferences.get(defaultModel.modelAccountId)?.[defaultModel.model]?.preferredExecutor;
+        const providerPref = this.executorPreferences.get(defaultModel.modelAccountId);
+        const livePref = modelPref ?? providerPref;
+        if (livePref) defaultModel.connectionId = livePref;
+        else delete defaultModel.connectionId;
+      }
+    }
     return {
-      defaultModel: this.defaultModel ? structuredClone(this.defaultModel) : null,
+      defaultModel,
       executorPreferences: Object.fromEntries(this.executorPreferences),
     };
   }
@@ -625,31 +637,32 @@ export class ModelAccessApplication {
     catch (error) { this.defaultModel = previous; throw error; }
     return this.defaults();
   }
+  private validateExecutorCompatibility(row: ModelAccountView, connectionId: string): void {
+    const provider = this.providers.get(row.provider);
+    if (typeof connectionId !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(connectionId)) {
+      throw new ModelAccessError('model_executor_invalid', '执行器标识无效。', 400);
+    }
+    if (provider?.sharing?.kind === 'executor-exclusive' && !provider.sharing.executors.includes(connectionId)) {
+      throw new ModelAccessError('agent_model_source_unsupported', provider.sharing.reason || '该供应商仅支持固定执行器。', 409);
+    }
+    const executors = this.executorDescriptors();
+    const target = executors.find(item => item.id === connectionId);
+    if (executors.length && !target) {
+      throw new ModelAccessError('model_executor_invalid', '未找到指定的执行器。', 404);
+    }
+    if (target) {
+      const compat = sourceCompatibility(target, { provider: row.provider, sharing: provider?.sharing, inference: provider?.inference });
+      if (!compat.compatible) {
+        throw new ModelAccessError(compat.reasonCode ?? 'agent_model_source_unsupported', compat.reason ?? '所选执行器与该供应商不兼容。', 409);
+      }
+    }
+  }
   async setExecutorPreference(id: string, input: { expectedRevision: string; connectionId: string | null }): Promise<ModelAccountView> {
     await this.ready;
     if (this.closed || this.metadataReadOnly) throw new ModelAccessError('model_access_closed', '供应商执行器偏好未能保存。', 503);
     const row = this.current(id);
     conflict(row.revision, input.expectedRevision);
-    const provider = this.providers.get(row.provider);
-    if (input.connectionId !== null) {
-      if (typeof input.connectionId !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(input.connectionId)) {
-        throw new ModelAccessError('model_executor_invalid', '执行器标识无效。', 400);
-      }
-      if (provider?.sharing?.kind === 'executor-exclusive' && !provider.sharing.executors.includes(input.connectionId)) {
-        throw new ModelAccessError('agent_model_source_unsupported', provider.sharing.reason || '该供应商仅支持固定执行器。', 409);
-      }
-      const executors = this.executorDescriptors();
-      const target = executors.find(item => item.id === input.connectionId);
-      if (executors.length && !target) {
-        throw new ModelAccessError('model_executor_invalid', '未找到指定的执行器。', 404);
-      }
-      if (target) {
-        const compat = sourceCompatibility(target, { provider: row.provider, sharing: provider?.sharing, inference: provider?.inference });
-        if (!compat.compatible) {
-          throw new ModelAccessError(compat.reasonCode ?? 'agent_model_source_unsupported', compat.reason ?? '所选执行器与该供应商不兼容。', 409);
-        }
-      }
-    }
+    if (input.connectionId !== null) this.validateExecutorCompatibility(row, input.connectionId);
     const previousPref = this.executorPreferences.get(id);
     const previousRevision = row.revision;
     if (input.connectionId === null) this.executorPreferences.delete(id);
@@ -944,6 +957,10 @@ export class ModelAccessApplication {
         if(value===null)delete preference.contextWindow;
         else {if(!Number.isSafeInteger(value)||value<1||value>10000000||limit!=null&&value>limit)throw new ModelAccessError('model_context_invalid','上下文必须为正整数，且不能超过可配置上限。',400);preference.contextWindow=value;}
       }
+      if(update.preferredExecutor!==undefined){
+        if(update.preferredExecutor===null)delete preference.preferredExecutor;
+        else {this.validateExecutorCompatibility(row,update.preferredExecutor);preference.preferredExecutor=update.preferredExecutor;}
+      }
       Object.defineProperty(next,model.id,{value:preference,enumerable:true,writable:true,configurable:true});
     }
     const previous=this.preferences.get(id),revision=row.revision,sourceEnabled=row.sourceEnabled;this.preferences.set(id,next);
@@ -973,7 +990,9 @@ export class ModelAccessApplication {
           ...(row.inference ? { inference: row.inference } : {}),
           ...(row.presentation ? { presentation: structuredClone(row.presentation) } : {}),
           ...(row.executorCompatibility ? { executorCompatibility: structuredClone(row.executorCompatibility) } : {}),
-          ...(row.preferredExecutor ? { preferredExecutor: row.preferredExecutor } : {}),
+          ...((model.preferredExecutor ?? row.preferredExecutor) ? { preferredExecutor: model.preferredExecutor ?? row.preferredExecutor } : {}),
+          ...(model.preferredExecutor ? { modelPreferredExecutor: model.preferredExecutor } : {}),
+          ...(row.preferredExecutor ? { providerPreferredExecutor: row.preferredExecutor } : {}),
         });
       }
     }

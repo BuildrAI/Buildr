@@ -170,16 +170,48 @@ export function saveModelDefault(value: SharedModelDefaultPreference | null): bo
   return true;
  } catch { return false; }
 }
+export type ExecutorSourceKind = 'fixed' | 'model' | 'provider' | 'auto';
 export function modelDefaults(connections:ConnectionView[],catalog:CatalogModel[]){
  return catalog.flatMap(item=>{
-  const routes=modelHarnesses(connections,item);
-  const preferred = (item as CatalogModel & { preferredExecutor?: string }).preferredExecutor;
-  const preferredRoute = preferred ? routes.find(route => route.id === preferred) : undefined;
-  const route = preferredRoute ?? routes[0];
-  if(!route||!item.accountIdentity)return [];
+  const ext=item as CatalogModel & {preferredExecutor?:string;modelPreferredExecutor?:string;providerPreferredExecutor?:string};
+  const modelPref=ext.modelPreferredExecutor;
+  const providerPref=ext.providerPreferredExecutor??(!modelPref?ext.preferredExecutor:undefined);
+  const routes=modelHarnesses(connections,{...item,preferredExecutor:modelPref??providerPref});
+  if(!routes.length||!item.accountIdentity)return [];
+  const isFixed=item.sharing?.kind==='executor-exclusive'||item.provider==='native-antigravity'||item.provider==='antigravity';
+  const modelRoute=modelPref?routes.find(route=>route.id===modelPref):undefined;
+  const providerRoute=providerPref?routes.find(route=>route.id===providerPref):undefined;
+  const route=isFixed?routes[0]:(modelRoute??providerRoute??routes[0]);
+  const executorSource:ExecutorSourceKind=isFixed?'fixed':modelRoute?'model':providerRoute?'provider':'auto';
   const value:SharedModelDefaultPreference={version:1,connectionId:route.id,modelAccountId:item.accountId,
    modelAccountIdentity:item.accountIdentity,model:item.modelId,serviceTier:item.defaultServiceTier};
   const recommended=route.models.some(model=>model.id===item.modelId&&model.isDefault);
-  return [{value,recommended,routes,preferredExecutor:preferred,label:item.modelId+' · '+catalogSourceName(item)}];
+  return [{value,recommended,routes,preferredExecutor:modelPref??providerPref,modelPreferredExecutor:modelPref,providerPreferredExecutor:providerPref,executorSource,label:item.modelId+' · '+catalogSourceName(item)}];
  }).sort((a,b)=>Number(b.recommended)-Number(a.recommended));
+}
+/**
+ * Resolve the live global default model and its effective executor following:
+ * explicit global override (legacy) -> per-model override -> supplier default -> auto recommended.
+ * Ensures changing a supplier or model executor immediately updates non-overridden global defaults.
+ */
+export function resolveSharedDefaultChoice(
+ sharedDefault:SharedModelDefaultPreference|null,
+ connections:ConnectionView[],
+ catalog:CatalogModel[],
+):ConversationChoice|undefined{
+ if(!sharedDefault)return;
+ const entry=modelDefaults(connections,catalog).find(d=>
+  d.value.model===sharedDefault.model&&
+  d.value.modelAccountId===sharedDefault.modelAccountId&&
+  d.value.modelAccountIdentity===sharedDefault.modelAccountIdentity);
+ if(!entry)return {connectionId:sharedDefault.connectionId};
+ const targetConnectionId=sharedDefault.executorOverride&&sharedDefault.connectionId&&entry.routes.some(r=>r.id===sharedDefault.connectionId)
+  ?sharedDefault.connectionId
+  :entry.value.connectionId;
+ return preferredConversationChoice(
+  {version:1,agent:{connectionId:targetConnectionId}},
+  {...sharedDefault,connectionId:targetConnectionId},
+  connections,
+  catalog,
+ );
 }

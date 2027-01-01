@@ -69,7 +69,7 @@ import { ConversationSubagentOverview, ConversationTurnSubagents } from './Conve
 import { ConversationSubagentPane, SubagentDispatchCard } from './ConversationSubagents.tsx';
 import { conversationSubagents, subagentWaitingLabel } from './conversation-subagents.ts';
 import { ConversationProcessBlock } from './ConversationProcessBlock.tsx';
-import {modelDefaults,readModelDefault,saveModelDefault,modelPreferenceFromChoice,preferredConversationChoice,readConversationModelPreference,readConversationModulePreference,rememberConversationAgent,rememberConversationPermission,rememberedConversationPermission,writeConversationModelPreference,writeConversationModulePreference} from './conversation-preferences.ts';
+import {modelDefaults,readModelDefault,saveModelDefault,resolveSharedDefaultChoice,modelPreferenceFromChoice,preferredConversationChoice,readConversationModelPreference,readConversationModulePreference,rememberConversationAgent,rememberConversationPermission,rememberedConversationPermission,writeConversationModelPreference,writeConversationModulePreference} from './conversation-preferences.ts';
 import {isQuietAutomaticContinuation,conversationSystemNoticeText,visibleConversationEntries,conversationModelWarning,conversationActionError,conversationHandoffReceipt,conversationNativeSessionDiagnostic,conversationNativeSessionIssue,conversationNativeSessionSummary,latestVisibleConversationMessage} from './conversation-notices.ts';
 import { findSeenFallbackTarget, isConversationViewVisible, seenAttemptKey } from './seen-activity-refresh.ts';
 import { revealConversationAnswer } from './conversation-reading.ts';
@@ -210,11 +210,10 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     if(context.scope&&!chat?.childOf)return;
     if(sharedDefault&&page){
       if(!context.connectionsReady||!context.modelCatalogReady)return;
-      if(!defaults.some(d=>d.value.model===sharedDefault.model&&d.value.modelAccountId===sharedDefault.modelAccountId&&d.value.modelAccountIdentity===sharedDefault.modelAccountIdentity&&d.routes.some(r=>r.id===sharedDefault.connectionId)))return {connectionId:sharedDefault.connectionId};
-      return preferredConversationChoice({version:1,agent:{connectionId:sharedDefault.connectionId}},sharedDefault,context.connections,context.modelCatalog);
+      return resolveSharedDefaultChoice(sharedDefault,context.connections,context.modelCatalog);
     }
     return preferredConversationChoice(modulePreference,modelPreference,context.connections,context.modelCatalog);
-  },[context.scope,chat?.childOf,modulePreference,modelPreference,context.connections,context.modelCatalog,context.connectionsReady,context.modelCatalogReady,sharedDefault,defaults,!!page]);
+  },[context.scope,chat?.childOf,modulePreference,modelPreference,context.connections,context.modelCatalog,context.connectionsReady,context.modelCatalogReady,sharedDefault,!!page]);
   const seededChoice=choices[choiceKey];
   const defaultConnection=context.scope
     ?context.connections.find(item=>item.id===lastParticipant?.connectionId)||context.connections.find(item=>item.status==='ready')||context.connections[0]

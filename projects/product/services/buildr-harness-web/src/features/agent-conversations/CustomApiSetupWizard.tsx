@@ -17,6 +17,9 @@ export interface CustomTestResultView {
 
 interface Props {
   initial?: ProviderConnectionInitial;
+  initialMode?: CustomApiEntryMode;
+  initialOfficialId?: string;
+  initialLocalPresetId?: 'ollama' | 'lm-studio' | 'vllm';
   providers: ProviderConnectionOption[];
   connections: ConnectionView[];
   configuredProviders: string[];
@@ -43,6 +46,9 @@ interface Props {
 
 export function CustomApiSetupWizard({
   initial,
+  initialMode,
+  initialOfficialId,
+  initialLocalPresetId,
   providers,
   connections,
   configuredProviders,
@@ -55,17 +61,18 @@ export function CustomApiSetupWizard({
   onClose,
 }: Props) {
   const editing = Boolean(initial?.accountId);
+  const initialLocal = initialLocalPresetId ? LOCAL_MODEL_PRESETS.find(item => item.id === initialLocalPresetId) : undefined;
   const officialProviders = useMemo(() => providers.filter(item => !item.custom && item.authentication?.type === 'api-key'), [providers]);
-  const [entryMode, setEntryMode] = useState<CustomApiEntryMode>(() => editing ? 'remote' : 'official');
-  const [officialId, setOfficialId] = useState<string>(() => officialProviders[0]?.id ?? 'openai');
+  const [entryMode, setEntryMode] = useState<CustomApiEntryMode>(() => editing ? 'remote' : initialMode ?? (initialLocal ? 'local' : 'official'));
+  const [officialId, setOfficialId] = useState<string>(() => (initialOfficialId && officialProviders.some(p => p.id === initialOfficialId) ? initialOfficialId : officialProviders[0]?.id) ?? 'openai');
   const [officialKey, setOfficialKey] = useState('');
   const [savedOfficial, setSavedOfficial] = useState<ModelAccount | null>(null);
 
-  const [label, setLabel] = useState(initial?.label ?? '');
-  const [protocol, setProtocol] = useState<CustomProviderProtocol>(initial?.protocol ?? 'chat-completions');
-  const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? '');
-  const [modelsPath, setModelsPath] = useState(initial?.modelsPath ?? DEFAULT_CUSTOM_MODELS_PATH);
-  const [useApiKey, setUseApiKey] = useState(Boolean(initial?.useApiKey || initial?.credentialConfigured));
+  const [label, setLabel] = useState(initial?.label || initialLocal?.label || '');
+  const [protocol, setProtocol] = useState<CustomProviderProtocol>(initial?.protocol ?? initialLocal?.protocol ?? 'chat-completions');
+  const [baseUrl, setBaseUrl] = useState(initial?.baseUrl || initialLocal?.baseUrl || '');
+  const [modelsPath, setModelsPath] = useState(initial?.modelsPath ?? initialLocal?.modelsPath ?? DEFAULT_CUSTOM_MODELS_PATH);
+  const [useApiKey, setUseApiKey] = useState(Boolean(initial?.useApiKey || initial?.credentialConfigured || initialLocal?.useApiKey));
   const [apiKey, setApiKey] = useState('');
   const hasStoredKey = Boolean(initial?.credentialConfigured);
 

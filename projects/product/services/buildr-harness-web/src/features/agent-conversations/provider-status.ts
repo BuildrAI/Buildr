@@ -198,3 +198,82 @@ export function hasUsableModel(sources: readonly ModelSourceView[], connections:
   if (defaultsCount > 0) return true;
   return sources.some(source => evaluateProviderStatus(source, connections).state === 'ready');
 }
+
+export type ExecutorSourceKind = 'fixed' | 'model' | 'provider' | 'auto';
+
+export const EXECUTOR_SOURCE_LABELS: Record<ExecutorSourceKind, string> = {
+  fixed: '固定',
+  model: '单模型指定',
+  provider: '供应商默认',
+  auto: '自动推荐',
+};
+
+export interface ResolvedModelExecutor {
+  effective?: CompatibleExecutorOption;
+  source: ExecutorSourceKind;
+  isFixed: boolean;
+  fixedReason?: string;
+  compatible: CompatibleExecutorOption[];
+  ready: CompatibleExecutorOption[];
+  modelOverride?: string;
+  providerDefault?: string;
+}
+
+/**
+ * Single authoritative resolution order for a model's executor:
+ * 1. Fixed exclusive constraint (e.g. Google AI -> Antigravity)
+ * 2. Per-model explicit executor override
+ * 3. Supplier-level default executor
+ * 4. Program auto-recommended compatible executor
+ */
+export function resolveModelExecutor(
+  model: { id: string; label?: string; preferredExecutor?: string },
+  source: Pick<ModelSourceView, 'id' | 'provider' | 'exclusiveReason' | 'executorCompatibility' | 'sharing' | 'preferredExecutor'>,
+  connections: readonly ConnectionView[],
+): ResolvedModelExecutor {
+  const isFixed = Boolean(source.sharing?.kind === 'executor-exclusive' || source.exclusiveReason || source.provider === 'antigravity');
+  const fixedReason = isFixed
+    ? (source.exclusiveReason || (source.sharing?.kind === 'executor-exclusive' ? source.sharing.reason : '受官方授权限制，此账号仅支持使用固定执行器。'))
+    : undefined;
+  const compatibleBase = compatibleExecutorsForSource({ ...source, preferredExecutor: undefined }, connections);
+  const ranked = modelRoutes(
+    {
+      provider: source.provider,
+      modelId: model.id,
+      label: model.label,
+      preferredExecutor: model.preferredExecutor ?? source.preferredExecutor,
+      sharing: source.sharing,
+    },
+    compatibleBase.map(item => ({ id: item.id, opt: item })),
+  ).map(entry => entry.opt);
+  const ready = ranked.filter(item => item.ready);
+  const modelOpt = model.preferredExecutor ? ready.find(item => item.id === model.preferredExecutor) : undefined;
+  const providerOpt = source.preferredExecutor ? ready.find(item => item.id === source.preferredExecutor) : undefined;
+  if (isFixed) {
+    return {
+      effective: ready[0] ?? ranked[0],
+      source: 'fixed',
+      isFixed: true,
+      fixedReason,
+      compatible: ranked,
+      ready,
+      modelOverride: model.preferredExecutor,
+      providerDefault: source.preferredExecutor,
+    };
+  }
+  if (modelOpt) {
+    return { effective: modelOpt, source: 'model', isFixed: false, compatible: ranked, ready, modelOverride: model.preferredExecutor, providerDefault: source.preferredExecutor };
+  }
+  if (providerOpt) {
+    return { effective: providerOpt, source: 'provider', isFixed: false, compatible: ranked, ready, modelOverride: model.preferredExecutor, providerDefault: source.preferredExecutor };
+  }
+  return {
+    effective: ready[0] ?? ranked[0],
+    source: 'auto',
+    isFixed: false,
+    compatible: ranked,
+    ready,
+    modelOverride: model.preferredExecutor,
+    providerDefault: source.preferredExecutor,
+  };
+}

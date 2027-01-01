@@ -151,3 +151,81 @@ test('magpie probeGateway distinguishes not-installed, installed-stopped, runnin
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('per-model executor override persists, validates exclusivity, and dynamically updates non-overridden global default', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'buildr-model-exec-override-'));
+  try {
+    const customProvider = createCustomModelProvider({
+      fetch: async () => new Response(JSON.stringify({ data: [{ id: 'm1' }, { id: 'm2' }] }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    });
+    const exclusiveProvider = {
+      id: 'native-antigravity',
+      label: 'Google AI',
+      sharing: { kind: 'executor-exclusive' as const, executors: ['antigravity'], reason: '仅限 Antigravity' },
+      inference: 'none' as const,
+      async open() {
+        return {
+          protocol: 'responses' as const,
+          async inspect() { return { status: 'ready' as const, identity: 'g1', models: [{ id: 'gemini-pro', label: 'Gemini Pro', images: true, tools: true }] }; },
+          async beginLogin() {},
+          async cancelLogin() {},
+          async infer() { return Response.json({ error: 'unsupported' }, { status: 501 }); },
+          async close() {},
+        };
+      },
+    };
+    const executors = [executor('codex'), executor('claude-code'), executor('dsh'), executor('antigravity', true, ['native-antigravity'])];
+    const access = createModelAccess({ root, providers: [customProvider, exclusiveProvider], executors });
+    const created = await access.accounts.add({
+      provider: 'custom',
+      custom: { label: 'Gateway Test', baseUrl: 'http://127.0.0.1:11434/v1', protocol: 'chat-completions', useApiKey: false, models: [{ id: 'm1' }, { id: 'm2' }] },
+    });
+    const withProviderPref = await access.accounts.setExecutorPreference(created.id, { expectedRevision: created.revision, connectionId: 'codex' });
+    await access.accounts.saveDefaultModel({
+      defaultModel: {
+        modelAccountId: created.id,
+        modelAccountIdentity: withProviderPref.identity,
+        model: 'm1',
+        connectionId: 'codex',
+        executorOverride: false,
+      },
+    });
+    assert.equal(access.accounts.defaults().defaultModel?.connectionId, 'codex');
+
+    // Changing supplier default executor immediately updates non-overridden global default!
+    const changedProvider = await access.accounts.setExecutorPreference(created.id, { expectedRevision: withProviderPref.revision, connectionId: 'claude-code' });
+    assert.equal(access.accounts.defaults().defaultModel?.connectionId, 'claude-code');
+
+    // Per-model override beats supplier default for m1, while m2 continues following supplier default
+    const withModelOverride = await access.accounts.preferences(created.id, {
+      expectedRevision: changedProvider.revision,
+      models: [{ id: 'm1', enabled: true, preferredExecutor: 'dsh' }],
+    });
+    assert.equal(access.accounts.defaults().defaultModel?.connectionId, 'dsh');
+    const catM1 = access.catalog.list().models.find(m => m.accountId === created.id && m.modelId === 'm1');
+    const catM2 = access.catalog.list().models.find(m => m.accountId === created.id && m.modelId === 'm2');
+    assert.equal(catM1?.preferredExecutor, 'dsh');
+    assert.equal(catM1?.modelPreferredExecutor, 'dsh');
+    assert.equal(catM1?.providerPreferredExecutor, 'claude-code');
+    assert.equal(catM2?.preferredExecutor, 'claude-code');
+    assert.equal(catM2?.modelPreferredExecutor, undefined);
+
+    // Resetting per-model override to null returns m1 & global default to supplier default (claude-code)
+    await access.accounts.preferences(created.id, {
+      expectedRevision: withModelOverride.revision,
+      models: [{ id: 'm1', preferredExecutor: null }],
+    });
+    assert.equal(access.accounts.defaults().defaultModel?.connectionId, 'claude-code');
+
+    // Exclusive provider rejects incompatible per-model executor override
+    const agy = await access.accounts.add({ provider: 'native-antigravity' });
+    const agyChecked = await access.accounts.check(agy.id);
+    await assert.rejects(
+      () => access.accounts.preferences(agy.id, { expectedRevision: agyChecked.revision, models: [{ id: 'gemini-pro', preferredExecutor: 'codex' }] }),
+      err => (err as { code?: string }).code === 'agent_model_source_unsupported',
+    );
+    await access.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

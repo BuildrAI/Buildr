@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { modelRoutes } from '../../src/lib/model-routes.ts';
-import { evaluateProviderStatus, hasUsableModel, providerSubtitle } from '../../src/features/agent-conversations/provider-status.ts';
-import { LOCAL_MODEL_PRESETS, ONBOARDING_CATEGORIES } from '../../src/features/agent-conversations/provider-presets.ts';
+import { evaluateProviderStatus, hasUsableModel, providerSubtitle, resolveModelExecutor } from '../../src/features/agent-conversations/provider-status.ts';
+import { DIRECT_SUPPLIER_CATALOG, LOCAL_MODEL_PRESETS, ONBOARDING_CATEGORIES } from '../../src/features/agent-conversations/provider-presets.ts';
 import { modelSourceViews } from '../../src/features/agent-conversations/account-model-view.ts';
+import { modelDefaults, resolveSharedDefaultChoice } from '../../src/features/agent-conversations/conversation-preferences.ts';
+import { previewModelPreferences } from '../../src/features/agent-conversations/model-preference-queue.ts';
 
-const codex = { id: 'codex', label: 'Codex', enabled: true, configPath: '/x', status: 'ready', capabilities: { text: true }, modelPolicy: { gateway: { protocol: 'responses' } } };
-const claude = { id: 'claude-code', label: 'Claude Code', enabled: true, configPath: '/x', status: 'ready', capabilities: { text: true }, modelPolicy: { gateway: { protocol: 'anthropic-messages' } } };
-const dsh = { id: 'dsh', label: 'DSH', enabled: true, configPath: '/x', status: 'ready', capabilities: { text: true }, modelPolicy: { gateway: { protocol: 'anthropic-messages' } } };
-const antigravity = { id: 'antigravity', label: 'Antigravity', enabled: true, configPath: '/x', status: 'ready', capabilities: { text: true }, modelPolicy: { native: { sourceProviders: ['native-antigravity'], exclusive: true, binding: 'account-identity' } } };
+const codex = { id: 'codex', label: 'Codex', enabled: true, configPath: '/x', status: 'ready', models: [], capabilities: { text: true }, modelPolicy: { gateway: { protocol: 'responses' } } };
+const claude = { id: 'claude-code', label: 'Claude Code', enabled: true, configPath: '/x', status: 'ready', models: [], capabilities: { text: true }, modelPolicy: { gateway: { protocol: 'anthropic-messages' } } };
+const dsh = { id: 'dsh', label: 'DSH', enabled: true, configPath: '/x', status: 'ready', models: [], capabilities: { text: true }, modelPolicy: { gateway: { protocol: 'anthropic-messages' } } };
+const antigravity = { id: 'antigravity', label: 'Antigravity', enabled: true, configPath: '/x', status: 'ready', models: [], capabilities: { text: true }, modelPolicy: { native: { sourceProviders: ['native-antigravity'], exclusive: true, binding: 'account-identity' } } };
 const antigravityMissing = { ...antigravity, enabled: false, configPath: undefined, status: 'not-authenticated' };
 
 function source(overrides = {}) {
@@ -108,4 +110,69 @@ test('modelSourceViews never labels unauthenticated or expired accounts as 已�
   assert.notEqual(providerSubtitle(qoder), '已登录');
   assert.equal(qoderCn.planLabel, '—');
   assert.equal(codexRow.planLabel, '已登录');
+});
+
+test('resolveModelExecutor enforces fixed -> model -> provider -> auto priority', () => {
+  const magpieSrc = source({ id: 'm1', provider: 'magpie', preferredExecutor: 'codex' });
+  const rAuto = resolveModelExecutor({ id: 'gpt-5', label: 'GPT-5' }, { ...magpieSrc, preferredExecutor: undefined }, [codex, dsh, claude]);
+  assert.equal(rAuto.source, 'auto');
+  assert.equal(rAuto.effective.id, 'codex');
+
+  const rProvider = resolveModelExecutor({ id: 'gpt-5', label: 'GPT-5' }, magpieSrc, [codex, dsh, claude]);
+  assert.equal(rProvider.source, 'provider');
+  assert.equal(rProvider.effective.id, 'codex');
+
+  const rModel = resolveModelExecutor({ id: 'claude-sonnet-4', label: 'Claude', preferredExecutor: 'dsh' }, magpieSrc, [codex, dsh, claude]);
+  assert.equal(rModel.source, 'model');
+  assert.equal(rModel.effective.id, 'dsh');
+
+  const agySrc = source({ id: 'g1', provider: 'antigravity', sharing: { kind: 'executor-exclusive', executors: ['antigravity'], reason: '固定' } });
+  const rFixed = resolveModelExecutor({ id: 'gemini-pro', preferredExecutor: 'codex' }, agySrc, [codex, antigravity]);
+  assert.equal(rFixed.source, 'fixed');
+  assert.equal(rFixed.effective.id, 'antigravity');
+});
+
+test('resolveSharedDefaultChoice dynamically follows supplier and per-model executor changes unless explicitly overridden', () => {
+  const baseCatalog = [{
+    accountId: 'magpie-1',
+    accountIdentity: 'id-1',
+    accountRevision: 'r1',
+    provider: 'magpie',
+    modelId: 'openai/gpt-5',
+    label: 'GPT-5',
+    available: true,
+    enabled: true,
+    sharing: { kind: 'gateway' },
+    providerPreferredExecutor: 'claude-code',
+    preferredExecutor: 'claude-code',
+  }];
+  const shared = {
+    version: 1,
+    connectionId: 'codex', // stale saved value!
+    modelAccountId: 'magpie-1',
+    modelAccountIdentity: 'id-1',
+    model: 'openai/gpt-5',
+    executorOverride: false,
+  };
+  assert.equal(resolveSharedDefaultChoice(shared, [codex, dsh, claude], baseCatalog)?.connectionId, 'claude-code');
+  assert.equal(modelDefaults([codex, dsh, claude], baseCatalog)[0].executorSource, 'provider');
+
+  const withModelOverride = [{ ...baseCatalog[0], modelPreferredExecutor: 'dsh', preferredExecutor: 'dsh' }];
+  assert.equal(resolveSharedDefaultChoice(shared, [codex, dsh, claude], withModelOverride)?.connectionId, 'dsh');
+  assert.equal(modelDefaults([codex, dsh, claude], withModelOverride)[0].executorSource, 'model');
+
+  const explicitOverride = { ...shared, executorOverride: true, connectionId: 'codex' };
+  assert.equal(resolveSharedDefaultChoice(explicitOverride, [codex, dsh, claude], withModelOverride)?.connectionId, 'codex');
+});
+
+test('DIRECT_SUPPLIER_CATALOG and previewModelPreferences support direct selection and per-model reset', () => {
+  const ids = DIRECT_SUPPLIER_CATALOG.map(item => item.id);
+  for (const required of ['chatgpt', 'google-ai', 'deepseek', 'claude-api', 'openai-api', 'magpie', 'ollama', 'lm-studio', 'vllm', 'custom-endpoint']) {
+    assert.ok(ids.includes(required), `missing supplier ${required}`);
+  }
+  const acc = [{ id: 'a1', models: [{ id: 'm1', enabled: true }] }];
+  const set = previewModelPreferences(acc, [[{ sourceId: 'a1', modelId: 'm1', preferredExecutor: 'dsh' }]]);
+  assert.equal(set[0].models[0].preferredExecutor, 'dsh');
+  const cleared = previewModelPreferences(set, [[{ sourceId: 'a1', modelId: 'm1', preferredExecutor: null }]]);
+  assert.equal(cleared[0].models[0].preferredExecutor, undefined);
 });

@@ -12,7 +12,7 @@ import './account-model-manager.css';
 
 export interface ManagedModel {
   id:string;label:string;family:string;upstreamProvider?:string;upstreamProviderLabel?:string;contextWindow?:number;contextOverride?:number;reportedContextWindow?:number|null;defaultContextWindow?:number;images?:boolean;tools?:boolean;enabled:boolean;available:boolean;
-  efforts?:Array<{id:string;label:string}>;defaultEffort?:string;preset?:string;modes?:string[];creditFactor?:number;
+  efforts?:Array<{id:string;label:string}>;defaultEffort?:string;preset?:string;modes?:string[];creditFactor?:number;preferredExecutor?:string;
 }
 export interface QuotaWindowView {id:string;label:string;remainingPercent:number;resetLabel:string;resetsAt?:string;groupLabel?:string;balanceLabel?:string;}
 export interface ManagedAccountActiveConversation {workspaceId:string;conversationId:string;title:string;status:string;}

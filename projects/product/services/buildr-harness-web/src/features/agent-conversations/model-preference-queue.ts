@@ -1,7 +1,7 @@
 import {previewModelContext} from './context-window.ts';
 import type {ModelAccount} from './types.ts';
 
-export interface ModelPreferenceChange {sourceId:string;modelId:string;enabled?:boolean;contextWindow?:number|null;}
+export interface ModelPreferenceChange {sourceId:string;modelId:string;enabled?:boolean;contextWindow?:number|null;preferredExecutor?:string|null;}
 type PreferenceRow = Omit<ModelPreferenceChange,'sourceId'|'modelId'> & {id:string};
 type Result = {account:ModelAccount;sentRevision:string}|{failure:unknown;sentRevision:string};
 interface Entry {observed:ModelAccount;result:Promise<Result>;}
@@ -44,8 +44,9 @@ export function previewModelPreferences(accounts:ModelAccount[],batches:ModelPre
  return accounts.map(account=>{
   const models=pending.get(account.id);
   if(!models)return account;
-  return {...account,models:account.models.map(model=>(models.get(model.id)??[]).reduce((current,{enabled,contextWindow})=>({
-   ...current,enabled:enabled??current.enabled,...previewModelContext(current,contextWindow),
-  }),model))};
+  return {...account,models:account.models.map(model=>(models.get(model.id)??[]).reduce((current,{enabled,contextWindow,preferredExecutor})=>{
+   const nextExec=preferredExecutor===undefined?{}:preferredExecutor===null?{preferredExecutor:undefined}:{preferredExecutor};
+   return {...current,enabled:enabled??current.enabled,...previewModelContext(current,contextWindow),...nextExec};
+  },model))};
  });
 }

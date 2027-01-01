@@ -7,6 +7,7 @@ import { isExecutorReady } from './provider-status.ts';
 
 interface Props {
   fixedOnly: boolean;
+  initialProviderId?: string;
   providers: ProviderConnectionOption[];
   accounts: ModelAccount[];
   connections: ConnectionView[];
@@ -28,6 +29,7 @@ interface Props {
  */
 export function NativeAccountSetupWizard({
   fixedOnly,
+  initialProviderId,
   providers,
   accounts,
   connections,
@@ -46,7 +48,14 @@ export function NativeAccountSetupWizard({
     return fixedOnly ? isFixed : !isFixed;
   }), [fixedOnly, providers]);
 
-  const [selectedId, setSelectedId] = useState<string>(() => candidates[0]?.id ?? '');
+  const [selectedId, setSelectedId] = useState<string>(() => {
+    if (initialProviderId) {
+      const bare = initialProviderId.replace(/^native-/, '');
+      const hit = candidates.find(item => item.id === initialProviderId || item.id === bare || item.connectionId === bare);
+      if (hit) return hit.id;
+    }
+    return candidates[0]?.id ?? '';
+  });
   const selectedProvider = candidates.find(item => item.id === selectedId) ?? candidates[0];
   const account = accounts.find(item => item.provider === selectedProvider?.id || (selectedProvider?.connectionId && item.connectionId === selectedProvider.connectionId));
   const managedConnection = selectedProvider?.connectionId

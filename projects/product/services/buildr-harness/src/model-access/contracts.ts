@@ -56,10 +56,12 @@ export interface ModelOffering {
   defaultServiceTier?: string;
   /** Platform-reported per-request credit multiplier (for example Qoder `price_factor`). */
   creditFactor?: number;
+  /** Per-model executor override (connection id). Overrides provider-level default when set. */
+  preferredExecutor?: string;
   serviceTiers?: Array<{id:string;label:string;contextWindow?:number;reasoningEfforts?:Array<{id:string;label:string}>;defaultReasoningEffort?:string}>;
 }
-export interface ModelPreference { enabled:boolean;contextWindow?:number; }
-export interface ModelPreferenceUpdate { expectedRevision:string;sourceEnabled?:boolean;models?:Array<{id:string;enabled?:boolean;contextWindow?:number|null}>; }
+export interface ModelPreference { enabled:boolean;contextWindow?:number;preferredExecutor?:string; }
+export interface ModelPreferenceUpdate { expectedRevision:string;sourceEnabled?:boolean;models?:Array<{id:string;enabled?:boolean;contextWindow?:number|null;preferredExecutor?:string|null}>; }
 export interface ModelQuotaObservation {
   observedAt: string;
   available: boolean;
@@ -302,8 +304,12 @@ export interface CatalogModel extends ModelOffering {
   inference?: ModelProviderInference;
   presentation?: ModelProviderPresentation;
   executorCompatibility?: ModelExecutorCompatibility[];
-  /** Inherited provider-level default executor (connection id), if configured. */
+  /** Effective executor override (per-model override if set, otherwise provider-level default). */
   preferredExecutor?: string;
+  /** Explicit per-model executor override (connection id), if configured. */
+  modelPreferredExecutor?: string;
+  /** Explicit provider-level default executor (connection id), if configured. */
+  providerPreferredExecutor?: string;
 }
 export interface ModelLeaseInput {
   textOnly?: boolean;

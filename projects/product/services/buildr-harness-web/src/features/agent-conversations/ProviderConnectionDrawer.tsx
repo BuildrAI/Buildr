@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Button, Form, Input, Select, Space } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Empty, Form, Input, Select, Space, Tag } from 'antd';
+import { SearchOutlined } from '@ant-design/icons';
 import { DrawerShell } from '../../components/DrawerShell.tsx';
 import { executionAgentName } from '../../lib/model-picker.ts';
 import { CUSTOM_PROVIDER_PROTOCOLS, customProviderEndpoint, customProviderModelsUrl, DEFAULT_CUSTOM_MODELS_PATH, type CustomProviderModelInput, type CustomProviderProtocol } from './custom-provider-model.ts';
-import { ONBOARDING_CATEGORIES, type OnboardingCategory } from './provider-presets.ts';
+import { DIRECT_SUPPLIER_CATALOG, type DirectSupplierOption, type OnboardingCategory } from './provider-presets.ts';
 import { NativeAccountSetupWizard } from './NativeAccountSetupWizard.tsx';
 import { MagpieSetupWizard, type MagpiePrepareProgressView, type MagpieProbeView } from './MagpieSetupWizard.tsx';
 import { CustomApiSetupWizard, type CustomTestResultView } from './CustomApiSetupWizard.tsx';
@@ -80,10 +81,76 @@ export interface ProviderWizardCallbacks {
   }): Promise<void>;
 }
 
+/** Reusable searchable concrete supplier picker (replaces 4-category pre-selection). */
+export function DirectSupplierPicker({
+  configuredProviders = [],
+  onSelect,
+  title,
+  description,
+  compact = false,
+}: {
+  configuredProviders?: readonly string[];
+  onSelect(option: DirectSupplierOption): void;
+  title?: string;
+  description?: string;
+  compact?: boolean;
+}) {
+  const [search, setSearch] = useState('');
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return DIRECT_SUPPLIER_CATALOG;
+    return DIRECT_SUPPLIER_CATALOG.filter(item =>
+      `${item.label} ${item.subtitle} ${item.keywords} ${item.badge ?? ''}`.toLowerCase().includes(q),
+    );
+  }, [search]);
+  const isConfigured = (item: DirectSupplierOption) => {
+    if (!item.providerId || item.flow === 'local' || item.flow === 'custom') return false;
+    return configuredProviders.includes(item.providerId) || configuredProviders.includes(item.providerId.replace(/^native-/, ''));
+  };
+  return <div className={`direct-supplier-picker${compact ? ' is-compact' : ''}`}>
+    {(title || description) && (
+      <div className="direct-supplier-picker-head">
+        {title && <h3>{title}</h3>}
+        {description && <p>{description}</p>}
+      </div>
+    )}
+    <Input
+      prefix={<SearchOutlined aria-hidden="true" />}
+      allowClear
+      aria-label="搜索模型供应商"
+      placeholder="搜索 ChatGPT、Google AI、DeepSeek、Claude、Magpie、Ollama..."
+      value={search}
+      onChange={event => setSearch(event.target.value)}
+    />
+    {filtered.length === 0 ? (
+      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的供应商，可直接搜索「自定义」接入兼容端点。" />
+    ) : (
+      <div className="direct-supplier-grid">
+        {filtered.map(item => {
+          const added = isConfigured(item);
+          return <button
+            key={item.id}
+            type="button"
+            className="direct-supplier-card"
+            onClick={() => onSelect(item)}
+          >
+            <div className="direct-supplier-card-top">
+              <strong>{item.label}</strong>
+              {added ? <Tag color="success">已添加</Tag> : item.badge ? <Tag>{item.badge}</Tag> : null}
+            </div>
+            <span>{item.subtitle}</span>
+          </button>;
+        })}
+      </div>
+    )}
+  </div>;
+}
+
 type Props = {
   open: boolean;
   initial?: ProviderConnectionInitial;
   initialCategory?: OnboardingCategory;
+  initialSupplierId?: string;
   providers: ProviderConnectionOption[];
   connections?: ReadonlyArray<{ id: string; label: string }>;
   configuredProviders?: string[];
@@ -94,11 +161,12 @@ type Props = {
   onSave(input: ProviderConnectionInput): Promise<void>;
 };
 
-/** Provider onboarding supporting both the 4 guided wizards and the direct legacy form fallback. */
+/** Provider onboarding: Step 1 direct concrete supplier pick, Step 2 tailored connection & model enablement. */
 export function ProviderConnectionDrawer({
   open,
   initial,
   initialCategory,
+  initialSupplierId,
   providers,
   connections,
   configuredProviders = [],
@@ -109,64 +177,66 @@ export function ProviderConnectionDrawer({
   onSave,
 }: Props) {
   const editing = Boolean(initial?.accountId);
-  const [category, setCategory] = useState<OnboardingCategory | undefined>(() => {
-    if (editing && initial?.kind === 'magpie') return 'magpie';
-    if (editing && initial?.kind === 'custom') return 'custom';
-    return initialCategory;
+  const resolveSupplier = (id?: string) => id ? DIRECT_SUPPLIER_CATALOG.find(item => item.id === id) : undefined;
+  const [selectedSupplier, setSelectedSupplier] = useState<DirectSupplierOption | undefined>(() => {
+    if (editing && initial?.kind === 'magpie') return resolveSupplier('magpie');
+    if (editing && initial?.kind === 'custom') return resolveSupplier('custom-endpoint');
+    if (initialSupplierId) return resolveSupplier(initialSupplierId);
+    if (initialCategory === 'magpie') return resolveSupplier('magpie');
+    if (initialCategory === 'fixed') return resolveSupplier('google-ai');
+    if (initialCategory === 'custom') return resolveSupplier('custom-endpoint');
+    return undefined;
   });
 
   useEffect(() => {
     if (!open) return;
-    if (editing && initial?.kind === 'magpie') setCategory('magpie');
-    else if (editing && initial?.kind === 'custom') setCategory('custom');
-    else setCategory(initialCategory);
-  }, [editing, initial?.kind, initialCategory, open]);
+    if (editing && initial?.kind === 'magpie') setSelectedSupplier(resolveSupplier('magpie'));
+    else if (editing && initial?.kind === 'custom') setSelectedSupplier(resolveSupplier('custom-endpoint'));
+    else if (initialSupplierId) setSelectedSupplier(resolveSupplier(initialSupplierId));
+    else if (initialCategory === 'magpie') setSelectedSupplier(resolveSupplier('magpie'));
+    else if (initialCategory === 'fixed') setSelectedSupplier(resolveSupplier('google-ai'));
+    else if (initialCategory === 'custom') setSelectedSupplier(resolveSupplier('custom-endpoint'));
+    else setSelectedSupplier(undefined);
+  }, [editing, initial?.kind, initialCategory, initialSupplierId, open]);
 
-  // Guided 4-category wizard mode when host provides wizard callbacks
   if (wizard) {
     const title = editing
-      ? (initial?.kind === 'magpie' ? '管理 Magpie 网关向导' : '编辑自定义 API 供应商')
-      : category === 'native' ? '原生账号登录'
-        : category === 'fixed' ? '接入 Google AI 个人账号'
-          : category === 'magpie' ? '接入 Magpie 聚合网关'
-            : category === 'custom' ? '接入自定义 API'
-              : '添加模型供应商';
+      ? (initial?.kind === 'magpie' ? '管理 Magpie 网关' : '编辑自定义端点')
+      : selectedSupplier
+        ? `接入 ${selectedSupplier.label}`
+        : '添加模型供应商';
 
     const existingMagpie = wizard.accounts.find(item => item.provider === 'magpie');
+    const backToPicker = () => {
+      if (editing) onClose();
+      else setSelectedSupplier(undefined);
+    };
 
     return <DrawerShell
       open={open}
       title={title}
       onClose={onClose}
       closeAriaLabel="关闭供应商配置"
-      width="min(560px,100vw)"
+      width="min(580px,100vw)"
       footer={null}
     >
-      {!category && !editing ? (
+      {!selectedSupplier && !editing ? (
         <div className="setup-wizard">
-          <p className="amm-provider-form-hint">选择一种模型来源开始配置。完成标准是至少启用一个真正可用于对话的模型。</p>
-          <div className="setup-category-grid">
-            {ONBOARDING_CATEGORIES.map(item => (
-              <button
-                key={item.id}
-                type="button"
-                className="model-guide-card"
-                onClick={() => setCategory(item.id)}
-              >
-                <strong>{item.title}</strong>
-                <span>{item.subtitle}</span>
-                <small>{item.steps}</small>
-              </button>
-            ))}
-          </div>
+          <DirectSupplierPicker
+            configuredProviders={configuredProviders}
+            description="选择具体供应商后，Buildr 会自动带你完成连接、执行器准备与模型启用。"
+            onSelect={setSelectedSupplier}
+          />
           <div className="setup-wizard-footer">
             <span />
             <Button onClick={onClose}>取消</Button>
           </div>
         </div>
-      ) : category === 'native' || category === 'fixed' ? (
+      ) : selectedSupplier?.flow === 'native' || selectedSupplier?.flow === 'fixed' ? (
         <NativeAccountSetupWizard
-          fixedOnly={category === 'fixed'}
+          key={selectedSupplier.id}
+          fixedOnly={selectedSupplier.flow === 'fixed'}
+          initialProviderId={selectedSupplier.providerId}
           providers={providers}
           accounts={wizard.accounts}
           connections={wizard.connections}
@@ -177,10 +247,10 @@ export function ProviderConnectionDrawer({
           onEnableModels={wizard.onEnableModels}
           onCancelLogin={wizard.onCancelLogin}
           onOpenExisting={onExisting}
-          onBack={() => setCategory(undefined)}
+          onBack={backToPicker}
           onClose={onClose}
         />
-      ) : category === 'magpie' ? (
+      ) : selectedSupplier?.flow === 'magpie' ? (
         <MagpieSetupWizard
           existingAccount={existingMagpie}
           initialUrl={initial?.baseUrl}
@@ -193,12 +263,16 @@ export function ProviderConnectionDrawer({
           onRefreshAccount={wizard.onRefreshAccount}
           onPrepareExecutor={wizard.onPrepareExecutor}
           onEnableModels={wizard.onEnableModels}
-          onBack={() => setCategory(undefined)}
+          onBack={backToPicker}
           onClose={onClose}
         />
       ) : (
         <CustomApiSetupWizard
+          key={selectedSupplier?.id ?? initial?.accountId ?? 'custom'}
           initial={initial}
+          initialMode={selectedSupplier?.flow === 'official-api' ? 'official' : selectedSupplier?.flow === 'local' ? 'local' : 'remote'}
+          initialOfficialId={selectedSupplier?.flow === 'official-api' ? selectedSupplier.providerId : undefined}
+          initialLocalPresetId={selectedSupplier?.localPresetId}
           providers={providers}
           connections={wizard.connections}
           configuredProviders={configuredProviders}
@@ -207,7 +281,7 @@ export function ProviderConnectionDrawer({
           onSaveOfficial={wizard.onSaveOfficialApiKey}
           onSaveCustom={wizard.onSaveCustomWizard}
           onEnableModels={wizard.onEnableModels}
-          onBack={() => setCategory(undefined)}
+          onBack={backToPicker}
           onClose={onClose}
         />
       )}
