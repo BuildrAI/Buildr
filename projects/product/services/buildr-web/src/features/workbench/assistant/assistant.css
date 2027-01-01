@@ -1425,7 +1425,7 @@ button.bot-quote {
 .bot-activity-strip {
   flex: 0 0 max(20px, 1.5em);
   min-height: 0;
-  margin-bottom: 0;
+  margin-block: 2px 8px;
   display: flex;
   align-items: center;
   gap: 8px;
