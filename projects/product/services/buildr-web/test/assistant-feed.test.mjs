@@ -179,22 +179,25 @@ test('NEW starts at the first new assistant output, not user input or internal n
   assert.equal(firstNewOutput(feed, 5), undefined);
 });
 
-test('V2 history stays paused even when scrolling down close to the bottom', t => {
-  const { view, position, resize } = feedLayout(t);
+test('主聊距底部 15px 时连续新增指令和回复不跳底，滚到底后恢复跟随', t => {
+  const { view, resize, scroll } = feedLayout(t);
   view.scrollHeight = 3000;
   resize();
   view.scrollTop -= 120;
-  trackFeedScroll(view, position, true);
-  view.scrollTop += 100;
-  trackFeedScroll(view, position, true);
-  view.scrollHeight += 200;
-  resize();
-  assert.equal(view.scrollTop, 2155);
+  scroll();
+  view.scrollTop += 105;
+  scroll();
+  const readingTop = view.scrollTop;
+  for (const height of [60, 200]) {
+    view.scrollHeight += height;
+    resize();
+    assert.equal(view.scrollTop, readingTop);
+  }
   view.scrollTop = view.scrollHeight;
-  trackFeedScroll(view, position, true);
+  scroll();
   view.scrollHeight += 100;
   resize();
-  assert.equal(view.scrollTop, 2475);
+  assert.equal(atFeedBottom(view), true);
 });
 
 test('日常记录不打扰，确认只显示，异常与答复共用 NEW 和阅读提醒', () => {

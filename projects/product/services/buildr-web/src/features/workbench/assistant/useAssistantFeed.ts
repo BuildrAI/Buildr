@@ -163,7 +163,7 @@ export function useAssistantFeed(state: State, active: boolean) {
   function onScroll() {
     const el = scroll.current;
     if (!active || !el?.clientHeight) return;
-    const up = trackFeedScroll(el, position.current, !!id);
+    const up = trackFeedScroll(el, position.current);
     updateLatest(el);
     if (up && !failed && el.scrollTop <= el.clientHeight) void load();
   }

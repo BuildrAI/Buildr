@@ -1031,9 +1031,8 @@ function Assistant({
       await outbox.enqueue(queued(id, body, files), () => {});
       if(!readModelDefault()||parseOptions(readOptionalPreference(prefs)).assistant)writeOptionalPreference(prefs, JSON.stringify(options));
       markTail(undefined);
-      resumeFollowing();
       clearSent(keepMissing);
-      requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus());
+      requestAnimationFrame(() => root.current?.querySelector('textarea')?.focus({ preventScroll: true }));
     });
   };
   const control = (item: Job, action: string, request?: string, answer?: unknown) =>
