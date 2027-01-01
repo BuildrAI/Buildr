@@ -2568,7 +2568,7 @@ test('停止后直接继续：按新轮回报复核，排队不承诺，受理�
   assert.equal(app.view().messages.filter((m) => m.text === controls.summary).length, 1);
 });
 
-test('拒绝原因回传而非承诺；重启显式重审原回报不重放，旧版本不可再次受理', async (t) => {
+for (const historical of [false,true]) test(`拒绝原因回传而非承诺；重启显式重审原回报不重放，旧版本不可再次受理：历史停止=${historical}`, async (t) => {
   const { app, input, steps, views, controls, prompts, calls, open, goals } = fixture(t);
   app.accept(input());
   await steps(2);
@@ -2576,6 +2576,12 @@ test('拒绝原因回传而非承诺；重启显式重审原回报不重放，�
     v = views.get(j.conversation!);
   v.run.status = 'completed';
   v.revision = randomUUID();
+  if (historical) {
+    const old = {...v.run, id:randomUUID(), participantId:randomUUID(), status:'unknown', stopRequested:true,
+      resourcesReleased:true, executionState:'unknown', tools:[{id:'old',label:'command',status:'unknown'}]};
+    v.retainedRuns = [old];
+    v.stopRequest = {id:randomUUID(),runIds:[old.id],createdAt:new Date().toISOString()};
+  }
   controls.review = { verdict: 'follow', safe: false, summary: '将自动执行未授权操作' };
   await steps(4);
   assert.match(prompts.at(-1)!, /"accepted":false/);

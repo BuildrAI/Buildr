@@ -1,5 +1,5 @@
 import { observeQuestions } from '../domain/task-question.ts';
-import { onlyReleased, reviewPageSize } from './assistant-receipts.ts';
+import { onlyReleased, retainedWorkPending, reviewPageSize, stopPending } from './assistant-receipts.ts';
 import { turnBinding } from './assistant-model.ts';
 import { boundCompletion, completionSources } from './assistant-lifecycle.ts';
 import { searchTasks } from './assistant-task-search.ts';
@@ -332,7 +332,7 @@ export function assistantCore(
         }
         requireThat(v.workspaceId === peer.scope && v.id === peer.conversation && !v.archived &&
           v.revision === peer.revision && v.run?.id === peer.run && v.run?.status === 'completed' && v.run.accepted &&
-          !v.requests.length && !v.pendingSend && !v.retainedRuns?.length && !v.stopRequest &&
+          !v.requests.length && !v.pendingSend && !retainedWorkPending(v, true) && !stopPending(v) &&
           v.run.tools.every(t => t.status === 'completed'), '原执行或目标已变化，未重审。', 409);
       }
       const updates = peers.map((j, i) => ({
