@@ -303,7 +303,7 @@ export function NativeAccountSetupWizard({
             type="primary"
             icon={<LoginOutlined />}
             loading={working}
-            disabled={Boolean(busy) || (fixedOnly && !executorReady)}
+            disabled={Boolean(busy) || !executorReady}
             onClick={() => void handleStartLogin()}
           >
             {fixedOnly ? 'Google 授权登录' : `登录 ${selectedProvider?.label ?? '账号'}`}
