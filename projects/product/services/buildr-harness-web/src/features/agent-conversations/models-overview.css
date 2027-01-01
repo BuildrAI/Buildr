@@ -148,6 +148,11 @@
 
 /* Setup wizard shared styles */
 .setup-wizard { display: flex; flex-direction: column; gap: 14px; }
+.setup-wizard .ant-steps-label-vertical .ant-steps-item { flex: 1 1 0; min-width: 0; }
+.setup-wizard .ant-steps-label-vertical .ant-steps-item-content { width: 100%; max-width: 100%; margin-top: 4px; }
+.setup-wizard .ant-steps-label-vertical .ant-steps-item-title { font-size: var(--font-size-meta); white-space: nowrap; padding-inline: 2px; }
+.setup-wizard .ant-steps-label-vertical .ant-steps-item-icon { margin-inline: auto; }
+.setup-wizard .ant-steps-label-vertical .ant-steps-item-tail { margin-inline-start: 50%; width: 100%; padding-inline: 18px; }
 .setup-wizard-card {
   border: 1px solid var(--soft-border, #e2e6ea);
   border-radius: 10px;
