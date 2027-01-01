@@ -1,3 +1,4 @@
+import {ComputerSettings} from './ComputerSettings.tsx';
 import { useGoogleAccountRefresh } from './useGoogleAccountRefresh.ts';
 import {HarnessSystemPromptSettings} from './HarnessSystemPromptSettings.tsx';
 import {ProgrammaticAccessSettings} from './ProgrammaticAccessSettings.tsx';
@@ -6,7 +7,7 @@ import {AgentProgramUpdates} from './AgentProgramUpdates.tsx';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {saveModelDefault,type ConversationModelPreference,type modelDefaults} from './conversation-preferences.ts';
 import {Alert,App,Button} from 'antd';
-import {ApiOutlined,ArrowLeftOutlined,CloseOutlined,FileTextOutlined,InfoCircleOutlined,SlidersOutlined} from '@ant-design/icons';
+import {DesktopOutlined,ApiOutlined,ArrowLeftOutlined,CloseOutlined,FileTextOutlined,InfoCircleOutlined,SlidersOutlined} from '@ant-design/icons';
 import './focus-settings.css';
 import {DrawerShell} from '../../components/DrawerShell.tsx';
 import {useAgentConversations} from './AgentConversationsContext.tsx';
@@ -22,10 +23,11 @@ import {DEFAULT_CUSTOM_MODELS_PATH,type CustomProviderModelInput} from './custom
 import {ProviderConnectionDrawer,type ProviderConnectionInitial,type ProviderConnectionInput} from './ProviderConnectionDrawer.tsx';
 import type {ModelAccount,ConnectionView,ModelProviderView} from './types.ts';
 const waiting=(value:{state:string}|undefined)=>!!value&&['initializing','waiting-browser','checking'].includes(value.state);
-type SettingsMode='accounts'|'programmatic'|'system-prompt'|'about';
+type SettingsMode='computer'|'accounts'|'programmatic'|'system-prompt'|'about';
 const SETTINGS_NAV_ITEMS:Array<{key:SettingsMode;label:string;icon:ReactNode}>=[
  {key:'accounts',label:'模型',icon:<SlidersOutlined aria-hidden="true"/>},
  {key:'programmatic',label:'程序接入',icon:<ApiOutlined aria-hidden="true"/>},
+ {key:'computer',label:'自动操作电脑',icon:<DesktopOutlined aria-hidden="true"/>},
  {key:'system-prompt',label:'系统提示词',icon:<FileTextOutlined aria-hidden="true"/>},
 ];
 function providerAccount(accounts:ModelAccount[],provider:ModelProviderView){
@@ -296,6 +298,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
  const renderContent=(hideModeTabs:boolean)=><section className="ams-setup">
  {!hideModeTabs&&<Tabs activeKey={mode} onChange={value=>setMode(value as SettingsMode)} items={sections}/>}
  {mode==='about'?about:mode==='programmatic'?<div className="ams-notifications"><ProgrammaticAccessSettings/></div>:
+ mode==='computer'?<div className="ams-notifications"><ComputerSettings/></div>:
  mode==='system-prompt'?<div className="ams-notifications"><HarnessSystemPromptSettings/></div>:
  <div className="ams-accounts">
  {error&&<Alert type="warning" showIcon message={error} style={{marginBottom:16}}/>}

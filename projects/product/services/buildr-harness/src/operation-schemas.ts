@@ -117,6 +117,8 @@ const stopObservedScope = closed({
   pendingSendId: { anyOf: [text, { type: 'null' }] },
 });
 export const AGENT_OPERATION_SCHEMAS = {
+  computer: named('Computer',closed({revision:text,enabled:boolean,version:string,accessibility:boolean,screenRecording:boolean,diagnostic:string},['revision','enabled','version','accessibility','screenRecording','diagnostic'])),
+  computerInput: named('ComputerInput',closed({expectedRevision:text,enabled:boolean},['expectedRevision','enabled'])),
   systemPrompt: named('HarnessSystemPrompt',closed({name:text,revision:text,enabled:boolean,text:string,defaultText:string},['name','revision','enabled','text','defaultText'])),
   systemPromptInput: named('HarnessSystemPromptInput',closed({expectedRevision:text,enabled:boolean,text:{type:'string',maxLength:16000}},['expectedRevision','enabled','text'])),
   pushbackSettings: named('AgentPushbackSettings',closed({credentialId:text,revision:text,state:{enum:['unconfigured','invalid','disabled','enabled']},url:string,hasSecret:boolean,rateLimitHour:integer,rateLimitMinute:integer,progressEnabled:boolean,stalledEnabled:boolean,lastDelivery:pushbackDelivery,recentDeliveries:list(pushbackDelivery)},['credentialId','revision','state','url','hasSecret','rateLimitHour','rateLimitMinute','progressEnabled','stalledEnabled'])),

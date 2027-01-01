@@ -62,6 +62,12 @@ export function createAgentServiceHttpContribution(resolve: () => AgentService |
       if(pathname==='/api/v1/harness'||pathname.startsWith('/api/v1/harness/'))return this.handleTopLevel({...context,pathname:'/api/v1/app/agent-service'+pathname.slice('/api/v1/harness'.length)});
       const prefix = '/api/v1/app/agent-service';
       if (pathname !== prefix && !pathname.startsWith(`${prefix}/`)) return null;
+      if (pathname === prefix + '/computer') {
+        query(searchParams, []);
+        if (request.method === 'GET') { authorizeRead(); return result('computer',await (await resolve()).computer.read()); }
+        if (request.method === 'POST') { authorizeWrite(); return result('computer',await (await resolve()).computer.save(validate('computerInput',await readJsonBody()))); }
+        return null;
+      }
       if (pathname === prefix + '/system-prompt') {
         query(searchParams, []);
         if (request.method === 'GET') { authorizeRead(); return result('systemPrompt',await (await resolve()).systemPrompt.read()); }

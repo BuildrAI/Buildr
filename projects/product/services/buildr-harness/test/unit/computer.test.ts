@@ -1,0 +1,43 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {computerSettings,computerPrompt} from '../../src/application/computer.ts';
+import {windowRequest} from '../../src/application/computer-cli.ts';
+import {defaultSystemPrompt} from '../../src/domain/system-prompt.ts';
+import {validateOperation} from '../../src/process/operations.ts';
+
+test('computer is opt-in, profile scoped and revoked even for a retained prompt',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'buildr-computer-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  let granted=false;
+  const settings=computerSettings(root,async()=>({version:'fixture',accessibility:granted,screenRecording:true,diagnostic:''}));
+  const input={expectedRevision:'initial',enabled:true};
+  validateOperation('computer.save',[input]);
+  assert.throws(()=>validateOperation('computer.save',[{...input,driver:'/bin/sh'}]));
+  assert.equal(computerPrompt(root,defaultSystemPrompt),defaultSystemPrompt);
+  await assert.rejects(settings.save(input));
+  granted=true;
+  const saved=await settings.save(input);
+  await assert.rejects(settings.save(input));
+  assert.match(computerPrompt(root,defaultSystemPrompt).text,/computer-cli/);
+  assert.equal(computerPrompt(path.join(root,'other'),defaultSystemPrompt),defaultSystemPrompt);
+  granted=false;
+  await settings.save({enabled:false,expectedRevision:saved.revision});
+  const old=spawnSync(process.execPath,[path.resolve(import.meta.dirname,'../../src/application/computer-cli.ts'),root,saved.revision,'list_windows'],{encoding:'utf8'});
+  assert.equal(old.status,1);
+  assert.match(old.stderr,/已关闭/);
+});
+test('observation and steps share a window session and reject redirects',()=>{
+  const target={pid:42,window_id:12};
+  const read=windowRequest('get_window_state',{...target,screenshot_out_file:'/tmp/x'},'rev');
+  assert.ok(!('screenshot_out_file' in read));
+  const act=(args:object)=>windowRequest('run_steps',{...target,steps:[{tool:'click',args}]},'rev');
+  assert.equal(read.session,act({element_token:'s1:2'}).session);
+  assert.throws(()=>act({pid:55}));
+  assert.throws(()=>act({delivery_mode:'foreground'}));
+  assert.throws(()=>windowRequest('list_windows',{},'rev'));
+  assert.throws(()=>windowRequest('run_script',target,'rev'));
+});

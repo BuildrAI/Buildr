@@ -10,6 +10,7 @@ export interface AgentSubscription { events: AsyncIterable<ServiceEvent>; close(
 /** Public asynchronous operations; native SDK objects never cross this boundary. */
 export interface AgentOperations {
   generation: string;
+  computer: RemoteMethods<AgentService['computer']>;
   systemPrompt: RemoteMethods<AgentService['systemPrompt']>;
   programmatic: RemoteMethods<AgentService['programmatic']>;
   pushback: RemoteMethods<AgentService['pushback']>;
@@ -19,6 +20,7 @@ export interface AgentOperations {
 }
 
 const names = {
+  computer: ['read','save'],
   systemPrompt: ['read','save'],
   programmatic:['list','create','update','regenerate','revoke','updateFullAccess','authenticate'],
   pushback: ['read','save','reveal','test','markTakeover','setCredentialAccess','recordStop','listEvents','migrateGlobal'],
@@ -42,6 +44,7 @@ function validator(name: keyof typeof AGENT_OPERATION_SCHEMAS): (value: unknown)
   return fn;
 }
 const inputs: Record<string, [number, keyof typeof AGENT_OPERATION_SCHEMAS]> = {
+  'computer.save':[0,'computerInput'],
   'systemPrompt.save':[0,'systemPromptInput'],
   'pushback.save':[1,'pushbackSettingsInput'], 'pushback.reveal':[1,'revision'], 'pushback.test':[1,'revision'], 'pushback.setCredentialAccess':[1,'pushbackCredentialAccess'], 'pushback.listEvents':[2,'pushbackEventsQuery'], 'pushback.migrateGlobal':[1,'pushbackMigrate'],
   'conversations.participation':[2,'participationQuery'], 'conversations.participationSummary':[1,'participationSummaryQuery'],
