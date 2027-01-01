@@ -985,16 +985,38 @@
 }
 .goal-table {
   margin-top: -7px;
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1fr)
+    minmax(44px, max-content)
+    fit-content(112px)
+    fit-content(156px)
+    minmax(76px, max-content)
+    minmax(36px, max-content);
+  column-gap: clamp(12px, 1.6cqi, 18px);
+}
+.goal-table > :is(.ant-skeleton, .ant-empty) {
+  grid-column: 1 / -1;
 }
 .goal-entry,
 .goal-column-head {
+  grid-column: 1 / -1;
   display: grid;
+  grid-template-columns: subgrid;
   align-items: center;
-  grid-template-columns: minmax(0, 3.8fr) minmax(46px, .55fr) minmax(72px, 1.2fr)
-    minmax(96px, max-content) minmax(82px, .95fr) minmax(40px, .45fr);
-  gap: clamp(10px, 1.6%, 20px);
-  padding: 10px 6px;
+  padding: 10px 0;
   border-bottom: 1px solid var(--bot-line);
+}
+.goal-column-head > :first-child,
+.goal-entry > :first-child {
+  padding-inline-start: 6px;
+}
+.goal-column-head > :last-child,
+.goal-entry > :last-child {
+  padding-inline-end: 6px;
+}
+.goal-column-head > span {
+  white-space: nowrap;
 }
 .goal-column-head,
 .goal-entry time,
@@ -1022,6 +1044,9 @@
   padding: 0;
   font: inherit;
   color: inherit;
+}
+.goal-entry > .goal-open {
+  padding-inline-start: 6px;
 }
 .goal-open b,
 .goal-open span {
@@ -1051,6 +1076,9 @@
   justify-self: start;
   padding-inline: 4px;
   color: var(--soft-primary, #207251);
+}
+.goal-entry .goal-add {
+  padding-inline: 0 6px;
 }
 .goal-entry time {
   font-variant-numeric: tabular-nums;
@@ -1153,15 +1181,27 @@
   .goal-board {
     padding: 12px;
   }
+  .goal-table {
+    display: block;
+  }
   .goal-entry {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     gap: 7px;
+    padding: 10px 6px;
+  }
+  .goal-entry > :first-child {
+    padding-inline-start: 0;
+  }
+  .goal-entry > :last-child,
+  .goal-entry .goal-add {
+    padding-inline: 4px;
   }
   .goal-column-head {
     display: none;
   }
   .goal-entry .goal-open {
     grid-column: 1/-1;
+    padding-inline-start: 0;
   }
   .goal-entry time {
     grid-row: 3;
