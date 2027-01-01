@@ -146,8 +146,13 @@
 /* Preserve the disclosure hit height after tightening the heading padding. */
 .ac-history-body[data-split] .ac-history-toggle::before{inset-block:-2px}
 .ac-history-toggle .anticon{position:absolute;inset-inline-end:4px;font-size:var(--font-size-meta);color:var(--soft-muted)}
-.ac-history-body[data-split] .ac-history-items{display:flex;flex-direction:column;gap:10px;min-height:0;flex:1 1 0px;overflow:auto}
+.ac-history-body[data-split] .ac-history-items{display:flex;flex-direction:column;gap:0;min-height:0;flex:1 1 0px;overflow:auto}
 .ac-history-items>.ac-history-group{flex:none}
+.ac-history-body[data-split] .ac-history-group{margin-bottom:0;padding-block:4px}
+.ac-history-body[data-split] .ac-history-group:first-child{padding-top:0}
+.ac-history-body[data-split] .ac-history-group>h3.ac-workspace-group-actions{margin-bottom:0}
+.ac-history-body[data-split] .ac-workspace-group-actions>.ac-history-group-toggle{padding-block:5px}
+.ac-history-body[data-split] .ac-workspace-group-actions>.ant-btn{height:28px}
 .ac-history-body[data-split=closed] .ac-history-items { flex-grow: 0; visibility: hidden; opacity: 0; }
 .ac-history-toggle[aria-expanded=true] .anticon { transform: rotate(90deg); }
 .ac-history-heading:has(.ac-history-toggle:is(:hover, :focus-visible)) { background: color-mix(in srgb, var(--soft-ink) 5%, transparent); }
