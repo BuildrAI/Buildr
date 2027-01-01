@@ -76,6 +76,7 @@
     flex: 0 0 auto;
   }
   .model-modal-shell.is-single-page-modal .setup-wizard-models-card .setup-wizard-models {
+    flex: 0 0 auto;
     max-height: 220px;
   }
 }
