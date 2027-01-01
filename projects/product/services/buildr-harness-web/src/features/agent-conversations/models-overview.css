@@ -168,6 +168,8 @@
   margin: 0 !important;
   line-height: 20px;
   border-radius: 50%;
+}
+.setup-wizard .ant-steps-label-vertical .ant-steps-item:not(.ant-steps-item-process) .ant-steps-item-icon {
   background: var(--soft-surface, #fff);
 }
 .setup-wizard .ant-steps-label-vertical .ant-steps-item-finish .ant-steps-item-icon {
