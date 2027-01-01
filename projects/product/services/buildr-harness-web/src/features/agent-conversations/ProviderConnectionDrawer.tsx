@@ -192,148 +192,197 @@ export function ProviderConnectionDrawer({
   const [wizardAsync, setWizardAsync] = useState<ModalAsyncTask | null>(null);
   const editing = Boolean(initial?.accountId);
   const resolveSupplier = (id?: string) => id ? DIRECT_SUPPLIER_CATALOG.find(item => item.id === id) : undefined;
-  const [selectedSupplier, setSelectedSupplier] = useState<DirectSupplierOption | undefined>(() => {
+  const isSupplierConfigured = (item: DirectSupplierOption) => {
+    if (!item.providerId || item.flow === 'local' || item.flow === 'custom') return false;
+    return configuredProviders.includes(item.providerId) || configuredProviders.includes(item.providerId.replace(/^native-/, ''));
+  };
+  const defaultSupplier = () => {
     if (editing && initial?.kind === 'magpie') return resolveSupplier('magpie');
     if (editing && initial?.kind === 'custom') return resolveSupplier('custom-endpoint');
     if (initialSupplierId) return resolveSupplier(initialSupplierId);
     if (initialCategory === 'magpie') return resolveSupplier('magpie');
     if (initialCategory === 'fixed') return resolveSupplier('google-ai');
     if (initialCategory === 'custom') return resolveSupplier('custom-endpoint');
-    return undefined;
-  });
+    return DIRECT_SUPPLIER_CATALOG.find(item => !isSupplierConfigured(item) && item.flow !== 'custom') ?? DIRECT_SUPPLIER_CATALOG[0];
+  };
+  const [selectedSupplier, setSelectedSupplier] = useState<DirectSupplierOption | undefined>(defaultSupplier);
+  const [supplierSearch, setSupplierSearch] = useState('');
 
   useEffect(() => {
     if (!open) {
       setWizardDirty(false);
       setWizardAsync(null);
+      setSupplierSearch('');
       return;
     }
-    if (editing && initial?.kind === 'magpie') setSelectedSupplier(resolveSupplier('magpie'));
-    else if (editing && initial?.kind === 'custom') setSelectedSupplier(resolveSupplier('custom-endpoint'));
-    else if (initialSupplierId) setSelectedSupplier(resolveSupplier(initialSupplierId));
-    else if (initialCategory === 'magpie') setSelectedSupplier(resolveSupplier('magpie'));
-    else if (initialCategory === 'fixed') setSelectedSupplier(resolveSupplier('google-ai'));
-    else if (initialCategory === 'custom') setSelectedSupplier(resolveSupplier('custom-endpoint'));
-    else setSelectedSupplier(undefined);
+    setSelectedSupplier(defaultSupplier());
   }, [editing, initial?.kind, initialCategory, initialSupplierId, open]);
+
+  const filteredSuppliers = useMemo(() => {
+    const q = supplierSearch.trim().toLowerCase();
+    if (!q) return DIRECT_SUPPLIER_CATALOG;
+    return DIRECT_SUPPLIER_CATALOG.filter(item =>
+      `${item.label} ${item.subtitle} ${item.keywords} ${item.badge ?? ''}`.toLowerCase().includes(q),
+    );
+  }, [supplierSearch]);
 
   if (wizard) {
     const title = editing
       ? (initial?.kind === 'magpie' ? '管理 Magpie 网关' : '编辑自定义端点')
-      : selectedSupplier
-        ? `接入 ${selectedSupplier.label}`
-        : '添加模型供应商';
+      : '添加模型供应商';
 
-    const subtitle = !selectedSupplier && !editing
-      ? '直接选择具体供应商，在同一弹窗内完成执行器准备、连接与模型启用'
-      : selectedSupplier?.subtitle;
+    const subtitle = editing
+      ? selectedSupplier?.subtitle
+      : selectedSupplier
+        ? `${selectedSupplier.label} · ${selectedSupplier.subtitle}`
+        : '选择供应商后在下方完成配置';
 
     const existingMagpie = wizard.accounts.find(item => item.provider === 'magpie');
-    const backToPicker = () => {
-      if (editing) {
-        modalRef.current?.requestClose();
-        return;
-      }
+    const selectSupplier = (next: DirectSupplierOption) => {
+      if (next.id === selectedSupplier?.id) return;
       modalRef.current?.requestGuard(
         wizardDirty,
         () => {
           setWizardDirty(false);
-          setSelectedSupplier(undefined);
+          setSelectedSupplier(next);
         },
-        '当前步骤有尚未保存的输入，返回选择供应商将丢失这些输入。',
+        '当前供应商有尚未保存的输入，切换供应商将丢失这些输入。',
       );
     };
     const requestClose = () => modalRef.current?.requestClose();
+    const backToClose = () => requestClose();
+    const modalWidth = editing
+      ? (initial?.kind === 'magpie' ? 'min(760px, calc(100vw - 32px))' : 'min(680px, calc(100vw - 32px))')
+      : 'min(920px, calc(100vw - 32px))';
 
     return <ModelModalShell
       ref={modalRef}
       open={open}
-      stableFrame
+      flushBody
+      width={modalWidth}
       title={title}
       subtitle={subtitle}
       dirty={wizardDirty}
-      dirtyDescription="当前配置向导有尚未保存的输入。退出将丢失这些输入，是否继续编辑？"
+      dirtyDescription="当前配置有尚未保存的输入。退出将丢失这些输入，是否继续编辑？"
       asyncTask={wizardAsync}
       closeAriaLabel="关闭供应商配置"
       onBackgroundTask={onBackgroundTask}
       onClose={onClose}
     >
-      {!selectedSupplier && !editing ? (
-        <div className="setup-wizard">
-          <DirectSupplierPicker
-            configuredProviders={configuredProviders}
-            onSelect={setSelectedSupplier}
-          />
-          <div className="setup-wizard-footer">
-            <span />
-            <Button onClick={requestClose}>取消</Button>
+      <div className="setup-single-page">
+        {!editing && (
+          <div className="setup-single-page-top">
+            <div className="setup-single-page-top-head">
+              <strong>供应商类型</strong>
+              <Input
+                size="small"
+                prefix={<SearchOutlined aria-hidden="true" />}
+                allowClear
+                aria-label="搜索模型供应商"
+                placeholder="筛选供应商（如 ChatGPT、Claude、Ollama）"
+                value={supplierSearch}
+                onChange={event => setSupplierSearch(event.target.value)}
+              />
+            </div>
+            {filteredSuppliers.length === 0 ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的供应商" style={{ margin: '4px 0' }} />
+            ) : (
+              <div className="setup-supplier-chips" role="tablist" aria-label="选择供应商">
+                {filteredSuppliers.map(item => {
+                  const selected = selectedSupplier?.id === item.id;
+                  const added = isSupplierConfigured(item);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      data-supplier-id={item.id}
+                      className={`setup-supplier-chip${selected ? ' is-selected' : ''}`}
+                      onClick={() => selectSupplier(item)}
+                    >
+                      <span>{item.label}</span>
+                      {added ? <Tag color="success">已添加</Tag> : item.flow === 'local' ? <Tag>本地</Tag> : item.flow === 'custom' ? <Tag>自定义</Tag> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
+        )}
+
+        <div className="setup-single-page-content">
+          {selectedSupplier?.flow === 'native' || selectedSupplier?.flow === 'fixed' ? (
+            <NativeAccountSetupWizard
+              key={selectedSupplier.id}
+              singlePage={!editing}
+              fixedOnly={selectedSupplier.flow === 'fixed'}
+              initialProviderId={selectedSupplier.providerId}
+              providers={providers}
+              accounts={wizard.accounts}
+              connections={wizard.connections}
+              configuredProviders={configuredProviders}
+              busy={busy}
+              onStartLogin={wizard.onStartLogin}
+              onPrepareExecutor={wizard.onPrepareExecutor}
+              renderExecutorPreparation={wizard.renderExecutorPreparation}
+              onEnableModels={wizard.onEnableModels}
+              onCancelLogin={wizard.onCancelLogin}
+              onOpenExisting={onExisting}
+              onDirtyChange={setWizardDirty}
+              onAsyncTaskChange={setWizardAsync}
+              onBack={backToClose}
+              onClose={() => onClose('normal')}
+              onRequestClose={requestClose}
+            />
+          ) : selectedSupplier?.flow === 'magpie' ? (
+            <MagpieSetupWizard
+              key="magpie"
+              singlePage={!editing}
+              existingAccount={existingMagpie}
+              initialUrl={initial?.baseUrl}
+              connections={wizard.connections}
+              busy={busy}
+              onProbe={wizard.onProbeMagpie}
+              onPrepareStatus={wizard.onMagpiePrepareStatus}
+              onConnectAndPrepare={wizard.onConnectMagpie}
+              onOpenSettings={wizard.onOpenMagpieSettings}
+              onRefreshAccount={wizard.onRefreshAccount}
+              onPrepareExecutor={wizard.onPrepareExecutor}
+              renderExecutorPreparation={wizard.renderExecutorPreparation}
+              onEnableModels={wizard.onEnableModels}
+              onDirtyChange={setWizardDirty}
+              onAsyncTaskChange={setWizardAsync}
+              onBack={backToClose}
+              onClose={() => onClose('normal')}
+              onRequestClose={requestClose}
+            />
+          ) : (
+            <CustomApiSetupWizard
+              key={selectedSupplier?.id ?? initial?.accountId ?? 'custom'}
+              singlePage={!editing}
+              initial={initial}
+              initialMode={selectedSupplier?.flow === 'official-api' ? 'official' : selectedSupplier?.flow === 'local' ? 'local' : 'remote'}
+              initialOfficialId={selectedSupplier?.flow === 'official-api' ? selectedSupplier.providerId : undefined}
+              initialLocalPresetId={selectedSupplier?.localPresetId}
+              providers={providers}
+              connections={wizard.connections}
+              configuredProviders={configuredProviders}
+              busy={busy}
+              onTestConnection={wizard.onTestCustom}
+              onSaveOfficial={wizard.onSaveOfficialApiKey}
+              onSaveCustom={wizard.onSaveCustomWizard}
+              onEnableModels={wizard.onEnableModels}
+              renderExecutorPreparation={wizard.renderExecutorPreparation}
+              onDirtyChange={setWizardDirty}
+              onAsyncTaskChange={setWizardAsync}
+              onBack={backToClose}
+              onClose={() => onClose('normal')}
+              onRequestClose={requestClose}
+            />
+          )}
         </div>
-      ) : selectedSupplier?.flow === 'native' || selectedSupplier?.flow === 'fixed' ? (
-        <NativeAccountSetupWizard
-          key={selectedSupplier.id}
-          fixedOnly={selectedSupplier.flow === 'fixed'}
-          initialProviderId={selectedSupplier.providerId}
-          providers={providers}
-          accounts={wizard.accounts}
-          connections={wizard.connections}
-          configuredProviders={configuredProviders}
-          busy={busy}
-          onStartLogin={wizard.onStartLogin}
-          onPrepareExecutor={wizard.onPrepareExecutor}
-          renderExecutorPreparation={wizard.renderExecutorPreparation}
-          onEnableModels={wizard.onEnableModels}
-          onCancelLogin={wizard.onCancelLogin}
-          onOpenExisting={onExisting}
-          onDirtyChange={setWizardDirty}
-          onAsyncTaskChange={setWizardAsync}
-          onBack={backToPicker}
-          onClose={() => onClose('normal')}
-          onRequestClose={requestClose}
-        />
-      ) : selectedSupplier?.flow === 'magpie' ? (
-        <MagpieSetupWizard
-          existingAccount={existingMagpie}
-          initialUrl={initial?.baseUrl}
-          connections={wizard.connections}
-          busy={busy}
-          onProbe={wizard.onProbeMagpie}
-          onPrepareStatus={wizard.onMagpiePrepareStatus}
-          onConnectAndPrepare={wizard.onConnectMagpie}
-          onOpenSettings={wizard.onOpenMagpieSettings}
-          onRefreshAccount={wizard.onRefreshAccount}
-          onPrepareExecutor={wizard.onPrepareExecutor}
-          renderExecutorPreparation={wizard.renderExecutorPreparation}
-          onEnableModels={wizard.onEnableModels}
-          onDirtyChange={setWizardDirty}
-          onAsyncTaskChange={setWizardAsync}
-          onBack={backToPicker}
-          onClose={() => onClose('normal')}
-          onRequestClose={requestClose}
-        />
-      ) : (
-        <CustomApiSetupWizard
-          key={selectedSupplier?.id ?? initial?.accountId ?? 'custom'}
-          initial={initial}
-          initialMode={selectedSupplier?.flow === 'official-api' ? 'official' : selectedSupplier?.flow === 'local' ? 'local' : 'remote'}
-          initialOfficialId={selectedSupplier?.flow === 'official-api' ? selectedSupplier.providerId : undefined}
-          initialLocalPresetId={selectedSupplier?.localPresetId}
-          providers={providers}
-          connections={wizard.connections}
-          configuredProviders={configuredProviders}
-          busy={busy}
-          onTestConnection={wizard.onTestCustom}
-          onSaveOfficial={wizard.onSaveOfficialApiKey}
-          onSaveCustom={wizard.onSaveCustomWizard}
-          onEnableModels={wizard.onEnableModels}
-          renderExecutorPreparation={wizard.renderExecutorPreparation}
-          onDirtyChange={setWizardDirty}
-          onAsyncTaskChange={setWizardAsync}
-          onBack={backToPicker}
-          onClose={() => onClose('normal')}
-          onRequestClose={requestClose}
-        />
-      )}
+      </div>
     </ModelModalShell>;
   }
 

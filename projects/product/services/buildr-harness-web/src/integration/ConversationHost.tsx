@@ -22,6 +22,7 @@ export type HarnessConversationHost = {
     modelDestination?:{accountId?:string;connectionId?:string;components?:boolean};
     firstSetup?: boolean;
     models?: HTMLElement | null;
+    modelsHeaderActions?: HTMLElement | null;
     onModelsReady?(usable:boolean,configured:boolean):void;
     settings: HTMLElement | null;
     about?: ReactNode;

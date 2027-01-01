@@ -26,6 +26,7 @@ export interface MagpiePrepareProgressView {
 }
 
 interface Props {
+  singlePage?: boolean;
   existingAccount?: ModelAccount;
   initialUrl?: string;
   connections: ConnectionView[];
@@ -59,6 +60,7 @@ const probeStateMeta: Record<MagpieProbeView['state'], { label: string; color: '
 };
 
 export function MagpieSetupWizard({
+  singlePage = false,
   existingAccount,
   initialUrl,
   connections,
@@ -265,26 +267,29 @@ export function MagpieSetupWizard({
           : 0;
 
   return <div className="setup-wizard">
+    <div className="setup-wizard-body">
     <Alert
       type="info"
       showIcon
       message="Magpie 是模型聚合网关，不是执行器"
-      description="Magpie 负责统一接入多个上游订阅账号并汇总模型列表；实际执行任务仍需搭配 Codex、DSH、Claude 等兼容执行器。"
+      description="负责统一接入多个上游订阅账号并汇总模型列表；实际执行任务仍需搭配兼容执行器。"
     />
 
-    <Steps
-      size="small"
-      labelPlacement="vertical"
-      current={currentStep}
-      items={[
-        { title: '检测' },
-        { title: '安装' },
-        { title: '启动' },
-        { title: '上游' },
-        { title: '验证' },
-        { title: '启用' },
-      ]}
-    />
+    {!singlePage && (
+      <Steps
+        size="small"
+        labelPlacement="vertical"
+        current={currentStep}
+        items={[
+          { title: '检测' },
+          { title: '安装' },
+          { title: '启动' },
+          { title: '上游' },
+          { title: '验证' },
+          { title: '启用' },
+        ]}
+      />
+    )}
 
     {error && <Alert type="error" showIcon message={error} />}
 
@@ -457,8 +462,10 @@ export function MagpieSetupWizard({
       </section>
     )}
 
+    </div>
+
     <div className="setup-wizard-footer">
-      <Button disabled={preparing} onClick={onBack}>上一步</Button>
+      {!singlePage ? <Button disabled={preparing} onClick={onBack}>上一步</Button> : <span />}
       <Space>
         <Button disabled={preparing} onClick={onRequestClose ?? onClose}>稍后处理</Button>
         {isRunning && account && discoveredModels.length > 0 && !needsExecutor && (

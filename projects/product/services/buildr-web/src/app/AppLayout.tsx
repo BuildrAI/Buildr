@@ -36,6 +36,7 @@ import { ArticleEditorProvider } from '../features/publication/components/Articl
 import { WorkspaceFileEditingProvider, useFileEditingDraftProtection } from './WorkspaceFileEditingProvider';
 import { WorkspaceSourceControlProvider } from './WorkspaceSourceControlProvider';
 import { readOptionalPreference, writeOptionalPreference } from '../lib/optional-preferences';
+import { useReloadField } from '../lib/reload-view';
 import { waitForRestart, withRestartRequest, type RestartFailure } from './restart-watch';
 import { WorkspacePanelIcon } from '../../../buildr-harness-web/src/shell';
 import {
@@ -409,7 +410,9 @@ function AppLayoutView({ renderResource }: { renderResource: (item: ResourcePrev
     void watchRestart();
   };
 
-  const [managementPage, setManagementPage] = useState<'list' | 'add'>();
+  const [managementMode, setManagementMode] = useReloadField<string>('management:page', '');
+  const managementPage = managementMode === 'list' || managementMode === 'add' ? managementMode : undefined;
+  const setManagementPage = useCallback((next?: 'list' | 'add') => setManagementMode(next ?? ''), [setManagementMode]);
   const managementOpen = !!managementPage;
   const shellValue = {
     requestWorkspacePage,

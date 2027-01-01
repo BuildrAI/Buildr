@@ -661,11 +661,18 @@ export function SupplierDetailModal({
         ? '你输入的 API Key 尚未保存验证。退出将丢失已输入内容。'
         : '正在编辑的手动模型草稿尚未添加。退出将丢失已输入内容。';
 
+  const modalWidth = view === 'model-settings'
+    ? 'min(540px, calc(100vw - 32px))'
+    : view === 'edit-custom'
+      ? 'min(620px, calc(100vw - 32px))'
+      : 'min(820px, calc(100vw - 32px))';
+
   return (
     <>
       <ModelModalShell
         ref={modalRef}
         open={open}
+        width={modalWidth}
         title={modalTitle}
         subtitle={modalSubtitle}
         titleBadge={view === 'overview' ? (

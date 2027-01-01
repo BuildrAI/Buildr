@@ -478,10 +478,11 @@
 }
 
 .models-page[hidden] { display:none; }
-.models-page { overflow:auto; }
-.models-page > * { width:100%; max-width:1160px; margin-inline:auto; }
-.models-page-heading { display:flex; align-items:center; gap:8px; margin:0 0 14px; font-size:var(--font-size-title); font-weight:600; line-height:1.35; color:var(--soft-ink); }
-.models-content { min-height: 0; flex:1; }
+.models-page { overflow: hidden; }
+.models-page-list { min-height: 0; }
+.models-page-controls { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.models-guide-line { margin: 0; font-size: var(--font-size-secondary); color: var(--soft-muted); }
+.models-content { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 
 .models-content .ams-setup { margin: 16px 0 0; }
 .models-content .amm-content > details { margin: 0 0 16px; }

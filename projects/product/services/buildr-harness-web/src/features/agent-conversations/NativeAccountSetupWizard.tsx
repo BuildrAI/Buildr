@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Alert, Button, Checkbox, Select, Space, Steps, Tag } from 'antd';
+import { Alert, Button, Checkbox, Progress, Select, Space, Steps, Tag } from 'antd';
 import { CheckCircleOutlined, DownloadOutlined, LoginOutlined } from '@ant-design/icons';
 import type { ConnectionView, ModelAccount } from './types.ts';
 import type { ProviderConnectionOption } from './ProviderConnectionDrawer.tsx';
 import { isExecutorReady } from './provider-status.ts';
+import { balanceLines, formatQuotaPercent, quotaResetCountdown } from './account-quota-view.ts';
 import type { ModalAsyncTask } from './model-modal-guard.ts';
 
 interface Props {
   fixedOnly: boolean;
+  singlePage?: boolean;
   initialProviderId?: string;
   providers: ProviderConnectionOption[];
   accounts: ModelAccount[];
@@ -34,6 +36,7 @@ interface Props {
  */
 export function NativeAccountSetupWizard({
   fixedOnly,
+  singlePage = false,
   initialProviderId,
   providers,
   accounts,
@@ -197,162 +200,220 @@ export function NativeAccountSetupWizard({
     }
   }
 
+  const quotaWindows = useMemo(() => {
+    if (!account?.quota?.available) return [];
+    if (account.quota.windows?.length) return account.quota.windows;
+    if (typeof account.quota.remainingPercent === 'number') {
+      return [{ id: 'account', label: '账号额度', remainingPercent: account.quota.remainingPercent, resetsAt: account.quota.resetsAt }];
+    }
+    return [];
+  }, [account?.quota]);
+  const quotaBalances = useMemo(
+    () => (account?.quota?.available ? balanceLines(account.quota.balances) : []),
+    [account?.quota],
+  );
+  const quotaSummary = account?.quota?.summary || account?.presentation?.quotaUnavailableNote;
+
   return <div className="setup-wizard">
-    <Steps
-      size="small"
-      current={currentStep}
-      items={fixedOnly
-        ? [{ title: '限制说明' }, { title: '准备 Antigravity' }, { title: '授权登录' }, { title: '启用模型' }]
-        : [{ title: '选择供应商' }, { title: '准备执行器' }, { title: '浏览器授权' }, { title: '启用模型' }]}
-    />
-
-    {error && <Alert type="error" showIcon message={error} />}
-
-    {fixedOnly ? (
-      <Alert
-        type="info"
-        showIcon
-        message="Google AI 个人账号固定使用 Antigravity 执行器"
-        description={<div>
-          <p style={{ margin: '0 0 6px' }}>受 Google 官方授权限制，该账号不支持切换到 Codex、DSH、Claude 等其他执行器。</p>
-          <p style={{ margin: 0 }}><strong>本机登录状态共享提示：</strong>Antigravity 将复用当前系统用户的密钥环登录；在 Buildr 中退出或切换账号会同时影响终端或其他客户端中的 <code>agy</code> 登录。</p>
-        </div>}
-      />
-    ) : !initialProviderId ? (
-      <div className="setup-wizard-field">
-        <label>选择供应商</label>
-        <Select
-          aria-label="选择原生供应商"
-          value={selectedProvider?.id}
-          options={candidates.map(item => ({
-            value: item.id,
-            label: `${item.label}${configuredProviders.includes(item.id) ? '（已接入）' : ''}`,
-          }))}
-          onChange={value => {
-            setSelectedId(value);
-            setSelectedModels([]);
-            setError('');
-          }}
+    <div className="setup-wizard-body">
+      {!singlePage && (
+        <Steps
+          size="small"
+          current={currentStep}
+          items={fixedOnly
+            ? [{ title: '限制说明' }, { title: '准备 Antigravity' }, { title: '授权登录' }, { title: '启用模型' }]
+            : [{ title: '选择供应商' }, { title: '准备执行器' }, { title: '浏览器授权' }, { title: '启用模型' }]}
         />
-        {selectedProvider?.authentication?.description && <small className="amm-provider-form-hint">{selectedProvider.authentication.description}</small>}
-      </div>
-    ) : selectedProvider?.authentication?.description ? (
-      <small className="amm-provider-form-hint">{selectedProvider.authentication.description}</small>
-    ) : null}
+      )}
 
-    <section className="setup-wizard-card">
-      <div className="setup-wizard-row">
-        <div>
-          <strong>{fixedOnly ? '执行器：Antigravity（固定）' : '兼容执行器'}</strong>
-          <p>{executorReady
-            ? (fixedOnly ? 'Antigravity 执行器已就绪，可开始授权登录。' : `已检测到 ${readyExecutors.length} 个就绪的兼容执行器。`)
-            : (fixedOnly ? '尚未安装或准备 Antigravity 执行器，需先完成准备。' : '当前没有就绪的兼容执行器，请先安装至少一个执行器。')}</p>
-        </div>
-        {fixedOnly ? <Tag>Antigravity（固定）</Tag> : compatibleExecutors.length > 0 && (
+      {error && <Alert type="error" showIcon message={error} />}
+
+      {fixedOnly ? (
+        <Alert
+          type="info"
+          showIcon
+          message="Google AI 个人账号固定使用 Antigravity 执行器"
+          description="受 Google 官方授权限制，无法切换到其他执行器；Antigravity 将复用系统密钥环登录，退出或切换会同步影响本机 agy。"
+        />
+      ) : !initialProviderId ? (
+        <div className="setup-wizard-field">
+          <label>选择供应商</label>
           <Select
-            aria-label="默认执行器"
-            size="small"
-            style={{ minWidth: 150 }}
-            value={effectiveExecutor}
-            options={compatibleExecutors.map(item => ({
+            aria-label="选择原生供应商"
+            value={selectedProvider?.id}
+            options={candidates.map(item => ({
               value: item.id,
-              label: `${item.label || item.id}${isExecutorReady(item) ? '' : '（未准备）'}`,
+              label: `${item.label}${configuredProviders.includes(item.id) ? '（已接入）' : ''}`,
             }))}
-            onChange={setPreferredExecutor}
+            onChange={value => {
+              setSelectedId(value);
+              setSelectedModels([]);
+              setError('');
+            }}
           />
-        )}
-      </div>
-      {!executorReady && !prepExecutorId && (
-        <Button
-          type="primary"
-          icon={<DownloadOutlined />}
-          disabled={Boolean(busy) || working}
-          onClick={() => {
-            const targetId = fixedOnly ? 'antigravity' : (effectiveExecutor ?? compatibleExecutors[0]?.id ?? 'codex');
-            if (renderExecutorPreparation) setPrepExecutorId(targetId);
-            else onPrepareExecutor(targetId);
-          }}
-        >
-          {fixedOnly ? '安装 Antigravity' : '安装兼容执行器'}
-        </Button>
-      )}
-      {prepExecutorId && renderExecutorPreparation && (
-        <div className="sdm-inline-prep">
-          {renderExecutorPreparation(prepExecutorId, setPrepTask)}
+          {selectedProvider?.authentication?.description && <small className="amm-provider-form-hint">{selectedProvider.authentication.description}</small>}
         </div>
-      )}
-    </section>
+      ) : null}
 
-    <section className="setup-wizard-card">
-      <div className="setup-wizard-row">
-        <div>
-          <strong>{authenticated ? '账号已登录' : loginPending ? '正在等待官方浏览器授权' : '连接账号'}</strong>
-          <p>{authenticated
-            ? (account?.accountLabel || selectedProvider?.label || '已完成授权登录。')
-            : loginPending
-              ? '请在打开的浏览器页面完成授权，完成后这里会自动同步模型。'
-              : '点击下方按钮在浏览器完成官方授权，Buildr 不会保存你的密码。'}</p>
+      <section className="setup-meta-card">
+        <div className="setup-meta-row">
+          <div className="setup-meta-label">
+            <span className="setup-meta-key">{fixedOnly ? '执行器' : '兼容执行器'}</span>
+            {fixedOnly ? (
+              <span className="setup-meta-value">
+                <Tag style={{ marginInlineEnd: 6 }}>Antigravity（固定）</Tag>
+                <span className="setup-meta-hint">{executorReady ? '已就绪' : '需先安装准备'}</span>
+              </span>
+            ) : (
+              <span className="setup-meta-hint">
+                {executorReady ? `${readyExecutors.length} 个就绪` : '缺少就绪的兼容执行器'}
+              </span>
+            )}
+          </div>
+          {!fixedOnly && compatibleExecutors.length > 0 && (
+            <Select
+              aria-label="默认执行器"
+              size="small"
+              style={{ minWidth: 160 }}
+              value={effectiveExecutor}
+              options={compatibleExecutors.map(item => ({
+                value: item.id,
+                label: `${item.label || item.id}${isExecutorReady(item) ? '' : '（未准备）'}`,
+              }))}
+              onChange={setPreferredExecutor}
+            />
+          )}
+          {!executorReady && !prepExecutorId && (
+            <Button
+              size="small"
+              type="primary"
+              icon={<DownloadOutlined />}
+              disabled={Boolean(busy) || working}
+              onClick={() => {
+                const targetId = fixedOnly ? 'antigravity' : (effectiveExecutor ?? compatibleExecutors[0]?.id ?? 'codex');
+                if (renderExecutorPreparation) setPrepExecutorId(targetId);
+                else onPrepareExecutor(targetId);
+              }}
+            >
+              {fixedOnly ? '安装 Antigravity' : '安装执行器'}
+            </Button>
+          )}
         </div>
-        <Tag color={authenticated ? 'success' : loginPending ? 'processing' : 'default'}>
-          {authenticated ? '已登录' : loginPending ? '登录中' : '待登录'}
-        </Tag>
-      </div>
-      <Space wrap>
-        {!authenticated && !loginPending && (
-          <Button
-            type="primary"
-            icon={<LoginOutlined />}
-            loading={working}
-            disabled={Boolean(busy) || !executorReady}
-            onClick={() => void handleStartLogin()}
-          >
-            {fixedOnly ? 'Google 授权登录' : `登录 ${selectedProvider?.label ?? '账号'}`}
-          </Button>
-        )}
-        {loginPending && loginUrl && (
-          <Button href={loginUrl} target="_blank" rel="noopener noreferrer">打开授权页</Button>
-        )}
-        {loginPending && account && onCancelLogin && (
-          <Button onClick={() => onCancelLogin(account)}>取消登录</Button>
-        )}
-      </Space>
-    </section>
-
-    {authenticated && (
-      <section className="setup-wizard-card">
-        <strong><CheckCircleOutlined style={{ color: 'var(--primary, #1f8a65)' }} /> 选择要启用的模型（{effectiveSelectedModels.length} / {discoveredModels.length}）</strong>
-        {discoveredModels.length === 0 ? (
-          <p className="amm-provider-form-hint">账号已登录，但暂未返回可用模型。请稍后点击刷新或前往账号详情查看诊断。</p>
-        ) : (
-          <div className="setup-wizard-models">
-            {discoveredModels.map(model => {
-              const checked = effectiveSelectedModels.includes(model.id);
-              return <Checkbox
-                key={model.id}
-                checked={checked}
-                onChange={event => {
-                  const base = new Set(effectiveSelectedModels);
-                  if (event.target.checked) base.add(model.id);
-                  else base.delete(model.id);
-                  setSelectedModels([...base]);
-                }}
-              >
-                <span>{model.label || model.id}</span>
-                <small style={{ marginLeft: 6, opacity: 0.7 }}>{model.id}</small>
-              </Checkbox>;
-            })}
+        {prepExecutorId && renderExecutorPreparation && (
+          <div className="setup-meta-detail">
+            {renderExecutorPreparation(prepExecutorId, setPrepTask)}
           </div>
         )}
-        {discoveredModels.length > 0 && (
-          <Checkbox checked={setAsDefault} onChange={event => setSetAsDefault(event.target.checked)}>
-            同时将首个选中模型设为全局默认模型
-          </Checkbox>
+
+        <div className="setup-meta-row">
+          <div className="setup-meta-label">
+            <span className="setup-meta-key">账号</span>
+            <span className="setup-meta-value">
+              {authenticated
+                ? (account?.accountLabel || selectedProvider?.label || '已完成授权登录')
+                : loginPending
+                  ? '等待官方浏览器授权，完成后自动同步模型'
+                  : '尚未登录，点击右侧按钮在浏览器完成授权'}
+            </span>
+            <Tag color={authenticated ? 'success' : loginPending ? 'processing' : 'default'}>
+              {authenticated ? '已登录' : loginPending ? '登录中' : '待登录'}
+            </Tag>
+          </div>
+          <Space size={6} wrap>
+            {!authenticated && !loginPending && (
+              <Button
+                size="small"
+                type="primary"
+                icon={<LoginOutlined />}
+                loading={working}
+                disabled={Boolean(busy) || !executorReady}
+                onClick={() => void handleStartLogin()}
+              >
+                {fixedOnly ? 'Google 授权登录' : `登录 ${selectedProvider?.label ?? '账号'}`}
+              </Button>
+            )}
+            {loginPending && loginUrl && (
+              <Button size="small" href={loginUrl} target="_blank" rel="noopener noreferrer">打开授权页</Button>
+            )}
+            {loginPending && account && onCancelLogin && (
+              <Button size="small" onClick={() => onCancelLogin(account)}>取消登录</Button>
+            )}
+          </Space>
+        </div>
+
+        {authenticated && (quotaWindows.length > 0 || quotaBalances.length > 0 || quotaSummary) && (
+          <div className="setup-quota-grid" aria-label="账号额度">
+            {quotaBalances.map(line => (
+              <div key={line} className="setup-quota-item">
+                <span className="setup-quota-item-name">{line}</span>
+              </div>
+            ))}
+            {quotaWindows.map(w => {
+              const countdown = quotaResetCountdown(w.resetsAt);
+              const pct = Number(formatQuotaPercent(w.remainingPercent));
+              return (
+                <div key={w.id} className="setup-quota-item">
+                  <span className="setup-quota-item-name">
+                    <span>{w.label}</span>
+                    {countdown && <small>{countdown}</small>}
+                  </span>
+                  <span className="setup-quota-item-value">
+                    <span>剩余 {formatQuotaPercent(w.remainingPercent)}%</span>
+                    <Progress
+                      type="circle"
+                      percent={pct}
+                      size={16}
+                      strokeWidth={8}
+                      showInfo={false}
+                      strokeColor={w.remainingPercent > 25 ? 'var(--soft-primary)' : '#b77b35'}
+                    />
+                  </span>
+                </div>
+              );
+            })}
+            {quotaWindows.length === 0 && quotaBalances.length === 0 && quotaSummary && (
+              <span className="setup-meta-hint">{quotaSummary}</span>
+            )}
+          </div>
         )}
       </section>
-    )}
+
+      {authenticated && (
+        <section className="setup-wizard-card">
+          <strong><CheckCircleOutlined style={{ color: 'var(--primary, #1f8a65)' }} /> 选择要启用的模型（{effectiveSelectedModels.length} / {discoveredModels.length}）</strong>
+          {discoveredModels.length === 0 ? (
+            <p className="amm-provider-form-hint">账号已登录，但暂未返回可用模型。请稍后点击刷新或前往账号详情查看诊断。</p>
+          ) : (
+            <div className="setup-wizard-models">
+              {discoveredModels.map(model => {
+                const checked = effectiveSelectedModels.includes(model.id);
+                return <Checkbox
+                  key={model.id}
+                  checked={checked}
+                  onChange={event => {
+                    const base = new Set(effectiveSelectedModels);
+                    if (event.target.checked) base.add(model.id);
+                    else base.delete(model.id);
+                    setSelectedModels([...base]);
+                  }}
+                >
+                  <span>{model.label || model.id}</span>
+                  <small style={{ marginLeft: 6, opacity: 0.7 }}>{model.id}</small>
+                </Checkbox>;
+              })}
+            </div>
+          )}
+          {discoveredModels.length > 0 && (
+            <Checkbox checked={setAsDefault} onChange={event => setSetAsDefault(event.target.checked)}>
+              同时将首个选中模型设为全局默认模型
+            </Checkbox>
+          )}
+        </section>
+      )}
+    </div>
 
     <div className="setup-wizard-footer">
-      <Button disabled={working} onClick={onBack}>上一步</Button>
+      {!singlePage ? <Button disabled={working} onClick={onBack}>上一步</Button> : <span />}
       <Space>
         <Button disabled={working} onClick={onRequestClose ?? onClose}>稍后处理</Button>
         {authenticated && discoveredModels.length > 0 && (

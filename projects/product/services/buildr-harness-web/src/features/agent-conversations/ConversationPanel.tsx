@@ -1153,7 +1153,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     </>}
     {page && <ConversationNavigation navigation={page} surface={workSurface} workspaces={workspaces}
       fits={canSplitHistory} width={effectiveHistoryWidth} divider={historyDivider}/>}
-    {page?.models && createPortal(<AgentConnectionSettings destination={page.modelDestination} modelsPage firstSetup={page.firstSetup} defaults={defaults} currentDefault={sharedDefault??modelPreference} onDefault={setSharedDefault}/>,page.models)}
+    {page?.models && createPortal(<AgentConnectionSettings headerActionsTarget={page.modelsHeaderActions} destination={page.modelDestination} modelsPage firstSetup={page.firstSetup} defaults={defaults} currentDefault={sharedDefault??modelPreference} onDefault={setSharedDefault}/>,page.models)}
     {ownsSettings && (page
       ? page.settings && createPortal(<AgentConnectionSettings productSettings inMain about={page.about} navigationWidth={viewportWidth>760 ? effectiveHistoryWidth : undefined}/>, page.settings)
       : <AgentConnectionSettings inMain={focusSettings}/>)}

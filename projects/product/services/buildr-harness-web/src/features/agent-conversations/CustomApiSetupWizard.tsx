@@ -17,6 +17,7 @@ export interface CustomTestResultView {
 }
 
 interface Props {
+  singlePage?: boolean;
   initial?: ProviderConnectionInitial;
   initialMode?: CustomApiEntryMode;
   initialOfficialId?: string;
@@ -50,6 +51,7 @@ interface Props {
 }
 
 export function CustomApiSetupWizard({
+  singlePage = false,
   initial,
   initialMode,
   initialOfficialId,
@@ -299,6 +301,7 @@ export function CustomApiSetupWizard({
     : 0;
 
   return <div className="setup-wizard">
+    <div className="setup-wizard-body">
     {!editing && !directPicked && (
       <Radio.Group
         aria-label="自定义 API 类型"
@@ -318,33 +321,37 @@ export function CustomApiSetupWizard({
       />
     )}
 
-    <Steps
-      size="small"
-      current={stepIndex}
-      items={[
-        { title: '填写连接信息' },
-        { title: '测试与读取模型' },
-        { title: '勾选启用与执行器' },
-      ]}
-    />
+    {!singlePage && (
+      <Steps
+        size="small"
+        current={stepIndex}
+        items={[
+          { title: '填写连接信息' },
+          { title: '测试与读取模型' },
+          { title: '勾选启用与执行器' },
+        ]}
+      />
+    )}
 
     {error && <Alert type="error" showIcon message={error} />}
 
     {entryMode === 'official' ? (
       <section className="setup-wizard-card">
         <Form layout="vertical" requiredMark={false}>
-          <Form.Item label="选择官方服务商">
-            <Select
-              aria-label="选择官方服务商"
-              value={officialId}
-              disabled={Boolean(savedOfficial)}
-              options={officialProviders.map(item => ({
-                value: item.id,
-                label: `${item.label}${configuredProviders.includes(item.id) ? '（已接入）' : ''}`,
-              }))}
-              onChange={value => { setOfficialId(value); setError(''); }}
-            />
-          </Form.Item>
+          {!(singlePage && initialOfficialId) && (
+            <Form.Item label="选择官方服务商">
+              <Select
+                aria-label="选择官方服务商"
+                value={officialId}
+                disabled={Boolean(savedOfficial)}
+                options={officialProviders.map(item => ({
+                  value: item.id,
+                  label: `${item.label}${configuredProviders.includes(item.id) ? '（已接入）' : ''}`,
+                }))}
+                onChange={value => { setOfficialId(value); setError(''); }}
+              />
+            </Form.Item>
+          )}
           {officialPreset && (
             <Alert
               type="info"
@@ -531,10 +538,14 @@ export function CustomApiSetupWizard({
       </>
     )}
 
+    </div>
+
     <div className="setup-wizard-footer">
-      <Button disabled={saving || testing} onClick={editing ? (onRequestClose ?? onClose) : onBack}>{editing ? '取消' : '上一步'}</Button>
+      {!singlePage ? (
+        <Button disabled={saving || testing} onClick={editing ? (onRequestClose ?? onClose) : onBack}>{editing ? '取消' : '上一步'}</Button>
+      ) : <span />}
       <Space>
-        <Button disabled={saving || testing} onClick={onRequestClose ?? onClose}>关闭</Button>
+        <Button disabled={saving || testing} onClick={onRequestClose ?? onClose}>{singlePage ? '取消' : '关闭'}</Button>
         {entryMode === 'official' ? (
           !savedOfficial ? (
             <Button type="primary" loading={saving} disabled={Boolean(busy) || !officialKey.trim()} onClick={() => void handleSaveOfficial()}>

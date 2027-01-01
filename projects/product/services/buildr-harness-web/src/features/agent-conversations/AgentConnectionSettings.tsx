@@ -42,7 +42,7 @@ function providerAccount(accounts:ModelAccount[],provider:ModelProviderView){
   :provider.linked?account.id===provider.id||account.provider===provider.id
   :account.provider===provider.id&&!account.connectionId);
 }
-export function AgentConnectionSettings({productSettings=false,destination,firstSetup=false,modelsPage=false,defaults=[],currentDefault,onDefault,inMain=false,about,navigationWidth}: {productSettings?:boolean;destination?:{accountId?:string;connectionId?:string;components?:boolean};firstSetup?:boolean;modelsPage?:boolean;defaults?:ReturnType<typeof modelDefaults>;currentDefault?:SharedModelDefaultPreference|null;onDefault?(value:SharedModelDefaultPreference):void;inMain?:boolean;about?:ReactNode;navigationWidth?:number}={}){
+export function AgentConnectionSettings({productSettings=false,destination,firstSetup=false,modelsPage=false,headerActionsTarget,defaults=[],currentDefault,onDefault,inMain=false,about,navigationWidth}: {productSettings?:boolean;destination?:{accountId?:string;connectionId?:string;components?:boolean};firstSetup?:boolean;modelsPage?:boolean;headerActionsTarget?:HTMLElement|null;defaults?:ReturnType<typeof modelDefaults>;currentDefault?:SharedModelDefaultPreference|null;onDefault?(value:SharedModelDefaultPreference):void;inMain?:boolean;about?:ReactNode;navigationWidth?:number}={}){
  const sections = (about ? [...SETTINGS_NAV_ITEMS, {key:'about' as const,label:'关于 Buildr',icon:<InfoCircleOutlined aria-hidden="true"/>}] : SETTINGS_NAV_ITEMS).filter(item=>!productSettings||item.key!=='accounts');
  const context=useAgentConversations(),{message}=App.useApp();
  const visible=modelsPage||context.settings;
@@ -569,7 +569,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
    canBackground:true,
    canCancel:false,
   }:null;
-  return <>{modelsPage?<section className="agent-conversation-settings model-account-settings">
+  return <>{modelsPage?<section className="agent-conversation-settings model-account-settings models-page-section">
    {error&&!activeDetailSource&&<Alert type="warning" showIcon message={error} style={{marginBottom:14}}/>}
    {googleRefreshFailed&&<Alert type="warning" showIcon message="Google AI 刷新未完成，已保留上次观察。" style={{marginBottom:14}}/>}
    {proposed&&<Button type="primary" style={{marginBottom:12}} disabled={busy||!!pendingPreferences.length} onClick={enableRecommended}>启用推荐模型 {proposed.id}</Button>}
@@ -582,6 +582,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
     showDisabled={showDisabled}
     refreshing={refreshingIds.length>0}
     backgroundTasks={activeBackgroundTasks}
+    headerActionsTarget={headerActionsTarget}
     onDefault={value=>{void saveDefaultPreference(value);}}
     onSelect={next=>showAccount(next.sourceId)}
     onAdd={()=>pickSupplier()}
@@ -626,6 +627,7 @@ export function AgentConnectionSettings({productSettings=false,destination,first
    />}
    {components&&<ModelModalShell
     open
+    width="min(760px, calc(100vw - 32px))"
     title="执行器管理"
     subtitle="检查、安装或更新 Codex、DSH、Claude Code 与 Antigravity 等本机执行器"
     asyncTask={componentsAsyncTask}

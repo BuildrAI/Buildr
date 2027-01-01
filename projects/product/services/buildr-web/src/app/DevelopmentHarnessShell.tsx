@@ -50,7 +50,9 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
   const [workbenchExpanded, setWorkbenchExpanded] = useReloadField<boolean>('workbench:navigation', false);
   const [settingsTarget, setSettingsTarget] = useState<HTMLDivElement | null>(null);
   const [modelsTarget,setModelsTarget]=useState<HTMLElement|null>(null);
-  const [modelsOpen,setModelsOpen]=useState(false);
+  const [modelsHeaderActions,setModelsHeaderActions]=useState<HTMLElement|null>(null);
+  const [modelsOpen,setModelsOpen]=useReloadField<boolean>('models:open',false);
+  const [plansOpen, setPlansOpen] = useReloadField<boolean>('plans:open', false);
   const guideKey='buildr.models.guide:'+(document.querySelector('meta[name="buildr-web-profile"]')?.getAttribute('content')||'local');
   const [guide,setGuide]=useState(()=>{try{return localStorage.getItem(guideKey);}catch{return null;}});
   const [leftSetup,setLeftSetup]=useReloadField<boolean>('models:left-setup',false);
@@ -65,22 +67,22 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
       const onboarding=checked.current;
       progress(usable&&!hasWorkspace?'workspace':'done');
       if(onboarding&&hasWorkspace)setModelsOpen(false);
-    }else if(!checked.current&&!leftSetup&&!management&&location.pathname==='/'&&!location.search){setModelsOpen(true);}
+    }else if(!checked.current&&!leftSetup&&!management&&!plansOpen&&location.pathname==='/'&&!location.search){setModelsOpen(true);}
     checked.current=true;
-  },[shared,guide,hasWorkspace,progress,management,leftSetup,location.pathname,location.search]);
+  },[shared,guide,hasWorkspace,progress,management,plansOpen,leftSetup,location.pathname,location.search,setModelsOpen]);
   useEffect(()=>{
     if(guide==='workspace'&&hasWorkspace){progress('done');setModelsOpen(false);leaveManagement();}
-  },[guide,hasWorkspace,progress,leaveManagement]);
+  },[guide,hasWorkspace,progress,leaveManagement,setModelsOpen]);
   const [modelDestination,setModelDestination]=useState<{accountId?:string;connectionId?:string;components?:boolean}>();
   const openModels=(target?:typeof modelDestination)=>{
     leaveManagement();setPlansOpen(false);setModelsOpen(true);setModelDestination(target??{});
   };
   const modelEntry=(expanded:boolean,close:()=>void)=><button type="button" className="product-models" aria-label="模型" title="模型" aria-pressed={modelsOpen}
     onClick={()=>{openModels();close();}}><SlidersOutlined/>{expanded&&<span>模型</span>}</button>;
-  const [plansOpen, setPlansOpen] = useState(false);
   useLayoutEffect(() => {
     if (management || !shared) setPlansOpen(false);
-  }, [management, shared]);
+    if (management && shared) setModelsOpen(false);
+  }, [management, shared, setPlansOpen, setModelsOpen]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settings = shared && settingsOpen;
   const covered = settings;
@@ -270,22 +272,21 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
   const chat = <div className="development-conversation-slot" hidden={workspaceOnly}>
     <AssistantWorkArea.Provider value={shared ? {
       navigation: {
-        modelDestination, openModels, firstSetup: !guide, models: modelsTarget, onModelsReady: reportModels, settings: settingsTarget, about, onSettingsChange: setSettingsOpen,
+        modelDestination, openModels, firstSetup: !guide, models: modelsTarget, modelsHeaderActions, onModelsReady: reportModels, settings: settingsTarget, about, onSettingsChange: setSettingsOpen,
         sidebar: sidebarTarget, toggle: toggleTarget, covered, modeMenu, workspaceEntry: null,
         page: {
           active: pageOpen,
           leave: leavePage,
           renderEntry: (expanded, closeOverlay) => (<>
-            {!guide && modelEntry(expanded,closeOverlay)}
-            <button type="button" className="product-workspaces" aria-label="工作空间" title="工作空间" aria-pressed={!!management}
-              onClick={() => { setModelsOpen(false); setPlansOpen(false); onManage(); closeOverlay(); }}>
-              <AppstoreOutlined/>{expanded && <span>工作空间</span>}
-            </button>
             <button type="button" className="product-plans" aria-label="计划" title="计划" aria-pressed={plansOpen}
               onClick={() => { setModelsOpen(false); leaveManagement(); setPlansOpen(true); closeOverlay(); }}>
               <CalendarOutlined/>{expanded && <span>计划</span>}
             </button>
-            {guide && modelEntry(expanded,closeOverlay)}
+            {modelEntry(expanded, closeOverlay)}
+            <button type="button" className="product-workspaces" aria-label="工作空间" title="工作空间" aria-pressed={!!management}
+              onClick={() => { setModelsOpen(false); setPlansOpen(false); onManage(); closeOverlay(); }}>
+              <AppstoreOutlined/>{expanded && <span>工作空间</span>}
+            </button>
           </>),
         },
         reservedWidth: agent ? (open ? workMinimum : 0) : (context.open ? context.width : 0) + 52,
@@ -372,10 +373,15 @@ export function DevelopmentHarnessShell({hasWorkspace, header, management, about
         separatorLabel={activeAssistant ? '调整助手与工作区宽度' : '调整对话与工作区宽度'}/>
     </div>
     {modelsOpen && shared && <section className="plans-page models-page" hidden={covered} aria-label="模型">
-      <h2 className="models-page-heading"><SlidersOutlined aria-hidden="true"/> 模型</h2>
-      {!guide && <p><strong>① 连接模型</strong>　→　② 创建工作空间　→　③ 开始使用</p>}
-      {guide==='workspace'&&<p>✓ 已连接模型　<Button type="primary" onClick={()=>{setModelsOpen(false);onManage();}}>创建工作空间 →</Button></p>}
-      <div className="models-content" ref={setModelsTarget}/>
+      <div className="plans-list models-page-list">
+        <div className="plans-toolbar">
+          <h2 className="models-page-heading"><SlidersOutlined aria-hidden="true"/> 模型</h2>
+          <div className="plans-controls models-page-controls" ref={setModelsHeaderActions}/>
+        </div>
+        {!guide && <p className="models-guide-line"><strong>① 连接模型</strong>　→　② 创建工作空间　→　③ 开始使用</p>}
+        {guide==='workspace'&&<p className="models-guide-line">✓ 已连接模型　<Button type="primary" onClick={()=>{setModelsOpen(false);onManage();}}>创建工作空间 →</Button></p>}
+        <div className="models-content" ref={setModelsTarget}/>
+      </div>
     </section>}
     {plansOpen && !covered && <PlansPage/>}
     {!covered && management?.(guide==='workspace')}

@@ -22,6 +22,8 @@ export interface ModelModalShellProps {
   width?: number | string;
   /** Keeps a comfortable min-height across multi-step flows so the frame stays steady. */
   stableFrame?: boolean;
+  /** Removes default scroll/padding on the modal body so a child layout can pin its own top/footer around a middle scroll area. */
+  flushBody?: boolean;
   dirty?: boolean;
   dirtyDescription?: string;
   asyncTask?: ModalAsyncTask | null;
@@ -55,6 +57,7 @@ export const ModelModalShell = forwardRef<ModelModalShellHandle, ModelModalShell
   footer,
   width = 'min(820px, calc(100vw - 32px))',
   stableFrame = false,
+  flushBody = false,
   dirty = false,
   dirtyDescription = '当前有尚未保存的修改。退出将丢失这些修改，是否继续编辑？',
   asyncTask = null,
@@ -170,7 +173,7 @@ export const ModelModalShell = forwardRef<ModelModalShellHandle, ModelModalShell
           </div>
         </div>
 
-        <div className="model-modal-scroll">
+        <div className={`model-modal-scroll${flushBody ? ' is-flush' : ''}`}>
           {asyncTask && (
             <Alert
               className="model-modal-async-banner"
