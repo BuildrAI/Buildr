@@ -149,14 +149,14 @@
 }
 .ac-product-navigation :is(.ac-history-child-toggle, .ac-history-group-toggle) > .anticon { font-size: var(--icon-size-small); }
 /* Match the assistant's resting row. Compact shortcuts keep their own geometry. */
-.ac-product-navigation > button[aria-pressed],
+.ac-product-navigation > button:is(.ac-new-conversation, [aria-pressed]),
 .ac-product-navigation .bot-shortcuts button,
 .ac-product-navigation .ac-history-body[data-split] .ac-history-groups-heading {
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
 }
-.ac-product-navigation[data-expanded=true] > button[aria-pressed] {
+.ac-product-navigation[data-expanded=true] > button:is(.ac-new-conversation, [aria-pressed]) {
   height: auto;
   padding: 7px 9px;
   gap: 9px;
@@ -216,6 +216,7 @@
   outline-offset: -2px;
 }
 .ac-product-navigation .ac-history-groups-heading > .ant-btn { position: relative; width: 28px; height: 28px; padding: 0; }
+.ac-product-navigation .ac-history-heading .ac-history-search-icon.anticon { font-size: var(--icon-size-label); }
 .ac-product-navigation .ac-history-body { padding: 10px 0 0; gap: 8px; }
 .ac-product-navigation :is(.ac-history-body, .ac-history-items) { scrollbar-width: none; }
 .ac-product-navigation :is(.ac-history-body, .ac-history-items)::-webkit-scrollbar { display: none; }
@@ -256,7 +257,18 @@
 }
 .ac-product-navigation[data-expanded=false] > button:not([aria-pressed=true]) { color: var(--soft-muted); }
 .ac-product-navigation footer .ant-btn .ant-btn-icon .anticon { font-size: var(--icon-size-regular); }
-.ac-product-navigation .ac-new-conversation.ant-btn .ant-btn-icon .anticon { font-size: var(--icon-size-navigation); }
+/* Only paint feedback animates; the track owns the width transition. */
+.ac-product-navigation > button,
+.ac-product-navigation footer :is(.ant-btn, .ac-quota-entry),
+.ac-product-navigation .bot-shortcuts button {
+  transition-property: color, background-color, border-color, box-shadow;
+}
+.ac-product-navigation .ac-new-conversation .ant-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ac-product-navigation .ac-new-conversation.ant-btn .ant-btn-icon .anticon { font-size: var(--icon-size-regular); }
 .ac-product-navigation .bot-shortcuts {
   display: flex;
   position: relative;

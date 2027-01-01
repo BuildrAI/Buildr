@@ -1314,7 +1314,7 @@ button.bot-quote {
 .bubble-actions .bubble-tool {font-size:var(--font-size-body)}
 .bubble-actions {opacity:0;pointer-events:none;transition:opacity .12s}
 .bubble-row:hover .bubble-actions,.bubble-actions:has(:focus-visible) {opacity:1;pointer-events:auto}
-.bubble-actions .bubble-goal {min-width:0;margin-inline-start:5px}
+.bubble-actions .bubble-goal {min-width:0}
 .bubble-actions button:hover,.bubble-actions button:focus-visible {background:#eaf4ee;color:#21684e}
 @media (hover:none),(pointer:coarse){.bubble-actions{opacity:1;pointer-events:auto}.bubble-actions button{min-height:36px;min-width:36px}}
 
