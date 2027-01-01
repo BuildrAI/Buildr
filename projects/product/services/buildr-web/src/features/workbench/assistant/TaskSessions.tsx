@@ -1,4 +1,3 @@
-import { HandoffIcon } from './DiscussionLabel';
 import { DeliveryHint } from './DeliveryHelp';
 import { AimOutlined, ArrowLeftOutlined, BulbOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { Alert, Button, Tooltip } from 'antd';
@@ -23,10 +22,7 @@ function highlighted(text: string, terms: string[]) {
 
 export function DiscussionMarks({ job }: { job: Job }) {
   if (!job.discussion) return null;
-  return <>
-    <BulbOutlined className="bot-task-bulb" aria-label="深度讨论" title="深度讨论" />
-    {job.discussion.handedOff && <HandoffIcon />}
-  </>;
+  return <BulbOutlined className="bot-task-bulb" aria-label="深度讨论" title="深度讨论" />;
 }
 
 function TaskName({ job, terms = [] }: { job: Job; terms?: string[] }) {

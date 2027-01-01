@@ -111,13 +111,13 @@ try{
   await landing.addInitScript(() => Object.defineProperty(window, 'buildrMacTitleBar', {value:true}));
   await landing.goto(url+'/');
   await landing.locator('.models-page').waitFor();
-  await landing.getByRole('button',{name:'添加供应商',exact:true}).click();
-  await landing.locator('.setup-category-grid').getByRole('button').first().waitFor();
+  await landing.locator('.mw-rail-footer button').filter({hasText:'添加供应商'}).click();
+  await landing.locator('.setup-wizard').getByRole('button').first().waitFor();
   await landing.getByLabel('关闭供应商配置').first().click();
-  await landing.getByRole('button',{name:'执行器管理',exact:true}).click();
+  await landing.locator('.mw-rail-footer button').filter({hasText:'执行器管理'}).click();
   await landing.locator('.ac-program-updates').waitFor();
   await landing.locator('#product-navigation .product-models').click();
-  await landing.locator('.models-page .models-overview').waitFor();
+  await landing.locator('.models-page .mw-main').waitFor();
   await landing.locator('#product-navigation .ac-new-conversation').click();
   const landingFrame=landing;
   const landingInput=landingFrame.getByRole('textbox',{name:'对话输入',exact:true});
