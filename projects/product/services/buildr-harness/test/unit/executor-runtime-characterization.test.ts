@@ -488,3 +488,24 @@ test('characterization: existing npm NativeProgramManager discover, release fail
     (err: any) => err?.code === 'agent_program_not_managed',
   );
 });
+
+test('升级后首次读取旧连接即可使用受限图片，保留显式禁用，读取不改写缓存', async t => {
+  const root = makeRoot(t);
+  const repository = new ConversationRepository(root);
+  t.after(() => repository.stopReadModels());
+  const app = new ConnectionApplication({
+    repository, root, executors:createNativeExecutors(), environment:{},
+    generation:'gen', now:()=>new Date().toISOString(), changed:()=>{},
+  });
+  t.after(() => app.close());
+  const view = app.get('codex');
+  view.revision = 'v1';
+  delete view.capabilities.restrictedSessions!.images;
+  repository.saveConnection({view});
+  assert.equal(app.get('codex').capabilities.restrictedSessions?.images,true);
+  assert.equal(repository.readConnection('codex')!.view.capabilities.restrictedSessions?.images,undefined);
+  view.capabilities.restrictedSessions!.images = false;
+  view.revision = 'v2';
+  repository.saveConnection({view},'v1');
+  assert.equal(app.get('codex').capabilities.restrictedSessions?.images,false);
+});

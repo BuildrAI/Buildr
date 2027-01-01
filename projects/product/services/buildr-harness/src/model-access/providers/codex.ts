@@ -188,7 +188,7 @@ class CodexRuntime implements ModelProviderRuntime {
     if(tier&&tier!=='default'&&!this.catalog.get(input.modelId)?.serviceTiers?.some(value=>value.id===tier))return Response.json({error:{code:'model_tier_unavailable'}},{status:400});
     if(tier==='default')delete body.service_tier;
     const response = await this.request('/codex/responses', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', 'x-codex-routing-hint': `model=${input.modelId}`, 'session_id': cacheKey ?? input.context.conversationId }, body: JSON.stringify(body) }, input.signal);
-    if (response.status === 429) return codexLimit(response);
+    if (response.status === 429) return codexLimit(response, input.signal);
     if (!response.ok) { await response.body?.cancel(); return Response.json({ error: { code: response.status === 401 ? 'model_codex_login_expired' : 'model_codex_upstream_failed' } }, { status: response.status }); }
     if (input.body.stream === true) {
       if (response.headers.has('content-type')) return response;
@@ -246,14 +246,25 @@ async function completedResponse(response: Response, signal: AbortSignal): Promi
 }
 
 // Only derived, closed-vocabulary metadata crosses the provider boundary.
-export async function codexLimit(response: Response): Promise<Response> {
+export async function codexLimit(response: Response, signal?: AbortSignal): Promise<Response> {
   const reader = response.body?.getReader();
+  // The rejection is definitive. A stalled diagnostic body must not consume
+  // the turn deadline or prevent the gateway from honoring Retry-After.
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    void reader?.cancel().catch(() => {});
+  };
+  const timer = setTimeout(stop, 1000);
+  signal?.addEventListener('abort', stop, { once:true });
+  if (signal?.aborted) stop();
   let detail: Record<string, unknown> = {};
   try {
     let size = 0, text = '';
     const decoder = new TextDecoder();
-    if (reader) for (;;) {
+    if (reader) for (let chunks = 0; chunks < 8192 && !stopped; chunks++) {
       const part = await reader.read();
+      if (stopped) break;
       if (part.done) {
         const data = JSON.parse(text + decoder.decode());
         detail = data?.error ?? data?.detail ?? data ?? {};
@@ -264,7 +275,13 @@ export async function codexLimit(response: Response): Promise<Response> {
       text += decoder.decode(part.value, { stream: true });
     }
   } catch { /* Missing detail cannot prove which limit was reached. */ }
-  finally { void reader?.cancel().catch(() => {}); reader?.releaseLock(); }
+  finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+    if (!stopped) void reader?.cancel().catch(() => {});
+    reader?.releaseLock();
+  }
+  signal?.throwIfAborted();
 
   const h = response.headers;
   const fields = [detail.type, detail.code, detail.param, detail.message, typeof detail === 'string' ? detail : '']

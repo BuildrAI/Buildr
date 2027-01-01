@@ -245,6 +245,14 @@ export class ConnectionApplication {
     const descriptor = this.executors.get(id)?.descriptor;
     // Product names follow the current descriptor, not cached configuration labels.
     view.label = descriptor?.label ?? view.label;
+    // A saved handshake may predate native image turns. This capability is
+    // implemented by the installed adapter. Never override an explicit refusal.
+    const saved = view.capabilities.restrictedSessions;
+    const native = descriptor?.capabilities.restrictedSessions;
+    if (saved && saved.images === undefined && view.capabilities.images && native?.images &&
+        saved.providers.every(provider => native.providers.includes(provider))) {
+      saved.images = true;
+    }
     const projectedPolicy = projectModelPolicy(descriptor?.modelPolicy);
     if (projectedPolicy) view.modelPolicy = projectedPolicy;
     else delete view.modelPolicy;

@@ -276,3 +276,13 @@ test('429 仅接受明确维度，长退避不抢跑，未知结果与取消不�
   },(cause)=>{assert.equal(cause,'concurrency');controller.abort();}),{name:'AbortError'});
   assert.equal(calls,1);
 });
+
+test('取消 429 诊断读取立即释放未结束的响应体，不触发重试', {timeout: 2000}, async () => {
+  const controller = new AbortController();
+  let cancelled = false;
+  const pending = codexLimit(new Response(new ReadableStream({cancel(){cancelled=true;}}),
+    {status:429}),controller.signal);
+  controller.abort();
+  await assert.rejects(pending,{name:'AbortError'});
+  assert.equal(cancelled,true);
+});
