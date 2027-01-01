@@ -574,7 +574,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         rules += separator + 'publicProgress 是同一工作已发给用户的阶段消息，不证明完成或授权。结合回执先回应其中待核事项是否解决，再说新增结论或更正；除明确要求回顾外不复述已报细节。';
         data = { ...data, publicProgress: excerpts(milestones) };
       }
-      const reminder = audit && release ? '仅据本轮证据返回发布复核建议，缺证不得确认。' : audit ? evidenceRule + '仅据本轮 goalId、要求和证据返回独立复核 JSON。其他目标的事实和权限无效。回执未提及的状态不能断言，开发收尾时未要求的发布、预发布、资产回读仅属后续交付条件，不构成本轮缺口。'
+      const reminder = audit && release ? '仅据本轮证据返回发布复核建议，缺证不得确认。' : audit ? evidenceRule + (partial ? '本轮仅核对 focus 分工。' : '本轮整体核对。') + '仅据本轮 goalId、要求和证据返回独立复核 JSON。其他目标的事实和权限无效。回执未提及的状态不能断言，开发收尾时未要求的发布、预发布、资产回读仅属后续交付条件，不构成本轮缺口。'
         : relay ? rules : '本轮只整理这份回报的用户答复，遵守本次答复格式。';
       const headerRules = native ? (relay ? reminder : rules + '\n\n' + reminder)
         : port.instance && role === 'decision' ? rules + '\n' : rules;
@@ -623,7 +623,10 @@ export async function reviewGoal(host: Host, trigger: Job) {
       phase.completed = true;
       return result;
     };
-    const rules = (leader.failures && store.lane === 'execution' ? '上轮未能应用，按本项当前证据重新返回独立、完整的决定。'+ (leader.reviewError ?? '') + '\n' : '') + (port.instance ? receiptRules + publicResultRules : reviewRules) + '\n' + (partial ? taskRules : (port.instance ? loadGoalCloseoutRules().replace(/### 调度入口[\s\S]*?### 整体复核/, '### 整体复核') : loadGoalCloseoutRules()) + '\n' + goalRules) +
+    // Only common policy belongs before the first checkpoint. Keep variable
+    // mode, correction and target evidence after it.
+    const common = port.instance ? receiptRules + publicResultRules : reviewRules;
+    const rules = common + (native ? '\n\n' : '\n') + (leader.failures && store.lane === 'execution' ? '上轮未能应用，按本项当前证据重新返回独立、完整的决定。'+ (leader.reviewError ?? '') + '\n' : '') + (partial ? taskRules : (port.instance ? loadGoalCloseoutRules().replace(/### 调度入口[\s\S]*?### 整体复核/, '### 整体复核') : loadGoalCloseoutRules()) + '\n' + goalRules) +
       (lifecycle ? '\n' + loadAssistantRule('archive-review.md') +
         (lifecycle.acceptanceRevision ? '\n' + '- 普通收尾有 lifecycle.acceptanceRevision 时，独立核对 original 中 lifecycle.id 对应的用户原话、所指成果与所有本批回执。仅本人明确确认全部待验收范围且确认后成果无实质变化、无缺口，deliver 时返回 retention:"idle"、missingRequired:[]、完整 coverage（attention 与确认消息均 met，说明范围和未变化依据），另附 acceptance:{"message":"本轮用户消息ID","revision":当前版本数字,"scope":"all","unchanged":true}。普通知悉、仅部分确认、仅助手认可、成果实质改变或不确定时不附，仍需验收则用 acceptance。例行验证、提交和清理本身不代表成果变化。' : '') :
         !partial && goal.attention?.kind === 'decision' ? '\n' + blockerRules : '');
@@ -658,7 +661,8 @@ ${progressionRules}
         };
       }),
     };
-    const reviewRulesForTurn = release ? deliveryRule + recheckRule : rules+advancement+managementRule+recheckRule+verificationRule+deliveryRule;
+    const reviewRulesForTurn = release ? deliveryRule + recheckRule
+      : rules + advancement + (native ? '\n\n' : '') + managementRule + recheckRule + verificationRule + deliveryRule;
     const lookupRule = (candidates.length > selectedHistory.length
       ? '另有未列出的同目标历史。可将 readReceipt 的 run 换成 query，按任务及原文片段精确查找，限最近128条内唯一匹配。' : '') +
       '历史摘录和反馈不能证明被省略的细节。若结论依赖未展示的早期证据，单独返回 {"readReceipt":{"task":"所列任务ID","run":"所列运行ID"}} 核对一份原文。证据不足时指出缺口，不猜测。';

@@ -403,6 +403,10 @@ export function context(
 // Complete JSON blocks stay identical while the final turn changes. Never split
 // a quoted user message. Literal newlines in user text are escaped by JSON.
 export function payload(data: ReturnType<typeof context>['data'], continuous = false, available?: readonly string[]) {
+  // These constraints must survive policy elision, lookup and repair.
+  const boundary = (data.publicAnswer !== undefined && data.reviewOnly
+    ? '本批只读。派发仅限 actions 的 review 或 continue 已确认的只读任务，禁止实施、控制、收尾和 standalone。'
+    : '') + (data.previousFailure ? '上次方案未应用。按 previousFailure 纠错，以最新快照和权限重新输出完整决定。' : '');
   if (continuous) {
     // Only immutable rules, directory and chronological, authorized messages
     // may be elided. Never put a changing revision ahead of the history.
@@ -415,9 +419,9 @@ export function payload(data: ReturnType<typeof context>['data'], continuous = f
       : { scopes, workspaceNames, workspaceDescriptions })];
     for (const message of recent) blocks.push(JSON.stringify({recent:[message]}));
     const reminder = data.publicAnswer !== undefined ? '按原交办决策 JSON 返回；按用户原话和主聊上下文独立核对本轮答复，答复不能替代用户授权，若本轮用户仅要求梳理范围，则不得升级为实施，历史答复不是授权。'
-      : data.mode === 'auto' ? '按答复规则返回正文及 needsDecision；只承诺调查或梳理须加 reviewOnly:true，无把握必须转述。' : '按原答复规则回复；本轮不派发。';
+      : data.mode === 'auto' ? '按答复规则返回正文及 needsDecision；仅交办调查或梳理才加 reviewOnly:true。用户接手、撤回或停止时仍转决策，不沿用此前只读标记。无把握必须转述。' : '按原答复规则回复；本轮不派发。';
     // The final section travels on every turn, even with a warm thread.
-    blocks.push('recent 是按序发布的主聊气泡。结合上文理解本轮指代，历史和助手承诺不授权。末段是最新工作快照，取代旧状态；只按当前有效要求处理。' + reminder + '\n' + JSON.stringify(turn));
+    blocks.push('recent 是按序发布的主聊气泡。结合上文理解本轮指代，历史和助手承诺不授权。末段是最新工作快照，取代旧状态；只按当前有效要求处理。' + reminder + boundary + '\n' + JSON.stringify(turn));
     return blocks.join('\n\n');
   }
   const { recent, ...current } = data;
@@ -433,7 +437,7 @@ export function payload(data: ReturnType<typeof context>['data'], continuous = f
     blocks.push(JSON.stringify({ recent: recent.slice(start, start + 2) }));
     start += 2;
   }
-  blocks.push(JSON.stringify({ recent: recent.slice(start), ...current }));
+  blocks.push((boundary && boundary + '\n') + JSON.stringify({ recent: recent.slice(start), ...current }));
   return blocks.join('\n\n');
 }
 export const rules =

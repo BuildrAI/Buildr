@@ -115,7 +115,13 @@ function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
   if (input === undefined) s.inputMissing++;
   else s.input += input;
 }
+function inputBaseline({ native, failure, input }: Usage) {
+  if (native?.thread && !failure && !native.compacted && input && input > 0 && Number.isSafeInteger(input))
+    return { thread: native.thread, input };
+}
+
 export function assistantWindows(history?: {
+  lastCall?: AssistantStore['lastCall'];
   recordMetric(event: Metric): void;
   readMetrics(from: number, through: number, visit: (event: Metric) => void): void;
 }) {
@@ -128,7 +134,7 @@ export function assistantWindows(history?: {
   // Compare only successful native observations. Never persist account or directory identifiers.
   type Identity = { account: string; selection: string };
   const observed = new Map<Role, Identity>();
-  const inputs = new Map<Role,{thread:string;input:number}>();
+  const inputs = new Map<Role,ReturnType<typeof inputBaseline>>();
   function emit(event: Metric) {
     if (!history) return count(local, event);
     try { history.recordMetric(event); }
@@ -176,12 +182,19 @@ export function assistantWindows(history?: {
         recoveryFrom.set(role, through);
         windows.delete(role);
       }
+      // Only the immediately preceding call may supply the denominator.
+      // A missing observation in this process must never revive an older one.
+      if (!inputs.has(role) && native?.thread && !native.opened && !failure) {
+        try {
+          const prior = history?.lastCall?.(role);
+          if (prior) inputs.set(role, inputBaseline(prior));
+        } catch { /* Metrics must not block a completed turn. */ }
+      }
       const last = inputs.get(role);
       const known = input !== undefined && cached !== undefined && input>0 && cached>=0 && cached<=input;
       const previousInput = known && native?.thread && last?.thread===native.thread && !failure &&
         !native.opened && !native.afterCompaction && !native.compacted && !native.recovered ? last.input : undefined;
-      if (!failure && native?.thread && !native.compacted && input && input>0) inputs.set(role,{thread:native.thread,input});
-      else inputs.delete(role);
+      inputs.set(role, inputBaseline({ native, failure, input }));
       emit({ kind: 'call', role, usage: { goal,task,run, previousInput,
         prefixReuse:previousInput ? Math.min(1,cached!/previousInput) : undefined,
         uncachedInput:known ? input-cached : undefined, model, tier, mode, native, opening, lookup, image, failure, ...(sessionCache !== undefined ? {sessionCache, sessionWindow} : {}), input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });

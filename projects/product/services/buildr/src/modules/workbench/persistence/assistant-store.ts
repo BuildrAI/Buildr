@@ -271,6 +271,17 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         return totals;
       });
     },
+    lastCall(role: Metric['role']) {
+      return use(false, db => {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_metrics'").get()) return;
+        const row = db.prepare(`SELECT body FROM assistant_metrics
+          WHERE at >= ? AND json_extract(body,'$.role') = ? AND json_extract(body,'$.kind') = 'call'
+          ORDER BY at DESC,rowid DESC LIMIT 1`).get(Date.now() - retention, role);
+        if (!row) return;
+        const event = decode<Metric>(row);
+        if (event.kind === 'call') return event.usage;
+      });
+    },
     readMetrics(from: number, through: number, visit: (event: Metric, at: number) => void) {
       use(false, db => {
         if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_metrics'").get()) return;

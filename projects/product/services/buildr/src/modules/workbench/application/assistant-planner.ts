@@ -491,7 +491,7 @@ async function processWork(
             : rules;
           let full = contextRules + boundary + plan + boundary + decision.stateRule + closeout + boundary +
             (decision.data.restorable ? restoreRules : '');
-          const data = payload(decision.data, store.lane === 'decision' && session && !first.lastError, port.sessionDirectory);
+          const data = payload(decision.data, store.lane === 'decision' && session, port.sessionDirectory);
           const transient = management ? `助手空间 ID 为 ${port.instance}。通用调研和新闻用该空间正式任务；其他现场的查看、调查、分析、总结和修改按归属分别派发，不由助手代查。整批目标盘点只返回 {"management":"inspect"}；明确要求核查并归档已完成目标只返回 {"management":"closeout"}，均创建正式管理任务。单目标仍按原协议。\n` : '';
           full += deliveryRouting + transient + (searchable ? lookupRule : "");
           full += Buffer.byteLength(full + modelInstructions + protocol + data) <= modelBudget(model)-directoryBytes(port) ? modelInstructions :
@@ -509,7 +509,7 @@ async function processWork(
           return Buffer.byteLength(prompt) <= modelBudget(model)-directoryBytes(port) ? prompt : full + data;
         }),
         decision.imageDataUrls,
-        decision.channel, 'decision', { recovery: decision.data, consumed: [...batch, publishedAnswer], incremental: store.lane === 'decision' && !first.lastError },
+        decision.channel, 'decision', { recovery: decision.data, consumed: [...batch, publishedAnswer], incremental: store.lane === 'decision' },
       ).finally(donePlanning)).raw,
     );
     if (raw && Object.hasOwn(raw, 'lookup')) {

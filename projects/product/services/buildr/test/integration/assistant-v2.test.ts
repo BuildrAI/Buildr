@@ -2274,6 +2274,11 @@ for (const conflict of ['standalone','new','mixed','control']) test('答复限�
   f.port.generate = async req => {
     const data = JSON.parse(req.prompt.split('\n').at(-1)!);
     assert.equal(data.reviewOnly,true);
+    assert.ok(req.restricted?.stablePrefix);
+    const live = req.prompt.slice(req.restricted.stablePrefix);
+    assert.match(live, /本批只读/);
+    assert.ok(live.includes(f.input.id));
+    if (attempts) assert.match(live, /previousFailure/);
     if (++attempts === 1) {
       if (conflict === 'standalone') return JSON.stringify({standalone:1,title:'修改',work:'修改菜单'});
       if (conflict === 'control') return JSON.stringify({control:{action:'cancel'}, actions:[]});
@@ -2899,4 +2904,24 @@ test('指令核查交付：按主聊点名的多个目标分别核查，不转�
     assert.ok(!job.prompt.includes('流水线编号'+(1-i)));
   }
   assert.equal(f.goals.read(rows[2]!.goal.id).delivery,'ready');
+});
+
+test('宿主刷新按同角色最新调用恢复统计，不跨失败、压缩或原生线程', t => {
+  const { root } = setup(t);
+  const store = assistantStore(() => root, 'answer');
+  const sample = (thread: string, input: number, compacted = false) => {
+    assistantWindows(store).record('answer', {input, cached: 75,
+      native: {thread, opened:false, compacted, afterCompaction:false}});
+    return store.lastCall('answer')?.previousInput;
+  };
+  assert.equal(sample('a',100), undefined);
+  assistantWindows(store).record('decision', {input:500,cached:0});
+  assert.equal(sample('a',200), 100);
+  assert.equal(store.lastCall('answer')?.prefixReuse, 0.75);
+  assistantWindows(store).record('answer', {failure:'timeout'});
+  assert.equal(sample('a',300), undefined);
+  assert.equal(sample('b',400), undefined);
+  assert.equal(sample('b',500,true), undefined);
+  assert.equal(sample('b',600), undefined);
+  assert.equal(sample('b',700), 600);
 });
