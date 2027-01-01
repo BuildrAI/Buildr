@@ -1,6 +1,6 @@
 import type { Job } from '../domain/assistant.ts';
 import type { DeliveryPlan, DeliveryTask, SpaceConditions } from '../domain/goal-delivery.ts';
-import { desktopPlatforms, desktopRepository } from '../infrastructure/desktop-publication.ts';
+import { deliveryRepository } from '../infrastructure/delivery-events.ts';
 import type { WorkTask, FormalTaskKey } from './development-workbench.ts';
 import type { Progression } from './assistant-progression.ts';
 
@@ -13,7 +13,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export function goalDelivery(root: (scope: string) => string, readCommits?: ReadCommits) {
   function repository(scope: string) {
     try {
-      return desktopRepository(root(scope));
+      return deliveryRepository(root(scope));
     } catch {
       return;
     }
@@ -41,16 +41,14 @@ export function goalDelivery(root: (scope: string) => string, readCommits?: Read
     }
     const spaces = progression.map(({ scope, revision, supplement }): SpaceConditions => {
       const c = Array.isArray(conditions) && conditions.find((item) => item?.scope === scope);
-      const desktop = !!repository(scope);
       const remaining = strings(c?.remaining);
       return {
         scope,
         revision,
-        desktop,
-        platforms: desktop ? desktopPlatforms : strings(c?.platforms),
+        platforms: strings(c?.platforms),
         remaining: remaining.length
           ? remaining
-          : [desktop ? '三端预发布公开并回读所有资产' : supplement || '按工作空间要求核对交付条件'],
+          : [supplement || '按工作空间要求核对交付条件'],
         upgradeRequired: c?.upgradeRequired === true,
         needsAcceptance: c?.needsAcceptance === true,
         keep: c?.keep === true,
@@ -79,12 +77,27 @@ export function goalDelivery(root: (scope: string) => string, readCommits?: Read
   ) {
     if (goal.status !== 'active' || goal.delivery !== 'ready' || goal.attention) return;
     const old = goal.deliveryPlan;
-    if (old && (old.expected !== goal.expected || !same(old.runs, runs(peers)))) return;
+    const probes = peers.filter(j => j.deliveryCheck);
+    if (old && (old.expected !== goal.expected || !same(old.runs, runs(peers.filter(j => !j.deliveryCheck))))) return;
+    if (probes.length) {
+      // A user instruction selects the goal. Only independent workspace
+      // receipts can substantiate delivery, never the instruction itself.
+      const check = probes[0]!.deliveryCheck!;
+      if (check.revision !== goal.revision || probes.length !== check.scopes.length ||
+          !check.scopes.every(scope => probes.some(j => j.scope === scope)) ||
+          probes.some(j => !j.review || j.deliveryCheck!.source !== check.source ||
+            j.deliveryCheck!.revision !== goal.revision || j.deliveryCheck!.request !== j.request ||
+            !j.sources.includes(check.source) || !j.run || j.direct || j.interventions?.length)) return;
+      const current = snapshot(goal, peers, requirements, progression, old?.spaces);
+      const plan = old ? {...old, runs:current.runs, spaces:current.spaces} : current;
+      const publication = {identity:check.source, source:check.source, method:'工作空间核查',
+        version:'按核查回执', tag:'交付核查', publishedAt:new Date(Math.max(...probes.map(j=>j.updated))).toISOString()};
+      return {scope:probes[0]!.scope, plan, publication, history:undefined, gap:undefined, retry:false};
+    }
     for (const { scope } of progression) {
       const repo = repository(scope);
-      const release = repo?.latest();
-      if (!repo || !release) continue;
-      const { inputs: _inputs, ...publication } = release;
+      const publication = repo?.latest();
+      if (!repo || !publication) continue;
       const policyChanged = old?.spaces.some(
         (s) => !progression.some((p) => s.scope === p.scope && s.revision === p.revision),
       );
@@ -115,10 +128,10 @@ export function goalDelivery(root: (scope: string) => string, readCommits?: Read
         plan.tasks = current.tasks;
         try {
           if (!tasks.length || current.tasks.some((t) => t.workspaceId !== scope)) throw Error('无法核实跨空间交付');
-          history = repo.history(release, tasks);
+          history = repo.history(publication, tasks);
           if (history.missing.length) gap = history.missing.join('；').slice(0, 2000);
         } catch {
-          gap = '任务、制包提交或标签证据不足，将自动补查';
+          gap = '任务、交付提交或标签证据不足，将自动补查';
           retry = true;
         }
       }

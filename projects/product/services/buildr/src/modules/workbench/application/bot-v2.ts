@@ -307,6 +307,10 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           // Release settlement is already recorded, so syncJobs skips it.
           const archiveReady = latest.phase === 'delivered' && latest.closeout === 'recorded' &&
             latest.archiveAfterDelivery && !latest.idleReview;
+          if (archiveReady && job.deliveryCheck) {
+            const leader = execution.jobs().find(j=>j.goal===job.goal && !j.archived && !j.cancelled && !j.replacedBy);
+            if (leader && leader.id!==id) wakeJob(leader.id);
+          }
           if (latest.phase === 'queued' || latest.phase === 'checking' || archiveReady) dirty.add(id);
           if (decision.inbox().events[0]?.control) wakeLane(decision);
           if (latest.management?.submitted && !job.management?.submitted) syncJobs();
@@ -438,9 +442,9 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   // consumer is running is handled by its dirty flag, never a parallel turn.
   // Re-discover durable waiting goals after startup and late readbacks. Only
   // their leader enters the bounded review lane; errors stay local to that job.
-  function checkPublications() {
+  function checkDeliveries() {
     if (!running) return;
-    later('desktop-publications', 60000, checkPublications);
+    later('delivery-events', 60000, checkDeliveries);
     const seen = new Set<string>();
     for (const job of execution.jobs()) {
       if (!observable(job) || !job.goal || seen.has(job.goal)) continue;
@@ -543,7 +547,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       running = true;
       ensureEvidenceSubscription();
       core.resume();
-      later('desktop-publications', 60000, checkPublications);
+      later('delivery-events', 60000, checkDeliveries);
       wake();
     },
     // Normal host handoff only. Stop launching work but let an active reply

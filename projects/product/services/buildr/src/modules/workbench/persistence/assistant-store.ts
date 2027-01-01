@@ -151,8 +151,12 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       if (!start) return { message: anchor, reason: '原分工的来源消息不可核实' };
       const rows = db.prepare('SELECT body,pending FROM messages WHERE digest IS NOT NULL AND seq>? ORDER BY seq DESC');
       for (const row of rows.iterate(Number(start.seq))) {
-        const { id: message, input, goal } = decode<Event>(row);
+        const { id: message, input, goal, deliveryGoals } = decode<Event>(row);
         if (!input || (input.discussion && input.mode === 'chat')) continue;
+        if (!row.pending && deliveryGoals) {
+          if (!deliveryGoals.includes(job.goal) || covered?.has(message)) continue;
+          return {message,reason:'交付核查要求尚未覆盖'};
+        }
         if (input.previousTasks || input.task) {
           if (input.previousTasks ? input.previousTasks.includes(job.id) : input.task === job.id)
             return { message, reason: '新消息直接指向本任务' };

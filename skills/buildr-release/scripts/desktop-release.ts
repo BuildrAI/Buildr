@@ -70,11 +70,38 @@ function candidate(base: string, version: string, arch: DesktopArch, paired: boo
 
 // A frozen checkout can be removed after publication. Only the shared Git
 // administrative directory survives. Never call into a workbench from here.
+export function deliveryEvent(record: DesktopReadback, admin: string) {
+  const { version, tag, commit, publishedAt, platforms, assets, inputs, payload } = record;
+  const names = ['arm64.dmg','arm64.zip','x64.dmg','x64.zip','windows-x64-Setup.exe'].map(s => `Buildr-${version}-${s}`);
+  for (const suffix of ['', '-x64', '-windows-x64']) names.push('SHA256SUMS'+suffix,`desktop-update${suffix}.json`);
+  const digest = /^[0-9a-f]{64}$/;
+  if (record.schema !== 'buildr.desktop-readback/v1' || record.repo !== repo ||
+      !/^\d+\.\d+\.\d+$/.test(version) || tag !== 'desktop-v'+version || !/^[0-9a-f]{40}$/.test(commit) ||
+      !Number.isFinite(Date.parse(publishedAt)) || record.prerelease !== true || record.draft !== false || record.verified !== true ||
+      JSON.stringify(platforms)!==JSON.stringify(['darwin-arm64','darwin-x64','win32-x64']) ||
+      !/^sha256-[0-9a-f]{64}$/.test(payload) || !assets || Object.keys(assets).length !== names.length ||
+      !names.every(name=>digest.test(assets[name]!)) || !inputs || !Object.keys(inputs).length ||
+      Object.entries(inputs).some(([key,value])=>!key.startsWith('projects/product/services/') || !digest.test(value)))
+    throw Error('三端发布凭据不完整，未登记交付。');
+  return {schema:'buildr.delivery-event/v1', repositoryId:'sha256-'+createHash('sha256').update(admin).digest('hex'),
+    method:'GitHub Pre-release', tag, version, commit, publishedAt, platforms, verified:true,
+    evidence:`Buildr 桌面三端预发布已公开，11 个资产全部回读并校验，载荷 ${payload}。实际升级验收须另行证明。`};
+}
+
 function preserveReadback(record: DesktopReadback) {
-  const dir = path.join(run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'buildr/desktop-readbacks');
+  if (!/^(https:\/\/github\.com\/|git@github\.com:)BuildrAI\/Buildr(?:\.git)?$/.test(run('git',['remote','get-url','origin'])))
+    throw Error('发布仓库身份不匹配。');
+  const admin = fs.realpathSync(run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']));
+  const event = deliveryEvent(record, admin);
+  // Preserve the complete private receipt before making its summary discoverable.
+  for (const [key, data] of [['desktop-readbacks',record],['delivery-events',event]] as const)
+    persist(path.join(admin,'buildr',key),record.tag,JSON.stringify(data));
+}
+
+function persist(dir: string, tag: string, bytes: string) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = path.join(dir, record.tag + '.json');
-  const bytes = JSON.stringify(record);
+  if (fs.realpathSync(dir)!==dir) throw Error('交付记录目录身份不匹配。');
+  const file = path.join(dir, tag + '.json');
   const temp = path.join(dir, randomUUID());
   fs.writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx', flush: true });
   try {

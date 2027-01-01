@@ -9,7 +9,6 @@ export type SpaceConditions = {
   revision: number;
   platforms: string[];
   remaining: string[];
-  desktop: boolean;
   upgradeRequired: boolean;
   needsAcceptance: boolean;
   keep: boolean;
@@ -29,5 +28,5 @@ export type DeliveryFact = {
   method: string;
   version: string;
   keep: boolean;
-  publication?: { identity: string; tag: string; commit: string; payload: string; assets: Record<string, string> };
+  publication?: { identity: string; tag: string; commit?: string; evidence?: string; platforms?: string[]; source?: string };
 };

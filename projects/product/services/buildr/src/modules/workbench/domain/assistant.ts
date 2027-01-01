@@ -67,6 +67,7 @@ export type WorkControl = {
 export const workOperations = ['cancelTask', 'cancelGoal', 'cancelTaskAndContinue', 'cancelGoalAndContinue',
   'pauseTask', 'pauseGoal', 'resumeTask', 'resumeGoal', 'stopTask', 'closeDiscussion', 'restoreGoal', 'restoreTasks'] as const;
 export type Event = {
+  deliveryGoals?: string[];
   locatedGoals?: string[]; // host-resolved lookup candidates, never an operation permit
   planIds?: string[];
   planRequest?: boolean;
@@ -256,6 +257,7 @@ export type Job = {
   };
   readOnlyRun?: string;
   delivery?: 'ready' | 'idle' | 'keep';
+  deliveryCheck?: { source: string; revision: number; request: string; scopes: string[] };
   archiveAfterDelivery?: boolean;
   idleReview?: boolean;
   fileSource?: string;

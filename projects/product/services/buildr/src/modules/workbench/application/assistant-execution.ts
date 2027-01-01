@@ -608,7 +608,9 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
           if (inbox.awaitingRelay || blocksGoal(inbox.events,goal.id)) return;
           const done=goal.status==='completed';
           const delivery:Job['delivery']=done ? goal.deliveryFact?.keep?'keep':'idle' : goal.delivery;
-          store.settle(inbox.stamp,peers,peers.map(j=>({...j,delivery,closedRevision:goal.revision,goalRevision:goal.revision,
+          store.settle(inbox.stamp,peers,peers.map(j=>({...j,delivery,
+            ...(j.deliveryCheck && {phase:'delivered' as const,checkedRun:j.run,closeout:'recorded' as const,deliveryCheck:undefined}),
+            closedRevision:goal.revision,goalRevision:goal.revision,
             archiveAfterDelivery:done && delivery==='idle',goalSummary:goal.result?.summary ?? j.goalSummary})),
             {role:'notice',goal:goal.id,task:job.id,text:''});
           return;

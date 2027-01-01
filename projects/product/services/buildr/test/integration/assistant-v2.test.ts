@@ -2020,20 +2020,19 @@ test('首次执行只发送目的空间要求，后续清空恢复内置要求',
   assert.doesNotMatch(second.prompt, /执行本地实景验证|其他工作空间的要求/);
 });
 
-import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { desktopRepository, desktopPlatforms, parsePublication } from '../../src/modules/workbench/infrastructure/desktop-publication.ts';
+import { deliveryRepository, parsePublication } from '../../src/modules/workbench/infrastructure/delivery-events.ts';
 import { goalDelivery } from '../../src/modules/workbench/application/goal-delivery.ts';
 
-function desktopFixture(root: string) {
+function deliveryFixture(root: string) {
   const cwd=path.join(root,'repo');
   mkdirSync(cwd);
   const git=(...args:string[])=>execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgSign=false',...args],{cwd,encoding:'utf8'}).trim();
   git('init','-q');
-  git('remote','add','origin','https://github.com/BuildrAI/Buildr.git');
+
   const source='projects/product/services/buildr/src/work.ts';
-  const sha=(data:string)=>createHash('sha256').update(data).digest('hex');
+
   const commit=(content:string, subject="test change")=>{
     mkdirSync(path.dirname(path.join(cwd,source)),{recursive:true});
     writeFileSync(path.join(cwd,source),content);
@@ -2041,37 +2040,34 @@ function desktopFixture(root: string) {
     return git('rev-parse','HEAD');
   };
   const base=commit('old'), head=commit('new');
-  const repo=desktopRepository(cwd)!;
+  const repo=deliveryRepository(cwd)!;
   const version='1.2.3';
-  const names=['arm64.dmg','arm64.zip','x64.dmg','x64.zip','windows-x64-Setup.exe'].map(s=>`Buildr-${version}-${s}`);
-  for(const suffix of ['', '-x64','-windows-x64']) names.push('SHA256SUMS'+suffix,`desktop-update${suffix}.json`);
-  const record={schema:'buildr.desktop-readback/v1',repo:'BuildrAI/Buildr',tag:'desktop-v'+version,commit:head,version,
-    prerelease:true,draft:false,verified:true,publishedAt:'2026-12-30T01:02:03Z',platforms:desktopPlatforms,payload:'sha256-'+sha('payload'),
-    inputs:{[source]:sha('new')},assets:Object.fromEntries(names.map(name=>[name,sha(name)]))};
-  const dir=path.join(cwd,'.git','buildr','desktop-readbacks');
+  const record={schema:'buildr.delivery-event/v1',repositoryId:repo.repositoryId,tag:'prod-'+version,commit:head,version,
+    method:'CI',evidence:'正式环境流水线 42 已通过回读',verified:true,publishedAt:'2026-12-30T01:02:03Z',platforms:['web']};
+  const dir=path.join(cwd,'.git','buildr','delivery-events');
   mkdirSync(dir,{recursive:true});
   const emit=(overrides:object={})=>writeFileSync(path.join(dir,record.tag+'.json'),JSON.stringify({...record,...overrides}));
   const task={complete:true,commits:[{hash:head,repositoryId:repo.repositoryId}]};
   return {repo,record,task,emit,commit,base,cwd,source};
 }
 
-test('桌面发布证据：核验三端回读和提交归属，同文件后续改动交给助手判断',t=>{
-  const f=desktopFixture(setup(t).root);
-  const read=(extra:object)=>parsePublication(JSON.stringify({...f.record,...extra}),f.record.tag+'.json');
-  for(const extra of [{draft:true},{verified:false},{assets:{}},{prerelease:false},{platforms:['darwin-arm64']},{tag:'desktop-v2.0.0'}])
+test('通用发布证据：核验空间回读和提交归属，同文件后续改动交给助手判断',t=>{
+  const f=deliveryFixture(setup(t).root);
+  const read=(extra:object)=>parsePublication(JSON.stringify({...f.record,...extra}),f.record.tag+'.json',f.repo.repositoryId);
+  for(const extra of [{schema:''},{verified:false},{repositoryId:'other'},{method:''},{evidence:''},{tag:'prod-*'}])
     assert.equal(read(extra),undefined);
   const tasks=[{...f.task,workspaceId:randomUUID(),taskId:'example'}];
   assert.deepEqual(f.repo.history(read({})!,tasks).missing,[]);
   assert.match(f.repo.history(read({commit:f.base})!,tasks).missing.join(),/未包含/);
   const later=f.commit('new + more','继续改进');
-  const history=f.repo.history(read({commit:later,inputs:{'projects/product/services/other':Object.values(f.record.inputs)[0]!}})!,tasks);
+  const history=f.repo.history(read({commit:later})!,tasks);
   assert.deepEqual(history.entries?.map(c=>[c.subject,c.task]),[['继续改进',false],['test change',true]]);
   assert.match(f.repo.history(read({})!,[{...tasks[0]!,commits:[...f.task.commits,{...f.task.commits[0]!,hash:later}]}]).missing.join(),/未包含/);
 });
 
 for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap','wait','retry','badPeer','archive','shared','upgrade','resume','direct','veto','revert','incomplete'] as const)
   test(`交付整体复核：${scenario}`,async t=>{
-    const f=decisionFixture(t), r=receiptFor(f), d=desktopFixture(f.root);
+    const f=decisionFixture(t), r=receiptFor(f), d=deliveryFixture(f.root);
     let complete=scenario!=='retry';
     const evidence=goalDelivery(()=>d.cwd,()=>({...d.task,complete}));
     Object.assign(f.goals.deliveryEvidence,evidence);
@@ -2110,7 +2106,7 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
       }
       return JSON.stringify({verdict:'deliver',summary:'已逐项核对',publish:'result',archiveReady:true,missingRequired:[],
         retention:data.publication||data.lifecycle||scenario==='ordinary'?'idle':'ready',
-        deliveryConditions:[{scope:f.scope,remaining:['三端发布'],upgradeRequired:scenario==='upgrade',needsAcceptance:scenario==='acceptance',keep:scenario==='keep'}],
+        deliveryConditions:[{scope:f.scope,remaining:['正式环境发布'],upgradeRequired:scenario==='upgrade',needsAcceptance:scenario==='acceptance',keep:scenario==='keep'}],
         coverage:data.coverageKeys.map((key:string)=>({key,status:'met',basis:'逐项完整核对'}))});
     };
     await f.app.step();
@@ -2128,7 +2124,7 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
           .map(key=>({key,status:'met',basis:'图纸核对已通过，发布包含实施提交'}))});
     }
     if (scenario==='veto') f.routing.confirm=JSON.stringify({verdict:'wait',summary:'回执与发布条件不一致'});
-    d.emit({draft:true});await f.app.step();assert.equal(current().revision,revision);
+    d.emit({verified:false});await f.app.step();assert.equal(current().revision,revision);
     if (scenario==='resume') {
       const j=f.store.get(r.job.id);
       f.goals.reviewedDelivery(r.goal.id,revision,{releaseJobs:[{id:j.id,version:j.version,run:j.run,request:j.request}],
@@ -2818,4 +2814,89 @@ test('上下文统计按上轮输入加权，区分新建成本、增长与分�
   assert.equal(total.coldUncached,100);
   assert.equal(total.sections.current,126);
   assert.equal(total.evidenceSaved,150);
+});
+
+for (const scenario of ['verified','archive','missing','wait','stale'] as const)
+  test(`指令核查交付：无发布权限和本地仓库仍按核查回执判断 ${scenario}`,async t=>{
+    const f=decisionFixture(t), r=receiptFor(f);
+    const current=()=>f.goals.read(r.goal.id);
+    const source=randomUUID(), run=randomUUID(), conversation=randomUUID(), revision=randomUUID();
+    const final='生产查询技能回读部署 42，线上图纸可用';
+    f.app.accept({...f.input,mode:'chat'});
+    await f.app.step();
+    r.job.sources=[f.input.id];
+    const probeView={...r.view,id:conversation,revision,run:{...r.view.run,id:run}};
+    const original={...r.view,archived:false,hidden:false};
+    const probe={...probeView,archived:false,hidden:false};
+    const view=(id:string)=>id===conversation?probe:original;
+    f.port.conversations={read:async (_:string,id:string)=>structuredClone(view(id)),
+      update:async (_:string,id:string)=>structuredClone(Object.assign(view(id),{revision:randomUUID(),archived:true,hidden:true}))} as unknown as AssistantPort['conversations'];
+    f.port.generate=async ({prompt})=>{
+      const data=JSON.parse(prompt.split('\n').at(-1)!);
+      if(!data.coverageKeys) return JSON.stringify({deliveryChecks:[{goal:r.goal.id,scope:f.scope,brief:'核查图纸生产上线'}]});
+      if(data.publication && scenario==='wait') return JSON.stringify({verdict:'wait',summary:'无法确认线上版本'});
+      return JSON.stringify({verdict:'deliver',summary:'已逐项核对',publish:'result',archiveReady:true,missingRequired:[],
+        retention:data.lifecycle || (data.publication && scenario==='archive')?'idle':data.publication?'keep':'ready',
+        version:'42',proofs:data.tasks.filter((task:any)=>task.deliveryCheck).map((task:any)=>({task:task.task,run,quote:scenario==='missing'?'用户说已发布':final})),
+        coverage:data.coverageKeys.map((key:string)=>({key,status:'met',basis:'逐项核对'}))});
+    };
+    assert.ok(f.store.collect(r.job,{task:r.job.id,goal:r.goal.id,scope:f.scope,conversation:r.view.id,run:r.job.run!,
+      assignment:r.job.title,status:'completed',sources:r.job.sources,requests:[r.job.request],final:'实施完成',steps:[],files:[]}));
+    await f.app.step();
+    assert.equal(current().delivery,'ready');
+    const before=current().revision;
+    f.app.accept({...f.input,id:source,goal:r.goal.id,goalRevision:before,text:'图纸已上线，帮我核查交付'});
+    await f.app.step();
+    const job=f.store.jobs().find(j=>j.deliveryCheck);
+    assert.ok(job,JSON.stringify(f.store.inbox().events.map(e=>e.lastError)));
+    assert.equal(current().revision,before);
+    assert.ok(job.review);
+    assert.match(job.prompt,/禁止发布/);
+    assert.equal(f.store.get(r.job.id).run,r.job.run);
+    if(scenario==='stale') f.goals.update(r.goal.id,{expectedRevision:before,expected:'追加要求'});
+    assert.ok(f.store.collect({...job,run,conversation,revision,phase:'checking'},{task:job.id,goal:r.goal.id,scope:f.scope,
+      conversation,run,assignment:job.assignment!,status:'completed',sources:[source],requests:[job.request],final,steps:[],files:[]}));
+    await f.app.step();
+    if(scenario==='stale') {assert.equal(current().expected,'追加要求');assert.equal(current().status,'active');return;}
+    if(scenario==='verified' || scenario==='archive') {
+      assert.equal(current().status,'completed',JSON.stringify(current().deliveryPlan));
+      assert.equal(current().deliveryFact?.publication?.source,source);
+      assert.equal(current().deliveryFact?.version,'42');
+      assert.ok(f.store.get(r.job.id).reviewBasis?.covered.includes(source));
+    } else {
+      assert.equal(current().delivery,'ready');
+      assert.ok(current().deliveryPlan?.gap);
+    }
+    assert.equal(f.store.get(job.id).phase,'delivered');
+    for(let i=0;i<4;i++) await f.app.step();
+    assert.equal(probe.archived,scenario==='archive');
+    assert.equal(original.archived,scenario==='archive');
+  });
+
+test('指令核查交付：按主聊点名的多个目标分别核查，不转发其他目标线索',async t=>{
+  const f=decisionFixture(t);
+  const rows=[0,1,2].map(i=>receiptFor(f,i));
+  f.port.conversations={read:async (_:string,id:string)=>structuredClone(rows.find(r=>r.view.id===id)!.view)} as unknown as AssistantPort['conversations'];
+  f.port.generate=async ({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    if(data.coverageKeys) return JSON.stringify({verdict:'deliver',summary:'实施完成',publish:'result',archiveReady:true,
+      missingRequired:[],retention:'ready',coverage:data.coverageKeys.map((key:string)=>({key,status:'met',basis:'核对通过'}))});
+    if(!data.lookupResults) return JSON.stringify({lookup:[{kind:'goals',query:'图纸'}]});
+    return JSON.stringify({deliveryChecks:rows.slice(0,2).map((r,i)=>({goal:r.goal.id,scope:f.scope,brief:'核查流水线编号'+i}))});
+  };
+  for(const r of rows) {
+    assert.ok(f.store.collect(r.job,{task:r.job.id,goal:r.goal.id,scope:f.scope,conversation:r.view.id,run:r.job.run!,
+      assignment:r.job.title,status:'completed',sources:[],requests:[r.job.request],final:'核对通过',steps:[],files:[]}));
+    await f.app.step();
+  }
+  f.app.accept({...f.input,catalog:true,text:'图纸0和图纸1已上线，分别核查流水线编号0和流水线编号1'});
+  await f.app.step();
+  const jobs=f.store.jobs().filter(j=>j.deliveryCheck);
+  assert.equal(jobs.length,2,JSON.stringify(f.store.inbox().events.map(e=>e.lastError)));
+  for(const i of [0,1]) {
+    const job=jobs.find(j=>j.goal===rows[i]!.goal.id)!;
+    assert.ok(job.review && job.prompt.includes('流水线编号'+i));
+    assert.ok(!job.prompt.includes('流水线编号'+(1-i)));
+  }
+  assert.equal(f.goals.read(rows[2]!.goal.id).delivery,'ready');
 });

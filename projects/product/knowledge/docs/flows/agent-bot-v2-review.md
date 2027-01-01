@@ -92,7 +92,12 @@ flowchart TD
 
 **怎样找到尚未交付的成果？** 打开目标页，默认“活跃”显示仍需推进的工作。“需我处理”列出决策、授权或验收；“待办”尚未开始；“待交付”可以查看交付平台、提交与剩余条件，追加新工作后重新进入进行中。“已完成”不含取消；用“全部状态”或跨状态搜索找已取消目标。交付时间、方式和版本是记录，不另设已交付页签。
 
-**发布是否等于完成？** 各空间可在助手补充要求中说明交付条件。Buildr 自举空间的[桌面预发布](open-source-release.md)经三端全量回读后，宿主核对发布来源、提交归属和制包历史。决策会话结合最新要求、实施和验证回执、提交说明及后续变更判断功能是否交付。证据充分可直接决定，复杂或有疑点时交给复核会话，建议回到决策会话确认。后续修改同一文件不会自动阻止完成，提交在历史中也不能单独证明功能仍然有效。缺失、撤销或只能确认部分成果时保留待交付；缺证自动补查。需要本人验收时请在“需我处理”确认。全部条件满足后完成，另行检查关联会话，现场仍有占用或要求保留时不封存。
+**发布后如何核对？** 空间负责发布和实际环境的核查，工作助手负责匹配待交付目标、核对证据、完成与归档。发布权限和只读查询权限分别判断。
+
+- 已接入的发布技能在回读成功后，将 UTF-8 JSON 原子写入 Git 公共目录 `buildr/delivery-events/<tag>.json`。字段包括 `schema` 固定为 `buildr.delivery-event/v1`、`repositoryId` 为 `sha256-` 加公共目录真实路径的 SHA-256 十六进制摘要、`verified` 为 true、`method`、`version`、`tag`、`commit`（完整提交）、`publishedAt`、`platforms`（字符串数组）和 `evidence`（回读结果）。助手启动和运行期间检查本仓最新记录，核对正式任务提交和发布历史。具体资产要求见[桌面发布流程](open-source-release.md)。
+- 也可在主聊说“图纸和菜单已上线，核查一下”。助手按目标和空间委派只读核查，使用可用技能查实际环境和功能。无需本地 Git 或发版权限。只告知上线不能证明交付，缺少权限或依据时保留待交付。
+
+两种入口均由决策会话结合当前要求、交付条件、实施与核查回执判断。复杂情况交给复核会话，再由决策会话确认。提交存在或文件相同均不能单独证明交付。需本人验收时进入“需我处理”。全部满足后完成并检查关联讨论及执行会话，共享、占用或要求保留的会话不自动归档。
 
 核对依据：[管理建议校验](../../../services/buildr/src/modules/workbench/application/bot-management.ts)、[归档复核规则](../../../services/buildr/resources/runtime/assistant/archive-review.md)、[历史阻塞证据校验](../../../services/buildr/src/modules/workbench/application/assistant-lifecycle.ts)、[实际归档](../../../services/buildr/src/modules/workbench/application/assistant-archive.ts)和[批次结果归集](../../../services/buildr/src/modules/workbench/persistence/closeout-batch.ts)。
 

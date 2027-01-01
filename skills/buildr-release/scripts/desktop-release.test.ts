@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { release } from './desktop-release.ts';
+import { deliveryEvent, release } from './desktop-release.ts';
 
 const version = '1.2.3';
 const commit = 'a'.repeat(40);
@@ -415,6 +415,13 @@ test('三端仅创建一个发布，回读所有 11 项；Windows 篡改或错�
   assert.equal(records[0].tag, apple);
   assert.equal(Object.keys(records[0].assets).length, 11);
   assert.equal(records[0].assets[exe], sha256);
+  const event=deliveryEvent(records[0],f.root);
+  assert.equal(event.schema,'buildr.delivery-event/v1');
+  assert.equal(event.commit,commit);
+  assert.equal(event.repositoryId,'sha256-'+hash(f.root));
+  assert.ok(!('inputs' in event));
+  for(const invalid of [{draft:true},{verified:false},{platforms:[]},{assets:{}},{inputs:{}},{repo:'wrong'}])
+    assert.throws(()=>deliveryEvent({...records[0],...invalid} as Parameters<typeof deliveryEvent>[0],f.root),/三端发布凭据/);
   assert.throws(publish, /冲突/);
   release(['--arch=all', 'readback', ...args.slice(2, -2)], f.root, run);
   assert.deepEqual(f.writes, [apple]);
