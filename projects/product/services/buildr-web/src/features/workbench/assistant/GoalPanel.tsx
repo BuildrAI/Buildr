@@ -3,7 +3,7 @@ import { InlineSearch, useSearchDelay, useVisibleTab } from './InlineSearch';
 import { goalQuery, type GoalSearch, type GoalStatusFilter } from './search-state';
 import { GoalHistory } from './GoalHistory';
 import {useBot} from './BotPicker';
-import { blockedReview, goalJobs, goalNeedsCheck } from './assistant-view-state';
+import { blockedReview, goalJobs, goalReviewStatus } from './assistant-view-state';
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
 import { useEffect, useState } from 'react';
@@ -37,8 +37,12 @@ import { workspaceHref } from '../../../lib/labels';
 import { problem, phase, type Goal, type Job, type Message, type Workspace } from './api';
 
 function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
-  if (task.status === 'active' && !task.attention && !task.delivery && goalNeedsCheck(jobs))
-    return <div className="task-compact-status"><span className="workbench-attention-label decision">需核对</span></div>;
+  const review = task.status === 'active' && !task.attention && !task.delivery ? goalReviewStatus(jobs) : undefined;
+  if (review) {
+    return <div className="task-compact-status">
+      <span className="workbench-attention-label decision" title={review.detail}>{review.label}</span>
+    </div>;
+  }
   if (task.delivery) return <DeliveryHint><div tabIndex={0}><WorkStatus task={task} /></div></DeliveryHint>;
   return <WorkStatus task={task} />;
 }
@@ -202,6 +206,7 @@ export function GoalPanel(props: Props) {
   const list = goal ? goalJobs(jobs, goal.id).rows : [];
   const recentJobs = [...list].sort((a, b) => b.updated - a.updated);
   const latest = recentJobs.find((j) => j.detail && !j.archived);
+  const latestReview = recentJobs.find((j) => !j.archived && !j.cancelled && !j.replacedBy && j.phase === 'blocked' && (j.reviewBlocked || j.reviewInterrupted));
   const [restoring, setRestoring] = useState(false);
   const restore = async (job?: Job) => {
     if (!goal || restoring) return;
@@ -430,6 +435,18 @@ export function GoalPanel(props: Props) {
                   <section className="goal-current" aria-label="当前进展">
                     <strong>当前进展</strong>
                     {progress ? <WorkbenchMarkdown blockedLinkDisplay="label" text={progress} /> : <p>暂无进展</p>}
+                    {latestReview?.reviewInterrupted && <p className="bot-muted">核对中断，原执行回报已保留，可在对应任务中重新复核。</p>}
+                    {!!latestReview?.reviewBlocked?.missingRequired?.length && (
+                      <div>
+                        <small>待补充验证：</small>
+                        <ul>
+                          {latestReview.reviewBlocked.missingRequired.map((item, idx) => <li key={idx}>{item}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {latestReview?.reviewBlocked?.resumeCondition?.summary && (
+                      <p><small>恢复条件：</small>{latestReview.reviewBlocked.resumeCondition.summary}</p>
+                    )}
                     {canEdit(goal) && goal.nextStep && <WorkbenchMarkdown blockedLinkDisplay="label" text={'下一步：' + goal.nextStep} />}
                   </section>
                   {goal.deliveryFact && <section className="goal-current">

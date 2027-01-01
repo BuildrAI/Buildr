@@ -6,6 +6,8 @@ import {
   pendingCards,
   assistantInitial, sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
+  goalReviewStatus,
+  reviewState,
   goalJobs,
   taskGroups,
   taskActions,
@@ -464,4 +466,41 @@ test('重连清除已删助手、独占讨论草稿及选择，不波及其他�
   const storage={get length(){return data.size;},key:i=>[...data.keys()][i],getItem:key=>data.get(key),removeItem:key=>data.delete(key),setItem:(key,value)=>data.set(key,value)};
   clearPreferences(storage,'dev',{id,state:'deleted',conversations:[chat]});
   assert.deepEqual([...data],[[draft+other,'留'],[files,JSON.stringify({normal:['keep']})]]);
+});
+
+test('reviewState 与 goalReviewStatus 区分等待核对、核对中断、已核对受阻及历史记录兼容', () => {
+  assert.deepEqual(reviewState({ phase: 'checking' }), { kind: 'checking', label: '核对中' });
+  assert.equal(reviewState({ phase: 'blocked', reviewInterrupted: true }).label, '核对中断');
+  assert.equal(reviewState({ phase: 'blocked', reviewIssue: { reason: '冲突' } }).label, '等待核对');
+  assert.equal(reviewState({ phase: 'blocked', reviewIssue: { reason: '冲突' } }).detail, '冲突');
+
+  const verifyBlocked = {
+    phase: 'blocked',
+    executionCompleted: true,
+    run: 'r1',
+    reviewBlockedRun: 'r1',
+    reviewBlocked: {
+      kind: 'verification',
+      run: 'r1',
+      at: 1,
+      summary: '缺验证',
+      missingRequired: ['跨账号切换', '升级效果'],
+      resumeCondition: { kind: 'new-evidence', summary: '补充真实环境验证报告' },
+    },
+  };
+  assert.deepEqual(reviewState(verifyBlocked), {
+    kind: 'blocked',
+    label: '已核对 · 待补充验证',
+    detail: '恢复条件：补充真实环境验证报告\n待补充：跨账号切换、升级效果',
+  });
+  assert.equal(reviewState({ phase: 'blocked', reviewBlocked: { kind: 'external', run: 'r1', at: 1, summary: '外部' } }).label, '已核对 · 待外部条件');
+  assert.equal(reviewState({ phase: 'blocked', reviewBlocked: { kind: 'decision', run: 'r1', at: 1, summary: '决定' } }).label, '已核对 · 待决定');
+  // Legacy record without reviewBlocked object
+  assert.equal(reviewState({ phase: 'blocked', executionCompleted: true, run: 'r1', reviewBlockedRun: 'r1' }).label, '已核对受阻');
+  // Unreviewed blocked
+  assert.equal(reviewState({ phase: 'blocked', executionCompleted: false }).label, '等待核对');
+
+  assert.equal(goalReviewStatus([verifyBlocked])?.label, '已核对 · 待补充验证');
+  assert.equal(goalReviewStatus([verifyBlocked, { phase: 'blocked', reviewInterrupted: true }])?.label, '核对中断');
+  assert.equal(goalReviewStatus([verifyBlocked, { phase: 'running' }]), undefined);
 });

@@ -119,6 +119,15 @@ export function botInstances(dataRoot: () => string, build: (root: () => string,
         }
       });
     },
+    notifyVerificationRecorded(workspaceId: string, taskId: string) {
+      for (const bot of instances.values()) {
+        try {
+          bot.assistant.notifyVerificationRecorded(workspaceId, taskId);
+        } catch {
+          /* Isolate notification failures per bot instance. */
+        }
+      }
+    },
     start() {
       if (running) return;
       running = true;

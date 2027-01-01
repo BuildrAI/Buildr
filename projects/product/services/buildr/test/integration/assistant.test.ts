@@ -5902,10 +5902,12 @@ test('旧分工由同目标新版已完成来源恢复复核，过期按钮和�
   const blocked = row();
   assert.equal(blocked.executionCompleted,true);
   assert.equal(blocked.canRecheck,true);
-  assert.equal(blocked.recheckRevision,search.goalRevision);
+  assert.equal(blocked.recheckRevision, goals.read(discussion.goal).revision);
+  assert.ok(blocked.recheckRevision! > search.goalRevision);
+  assert.match(goals.read(discussion.goal).progress, /原回执待核对/);
   const req = {action:'recheck' as const, id:blocked.id, version:blocked.version, goalRevision:blocked.recheckRevision};
   await assert.rejects(app.control({...req, goalRevision:undefined}), /目标或范围已变化/);
-  goals.update(discussion.goal, {expectedRevision:search.goalRevision, progress:'保留用户进展'});
+  goals.update(discussion.goal, {expectedRevision:blocked.recheckRevision, progress:'保留用户进展'});
   await assert.rejects(app.control(req), /目标或范围已变化/);
   assert.equal(store.get(blocked.id).version,blocked.version);
   await app.control({...req, goalRevision:row().recheckRevision});

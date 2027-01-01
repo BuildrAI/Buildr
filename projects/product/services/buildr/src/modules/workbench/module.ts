@@ -12,7 +12,8 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { materialError } from './application/development-workbench-material.ts';
 import { createDevelopmentWorkbench } from './application/development-workbench.ts';
 import { developmentWorkbenchCli, developmentWorkbenchHttp } from './interfaces/development-workbench.ts';
-import { TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION } from '../task/module.ts';
+import { TASK_QUERY_APPLICATION, TASK_VERIFICATION_APPLICATION, TASK_WORK_CONTEXT_APPLICATION } from '../task/module.ts';
+import { subscribeTaskVerificationRecorded } from '../task/application/task-verification-application.ts';
 import { WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT } from '../workspace/module.ts';
 import { createPreferencesApplication } from './application/preferences-application.ts';
 import { createWorkbenchApplication } from './application/workbench-application.ts';
@@ -23,9 +24,10 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
   inspectCommits: (root: string, taskId: string) => { status: string; commits: {repositoryId:string;hash:string}[] }) {
   return Object.freeze({
     id: 'workbench',
-    requires: [TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION, WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
+    requires: [TASK_QUERY_APPLICATION, TASK_VERIFICATION_APPLICATION, TASK_WORK_CONTEXT_APPLICATION, WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT],
     create(requires: Record<string, any>) {
       const taskQuery = requires[TASK_QUERY_APPLICATION];
+      const taskVerification = requires[TASK_VERIFICATION_APPLICATION];
       const workspace = requires[WORKSPACE_QUERY];
       const store = requires[WORKSPACE_TASK_SUPPORT];
       const tasks = Object.freeze({ inspect: taskQuery.inspectTaskSummaryView, list: taskQuery.queryTasks });
@@ -75,6 +77,10 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
         const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
         const read = inspectCommits(source.rootPath,taskId);
         return {complete:read.status==='complete',commits:read.commits.map(({repositoryId,hash})=>({repositoryId,hash}))};
+      }, (workspaceId, taskId) => {
+        const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
+        const inspected = taskVerification.inspectTaskVerification(source.rootPath, taskId);
+        return inspected?.slot?.reportDigest ?? undefined;
       });
       const development = makeGoals(dataRoot);
       const options = [() => requires[WORKSPACE_APPLICATION]
@@ -96,9 +102,29 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
       plans = localPlans(dataRoot, bots, options[2], connectBot, planInputs(
         scope => requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(scope),
         root => tasks.list(root, { status: 'open', pageSize: '100' })));
+      let unsubscribeVerification: (() => void) | undefined;
       const background = { ...bots,
-        start() { bots.start(); plans.start(); },
-        stop() { plans.stop(); bots.stop(); },
+        start() {
+          if (!unsubscribeVerification) {
+            unsubscribeVerification = subscribeTaskVerificationRecorded(({ targetRoot, taskId }) => {
+              try {
+                const ws = workspace.getWorkspace(targetRoot, { requireRootProof: true });
+                const workspaceId = ws?.workspace?.id;
+                if (workspaceId) bots.notifyVerificationRecorded(workspaceId, taskId);
+              } catch {
+                /* Ignore unregistered workspaces or transient lookup errors. */
+              }
+            });
+          }
+          bots.start();
+          plans.start();
+        },
+        stop() {
+          unsubscribeVerification?.();
+          unsubscribeVerification = undefined;
+          plans.stop();
+          bots.stop();
+        },
         async drain() { await Promise.all([plans.drain(), bots.drain()]); },
       };
       return Object.freeze({ provides: { [WORKBENCH_APPLICATION]: { ...application,bots: background } }, contributions: {

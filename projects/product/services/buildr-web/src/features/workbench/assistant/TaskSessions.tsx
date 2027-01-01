@@ -3,6 +3,7 @@ import { AimOutlined, ArrowLeftOutlined, BulbOutlined } from '@ant-design/icons'
 import { Alert, Button, Tooltip } from 'antd';
 import { useEffect, useState } from 'react';
 import { phase, problem, type Job } from './api';
+import { reviewState } from './assistant-view-state';
 import { useBot } from './BotPicker';
 import { TaskMenu, type TaskControls } from './TaskActions';
 import { useVisibleTab } from './InlineSearch';
@@ -45,12 +46,13 @@ export function TaskGoal({ job, inspect, tooltip, iconOnly }: { job: Job; inspec
 function TaskState({ job }: { job: Job }) {
   const waiting = !job.archived && !job.cancelled && !job.replacedBy && !job.stopping && !job.paused && job.requests.length;
   const status = job.archived ? 'archived' : job.stopping ? 'stopping' : job.paused ? 'paused' : waiting ? 'waiting' : job.phase;
-  const label = waiting ? `${waiting} 待处理` : status === 'blocked' && (job.executionCompleted || !job.reviewInterrupted) ? '需核对' : phase(job);
+  const review = status === 'blocked' ? reviewState(job) : undefined;
+  const label = waiting ? `${waiting} 待处理` : review && review.kind !== 'none' ? review.label : phase(job);
   if (status === 'delivered') return <DeliveryHint><span className="bot-task-state" data-phase={status} tabIndex={0}>{label}</span></DeliveryHint>;
-  const reason = job.reviewIssue?.reason || (job.reviewInterrupted ? '复核中断，原回报已保留。' : undefined);
+  const reason = review?.detail || job.reviewIssue?.reason || (job.reviewInterrupted ? '核对中断，原回报已保留。' : undefined);
   const title = status === 'blocked' && job.executionCompleted
     ? [phase(job), reason, !job.canRecheck && '请核对最新目标及其他分工。'].filter(Boolean).join('\n')
-    : phase(job);
+    : [phase(job), reason].filter(Boolean).join('\n');
   return <span className="bot-task-state" title={title} aria-label={title} data-phase={status}>
     {label}
   </span>;

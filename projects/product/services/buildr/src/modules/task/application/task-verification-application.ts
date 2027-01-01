@@ -6,6 +6,16 @@ import { taskRecordEffectiveProjectCodes } from './task-validation.ts';
 import { normalizeTaskVerificationCheck, normalizeTaskVerificationGap, normalizeTaskVerificationReport, taskVerificationError, type TaskVerificationCheck, type TaskVerificationDeclarationReference, type TaskVerificationGap, type TaskVerificationReport } from '../domain/task-verification.ts';
 import type { TaskPersistence } from './task-dto.ts';
 import type { TaskVerificationRepositoryRuntime } from '../persistence/task-verification-repository.ts';
+
+type VerificationRecordedListener = (event: { targetRoot: string; taskId: string; reportDigest: string | null }) => void;
+const verificationRecordedListeners = new Set<VerificationRecordedListener>();
+
+export function subscribeTaskVerificationRecorded(listener: VerificationRecordedListener): () => void {
+  verificationRecordedListeners.add(listener);
+  return () => {
+    verificationRecordedListeners.delete(listener);
+  };
+}
 import { PUBLIC_JSON_SCHEMAS, withJsonSchema } from '../../../infrastructure/contracts/public-json.ts';
 import type { TransactionContext } from '../../../infrastructure/sqlite/transaction.ts';
 
@@ -149,7 +159,15 @@ export function registerTaskVerificationApplication<T extends VerificationApplic
       if (error instanceof Error && 'taskVerificationBusiness' in error && error.taskVerificationBusiness === true) throw error;
       throw taskVerificationError('task_verification_write_failed', `Task Verification Report 写入失败：${error instanceof Error ? error.message : String(error)}`, 500, { taskId, stage: 'commit', rollback: { status: 'restored' } });
     }
-    return result('record', 'recorded', taskId, slot(task, report.content.identity), [{ type: written.created ? 'created' : 'updated', path: written.file }]);
+    const updatedSlot = slot(task, report.content.identity);
+    for (const listener of verificationRecordedListeners) {
+      try {
+        listener({ targetRoot: task.root, taskId, reportDigest: updatedSlot.reportDigest });
+      } catch {
+        /* Observer notifications must not turn a committed report into a failure. */
+      }
+    }
+    return result('record', 'recorded', taskId, updatedSlot, [{ type: written.created ? 'created' : 'updated', path: written.file }]);
   }
   const inspectTaskVerificationView = (targetRoot: string, taskId: string) => inspectTaskVerification(targetRoot, taskId);
   return Object.assign(runtime, { inspectTaskVerification, inspectTaskVerificationView, recordTaskVerification });

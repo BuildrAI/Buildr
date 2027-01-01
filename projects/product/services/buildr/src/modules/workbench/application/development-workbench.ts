@@ -353,11 +353,58 @@ function applyAttention(current: WorkTask['attention'], value: unknown, status: 
   return { kind: input.kind as WorkAttentionKind, reason: text(input.reason, 10000, label) };
 }
 
+export type EvidenceChange =
+  | { kind: 'goal'; goalId: string; revision: number }
+  | { kind: 'progression'; scope: string; revision: number }
+  | { kind: 'formal-task-verification'; workspaceId: string; taskId: string };
+
+type ProgressionChangeListener = (event: Extract<EvidenceChange, { kind: 'progression' }>) => void;
+const progressionChangeListeners = new Map<string, Set<ProgressionChangeListener>>();
+
+function notifyProgressionChange(root: string, event: Extract<EvidenceChange, { kind: 'progression' }>) {
+  const listeners = progressionChangeListeners.get(root);
+  if (!listeners) return;
+  for (const listener of listeners) {
+    try {
+      listener(event);
+    } catch {
+      /* Observer notifications must not turn a committed update into a failure. */
+    }
+  }
+}
+
 export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormalTask: ResolveFormalTask = () => {
   throw workTaskError('无法读取正式任务来源。', 409);
 }, resolveMaterialWorkspace: ResolveMaterialWorkspace = () => {
   throw materialError('workspace_unavailable', '资料工作空间当前未登记或不可用。', 404);
-}, listWorkspaces?: ListWorkspaces, progressionRoot = dataRoot, readCommits?: ReadCommits) {
+}, listWorkspaces?: ListWorkspaces, progressionRoot = dataRoot, readCommits?: ReadCommits,
+  readVerificationDigest?: (workspaceId: string, taskId: string) => string | undefined) {
+  const evidenceListeners = new Set<(event: EvidenceChange) => void>();
+  function emitEvidenceChange(event: EvidenceChange) {
+    for (const listener of evidenceListeners) {
+      try {
+        listener(event);
+      } catch {
+        /* Observer notifications must not turn a committed update into a failure. */
+      }
+    }
+  }
+  function onEvidenceChange(listener: (event: EvidenceChange) => void) {
+    evidenceListeners.add(listener);
+    const root = progressionRoot();
+    const onProgression: ProgressionChangeListener = (event) => listener(event);
+    let shared = progressionChangeListeners.get(root);
+    if (!shared) {
+      shared = new Set();
+      progressionChangeListeners.set(root, shared);
+    }
+    shared.add(onProgression);
+    return () => {
+      evidenceListeners.delete(listener);
+      shared?.delete(onProgression);
+      if (shared && !shared.size) progressionChangeListeners.delete(root);
+    };
+  }
   const deliveryEvidence = goalDelivery(resolveMaterialWorkspace, readCommits);
   function workspaceCatalog() {
     const names = new Map<string, string>();
@@ -459,6 +506,9 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
       throw workTaskError('请先读取当前推进目标版本。');
     const saved = progression.save(workspaceId, revision, text(supplement, 2000, '工作空间补充要求', true));
     if (!saved) throw workTaskError('推进目标已被其他操作修改，请核对最新内容。', 409);
+    const event = { kind: 'progression' as const, scope: workspaceId, revision: saved.revision };
+    emitEvidenceChange(event);
+    notifyProgressionChange(progressionRoot(), event);
     return { ...settings, ...saved };
   }
 
@@ -740,6 +790,7 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     const result = useDatabase(true, db => db.prepare('UPDATE workbench_tasks SET revision = ?, updated_at = ?, body = ? WHERE id = ? AND revision = ?')
       .run(task.revision, task.updatedAt, JSON.stringify(task), current.id, current.revision));
     if (!result?.changes) throw workTaskError('任务已变化，请重新读取。', 409);
+    if (!progressOnly) emitEvidenceChange({ kind: 'goal', goalId: task.id, revision: task.revision });
     return publicTask(task);
   }
 
@@ -907,5 +958,5 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
     try { return resolveFormalTask(formalTaskKey(key)).title; }
     catch { return undefined; }
   }
-  return { linkedTaskTitle, releaseSync, deliveryEvidence, reviewedDelivery, workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, readReceiptArtifact, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related };
+  return { linkedTaskTitle, releaseSync, deliveryEvidence, reviewedDelivery, workspaceProgression, readProgression: progression.read, readDetail, reviewableDecision, reviewChange, titles, history, restoreGoal, completeArchived: (id: string, input: unknown, source?: string) => applyUpdate(id, input, true, undefined, source), canArchiveSession, create, read, readMaterial, readReceiptArtifact, list, update, changeStatus, referenceFor, readReference, locate, locateInList, related, onEvidenceChange, readVerificationDigest: (workspaceId: string, taskId: string) => readVerificationDigest?.(workspaceId, taskId) };
 }

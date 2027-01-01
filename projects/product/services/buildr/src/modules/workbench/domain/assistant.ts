@@ -136,6 +136,27 @@ export function boundCompletion(job: Job, receipt: ExecutionReceipt | undefined)
     !job.priorRequest && receipt.requests.includes(job.request);
 }
 
+export type ReviewResumeWatch =
+  | { kind: 'goal-revision'; goalId: string; baselineRevision: number }
+  | { kind: 'progression-revision'; scope: string; baselineRevision: number }
+  | { kind: 'peer-receipt'; taskId: string; baselineRun?: string }
+  | { kind: 'formal-task-verification'; workspaceId: string; taskId: string; baselineDigest?: string };
+
+export type ReviewResumeCondition = {
+  kind: 'new-evidence' | 'goal-change' | 'progression-change' | 'external-condition';
+  summary: string;
+  watches?: ReviewResumeWatch[];
+};
+
+export type ReviewBlockedOutcome = {
+  kind: 'verification' | 'decision' | 'external' | 'blocked';
+  run: string;
+  at: number;
+  summary: string;
+  missingRequired?: string[];
+  resumeCondition?: ReviewResumeCondition;
+};
+
 export type Job = {
   binding?: ModelBinding;
   verifier?: ModelBinding;
@@ -151,6 +172,7 @@ export type Job = {
   reviewInterrupted?: boolean;
   // This is a review outcome, not a change to the bound execution receipt.
   reviewBlockedRun?: string;
+  reviewBlocked?: ReviewBlockedOutcome;
   reviewIssue?: { message?: string; reason: string };
   // Only valid for the queued action or the unrecorded delivery it accompanies.
   reviewBasis?: {
@@ -259,6 +281,7 @@ export function reconsider(job: Job, issue: NonNullable<Job['reviewIssue']>) {
   job.lifecycle = job.reviewBasis = undefined;
   job.phase = 'checking';
   job.checkedRun = undefined;
+  job.reviewBlocked = undefined;
   job.reviewIssue = issue;
   job.detail = `原执行已完成，旧决定未发送，重新核对：${issue.reason}`;
   return true;

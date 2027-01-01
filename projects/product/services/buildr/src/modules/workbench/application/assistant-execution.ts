@@ -32,7 +32,7 @@ function observe(job: Job, view: ConversationView) {
   if (job.run !== view.run?.id) {
     job.runRequests = undefined;
     job.acceptedAction = undefined;
-    job.recheckRun = job.reviewBlockedRun = undefined;
+    job.recheckRun = job.reviewBlockedRun = job.reviewBlocked = undefined;
     job.reviewBasis = job.reviewIssue = job.reviewInterrupted = undefined;
     job.missingSince = undefined;
     job.result = undefined;

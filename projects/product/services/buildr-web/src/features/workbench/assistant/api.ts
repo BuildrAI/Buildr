@@ -36,6 +36,27 @@ export type Message = {
   fileName?: string;
 };
 export type Binding = { scope: string; conversation: string; waiting: boolean };
+export type ReviewResumeWatch =
+  | { kind: 'goal-revision'; goalId: string; baselineRevision: number }
+  | { kind: 'progression-revision'; scope: string; baselineRevision: number }
+  | { kind: 'peer-receipt'; taskId: string; baselineRun?: string }
+  | { kind: 'formal-task-verification'; workspaceId: string; taskId: string; baselineDigest?: string };
+
+export type ReviewResumeCondition = {
+  kind: 'new-evidence' | 'goal-change' | 'progression-change' | 'external-condition';
+  summary: string;
+  watches?: ReviewResumeWatch[];
+};
+
+export type ReviewBlockedOutcome = {
+  kind: 'verification' | 'decision' | 'external' | 'blocked';
+  run: string;
+  at: number;
+  summary: string;
+  missingRequired?: string[];
+  resumeCondition?: ReviewResumeCondition;
+};
+
 export type Job = {
   requestedModel?: {name:string; source?:string};
   verificationModel?: string;
@@ -62,6 +83,7 @@ export type Job = {
   canRecheck?: boolean;
   recheckRevision?: number;
   reviewBlockedRun?: string;
+  reviewBlocked?: ReviewBlockedOutcome;
   run?: string;
   reviewIssue?: {message?: string; reason: string};
   executionCompleted?: boolean;
@@ -204,6 +226,20 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
   return { ...scope, get, post, turnModel, reconcileOperations, operations, received, sendMessage, uploadAttachment };
 }
 export const problem = (e: unknown) => (e instanceof Error ? e.message : '请求未成功，请刷新后核对。');
+export function blockedReviewLabel(job: Pick<Job, 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewIssue'>) {
+  if (job.reviewInterrupted) return '核对中断';
+  if (job.reviewIssue) return '等待核对';
+  const reviewed = job.reviewBlocked ?? (job.executionCompleted && job.run && job.reviewBlockedRun === job.run ? { kind: 'blocked' as const } : undefined);
+  if (reviewed) {
+    switch (reviewed.kind) {
+      case 'decision': return '已核对 · 待决定';
+      case 'verification': return '已核对 · 待补充验证';
+      case 'external': return '已核对 · 待外部条件';
+      default: return '已核对受阻';
+    }
+  }
+  return job.executionCompleted ? '原执行已完成 · 等待核对' : '需核对';
+}
 export const phase = (job: Job) =>
   job.archived
     ? '已归档'
@@ -221,7 +257,7 @@ export const phase = (job: Job) =>
               running: '执行中',
               waiting: '等待处理',
               checking: '核对中',
-              blocked: job.executionCompleted ? '原执行已完成 · 后续需核对' : job.reviewInterrupted ? '待重新复核' : '需核对',
+              blocked: blockedReviewLabel(job),
               unknown: '送达待核对',
               delivered: job.delivery === 'ready' ? '待交付' : '已交付',
               cancelled: '已取消',

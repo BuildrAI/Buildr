@@ -7,7 +7,9 @@ import { answerBatch } from './assistant-reply.ts';
 import { decideBatch } from './assistant-planner.ts';
 import { advance } from './assistant-execution.ts';
 import { reviewGoal, type Host } from './assistant-goal-loop.ts';
-import { blocksGoal, idleDeadline } from '../domain/assistant.ts';
+import { detectResumeEvidence } from './assistant-blocked-review.ts';
+import { blocksGoal, boundCompletion, idleDeadline } from '../domain/assistant.ts';
+import { completionSources } from './assistant-lifecycle.ts';
 import type { AssistantPort, Job } from './assistant-contract.ts';
 import { botSessions, planningPort } from './bot-sessions.ts';
 
@@ -42,7 +44,20 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       role:'notice',visible:true,quoteId:event.id,text:'旧版盘点未确认结果，未自动重放。请核对历史后再决定是否接续。',
     });
   }
+  let unsubscribeEvidence: (() => void) | undefined;
+  function ensureEvidenceSubscription() {
+    if (unsubscribeEvidence || !goals.onEvidenceChange) return;
+    unsubscribeEvidence = goals.onEvidenceChange((event) => {
+      if (!running) return;
+      if (event.kind === 'goal') reevaluateBlocked({ goalId: event.goalId });
+      else if (event.kind === 'progression') reevaluateBlocked({ scope: event.scope });
+      else if (event.kind === 'formal-task-verification') {
+        reevaluateBlocked({ verification: { workspaceId: event.workspaceId, taskId: event.taskId } });
+      }
+    });
+  }
   async function step() {
+    reevaluateBlocked();
     if (running) {
       wake();
       await Promise.all([...active.values()]);
@@ -319,8 +334,105 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     const leader = execution.jobs().find(j => j.goal === goal && !j.archived && !j.replacedBy && !j.cancelled);
     if (leader) wakeJob(leader.id);
   }
+  function reevaluateBlocked(filter?: { goalId?: string; scope?: string; verification?: { workspaceId: string; taskId: string } }) {
+    try {
+      const inbox = execution.inbox();
+      if (inbox.events.length || inbox.awaitingRelay) return [] as string[];
+      const all = execution.jobs();
+      const byGoal = new Map<string, Job[]>();
+      for (const job of all) {
+        if (!job.goal || job.archived || job.cancelled || job.replacedBy || job.discussion) continue;
+        if (filter?.goalId && job.goal !== filter.goalId) continue;
+        let list = byGoal.get(job.goal);
+        if (!list) {
+          list = [];
+          byGoal.set(job.goal, list);
+        }
+        list.push(job);
+      }
+      const allowedScopes = new Set(scopes());
+      const woken: string[] = [];
+      for (const [goalId, peers] of byGoal) {
+        const candidates = peers.filter((j) => {
+          const watches = j.reviewBlocked?.resumeCondition?.watches;
+          if (j.phase !== 'blocked' || !watches?.length) return false;
+          if (filter?.scope && !watches.some((w) => w.kind === 'progression-revision' && w.scope === filter.scope)) return false;
+          if (filter?.verification && !watches.some((w) =>
+            w.kind === 'formal-task-verification' &&
+            w.workspaceId === filter.verification!.workspaceId &&
+            w.taskId === filter.verification!.taskId)) return false;
+          return true;
+        });
+        if (!candidates.length) continue;
+        let goal;
+        try {
+          goal = goals.read(goalId);
+        } catch {
+          continue;
+        }
+        if (goal.status !== 'active' || goal.attention || goal.delivery === 'keep') continue;
+        if (!peers.every((j) =>
+          ['blocked', 'delivered'].includes(j.phase) &&
+          !j.stopping && !j.cleanup && !j.paused && !j.lifecycle && !j.requests.length &&
+          j.conversation && j.run && goal.workspaceIds?.includes(j.scope) && allowedScopes.has(j.scope))) continue;
+        const receipts = peers.map((j) => execution.receipt(j, j.run!));
+        if (!peers.every((j, i) => boundCompletion(j, receipts[i]))) continue;
+        const getReceipt = (job: Job) => receipts[peers.indexOf(job)];
+        let evidence: { job: Job; summary: string } | undefined;
+        for (const job of candidates) {
+          const summary = detectResumeEvidence(job, {
+            goal,
+            progressionRevision: (scope) => goals.readProgression(scope).revision,
+            peers,
+            getReceipt,
+            readVerificationDigest: goals.readVerificationDigest,
+          });
+          if (summary) {
+            evidence = { job, summary };
+            break;
+          }
+        }
+        if (!evidence) continue;
+        const sources = completionSources(peers, receipts);
+        if (peers.some((peer) => execution.requirementConflict(peer, sources))) continue;
+        const detail = `检测到新证据，自动重新评估：${evidence.summary}`;
+        const updates = peers.map((j, i) => ({
+          ...j,
+          goalRevision: goal.revision,
+          recheckRun: j.run,
+          phase: 'checking' as const,
+          failures: 0,
+          checkedRun: undefined,
+          reviewBlockedRun: undefined,
+          reviewBlocked: undefined,
+          reviewInterrupted: undefined,
+          reviewIssue: undefined,
+          reviewError: undefined,
+          result: receipts[i]!.final,
+          detail,
+        })).filter((_, i) => peers[i]!.phase === 'blocked');
+        if (!updates.length) continue;
+        const settled = execution.settle(inbox.stamp, peers, updates, {
+          goal: goalId,
+          task: evidence.job.id,
+          role: 'notice',
+          text: detail,
+        });
+        if (settled) {
+          woken.push(updates[0]!.id);
+          changed();
+          if (running) wakeJob(updates[0]!.id);
+        }
+      }
+      return woken;
+    } catch {
+      /* Event-driven re-evaluation must never interrupt normal scheduling or writes. */
+      return [] as string[];
+    }
+  }
   function syncJobs(affectedGoal?: string) {
     if (!running) return;
+    reevaluateBlocked(affectedGoal ? { goalId: affectedGoal } : undefined);
     const jobs = execution.managedJobs();
     for (const j of jobs) {
       if (!observable(j)) {
@@ -425,6 +537,10 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
         syncJobs();
       }
     },
+    notifyVerificationRecorded(workspaceId: string, taskId: string) {
+      if (!running) return;
+      reevaluateBlocked({ verification: { workspaceId, taskId } });
+    },
     start() {
       if (running) return;
       if (lifetime.signal.aborted) {
@@ -433,6 +549,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       }
       draining = false;
       running = true;
+      ensureEvidenceSubscription();
       core.resume();
       later('desktop-publications', 60000, checkPublications);
       wake();
@@ -459,6 +576,8 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
     },
     stop() {
       running = false;
+      unsubscribeEvidence?.();
+      unsubscribeEvidence = undefined;
       lifetime.abort();
       app.stop();
       for (const id of watches.keys()) retire(id);

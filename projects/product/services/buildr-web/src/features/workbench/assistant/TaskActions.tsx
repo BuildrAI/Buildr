@@ -41,7 +41,9 @@ export function TaskNotice({ job, busy, control }: TaskControls & { job: Job }) 
   return <Alert className="bot-task-notice" type={paused ? 'info' : 'warning'} showIcon
     message={<>
       {paused && <div>已暂停助手跟进，原执行可能仍在进行。</div>}
-      {completed && !note && <div>原执行已完成，后续仍需核对。</div>}
+      {completed && !note && <div>{!job.reviewInterrupted && !job.reviewIssue && (job.reviewBlocked || (job.run && job.reviewBlockedRun === job.run))
+        ? '已核对受阻，原执行已完成。'
+        : '原执行已完成，后续仍需核对。'}</div>}
       {note}
     </>}
     action={actions.resume && <Button disabled={busy} onClick={() => control(job, 'resume')}>继续跟进</Button>} />;

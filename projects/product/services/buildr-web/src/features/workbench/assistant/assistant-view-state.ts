@@ -288,10 +288,55 @@ export function discussionHeaderState(job?: Job) {
   };
 }
 
+export type ReviewStateSummary = {
+  kind: 'checking' | 'interrupted' | 'waiting' | 'blocked' | 'none';
+  label: string;
+  detail?: string;
+};
+
+type ReviewJobLike = Pick<Job, 'phase' | 'archived' | 'cancelled' | 'replacedBy' | 'paused' | 'stopping' | 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewIssue'>;
+
+export function reviewState(job: ReviewJobLike): ReviewStateSummary {
+  if (job.phase === 'checking') return { kind: 'checking', label: '核对中' };
+  if (job.phase !== 'blocked') return { kind: 'none', label: '' };
+  if (job.reviewInterrupted) {
+    return { kind: 'interrupted', label: '核对中断', detail: '核对中断，原回报已保留。' };
+  }
+  if (job.reviewIssue) {
+    return { kind: 'waiting', label: '等待核对', detail: job.reviewIssue.reason };
+  }
+  const outcome = job.reviewBlocked ?? (job.executionCompleted && job.run && job.reviewBlockedRun === job.run ? { kind: 'blocked' as const, summary: '' } : undefined);
+  if (outcome) {
+    const label = outcome.kind === 'decision'
+      ? '已核对 · 待决定'
+      : outcome.kind === 'verification'
+        ? '已核对 · 待补充验证'
+        : outcome.kind === 'external'
+          ? '已核对 · 待外部条件'
+          : '已核对受阻';
+    const parts = [
+      'resumeCondition' in outcome && outcome.resumeCondition?.summary ? `恢复条件：${outcome.resumeCondition.summary}` : '',
+      'missingRequired' in outcome && outcome.missingRequired?.length ? `待补充：${outcome.missingRequired.join('、')}` : '',
+    ].filter(Boolean);
+    return { kind: 'blocked', label, ...(parts.length ? { detail: parts.join('\n') } : {}) };
+  }
+  return { kind: 'waiting', label: '等待核对' };
+}
+
 export function goalNeedsCheck(jobs: readonly { phase: string; archived?: boolean; cancelled?: boolean; replacedBy?: string; paused?: boolean; stopping?: unknown }[]) {
   const current = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy);
   return current.some(j => j.phase === 'blocked' && !j.paused) &&
     current.every(j => !j.stopping && ['blocked', 'delivered', 'restored'].includes(j.phase));
+}
+
+export function goalReviewStatus(jobs: readonly ReviewJobLike[]): ReviewStateSummary | undefined {
+  if (!goalNeedsCheck(jobs)) return undefined;
+  const blocked = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy && j.phase === 'blocked' && !j.paused);
+  const states = blocked.map(reviewState);
+  return states.find(s => s.kind === 'interrupted')
+    ?? states.find(s => s.kind === 'waiting')
+    ?? states.find(s => s.kind === 'blocked')
+    ?? { kind: 'waiting', label: '等待核对' };
 }
 
 // The original decision remains actionable. Never substitute a neighbouring reply.

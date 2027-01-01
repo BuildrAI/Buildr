@@ -328,7 +328,7 @@ export function assistantCore(
       const updates = peers.map((j, i) => ({
         ...j, goalRevision: goal.revision === j.progressRevision ? goal.revision : j.goalRevision,
         recheckRun: j.run, phase: 'checking' as const, failures: 0, checkedRun: undefined,
-        reviewBlockedRun: undefined, reviewInterrupted: undefined, reviewIssue: undefined, reviewError: undefined, result: receipts[i]!.final,
+        reviewBlockedRun: undefined, reviewBlocked: undefined, reviewInterrupted: undefined, reviewIssue: undefined, reviewError: undefined, result: receipts[i]!.final,
         detail: '已请求重新复核原回报，未重发执行。',
       })).filter((_, i) => peers[i]!.phase === 'blocked');
       requireThat(currentInput() && goals.read(job.goal).revision === goal.revision && peers.every(j => scopes().includes(j.scope)) &&
