@@ -4,7 +4,7 @@ import { InlineSearch, useSearchDelay, useVisibleTab } from './InlineSearch';
 import { goalQuery, type GoalSearch, type GoalStatusFilter } from './search-state';
 import { GoalHistory } from './GoalHistory';
 import {useBot} from './BotPicker';
-import { type TaskOrigin, blockedReview, goalJobs, goalReviewStatus } from './assistant-view-state';
+import { type TaskOrigin, blockedReview, goalJobs, goalReviewNeedsUser, goalReviewStatus, reviewState } from './assistant-view-state';
 import { PendingOperation, readyGeneration } from './api';
 import { observeRead } from './recovery';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -42,8 +42,11 @@ import { DiscussionMarks } from './TaskSessions';
 function GoalStatus({ task, jobs }: { task: WorkSummary; jobs: Job[] }) {
   const review = task.status === 'active' && !task.attention && !task.delivery ? goalReviewStatus(jobs) : undefined;
   if (review) {
+    const needsUser = goalReviewNeedsUser(jobs);
     return <div className="task-compact-status">
-      <span className="workbench-attention-label decision" title={review.detail}>{review.label}</span>
+      {needsUser
+        ? <span className="workbench-attention-label decision" title={review.detail}><i />{review.label}</span>
+        : <span className={'bot-goal-review-badge' + (review.kind === 'waiting' || review.kind === 'interrupted' ? ' is-quiet' : '')} title={review.detail}>{review.label}</span>}
     </div>;
   }
   const delivery = deliveryPresentation(task);
@@ -390,8 +393,10 @@ export function GoalPanel(props: Props) {
               const priority = (item.delivery || item.attention?.kind === 'acceptance') && item.progress
                 || blockedReview(item, last, messages) || item.attention?.reason
                 || (review?.kind === 'blocked' && (executions.map(j=>blockedReview(item,j,messages)).find(Boolean) || item.progress));
-              const detail = !priority && last && taskDetail(last);
+              const keepProgress = !priority && (review?.kind === 'interrupted' || review?.kind === 'waiting') && item.progress;
+              const detail = !priority && !keepProgress && last && taskDetail(last);
               const brief = priority ? markdownSummary(priority)
+                : keepProgress ? markdownSummary(item.progress!)
                 : last && detail ? `${phase(last)} · ${detail}`
                 : markdownSummary(item.progress || item.nextStep || item.expected);
               return (
@@ -538,7 +543,7 @@ export function GoalPanel(props: Props) {
                   <section className="goal-current" aria-label="当前进展">
                     <strong>当前进展</strong>
                     {progress ? <WorkbenchMarkdown blockedLinkDisplay="label" text={progress} /> : <p>暂无进展</p>}
-                    {latestReview?.reviewInterrupted && <p className="bot-muted">核对中断，原执行回报已保留，可在对应任务中重新复核。</p>}
+                    {latestReview?.reviewInterrupted && <p className="bot-muted">{reviewState(latestReview).detail || '核对中断，原执行回报已保留，可在对应任务中重新复核。'}</p>}
                     {!!latestReview?.reviewBlocked?.missingRequired?.length && (
                       <div>
                         <small>待补充验证：</small>

@@ -206,7 +206,7 @@ export type Job = {
   replacedBy?: string;
   goalSummary?: string;
   reviewInterrupted?: boolean;
-  reviewFailure?: 'timeout' | 'cancelled' | 'connection' | 'unconfirmed';
+  reviewFailure?: 'timeout' | 'cancelled' | 'connection' | 'unconfirmed' | 'incomplete';
   reviewAlert?: string;
   replyRecovery?: {mode:'match'|'write'|'delivery';model?:string;revision:number;run:string;roster:string};
   pendingReply?: { digest:string; reason:string; requested?:boolean; decision:string };

@@ -7,7 +7,7 @@ import { blocksGoal, reconsider, boundCompletion, resolveTaskModelPreference } f
 import { createHash, randomUUID } from 'node:crypto';
 import type { ConversationView } from '@buildr-ai/buildr-harness';
 import type { Job } from './assistant-contract.ts';
-import { choice, diagnostic, requireThat } from './assistant-contract.ts';
+import { choice, diagnostic, isProcessSwitching, requireThat } from './assistant-contract.ts';
 import { reviewGoal, type Host } from './assistant-goal-loop.ts';
 import { collect, onlyReleased, rememberRelease, retainedWorkPending, stopPending, reviewPageSize } from './assistant-receipts.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
@@ -859,6 +859,7 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
   } catch (error) {
     if ((error as {code?:string}).code === 'assistant_reply_write_failed') throw error;
     if (host.deferObservation?.(job)) return;
+    if (isProcessSwitching(error) && job.phase === 'checking') return;
     if (store.get(job.id).version !== job.version) return;
     const text = diagnostic(error);
     if (job.cleanup && !['sending','unknown','queued'].includes(job.phase) && ++job.failures >= 3)

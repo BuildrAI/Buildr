@@ -2,7 +2,7 @@ import { MoreOutlined } from '@ant-design/icons';
 import { Alert, Button, Dropdown, type MenuProps } from 'antd';
 import { confirmModal } from '../../../lib/confirm';
 import type { Job } from './api';
-import { taskActions, taskNotice } from './assistant-view-state';
+import { reviewState, taskActions, taskNotice } from './assistant-view-state';
 
 export type TaskControls = {
   busy: boolean;
@@ -41,9 +41,13 @@ export function TaskNotice({ job, busy, control }: TaskControls & { job: Job }) 
   return <Alert className="bot-task-notice" type={paused ? 'info' : 'warning'} showIcon
     message={<>
       {paused && <div>已暂停助手跟进，原执行可能仍在进行。</div>}
-      {completed && !note && <div>{!job.reviewInterrupted && !job.reviewIssue && (job.reviewBlocked || (job.run && job.reviewBlockedRun === job.run))
-        ? '已核对受阻，原执行已完成。'
-        : '原执行已完成，后续仍需核对。'}</div>}
+      {completed && !note && <div>{(() => {
+        const review = reviewState(job);
+        if (review.kind === 'interrupted') return review.detail || `${review.label}，原执行回报已保留。`;
+        if (review.kind === 'waiting') return review.detail || '原执行已完成，后续仍需核对。';
+        if (review.kind === 'blocked') return `${review.label}，原执行已完成。`;
+        return '原执行已完成，后续仍需核对。';
+      })()}</div>}
       {note}
     </>}
     action={actions.resume && <Button disabled={busy} onClick={() => control(job, 'resume')}>继续跟进</Button>} />;

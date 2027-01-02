@@ -1,4 +1,4 @@
-import { requireThat, type AssistantPort } from './assistant-contract.ts';
+import { isProcessSwitching, requireThat, type AssistantPort } from './assistant-contract.ts';
 import type { openRestrictedSession } from '@buildr-ai/buildr-harness';
 
 export type ReceiptTurn = {
@@ -67,7 +67,18 @@ export function receiptBatches(session: ReturnType<typeof openRestrictedSession>
       if (Buffer.byteLength(input.prompt) + Buffer.byteLength(prompt) > Math.min(first.budget, other.budget)) return;
       other.join.claim();
       joined = queue.shift();
-      const status = await session.steerTurn(input.runId, other.request.runId, prompt);
+      let status: 'accepted' | 'not-active';
+      try {
+        status = await session.steerTurn(input.runId, other.request.runId, prompt);
+      } catch (error) {
+        if (isProcessSwitching(error)) {
+          other.join.release();
+          queue.unshift(other);
+          joined = undefined;
+          return;
+        }
+        throw error;
+      }
       if (status === 'not-active') {
         other.join.release();
         queue.unshift(other);

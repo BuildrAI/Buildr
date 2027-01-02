@@ -14,7 +14,7 @@ import type { ReleaseNoticeInclusion } from '../persistence/release-notice-batch
 import { onlyReleased, retainedWorkPending, reviewPageSize } from './assistant-receipts.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AssistantPort, Goals, Job } from './assistant-contract.ts';
-import { directoryBytes, assistantRoute, choice, diagnostic, generate, modelBudget, requireThat } from './assistant-contract.ts';
+import { directoryBytes, assistantRoute, choice, diagnostic, generate, isProcessSwitching, modelBudget, requireThat } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 import { jsonResult } from './assistant-planner.ts';
 import { messageFacts, resultWindow } from './assistant-window.ts';
@@ -601,7 +601,12 @@ export async function reviewGoal(host: Host, trigger: Job) {
     })),
   };
   // A receipt is evidence of execution, never approval of the whole goal.
-  function unavailable(detail: string, delivered = false) {
+  function unavailable(detail: string, delivered = false, incomplete = false) {
+    if (incomplete) {
+      interrupted = true;
+      reviewFailure = 'incomplete';
+      return finish(false, detail, undefined, [], detail);
+    }
     return finish(delivered, detail, undefined, [], '暂时无法整理答复。原回报已保留，可在任务详情查看并核对后重新复核。');
   }
   const interruptedCodes = ['agent_session_aborted','agent_operation_result_unknown','agent_session_unconfirmed',
@@ -1218,7 +1223,7 @@ ${progressionRules}
           if (!reply && (await unchanged()))
             reply = parse(await write(port.instance ? '只返回含非空 text 的 JSON，用自己的话解释，不复制复核材料。' : '请重新组织为三个不同的短句，提供完整 text，只返回指定 JSON，不复制复核材料。'));
         } catch (error) {
-          if (error instanceof Handoff || port.lifetime?.aborted || interruptedCodes.includes((error as {code?:string}).code ?? '')) throw error;
+          if (error instanceof Handoff || isProcessSwitching(error) || port.lifetime?.aborted || interruptedCodes.includes((error as {code?:string}).code ?? '')) throw error;
           // The task record keeps the evidence; never substitute it for a failed reply.
         } finally {
           done?.();
@@ -1364,7 +1369,7 @@ ${progressionRules}
           reply = accept(await write(`\n上次答复未通过结构校验（${reportIssue}）。只修正格式、任务与轮次对应关系或更正标记。以当前证据为准，自行组织公开答复。`));
         }
       } catch (error) {
-        if (error instanceof Handoff || port.lifetime?.aborted || interruptedCodes.includes((error as {code?:string}).code ?? '')) throw error;
+        if (error instanceof Handoff || isProcessSwitching(error) || port.lifetime?.aborted || interruptedCodes.includes((error as {code?:string}).code ?? '')) throw error;
         reportIssue='transport';
       } finally {
         done?.();
@@ -1961,7 +1966,13 @@ ${progressionRules}
     // Do not save a new job version here: it would discard the completed
     // turn checkpoint. The next pass must validate the same evidence again.
     if ((error as {code?:string}).code === 'assistant_reply_write_failed') throw error;
-    if (error instanceof Handoff || (phase.completed && (port.draining?.() || port.lifetime?.aborted))) return;
+    if (error instanceof Handoff || isProcessSwitching(error) || (phase.completed && (port.draining?.() || port.lifetime?.aborted))) {
+      if (isProcessSwitching(error)) {
+        console.warn(JSON.stringify({tag:'assistant-review-deferred',stage:phase.stage,task:leader.id,
+          code:'agent_process_switching',handoff:!!port.draining?.()}));
+      }
+      return;
+    }
     if (release) {
       // A checkpointed unknown turn is never re-submitted as another action.
       if (!interruptedCodes.includes((error as {code?:string}).code ?? ''))
@@ -2003,7 +2014,7 @@ ${progressionRules}
       leader.reviewError = diagnostic(error);
     leader.failures++;
     if (leader.failures >= 3 || (error as { status?: number }).status === 409)
-      return unavailable(`复核未完成。${diagnostic(error)} 请核对原结果。`);
+      return unavailable(`复核未完成。${diagnostic(error)} 原执行回报已保留，未重发执行，请在任务详情核对后重新复核。`, false, true);
     store.save(leader, undefined, inbox.stamp);
   }
 }

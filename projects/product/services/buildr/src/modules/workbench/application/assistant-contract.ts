@@ -61,6 +61,12 @@ export function diagnostic(error: unknown): string {
       ? '模型响应超时，未确认结果。'
       : '助手暂时无法核对服务结果，请检查接入与后台状态。';
 }
+/** True when the execution backend explicitly refused to accept a new operation
+ * during a generation switch (503). Safe to defer and retry without replay. */
+export function isProcessSwitching(error: unknown): boolean {
+  const value = error as { code?: unknown; status?: unknown } | undefined;
+  return value?.code === 'agent_process_switching' && (value.status === undefined || value.status === 503);
+}
 export function selection(value: Selection, execution = false, v2 = false): Selection {
   const key = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length < 512;
   requireThat(

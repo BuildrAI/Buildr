@@ -1,7 +1,7 @@
 import {assessDelivery} from './assistant-delivery-review.ts';
 import {randomUUID} from 'node:crypto';
 import type {Host} from './assistant-goal-loop.ts';
-import {choice,generate,requireThat,type Job} from './assistant-contract.ts';
+import {choice,generate,isProcessSwitching,requireThat,type Job} from './assistant-contract.ts';
 import {boundCompletion,completionSources} from './assistant-lifecycle.ts';
 import {retainedWorkPending,stopPending} from './assistant-receipts.ts';
 import {checkpointTurn,Handoff} from './bot-turn-checkpoint.ts';
@@ -96,7 +96,7 @@ export async function recoverReply(host:Host, job:Job, peers:Job[], stamp:number
     requireThat(store.settle(stamp,peers,[updated],reply ? {...note,id,...reply,disclosure:{goalRevision:goal.revision,receipts:[r]}} : note,
       undefined,undefined,[r],true,undefined,existing && {id,text:existing.text,revision:goal.revision}),'原回报已变化。',409);
   } catch(error) {
-    if (error instanceof Handoff || port.draining?.() || port.lifetime?.aborted) return;
+    if (error instanceof Handoff || isProcessSwitching(error) || port.draining?.() || port.lifetime?.aborted) return;
     if (permit.mode==='delivery') {
       if(await restore()) return;
       store.settle(stamp,peers,[{...job,replyRecovery:undefined,phase:'delivered',checkedRun:job.run,

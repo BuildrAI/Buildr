@@ -57,11 +57,12 @@ export function TaskState({ job, heading }: { job: Job; heading?: boolean }) {
   if (tone === 'hidden') return null;
   const label = waiting ? `${waiting} 待处理` : review && review.kind !== 'none' ? review.label : phase(job);
   if (status === 'delivered') return <DeliveryHint><span className="bot-task-state" data-phase={status} tabIndex={0}>{label}</span></DeliveryHint>;
+  const reviewKind = review?.kind === 'blocked' && job.reviewBlocked?.kind === 'decision' ? 'decision' : review?.kind;
   const reason = review?.detail || job.reviewIssue?.reason || (job.reviewInterrupted ? '核对中断，原回报已保留。' : undefined);
   const title = status === 'blocked' && job.executionCompleted
     ? [phase(job), reason, !job.canRecheck && '请核对最新目标及其他分工。'].filter(Boolean).join('\n')
     : [phase(job), reason].filter(Boolean).join('\n');
-  return <span className="bot-task-state" title={title} data-tone={tone || undefined} aria-label={title} data-phase={status}>
+  return <span className="bot-task-state" title={title} data-tone={tone || undefined} data-review={reviewKind && reviewKind !== 'none' ? reviewKind : undefined} aria-label={title} data-phase={status}>
     {label}
   </span>;
 }

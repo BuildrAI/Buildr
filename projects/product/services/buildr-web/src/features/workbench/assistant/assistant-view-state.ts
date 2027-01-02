@@ -325,18 +325,27 @@ export type ReviewStateSummary = {
   detail?: string;
 };
 
-type ReviewJobLike = Pick<Job, 'phase' | 'archived' | 'cancelled' | 'replacedBy' | 'paused' | 'stopping' | 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewFailure' | 'reviewIssue'>;
+type ReviewJobLike = Pick<Job, 'phase' | 'archived' | 'cancelled' | 'replacedBy' | 'paused' | 'stopping' | 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewFailure' | 'reviewIssue' | 'replyIssue'>;
 
 export function reviewState(job: ReviewJobLike): ReviewStateSummary {
   if (job.phase === 'checking') return { kind: 'checking', label: '核对中' };
   if (job.phase !== 'blocked') return { kind: 'none', label: '' };
   if (job.reviewInterrupted) {
-    const label = job.reviewFailure === 'timeout' ? '核对超时' : job.reviewFailure === 'cancelled' ? '核对已中止' :
-      job.reviewFailure === 'unconfirmed' ? '核对结果未确认' : '核对中断';
-    return { kind: 'interrupted', label, detail: label + '，原回报已保留。' };
+    const label = job.reviewFailure === 'timeout' ? '核对超时'
+      : job.reviewFailure === 'cancelled' ? '核对已中止'
+      : job.reviewFailure === 'unconfirmed' ? '核对结果未确认'
+      : job.reviewFailure === 'incomplete' ? '核对未完成'
+      : '核对中断';
+    const detail = job.reviewFailure === 'incomplete'
+      ? '复核未能完成，原执行未受影响，回报已保留，可在任务详情重新复核。'
+      : label + '，原回报已保留，可在任务详情重新复核。';
+    return { kind: 'interrupted', label, detail };
   }
   if (job.reviewIssue) {
     return { kind: 'waiting', label: '等待核对', detail: job.reviewIssue.reason };
+  }
+  if (job.replyIssue && !job.reviewBlocked) {
+    return { kind: 'waiting', label: '答复待整理', detail: '复核已完成，答复暂未整理，原回报已保留，可在任务详情重新整理答复。' };
   }
   const outcome = job.reviewBlocked ?? (job.executionCompleted && job.run && job.reviewBlockedRun === job.run ? { kind: 'blocked' as const, summary: '' } : undefined);
   if (outcome) {
@@ -363,9 +372,17 @@ export function goalNeedsCheck(jobs: readonly { phase: string; archived?: boolea
     current.every(j => !j.stopping && ['blocked', 'delivered', 'restored'].includes(j.phase));
 }
 
+export function goalReviewNeedsUser(jobs: readonly ReviewJobLike[]): boolean {
+  if (!goalNeedsCheck(jobs)) return false;
+  return jobs.some(j => !j.archived && !j.cancelled && !j.replacedBy && j.phase === 'blocked' && !j.paused &&
+    j.reviewBlocked?.kind === 'decision');
+}
+
 export function goalReviewStatus(jobs: readonly ReviewJobLike[]): ReviewStateSummary | undefined {
   if (!goalNeedsCheck(jobs)) return undefined;
   const blocked = jobs.filter(j => !j.archived && !j.cancelled && !j.replacedBy && j.phase === 'blocked' && !j.paused);
+  const decision = blocked.find(j => j.reviewBlocked?.kind === 'decision');
+  if (decision) return reviewState(decision);
   const states = blocked.map(reviewState);
   return states.find(s => s.kind === 'interrupted')
     ?? states.find(s => s.kind === 'waiting')

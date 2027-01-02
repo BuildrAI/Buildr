@@ -7,6 +7,7 @@ import {
   pendingCards,
   assistantInitial, sidebarDisclosure, sidebarSelection,
   goalNeedsCheck,
+  goalReviewNeedsUser,
   goalReviewStatus,
   blockedReview,
   reviewState,
@@ -574,4 +575,27 @@ test('分项受阻仅在同一目标版本显示本轮缺口与桌面恢复条�
   assert.equal(blockedReview(goal,{...job,run:'another'},[]),undefined);
   assert.equal(reviewState(job).label,'等待新版桌面端');
   assert.match(reviewState(job).detail,/新版启动后核查/);
+});
+
+test('区分未完成复核、答复待整理、验证缺口与真正待用户决定', () => {
+  const incomplete = { phase: 'blocked', executionCompleted: true, reviewInterrupted: true, reviewFailure: 'incomplete' };
+  const replyPending = { phase: 'blocked', executionCompleted: true, replyIssue: 'transport' };
+  const verification = { phase: 'blocked', executionCompleted: true, reviewBlocked: { kind: 'verification', run: 'r1', at: 1, summary: '缺验证' } };
+  const external = { phase: 'blocked', executionCompleted: true, reviewBlocked: { kind: 'external', run: 'r1', at: 1, summary: '外部' } };
+  const decision = { phase: 'blocked', executionCompleted: true, reviewBlocked: { kind: 'decision', run: 'r1', at: 1, summary: '待决定' } };
+
+  assert.equal(reviewState(incomplete).kind, 'interrupted');
+  assert.equal(reviewState(incomplete).label, '核对未完成');
+  assert.match(reviewState(incomplete).detail, /原执行未受影响/);
+
+  assert.equal(reviewState(replyPending).kind, 'waiting');
+  assert.equal(reviewState(replyPending).label, '答复待整理');
+
+  assert.equal(goalReviewNeedsUser([incomplete]), false);
+  assert.equal(goalReviewNeedsUser([replyPending]), false);
+  assert.equal(goalReviewNeedsUser([verification]), false);
+  assert.equal(goalReviewNeedsUser([external]), false);
+  assert.equal(goalReviewNeedsUser([decision]), true);
+  assert.equal(goalReviewNeedsUser([incomplete, decision]), true);
+  assert.equal(goalReviewStatus([incomplete, decision])?.label, '已核对 · 待决定');
 });

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AssistantPort, Job } from './assistant-contract.ts';
+import { isProcessSwitching, type AssistantPort, type Job } from './assistant-contract.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 
 /** Only the existing, private receipt consumer can resume generated text.
@@ -67,6 +67,13 @@ export function checkpointTurn(
       if (port.onSubmit) port.onSubmit(request.runId, claim);
       else claim();
       const raw = await port.generate(request).catch((error) => {
+        if (isProcessSwitching(error)) {
+          if (submitted) {
+            turn.releaseUnsent(request.runId);
+            submitted = false;
+          }
+          throw new Handoff();
+        }
         if (!submitted && (port.lifetime?.aborted || port.draining?.())) throw new Handoff();
         throw error;
       });

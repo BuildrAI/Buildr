@@ -218,6 +218,29 @@
   background: #fbf6eb;
   color: #805817;
 }
+.bot-task-state[data-phase='blocked']:is([data-review='waiting'], [data-review='interrupted']) {
+  background: var(--soft-bg);
+  color: var(--soft-muted);
+}
+.bot-task-state[data-phase='blocked'][data-review='blocked'] {
+  background: #f0f5f8;
+  color: #4f6675;
+}
+.bot-goal-review-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 5px;
+  padding: 2px 7px;
+  line-height: 1.6;
+  font-size: var(--font-size-meta);
+  background: #f0f5f8;
+  color: #4f6675;
+  white-space: nowrap;
+}
+.bot-goal-review-badge.is-quiet {
+  background: var(--soft-bg);
+  color: var(--soft-muted);
+}
 @container sessions (max-width: 640px) {
   .bot-task-columns { display: none; }
   .bot-task {

@@ -91,7 +91,7 @@ export type Job = {
   paused?: boolean;
   reviewInterrupted?: boolean;
   reviewAlert?: string;
-  reviewFailure?: 'timeout' | 'cancelled' | 'connection' | 'unconfirmed';
+  reviewFailure?: 'timeout' | 'cancelled' | 'connection' | 'unconfirmed' | 'incomplete';
   canRecheck?: boolean;
   deliveryReviewRevision?: number;
   replyRecovery?: 'match' | 'write';
@@ -261,9 +261,18 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
   return { ...scope, get, post, turnModel, selectModel, selectExecutorModel, selectTaskModel, reconcileOperations, operations, received, sendMessage, uploadAttachment };
 }
 export const problem = (e: unknown) => (e instanceof Error ? e.message : '请求未成功，请刷新后核对。');
-export function blockedReviewLabel(job: Pick<Job, 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewIssue'>) {
-  if (job.reviewInterrupted) return '核对中断';
+export function blockedReviewLabel(job: Pick<Job, 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewFailure' | 'reviewIssue' | 'replyIssue'>) {
+  if (job.reviewInterrupted) {
+    switch (job.reviewFailure) {
+      case 'timeout': return '核对超时';
+      case 'cancelled': return '核对已中止';
+      case 'unconfirmed': return '核对结果未确认';
+      case 'incomplete': return '核对未完成';
+      default: return '核对中断';
+    }
+  }
   if (job.reviewIssue) return '等待核对';
+  if (job.replyIssue && !job.reviewBlocked) return '答复待整理';
   const reviewed = job.reviewBlocked ?? (job.executionCompleted && job.run && job.reviewBlockedRun === job.run ? { kind: 'blocked' as const } : undefined);
   if (job.reviewBlocked?.resumeCondition?.kind === 'desktop-ready') return '等待新版桌面端';
   if (reviewed) {
