@@ -839,7 +839,7 @@ for (const example of ['ambiguous', 'foreign', 'mixed', 'missing', 'pinned', 'ba
 
 function receiptFor(f:ReturnType<typeof decisionFixture>, index = 0, existing?:ReturnType<typeof f.goals.read>) {
   const goal = existing ?? f.goals.create({title:'图纸'+index,expected:'核对图纸',status:'active',workspaceIds:[f.scope]});
-  const conversation=randomUUID(), run=randomUUID(), revision=randomUUID();
+  const conversation: string = randomUUID(), run=randomUUID(), revision=randomUUID();
   const job: Job = { id:randomUUID(), version:0, title:'校对'+index, goal:goal.id, scope:f.scope, goalRevision:goal.revision,
     selection:f.pick, assistant:f.pick, review:false, sources:[], request:randomUUID(), prompt:'核对图纸', phase:'checking',
     requests:[], links:[], attempts:0, closings:0, failures:0, updated:Date.now(), lastSequence:0, conversation,run,revision };
