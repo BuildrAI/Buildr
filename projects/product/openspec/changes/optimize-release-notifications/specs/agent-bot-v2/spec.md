@@ -21,7 +21,7 @@
 
 #### Scenario: 区分待交付目标的纳入状态、卡点与处理建议
 - **WHEN** 发版后主聊生成统一汇总或即时反馈，且存在仍待交付或待处理目标
-- **THEN** 系统基于客观 `release.history` 透出 `inclusion`（`excluded` / `included` / `unknown`）、`inclusionMissing` 与 `actionRequired`；汇报 MUST 明确区分「未纳入本次版本」「已纳入但无法完成最终核对」与「尚不能确认是否纳入」，说清具体卡点并给出下一步处理建议；需要用户介入时写明要做什么和从哪里操作，无需介入时直说「无需你处理」并标记 `informational: true`，前端对该类通知不叠加「请注意：」或「查看任务/查看目标」按钮
+- **THEN** 系统基于客观 `release.history` 透出 `inclusion`（`excluded` / `included` / `unknown`）、`inclusionMissing` 与 `actionRequired`；汇报 MUST 明确区分「未纳入本次版本」「已纳入但无法完成最终核对」与「尚不能确认是否纳入」，说清具体卡点并给出下一步处理建议；需要用户介入时写明要做什么和从哪里操作，无需介入时直说「无需你处理」并标记 `informational: true`，前端对该类通知不叠加「请注意：」或「查看任务/查看目标」按钮；对已即时播报且无新增会话异常的条目，批次汇总 MUST 仅通过 `alreadyNotifiedTitles` 作简短不重复索引，省略冗余 `summary`/`gap`/`inclusionMissing`，不得重复播报相同结果、卡点和处理指引
 
 #### Scenario: 二次复核使用发布规则和完整依据
 - **WHEN** 自动发布核查进入 `review_result` 二次复核

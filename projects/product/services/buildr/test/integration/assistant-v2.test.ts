@@ -3384,9 +3384,13 @@ test('发版通知汇总：需用户决定的目标即时反馈，不等待同�
   for (let i = 0; i < 4; i++) await f.app.step();
   assert.equal(summaryCalls.length, 1);
   assert.equal(summaryCalls[0].actionRequired, true);
+  assert.equal(summaryCalls[0].newActionRequired, false);
   assert.deepEqual(summaryCalls[0].actionRequiredGoals, [r1.goal.title]);
+  assert.deepEqual(summaryCalls[0].alreadyNotifiedTitles, [r1.goal.title]);
   const g1 = summaryCalls[0].entries.find((e: any) => e.title === r1.goal.title);
   assert.equal(g1.immediateNotified, true);
+  assert.equal(g1.summary, undefined);
+  assert.equal(g1.gap, undefined);
   assert.equal(g1.attention, 'decision');
   assert.equal(g1.inclusion, 'included');
 });
@@ -3446,12 +3450,16 @@ test('发版通知汇总：无需用户决定的真正阻塞即时反馈，汇�
   for (let i = 0; i < 4; i++) await f.app.step();
   assert.equal(summaryCalls.length, 1);
   assert.equal(summaryCalls[0].actionRequired, false);
+  assert.equal(summaryCalls[0].newActionRequired, false);
+  assert.deepEqual(summaryCalls[0].alreadyNotifiedTitles, [r1.goal.title]);
   assert.deepEqual(summaryCalls[0].pendingDeliveryGoals, [r1.goal.title]);
   const g1 = summaryCalls[0].entries.find((e: any) => e.title === r1.goal.title);
   assert.equal(g1.outcome, 'gap');
   assert.equal(g1.delivery, 'ready');
   assert.equal(g1.inclusion, 'included');
   assert.equal(g1.immediateNotified, true);
+  assert.equal(g1.summary, undefined);
+  assert.equal(g1.gap, undefined);
 });
 
 test('发版通知汇总：普通待补查仍待交付不即时播报，随 AI 汇总显式列出', async t => {
@@ -3626,10 +3634,15 @@ test('发版通知汇总：区分未纳入本次版本与尚不能确认是否�
 
   assert.equal(summaryCalls.length, 1);
   assert.equal(summaryCalls[0].actionRequired, false);
+  assert.equal(summaryCalls[0].newActionRequired, false);
+  assert.deepEqual(summaryCalls[0].alreadyNotifiedTitles, [rExcluded.goal.title]);
   const e1 = summaryCalls[0].entries.find((e: any) => e.title === rExcluded.goal.title);
   const e2 = summaryCalls[0].entries.find((e: any) => e.title === rUnknown.goal.title);
   assert.equal(e1.inclusion, 'excluded');
-  assert.ok(Array.isArray(e1.inclusionMissing) && e1.inclusionMissing.length > 0);
+  assert.equal(e1.inclusionMissing, undefined);
+  assert.equal(e1.summary, undefined);
+  assert.equal(e1.gap, undefined);
   assert.equal(e2.inclusion, 'unknown');
   assert.equal(e2.outcome, 'retry');
+  assert.ok(e2.summary);
 });

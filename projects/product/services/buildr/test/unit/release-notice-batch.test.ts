@@ -364,7 +364,17 @@ test('发版总结载荷：显式列出仍待交付目标并在兜底文案区�
     const payload = releaseSummaryPayload(claim);
     assert.deepEqual(payload.pendingDeliveryGoals, ['目标B', '目标C']);
     const fallback = formatReleaseFallback(claim);
-    assert.match(fallback, /「目标B」仍待交付（已即时提醒）：提交未纳入发布/);
+    assert.equal(payload.newActionRequired, false);
+    assert.deepEqual(payload.alreadyNotifiedTitles, ['目标B']);
+    const bPayload = payload.entries.find((e) => e.title === '目标B')!;
+    assert.equal(bPayload.immediateNotified, true);
+    assert.equal(bPayload.summary, undefined);
+    assert.equal(bPayload.gap, undefined);
+    assert.equal(bPayload.inclusionMissing, undefined);
+    const cPayload = payload.entries.find((e) => e.title === '目标C')!;
+    assert.equal(cPayload.gap, '待补验升级证据');
+    assert.match(fallback, /「目标B」仍待交付（已即时提醒，不重复展开）/);
+    assert.doesNotMatch(fallback, /提交未纳入发布/);
     assert.match(fallback, /「目标C」仍待交付：待补验升级证据/);
   } finally {
     db.close();
@@ -437,18 +447,22 @@ test('发版总结载荷与即时反馈：区分未纳入、已纳入待核对�
     assert.ok(claim);
     const payload = releaseSummaryPayload(claim);
     assert.equal(payload.actionRequired, false);
+    assert.equal(payload.newActionRequired, false);
+    assert.deepEqual(payload.alreadyNotifiedTitles, ['目标A']);
     assert.equal(payload.actionRequiredGoals, undefined);
     assert.equal(payload.entries[0]!.inclusion, 'excluded');
-    assert.deepEqual(payload.entries[0]!.inclusionMissing, ['未包含 task-a abcdef123456']);
+    assert.equal(payload.entries[0]!.inclusionMissing, undefined);
+    assert.equal(payload.entries[0]!.summary, undefined);
+    assert.equal(payload.entries[0]!.gap, undefined);
     assert.equal(payload.entries[1]!.inclusion, 'included');
     assert.equal(payload.entries[2]!.inclusion, 'unknown');
 
     const fallback = formatReleaseFallback(claim);
     assert.match(fallback, /^无需你处理。/);
-    assert.match(fallback, /未纳入本次版本/);
+    assert.match(fallback, /「目标A」仍待交付（已即时提醒，不重复展开）/);
+    assert.doesNotMatch(fallback, /未包含 task-a abcdef123456/);
     assert.match(fallback, /已纳入但无法完成最终核对/);
     assert.match(fallback, /尚不能确认是否纳入/);
-    assert.match(fallback, /后续包含该提交的新版本/);
     assert.match(fallback, /无需重复开发或重新发版/);
 
     const excludedNotice = formatImmediateReleaseNotice({
