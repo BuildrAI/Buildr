@@ -21,6 +21,8 @@ const partNames = ['规则','目录','历史消息','本轮要求','任务及回
 type Group = Base & {
   initial?:number; corrections?:number; retries?:number; observations?:number; repeatedInputs?:number; repeatedUncached?:number;
   prefixSamples?:number;
+  unreusedPrefix?:number | null;
+  meanUnreusedPrefix?:number | null;
   prefixReuse?:number | null;
   inputGrowth?:number;
   coldSamples?:number;
@@ -79,6 +81,7 @@ type Row = Base & {
   newInput?:number;
   inputGrowth?:number;
   prefixReuse?:number;
+  unreusedPrefix?:number;
   sentBytes?:number;
   evidenceSaved?:number;
   reason?:string;
@@ -170,6 +173,7 @@ function detail(r: Row) {
     number(r.gatewayMs),
     number(r.nativeReusedBytes),
     r.prefixReuse == null ? '—' : formatRate(100*r.prefixReuse),
+    number(r.unreusedPrefix),
     number(r.inputGrowth),
     number(r.sentBytes),
     number(r.evidenceSaved),
@@ -204,7 +208,7 @@ export function UsageReport() {
   const details = tab === '调用明细';
   const append = tab === '上下文';
   const columns = append
-    ? ['角色 · 模型 · 档位','可比轮次','前缀复用率（估算）','输入增长','新建未缓存','分段样本','证据省略字节',...partNames]
+    ? ['角色 · 模型 · 档位','可比轮次','前缀复用率（估算）','上一轮未复用前缀 Token（累计）','轮均未复用 Token','输入增长','新建未缓存','分段样本','证据省略字节',...partNames]
     : details
     ? [
         '完成时间',
@@ -224,7 +228,7 @@ export function UsageReport() {
         '首字 ms',
         '网关 ms',
         '省略字节',
-        '前缀复用率（估算）','输入增长','发送字节','证据省略字节','线程','目标 / 任务 / 轮次',
+        '前缀复用率（估算）','上一轮未复用前缀 Token','输入增长','发送字节','证据省略字节','线程','目标 / 任务 / 轮次',
         ...partNames.map(name=>name+'（字节 / 估算 Token）'),'图片数',
       ]
     : sessions
@@ -246,7 +250,8 @@ export function UsageReport() {
     ? []
     : append
       ? [...data.groups,data.total].map(r => [label(r), number(r.prefixSamples),
-          r.prefixReuse == null ? '—' : formatRate(100*r.prefixReuse), number(r.prefixSamples ? r.inputGrowth : null),
+          r.prefixReuse == null ? '—' : formatRate(100*r.prefixReuse), number(r.unreusedPrefix),
+          r.meanUnreusedPrefix == null ? '—' : r.meanUnreusedPrefix.toLocaleString('zh-CN',{maximumFractionDigits:1}), number(r.prefixSamples ? r.inputGrowth : null),
           number(r.coldSamples ? r.coldUncached : null),number(r.sectionSamples),number(r.sectionSamples ? r.evidenceSaved : null),
           ...parts.map(k => number(r.sectionSamples ? r.sections?.[k] : null))])
     : details
@@ -304,9 +309,9 @@ export function UsageReport() {
               </div>
               <p>
                 {append
-                  ? '同线程可比轮次按上轮输入加权估算前缀复用率。输入增长仅累计正差，含上轮输出。新建未缓存仅计新线程首轮。以上单位为 Token。规则至其他为追加文本的估算字节，不能按比例折算缓存或费用。'
+                  ? '同线程可比轮次按上轮输入加权估算前缀复用率。未复用前缀按上轮输入减本轮缓存输入估算，最低为零，轮均仅计可比轮次。输入增长仅累计正差，含上轮输出。新建未缓存仅计新线程首轮。以上单位为 Token。规则至其他为追加文本的估算字节，不能按比例折算缓存或费用。'
                   : details
-                  ? '最近 200 次调用，按时间倒序。上下文为当轮已用量与有效窗口。新建标记对比同角色上次观测，首次观测不推断历史。前缀复用率按缓存输入与同线程上轮输入估算，压缩或重建时不估算。历史取同一线程上一轮结束时的窗口用量，净新增为本轮输入减历史，含协议开销。缓存单独计量。分段估算优先按净新增分摊，否则按输入增长分摊，仅供定位。新建、压缩、含图或无增长时不估算。各段耗时可能重叠。'
+                  ? '最近 200 次调用，按时间倒序。上下文为当轮已用量与有效窗口。新建标记对比同角色上次观测，首次观测不推断历史。前缀复用率按缓存输入与同线程上轮输入估算，压缩或重建时不估算。未复用前缀为上轮输入与本轮缓存输入的正差估算，不代表费用。历史取同一线程上一轮结束时的窗口用量，净新增为本轮输入减历史，含协议开销。缓存单独计量。分段估算优先按净新增分摊，否则按输入增长分摊，仅供定位。新建、压缩、含图或无增长时不估算。各段耗时可能重叠。'
                   : sessions
                     ? '新建与复用按原生线程统计。压缩轮只计原生压缩完成事件，旧记录未采集的字段显示 —。'
                     : '成功请求按网关 Token 加总。命中率按缓存输入 ÷ 同时报告两项的输入计算，未缓存也只计这部分。耗时包含调度等待。'}

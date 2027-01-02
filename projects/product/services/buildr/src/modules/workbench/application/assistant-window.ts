@@ -1,6 +1,6 @@
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 import type { Job } from '../domain/assistant.ts';
-import { cacheCounters, countCacheUsage, retention, type Event, type Usage, type Role, type Metric } from '../domain/assistant.ts';
+import { cacheCounters, countCacheUsage, prefixStats, retention, type Event, type Usage, type Role, type Metric } from '../domain/assistant.ts';
 
 export function messageFacts(event: Event) {
   return {
@@ -98,7 +98,7 @@ function count(stats: ReturnType<typeof countersByRole>, event: Metric) {
   }
   const u = event.usage;
   if (u.failure) {reason(u.failure);return;}
-  if (u.previousInput && u.cached !== undefined) {
+  if (u.previousInput && u.previousInput > 0 && u.input && u.cached != null && u.cached >= 0 && u.cached <= u.input) {
     s.prefixSamples++; s.previousInput += u.previousInput; s.reusedPrefix += Math.min(u.previousInput,u.cached);
   }
   if(u.historyInput!==undefined && u.newInput!==undefined) {
@@ -160,7 +160,7 @@ export function assistantWindows(history?: {
       history?.readMetrics(from, now, event => count(stats, event));
       return Object.fromEntries(Object.entries(stats).map(([role, s]) => [role, {
         ...s, from, through: now, uncached: s.reportedInput - s.cached,
-        prefixReuse:s.previousInput ? s.reusedPrefix/s.previousInput : null,
+        ...prefixStats(s),
         hitRate: s.reportedInput ? s.cached / s.reportedInput : null,
       }]));
     },

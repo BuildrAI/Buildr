@@ -361,6 +361,17 @@ export type Usage = {
   sessionWindow?: { usedTokens:number; windowTokens:number }; sessionCache?: { input:number; cached:number } | null; nativeReusedBytes?: number; timings?:import('@buildr-ai/buildr-harness').TurnTimings & { generationMs?:number; sessionWaitMs?:number; capacityMs?:number }; input?: number; output?: number; cached?: number; reusedBytes?: number; reset?: boolean };
 export const cacheCounters = () => ({ calls: 0, reportedInput: 0, cached: 0, cacheMissing: 0 });
 
+export function prefixStats({ prefixSamples, previousInput, reusedPrefix }: {
+  prefixSamples: number; previousInput: number; reusedPrefix: number;
+}) {
+  const unreusedPrefix = prefixSamples ? previousInput - reusedPrefix : null;
+  return {
+    prefixReuse: previousInput ? reusedPrefix / previousInput : null,
+    unreusedPrefix,
+    meanUnreusedPrefix: unreusedPrefix === null ? null : unreusedPrefix / prefixSamples,
+  };
+}
+
 // Only paired counters contribute to a rate. Diagnostics can still report
 // the full input count when the provider omitted the cache breakdown.
 export function countCacheUsage(stats: ReturnType<typeof cacheCounters>, { input, cached }: Usage) {

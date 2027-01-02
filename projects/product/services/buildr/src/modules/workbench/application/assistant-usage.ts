@@ -1,4 +1,4 @@
-import { cacheCounters, countCacheUsage, retention, type Role, type Usage } from '../domain/assistant.ts';
+import { cacheCounters, countCacheUsage, prefixStats, retention, type Role, type Usage } from '../domain/assistant.ts';
 import type { AssistantStore } from '../persistence/assistant-store.ts';
 
 function group(role: Role | 'all', model?: string, tier?: string) {
@@ -92,7 +92,7 @@ function summarize({ durations, ...g }: ReturnType<typeof group>) {
   return {
     ...g,
     uncached: g.reportedInput - g.cached,
-    prefixReuse: g.previousInput ? g.reusedPrefix / g.previousInput : null,
+    ...prefixStats(g),
     hitRate: g.reportedInput ? g.cached / g.reportedInput : null,
     medianMs: n ? (durations[Math.floor((n - 1) / 2)]! + durations[Math.floor(n / 2)]!) / 2 : null,
     p95Ms: n ? durations[Math.ceil(n * 0.95) - 1] : null,
@@ -121,6 +121,7 @@ function detail(at: number, role: Role, u: Usage, repeated:boolean) {
     image,
     historyInput:u.historyInput,newInput:u.newInput,
     inputGrowth: u.previousInput && input != null ? Math.max(0,input-u.previousInput) : undefined,
+    unreusedPrefix: !failure && paired && u.previousInput && u.previousInput > 0 ? Math.max(0, u.previousInput - cached) : undefined,
     prefixReuse:u.prefixReuse, sentBytes:native?.sentBytes, evidenceSaved:native?.evidenceSaved,
     recovered:native?.recovered, reason:native?.reason,
     sections:native?.sections, sectionTokenEstimates:native?.sectionTokenEstimates, thread:native?.thread?.slice(0,8),

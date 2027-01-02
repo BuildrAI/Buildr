@@ -2828,12 +2828,32 @@ test('工作台按任务和运行精确补读，拒绝越界且不把超预算�
   assert.deepEqual(read(r.job.id+'/'+randomUUID(),f.scopes),[]);
 });
 
+test('未复用前缀区分无样本、缓存超出上轮输入和缺报',async t=>{
+  const {usageReport}=await import('../../src/modules/workbench/application/assistant-usage.ts');
+  const f=decisionFixture(t), w=assistantWindows(f.store);
+  const native={thread:'same',opened:false,compacted:false,afterCompaction:false};
+  w.record('answer',{input:100,cached:0,native});
+  assert.equal(usageReport(f.store,'1h').total.unreusedPrefix,null);
+  w.record('answer',{input:300,cached:200,native});
+  w.record('answer',{input:400,native});
+  w.record('answer',{input:500,cached:100,native:{...native,compacted:true}});
+  const report=usageReport(f.store,'1h');
+  assert.equal(report.total.meanUnreusedPrefix,0);
+  assert.equal(report.total.prefixSamples,1);
+  assert.deepEqual(report.recent.map(row=>row.unreusedPrefix),[undefined,undefined,0,undefined]);
+});
+
 test('上下文统计按上轮输入加权，区分新建成本、增长与分段字节',async t=>{
   const {usageReport}=await import('../../src/modules/workbench/application/assistant-usage.ts');
   const f=decisionFixture(t), w=assistantWindows(f.store);
   for(const [input,cached] of [[100,0],[300,90],[400,150]] as const) w.record('decision',{input,cached,
     native:{thread:'same',priorWindow:input===400?325:undefined,opened:!cached,compacted:false,afterCompaction:false,sections:{current:42},evidenceSaved:50}});
   const total=usageReport(f.store,'1h').total;
+  const report=usageReport(f.store,'1h');
+  assert.deepEqual(report.recent.map(row=>row.unreusedPrefix),[150,10,undefined]);
+  assert.equal(total.unreusedPrefix,160);
+  assert.equal(report.groups[0]?.meanUnreusedPrefix,80);
+  assert.equal(w.diagnostics('1h').decision?.unreusedPrefix,160);
   assert.equal(total.prefixReuse,0.6);
   assert.equal(total.prefixSamples,2);
   assert.equal(total.inputGrowth,300);
