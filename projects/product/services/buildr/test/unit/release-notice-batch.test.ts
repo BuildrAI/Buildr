@@ -163,6 +163,17 @@ test('发版通知批次：超时先发并保留已汇报记录，后续不重�
     assert.deepEqual(first.pendingGoals, [{ goalId: 'goal-b', title: '目标B' }]);
     assert.equal(commitReleaseNotice(db, first, { role: 'notice', text: '先发 A，B 仍在核查' }, append, jobs, () => true), true);
 
+    // No new results after timeout flush: repeated ticks must stay silent (no spam).
+    assert.equal(
+      claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS + 1000, () => true, (id) => titles[id]!),
+      undefined,
+    );
+    assert.equal(
+      claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS + 120_000, () => true, (id) => titles[id]!),
+      undefined,
+    );
+    assert.equal(messages.length, 1);
+
     // Goal B finishes later; Goal A must not be repeated.
     jobB.delivery = 'keep';
     recordReleaseNotice(
@@ -179,6 +190,52 @@ test('发版通知批次：超时先发并保留已汇报记录，后续不重�
     assert.deepEqual(second.pendingGoals, []);
     assert.equal(commitReleaseNotice(db, second, { role: 'notice', text: '补报 B' }, append, jobs, () => true), true);
     assert.equal(messages.length, 2);
+    assert.equal(hasPendingReleaseNotices(db), false);
+  } finally {
+    db.close();
+  }
+});
+
+test('发版通知批次：超时先发后若剩余目标已即时提醒且无会话异常则静默关闭', () => {
+  const { db, messages, append } = setupDb();
+  try {
+    const jobA = makeJob({ id: 'ja', goal: 'goal-a', delivery: 'idle', archiveAfterDelivery: false });
+    const jobB = makeJob({ id: 'jb', goal: 'goal-b', delivery: 'ready' });
+    const jobs = [jobA, jobB];
+    const titles: Record<string, string> = { 'goal-a': '目标A', 'goal-b': '目标B' };
+
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({ goalId: 'goal-a', title: '目标A', sessionOutcome: 'archived' }),
+      jobs,
+      1000,
+    );
+    const first = claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS, () => true, (id) => titles[id]!);
+    assert.ok(first);
+    assert.equal(commitReleaseNotice(db, first, { role: 'notice', text: '先发 A，B 仍在核查' }, append, jobs, () => true), true);
+
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-b',
+        title: '目标B',
+        outcome: 'gap',
+        goalStatus: 'active',
+        delivery: 'ready',
+        gap: '提交未纳入发布',
+        immediateNotified: true,
+        sessionOutcome: undefined,
+      }),
+      jobs,
+      1000 + RELEASE_NOTICE_TIMEOUT_MS + 5000,
+    );
+    assert.equal(
+      claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS + 6000, () => true, (id) => titles[id]!),
+      undefined,
+    );
+    assert.equal(messages.length, 1);
     assert.equal(hasPendingReleaseNotices(db), false);
   } finally {
     db.close();

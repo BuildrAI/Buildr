@@ -47,6 +47,7 @@ export type ReleaseNoticeBatch = {
   expectedGoals: string[];
   entries: Record<string, ReleaseNoticeEntry>;
   reported: Record<string, { signature: string; title: string }>;
+  reportedPending?: string[];
   rounds: number;
   attempts: number;
   retryAt?: number;
@@ -249,16 +250,26 @@ export function claimReadyReleaseNotice(
     const settled = pendingGoalIds.length === 0 && !stillArchiving;
     if (!settled && !timedOut) continue;
 
-    if (!unreported.length && !pendingGoalIds.length) {
-      db.prepare('DELETE FROM pending_release_notices WHERE batch_key=?').run(batch.key);
-      continue;
+    if (!unreported.length) {
+      if (!pendingGoalIds.length) {
+        db.prepare('DELETE FROM pending_release_notices WHERE batch_key=?').run(batch.key);
+        continue;
+      }
+      // After a timeout flush has already reported all known results (or once
+      // an all-pending timeout notice has already listed these goals), stay
+      // silent until a genuinely new result arrives or pending goals clear.
+      const reportedPending = new Set(batch.reportedPending ?? []);
+      const hasNewPending =
+        timedOut &&
+        Object.keys(batch.reported).length === 0 &&
+        pendingGoalIds.some((goalId) => !reportedPending.has(goalId));
+      if (!hasNewPending) continue;
     }
     // Single or all goals already sent immediate user-facing alerts and have no
     // additional session archival issues or unreported goals to summarize.
     if (
       unreported.length > 0 &&
       pendingGoalIds.length === 0 &&
-      Object.keys(batch.reported).length === 0 &&
       unreported.every((entry) => entry.immediateNotified && entry.sessionOutcome !== 'issue')
     ) {
       db.prepare('DELETE FROM pending_release_notices WHERE batch_key=?').run(batch.key);
@@ -302,6 +313,11 @@ export function commitReleaseNotice(
   ensureReleaseNoticeTable(db);
   const batch = readBatch(db, claim.batchKey);
   if (!batch || batch.claim?.id !== claim.claimId) return false;
+  if (!claim.entries.length && claim.pendingGoals.length && Object.keys(batch.reported).length > 0) {
+    batch.claim = undefined;
+    writeBatch(db, batch);
+    return false;
+  }
   const id = `release-notice:${createHash('sha256').update(claim.batchKey).digest('hex').slice(0, 16)}:${claim.round}`;
   const singleGoal =
     claim.entries.length === 1 && claim.pendingGoals.length === 0 && claim.alreadyReportedTitles.length === 0
@@ -319,6 +335,11 @@ export function commitReleaseNotice(
       signature: claim.signatures[entry.goalId]!,
       title: entry.title,
     };
+  }
+  if (claim.timedOut && claim.pendingGoals.length) {
+    const merged = new Set(batch.reportedPending ?? []);
+    for (const pending of claim.pendingGoals) merged.add(pending.goalId);
+    batch.reportedPending = [...merged];
   }
   batch.claim = undefined;
   batch.rounds += 1;

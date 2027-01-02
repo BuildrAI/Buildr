@@ -108,10 +108,16 @@ export async function flushReleaseNotices(
     }
   };
 
+  const visited = new Set<string>();
   for (;;) {
     if (port.draining?.() || port.lifetime?.aborted) break;
     const claim = store.claimReleaseNotice(now, isGoalActiveReady, getGoalTitle);
     if (!claim) break;
+    if (visited.has(claim.batchKey)) {
+      store.failReleaseNotice(claim.batchKey, claim.claimId, now, true);
+      break;
+    }
+    visited.add(claim.batchKey);
     let message: Answer | { role: 'notice'; text: string } | undefined;
     try {
       const model = choice((await port.catalog()).models, claim.assistant, true);
