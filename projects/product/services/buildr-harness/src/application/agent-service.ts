@@ -394,8 +394,9 @@ export function createAgentService(options: AgentServiceOptions) {
         // Only capability-equivalent speeds can share the gateway model alias.
         const configuration = resident && connections.descriptor(harnessId)?.runtimeTraits?.restrictedTurnSettings
           ? compatibleLeaseConfigurations(model, tier).sort()[0] : undefined;
-        const key = JSON.stringify([harnessId, instance, role, partition, model.accountId, model.accountIdentity, model.modelId,
-          configuration ?? tier, configuration ? null : request.reasoningEffort, resident]);
+        const turnModel = resident && connections.descriptor(harnessId)?.runtimeTraits?.restrictedTurnModel === true;
+        const key = JSON.stringify([harnessId, instance, role, partition, model.accountId, model.accountIdentity,
+          turnModel ? null : [model.modelId, configuration ?? tier, configuration ? null : request.reasoningEffort], resident]);
         return connections.useProgram(harnessId, async () => {
           const started = performance.now();
           const timings: import('../contracts.ts').TurnTimings = {};
@@ -410,7 +411,7 @@ export function createAgentService(options: AgentServiceOptions) {
               effort:request.reasoningEffort, tier, signal:request.signal, run:request.runId, steerRun, timings,
               reviewWindowTokens:contextWindow,
               extendedDecision: role === 'decision' && !steerRun && !!visibility && restricted.extendedDecision === true,
-              keepWarm: resident, leaseConfiguration: configuration,
+              keepWarm: resident, turnModel, leaseConfiguration: configuration,
               residentSlot: resident ? JSON.stringify([instance, role, visibility]) : undefined,
               promptCacheKey: request.promptCacheKey,
               replay: visibility && !steerRun ? restricted.replay : undefined,

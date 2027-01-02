@@ -313,6 +313,7 @@ export interface CatalogModel extends ModelOffering {
 }
 export interface ModelLeaseInput {
   textOnly?: boolean;
+  turnModel?: boolean;
   /** Original conversation binding, validated against the current offering. */
   leaseConfiguration?: string;
   /** Opaque prefix affinity, never a lease or continuation identity. */
@@ -335,6 +336,7 @@ export interface ModelGatewayLease {
   /** Client-facing route; never an upstream account credential. */
   model: string;
   offering: ModelOffering;
+  turnCatalog?: ModelOffering[];
   accountId: string;
   accountLabel: string;
   provider: string;

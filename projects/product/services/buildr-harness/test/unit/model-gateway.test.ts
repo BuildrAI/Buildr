@@ -170,3 +170,15 @@ test('usage translation preserves a missing read count, zero, and inclusive inpu
   const response=await translateResponse(Response.json({content:[],usage:{input_tokens:20,cache_creation_input_tokens:5,cache_read_input_tokens:75}}),'anthropic-messages','chat-completions',options);
   const {usage}=await response.json();assert.equal(usage.prompt_tokens,100);assert.equal(usage.prompt_tokens_details.cached_tokens,75);
 });
+
+test('多模型目录仅限显式支持逐轮选模的无工具受限执行器', async()=>{
+  const {checkedGateway}=await import('../../src/executors/model-gateway.ts');
+  const models=['a','b'].map(id=>({id,label:id,tools:false}));
+  const multi={...lease,models,restrictedGeneration:true};
+  const context={executorId:'fixture',restrictedTurnModel:true};
+  assert.equal(checkedGateway(multi,context)?.models.length,2);
+  assert.throws(()=>checkedGateway(multi,{executorId:'fixture'}));
+  assert.throws(()=>checkedGateway({...multi,restrictedGeneration:false},context));
+  models[1]!.tools=true;
+  assert.throws(()=>checkedGateway(multi,context));
+});

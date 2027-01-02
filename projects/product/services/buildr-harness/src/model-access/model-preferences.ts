@@ -1,6 +1,25 @@
 import { createHash } from 'node:crypto';
 import {ModelAccessError,type ModelOffering,type ModelPreference} from './contracts.ts';
 
+/** Native capabilities only. Each turn still needs one authorized gateway route. */
+export function restrictedCatalog(models: ModelOffering[], selected: ModelOffering) {
+  const alias = (item: ModelOffering) => 'buildr-' + createHash('sha256').update(JSON.stringify([
+    item.id, item.contextWindow, !!item.images, item.defaultReasoningEffort, item.reasoningEfforts?.map(e=>e.id).sort(),
+  ])).digest('hex').slice(0,32);
+  const entries = new Map<string,ModelOffering>();
+  for (const model of models) {
+    if (model.enabled === false) continue;
+    for (const tier of model.serviceTiers?.length ? model.serviceTiers : [undefined]) {
+      const value = selectedOffering(model,tier?.id);
+      const id = alias(value);
+      entries.set(id,{...value,id});
+    }
+  }
+  const route = alias(selected);
+  entries.set(route,{...selected,id:route});
+  return {route, turnCatalog:[...entries.values()]};
+}
+
 /** Stable private configuration identity, independent of a live gateway or account refresh. */
 export function modelLeaseIdentity(accountId:string,accountIdentity:string,modelId:string,conversationId:string,agentId:string,configuration:string):string {
   return createHash('sha256').update(JSON.stringify([accountId,accountIdentity,modelId,conversationId,agentId,configuration])).digest('hex');

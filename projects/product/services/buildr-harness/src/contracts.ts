@@ -87,6 +87,8 @@ export interface ConnectionModelPolicyView {
 export interface ExecutorRuntimeTraits {
   /** Restricted turns can change effort and capability-equivalent tiers in place. */
   restrictedTurnSettings?: boolean;
+  /** Can select a gateway catalog entry per restricted turn. */
+  restrictedTurnModel?: boolean;
   nativeArchive?: boolean;
   sharedNativeHome?: boolean;
   nativeSessionReclamation?: boolean;
@@ -320,6 +322,7 @@ export type NativeTurnStats = {
   recovered?: boolean;
  opened: boolean; compacted: boolean; afterCompaction: boolean };
 export type RestrictedTurn = {
+  turnModel?: boolean;
   residentSlot?: string; leaseConfiguration?: string;
   images?: string[];
   reviewWindowTokens?: number;

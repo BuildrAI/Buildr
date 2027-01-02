@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { lstatSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { ModelAccessError, type CatalogModel, type CustomProviderConfig, type CustomProviderConfigureInput, type CustomProviderDiscoveryInput, type CustomProviderDiscoveryResult, type CustomProviderTestResult, type MagpiePrepareStatus, type MagpieProbeResult, type ModelAccessOptions, type ModelAccountAddInput, type ModelAccountView, type ModelDefaultPreference, type ModelDefaultsView, type ModelGatewayLease, type ModelLeaseInput, type ModelOffering, type ModelProvider, type ModelProviderObservation, type ModelProviderRuntime, type ModelProtocol, type ProtocolJson } from './contracts.ts';
-import { effectiveModel, modelContextLimit, selectedOffering, compatibleLeaseConfigurations, modelConfiguration, modelLeaseIdentity } from './model-preferences.ts';
+import { restrictedCatalog, effectiveModel, modelContextLimit, selectedOffering, compatibleLeaseConfigurations, modelConfiguration, modelLeaseIdentity } from './model-preferences.ts';
 import type {ModelPreference,ModelPreferenceUpdate} from './contracts.ts';
 import { customProtocolLabel, normalizeCustomBaseUrl, normalizeCustomConfiguration, normalizeCustomLabel, normalizeCustomProtocol } from './providers/custom.ts';
 import { translateRequest, translateResponse, type OpaqueReasoning } from './protocols.ts';
@@ -1052,7 +1052,8 @@ export class ModelAccessApplication {
         throw new ModelAccessError(compatibility.reasonCode ?? 'model_source_executor_incompatible', compatibility.reason ?? '当前执行器不支持所选模型来源。');
       }
     }
-    const model = this.view(account).models.find(model => model.id === this.resolveModelAlias(input.accountId, input.modelId));
+    const offerings = this.view(account).models;
+    const model = offerings.find(model => model.id === this.resolveModelAlias(input.accountId, input.modelId));
     if(model?.enabled===false)throw new ModelAccessError('model_disabled','所选模型已停用，请重新选择。');
     if (!model) throw new ModelAccessError('model_unavailable', '所选模型不在账号当前目录中。');
     const offering = selectedOffering(model,input.serviceTier);
@@ -1060,9 +1061,20 @@ export class ModelAccessApplication {
     const configuration = input.leaseConfiguration ?? modelConfiguration(model, input.serviceTier);
     if (input.leaseConfiguration !== undefined && !compatibleLeaseConfigurations(model, input.serviceTier).includes(configuration))
       throw new ModelAccessError('model_binding_mismatch','模型档位与原会话能力不兼容。',409);
-    const identity = modelLeaseIdentity(account.id,account.identity,input.modelId,input.conversationId,input.agentId,input.textOnly ? 'text-only:'+configuration : configuration);
+    const catalog = input.turnModel && input.textOnly && input.conversationId.startsWith('restricted:') &&
+      executor?.runtimeTraits?.restrictedTurnModel ? restrictedCatalog(offerings, offering) : undefined;
+    const identity = catalog
+      ? modelLeaseIdentity(account.id,account.identity,'',input.conversationId,input.agentId,'restricted-turn')
+      : modelLeaseIdentity(account.id,account.identity,input.modelId,input.conversationId,input.agentId,input.textOnly ? 'text-only:'+configuration : configuration);
     const existing = this.leasesByIdentity.get(identity);
     if (existing) {
+      if (catalog) {
+        // The pool serializes turns. The previous stream may still be draining
+        // after turn/completed, so each request snapshots its route and run.
+        existing.input.modelId = input.modelId;
+        existing.view.model = catalog.route;
+        existing.view.turnCatalog = catalog.turnCatalog;
+      }
       this.updateRun(identity,input.runId);
       existing.sample = sample;
       existing.usage = usage;
@@ -1073,7 +1085,7 @@ export class ModelAccessApplication {
       return structuredClone(existing.view);
     }
     const baseUrl = await this.start(), token = randomBytes(32).toString('base64url'); await this.encryptionKey();
-    const view: ModelGatewayLease = { identity, baseUrl: baseUrl + '/v1', apiKey: token, model: `buildr-${identity.slice(0,32)}`, offering: structuredClone(offering), accountId: account.id, accountLabel: account.accountLabel || account.label, provider: account.provider };
+    const view: ModelGatewayLease = { identity, baseUrl: baseUrl + '/v1', apiKey: token, model: catalog?.route ?? `buildr-${identity.slice(0,32)}`, turnCatalog: catalog?.turnCatalog, offering: structuredClone(offering), accountId: account.id, accountLabel: account.accountLabel || account.label, provider: account.provider };
     const lease: LeaseRecord = { sample, usage, view, input: { ...input, expectedIdentity: account.identity }, tokenHash: digest(token), requests: new Map() }; this.leasesByToken.set(lease.tokenHash,lease); this.leasesByIdentity.set(identity,lease); return structuredClone(view);
   }
   async generate(input: GenerationInput): Promise<string> {
@@ -1172,8 +1184,8 @@ export class ModelAccessApplication {
       if (req.method === 'GET' && (pathname === '/v1/models' || pathname === '/models')) { this.json(res,200,{object:'list',data:[{id:lease.view.model,object:'model',owned_by:account.provider}]}); return; }
       const protocols: Record<string,ModelProtocol> = {'/v1/responses':'responses','/v1/chat/completions':'chat-completions','/v1/messages':'anthropic-messages'};
       const protocol = protocols[pathname]; if (req.method !== 'POST' || !protocol) throw new ModelAccessError('model_route_missing','模型接口不存在。',404);
-      const binding={...lease.input}, offering=lease.view.offering;
-      const body = await this.body(req); if (body.model !== lease.view.model) throw new ModelAccessError('model_binding_mismatch','本机凭据不允许调用所请求的模型。',403);
+      const binding={...lease.input}, offering=lease.view.offering, route=lease.view.model;
+      const body = await this.body(req); if (body.model !== route) throw new ModelAccessError('model_binding_mismatch','本机凭据不允许调用所请求的模型。',403);
       if(binding.runId!==lease.input.runId || lease.cancelledRun===binding.runId)throw new ModelAccessError('model_run_stopped','本轮已停止，不再发出模型请求。',409);
       lease.requests.set(controller,binding.runId);
       // Consume at most one sample. A late stream retains its original target.
@@ -1253,7 +1265,7 @@ export class ModelAccessApplication {
         upstreamController.abort();
       });
       phase = 'response-translation';
-      const response = await translateResponse(guarded,upstreamProtocol,protocol,{reportCache:typeof (binding as GenerationInput).onUsage==='function',model:lease.view.model,stream:body.stream===true,request:body,opaque,signal:controller.signal,onStreamError:error=>reportFailure(error,'response-stream')});
+      const response = await translateResponse(guarded,upstreamProtocol,protocol,{reportCache:typeof (binding as GenerationInput).onUsage==='function',model:route,stream:body.stream===true,request:body,opaque,signal:controller.signal,onStreamError:error=>reportFailure(error,'response-stream')});
       if (!response.body) throw new ModelAccessError('model_response_empty','模型服务返回空响应。',502);
       res.writeHead(response.status,{'Content-Type':response.headers.get('content-type') || 'application/json','Cache-Control':'no-store'});
       const reader = response.body.getReader();

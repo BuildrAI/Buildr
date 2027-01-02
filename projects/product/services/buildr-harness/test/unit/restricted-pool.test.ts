@@ -31,7 +31,7 @@ test('稳定会话跨空闲窗口复用，临时会话释放，每次租约都�
   assert.notEqual(keys[0],keys.at(-1));
 });
 
-test('同一角色替换模型释放旧线程，其他角色不受影响',async t=>{
+test('不支持逐轮选模时替换绑定释放旧线程，其他角色不受影响',async t=>{
   const released:string[]=[];
   const pool=restrictedSessions({leases:{
     create:async(i:any)=>({identity:i.modelId,model:i.modelId,offering:{}}),
@@ -45,4 +45,37 @@ test('同一角色替换模型释放旧线程，其他角色不受影响',async 
   await call('answer','c');
   await call('answer','c');
   assert.deepEqual(released,['a']);
+});
+
+test('同一角色按轮选模，拒绝向不同设置的运行轮追加，租约撤销后重开', async t=>{
+  let starts=0, token='first';
+  const active=Promise.withResolvers<void>(), finish=Promise.withResolvers<void>();
+  const pool=restrictedSessions({leases:{
+    create:async(i:any)=>({identity:'bound',apiKey:token,model:i.modelId,offering:{},turnCatalog:[{id:'a'},{id:'b'}]}),
+    release:()=>{},
+  }} as any,{runtime:async()=>{
+    starts++;
+    return {restrictedTurn:async(i:any)=>{
+      if(i.run==='first'){active.resolve();await finish.promise;}
+      return i.model;
+    }};
+  },releaseGatewayRuntime:async()=>{}} as any);
+  t.after(()=>pool.close());
+  const call=(model:string,run:string,steerRun?:string,effort='low')=>pool.generate('codex','account',{
+    key:'answer',residentSlot:'answer',turnModel:true,keepWarm:true,identity:'self',model,run,steerRun,effort,
+    prompt:'test',signal:new AbortController().signal});
+  const first=call('a','first');
+  await active.promise;
+  assert.equal(await call('b','steer','first'),'not-active');
+  assert.equal(await call('a','steer','first','high'),'not-active');
+  assert.equal(await call('a','steer','first'),'a');
+  await assert.rejects(call('b','concurrent'),{code:'agent_session_busy'});
+  finish.resolve();
+  assert.equal(await first,'a');
+  assert.equal(await call('b','second'),'b');
+  assert.equal(await call('a','third'),'a');
+  assert.equal(starts,1);
+  token='rotated';
+  await call('a','fourth');
+  assert.equal(starts,2);
 });
