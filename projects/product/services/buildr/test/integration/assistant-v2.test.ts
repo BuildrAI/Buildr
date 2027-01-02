@@ -2125,6 +2125,7 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
     assert.equal(current().delivery,'ready');
     assert.equal(current().deliveryPlan?.tasks[0]?.commits[0]?.hash,d.record.commit);
     const revision=current().revision;
+    const progressBefore=current().progress;
     const later=scenario==='direct' ? d.commit('new + more','同文件追加功能') :
       scenario==='revert' ? d.commit('old','撤回图纸改动\n\nThis reverts commit '+d.record.commit+'.') : undefined;
     if (scenario==='direct' || scenario==='incomplete') {
@@ -2162,8 +2163,13 @@ for(const scenario of ['ordinary','release','keep','acceptance','newWork','gap',
     if(scenario==='veto'||scenario==='revert'||scenario==='incomplete') {
       assert.equal(saved.delivery,'ready');
       assert.match(saved.deliveryPlan!.gap!,/不一致|撤回图纸|依据尚不完整/);
-    } else if(scenario==='gap'||scenario==='wait'||scenario==='upgrade') {
-      assert.equal(saved.delivery,'ready');assert.match(saved.deliveryPlan!.gap!,/未包含|仍需升级验证|升级验收证据/);
+    } else if(scenario==='gap') {
+      assert.equal(saved.delivery,'ready');
+      assert.equal(saved.progress,progressBefore);
+      assert.equal(saved.deliveryPlan?.gap,undefined);
+      assert.ok(saved.deliveryPlan?.checked);
+    } else if(scenario==='wait'||scenario==='upgrade') {
+      assert.equal(saved.delivery,'ready');assert.match(saved.deliveryPlan!.gap!,/仍需升级验证|升级验收证据/);
     } else if(scenario==='newWork') {
       assert.equal(saved.expected,'追加工作');assert.equal(saved.delivery,undefined);
     } else if(scenario==='acceptance') {
