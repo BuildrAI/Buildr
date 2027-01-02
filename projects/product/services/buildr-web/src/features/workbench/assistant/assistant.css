@@ -1846,6 +1846,7 @@ button.bot-quote {
   margin-inline: auto;
   padding: 4px 18px 8px;
   box-sizing: border-box;
+  container: question-dock / inline-size;
 }
 .q-card {
   background: #fff;
@@ -1863,17 +1864,6 @@ button.bot-quote {
   border-bottom: 1px solid var(--bot-line, #e1e8e4);
   min-width: 0;
 }
-.q-head-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-block: 1px;
-}
-.q-head-main::-webkit-scrollbar { display: none; }
 .q-count-pill {
   display: inline-flex;
   align-items: center;
@@ -1897,6 +1887,7 @@ button.bot-quote {
   flex: none;
 }
 .q-single-title {
+  flex: 1;
   min-width: 0;
   font-size: var(--font-size-secondary);
   font-weight: 600;
@@ -1909,8 +1900,13 @@ button.bot-quote {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-block: 1px;
 }
+.q-task-tabs::-webkit-scrollbar { display: none; }
 .q-task-tab {
   display: inline-flex;
   align-items: center;
@@ -2439,15 +2435,12 @@ button.q-progress-status:hover:not(:disabled) {
   white-space: nowrap;
 }
 
-@media (max-width: 640px) {
-  .bot-message.decision-confirm-bubble { max-width: 92%; }
-  .bot-question-dock { padding: 4px 10px 6px; }
+@container question-dock (max-width: 560px) {
   .q-card-head {
     padding: 8px 10px;
     gap: 6px;
     flex-wrap: wrap;
   }
-  .q-head-main { display: contents; }
   .q-collapse-btn { margin-left: auto; order: 1; }
   .q-count-pill { order: 0; }
   .q-single-title { order: 0; flex: 1; }
@@ -2455,12 +2448,14 @@ button.q-progress-status:hover:not(:disabled) {
     order: 2;
     flex-basis: 100%;
     width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
     padding-top: 2px;
   }
-  .q-task-tabs::-webkit-scrollbar { display: none; }
   .q-task-tab { padding: 0 8px; font-size: var(--font-size-meta); }
+}
+
+@media (max-width: 640px) {
+  .bot-message.decision-confirm-bubble { max-width: 92%; }
+  .bot-question-dock { padding: 4px 10px 6px; }
   .q-card-body { padding: 9px 10px 10px; max-height: min(48vh, 410px); }
   .q-card-foot { padding: 8px 10px; }
   .q-collapsed-bar { padding: 8px 10px; gap: 6px; }

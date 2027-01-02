@@ -230,48 +230,46 @@ export function QuestionDock({
     <div className="bot-question-dock">
       <section className="q-card" aria-label={`任务提问：${activeJob.title}`}>
         <div className="q-card-head">
-          <div className="q-head-main">
-            {items.length >= 2 ? (
-              <>
-                <span className="q-count-pill">{items.length} 个任务待回答</span>
-                <div className="q-task-tabs" role="tablist" aria-label="切换待回答任务">
-                  {items.map(entry => {
-                    const tDraft = drafts[entry.record.id] ?? createQuestionDraft();
-                    const tTotal = questionItemsOf(entry.record.request).length;
-                    const tDone = countAnsweredSteps(entry.record.request, tDraft);
-                    const tUnknown = entry.record.status === 'unknown' || unknownIds.includes(entry.record.id);
-                    const selected = entry.record.id === activeRecord.id;
-                    return (
-                      <button
-                        key={entry.record.id}
-                        type="button"
-                        role="tab"
-                        className="q-task-tab"
-                        aria-selected={selected}
-                        disabled={isSubmitting && !selected}
-                        onClick={() => {
-                          if (isSubmitting) return;
-                          onSelect(entry.record.id);
-                        }}
-                      >
-                        <span className="q-task-tab-label">{entry.item.title}</span>
-                        <span className={'q-tab-progress' + (tDone === tTotal ? ' is-done' : '')}>
-                          {tUnknown ? '待确认' : tDone === tTotal ? `✓ ${tDone}/${tTotal}` : `${tDone}/${tTotal}`}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            ) : (
-              <>
-                <span className="q-count-pill">{isUnknown ? '待确认' : '待回答'}</span>
-                <span className="q-single-title" title={activeJob.title}>
-                  {activeJob.title}
-                </span>
-              </>
-            )}
-          </div>
+          {items.length >= 2 ? (
+            <>
+              <span className="q-count-pill">{items.length} 个任务待回答</span>
+              <div className="q-task-tabs" role="tablist" aria-label="切换待回答任务">
+                {items.map(entry => {
+                  const tDraft = drafts[entry.record.id] ?? createQuestionDraft();
+                  const tTotal = questionItemsOf(entry.record.request).length;
+                  const tDone = countAnsweredSteps(entry.record.request, tDraft);
+                  const tUnknown = entry.record.status === 'unknown' || unknownIds.includes(entry.record.id);
+                  const selected = entry.record.id === activeRecord.id;
+                  return (
+                    <button
+                      key={entry.record.id}
+                      type="button"
+                      role="tab"
+                      className="q-task-tab"
+                      aria-selected={selected}
+                      disabled={isSubmitting && !selected}
+                      onClick={() => {
+                        if (isSubmitting) return;
+                        onSelect(entry.record.id);
+                      }}
+                    >
+                      <span className="q-task-tab-label">{entry.item.title}</span>
+                      <span className={'q-tab-progress' + (tDone === tTotal ? ' is-done' : '')}>
+                        {tUnknown ? '待确认' : tDone === tTotal ? `✓ ${tDone}/${tTotal}` : `${tDone}/${tTotal}`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <>
+              <span className="q-count-pill">{isUnknown ? '待确认' : '待回答'}</span>
+              <span className="q-single-title" title={activeJob.title}>
+                {activeJob.title}
+              </span>
+            </>
+          )}
           <button
             type="button"
             className="q-collapse-btn"
