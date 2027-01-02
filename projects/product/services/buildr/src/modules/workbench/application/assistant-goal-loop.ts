@@ -205,7 +205,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
     progression: progression.map(({scope, revision}) => ({scope, revision})),
     peers: peers.map(({id, run, revision, request}) => ({id, run, revision, request})),
   });
-  function finish(deliver: boolean, text: string, reply?: Answer, reported: Job[] = [], failure?: string, raw?: string) {
+  function finish(deliver: boolean, text: string, reply?: Answer, reported: Job[] = [], failure?: string, raw?: string, visibleOverride?: boolean) {
     const messageId = randomUUID();
     const disposition = deliver && !partial && reviewable && !archiving &&
       (!goal.attention || accepted) && (delivery==='ready' || completeNow || accepted);
@@ -280,7 +280,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
             readings: materials,
             ...quoteFor(affected, messages.at(-1)),
           }
-        : { ...note, id: messageId, task: interrupted || pendingReply ? reviewer.id : affected.id, ...(interrupted && {reviewRun:reviewer.run}), visible: !!failure || !deliver, text: failure ?? (deliver ? '' : text) },
+        : { ...note, id: messageId, task: interrupted || pendingReply ? reviewer.id : affected.id, ...(interrupted && {reviewRun:reviewer.run}), visible: visibleOverride ?? (!!failure || !deliver), text: failure ?? (deliver ? '' : text) },
       () => {
         if (pendingReply || (!deliver && peers.some(j=>j.pendingReply?.requested))) return; // A writer failure must not change the approved goal.
         if (disposition) {
@@ -573,10 +573,45 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const {plan,publication} = release;
     const pending = outcome==='gap' || outcome==='retry';
     const retain = keep || plan.spaces.some(s=>s.keep) || !!goal.deliveryFact?.keep;
+    const immediate = manual || outcome==='acceptance' || outcome==='decision';
     const messageId = randomUUID();
     const changes = peers.map(j=>({...j}));
-    const notice = pending && !manual ? '' : `「${goal.title}」${publication.tag}：${summary}`;
+    const notice = !immediate ? '' : `「${goal.title}」${publication.tag}：${summary}`;
+    let savedRevision = goal.revision;
+    let savedStatus: 'active' | 'completed' = goal.status === 'completed' ? 'completed' : 'active';
+    let savedDelivery: 'ready' | 'keep' | 'idle' | undefined;
+    let savedAttention: 'acceptance' | 'decision' | undefined;
+    let savedGap: string | undefined;
+    const unchangedRetry = !manual && pending && plan.checked === publication.identity && plan.gap === summary;
+    const batchEntry = manual || unchangedRetry ? undefined : () => ({
+      publication: {
+        identity: publication.identity,
+        tag: publication.tag,
+        version: checkedVersion ?? publication.version,
+        method: publication.method,
+        publishedAt: publication.publishedAt,
+        platforms: 'platforms' in publication && Array.isArray(publication.platforms) ? publication.platforms : undefined,
+      },
+      entry: {
+        goalId: goal.id,
+        title: goal.title,
+        scope: release.scope,
+        outcome: outcome === 'complete' && retain ? ('keep' as const) : outcome,
+        goalStatus: savedStatus,
+        delivery: savedDelivery,
+        attention: savedAttention,
+        summary,
+        gap: savedGap,
+        immediateNotified: immediate,
+        sessionOutcome: outcome === 'complete' && !retain ? ('pending' as const) : undefined,
+        checkedAt: Date.now(),
+        revision: savedRevision,
+        assistant: newest.assistant,
+      },
+    });
     store.settle(inbox.stamp,roster,changes,{...note,id:messageId,visible:!!notice,text:notice},()=>{
+      savedGap = pending ? summary : undefined;
+      savedAttention = outcome==='acceptance' || outcome==='decision' ? outcome : undefined;
       const saved = goals.reviewedDelivery(goal.id,goal.revision,{summary,source:notice ? messageId : undefined,
         releaseJobs:peers.map(({id,version,run,request})=>({id,version,run,request})),
         plan:pending ? {...plan, checked:manual ? plan.checked : publication.identity,gap:summary,
@@ -584,6 +619,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
         fact:pending || outcome==='decision' ? undefined : {at:publication.publishedAt,method:publication.method,
           version:checkedVersion ?? publication.version,keep:retain,publication},
         attention:outcome==='acceptance'||outcome==='decision' ? {kind:outcome,reason:summary.slice(0,1000)} : undefined});
+      savedRevision = saved.revision;
+      savedStatus = saved.status === 'completed' ? 'completed' : 'active';
+      savedDelivery = pending ? 'ready' : outcome!=='complete' ? undefined : retain ? 'keep' : 'idle';
       for (const job of changes) {
         if (job.deliveryCheck) {
           job.phase='delivered';
@@ -594,17 +632,17 @@ export async function reviewGoal(host: Host, trigger: Job) {
           job.lastReport={run:job.run!,messageId};
         }
         job.goalRevision=job.closedRevision=saved.revision;
-        job.delivery=pending ? 'ready' : outcome!=='complete' ? undefined : retain ? 'keep' : 'idle';
+        job.delivery=savedDelivery;
         job.archiveAfterDelivery=outcome==='complete' && !retain;
         job.reviewBasis=basisFor(job);
         job.goalSummary=summary;
         job.idleReview=false;
       }
-    });
+    }, undefined, [], false, undefined, undefined, batchEntry);
   }
   if (release?.gap) {
     if (!peers.some(j=>store.requirementConflict(j,new Set(j.reviewBasis?.covered))))
-      saveRelease(`${release.publication.tag}：${release.gap}`,release.retry?'retry':'gap');
+      saveRelease(release.gap,release.retry?'retry':'gap');
     return;
   }
   try {
@@ -840,8 +878,10 @@ ${progressionRules}
       // A review is advice. Only an evidence-gathering / work action can
       // replace it. Delivery, acceptance and lifecycle effects require agreement.
       const mayPlan = !release && !management && !lifecycle && !sessionOnly;
-      const confirmRules = (release ? releaseEvidence : boundary + evidenceRule + scopeRule + recovery +
-        'progress 与复核共享，核对来源、版本和实际范围。助手自述和承诺不能独立作证，进展不新增授权。复用同目标有效证据。用户接手的体验不等于验收。工程 ready 表示待交付，后续发布本身不是缺口。') +
+      const confirmRules = (release
+        ? deliveryRule + recheckRule + '\nproposal 是独立复核建议。核对 publication、commitHistory、deliveryPlan、deliveryFact、tasks 及 coverageKeys 后决定是否采纳。'
+        : boundary + evidenceRule + scopeRule + recovery +
+          'progress 与复核共享，核对来源、版本和实际范围。助手自述和承诺不能独立作证，进展不新增授权。复用同目标有效证据。用户接手的体验不等于验收。工程 ready 表示待交付，后续发布本身不是缺口。') +
         decisionRole + (mayPlan ? actionContract + dispatchBriefRule + recheckRule + verificationRule : '');
       let doubt: string | undefined;
       for (;;) {
@@ -986,8 +1026,11 @@ ${progressionRules}
       }
       return saveRelease(summary,needsAcceptance?'acceptance':'complete',decision.retention==='keep');
     }
-    if (sessionOnly && (verdict !== 'deliver' || decision.retention !== 'idle' || !decision.archiveReady))
-      return finish(false,'已完成，暂不归档：'+summary);
+    if (sessionOnly && (verdict !== 'deliver' || decision.retention !== 'idle' || !decision.archiveReady)) {
+      const reason = '目标已完成，后续会话暂不归档：' + summary;
+      const batched = store.recordReleaseSession(goal.id, 'issue', reason);
+      return finish(false, reason, undefined, [], batched ? undefined : reason, undefined, batched ? false : undefined);
+    }
     if (management && !management.submitted) {
       if (verdict==='submit') {
         requireThat(roster.length===management.count && !partial && reviewable && decision.safe===true &&
@@ -1348,10 +1391,20 @@ ${progressionRules}
       const resolved = !!resolution && !resolution.nextQuestion;
       if (goal.attention?.kind === 'decision' && !resolved)
         return archiveDenied('工作台未确认历史待决定事项已经解除。');
-      const answer = await report(true, summary, undefined, true);
-      if (!answer) return;
-      const error = await archiveGoal(host, peers, inbox.stamp, summary, goal.revision, covered, answer, receiptsFor(peers).concat(cited), materials, resolved);
+      const answer = sessionOnly ? undefined : await report(true, summary, undefined, true);
+      if (!sessionOnly && !answer) return;
+      const error = await archiveGoal(host, peers, inbox.stamp, summary, goal.revision, covered, answer || undefined, receiptsFor(peers).concat(cited), materials, resolved);
       if (error) {
+        if (sessionOnly) {
+          const batched = store.recordReleaseSession(goal.id, 'issue', error);
+          store.settle(
+            store.inbox().stamp,
+            peers,
+            peers.map((j) => ({ ...j, lifecycle: undefined, phase: 'blocked', checkedRun: j.run, detail: error })),
+            { ...note, visible: !batched, text: error },
+          );
+          return;
+        }
         needsUser = true;
         if (store.inbox().stamp !== inbox.stamp) {
           store.settle(
@@ -1361,6 +1414,8 @@ ${progressionRules}
             { ...note, visible: true, text: error },
           );
         } else finish(false, error, undefined, [], error);
+      } else if (sessionOnly) {
+        store.recordReleaseSession(goal.id, 'archived');
       }
     }
     const starting = verdict === 'finish' || verdict === 'archive';

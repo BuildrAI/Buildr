@@ -744,7 +744,7 @@ function decisionFixture(t: TestContext, spaces = 1, limit = botCapacity(), writ
       if (request.prompt.includes('"source":"receipt_route"')) return routing.route;
       if (request.prompt.includes('"source":"review_result"')) return Array.isArray(routing.confirm) ? routing.confirm.shift()! : routing.confirm;
       calls.push(request);
-      if (request.restricted?.role === 'answer' && !request.imageDataUrls?.length && !(writeReport && request.prompt.includes('goal_report'))) return answer;
+      if (request.restricted?.role === 'answer' && !request.imageDataUrls?.length && !(writeReport && request.prompt.includes('goal_report')) && !request.prompt.includes('"source":"release_summary"')) return answer;
       return port.generate(request);
     },
   }, limit), () => Object.fromEntries(scopes.map((s,i) => [s,'空间'+i])));
@@ -3204,4 +3204,184 @@ test('资源重评排队后条件撤回，重启也不能越过派发前检查',
   assert.equal(sends,0);
   assert.equal(f.store.get(r.job.id).phase,'blocked');
   assert.equal(f.store.get(r.job.id).actions,undefined);
+});
+
+test('发版通知汇总：多目标独立核查并补齐二次复核规则，结束后仅发一条 AI 总结且归档静默', async t => {
+  const f = decisionFixture(t);
+  const d = deliveryFixture(f.root);
+  const r1 = receiptFor(f, 0);
+  const r2 = receiptFor(f, 1);
+  Object.assign(f.goals.deliveryEvidence, goalDelivery(() => d.cwd, () => ({ ...d.task, complete: true })));
+  f.goals.canArchiveSession = () => true;
+  r1.job.links = [{ workspaceId: f.scope, taskId: 'example-1' }];
+  r2.job.links = [{ workspaceId: f.scope, taskId: 'example-2' }];
+  const views = new Map([
+    [r1.view.id, { ...r1.view, archived: false, hidden: false }],
+    [r2.view.id, { ...r2.view, archived: false, hidden: false }],
+  ]);
+  for (const r of [r1, r2]) {
+    assert.ok(f.store.collect(r.job, {
+      task: r.job.id, goal: r.goal.id, scope: f.scope, conversation: r.view.id, run: r.view.run.id,
+      assignment: '核查', status: 'completed', sources: [], requests: [r.job.request], final: '已核对', steps: [], files: [],
+    }));
+  }
+  f.port.conversations = {
+    read: async (_: string, id: string) => structuredClone(views.get(id)!),
+    update: async (_: string, id: string) => structuredClone(Object.assign(views.get(id)!, { revision: randomUUID(), archived: true, hidden: true })),
+  } as unknown as AssistantPort['conversations'];
+  const summaryCalls: any[] = [];
+  f.port.generate = async ({ prompt }) => {
+    const data = JSON.parse(prompt.split('\n').at(-1)!);
+    if (data.source === 'release_summary') {
+      summaryCalls.push(data);
+      return JSON.stringify({ text: 'v1.0.0 两个目标均已完成发布核查。' });
+    }
+    return JSON.stringify({
+      verdict: 'deliver', summary: '已逐项核对', publish: 'result', archiveReady: true, missingRequired: [],
+      retention: data.publication || data.lifecycle ? 'idle' : 'ready',
+      deliveryConditions: [{ scope: f.scope, remaining: ['正式环境发布'], upgradeRequired: false, needsAcceptance: false, keep: false }],
+      coverage: data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '逐项完整核对' })),
+    });
+  };
+  await f.app.step();
+  assert.equal(f.goals.read(r1.goal.id).delivery, 'ready');
+  assert.equal(f.goals.read(r2.goal.id).delivery, 'ready');
+  const beforeReleaseAssistantCount = f.app.view().messages.filter(m => m.role === 'assistant' && m.visible !== false).length;
+
+  d.emit({});
+  await f.app.step();
+  assert.equal(f.goals.read(r1.goal.id).status, 'completed');
+  assert.equal(f.goals.read(r2.goal.id).status, 'completed');
+  // Secondary review must receive both release decision rules and full evidence.
+  const confirmCalls = f.stages
+    .map(call => ({ prompt: call.prompt, data: JSON.parse(call.prompt.split('\n').at(-1)!) }))
+    .filter(item => item.data.source === 'review_result' && item.data.publication);
+  assert.equal(confirmCalls.length, 2);
+  for (const call of confirmCalls) {
+    assert.match(call.prompt, /upgradeRequired/);
+    assert.match(call.prompt, /deliveryPlan/);
+    assert.equal(call.data.publication.commit, d.record.commit);
+    assert.ok(call.data.commitHistory);
+    assert.ok(call.data.deliveryPlan);
+    assert.ok(call.data.tasks.length);
+  }
+  // No per-goal visible release notices before batch summary.
+  assert.equal(f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.text.includes(d.record.tag)).length, 0);
+  // Waiting for sessionOnly archival before sending the single summary.
+  assert.equal(summaryCalls.length, 0);
+
+  // Trigger sessionOnly closeout and archival.
+  for (let i = 0; i < 4; i++) await f.app.step();
+  assert.equal(views.get(r1.view.id)!.archived, true, f.store.get(r1.job.id).detail);
+  assert.equal(views.get(r2.view.id)!.archived, true, f.store.get(r2.job.id).detail);
+  assert.equal(summaryCalls.length, 1);
+  assert.equal(summaryCalls[0].entries.length, 2);
+  assert.equal(summaryCalls[0].entries.every((e: any) => e.sessionOutcome === 'archived'), true);
+  const visibleAssistant = f.app.view().messages.filter(m => m.role === 'assistant' && m.visible !== false && m.text.includes('两个目标均已完成发布核查'));
+  assert.equal(visibleAssistant.length, 1);
+  assert.equal(visibleAssistant[0]!.goal, undefined);
+  // Silent archival records stay hidden, no duplicate visible assistant bubbles.
+  assert.equal(f.app.view().messages.filter(m => m.role === 'notice' && m.text.includes('已完成并归档')).every(m => m.visible === false), true);
+  assert.equal(f.app.view().messages.filter(m => m.role === 'assistant' && m.visible !== false).length, beforeReleaseAssistantCount + 1);
+});
+
+test('发版通知汇总：发布已完成但后续会话归档失败时区分结果，不误报未完成', async t => {
+  const f = decisionFixture(t);
+  const d = deliveryFixture(f.root);
+  const r = receiptFor(f, 0);
+  Object.assign(f.goals.deliveryEvidence, goalDelivery(() => d.cwd, () => ({ ...d.task, complete: true })));
+  f.goals.canArchiveSession = () => true;
+  r.job.links = [{ workspaceId: f.scope, taskId: 'example' }];
+  const view = { ...r.view, archived: false, hidden: false };
+  assert.ok(f.store.collect(r.job, {
+    task: r.job.id, goal: r.goal.id, scope: f.scope, conversation: r.view.id, run: r.view.run.id,
+    assignment: '核查', status: 'completed', sources: [], requests: [r.job.request], final: '已核对', steps: [], files: [],
+  }));
+  let allowArchive = true;
+  f.port.conversations = {
+    read: async () => structuredClone(view),
+    update: async () => {
+      if (!allowArchive) throw Object.assign(Error('会话忙'), { code: 'agent_busy' });
+      return structuredClone(Object.assign(view, { revision: randomUUID(), archived: true, hidden: true }));
+    },
+  } as unknown as AssistantPort['conversations'];
+  const summaryCalls: any[] = [];
+  f.port.generate = async ({ prompt }) => {
+    const data = JSON.parse(prompt.split('\n').at(-1)!);
+    if (data.source === 'release_summary') {
+      summaryCalls.push(data);
+      return JSON.stringify({ text: '目标已完成发布，仅会话归档失败。' });
+    }
+    return JSON.stringify({
+      verdict: 'deliver', summary: '已核实上线', publish: 'result', archiveReady: true, missingRequired: [],
+      retention: data.publication || data.lifecycle ? 'idle' : 'ready',
+      deliveryConditions: [{ scope: f.scope, remaining: ['正式环境发布'], upgradeRequired: false, needsAcceptance: false, keep: false }],
+      coverage: data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '已核对' })),
+    });
+  };
+  await f.app.step();
+  d.emit({});
+  await f.app.step();
+  assert.equal(f.goals.read(r.goal.id).status, 'completed');
+  allowArchive = false;
+  for (let i = 0; i < 4; i++) await f.app.step();
+  assert.equal(f.goals.read(r.goal.id).status, 'completed');
+  assert.equal(summaryCalls.length, 1);
+  assert.equal(summaryCalls[0].entries[0].goalStatus, 'completed');
+  assert.equal(summaryCalls[0].entries[0].sessionOutcome, 'issue');
+  assert.match(summaryCalls[0].entries[0].sessionIssue, /目标已完成，但关联会话暂未归档。/);
+  assert.doesNotMatch(summaryCalls[0].entries[0].sessionIssue, /未确认目标已完成/);
+});
+
+test('发版通知汇总：需用户决定的目标即时反馈，不等待同批其他目标', async t => {
+  const f = decisionFixture(t);
+  const d = deliveryFixture(f.root);
+  const r1 = receiptFor(f, 0);
+  const r2 = receiptFor(f, 1);
+  Object.assign(f.goals.deliveryEvidence, goalDelivery(() => d.cwd, () => ({ ...d.task, complete: true })));
+  f.goals.canArchiveSession = () => true;
+  r1.job.links = [{ workspaceId: f.scope, taskId: 'example-1' }];
+  r2.job.links = [{ workspaceId: f.scope, taskId: 'example-2' }];
+  const views = new Map([
+    [r1.view.id, { ...r1.view, archived: false, hidden: false }],
+    [r2.view.id, { ...r2.view, archived: false, hidden: false }],
+  ]);
+  for (const r of [r1, r2]) {
+    assert.ok(f.store.collect(r.job, {
+      task: r.job.id, goal: r.goal.id, scope: f.scope, conversation: r.view.id, run: r.view.run.id,
+      assignment: '核查', status: 'completed', sources: [], requests: [r.job.request], final: '已核对', steps: [], files: [],
+    }));
+  }
+  f.port.conversations = {
+    read: async (_: string, id: string) => structuredClone(views.get(id)!),
+    update: async (_: string, id: string) => structuredClone(Object.assign(views.get(id)!, { revision: randomUUID(), archived: true, hidden: true })),
+  } as unknown as AssistantPort['conversations'];
+  const summaryCalls: any[] = [];
+  f.port.generate = async ({ prompt }) => {
+    const data = JSON.parse(prompt.split('\n').at(-1)!);
+    if (data.source === 'release_summary') {
+      summaryCalls.push(data);
+      return JSON.stringify({ text: '汇总：目标2完成，目标1待决定已提醒。' });
+    }
+    if (data.publication && data.goalId === r1.goal.id) {
+      return JSON.stringify({ verdict: 'wait', needsUser: true, summary: '需用户确认是否放行例外' });
+    }
+    return JSON.stringify({
+      verdict: 'deliver', summary: '已核实上线', publish: 'result', archiveReady: true, missingRequired: [],
+      retention: data.publication || data.lifecycle ? 'idle' : 'ready',
+      deliveryConditions: [{ scope: f.scope, remaining: ['正式环境发布'], upgradeRequired: false, needsAcceptance: false, keep: false }],
+      coverage: data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '已核对' })),
+    });
+  };
+  await f.app.step();
+  d.emit({});
+  await f.app.step();
+  const immediate = f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.goal === r1.goal.id && m.text.includes('需用户确认是否放行例外'));
+  assert.equal(immediate.length, 1);
+  // Goal 2 completes and archives, then AI summary includes both with immediateNotified marked.
+  for (let i = 0; i < 4; i++) await f.app.step();
+  assert.equal(summaryCalls.length, 1);
+  const g1 = summaryCalls[0].entries.find((e: any) => e.title === r1.goal.title);
+  assert.equal(g1.immediateNotified, true);
+  assert.equal(g1.attention, 'decision');
 });

@@ -98,6 +98,7 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     );
     return v;
   }
+  const silent = !answer && first.lifecycle?.mode === 'idle';
   let writing = false;
   const release = host.beginArchive?.(first.goal);
   try {
@@ -105,23 +106,26 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
     const views = await Promise.all(sessions.map(check));
     guard();
     if (store.lane === 'execution') {
-      if (answer) {
+      if (answer || (silent && !plan)) {
         // Report the confirmed work, not an archive success. Commit the
         // remaining intent and all receipt links together with that bubble.
-        const message = randomUUID();
+        const message = answer ? randomUUID() : '';
         plan = {safetyReviewed:true, message, revision: reviewedRevision, stamp, covered:[...covered], resolved:resolvedBlocker,
           members:sessions.map(j=>({id:j.id, version:j.version + Number(peers.includes(j)),
             conversation:j.conversation, run:j.run, operation:randomUUID()}))};
         const pending = peers.map(j=>({...j, archivePlan:j===first ? plan : undefined,
-          lastReport:{run:j.run!,messageId:message},goalSummary:summary,summaryMessage:message}));
-        requireThat(store.settle(stamp,peers,pending,{...answer,id:message,goal:first.goal,task:first.id,readings},
-          undefined,undefined,reported),'成果依据变化，未提交归档。',409);
+          ...(answer ? {lastReport:{run:j.run!,messageId:message},goalSummary:summary,summaryMessage:message} : {})}));
+        const note = answer
+          ? {...answer,id:message,goal:first.goal,task:first.id,readings}
+          : {role:'notice' as const,visible:false,goal:first.goal,task:first.id,text:''};
+        requireThat(store.settle(stamp,peers,pending,note,
+          undefined,undefined,answer ? reported : []),'成果依据变化，未提交归档。',409);
         pending.forEach((j,i)=>Object.assign(peers[i]!,j,{version:j.version+1}));
-        host.published?.();
+        if (answer) host.published?.();
       }
       requireThat(plan?.safetyReviewed && plan.members.length === sessions.length && sessions.every(j=>plan!.members.some(m=>
         m.id===j.id && m.version===j.version && m.conversation===j.conversation && m.run===j.run)) &&
-        store.events([plan.message]).some(m=>m.role==='assistant' && m.goal===first.goal && m.task===first.id),
+        (silent || store.events([plan.message]).some(m=>m.role==='assistant' && m.goal===first.goal && m.task===first.id)),
         '已汇报的归档依据变化，未重放。',409);
       if (host.port.draining?.() || host.port.lifetime?.aborted) return;
     }
@@ -195,7 +199,8 @@ export async function archiveGoal(host: Host, peers: Job[], stamp: number, summa
           uncertain = true;
         }
       }
-    return `未确认目标已完成。${diagnostic(error)}${uncertain ? '部分会话状态待核对，未重放。' : ''}`;
+    const alreadyCompleted = first.lifecycle?.mode === 'idle' && goals.read(first.goal).status === 'completed';
+    return `${alreadyCompleted ? '目标已完成，但关联会话暂未归档。' : '未确认目标已完成。'}${diagnostic(error)}${uncertain ? '部分会话状态待核对，未重放。' : ''}`;
   } finally {
     release?.();
   }

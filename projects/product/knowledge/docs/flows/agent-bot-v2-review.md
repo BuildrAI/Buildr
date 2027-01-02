@@ -97,7 +97,7 @@ flowchart TD
 - 已接入的发布技能在回读成功后，将 UTF-8 JSON 原子写入 Git 公共目录 `buildr/delivery-events/<tag>.json`。字段包括 `schema` 固定为 `buildr.delivery-event/v1`、`repositoryId` 为 `sha256-` 加公共目录真实路径的 SHA-256 十六进制摘要、`verified` 为 true、`method`、`version`、`tag`、`commit`（完整提交）、`publishedAt`、`platforms`（字符串数组）和 `evidence`（回读结果）。助手启动和运行期间检查本仓最新记录，核对正式任务提交和发布历史。具体资产要求见[桌面发布流程](open-source-release.md)。
 - 也可在主聊说“图纸和菜单已上线，核查一下”。助手按目标和空间委派只读核查，使用可用技能查实际环境和功能。无需本地 Git 或发版权限。只告知上线不能证明交付，缺少权限或依据时保留待交付。
 
-两种入口均由决策会话结合当前要求、交付条件、实施与核查回执判断。复杂情况交给复核会话，再由决策会话确认。提交存在或文件相同均不能单独证明交付。需本人验收时进入“需我处理”。全部满足后完成并检查关联讨论及执行会话，共享、占用或要求保留的会话不自动归档。
+两种入口均由决策会话结合当前要求、交付条件、实施与核查回执判断。复杂情况交给复核会话（同步携带完整发布判定规则与发布依据），再由决策会话确认。提交存在或文件相同均不能单独证明交付。需本人验收时进入“需我处理”。同一空间、同一自动发布事件（`buildr.delivery-event/v1`）的多个待交付目标仍独立核查并保存证据，结果在事务内汇入合并通知批次，全部预计目标结束或超时后由 AI 在主聊统一汇报一次；超时先发后不重复播报已汇报目标。待用户决定、待验收及用户主动发起的单目标核查仍即时反馈。已完成目标的后续会话归档成功静默记录，归档暂缓或失败与发布结果明确区分，共享、占用或要求保留的会话不自动归档。
 
 核对依据：[管理建议校验](../../../services/buildr/src/modules/workbench/application/bot-management.ts)、[归档复核规则](../../../services/buildr/resources/runtime/assistant/archive-review.md)、[历史阻塞证据校验](../../../services/buildr/src/modules/workbench/application/assistant-lifecycle.ts)、[实际归档](../../../services/buildr/src/modules/workbench/application/assistant-archive.ts)和[批次结果归集](../../../services/buildr/src/modules/workbench/persistence/closeout-batch.ts)。
 

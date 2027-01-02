@@ -1,4 +1,16 @@
 import { collectCloseouts, type CloseoutBatch } from './closeout-batch.ts';
+import {
+  claimReadyReleaseNotice,
+  commitReleaseNotice,
+  ensureReleaseNoticeTable,
+  failReleaseNotice,
+  hasPendingReleaseNotices,
+  recordReleaseNotice,
+  recordReleaseSession,
+  type ReleaseNoticeClaim,
+  type ReleaseNoticeEntry,
+  type ReleaseNoticePublication,
+} from './release-notice-batch.ts';
 import { checkAnswer } from '../domain/assistant-answer.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
@@ -49,6 +61,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           PRIMARY KEY(task,conversation,run,message),
           FOREIGN KEY(task,conversation,run) REFERENCES assistant_receipts(task,conversation,run) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS pending_closeouts(source TEXT PRIMARY KEY,body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS pending_release_notices(batch_key TEXT PRIMARY KEY,body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS relay_results(run TEXT PRIMARY KEY, message TEXT UNIQUE, basis TEXT, result TEXT);
         CREATE TABLE IF NOT EXISTS goal_turns(task TEXT, version INTEGER, stage TEXT, basis TEXT, run TEXT, result TEXT,
           PRIMARY KEY(task,version,stage,basis));
@@ -638,6 +651,32 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       requireThat(job.archived && job.sealed && !job.conversation && job.readOnlyRun === job.id, '计划任务不能转入执行队列。');
       use(true, db => save(db, job));
     },
+    recordReleaseSession(goalId: string, outcome: 'archived' | 'issue', issue?: string, now = Date.now()) {
+      return use(true, db => recordReleaseSession(db, goalId, outcome, issue, now));
+    },
+    hasPendingReleaseNotices() {
+      return use(false, db => hasPendingReleaseNotices(db));
+    },
+    claimReleaseNotice(
+      now: number,
+      isGoalActiveReady: (goalId: string, scope: string) => boolean,
+      getGoalTitle: (goalId: string) => string,
+    ) {
+      return use(true, db => claimReadyReleaseNotice(db, jobs(db), now, isGoalActiveReady, getGoalTitle));
+    },
+    commitReleaseNotice(
+      claim: ReleaseNoticeClaim,
+      message: import('../domain/assistant-answer.ts').Answer | { role: 'notice'; text: string },
+      isGoalActiveReady: (goalId: string, scope: string) => boolean,
+    ) {
+      return use(true, db => commitReleaseNotice(db, claim, message, append, jobs(db), isGoalActiveReady));
+    },
+    failReleaseNotice(batchKey: string, claimId: string, now: number, abortOnly: boolean) {
+      return use(true, db => {
+        ensureReleaseNoticeTable(db);
+        return failReleaseNotice(db, batchKey, claimId, now, abortOnly);
+      });
+    },
     restoreResult(message: string, goal: string, text: string, confirmation: boolean) {
       use(true, db => append(db, { id: `restore:${message}`, role: 'notice', visible: true, confirmation, goal, text, quoteId: message }));
     },
@@ -898,6 +937,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
       onlyUnreported = false,
       management?: CloseoutBatch,
       reuse?: {id:string;text:string;revision:number},
+      releaseNotice?: () => { publication: ReleaseNoticePublication; entry: ReleaseNoticeEntry },
     ) {
       return use(true, (db) => {
         if (stamp(db) !== expected) return false;
@@ -952,6 +992,10 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           db.prepare('INSERT INTO pending_closeouts VALUES(?,?)').run(management.source,JSON.stringify(management));
         }
         for (const job of updates) save(db, job);
+        if (releaseNotice) {
+          const item = releaseNotice();
+          recordReleaseNotice(db, item.publication, item.entry, jobs(db));
+        }
         if (note.text) {
           // Do not commit a job's feedback pointer if the corresponding result was not inserted.
           // A follow-up may share an earlier milestone. INSERT OR IGNORE and

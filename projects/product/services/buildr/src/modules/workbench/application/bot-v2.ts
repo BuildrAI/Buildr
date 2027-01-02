@@ -6,6 +6,7 @@ import { answerBatch } from './assistant-reply.ts';
 import { decideBatch } from './assistant-planner.ts';
 import { advance } from './assistant-execution.ts';
 import { reviewGoal, type Host } from './assistant-goal-loop.ts';
+import { flushReleaseNotices } from './release-notice-summary.ts';
 import { detectResumeEvidence } from './assistant-blocked-review.ts';
 import { blocksGoal, boundCompletion } from '../domain/assistant.ts';
 import { completionSources } from './assistant-lifecycle.ts';
@@ -92,6 +93,9 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       );
     }
     await Promise.all(work);
+    if (execution.hasPendingReleaseNotices()) {
+      await flushReleaseNotices(execution, goals, await ready(true));
+    }
     changed();
   }
   const active = new Map<string, Promise<void>>();
@@ -301,6 +305,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           changed();
           syncJobs(latest.goal);
           if (decision.inbox().events[0]?.control) wakeLane(decision);
+          triggerReleaseNotices();
           return;
         }
         void watch(latest, port);
@@ -317,6 +322,8 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
           if (decision.inbox().events[0]?.control) wakeLane(decision);
           if (latest.management?.submitted && !job.management?.submitted) syncJobs();
           if (oldPhase !== latest.phase || latest.phase === 'delivered') syncJobs(latest.goal);
+          if ((job.delivery === 'ready' && latest.delivery !== 'ready') || (job.idleReview && !latest.idleReview) || latest.phase === 'delivered' || latest.phase === 'blocked')
+            triggerReleaseNotices();
         }
         if (
           (latest.phase === 'queued' && !!latest.handoffRun) ||
@@ -465,6 +472,19 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
   // consumer is running is handled by its dirty flag, never a parallel turn.
   // Re-discover durable waiting goals after startup and late readbacks. Only
   // their leader enters the bounded review lane; errors stay local to that job.
+  function triggerReleaseNotices() {
+    if (!running || !execution.hasPendingReleaseNotices()) return;
+    launch(
+      'release-notices',
+      async () => {
+        const port = await ready(true);
+        if (!running) return;
+        const count = await flushReleaseNotices(execution, goals, port);
+        if (count > 0) changed();
+      },
+      triggerReleaseNotices,
+    );
+  }
   function checkDeliveries() {
     if (!running) return;
     later('delivery-events', 60000, checkDeliveries);
@@ -474,6 +494,7 @@ export function createBotV2(instance: string, ...args: Parameters<typeof assista
       seen.add(job.goal);
       if (job.phase==='delivered' && job.closeout==='recorded' && job.delivery==='ready') wakeJob(job.id);
     }
+    triggerReleaseNotices();
   }
   function reconcileDelivery() {
     if (!running) return;

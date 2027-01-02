@@ -1,0 +1,270 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import type { Event, Job, Selection } from '../../src/modules/workbench/domain/assistant.ts';
+import {
+  RELEASE_NOTICE_LEASE_MS,
+  RELEASE_NOTICE_TIMEOUT_MS,
+  claimReadyReleaseNotice,
+  commitReleaseNotice,
+  ensureReleaseNoticeTable,
+  failReleaseNotice,
+  hasPendingReleaseNotices,
+  recordReleaseNotice,
+  recordReleaseSession,
+  type ReleaseNoticeEntry,
+  type ReleaseNoticePublication,
+} from '../../src/modules/workbench/persistence/release-notice-batch.ts';
+import {
+  formatReleaseFallback,
+  parseReleaseSummary,
+  releaseSummaryPayload,
+} from '../../src/modules/workbench/application/release-notice-summary.ts';
+
+const assistant: Selection = { model: 'm', identity: 'id' };
+const publication: ReleaseNoticePublication = {
+  identity: 'pub-hash-1',
+  tag: 'v0.1.4',
+  version: '0.1.4',
+  method: 'GitHub Pre-release',
+  publishedAt: '2027-01-02T00:00:00.000Z',
+  platforms: ['darwin-arm64', 'win32-x64'],
+};
+
+function makeJob(overrides: Partial<Job>): Job {
+  return {
+    id: overrides.id ?? 'job-1',
+    version: 1,
+    title: 'task',
+    goal: overrides.goal ?? 'goal-a',
+    scope: 'scope-1',
+    sources: [],
+    selection: assistant,
+    assistant,
+    review: false,
+    request: 'req-1',
+    prompt: 'p',
+    phase: 'delivered',
+    goalRevision: 1,
+    requests: [],
+    links: [],
+    attempts: 0,
+    closings: 0,
+    failures: 0,
+    updated: 1,
+    lastSequence: 0,
+    closeout: 'recorded',
+    delivery: 'ready',
+    ...overrides,
+  };
+}
+
+function makeEntry(overrides: Partial<ReleaseNoticeEntry>): ReleaseNoticeEntry {
+  return {
+    goalId: 'goal-a',
+    title: '目标A',
+    scope: 'scope-1',
+    outcome: 'complete',
+    goalStatus: 'completed',
+    delivery: 'idle',
+    summary: '已核实上线',
+    immediateNotified: false,
+    sessionOutcome: 'pending',
+    checkedAt: 1000,
+    revision: 2,
+    assistant,
+    ...overrides,
+  };
+}
+
+function setupDb() {
+  const db = new DatabaseSync(':memory:');
+  ensureReleaseNoticeTable(db);
+  const messages: (Partial<Event> & { text: string })[] = [];
+  const append = (_db: DatabaseSync, event: Partial<Event> & { text: string }) => {
+    messages.push(event);
+    return { changes: 1 };
+  };
+  return { db, messages, append };
+}
+
+test('发版通知批次：等待全部预计目标及会话归档后合并发送一次', () => {
+  const { db, messages, append } = setupDb();
+  try {
+    const jobA = makeJob({ id: 'ja', goal: 'goal-a', delivery: 'idle', archiveAfterDelivery: true });
+    const jobB = makeJob({ id: 'jb', goal: 'goal-b', delivery: 'ready' });
+    const jobs = [jobA, jobB];
+    const titles: Record<string, string> = { 'goal-a': '目标A', 'goal-b': '目标B' };
+
+    recordReleaseNotice(db, publication, makeEntry({ goalId: 'goal-a', title: '目标A' }), jobs, 1000);
+    assert.equal(hasPendingReleaseNotices(db), true);
+    assert.equal(claimReadyReleaseNotice(db, jobs, 2000, () => true, (id) => titles[id]!), undefined);
+
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-b',
+        title: '目标B',
+        outcome: 'gap',
+        goalStatus: 'active',
+        delivery: 'ready',
+        gap: '未包含提交 abc',
+        sessionOutcome: undefined,
+      }),
+      jobs,
+      3000,
+    );
+    // Goal A's sessionOnly archive is still pending.
+    assert.equal(claimReadyReleaseNotice(db, jobs, 4000, () => true, (id) => titles[id]!), undefined);
+
+    // Goal A session finishes archiving silently.
+    assert.equal(recordReleaseSession(db, 'goal-a', 'archived', undefined, 5000), true);
+    jobA.archiveAfterDelivery = false;
+
+    const claim = claimReadyReleaseNotice(db, jobs, 6000, () => true, (id) => titles[id]!);
+    assert.ok(claim);
+    assert.equal(claim.timedOut, false);
+    assert.deepEqual(claim.entries.map((e) => e.goalId), ['goal-a', 'goal-b']);
+    assert.deepEqual(claim.pendingGoals, []);
+
+    assert.equal(commitReleaseNotice(db, claim, { role: 'notice', text: '统一汇总内容' }, append, jobs, () => true), true);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0]!.role, 'notice');
+    assert.equal(messages[0]!.visible, true);
+    assert.equal(messages[0]!.goal, undefined);
+    assert.equal(hasPendingReleaseNotices(db), false);
+  } finally {
+    db.close();
+  }
+});
+
+test('发版通知批次：超时先发并保留已汇报记录，后续不重复播报', () => {
+  const { db, messages, append } = setupDb();
+  try {
+    const jobA = makeJob({ id: 'ja', goal: 'goal-a', delivery: 'idle', archiveAfterDelivery: false });
+    const jobB = makeJob({ id: 'jb', goal: 'goal-b', delivery: 'ready' });
+    const jobs = [jobA, jobB];
+    const titles: Record<string, string> = { 'goal-a': '目标A', 'goal-b': '目标B' };
+
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({ goalId: 'goal-a', title: '目标A', sessionOutcome: 'archived' }),
+      jobs,
+      1000,
+    );
+    assert.equal(claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS - 1, () => true, (id) => titles[id]!), undefined);
+
+    const first = claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS, () => true, (id) => titles[id]!);
+    assert.ok(first);
+    assert.equal(first.timedOut, true);
+    assert.deepEqual(first.entries.map((e) => e.goalId), ['goal-a']);
+    assert.deepEqual(first.pendingGoals, [{ goalId: 'goal-b', title: '目标B' }]);
+    assert.equal(commitReleaseNotice(db, first, { role: 'notice', text: '先发 A，B 仍在核查' }, append, jobs, () => true), true);
+
+    // Goal B finishes later; Goal A must not be repeated.
+    jobB.delivery = 'keep';
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({ goalId: 'goal-b', title: '目标B', outcome: 'keep', delivery: 'keep', sessionOutcome: undefined }),
+      jobs,
+      1000 + RELEASE_NOTICE_TIMEOUT_MS + 5000,
+    );
+    const second = claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS + 6000, () => true, (id) => titles[id]!);
+    assert.ok(second);
+    assert.deepEqual(second.entries.map((e) => e.goalId), ['goal-b']);
+    assert.deepEqual(second.alreadyReportedTitles, ['目标A']);
+    assert.deepEqual(second.pendingGoals, []);
+    assert.equal(commitReleaseNotice(db, second, { role: 'notice', text: '补报 B' }, append, jobs, () => true), true);
+    assert.equal(messages.length, 2);
+    assert.equal(hasPendingReleaseNotices(db), false);
+  } finally {
+    db.close();
+  }
+});
+
+test('发版通知批次：仅含已即时提醒目标且无异常时静默关闭不重复发送', () => {
+  const { db } = setupDb();
+  try {
+    const jobA = makeJob({ id: 'ja', goal: 'goal-a', delivery: undefined });
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-a',
+        title: '目标A',
+        outcome: 'decision',
+        goalStatus: 'active',
+        delivery: undefined,
+        attention: 'decision',
+        immediateNotified: true,
+        sessionOutcome: undefined,
+      }),
+      [jobA],
+      1000,
+    );
+    assert.equal(claimReadyReleaseNotice(db, [jobA], 2000, () => false, () => '目标A'), undefined);
+    assert.equal(hasPendingReleaseNotices(db), false);
+  } finally {
+    db.close();
+  }
+});
+
+test('发版通知批次：租约防止并发领取，abort 释放租约不耗次数', () => {
+  const { db } = setupDb();
+  try {
+    const jobA = makeJob({ id: 'ja', goal: 'goal-a', delivery: 'idle', archiveAfterDelivery: false });
+    recordReleaseNotice(db, publication, makeEntry({ goalId: 'goal-a', sessionOutcome: 'archived' }), [jobA], 1000);
+
+    const claim = claimReadyReleaseNotice(db, [jobA], 2000, () => false, () => '目标A');
+    assert.ok(claim);
+    assert.equal(claimReadyReleaseNotice(db, [jobA], 2000 + RELEASE_NOTICE_LEASE_MS - 1, () => false, () => '目标A'), undefined);
+
+    assert.equal(failReleaseNotice(db, claim.batchKey, claim.claimId, 3000, true), true);
+    const retried = claimReadyReleaseNotice(db, [jobA], 3001, () => false, () => '目标A');
+    assert.ok(retried);
+    assert.equal(retried.attempts, 0);
+
+    assert.equal(failReleaseNotice(db, retried.batchKey, retried.claimId, 4000, false), true);
+    assert.equal(claimReadyReleaseNotice(db, [jobA], 5000, () => false, () => '目标A'), undefined);
+    const afterBackoff = claimReadyReleaseNotice(db, [jobA], 4000 + 30_000, () => false, () => '目标A');
+    assert.ok(afterBackoff);
+    assert.equal(afterBackoff.attempts, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test('发版通知批次：会话归档异常区分于开放批次与已结束批次', () => {
+  const { db, messages, append } = setupDb();
+  try {
+    const jobA = makeJob({ id: 'ja', goal: 'goal-a', delivery: 'idle', archiveAfterDelivery: true });
+    recordReleaseNotice(db, publication, makeEntry({ goalId: 'goal-a', sessionOutcome: 'pending' }), [jobA], 1000);
+    assert.equal(recordReleaseSession(db, 'goal-a', 'issue', '会话仍被占用', 2000), true);
+
+    const claim = claimReadyReleaseNotice(db, [jobA], 2100, () => false, () => '目标A');
+    assert.ok(claim);
+    const payload = releaseSummaryPayload(claim);
+    assert.equal(payload.entries[0]!.goalStatus, 'completed');
+    assert.equal(payload.entries[0]!.sessionOutcome, 'issue');
+    assert.equal(payload.entries[0]!.sessionIssue, '会话仍被占用');
+    assert.match(formatReleaseFallback(claim), /「目标A」已完成.*后续会话归档未完成：会话仍被占用/);
+
+    assert.equal(commitReleaseNotice(db, claim, { role: 'notice', text: 'A 已发布，关联会话暂未归档' }, append, [jobA], () => false), true);
+    assert.equal(messages.length, 1);
+    assert.equal(recordReleaseSession(db, 'goal-a', 'issue', '再次失败', 3000), false);
+  } finally {
+    db.close();
+  }
+});
+
+test('发版总结解析：仅接受合法 text JSON，拒绝决策对象与多余字段', () => {
+  assert.equal(parseReleaseSummary('{"text":"v0.1.4 已完成核查。"}'), 'v0.1.4 已完成核查。');
+  assert.equal(parseReleaseSummary('```json\n{"text":"汇总内容"}\n```'), '汇总内容');
+  assert.equal(parseReleaseSummary('{"verdict":"deliver","summary":"不应直发"}'), undefined);
+  assert.equal(parseReleaseSummary('{"text":"ok","extra":true}'), undefined);
+  assert.equal(parseReleaseSummary('{"text":"   "}'), undefined);
+  assert.equal(parseReleaseSummary('plain text'), undefined);
+});
