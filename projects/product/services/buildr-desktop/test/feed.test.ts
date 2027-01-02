@@ -275,3 +275,43 @@ test('Atom 发现的新版仅有一半资产时报不完整，不误报最新', 
   };
   await assert.rejects(check('0.1.9', key, request, 'arm64'), /不完整/);
 });
+
+test('Atom 发现后签名篡改、架构不符或非 GitHub 重定向直接拒绝，不回退请求 API', async () => {
+  const withUrl = (body: string, url: string) => {
+    const res = new Response(body);
+    Object.defineProperty(res, 'url', { value: url });
+    return res;
+  };
+  for (const [label, pattern, respond] of [
+    ['tampered', /签名/, (url: string) => withUrl(JSON.stringify({ ...signed, size: 999 }), url)],
+    [
+      'wrong-arch',
+      /签名/,
+      (url: string) => withUrl(JSON.stringify(signedItem(manifest(item.version, item.sha256, item.size, 'x64'))), url),
+    ],
+    ['bad-origin', /非 GitHub/, () => withUrl(JSON.stringify(signed), 'https://evil.example.com/desktop-update.json')],
+  ] as const) {
+    let apiCalls = 0;
+    const request: typeof fetch = async (url) => {
+      const target = String(url);
+      if (target.startsWith('https://api.github.com/')) {
+        apiCalls++;
+        throw Error('should not fall back to API for ' + label);
+      }
+      if (target.endsWith('/releases.atom')) return withUrl(atomXml([{ tag: 'desktop-v0.1.10' }]), target);
+      if (target.endsWith('/expanded_assets/desktop-v0.1.10'))
+        return withUrl(expandedHtml('desktop-v0.1.10', 'desktop-update.json', item.asset), target);
+      return respond(target);
+    };
+    await assert.rejects(check('0.1.9', key, request, 'arm64'), pattern);
+    assert.equal(apiCalls, 0, label + ' must not hit API');
+  }
+  let redirectApiCalls = 0;
+  const atomRedirect: typeof fetch = async (url) => {
+    const target = String(url);
+    if (target.startsWith('https://api.github.com/')) redirectApiCalls++;
+    return withUrl(atomXml([{ tag: 'desktop-v0.1.10' }]), 'https://evil.example.com/releases.atom');
+  };
+  await assert.rejects(check('0.1.9', key, atomRedirect, 'arm64'), /非 GitHub/);
+  assert.equal(redirectApiCalls, 0);
+});

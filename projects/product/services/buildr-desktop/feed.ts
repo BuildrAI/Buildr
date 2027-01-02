@@ -60,6 +60,8 @@ export function authenticate(text: string, version: string, key: string, arch: D
     throw Error('更新签名或来源无效');
   return expected;
 }
+class InvalidOriginError extends Error {}
+
 function checkOrigin(url: string) {
   if (!url) return;
   const dest = new URL(url);
@@ -72,7 +74,7 @@ function checkOrigin(url: string) {
       'objects.githubusercontent.com',
     ].includes(dest.hostname)
   )
-    throw Error('非 GitHub 下载地址');
+    throw new InvalidOriginError('非 GitHub 下载地址');
 }
 async function fetchResponse(
   url: string,
@@ -320,6 +322,9 @@ export async function check(
     }
   }
 
+  let atomOutcome:
+    | { selected: SelectedUpdate | null; sourceLabel: 'atom' | 'atom-304'; persist: () => void }
+    | undefined;
   let atomError: unknown;
   try {
     const staleAtom = cache?.stale('atom');
@@ -349,19 +354,27 @@ export async function check(
         !atomFull ||
         hasCurrentOrOlderMatch);
     if (conclusive) {
-      const sourceLabel = used304 ? 'atom-304' : 'atom';
-      trace?.(sourceLabel, resolved.selected?.version ?? 'none');
-      return await finishUpdate(resolved.selected, key, request, arch, () => {
-        if (used304 && resolved.list.every((entry, idx) => entry === staleAtom?.list[idx])) {
-          cache?.touch('atom', etag);
-        } else {
-          cache?.write(resolved.list, 'atom', etag, atomFull);
-        }
-      });
+      atomOutcome = {
+        selected: resolved.selected,
+        sourceLabel: used304 ? 'atom-304' : 'atom',
+        persist: () => {
+          if (used304 && resolved.list.every((entry, idx) => entry === staleAtom?.list[idx])) {
+            cache?.touch('atom', etag);
+          } else {
+            cache?.write(resolved.list, 'atom', etag, atomFull);
+          }
+        },
+      };
     }
   } catch (error) {
-    if (error instanceof IncompleteUpdateError || error instanceof UpdateLimit) throw error;
+    if (error instanceof IncompleteUpdateError || error instanceof UpdateLimit || error instanceof InvalidOriginError)
+      throw error;
     atomError = error;
+  }
+
+  if (atomOutcome) {
+    trace?.(atomOutcome.sourceLabel, atomOutcome.selected?.version ?? 'none');
+    return await finishUpdate(atomOutcome.selected, key, request, arch, atomOutcome.persist);
   }
 
   try {
