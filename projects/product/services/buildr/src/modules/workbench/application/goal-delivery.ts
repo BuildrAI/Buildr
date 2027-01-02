@@ -143,16 +143,29 @@ export function goalDelivery(root: (scope: string) => string, readCommits?: Read
       } else {
         plan.tasks = current.tasks;
         try {
-          if (!tasks.length || current.tasks.some((t) => t.workspaceId !== scope)) throw Error('无法核实跨空间交付');
+          if (!tasks.length) throw Error('目标尚未关联正式任务，无法确认提交纳入情况');
+          if (current.tasks.some((t) => t.workspaceId !== scope)) throw Error('无法核实跨空间交付');
           history = repo.history(publication, tasks);
           if (history.missing.length) gap = history.missing.join('；').slice(0, 2000);
-        } catch {
-          gap = '任务、交付提交或标签证据不足，将自动补查';
-          retry = true;
+        } catch (error) {
+          const reason = error instanceof Error && error.message.trim()
+            ? error.message.trim().slice(0, 500)
+            : '任务、交付提交或标签证据不足';
+          const staticMissing = !tasks.length || tasks.some((t) => t.complete && !t.commits.length);
+          gap = reason;
+          retry = !staticMissing;
         }
       }
       return { scope, plan, publication, history, gap, retry };
     }
   }
-  return { snapshot, inspect, currentPublication:(scope:string)=>repository(scope)?.latest()?.identity };
+  function isExcludedFromPublication(goal: WorkTask, scope: string, publicationIdentity: string): boolean {
+    const repo = repository(scope);
+    const publication = repo?.latest();
+    if (!repo || !publication || publication.identity !== publicationIdentity) return false;
+    const tasks = goal.deliveryPlan?.tasks;
+    if (!tasks?.length || tasks.some((t) => t.workspaceId !== scope || !t.complete || !t.commits.length)) return false;
+    return repo.classifyInclusion(publication, tasks) === 'excluded';
+  }
+  return { snapshot, inspect, isExcludedFromPublication, currentPublication:(scope:string)=>repository(scope)?.latest()?.identity };
 }

@@ -10,7 +10,7 @@ export const RELEASE_NOTICE_MAX_ATTEMPTS = 3;
 
 export type ReleaseNoticeOutcome = 'complete' | 'keep' | 'gap' | 'retry' | 'acceptance' | 'decision';
 
-export type ReleaseNoticeInclusion = 'included' | 'excluded' | 'unknown';
+export type ReleaseNoticeInclusion = 'included' | 'partial' | 'excluded' | 'unknown';
 
 export type ReleaseNoticePublication = {
   identity: string;

@@ -483,6 +483,12 @@ test('发版总结载荷与即时反馈：区分未纳入、已纳入待核对�
     assert.match(fallback, /仍待交付/);
     assert.doesNotMatch(fallback,/请补齐|重新发版/);
 
+    const partialNotice = formatImmediateReleaseNotice({
+      title: '目标P', tag: 'v0.1.4', outcome: 'gap', summary: '未包含 task-p 1234567890ab', inclusion: 'partial', manual: false,
+    });
+    assert.equal(partialNotice.informational, true);
+    assert.match(partialNotice.text, /^无需你处理。.*部分纳入本次版本.*仍待交付/);
+
     const excludedNotice = formatImmediateReleaseNotice({
       title: '目标A', tag: 'v0.1.4', outcome: 'gap', summary: '未包含 task-a abcdef123456', inclusion: 'excluded', manual: false,
     });

@@ -880,20 +880,44 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   // settled whole-goal review may write these observations without sealing.
   function reviewedDelivery(id: string, revision: number, result: {
     plan?: DeliveryPlan; fact?: DeliveryFact; attention?: WorkAttention; summary: string; source?: string;
-    accepted?: boolean; releaseJobs?: NonNullable<StoredWorkTask['releaseSync']>['jobs'];
+    accepted?: boolean; silentCheck?: boolean; releaseJobs?: NonNullable<StoredWorkTask['releaseSync']>['jobs'];
   }) {
     const current = readForUpdate(id, revision);
     if (current.status !== 'active' || (current.attention && !(result.accepted && current.attention.kind === 'acceptance')))
       throw workTaskError('目标已变化，未登记交付。',409);
+    if (result.silentCheck) {
+      if (!result.plan) throw workTaskError('静默核查缺少交付计划。');
+      const nextPlan: DeliveryPlan = {
+        ...current.deliveryPlan,
+        ...result.plan,
+        ...(current.deliveryPlan?.gap !== undefined ? { gap: current.deliveryPlan.gap } : {}),
+      };
+      const next: StoredWorkTask = {
+        ...current,
+        delivery: 'ready',
+        deliveryPlan: nextPlan,
+        ...(result.releaseJobs ? { releaseSync: { revision: revision + 1, from: revision, jobs: result.releaseJobs } } : {}),
+        revision: current.revision + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      const updated = useDatabase(true, db => db.prepare('UPDATE workbench_tasks SET revision = ?, updated_at = ?, body = ? WHERE id = ? AND revision = ?')
+        .run(next.revision, next.updatedAt, JSON.stringify(next), current.id, current.revision));
+      if (!updated?.changes) throw workTaskError('任务已变化，请重新读取。', 409);
+      return publicTask(next);
+    }
     const complete = !!result.fact && !result.attention && !result.plan;
     const summary = text(result.summary,10000,'交付结论');
+    const updateProgress = complete || !current.progress || !!current.progressMessage;
     return saveUpdate(current, {...current,
       status:complete ? 'completed' : 'active', attention:result.attention,
       delivery:result.plan ? 'ready' : undefined, deliveryPlan:result.plan,
       deliveryFact:result.accepted && current.deliveryFact ? current.deliveryFact : result.fact ?? current.deliveryFact,
       releaseSync:result.releaseJobs ? {revision:revision+1,from:revision,jobs:result.releaseJobs} : undefined,
       ...(complete ? {result:{summary}, nextStep:''} : {}),
-      ...(!current.progress || current.progressMessage ? {progress:summary, progressMessage:result.source} : {}),
+      ...(updateProgress ? {
+        progress: summary,
+        progressMessage: result.source ?? (complete ? undefined : current.progressMessage),
+      } : {}),
     },true);
   }
 

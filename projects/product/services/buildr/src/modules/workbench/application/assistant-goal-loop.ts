@@ -617,7 +617,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
       ? undefined
       : release.history
         ? release.history.missing.length > 0
-          ? 'excluded'
+          ? release.history.includedCount > 0
+            ? 'partial'
+            : 'excluded'
           : 'included'
         : 'unknown';
     const inclusionMissing =
@@ -726,8 +728,25 @@ export async function reviewGoal(host: Host, trigger: Job) {
     }, undefined, [], false, undefined, undefined, batchEntry);
   }
   if (release?.gap) {
-    if (!peers.some(j=>store.requirementConflict(j,new Set(j.reviewBasis?.covered))))
-      saveRelease(release.gap,release.retry?'retry':'gap');
+    if (!peers.some(j=>store.requirementConflict(j,new Set(j.reviewBasis?.covered)))) {
+      const excluded = !manual && !!release.history && release.history.missing.length > 0 && release.history.includedCount === 0;
+      if (excluded) {
+        const changes = peers.map(j=>({...j}));
+        store.settle(inbox.stamp,roster,changes,{...note,text:'',visible:false},()=>{
+          const saved = goals.reviewedDelivery(goal.id,goal.revision,{
+            silentCheck:true,
+            summary:goal.progress || goal.title,
+            releaseJobs:peers.map(({id,version,run,request})=>({id,version,run,request})),
+            plan:{...release.plan,checked:release.publication.identity,checkedEvidence:retryEvidenceKey,retryAt:undefined},
+          });
+          for (const job of changes) {
+            job.goalRevision = job.closedRevision = saved.revision;
+          }
+        });
+        return;
+      }
+      saveRelease(release.gap, !release.history || release.retry ? 'retry' : 'gap');
+    }
     return;
   }
   try {

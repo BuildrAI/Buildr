@@ -72,6 +72,28 @@ export function deliveryRepository(root: string) {
     }
     return found;
   }
+  function classifyInclusion(record: Pick<Publication, 'tag' | 'commit'>, tasks: DeliveryTask[]): 'included' | 'partial' | 'excluded' | 'unknown' {
+    try {
+      const tag = text('tag', '--list', '--', record.tag);
+      if (tag && text('rev-parse', `refs/tags/${record.tag}^{commit}`) !== record.commit) return 'unknown';
+      if (text('rev-parse', '--verify', record.commit + '^{commit}') !== record.commit) return 'unknown';
+      let includedCount = 0;
+      let missingCount = 0;
+      for (const task of tasks) {
+        if (!task.complete || !task.commits.length) return 'unknown';
+        for (const c of task.commits) {
+          if (c.repositoryId !== repositoryId || !oid.test(c.hash)) return 'unknown';
+          if (git(['merge-base', '--is-ancestor', c.hash, record.commit], true)) includedCount++;
+          else missingCount++;
+        }
+      }
+      if (!includedCount && !missingCount) return 'unknown';
+      if (!missingCount) return 'included';
+      return includedCount > 0 ? 'partial' : 'excluded';
+    } catch {
+      return 'unknown';
+    }
+  }
   function history(record: Pick<Publication, 'tag' | 'commit'>, tasks: DeliveryTask[]) {
     const missing: string[] = [];
     const tag = text('tag', '--list', '--', record.tag);
@@ -80,15 +102,16 @@ export function deliveryRepository(root: string) {
     if (text('rev-parse', '--verify', record.commit + '^{commit}') !== record.commit) throw Error('无法取得交付对象');
     const commits = new Set<string>();
     for (const task of tasks) {
-      if (!task.complete || !task.commits.length) throw Error('任务提交范围待核对');
+      if (!task.complete) throw Error(`关联任务「${task.taskId}」提交范围尚不完整`);
+      if (!task.commits.length) throw Error(`关联任务「${task.taskId}」缺少提交记录（未找到 Buildr-Task 尾注提交）`);
       for (const c of task.commits) {
-        if (c.repositoryId !== repositoryId || !oid.test(c.hash)) throw Error('任务提交来源不匹配');
+        if (c.repositoryId !== repositoryId || !oid.test(c.hash)) throw Error(`关联任务「${task.taskId}」提交来源不匹配`);
         if (!git(['merge-base', '--is-ancestor', c.hash, record.commit], true))
           missing.push(`未包含 ${task.taskId} ${c.hash.slice(0, 12)}`);
         else commits.add(c.hash);
       }
     }
-    if (missing.length) return { missing };
+    if (missing.length) return { missing, includedCount: commits.size };
     // Walk only the frozen publication. Later changes (including reverts) are
     // evidence for the agent, not a verdict about the task's functionality.
     const pending = new Set(commits);
@@ -107,7 +130,7 @@ export function deliveryRepository(root: string) {
       else omitted++;
     }
     if (pending.size) throw Error('任务提交历史不完整');
-    return { missing, entries, omitted };
+    return { missing, includedCount: commits.size, entries, omitted };
   }
-  return { latest, history, repositoryId };
+  return { latest, history, classifyInclusion, repositoryId };
 }

@@ -11,6 +11,7 @@ import { choice, generate, type AssistantPort, type Goals } from './assistant-co
 
 export function releaseInclusionLabel(inclusion?: ReleaseNoticeInclusion): string | undefined {
   if (inclusion === 'excluded') return '未纳入本次版本';
+  if (inclusion === 'partial') return '部分纳入本次版本';
   if (inclusion === 'included') return '已纳入但无法完成最终核对';
   if (inclusion === 'unknown') return '尚不能确认是否纳入';
   return undefined;
@@ -188,7 +189,8 @@ export async function flushReleaseNotices(
         goal.delivery === 'ready' &&
         !goal.attention &&
         !!goal.workspaceIds?.includes(scope) &&
-        !alreadyChecked
+        !alreadyChecked &&
+        !goals.deliveryEvidence.isExcludedFromPublication?.(goal, scope, publicationIdentity)
       );
     } catch {
       return false;

@@ -571,7 +571,7 @@ export function GoalPanel(props: Props) {
                     {goal.deliveryPlan.tasks.map(task => <p key={task.workspaceId + ':' + task.taskId}>
                       {task.taskId} · {task.commits.map(c => c.hash.slice(0, 12)).join('、') || '提交待核实'}
                     </p>)}
-                    {goal.deliveryPlan.gap && <p>{goal.deliveryPlan.gap}</p>}
+                    {goal.deliveryPlan.gap && goal.deliveryPlan.gap !== progress && <p>{goal.deliveryPlan.gap}</p>}
                   </section>}
                   <h4>所属任务 <small>{members.length}</small></h4>
                   {members.length ? taskList(members) : <p className="bot-muted">尚未派发执行任务。</p>}
