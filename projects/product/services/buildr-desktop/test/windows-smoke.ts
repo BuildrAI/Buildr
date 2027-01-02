@@ -75,9 +75,18 @@ const key = fs.readFileSync(path.join(resources, 'update-public.pem'), 'utf8');
 const manifest = 'desktop-update-windows-x64.json';
 const asset = 'Buildr-0.0.2-windows-x64-Setup.exe';
 const request: typeof fetch = async (url) => {
-  if (String(url).startsWith('https://api.github.com/'))
+  const target = String(url);
+  if (target.endsWith('/releases.atom'))
+    return new Response(
+      `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><link rel="alternate" href="https://github.com/BuildrAI/Buildr/releases/tag/desktop-v0.0.2"/></entry></feed>`,
+    );
+  if (target.endsWith('/expanded_assets/desktop-v0.0.2'))
+    return new Response(
+      `<a href="/BuildrAI/Buildr/releases/download/desktop-v0.0.2/${manifest}">m</a><a href="/BuildrAI/Buildr/releases/download/desktop-v0.0.2/${asset}">a</a>`,
+    );
+  if (target.startsWith('https://api.github.com/'))
     return Response.json([{ tag_name: 'desktop-v0.0.2', assets: [{ name: manifest }, { name: asset }] }]);
-  const name = String(url).split('/').pop()!;
+  const name = target.split('/').pop()!;
   assert.ok([manifest, asset].includes(name));
   return new Response(await fs.openAsBlob(path.join(installers, name)));
 };

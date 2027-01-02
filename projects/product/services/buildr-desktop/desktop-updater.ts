@@ -16,9 +16,18 @@ export async function performUpdate(
   record: string,
   shutdown: () => Promise<void>,
   silent: boolean,
+  log?: (event: string, detail?: string) => void,
 ) {
   if (running) return;
   running = true;
+  const trigger = silent ? 'silent' : 'manual';
+  const trace = (event: string, detail?: string) => {
+    try {
+      log?.(event, detail?.replace(/[\r\n]+/g, ' ').slice(0, 240));
+    } catch {
+      /* Logging must never block updates. */
+    }
+  };
   let stage = '',
     handedOff = false,
     installing = false;
@@ -26,6 +35,7 @@ export async function performUpdate(
     const current = app.getVersion();
     const windows = process.platform === 'win32';
     const arch = windows ? 'windows-x64' : macArch();
+    trace('check-start', `trigger=${trigger} current=${current} arch=${arch}`);
     const root = windows
       ? installedWindowsRoot(process.resourcesPath)
       : path.resolve(process.resourcesPath, '../..');
@@ -37,11 +47,18 @@ export async function performUpdate(
       (url, opts) => net.fetch(url as string, { ...opts, credentials: 'omit', cache: 'no-store' }),
     );
     const { request } = policy;
-    const update = await check(current, key, request, arch, policy);
+    const update = await check(current, key, request, arch, policy, (source, candidate) => {
+      trace('check-source', `trigger=${trigger} source=${source} candidate=${candidate}`);
+    });
     if (!update) {
-      if (!silent) await dialog.showMessageBox(win, { message: `Buildr ${current} 暂无适用于本机的更新` });
+      trace('check-result', `trigger=${trigger} outcome=up-to-date`);
+      if (!silent) {
+        trace('dialog-shown', `kind=up-to-date trigger=${trigger} parentDestroyed=${win.isDestroyed()}`);
+        await dialog.showMessageBox(win, { message: `Buildr ${current} 暂无适用于本机的更新` });
+      }
       return;
     }
+    trace('dialog-shown', `kind=available trigger=${trigger} version=${update.version}`);
     if (
       (
         await dialog.showMessageBox(win, {
@@ -52,8 +69,10 @@ export async function performUpdate(
           defaultId: 1,
         })
       ).response !== 1
-    )
+    ) {
+      trace('check-result', `trigger=${trigger} outcome=cancelled version=${update.version}`);
       return;
+    }
     installing = true;
     if (!windows && (path.basename(root) !== 'Buildr.app' || fs.realpathSync(root) !== root))
       throw Error('请先将 Buildr.app 安装至可写的应用程序目录');
@@ -111,12 +130,16 @@ export async function performUpdate(
     await once(helper, 'spawn');
     helper.unref();
     handedOff = true;
+    trace('check-result', `trigger=${trigger} outcome=handed-off version=${update.version}`);
   } catch (error) {
+    const limited = error instanceof UpdateLimit;
+    const reason = error instanceof Error ? error.message : '请检查网络';
+    trace('check-result', `trigger=${trigger} outcome=${limited ? 'rate-limited' : 'error'} installing=${installing} reason=${reason}`);
     if (!silent || installing) {
-      const detail =
-        error instanceof UpdateLimit
-          ? error.message
-          : `${error instanceof Error ? error.message : '请检查网络'}\n当前应用未替换。请检查任务或刷新后再试。`;
+      const detail = limited
+        ? reason
+        : `${reason}\n当前应用未替换。请检查任务或刷新后再试。`;
+      trace('dialog-shown', `kind=${limited ? 'limit' : 'error'} trigger=${trigger} installing=${installing} parentDestroyed=${win.isDestroyed()}`);
       if (win.isDestroyed()) dialog.showErrorBox('未完成更新', detail);
       else
         await dialog.showMessageBox(win, {

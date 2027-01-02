@@ -1,5 +1,26 @@
 import fs from 'node:fs';
 
+export type DiscoverySource = 'atom' | 'api';
+export type DiscoveryEntry = {
+  tag_name: string;
+  body?: string;
+  assets: Array<{ name: string }> | null;
+};
+
+type CacheState = {
+  until?: number;
+  limits?: Record<string, number>;
+  checked?: number;
+  source?: DiscoverySource;
+  list?: DiscoveryEntry[];
+  full?: boolean;
+  etags?: Partial<Record<DiscoverySource, string>>;
+};
+
+const MAX_COOLDOWN_MS = 86400000;
+const CACHE_TTL_MS = 600000;
+const API_HOST = 'api.github.com';
+
 export class UpdateLimit extends Error {
   until: number;
   constructor(until: number, now: number) {
@@ -19,16 +40,25 @@ export function retryTime(response: Response, now: number) {
   if (status !== 429 && !(status === 403 && (retry || exhausted))) return;
   const reset = Number(headers.get('x-ratelimit-reset')) * 1000;
   const after = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? '');
-  const valid = (value: number) => value > now && value <= now + 86400000;
+  const valid = (value: number) => value > now && value <= now + MAX_COOLDOWN_MS;
   return (
     Math.max(valid(after) ? after : 0, (exhausted || !valid(after)) && valid(reset) ? reset : 0) ||
     now + 60000
   );
 }
 
+function hostOf(input: Parameters<typeof fetch>[0]) {
+  const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  return URL.parse(raw)?.hostname || API_HOST;
+}
+
+function validUntil(value: unknown, time: number): value is number {
+  return typeof value === 'number' && value > time && value <= time + MAX_COOLDOWN_MS;
+}
+
 // Only cache discovery metadata, never an authenticated update or installer.
 export function updatePolicy(file: string, request: typeof fetch, now = Date.now) {
-  let state: { until?: number; checked?: number; list?: unknown[] } = {};
+  let state: CacheState = {};
   try {
     if (fs.statSync(file).size <= 10 * 1024 ** 2) {
       const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -44,13 +74,61 @@ export function updatePolicy(file: string, request: typeof fetch, now = Date.now
       /* Optional cache. */
     }
   }
-  function available() {
+  function activeLimits(time: number) {
+    const next: Record<string, number> = {};
+    if (state.limits && typeof state.limits === 'object' && !Array.isArray(state.limits)) {
+      for (const [host, until] of Object.entries(state.limits)) {
+        if (validUntil(until, time)) next[host] = until;
+      }
+    }
+    // Migrate legacy global cooldown to api.github.com so non-API discovery and downloads stay usable.
+    if (validUntil(state.until, time) && !(next[API_HOST] && next[API_HOST] >= state.until)) {
+      next[API_HOST] = state.until;
+    }
+    return next;
+  }
+  function limitFor(host: string, time = now()) {
+    const limits = activeLimits(time);
+    return limits[host] ?? 0;
+  }
+  function available(host: string) {
     const time = now();
-    if (typeof state.until === 'number' && state.until > time && state.until <= time + 86400000)
-      throw new UpdateLimit(state.until, time);
+    const until = limitFor(host, time);
+    if (until) throw new UpdateLimit(until, time);
+  }
+  function recordLimit(host: string, until: number, time: number) {
+    const limits = activeLimits(time);
+    limits[host] = until;
+    const { until: _legacy, ...rest } = state;
+    state = { ...rest, limits };
+    save();
+  }
+  function keepLimits(time: number) {
+    const limits = activeLimits(time);
+    return Object.keys(limits).length ? { limits } : {};
+  }
+  function writeCache(list: DiscoveryEntry[], source: DiscoverySource, etag?: string, full?: boolean) {
+    const time = now();
+    const etags = { ...state.etags };
+    if (etag) etags[source] = etag;
+    else delete etags[source];
+    state = {
+      ...keepLimits(time),
+      checked: time,
+      source,
+      list,
+      ...(typeof full === 'boolean' ? { full } : {}),
+      ...(Object.keys(etags).length ? { etags } : {}),
+    };
+    save();
+  }
+  function touchCache(source: DiscoverySource, etag?: string) {
+    if (state.source !== source || !Array.isArray(state.list)) return;
+    writeCache(state.list, source, etag ?? state.etags?.[source], state.full);
   }
   const fetchUpdate: typeof fetch = async (url, opts) => {
-    available();
+    const host = hostOf(url);
+    available(host);
     const response = await request(url, opts);
     const time = now();
     let until = retryTime(response, time);
@@ -73,22 +151,33 @@ export function updatePolicy(file: string, request: typeof fetch, now = Date.now
       }
     }
     if (until) {
-      state = { until };
-      save();
+      recordLimit(host, until, time);
       throw new UpdateLimit(until, time);
     }
     return response;
   };
   return {
     request: fetchUpdate,
-    read() {
-      available();
-      const age = now() - Number(state.checked);
-      if (age >= 0 && age < 600000 && Array.isArray(state.list)) return state.list;
+    limitFor(host: string) {
+      return limitFor(host);
     },
-    write(list: unknown[]) {
-      state = { checked: now(), list };
-      save();
+    read(): { source: DiscoverySource; list: DiscoveryEntry[] } | undefined {
+      const age = now() - Number(state.checked);
+      if (age >= 0 && age < CACHE_TTL_MS && Array.isArray(state.list)) {
+        return { source: state.source === 'atom' ? 'atom' : 'api', list: state.list };
+      }
+    },
+    stale(source: DiscoverySource): { list: DiscoveryEntry[]; etag?: string; full?: boolean } | undefined {
+      const currentSource: DiscoverySource = state.source === 'atom' ? 'atom' : 'api';
+      if (currentSource === source && Array.isArray(state.list) && state.etags?.[source]) {
+        return { list: state.list, etag: state.etags[source], full: state.full };
+      }
+    },
+    write(list: DiscoveryEntry[], source: DiscoverySource = 'api', etag?: string, full?: boolean) {
+      writeCache(list, source, etag, full);
+    },
+    touch(source: DiscoverySource, etag?: string) {
+      touchCache(source, etag);
     },
   };
 }

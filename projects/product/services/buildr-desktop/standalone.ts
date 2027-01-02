@@ -50,6 +50,7 @@ async function checkForUpdates(silent = false) {
         await prepareUpdate(target, backend);
       },
       silent,
+      logUpdate,
     );
     if (restart) {
       quitting = true;
@@ -119,6 +120,17 @@ function logStartup(event: string, elapsedMs: number, detail?: string) {
     fs.appendFileSync(log, formatStartupLog(event, elapsedMs, detail), { mode: 0o600 });
   } catch {
     /* Logging must never block startup. */
+  }
+}
+function logUpdate(event: string, detail?: string) {
+  try {
+    fs.appendFileSync(
+      log,
+      `${new Date().toISOString()} [update] ${event}${detail ? ' ' + detail : ''}\n`,
+      { mode: 0o600 },
+    );
+  } catch {
+    /* Logging must never block updates. */
   }
 }
 app.setPath('userData', home);
