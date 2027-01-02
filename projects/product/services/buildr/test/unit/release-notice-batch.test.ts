@@ -250,11 +250,64 @@ test('发版通知批次：会话归档异常区分于开放批次与已结束�
     assert.equal(payload.entries[0]!.goalStatus, 'completed');
     assert.equal(payload.entries[0]!.sessionOutcome, 'issue');
     assert.equal(payload.entries[0]!.sessionIssue, '会话仍被占用');
+    assert.equal(payload.pendingDeliveryGoals, undefined);
     assert.match(formatReleaseFallback(claim), /「目标A」已完成.*后续会话归档未完成：会话仍被占用/);
 
     assert.equal(commitReleaseNotice(db, claim, { role: 'notice', text: 'A 已发布，关联会话暂未归档' }, append, [jobA], () => false), true);
     assert.equal(messages.length, 1);
     assert.equal(recordReleaseSession(db, 'goal-a', 'issue', '再次失败', 3000), false);
+  } finally {
+    db.close();
+  }
+});
+
+test('发版总结载荷：显式列出仍待交付目标并在兜底文案区分已即时提醒', () => {
+  const { db } = setupDb();
+  try {
+    const jobA = makeJob({ id: 'ja', goal: 'goal-a', delivery: 'idle', archiveAfterDelivery: false });
+    const jobB = makeJob({ id: 'jb', goal: 'goal-b', delivery: 'ready' });
+    const jobC = makeJob({ id: 'jc', goal: 'goal-c', delivery: 'ready' });
+    const jobs = [jobA, jobB, jobC];
+    recordReleaseNotice(db, publication, makeEntry({ goalId: 'goal-a', title: '目标A', sessionOutcome: 'archived' }), jobs, 1000);
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-b',
+        title: '目标B',
+        outcome: 'gap',
+        goalStatus: 'active',
+        delivery: 'ready',
+        gap: '提交未纳入发布',
+        immediateNotified: true,
+        sessionOutcome: undefined,
+      }),
+      jobs,
+      1100,
+    );
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-c',
+        title: '目标C',
+        outcome: 'retry',
+        goalStatus: 'active',
+        delivery: 'ready',
+        gap: '待补验升级证据',
+        immediateNotified: false,
+        sessionOutcome: undefined,
+      }),
+      jobs,
+      1200,
+    );
+    const claim = claimReadyReleaseNotice(db, jobs, 1300, () => false, (id) => id);
+    assert.ok(claim);
+    const payload = releaseSummaryPayload(claim);
+    assert.deepEqual(payload.pendingDeliveryGoals, ['目标B', '目标C']);
+    const fallback = formatReleaseFallback(claim);
+    assert.match(fallback, /「目标B」仍待交付（已即时提醒）：提交未纳入发布/);
+    assert.match(fallback, /「目标C」仍待交付：待补验升级证据/);
   } finally {
     db.close();
   }

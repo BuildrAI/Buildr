@@ -3385,3 +3385,115 @@ test('发版通知汇总：需用户决定的目标即时反馈，不等待同�
   assert.equal(g1.immediateNotified, true);
   assert.equal(g1.attention, 'decision');
 });
+
+test('发版通知汇总：无需用户决定的真正阻塞即时反馈，汇总显式列出仍待交付目标', async t => {
+  const f = decisionFixture(t);
+  const d = deliveryFixture(f.root);
+  const r1 = receiptFor(f, 0);
+  const r2 = receiptFor(f, 1);
+  Object.assign(f.goals.deliveryEvidence, goalDelivery(() => d.cwd, () => ({ ...d.task, complete: true })));
+  f.goals.canArchiveSession = () => true;
+  r1.job.links = [{ workspaceId: f.scope, taskId: 'example-1' }];
+  r2.job.links = [{ workspaceId: f.scope, taskId: 'example-2' }];
+  const views = new Map([
+    [r1.view.id, { ...r1.view, archived: false, hidden: false }],
+    [r2.view.id, { ...r2.view, archived: false, hidden: false }],
+  ]);
+  for (const r of [r1, r2]) {
+    assert.ok(f.store.collect(r.job, {
+      task: r.job.id, goal: r.goal.id, scope: f.scope, conversation: r.view.id, run: r.view.run.id,
+      assignment: '核查', status: 'completed', sources: [], requests: [r.job.request], final: '已核对', steps: [], files: [],
+    }));
+  }
+  f.port.conversations = {
+    read: async (_: string, id: string) => structuredClone(views.get(id)!),
+    update: async (_: string, id: string) => structuredClone(Object.assign(views.get(id)!, { revision: randomUUID(), archived: true, hidden: true })),
+  } as unknown as AssistantPort['conversations'];
+  const summaryCalls: any[] = [];
+  f.port.generate = async ({ prompt }) => {
+    const data = JSON.parse(prompt.split('\n').at(-1)!);
+    if (data.source === 'release_summary') {
+      summaryCalls.push(data);
+      return JSON.stringify({ text: '汇总：目标2已完成，目标1仍待交付（阻塞已即时提醒）。' });
+    }
+    if (data.publication && data.goalId === r1.goal.id) {
+      return JSON.stringify({ verdict: 'wait', blocked: true, summary: '发布提交已撤销目标改动' });
+    }
+    return JSON.stringify({
+      verdict: 'deliver', summary: '已核实上线', publish: 'result', archiveReady: true, missingRequired: [],
+      retention: data.publication || data.lifecycle ? 'idle' : 'ready',
+      deliveryConditions: [{ scope: f.scope, remaining: ['正式环境发布'], upgradeRequired: false, needsAcceptance: false, keep: false }],
+      coverage: data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '已核对' })),
+    });
+  };
+  await f.app.step();
+  d.emit({});
+  await f.app.step();
+  // Genuine non-user-decision blocker must surface immediately before sibling finishes archiving.
+  const immediate = f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.goal === r1.goal.id && m.text.includes('发布提交已撤销目标改动'));
+  assert.equal(immediate.length, 1);
+  assert.equal(f.goals.read(r1.goal.id).delivery, 'ready');
+  assert.equal(f.goals.read(r1.goal.id).attention, undefined);
+  assert.equal(summaryCalls.length, 0);
+
+  for (let i = 0; i < 4; i++) await f.app.step();
+  assert.equal(summaryCalls.length, 1);
+  assert.deepEqual(summaryCalls[0].pendingDeliveryGoals, [r1.goal.title]);
+  const g1 = summaryCalls[0].entries.find((e: any) => e.title === r1.goal.title);
+  assert.equal(g1.outcome, 'gap');
+  assert.equal(g1.delivery, 'ready');
+  assert.equal(g1.immediateNotified, true);
+});
+
+test('发版通知汇总：普通待补查仍待交付不即时播报，随 AI 汇总显式列出', async t => {
+  const f = decisionFixture(t);
+  const d = deliveryFixture(f.root);
+  const r1 = receiptFor(f, 0);
+  const r2 = receiptFor(f, 1);
+  Object.assign(f.goals.deliveryEvidence, goalDelivery(() => d.cwd, () => ({ ...d.task, complete: true })));
+  f.goals.canArchiveSession = () => true;
+  r1.job.links = [{ workspaceId: f.scope, taskId: 'example-1' }];
+  r2.job.links = [{ workspaceId: f.scope, taskId: 'example-2' }];
+  const views = new Map([
+    [r1.view.id, { ...r1.view, archived: false, hidden: false }],
+    [r2.view.id, { ...r2.view, archived: false, hidden: false }],
+  ]);
+  for (const r of [r1, r2]) {
+    assert.ok(f.store.collect(r.job, {
+      task: r.job.id, goal: r.goal.id, scope: f.scope, conversation: r.view.id, run: r.view.run.id,
+      assignment: '核查', status: 'completed', sources: [], requests: [r.job.request], final: '已核对', steps: [], files: [],
+    }));
+  }
+  f.port.conversations = {
+    read: async (_: string, id: string) => structuredClone(views.get(id)!),
+    update: async (_: string, id: string) => structuredClone(Object.assign(views.get(id)!, { revision: randomUUID(), archived: true, hidden: true })),
+  } as unknown as AssistantPort['conversations'];
+  const summaryCalls: any[] = [];
+  f.port.generate = async ({ prompt }) => {
+    const data = JSON.parse(prompt.split('\n').at(-1)!);
+    if (data.source === 'release_summary') {
+      summaryCalls.push(data);
+      return JSON.stringify({ text: '汇总：目标2已完成，目标1仍待交付（待补齐升级证据）。' });
+    }
+    if (data.publication && data.goalId === r1.goal.id) {
+      return JSON.stringify({ verdict: 'wait', summary: '尚缺升级验收证据，待后续补查' });
+    }
+    return JSON.stringify({
+      verdict: 'deliver', summary: '已核实上线', publish: 'result', archiveReady: true, missingRequired: [],
+      retention: data.publication || data.lifecycle ? 'idle' : 'ready',
+      deliveryConditions: [{ scope: f.scope, remaining: ['正式环境发布'], upgradeRequired: false, needsAcceptance: false, keep: false }],
+      coverage: data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '已核对' })),
+    });
+  };
+  await f.app.step();
+  d.emit({});
+  await f.app.step();
+  assert.equal(f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.goal === r1.goal.id).length, 0);
+  for (let i = 0; i < 4; i++) await f.app.step();
+  assert.equal(summaryCalls.length, 1);
+  assert.deepEqual(summaryCalls[0].pendingDeliveryGoals, [r1.goal.title]);
+  const g1 = summaryCalls[0].entries.find((e: any) => e.title === r1.goal.title);
+  assert.equal(g1.outcome, 'retry');
+  assert.equal(g1.delivery, 'ready');
+  assert.equal(g1.immediateNotified, undefined);
+});
