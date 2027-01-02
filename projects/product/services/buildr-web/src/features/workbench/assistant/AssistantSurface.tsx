@@ -1402,12 +1402,12 @@ function Assistant({
                   )}
                   <div className="bubble-content">
                     {event.role === 'assistant' ? <AssistantReply event={event} open={showReading} /> : event.role === 'notice' ? <span role="status">
-                      {!event.confirmation && !event.planIds && <strong className="bot-warning">请注意：</strong>}{event.noticeSummary ?? event.text}
-                      {!event.confirmation && event.task && state.jobs.some(j => j.id === event.task) ? (
+                      {!event.confirmation && !event.planIds && !event.informational && <strong className="bot-warning">请注意：</strong>}{event.noticeSummary ?? event.text}
+                      {!event.confirmation && !event.informational && (event.task && state.jobs.some(j => j.id === event.task) ? (
                         <Button type="link" size="small" onClick={() => openFromChat(state.jobs.find(j => j.id === event.task), event.id)}>查看任务</Button>
-                      ) : !event.confirmation && event.goal && (
+                      ) : event.goal && (
                         <Button type="link" size="small" onClick={() => { inspectGoal(event.goal); switchTab('goals'); }}>查看目标</Button>
-                      )}
+                      ))}
                     </span> : event.text}
                   </div>
                   {event.planIds && plans.cards(event.planIds)}

@@ -9,6 +9,8 @@ import type { Answer } from '../domain/assistant-answer.ts';
 import { blocksGoal, executionTitle } from '../domain/assistant.ts';
 import { answerStyle, readingRules, readReport, reportReadings } from './assistant-reading.ts';
 import { archiveGoal } from './assistant-archive.ts';
+import { formatImmediateReleaseNotice } from './release-notice-summary.ts';
+import type { ReleaseNoticeInclusion } from '../persistence/release-notice-batch.ts';
 import { onlyReleased, retainedWorkPending, reviewPageSize } from './assistant-receipts.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AssistantPort, Goals, Job } from './assistant-contract.ts';
@@ -573,17 +575,50 @@ export async function reviewGoal(host: Host, trigger: Job) {
     const {plan,publication} = release;
     const pending = outcome==='gap' || outcome==='retry';
     const retain = keep || plan.spaces.some(s=>s.keep) || !!goal.deliveryFact?.keep;
+    const actionRequired = outcome === 'acceptance' || outcome === 'decision';
+    const releaseInclusion: ReleaseNoticeInclusion | undefined = manual
+      ? undefined
+      : release.history
+        ? release.history.missing.length > 0
+          ? 'excluded'
+          : 'included'
+        : 'unknown';
+    const inclusionMissing =
+      !manual && release.history && release.history.missing.length > 0
+        ? release.history.missing.slice(0, 12)
+        : undefined;
     const immediate = manual || outcome==='acceptance' || outcome==='decision' || outcome==='gap';
     const messageId = randomUUID();
     const changes = peers.map(j=>({...j}));
-    const notice = !immediate ? '' : `「${goal.title}」${publication.tag}：${summary}`;
+    const formatted = !immediate
+      ? undefined
+      : formatImmediateReleaseNotice({
+          title: goal.title,
+          tag: publication.tag,
+          outcome,
+          summary,
+          inclusion: releaseInclusion,
+          manual,
+        });
+    const notice = formatted?.text ?? '';
     let savedRevision = goal.revision;
     let savedStatus: 'active' | 'completed' = goal.status === 'completed' ? 'completed' : 'active';
     let savedDelivery: 'ready' | 'keep' | 'idle' | undefined;
     let savedAttention: 'acceptance' | 'decision' | undefined;
     let savedGap: string | undefined;
     const retryEvidenceKey = createHash('sha256')
-      .update(JSON.stringify([publication.identity, plan.tasks, plan.spaces, plan.runs, release.gap ?? null, release.retry]))
+      .update(
+        JSON.stringify([
+          publication.identity,
+          plan.tasks,
+          plan.spaces,
+          plan.runs,
+          releaseInclusion ?? null,
+          inclusionMissing ?? null,
+          release.gap ?? null,
+          release.retry,
+        ]),
+      )
       .digest('hex');
     const sameLegacyRetry = !release.gap ? !!plan.gap : plan.gap === release.gap;
     const unchangedRetry =
@@ -608,6 +643,9 @@ export async function reviewGoal(host: Host, trigger: Job) {
         goalStatus: savedStatus,
         delivery: savedDelivery,
         attention: savedAttention,
+        inclusion: releaseInclusion,
+        inclusionMissing,
+        actionRequired,
         summary,
         gap: savedGap,
         evidenceKey: outcome === 'retry' ? retryEvidenceKey : undefined,
@@ -618,7 +656,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         assistant: newest.assistant,
       },
     });
-    store.settle(inbox.stamp,roster,changes,{...note,id:messageId,visible:!!notice,text:notice},()=>{
+    store.settle(inbox.stamp,roster,changes,{...note,id:messageId,visible:!!notice,text:notice,informational:formatted?.informational},()=>{
       savedGap = pending ? summary : undefined;
       savedAttention = outcome==='acceptance' || outcome==='decision' ? outcome : undefined;
       const saved = goals.reviewedDelivery(goal.id,goal.revision,{summary,source:notice ? messageId : undefined,

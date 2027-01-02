@@ -16,6 +16,7 @@ import {
   type ReleaseNoticePublication,
 } from '../../src/modules/workbench/persistence/release-notice-batch.ts';
 import {
+  formatImmediateReleaseNotice,
   formatReleaseFallback,
   parseReleaseSummary,
   releaseSummaryPayload,
@@ -365,6 +366,161 @@ test('发版总结载荷：显式列出仍待交付目标并在兜底文案区�
     const fallback = formatReleaseFallback(claim);
     assert.match(fallback, /「目标B」仍待交付（已即时提醒）：提交未纳入发布/);
     assert.match(fallback, /「目标C」仍待交付：待补验升级证据/);
+  } finally {
+    db.close();
+  }
+});
+
+test('发版总结载荷与即时反馈：区分未纳入、已纳入待核对与未知，明确是否需要用户操作', () => {
+  const { db } = setupDb();
+  try {
+    const jobA = makeJob({ id: 'ja', goal: 'goal-a', delivery: 'ready' });
+    const jobB = makeJob({ id: 'jb', goal: 'goal-b', delivery: 'ready' });
+    const jobC = makeJob({ id: 'jc', goal: 'goal-c', delivery: 'ready' });
+    const jobs = [jobA, jobB, jobC];
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-a',
+        title: '目标A',
+        outcome: 'gap',
+        goalStatus: 'active',
+        delivery: 'ready',
+        inclusion: 'excluded',
+        inclusionMissing: ['未包含 task-a abcdef123456'],
+        actionRequired: false,
+        gap: '未包含 task-a abcdef123456',
+        immediateNotified: true,
+        sessionOutcome: undefined,
+      }),
+      jobs,
+      1000,
+    );
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-b',
+        title: '目标B',
+        outcome: 'retry',
+        goalStatus: 'active',
+        delivery: 'ready',
+        inclusion: 'included',
+        actionRequired: false,
+        gap: '缺升级验收回执',
+        immediateNotified: false,
+        sessionOutcome: undefined,
+      }),
+      jobs,
+      1100,
+    );
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-c',
+        title: '目标C',
+        outcome: 'retry',
+        goalStatus: 'active',
+        delivery: 'ready',
+        inclusion: 'unknown',
+        actionRequired: false,
+        gap: '任务提交证据不足',
+        immediateNotified: false,
+        sessionOutcome: undefined,
+      }),
+      jobs,
+      1200,
+    );
+    const claim = claimReadyReleaseNotice(db, jobs, 1300, () => false, (id) => id);
+    assert.ok(claim);
+    const payload = releaseSummaryPayload(claim);
+    assert.equal(payload.actionRequired, false);
+    assert.equal(payload.actionRequiredGoals, undefined);
+    assert.equal(payload.entries[0]!.inclusion, 'excluded');
+    assert.deepEqual(payload.entries[0]!.inclusionMissing, ['未包含 task-a abcdef123456']);
+    assert.equal(payload.entries[1]!.inclusion, 'included');
+    assert.equal(payload.entries[2]!.inclusion, 'unknown');
+
+    const fallback = formatReleaseFallback(claim);
+    assert.match(fallback, /^无需你处理。/);
+    assert.match(fallback, /未纳入本次版本/);
+    assert.match(fallback, /已纳入但无法完成最终核对/);
+    assert.match(fallback, /尚不能确认是否纳入/);
+    assert.match(fallback, /后续包含该提交的新版本/);
+    assert.match(fallback, /无需重复开发或重新发版/);
+
+    const excludedNotice = formatImmediateReleaseNotice({
+      title: '目标A', tag: 'v0.1.4', outcome: 'gap', summary: '未包含 task-a abcdef123456', inclusion: 'excluded', manual: false,
+    });
+    assert.equal(excludedNotice.informational, true);
+    assert.match(excludedNotice.text, /^无需你处理。.*未纳入本次版本.*下一步建议：/);
+
+    const includedNotice = formatImmediateReleaseNotice({
+      title: '目标B', tag: 'v0.1.4', outcome: 'gap', summary: '缺少升级回执', inclusion: 'included', manual: false,
+    });
+    assert.equal(includedNotice.informational, true);
+    assert.match(includedNotice.text, /^无需你处理。.*已纳入但无法完成最终核对.*无需重复开发/);
+
+    const decisionNotice = formatImmediateReleaseNotice({
+      title: '目标D', tag: 'v0.1.4', outcome: 'decision', summary: '需确认放行例外', inclusion: 'included', manual: false,
+    });
+    assert.equal(decisionNotice.informational, false);
+    assert.match(decisionNotice.text, /^需要你决定：.*已纳入但无法完成最终核对.*在主聊直接回复/);
+
+    const acceptanceNotice = formatImmediateReleaseNotice({
+      title: '目标E', tag: 'v0.1.4', outcome: 'acceptance', summary: '发布核查通过', inclusion: 'included', manual: false,
+    });
+    assert.equal(acceptanceNotice.informational, false);
+    assert.match(acceptanceNotice.text, /^需要你验收：.*右侧「目标」面板/);
+
+    const manualDone = formatImmediateReleaseNotice({
+      title: '目标F', tag: '交付核查', outcome: 'complete', summary: '生产可用', manual: true,
+    });
+    assert.equal(manualDone.informational, true);
+    assert.match(manualDone.text, /^无需你处理。/);
+  } finally {
+    db.close();
+  }
+});
+
+test('发版通知批次：同一 retry 证据键若纳入状态变化仍正常补报', () => {
+  const { db, messages, append } = setupDb();
+  try {
+    const jobA = makeJob({ id: 'ja', goal: 'goal-a', delivery: 'ready' });
+    const jobB = makeJob({ id: 'jb', goal: 'goal-b', delivery: 'ready' });
+    const jobs = [jobA, jobB];
+    const titles: Record<string, string> = { 'goal-a': '目标A', 'goal-b': '目标B' };
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-a', title: '目标A', outcome: 'retry', goalStatus: 'active', delivery: 'ready',
+        inclusion: 'unknown', evidenceKey: 'ev-key-1', summary: '暂无法确认', gap: '暂无法确认', sessionOutcome: undefined,
+      }),
+      jobs,
+      1000,
+    );
+    const first = claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS, () => true, (id) => titles[id]!);
+    assert.ok(first);
+    assert.equal(commitReleaseNotice(db, first, { role: 'notice', text: '首轮未知', informational: true }, append, jobs, () => true), true);
+
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-a', title: '目标A', outcome: 'retry', goalStatus: 'active', delivery: 'ready',
+        inclusion: 'excluded', evidenceKey: 'ev-key-1', summary: '确认未纳入', gap: '确认未纳入', sessionOutcome: undefined,
+      }),
+      jobs,
+      1000 + RELEASE_NOTICE_TIMEOUT_MS + 1000,
+    );
+    const second = claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS + 2000, () => true, (id) => titles[id]!);
+    assert.ok(second);
+    assert.equal(commitReleaseNotice(db, second, { role: 'notice', text: '补报未纳入', informational: true }, append, jobs, () => true), true);
+    assert.equal(messages.length, 2);
+    assert.equal(messages[0]!.informational, true);
   } finally {
     db.close();
   }

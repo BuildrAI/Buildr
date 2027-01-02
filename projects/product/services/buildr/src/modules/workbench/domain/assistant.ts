@@ -77,6 +77,7 @@ export type Event = {
   visible?: boolean;
   userQuestion?: 'decision' | 'clarification';
   confirmation?: boolean;
+  informational?: boolean;
   noticeSummary?: string;
   reviewRequest?: {task:string; goal:string; run:string};
   reviewRun?: string;

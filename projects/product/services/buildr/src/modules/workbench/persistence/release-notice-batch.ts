@@ -10,6 +10,8 @@ export const RELEASE_NOTICE_MAX_ATTEMPTS = 3;
 
 export type ReleaseNoticeOutcome = 'complete' | 'keep' | 'gap' | 'retry' | 'acceptance' | 'decision';
 
+export type ReleaseNoticeInclusion = 'included' | 'excluded' | 'unknown';
+
 export type ReleaseNoticePublication = {
   identity: string;
   tag: string;
@@ -27,6 +29,9 @@ export type ReleaseNoticeEntry = {
   goalStatus: 'active' | 'completed';
   delivery?: 'ready' | 'keep' | 'idle';
   attention?: 'acceptance' | 'decision';
+  inclusion?: ReleaseNoticeInclusion;
+  inclusionMissing?: string[];
+  actionRequired?: boolean;
   summary: string;
   gap?: string;
   evidenceKey?: string;
@@ -94,6 +99,8 @@ export function entrySignature(entry: ReleaseNoticeEntry) {
         entry.goalStatus,
         entry.delivery ?? null,
         entry.attention ?? null,
+        entry.inclusion ?? null,
+        entry.actionRequired ?? null,
         retryByEvidence ? entry.evidenceKey : entry.summary,
         retryByEvidence ? null : (entry.gap ?? null),
         entry.immediateNotified,
@@ -307,7 +314,7 @@ export function claimReadyReleaseNotice(
 export function commitReleaseNotice(
   db: DatabaseSync,
   claim: ReleaseNoticeClaim,
-  message: Answer | { role: 'notice'; text: string },
+  message: Answer | { role: 'notice'; text: string; informational?: boolean },
   append: (db: DatabaseSync, event: Partial<Event> & { text: string }) => unknown,
   allJobs: Job[],
   isGoalActiveReady: (goalId: string, scope: string) => boolean,

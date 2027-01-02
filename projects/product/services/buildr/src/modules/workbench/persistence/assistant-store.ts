@@ -950,6 +950,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         visible?: boolean;
         archiveCount?: number;
         confirmation?: boolean;
+        informational?: boolean;
         noticeSummary?: string;
         disclosure?: { goalRevision: number; receipts: ExecutionReceipt[]; quotes?: Map<string, string> };
       },

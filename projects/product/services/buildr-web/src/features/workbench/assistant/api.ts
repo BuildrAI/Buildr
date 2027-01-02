@@ -14,6 +14,7 @@ export type Message = {
   visible?: boolean;
   userQuestion?: 'decision' | 'clarification';
   confirmation?: boolean;
+  informational?: boolean;
   noticeSummary?: string;
   reviewRun?: string;
   readings?: Reading[];

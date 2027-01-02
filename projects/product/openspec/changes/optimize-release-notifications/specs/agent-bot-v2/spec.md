@@ -19,6 +19,10 @@
 - **WHEN** 自动发布核查结论需要用户决定或本人验收，或用户主动发起单目标交付核查
 - **THEN** 系统立即向主聊反馈，不等待同批其他目标完成；单目标仅需即时反馈且无其他目标或会话异常时，不重复生成第二条汇报
 
+#### Scenario: 区分待交付目标的纳入状态、卡点与处理建议
+- **WHEN** 发版后主聊生成统一汇总或即时反馈，且存在仍待交付或待处理目标
+- **THEN** 系统基于客观 `release.history` 透出 `inclusion`（`excluded` / `included` / `unknown`）、`inclusionMissing` 与 `actionRequired`；汇报 MUST 明确区分「未纳入本次版本」「已纳入但无法完成最终核对」与「尚不能确认是否纳入」，说清具体卡点并给出下一步处理建议；需要用户介入时写明要做什么和从哪里操作，无需介入时直说「无需你处理」并标记 `informational: true`，前端对该类通知不叠加「请注意：」或「查看任务/查看目标」按钮
+
 #### Scenario: 二次复核使用发布规则和完整依据
 - **WHEN** 自动发布核查进入 `review_result` 二次复核
 - **THEN** 模型输入同时包含发布判定规则（含 `deliveryPlan`、`upgradeRequired`、`needsAcceptance`、`keep`、`coverage` 与 `needsUser` 说明）以及 `publication`、`commitHistory`、`deliveryPlan`、`deliveryFact`、`tasks` 和 `coverageKeys`

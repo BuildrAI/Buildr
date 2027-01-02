@@ -3378,12 +3378,17 @@ test('发版通知汇总：需用户决定的目标即时反馈，不等待同�
   await f.app.step();
   const immediate = f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.goal === r1.goal.id && m.text.includes('需用户确认是否放行例外'));
   assert.equal(immediate.length, 1);
+  assert.equal(immediate[0]!.informational, false);
+  assert.match(immediate[0]!.text, /^需要你决定：.*已纳入但无法完成最终核对.*在主聊直接回复/);
   // Goal 2 completes and archives, then AI summary includes both with immediateNotified marked.
   for (let i = 0; i < 4; i++) await f.app.step();
   assert.equal(summaryCalls.length, 1);
+  assert.equal(summaryCalls[0].actionRequired, true);
+  assert.deepEqual(summaryCalls[0].actionRequiredGoals, [r1.goal.title]);
   const g1 = summaryCalls[0].entries.find((e: any) => e.title === r1.goal.title);
   assert.equal(g1.immediateNotified, true);
   assert.equal(g1.attention, 'decision');
+  assert.equal(g1.inclusion, 'included');
 });
 
 test('发版通知汇总：无需用户决定的真正阻塞即时反馈，汇总显式列出仍待交付目标', async t => {
@@ -3432,16 +3437,20 @@ test('发版通知汇总：无需用户决定的真正阻塞即时反馈，汇�
   // Genuine non-user-decision blocker must surface immediately before sibling finishes archiving.
   const immediate = f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.goal === r1.goal.id && m.text.includes('发布提交已撤销目标改动'));
   assert.equal(immediate.length, 1);
+  assert.equal(immediate[0]!.informational, true);
+  assert.match(immediate[0]!.text, /^无需你处理。.*已纳入但无法完成最终核对.*下一步建议：/);
   assert.equal(f.goals.read(r1.goal.id).delivery, 'ready');
   assert.equal(f.goals.read(r1.goal.id).attention, undefined);
   assert.equal(summaryCalls.length, 0);
 
   for (let i = 0; i < 4; i++) await f.app.step();
   assert.equal(summaryCalls.length, 1);
+  assert.equal(summaryCalls[0].actionRequired, false);
   assert.deepEqual(summaryCalls[0].pendingDeliveryGoals, [r1.goal.title]);
   const g1 = summaryCalls[0].entries.find((e: any) => e.title === r1.goal.title);
   assert.equal(g1.outcome, 'gap');
   assert.equal(g1.delivery, 'ready');
+  assert.equal(g1.inclusion, 'included');
   assert.equal(g1.immediateNotified, true);
 });
 
@@ -3562,4 +3571,65 @@ test('发版通知汇总：同一目标重试仅措辞变化不重复补报，�
   assert.equal(f.goals.read(r.goal.id).status, 'completed');
   assert.equal(summaryCalls.length, 2, '实际结果变化为已完成应正常补报');
   assert.equal(summaryCalls[1].entries[0].goalStatus, 'completed');
+});
+
+test('发版通知汇总：区分未纳入本次版本与尚不能确认是否纳入，无需处理时不加警示', async t => {
+  const f = decisionFixture(t);
+  const d = deliveryFixture(f.root);
+  const unshippedCommit = d.commit('unshipped', 'later change');
+  const rExcluded = receiptFor(f, 0);
+  const rUnknown = receiptFor(f, 1);
+  Object.assign(f.goals.deliveryEvidence, goalDelivery(() => d.cwd, ({ taskId }) => {
+    if (taskId === 'excluded-task') return { complete: true, commits: [{ hash: unshippedCommit, repositoryId: d.repo.repositoryId }] };
+    return { complete: true, commits: [] };
+  }));
+  f.goals.canArchiveSession = () => true;
+  rExcluded.job.links = [{ workspaceId: f.scope, taskId: 'excluded-task' }];
+  rUnknown.job.links = [{ workspaceId: f.scope, taskId: 'unknown-task' }];
+  const views = new Map([
+    [rExcluded.view.id, { ...rExcluded.view, archived: false, hidden: false }],
+    [rUnknown.view.id, { ...rUnknown.view, archived: false, hidden: false }],
+  ]);
+  for (const r of [rExcluded, rUnknown]) {
+    assert.ok(f.store.collect(r.job, {
+      task: r.job.id, goal: r.goal.id, scope: f.scope, conversation: r.view.id, run: r.view.run.id,
+      assignment: '核查', status: 'completed', sources: [], requests: [r.job.request], final: '已核对', steps: [], files: [],
+    }));
+  }
+  f.port.conversations = {
+    read: async (_: string, id: string) => structuredClone(views.get(id)!),
+    update: async (_: string, id: string) => structuredClone(Object.assign(views.get(id)!, { revision: randomUUID(), archived: true, hidden: true })),
+  } as unknown as AssistantPort['conversations'];
+  const summaryCalls: any[] = [];
+  f.port.generate = async ({ prompt }) => {
+    const data = JSON.parse(prompt.split('\n').at(-1)!);
+    if (data.source === 'release_summary') {
+      summaryCalls.push(data);
+      return JSON.stringify({ text: '无需你处理：一个未纳入本次版本，一个尚不能确认是否纳入。' });
+    }
+    return JSON.stringify({
+      verdict: 'deliver', summary: '实施完成', publish: 'result', archiveReady: true, missingRequired: [],
+      retention: 'ready',
+      deliveryConditions: [{ scope: f.scope, remaining: ['正式环境发布'], upgradeRequired: false, needsAcceptance: false, keep: false }],
+      coverage: data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '已核对' })),
+    });
+  };
+  await f.app.step();
+  d.emit({});
+  await f.app.step();
+  for (let i = 0; i < 4; i++) await f.app.step();
+
+  const excludedNotice = f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.goal === rExcluded.goal.id);
+  assert.equal(excludedNotice.length, 1);
+  assert.equal(excludedNotice[0]!.informational, true);
+  assert.match(excludedNotice[0]!.text, /^无需你处理。.*未纳入本次版本.*下一步建议：/);
+
+  assert.equal(summaryCalls.length, 1);
+  assert.equal(summaryCalls[0].actionRequired, false);
+  const e1 = summaryCalls[0].entries.find((e: any) => e.title === rExcluded.goal.title);
+  const e2 = summaryCalls[0].entries.find((e: any) => e.title === rUnknown.goal.title);
+  assert.equal(e1.inclusion, 'excluded');
+  assert.ok(Array.isArray(e1.inclusionMissing) && e1.inclusionMissing.length > 0);
+  assert.equal(e2.inclusion, 'unknown');
+  assert.equal(e2.outcome, 'retry');
 });
