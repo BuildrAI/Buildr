@@ -1,7 +1,7 @@
 import { directoryBytes } from './assistant-contract.ts';
 import { modelInstructions, resolveModel } from './assistant-model.ts';
-import type { ModelRequest, ModelBinding } from '../domain/assistant.ts';
-import { executionTitle, reconsider } from '../domain/assistant.ts';
+import type { ModelRequest, ModelBinding, ModelSelectionPreference, Selection } from '../domain/assistant.ts';
+import { executionTitle, reconsider, resolveTaskModelPreference, sameModelSelection } from '../domain/assistant.ts';
 import { managementSnapshot } from './bot-management.ts';
 import { lookup, lookupRule } from './bot-lookup.ts';
 import { readDiscussion } from './assistant-discussion.ts';
@@ -45,7 +45,7 @@ type Action = {
   sameRunOnly?: boolean;
   useModel?: ModelRequest;
   verifyWith?: ModelRequest | null;
-  [resolvedModels]?: {binding?: ModelBinding; verifier?: ModelBinding | null};
+  [resolvedModels]?: {binding?: ModelBinding; verifier?: ModelBinding | null; preferredSelection?: Selection; preferredByPreference?: boolean};
   kind: 'new' | 'continue' | 'review';
   scope: string;
   goal?: string;
@@ -60,8 +60,9 @@ const qualifiers = ['useModel', 'verifyWith'];
 function modelFields(value: Action) {
   return {useModel: value.useModel, verifyWith: value.verifyWith};
 }
+type TaskModelPrefs = { executor?: ModelSelectionPreference; tasks: Record<string, ModelSelectionPreference> };
 async function bindActions(port: AssistantPort, models: CatalogModel[], jobs: Map<string, Job>,
-  groups: {action: Action; rows: Event[]}[], batch: Event[]) {
+  groups: {action: Action; rows: Event[]}[], batch: Event[], modelPrefs?: TaskModelPrefs) {
   const names = groups.flatMap(({action:a}) => [a.useModel?.name, a.verifyWith?.name]);
   for (const row of batch) for (const name of row.requestedModels ?? []) {
     requireThat(names.includes(name), `没有核实「${name}」对应的分工，本次未按默认模型派发。请明确模型与分工。`, 409);
@@ -71,7 +72,10 @@ async function bindActions(port: AssistantPort, models: CatalogModel[], jobs: Ma
   for (const {action:a, rows} of groups) {
     const input = rows[0]!.input!;
     const prior = a.task ? jobs.get(a.task) : undefined;
-    const preferred = prior?.selection ?? input.executor;
+    const winner = a.kind === 'continue' && prior && !prior.discussion && !a.sameRunOnly
+      ? resolveTaskModelPreference(modelPrefs?.executor, modelPrefs?.tasks[prior.id])
+      : undefined;
+    const preferred = winner?.preference.selection ?? prior?.selection ?? input.executor;
     const texts = rows.map(e => e.text);
     const context = !!(a.goal || prior || input.material || input.discussion || input.file || input.files || input.attachmentIds || rows.some(e => e.reference));
     const binding = a.useModel === undefined ? prior?.binding :
@@ -79,11 +83,17 @@ async function bindActions(port: AssistantPort, models: CatalogModel[], jobs: Ma
     const verifier = a.verifyWith === undefined ? prior?.verifier : a.verifyWith === null ? null :
       resolveModel(models, connections, a.verifyWith, texts, prior?.verifier?.selection ?? binding?.selection ?? preferred, input.executor, true);
     requireThat(!verifier || !(prior?.review || a.kind === 'review'), '请在实施分工指定后置独立验证。', 409);
+    const preferredByPreference = a.useModel === undefined && !!winner && !sameModelSelection(winner.preference.selection, prior?.selection);
+    if (preferredByPreference) choice(models, winner!.preference.selection);
     if (!prior && !binding) {
       requireThat(input.executor, '请指定执行模型。', 409);
       choice(models, input.executor);
     }
-    a[resolvedModels] = {binding, verifier};
+    a[resolvedModels] = {
+      binding: preferredByPreference ? undefined : binding,
+      verifier,
+      ...(preferredByPreference ? { preferredSelection: winner!.preference.selection, preferredByPreference: true } : {}),
+    };
   }
 }
 // A standalone decision has no dependency on an existing goal or receipt. The
@@ -170,7 +180,7 @@ function createJobs(
   ctx: Pick<ReturnType<typeof context>, 'focus' | 'jobs' | 'revisions'> & { data: Pick<ReturnType<typeof context>['data'], 'instructions' | 'workspaceNames'> },
   existing: Job[],
   readInstructions: AssistantStore['instructions'],
-  options?: { deliveryCheck?: boolean; snapshots?:string[]; finish?: boolean; nextStates?: ReadonlyMap<string, GoalState>; discussionCreatedGoal?: boolean },
+  options?: { deliveryCheck?: boolean; snapshots?:string[]; finish?: boolean; nextStates?: ReadonlyMap<string, GoalState>; discussionCreatedGoal?: boolean; modelPrefs?: TaskModelPrefs },
 ) {
   const input = batch[0]!.input!;
   const first = actions[0];
@@ -248,6 +258,12 @@ function createJobs(
       a.kind === 'continue' && !a.sameRunOnly && !options?.finish && !options?.deliveryCheck &&
       batch.every(e => !e.operation && !e.controlResult && !e.control)
       ? { run: prior.run, request } : undefined;
+    const canApplyPreference = a.kind === 'continue' && prior && !prior.discussion && !a.sameRunOnly && !options?.finish && !options?.deliveryCheck && !a.useModel;
+    const prefWinner = canApplyPreference
+      ? resolveTaskModelPreference(options?.modelPrefs?.executor, options?.modelPrefs?.tasks[prior.id])
+      : undefined;
+    const prefSelection = prefWinner ? prefWinner.preference.selection : undefined;
+    const switchedByPreference = !!prefSelection && !sameModelSelection(prefSelection, prior?.selection);
     return {
       id: prior?.id ?? randomUUID(),
       version: prior?.version ?? 0,
@@ -259,8 +275,10 @@ function createJobs(
       scope: a.scope,
       workspaceName: ctx.data.workspaceNames[a.scope],
       assignment: a.brief,
-      selection: a[resolvedModels]?.binding?.selection ?? prior?.selection ?? input.executor!,
-      binding: a[resolvedModels]?.binding ?? prior?.binding,
+      selection: a.useModel
+        ? (a[resolvedModels]?.binding?.selection ?? prior?.selection ?? input.executor!)
+        : (prefSelection ?? a[resolvedModels]?.binding?.selection ?? prior?.selection ?? input.executor!),
+      binding: switchedByPreference ? undefined : (a[resolvedModels]?.binding ?? prior?.binding),
       verifier: a[resolvedModels] ? a[resolvedModels].verifier ?? undefined : prior?.verifier,
       verifies: prior?.verifies,
       modelEvidence: prior?.modelEvidence,
@@ -385,7 +403,8 @@ async function processWork(
   function prepareJobs(...args: Parameters<typeof createJobs>) {
     const live = port.currentScopes?.();
     requireThat(!live || args[2].every(action => live.includes(action.scope)), '工作空间已不可用，未派发。', 409);
-    return createJobs(...args);
+    const modelPrefs = args[6]?.modelPrefs ?? { executor: store.currentExecutor(), tasks: store.taskModels() };
+    return createJobs(args[0], args[1], args[2], args[3], args[4], args[5], { ...args[6], modelPrefs });
   }
   const { stamp, events }: {stamp:number; events:Event[]} = store.inbox();
   if (!events.length) return;
@@ -700,7 +719,7 @@ async function processWork(
         groups.push({ rows, action });
       }
       requireThat(!remaining.size, '独立交办遗漏了消息：' + [...remaining].join('、'));
-      await bindActions(port, models, decision.jobs, groups, batch);
+      await bindActions(port, models, decision.jobs, groups, batch, { executor: store.currentExecutor(), tasks: store.taskModels() });
       groups.sort((a,b) => a.rows[0]!.seq! - b.rows[0]!.seq!);
       store.batch(stamp, batch, true, () => groups.flatMap(({rows, action}) => {
         const jobs = prepareJobs(goals, rows, [action], decision, [], store.instructions);
@@ -757,12 +776,12 @@ async function processWork(
           job.goal !== result.control.goal && !input.files && !input.file &&
           store.get(job.id).version === job.version && goals.read(job.goal).revision === decision.revisions.get(job.goal)),
           '该组合未执行。请分步调用，control 内加 observe:true 并返回 actions:[]，取得结果后再决定后续动作。', 409);
-        await bindActions(port, models, decision.jobs, actions.map(action => ({action, rows: batch})), batch);
+        await bindActions(port, models, decision.jobs, actions.map(action => ({action, rows: batch})), batch, { executor: store.currentExecutor(), tasks: store.taskModels() });
         const controlTargets = new Set<string>();
         for (const item of actions) if (item.goal) controlTargets.add(item.goal);
         const nextStates = decideGoalStates(goals, decision.revisions, result, [first], later, actions, controlTargets);
         await beginControl(store, goals, control, first, stamp, result.control, decision.jobs, decision.revisions,
-          job && a ? {id: job.id, goal:job.goal, version: job.version, revision: decision.revisions.get(job.goal)!, brief:a.brief, ...a[resolvedModels], resolved: nextStates.get(job.goal) === 'active'} : undefined);
+          job && a ? {id: job.id, goal:job.goal, version: job.version, revision: decision.revisions.get(job.goal)!, brief:a.brief, binding:a[resolvedModels]?.binding, verifier:a[resolvedModels]?.verifier, resolved: nextStates.get(job.goal) === 'active'} : undefined);
       } catch (error) {
         // Only replan a rejected proposal before the external checkpoint.
         if (!first.control && first.operation && !first.lastError && !first.steering && events.length === 1 && store.currentInput(first)) {
@@ -981,7 +1000,7 @@ async function processWork(
     validate(result?.actions, input, decision);
     if (result.actions.length) {
       requireThat(!result.useModel && !result.verifyWith, '请在每个分工上明确指定模型。', 409);
-      await bindActions(port, models, decision.jobs, result.actions.map((action: Action) => ({action, rows:batch})), batch);
+      await bindActions(port, models, decision.jobs, result.actions.map((action: Action) => ({action, rows:batch})), batch, { executor: store.currentExecutor(), tasks: store.taskModels() });
     }
     requireThat(
       (!input.file && !input.material) || result.actions.length <= 1,

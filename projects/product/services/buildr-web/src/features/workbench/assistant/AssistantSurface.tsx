@@ -16,6 +16,7 @@ import { useHistoryDisclosure, useBotObserver, BotPicker, useBot, botLabel, useB
 import {
   parseOptions, type Options, initialOptions, mainChoice, availableEfforts, chooseAssistantModel,
   assistantModelIssue, withAssistant, withExecutor, discussionChoice,
+  resolveTaskModelPreference, pickNewerModelPreference, selectionToConversationChoice, conversationChoiceToSelection,
 } from './model-choice';
 import { modelRoutes } from '../../../../../buildr-harness-web/src/conversation';
 import { CacheCaption } from './CacheCaption';
@@ -95,6 +96,7 @@ import {
   type Job,
   type Message,
   type Model,
+  type ModelSelectionPreference,
   type State,
   type Workspace,
 } from './api';
@@ -224,7 +226,25 @@ export function useAssistantSurface(
   workspaces: Workspace[],
   host: HostContext,
 ): HarnessConversationHost['workSurface'] {
-  const {id, prefs, profile, get, switching, target, turnModel}=useBot();
+  const {id, prefs, profile, get, switching, target, turnModel, selectExecutorModel, selectTaskModel}=useBot();
+  const catalogRef = useRef<Model[]>([]);
+  const clientOrderRef = useRef(0);
+  const modelWritesRef = useRef(Promise.resolve());
+  const localExecutorRef = useRef<{ preference: ModelSelectionPreference; order: number; pending: boolean } | undefined>(undefined);
+  const localTasksRef = useRef<Record<string, { preference: ModelSelectionPreference; order: number; pending: boolean }>>({});
+  const serverExecutorRef = useRef<ModelSelectionPreference | undefined>(undefined);
+  const serverTasksRef = useRef<Record<string, ModelSelectionPreference>>({});
+  const [, bumpModelPrefs] = useState(0);
+  useEffect(() => {
+    localExecutorRef.current = undefined;
+    localTasksRef.current = {};
+    serverExecutorRef.current = undefined;
+    serverTasksRef.current = {};
+    catalogRef.current = [];
+    clientOrderRef.current = 0;
+    modelWritesRef.current = Promise.resolve();
+    bumpModelPrefs(n => n + 1);
+  }, [id]);
   const historyDisclosure = useHistoryDisclosure();
   const [label, rename] = useState(() => readOptionalPreference(prefs + ':name') || '');
   const name = label.trim() || botLabel(id);
@@ -289,6 +309,14 @@ export function useAssistantSurface(
         activityRevision.current = next.activityRevision;
         lastSeen.current = next.messages.at(-1)?.seq;
         set({ ...next, messages: feed.messages, earlier: feed.earlier });
+        if (next.executorPreference) {
+          serverExecutorRef.current = pickNewerModelPreference(serverExecutorRef.current, next.executorPreference);
+        }
+        for (const item of next.jobs) {
+          if (item.manualModelPreference) {
+            serverTasksRef.current[item.id] = pickNewerModelPreference(serverTasksRef.current[item.id], item.manualModelPreference)!;
+          }
+        }
         setJobsLoaded(true);
         bind(
           next.jobs.flatMap((j) =>
@@ -435,6 +463,81 @@ export function useAssistantSurface(
   }, [register, reveal, active, name, discussion, pendingCount, questionCount, profile, viewState.panelOpen,
       viewState.tab, activeThread?.workspaceId, host.open, host.setOpen, host.setView, updateViewState]);
 
+  const handleModelsChange = useCallback((nextModels: Model[]) => {
+    catalogRef.current = nextModels;
+    bumpModelPrefs(n => n + 1);
+  }, []);
+  const recordExecutorModel = useCallback((selection: Combo) => {
+    if (!id) return;
+    const order = ++clientOrderRef.current;
+    const owner = id;
+    const optimistic: ModelSelectionPreference = { selection, updatedAt: Date.now(), seq: Number.MAX_SAFE_INTEGER };
+    localExecutorRef.current = { preference: optimistic, order, pending: true };
+    bumpModelPrefs(n => n + 1);
+    modelWritesRef.current = modelWritesRef.current.then(async () => {
+      const result = await selectExecutorModel(selection);
+      if (result?.preference) {
+        serverExecutorRef.current = pickNewerModelPreference(serverExecutorRef.current, result.preference);
+      }
+      if (localExecutorRef.current?.order === order) localExecutorRef.current = undefined;
+      bumpModelPrefs(n => n + 1);
+    }).catch(err => {
+      if (owner !== id) return;
+      if (localExecutorRef.current?.order === order) localExecutorRef.current = undefined;
+      fail('任务模型配置保存失败。' + problem(err));
+      bumpModelPrefs(n => n + 1);
+    });
+  }, [id, selectExecutorModel]);
+  const resolveManagedTaskModel = useCallback((thread: { workspaceId: string; id: string }) => {
+    const job = state.jobs.find(j => j.scope === thread.workspaceId && j.conversation === thread.id && !j.discussion);
+    if (!job) return undefined;
+    const localExec = localExecutorRef.current;
+    const localTask = localTasksRef.current[job.id];
+    let winner: ReturnType<typeof resolveTaskModelPreference>;
+    if (localExec?.pending && localTask?.pending) {
+      winner = localTask.order >= localExec.order
+        ? { source: 'manual', preference: localTask.preference }
+        : { source: 'config', preference: localExec.preference };
+    } else if (localTask?.pending) {
+      winner = { source: 'manual', preference: localTask.preference };
+    } else if (localExec?.pending) {
+      winner = { source: 'config', preference: localExec.preference };
+    } else {
+      const execPref = pickNewerModelPreference(serverExecutorRef.current, state.executorPreference);
+      const taskPref = pickNewerModelPreference(serverTasksRef.current[job.id], job.manualModelPreference);
+      winner = resolveTaskModelPreference(execPref, taskPref);
+    }
+    if (!winner) return undefined;
+    const choice = selectionToConversationChoice(winner.preference.selection, catalogRef.current);
+    if (!choice) return undefined;
+    return { choice, source: winner.source, seq: winner.preference.seq, updatedAt: winner.preference.updatedAt };
+  }, [state.jobs, state.executorPreference]);
+  const recordTaskModel = useCallback((thread: { workspaceId: string; id: string }, choice: Parameters<typeof conversationChoiceToSelection>[0]) => {
+    if (!id) return;
+    const job = state.jobs.find(j => j.scope === thread.workspaceId && j.conversation === thread.id && !j.discussion);
+    if (!job) return;
+    const selection = conversationChoiceToSelection(choice, catalogRef.current);
+    if (!selection) return;
+    const order = ++clientOrderRef.current;
+    const owner = id;
+    const optimistic: ModelSelectionPreference = { selection, updatedAt: Date.now(), seq: Number.MAX_SAFE_INTEGER };
+    localTasksRef.current[job.id] = { preference: optimistic, order, pending: true };
+    bumpModelPrefs(n => n + 1);
+    modelWritesRef.current = modelWritesRef.current.then(async () => {
+      const result = await selectTaskModel({ task: job.id, scope: job.scope, conversation: thread.id, selection });
+      if (result?.preference) {
+        serverTasksRef.current[job.id] = pickNewerModelPreference(serverTasksRef.current[job.id], result.preference)!;
+      }
+      if (localTasksRef.current[job.id]?.order === order) delete localTasksRef.current[job.id];
+      bumpModelPrefs(n => n + 1);
+    }).catch(err => {
+      if (owner !== id) return;
+      if (localTasksRef.current[job.id]?.order === order) delete localTasksRef.current[job.id];
+      fail('任务模型选择保存失败。' + problem(err));
+      bumpModelPrefs(n => n + 1);
+    });
+  }, [id, state.jobs, selectTaskModel]);
+
   return {
     entry: (
       <>
@@ -471,6 +574,8 @@ export function useAssistantSurface(
       if (!job) return;
       return turnModel({...input, task:job.id, conversation:thread.id, scope:thread.workspaceId, run:thread.run?.id});
     },
+    taskModelPreference: resolveManagedTaskModel,
+    selectTaskModel: recordTaskModel,
     separate: (workspace, id) => bindings.some((b) => b.scope === workspace && b.conversation === id),
     thread: activeThread && { ...activeThread, heading },
     threadSlot: threadSlot,
@@ -500,6 +605,8 @@ export function useAssistantSurface(
         taskHeading={heading}
         recheckSlot={recheckSlot}
         refresh={refresh}
+        onModelsChange={handleModelsChange}
+        onExecutorSelect={recordExecutorModel}
       />
     ),
   };
@@ -527,6 +634,8 @@ type Props = {
   taskHeading: React.ReactNode;
   recheckSlot: HTMLSpanElement | null;
   refresh(): Promise<void>;
+  onModelsChange(models: Model[]): void;
+  onExecutorSelect(selection: Combo): void;
 };
 
 function Assistant({
@@ -551,6 +660,8 @@ function Assistant({
   taskHeading,
   recheckSlot,
   refresh,
+  onModelsChange,
+  onExecutorSelect,
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
   const bot = useBot();
@@ -927,6 +1038,7 @@ function Assistant({
     return observeRead('choices',signal=>get<{models:Model[]}>('assistant/choices',signal),v=>{
       const ranked = v.models.map(m => ({ ...m, executors: modelRoutes(m, m.executors) }));
       update(ranked);
+      onModelsChange(ranked);
       const sharedDefault = readModelDefault();
       const recent = sharedDefault ?? readConversationModelPreference();
       configure(previous => {
@@ -1955,7 +2067,7 @@ function Assistant({
           </section>
           <section>
             <strong>讨论与任务模型</strong>
-            <p>新讨论和新任务共用模型。模型栏中的推理强度用于新任务，包括从讨论交办的新任务。已有会话不变。</p>
+            <p>新讨论和新任务共用模型。模型栏中的推理强度用于新任务，包括从讨论交办的新任务。历史任务续办时，按此处配置与任务内手动选择中更晚的一次选模（不切换运行中的轮次）。</p>
             <div className="bot-execution">
               <ModelChoice
                 execution
@@ -1964,7 +2076,9 @@ function Assistant({
                 value={executionChoice}
                 select={(next, model) => {
                   fail('');
-                  saveOptions(withExecutor(options, model, next));
+                  const updated = withExecutor(options, model, next);
+                  saveOptions(updated);
+                  if (updated.executor) onExecutorSelect(updated.executor);
                 }}
               />
             </div>

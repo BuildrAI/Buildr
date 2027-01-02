@@ -1,6 +1,7 @@
 import './shared.css';
 export {FOCUS_SPLIT_MIN_PANEL_WIDTH} from './features/agent-conversations/conversation-state';
 export {catalogSourceName,magpieModelLabel} from './features/agent-conversations/conversation-options';
+export type {ConversationChoice} from './features/agent-conversations/conversation-options';
 export {HarnessConversationSurface} from './integration/HarnessConversationSurface';
 export type {HarnessConversationCommand} from './integration/HarnessConversationSurface';
 export type {HarnessConversationHost} from './integration/ConversationHost';

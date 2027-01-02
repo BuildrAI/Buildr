@@ -229,6 +229,8 @@ export function assistantCore(
         m.confirmation = true;
       }
     }
+    const executorPreference = store.currentExecutor();
+    const taskModelPrefs = store.taskModels();
     return {
       messages: messages.map(({ input, discussionHandoff, operation: _operation, controlResult: _controlResult, lastError: _lastError, inFlight: _inFlight, ...event }) => ({
         ...event,
@@ -249,6 +251,7 @@ export function assistantCore(
       pending,
       earlier,
       issue,
+      ...(executorPreference ? { executorPreference } : {}),
       jobs: jobs.map(
         ({
           cleanup,
@@ -302,6 +305,7 @@ export function assistantCore(
           verificationModel: verifier?.modelId,
           serviceTier: selection.serviceTier,
           connection: selection.connection,
+          ...(taskModelPrefs[job.id] ? { manualModelPreference: taskModelPrefs[job.id] } : {}),
         }),
       ),
     };
@@ -601,6 +605,26 @@ export function assistantCore(
       choice((await (await connect()).catalog()).models,pick,true);
       store.selectAssistant(pick);
       return {selected:true};
+    },
+    async selectExecutor(raw:Incoming['executor']) {
+      const pick = selection(raw!,true);
+      choice((await (await connect()).catalog()).models,pick);
+      const preference = store.selectExecutor(pick);
+      changed();
+      return { preference };
+    },
+    async selectTaskModel(input:{task:string; scope:string; conversation:string; selection:Incoming['executor']}) {
+      requireThat(input && typeof input.task === 'string' && workTaskId.test(input.task) &&
+        typeof input.scope === 'string' && typeof input.conversation === 'string', '请核对当前任务与会话。');
+      const job = store.get(input.task);
+      requireThat(job.scope === input.scope && job.conversation === input.conversation &&
+        scopes().includes(job.scope) && !job.discussion && !job.archived && !job.cancelled && !job.replacedBy,
+        '任务归属或状态已变化，未保存选模。', 409);
+      const pick = selection(input.selection!,true);
+      choice((await (await connect()).catalog()).models,pick);
+      const preference = store.selectTaskModel(job.id, pick);
+      changed();
+      return { task: job.id, preference };
     },
     modelForTurn,
     discuss: (raw: DiscussionAction) => discussion(raw, true),

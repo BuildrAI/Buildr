@@ -1,6 +1,31 @@
 import type { ConversationView, PendingRequestView } from '@buildr-ai/buildr-harness';
 
 export type Selection = { model: string; identity: string; serviceTier?: string; effort?: string; decisionEffort?: string; connection?: string };
+export type ModelSelectionPreference = { selection: Selection; updatedAt: number; seq: number };
+export function resolveTaskModelPreference(
+  executor?: ModelSelectionPreference,
+  manual?: ModelSelectionPreference,
+): { source: 'config' | 'manual'; preference: ModelSelectionPreference } | undefined {
+  if (!executor && !manual) return undefined;
+  if (executor && !manual) return { source: 'config', preference: executor };
+  if (manual && !executor) return { source: 'manual', preference: manual };
+  if (manual!.seq !== executor!.seq) {
+    return manual!.seq > executor!.seq
+      ? { source: 'manual', preference: manual! }
+      : { source: 'config', preference: executor! };
+  }
+  return manual!.updatedAt >= executor!.updatedAt
+    ? { source: 'manual', preference: manual! }
+    : { source: 'config', preference: executor! };
+}
+export function sameModelSelection(a?: Selection, b?: Selection): boolean {
+  if (!a || !b) return false;
+  return a.model === b.model &&
+    a.identity === b.identity &&
+    a.connection === b.connection &&
+    a.serviceTier === b.serviceTier &&
+    a.effort === b.effort;
+}
 export type ModelRequest = { name: string; source?: string };
 export type ModelBinding = {
   requested: ModelRequest;

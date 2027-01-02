@@ -74,6 +74,19 @@ export async function checkBinding(port: AssistantPort, model: CatalogModel, bin
     `「${binding.requested.name}」绑定的模型来源或执行器已变化，未自动改派。`, 409);
 }
 
+export function runMatchesSelection(view: ConversationView, selection?: Selection): boolean {
+  const run = view.run;
+  if (!run || !selection) return false;
+  const split = selection.model.indexOf('::');
+  const accountId = split > 0 ? selection.model.slice(0, split) : undefined;
+  const modelId = split > 0 ? selection.model.slice(split + 2) : selection.model;
+  const connection = view.participants?.find(p => p.id === run.participantId)?.connectionId;
+  return run.model === modelId &&
+    (!accountId || run.modelAccountId === accountId) &&
+    run.modelAccountIdentity === selection.identity &&
+    (!selection.connection || connection === selection.connection);
+}
+
 export function runModel(view: ConversationView, binding?: ModelBinding): ModelEvidence | undefined {
   const run = view.run;
   if (!run) return;

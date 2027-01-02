@@ -16,7 +16,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, lstatSync, closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Event, Input, Job, ExecutionReceipt } from '../domain/assistant.ts';
+import type { Event, Input, Job, ExecutionReceipt, ModelSelectionPreference } from '../domain/assistant.ts';
 import { boundCompletion, retention, type Metric, isGoalHint, reconsider, requireThat } from '../domain/assistant.ts';
 
 type SessionWindow = NonNullable<import('../domain/assistant.ts').Usage['sessionWindow']>;
@@ -66,6 +66,9 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         CREATE TABLE IF NOT EXISTS goal_turns(task TEXT, version INTEGER, stage TEXT, basis TEXT, run TEXT, result TEXT,
           PRIMARY KEY(task,version,stage,basis));
         CREATE TABLE IF NOT EXISTS assistant_preference(id INTEGER PRIMARY KEY CHECK(id=1),body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS assistant_model_clock(id INTEGER PRIMARY KEY CHECK(id=1),seq INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS assistant_executor_preference(id INTEGER PRIMARY KEY CHECK(id=1),body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS assistant_task_model_preferences(task TEXT PRIMARY KEY,body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS assistant_metrics(at INTEGER NOT NULL, body TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS assistant_metrics_time ON assistant_metrics(at);
         CREATE TABLE IF NOT EXISTS assistant_session_cache(role TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -263,6 +266,47 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     lane,
     selectAssistant(pick:Job['assistant']) {
       use(true, db=>db.prepare('INSERT OR REPLACE INTO assistant_preference VALUES (1,?)').run(JSON.stringify(pick)));
+    },
+    selectExecutor(pick:Job['selection']):ModelSelectionPreference {
+      return use(true, db=>{
+        const seq = Number(db.prepare(`INSERT INTO assistant_model_clock(id,seq) VALUES(1,1)
+          ON CONFLICT(id) DO UPDATE SET seq=seq+1 RETURNING seq`).get()!.seq);
+        const pref: ModelSelectionPreference = { selection: pick, updatedAt: Date.now(), seq };
+        db.prepare('INSERT OR REPLACE INTO assistant_executor_preference(id,body) VALUES (1,?)').run(JSON.stringify(pref));
+        return pref;
+      });
+    },
+    currentExecutor():ModelSelectionPreference|undefined {
+      return use(false, db=>{
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_executor_preference'").get()) return;
+        const row = db.prepare('SELECT body FROM assistant_executor_preference WHERE id=1').get();
+        return row ? JSON.parse(String(row.body)) as ModelSelectionPreference : undefined;
+      });
+    },
+    selectTaskModel(taskId:string, pick:Job['selection']):ModelSelectionPreference {
+      return use(true, db=>{
+        const seq = Number(db.prepare(`INSERT INTO assistant_model_clock(id,seq) VALUES(1,1)
+          ON CONFLICT(id) DO UPDATE SET seq=seq+1 RETURNING seq`).get()!.seq);
+        const pref: ModelSelectionPreference = { selection: pick, updatedAt: Date.now(), seq };
+        db.prepare('INSERT OR REPLACE INTO assistant_task_model_preferences(task,body) VALUES (?,?)').run(taskId, JSON.stringify(pref));
+        return pref;
+      });
+    },
+    taskModel(taskId:string):ModelSelectionPreference|undefined {
+      return use(false, db=>{
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_task_model_preferences'").get()) return;
+        const row = db.prepare('SELECT body FROM assistant_task_model_preferences WHERE task=?').get(taskId);
+        return row ? JSON.parse(String(row.body)) as ModelSelectionPreference : undefined;
+      });
+    },
+    taskModels():Record<string,ModelSelectionPreference> {
+      return use(false, db=>{
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_task_model_preferences'").get()) return {};
+        const rows = db.prepare('SELECT task, body FROM assistant_task_model_preferences').all();
+        const result: Record<string, ModelSelectionPreference> = {};
+        for (const row of rows) result[String(row.task)] = JSON.parse(String(row.body)) as ModelSelectionPreference;
+        return result;
+      });
     },
     currentAssistant(fallback:Job['assistant']):Job['assistant'] {
       return use(false, db=>{

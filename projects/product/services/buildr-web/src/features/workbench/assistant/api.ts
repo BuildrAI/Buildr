@@ -111,10 +111,16 @@ export type Job = {
   model: string;
   connection: string;
   serviceTier?: string;
+  manualModelPreference?: ModelSelectionPreference;
   stopping?: string;
   result?: string;
   idleReview?: boolean;
   delivery?: 'ready' | 'idle' | 'keep';
+};
+export type ModelSelectionPreference = {
+  selection: Combo;
+  updatedAt: number;
+  seq: number;
 };
 export type State = {
   activityRevision?: string;
@@ -124,6 +130,7 @@ export type State = {
   earlier: boolean;
   pending: number;
   issue?: string;
+  executorPreference?: ModelSelectionPreference;
 };
 type DeliveryFact = { at: string; version: string; method: string; keep?: boolean };
 export type Goal = WorkTask & {
@@ -240,7 +247,18 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
   async function selectModel(selection: unknown) {
     return api(instanceRoute('assistant/assistant-model'), {method:'POST',body:JSON.stringify(selection)});
   }
-  return { ...scope, get, post, turnModel, selectModel, reconcileOperations, operations, received, sendMessage, uploadAttachment };
+  async function selectExecutorModel(selection: Combo) {
+    return api(instanceRoute('assistant/executor-model'), {method:'POST',body:JSON.stringify(selection)}) as Promise<{
+      preference: ModelSelectionPreference;
+    }>;
+  }
+  async function selectTaskModel(body: { task: string; scope: string; conversation: string; selection: Combo }) {
+    return api(instanceRoute('assistant/task-model'), {method:'POST',body:JSON.stringify(body)}) as Promise<{
+      task: string;
+      preference: ModelSelectionPreference;
+    }>;
+  }
+  return { ...scope, get, post, turnModel, selectModel, selectExecutorModel, selectTaskModel, reconcileOperations, operations, received, sendMessage, uploadAttachment };
 }
 export const problem = (e: unknown) => (e instanceof Error ? e.message : '请求未成功，请刷新后核对。');
 export function blockedReviewLabel(job: Pick<Job, 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewIssue'>) {

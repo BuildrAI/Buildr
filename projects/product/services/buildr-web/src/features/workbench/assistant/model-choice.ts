@@ -1,4 +1,5 @@
-import type { Combo, Model } from './api';
+import type { Combo, Model, ModelSelectionPreference } from './api';
+import type { ConversationChoice } from '../../../../../buildr-harness-web/src/conversation';
 
 // A catalog selection is not permission to send. Resolve routes only on the new row.
 export function chooseAssistantModel(model: Model, current?: Combo, requested?: string): Combo | undefined {
@@ -89,4 +90,73 @@ export function initialOptions(saved: Options, models: Model[], v2: boolean, rec
 export function discussionChoice({ executor, discussionEffort }: Options, temporary?: Combo): Combo | undefined {
   if (temporary) return temporary;
   return executor && discussionEffort ? { ...executor, effort: discussionEffort } : executor;
+}
+
+export function resolveTaskModelPreference(
+  executor?: ModelSelectionPreference,
+  manual?: ModelSelectionPreference,
+): { source: 'config' | 'manual'; preference: ModelSelectionPreference } | undefined {
+  if (!executor && !manual) return undefined;
+  if (executor && !manual) return { source: 'config', preference: executor };
+  if (manual && !executor) return { source: 'manual', preference: manual };
+  if (manual!.seq !== executor!.seq) {
+    return manual!.seq > executor!.seq
+      ? { source: 'manual', preference: manual! }
+      : { source: 'config', preference: executor! };
+  }
+  return manual!.updatedAt >= executor!.updatedAt
+    ? { source: 'manual', preference: manual! }
+    : { source: 'config', preference: executor! };
+}
+
+export function pickNewerModelPreference(
+  current?: ModelSelectionPreference,
+  incoming?: ModelSelectionPreference,
+): ModelSelectionPreference | undefined {
+  if (!current) return incoming;
+  if (!incoming) return current;
+  if (incoming.seq !== current.seq) return incoming.seq > current.seq ? incoming : current;
+  return incoming.updatedAt >= current.updatedAt ? incoming : current;
+}
+
+export function selectionToConversationChoice(selection: Combo, models: readonly Model[]): ConversationChoice | undefined {
+  if (!selection.connection) return undefined;
+  const matched = models.find(m => m.id === selection.model && m.identity === selection.identity);
+  if (matched) {
+    return {
+      connectionId: selection.connection,
+      model: matched.modelId,
+      modelAccountId: matched.accountId,
+      modelAccountIdentity: matched.identity,
+      ...(selection.serviceTier ? { serviceTier: selection.serviceTier } : {}),
+      ...(selection.effort ? { reasoningEffort: selection.effort } : {}),
+    };
+  }
+  const split = selection.model.indexOf('::');
+  if (split <= 0) return undefined;
+  return {
+    connectionId: selection.connection,
+    modelAccountId: selection.model.slice(0, split),
+    model: selection.model.slice(split + 2),
+    modelAccountIdentity: selection.identity,
+    ...(selection.serviceTier ? { serviceTier: selection.serviceTier } : {}),
+    ...(selection.effort ? { reasoningEffort: selection.effort } : {}),
+  };
+}
+
+export function conversationChoiceToSelection(choice: ConversationChoice, models: readonly Model[]): Combo | undefined {
+  if (!choice.connectionId || !choice.model) return undefined;
+  const accountId = choice.modelAccountId ?? `native-${choice.connectionId}`;
+  const matched = models.find(
+    m => m.accountId === accountId && m.modelId === choice.model && (!choice.modelAccountIdentity || m.identity === choice.modelAccountIdentity),
+  );
+  const identity = matched?.identity ?? choice.modelAccountIdentity;
+  if (!identity) return undefined;
+  return {
+    model: matched?.id ?? `${accountId}::${choice.model}`,
+    identity,
+    connection: choice.connectionId,
+    ...(choice.serviceTier ? { serviceTier: choice.serviceTier } : {}),
+    ...(choice.reasoningEffort ? { effort: choice.reasoningEffort } : {}),
+  };
 }

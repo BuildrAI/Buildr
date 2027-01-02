@@ -1,9 +1,9 @@
 import { resourceCurrent } from './assistant-autonomy.ts';
 import { observeQuestions } from '../domain/task-question.ts';
-import { checkBinding, runModel } from './assistant-model.ts';
+import { checkBinding, runMatchesSelection, runModel } from './assistant-model.ts';
 import { discussionTitle } from './assistant-discussion.ts';
 import { afterStop, finishCleanup, holdCleanup } from './assistant-cancel-cleanup.ts';
-import { blocksGoal, reconsider, boundCompletion } from '../domain/assistant.ts';
+import { blocksGoal, reconsider, boundCompletion, resolveTaskModelPreference } from '../domain/assistant.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ConversationView } from '@buildr-ai/buildr-harness';
 import type { Job } from './assistant-contract.ts';
@@ -747,6 +747,13 @@ export async function advance(host: Host, job: Job, review = reviewGoal) {
     const changed = (view.revision !== job.revision && !release) || (!job.openQuestions && job.requests.some(r => r.kind === 'question'));
     const previousRun = job.run;
     const direct = observe(job, view);
+    if (!job.priorRequest && !job.proposedTurn && job.binding && !runModel(view, job.binding)?.matches) {
+      const winner = resolveTaskModelPreference(store.currentExecutor(), store.taskModel(job.id));
+      if (winner && runMatchesSelection(view, winner.preference.selection)) {
+        job.selection = winner.preference.selection;
+        job.binding = undefined;
+      }
+    }
     if (!job.priorRequest) job.modelEvidence = runModel(view, job.binding);
     if (job.modelEvidence?.matches === false && !awaiting && !job.stopping) {
       if (job.phase !== 'blocked' || changed) report(store, job, '实际执行模型或账号与指定绑定不符，未确认交付。');

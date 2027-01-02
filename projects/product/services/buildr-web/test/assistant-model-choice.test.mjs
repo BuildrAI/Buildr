@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   parseOptions, mainChoice, availableEfforts, chooseAssistantModel, assistantModelIssue,
   initialOptions, withAssistant, withExecutor, discussionChoice,
+  resolveTaskModelPreference, pickNewerModelPreference, selectionToConversationChoice, conversationChoiceToSelection,
 } from '../src/features/workbench/assistant/model-choice.ts';
 import {modelRoutes} from '../../buildr-harness-web/src/lib/model-routes.ts';
 import {effortSettingOptions} from '../src/lib/model-picker.ts';
@@ -157,6 +158,44 @@ test('首配尊重服务档位，不支持的讨论强度在主动切换时恢�
     assert.equal(next.executor.effort, ids.includes('xhigh') ? 'xhigh' : undefined);
     assert.equal(discussionChoice(next).effort, ids.includes('high') ? 'high' : next.executor.effort);
   }
+});
+
+test('历史任务续办选模按更晚的一次生效，并支持与 ConversationChoice 双向无损转换', () => {
+  const catalog = ['a', 'b', 'c', 'd'].map(id => ({
+    id: `acc::${id}`,
+    modelId: id,
+    accountId: 'acc',
+    identity: 'id-1',
+    name: id,
+    chat: true,
+    executors: [{ id: 'codex', label: 'Codex' }],
+    efforts: [{ id: 'high', label: '高' }],
+  }));
+  const pick = id => ({ model: `acc::${id}`, identity: 'id-1', connection: 'codex', effort: 'high' });
+
+  assert.equal(resolveTaskModelPreference(undefined, undefined), undefined);
+  const cfgB1 = { selection: pick('b'), updatedAt: 100, seq: 1 };
+  assert.deepEqual(resolveTaskModelPreference(cfgB1, undefined)?.preference.selection, pick('b'));
+  const manualC = { selection: pick('c'), updatedAt: 100, seq: 2 };
+  assert.deepEqual(resolveTaskModelPreference(cfgB1, manualC)?.preference.selection, pick('c'));
+  const cfgB2 = { selection: pick('b'), updatedAt: 100, seq: 3 };
+  assert.deepEqual(resolveTaskModelPreference(cfgB2, manualC)?.preference.selection, pick('b'));
+  const manualD = { selection: pick('d'), updatedAt: 100, seq: 4 };
+  assert.deepEqual(resolveTaskModelPreference(cfgB2, manualD)?.preference.selection, pick('d'));
+
+  assert.equal(pickNewerModelPreference(cfgB1, cfgB2)?.seq, 3);
+  assert.equal(pickNewerModelPreference(cfgB2, cfgB1)?.seq, 3);
+
+  const convChoice = selectionToConversationChoice(pick('d'), catalog);
+  assert.deepEqual(convChoice, {
+    connectionId: 'codex',
+    model: 'd',
+    modelAccountId: 'acc',
+    modelAccountIdentity: 'id-1',
+    reasoningEffort: 'high',
+  });
+  assert.deepEqual(conversationChoiceToSelection(convChoice, catalog), pick('d'));
+  assert.deepEqual(selectionToConversationChoice(pick('d'), []), convChoice);
 });
 
 

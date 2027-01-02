@@ -215,10 +215,11 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     return preferredConversationChoice(modulePreference,modelPreference,context.connections,context.modelCatalog);
   },[context.scope,chat?.childOf,modulePreference,modelPreference,context.connections,context.modelCatalog,context.connectionsReady,context.modelCatalogReady,sharedDefault,!!page]);
   const seededChoice=choices[choiceKey];
+  const managedChoice=chat?.assistantManaged&&!executionLocked(chat.run)?composition.workSurface?.taskModelPreference?.(chat):undefined;
   const defaultConnection=context.scope
     ?context.connections.find(item=>item.id===lastParticipant?.connectionId)||context.connections.find(item=>item.status==='ready')||context.connections[0]
     :context.connections.find(item=>item.id===newConversationChoice?.connectionId)||context.connections.find(item=>item.status==='ready')||context.connections[0];
-  const rawChoice=seededChoice||(context.scope&&(!chat?.childOf||lastParticipant)?{connectionId:lastParticipant?.connectionId||defaultConnection?.id||'',model:chat?.run?.model??lastParticipant?.model,modelAccountId:chat?.run?.modelAccountId??lastParticipant?.modelAccountId,modelAccountIdentity:chat?.run?.modelAccountIdentity,serviceTier:chat?.run?.serviceTier,reasoningEffort:chat?.run?.reasoningEffort}:newConversationChoice)||{connectionId:defaultConnection?.id||''};
+  const rawChoice=managedChoice?.choice||seededChoice||(context.scope&&(!chat?.childOf||lastParticipant)?{connectionId:lastParticipant?.connectionId||defaultConnection?.id||'',model:chat?.run?.model??lastParticipant?.model,modelAccountId:chat?.run?.modelAccountId??lastParticipant?.modelAccountId,modelAccountIdentity:chat?.run?.modelAccountIdentity,serviceTier:chat?.run?.serviceTier,reasoningEffort:chat?.run?.reasoningEffort}:newConversationChoice)||{connectionId:defaultConnection?.id||''};
   const connection=context.connections.find(item=>item.id===rawChoice.connectionId);
   const choice=validConversationChoice(rawChoice,connection,context.modelCatalog);
   const openModelManagement=()=>{
@@ -363,6 +364,7 @@ export function ConversationPanel({development=false,workspaces,defaultWorkspace
     setChoices(previous=>!remember&&!previous[choiceKey]?previous:{...previous,[choiceKey]:resolved});
     if(remember){
       if(chat?.run)setHandoffSelections(previous=>({...previous,[choiceKey]:chat.run!.id}));
+      if(chat?.assistantManaged&&composition.workSurface?.selectTaskModel&&resolved.model)void composition.workSurface.selectTaskModel(chat,resolved);
       setModulePreference(current=>{const next=rememberConversationAgent(current,resolved.connectionId);writeConversationModulePreference(next);return next;});
       const nextModel=modelPreferenceFromChoice(resolved);writeConversationModelPreference(nextModel);setModelPreference(readConversationModelPreference());
     }

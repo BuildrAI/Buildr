@@ -1,4 +1,5 @@
 import {Component, createContext, useContext, type ReactNode} from 'react';
+import type {ConversationChoice} from '../features/agent-conversations/conversation-options';
 import type {ConversationView} from '../features/agent-conversations/types';
 
 export type HarnessThreePaneHost = {
@@ -55,6 +56,12 @@ export type HarnessConversationHost = {
     resolveTurn?(conversation: ConversationView, input: {text:string; model:string; account:string; identity:string;
       connection:string; tier?:string; effort?:string}): Promise<undefined | {model:string; modelAccountId:string;
         modelAccountIdentity:string; connectionId:string; serviceTier?:string; reasoningEffort?:string}>;
+    /** Effective next-turn model choice for a managed historical task (latest of config vs manual). */
+    taskModelPreference?(conversation: ConversationView): {
+      choice: ConversationChoice; source: 'config' | 'manual'; seq: number; updatedAt: number;
+    } | undefined;
+    /** Persist an explicit task-local manual model selection for a managed historical task. */
+    selectTaskModel?(conversation: ConversationView, choice: ConversationChoice): Promise<void> | void;
     separate(workspaceId: string, conversationId: string): boolean;
     /** A managed thread may supply its own navigation instead of the ordinary title. */
     thread?: { workspaceId: string; conversationId: string; primaryWidth?: number; heading?: ReactNode };
