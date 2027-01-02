@@ -345,7 +345,7 @@ export async function generate(
     }, resident ? {
       account: JSON.stringify([model.accountId, model.accountIdentity]),
       selection: JSON.stringify([route.connection, model.modelId, pick.serviceTier ?? model.defaultServiceTier, reasoningEffort]),
-    } : undefined);
+    } : undefined, recovery && !thread?.append ? thread?.consumed?.[0]?.seq : undefined);
   };
   const text = await requestGeneration(port, {
     ...(port.instance && route.mode === 'restricted'

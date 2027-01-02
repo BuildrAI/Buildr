@@ -3830,3 +3830,32 @@ test('发布核查的限流仅重试生成，成功等待后无新证据不再�
   assert.equal(calls,2);
   assert.equal(f.store.get(r.job.id).run,r.view.run.id);
 });
+
+test('恢复窗口随各自已完成的前台输入滚动，后台、过期和失败回调都不消费主聊', async () => {
+  const {assistantWindows,publicHistory}=await import('../../src/modules/workbench/application/assistant-window.ts');
+  const windows=assistantWindows();
+  const rows=Array.from({length:13},(_,seq)=>({
+    seq,at:seq,id:String(seq),role:seq%2 ? 'user' as const : 'assistant' as const,
+    text:seq%2 ? '只核查，不部署 '+seq : '长报告'.repeat(2000)+seq,
+  }));
+  const read=(role:'answer'|'decision',before:number)=>publicHistory(windows,role,
+    {history:(cursor,after)=>rows.slice(Math.max(1,after),cursor).reverse()},[],[],before,200000).map(row=>row.id);
+  const usage={native:{thread:'a',opened:true,compacted:false,afterCompaction:false}};
+  assert.deepEqual(read('answer',1),[]);
+  assert.deepEqual(read('decision',1),[]);
+  const pending=['1','2','3','4','5','6'];
+  assert.deepEqual(read('answer',7),pending);
+  windows.record('answer',usage); // background receipt
+  windows.record('answer',usage,undefined,1); // older completion
+  assert.deepEqual(read('answer',7),pending);
+  windows.record('answer',{failure:'unconfirmed'},undefined,7);
+  assert.deepEqual(read('answer',7),pending);
+  windows.record('answer',usage,undefined,7);
+  assert.deepEqual(read('answer',9),['7','8']);
+  assert.deepEqual(read('decision',9),[...pending,'7','8']);
+  windows.record('decision',{native:{...usage.native,thread:'d',compacted:true}},undefined,9);
+  assert.deepEqual(read('decision',11),['9','10']);
+  assert.deepEqual(read('answer',11),['7','8','9','10']);
+  windows.clear();
+  assert.deepEqual(read('answer',13),['11','12']);
+});

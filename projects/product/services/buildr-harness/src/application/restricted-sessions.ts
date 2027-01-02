@@ -4,7 +4,7 @@ import type { ModelAccess } from '../model-access/application.ts';
 import type { AgentRuntime, RestrictedTurn } from '../contracts.ts';
 import { AgentServiceError } from '../domain/agent-state.ts';
 
-type Binding = { slot?: string; runtime: AgentRuntime; identity: string; model: string; routes: Set<string>; credential: string; selection?: string; run?: string };
+type Binding = { slot?: string; runtime: AgentRuntime; identity: string; model: string; credential: string; selection?: string; run?: string };
 export function restrictedSessions(models: ModelAccess, connections: ConnectionApplication) {
   // A diagnostic epoch for this in-memory registry, never a cache key or credential.
   const owner = randomUUID().slice(0,8);
@@ -48,7 +48,7 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
         // Affinity never identifies an executable context; the lease still
         // belongs to the exact visibility partition and account above.
         ...(affinity && /^[a-f0-9]{32}$/.test(affinity) ? {promptCacheKey:affinity} : {}),
-        textOnly: true, turnModel:turn.turnModel, leaseConfiguration:turn.leaseConfiguration,
+        textOnly: true, leaseConfiguration:turn.leaseConfiguration,
       }, turn.timings, record);
       if (slot) for (const [other, binding] of sessions) {
         if (binding.slot === slot && other !== key) {
@@ -58,24 +58,23 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
       }
       let session = sessions.get(key);
       const credential = createHash('sha256').update(lease.apiKey ?? '').digest('hex');
-      if (session && (session.identity !== lease.identity || session.credential !== credential || !session.routes.has(lease.model))) {
+      if (session && (session.identity !== lease.identity || session.credential !== credential || session.model !== lease.model)) {
         reason = 'configuration';
-        // A rotated key or a new capability may require a fresh native
+        // A rotated key may require a fresh native
         // catalog without revoking the lease just issued for this turn.
         await release(key, session, lease.identity);
         session = undefined;
       }
       if (!session) {
         try {
-          const catalog = [{...lease.offering,id:lease.model}, ...(lease.turnCatalog ?? []).filter(m=>m.id !== lease.model)];
           const runtime = await connections.runtime(connection, {
             identity: lease.identity,
             restrictedGeneration: true,
             baseUrl: lease.baseUrl,
             apiKey: lease.apiKey,
-            models: catalog.map(m=>({...m, tools:false, vision:!!m.images, isDefault:m.id===lease.model})),
+            models: [{ ...lease.offering, id: lease.model, tools: false, vision: !!lease.offering.images, isDefault: true }],
           });
-          session = { slot, runtime, credential, routes:new Set(catalog.map(m=>m.id)), identity: lease.identity, model: lease.model };
+          session = { slot, runtime, credential, identity: lease.identity, model: lease.model };
           sessions.set(key, session);
         } catch (error) {
           models.leases.release(lease.identity);
@@ -83,7 +82,6 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
         }
       }
       if (turn.timings) turn.timings.runtimeMs = Math.round(performance.now() - started);
-      session.model = lease.model;
       session.selection = selection;
       session.run = run;
       if (!session.runtime.restrictedTurn) throw Error('agent_session_unsupported');

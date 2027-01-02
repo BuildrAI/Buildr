@@ -167,7 +167,7 @@ export function assistantWindows(history?: {
     result(role: Role, compact: boolean) {
       emit({ kind: 'window', role, reason: compact ? 'budget' : 'refill', compact });
     },
-    record(role: Role, { goal,task,run,attempt,evidenceKey,model, tier, mode, native, lookup, image, failure, sessionCache, sessionWindow, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage, identity?: Identity) {
+    record(role: Role, { goal,task,run,attempt,evidenceKey,model, tier, mode, native, lookup, image, failure, sessionCache, sessionWindow, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage, identity?: Identity, publishedBefore?: number) {
       const recordedAt=Date.now();
       let priorAt:number|undefined, priorUsed:number|undefined;
       let opening: Usage['opening'];
@@ -197,10 +197,12 @@ export function assistantWindows(history?: {
         if (ms !== undefined && Number.isSafeInteger(ms) && ms >= 0) measured[key] = ms;
       }
       const through = windows.get(role)?.through;
-      if (through && (native?.compacted || failure)) {
-        recoveryFrom.set(role, through);
-        windows.delete(role);
+      // A receipt, lookup or another role's completion does not acknowledge
+      // public chat. Never advance past a newer window built while we waited.
+      if (native?.thread && !failure && through !== undefined && through === publishedBefore) {
+        recoveryFrom.set(role, through + 1);
       }
+      if (native?.compacted || failure) windows.delete(role);
       // Only the immediately preceding call may supply the denominator.
       // A missing observation in this process must never revive an older one.
       if (!inputs.has(role) && native?.thread && !native.opened && !failure) {
@@ -244,7 +246,7 @@ export function assistantWindows(history?: {
     ): ReturnType<typeof messageFacts>[] {
       if (published) liveFrom = Math.min(liveFrom ?? before, before);
       let recoveryBytes = 12 * 1024;
-      let recoveredExchange = false;
+      let recoveredExchange = false, reachedHistoryLimit = false;
       const previous = windows.get(role);
       const prior = previous?.identity === identity && previous.through <= before ? previous : undefined;
       const after = prior?.through ?? 0;
@@ -254,10 +256,13 @@ export function assistantWindows(history?: {
         cursor = before,
         overflow = false;
       const add = (row: Row) => {
-        // Bound pre-session material only. Always include the preceding
-        // exchange, even if a single published report exceeds the allowance.
+        // Keep unconsumed messages and at least the last complete exchange.
+        // Older background has a rolling budget even on a long-lived host.
         if (published && row.seq < (recoveryFrom.get(role) ?? liveFrom!)) {
-          if (recoveredExchange && row.size > recoveryBytes) return false;
+          if (recoveredExchange && row.size > recoveryBytes) {
+            reachedHistoryLimit = true;
+            return false;
+          }
           recoveryBytes -= row.size;
           if (row.message.role === 'user') recoveredExchange = true;
         }
@@ -282,7 +287,7 @@ export function assistantWindows(history?: {
         if (page.length < 100) break;
         cursor = page.at(-1)!.seq!;
       }
-      if (!overflow && prior) for (const row of prior.rows) if (!add(row)) break;
+      if (!overflow && !reachedHistoryLimit && prior) for (const row of prior.rows) if (!add(row)) break;
       // An exceptionally large input must not permanently evict the entire history.
       if (prior?.limited && !overflow && space > reserve * 2) {
         windows.delete(role);

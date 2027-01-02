@@ -6,7 +6,6 @@ import { nativeBinding, resolveProvenanceForIdentity, sameVolumeProvenance, type
 export type ExecutorGateway = ModelGatewayConfiguration;
 
 export interface GatewayValidationContext {
-  restrictedTurnModel?: boolean;
   executorId: string;
   nativeBinding?: 'gateway-lease' | 'account-identity';
 }
@@ -30,9 +29,9 @@ export function checkedGateway(gateway?: ExecutorGateway, context?: GatewayValid
     !url.port ||
     !gateway.identity ||
     !gateway.apiKey ||
-    !gateway.models.length || gateway.models.some(model=>!model.id) ||
-    (gateway.models.length !== 1 && !(gateway.restrictedGeneration && context?.restrictedTurnModel)) ||
-    (gateway.restrictedGeneration && (gateway.nativeModel || gateway.models.some(model=>model.tools !== false)))
+    gateway.models.length !== 1 ||
+    (gateway.restrictedGeneration && (gateway.nativeModel || gateway.models[0].tools !== false)) ||
+    !gateway.models[0].id
   ) {
     throw new Error('agent_gateway_lease_invalid');
   }

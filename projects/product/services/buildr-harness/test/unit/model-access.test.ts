@@ -286,28 +286,3 @@ test('取消 429 诊断读取立即释放未结束的响应体，不触发重试
   await assert.rejects(pending,{name:'AbortError'});
   assert.equal(cancelled,true);
 });
-
-test('受限网关按轮更换唯一许可的模型，其他会话、普通租约和停用模型不共享权限', async t=>{
-  const root=await mkdtemp(join(tmpdir(),'buildr-turn-model-'));
-  const {createCodexExecutor}=await import('../../src/executors/codex/index.ts');
-  const access=createModelAccess({root,executors:[createCodexExecutor().descriptor],
-    providers:[createCustomModelProvider({fetch:async()=>Response.json({data:[]})})]});
-  t.after(async()=>{await access.close();await rm(root,{recursive:true,force:true});});
-  const models=['one','two','disabled'].map((id,i)=>({id,label:id,contextWindow:32000*(i+1)}));
-  const account=await access.accounts.add({provider:'custom',custom:{label:'test',baseUrl:'https://gateway.example.com/v1',protocol:'responses',useApiKey:false,models}});
-  const current=await access.accounts.preferences(account.id,{expectedRevision:account.revision,models:models.slice(0,2).map(({id})=>({id,enabled:true}))});
-  const lease=(modelId:string,conversationId='restricted:answer',turnModel=true)=>access.leases.create({
-    modelId,accountId:account.id,agentId:'codex',expectedIdentity:current.identity,conversationId,turnModel,textOnly:true,runId:crypto.randomUUID()});
-  const a=await lease('one'), b=await lease('two');
-  assert.equal(a.apiKey,b.apiKey);
-  assert.notEqual(a.model,b.model);
-  assert.deepEqual(a.turnCatalog?.map(m=>m.id),[a.model,b.model]);
-  assert.equal(b.offering.contextWindow,64000);
-  const stale=await fetch(a.baseUrl+'/responses',{method:'POST',headers:{authorization:'Bearer '+a.apiKey,'Content-Type':'application/json'},body:JSON.stringify({model:a.model,input:'test'})});
-  assert.equal(stale.status,403);
-  await stale.text();
-  await assert.rejects(lease('disabled'),{code:'model_disabled'});
-  assert.equal((await lease('one')).model,a.model);
-  assert.notEqual((await lease('one','restricted:decision')).identity,a.identity);
-  assert.notEqual((await lease('one','chat',false)).identity,(await lease('two','chat',false)).identity);
-});

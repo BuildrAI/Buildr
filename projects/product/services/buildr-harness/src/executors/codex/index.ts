@@ -135,7 +135,6 @@ export function createCodexExecutor(): AgentExecutor {
       },
       runtimeTraits: {
         restrictedTurnSettings: true,
-        restrictedTurnModel: true,
         nativeArchive: true,
         sharedNativeHome: true,
         transientAccountProbe: true,
@@ -165,7 +164,7 @@ class CodexRuntime implements AgentRuntime {
   private constructor(bindingIdentity: string, rpc: NativeRpc, titleDirectory: string) { this.bindingIdentity = bindingIdentity; this.rpc = rpc; this.titleDirectory = titleDirectory; rpc.onMessage(message => this.message(message)); }
   static async open(options: ExecutorOpenOptions): Promise<CodexRuntime> {
     options.signal?.throwIfAborted();
-    const gateway = checkedGateway(options.gateway, { executorId: 'codex', restrictedTurnModel: true });
+    const gateway = checkedGateway(options.gateway, { executorId: 'codex' });
     const { home, temporary } = nativeHome(options.configRoot);
     const config = join(options.nativeAccountConfigRoot ?? options.configRoot, 'codex-home');
     const env = accountEnvironment(options.environment, home, temporary, { CODEX_HOME: config, ...(gateway ? { BUILDR_MODEL_GATEWAY_KEY: gateway.apiKey, NO_PROXY: '127.0.0.1,localhost,::1', no_proxy: '127.0.0.1,localhost,::1' } : {}) }, options.cacheRoot);
@@ -180,7 +179,7 @@ class CodexRuntime implements AgentRuntime {
       const model = gatewayModel(gateway);
       const catalog = join(options.configRoot, 'buildr-model-catalog.json');
       await writeFile(catalog, JSON.stringify(codexGatewayCatalog(gateway)), { mode: 0o600 });
-      const values = { web_search: 'disabled', model_provider: 'buildr-models', model: model.id, review_model: model.id, model_catalog_json: catalog, 'model_providers.buildr-models.name': 'Buildr', 'model_providers.buildr-models.base_url': gateway.baseUrl.replace(/\/$/, ''), 'model_providers.buildr-models.env_key': 'BUILDR_MODEL_GATEWAY_KEY', 'model_providers.buildr-models.wire_api': 'responses', 'model_providers.buildr-models.requires_openai_auth': false, 'model_providers.buildr-models.supports_websockets': false, ...(!gateway.restrictedGeneration && model.contextWindow ? { model_context_window: model.contextWindow } : {}) };
+      const values = { web_search: 'disabled', model_provider: 'buildr-models', model: model.id, review_model: model.id, model_catalog_json: catalog, 'model_providers.buildr-models.name': 'Buildr', 'model_providers.buildr-models.base_url': gateway.baseUrl.replace(/\/$/, ''), 'model_providers.buildr-models.env_key': 'BUILDR_MODEL_GATEWAY_KEY', 'model_providers.buildr-models.wire_api': 'responses', 'model_providers.buildr-models.requires_openai_auth': false, 'model_providers.buildr-models.supports_websockets': false, ...(model.contextWindow ? { model_context_window: model.contextWindow } : {}) };
       for (const [key, value] of Object.entries(values)) overrides.push('-c', `${key}=${JSON.stringify(value)}`);
     }
     // A restricted lease authenticates at the gateway. Do not load the
@@ -436,12 +435,12 @@ class CodexRuntime implements AgentRuntime {
   }
   private restricted?: ReturnType<typeof restrictedThreads>;
   async restrictedTurn(input: import('../../contracts.ts').RestrictedTurn) {
-    if (!this.gateway?.restrictedGeneration || gatewayModel(this.gateway, input.model).tools !== false)
+    if (!this.gateway?.restrictedGeneration || gatewayModel(this.gateway).id !== input.model || gatewayModel(this.gateway).tools !== false)
       throw Error('agent_session_account_changed');
     const directory = join(this.titleDirectory, 'restricted');
     await privateDirectories(directory);
     this.restricted ??= restrictedThreads(this.rpc, directory, this.auxiliary);
-    return this.restricted.generate({...input, effort:codexEffort(input.effort ?? gatewayModel(this.gateway, input.model).defaultReasoningEffort), tier:undefined});
+    return this.restricted.generate({...input, effort:codexEffort(input.effort), tier:undefined});
   }
   async generateTitle(input: ExecutorTitleInput): Promise<string | undefined> {
     this.reference(input.contextRef, input.cwd);

@@ -14,7 +14,7 @@ const policy = { type: 'readOnly', networkAccess: false };
 /** Ephemeral native threads survive turns but cannot be resumed as work threads. */
 export function restrictedThreads(rpc: Transport, directory: string, auxiliary: Set<string>) {
   const sessions = new Map<string, Session>();
-  // The resident key already separates assistant, role, connection and account.
+  // The resident key already separates assistant, role, provider and model.
   // Goal/receipt identity belongs to turnSnapshot, never thread allocation.
   const failures = new Map<string, Reason>();
   const opening = new Set<string>();
