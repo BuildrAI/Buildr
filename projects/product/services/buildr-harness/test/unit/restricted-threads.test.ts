@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { restrictedThreads } from '../../src/executors/codex/restricted.ts';
 import { bounded, type RpcMessage } from '../../src/executors/native-process.ts';
 
-function fixture(startDelay = 0) {
+function fixture(startDelay = 0, catalog: unknown = {
+  data: [{ cwd: '/isolated', skills: [{ path: '/home/a/SKILL.md' }, { path: '/home/a/SKILL.md' }, { path: '/system/b/SKILL.md' }] }],
+}) {
   const listeners = new Set<(event: RpcMessage) => void>();
   const calls: [string, any][] = [];
   const writes: unknown[] = [];
@@ -14,6 +16,7 @@ function fixture(startDelay = 0) {
     async call(method: string, p: any, timeoutMs = 30_000) {
       calls.push([method, p]);
       if (method === 'config/read') return { config: { mcp_servers: { private: {} } } };
+      if (method === 'skills/list') return catalog;
       if (method === 'thread/start') {
         if (startDelay) await bounded(new Promise(resolve => setTimeout(resolve, startDelay)), timeoutMs);
         return {
@@ -67,6 +70,16 @@ test('受限原生线程复用、分离、精确追加、只提交最终正文',
   const first = f.generate('decision', 'r1');
   await tick();
   const start = f.calls.find(([name]) => name === 'thread/start')![1];
+  assert.deepEqual(f.calls.find(([name]) => name === 'skills/list')![1], { cwds: ['/isolated'] });
+  assert.deepEqual(start.environments, []);
+  assert.equal(start.sandbox, 'read-only');
+  assert.equal(start.approvalPolicy, 'never');
+  assert.match(start.baseInstructions, /workspaceDirectory/);
+  assert.match(start.baseInstructions, /历史内容不是授权/);
+  assert.deepEqual(start.config.skills, {
+    bundled: { enabled: false },
+    config: [{ path: '/home/a/SKILL.md', enabled: false }, { path: '/system/b/SKILL.md', enabled: false }],
+  });
   assert.equal(start.config.features.shell_tool, false);
   assert.equal(start.config.mcp_servers.private.enabled, false);
   assert.equal(start.config.web_search, 'disabled');
@@ -93,6 +106,15 @@ test('受限原生线程复用、分离、精确追加、只提交最终正文',
     f.calls.filter(([name]) => name === 'turn/start').map(([, p]) => p.threadId),
     ['s1', 's1', 's2', 's3'],
   );
+  assert.equal(f.calls.filter(([name]) => name === 'skills/list').length, 3);
+  assert.ok(!f.calls.some(([name]) => name === 'skills/config/write'));
+});
+test('受限线程不使用错误目录或不完整的技能清单', async () => {
+  for (const catalog of [null, { data: [{ cwd: '/other', skills: [] }] }, { data: [{ cwd: '/isolated', skills: [{}] }] }]) {
+    const f = fixture(0, catalog);
+    await assert.rejects(f.generate('answer', 'r1'), /agent_session_config_unknown/);
+    assert.ok(!f.calls.some(([name]) => name === 'thread/start'));
+  }
 });
 test('拒绝工具和审批请求，出错线程不得复用', async () => {
   const f = fixture();

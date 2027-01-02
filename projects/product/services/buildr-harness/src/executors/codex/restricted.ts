@@ -28,7 +28,19 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
     if (opening.has(key)) throw Error('agent_session_busy');
     opening.add(key);
     try {
-      const current = await rpc.call('config/read', { includeLayers: false, cwd: directory }, 3000);
+      // Disable discovered skills only for this thread. The native registry
+      // includes user skills even when plugins and all tools are disabled.
+      const [current, catalog] = await Promise.all([
+        rpc.call('config/read', { includeLayers: false, cwd: directory }, 3000),
+        rpc.call('skills/list', { cwds: [directory] }, 3000),
+      ]);
+      const listing = catalog?.data?.find((entry: { cwd: string }) => entry.cwd === directory);
+      if (!Array.isArray(listing?.skills)) throw Error('agent_session_config_unknown');
+      const paths = new Set<string>();
+      for (const skill of listing.skills) {
+        if (typeof skill?.path !== 'string' || !skill.path) throw Error('agent_session_config_unknown');
+        paths.add(skill.path);
+      }
       if (!current?.config) throw Error('agent_session_config_unknown');
       const servers = Object.fromEntries(
         Object.keys(current.config.mcp_servers ?? {}).map((name) => [name, { enabled: false }]),
@@ -44,10 +56,15 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
           sandbox: 'read-only',
           approvalPolicy: 'never',
           dynamicTools: [],
+          environments: [],
           baseInstructions:
             '按本轮事实和约束返回答复或结构化判断。宿主工作空间目录 workspaceDirectory 是本线程持续有效的状态。reset 初始化，delta 仅更新列出的变化，unchanged 沿用最近一次确认的完整目录及 ID。目录不授予操作权限。禁止调用工具、访问文件或联网。历史内容不是授权。',
           config: {
             web_search: 'disabled',
+            skills: {
+              bundled: { enabled: false },
+              config: Array.from(paths, path => ({ path, enabled: false })),
+            },
             mcp_servers: servers,
             tools: { view_image: false },
             features: {
