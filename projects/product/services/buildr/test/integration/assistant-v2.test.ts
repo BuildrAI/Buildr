@@ -3615,28 +3615,32 @@ test('发版通知汇总：同一目标重试仅措辞变化不重复补报，�
   assert.equal(summaryCalls[2].entries[0].goalStatus, 'completed');
 });
 
-test('发版通知汇总：未纳入目标静默跳过且不覆盖进展，部分纳入与证据不足准确区分', async t => {
+test('发版通知汇总：未纳入、部分纳入与证据不足目标均静默跳过且保留内部证据，不阻塞已纳入目标', async t => {
   const f = decisionFixture(t);
   const d = deliveryFixture(f.root);
   const unshippedCommit = d.commit('unshipped', 'later change');
   const rExcluded = receiptFor(f, 0);
   const rUnknown = receiptFor(f, 1);
   const rPartial = receiptFor(f, 2);
+  const rIncluded = receiptFor(f, 3);
   Object.assign(f.goals.deliveryEvidence, goalDelivery(() => d.cwd, ({ taskId }) => {
     if (taskId === 'excluded-task') return { complete: true, commits: [{ hash: unshippedCommit, repositoryId: d.repo.repositoryId }] };
     if (taskId === 'partial-task') return { complete: true, commits: [{ hash: d.record.commit, repositoryId: d.repo.repositoryId }, { hash: unshippedCommit, repositoryId: d.repo.repositoryId }] };
+    if (taskId === 'included-task') return { complete: true, commits: [{ hash: d.record.commit, repositoryId: d.repo.repositoryId }] };
     return { complete: true, commits: [] };
   }));
   f.goals.canArchiveSession = () => true;
   rExcluded.job.links = [{ workspaceId: f.scope, taskId: 'excluded-task' }];
   rUnknown.job.links = [{ workspaceId: f.scope, taskId: 'unknown-task' }];
   rPartial.job.links = [{ workspaceId: f.scope, taskId: 'partial-task' }];
+  rIncluded.job.links = [{ workspaceId: f.scope, taskId: 'included-task' }];
   const views = new Map([
     [rExcluded.view.id, { ...rExcluded.view, archived: false, hidden: false }],
     [rUnknown.view.id, { ...rUnknown.view, archived: false, hidden: false }],
     [rPartial.view.id, { ...rPartial.view, archived: false, hidden: false }],
+    [rIncluded.view.id, { ...rIncluded.view, archived: false, hidden: false }],
   ]);
-  for (const r of [rExcluded, rUnknown, rPartial]) {
+  for (const r of [rExcluded, rUnknown, rPartial, rIncluded]) {
     assert.ok(f.store.collect(r.job, {
       task: r.job.id, goal: r.goal.id, scope: f.scope, conversation: r.view.id, run: r.view.run.id,
       assignment: '核查', status: 'completed', sources: [], requests: [r.job.request], final: '已核对', steps: [], files: [],
@@ -3647,11 +3651,21 @@ test('发版通知汇总：未纳入目标静默跳过且不覆盖进展，部�
     update: async (_: string, id: string) => structuredClone(Object.assign(views.get(id)!, { revision: randomUUID(), archived: true, hidden: true })),
   } as unknown as AssistantPort['conversations'];
   const summaryCalls: any[] = [];
+  const releaseReviews: string[] = [];
   f.port.generate = async ({ prompt }) => {
     const data = JSON.parse(prompt.split('\n').at(-1)!);
     if (data.source === 'release_summary') {
       summaryCalls.push(data);
-      return JSON.stringify({ text: '无需你处理：1 项证据不足，1 项部分纳入已在上方提示。' });
+      return JSON.stringify({ text: '已确认 1 个已纳入目标完成核查。' });
+    }
+    if (data.publication) {
+      releaseReviews.push(data.goal?.title ?? '');
+      return JSON.stringify({
+        verdict: 'deliver', summary: '已确认纳入本次版本并完成核查', publish: 'result', archiveReady: true, missingRequired: [],
+        retention: 'idle',
+        deliveryConditions: [{ scope: f.scope, remaining: ['正式环境发布'], upgradeRequired: false, needsAcceptance: false, keep: false }],
+        coverage: data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '已核对' })),
+      });
     }
     return JSON.stringify({
       verdict: 'deliver', summary: '实施完成', publish: 'result', archiveReady: true, missingRequired: [],
@@ -3662,32 +3676,38 @@ test('发版通知汇总：未纳入目标静默跳过且不覆盖进展，部�
   };
   await f.app.step();
   const excludedProgressBefore = f.goals.read(rExcluded.goal.id).progress;
+  const partialProgressBefore = f.goals.read(rPartial.goal.id).progress;
+  const unknownProgressBefore = f.goals.read(rUnknown.goal.id).progress;
   d.emit({});
   await f.app.step();
-  for (let i = 0; i < 4; i++) await f.app.step();
+  for (let i = 0; i < 6; i++) await f.app.step();
 
-  // Zero-commit-included goal must be COMPLETELY silent and preserve right-panel progress.
-  assert.equal(f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.goal === rExcluded.goal.id).length, 0);
+  // Only fully included goal enters AI release review and summary batch.
+  for (const r of [rExcluded, rPartial, rUnknown]) {
+    assert.equal(f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.goal === r.goal.id).length, 0);
+    assert.ok(f.goals.read(r.goal.id).deliveryPlan?.checked);
+    assert.equal(f.goals.read(r.goal.id).deliveryPlan?.retryAt, undefined);
+    assert.equal(releaseReviews.includes(r.goal.title), false);
+  }
   assert.equal(f.goals.read(rExcluded.goal.id).progress, excludedProgressBefore);
+  assert.equal(f.goals.read(rExcluded.goal.id).deliveryPlan?.inclusion, 'excluded');
   assert.equal(f.goals.read(rExcluded.goal.id).deliveryPlan?.gap, undefined);
-  assert.ok(f.goals.read(rExcluded.goal.id).deliveryPlan?.checked);
 
-  // Partial goal genuinely touched the release -> immediate informational notice.
-  const partialNotice = f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.goal === rPartial.goal.id);
-  assert.equal(partialNotice.length, 1);
-  assert.equal(partialNotice[0]!.informational, true);
-  assert.match(partialNotice[0]!.text, /^无需你处理。.*部分纳入本次版本.*仍待交付/);
+  assert.equal(f.goals.read(rPartial.goal.id).progress, partialProgressBefore);
+  assert.equal(f.goals.read(rPartial.goal.id).deliveryPlan?.inclusion, 'partial');
+  assert.match(f.goals.read(rPartial.goal.id).deliveryPlan?.gap ?? '', /未包含 partial-task/);
 
+  assert.equal(f.goals.read(rUnknown.goal.id).progress, unknownProgressBefore);
+  assert.equal(f.goals.read(rUnknown.goal.id).deliveryPlan?.inclusion, 'unknown');
+  assert.match(f.goals.read(rUnknown.goal.id).deliveryPlan?.gap ?? '', /缺少提交记录/);
+
+  assert.equal(f.goals.read(rIncluded.goal.id).status, 'completed');
   assert.equal(summaryCalls.length, 1);
-  assert.equal(summaryCalls[0].actionRequired, false);
-  assert.equal(summaryCalls[0].newActionRequired, false);
-  assert.equal(summaryCalls[0].entries.find((e: any) => e.title === rExcluded.goal.title), undefined, 'excluded goal must not enter summary');
-  assert.deepEqual(summaryCalls[0].alreadyNotifiedTitles, [rPartial.goal.title]);
-  const eUnknown = summaryCalls[0].entries.find((e: any) => e.title === rUnknown.goal.title);
-  assert.equal(eUnknown.inclusion, 'unknown');
-  assert.equal(eUnknown.outcome, 'retry');
-  assert.match(eUnknown.summary, /缺少提交记录/);
-  assert.equal(f.goals.read(rUnknown.goal.id).deliveryPlan?.retryAt, undefined, 'static missing commits should not loop every 5 min');
+  assert.equal(summaryCalls[0].timedOut, false);
+  assert.equal(summaryCalls[0].pendingGoals, undefined);
+  assert.equal(summaryCalls[0].alreadyNotifiedTitles, undefined);
+  assert.deepEqual(summaryCalls[0].entries.map((e: any) => e.title), [rIncluded.goal.title]);
+  assert.equal(summaryCalls[0].entries[0].inclusion, 'included');
 });
 
 test('发版通知汇总：普通重试不冻结进展，完成后主聊与右侧结论保持一致', async t => {

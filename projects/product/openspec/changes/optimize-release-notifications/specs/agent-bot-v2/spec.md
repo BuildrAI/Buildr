@@ -19,9 +19,9 @@
 - **WHEN** 自动发布核查结论需要用户决定或本人验收，或用户主动发起单目标交付核查
 - **THEN** 系统立即向主聊反馈，不等待同批其他目标完成；单目标仅需即时反馈且无其他目标或会话异常时，不重复生成第二条汇报
 
-#### Scenario: 区分待交付目标的纳入状态、卡点与处理建议
-- **WHEN** 发版后主聊生成统一汇总或即时反馈，且存在仍待交付或待处理目标
-- **THEN** 系统基于客观 `release.history` 透出 `inclusion`（`included` / `partial` / `unknown`；自动发布中零提交纳入的 `excluded` 目标静默跳过，不核查、不发提示、不进汇总、不预告下次发版、不覆盖右侧进展）；汇报 MUST 明确区分「已纳入但无法完成最终核对」「部分纳入本次版本」与「尚不能确认是否纳入」，说清具体卡点且不把代码纳入等同于完成；需要用户介入时写明要做什么和从哪里操作，无需介入时直说「无需你处理」并标记 `informational: true`，前端对该类通知不叠加「请注意：」或「查看任务/查看目标」按钮；对已即时播报且无新增会话异常的条目，批次汇总 MUST 仅通过 `alreadyNotifiedTitles` 作简短不重复索引，省略冗余 `summary`/`gap`/`inclusionMissing`，不得重复播报相同结果、卡点和处理指引
+#### Scenario: 自动发版仅核查已确认纳入的目标，其余静默保留内部证据
+- **WHEN** 自动发布收到 `buildr.delivery-event/v1` 发布记录，且存在零提交纳入（`excluded`）、部分纳入（`partial`）或证据不足尚不能确认纳入（`unknown`）的待交付目标
+- **THEN** 系统基于客观 `release.history` 识别纳入关系（读取任务提交时，若严格 `Buildr-Task` 尾注无匹配，可回退识别无尾注、唯一归属于该任务已登记 OpenSpec 变更且包含非 `openspec/` 实际改动的可核实提交，不得覆盖已有尾注、共享变更或批量变更）；自动发布中仅对确认全部提交已纳入（`included`）的目标发起 AI 核查、加入自动批次、发送即时反馈与主聊汇总；`excluded`、`partial` 与 `unknown` 一律静默跳过（不发独立提示、不进汇总、不预告下次发版、不覆盖右侧进展、不阻塞或拖超时 `included` 目标），并在内部 `deliveryPlan.inclusion` 准确区分三者（`partial` 与 `unknown` 额外保留具体 `deliveryPlan.gap` 原因，`excluded` 不写入未纳入列表）；对主动核查（`deliveryCheck`）及已纳入目标中已即时播报且无新增会话异常的条目，仍保持原有即时反馈与 `alreadyNotifiedTitles` 去重规则
 
 #### Scenario: 二次复核使用发布规则和完整依据
 - **WHEN** 自动发布核查进入 `review_result` 二次复核

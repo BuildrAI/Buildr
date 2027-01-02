@@ -184,13 +184,14 @@ export async function flushReleaseNotices(
       const alreadyChecked =
         goal.deliveryPlan?.checked === publicationIdentity ||
         goal.deliveryFact?.publication?.identity === publicationIdentity;
+      const inclusion = goals.deliveryEvidence.classifyGoalPublication?.(goal, scope, publicationIdentity);
       return (
         goal.status === 'active' &&
         goal.delivery === 'ready' &&
         !goal.attention &&
         !!goal.workspaceIds?.includes(scope) &&
         !alreadyChecked &&
-        !goals.deliveryEvidence.isExcludedFromPublication?.(goal, scope, publicationIdentity)
+        (inclusion === undefined || inclusion === 'included')
       );
     } catch {
       return false;

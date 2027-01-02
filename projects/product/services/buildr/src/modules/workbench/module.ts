@@ -17,6 +17,7 @@ import { TASK_QUERY_APPLICATION, TASK_WORK_CONTEXT_APPLICATION } from '../task/m
 import { subscribeTaskVerificationRecorded } from '../task/application/task-verification-application.ts';
 import { WORKSPACE_APPLICATION, WORKSPACE_QUERY, WORKSPACE_TASK_SUPPORT } from '../workspace/module.ts';
 import { reviewSignals } from './application/review-signals.ts';
+import { findTaskChangeCommitsFromStore } from './infrastructure/task-change-commits.ts';
 import { createPreferencesApplication } from './application/preferences-application.ts';
 import { createWorkbenchApplication } from './application/workbench-application.ts';
 import { createWorkbenchHttpContribution } from './interfaces/http/workbench-http.ts';
@@ -79,6 +80,15 @@ export function createWorkbenchModule(dataRoot: () => string, verifyWebOrigin: (
       }, dataRoot, ({workspaceId,taskId}) => {
         const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);
         const read = inspectCommits(source.rootPath,taskId);
+        if (read.status==='complete' && !read.commits.length) {
+          const recovered = findTaskChangeCommitsFromStore(source.rootPath,taskId,{
+            readTask:taskQuery.readTask,
+            readProjectRegistryRecord:workspace.readProjectRegistryRecord,
+            resolveSourceRoot:workspace.resolveSourceRoot,
+            runWorkspaceSqliteRead:store.runWorkspaceSqliteRead,
+          });
+          if (recovered.length) return {complete:true,commits:recovered};
+        }
         return {complete:read.status==='complete',commits:read.commits.map(({repositoryId,hash})=>({repositoryId,hash}))};
       }, (workspaceId, taskId) => {
         const source = requires[WORKSPACE_APPLICATION].resolveRegisteredWorkspace(workspaceId);

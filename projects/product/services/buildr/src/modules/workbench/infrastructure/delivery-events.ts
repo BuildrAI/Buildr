@@ -103,7 +103,7 @@ export function deliveryRepository(root: string) {
     const commits = new Set<string>();
     for (const task of tasks) {
       if (!task.complete) throw Error(`关联任务「${task.taskId}」提交范围尚不完整`);
-      if (!task.commits.length) throw Error(`关联任务「${task.taskId}」缺少提交记录（未找到 Buildr-Task 尾注提交）`);
+      if (!task.commits.length) throw Error(`关联任务「${task.taskId}」缺少提交记录（未找到 Buildr-Task 尾注或唯一关联 OpenSpec 变更提交）`);
       for (const c of task.commits) {
         if (c.repositoryId !== repositoryId || !oid.test(c.hash)) throw Error(`关联任务「${task.taskId}」提交来源不匹配`);
         if (!git(['merge-base', '--is-ancestor', c.hash, record.commit], true))

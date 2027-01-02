@@ -880,17 +880,25 @@ export function createDevelopmentWorkbench(dataRoot: () => string, resolveFormal
   // settled whole-goal review may write these observations without sealing.
   function reviewedDelivery(id: string, revision: number, result: {
     plan?: DeliveryPlan; fact?: DeliveryFact; attention?: WorkAttention; summary: string; source?: string;
-    accepted?: boolean; silentCheck?: boolean; releaseJobs?: NonNullable<StoredWorkTask['releaseSync']>['jobs'];
+    accepted?: boolean; silentCheck?: boolean; preserveGap?: boolean;
+    releaseJobs?: NonNullable<StoredWorkTask['releaseSync']>['jobs'];
   }) {
     const current = readForUpdate(id, revision);
     if (current.status !== 'active' || (current.attention && !(result.accepted && current.attention.kind === 'acceptance')))
       throw workTaskError('目标已变化，未登记交付。',409);
     if (result.silentCheck) {
       if (!result.plan) throw workTaskError('静默核查缺少交付计划。');
+      const preserveGap = result.preserveGap ?? true;
       const nextPlan: DeliveryPlan = {
         ...current.deliveryPlan,
         ...result.plan,
-        ...(current.deliveryPlan?.gap !== undefined ? { gap: current.deliveryPlan.gap } : {}),
+        ...(preserveGap
+          ? current.deliveryPlan?.gap !== undefined
+            ? { gap: current.deliveryPlan.gap }
+            : {}
+          : result.plan.gap !== undefined
+            ? { gap: result.plan.gap }
+            : {}),
       };
       const next: StoredWorkTask = {
         ...current,

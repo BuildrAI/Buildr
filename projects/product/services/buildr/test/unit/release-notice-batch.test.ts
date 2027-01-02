@@ -16,6 +16,7 @@ import {
   type ReleaseNoticePublication,
 } from '../../src/modules/workbench/persistence/release-notice-batch.ts';
 import {
+  flushReleaseNotices,
   formatImmediateReleaseNotice,
   formatReleaseFallback,
   parseReleaseSummary,
@@ -717,4 +718,110 @@ test('发版总结解析：仅接受合法 text JSON，拒绝决策对象与多�
   assert.equal(parseReleaseSummary('{"text":"ok","extra":true}'), undefined);
   assert.equal(parseReleaseSummary('{"text":"   "}'), undefined);
   assert.equal(parseReleaseSummary('plain text'), undefined);
+});
+
+test('flushReleaseNotices：仅等待已确认 included 的目标，忽略 excluded/partial/unknown', async () => {
+  const { db, messages, append } = setupDb();
+  try {
+    const jobDone = makeJob({ id: 'jd', goal: 'goal-done', delivery: 'idle', archiveAfterDelivery: false });
+    const jobExcl = makeJob({ id: 'je', goal: 'goal-excl', delivery: 'ready' });
+    const jobPart = makeJob({ id: 'jp', goal: 'goal-part', delivery: 'ready' });
+    const jobUnkn = makeJob({ id: 'ju', goal: 'goal-unkn', delivery: 'ready' });
+    const jobIncl = makeJob({ id: 'ji', goal: 'goal-incl', delivery: 'ready' });
+    const jobs = [jobDone, jobExcl, jobPart, jobUnkn, jobIncl];
+    const inclusions: Record<string, 'included' | 'partial' | 'excluded' | 'unknown'> = {
+      'goal-excl': 'excluded',
+      'goal-part': 'partial',
+      'goal-unkn': 'unknown',
+      'goal-incl': 'included',
+    };
+    const store = {
+      claimReleaseNotice: (now: number, isPending: (g: string, s: string, p: string) => boolean, title: (g: string) => string) =>
+        claimReadyReleaseNotice(db, jobs, now, isPending, title),
+      commitReleaseNotice: (claim: any, msg: any, isPending: (g: string, s: string, p: string) => boolean) =>
+        commitReleaseNotice(db, claim, msg, append, jobs, isPending),
+      failReleaseNotice: (key: string, id: string, now: number, release: boolean) =>
+        failReleaseNotice(db, key, id, now, release),
+      currentAssistant: (s: Selection) => s,
+    };
+    const goals = {
+      read: (id: string) => ({
+        id,
+        title: id,
+        status: 'active',
+        delivery: 'ready',
+        workspaceIds: ['scope-1'],
+        deliveryPlan: undefined,
+        deliveryFact: undefined,
+      }),
+      deliveryEvidence: {
+        classifyGoalPublication: (goal: { id: string }) => inclusions[goal.id] ?? 'unknown',
+      },
+    };
+    const port = {
+      catalog: async () => ({
+        models: [{
+          id: 'm',
+          modelId: 'm',
+          accountId: 'a',
+          accountIdentity: 'id',
+          provider: 'test',
+          available: true,
+          enabled: true,
+          contextWindow: 128000,
+          generationCapabilities: { direct: true, session: false, images: false },
+          directGeneration: { supported: true, mode: 'tool-free' },
+        }],
+      }),
+      connections: { list: async () => ({ connections: [] }) },
+      generate: async ({ prompt }: { prompt: string }) => {
+        const data = JSON.parse(prompt.split('\n').at(-1)!);
+        assert.deepEqual(data.pendingGoals, ['goal-incl']);
+        return JSON.stringify({ text: '汇总：等待已纳入目标。' });
+      },
+    };
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({ goalId: 'goal-done', title: '已完成', sessionOutcome: 'archived' }),
+      jobs,
+      1000,
+    );
+    // Before timeout: waits ONLY for goal-incl.
+    assert.equal(await flushReleaseNotices(store as any, goals as any, port as any, 2000), 0);
+    // After timeout: pendingGoals lists ONLY goal-incl (never excluded/partial/unknown).
+    assert.equal(await flushReleaseNotices(store as any, goals as any, port as any, 1000 + RELEASE_NOTICE_TIMEOUT_MS), 1);
+    assert.equal(messages.length, 1);
+
+    // Without goal-incl, settles immediately (timedOut: false) with no pendingGoals.
+    const jobsNoIncl = [jobDone, jobExcl, jobPart, jobUnkn];
+    const storeNoIncl = {
+      ...store,
+      claimReleaseNotice: (now: number, isPending: (g: string, s: string, p: string) => boolean, title: (g: string) => string) =>
+        claimReadyReleaseNotice(db, jobsNoIncl, now, isPending, title),
+      commitReleaseNotice: (claim: any, msg: any, isPending: (g: string, s: string, p: string) => boolean) =>
+        commitReleaseNotice(db, claim, msg, append, jobsNoIncl, isPending),
+    };
+    const portNoIncl = {
+      catalog: port.catalog,
+      connections: port.connections,
+      generate: async ({ prompt }: { prompt: string }) => {
+        const data = JSON.parse(prompt.split('\n').at(-1)!);
+        assert.equal(data.timedOut, false);
+        assert.equal(data.pendingGoals, undefined);
+        return JSON.stringify({ text: '汇总：全部已纳入目标已核查完成。' });
+      },
+    };
+    recordReleaseNotice(
+      db,
+      { ...publication, identity: 'pub-hash-2' },
+      makeEntry({ goalId: 'goal-done', title: '已完成', sessionOutcome: 'archived' }),
+      jobsNoIncl,
+      2000 + RELEASE_NOTICE_TIMEOUT_MS,
+    );
+    assert.equal(await flushReleaseNotices(storeNoIncl as any, goals as any, portNoIncl as any, 2100 + RELEASE_NOTICE_TIMEOUT_MS), 1);
+    assert.equal(messages.length, 2);
+  } finally {
+    db.close();
+  }
 });

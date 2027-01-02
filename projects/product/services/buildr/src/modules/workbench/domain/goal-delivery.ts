@@ -20,6 +20,7 @@ export type DeliveryPlan = {
   tasks: DeliveryTask[];
   runs: { id: string; run?: string; request: string }[];
   gap?: string;
+  inclusion?: 'included' | 'partial' | 'excluded' | 'unknown';
   checked?: string;
   checkedEvidence?: string;
   checkedSources?: string;

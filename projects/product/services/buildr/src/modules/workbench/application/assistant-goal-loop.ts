@@ -698,7 +698,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
       const saved = goals.reviewedDelivery(goal.id,goal.revision,{summary,source:notice ? messageId : undefined,
         releaseJobs:peers.map(({id,version,run,request})=>({id,version,run,request})),
         plan:pending ? {...plan, checked:manual ? plan.checked : publication.identity,
-          checkedEvidence:manual ? plan.checkedEvidence : retryEvidenceKey,gap:summary,
+          checkedEvidence:manual ? plan.checkedEvidence : retryEvidenceKey,
+          inclusion:manual ? plan.inclusion : releaseInclusion,gap:summary,
           observation:manual ? plan.observation : observation,
           serviceRetries:manual ? plan.serviceRetries : retries || undefined,
           retryAt:manual ? plan.retryAt : release.retry ? Date.now()+5*60*1000 :
@@ -729,15 +730,23 @@ export async function reviewGoal(host: Host, trigger: Job) {
   }
   if (release?.gap) {
     if (!peers.some(j=>store.requirementConflict(j,new Set(j.reviewBasis?.covered)))) {
-      const excluded = !manual && !!release.history && release.history.missing.length > 0 && release.history.includedCount === 0;
-      if (excluded) {
+      if (!manual) {
+        const inclusion = release.history ? (release.history.includedCount > 0 ? 'partial' : 'excluded') : 'unknown';
         const changes = peers.map(j=>({...j}));
         store.settle(inbox.stamp,roster,changes,{...note,text:'',visible:false},()=>{
           const saved = goals.reviewedDelivery(goal.id,goal.revision,{
             silentCheck:true,
+            preserveGap:inclusion === 'excluded',
             summary:goal.progress || goal.title,
             releaseJobs:peers.map(({id,version,run,request})=>({id,version,run,request})),
-            plan:{...release.plan,checked:release.publication.identity,checkedEvidence:retryEvidenceKey,retryAt:undefined},
+            plan:{
+              ...release.plan,
+              checked:release.publication.identity,
+              checkedEvidence:retryEvidenceKey,
+              inclusion,
+              ...(inclusion === 'excluded' ? {} : {gap:release.gap}),
+              retryAt:release.retry ? Date.now()+5*60*1000 : undefined,
+            },
           });
           for (const job of changes) {
             job.goalRevision = job.closedRevision = saved.revision;

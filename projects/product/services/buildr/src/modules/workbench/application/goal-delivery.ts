@@ -159,13 +159,17 @@ export function goalDelivery(root: (scope: string) => string, readCommits?: Read
       return { scope, plan, publication, history, gap, retry };
     }
   }
-  function isExcludedFromPublication(goal: WorkTask, scope: string, publicationIdentity: string): boolean {
+  function classifyGoalPublication(
+    goal: WorkTask,
+    scope: string,
+    publicationIdentity: string,
+  ): 'included' | 'partial' | 'excluded' | 'unknown' {
     const repo = repository(scope);
     const publication = repo?.latest();
-    if (!repo || !publication || publication.identity !== publicationIdentity) return false;
+    if (!repo || !publication || publication.identity !== publicationIdentity) return 'unknown';
     const tasks = goal.deliveryPlan?.tasks;
-    if (!tasks?.length || tasks.some((t) => t.workspaceId !== scope || !t.complete || !t.commits.length)) return false;
-    return repo.classifyInclusion(publication, tasks) === 'excluded';
+    if (!tasks?.length || tasks.some((t) => t.workspaceId !== scope || !t.complete || !t.commits.length)) return 'unknown';
+    return repo.classifyInclusion(publication, tasks);
   }
-  return { snapshot, inspect, isExcludedFromPublication, currentPublication:(scope:string)=>repository(scope)?.latest()?.identity };
+  return { snapshot, inspect, classifyGoalPublication, currentPublication:(scope:string)=>repository(scope)?.latest()?.identity };
 }
