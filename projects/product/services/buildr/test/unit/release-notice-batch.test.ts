@@ -89,6 +89,23 @@ function setupDb() {
   return { db, messages, append };
 }
 
+test('相同发布重新建批使用不同投递 ID，忽略的写入不能确认成功', () => {
+  const {db,messages,append}=setupDb();
+  try {
+    for (const goal of ['a','b']) {
+      const jobs = [makeJob({goal,delivery:'idle'})];
+      recordReleaseNotice(db,publication,makeEntry({goalId:goal,sessionOutcome:undefined}),jobs,1000);
+      const claim=claimReadyReleaseNotice(db,jobs,2000,()=>false,()=>goal)!;
+      assert.ok(claim);
+      const body={role:'notice' as const,text:goal};
+      assert.throws(()=>commitReleaseNotice(db,claim,body,()=>({changes:0}),jobs,()=>false),/写入未确认/);
+      assert.ok(commitReleaseNotice(db,claim,body,append,jobs,()=>false));
+      assert.equal(commitReleaseNotice(db,claim,body,append,jobs,()=>false),false);
+    }
+    assert.equal(new Set(messages.map(m=>m.id)).size,2);
+  } finally { db.close(); }
+});
+
 test('发版通知批次：等待全部预计目标及会话归档后合并发送一次', () => {
   const { db, messages, append } = setupDb();
   try {
@@ -463,19 +480,20 @@ test('发版总结载荷与即时反馈：区分未纳入、已纳入待核对�
     assert.doesNotMatch(fallback, /未包含 task-a abcdef123456/);
     assert.match(fallback, /已纳入但无法完成最终核对/);
     assert.match(fallback, /尚不能确认是否纳入/);
-    assert.match(fallback, /无需重复开发或重新发版/);
+    assert.match(fallback, /仍待交付/);
+    assert.doesNotMatch(fallback,/请补齐|重新发版/);
 
     const excludedNotice = formatImmediateReleaseNotice({
       title: '目标A', tag: 'v0.1.4', outcome: 'gap', summary: '未包含 task-a abcdef123456', inclusion: 'excluded', manual: false,
     });
     assert.equal(excludedNotice.informational, true);
-    assert.match(excludedNotice.text, /^无需你处理。.*未纳入本次版本.*下一步建议：/);
+    assert.match(excludedNotice.text, /^无需你处理。.*未纳入本次版本.*仍待交付/);
 
     const includedNotice = formatImmediateReleaseNotice({
       title: '目标B', tag: 'v0.1.4', outcome: 'gap', summary: '缺少升级回执', inclusion: 'included', manual: false,
     });
     assert.equal(includedNotice.informational, true);
-    assert.match(includedNotice.text, /^无需你处理。.*已纳入但无法完成最终核对.*无需重复开发/);
+    assert.match(includedNotice.text, /^无需你处理。.*已纳入但无法完成最终核对.*仍待交付/);
 
     const decisionNotice = formatImmediateReleaseNotice({
       title: '目标D', tag: 'v0.1.4', outcome: 'decision', summary: '需确认放行例外', inclusion: 'included', manual: false,

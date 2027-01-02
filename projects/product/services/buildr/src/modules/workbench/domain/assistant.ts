@@ -204,6 +204,8 @@ export type Job = {
   }[];
   // Only valid for the queued action or the unrecorded delivery it accompanies.
   reviewBasis?: {
+    publication?:string;
+    source?:string;
     resource?: {kind:'desktop';generation:string} | {kind:'signal';key:string};
     priorActions?: Job['actions'];
     covered: string[];
@@ -291,6 +293,7 @@ export type Job = {
   delivery?: 'ready' | 'idle' | 'keep';
   deliveryCheck?: { source: string; revision: number; request: string; scopes: string[] };
   archiveAfterDelivery?: boolean;
+  archiveIssue?: string;
   idleReview?: boolean;
   fileSource?: string;
   fileIndexes?: number[];
@@ -339,13 +342,18 @@ export function requireThat(condition: unknown, reason: string, status = 400): a
 export const retention = 7 * 86400000;
 export type Role = 'answer' | 'decision' | 'check';
 export type Usage = {
+  attempt?:'initial'|'lookup'|'correction'|'retry'|'receipt'|'observation';
+  evidenceKey?:string;
+  priorUsed?:number;
+  priorAt?:number;
+  recordedAt?:number;
   model?: string;
   tier?: string;
   mode?: 'resident' | 'isolated' | 'direct';
   opening?: 'first' | 'directory' | 'account' | 'selection' | 'reopened';
   goal?: string; task?: string; run?: string;
   uncachedInput?:number; historyInput?:number; newInput?:number; previousInput?:number; prefixReuse?:number;
-  native?: { opened:boolean; compacted:boolean; afterCompaction:boolean; thread?:string; priorWindow?:number; sentBytes?:number;
+  native?: { opened:boolean; compacted:boolean; afterCompaction:boolean; thread?:string; owner?:string; previousThread?:string; previousOwner?:string; priorWindow?:number; sentBytes?:number;
     reason?:string; recovered?:boolean; evidenceSaved?:number; sections?:Record<string,number>; sectionTokenEstimates?:Record<string,number> };
   lookup?: boolean;
   image?: boolean;

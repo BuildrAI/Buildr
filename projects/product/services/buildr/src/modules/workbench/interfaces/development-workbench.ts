@@ -134,6 +134,7 @@ export function developmentWorkbenchHttp(application: Application, cindy = cindy
             const input = await readJsonBody(512);
             return {status: 200, body: assistant.reconcileHandoff(input?.id)};
           }
+          if (action === 'assistant-model') return { status:200, body:await assistant.selectAssistant(await readJsonBody(8192)) };
           if (action === 'turn-model') return { status:200, body:await assistant.modelForTurn(await readJsonBody(131072)) };
           if (action === 'messages') return { status:202, body:assistant.accept(await readJsonBody(17*1024*1024)) };
           if (['restore', 'control', 'discard', 'discussion'].includes(action)) {

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ConnectionApplication } from './connection-application.ts';
 import type { ModelAccess } from '../model-access/application.ts';
 import type { AgentRuntime, RestrictedTurn } from '../contracts.ts';
@@ -6,6 +6,8 @@ import { AgentServiceError } from '../domain/agent-state.ts';
 
 type Binding = { slot?: string; runtime: AgentRuntime; identity: string; model: string; run?: string };
 export function restrictedSessions(models: ModelAccess, connections: ConnectionApplication) {
+  // A diagnostic epoch for this in-memory registry, never a cache key or credential.
+  const owner = randomUUID().slice(0,8);
   const sessions = new Map<string, Binding>();
   const busy = new Set<string>();
   const runningSlots = new Set<string>();
@@ -79,7 +81,9 @@ export function restrictedSessions(models: ModelAccess, connections: ConnectionA
       session.run = run;
       if (!session.runtime.restrictedTurn) throw Error('agent_session_unsupported');
       return await session.runtime.restrictedTurn({ ...turn, model: session.model,
-        onReuse:(bytes, stats) => turn.onReuse?.(bytes, reason ? {...stats,reason} : stats) });
+        onReuse:(bytes, stats) => turn.onReuse?.(bytes, {
+          ...stats, ...(turn.keepWarm && {owner}), ...(reason && {reason}),
+        }) });
     } finally {
       busy.delete(key);
       if (slot) runningSlots.delete(slot);

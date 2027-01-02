@@ -554,7 +554,7 @@ function Assistant({
 }: Props) {
   const { panelOpen, tab, goalId: viewGoal, taskId: detailTaskId, archive = false } = viewState;
   const bot = useBot();
-  const {id: botId, profile, prefs, get, post, uploadAttachment, received, operations, reconcileOperations, suffix,
+  const {id: botId, profile, prefs, get, post, selectModel, uploadAttachment, received, operations, reconcileOperations, suffix,
     dialog: discussion, setDialog: setDiscussion} = bot;
   const setBlocked = useBotSwitchGuard();
   const ratioStorageKey=assistantRatioStorageKey(profile);
@@ -888,9 +888,14 @@ function Assistant({
     configure(next);
     writeOptionalPreference(prefs, JSON.stringify(next));
   };
+  const modelWrites = useRef(Promise.resolve());
   const selectAssistant = (assistant: Combo, model: Model) => {
     fail('');
-    saveOptions(withAssistant(options, model, assistant));
+    const next = withAssistant(options, model, assistant);
+    saveOptions(next);
+    if (botId) modelWrites.current = modelWrites.current.then(async () => {
+      await selectModel(next.assistant);
+    }).catch(error => fail('后台模型选择未确认。' + problem(error)));
   };
   const select = (item?: Goal) => {
     setReply(undefined);

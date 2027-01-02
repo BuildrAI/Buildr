@@ -19,6 +19,7 @@ type Base = { role: keyof typeof roles; model?: string; tier?: string };
 const parts = ['instructions','directory','history','current','tasks','previousReceipts','proposal','lookup','other'];
 const partNames = ['规则','目录','历史消息','本轮要求','任务及回执','历史回执','复核建议','检索','其他'];
 type Group = Base & {
+  initial?:number; corrections?:number; retries?:number; observations?:number; repeatedInputs?:number; repeatedUncached?:number;
   prefixSamples?:number;
   prefixReuse?:number | null;
   inputGrowth?:number;
@@ -52,6 +53,7 @@ type Group = Base & {
   savedBytes: number;
 };
 type Row = Base & {
+  attempt?:string; repeated?:boolean; priorAt?:number; priorUsed?:number;
   at: number;
   failure?: keyof typeof failures;
   mode?: keyof typeof modes;
@@ -81,7 +83,7 @@ type Row = Base & {
   evidenceSaved?:number;
   reason?:string;
   recovered?:boolean;
-  thread?:string;
+  thread?:string; previousThread?:string; owner?:string; previousOwner?:string;
   goal?:string;
   task?:string;
   run?:string;
@@ -126,13 +128,21 @@ function summary(r: Group, sessions: boolean) {
 }
 const rebuild: Record<string,string> = {budget:'累计窗口预算不足',closed:'运行时关闭',configuration:'切换配置',failed:'原轮失败',
   overflow:'窗口超限',transport:'连接异常',cancelled:'取消未确认',timeout:'超时未确认',protocol:'协议异常'};
+const attempts:Record<string,string>={initial:'首次决策',lookup:'检索续轮',correction:'纠错',retry:'异常重试',receipt:'回执',observation:'定时观察'};
 function detail(r: Row) {
   const state = [
     r.failure && failures[r.failure],
+    r.attempt && attempts[r.attempt],
+    r.repeated && '同证据再次核查',
+    r.opened && r.priorAt && '上次 '+new Date(r.priorAt).toLocaleString('zh-CN'),
+    r.compacted && r.priorUsed!=null && '上轮窗口 '+number(r.priorUsed),
     r.mode && modes[r.mode],
     r.opened == null ? '' : r.opened ? '新建' : '复用',
     r.opened && r.opening && openings[r.opening],
     r.reason && rebuild[r.reason],
+    r.owner && r.previousOwner && r.owner!==r.previousOwner && 'Harness 实例变化',
+    r.opened && r.previousThread && !r.reason && r.opening==='reopened' &&
+      (!r.owner || !r.previousOwner || r.owner===r.previousOwner) && '原因未报告',
     r.recovered && '异常后原线程恢复',
     r.compacted && '压缩',
     r.afterCompaction && '压缩后首轮',
@@ -163,7 +173,7 @@ function detail(r: Row) {
     number(r.inputGrowth),
     number(r.sentBytes),
     number(r.evidenceSaved),
-    r.thread ?? '—',
+    [r.previousThread,r.thread].filter(Boolean).join(' → ') || '—',
     [r.goal,r.task,r.run].map(id=>id??'—').join(' / '),
     ...parts.map(k=>[number(r.sections?.[k]),number(r.sectionTokenEstimates?.[k])].join(' / ')),
     number(r.sections?.images),
@@ -301,6 +311,10 @@ export function UsageReport() {
                     ? '新建与复用按原生线程统计。压缩轮只计原生压缩完成事件，旧记录未采集的字段显示 —。'
                     : '成功请求按网关 Token 加总。命中率按缓存输入 ÷ 同时报告两项的输入计算，未缓存也只计这部分。耗时包含调度等待。'}
               </p>
+              {data.total.initial != null && <p>
+                首次决策 {data.total.initial} 次，纠错 {data.total.corrections} 次，异常重试 {data.total.retries} 次，定时观察 {data.total.observations} 次。
+                同一目标同证据再次核查 {data.total.repeatedInputs} 次，已报未缓存输入 {number(data.total.repeatedUncached)} Token，含主动观察。仅统计有标记的调用。
+              </p>}
               <p>
                 截至 {new Date(data.through).toLocaleString('zh-CN')} · 当前助手 · 可查近七天 · 含隔离与单次请求 ·
                 缺报输入 {data.total.inputMissing} 次，缺报缓存 {data.total.cacheMissing} 次，缺报输出{' '}

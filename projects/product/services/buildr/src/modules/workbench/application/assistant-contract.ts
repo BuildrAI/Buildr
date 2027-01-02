@@ -61,7 +61,7 @@ export function diagnostic(error: unknown): string {
       ? '模型响应超时，未确认结果。'
       : '助手暂时无法核对服务结果，请检查接入与后台状态。';
 }
-function selection(value: Selection, execution = false, v2 = false): Selection {
+export function selection(value: Selection, execution = false, v2 = false): Selection {
   const key = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length < 512;
   requireThat(
     value &&
@@ -284,7 +284,7 @@ export async function generate(
   imageDataUrls?: string[],
   channel?: string,
   metric: 'answer' | 'decision' | 'check' = role,
-  thread?: { consumed?: Event[]; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; remaining?:number; fullEvidence?: boolean; lookup?:boolean; append?: number; checkpointId?:string; previousCheckpoint?:string; incremental: boolean; receipt?: { goal: string; task: string; run?:string } },
+  thread?: { attempt?:import('../domain/assistant.ts').Usage['attempt']; evidenceKey?:string; consumed?: Event[]; recovery?: { current: { id:string }[]; recent: unknown[] }; recheck?: boolean; remaining?:number; fullEvidence?: boolean; lookup?:boolean; append?: number; checkpointId?:string; previousCheckpoint?:string; incremental: boolean; receipt?: { goal: string; task: string; run?:string } },
 ) {
   const reasoningEffort = role === 'answer' ? pick.effort : pick.decisionEffort ?? pick.effort;
   requireThat(!reasoningEffort || model.reasoningEfforts?.some(item => item.id === reasoningEffort),
@@ -339,7 +339,8 @@ export async function generate(
       ...(failure ? {} : usage), failure, model: model.modelId, tier: pick.serviceTier ?? model.defaultServiceTier,
       mode: resident ? 'resident' : 'direct',
       ...(thread?.receipt && { goal:thread.receipt.goal, task:thread.receipt.task, run:thread.receipt.run }),
-      lookup: !!thread?.append, image: !!imageDataUrls?.length,
+      attempt:thread?.append || thread?.lookup ? 'lookup' : thread?.attempt, evidenceKey:thread?.evidenceKey,
+      lookup: !!thread?.append || !!thread?.lookup, image: !!imageDataUrls?.length,
       timings: { ...usage.timings, generationMs: Math.round(performance.now() - started) },
     }, resident ? {
       account: JSON.stringify([model.accountId, model.accountIdentity]),
@@ -353,7 +354,7 @@ export async function generate(
           visibility,
           ...(extendedDecision && {extendedDecision: true}),
           keepWarm: true,
-          replay: { ...(replay ?? {current: stamp(runId)}), directory, evidence:!!thread?.receipt, ...(thread?.receipt && {goalKey:stamp(thread.receipt.goal)}), ...(thread?.fullEvidence && {fullEvidence:true}) },
+          replay: { ...(replay ?? {current: stamp(runId)}), directory, evidence:!!thread?.receipt, ...(thread?.fullEvidence && {fullEvidence:true}) },
           // A self-contained receipt routing/confirmation turn carries no
           // reusable policy and must not displace the last planning header.
           ...(thread?.incremental ? { stablePrefix: (thread.append || (metric !== 'check' && thread.receipt)

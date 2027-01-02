@@ -22,6 +22,9 @@ export type DeliveryPlan = {
   gap?: string;
   checked?: string;
   checkedEvidence?: string;
+  checkedSources?: string;
+  serviceRetries?: number;
+  observation?: { reason: string; at: number };
   retryAt?: number;
 };
 export type DeliveryFact = {

@@ -315,7 +315,7 @@ export function commitReleaseNotice(
   db: DatabaseSync,
   claim: ReleaseNoticeClaim,
   message: Answer | { role: 'notice'; text: string; informational?: boolean },
-  append: (db: DatabaseSync, event: Partial<Event> & { text: string }) => unknown,
+  append: (db: DatabaseSync, event: Partial<Event> & { text: string }) => {changes:number|bigint},
   allJobs: Job[],
   isGoalActiveReady: (goalId: string, scope: string, publicationIdentity: string) => boolean,
 ): boolean {
@@ -327,18 +327,22 @@ export function commitReleaseNotice(
     writeBatch(db, batch);
     return false;
   }
-  const id = `release-notice:${createHash('sha256').update(claim.batchKey).digest('hex').slice(0, 16)}:${claim.round}`;
+  const id = `release-notice:${createHash('sha256').update(claim.batchKey).digest('hex').slice(0, 16)}:${claim.claimId}`;
   const singleGoal =
     claim.entries.length === 1 && claim.pendingGoals.length === 0 && claim.alreadyReportedTitles.length === 0
       ? claim.entries[0]!.goalId
       : undefined;
-  append(db, {
+  const result = append(db, {
     ...message,
     id,
     visible: true,
     goal: singleGoal,
     scopes: [claim.scope],
   });
+  // The store runs this under BEGIN IMMEDIATE. Never advance a batch after
+  // an ignored INSERT. Throwing rolls back every effect of this settlement.
+  if (Number(result.changes)!==1)
+    throw new Error('发版汇总写入未确认。');
   for (const entry of claim.entries) {
     batch.reported[entry.goalId] = {
       signature: claim.signatures[entry.goalId]!,

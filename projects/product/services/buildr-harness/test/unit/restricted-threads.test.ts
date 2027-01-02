@@ -620,19 +620,22 @@ test('历史回报只复用同一目标同轮的相同正文，链接表可逐�
   assert.equal(JSON.parse(snapshot(undefined,'r',final+'⟦link:0⟧').prompt).materialLinks,undefined);
 });
 
-test('目标线程不混入主聊、限制闲置目标数量，历史窗口单独上报',async t=>{
+test('同一角色跨目标交错复用唯一原生线程，兼容旧版附带的目标键',async t=>{
   const f=fixture();
   t.after(()=>f.sessions.close());
   const history:(number|undefined)[]=[];
+  const threads=new Set<string|undefined>();
   for(const id of ['','a','a','b','c','a']){
     const result=f.sessions.generate({key:'k',run:String(history.length),model:'model',identity:'self',keepWarm:true,
-      replay:{current:'e'.repeat(64),evidence:!!id,goalKey:id.repeat(64)},signal:new AbortController().signal,
-      onReuse:(_,stats)=>history.push(stats.priorWindow),prompt:'只核对'});
+      replay:{current:'e'.repeat(64),evidence:!!id,...(id && {goalKey:id.repeat(64)})},signal:new AbortController().signal,
+      onReuse:(_,stats)=>{history.push(stats.priorWindow);threads.add(stats.thread)},prompt:JSON.stringify({source:'goal_review',goalId:id})});
     await tick();
     f.emit('thread/tokenUsage/updated',{tokenUsage:{last:{totalTokens:103},modelContextWindow:20000}});
     f.finish();await result;
   }
-  assert.deepEqual(history,[0,0,103,0,0,0]);
+  assert.deepEqual(history,[0,103,103,103,103,103]);
+  assert.equal(threads.size,1);
+  assert.ok(!threads.has(undefined));
 });
 
 test('连续补读只沿紧邻检查点增量发送，交错和重建恢复所有已读资料',()=>{

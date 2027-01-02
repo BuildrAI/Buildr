@@ -12,7 +12,7 @@ import { generationPolicy, validateAttachmentBytes, attachmentLimits } from '@bu
 import { workTaskId } from './development-workbench.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AssistantPort, Incoming, Goals, Job, Event } from './assistant-contract.ts';
-import { choice, activityPriority, chatIssue, diagnostic, incoming, modelBudget, requireThat } from './assistant-contract.ts';
+import { selection, choice, activityPriority, chatIssue, diagnostic, incoming, modelBudget, requireThat } from './assistant-contract.ts';
 import { assistantStore } from '../persistence/assistant-store.ts';
 import { bindDirectory } from './assistant-routing.ts';
 
@@ -596,6 +596,12 @@ export function assistantCore(
       serviceTier:binding.selection.serviceTier, reasoningEffort:binding.selection.effort, connectionId:binding.selection.connection};
   }
   const app = {
+    async selectAssistant(raw:Incoming['assistant']) {
+      const pick = selection(raw,false,true);
+      choice((await (await connect()).catalog()).models,pick,true);
+      store.selectAssistant(pick);
+      return {selected:true};
+    },
     modelForTurn,
     discuss: (raw: DiscussionAction) => discussion(raw, true),
     searchTasks: (query: string, workspace?: string) => searchTasks(store.managedJobs(), scopes(), connect, query, workspace),

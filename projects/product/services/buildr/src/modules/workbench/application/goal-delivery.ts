@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Job } from '../domain/assistant.ts';
 import type { DeliveryPlan, DeliveryTask, SpaceConditions } from '../domain/goal-delivery.ts';
 import { deliveryRepository } from '../infrastructure/delivery-events.ts';
@@ -75,6 +76,7 @@ export function goalDelivery(root: (scope: string) => string, readCommits?: Read
     peers: Job[],
     requirements: string[],
     progression: (Progression & { scope: string })[],
+    verification?: (workspaceId:string, taskId:string)=>string | undefined,
   ) {
     if (goal.status !== 'active' || goal.delivery !== 'ready' || goal.attention) return;
     const old = goal.deliveryPlan;
@@ -99,13 +101,26 @@ export function goalDelivery(root: (scope: string) => string, readCommits?: Read
       const repo = repository(scope);
       const publication = repo?.latest();
       if (!repo || !publication) continue;
-      const policyChanged = old?.spaces.some(
-        (s) => !progression.some((p) => s.scope === p.scope && s.revision === p.revision),
-      );
-      if (!policyChanged && old?.checked === publication.identity && (!old.retryAt || old.retryAt > Date.now())) return;
+      // A migration is not an event. Preserve settled legacy decisions
+      // until a real trigger, and allow already scheduled checks to run.
+      if (old?.checked===publication.identity && !old.checkedSources &&
+          (!old.retryAt || old.retryAt>Date.now()) && old.spaces.length===progression.length &&
+          old.spaces.every(s=>progression.some(p=>s.scope===p.scope && s.revision===p.revision))) return;
       const current = snapshot(goal, peers, requirements, progression, old?.spaces);
+      // Only external inputs participate. A prior model summary, a new
+      // database revision or the passing of time is not fresh evidence.
+      let reports;
+      try {
+        reports=current.tasks.map(({workspaceId,taskId})=>verification?.(workspaceId,taskId));
+      } catch {
+        // A failed read cannot supersede the last known facts.
+        return;
+      }
+      const checkedSources = createHash('sha256').update(JSON.stringify([publication,current,reports])).digest('hex');
+      if (old?.checked === publication.identity && old.checkedSources === checkedSources &&
+          (!old.retryAt || old.retryAt > Date.now())) return;
       // Never silently drop a task or commit because the backing ref has disappeared.
-      const plan = old ? { ...old, spaces: current.spaces } : current;
+      const plan = { ...(old ?? current), spaces: current.spaces, checkedSources };
       const tasks = current.tasks.filter((t) => t.workspaceId === scope);
       let history: ReturnType<typeof repo.history> | undefined;
       let gap: string | undefined;
@@ -139,5 +154,5 @@ export function goalDelivery(root: (scope: string) => string, readCommits?: Read
       return { scope, plan, publication, history, gap, retry };
     }
   }
-  return { snapshot, inspect };
+  return { snapshot, inspect, currentPublication:(scope:string)=>repository(scope)?.latest()?.identity };
 }

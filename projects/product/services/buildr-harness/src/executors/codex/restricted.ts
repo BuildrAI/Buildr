@@ -14,9 +14,8 @@ const policy = { type: 'readOnly', networkAccess: false };
 /** Ephemeral native threads survive turns but cannot be resumed as work threads. */
 export function restrictedThreads(rpc: Transport, directory: string, auxiliary: Set<string>) {
   const sessions = new Map<string, Session>();
-  // Each resident runtime retains its foreground thread and at most two
-  // idle goal threads. The lease key still isolates role, account and model.
-  const goals = new Map<string,string>();
+  // The resident key already separates assistant, role, provider and model.
+  // Goal/receipt identity belongs to turnSnapshot, never thread allocation.
   const failures = new Map<string, Reason>();
   const opening = new Set<string>();
   async function release(key: string, s: Session) {
@@ -89,24 +88,7 @@ export function restrictedThreads(rpc: Transport, directory: string, auxiliary: 
   }
   async function generate(input: RestrictedTurn) {
     const { model, run, signal, steerRun } = input;
-    const scope=input.keepWarm && input.replay?.evidence && input.replay.goalKey;
-    let key=input.key;
-    if (steerRun) {
-      for (const [id,owner] of goals)
-        if (owner===key && sessions.get(id)?.active?.run===steerRun) {key=id;break;}
-    } else if (scope && /^[a-f0-9]{64}$/.test(scope)) {
-      key=JSON.stringify([input.key,scope]);
-      goals.delete(key);
-      goals.set(key,input.key);
-      const family=[...goals].filter(([,owner])=>owner===input.key);
-      for (const [id] of family.slice(0,-2)) {
-        const old=sessions.get(id);
-        if (old?.active || opening.has(id)) continue;
-        goals.delete(id);
-        failures.delete(id);
-        if (old) await release(id,old);
-      }
-    }
+    const key=input.key;
     signal.throwIfAborted();
     let prior = sessions.get(key);
     if (steerRun) {

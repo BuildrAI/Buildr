@@ -52,7 +52,7 @@ export async function assessDelivery(host:Host,job:Job,peers:Job[],stamp:number,
     priorReview:peers.flatMap(p=>p.reviewCheckpoint?[{task:p.id,...p.reviewCheckpoint,historicalOnly:true,
       sameRun:p.reviewCheckpoint.run===p.run,sameRevision:p.reviewCheckpoint.revision===revision}]:[]),
     coverageKeys:keys};
-  const pick={...job.assistant,model:permit.model??job.assistant.model};
+  const pick=permit.model ? {...job.assistant,model:permit.model} : store.currentAssistant(job.assistant);
   const model=choice((await port.catalog()).models,pick,true);
   const spaces=
     [...new Set([...(goal.workspaceIds??[]),...peers.map(p=>p.scope),...(goal.formalTasks??[]).map(t=>t.workspaceId),

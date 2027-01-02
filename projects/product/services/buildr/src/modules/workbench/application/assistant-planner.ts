@@ -424,6 +424,7 @@ async function processWork(
     return;
   }
   if (first.retryAt && first.retryAt > Date.now() && events.length === 1) return;
+  const attempt = first.retryAt ? 'retry' : first.lastError ? 'correction' : 'initial';
   delete first.retryAt;
   let activeModel: CatalogModel | undefined;
   let answer: string | undefined;
@@ -445,7 +446,7 @@ async function processWork(
       const generated = await generate(checkpoint(port, store, stamp, batch), model, input.assistant, 'decision',
         () => fitPrompt(decision, modelBudget(model)-directoryBytes(port), () => chat.prompt + payload(decision.data)),
         decision.imageDataUrls, decision.channel, 'decision',
-        {incremental:false});
+        {attempt,incremental:false});
       const note: Partial<Event> & { text: string } = { visible: true, confirmation: true, text: '', quoteId: first.id };
       requireThat(store.currentInput(first), '收到新的要求，请重新核对计划。', 409);
       const saved = store.batch(stamp, batch, true, () => {
@@ -529,7 +530,7 @@ async function processWork(
           return Buffer.byteLength(prompt) <= modelBudget(model)-directoryBytes(port) ? prompt : full + data;
         }),
         decision.imageDataUrls,
-        decision.channel, 'decision', { recovery: decision.data, consumed: [...batch, publishedAnswer], incremental: store.lane === 'decision' },
+        decision.channel, 'decision', { attempt, recovery: decision.data, consumed: [...batch, publishedAnswer], incremental: store.lane === 'decision' },
       ).finally(donePlanning)).raw,
     );
     if (first.controlResult) {

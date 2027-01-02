@@ -3329,6 +3329,8 @@ test('发版通知汇总：发布已完成但后续会话归档失败时区分�
   assert.equal(summaryCalls.length, 1);
   assert.equal(summaryCalls[0].entries[0].goalStatus, 'completed');
   assert.equal(summaryCalls[0].entries[0].sessionOutcome, 'issue');
+  assert.equal(f.store.get(r.job.id).phase,'delivered');
+  assert.ok(f.store.get(r.job.id).archiveIssue);
   assert.match(summaryCalls[0].entries[0].sessionIssue, /目标已完成，但关联会话暂未归档。/);
   assert.doesNotMatch(summaryCalls[0].entries[0].sessionIssue, /未确认目标已完成/);
 });
@@ -3442,7 +3444,7 @@ test('发版通知汇总：无需用户决定的真正阻塞即时反馈，汇�
   const immediate = f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.goal === r1.goal.id && m.text.includes('发布提交已撤销目标改动'));
   assert.equal(immediate.length, 1);
   assert.equal(immediate[0]!.informational, true);
-  assert.match(immediate[0]!.text, /^无需你处理。.*已纳入但无法完成最终核对.*下一步建议：/);
+  assert.match(immediate[0]!.text, /^无需你处理。.*已纳入但无法完成最终核对.*仍待交付/);
   assert.equal(f.goals.read(r1.goal.id).delivery, 'ready');
   assert.equal(f.goals.read(r1.goal.id).attention, undefined);
   assert.equal(summaryCalls.length, 0);
@@ -3542,7 +3544,7 @@ test('发版通知汇总：同一目标重试仅措辞变化不重复补报，�
     if (data.publication) {
       releaseAttempt++;
       if (releaseAttempt === 1) return JSON.stringify({ verdict: 'wait', summary: '尚缺升级验收证据（第1次表述）' });
-      if (releaseAttempt === 2) return JSON.stringify({ verdict: 'wait', summary: '仍缺少升级验收记录，暂无新增回执（第2次换说法）' });
+      if (releaseAttempt === 2) return JSON.stringify({ verdict: 'wait', observe:{afterSeconds:300,reason:'等待实际验收'}, summary: '仍缺少升级验收记录，暂无新增回执（第2次换说法）' });
       return JSON.stringify({
         verdict: 'deliver', summary: '已补齐升级验收证据并完成发布核查', publish: 'result', archiveReady: true, missingRequired: [],
         retention: 'idle',
@@ -3565,20 +3567,26 @@ test('发版通知汇总：同一目标重试仅措辞变化不重复补报，�
   assert.ok(firstPlan.checkedEvidence);
   assert.equal(firstPlan.gap, '尚缺升级验收证据（第1次表述）');
 
-  // Advance past the 5-minute retry window; AI only rephrases the same gap.
+  // No new evidence, no model turn. A new verification is independently observable.
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   t.mock.timers.tick(301_000);
   await f.app.step();
+  assert.equal(releaseAttempt,1);
+  assert.equal(f.goals.read(r.goal.id).deliveryPlan!.checkedEvidence,firstPlan.checkedEvidence);
+  f.goals.readVerificationDigest=()=> 'new-report';
+  await f.app.step();
+  assert.equal(releaseAttempt,2);
+  assert.ok(f.goals.read(r.goal.id).deliveryPlan!.observation);
   assert.equal(f.goals.read(r.goal.id).deliveryPlan!.gap, '仍缺少升级验收记录，暂无新增回执（第2次换说法）');
-  assert.equal(summaryCalls.length, 1, '仅措辞变化不应重复发送汇总');
+  assert.equal(summaryCalls.length, 2, '新证据对应独立核查结果');
 
   // Advance again; outcome genuinely transitions from retry -> complete.
   t.mock.timers.tick(301_000);
   await f.app.step();
   for (let i = 0; i < 4; i++) await f.app.step();
   assert.equal(f.goals.read(r.goal.id).status, 'completed');
-  assert.equal(summaryCalls.length, 2, '实际结果变化为已完成应正常补报');
-  assert.equal(summaryCalls[1].entries[0].goalStatus, 'completed');
+  assert.equal(summaryCalls.length, 3, '实际结果变化为已完成应正常补报');
+  assert.equal(summaryCalls[2].entries[0].goalStatus, 'completed');
 });
 
 test('发版通知汇总：区分未纳入本次版本与尚不能确认是否纳入，无需处理时不加警示', async t => {
@@ -3630,7 +3638,7 @@ test('发版通知汇总：区分未纳入本次版本与尚不能确认是否�
   const excludedNotice = f.app.view().messages.filter(m => m.visible !== false && m.role === 'notice' && m.goal === rExcluded.goal.id);
   assert.equal(excludedNotice.length, 1);
   assert.equal(excludedNotice[0]!.informational, true);
-  assert.match(excludedNotice[0]!.text, /^无需你处理。.*未纳入本次版本.*下一步建议：/);
+  assert.match(excludedNotice[0]!.text, /^无需你处理。.*未纳入本次版本.*仍待交付/);
 
   assert.equal(summaryCalls.length, 1);
   assert.equal(summaryCalls[0].actionRequired, false);
@@ -3713,4 +3721,112 @@ test('发版通知汇总：批次建立前已核查同版本的目标不再被�
   assert.equal(summaryCalls[0].timedOut, false);
   assert.equal(summaryCalls[0].pendingGoals, undefined);
   assert.deepEqual(summaryCalls[0].entries.map((e: any) => e.title), [rNew.goal.title]);
+});
+for (const authorized of [true,false]) test('发布核查只能按仍然有效的原执行要求接续补证 '+authorized, async t=>{
+  const f=decisionFixture(t), d=deliveryFixture(f.root), r=receiptFor(f);
+  Object.assign(f.goals.deliveryEvidence,goalDelivery(()=>d.cwd,()=>({...d.task,complete:true})));
+  const input={...f.input,scopes:[f.scope],text:'实施后在原任务补齐验证记录，不发布。'};
+  f.store.accept(input,undefined,()=>{});
+  const foreground=assistantStore(()=>f.root,'answer'); const {stamp,events}=foreground.inbox();
+  assert.ok(foreground.batch(stamp,events,true,()=>[]));
+  r.job.sources=[input.id];
+  r.job.links=[{workspaceId:f.scope,taskId:'example'}];
+  assert.ok(f.store.collect(r.job,{task:r.job.id,goal:r.goal.id,scope:f.scope,conversation:r.view.id,
+    run:r.view.run.id,assignment:r.job.title,status:'completed',sources:[input.id],requests:[r.job.request],
+    final:'实施完成',steps:[],files:[]}));
+  f.port.conversations={read:async()=>structuredClone(r.view)} as unknown as AssistantPort['conversations'];
+  let offered=false;
+  f.port.generate=async ({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    if(data.source==='release_summary') return JSON.stringify({text:'尚缺验证'});
+    if(data.publication){
+      offered=!!data.continuations?.length;
+      return JSON.stringify({verdict:'follow',task:r.job.id,run:r.view.run.id,source:authorized?input.id:randomUUID(),
+        brief:'补充现有验证记录',safe:true,summary:'缺验证',missingRequired:['验证记录'],
+        coverage:data.coverageKeys.map((key:string)=>({key,status:key==='publication'?'open':'met',basis:'已核对'}))});
+    }
+    return JSON.stringify({verdict:'deliver',summary:'已实施',publish:'result',archiveReady:true,missingRequired:[],
+      retention:'ready',coverage:data.coverageKeys.map((key:string)=>({key,status:'met',basis:'已核对'}))});
+  };
+  await f.app.step();
+  assert.equal(f.goals.read(r.goal.id).delivery,'ready');
+  d.emit({});
+  await f.app.step();
+  assert.ok(offered);
+  const job=f.store.get(r.job.id);
+  assert.equal(job.phase,authorized?'queued':'delivered',job.detail);
+  assert.equal(!!job.reviewBasis?.publication,authorized);
+  assert.equal(f.store.jobs().length,1);
+  assert.equal(f.goals.read(r.goal.id).status,'active');
+});
+test('助手模型偏好随实例存储，历史任务的原执行组合不变',async t=>{
+  const f=decisionFixture(t), r=receiptFor(f);
+  r.collect([],true);
+  const selected={...f.pick,model:'a::next'};
+  const original=f.port.catalog;
+  f.port.catalog=async()=>({models:[...(await original()).models,{...(await original()).models[0]!,id:selected.model,modelId:'next'}]});
+  await f.app.selectAssistant(selected);
+  assert.equal(assistantStore(()=>f.root,'execution').currentAssistant(f.pick).model,selected.model);
+  assert.equal(f.store.get(r.job.id).selection.model,f.pick.model);
+  f.port.conversations={read:async()=>structuredClone(r.view)} as unknown as AssistantPort['conversations'];
+  f.port.generate=async()=>JSON.stringify({verdict:'wait',summary:'缺少依据'});
+  await f.app.step();
+  assert.ok(f.stages.length);
+  assert.ok(f.stages.every(s=>s.modelId==='next'),JSON.stringify(f.stages.map(s=>s.modelId)));
+});
+
+test('原生观测按角色串联代次，同一证据仅统计决策入口，检索与纠错独立计数',async t=>{
+  const {usageReport}=await import('../../src/modules/workbench/application/assistant-usage.ts');
+  const f=decisionFixture(t), identity={account:'private',selection:'private'};
+  const windows=assistantWindows(f.store);
+  const native={thread:'old',owner:'one',opened:true,compacted:false,afterCompaction:false};
+  windows.record('decision',{native,input:300,cached:0,evidenceKey:'abc',goal:'first',attempt:'receipt'},identity);
+  const next=assistantWindows(f.store);
+  next.record('decision',{native:{...native,owner:'two',thread:'new'},input:500,cached:100,
+    evidenceKey:'abc',goal:'first',attempt:'observation'},identity);
+  const report=usageReport(f.store,'1h');
+  assert.equal(report.recent[0]?.previousOwner,'one');
+  assert.equal(report.recent[0]?.previousThread,'old');
+  assert.equal(report.recent[0]?.owner,'two');
+  assert.equal(report.recent[0]?.prefixReuse,undefined);
+  assert.doesNotMatch(JSON.stringify(report),/private|abc/);
+  next.record('decision',{input:200,cached:150,evidenceKey:'abc',goal:'other',attempt:'receipt'});
+  next.record('decision',{input:100,cached:80,attempt:'lookup',lookup:true});
+  next.record('decision',{input:100,cached:80,attempt:'correction'});
+  next.record('decision',{attempt:'retry',failure:'limited'});
+  const {total}=usageReport(f.store,'1h');
+  assert.deepEqual([total.repeatedInputs,total.repeatedUncached,total.observations,total.lookups,total.corrections,total.retries],
+    [1,400,1,1,1,1]);
+});
+
+test('发布核查的限流仅重试生成，成功等待后无新证据不再唤醒',async t=>{
+  const f=decisionFixture(t), d=deliveryFixture(f.root), r=receiptFor(f);
+  Object.assign(f.goals.deliveryEvidence,goalDelivery(()=>d.cwd,()=>({...d.task,complete:true})));
+  r.job.links=[{workspaceId:f.scope,taskId:'example'}];
+  assert.ok(r.collect([],true));
+  f.port.conversations={read:async()=>structuredClone(r.view)} as unknown as AssistantPort['conversations'];
+  let calls=0;
+  f.port.generate=async ({prompt})=>{
+    const data=JSON.parse(prompt.split('\n').at(-1)!);
+    if(data.source==='release_summary') return JSON.stringify({text:'暂待核查'});
+    if(data.publication) {
+      if (++calls===1) throw Object.assign(Error('limited'),{code:'model_rate_limited'});
+      return JSON.stringify({verdict:'wait',summary:'暂缺证据'});
+    }
+    return JSON.stringify({verdict:'deliver',summary:'实施完成',publish:'result',retention:'ready',missingRequired:[],
+      coverage:data.coverageKeys.map((key:string)=>({key,status:'met',basis:'已核实'}))});
+  };
+  await f.app.step();
+  d.emit({});
+  await f.app.step();
+  assert.equal(f.goals.read(r.goal.id).deliveryPlan?.serviceRetries,1);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  t.mock.timers.tick(31000);
+  await f.app.step();
+  assert.equal(calls,2);
+  assert.equal(f.goals.read(r.goal.id).deliveryPlan?.retryAt,undefined);
+  t.mock.timers.tick(601000);
+  await f.app.step();
+  assert.equal(calls,2);
+  assert.equal(f.store.get(r.job.id).run,r.view.run.id);
 });

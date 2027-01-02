@@ -138,7 +138,7 @@ export function assistantWindows(history?: {
   const local = countersByRole();
   // Compare only successful native observations. Never persist account or directory identifiers.
   type Identity = { account: string; selection: string };
-  const observed = new Map<Role, Identity>();
+  const observed = new Map<Role, Identity & {thread?:string;owner?:string;used?:number;at:number}>();
   const inputs = new Map<Role,ReturnType<typeof inputBaseline>>();
   function emit(event: Metric) {
     if (!history) return count(local, event);
@@ -167,7 +167,9 @@ export function assistantWindows(history?: {
     result(role: Role, compact: boolean) {
       emit({ kind: 'window', role, reason: compact ? 'budget' : 'refill', compact });
     },
-    record(role: Role, { goal,task,run,model, tier, mode, native, lookup, image, failure, sessionCache, sessionWindow, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage, identity?: Identity) {
+    record(role: Role, { goal,task,run,attempt,evidenceKey,model, tier, mode, native, lookup, image, failure, sessionCache, sessionWindow, input, output, cached, reusedBytes, reset, timings, nativeReusedBytes }: Usage, identity?: Identity) {
+      const recordedAt=Date.now();
+      let priorAt:number|undefined, priorUsed:number|undefined;
       let opening: Usage['opening'];
       if (native && identity && !failure) {
         const previous = observed.get(role);
@@ -175,7 +177,19 @@ export function assistantWindows(history?: {
           opening = !previous ? 'first' : previous.account !== identity.account ? 'account'
             : previous.selection !== identity.selection ? 'selection' : 'reopened';
         }
-        observed.set(role, identity);
+        let prior: {thread?:string;owner?:string;used?:number;at?:number}|undefined=previous;
+        if (!prior) {
+          try {
+            const persisted=history?.lastCall?.(role);
+            if (persisted?.native?.thread) prior={thread:persisted.native.thread,owner:persisted.native.owner,
+              used:persisted.sessionWindow?.usedTokens,at:persisted.recordedAt};
+          } catch { /* Diagnostics cannot change the result of a turn. */ }
+        }
+        priorAt=prior?.at;
+        priorUsed=prior?.used;
+        if (native.opened && prior?.thread)
+          native={...native, previousThread:prior.thread, previousOwner:prior.owner};
+        observed.set(role, {...identity,thread:native.thread,owner:native.owner,at:recordedAt,used:sessionWindow?.usedTokens});
       }
       const measured: NonNullable<Usage['timings']> = {};
       for (const key of stages) {
@@ -214,7 +228,7 @@ export function assistantWindows(history?: {
           parts.map(([key,n])=>[key,Math.round(growth*n/bytes)]))};
       }
       inputs.set(role, inputBaseline({ native, failure, input }));
-      emit({ kind: 'call', role, usage: { goal,task,run, previousInput, historyInput,newInput,
+      emit({ kind: 'call', role, usage: { goal,task,run, attempt,evidenceKey,recordedAt,priorAt,priorUsed, previousInput, historyInput,newInput,
         prefixReuse:previousInput ? Math.min(1,cached!/previousInput) : undefined,
         uncachedInput:known ? input-cached : undefined, model, tier, mode, native, opening, lookup, image, failure, ...(sessionCache !== undefined ? {sessionCache, sessionWindow} : {}), input, output, cached, reusedBytes, reset, nativeReusedBytes, timings: measured } });
     },

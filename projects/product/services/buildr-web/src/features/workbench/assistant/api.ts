@@ -237,7 +237,10 @@ export function assistantClient(scope: ReturnType<typeof import('./instance').as
     };
     return result.model ? {...result, model:result.model} : undefined;
   }
-  return { ...scope, get, post, turnModel, reconcileOperations, operations, received, sendMessage, uploadAttachment };
+  async function selectModel(selection: unknown) {
+    return api(instanceRoute('assistant/assistant-model'), {method:'POST',body:JSON.stringify(selection)});
+  }
+  return { ...scope, get, post, turnModel, selectModel, reconcileOperations, operations, received, sendMessage, uploadAttachment };
 }
 export const problem = (e: unknown) => (e instanceof Error ? e.message : '请求未成功，请刷新后核对。');
 export function blockedReviewLabel(job: Pick<Job, 'executionCompleted' | 'run' | 'reviewBlockedRun' | 'reviewBlocked' | 'reviewInterrupted' | 'reviewIssue'>) {

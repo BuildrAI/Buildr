@@ -157,6 +157,14 @@ async function reconcile(host: Host, job: Job) {
 function reviewChange(host: Host, job: Job, roster?: Map<string, Job>): Job['reviewIssue'] {
   const basis = job.reviewBasis;
   if (!resourceCurrent(host.goals, job.scope, basis?.resource)) return {reason: '依赖的资源已变化，重新核对当前条件。'};
+  if (basis?.publication) {
+    const original=basis.source && host.store.events([basis.source])[0];
+    if (!original || original.role!=='user' || original.reviewOnly || original.input?.mode!=='auto' ||
+        !original.input.scopes.includes(job.scope) || !job.sources.includes(original.id) ||
+        !job.priorRequest || !job.conversation || !job.run ||
+        host.goals.deliveryEvidence.currentPublication(job.scope)!==basis.publication)
+      return {reason:'原执行依据或发布版本已变化'};
+  }
   const repair = basis?.repair;
   if (repair) {
     const owner = repair.owner === job.id ? job : host.store.get(repair.owner);

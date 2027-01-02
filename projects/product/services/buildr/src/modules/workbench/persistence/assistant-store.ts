@@ -65,6 +65,7 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
         CREATE TABLE IF NOT EXISTS relay_results(run TEXT PRIMARY KEY, message TEXT UNIQUE, basis TEXT, result TEXT);
         CREATE TABLE IF NOT EXISTS goal_turns(task TEXT, version INTEGER, stage TEXT, basis TEXT, run TEXT, result TEXT,
           PRIMARY KEY(task,version,stage,basis));
+        CREATE TABLE IF NOT EXISTS assistant_preference(id INTEGER PRIMARY KEY CHECK(id=1),body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS assistant_metrics(at INTEGER NOT NULL, body TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS assistant_metrics_time ON assistant_metrics(at);
         CREATE TABLE IF NOT EXISTS assistant_session_cache(role TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -260,6 +261,21 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
   }
   return {
     lane,
+    selectAssistant(pick:Job['assistant']) {
+      use(true, db=>db.prepare('INSERT OR REPLACE INTO assistant_preference VALUES (1,?)').run(JSON.stringify(pick)));
+    },
+    currentAssistant(fallback:Job['assistant']):Job['assistant'] {
+      return use(false, db=>{
+        const selected = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assistant_preference'").get()
+          && db.prepare('SELECT body FROM assistant_preference WHERE id=1').get();
+        // For existing instances bootstrap from the most recent accepted
+        // main-chat selection, never from a historical receipt or plan.
+        const row = selected || db.prepare(`SELECT json_extract(body,'$.input.assistant') body FROM messages
+          WHERE json_extract(body,'$.role')='user' AND json_type(body,'$.input.assistant')='object'
+          AND json_extract(body,'$.input.discussion') IS NULL ORDER BY seq DESC LIMIT 1`).get();
+        return row ? JSON.parse(String(row.body)) : fallback;
+      });
+    },
     // New notices explicitly opt in to chat; confirmations aren't alerts.
     latestAlert(previous = { through: 0, latest: 0 }) {
       return use(false, db => {
@@ -511,6 +527,8 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
           goal: isGoalHint(input) ? undefined : input.goal,
           task: input.task,
         };
+        if (!discussionHandoff && input.assistant && !input.discussion)
+          db.prepare('INSERT OR REPLACE INTO assistant_preference VALUES (1,?)').run(JSON.stringify(input.assistant));
         db.prepare('INSERT INTO messages (id,body,digest,pending,data) VALUES (?,?,?,1,?)').run(
           input.id,
           JSON.stringify(event),
