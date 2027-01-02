@@ -3497,3 +3497,69 @@ test('发版通知汇总：普通待补查仍待交付不即时播报，随 AI �
   assert.equal(g1.delivery, 'ready');
   assert.equal(g1.immediateNotified, undefined);
 });
+
+test('发版通知汇总：同一目标重试仅措辞变化不重复补报，转为完成或阻塞仍正常通知', async t => {
+  const f = decisionFixture(t);
+  const d = deliveryFixture(f.root);
+  const r = receiptFor(f, 0);
+  Object.assign(f.goals.deliveryEvidence, goalDelivery(() => d.cwd, () => ({ ...d.task, complete: true })));
+  f.goals.canArchiveSession = () => true;
+  r.job.links = [{ workspaceId: f.scope, taskId: 'example' }];
+  const view = { ...r.view, archived: false, hidden: false };
+  assert.ok(f.store.collect(r.job, {
+    task: r.job.id, goal: r.goal.id, scope: f.scope, conversation: r.view.id, run: r.view.run.id,
+    assignment: '核查', status: 'completed', sources: [], requests: [r.job.request], final: '已核对', steps: [], files: [],
+  }));
+  f.port.conversations = {
+    read: async () => structuredClone(view),
+    update: async () => structuredClone(Object.assign(view, { revision: randomUUID(), archived: true, hidden: true })),
+  } as unknown as AssistantPort['conversations'];
+  const summaryCalls: any[] = [];
+  let releaseAttempt = 0;
+  f.port.generate = async ({ prompt }) => {
+    const data = JSON.parse(prompt.split('\n').at(-1)!);
+    if (data.source === 'release_summary') {
+      summaryCalls.push(data);
+      return JSON.stringify({ text: '发版汇总 #' + summaryCalls.length });
+    }
+    if (data.publication) {
+      releaseAttempt++;
+      if (releaseAttempt === 1) return JSON.stringify({ verdict: 'wait', summary: '尚缺升级验收证据（第1次表述）' });
+      if (releaseAttempt === 2) return JSON.stringify({ verdict: 'wait', summary: '仍缺少升级验收记录，暂无新增回执（第2次换说法）' });
+      return JSON.stringify({
+        verdict: 'deliver', summary: '已补齐升级验收证据并完成发布核查', publish: 'result', archiveReady: true, missingRequired: [],
+        retention: 'idle',
+        deliveryConditions: [{ scope: f.scope, remaining: ['正式环境发布'], upgradeRequired: false, needsAcceptance: false, keep: false }],
+        coverage: data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '已核对' })),
+      });
+    }
+    return JSON.stringify({
+      verdict: 'deliver', summary: '实施完成', publish: 'result', archiveReady: true, missingRequired: [],
+      retention: 'ready',
+      deliveryConditions: [{ scope: f.scope, remaining: ['正式环境发布'], upgradeRequired: false, needsAcceptance: false, keep: false }],
+      coverage: data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '已核对' })),
+    });
+  };
+  await f.app.step();
+  d.emit({});
+  await f.app.step();
+  assert.equal(summaryCalls.length, 1);
+  const firstPlan = f.goals.read(r.goal.id).deliveryPlan!;
+  assert.ok(firstPlan.checkedEvidence);
+  assert.equal(firstPlan.gap, '尚缺升级验收证据（第1次表述）');
+
+  // Advance past the 5-minute retry window; AI only rephrases the same gap.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.mock.timers.tick(301_000);
+  await f.app.step();
+  assert.equal(f.goals.read(r.goal.id).deliveryPlan!.gap, '仍缺少升级验收记录，暂无新增回执（第2次换说法）');
+  assert.equal(summaryCalls.length, 1, '仅措辞变化不应重复发送汇总');
+
+  // Advance again; outcome genuinely transitions from retry -> complete.
+  t.mock.timers.tick(301_000);
+  await f.app.step();
+  for (let i = 0; i < 4; i++) await f.app.step();
+  assert.equal(f.goals.read(r.goal.id).status, 'completed');
+  assert.equal(summaryCalls.length, 2, '实际结果变化为已完成应正常补报');
+  assert.equal(summaryCalls[1].entries[0].goalStatus, 'completed');
+});

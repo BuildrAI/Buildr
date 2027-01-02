@@ -582,7 +582,15 @@ export async function reviewGoal(host: Host, trigger: Job) {
     let savedDelivery: 'ready' | 'keep' | 'idle' | undefined;
     let savedAttention: 'acceptance' | 'decision' | undefined;
     let savedGap: string | undefined;
-    const unchangedRetry = !manual && pending && plan.checked === publication.identity && plan.gap === summary;
+    const retryEvidenceKey = createHash('sha256')
+      .update(JSON.stringify([publication.identity, plan.tasks, plan.spaces, plan.runs, release.gap ?? null, release.retry]))
+      .digest('hex');
+    const sameLegacyRetry = !release.gap ? !!plan.gap : plan.gap === release.gap;
+    const unchangedRetry =
+      !manual &&
+      outcome === 'retry' &&
+      plan.checked === publication.identity &&
+      (plan.checkedEvidence ? plan.checkedEvidence === retryEvidenceKey : sameLegacyRetry);
     const batchEntry = manual || unchangedRetry ? undefined : () => ({
       publication: {
         identity: publication.identity,
@@ -602,6 +610,7 @@ export async function reviewGoal(host: Host, trigger: Job) {
         attention: savedAttention,
         summary,
         gap: savedGap,
+        evidenceKey: outcome === 'retry' ? retryEvidenceKey : undefined,
         immediateNotified: immediate,
         sessionOutcome: outcome === 'complete' && !retain ? ('pending' as const) : undefined,
         checkedAt: Date.now(),
@@ -614,7 +623,8 @@ export async function reviewGoal(host: Host, trigger: Job) {
       savedAttention = outcome==='acceptance' || outcome==='decision' ? outcome : undefined;
       const saved = goals.reviewedDelivery(goal.id,goal.revision,{summary,source:notice ? messageId : undefined,
         releaseJobs:peers.map(({id,version,run,request})=>({id,version,run,request})),
-        plan:pending ? {...plan, checked:manual ? plan.checked : publication.identity,gap:summary,
+        plan:pending ? {...plan, checked:manual ? plan.checked : publication.identity,
+          checkedEvidence:manual ? plan.checkedEvidence : retryEvidenceKey,gap:summary,
           retryAt:manual ? plan.retryAt : outcome==='retry' ? Date.now()+5*60*1000 : undefined} : undefined,
         fact:pending || outcome==='decision' ? undefined : {at:publication.publishedAt,method:publication.method,
           version:checkedVersion ?? publication.version,keep:retain,publication},

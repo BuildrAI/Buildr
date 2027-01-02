@@ -370,6 +370,104 @@ test('发版总结载荷：显式列出仍待交付目标并在兜底文案区�
   }
 });
 
+test('发版通知批次：同一 retry 证据键仅措辞变化不重复补报，证据或结果变化正常补报', () => {
+  const { db, messages, append } = setupDb();
+  try {
+    const jobA = makeJob({ id: 'ja', goal: 'goal-a', delivery: 'ready' });
+    const jobB = makeJob({ id: 'jb', goal: 'goal-b', delivery: 'ready' });
+    const jobs = [jobA, jobB];
+    const titles: Record<string, string> = { 'goal-a': '目标A', 'goal-b': '目标B' };
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-a',
+        title: '目标A',
+        outcome: 'retry',
+        goalStatus: 'active',
+        delivery: 'ready',
+        summary: '尚缺验证回执（表述一）',
+        gap: '尚缺验证回执（表述一）',
+        evidenceKey: 'ev-key-1',
+        sessionOutcome: undefined,
+      }),
+      jobs,
+      1000,
+    );
+    const first = claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS, () => true, (id) => titles[id]!);
+    assert.ok(first);
+    assert.equal(commitReleaseNotice(db, first, { role: 'notice', text: '首轮待补查' }, append, jobs, () => true), true);
+
+    // Same evidenceKey, rephrased summary/gap: must NOT re-report while batch stays open.
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-a',
+        title: '目标A',
+        outcome: 'retry',
+        goalStatus: 'active',
+        delivery: 'ready',
+        summary: '仍未取得验证记录，暂无进展（表述二）',
+        gap: '仍未取得验证记录，暂无进展（表述二）',
+        evidenceKey: 'ev-key-1',
+        sessionOutcome: undefined,
+      }),
+      jobs,
+      1000 + RELEASE_NOTICE_TIMEOUT_MS + 1000,
+    );
+    assert.equal(claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS + 2000, () => true, (id) => titles[id]!), undefined);
+    assert.equal(hasPendingReleaseNotices(db), true);
+
+    // Different evidenceKey: MUST report again.
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-a',
+        title: '目标A',
+        outcome: 'retry',
+        goalStatus: 'active',
+        delivery: 'ready',
+        summary: '新回执仍缺升级验证',
+        gap: '新回执仍缺升级验证',
+        evidenceKey: 'ev-key-2',
+        sessionOutcome: undefined,
+      }),
+      jobs,
+      1000 + RELEASE_NOTICE_TIMEOUT_MS + 3000,
+    );
+    const second = claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS + 4000, () => true, (id) => titles[id]!);
+    assert.ok(second);
+    assert.equal(commitReleaseNotice(db, second, { role: 'notice', text: '证据变化补报' }, append, jobs, () => true), true);
+
+    // Outcome changed from retry to complete: MUST report.
+    jobA.delivery = 'idle';
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({
+        goalId: 'goal-a',
+        title: '目标A',
+        outcome: 'complete',
+        goalStatus: 'completed',
+        delivery: 'idle',
+        summary: '验证已通过并完成发布确认',
+        evidenceKey: 'ev-key-2',
+        sessionOutcome: 'archived',
+      }),
+      jobs,
+      1000 + RELEASE_NOTICE_TIMEOUT_MS + 5000,
+    );
+    const third = claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS + 6000, () => true, (id) => titles[id]!);
+    assert.ok(third);
+    assert.equal(commitReleaseNotice(db, third, { role: 'notice', text: '完成补报' }, append, jobs, () => true), true);
+    assert.equal(messages.length, 3);
+  } finally {
+    db.close();
+  }
+});
+
 test('发版总结解析：仅接受合法 text JSON，拒绝决策对象与多余字段', () => {
   assert.equal(parseReleaseSummary('{"text":"v0.1.4 已完成核查。"}'), 'v0.1.4 已完成核查。');
   assert.equal(parseReleaseSummary('```json\n{"text":"汇总内容"}\n```'), '汇总内容');

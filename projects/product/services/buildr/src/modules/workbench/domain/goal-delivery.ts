@@ -21,6 +21,7 @@ export type DeliveryPlan = {
   runs: { id: string; run?: string; request: string }[];
   gap?: string;
   checked?: string;
+  checkedEvidence?: string;
   retryAt?: number;
 };
 export type DeliveryFact = {

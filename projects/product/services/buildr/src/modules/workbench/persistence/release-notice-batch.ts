@@ -29,6 +29,7 @@ export type ReleaseNoticeEntry = {
   attention?: 'acceptance' | 'decision';
   summary: string;
   gap?: string;
+  evidenceKey?: string;
   immediateNotified: boolean;
   sessionOutcome?: 'pending' | 'archived' | 'issue';
   sessionIssue?: string;
@@ -85,6 +86,7 @@ export function releaseNoticeKey(scope: string, identity: string) {
 }
 
 export function entrySignature(entry: ReleaseNoticeEntry) {
+  const retryByEvidence = entry.outcome === 'retry' && !!entry.evidenceKey;
   return createHash('sha256')
     .update(
       JSON.stringify([
@@ -92,8 +94,8 @@ export function entrySignature(entry: ReleaseNoticeEntry) {
         entry.goalStatus,
         entry.delivery ?? null,
         entry.attention ?? null,
-        entry.summary,
-        entry.gap ?? null,
+        retryByEvidence ? entry.evidenceKey : entry.summary,
+        retryByEvidence ? null : (entry.gap ?? null),
         entry.immediateNotified,
         entry.sessionOutcome === 'issue' ? 'issue' : null,
         entry.sessionIssue ?? null,
