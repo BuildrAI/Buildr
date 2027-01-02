@@ -681,15 +681,15 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     },
     claimReleaseNotice(
       now: number,
-      isGoalActiveReady: (goalId: string, scope: string) => boolean,
+      isGoalActiveReady: (goalId: string, scope: string, publicationIdentity: string) => boolean,
       getGoalTitle: (goalId: string) => string,
     ) {
       return use(true, db => claimReadyReleaseNotice(db, jobs(db), now, isGoalActiveReady, getGoalTitle));
     },
     commitReleaseNotice(
       claim: ReleaseNoticeClaim,
-      message: import('../domain/assistant-answer.ts').Answer | { role: 'notice'; text: string },
-      isGoalActiveReady: (goalId: string, scope: string) => boolean,
+      message: import('../domain/assistant-answer.ts').Answer | { role: 'notice'; text: string; informational?: boolean },
+      isGoalActiveReady: (goalId: string, scope: string, publicationIdentity: string) => boolean,
     ) {
       return use(true, db => commitReleaseNotice(db, claim, message, append, jobs(db), isGoalActiveReady));
     },

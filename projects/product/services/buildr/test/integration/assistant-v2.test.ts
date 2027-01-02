@@ -3646,3 +3646,71 @@ test('发版通知汇总：区分未纳入本次版本与尚不能确认是否�
   assert.equal(e2.outcome, 'retry');
   assert.ok(e2.summary);
 });
+
+test('发版通知汇总：批次建立前已核查同版本的目标不再被误判为待核查或超时并重复播报', async t => {
+  const f = decisionFixture(t);
+  const d = deliveryFixture(f.root);
+  const unshipped = d.commit('later', 'unshipped');
+  const rPrechecked = receiptFor(f, 0);
+  const rNew = receiptFor(f, 1);
+  Object.assign(f.goals.deliveryEvidence, goalDelivery(() => d.cwd, ({ taskId }) => {
+    if (taskId === 'prechecked-task') return { complete: true, commits: [{ hash: unshipped, repositoryId: d.repo.repositoryId }] };
+    return { ...d.task, complete: true };
+  }));
+  f.goals.canArchiveSession = () => true;
+  rPrechecked.job.links = [{ workspaceId: f.scope, taskId: 'prechecked-task' }];
+  rNew.job.links = [{ workspaceId: f.scope, taskId: 'new-task' }];
+  const views = new Map([
+    [rPrechecked.view.id, { ...rPrechecked.view, archived: false, hidden: false }],
+    [rNew.view.id, { ...rNew.view, archived: false, hidden: false }],
+  ]);
+  for (const r of [rPrechecked]) {
+    assert.ok(f.store.collect(r.job, {
+      task: r.job.id, goal: r.goal.id, scope: f.scope, conversation: r.view.id, run: r.view.run.id,
+      assignment: '核查', status: 'completed', sources: [], requests: [r.job.request], final: '已核对', steps: [], files: [],
+    }));
+  }
+  f.port.conversations = {
+    read: async (_: string, id: string) => structuredClone(views.get(id)!),
+    update: async (_: string, id: string) => structuredClone(Object.assign(views.get(id)!, { revision: randomUUID(), archived: true, hidden: true })),
+  } as unknown as AssistantPort['conversations'];
+  const summaryCalls: any[] = [];
+  f.port.generate = async ({ prompt }) => {
+    const data = JSON.parse(prompt.split('\n').at(-1)!);
+    if (data.source === 'release_summary') {
+      summaryCalls.push(data);
+      return JSON.stringify({ text: '汇总：目标1已完成。' });
+    }
+    return JSON.stringify({
+      verdict: 'deliver', summary: '已核实上线', publish: 'result', archiveReady: true, missingRequired: [],
+      retention: data.publication || data.lifecycle ? 'idle' : 'ready',
+      deliveryConditions: [{ scope: f.scope, remaining: ['正式环境发布'], upgradeRequired: false, needsAcceptance: false, keep: false }],
+      coverage: data.coverageKeys.map((key: string) => ({ key, status: 'met', basis: '已核对' })),
+    });
+  };
+  await f.app.step();
+  d.emit({});
+  await f.app.step();
+  const preState = f.goals.read(rPrechecked.goal.id);
+  assert.equal(preState.delivery, 'ready');
+  assert.ok(preState.deliveryPlan?.checked, 'prechecked goal must record publication.identity');
+
+  // Simulate pre-existing conclusion before the new batch row existed (clear pending_release_notices).
+  const { DatabaseSync } = await import('node:sqlite');
+  const directDb = new DatabaseSync(path.join(f.root, 'assistant.sqlite'));
+  directDb.exec('DELETE FROM pending_release_notices');
+  directDb.close();
+
+  // Now rNew arrives and finishes checking the same publication while rPrechecked is still active+ready.
+  assert.ok(f.store.collect(rNew.job, {
+    task: rNew.job.id, goal: rNew.goal.id, scope: f.scope, conversation: rNew.view.id, run: rNew.view.run.id,
+    assignment: '核查', status: 'completed', sources: [], requests: [rNew.job.request], final: '已核对', steps: [], files: [],
+  }));
+  for (let i = 0; i < 6; i++) await f.app.step();
+
+  assert.equal(f.goals.read(rNew.goal.id).status, 'completed');
+  assert.equal(summaryCalls.length, 1);
+  assert.equal(summaryCalls[0].timedOut, false);
+  assert.equal(summaryCalls[0].pendingGoals, undefined);
+  assert.deepEqual(summaryCalls[0].entries.map((e: any) => e.title), [rNew.goal.title]);
+});

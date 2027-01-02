@@ -234,7 +234,7 @@ export function claimReadyReleaseNotice(
   db: DatabaseSync,
   allJobs: Job[],
   now: number,
-  isGoalActiveReady: (goalId: string, scope: string) => boolean,
+  isGoalActiveReady: (goalId: string, scope: string, publicationIdentity: string) => boolean,
   getGoalTitle: (goalId: string) => string,
 ): ReleaseNoticeClaim | undefined {
   ensureReleaseNoticeTable(db);
@@ -250,7 +250,7 @@ export function claimReadyReleaseNotice(
       (goalId) =>
         !batch.entries[goalId] &&
         allJobs.some((j) => j.goal === goalId && isJobEligibleForRelease(j, batch.scope)) &&
-        isGoalActiveReady(goalId, batch.scope),
+        isGoalActiveReady(goalId, batch.scope, batch.publication.identity),
     );
     const stillArchiving = entriesList.some(
       (entry) => entry.sessionOutcome === 'pending' && goalHasPendingArchive(entry.goalId, allJobs),
@@ -301,7 +301,7 @@ export function claimReadyReleaseNotice(
       publication: batch.publication,
       round: batch.rounds + 1,
       attempts: batch.attempts,
-      timedOut,
+      timedOut: !settled && timedOut,
       entries: unreported,
       pendingGoals: pendingGoalIds.map((goalId) => ({ goalId, title: getGoalTitle(goalId) })),
       alreadyReportedTitles: Object.values(batch.reported).map((item) => item.title),
@@ -317,7 +317,7 @@ export function commitReleaseNotice(
   message: Answer | { role: 'notice'; text: string; informational?: boolean },
   append: (db: DatabaseSync, event: Partial<Event> & { text: string }) => unknown,
   allJobs: Job[],
-  isGoalActiveReady: (goalId: string, scope: string) => boolean,
+  isGoalActiveReady: (goalId: string, scope: string, publicationIdentity: string) => boolean,
 ): boolean {
   ensureReleaseNoticeTable(db);
   const batch = readBatch(db, claim.batchKey);
@@ -360,7 +360,7 @@ export function commitReleaseNotice(
     (goalId) =>
       !batch.entries[goalId] &&
       allJobs.some((j) => j.goal === goalId && isJobEligibleForRelease(j, batch.scope)) &&
-      isGoalActiveReady(goalId, batch.scope),
+      isGoalActiveReady(goalId, batch.scope, batch.publication.identity),
   );
   if (!remainingEntries.length && !remainingPending.length) {
     db.prepare('DELETE FROM pending_release_notices WHERE batch_key=?').run(batch.key);

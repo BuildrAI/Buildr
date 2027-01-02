@@ -638,6 +638,54 @@ test('发版通知批次：同一 retry 证据键仅措辞变化不重复补报�
   }
 });
 
+test('发版通知批次：批次建立前已核查同版本的目标不计入 pendingGoals，已收齐时不误标超时', () => {
+  const { db, messages, append } = setupDb();
+  try {
+    const jobA = makeJob({ id: 'ja', goal: 'goal-a', delivery: 'ready' });
+    const jobB = makeJob({ id: 'jb', goal: 'goal-b', delivery: 'idle', archiveAfterDelivery: false });
+    const jobs = [jobA, jobB];
+    const titles: Record<string, string> = { 'goal-a': '目标A（已核查）', 'goal-b': '目标B（新结果）' };
+    const checked = new Map<string, string>([['goal-a', publication.identity]]);
+    const isPending = (goalId: string, _scope: string, pubId: string) => checked.get(goalId) !== pubId;
+
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({ goalId: 'goal-b', title: '目标B（新结果）', sessionOutcome: 'archived' }),
+      jobs,
+      1000,
+    );
+    // Even before timeout, Goal A is already checked for this exact publication so Goal B settles immediately.
+    const claim = claimReadyReleaseNotice(db, jobs, 1000 + RELEASE_NOTICE_TIMEOUT_MS + 5000, isPending, (id) => titles[id]!);
+    assert.ok(claim);
+    assert.equal(claim.timedOut, false);
+    assert.deepEqual(claim.pendingGoals, []);
+    assert.deepEqual(claim.entries.map((e) => e.goalId), ['goal-b']);
+    assert.equal(commitReleaseNotice(db, claim, { role: 'notice', text: '仅汇报 B', informational: true }, append, jobs, isPending), true);
+    assert.equal(messages.length, 1);
+    assert.equal(hasPendingReleaseNotices(db), false);
+
+    // If Goal C is genuinely NOT checked for this publication yet, it MUST still be waited for and reported on timeout.
+    const jobC = makeJob({ id: 'jc', goal: 'goal-c', delivery: 'ready' });
+    const jobsWithC = [jobA, jobB, jobC];
+    titles['goal-c'] = '目标C（未核查）';
+    recordReleaseNotice(
+      db,
+      publication,
+      makeEntry({ goalId: 'goal-b', title: '目标B（新结果）', sessionOutcome: 'archived' }),
+      jobsWithC,
+      2000,
+    );
+    assert.equal(claimReadyReleaseNotice(db, jobsWithC, 2100, isPending, (id) => titles[id]!), undefined);
+    const timedOutClaim = claimReadyReleaseNotice(db, jobsWithC, 2000 + RELEASE_NOTICE_TIMEOUT_MS, isPending, (id) => titles[id]!);
+    assert.ok(timedOutClaim);
+    assert.equal(timedOutClaim.timedOut, true);
+    assert.deepEqual(timedOutClaim.pendingGoals, [{ goalId: 'goal-c', title: '目标C（未核查）' }]);
+  } finally {
+    db.close();
+  }
+});
+
 test('发版总结解析：仅接受合法 text JSON，拒绝决策对象与多余字段', () => {
   assert.equal(parseReleaseSummary('{"text":"v0.1.4 已完成核查。"}'), 'v0.1.4 已完成核查。');
   assert.equal(parseReleaseSummary('```json\n{"text":"汇总内容"}\n```'), '汇总内容');

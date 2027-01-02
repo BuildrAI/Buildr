@@ -215,10 +215,19 @@ export async function flushReleaseNotices(
 ): Promise<number> {
   if (port.draining?.() || port.lifetime?.aborted) return 0;
   let flushed = 0;
-  const isGoalActiveReady = (goalId: string, scope: string) => {
+  const isGoalActiveReady = (goalId: string, scope: string, publicationIdentity: string) => {
     try {
       const goal = goals.read(goalId);
-      return goal.status === 'active' && goal.delivery === 'ready' && !goal.attention && !!goal.workspaceIds?.includes(scope);
+      const alreadyChecked =
+        goal.deliveryPlan?.checked === publicationIdentity ||
+        goal.deliveryFact?.publication?.identity === publicationIdentity;
+      return (
+        goal.status === 'active' &&
+        goal.delivery === 'ready' &&
+        !goal.attention &&
+        !!goal.workspaceIds?.includes(scope) &&
+        !alreadyChecked
+      );
     } catch {
       return false;
     }

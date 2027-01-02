@@ -26,3 +26,7 @@
 #### Scenario: 二次复核使用发布规则和完整依据
 - **WHEN** 自动发布核查进入 `review_result` 二次复核
 - **THEN** 模型输入同时包含发布判定规则（含 `deliveryPlan`、`upgradeRequired`、`needsAcceptance`、`keep`、`coverage` 与 `needsUser` 说明）以及 `publication`、`commitHistory`、`deliveryPlan`、`deliveryFact`、`tasks` 和 `coverageKeys`
+
+#### Scenario: 批次建立前已核查同版本的目标不再误报为待核查或超时
+- **WHEN** 某目标在当前发布批次建立前已对同一 `publication.identity` 记录 `deliveryPlan.checked` 或 `deliveryFact.publication.identity`，随后另一目标触发该版本的批次收集
+- **THEN** 系统 MUST 将该已核查目标排除出 `pendingGoals`，不得因此等待超时或将其误报为未知/仍在核查/超时，也不得重复播报；真正尚未对该版本得出结论的目标仍按原有等待与超时机制汇报；已收齐全部真实待核目标时 `timedOut` MUST 为 `false`
