@@ -112,13 +112,22 @@ export async function performUpdate(
     helper.unref();
     handedOff = true;
   } catch (error) {
-    if (!silent || installing)
-      dialog.showErrorBox(
-        '未完成更新',
+    if (!silent || installing) {
+      const detail =
         error instanceof UpdateLimit
           ? error.message
-          : `${error instanceof Error ? error.message : '请检查网络'}\n当前应用未替换。请检查任务或刷新后再试。`,
-      );
+          : `${error instanceof Error ? error.message : '请检查网络'}\n当前应用未替换。请检查任务或刷新后再试。`;
+      if (win.isDestroyed()) dialog.showErrorBox('未完成更新', detail);
+      else
+        await dialog.showMessageBox(win, {
+          type: 'warning',
+          message: '未完成更新',
+          detail,
+          buttons: ['好'],
+          defaultId: 0,
+          cancelId: 0,
+        });
+    }
   } finally {
     running = false;
     if (stage && !handedOff) fs.rmSync(stage, { force: true, recursive: true });
