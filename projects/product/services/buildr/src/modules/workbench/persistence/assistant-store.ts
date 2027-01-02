@@ -159,15 +159,37 @@ export function assistantStore(root: () => string, lane?: 'answer' | 'decision' 
     }
     const plan = job.archivePlan;
     const archivePlan = plan?.members.some(m => m.id === job.id && m.version === job.version + 1) ? plan : undefined;
-    // Keep the immutable sequence and original timestamp even when another entry answered.
+    // Keep the original question row for durable history and audit, while showing
+    // pending/unknown in the inline dock and appending one idempotent confirmation
+    // bubble at the tail of the chat when a receipt is accepted.
     for (const decision of job.openQuestions ?? []) {
       if (decision.status === 'pending' && (job.cancelled || job.archived || job.replacedBy)) decision.status = 'expired';
       const { id, request } = decision;
+      const summaryText = request.questions?.map(q => q.label).join(' · ') || request.title;
+      const visible = decision.status === 'expired';
       const row = db.prepare('SELECT body FROM messages WHERE id=?').get(id);
-      if (!row) append(db, { id, decision, visible: true, task: job.id, goal: job.goal,
-        text: request.questions?.map(q => q.label).join(' · ') || request.title });
-      else if (decode<Event>(row).decision?.status !== decision.status) {
-        db.prepare('UPDATE messages SET body=? WHERE id=?').run(JSON.stringify({ ...decode<Event>(row), decision }), id);
+      if (!row) {
+        append(db, { id, decision, visible, task: job.id, goal: job.goal, text: summaryText });
+      } else {
+        const previous = decode<Event>(row);
+        if (previous.decision?.status !== decision.status || previous.visible !== visible) {
+          db.prepare('UPDATE messages SET body=? WHERE id=?').run(
+            JSON.stringify({ ...previous, decision, visible }),
+            id,
+          );
+        }
+      }
+      if (decision.status === 'answered') {
+        append(db, {
+          id: `confirm:${id}`,
+          role: 'notice',
+          visible: true,
+          confirmation: true,
+          decision,
+          task: job.id,
+          goal: job.goal,
+          text: summaryText,
+        });
       }
     }
     const openQuestions = job.openQuestions?.filter(d => d.status === 'pending' || d.status === 'unknown');

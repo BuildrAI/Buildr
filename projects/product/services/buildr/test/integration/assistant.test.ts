@@ -534,6 +534,7 @@ test('主聊按任务原位记录决策，换题失效，跨入口仅以接受�
   assert.equal(app.view().messages.length,before+2);
   const initial = app.view().messages.find(m => m.task === b.id && m.decision)!;
   assert.equal(initial.decision?.status,'pending');
+  assert.equal(initial.visible,false);
   const v = views.get(a.conversation!);
   v.requests[0] = {...v.requests[0],id:'new',title:'改为内部发布？',description:''};
   v.revision = randomUUID();
@@ -545,7 +546,9 @@ test('主聊按任务原位记录决策，换题失效，跨入口仅以接受�
   assert.equal(calls.at(-1).id,a.conversation);
   assert.equal(app.view().jobs.find(j => j.id === a.id)!.requests.length,0);
   assert.deepEqual(app.view().jobs.find(j => j.id === b.id)!.requests,b.requests);
-  assert.equal(app.view().messages.find(m => m.task === a.id && m.decision?.request.id === 'same')?.decision?.status,'expired');
+  const expired = app.view().messages.find(m => m.task === a.id && m.decision?.request.id === 'same')!;
+  assert.equal(expired.decision?.status,'expired');
+  assert.equal(expired.visible,true);
   const peer = views.get(b.conversation!);
   const reply = {id:'reply-same',role:'user',kind:'notice',sequence:5,runId:peer.run.id,participantId:'p',
     status:'unknown',createdAt:'2026-01-01T12:00:00Z',text:JSON.stringify({请求标识:'same',授权性质:'用户答复',回答:'仅内部'})};
@@ -554,14 +557,29 @@ test('主聊按任务原位记录决策，换题失效，跨入口仅以接受�
   peer.revision = randomUUID();
   await steps(2);
   assert.equal(app.view().messages.find(m => m.id === initial.id)?.decision?.status,'unknown');
+  assert.equal(app.view().messages.find(m => m.id === initial.id)?.visible,false);
   reply.status = 'accepted'; peer.revision = randomUUID();
   await steps(2);
-  const saved = open().view().messages.find(m => m.id === initial.id)!;
+  const reopened = open().view().messages;
+  const saved = reopened.find(m => m.id === initial.id)!;
   assert.equal(saved.seq,initial.seq);
   assert.equal(saved.decision?.answer,'仅内部');
   assert.equal(saved.decision?.answeredAt,reply.createdAt);
   assert.equal(saved.decision?.status,'answered');
-  assert.equal(app.view().messages.length,before+3);
+  assert.equal(saved.visible,false);
+  const confirmed = reopened.find(m => m.id === `confirm:${initial.id}`)!;
+  assert.ok(confirmed);
+  assert.ok(confirmed.seq > initial.seq);
+  assert.equal(confirmed.role,'notice');
+  assert.equal(confirmed.visible,true);
+  assert.equal(confirmed.confirmation,true);
+  assert.equal(confirmed.decision?.status,'answered');
+  assert.equal(confirmed.decision?.answer,'仅内部');
+  assert.equal(confirmed.decision?.answeredAt,reply.createdAt);
+  assert.equal(reopened.at(-1)?.id, confirmed.id);
+  assert.equal(reopened.length,before+4);
+  await steps(2);
+  assert.equal(open().view().messages.filter(m => m.id === `confirm:${initial.id}`).length,1);
 });
 test('审批仅允许原卡片，等待不扣次数，过期不答复', async (t) => {
   const { app, steps, calls, input, views } = fixture(t);

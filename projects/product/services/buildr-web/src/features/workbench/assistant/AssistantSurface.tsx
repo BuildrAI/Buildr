@@ -1,5 +1,6 @@
 import { currentReviewNotice } from './feed-pages';
-import { QuestionPanel, QuestionSummary, promptOf } from './TaskQuestion';
+import { ConfirmBubble, QuestionDock, QuestionSummary, promptOf } from './TaskQuestion';
+import { createQuestionDraft, pruneDrafts, type QuestionDraft } from './question-draft';
 import { DeleteAssistant } from './DeleteAssistant';
 import { usePlans } from '../plans/Plans';
 import { discussionKey, openKey, receiptView } from './operations';
@@ -1079,8 +1080,63 @@ function Assistant({
     });
   const cards = pendingCards(state.jobs).filter(c => c.request.kind !== 'question');
   const [questionId, selectQuestion] = useState<string>();
-  const questions = state.jobs.flatMap(item => (item.openQuestions ?? []).map(record => ({item, record})));
-  const waitingQuestions = questions.filter(({record}) => record.status === 'pending' && !unknown.includes(record.id));
+  const [questionCollapsed, setQuestionCollapsed] = useState(false);
+  const [questionDrafts, setQuestionDrafts] = useState<Record<string, QuestionDraft>>({});
+  const questions = state.jobs.flatMap(item =>
+    (item.openQuestions ?? [])
+      .filter(record => record.status === 'pending' || record.status === 'unknown')
+      .map(record => ({ item, record })),
+  );
+  const waitingQuestions = questions.filter(({ record }) => record.status === 'pending' && !unknown.includes(record.id));
+  const questionIdsKey = questions.map(({ record }) => record.id).join('\0');
+  useEffect(() => {
+    const activeIds = new Set(questionIdsKey ? questionIdsKey.split('\0') : []);
+    setQuestionDrafts(prev => pruneDrafts(prev, activeIds));
+    if (!activeIds.size) setQuestionCollapsed(false);
+  }, [questionIdsKey]);
+  const updateQuestionDraft = useCallback(
+    (id: string, updater: (prev: QuestionDraft) => QuestionDraft) => {
+      setQuestionDrafts(prev => ({
+        ...prev,
+        [id]: updater(prev[id] ?? createQuestionDraft()),
+      }));
+    },
+    [],
+  );
+  const focusQuestion = useCallback(
+    (id: string) => {
+      selectQuestion(id);
+      setQuestionCollapsed(false);
+      if (!area && (root.current?.clientWidth ?? 0) <= 680) setPanelOpen(false);
+    },
+    [area, setPanelOpen],
+  );
+  const submitQuestion = async (item: Job, record: NonNullable<Job['openQuestions']>[number], answer: unknown) => {
+    if (busy || inFlight.current || operations.snapshot().includes(record.id)) return false;
+    inFlight.current = true;
+    lock(true);
+    let succeeded = false;
+    try {
+      await post(
+        'control',
+        { id: item.id, version: item.version, action: 'reply', request: record.request.id, answer },
+        record.id,
+      );
+      succeeded = true;
+    } finally {
+      try {
+        await refresh();
+        if (succeeded) resumeFollowing();
+      } finally {
+        inFlight.current = false;
+        lock(false);
+        setQuestionDrafts(prev =>
+          prev[record.id] ? { ...prev, [record.id]: { ...prev[record.id], submitting: false } } : prev,
+        );
+      }
+    }
+    return true;
+  };
   const waitingTaskCount = new Set(cards.map(card => card.item.id)).size;
   const discussions = visibleDiscussions(state.jobs);
   const openWorkspaceAddition = useContext(AppShellContext)?.openWorkspaceAddition;
@@ -1191,7 +1247,18 @@ function Assistant({
   const pending = outbox.items.filter(item => !events.some(event => event.id === item.id));
   const mainHeader = (
     <header className="bot-bar">
-      <b title={name}>{name}</b>
+      <div className="bot-bar-title">
+        <b title={name}>{name}</b>
+        {waitingQuestions.length > 0 && (
+          <button
+            type="button"
+            className="bot-pending-pill"
+            onClick={() => focusQuestion(waitingQuestions[0].record.id)}
+          >
+            {waitingQuestions.length} 个待回答
+          </button>
+        )}
+      </div>
       <div className="bot-line">
         {receipts.length > 0 && <Button size="small" type="text" aria-expanded={showReceipts}
           onClick={() => setShowReceipts(value => !value)}>待核对 {receipts.length}</Button>}
@@ -1273,14 +1340,35 @@ function Assistant({
           {events
             .filter((event) => event.id === revealed || (inChat(event) && currentReviewNotice(event, state.jobs)))
             .map((event) => (
-              <div key={event.id} data-message-id={event.id} className={'bubble-row ' + event.role}>
+              <div
+                key={event.id}
+                data-message-id={event.id}
+                className={'bubble-row ' + (event.decision && event.confirmation ? 'user' : event.role)}
+              >
                 {event.id === newOutput && <div className="bot-new-output" role="separator" aria-label="新消息">
                   <span>NEW</span>
                 </div>}
-                {event.decision ? <QuestionSummary record={unknown.includes(event.decision.id) && event.decision.status === 'pending'
-                  ? {...event.decision, status:'unknown'} : event.decision}
-                  source={state.jobs.some(j => j.id === event.task) ? () => openFromChat(state.jobs.find(j => j.id === event.task), event.id) : undefined}
-                  open={() => selectQuestion(event.decision!.id)}/> : <article className={'bot-message ' + event.role}>
+                {event.decision && event.confirmation ? (
+                  <ConfirmBubble record={event.decision} at={event.at} />
+                ) : event.decision ? (
+                  <QuestionSummary
+                    record={
+                      unknown.includes(event.decision.id) && event.decision.status === 'pending'
+                        ? { ...event.decision, status: 'unknown' }
+                        : event.decision
+                    }
+                    source={
+                      state.jobs.some(j => j.id === event.task)
+                        ? () => openFromChat(state.jobs.find(j => j.id === event.task), event.id)
+                        : undefined
+                    }
+                    open={
+                      event.decision.status === 'pending'
+                        ? () => focusQuestion(event.decision!.id)
+                        : undefined
+                    }
+                  />
+                ) : <article className={'bot-message ' + event.role}>
                   {event.goalReference && (
                     <button type="button" className="bot-quote" title="查看引用目标" onClick={() => {
                       inspectGoal(event.goalReference!.id);
@@ -1330,7 +1418,7 @@ function Assistant({
                     event.fileName && <small>附件：{event.fileName}</small>
                   )}
                 </article>}
-                {event.role !== 'notice' && (
+                {event.role !== 'notice' && !event.decision && (
                   <BubbleActions
                     item={event}
                     disabled={busy || referencing}
@@ -1382,6 +1470,18 @@ function Assistant({
           ))}
         </div>
       )}
+      <QuestionDock
+        items={questions}
+        activeId={questionId}
+        onSelect={selectQuestion}
+        collapsed={questionCollapsed}
+        onToggleCollapsed={setQuestionCollapsed}
+        drafts={questionDrafts}
+        onUpdateDraft={updateQuestionDraft}
+        busy={busy}
+        unknownIds={unknown}
+        onSubmit={submitQuestion}
+      />
       <div className="bot-activity bot-activity-strip">
           <span role="status">
             {!error && state.activity && {
@@ -1642,7 +1742,7 @@ function Assistant({
         {/* 任务列表 */}
         <div className="bot-tasks-list-view" hidden={!!detailTaskId}>
           {waitingQuestions.length > 0 && <section className="decision-list" aria-label="待回答问题">
-            {waitingQuestions.map(({item,record}) => <button key={record.id} onClick={() => selectQuestion(record.id)}>
+            {waitingQuestions.map(({item,record}) => <button key={record.id} onClick={() => focusQuestion(record.id)}>
               <span>{item.title} · {promptOf(record)}</span>查看并回答</button>)}
           </section>}
           <TaskSessions visible={panelVisible && tab === 'tasks' && !detailTaskId}
@@ -1784,16 +1884,6 @@ function Assistant({
       ref={root}
       aria-label="助手模式"
     >
-      {questions.map(({item,record}) => <QuestionPanel key={record.id} item={item} record={record}
-        visible={active && questionId === record.id} close={() => selectQuestion(undefined)}
-        busy={busy || unknown.includes(record.id)} submit={async answer => {
-          if (busy || inFlight.current || operations.snapshot().includes(record.id)) return;
-          inFlight.current = true; lock(true);
-          try {
-            await post('control', {id:item.id,version:item.version,action:'reply',request:record.request.id,answer},record.id);
-            selectQuestion(undefined);
-          } finally { try { await refresh(); } finally { inFlight.current = false; lock(false); } }
-        }}/>)}
       {hint && <small className="bot-locate-status" role="status">{hint}</small>}
       {area ? <>
         <div className="bot-primary">{mainPane}</div>
